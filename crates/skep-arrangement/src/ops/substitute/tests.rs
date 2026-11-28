@@ -458,6 +458,104 @@ fn the_check_descends_to_each_place_and_reads_no_run_between_them() {
     }
 }
 
+/// What one substitution took, counted, beside what a price charges for it.
+struct Taken {
+    /// The height of the draft's tree as the substitution found it.
+    height: usize,
+    /// The body's own steps: `stage_substitute`'s count.
+    check: u64,
+    /// One fold of the record: the splice's steps, and a span to R a piece.
+    fold: u64,
+    /// The bound a price charges ([`M5State::substitution_steps`]).
+    bound: usize,
+    /// The walk of the draft: its runs and the pieces.
+    walk: usize,
+}
+
+impl Taken {
+    /// The steps in all: the check, and the fold at the push and at the
+    /// seal.
+    fn steps(&self) -> u64 {
+        self.check + 2 * self.fold
+    }
+
+    /// The term a price charges: the lesser of the walk and the bound.
+    fn term(&self) -> usize {
+        self.walk.min(self.bound)
+    }
+}
+
+/// Substitutes the whole of each run of `at_runs` in a draft of `runs`
+/// runs, a piece a place, and counts what it takes.
+///
+/// The draft's runs are three positions wide and no two I-adjacent; the
+/// check is counted by the body's own `steps` and a fold by the splice the
+/// record's fold makes of the draft's list as it stood, with a step for
+/// each span R takes.
+fn taken(runs: u32, at_runs: &[u32]) -> Taken {
+    let k = world(&[(doc1(), (0..runs).map(|j| run(&ca(1 + 4 * j), 3)).collect())], 3 * at_runs.len() as u32);
+    let entries: Vec<Substitution> = at_runs.iter().enumerate().map(|(j, at_run)| entry(j, 3 * at_run + 1, vec![piece(run(&ca(1 + 4 * at_run), 3), run(&pca(1 + 3 * j as u32), 3))])).collect();
+    let (places, pieces) = (entries.len(), entries.len());
+    let before = k.snapshot();
+    let m5 = before.world().m5();
+    let changes: Vec<Splice> = {
+        let mut by_place: Vec<&Substitution> = entries.iter().collect();
+        by_place.sort_by(|left, right| left.at.ordinal.cmp(&right.at.ordinal));
+        by_place.iter().map(|e| Splice { at: e.at.ordinal.clone(), width: n(3), runs: e.pieces.iter().flatten().map(|piece| piece.to.clone()).collect() }).collect()
+    };
+    let mut fold = pieces as u64;
+    let spliced = m5.content_list(&doc1()).spliced(&changes, &mut |steps| fold += steps);
+    let (height, bound, walk) = (m5.content_list(&doc1()).height(), m5.substitution_steps(&doc1(), places, pieces), m5.content_run_count(&doc1()) + pieces);
+    let mut check = 0u64;
+    k.transact(&[M3State::content_lock_key(&doc1())], |stg| stage_substitute(stg, P1, &doc1(), &entries, &mut |steps| check += steps)).expect("the places land");
+    assert!(k.snapshot().world().m5().content_runs(&doc1()).eq(spliced.iter()), "the fold counted is the fold the record's push made");
+    Taken { height, check, fold, bound, walk }
+}
+
+/// THE BOUND A PRICE CHARGES holds what a substitution takes: the check as
+/// the body counts it, and the record's fold at its push and at its seal —
+/// the splice's steps and a span to R a piece. Over one place in drafts of
+/// 1, 4,096 and 65,536 runs, sixteen places, 1,613 places in 4,167 runs and
+/// a place a run at 4,096 and at 21,845 runs, the steps taken are within
+/// `M5State::substitution_steps`, which moves from the shortest draft to
+/// the longest by its tree's levels alone. Beside it stands the walk a
+/// price may charge in its place, the draft's runs and the pieces: at or
+/// above the steps taken for a place or sixteen in a long draft, where the
+/// lesser of the two is the bound — and below them in a draft of one run,
+/// and wherever the places are many beside the runs, where the lesser is
+/// the walk and no bound.
+#[test]
+fn the_steps_a_substitution_takes_are_within_the_bound_a_price_charges() {
+    // One place, a piece: the bound moves with the tree's levels alone.
+    let word: Vec<Taken> = [1u32, 4_096, 65_536].into_iter().map(|runs| taken(runs, &[runs / 2])).collect();
+    for (taken, runs) in word.iter().zip([1usize, 4_096, 65_536]) {
+        assert!(taken.steps() <= taken.bound as u64, "{runs} runs: {} steps taken, past the {} charged", taken.steps(), taken.bound);
+        assert_eq!(taken.bound, 26 * (taken.height + 1) + 353, "{runs} runs: one place, one piece, a tree of height {}", taken.height);
+        assert_eq!(taken.walk, runs + 1);
+    }
+    assert_eq!(word.iter().map(|taken| (taken.height, taken.bound)).collect::<Vec<_>>(), [(0, 379), (2, 431), (3, 457)], "the heights of the three drafts, and what each one's place is charged");
+    assert_eq!(word.iter().map(Taken::term).collect::<Vec<_>>(), [2, 431, 457], "the term: the walk in a draft of one run, the places' bound in a long one");
+    assert!(word[1].walk as u64 >= word[1].steps() && word[2].walk as u64 >= word[2].steps(), "in a long draft the walk holds the steps taken too, and the lesser is the bound");
+    // The under-count the walk carries: one place in a draft of one run
+    // takes more steps than the two the walk charges.
+    assert!((word[0].walk as u64) < word[0].steps(), "a draft of one run: {} steps taken against a walk of {}", word[0].steps(), word[0].walk);
+    // Sixteen places in 4,167 runs: both hold, and the bound is the lesser.
+    let sixteen = taken(4_167, &(0..16).map(|j| 260 * j + 7).collect::<Vec<_>>());
+    assert!(sixteen.steps() <= sixteen.bound as u64 && sixteen.bound < sixteen.walk, "{} steps, {} charged, a walk of {}", sixteen.steps(), sixteen.bound, sixteen.walk);
+    assert_eq!((sixteen.height, sixteen.bound, sixteen.walk), (3, 4_162, 4_183));
+    // Many places beside the runs: within the bound, and past the walk.
+    for (runs, places) in [(4_167u32, (0..1_613).map(|j| 2 * j + 1).collect::<Vec<u32>>()), (4_096, (0..4_096).collect()), (21_845, (0..21_845).collect())] {
+        let many = taken(runs, &places);
+        assert!(many.steps() <= many.bound as u64, "{runs} runs, {} places: {} steps taken, past the {} charged", places.len(), many.steps(), many.bound);
+        assert!((many.walk as u64) < many.steps() && many.term() == many.walk, "{runs} runs, {} places: the walk, {}, is the lesser and under the {} steps taken", places.len(), many.walk, many.steps());
+    }
+    // No entry stages nothing, and is charged nothing.
+    let k = world(&[(doc1(), (0..64).map(|j| run(&ca(1 + 4 * j), 3)).collect())], 1);
+    let mut check = 0u64;
+    k.transact(&[M3State::content_lock_key(&doc1())], |stg| stage_substitute(stg, P1, &doc1(), &[], &mut |steps| check += steps)).expect("no entry is no refusal");
+    assert_eq!((check, k.snapshot().world().m5().substitution_steps(&doc1(), 0, 0)), (0, 0), "no entry: no step taken and none charged");
+}
+
 /// A PIECE OF TWO WIDTHS moves what stands after its place by the
 /// difference, the places being positions of the draft as it stood: the
 /// second place is found where it was, and its runs land behind the wider

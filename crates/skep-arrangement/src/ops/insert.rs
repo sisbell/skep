@@ -9,7 +9,7 @@ use skep_content::{ContentStretch, ContentWrite, HasContent, Val};
 use skep_kernel::{Seq, TxnError, WorldState};
 use skep_namespace::{HasM3, M3Rec, M3State};
 
-use super::{allocate_values_for_placement, arrangement_moved, head_lock_key, AsOf, Vstream};
+use super::{allocate_values_for_placement, arrangement_moved, head_lock_key, past_list_cap, AsOf, Vstream};
 use crate::chain::{deposit_surface, published_target};
 use crate::deposit::{deposit_class_types, Deposit};
 use crate::error::InsertError;
@@ -154,8 +154,14 @@ where
     /// so ordinal = 1 when n_C = 0). Then, per maximal run of single-byte
     /// values or atom in the order given, `Mint` (the content mint, a range
     /// for a run) → `Content` (the byte write, a stretch for a run), with the
-    /// first to fail deciding. The kernel's own failures — `OverBudget`,
-    /// `Unencodable`, `Durability`, `Poisoned` — come back as
+    /// first to fail deciding. Last, `ListTooLong`: the placement would
+    /// leave the content list it lands in longer than
+    /// [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS) — the list cap, read
+    /// off the transaction's working state once the placement is staged,
+    /// so the count is the one the fold made; the refusal ends the
+    /// transaction, which discards the mints, the writes and the placement
+    /// together, and nothing is written. The kernel's own failures —
+    /// `OverBudget`, `Unencodable`, `Durability`, `Poisoned` — come back as
     /// `transact_attested` returns them.
     ///
     /// Neither per-value verdict is one an honest request can earn on a
@@ -264,12 +270,16 @@ where
                 .clone();
             stg.push(
                 M5Rec::ContentPlace {
-                    doc: surface,
+                    doc: surface.clone(),
                     at: at.ordinal,
                     runs,
                 }
                 .into(),
             );
+            // The list cap, on the list the placement leaves.
+            if let Some(runs) = past_list_cap(stg.working().m5(), &surface) {
+                return Err(InsertError::ListTooLong { doc: surface, runs });
+            }
             Ok(start)
         })
     }

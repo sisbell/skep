@@ -181,9 +181,9 @@ fn every_wrapper_lowers_as_the_leaf_it_wraps_for_every_leaf() {
             assert_eq!(lowered, leaf.lower(), "{wrapper}({leaf:?})");
         }
     }
-    for leaf in [SeatError::NotLinkAddress, SeatError::NotHomeLink, SeatError::AlreadySeated] {
-        let lowered = MakeLinkError::Seat(leaf).lower();
-        assert_eq!(lowered, leaf.lower(), "MakeLinkError::Seat({leaf:?})");
+    for leaf in [SeatError::NotLinkAddress, SeatError::NotHomeLink, SeatError::AlreadySeated, SeatError::ListTooLong { doc: doc(), runs: 9 }] {
+        let lowered = MakeLinkError::Seat(leaf.clone()).lower();
+        assert_eq!(lowered, leaf.clone().lower(), "MakeLinkError::Seat({leaf:?})");
     }
     let content = || {
         ContentError::AlreadyStored(Tumbler::new([1u32].map(Nat::from)).expect("nonempty"))
@@ -390,8 +390,9 @@ fn deviates<E: Lower>(name: &str, e: E, expected: RejectCode) {
 
 /// §5's mechanical claim over the whole table rather than a sample of it:
 /// EVERY flat variant of EVERY upstream error enum lowers to the leaf
-/// with its own name, and the documented deviations — nine, and the deposit
-/// plan's thirteen — are the only ones. Wrapper variants belong to
+/// with its own name, and the documented deviations — nine, the list cap's
+/// one arm in each of M5's nine write errors, and the deposit plan's
+/// thirteen — are the only ones. Wrapper variants belong to
 /// `wrappers_recurse`.
 #[test]
 fn flat_variants_lower_to_the_same_named_code() {
@@ -433,6 +434,19 @@ fn flat_variants_lower_to_the_same_named_code() {
     same_name(SeatError::NotLinkAddress);
     same_name(SeatError::NotHomeLink);
     same_name(SeatError::AlreadySeated);
+    // The list cap: one arm of its own name in every write error that can
+    // grow a run list, each lowering to `too_many_runs`, the placement
+    // budget's code — which `the_list_caps_refusal_…` holds to its site
+    // and its detail.
+    let cap = || (doc(), 262_145usize);
+    deviates("ListTooLong", SeatError::ListTooLong { doc: cap().0, runs: cap().1 }, RejectCode::TooManyRuns);
+    deviates("ListTooLong", InsertError::ListTooLong { doc: cap().0, runs: cap().1 }, RejectCode::TooManyRuns);
+    deviates("ListTooLong", CopyError::ListTooLong { doc: cap().0, runs: cap().1 }, RejectCode::TooManyRuns);
+    deviates("ListTooLong", ReinstateError::ListTooLong { doc: cap().0, runs: cap().1 }, RejectCode::TooManyRuns);
+    deviates("ListTooLong", DeleteError::ListTooLong { doc: cap().0, runs: cap().1 }, RejectCode::TooManyRuns);
+    deviates("ListTooLong", RearrangeError::ListTooLong { doc: cap().0, runs: cap().1 }, RejectCode::TooManyRuns);
+    deviates("ListTooLong", EditError::ListTooLong { doc: cap().0, runs: cap().1 }, RejectCode::TooManyRuns);
+    deviates("ListTooLong", PublishError::ListTooLong { doc: cap().0, runs: cap().1 }, RejectCode::TooManyRuns);
     same_name(InsertError::DocNotRegistered);
     same_name(InsertError::NotOwner(doc()));
     same_name(InsertError::PublishedTarget);
@@ -816,5 +830,42 @@ fn the_door_lowers_the_head_writer_s_two_errors_as_the_table_does() {
         let d = rej.detail.expect("the I/O text rides the detail");
         assert_eq!(d, storage_full().to_string(), "the error's Display");
         assert!(!d.contains("StorageFull") && !d.contains('{'), "never its Debug: {d}");
+    }
+}
+
+/// THE LIST CAP's REFUSAL, lowered: `too_many_runs` from every write that
+/// can grow a run list — the five in-place edits, the edit, the shot, a
+/// link's seat, and the publication's re-window and its records' seats
+/// through their wrappers — each with the document whose list it is as
+/// `site.addr` and one `detail` naming the count the write would leave and
+/// the cap. A placement past the placed-runs budget is the same code with
+/// neither: the site and the detail tell the two causes apart.
+#[test]
+fn the_list_caps_refusal_names_its_document_and_its_count_whichever_write_met_it() {
+    let (d, runs) = (doc(), skep_arrangement::MAX_LIST_RUNS + 1);
+    let detail = format!("the write would leave the document's run list {runs} runs long, past the cap of {} runs on one list", skep_arrangement::MAX_LIST_RUNS);
+    let site = Some(FaultSite { addr: Some(d.clone()), ..FaultSite::default() });
+    let lowered = [
+        ("insert", InsertError::ListTooLong { doc: d.clone(), runs }.lower_with_detail()),
+        ("copy", CopyError::ListTooLong { doc: d.clone(), runs }.lower_with_detail()),
+        ("reinstate", ReinstateError::ListTooLong { doc: d.clone(), runs }.lower_with_detail()),
+        ("delete", DeleteError::ListTooLong { doc: d.clone(), runs }.lower_with_detail()),
+        ("rearrange", RearrangeError::ListTooLong { doc: d.clone(), runs }.lower_with_detail()),
+        ("edit", EditError::ListTooLong { doc: d.clone(), runs }.lower_with_detail()),
+        ("publish", PublishError::ListTooLong { doc: d.clone(), runs }.lower_with_detail()),
+        ("seat", SeatError::ListTooLong { doc: d.clone(), runs }.lower_with_detail()),
+        ("make_link's seat", MakeLinkError::Seat(SeatError::ListTooLong { doc: d.clone(), runs }).lower_with_detail()),
+        ("the publication's shot", PublicationError::Publish(PublishError::ListTooLong { doc: d.clone(), runs }).lower_with_detail()),
+        ("the publication's re-window", PublicationError::Reinstate(ReinstateError::ListTooLong { doc: d.clone(), runs }).lower_with_detail()),
+        ("the publication's record's seat", PublicationError::Seat(SeatError::ListTooLong { doc: d.clone(), runs }).lower_with_detail()),
+    ];
+    for (write, answer) in lowered {
+        assert_eq!(answer, (RejectCode::TooManyRuns, site.clone(), Some(detail.clone())), "{write}");
+    }
+    let rejection = lower_txn(OpKind::Insert, TxnError::Rejected(InsertError::ListTooLong { doc: d.clone(), runs }));
+    assert_eq!((rejection.code, rejection.disposition, rejection.detail.as_deref(), rejection.site.as_ref().and_then(|site| site.addr.clone())), (RejectCode::TooManyRuns, Disposition::Permanent, Some(detail.as_str()), Some(d)));
+    // The placement's cause: the same code, no site and no detail.
+    for placed in [CopyError::TooManyRuns.lower_with_detail(), ReinstateError::TooManyRuns.lower_with_detail(), EditError::TooManyRuns.lower_with_detail(), PublishError::TooManyRuns.lower_with_detail()] {
+        assert_eq!(placed, (RejectCode::TooManyRuns, None, None));
     }
 }

@@ -3135,7 +3135,110 @@ fn a_publications_kept_places_are_one_record_a_draft_whatever_the_pieces() {
     assert_eq!((of(&log, "edit", &doc1()), log.len()), (2, 2));
     let k = kernel_over(world.clone());
     let price = skep_links::price_publication_reads(k.snapshot().world(), P1, &ALL_VISIBLE, &into, &named_twice, &split(0), &second_list, &none, &mut |_| {});
-    assert_eq!(price.rewindow, (RUNS + 16) as usize, "and priced once: its runs, and the pieces of both lists");
+    let at_the_places = k.snapshot().world().m5().substitution_steps(&doc1(), 16, 16);
+    assert_eq!((price.rewindow, at_the_places), (4_162, 4_162), "and priced once, at the sixteen places of both lists: the lesser of that and its walk");
+    assert!(price.rewindow < (RUNS + 16) as usize, "under the walk of its runs and the pieces");
+}
+
+/// The check's steps of the commit's re-window of doc1, counted: the shot
+/// staged and then every placed run's pieces substituted at its place, as
+/// the publication stages them, the body counting its own steps — and the
+/// transaction refused, so nothing is committed.
+fn rewindow_check_steps(world: &World, the_shot: &Shot, in_doc1: &[Option<VPos>]) -> u64 {
+    use skep_arrangement::{stage_publish, stage_substitute, Replacement, Substitution};
+    #[derive(Debug)]
+    struct Counted;
+    let k = kernel_over(world.clone());
+    let keys = [head_lock_key(&pdoc()), M3State::content_lock_key(&pdoc()), M3State::content_lock_key(&doc1()), M3State::content_lock_key(&doc2())];
+    let mut steps = 0u64;
+    let refused: Result<((), Seq), TxnError<Counted>> = k.transact(&keys, |stg| {
+        let (_, pairing) = stage_publish(stg, P1, &pdoc(), the_shot, &ALL_VISIBLE).expect("the shot stages");
+        let entries: Vec<Substitution> = in_doc1
+            .iter()
+            .enumerate()
+            .filter_map(|(index, place)| {
+                let (first, past) = (pairing.partition_point(|piece| piece.index < index), pairing.partition_point(|piece| piece.index <= index));
+                let pieces = pairing[first..past].iter().map(|piece| Replacement { from: piece.from.clone(), to: piece.to.clone() }).collect();
+                place.as_ref().map(|at| Substitution { index, at: at.clone(), pieces: Some(pieces) })
+            })
+            .collect();
+        stage_substitute(stg, P1, &doc1(), &entries, &mut |charged| steps += charged).expect("the places hold");
+        Err(Counted)
+    });
+    assert!(matches!(refused, Err(TxnError::Rejected(Counted))));
+    steps
+}
+
+/// THE RE-WINDOW IS PRICED AT ITS PLACES. One placed run — a typed word —
+/// re-windowed in drafts of 1, 4,096 and 65,536 runs is charged the walk of
+/// the one-run draft, two steps, and in the long drafts what the commit
+/// reads at the place, which moves between them by the levels of the
+/// draft's tree and by no run: 431 and 457, where the walk is 4,097 and
+/// 65,537 and the longest draft's word was past the budget. The longest
+/// lands. And over one place, sixteen, 1,613 places in 4,167 runs and a
+/// place a run at 4,096 and at 21,845 runs: the term is the lesser of the
+/// walk, computed beside it, and M5's bound at the places, so it is never
+/// above the walk; and wherever the walk holds the steps the commit's
+/// check counts, the term holds them too.
+#[test]
+fn the_re_window_is_priced_at_its_places_and_never_above_the_walk_of_the_draft() {
+    use skep_links::{price_publication_reads, MAX_PUBLICATION_READS};
+    let into = PublishTarget::Document(pdoc());
+    let none = PublishDeposits::default();
+    // (runs, places): the term beside the walk, the bound and the check.
+    let priced = |runs: u32, places: u32| -> (usize, usize, usize, u64) {
+        let world = fragmented_family(runs);
+        let (the_shot, in_doc1, _) = parts_of_the_family(places);
+        let k = kernel_over(world.clone());
+        let s = k.snapshot();
+        let price = price_publication_reads(s.world(), P1, &ALL_VISIBLE, &into, &the_shot, &in_doc1, &[], &none, &mut |_| {});
+        let walk = s.world().m5().content_run_count(&doc1()) + places as usize;
+        let bound = s.world().m5().substitution_steps(&doc1(), places as usize, places as usize);
+        assert_eq!(price.fence, places as usize);
+        if runs == 65_536 {
+            assert!(walk + price.fence > MAX_PUBLICATION_READS && !price.over_budget(), "the longest draft's word: past the budget by its walk, inside it at its place: {price:?}");
+            writer(&k).publication(P1, &into, &the_shot, &in_doc1, &[], &none).expect("the publication lands");
+        }
+        (price.rewindow, walk, bound, rewindow_check_steps(&world, &the_shot, &in_doc1))
+    };
+    let word: Vec<(usize, usize, usize, u64)> = [1u32, 4_096, 65_536].into_iter().map(|runs| priced(runs, 1)).collect();
+    assert_eq!(word.iter().map(|(term, walk, bound, _)| (*term, *walk, *bound)).collect::<Vec<_>>(), [(2, 2, 379), (431, 4_097, 431), (457, 65_537, 457)], "one typed word: the term, the walk, the places' bound");
+    assert_eq!((word[2].0 - word[1].0, word[2].2 - word[0].2), (26, 3 * 26), "sixteen times the runs: one level of the tree, twenty-six steps; from one run to 65,536, three levels");
+    assert!(word[1].3 <= word[1].0 as u64 && word[2].3 <= word[2].0 as u64, "the check's own steps, {} and {}, inside the term", word[1].3, word[2].3);
+    // The walk of the one-run draft is under what its check counts: the
+    // term there is the walk, as it was, and no bound.
+    assert!(word[0].3 > word[0].1 as u64 && word[0].0 == word[0].1, "one run: {} steps counted against a walk of {}", word[0].3, word[0].1);
+    for (runs, places) in [(4_167u32, 16u32), (4_167, 1_613), (4_096, 4_096), (21_845, 21_845)] {
+        let (term, walk, bound, check) = priced(runs, places);
+        assert_eq!(term, walk.min(bound), "{runs} runs, {places} places: the lesser of the walk and the places' bound");
+        assert!(term <= walk, "{runs} runs, {places} places: never above the walk");
+        assert!(check <= bound as u64, "{runs} runs, {places} places: the check's {check} steps inside the places' bound {bound}");
+        if walk as u64 >= check {
+            assert!(term as u64 >= check, "{runs} runs, {places} places: the walk holds the check's {check} steps, and so does the term {term}");
+        } else {
+            assert_eq!(term, walk, "{runs} runs, {places} places: the walk, {walk}, is under the check's {check} steps, and the term is the walk");
+        }
+    }
+    assert_eq!(priced(4_167, 16).0, 4_162, "sixteen places in 4,167 runs: the places' bound, under the walk of 4,183");
+    assert_eq!(priced(4_167, 1_613).0, 5_780, "1,613 places in 4,167 runs: the walk");
+    assert_eq!(priced(21_845, 21_845).0, 43_690, "a place a run: the walk, twice the runs");
+}
+
+/// THE RE-WINDOW's TERM READS NOTHING OF A DRAFT THE CLASS DOES NOT ADMIT.
+/// One word re-windowed in a draft of 65,536 runs: a caller whose class
+/// admits the draft is charged its place, the tree's levels in it; one
+/// whose class does not is charged the piece alone, the figure it is
+/// charged where the draft holds one run.
+#[test]
+fn the_re_windows_term_is_the_pieces_alone_for_a_draft_the_class_does_not_admit() {
+    use skep_links::price_publication_reads;
+    let into = PublishTarget::Document(pdoc());
+    let none = PublishDeposits::default();
+    let all_but_doc1: &Visibility<'_, World> = &|_, doc| *doc != doc1();
+    let (the_shot, in_doc1, _) = parts_of_the_family(1);
+    let term = |runs: u32, readable: &Visibility<'_, World>| price_publication_reads(&fragmented_family(runs), P1, readable, &into, &the_shot, &in_doc1, &[], &none, &mut |_| {}).rewindow;
+    assert_eq!((term(65_536, &ALL_VISIBLE), term(1, &ALL_VISIBLE)), (457, 2), "admitted: the long draft's place, the short one's walk");
+    assert_eq!((term(65_536, all_but_doc1), term(1, all_but_doc1)), (1, 1), "not admitted: the one piece, whatever the draft holds");
 }
 
 /// THE RE-WINDOW's SHARE OF THE PRICE IS AT OR ABOVE WHAT IT STAGES. On a

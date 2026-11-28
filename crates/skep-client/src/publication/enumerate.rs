@@ -52,7 +52,12 @@
 //! record read once; each stretch a twin names is STRAY: the request
 //! re-composes it by reference onto the published words the record's `to`
 //! names (`landed`'s cut), and those words join the words any answer can
-//! publish; (5) `find_links_v` — ONE read over the region as one array;
+//! publish; (5) `find_links_v` — the links on the region, read as ONE
+//! region array where a board answers that — the region within the runs
+//! one region read resolves and the spans one frame carries — and else in
+//! PARTS the draft's image cuts it into ([`region_parts`]), one
+//! `find_links_v` a part, one after another, their answers joined into the
+//! answer one read gives, each address once in address order;
 //! (6) `links` — each answered address read for its HOME off the address
 //! and kept where the home's account is
 //! the person's EXACTLY, never nested under theirs, and never a home in
@@ -1395,6 +1400,168 @@ pub(crate) fn merged(mut spans: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
     out
 }
 
+/// What one part of a region read may hold.
+///
+/// A part is one `find_links_v` frame: `runs` bounds the runs its spans
+/// resolve, as the board counts them, and `spans` the spans its `region`
+/// array carries. Each is held on its own: neither is read off the other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RegionBound {
+    /// The most runs a part's spans may resolve.
+    pub runs: usize,
+    /// The most spans a part's frame may carry.
+    pub spans: usize,
+}
+
+impl RegionBound {
+    /// The bound a board answers under: its run budget and the wire's cap.
+    ///
+    /// The runs are the board's own number for a region read, `2^12`
+    /// (wire.md §Rejection codes, `image_too_large`), held here as the
+    /// client's one copy of it (`board::answers`' `MAX_IMAGE_RUNS`) and
+    /// never derived again; the spans are [`MAX_WIRE_LIST`].
+    pub const BOARD: RegionBound = RegionBound { runs: answers::MAX_IMAGE_RUNS, spans: MAX_WIRE_LIST };
+}
+
+/// Cuts `region`, V-spans of a draft, into the parts a board answers.
+///
+/// `image` is the draft's image as the caller holds it — every run with
+/// the V-ordinal it stands at, in V-order — and `region` the spans to read,
+/// ascending and apart, as `merged` leaves them. Each part is the spans of
+/// one `find_links_v` frame.
+///
+/// **The count is the board's.** A region read is refused once its spans
+/// resolve more runs than the board's budget, counted over the runs of the
+/// draft each span reaches, a run cut by a span's end counting one and a
+/// run two spans reach counting twice (wire.md §Rejection codes,
+/// `image_too_large`). The image holds those runs, so the count is made
+/// here: one for each run a span reaches. A span the image holds no run of
+/// counts none and is carried all the same.
+///
+/// **The cut.** The spans are taken in order and a part is filled until the
+/// next run would pass `bound.runs` or the next span `bound.spans`. A span
+/// is cut only where a run of the image ends, so a part resolves the runs
+/// it was counted, each whole or as the span cuts it. The parts cover the
+/// region exactly: every position of every span lies in one part, and no
+/// part holds a position outside it. A span of no position is in no part,
+/// and a bound of zero is read as one.
+///
+/// **How many.** At most `⌈r ÷ bound.runs⌉ + ⌈s ÷ bound.spans⌉ − 1` parts
+/// for a region of `s` spans resolving `r` runs, one or more of each: a
+/// part is closed with its runs at the bound, or with its spans at the
+/// bound where the next span opens. A whole draft, one span, is
+/// `⌈r ÷ bound.runs⌉` parts.
+///
+/// **Why the parts' answers are the one read's.** A link is answered where
+/// one of its ends holds an address the region's positions resolve to
+/// (wire.md §Link discovery reads), each position by itself: what a
+/// position resolves to does not turn on what is asked beside it. The
+/// parts' positions are the region's, each once, so a link touches the
+/// region exactly where it touches a part — and where it touches two it is
+/// answered by both, and kept once where the answers are joined (`joined`).
+///
+/// It reads no board. Its cost is a search of the image for each span and
+/// a step for each run the region reaches.
+pub fn region_parts(image: &[IRun], region: &[(u64, u64)], bound: RegionBound) -> Vec<Vec<(u64, u64)>> {
+    let (most_runs, most_spans) = (bound.runs.max(1), bound.spans.max(1));
+    let mut parts: Vec<Vec<(u64, u64)>> = Vec::new();
+    let mut part: Vec<(u64, u64)> = Vec::new();
+    // The runs the part being filled resolves so far.
+    let mut resolved = 0usize;
+    for &(from, width) in region {
+        let reach = from.saturating_add(width);
+        if reach == from {
+            continue;
+        }
+        let first = image.partition_point(|run| run.ordinal.saturating_add(run.width) <= from);
+        let mut held = image[first..].iter().take_while(|run| run.ordinal < reach).filter(|run| run.width > 0).peekable();
+        let each = usize::from(held.peek().is_some());
+        // Where the stretch of this span in the part being filled began,
+        // and the first position of the span no part holds yet.
+        let (mut began, mut at) = (None, from);
+        loop {
+            // A piece ends where its run does; the last piece of the span,
+            // and a span the image holds no run of, at the span's end.
+            let end = match (held.next(), held.peek()) {
+                (Some(run), Some(_)) => run.ordinal.saturating_add(run.width).clamp(at, reach),
+                (Some(_), None) | (None, _) => reach,
+            };
+            let room = resolved + each <= most_runs && (began.is_some() || part.len() < most_spans);
+            if !room {
+                if let Some(began) = began.take().filter(|began| at > *began) {
+                    part.push((began, at - began));
+                }
+                parts.push(std::mem::take(&mut part));
+                resolved = 0;
+            }
+            began.get_or_insert(at);
+            resolved += each;
+            at = end;
+            if end == reach {
+                break;
+            }
+        }
+        if let Some(began) = began {
+            part.push((began, reach - began));
+        }
+    }
+    if !part.is_empty() {
+        parts.push(part);
+    }
+    parts
+}
+
+/// Compares two addresses in their dotted spelling, in address order.
+///
+/// Address order is the order of the components as numbers, an address
+/// before every address it is a prefix of: the order a board answers a
+/// discovery's addresses in (wire.md §Link discovery reads). A component is
+/// compared by its digits' count and then its digits, which is its number's
+/// order in the wire's one spelling of a natural, whatever its size; texts
+/// compare equal only where they are one text.
+fn address_order(left: &str, right: &str) -> std::cmp::Ordering {
+    let (mut left, mut right) = (left.split('.'), right.split('.'));
+    loop {
+        match (left.next(), right.next()) {
+            (None, None) => return std::cmp::Ordering::Equal,
+            (None, Some(_)) => return std::cmp::Ordering::Less,
+            (Some(_), None) => return std::cmp::Ordering::Greater,
+            (Some(l), Some(r)) => match l.len().cmp(&r.len()).then_with(|| l.cmp(r)) {
+                std::cmp::Ordering::Equal => {}
+                apart => return apart,
+            },
+        }
+    }
+}
+
+/// Joins the answers of a region's parts into the one read's answer.
+///
+/// Every address the parts answered, each once, in ascending address order
+/// — the order one `find_links_v` answers in. A link whose ends lie in two
+/// parts is answered by both and stands once here.
+pub(crate) fn joined(answers: Vec<Vec<String>>) -> Vec<String> {
+    let mut all: Vec<String> = answers.into_iter().flatten().collect();
+    all.sort_by(|left, right| address_order(left, right));
+    all.dedup();
+    all
+}
+
+/// Reads the links whose ends touch `region` of `draft`, in parts.
+///
+/// It is the region read of the enumeration and of the panel, under a door
+/// of its own: `image` the draft's image as the caller holds it, `region`
+/// its V-spans to read, `bound` what one part may hold —
+/// [`RegionBound::BOARD`] at a board. The answer is `Door::region_addrs`'s.
+///
+/// # Errors
+///
+/// The reads' faults, as [`enumerate`]'s.
+pub fn region_links(p: &Publisher<'_>, draft: &Address, image: &[IRun], region: &[(u64, u64)], bound: RegionBound) -> Result<Vec<String>, Fault> {
+    let door = Door::new(p.board, p.token);
+    door.step("find_links_v");
+    door.region_addrs(&draft.to_string(), image, region, bound)
+}
+
 /// Returns `run` cut around `atoms`, the I-ordinals of its positions whose
 /// atom is a merge record, ascending: the pieces between them, in order.
 fn cut(run: &Run, atoms: &[u64]) -> Vec<Run> {
@@ -1692,7 +1859,7 @@ pub(crate) fn enumerate_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs
     let publishable = publishable_of(carried_runs, &stray, &windows);
 
     door.step("find_links_v");
-    let addrs = if region.is_empty() { Vec::new() } else { door.addrs(&d, &frames::find_links_v(&d, &region))? };
+    let addrs = door.region_addrs(&d, &image, &region, RegionBound::BOARD)?;
 
     door.step("links");
     let mut candidates: Vec<Candidate> = Vec::new();

@@ -47,8 +47,8 @@ use crate::origin::Origin;
 use crate::sign::Signer;
 
 use super::base::Base as DraftBase;
-use super::enumerate::{disjoint_places, place_selection, RecordWalk};
-use super::panel::{region_reads, Destination};
+use super::enumerate::{disjoint_places, joined, merged, place_selection, RecordWalk};
+use super::panel::Destination;
 use super::request::{Confirmed, Inert, OwnedRow, Piece};
 use super::send::{AckVia, OwnFault, Refusal, Sent};
 use super::*;
@@ -410,6 +410,19 @@ impl World {
         out
     }
 
+    /// Returns how many runs `region` resolves in `doc`, as the board counts
+    /// them: for each span, the runs of the arrangement it reaches.
+    fn region_runs(&self, doc: &str, region: &[(u64, u64)]) -> usize {
+        let image = Self::coalesce(Self::expand(&self.arrangement(doc).unwrap_or_default()));
+        let mut at = 1u64;
+        let mut reaches: Vec<(u64, u64)> = Vec::with_capacity(image.len());
+        for r in &image {
+            reaches.push((at, at + r.width));
+            at += r.width;
+        }
+        region.iter().map(|&(from, width)| reaches.iter().filter(|(lo, hi)| *lo < from + width && from < *hi).count()).sum()
+    }
+
     fn touches_addresses(l: &LinkRow, addrs: &BTreeSet<String>, doc: &str) -> bool {
         l.from.iter().chain(&l.to).any(|s| {
             let covered = addresses(s);
@@ -461,7 +474,7 @@ impl World {
     /// another form answers `None`.
     fn member_end(end: &Value, runs: &[Run]) -> Option<Vec<ISpan>> {
         let spans: Vec<(u64, u64)> = end["member"].as_array()?.iter().map(|x| (x["ordinal"].as_str().unwrap().parse().unwrap(), x["width"].as_str().unwrap().parse().unwrap())).collect();
-        Some(resolve_member_spans(runs, &spans).expect("inside the placed positions"))
+        Some(MemberImage::of(runs).resolve_spans(&spans).expect("inside the placed positions"))
     }
 
     /// Returns whether a `links` entry's member-position end holds new words.
@@ -613,6 +626,17 @@ impl World {
                 }
                 let doc = frame["d"].as_str().unwrap().to_string();
                 let region: Vec<(u64, u64)> = frame["region"].as_array().unwrap().iter().map(span_of).collect();
+                // The board's two refusals of a region: its array past the
+                // wire's list cap, at the parse, and its spans resolving
+                // more runs than the run budget, a run a span clips one
+                // run and a run two spans reach two.
+                if region.len() > MAX_WIRE_LIST {
+                    let detail = format!("field 'region': array has {} elements, past the {MAX_WIRE_LIST}-element wire cap", region.len());
+                    return Ok(rejected("malformed", json!({"disposition": "permanent", "op": "unparseable", "detail": detail})));
+                }
+                if self.region_runs(&doc, &region) > self.image_cap {
+                    return Ok(rejected("image_too_large", json!({"disposition": "permanent"})));
+                }
                 let addrs = self.addresses_at(&doc, &region);
                 let hits: Vec<String> = self.links.iter().filter(|l| !l.retracted && self.readable(&l.home) && Self::touches_addresses(l, &addrs, &doc)).map(|l| l.addr.clone()).collect();
                 Ok(reply(200, json!({"resp": "addrs", "as_of": position, "addrs": hits})))
@@ -1074,7 +1098,7 @@ impl World {
                     .collect();
             }
             let spans: Vec<(u64, u64)> = end["member"].as_array().unwrap().iter().map(|x| (x["ordinal"].as_str().unwrap().parse().unwrap(), x["width"].as_str().unwrap().parse().unwrap())).collect();
-            resolve_member_spans(&fresh_runs, &spans).expect("inside the placed positions").iter().map(|s| (format!("{}.{}", s.chain, s.first), format!("{}{}", "0.".repeat(s.chain.split('.').count()), s.width))).collect()
+            MemberImage::of(&fresh_runs).resolve_spans(&spans).expect("inside the placed positions").iter().map(|s| (format!("{}.{}", s.chain, s.first), format!("{}{}", "0.".repeat(s.chain.split('.').count()), s.width))).collect()
         };
         for entry in &entries {
             let home = match entry["home"].as_str().unwrap() {
@@ -6265,17 +6289,225 @@ fn no_frame_at_the_mint_form_or_with_no_re_inserted_words() {
     }
 }
 
-/// Checks that a region past the wire's list cap is read in chunks of it.
+/// An image of `runs` runs, each `width` positions wide, no two I-adjacent.
+fn image_of(runs: u64, width: u64) -> Vec<IRun> {
+    (0..runs).map(|k| IRun { prefix: format!("{D}.0.1"), first: 1 + 2 * width * k, width, ordinal: 1 + width * k }).collect()
+}
+
+/// Returns how many runs of `image` the spans of `part` reach, as a board
+/// counts a region: a run a span clips one, a run two spans reach two.
 ///
-/// Its spans are merged where adjacent first.
+/// The count is made the long way, every run asked of every span, so it
+/// shares nothing with the cut it judges.
+fn resolved_by(image: &[IRun], part: &[(u64, u64)]) -> usize {
+    part.iter().map(|&(from, width)| image.iter().filter(|run| run.ordinal < from + width && from < run.ordinal + run.width).count()).sum()
+}
+
+/// Holds one cut of `region` to what `region_parts` promises of it.
+///
+/// Every part is within the bound's runs and spans, the parts hold the
+/// region's positions exactly and in order, a span is cut only where a run
+/// of the image ends, and the parts number no more than the card's bound.
+fn check_the_cut(case: &str, image: &[IRun], region: &[(u64, u64)], bound: RegionBound) -> Vec<Vec<(u64, u64)>> {
+    let parts = region_parts(image, region, bound);
+    let run_ends: BTreeSet<u64> = image.iter().map(|run| run.ordinal + run.width).collect();
+    let span_ends: BTreeSet<u64> = region.iter().map(|(from, width)| from + width).collect();
+    for (k, part) in parts.iter().enumerate() {
+        assert!(!part.is_empty() && part.len() <= bound.spans, "{case}: part {k} carries {} spans, the bound {}", part.len(), bound.spans);
+        let resolved = if image.len() * part.len() <= 1 << 22 { resolved_by(image, part) } else { part.iter().map(|&(from, width)| image.partition_point(|run| run.ordinal < from + width) - image.partition_point(|run| run.ordinal + run.width <= from)).sum() };
+        assert!(resolved <= bound.runs, "{case}: part {k} resolves {resolved} runs, the bound {}", bound.runs);
+        assert!(part.iter().all(|(_, width)| *width > 0), "{case}: part {k} holds a span of no position");
+        // A part ends inside a span only where a run of the image ends.
+        let (last_from, last_width) = part[part.len() - 1];
+        let end = last_from + last_width;
+        assert!(span_ends.contains(&end) || run_ends.contains(&end), "{case}: part {k} ends at {end}, inside a run");
+    }
+    let held: Vec<(u64, u64)> = parts.iter().flatten().copied().collect();
+    assert!(held.windows(2).all(|pair| pair[0].0 + pair[0].1 <= pair[1].0), "{case}: the parts' spans ascend and hold no position twice");
+    assert_eq!(merged(held.clone()), merged(region.to_vec()), "{case}: the parts hold the region's positions and no other");
+    assert_eq!(held.iter().map(|(_, width)| width).sum::<u64>(), region.iter().map(|(_, width)| width).sum::<u64>(), "{case}: each position once");
+    let (r, s) = (resolved_total(image, region), region.len());
+    let most = if s == 0 { 0 } else { r.div_ceil(bound.runs).max(1) + s.div_ceil(bound.spans) - 1 };
+    assert!(parts.len() <= most, "{case}: {} parts, the card's bound {most} ({r} runs, {s} spans)", parts.len());
+    parts
+}
+
+/// Returns how many runs `region` resolves over `image`, by a search a span.
+fn resolved_total(image: &[IRun], region: &[(u64, u64)]) -> usize {
+    region.iter().map(|&(from, width)| image.partition_point(|run| run.ordinal < from + width) - image.partition_point(|run| run.ordinal + run.width <= from)).sum()
+}
+
+/// THE CUT. A region is cut into parts a board answers: over images of 1,
+/// 4,096, 4,097 and 65,536 runs, and regions of one span, of many adjacent
+/// spans and of more than 4,096 scattered spans deep in the longest draft,
+/// every part resolves at most the bound's runs and carries at most the
+/// bound's spans, the parts hold the region exactly, and they number no
+/// more than the card states — at the board's bound, and at bounds where
+/// the runs and the spans bind apart.
 #[test]
-fn a_region_past_the_wire_list_cap_is_read_in_chunks_of_it() {
-    let cap = MAX_WIRE_LIST as u64;
-    let widths = |places: Vec<(u64, u64)>| -> Vec<usize> { region_reads(D, places).iter().map(|f| f["region"].as_array().unwrap().len()).collect() };
-    assert_eq!(widths((0..=cap).map(|k| (1 + 2 * k, 1)).collect()), [MAX_WIRE_LIST, 1], "one span past the cap is a second read");
-    assert_eq!(widths((0..cap).map(|k| (1 + 2 * k, 1)).collect()), [MAX_WIRE_LIST], "at the cap, one");
-    assert_eq!(widths((0..=cap).map(|k| (1 + k, 1)).collect()), [1], "adjacent spans are one");
-    assert!(widths(Vec::new()).is_empty(), "no span, no read");
+fn a_region_is_cut_into_parts_within_the_runs_and_the_spans_a_board_answers() {
+    let board = RegionBound::BOARD;
+    assert_eq!((board.runs, board.spans), (1 << 12, MAX_WIRE_LIST), "the board's two numbers");
+    let budget = board.runs as u64;
+    for runs in [1u64, budget, budget + 1, 1 << 16] {
+        let image = image_of(runs, 3);
+        let extent = 3 * runs;
+        // The whole draft: one span, a part for every budget of runs.
+        let whole = check_the_cut(&format!("{runs} runs, whole"), &image, &[(1, extent)], board);
+        assert_eq!(whole.len() as u64, runs.div_ceil(budget), "{runs} runs: ⌈runs ÷ budget⌉ parts of the whole draft");
+        if runs <= budget {
+            assert_eq!(whole, [vec![(1, extent)]], "{runs} runs: within the budget the region is its own one part");
+        } else {
+            assert_eq!(whole[0], [(1, 3 * budget)], "{runs} runs: the first part ends where its last run does");
+        }
+        // Many adjacent spans, two runs each: every span a span of its part.
+        let adjacent: Vec<(u64, u64)> = (0..runs / 2).map(|k| (1 + 6 * k, 6)).collect();
+        let parts = check_the_cut(&format!("{runs} runs, adjacent"), &image, &adjacent, board);
+        assert_eq!(parts.len() as u64, (runs / 2 * 2).div_ceil(budget), "{runs} runs: the adjacent spans' runs, a budget a part");
+        // A span opening and closing inside runs: the clipped runs count.
+        if runs > 1 {
+            check_the_cut(&format!("{runs} runs, clipped"), &image, &[(2, extent - 2)], board);
+        }
+    }
+    // More than 4,096 scattered spans deep in a 65,536-run draft: one
+    // position of every sixth run, from the 20,000th run on.
+    let image = image_of(1 << 16, 3);
+    let scattered: Vec<(u64, u64)> = (0..5_000u64).map(|k| (3 * (20_000 + 6 * k) + 2, 1)).collect();
+    let parts = check_the_cut("scattered", &image, &scattered, board);
+    assert_eq!(parts.iter().map(Vec::len).collect::<Vec<_>>(), [MAX_WIRE_LIST, 5_000 - MAX_WIRE_LIST], "a span resolves a run, so the two bounds are met together");
+    // The spans bound on its own, where the runs do not bind: every part of
+    // the scattered region is held to the spans one frame carries.
+    let roomy = RegionBound { runs: 1 << 16, spans: MAX_WIRE_LIST };
+    let parts = check_the_cut("scattered, roomy runs", &image, &scattered, roomy);
+    assert_eq!(parts.iter().map(Vec::len).collect::<Vec<_>>(), [MAX_WIRE_LIST, 5_000 - MAX_WIRE_LIST], "the spans' cap cuts where the runs' does not");
+    // And at the board's own bound, over spans the image holds no run of:
+    // they resolve no run, and are still a frame's spans.
+    let past: Vec<(u64, u64)> = (0..5_000u64).map(|k| (3 * (1 << 16) + 10 + 2 * k, 1)).collect();
+    let parts = check_the_cut("past the image", &image, &past, board);
+    assert_eq!(parts.iter().map(Vec::len).collect::<Vec<_>>(), [MAX_WIRE_LIST, 5_000 - MAX_WIRE_LIST], "spans no run counts for are capped as spans");
+    // Small bounds, where a span is cut many times and both bounds bind.
+    let image = image_of(40, 5);
+    for bound in [RegionBound { runs: 1, spans: 1 }, RegionBound { runs: 3, spans: 2 }, RegionBound { runs: 7, spans: 3 }, RegionBound { runs: 64, spans: 2 }] {
+        for region in [vec![(1, 200)], vec![(3, 11), (20, 1), (22, 40), (90, 2), (93, 100)], (0..40).map(|k| (5 * k + 2, 2)).collect(), vec![(198, 30)], vec![(500, 4), (600, 1)]] {
+            check_the_cut(&format!("{bound:?} over {region:?}"), &image, &region, bound);
+        }
+    }
+    let cut = region_parts(&image, &[(3, 11)], RegionBound { runs: 2, spans: 9 });
+    assert_eq!(cut, [vec![(3, 8)], vec![(11, 3)]], "runs 1–2 clipped at 3, then run 3 to the span's end: cut where run 2 ends");
+    assert!(region_parts(&image, &[], board).is_empty() && region_parts(&image, &[(7, 0)], board).is_empty(), "no position, no part");
+    assert_eq!(region_parts(&[], &[(1, 9)], board), [vec![(1, 9)]], "no image: the span is one part, resolving nothing");
+}
+
+/// THE JOIN. The parts' answers are one answer: every address once, in
+/// address order — a component a number, never its text, and an address
+/// before the addresses under it — whichever part answered it.
+#[test]
+fn the_parts_answers_join_into_each_address_once_in_address_order() {
+    let text = |list: &[&str]| -> Vec<String> { list.iter().map(ToString::to_string).collect() };
+    let first = text(&["1.0.1.0.67.0.2.2", "1.0.1.0.67.0.2.9", "1.0.1.0.67.0.2.10", "1.0.1.0.68.0.2.1"]);
+    let second = text(&["1.0.1.0.67.0.2.9", "1.0.1.0.67.0.2.100", "1.0.1.0.68.0.2.1", "1.0.1.0.68.1.0.2.1"]);
+    let third = text(&["1.0.1.0.9.0.2.4", "1.0.1.0.67.0.2.10", "18446744073709551616.0.1.0.1.0.2.1"]);
+    assert_eq!(
+        joined(vec![first.clone(), second, third, Vec::new()]),
+        text(&["1.0.1.0.9.0.2.4", "1.0.1.0.67.0.2.2", "1.0.1.0.67.0.2.9", "1.0.1.0.67.0.2.10", "1.0.1.0.67.0.2.100", "1.0.1.0.68.0.2.1", "1.0.1.0.68.1.0.2.1", "18446744073709551616.0.1.0.1.0.2.1"]),
+    );
+    assert_eq!(joined(vec![first.clone()]), first, "one answer in order is itself");
+    assert!(joined(Vec::new()).is_empty());
+}
+
+/// THE PARTS ARE THE ONE READ, at the scripted board. A draft of sixty runs
+/// with links of the person's on many of them — one whose ends lie in two
+/// parts, one on the last run alone, one of another account's — read as one
+/// region and read in parts under bounds that cut it many ways: the joined
+/// answer is the one read's, address for address, a frame a part.
+#[test]
+fn a_region_read_in_parts_answers_what_one_read_answers() {
+    let (mut world, _) = World::base();
+    let runs = 60u64;
+    // Sixty one-word runs of `D`, no two I-adjacent, after the fixture's own.
+    let first_ordinal = 1 + world.docs[D].runs.iter().map(|r| r.width).sum::<u64>();
+    for k in 0..runs {
+        world.text(D, 2_000 + 2 * k, "w");
+        world.docs.get_mut(D).unwrap().runs.push(run(D, 2_000 + 2 * k, 1));
+    }
+    let word = |k: u64| ispan(D, 2_000 + 2 * k, 1);
+    let straddler = world.typed(N, vec![word(3)], vec![word(41)], T_CITATION);
+    let last = world.typed(N, vec![word(runs - 1)], vec![], T_CITATION);
+    for k in (0..runs).step_by(7) {
+        world.typed(S, vec![word(k)], vec![], T_CITATION);
+    }
+    let unread = world.typed(OTHER, vec![word(5)], vec![], T_CITATION);
+    let (dialer, board, signer) = open(world);
+    let tok = token();
+    let p = publisher(&board, &tok, &signer);
+    let door = Door::new(p.board, p.token);
+    let image = door.image(D, 1, first_ordinal + runs - 1).unwrap();
+    let region = vec![(first_ordinal, runs)];
+    let one = door.addrs(D, &frames::find_links_v(D, &region)).unwrap();
+    assert!(one.contains(&straddler) && one.contains(&last) && !one.contains(&unread), "the premise: {one:?}");
+    let in_address_order = joined(vec![one.clone()]);
+    for bound in [RegionBound { runs: 1, spans: 1 }, RegionBound { runs: 7, spans: 4 }, RegionBound { runs: 16, spans: 2 }, RegionBound { runs: 59, spans: 9 }] {
+        dialer.clear();
+        let parts = region_parts(&image, &region, bound);
+        let read = door.region_addrs(D, &image, &region, bound).unwrap();
+        assert_eq!(read, in_address_order, "{bound:?}: the parts' answer is the one read's, each address once");
+        assert_eq!(dialer.frames("find_links_v").len(), parts.len(), "{bound:?}: a frame a part");
+        assert!(parts.len() > 1, "{bound:?}: the region falls in several parts");
+    }
+    // A scattered region: every third word, the straddler's two among them.
+    let scattered: Vec<(u64, u64)> = (0..runs).step_by(3).map(|k| (first_ordinal + k, 1)).chain([(first_ordinal + 41, 1)]).collect();
+    let scattered = merged(scattered);
+    let one = joined(vec![door.addrs(D, &frames::find_links_v(D, &scattered)).unwrap()]);
+    let read = door.region_addrs(D, &image, &scattered, RegionBound { runs: 4, spans: 3 }).unwrap();
+    assert_eq!(read, one, "a region of many spans, in parts of three");
+    // One part: the one frame over the region's own spans, its answer as
+    // the board served it.
+    dialer.clear();
+    let whole = door.region_addrs(D, &image, &region, RegionBound::BOARD).unwrap();
+    assert_eq!(dialer.frames("find_links_v"), [frames::find_links_v(D, &region)], "within the bound: one frame, the region as it stands");
+    assert_eq!(whole, door.addrs(D, &frames::find_links_v(D, &region)).unwrap());
+    dialer.clear();
+    assert!(door.region_addrs(D, &image, &[], RegionBound::BOARD).unwrap().is_empty() && dialer.ops().is_empty(), "no span: nothing sent");
+}
+
+/// THE OPEN PAST THE BUDGET, at the scripted board, which refuses a region
+/// read past 4,096 runs as a board does: a draft of 4,097 runs of its own
+/// is enumerated in two region reads and its panel counts the edition's
+/// links on its words, one on the last run among them; one frame over the
+/// same region is refused `image_too_large`.
+#[test]
+fn a_draft_past_the_run_budget_is_enumerated_and_its_panel_read_in_parts() {
+    let (mut world, _) = World::base();
+    let runs = RegionBound::BOARD.runs as u64 + 1;
+    world.docs.get_mut(D).unwrap().runs.clear();
+    for k in 0..runs {
+        world.text(D, 5_000 + 2 * k, "w");
+        world.docs.get_mut(D).unwrap().runs.push(run(D, 5_000 + 2 * k, 1));
+    }
+    let word = |k: u64| ispan(D, 5_000 + 2 * k, 1);
+    let straddler = world.typed(N, vec![word(0)], vec![word(runs - 1)], T_CITATION);
+    let on_the_last = world.typed(N, vec![word(runs - 1)], vec![], T_CITATION);
+    world.typed(&format!("{E}.1"), vec![word(runs - 1)], vec![], T_CITATION);
+    world.typed(&format!("{E}.1"), vec![word(2)], vec![word(runs - 2)], T_CITATION);
+    let selection: Vec<Run> = (0..runs).map(|k| run(D, 5_000 + 2 * k, 1)).collect();
+    let selected = Inputs { selection, ..inputs() };
+    let (dialer, board, signer) = open(world);
+    let tok = token();
+    let p = publisher(&board, &tok, &signer);
+    let e = enumerate(&p, &selected).unwrap();
+    assert_eq!(e.region, [(1, runs)], "the premise: one span holding every run");
+    let find: Vec<usize> = dialer.frames("find_links_v").iter().map(|f| f["region"].as_array().unwrap().len()).collect();
+    assert_eq!((find, e.frames.iter().find(|(step, _)| *step == "find_links_v")), (vec![1, 1], Some(&("find_links_v", 2))), "two parts, a span each");
+    let offered: BTreeSet<String> = e.candidates.iter().map(|c| c.link.to_string()).collect();
+    assert!(offered.contains(&straddler) && offered.contains(&on_the_last), "a link on the last run, and one in both parts: {offered:?}");
+    assert_eq!(e.candidates.iter().filter(|c| c.link.to_string() == straddler).count(), 1, "the link both parts answer is one candidate");
+    dialer.clear();
+    let pn = panel(&p, &selected, &e).unwrap();
+    assert_eq!(pn.edition_links, 2, "the edition's two links on the re-inserted words, the one two parts answer once");
+    assert_eq!(dialer.frames("find_links_v").len(), 2, "the panel's read in the same two parts");
+    let door = Door::new(p.board, p.token);
+    let refused = door.addrs(D, &frames::find_links_v(D, &e.region)).unwrap_err();
+    assert!(matches!(&refused, Fault::Halt(crate::halt::Halt::Refused(r)) if r.code == "image_too_large"), "one frame over the region is the board's refusal: {refused:?}");
 }
 
 /// The door images a long document whole, a page a frame and no frame
@@ -6544,4 +6776,190 @@ fn a_one_word_publication_of_a_draft_of_5_000_runs_sends_one_run_and_one_stretch
     assert_eq!(member.runs, whole, "the member is the whole arrangement");
     let copy = dialer.world().links.iter().find(|l| l.home == ack.member.to_string() && l.ty.first().is_some_and(|ty| ty.0 == T_STRONG)).expect("the mark's copy").to.clone();
     assert_eq!(copy, vec![ispan(E, fresh.i_start, 1)], "stored on the word the draft's became");
+}
+
+/// The two reads of a member's positions as they were first spelled, each
+/// asked of the runs afresh and counted: the oracle the prepared image
+/// ([`MemberImage`]) is held to, answer for answer.
+///
+/// A step is a run looked at: once for each run a piece or a span is
+/// tested against, and once for each run holding a piece that a cut of it
+/// is tested against.
+mod first_spelling {
+    use super::{positions_of, ISpan, Run};
+
+    /// The canonical member-position spelling of `pieces` over `runs`.
+    pub(super) fn canonical_member_spans(runs: &[Run], pieces: &[ISpan], steps: &mut impl FnMut(u64)) -> Option<Vec<(u64, u64)>> {
+        let positions = positions_of(runs);
+        let chains: Vec<String> = runs.iter().map(Run::chain).collect();
+        let mut out: Vec<(u64, u64)> = Vec::new();
+        for piece in pieces {
+            let reach = piece.reach();
+            steps(runs.len() as u64);
+            let holding: Vec<(usize, &Run)> = runs.iter().enumerate().filter(|(k, r)| chains[*k] == piece.chain && r.i_start < reach && r.reach() > piece.first).collect();
+            let mut cuts = std::collections::BTreeSet::from([piece.first, reach]);
+            for (_, r) in &holding {
+                for c in [r.i_start, r.reach()] {
+                    if c > piece.first && c < reach {
+                        cuts.insert(c);
+                    }
+                }
+            }
+            let cuts: Vec<u64> = cuts.into_iter().collect();
+            for pair in cuts.windows(2) {
+                let (x, y) = (pair[0], pair[1]);
+                steps(holding.len() as u64);
+                let best = holding.iter().filter(|(_, r)| r.i_start <= x && x < r.reach()).min_by_key(|(k, r)| positions[*k] + (x - r.i_start))?;
+                let ordinal = positions[best.0] + (x - best.1.i_start);
+                match out.last_mut() {
+                    Some(last) if last.0 + last.1 == ordinal => last.1 += y - x,
+                    _ => out.push((ordinal, y - x)),
+                }
+            }
+        }
+        Some(out)
+    }
+
+    /// The I-spans the member holds at `spans`, I-adjacent pieces merged.
+    pub(super) fn resolve_member_spans(runs: &[Run], spans: &[(u64, u64)], steps: &mut impl FnMut(u64)) -> Option<Vec<ISpan>> {
+        let positions = positions_of(runs);
+        let placed: u64 = runs.iter().map(|r| r.width).sum();
+        let mut pieces: Vec<ISpan> = Vec::new();
+        for &(ordinal, width) in spans {
+            if ordinal == 0 || width == 0 || ordinal.checked_add(width)? - 1 > placed {
+                return None;
+            }
+            let reach = ordinal + width;
+            steps(runs.len() as u64);
+            for (k, r) in runs.iter().enumerate() {
+                let (p, p_reach) = (positions[k], positions[k] + r.width);
+                let (lo, hi) = (ordinal.max(p), reach.min(p_reach));
+                if lo >= hi {
+                    continue;
+                }
+                let piece = ISpan { chain: r.chain(), first: r.i_start + (lo - p), width: hi - lo };
+                match pieces.last_mut() {
+                    Some(last) if last.chain == piece.chain && last.reach() == piece.first => last.width += piece.width,
+                    _ => pieces.push(piece),
+                }
+            }
+        }
+        Some(pieces)
+    }
+}
+
+/// A sequence of numbers that is the same on every run: a seed stepped by
+/// xorshift, for the shapes of the member-position cells.
+struct Seeded(u64);
+
+impl Seeded {
+    /// The next number below `bound`.
+    fn below(&mut self, bound: u64) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0 % bound
+    }
+}
+
+/// THE PREPARED IMAGE ANSWERS AS THE FIRST SPELLING DOES. Over three
+/// thousand small images — up to twelve runs on up to three chains, runs
+/// repeating an address, overlapping, nesting and going on from one
+/// another — every end's canonical spelling and every spelling's words are
+/// the first spelling's, the ends no run holds and the spans past the
+/// positions among them; and so over images of 4,096 runs in the shapes
+/// that cost the first spelling a step a run squared.
+#[test]
+fn the_prepared_member_image_answers_as_the_first_spelling_of_both_reads() {
+    let docs = [D, O, Z];
+    let mut seed = Seeded(0x9e37_79b9_7f4a_7c15);
+    let (mut ends, mut spellings, mut unheld, mut outside) = (0u32, 0u32, 0u32, 0u32);
+    for _ in 0..3_000 {
+        let chains = 1 + seed.below(3) as usize;
+        let runs: Vec<Run> = (0..1 + seed.below(12)).map(|_| run(docs[seed.below(chains as u64) as usize], 1 + seed.below(14), 1 + seed.below(5))).collect();
+        let image = MemberImage::of(&runs);
+        let placed: u64 = runs.iter().map(|r| r.width).sum();
+        for _ in 0..6 {
+            let pieces: Vec<ISpan> = (0..1 + seed.below(3)).map(|_| ISpan { chain: format!("{}.0.1", docs[seed.below(chains as u64) as usize]), first: 1 + seed.below(16), width: seed.below(7) }).collect();
+            let was = first_spelling::canonical_member_spans(&runs, &pieces, &mut |_| {});
+            assert_eq!(image.canonical_spans(&pieces), was, "{pieces:?} over {runs:?}");
+            ends += 1;
+            unheld += u32::from(was.is_none());
+            let spans: Vec<(u64, u64)> = (0..1 + seed.below(3)).map(|_| (seed.below(placed + 2), seed.below(placed + 2))).collect();
+            let was = first_spelling::resolve_member_spans(&runs, &spans, &mut |_| {});
+            assert_eq!(image.resolve_spans(&spans), was, "{spans:?} over {runs:?}");
+            spellings += 1;
+            outside += u32::from(was.is_none());
+        }
+    }
+    assert!(unheld > 1_000 && unheld < ends - 1_000 && outside > 1_000 && outside < spellings - 1_000, "the shapes reach both answers of both reads: {unheld} of {ends} ends held by no run, {outside} of {spellings} spellings past the positions");
+    // The shapes that cost the first spelling most, at 4,096 runs: one
+    // piece over a chain whose addresses descend as the positions rise;
+    // short runs under one wide run that holds them all again; and a piece
+    // a run, scattered.
+    let n = 4_096u64;
+    let descending: Vec<Run> = (0..n).map(|k| run(D, n - k, 1)).collect();
+    let nested: Vec<Run> = std::iter::once(run(D, 1, 2 * n)).chain((1..n).map(|k| run(D, 2 * k, 1))).collect();
+    let scattered: Vec<ISpan> = (0..n).step_by(3).map(|k| ISpan { chain: format!("{D}.0.1"), first: n - k, width: 1 }).collect();
+    let whole = [ISpan { chain: format!("{D}.0.1"), first: 1, width: 2 * n }];
+    for (runs, pieces) in [(&descending, &whole[..]), (&descending, &scattered[..]), (&nested, &whole[..]), (&nested, &scattered[..])] {
+        let image = MemberImage::of(runs);
+        assert_eq!(image.canonical_spans(pieces), first_spelling::canonical_member_spans(runs, pieces, &mut |_| {}));
+        let placed: u64 = runs.iter().map(|r| r.width).sum();
+        let spans: Vec<(u64, u64)> = (0..placed).step_by(5).map(|k| (k + 1, 1 + k % 3)).filter(|(at, width)| at + width - 1 <= placed).collect();
+        assert_eq!(image.resolve_spans(&spans), first_spelling::resolve_member_spans(runs, &spans, &mut |_| {}));
+        assert_eq!(image.resolve_spans(&[(1, placed)]), first_spelling::resolve_member_spans(runs, &[(1, placed)], &mut |_| {}));
+    }
+}
+
+/// THE PREPARED IMAGE READS BY SEARCH. At 65,536 runs the preparation and
+/// each read stay inside the bounds their cards state, which a search a
+/// piece and the stretches it reads make up, where the first spelling
+/// looks at every run for every piece and at every run holding a piece for
+/// every cut of it: a step a run squared for one end over a chain that
+/// descends, counted here at 4,096 runs.
+#[test]
+fn the_prepared_member_image_reads_within_its_bounds_at_the_store_s_run_count() {
+    /// A count of steps, as a read is handed one.
+    type Steps<'s> = &'s mut dyn FnMut(u64);
+    /// The steps `ask` charges the count it is handed.
+    fn counted(ask: &mut dyn FnMut(Steps<'_>)) -> u64 {
+        let mut steps = 0u64;
+        ask(&mut |charged| steps += charged);
+        steps
+    }
+    let chain = format!("{D}.0.1");
+    // The first spelling, counted where it can be run: one end over all of
+    // a descending chain, and a piece a third run.
+    let small = 4_096u64;
+    let descending = |n: u64| -> Vec<Run> { (0..n).map(|k| run(D, n - k, 1)).collect() };
+    let scattered = |n: u64| -> Vec<ISpan> { (0..n).step_by(16).map(|k| ISpan { chain: chain.clone(), first: n - k, width: 1 }).collect() };
+    let spans_of = |n: u64| -> Vec<(u64, u64)> { (0..n).step_by(16).map(|k| (k + 1, 1)).collect() };
+    let runs = descending(small);
+    let whole = [ISpan { chain: chain.clone(), first: 1, width: small }];
+    let first_whole = counted(&mut |steps| drop(first_spelling::canonical_member_spans(&runs, &whole, &mut |n| steps(n))));
+    let first_scattered = counted(&mut |steps| drop(first_spelling::canonical_member_spans(&runs, &scattered(small), &mut |n| steps(n))));
+    let first_resolved = counted(&mut |steps| drop(first_spelling::resolve_member_spans(&runs, &spans_of(small), &mut |n| steps(n))));
+    assert_eq!((first_whole, first_scattered, first_resolved), (small * small + small, (small + 1) * (small / 16), small * (small / 16)), "the first spelling at 4,096 runs: a step a run squared for the one end, a step a run for each piece and each span");
+    // The prepared image, at 4,096 and at 65,536 runs.
+    for n in [small, 1 << 16] {
+        let runs = descending(n);
+        let search = u64::from((n + 2).next_power_of_two().trailing_zeros());
+        let mut prepared = 0u64;
+        let image = MemberImage::of_stepped(&runs, &mut |charged| prepared += charged);
+        assert!(prepared <= 8 * (n + 1) * (search + 1), "{n} runs: prepared in {prepared} steps, past 8 × (n + 1) × (L + 1)");
+        let whole = [ISpan { chain: chain.clone(), first: 1, width: n }];
+        let one_end = counted(&mut |steps| assert_eq!(image.canonical_spans_stepped(&whole, &mut |charged| steps(charged)), Some((0..n).map(|k| (n - k, 1)).collect())));
+        assert!(one_end <= (search + 3) + 2 * n, "{n} runs: one end over the whole chain in {one_end} steps");
+        let pieces = scattered(n);
+        let many = counted(&mut |steps| assert!(image.canonical_spans_stepped(&pieces, &mut |charged| steps(charged)).is_some_and(|out| out.len() == pieces.len())));
+        assert!(many <= pieces.len() as u64 * (search + 3) + 2 * pieces.len() as u64, "{n} runs: {} scattered pieces in {many} steps", pieces.len());
+        let spans = spans_of(n);
+        let resolved = counted(&mut |steps| assert!(image.resolve_spans_stepped(&spans, &mut |charged| steps(charged)).is_some_and(|out| out.len() == spans.len())));
+        assert!(resolved <= spans.len() as u64 * (search + 3) + 2 * spans.len() as u64, "{n} runs: {} spans in {resolved} steps", spans.len());
+        // Beside the first spelling's count for the same asks: a step a run
+        // squared, and a step a run a piece.
+        let (first_whole, first_scattered) = (u128::from(n) * u128::from(n) + u128::from(n), u128::from(n + 1) * u128::from(n / 16));
+        assert!(u128::from(prepared + one_end) * 16 < first_whole && u128::from(prepared + many) < first_scattered, "{n} runs: the preparation and the read together stay under the first spelling's {first_whole} and {first_scattered}");
+    }
 }

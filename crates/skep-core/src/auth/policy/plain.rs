@@ -340,9 +340,11 @@ pub struct PublicationReadRefusal {
     pub entries: usize,
     /// The re-window's steps: per document the commit re-windows — the
     /// rendering draft where `places` carries a place, each `also` draft
-    /// where its `also_places` entry does — its content runs, counted only
-    /// where the caller may read it, and the pieces its lists place,
-    /// summed; `0` for a shot re-windowing none.
+    /// where its `also_places` entry does — the lesser of the walk of its
+    /// content runs and the pieces its lists place and of what the commit
+    /// reads at its places, the document's own figures read only where the
+    /// caller may read it and its pieces alone charged where not; `0` for a
+    /// shot re-windowing none.
     pub rewindow: usize,
     /// The twin fence's stabs: one per re-inserted run.
     pub fence: usize,
@@ -376,7 +378,8 @@ impl PublicationReadRefusal {
 /// caller's own visibility class — the caller's link-holding homes ×
 /// (`links` + `originals` + `read_with` + `supersede` entries), plus the
 /// re-window's steps per document it
-/// re-windows (its content runs and the pieces its lists place) and the
+/// re-windows (the lesser of the walk of its content runs and placed pieces
+/// and of what the commit reads at its places) and the
 /// twin fence's stab per re-inserted run,
 /// the work of the composite's in-lock reads counted before any is made,
 /// against M7's one reads budget; and the bytes the commit would stage,
@@ -404,8 +407,9 @@ impl PublicationReadRefusal {
 /// home, counting those the caller may read, wherever homed, and no other
 /// — and, for the units, the stored pieces of the named drafts' runs the
 /// shot re-inserts, by M5's one count, the positions' arithmetic first;
-/// for the re-window's runs, the content run count of each re-windowed
-/// draft the caller may read; and, for a rest's fresh mark, the stored
+/// for the re-window's term, the content run count and the height of the
+/// run-list's tree of each re-windowed draft the caller may read, each one
+/// lookup; and, for a rest's fresh mark, the stored
 /// type of its original where the caller may read the original's home.
 ///
 /// **The class** is the one the commit reads at: the write's own
@@ -419,8 +423,9 @@ impl PublicationReadRefusal {
 /// draft the caller may not read: this refusal is answered ahead of the
 /// store's own judgment of who owns a named draft and whose an original
 /// is. The units are counted only where the class admits every draft the
-/// shot names; a re-windowed draft's runs only where it admits that draft,
-/// one it does not admit adding its placed pieces and no run; and an
+/// shot names; a re-windowed draft's runs and its tree's height only where
+/// it admits that draft, one it does not admit adding its placed pieces
+/// and nothing read of it; and an
 /// original's stored type is read only where it admits the original's
 /// home, a link homed elsewhere priced as an address where no link stands
 /// is. A request priced so is never staged past its price: the store

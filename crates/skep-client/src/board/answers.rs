@@ -1086,9 +1086,14 @@ pub(crate) fn content_extent(v: &Value) -> u64 {
 ///
 /// The budget is `MAX_IMAGE_RUNS`: an image of more runs is answered a page
 /// of this many, under `image_page`, and where the rest begins
-/// (wire.md §The response envelope). The number alone is mirrored here, as
-/// the delivery budget is beside the feed consumer; a whole image, read in
-/// pages, holds as many runs as its document does.
+/// (wire.md §The response envelope). It is the board's one number for the
+/// runs a region resolves, so it is also the most runs a region read's
+/// spans may resolve before the board refuses the read `image_too_large`
+/// (wire.md §Rejection codes): the publication cuts a region into parts by
+/// it (`publication::RegionBound::BOARD`). The number alone is mirrored
+/// here — the board's, stated in wire.md, and derived nowhere in this
+/// crate — as the delivery budget is beside the feed consumer; a whole
+/// image, read in pages, holds as many runs as its document does.
 pub(crate) const MAX_IMAGE_RUNS: usize = 1 << 12;
 
 /// How many times a paged read begins again at the head.

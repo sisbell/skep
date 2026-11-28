@@ -15,6 +15,7 @@ use skep_content::HasContent;
 use skep_kernel::{Staging, WorldState};
 use skep_namespace::HasM3;
 
+use super::past_list_cap;
 use crate::chain::published_target;
 use crate::error::SubstituteError;
 use crate::ownership::{gate_write, Caller};
@@ -123,7 +124,13 @@ pub struct Replacement {
 /// Each `to` run is probed at every address, as REINSTATE probes. The
 /// record's fold reads the list at its places' cuts alone, at the push, and
 /// M2 folds it again at the seal where the transaction staged more than
-/// this record. The body counts nothing against
+/// this record: each fold the splice of every place, at most
+/// `(#entries + 1) × (6 × (height + 1) + 81) + #pieces` steps, and a span
+/// appended to R a piece. The three together are what
+/// [`M5State::substitution_steps`](crate::M5State::substitution_steps)
+/// answers for a document, a number of entries and a number of pieces: the
+/// one statement of the sum, for a caller that prices the work ahead of it.
+/// The body counts nothing against
 /// [`MAX_PLACED_RUNS`](crate::MAX_PLACED_RUNS): the pieces are its
 /// caller's, built before the call, and M2's `MAX_TXN_BYTES` refuses the
 /// transaction past its own ceiling; a route that wants the refusal ahead
@@ -141,13 +148,18 @@ pub struct Replacement {
 /// # Errors
 ///
 /// As the bare [`SubstituteError`] the caller's transaction answers as
-/// `TxnError::Rejected`, every one ahead of the record, so an `Err` stages
-/// nothing: `DocNotRegistered` → `NotOwner` → `PublishedTarget`; then the
-/// verdict of the earliest entry in the order given that fails a check —
-/// `NotContentSubspace` → `Unrecorded` → `Moved` (no piece, an overlap with
-/// an earlier entry's place, or the draft not arranging the `from` runs
-/// there) → per `to` run in order `BadRun` → `SourceNotRegistered` →
-/// `DanglingSource`.
+/// `TxnError::Rejected`, every one but the last ahead of the record, so its
+/// `Err` stages nothing: `DocNotRegistered` → `NotOwner` →
+/// `PublishedTarget`; then the verdict of the earliest entry in the order
+/// given that fails a check — `NotContentSubspace` → `Unrecorded` → `Moved`
+/// (no piece, an overlap with an earlier entry's place, or the draft not
+/// arranging the `from` runs there) → per `to` run in order `BadRun` →
+/// `SourceNotRegistered` → `DanglingSource`. Last, `ListTooLong`, the list
+/// cap: the substitution would leave the draft's content list longer than
+/// [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS), read off the working
+/// state once the record is staged, so its count is the one the fold made.
+/// It is answered with the record staged: the caller's transaction ends on
+/// it, as on every refusal, and may not go on to commit.
 ///
 /// [`M5State::iter_resolve`]: crate::M5State::iter_resolve
 pub fn stage_substitute<W>(
@@ -243,6 +255,11 @@ where
     };
     if !changes.is_empty() {
         stg.push(M5Rec::ContentEdit { doc: doc.clone(), changes }.into());
+        // The list cap, on the list the places leave: a place inside a run
+        // leaves that run three.
+        if let Some(runs) = past_list_cap(stg.working().m5(), doc) {
+            return Err(SubstituteError::ListTooLong { doc: doc.clone(), runs });
+        }
     }
     Ok(())
 }

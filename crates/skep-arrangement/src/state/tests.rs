@@ -2271,3 +2271,83 @@ fn the_checkpoint_form_is_a_function_of_the_records_folded() {
     assert!(RunList::nodes_among(&every_list(&reverted)) > RunList::nodes_among(&every_list(&kept)));
 }
 
+/// THE LIST CAP AT THE SLICE's DECODE, AND AT A BOARD's OPEN. A slice
+/// holding a list one run past [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS) —
+/// which no operation leaves, and the fold, total, builds — is written in
+/// the checkpoint form and does not decode: the node table's door refuses
+/// the list. One holding a list exactly at the cap decodes to itself.
+///
+/// And so at a board. A journal's records are replayed over a genesis that
+/// holds such a list, a checkpoint of that world is written at the head,
+/// and the board's older checkpoint is put back beside it: the next open
+/// reads the newer body, is refused its list, passes that base over, and
+/// folds from the older one — the world the journal's records alone make.
+#[test]
+fn a_checkpoint_naming_a_list_past_the_cap_does_not_decode_and_an_older_base_stands_in() {
+    use crate::run_list::{RunList, MAX_LIST_RUNS as N};
+    use serde::{Deserialize, Serialize};
+    use skep_kernel::{BurnedSeqPolicy, CheckpointPolicy, Durability, Kernel, KernelConfig, Reclaim, SaltSource, WorldState};
+
+    let spaced: [Run; 16] = std::array::from_fn(|k| run(&a(&[1, 0, 1, 0, 40, 0, 1, 1 + 4 * k as u32]), 3));
+    let holding = |runs: usize| M5State::genesis().holding(&doc2(), RunList::sharing(runs, &spaced), RunList::default());
+    // The slice alone, through M2's own encoding.
+    let (past, at_the_cap) = (holding(N + 1), holding(N));
+    let Err(refused) = bincode::deserialize::<M5State>(&bincode::serialize(&past).expect("the slice encodes")) else { panic!("a list past the cap decodes") };
+    assert!(refused.to_string().contains("a list holds more runs than a run-list may"), "{refused}");
+    let back: M5State = bincode::deserialize(&bincode::serialize(&at_the_cap).expect("the slice encodes")).expect("a list at the cap decodes");
+    assert_eq!((back.content_run_count(&doc2()), back == at_the_cap), (N, true));
+
+    // A board of the one slice.
+    #[derive(Clone, Serialize, Deserialize)]
+    struct Board(M5State);
+    impl WorldState for Board {
+        type Record = M5Rec;
+        fn apply(&self, at: Seq, r: &M5Rec) -> Board {
+            Board(self.0.apply_m5(at, r))
+        }
+    }
+    let dir = tempfile::tempdir().expect("tempdir");
+    let cfg = || KernelConfig {
+        durability: Durability::Fsync { journal_path: dir.path().to_path_buf(), retain_checkpoints: 2, reclaim: Reclaim::Never, burned_seq: BurnedSeqPolicy::Rollback, cut_damaged_tail: false },
+        checkpoint: CheckpointPolicy::Manual,
+        salt: SaltSource::Seeded(0),
+    };
+    let place = |k: &Kernel<Board>, ordinal: u32| {
+        k.transact(&[], |stg| {
+            stg.push(M5Rec::ContentPlace { doc: doc1(), at: n(1), runs: vec![run(&ca(ordinal), 1)] });
+            Ok::<(), ()>(())
+        })
+        .expect("the record commits");
+    };
+    let checkpoint = |seq: Seq| dir.path().join(format!("checkpoint.{}", seq.0));
+    // The board's own life: two writes, a checkpoint, two more.
+    let (older, head) = {
+        let k = Kernel::open(cfg(), Board(M5State::genesis())).expect("open");
+        place(&k, 1);
+        place(&k, 3);
+        let older = k.checkpoint().expect("checkpoint");
+        place(&k, 5);
+        place(&k, 7);
+        (older, k.current_seq())
+    };
+    assert!(head > older && checkpoint(older).exists(), "the premise: a base below the head");
+    // The same journal replayed over a genesis holding the long list, and
+    // a checkpoint of that world at the head; the older base set aside for
+    // the replay and put back after it.
+    let aside = dir.path().join("older.aside");
+    std::fs::rename(checkpoint(older), &aside).expect("the older base set aside");
+    {
+        let k = Kernel::open(cfg(), Board(past.clone())).expect("replayed from the genesis given");
+        assert_eq!(k.snapshot().world().0.content_run_count(&doc2()), N + 1, "the premise: the world past the cap");
+        assert_eq!(k.checkpoint().expect("checkpoint"), head, "the body naming the long list, at the head");
+    }
+    std::fs::rename(&aside, checkpoint(older)).expect("the older base put back");
+    // The open: the newer base refused at its decode, the older one stands in.
+    let k = Kernel::open(cfg(), Board(M5State::genesis())).expect("the board opens");
+    let recovery = k.recovery().expect("a journaled open").clone();
+    assert_eq!((recovery.start_point, recovery.replayed), (older, 2), "folded from the older base, the two commits above it replayed");
+    assert_eq!(recovery.skipped.iter().map(|base| base.seq).collect::<Vec<_>>(), [head], "the base at the head passed over");
+    assert!(recovery.skipped[0].why.contains("a list holds more runs than a run-list may"), "{}", recovery.skipped[0].why);
+    let s = k.snapshot();
+    assert_eq!((k.current_seq(), s.world().0.content_run_count(&doc2()), s.world().0.content_count(&doc1())), (head, 0, n(4)), "the world the journal's records make, the long list no part of it");
+}

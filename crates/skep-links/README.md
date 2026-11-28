@@ -38,8 +38,9 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   ([skep-arrangement](../skep-arrangement)'s `stage_substitute`). The
   commit is priced before any lock is taken (`price_publication_reads`,
   `ReadPrice`): its in-lock reads — the caller's link-holding homes × the
-  entries read over them, per re-windowed draft its content runs and the
-  pieces placed, a fence stab a re-inserted run — against
+  entries read over them, per re-windowed draft the lesser of the walk of
+  its content runs and pieces and of what the commit reads at its places
+  (M5's `substitution_steps`), a fence stab a re-inserted run — against
   `MAX_PUBLICATION_READS`, and the bytes it would stage, from a
   worst-case table held equal to the kernel's own accounting, against
   the transaction budget — a shot's re-inserted values BY THE UNIT, an

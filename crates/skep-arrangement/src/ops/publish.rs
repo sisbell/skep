@@ -30,8 +30,8 @@ use skep_kernel::{Seq, Staging, TxnError, WorldState};
 use skep_namespace::{first_version_address, HasM3, M3Rec, M3State};
 
 use super::{
-    allocate_for_placement, allocate_stretch_for_placement, head_lock_key, Vstream,
-    MAX_PLACED_RUNS, MAX_REINSERTED_UNITS, MAX_REINSERTED_VALUES,
+    allocate_for_placement, allocate_stretch_for_placement, head_lock_key, past_list_cap,
+    Vstream, MAX_PLACED_RUNS, MAX_REINSERTED_UNITS, MAX_REINSERTED_VALUES,
 };
 use crate::chain::{birth_version, published_target, trunk_head, trunk_of};
 use crate::error::PublishError;
@@ -840,7 +840,13 @@ where
     /// in the order given: a draft-native run's maximal byte-runs and atoms
     /// `Mint` → `Content` apiece, and after each run `TooManyRuns` once the
     /// accumulator passes the budget; then `TooManyRuns` as the base's tail is
-    /// carried; last the member's own `Mint`. The mints and writes are
+    /// carried; then the member's own `Mint`; and last `ListTooLong`, the
+    /// list cap: the member would be born holding more runs than
+    /// [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS) — its base's list
+    /// with every stretch spliced in — read off the transaction's working
+    /// state once the shot's record is staged; the refusal ends the
+    /// transaction, which discards every mint, write and record of the
+    /// shot, so nothing is written. The mints and writes are
     /// defensive (M3's frontier gate, M4's write-once guard), so on a correct
     /// store no honest request sees them contend with `TooManyRuns`. The
     /// kernel's own failures — `OverBudget`, `Unencodable`, `Durability`,
@@ -935,9 +941,12 @@ where
 /// # Errors
 ///
 /// `publish`'s refusals, in the order it states — `DocNotRegistered` through
-/// the member's own `Mint` — as the bare `PublishError` the caller's
-/// transaction answers as `TxnError::Rejected`; an `Err` commits nothing of
-/// that transaction, the records this staged and every other staging's alike.
+/// `ListTooLong` — as the bare `PublishError` the caller's transaction
+/// answers as `TxnError::Rejected`; an `Err` commits nothing of that
+/// transaction, the records this staged and every other staging's alike.
+/// `ListTooLong` is answered with the shot's record staged, its count being
+/// the working state's, so the caller's transaction ends on it and may not
+/// go on to commit.
 ///
 /// # Panics
 ///
@@ -1143,6 +1152,12 @@ pub(crate) fn stage_publish_stepped<W: PublishWorld>(
         }
         .into(),
     );
+    // The list cap, on the list the member is born holding: its base's
+    // with every stretch spliced in, which no count of the shot's own runs
+    // tells. The refusal names the document published into.
+    if let Some(runs) = past_list_cap(stg.working().m5(), &member) {
+        return Err(PublishError::ListTooLong { doc: doc.clone(), runs });
+    }
     Ok((member, pairing))
 }
 

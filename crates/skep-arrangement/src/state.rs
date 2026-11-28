@@ -1356,6 +1356,18 @@ impl M5State {
         &self.arrangement_of(doc).link
     }
 
+    /// Returns the state with `doc` holding `content` and `link`, for a
+    /// test.
+    ///
+    /// A suite stands a document at a list no sequence of records it could
+    /// afford builds — one at the list cap, its nodes shared
+    /// (`RunList::sharing`) — and drives the operations from there. No fold
+    /// arm installs a list whole: every other field is left as it stands.
+    #[cfg(test)]
+    pub(crate) fn holding(&self, doc: &Address, content: RunList, link: RunList) -> M5State {
+        M5State { arrangements: self.arrangements.update(doc.clone(), DocArrangement { content, link }), ..self.clone() }
+    }
+
     /// Returns the arrangements map whole, for a test.
     ///
     /// A test asserts with it what a record left the map: every read applies

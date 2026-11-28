@@ -1431,3 +1431,78 @@ fn publish_cost_prices_a_change_by_its_runs_and_a_member_end_counts_the_changes_
     assert!(more >= (count - 1) * PLACED_RUN_BYTES && more <= (count + 1) * PLACED_RUN_BYTES, "the whole form journals a run's bytes for every run of the document: {more}");
     sd.shutdown();
 }
+
+/// ONE TYPED WORD IS PRICED AT ITS PLACE, WHATEVER ITS DRAFT HOLDS. Three
+/// drafts hold one typed word among windows onto an edition's words: one
+/// run, 4,096 runs and 65,536. Each publishes its word into the edition's
+/// first member, 65,535 runs, by its change, the word's kept place beside
+/// it. THE PRICE READ answers the re-window of each: the walk of the
+/// one-run draft, two steps, and for the long drafts what the commit reads
+/// at the place — 431 and 457 steps, a level of the draft's tree apart —
+/// where the walk of their runs is 4,097 and 65,537 steps. So the longest
+/// draft's word is inside the reads' budget, which its walk alone passes,
+/// and its publication lands: the member one position longer than its
+/// base, the draft's word re-windowed onto the edition's identity.
+#[test]
+fn a_typed_word_is_priced_at_its_place_whatever_its_draft_holds_and_its_publication_lands() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let sd = spawn(dir.path());
+    let port = sd.port();
+    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let bare = open_session(port, CLAIMANT_PRINCIPAL);
+    let longest = 65_536u64;
+    let e = edition_with(port, &signed, &"x".repeat(2 * longest as usize));
+    let window = |k: u64| run(&e, &format!("{e}.0.1.{}", 2 * k), 1);
+    let base_runs: Vec<String> = (1..longest).map(window).collect();
+    let first = shot(port, &signed, &e, None, None, &base_runs);
+    // A draft of `runs` runs: its typed word, with windows onto the
+    // edition's words before it and after it. Answers the draft and the
+    // word's place in it.
+    let draft = |runs: u64| -> (String, u64) {
+        let d = draft_with(port, &bare, "w");
+        let (windows, before) = (runs - 1, (runs - 1) / 2);
+        if windows > 0 {
+            let placed = |from: u64, count: u64| (from..from + count).map(window).collect::<Vec<_>>().join(",");
+            let frame = format!(
+                r#"{{"op":"set_arrangement","doc":"{d}","changes":[{{"at":{{"subspace":"1","ordinal":"1"}},"width":"0","runs":[{}]}},{{"at":{{"subspace":"1","ordinal":"2"}},"width":"0","runs":[{}]}}],"as_of":{}}}"#,
+                placed(1, before),
+                placed(1 + before, windows - before),
+                head(port)
+            );
+            expect_resp(&op(port, Some(&bare), &frame), "ack");
+        }
+        assert_eq!(content_extent(port, &bare, &d), runs, "the premise: a position a run");
+        (d, before + 1)
+    };
+    // The word's publication off the first member, by its change.
+    let request = |d: &str, place: u64| -> Value {
+        let word = run(d, &format!("{d}.0.1.1"), 1);
+        let mut frame: Value = serde_json::from_str(&publish_frame_by_stretches(&e, (&first, longest - 1), Some(d), &[(place.min(longest - 1), 0, 1)], &[word])).expect("a frame");
+        frame["places"] = json!([{"subspace": "1", "ordinal": place.to_string()}]);
+        frame
+    };
+    let priced = |frame: &Value| -> Value {
+        let mut asked = frame.clone();
+        asked["op"] = json!("publish_cost");
+        expect_resp(&op(port, Some(&bare), &asked.to_string()), "publish_cost").clone()
+    };
+    let mut terms = Vec::new();
+    let mut last = None;
+    for runs in [1u64, 4_096, longest] {
+        let (d, place) = draft(runs);
+        let frame = request(&d, place);
+        let cost = priced(&frame);
+        assert_eq!((cost["homes"].as_u64().map(|homes| homes * cost["entries"].as_u64().unwrap_or(1)), cost["fence"].as_u64()), (Some(0), Some(1)), "{runs} runs: no entry, one fence stab: {cost}");
+        terms.push(cost["rewindow"].as_u64().expect("rewindow"));
+        last = Some((d, place, frame, cost));
+    }
+    assert_eq!(terms, [2, 431, 457], "the walk of the one-run draft; the place in a draft of 4,096 runs and in one of 65,536, a level of the tree apart");
+    let (d, place, frame, cost) = last.expect("the longest draft");
+    let reads = cost["rewindow"].as_u64().unwrap() + cost["fence"].as_u64().unwrap();
+    assert!(reads <= cost["read_budget"].as_u64().unwrap() && longest + 1 + 1 > cost["read_budget"].as_u64().unwrap(), "inside the reads' budget, which the walk of its 65,536 runs passes: {cost}");
+    let member = acked_addr(&op_with_publish_values(port, &signed, &frame.to_string(), &[b"w"]));
+    assert_eq!(member, format!("{e}.2"));
+    assert_eq!(content_extent(port, &signed, &member), longest, "the member: its base and the word");
+    assert_eq!(origin_of(&image_runs(port, Some(&bare), &d, place, 1)[0].0), e, "the draft's word re-windowed onto the edition's identity");
+    sd.shutdown();
+}

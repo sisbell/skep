@@ -127,7 +127,7 @@ use super::parts::{compose_part, Answer, OwedAnswer, PartComposition, PartKey};
 use super::landed::twin_precheck_with;
 use super::panel::{count, panel_with, Count, Destination, Panel, Removal, RowKind, Switches};
 use super::price::{self, Price, Shape};
-use super::{canonical_member_spans, fresh_id, own_claim_names, shape, Door, Fault, ISpan, Inputs, Publisher, Run};
+use super::{fresh_id, own_claim_names, shape, Door, Fault, ISpan, Inputs, MemberImage, Publisher, Run};
 
 /// What the caller confirmed.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -1420,7 +1420,7 @@ impl Lists {
     fn of(inputs: &Inputs, e: &Enumeration, panel: &Panel, switches: &Switches, records: &[Record], runs: &[Run]) -> Lists {
         let mut entries: Vec<Entry> = Vec::new();
         let mut unspellable: Vec<(Address, Unspellable)> = Vec::new();
-        let ctx = SpellContext { walk: RecordWalk::composed(inputs, records, e), runs, held_back: e.held_back_words(), placeholders: e.placeholder_words() };
+        let ctx = SpellContext { walk: RecordWalk::composed(inputs, records, e), runs, image: MemberImage::of(runs), held_back: e.held_back_words(), placeholders: e.placeholder_words() };
         let mut add = |candidate: usize, home: EntryHome| {
             let c = &e.candidates[candidate];
             let formatting = is_formatting(&c.value);
@@ -1499,6 +1499,8 @@ struct SpellContext<'a> {
     /// reads a candidate's ends as the filter reads them.
     walk: RecordWalk<'a>,
     runs: &'a [Run],
+    /// The runs prepared once for every end's canonical spelling.
+    image: MemberImage<'a>,
     /// The words no answer publishes: every window part left out, answered
     /// publish-first or awaiting its answer.
     held_back: Vec<ISpan>,
@@ -1579,7 +1581,7 @@ fn spell_end(slot: &[LinkSpan], via: &Via, ctx: &SpellContext<'_>, formatting: b
             return Err(Unspellable::MixedForms);
         }
         let pieces: Vec<ISpan> = sent.into_iter().map(|(s, _)| s).collect();
-        let canonical = canonical_member_spans(ctx.runs, &pieces).ok_or(Unspellable::MixedForms)?;
+        let canonical = ctx.image.canonical_spans(&pieces).ok_or(Unspellable::MixedForms)?;
         return Ok(End::Member(canonical));
     }
     if sent.is_empty() {

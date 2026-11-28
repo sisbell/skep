@@ -7,7 +7,7 @@ use skep_content::HasContent;
 use skep_kernel::{Seq, TxnError, WorldState};
 use skep_namespace::{HasM3, M3State};
 
-use super::{arrangement_moved, AsOf, Vstream, MAX_PLACED_RUNS};
+use super::{arrangement_moved, past_list_cap, AsOf, Vstream, MAX_PLACED_RUNS};
 use crate::chain::published_target;
 use crate::error::CopyError;
 use crate::ownership::{gate_write, Caller};
@@ -80,8 +80,13 @@ where
     /// decision #5 default) → `TooManyRuns` ([`MAX_PLACED_RUNS`], measured
     /// after each run is accumulated; the resolution is pulled lazily, so
     /// an over-budget spec stops the source walk at the cap rather than
-    /// being resolved in full and measured afterwards); finally
-    /// `EmptyResult` when nothing survives clipping.
+    /// being resolved in full and measured afterwards); then
+    /// `EmptyResult` when nothing survives clipping; and last `ListTooLong`,
+    /// the list cap: the placement would leave the destination's content
+    /// list longer than [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS),
+    /// read off the transaction's working state once the placement is
+    /// staged — the refusal ends the transaction, which discards the
+    /// record, so nothing is written.
     ///
     /// **What a spec costs** under M2's applier lock is a descent of its
     /// source's run-list to the span's first position — a node a level of
@@ -217,6 +222,10 @@ where
                     }
                     .into(),
                 );
+                // The list cap, on the list the placement leaves.
+                if let Some(runs) = past_list_cap(stg.working().m5(), doc) {
+                    return Err(CopyError::ListTooLong { doc: doc.clone(), runs });
+                }
                 Ok(())
             })
             .map(|((), seq)| seq)

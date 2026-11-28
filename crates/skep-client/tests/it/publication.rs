@@ -1691,3 +1691,209 @@ fn a_split_run_takes_no_place_inside_another_held_runs() {
     assert_eq!(image(&board, &bare_token, &d, 1, 35), vec![(format!("{e}.0.1.1"), 29), (format!("{e}.0.1.24"), 6)], "the draft re-windowed at both places");
     session.close().expect("close");
 }
+
+/// The words a long draft is cut from: `E`, a published edition whose first
+/// version holds one run of one-byte words, and the links standing on its
+/// first word before any test link is made — the first shot's own record.
+struct Words {
+    e: String,
+    e1: String,
+    standing: Vec<String>,
+}
+
+/// Publishes `E` with a first version of `count` one-byte words.
+fn words(board: &Board, session: &Session<'_>, signer: &HybridSigner, bare_token: &Token, count: usize) -> Words {
+    let e = published_document(board, session, signer);
+    let e1 = first_shot(board, session, signer, bare_token, &e, &"w".repeat(count));
+    let standing = links_at(board, session.token(), &e1, &[(1, 1)]);
+    Words { e, e1, standing }
+}
+
+/// The addresses one `find_links_v` of `region` answers, as served.
+fn links_at(board: &Board, token: &Token, doc: &str, region: &[(u64, u64)]) -> Vec<String> {
+    read(board, token, &frames::find_links_v(doc, region))["addrs"].as_array().unwrap().iter().map(|a| a.as_str().unwrap().to_string()).collect()
+}
+
+/// A private draft of `runs` runs: `E`'s every second word from the first,
+/// by identity, no two I-adjacent — word `k` of the draft is `E`'s word
+/// `2k + 1`, at the draft's position `k + 1`. One write.
+fn long_draft(board: &Board, bare_token: &Token, e: &str, runs: u64) -> String {
+    long_draft_in(board, bare_token, ACCOUNT, e, runs)
+}
+
+/// [`long_draft`] minted in `account` from `token`'s session.
+fn long_draft_in(board: &Board, bare_token: &Token, account: &str, e: &str, runs: u64) -> String {
+    let d = mint(board, bare_token, account, false);
+    let placed: Vec<Value> = (0..runs).map(|k| frames::shot_run(e, &format!("{e}.0.1.{}", 2 * k + 1), 1)).collect();
+    let as_of = crate::common::typed_at(board, bare_token, &d);
+    acked(board.op(Some(bare_token), &frames::set_arrangement(&d, &[frames::placed(1, 0, &placed)], as_of, None, None, None, None)));
+    d
+}
+
+/// The draft's image, whole, as the composition holds one.
+fn whole_image_of(board: &Board, token: &Token, doc: &str, extent: u64) -> skep_client::board::Image {
+    let Answer::Document(v) = skep_client::board::whole_image_read(board, Some(token), &frames::image(doc, 1, extent)).expect("the image") else { panic!("closed") };
+    skep_client::board::whole_image(&v).unwrap_or_else(|| panic!("no image: {}", &v.to_string()[..200.min(v.to_string().len())]))
+}
+
+/// `addrs` in address order, each once: the order a board answers in, by
+/// the address's own order and no text's.
+fn in_address_order(addrs: impl IntoIterator<Item = String>) -> Vec<String> {
+    let by_address: BTreeMap<Address, String> = addrs.into_iter().map(|a| (addr(&a), a)).collect();
+    by_address.into_values().collect()
+}
+
+/// THE PARTS ARE THE ONE READ, at the daemon. Over a draft of 4,096 runs,
+/// which one `find_links_v` answers, the region read in parts under bounds
+/// that cut it many ways answers that one read's addresses, address for
+/// address: the person's links in a private and a public home and a link
+/// whose two ends lie in two parts, answered once. The same holds for a
+/// second reader, a sub-account over a draft of its own on the same words:
+/// its parts answer its one read, and no link homed in its sibling's
+/// private draft, which it may not read, though they lie on its words. Over
+/// drafts of 4,097 and 65,536 runs, which one read is refused, the parts at
+/// the board's own bound answer the links the test made on the words each
+/// draft arranges, a link on its last run and one whose ends lie in its
+/// first and last parts among them; and so does a region of more than 4,096
+/// scattered spans deep in the longest.
+#[test]
+fn a_region_read_in_parts_answers_the_one_reads_links_at_the_daemon() {
+    use publication::{region_links, region_parts, RegionBound};
+    let dir = tempfile::tempdir().expect("tempdir");
+    let sd = spawn(&dir.path().join("board"), true);
+    let board = board(sd.port());
+    let store = skep_client::store::FileStore::open(dir.path().join("store"));
+    let fp = keygen(&store, "notebook");
+    claim(&board, &store, &dir.path().join("anchors"));
+    let device = store.load(&store.key_path(&fp)).expect("the device key").signer();
+    let session = handshake(&board, Scope::Content, &device, PRINCIPAL, Site::Session).expect("a content session");
+    let token = session.token().clone();
+    let bare_token = bare(&board, PRINCIPAL);
+    let p = Publisher { board: &board, token: &token, account: ACCOUNT, signer: &device };
+    let budget = RegionBound::BOARD.runs as u64;
+    let longest = 1u64 << 16;
+    // The second reader, a sub-account, and its sibling: each reads the
+    // account above it and nothing of the other's (wire.md §The read
+    // predicate), and the account above reads both.
+    const SIBLING_ACCOUNT: &str = "1.0.1.3";
+    const SIBLING: u64 = 3;
+    let as_owner = wire_session(&board, PRINCIPAL, &device);
+    wire_delegate(&board, &as_owner, SUB_ACCOUNT, SUB).expect("delegated");
+    wire_delegate(&board, &as_owner, SIBLING_ACCOUNT, SIBLING).expect("delegated");
+    board.session_close(&as_owner).unwrap();
+    let (sub, sibling) = (bare(&board, SUB), bare(&board, SIBLING));
+    mint(&board, &sub, SUB_ACCOUNT, false);
+    mint(&board, &sibling, SIBLING_ACCOUNT, false);
+    let sub_reader = Publisher { board: &board, token: &sub, account: SUB_ACCOUNT, signer: &device };
+    let Words { e, e1, standing } = words(&board, &session, &device, &bare_token, 2 * longest as usize);
+    let standing_for_sub = links_at(&board, &sub, &e1, &[(1, 1)]);
+    // The links, each on words of `E` by their number among a draft's: a
+    // link on word `k` touches every draft of more than `k` runs. Four
+    // homes: the person's private notes, a public set, and a private draft
+    // of each sub-account.
+    let notes = mint(&board, &bare_token, ACCOUNT, false);
+    insert_text(&board, &bare_token, &notes, 1, "notes");
+    let set = published_document(&board, &session, &device);
+    let sub_notes = mint(&board, &sub, SUB_ACCOUNT, false);
+    let sibling_notes = mint(&board, &sibling, SIBLING_ACCOUNT, false);
+    let word = |k: u64| spec(&e1, 2 * k + 1, 1, &e, 2 * k + 1);
+    #[derive(Clone, Copy, PartialEq)]
+    enum Home {
+        Notes,
+        Set,
+        Sub,
+        Sibling,
+    }
+    let mut made: Vec<(String, Vec<u64>, Home)> = Vec::new();
+    let mut link = |home: Home, from: u64, to: Option<u64>| -> String {
+        let far = to.map_or_else(|| End::Addrs(vec![]), word);
+        let a = match home {
+            Home::Notes => make_link(&board, &session, &bare_token, &device, &notes, false, word(from), far, T_CITATION),
+            Home::Set => make_link(&board, &session, &bare_token, &device, &set, true, word(from), far, T_CITATION),
+            Home::Sub => acked_addr(&acked(board.op(Some(&sub), &json!({"op": "make_link", "home": sub_notes, "from": word(from).wire(), "to": far.wire(), "ty": {"addrs": [T_CITATION]}})))).unwrap().to_string(),
+            Home::Sibling => acked_addr(&acked(board.op(Some(&sibling), &json!({"op": "make_link", "home": sibling_notes, "from": word(from).wire(), "to": far.wire(), "ty": {"addrs": [T_CITATION]}})))).unwrap().to_string(),
+        };
+        made.push((a.clone(), std::iter::once(from).chain(to).collect(), home));
+        a
+    };
+    for k in [0, 1, 63, 64, 2_000, budget - 1, budget, 9_000, 20_000 + 6 * 4_095, 20_000 + 6 * 4_096, 40_001, longest - 1] {
+        link(Home::Notes, k, None);
+    }
+    link(Home::Set, 2_048, None);
+    link(Home::Set, longest - 2, None);
+    link(Home::Sub, 5, None);
+    link(Home::Sub, 300, Some(3_000));
+    link(Home::Sibling, 6, None);
+    link(Home::Sibling, 70, Some(2_500));
+    link(Home::Sibling, budget - 2, None);
+    let in_two_small_parts = link(Home::Notes, 3, Some(budget - 6));
+    let across_the_budget = link(Home::Notes, 10, Some(budget));
+    let first_and_last = link(Home::Notes, 7, Some(longest - 1));
+    // What a region of a draft's words answers a reader: the links standing
+    // on every word of `E`, and each link made on a word the region holds,
+    // in a home the reader may read.
+    let answered = |standing: &[String], reads: &dyn Fn(Home) -> bool, held: &dyn Fn(u64) -> bool| -> Vec<String> {
+        in_address_order(standing.iter().cloned().chain(made.iter().filter(|(_, on, home)| reads(*home) && on.iter().any(|k| held(*k))).map(|(a, ..)| a.clone())))
+    };
+    let expected = |held: &dyn Fn(u64) -> bool| answered(&standing, &|_| true, held);
+
+    // 4,096 runs: one read answers, and the parts answer what it answers.
+    let d = long_draft(&board, &bare_token, &e, budget);
+    let image = whole_image_of(&board, &token, &d, budget);
+    assert_eq!(image.runs().len() as u64, budget, "the premise: a run a word");
+    let whole = [(1u64, budget)];
+    let one = links_at(&board, &token, &d, &whole);
+    assert_eq!(one, expected(&|k| k < budget), "the one read: the links made on the draft's words, in address order");
+    assert!(one.contains(&in_two_small_parts) && one.contains(&across_the_budget), "the premise: a link with both ends on the draft's words, and one with one end on them");
+    for bound in [RegionBound { runs: 64, spans: 4 }, RegionBound { runs: 1_000, spans: 1 }, RegionBound { runs: budget as usize - 1, spans: 8 }] {
+        let parts = region_parts(image.runs(), &whole, bound);
+        assert!(parts.len() > 1 && parts.len() == (budget as usize).div_ceil(bound.runs), "{bound:?}: {} parts", parts.len());
+        assert_eq!(region_links(&p, &addr(&d), image.runs(), &whole, bound).expect("read in parts"), one, "{bound:?}: the parts' joined answer is the one read's, address for address");
+    }
+    // A scattered region of it: every third word, in parts of a few spans.
+    let third: Vec<(u64, u64)> = (0..budget).step_by(3).map(|k| (k + 1, 1)).collect();
+    let one_third = links_at(&board, &token, &d, &third);
+    assert_eq!(one_third, expected(&|k| k < budget && k % 3 == 0));
+    assert_eq!(region_links(&p, &addr(&d), image.runs(), &third, RegionBound { runs: 50, spans: 7 }).expect("read in parts"), one_third, "a region of many spans, in parts");
+    assert_eq!(region_links(&p, &addr(&d), image.runs(), &whole, RegionBound::BOARD).expect("one part"), one, "at the board's bound the region is one part");
+
+    // The second reader, over a draft of its own on the same words: its
+    // parts answer its one read, and nothing homed where it may not read.
+    let theirs = long_draft_in(&board, &sub, SUB_ACCOUNT, &e, budget);
+    let their_image = whole_image_of(&board, &sub, &theirs, budget);
+    let their_one = links_at(&board, &sub, &theirs, &whole);
+    assert_eq!(their_one, answered(&standing_for_sub, &|home| home != Home::Sibling, &|k| k < budget), "the sub-account's one read: every link but its sibling's");
+    assert!(made.iter().filter(|(_, _, home)| *home == Home::Sibling).all(|(a, ..)| one.contains(a) && !their_one.contains(a)) && their_one.len() + 3 == one.len(), "no link homed in the sibling's draft, which it may not read, though the first reader's read answers all three");
+    for bound in [RegionBound { runs: 64, spans: 4 }, RegionBound { runs: 2_999, spans: 2 }] {
+        assert_eq!(region_links(&sub_reader, &addr(&theirs), their_image.runs(), &whole, bound).expect("read in parts"), their_one, "{bound:?}: the second reader's parts answer its one read");
+    }
+
+    // 4,097 and 65,536 runs: one read is refused, and the parts answer.
+    for runs in [budget + 1, longest] {
+        let d = long_draft(&board, &bare_token, &e, runs);
+        let image = whole_image_of(&board, &token, &d, runs);
+        assert_eq!(image.runs().len() as u64, runs, "{runs} runs: the premise");
+        let whole = [(1u64, runs)];
+        let Answer::Document(refused) = board.op(Some(&token), &frames::find_links_v(&d, &whole)).expect("the exchange") else { panic!("closed") };
+        assert_eq!((refused["resp"].as_str(), refused["code"].as_str(), refused["op"].as_str()), (Some("rejected"), Some("image_too_large"), Some("find_links_v")), "{runs} runs: one read of the whole draft is the board's refusal");
+        let parts = region_parts(image.runs(), &whole, RegionBound::BOARD);
+        assert_eq!(parts.len() as u64, runs.div_ceil(budget), "{runs} runs: a part a budget of runs");
+        let read = region_links(&p, &addr(&d), image.runs(), &whole, RegionBound::BOARD).expect("read in parts");
+        assert_eq!(read, expected(&|k| k < runs), "{runs} runs: every link made on the draft's words, each once, in address order");
+        assert_eq!(read.iter().filter(|a| **a == across_the_budget).count(), 1, "{runs} runs: a link with an end in each of two parts is answered once");
+        if runs == longest {
+            assert_eq!(read.iter().filter(|a| **a == first_and_last).count(), 1, "the link on the first part and the last");
+            // More than 4,096 scattered spans deep in it: one word of every
+            // sixth run from the 20,000th on.
+            let deep: Vec<(u64, u64)> = (0..5_000u64).map(|j| (20_000 + 6 * j + 1, 1)).collect();
+            let Answer::Document(refused) = board.op(Some(&token), &frames::find_links_v(&d, &deep)).expect("the exchange") else { panic!("closed") };
+            assert_eq!((refused["resp"].as_str(), refused["code"].as_str()), (Some("rejected"), Some("malformed")), "5,000 spans in one frame are past the wire's list: {refused}");
+            let parts = region_parts(image.runs(), &deep, RegionBound::BOARD);
+            assert_eq!(parts.iter().map(Vec::len).collect::<Vec<_>>(), [4_096, 904]);
+            let read = region_links(&p, &addr(&d), image.runs(), &deep, RegionBound::BOARD).expect("read in parts");
+            assert_eq!(read, expected(&|k| k >= 20_000 && (k - 20_000) % 6 == 0 && k < 20_000 + 6 * 5_000), "the scattered region's links, the one on its last span among them");
+            assert!(read.len() > standing.len() + 1, "the premise: links on the first part's words and on the second's");
+        }
+    }
+    session.close().expect("close");
+}

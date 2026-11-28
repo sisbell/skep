@@ -16,6 +16,8 @@ use skep_content::ContentError;
 use skep_kernel::Seq;
 use skep_namespace::MintError;
 
+use crate::run_list::MAX_LIST_RUNS;
+
 /// INSERT rejection (ASN-0116; §3).
 ///
 /// `NotContentSubspace`: `at.subspace ≠ s_C`. `OutOfBounds`: `at.ordinal ∉
@@ -43,6 +45,14 @@ use skep_namespace::MintError;
 /// state, echoed; `current`, the position the arrangement last changed at
 /// — and is judged ahead of every shape check, so a stale insert meets it
 /// and never `OutOfBounds`.
+///
+/// `ListTooLong` is the list cap's refusal, the same on every write that
+/// can grow a run list: the insert would leave the content list it lands in
+/// longer than [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS). It is judged last,
+/// on the list as the placement would leave it, and nothing is written; it
+/// carries the document whose list that is — the surface the insert lands
+/// in — and the count the write would have left. An insert that leaves the
+/// list at the cap exactly lands.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InsertError {
     /// `doc` is not a registered document.
@@ -60,6 +70,11 @@ pub enum InsertError {
     OutOfBounds,
     /// `values` is empty.
     EmptyContent,
+    /// The write would leave a run list longer than
+    /// [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS): `doc` the document whose
+    /// list, its content list, and `runs` how many runs the write would leave
+    /// it holding.
+    ListTooLong { doc: Address, runs: usize },
     /// A content mint was refused.
     Mint(MintError),
     /// A content write was refused.
@@ -96,6 +111,14 @@ pub enum InsertError {
 /// refusal on the destination ([`InsertError::ArrangementMoved`]'s, skep
 /// #442): the paste was typed against a state of the destination older than
 /// its arrangement's last change; the sources are not judged for it.
+///
+/// `ListTooLong` is the list cap's refusal ([`InsertError::ListTooLong`]'s,
+/// the same on every write that can grow a run list): the paste would leave
+/// the destination's content list longer than
+/// [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS). It is another budget than
+/// `TooManyRuns`': that one counts the runs this copy places, this one the
+/// runs the destination would hold once they are placed, and it carries the
+/// destination and that count. Judged last, and nothing is written.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CopyError {
     /// The destination `doc` is not a registered document.
@@ -123,6 +146,11 @@ pub enum CopyError {
     DanglingSource,
     /// The placement, or the walk resolving the specs, exceeds its budget.
     TooManyRuns,
+    /// The write would leave a run list longer than
+    /// [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS): `doc` the document whose
+    /// list, its content list, and `runs` how many runs the write would leave
+    /// it holding.
+    ListTooLong { doc: Address, runs: usize },
     /// Nothing survives clipping: the net placement is empty.
     EmptyResult,
 }
@@ -149,6 +177,13 @@ pub enum CopyError {
 /// destination ([`InsertError::ArrangementMoved`]'s, skep #442): the undo
 /// was typed against a state of the destination older than its
 /// arrangement's last change.
+///
+/// `ListTooLong` is the list cap's refusal ([`InsertError::ListTooLong`]'s):
+/// the placement would leave the destination's content list longer than
+/// [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS). `TooManyRuns` counts the runs
+/// this reinstate places; this one the runs the destination would hold once
+/// they are placed, and it carries the destination and that count. Judged
+/// last, and nothing is written.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReinstateError {
     /// The destination `doc` is not a registered document.
@@ -173,6 +208,11 @@ pub enum ReinstateError {
     DanglingSource,
     /// The placement exceeds [`MAX_PLACED_RUNS`](crate::MAX_PLACED_RUNS).
     TooManyRuns,
+    /// The write would leave a run list longer than
+    /// [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS): `doc` the document whose
+    /// list, its content list, and `runs` how many runs the write would leave
+    /// it holding.
+    ListTooLong { doc: Address, runs: usize },
     /// `runs` is empty.
     EmptyResult,
 }
@@ -186,6 +226,13 @@ pub enum ReinstateError {
 /// stale-edit refusal, [`InsertError::ArrangementMoved`]'s, skep #442),
 /// `subspace(p) = s_C`, `p` is arranged (`ordinal ∈ [1, n_C]`), the range is
 /// contained (`ordinal + width − 1 ≤ n_C`), and `width ≥ 1`.
+///
+/// `ListTooLong` is the list cap's refusal ([`InsertError::ListTooLong`]'s):
+/// a removal that begins and ends inside one run leaves that run two, and
+/// where that would leave the document's content list longer than
+/// [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS) the delete is refused — judged
+/// last, nothing written, carrying the document and the count the removal
+/// would have left.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DeleteError {
     /// `doc` is not a registered document.
@@ -205,6 +252,11 @@ pub enum DeleteError {
     OutOfBounds,
     /// `width` is zero.
     EmptyWidth,
+    /// The write would leave a run list longer than
+    /// [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS): `doc` the document whose
+    /// list, its content list, and `runs` how many runs the write would leave
+    /// it holding.
+    ListTooLong { doc: Address, runs: usize },
 }
 
 /// REARRANGE rejection (ASN-0119/0084 R-PRE; §6).
@@ -220,6 +272,13 @@ pub enum DeleteError {
 /// (`EmptyContentSubspace`, R-PRE(ii)). Whether that last verdict can be
 /// reached past the ones before it is
 /// [`Vstream::rearrange`](crate::Vstream::rearrange)'s to say.
+///
+/// `ListTooLong` is the list cap's refusal ([`InsertError::ListTooLong`]'s):
+/// a cut inside a run leaves that run two, and where the exchange would
+/// leave the document's content list longer than
+/// [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS) the rearrange is refused — judged
+/// last, nothing written, carrying the document and the count the exchange
+/// would have left.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RearrangeError {
     /// `doc` is not a registered document.
@@ -241,6 +300,11 @@ pub enum RearrangeError {
     OutOfBounds,
     /// The content subspace is empty.
     EmptyContentSubspace,
+    /// The write would leave a run list longer than
+    /// [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS): `doc` the document whose
+    /// list, its content list, and `runs` how many runs the write would leave
+    /// it holding.
+    ListTooLong { doc: Address, runs: usize },
 }
 
 /// CREATENEWVERSION rejection (ASN-0123; §7).
@@ -372,6 +436,15 @@ pub enum StageError {
 /// the content mint's and the byte write's refusals, as INSERT wraps them.
 /// No `Withheld`: the origins' readability is the caller's, discharged at
 /// M10's door.
+///
+/// And `ListTooLong`, the list cap's refusal
+/// ([`InsertError::ListTooLong`]'s), under both frames: the changes would
+/// leave the draft's content list longer than
+/// [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS). It is judged after every other
+/// verdict, on the list as all the changes together would leave it, so it
+/// names no change; it carries the draft and that count, and nothing is
+/// written. `TooManyRuns` counts the runs the call places; this one the
+/// runs the draft would hold.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EditError {
     /// The destination `doc` is not a registered document.
@@ -429,6 +502,11 @@ pub enum EditError {
     /// The call's placed runs exceed
     /// [`MAX_PLACED_RUNS`](crate::MAX_PLACED_RUNS).
     TooManyRuns,
+    /// The write would leave a run list longer than
+    /// [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS): `doc` the document whose
+    /// list, its content list, and `runs` how many runs the write would leave
+    /// it holding.
+    ListTooLong { doc: Address, runs: usize },
     /// A content mint was refused.
     Mint(MintError),
     /// A content write was refused.
@@ -458,6 +536,12 @@ pub enum EditError {
 /// address it names holds no stored value, every address probed). Which
 /// entry answers when several fail is stated on
 /// [`stage_substitute`](crate::stage_substitute) and only there.
+///
+/// Last, `ListTooLong`, the list cap's refusal
+/// ([`InsertError::ListTooLong`]'s), which names no entry: the substitution
+/// would leave the draft's content list longer than
+/// [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS), judged on the list as every
+/// entry together would leave it. It carries the draft and that count.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SubstituteError {
     /// `doc` is not a registered document.
@@ -482,6 +566,11 @@ pub enum SubstituteError {
     /// An address a run the entry `index` puts in names holds no stored
     /// value.
     DanglingSource { index: usize },
+    /// The write would leave a run list longer than
+    /// [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS): `doc` the document whose
+    /// list, its content list, and `runs` how many runs the write would leave
+    /// it holding.
+    ListTooLong { doc: Address, runs: usize },
 }
 
 /// PUBLISH rejection (PUB-2.33, PUB-8.1): the shot's verdicts.
@@ -579,6 +668,14 @@ pub enum SubstituteError {
 ///   a caller the admission's ω has just found to own every named draft,
 ///   and so one that may read them. Nothing is staged ahead of it, and a
 ///   shot cannot be split to meet it.
+/// * `ListTooLong` — the list cap's refusal
+///   ([`InsertError::ListTooLong`]'s): the member the shot would mint would
+///   be born holding more runs than
+///   [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS) — its base's list with every
+///   stretch spliced in, which no count of the shot's own runs tells. It is
+///   judged last, on that list, and nothing is minted; it carries the
+///   address the shot names and the count. `TooManyRuns` is the budget on
+///   the runs the shot places, this one on the runs its member would hold.
 /// * `Mint` / `Content` — the identity mint, a content mint, or a content
 ///   write refused (M3/M4's own boundary refusals; defensive).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -617,6 +714,11 @@ pub enum PublishError {
     TooManyValues,
     /// The units the shot re-inserts exceed `MAX_REINSERTED_UNITS`.
     TooManyUnits,
+    /// The shot would mint a member holding more runs than
+    /// [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS): `doc` the address the shot
+    /// names, and `runs` how many runs the member's content list would
+    /// hold.
+    ListTooLong { doc: Address, runs: usize },
     /// The identity mint or a content mint was refused.
     Mint(MintError),
     /// A content write was refused.
@@ -629,8 +731,12 @@ pub enum PublishError {
 /// `doc·0·s_L·ordinal`, the shape a seated run's start must have;
 /// `NotHomeLink` — `origin(link) ≠ doc` (via M1's `document_of`);
 /// `AlreadySeated` — the link is already inside the doc's link-run
-/// I-extents.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// I-extents; `ListTooLong` — the list cap's refusal
+/// ([`InsertError::ListTooLong`]'s) on the link list: seating the link would
+/// leave `doc`'s link list longer than
+/// [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS), and it carries the home and the
+/// count the seat would have left.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SeatError {
     /// `link` is not a full element position in the link subspace `s_L`.
     NotLinkAddress,
@@ -638,6 +744,11 @@ pub enum SeatError {
     NotHomeLink,
     /// `link` is already seated in `doc`'s link subspace.
     AlreadySeated,
+    /// The write would leave a run list longer than
+    /// [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS): `doc` the document whose
+    /// list, its link list, and `runs` how many runs the write would leave
+    /// it holding.
+    ListTooLong { doc: Address, runs: usize },
 }
 
 // `?`-desugaring conversions the in-closure mint/write calls depend on:
@@ -697,9 +808,19 @@ impl From<ContentError> for PublishError {
     }
 }
 
+/// Writes the list cap's refusal of `op`: the document, the runs the write
+/// would leave its list holding, and the cap.
+///
+/// One sentence for every operation that can grow a list, so a rendering of
+/// the refusal names the same three facts whichever write met it.
+fn list_too_long(f: &mut fmt::Formatter<'_>, op: &str, doc: &Address, runs: usize) -> fmt::Result {
+    write!(f, "{op}: the write would leave {doc}'s run list {runs} runs long, past the cap of {MAX_LIST_RUNS} runs on one list")
+}
+
 impl fmt::Display for PublishError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            PublishError::ListTooLong { doc, runs } => list_too_long(f, "publish", doc, *runs),
             PublishError::DocNotRegistered => {
                 f.write_str("publish: doc is not a registered document")
             }
@@ -764,6 +885,7 @@ impl Error for PublishError {
 impl fmt::Display for InsertError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            InsertError::ListTooLong { doc, runs } => list_too_long(f, "insert", doc, *runs),
             InsertError::DocNotRegistered => f.write_str("insert: doc is not a registered document"),
             InsertError::NotOwner(_) => {
                 f.write_str("insert: the caller is not the document's effective owner (ω)")
@@ -802,6 +924,7 @@ impl Error for InsertError {
 impl fmt::Display for CopyError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
+            CopyError::ListTooLong { doc, runs } => return list_too_long(f, "copy", doc, *runs),
             CopyError::DocNotRegistered => "copy: doc is not a registered document",
             CopyError::NotOwner(_) => {
                 "copy: the caller is not the destination document's effective owner (ω)"
@@ -839,6 +962,7 @@ impl Error for CopyError {}
 impl fmt::Display for ReinstateError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
+            ReinstateError::ListTooLong { doc, runs } => return list_too_long(f, "reinstate", doc, *runs),
             ReinstateError::DocNotRegistered => "reinstate: doc is not a registered document",
             ReinstateError::NotOwner(_) => {
                 "reinstate: the caller is not the destination document's effective owner (ω)"
@@ -876,6 +1000,7 @@ impl Error for ReinstateError {}
 impl fmt::Display for EditError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
+            EditError::ListTooLong { doc, runs } => return list_too_long(f, "edit", doc, *runs),
             EditError::DocNotRegistered => "edit: doc is not a registered document",
             EditError::NotOwner(_) => {
                 "edit: the caller is not the document's effective owner (ω)"
@@ -951,6 +1076,7 @@ impl Error for EditError {
 impl fmt::Display for SubstituteError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
+            SubstituteError::ListTooLong { doc, runs } => return list_too_long(f, "substitute", doc, *runs),
             SubstituteError::DocNotRegistered => "substitute: doc is not a registered document",
             SubstituteError::NotOwner(_) => {
                 "substitute: the caller is not the document's effective owner (ω)"
@@ -984,6 +1110,7 @@ impl Error for SubstituteError {}
 impl fmt::Display for DeleteError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
+            DeleteError::ListTooLong { doc, runs } => return list_too_long(f, "delete", doc, *runs),
             DeleteError::DocNotRegistered => "delete: doc is not a registered document",
             DeleteError::NotOwner(_) => {
                 "delete: the caller is not the document's effective owner (ω)"
@@ -1006,6 +1133,7 @@ impl Error for DeleteError {}
 impl fmt::Display for RearrangeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
+            RearrangeError::ListTooLong { doc, runs } => return list_too_long(f, "rearrange", doc, *runs),
             RearrangeError::DocNotRegistered => "rearrange: doc is not a registered document",
             RearrangeError::NotOwner(_) => {
                 "rearrange: the caller is not the document's effective owner (ω)"
@@ -1089,6 +1217,7 @@ impl Error for StageError {
 impl fmt::Display for SeatError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
+            SeatError::ListTooLong { doc, runs } => return list_too_long(f, "seat", doc, *runs),
             SeatError::NotLinkAddress => {
                 "seat: link is not a full element position in the link subspace s_L"
             }

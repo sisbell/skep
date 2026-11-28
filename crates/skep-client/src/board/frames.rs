@@ -365,10 +365,14 @@ pub fn region_of(spans: &[(u64, u64)]) -> Vec<Value> {
 ///
 /// wire.md §Link discovery reads: "the active links whose endsets touch the
 /// region". The region is one array of every span given, so a selection in
-/// pieces is one read — the frontend's builder takes one span; this one is
-/// the publication composition's enumeration read (the link-sets design
-/// §5.1: "ONE `find_links_v {d: D, region: ⟨the selection's V-spans, as one
-/// region array⟩}`"). It draws on the per-document pool.
+/// pieces is one frame — the frontend's builder takes one span; this one
+/// is the publication composition's region read (the link-sets design
+/// §5.1's `find_links_v {d: D, region: ⟨the selection's V-spans, as one
+/// region array⟩}`). A board answers a frame whose spans resolve at most
+/// its run budget of runs and number at most the wire's list cap, so the
+/// composition hands this builder a whole region where it is within both
+/// and one part of it where it is not (`publication::region_parts`), a
+/// frame a part. It draws on the per-document pool.
 pub fn find_links_v(d: &str, region: &[(u64, u64)]) -> Value {
     json!({"op": "find_links_v", "d": d, "region": region_of(region)})
 }

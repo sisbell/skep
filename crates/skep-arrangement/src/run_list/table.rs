@@ -41,6 +41,12 @@
 //! So reading a table costs its entries, whatever they repeat: a table's
 //! lists may hold more runs than the table has entries for — content-equal
 //! nodes are one entry — and neither the read nor the mend walks those runs.
+//! How many runs a list may hold is capped all the same
+//! ([`MAX_LIST_RUNS`](super::MAX_LIST_RUNS)): a list of more is refused as
+//! it is taken off the table, on the count its root carries, so no table
+//! hands the slice a list longer than the writes are held to, and the reads
+//! that walk every run of a list walk no more than the cap whatever a body
+//! names.
 
 use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
@@ -56,7 +62,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use skep_address::Nat;
 
 use super::tree::{Builder, Node, View, MAX, MAX_HEIGHT, MIN};
-use super::{i_adjacent, RunList};
+use super::{i_adjacent, past_cap, RunList};
 use crate::run::Run;
 
 /// A list as the table form writes it: the id of its root in the table.
@@ -235,6 +241,13 @@ pub(crate) enum Refused {
     LoneChild,
     /// A node of fewer than [`MIN`] entries that is not a root alone.
     ShortNode,
+    /// A list of more runs than a list may hold
+    /// ([`MAX_LIST_RUNS`](super::MAX_LIST_RUNS)).
+    ///
+    /// No write leaves a list longer, so no fold wrote the body: a table
+    /// may name such a list in a handful of entries, each node naming one
+    /// child many times.
+    ListTooLong,
 }
 
 impl fmt::Display for Refused {
@@ -249,6 +262,7 @@ impl fmt::Display for Refused {
             Refused::RootPastTheTable => "node table: a root id is past the table",
             Refused::LoneChild => "node table: a root holds one child",
             Refused::ShortNode => "node table: a node that is not a root holds fewer than eight entries",
+            Refused::ListTooLong => "node table: a list holds more runs than a run-list may",
         })
     }
 }
@@ -404,10 +418,20 @@ impl Decoded {
     /// mended tree where one does not ([`mended`](Decoded::mended)). Two
     /// roots of one id answer one tree either way.
     ///
+    /// **The list cap.** The list answered holds at most
+    /// [`MAX_LIST_RUNS`](super::MAX_LIST_RUNS) runs, judged
+    /// ([`past_cap`]) on the count its root carries — its mended tree's,
+    /// where a seam was mended, the count the list is then held at — so the
+    /// judgment reads no run and opens no node: a table naming a list of
+    /// `2^61` runs in twenty-one entries is refused for the price of those
+    /// entries.
+    ///
     /// # Errors
     ///
-    /// [`Refused::RootPastTheTable`] where the table holds no such node, and
-    /// [`Refused::LoneChild`] where the node is an inner node of one child.
+    /// [`Refused::RootPastTheTable`] where the table holds no such node,
+    /// [`Refused::LoneChild`] where the node is an inner node of one child,
+    /// and [`Refused::ListTooLong`] where the list holds more runs than the
+    /// cap.
     pub(crate) fn list(&mut self, root: Root) -> Result<RunList, Refused> {
         let Root(Some(id)) = root else {
             return Ok(RunList::default());
@@ -418,7 +442,11 @@ impl Decoded {
             return Err(Refused::LoneChild);
         }
         entry.root = true;
-        Ok(RunList { root: self.mended(at) })
+        let list = RunList { root: self.mended(at) };
+        if past_cap(list.run_count()).is_some() {
+            return Err(Refused::ListTooLong);
+        }
+        Ok(list)
     }
 
     /// Returns the tree read as the node at `at`, every seam under it

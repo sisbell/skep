@@ -78,6 +78,79 @@ fn i_adjacent(left: &Run, right_start: &Address) -> bool {
     left.reach() == *right_start.tumbler()
 }
 
+/// The most runs one run-list holds: a document's content list, its link
+/// list, or a list R names.
+///
+/// A run is one entry of an arrangement, an I-span placed at its
+/// V-position, so the cap counts fragmentation and nothing else: never the
+/// positions a document arranges, the links it holds or the versions made
+/// of it. A document of any size is one run where it is typed in one
+/// stretch, a thousand versions sharing a list are one list, and a home's
+/// seated links are one run where they were minted one after another — a
+/// run of a link list ending only where a link that is not seated was
+/// minted between two that are.
+///
+/// **Why a cap.** Five reads walk every run of one list, and no descent
+/// shortens them: the membership a link's seat asks of its home's link
+/// list (`RunList::holds`, under the applier lock, at every seat), the
+/// list's image (`RunList::image`), the projection and the containment
+/// test of a coverage ([`M5State::project`](crate::M5State::project),
+/// [`M5State::arranges_any`](crate::M5State::arranges_any)) and the world
+/// dump, which renders each list as its runs. Each costs a step a run of
+/// the list — a step a run for every span of the coverage, for the two that
+/// take one — and the image and the dump hold a span or a run of some
+/// quarter to half a kilobyte for each. No length was held anywhere: a
+/// list grows a run or two at every write that cuts one, and a checkpoint's
+/// node table can name a list of far more runs than it carries
+/// (`run_list::table`), so nothing bounded those walks.
+///
+/// **The number.** `2^18`, by what one such walk costs at it. In steps: a
+/// walk of a list at the cap is `2^18`, a sixty-fourth of the `2^24` the
+/// workspace holds one request's walk of a surface to (M6's
+/// `MAX_WALK_STEPS`, M8's `MAX_JOIN_STEPS`: order a second of one worker),
+/// which is the room the walks that multiply need — a coverage of
+/// sixty-four spans tested against every run, or the sort the deletions
+/// read makes of the image it walks, eighteen comparisons a run. Measured
+/// at the cap, a release build on a development machine, a run a position:
+/// the seat's membership walk 52 ms, the image 45 ms, the containment test
+/// 110 ms a span of the coverage, and the deletions read, the heaviest of
+/// them, 0.57 s — under the second at the cap, and past it at twice the
+/// cap. Held live, the image of a list at the cap is 67 MB at 254 bytes a
+/// run, about the 64 MiB one transaction may hold.
+///
+/// **How far above what a board holds.** Four times
+/// [`MAX_PLACED_RUNS`](crate::MAX_PLACED_RUNS): a list at the cap takes
+/// four writes each at the placement budget, or as many cuts as it has
+/// runs. The cap is the fold's as much as a request's: a list of fewer
+/// runs is built by any sequence of writes that built it before the cap
+/// stood.
+///
+/// **Held at two doors.** At the write: an operation whose record would
+/// leave a list longer answers its `ListTooLong` and commits nothing — a
+/// content list judged on the count the record leaves, read off the
+/// transaction's working world once the record is staged, the refusal
+/// discarding the staging; a link list judged on the seat's own arithmetic
+/// ahead of its record. And at decode: the node table refuses a body
+/// naming a longer list (`run_list::table`'s `Refused::ListTooLong`), on
+/// the count each node already carries, so the decode still costs the
+/// table's entries. A snapshot shares a list as it stands and a base
+/// record touches none, so neither is judged. With the write door held, no
+/// sequence of records builds a list the decode door refuses. Every door
+/// compares its count through `past_cap`, the one comparison against this
+/// number.
+pub const MAX_LIST_RUNS: usize = 1 << 18;
+
+/// Returns `runs` where it is more runs than a run-list may hold.
+///
+/// It is the one comparison of a count against [`MAX_LIST_RUNS`]. Each
+/// door hands it the count it judges — the content list a staged record
+/// left, the link list a seat would leave, the list a node table names —
+/// so the cap is one number compared in one place, and a count exactly at
+/// it is admitted at every door alike.
+pub(crate) fn past_cap(runs: usize) -> Option<usize> {
+    (runs > MAX_LIST_RUNS).then_some(runs)
+}
+
 /// Accumulates `run` into `runs`: the placing ops' run accumulator (§1).
 ///
 /// It widens the last run iff I-adjacent, else pushes. This is the one place
@@ -577,6 +650,28 @@ impl RunList {
     /// in. Read off the tree's root, which carries the count.
     pub(crate) fn run_count(&self) -> usize {
         self.root.as_ref().map_or(0, |root| root.count())
+    }
+
+    /// Returns how many runs the list would hold with a run starting at
+    /// `start` appended ([`append`](RunList::append)).
+    ///
+    /// The count as it stands where the list's last run is I-adjacent to
+    /// `start`, the appended run joining it, and one more where it is not
+    /// or the list is empty. It is the list cap's arithmetic for a write
+    /// that appends ([`MAX_LIST_RUNS`]): the right spine's last run is
+    /// read, a node a level, and nothing is built.
+    pub(crate) fn run_count_appending(&self, start: &Address) -> usize {
+        let joins = self.iter().next_back().is_some_and(|last| i_adjacent(last, start));
+        self.run_count().saturating_add(usize::from(!joins))
+    }
+
+    /// Returns the tree's height: 0 for the empty list and for a lone leaf.
+    ///
+    /// It is what a descent of the list is priced in: a descent opens one
+    /// node a level, `height + 1` of them. Read off the tree's root, which
+    /// carries it: no node beneath is opened.
+    pub(crate) fn height(&self) -> usize {
+        self.root.as_ref().map_or(0, |root| root.height())
     }
 
     /// Returns whether the list holds no runs, and so no positions.
@@ -1121,13 +1216,58 @@ impl RunList {
     }
 }
 
-/// What the suites read of a list's tree: its height, its invariants, and
-/// which of its nodes it shares.
+/// What the suites read of a list's tree: its invariants, and which of its
+/// nodes it shares.
 #[cfg(test)]
 impl RunList {
-    /// Returns the tree's height: 0 for the empty list and for a lone leaf.
-    pub(crate) fn height(&self) -> usize {
-        self.root.as_ref().map_or(0, |root| root.height())
+    /// Returns a list of exactly `count` runs whose tree shares its nodes:
+    /// a few nodes a level, each named many times, so a list of any length
+    /// is built in the steps of its height and holds no run more than once.
+    ///
+    /// Every leaf holds the first of `runs` — sixteen runs, no two of them
+    /// I-adjacent, the last not continuing into the first — as many as its
+    /// share of the count, and every inner node its children in two sizes
+    /// at most; the tree keeps the bounds a fold's tree keeps. It is how a
+    /// suite stands a list at the list cap, where placing a run at a time
+    /// would cost the runs.
+    pub(crate) fn sharing(count: usize, runs: &[Run; 16]) -> RunList {
+        use std::collections::HashMap;
+        fn node(height: usize, count: usize, runs: &[Run; 16], made: &mut HashMap<(usize, usize), Arc<Node>>) -> Arc<Node> {
+            if let Some(made) = made.get(&(height, count)) {
+                return Arc::clone(made);
+            }
+            let built = if height == 0 {
+                Node::leaf(runs[..count].to_vec())
+            } else {
+                let most = tree::MAX.pow(height as u32);
+                let children = count.div_ceil(most).max(tree::MIN);
+                let (each, over) = (count / children, count % children);
+                Node::inner((0..children).map(|k| node(height - 1, each + usize::from(k < over), runs, made)).collect())
+            };
+            made.insert((height, count), Arc::clone(&built));
+            built
+        }
+        if count == 0 {
+            return RunList::default();
+        }
+        let mut height = 0usize;
+        while tree::MAX.pow(height as u32 + 1) < count {
+            height += 1;
+        }
+        let mut made = HashMap::new();
+        let root = if height == 0 {
+            Node::leaf(runs[..count].to_vec())
+        } else {
+            // A root holds two children or more; every node beneath it
+            // keeps the bounds of a node that is none.
+            let most = tree::MAX.pow(height as u32);
+            let children = count.div_ceil(most).max(2);
+            let (each, over) = (count / children, count % children);
+            Node::inner((0..children).map(|k| node(height - 1, each + usize::from(k < over), runs, &mut made)).collect())
+        };
+        let list = RunList { root: Some(root) };
+        debug_assert_eq!(list.run_count(), count);
+        list
     }
 
     /// Returns what one kept stretch and the seam before it may open of

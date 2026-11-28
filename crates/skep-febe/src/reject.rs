@@ -308,9 +308,19 @@ pub enum RejectCode {
     ///
     /// An edit's change that places such a run is named in `site.index`.
     DanglingSource,
-    /// A placement, or the walk resolving its specs, exceeds its budget.
+    /// A placement exceeds its run budget, or a write would leave a run list
+    /// longer than a list may be.
     ///
-    /// An edit's runs are counted over all its changes together.
+    /// Two causes, one code. THE PLACEMENT: the runs one request places —
+    /// a copy's, a reinstate's, a shot's, or an edit's counted over all its
+    /// changes together — exceed M5's `MAX_PLACED_RUNS`; the rejection
+    /// names no site and carries no detail. THE LIST: the write, whatever it
+    /// places, would leave a document's run list longer than M5's
+    /// `MAX_LIST_RUNS` (M5's `ListTooLong`, on every write that can grow a
+    /// list); `site.addr` names the document whose list it is and `detail`
+    /// states the count the write would have left beside the cap, so a
+    /// rejection that carries a site is the list's and one that carries none
+    /// is the placement's. Neither writes anything.
     TooManyRuns,
     /// A publish shot exceeds one of its two re-insert budgets.
     ///

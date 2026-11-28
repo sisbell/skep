@@ -51,8 +51,9 @@
 //! Beside the composite sits its price, [`price_publication_reads`]: the
 //! reads the composite makes under the lock — the plan's per home and
 //! entry, the twin fence's per re-inserted run — the re-window's run-list
-//! steps per document it re-windows, its content runs and the pieces its
-//! lists place, summed, and, its fifth term, the bytes
+//! steps per document it re-windows, the lesser of the walk of its content
+//! runs and placed pieces and of what the commit reads at its places, and,
+//! its fifth term, the bytes
 //! it would stage, priced from the child module `sizes` — the worst-case
 //! bytes per entry kind as the kernel prices them, the table a panel prices
 //! a request's records from before the act, over the pieces each run is cut
@@ -243,14 +244,21 @@ pub struct ReadPrice {
     /// The re-window's steps, summed over every document the commit
     /// re-windows — the rendering draft where `places` carries a place, each
     /// `also` draft whose `also_places` entry carries one, two lists naming
-    /// one document one term: its content runs, and the pieces its lists
-    /// place. The commit walks the document's run-list once for all of its
-    /// places, compares each piece on that walk and puts every one in by
-    /// one record, so a place adds its pieces and nothing for the runs it
-    /// cuts; a run no list places adds no piece, and `0` is a shot that
-    /// re-windows nothing. The runs are counted only where the class the
-    /// price is taken at admits the document: a re-windowed draft the
-    /// caller may not read adds its pieces and no run, whatever it holds.
+    /// one document one term. A document's term is the lesser of two
+    /// figures. THE WALK: its content runs and the pieces its lists place,
+    /// summed. THE PLACES: what the commit reads of the document — the
+    /// check of every place on one cursor, which descends to each place and
+    /// reads no run between two, and the two folds of the one record that
+    /// puts every piece in — bounded off its places, its pieces and the
+    /// height of its run-list's tree
+    /// ([`M5State::substitution_steps`](skep_arrangement::M5State::substitution_steps)),
+    /// charging no step for a run no place reaches. So a few places in a
+    /// long draft are priced at the places, whatever the draft holds, and
+    /// many places at the walk; a run no list places adds no piece, and `0`
+    /// is a shot that re-windows nothing. The document's own figures — its
+    /// runs and its tree's height — are read only where the class the
+    /// price is taken at admits it: a re-windowed draft the caller may not
+    /// read adds its pieces and nothing else, whatever it holds.
     pub rewindow: usize,
     /// The twin fence's stabs: one per re-inserted run, of whichever named
     /// draft — each run one stab of its own draft's records
@@ -348,11 +356,13 @@ impl ReadPrice {
 /// draft-native run, one stab of every home's records for a stray, the
 /// records `readable` admits the home of — read
 /// once beside the staged bytes, which [`price_staged_bytes`] prices off
-/// the same pieces from the table; and THE RUNS, each re-windowed
-/// document's content run count by M5's one map lookup, made of the
-/// documents `readable` admits and of no other. No run-list is
-/// walked for the price: a place that cuts a run costs the commit nothing a
-/// step a piece does not cover. THE UNITS are M5's own count of the shot's
+/// the same pieces from the table; and THE DOCUMENT's two figures, its
+/// content run count and the height of its run-list's tree, each one map
+/// lookup off M5 reading no run, made of the documents `readable` admits
+/// and of no other. The term is the lesser of the walk — the runs and the
+/// pieces — and of what the commit reads at the places, which the height
+/// bounds and the run count does not enter (`rewindow_steps`). No run-list
+/// is walked for the price. THE UNITS are M5's own count of the shot's
 /// re-insert over `world`'s stored content ([`Shot::reinserted_units`]):
 /// the positions asked first, by arithmetic, and past their budget nothing
 /// read; then one walk of the stored pieces of the draft-native runs'
@@ -378,9 +388,10 @@ impl ReadPrice {
 /// store has asked who owns a draft, so without the class its bytes would
 /// tell a caller how a draft it may not read holds its content. Such a shot
 /// stages nothing: the store's ω of every named draft refuses it ahead of
-/// its count. THE RUNS are counted at it draft by draft (`rewindow_steps`):
-/// a re-windowed draft `readable` does not admit adds its placed pieces and
-/// no run to the re-window's steps, and one it admits beside it its own.
+/// its count. THE RUNS and the tree's height are read at it draft by draft
+/// (`rewindow_steps`): a re-windowed draft `readable` does not admit adds
+/// its placed pieces to the re-window's steps and is not looked up, and one
+/// it admits beside it its own term.
 /// And AN ORIGINAL's STORED TYPE is read at it (`sizes::staged_bytes`): the
 /// fresh mark over an `originals` entry's rest is priced at the original's
 /// type slot only where `readable` admits the original's home, and at the
@@ -430,7 +441,10 @@ pub fn price_publication_reads<W: LinkWorld + HasM5 + ReinsertWorld>(
         }),
         Caller::System => 0,
     };
-    let pieces = sizes::run_pieces(world, readable, shot, |index| sizes::placed_in(places, also_places, index) > 0);
+    // How many lists place each run, counted once for the pieces and the
+    // bytes.
+    let placed = sizes::placed_in(shot.runs.len(), places, also_places, &mut |_| {});
+    let pieces = sizes::run_pieces(world, readable, shot, |index| placed[index] > 0);
     let by_draft = also_places_by_draft(also_places);
     let rewindows = rewindows(shot, places, &by_draft);
     // The re-insert, counted once and at the caller's class: its units are
@@ -450,35 +464,50 @@ pub fn price_publication_reads<W: LinkWorld + HasM5 + ReinsertWorld>(
             .map(|rewindow| rewindow_steps(world, readable, shot, rewindow, &pieces))
             .fold(0usize, usize::saturating_add),
         fence: shot.reinserted_runs_by_draft().iter().map(|(_, runs)| runs.len()).fold(0usize, usize::saturating_add),
-        staged_bytes: sizes::staged_bytes(world, readable, target, shot, places, also_places, deposits, &pieces, &rewindows, units),
+        staged_bytes: sizes::staged_bytes(world, readable, target, shot, deposits, &pieces, &placed, &rewindows, units),
         units: units.units,
     }
 }
 
 /// Returns the steps of one document's re-window, as the reads' price
-/// charges them at the class `readable`: its content runs, where the class
-/// admits the document, and the pieces its lists place, summed, saturating.
+/// charges them at the class `readable`: the lesser of the walk of its
+/// run-list and of what the commit reads at its places.
 ///
-/// The runs are the document's content run count, one map lookup off the
-/// snapshot, made only where `readable` admits the document; the pieces
-/// [`sizes::RunPieces::pieces`] of each run a list carries a place at,
-/// summed over the document's lists. It is what the commit walks for the
-/// document: one walk of its run-list, which checks every place and is made
-/// once whatever the places number, and a step a piece compared and put in.
+/// Two figures of the document, and the term the lesser:
 ///
-/// **The class**, for the run count. How many runs a draft's content lies in
-/// is a fact about that draft, and the price is answered ahead of the
-/// store's ω of it, so the count is read at the caller's own class and of
-/// no other document: a draft `readable` does not admit adds no run and is
-/// not looked up, whatever it holds, while one it admits — re-windowed
-/// beside it by the same shot — adds its own. The pieces stay either way:
-/// a draft-native run's are request arithmetic, and a stray's are counted
-/// at this class already (`sizes::run_pieces`). The price stays a bound on
-/// what a request's commit walks: a principal's class admits every draft it
-/// owns, so a shot naming one its class does not admit is refused at the
-/// shot's admission, ω of every named draft, before any draft is
-/// re-windowed (`Caller::System` alone passes ω, and no request path
-/// carries it).
+/// * THE WALK: its content runs and the pieces its lists place, summed,
+///   saturating — a step a run of the document, and a step a piece;
+/// * THE PLACES: what the commit's re-window reads of the document, bounded
+///   off its entries, its pieces and the height of its run-list's tree
+///   ([`M5State::substitution_steps`](skep_arrangement::M5State::substitution_steps)):
+///   the check, which descends to each place on one cursor and reads no run
+///   between two, and the record's two folds, which splice the list at the
+///   places' cuts alone. It charges no step for a run no place reaches, and
+///   grows with what the document holds only by the height.
+///
+/// The entries are the runs a list of the document carries a place at, one
+/// for each list that places it; the pieces
+/// [`sizes::RunPieces::pieces`] of each, summed. The commit takes at most
+/// the places' figure, so where that is the lesser the term bounds the
+/// commit's steps. Where the walk is the lesser — many places in a short
+/// document, each placed run costing the commit more steps than the one
+/// the walk charges it — the term is the walk's and no bound on those
+/// steps: a request the walk admits stays admitted.
+///
+/// **The class**, for both figures of the document. How many runs a draft's
+/// content lies in, and how tall its list's tree stands, are facts about
+/// that draft, and the price is answered ahead of the store's ω of it, so
+/// each is read at the caller's own class and of no other document: a draft
+/// `readable` does not admit is not looked up, whatever it holds, and its
+/// term is its pieces alone, while one it admits — re-windowed beside it by
+/// the same shot — takes its own. The pieces stay either way: a
+/// draft-native run's are request arithmetic, and a stray's are counted at
+/// this class already (`sizes::run_pieces`). The pieces bound what such a
+/// request's commit reads of the draft, which is nothing: a principal's
+/// class admits every draft it owns, so a shot naming one its class does
+/// not admit is refused at the shot's admission, ω of every named draft,
+/// before any draft is re-windowed (`Caller::System` alone passes ω, and no
+/// request path carries it).
 fn rewindow_steps<W: HasM5>(
     world: &W,
     readable: &Visibility<'_, W>,
@@ -487,13 +516,17 @@ fn rewindow_steps<W: HasM5>(
     pieces: &[sizes::RunPieces],
 ) -> usize {
     let (draft, lists) = rewindow;
-    let placed = lists
-        .iter()
-        .flat_map(|list| placed_runs(shot, list))
-        .map(|(index, _, _)| usize::try_from(pieces[index].pieces()).unwrap_or(usize::MAX))
-        .fold(0usize, usize::saturating_add);
-    let runs = if readable(world, draft) { world.m5().content_run_count(draft) } else { 0 };
-    runs.saturating_add(placed)
+    let (mut entries, mut placed) = (0usize, 0usize);
+    for (index, _, _) in lists.iter().flat_map(|list| placed_runs(shot, list)) {
+        entries += 1;
+        placed = placed.saturating_add(usize::try_from(pieces[index].pieces()).unwrap_or(usize::MAX));
+    }
+    if !readable(world, draft) {
+        return placed;
+    }
+    let m5 = world.m5();
+    let walk = m5.content_run_count(draft).saturating_add(placed);
+    walk.min(m5.substitution_steps(draft, entries, placed))
 }
 
 /// Returns the runs `list` carries a place at, each with its index and its
@@ -1081,8 +1114,10 @@ where
 /// record ([`M5Rec::ContentEdit`](skep_arrangement::M5Rec::ContentEdit)), a
 /// change a place and a run a piece, which the fold splices at the places'
 /// cuts and R takes a span a piece from — a descent a place and the pieces
-/// placed, which [`price_publication_reads`] charges from above as its
-/// re-window term, a step a run of the draft and a step a piece.
+/// placed, which M5 bounds
+/// ([`M5State::substitution_steps`](skep_arrangement::M5State::substitution_steps))
+/// and [`price_publication_reads`] charges as its re-window term, or the
+/// walk of the draft's runs and pieces where that is the lesser.
 ///
 /// # Errors
 ///
@@ -1096,7 +1131,10 @@ where
 /// index, draft }` where the check fails or the place overlaps an earlier
 /// entry's — each naming `draft`, the one being re-windowed; and
 /// `Reinstate` with a placed run's own (`BadRun`, `SourceNotRegistered`,
-/// `DanglingSource`), which the shot's staging and the records rule out.
+/// `DanglingSource`), which the shot's staging and the records rule out;
+/// and `Reinstate(ListTooLong)` naming `draft` where its places would leave
+/// its run list past M5's `MAX_LIST_RUNS`, judged once its one record is
+/// staged, the refusal discarding the transaction's staging whole.
 fn stage_rewindow<W>(
     stg: &mut Staging<W>,
     readable: &Visibility<'_, W>,
@@ -1142,6 +1180,10 @@ where
         SubstituteError::BadRun { .. } => ReinstateError::BadRun.into(),
         SubstituteError::SourceNotRegistered { .. } => ReinstateError::SourceNotRegistered.into(),
         SubstituteError::DanglingSource { .. } => ReinstateError::DanglingSource.into(),
+        // The list cap: the re-window would leave the draft's list too
+        // long, a place inside a run leaving that run three. Spelled as
+        // the write by identity spells it, the draft and the count kept.
+        SubstituteError::ListTooLong { doc, runs } => ReinstateError::ListTooLong { doc, runs }.into(),
     })
 }
 

@@ -20,9 +20,11 @@
 //! needs; and `E`'s own links on the re-inserted runs (§5.2's line for
 //! them, [`Panel::edition_links`]): the rendering draft's `find_links_v`
 //! over the V-spans of the words this publication re-inserts
-//! (`Enumeration::reinserted`), in chunks of the wire list cap, no frame
-//! at the mint form, where no `E` stands yet, or where it re-inserts
-//! nothing — each answered address homed in `E`'s chain read once, and
+//! (`Enumeration::reinserted`), in the parts the draft's image cuts them
+//! into — each within the runs a board answers in one region read and the
+//! spans one frame carries (`Door::region_addrs`) — no frame at the mint
+//! form, where no `E` stands yet, or where it re-inserts nothing — each
+//! answered address homed in `E`'s chain read once, and
 //! counted where its type is no record class and its stored endset touches
 //! those words through a content span, so the edition claim, homed in `E`
 //! with a whole-work `to` on the draft that the region read answers at
@@ -108,7 +110,6 @@
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde_json::Value;
 use skep_address::Address;
 
 use crate::address::{document_of, parse_address};
@@ -116,7 +117,7 @@ use crate::board::answers::{self, LinkValue};
 use crate::board::frames::{self, Slot, REGISTRY_DOCUMENT, T_HELD_REMOVAL, T_READ_WITH};
 use crate::board::T_RETRACTION;
 
-use super::enumerate::{is_formatting, is_formatting_type, is_record_class, merged, selected_ranges, touches, Candidate, EndPiece, Enumeration, Record, RecordWalk, Via, MAX_WIRE_LIST};
+use super::enumerate::{is_formatting, is_formatting_type, is_record_class, merged, selected_ranges, touches, Candidate, EndPiece, Enumeration, Record, RecordWalk, RegionBound, Via};
 use super::parts::{Answer, PartKey};
 use super::{home_of_link, owned_by, trunk_of, Door, Fault, ISpan, Inputs, Publisher, Run};
 
@@ -668,16 +669,6 @@ pub(crate) fn panel_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, e:
     Ok(compose(inputs, e, &reads, door.counts()))
 }
 
-/// Returns the `find_links_v` reads over `places`, V-spans of `draft`.
-///
-/// The spans are merged where adjacent, and each frame carries one chunk of
-/// them up to the wire list cap: a region can pass the cap where the
-/// selection's own stays under it, a stretch the twins name cutting a span
-/// of the selection in two.
-pub(super) fn region_reads(draft: &str, places: Vec<(u64, u64)>) -> Vec<Value> {
-    merged(places).chunks(MAX_WIRE_LIST).map(|chunk| frames::find_links_v(draft, chunk)).collect()
-}
-
 /// Returns how many of `E`'s own links lie on the words this shot re-inserts.
 ///
 /// The reads and the test are the module's doc's, **The reads, once, at the
@@ -692,10 +683,12 @@ fn edition_links(door: &Door<'_>, inputs: &Inputs, e: &Enumeration) -> Result<us
     let places = reinserted.iter().map(|(run, ordinal)| (*ordinal, run.width)).collect();
     let runs: Vec<Run> = reinserted.into_iter().map(|(run, _)| run).collect();
     let draft = inputs.draft.to_string();
-    let mut hits: BTreeSet<String> = BTreeSet::new();
-    for frame in region_reads(&draft, places) {
-        hits.extend(door.addrs(&draft, &frame)?);
-    }
+    // The words' places, merged where adjacent, read in the parts the
+    // draft's image cuts them into: a region can pass a frame's spans where
+    // the selection's own stays under them, a stretch the twins name
+    // cutting a span of the selection in two, and one span of it can reach
+    // more runs than the board answers in one read.
+    let hits = door.region_addrs(&draft, &e.image, &merged(places), RegionBound::BOARD)?;
     let mut n = 0;
     for hit in hits.iter().filter(|hit| home_of_link(hit).and_then(trunk_of).as_deref() == Some(trunk.as_str())) {
         if door.link(hit)?.is_some_and(|value| !is_record_class(&value) && touches(&value, &runs)) {

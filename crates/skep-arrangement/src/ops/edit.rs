@@ -20,7 +20,7 @@ use skep_kernel::{Seq, Staging, TxnError, WorldState};
 use skep_namespace::{HasM3, M3Rec, M3State};
 
 use super::set_arrangement::{base_record, judge, SetMerge, Terms};
-use super::{allocate_values_for_placement, arrangement_moved, AsOf, Vstream, MAX_PLACED_RUNS};
+use super::{allocate_values_for_placement, arrangement_moved, past_list_cap, AsOf, Vstream, MAX_PLACED_RUNS};
 use crate::chain::{published_target, trunk_of};
 use crate::error::EditError;
 use crate::ownership::{gate_write, Caller};
@@ -237,7 +237,7 @@ where
     /// # Errors
     ///
     /// Each refusal comes as `TxnError::Rejected`, in this order (which
-    /// error wins), every one but the last two ahead of the first record
+    /// error wins), every one but the last three ahead of the first record
     /// staged: `DocNotRegistered` → `NotOwner` → `PublishedTarget` →
     /// `ArrangementMoved` (the destination's own four, as the in-place
     /// edits judge them) → the landing's terms, in the order
@@ -258,7 +258,13 @@ where
     /// ([`MAX_PLACED_RUNS`], counted over the call's placed runs, a change's
     /// minted values one run) → then, per maximal run of single-byte values
     /// or atom across the changes in order, `Mint` → `Content`, neither one
-    /// an honest request can earn on a correct store, as INSERT states. The
+    /// an honest request can earn on a correct store, as INSERT states →
+    /// last, `ListTooLong`, the list cap: the changes together would leave
+    /// the draft's content list longer than
+    /// [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS), read off the
+    /// transaction's working state once the changes' one record is staged
+    /// and ahead of the base's — the refusal ends the transaction, which
+    /// discards the mints and the record, so nothing is written. The
     /// kernel's own failures — `OverBudget`, `Unencodable`, `Durability`,
     /// `Poisoned` — come back as `transact` returns them.
     pub fn edit(
@@ -425,6 +431,10 @@ where
         })
         .collect();
     stg.push(M5Rec::ContentEdit { doc: doc.clone(), changes }.into());
+    // The list cap, on the list the changes leave.
+    if let Some(runs) = past_list_cap(stg.working().m5(), doc) {
+        return Err(EditError::ListTooLong { doc: doc.clone(), runs });
+    }
     // The record, where a base is to be recorded: the base told, the source
     // kept, and the marker put back as it stood, or the request's merge
     // beside its head to be stamped, or none (N3; skep #870).

@@ -6,7 +6,7 @@ use skep_address::{Address, Nat};
 use skep_kernel::{Seq, TxnError, WorldState};
 use skep_namespace::{HasM3, M3State};
 
-use super::{arrangement_moved, AsOf, Vstream};
+use super::{arrangement_moved, past_list_cap, AsOf, Vstream};
 use crate::chain::published_target;
 use crate::error::RearrangeError;
 use crate::ownership::{gate_write, Caller};
@@ -66,9 +66,14 @@ where
     /// which is why the two checks may not be transposed
     /// (`rearrange_rejects_in_documented_order` pins it on an empty draft).
     /// Strict ascent already forces every region width ≥ 1, so no per-region
-    /// emptiness check is reachable either. The kernel's own failures —
-    /// `OverBudget`, `Unencodable`, `Durability`, `Poisoned` — come back as
-    /// `transact` returns them.
+    /// emptiness check is reachable either. Last, `ListTooLong`, the list
+    /// cap: a cut inside a run leaves that run two, and the exchange would
+    /// leave `doc`'s content list longer than
+    /// [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS) — read off the
+    /// transaction's working state once the exchange is staged; the refusal
+    /// ends the transaction, which discards the record, so nothing is
+    /// written. The kernel's own failures — `OverBudget`, `Unencodable`,
+    /// `Durability`, `Poisoned` — come back as `transact` returns them.
     pub fn rearrange(
         &self,
         caller: Caller,
@@ -133,6 +138,11 @@ where
                     }
                     .into(),
                 );
+                // The list cap, on the list the exchange leaves: a cut
+                // inside a run leaves that run two.
+                if let Some(runs) = past_list_cap(stg.working().m5(), doc) {
+                    return Err(RearrangeError::ListTooLong { doc: doc.clone(), runs });
+                }
                 Ok(())
             })
             .map(|((), seq)| seq)

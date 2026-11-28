@@ -77,7 +77,7 @@ use crate::board::{ChangesAnswer, ChangesQuery, T_RETRACTION};
 use super::enumerate::{read_record, Record};
 use super::request::{AlsoPlaces, End, EntryHome, Request};
 use super::send::{Ack, AckVia};
-use super::{owned_by, resolve_member_spans, trunk_of, Door, Fault, Inputs, Publisher, Run};
+use super::{owned_by, trunk_of, Door, Fault, Inputs, MemberImage, Publisher, Run};
 
 /// The runs and places after the twin pre-check re-composed what the
 /// draft's records already name.
@@ -691,6 +691,7 @@ fn test_member(door: &Door<'_>, inputs: &Inputs, request: &Request, member: &Add
     // the draft's, for the member-position ends' resolution: an end counts
     // positions over the request's own runs.
     let member_runs: Vec<Run> = image.iter().filter_map(|r| Some(Run::new(parse_address(&trunk_of(&format!("{}.{}", r.prefix, r.first))?)?, r.first, r.width))).collect();
+    let member_image = MemberImage::of(&member_runs);
     let edition = request.mint.as_ref().map(|_| trunk.clone());
     for (index, entry) in request.entries.iter().enumerate() {
         let home = match &entry.home {
@@ -698,7 +699,7 @@ fn test_member(door: &Door<'_>, inputs: &Inputs, request: &Request, member: &Add
             EntryHome::Set(s) => s.clone(),
         };
         let (deposits, _probes) = deposits_at(door, &home.to_string(), at)?;
-        let want = [spell(&entry.from, member, edition.as_ref(), &member_runs), spell(&entry.to, member, edition.as_ref(), &member_runs), spell(&entry.ty, member, edition.as_ref(), &member_runs)];
+        let want = [spell(&entry.from, member, edition.as_ref(), &member_image), spell(&entry.to, member, edition.as_ref(), &member_image), spell(&entry.ty, member, edition.as_ref(), &member_image)];
         let found = deposits.iter().any(|(_, value)| [slot_of(&value.from), slot_of(&value.to), slot_of(&value.ty)] == want);
         if !found {
             return Ok(Verdict::Anothers { member: member.clone(), missing: Missing::Copy(index) });
@@ -762,8 +763,8 @@ fn slot_of(spans: &[crate::board::answers::LinkSpan]) -> Vec<(String, String)> {
 
 /// Spells an entry's end as the store holds it at `member`: the address
 /// form's unit spans, the tags resolved; the I-span form verbatim; the
-/// member-position form resolved through the member's runs.
-fn spell(end: &End, member: &Address, edition: Option<&Address>, member_runs: &[Run]) -> Vec<(String, String)> {
+/// member-position form resolved through the member's runs, prepared.
+fn spell(end: &End, member: &Address, edition: Option<&Address>, member_runs: &MemberImage<'_>) -> Vec<(String, String)> {
     let one = |v: Value| -> (String, String) { (v["start"].as_str().unwrap_or("").to_string(), v["width"].as_str().unwrap_or("").to_string()) };
     match end {
         End::Addrs(list) => list
@@ -778,7 +779,7 @@ fn spell(end: &End, member: &Address, edition: Option<&Address>, member_runs: &[
             })
             .collect(),
         End::Spans(list) => list.iter().map(|s| one(s.wire())).collect(),
-        End::Member(spans) => resolve_member_spans(member_runs, spans).unwrap_or_default().iter().map(|s| one(s.wire())).collect(),
+        End::Member(spans) => member_runs.resolve_spans(spans).unwrap_or_default().iter().map(|s| one(s.wire())).collect(),
     }
 }
 

@@ -11,7 +11,15 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   list is a counted tree: each node carries the width and the run count
   beneath it and is shared by every list that holds it. An edit makes
   anew only the nodes on the paths to its cuts, a position is found by
-  a descent, and a checkpoint writes each shared node once.
+  a descent, and a checkpoint writes each shared node once. A list holds
+  at most `MAX_LIST_RUNS` runs (262,144), a cap on fragmentation and
+  never on a document's size: a write that would leave a content list or
+  a link list longer is refused with nothing written (`ListTooLong` on
+  each op's error, carrying the document and the count the write would
+  have left), a write that leaves it at the cap lands, and the
+  checkpoint's decode door refuses a body whose table names a longer
+  list — so the reads that walk every run of a list are bounded by that
+  number, whatever the size of the body a state was read from.
 - **Editing composites** — insert, copy (transclusion — the transcluded
   spans keep their origin identity), delete, rearrange; each a
   kernel transaction composing namespace mints and content writes — a
@@ -112,7 +120,9 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   provenance relation gains a span a piece while the run-list holds
   adjacent pieces as one run. A publication stages it once for each draft
   it re-windows at its kept places, so a re-window costs a descent a place
-  and the pieces placed, and one record, however many places it has.
+  and the pieces placed, and one record, however many places it has;
+  `M5State::substitution_steps` bounds the check and the record's two
+  folds for a caller that prices them ahead of the work.
 - **The publish shot** — `publish` appends the next member of a
   published document's version chain, born published, in ONE commit,
   from CLIENT-SUPPLIED I-address runs and never from any draft's

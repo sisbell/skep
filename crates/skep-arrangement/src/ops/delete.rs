@@ -7,7 +7,7 @@ use skep_address::{Address, Nat};
 use skep_kernel::{Seq, Staging, TxnError, WorldState};
 use skep_namespace::{HasM3, M3State};
 
-use super::{arrangement_moved, AsOf, Vstream};
+use super::{arrangement_moved, past_list_cap, AsOf, Vstream};
 use crate::chain::published_target;
 use crate::error::DeleteError;
 use crate::ownership::{gate_write, Caller};
@@ -44,9 +44,14 @@ where
     /// meets `NotArranged` or `OutOfBounds` for a range that was true when it
     /// was typed; [`AsOf::Unchecked`] skips it) → `NotContentSubspace` →
     /// `NotArranged` (`p.ordinal ∉ [1, n_C]`) → `OutOfBounds`
-    /// (`ordinal + width − 1 > n_C`) → `EmptyWidth` (`width = 0`). The
-    /// kernel's own failures — `OverBudget`, `Unencodable`, `Durability`,
-    /// `Poisoned` — come back as `transact` returns them.
+    /// (`ordinal + width − 1 > n_C`) → `EmptyWidth` (`width = 0`) →
+    /// `ListTooLong` (the list cap: a removal inside one run leaves that run
+    /// two, and the removal would leave `doc`'s content list longer than
+    /// [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS) — read off the
+    /// transaction's working state once the removal is staged; the refusal
+    /// ends the transaction, which discards the record, so nothing is
+    /// written). The kernel's own failures — `OverBudget`, `Unencodable`,
+    /// `Durability`, `Poisoned` — come back as `transact` returns them.
     ///
     /// **The arranged and containment checks may not be transposed**, and the
     /// reason is not only which verdict a caller reads: `NotArranged` also
@@ -106,9 +111,12 @@ where
 /// # Errors
 ///
 /// `delete`'s refusals, in the order it states — `DocNotRegistered` through
-/// `EmptyWidth` — as the bare `DeleteError` the caller's transaction answers
+/// `ListTooLong` — as the bare `DeleteError` the caller's transaction answers
 /// as `TxnError::Rejected`; an `Err` commits nothing of that transaction,
-/// the records this staged and every other staging's alike.
+/// the records this staged and every other staging's alike. Every refusal
+/// but the last is answered with no record staged. `ListTooLong` is
+/// answered with the removal staged, its count being the working state's,
+/// so the caller's transaction ends on it and may not go on to commit.
 pub fn stage_delete_at<W>(
     stg: &mut Staging<W>,
     caller: Caller,
@@ -150,5 +158,10 @@ where
         return Err(DeleteError::EmptyWidth);
     }
     stg.push(M5Rec::ContentRemove { doc: doc.clone(), from: p.ordinal, width }.into());
+    // The list cap, on the list the removal leaves: a removal inside one
+    // run leaves that run two.
+    if let Some(runs) = past_list_cap(stg.working().m5(), doc) {
+        return Err(DeleteError::ListTooLong { doc: doc.clone(), runs });
+    }
     Ok(())
 }

@@ -88,8 +88,9 @@ pub const MAX_SLOT_SPANS: usize = 4096;
 /// It bounds the price `price_publication_reads` computes — the caller's
 /// link-holding home count, the homes under its seat that the class the
 /// price is taken at admits, × (`links` + `originals` + `read_with` +
-/// `supersede` entries); plus, per document the commit re-windows, its
-/// content runs and the pieces its lists place; plus one per re-inserted
+/// `supersede` entries); plus, per document the commit re-windows, the
+/// lesser of the walk of its run-list and of what the commit reads at its
+/// places; plus one per re-inserted
 /// run — which is the work the composite's in-lock reads and the re-window's
 /// one pass do, counted in the two units they are paid in. The first
 /// product and the last term are index probes:
@@ -98,13 +99,23 @@ pub const MAX_SLOT_SPANS: usize = 4096;
 /// `originals` entry, `read_with_in`'s probe per published own home per
 /// `read_with` entry, the claim read per own home per `supersede` entry, and
 /// the twin fence's one stab per re-inserted run. The re-window's term is
-/// priced in run-list steps, a step a content run of each re-windowed
-/// draft and a step a piece: the ceiling of a check and two folds that each
-/// read the draft's whole list. The list is held as a tree, so the check
-/// by identity descends to each kept place and each fold of the one record
-/// of those places reads the list at the places' cuts alone; the term
-/// charges every run of the draft all the same, and so prices the
-/// re-window above its work by the runs no place reaches. The charge is an
+/// priced in run-list steps, and is the lesser of two figures of each
+/// re-windowed draft. THE WALK is a step a content run of the draft and a
+/// step a piece: the ceiling of one reading of the draft's whole list.
+/// THE PLACES are what the commit reads: the list is held as a tree, so the
+/// check by identity descends to each kept place and each fold of the one
+/// record of those places reads the list at the places' cuts alone — at
+/// most `entries × (14 × levels + 183) + 12 × levels + 162 + 8 × pieces`
+/// steps for the check and the two folds together (M5's
+/// `substitution_steps`), `levels` the height of the draft's tree and one,
+/// which is all of the draft's run count that enters it. So a few places
+/// in a long draft are charged at the places, no step for a run no place
+/// reaches, and that charge is an upper bound on the commit's steps. Where
+/// the places are many beside the runs the walk is the lesser, and there
+/// the term is under what the commit reads — the check and the folds take
+/// several steps a placed run, and the walk charges it two — so it bounds
+/// nothing in that reach, and stands as it stood so that no request it
+/// admitted is refused. The probes' charge is an
 /// upper bound read before the work — every own home is charged whether or
 /// not it holds a claim, and every piece at the pairing's bound — so it is
 /// conservative in the one direction that is
@@ -115,9 +126,9 @@ pub const MAX_SLOT_SPANS: usize = 4096;
 /// may cost a little more.
 ///
 /// `16 × MAX_SLOT_SPANS`: a number kept by choice, and derived from no
-/// measured hold. The two units differ: a run-list step is a run of a
-/// re-windowed draft counted, which the check and the folds read only
-/// where a place cuts it, while an index probe
+/// measured hold. The two units differ: a run-list step is a node of a
+/// re-windowed draft's tree opened or a run of it read or placed, where a
+/// place cuts the list, while an index probe
 /// descends the home's spanfilade and tests its hits, order one
 /// to a few microseconds. What holds the lock longest is neither: the
 /// writes the commit stages — a correspondence record a minted piece, the
@@ -126,10 +137,13 @@ pub const MAX_SLOT_SPANS: usize = 4096;
 /// transaction budget by the same price (`ReadPrice::BYTE_BUDGET`), bound
 /// the writes. What it
 /// admits: the wire's 4096 entries over 16 link-holding homes, 1024 over
-/// 64, 256 over 256; one typed word — one placed run — in a draft of up to
-/// 65,534 runs; a change of 1,613 pieces into a draft of 4,167 runs, at
-/// 5,780 steps and its 1,613 fence stabs; a first publication placed run
-/// for run of a draft of up to 21,845 runs, three steps a run — the run
+/// 64, 256 over 256; one typed word — one placed run — in a draft of any
+/// length, at its place: two steps in a draft of one run, 431 in one of
+/// 4,096 runs and 457 in one of 65,536, twenty-six a level of the tree,
+/// and its one fence stab; a change of 1,613 pieces into a draft of 4,167
+/// runs, at the walk's 5,780 steps and its 1,613 fence stabs; a first
+/// publication placed run for run of a draft of up to 21,845 runs, the
+/// walk's three steps a run — the run
 /// walked, its piece, its fence stab — which is inside what one request's
 /// `runs` list carries (the store's 65,536, `MAX_PLACED_RUNS`), so a
 /// publication re-windowing a draft at more places than that is refused

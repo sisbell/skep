@@ -2297,3 +2297,194 @@ fn a_held_removals_original_is_answered_under_its_shape_and_ended_by_the_confirm
     let docs: Vec<&str> = row["docs"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
     assert!(docs.contains(&draft.as_str()) && docs.contains(&member.as_str()), "the row names the draft, the original's home, and E.1, the copy's: {docs:?}");
 }
+
+/// How many content positions `doc` arranges, read under the session.
+fn content_extent(g: &Ground, doc: &str) -> u64 {
+    let set = g.op(frames::span_set(doc));
+    set["set"].as_array().into_iter().flatten().find(|span| span["start"] == "1.1").and_then(|span| span["width"].as_str()?.rsplit('.').next()?.parse().ok()).unwrap_or(0)
+}
+
+/// A draft of the claimant's holding `runs` runs of its own words, no two
+/// I-adjacent: twice as many bytes typed as one run, then every second kept
+/// by one write.
+fn fragmented_own(g: &Ground, draft: &str, runs: u64) {
+    let extent = content_extent(g, draft);
+    let typed = g.op(json!({"op": "insert", "doc": draft, "at": {"subspace": "1", "ordinal": (extent + 1).to_string()}, "values": ["w".repeat(2 * runs as usize)], "as_of": g.position()}));
+    let first = typed["addr"].as_str().expect("the first byte's address");
+    let (chain, start) = first.rsplit_once('.').unwrap();
+    let start: u64 = start.parse().unwrap();
+    let kept: Vec<Value> = (0..runs).map(|k| frames::shot_run(draft, &format!("{chain}.{}", start + 2 * k), 1)).collect();
+    let set = g.op(frames::set_arrangement(draft, &[frames::placed(extent + 1, 2 * runs, &kept)], g.position(), None, None, None, None));
+    assert_eq!(set["resp"], "ack", "{set}");
+}
+
+/// Puts `runs` runs at the head of `draft`, a position each: `own` typed
+/// words of the draft's, each after as many windows onto `x`'s words —
+/// every second address of a published document's — the last word the
+/// last run. Two writes: the words typed, then every second kept among the
+/// windows. Answers the first word's address; word `k` stands at position
+/// `(k + 1) × (⌊(runs − own) ÷ own⌋ + 1)`, the last at `runs`.
+fn interleaved(g: &Ground, x: &str, draft: &str, own: u64, runs: u64) -> String {
+    let typed = g.op(json!({"op": "insert", "doc": draft, "at": {"subspace": "1", "ordinal": "1"}, "values": ["!".repeat(2 * own as usize)], "as_of": g.position()}));
+    let first = typed["addr"].as_str().expect("the first byte's address").to_string();
+    let (chain, start) = first.rsplit_once('.').unwrap();
+    let start: u64 = start.parse().unwrap();
+    let between = (runs - own) / own;
+    let mut placed: Vec<Value> = Vec::with_capacity(runs as usize);
+    let mut window = 0u64;
+    for word in 0..own {
+        let before = if word + 1 == own { runs - own - window } else { between };
+        placed.extend((window..window + before).map(|k| frames::shot_run(x, &format!("{x}.0.1.{}", 1 + 2 * k), 1)));
+        window += before;
+        placed.push(frames::shot_run(draft, &format!("{chain}.{}", start + 2 * word), 1));
+    }
+    let set = g.op(frames::set_arrangement(draft, &[frames::placed(1, 2 * own, &placed)], g.position(), None, None, None, None));
+    assert_eq!(set["resp"], "ack", "{set}");
+    first
+}
+
+/// THE OPEN PAST THE RUN BUDGET, against the daemon. A draft past the 4,096
+/// runs one region read resolves is opened and counted as any draft is: a
+/// panel and a price, no refusal. A new module's first publication, 4,097
+/// runs of its own words at the mint form, and a draft of as many staged
+/// from an edition, at the document form, each priced inside every budget,
+/// three reads a run. A draft of 65,536 runs — a typed word among 65,535
+/// windows onto a published document — at both forms, and a selection of
+/// 4,097 of its runs: each priced, the one word re-windowed at its place,
+/// 457 steps and its fence stab, where the walk of the draft's runs is past
+/// the reads' budget. And a draft of 65,536 runs holding three hundred
+/// typed words: past the reads' budget, and the price says so — `over`
+/// names `reads` and by how much — where the open answered a refusal.
+/// `publication.count` answers each panel its price again.
+#[test]
+fn the_open_and_the_count_answer_a_panel_and_a_price_for_a_draft_past_the_run_budget() {
+    let dir = TempDir::new().unwrap();
+    let sd = spawn(&dir.path().join("board"), true);
+    let g = ground(&dir, &sd);
+    let budget = 1u64 << 12;
+    let opened = |case: &str, args: Value| -> Value {
+        let panel = g.call("publication.open", args).unwrap_or_else(|r| panic!("{case}: {r}"));
+        crate::shapes::assert_declared("PublicationPanel", &panel);
+        crate::shapes::assert_declared("Price", &panel["price"]);
+        let counted = g.call("publication.count", json!({"session": g.session})).unwrap_or_else(|r| panic!("{case}: {r}"));
+        assert_eq!(counted["price"], panel["price"], "{case}: the count's price is the open's, nothing switched");
+        g.call("publication.cancel", json!({"session": g.session})).unwrap_or_else(|r| panic!("{case}: {r}"));
+        panel
+    };
+    let price = |panel: &Value| (panel["price"]["lists"][0].as_u64(), panel["price"]["units"].as_u64(), panel["price"]["reads"].as_u64(), panel["price"]["over"].clone());
+    // A NEW MODULE: 4,097 runs of its own words, its first publication.
+    let module = g.addr(json!({"op": "create_new_document", "account": "1.0.1"}));
+    fragmented_own(&g, &module, budget + 1);
+    let panel = opened("mint, 4,097 own runs", json!({"session": g.session, "draft": module, "mint": "1.0.1", "claim": true, "readable_drafts": [module], "published": []}));
+    assert_eq!(price(&panel), (Some(budget + 1), Some(budget + 1), Some(3 * (budget + 1)), json!([])), "a run, its piece and its fence stab, a run: {}", panel["price"]);
+    // THE DOCUMENT FORM: as many, in a draft staged from an edition.
+    let edition = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
+    let staged = g.addr(frames::stage(&edition, None));
+    fragmented_own(&g, &staged, budget + 1);
+    let panel = opened("document, 4,097 own runs", json!({"session": g.session, "draft": staged, "doc": edition, "readable_drafts": [staged], "published": [edition]}));
+    assert_eq!((price(&panel), panel["edition_links"].as_u64()), ((Some(budget + 1), Some(budget + 1), Some(3 * (budget + 1)), json!([])), Some(0)), "{}", panel["price"]);
+    // 65,536 RUNS: `own` typed words, each after as many windows onto a
+    // published document's words, every second address.
+    let longest = 1u64 << 16;
+    let x = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
+    g.op(json!({"op": "insert", "doc": x, "at": {"subspace": "1", "ordinal": "1"}, "values": ["x".repeat(2 * longest as usize)], "deposit": skep_client::board::T_ENROLL, "as_of": g.position()}));
+    let long = |draft: &str, own: u64| {
+        interleaved(&g, &x, draft, own, longest);
+        assert_eq!(content_extent(&g, draft), longest, "the premise: a position a run");
+    };
+    let free = g.addr(json!({"op": "create_new_document", "account": "1.0.1"}));
+    long(&free, 1);
+    let panel = opened("mint, 65,536 runs", json!({"session": g.session, "draft": free, "mint": "1.0.1", "claim": true, "readable_drafts": [free], "published": [x]}));
+    assert_eq!(price(&panel), (Some(longest), Some(1), Some(457 + 1), json!([])), "the one word re-windowed at its place: {}", panel["price"]);
+    let second = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
+    let staged = g.addr(frames::stage(&second, None));
+    long(&staged, 1);
+    let panel = opened("document, 65,536 runs", json!({"session": g.session, "draft": staged, "doc": second, "readable_drafts": [staged], "published": [second, x]}));
+    assert_eq!(price(&panel), (Some(longest), Some(1), Some(457 + 1), json!([])), "{}", panel["price"]);
+    // A SELECTION of 4,097 of its runs, the typed word the last.
+    let selection: Vec<Value> = (longest - budget - 1..longest - 1).map(|k| json!({"origin": x, "i_start": 1 + 2 * k, "width": 1})).chain([json!({"origin": staged, "i_start": 1, "width": 1})]).collect();
+    assert_eq!(selection.len() as u64, budget + 1);
+    let panel = opened("document, 4,097 runs selected of 65,536", json!({"session": g.session, "draft": staged, "doc": second, "selection": selection, "readable_drafts": [staged], "published": [second, x]}));
+    assert_eq!(price(&panel), (Some(budget + 1), Some(1), Some(457 + 1), json!([])), "{}", panel["price"]);
+    // PAST A BUDGET: three hundred typed words in a draft of 65,536 runs.
+    // Their places are many enough that the walk of the draft is the
+    // lesser charge, and it passes the reads' budget with their stabs.
+    let many = g.addr(json!({"op": "create_new_document", "account": "1.0.1"}));
+    long(&many, 300);
+    let panel = opened("mint, 300 words in 65,536 runs", json!({"session": g.session, "draft": many, "mint": "1.0.1", "claim": true, "readable_drafts": [many], "published": [x]}));
+    assert_eq!(price(&panel), (Some(longest), Some(300), Some(longest + 300 + 300), json!([{"term": "reads", "by": 600}])), "priced, and past the reads' budget by its name: {}", panel["price"]);
+    g.shell.shutdown();
+    sd.shutdown();
+}
+
+/// THE PANEL's OWN READ PAST THE RUN BUDGET, against the daemon: the
+/// document's own links on the words a shot re-inserts, read over those
+/// words' places. A draft staged from an edition whose first version
+/// stands takes 4,100 runs of its own words, one after another: their
+/// places are ONE span of the draft resolving more runs than one region
+/// read answers. And a draft of 65,536 runs holds 5,000 typed words each
+/// between windows: their places are more spans than one frame carries.
+/// Each open answers its panel, `edition_links` the three links the
+/// version holds on those words — one on the first word, one on the last,
+/// and one with an end in each of two parts, counted once. A read of the
+/// first draft's places cut by their spans alone is the board's refusal,
+/// the one span resolving more runs than a region read answers.
+#[test]
+fn the_open_counts_the_documents_own_links_on_re_inserted_words_past_the_run_budget() {
+    let dir = TempDir::new().unwrap();
+    let sd = spawn(&dir.path().join("board"), true);
+    let g = ground(&dir, &sd);
+    let citation = "1.1.0.1.0.1.0.3.13";
+    // An edition, its first version published from the draft staged off it.
+    let versioned = || -> (String, String, String) {
+        let edition = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
+        let draft = g.staged(&edition, "the quick brown fox");
+        g.call("publication.open", json!({"session": g.session, "draft": draft, "doc": edition, "readable_drafts": [draft], "published": [edition]})).unwrap_or_else(|r| panic!("{r}"));
+        let acked = g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
+        assert_eq!(acked["outcome"].as_str(), Some("acknowledged"), "version 1: {acked}");
+        let member = format!("{edition}.1");
+        (edition, draft, member)
+    };
+    // A link of the member's own on the draft's words at `from`, and at
+    // `to` where it has a second end.
+    let link = |member: &str, draft: &str, from: u64, to: Option<u64>| {
+        let end = |at: u64| json!([{"source": draft, "span": {"start": format!("1.{at}"), "width": "0.1"}}]);
+        g.addr(json!({"op": "make_link", "home": member, "from": end(from), "to": to.map_or_else(|| json!({"addrs": []}), end), "ty": {"addrs": [citation]}}));
+    };
+    let budget = 1u64 << 12;
+
+    // ONE SPAN PAST THE RUNS: 4,100 runs of the draft's own words after the
+    // first version's nineteen, at positions 20 to 4,119.
+    let (edition, draft, member) = versioned();
+    fragmented_own(&g, &draft, budget + 4);
+    assert_eq!(content_extent(&g, &draft), 19 + budget + 4);
+    link(&member, &draft, 20, None);
+    link(&member, &draft, 19 + budget + 4, None);
+    link(&member, &draft, 25, Some(19 + budget + 2));
+    let refused = g.call("op", json!({"session": g.session, "frame": frames::find_links_v(&draft, &[(20, budget + 4)])})).unwrap_err().to_value();
+    assert_eq!((refused["name"].as_str(), refused["op"].as_str()), (Some("image_too_large"), Some("find_links_v")), "the premise: the words' one span is past one region read: {refused}");
+    let panel = g.call("publication.open", json!({"session": g.session, "draft": draft, "doc": edition, "readable_drafts": [draft], "published": [edition]})).unwrap_or_else(|r| panic!("{r}"));
+    assert_eq!((panel["edition_links"].as_u64(), panel["p3_stands"].as_bool(), panel["price"]["units"].as_u64()), (Some(3), Some(true), Some(budget + 4)), "the member's three links on the re-inserted words: {}", panel["price"]);
+    g.call("publication.cancel", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
+
+    // MORE SPANS THAN A FRAME: 5,000 typed words, each after twelve windows,
+    // in a draft of 65,536 runs.
+    let longest = 1u64 << 16;
+    let own = 5_000u64;
+    let x = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
+    g.op(json!({"op": "insert", "doc": x, "at": {"subspace": "1", "ordinal": "1"}, "values": ["x".repeat(2 * longest as usize)], "deposit": skep_client::board::T_ENROLL, "as_of": g.position()}));
+    let (edition, draft, member) = versioned();
+    interleaved(&g, &x, &draft, own, longest);
+    let at = |word: u64| if word + 1 == own { longest } else { (word + 1) * ((longest - own) / own + 1) };
+    link(&member, &draft, at(0), None);
+    link(&member, &draft, at(own - 1), None);
+    link(&member, &draft, at(10), Some(at(own - 10)));
+    let places: Vec<(u64, u64)> = (0..own).map(|word| (at(word), 1)).collect();
+    let refused = g.call("op", json!({"session": g.session, "frame": frames::find_links_v(&draft, &places)})).unwrap_err().to_value();
+    assert_eq!(refused["name"].as_str(), Some("malformed"), "the premise: the words' places are more spans than one frame carries: {refused}");
+    let panel = g.call("publication.open", json!({"session": g.session, "draft": draft, "doc": edition, "readable_drafts": [draft], "published": [edition, x]})).unwrap_or_else(|r| panic!("{r}"));
+    assert_eq!((panel["edition_links"].as_u64(), panel["p3_stands"].as_bool(), panel["price"]["units"].as_u64()), (Some(3), Some(true), Some(own)), "the member's three links on the scattered words: {}", panel["price"]);
+    assert_eq!(panel["price"]["over"], json!([{"term": "reads", "by": longest + 1 + own + own - (1 << 16)}]), "and the price, past the reads' budget by the walk of the draft and the words' stabs: {}", panel["price"]);
+    g.shell.shutdown();
+    sd.shutdown();
+}

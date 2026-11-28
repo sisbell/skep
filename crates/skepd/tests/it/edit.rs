@@ -13,10 +13,13 @@
 //! the feed then shows under the session's key; a landing's base and
 //! merge refused on an `edit` frame and carried by `set_arrangement`
 //! alone; a `set_arrangement` of one changed stretch landing in a draft of
-//! 5,000 runs, whose image the board serves in pages; and the media door
-//! and the cell index — a cell no lease binds refused through `edit`, and
-//! a bound cell minted through it kept by a pruner pass once its lease has
-//! lapsed.
+//! 5,000 runs, whose image the board serves in pages; a write that would
+//! leave a draft's run list past the most a list may hold refused
+//! `too_many_runs`, the refusal naming the draft and the count, nothing
+//! written, and a write that leaves the list at that number landing; and
+//! the media door and the cell index — a cell no lease binds refused
+//! through `edit`, and a bound cell minted through it kept by a pruner
+//! pass once its lease has lapsed.
 //!
 //! Every suite runs post-claim on a CLAIMED-PERMISSIVE board (`spawn`).
 
@@ -368,6 +371,104 @@ fn a_draft_of_five_thousand_runs_takes_a_change_of_one_stretch() {
     // And a text edit there, which reads no image either.
     expect_resp(&op(port, Some(&owner), &edit_frame(&draft, &[(5_000, 1, "Z")], None)), "ack_addr");
     assert_eq!(text_of(port, Some(&owner), &draft, 4_998, 3), "abZ");
+    sd.shutdown();
+}
+
+/// A draft of the claimant's whose every position is its own run: `pieces +
+/// 1` bytes of one run, then a byte placed before every position from the
+/// second, as many changes a call as the wire's list cap admits — `2 *
+/// pieces + 1` runs, each one position wide, so the draft's extent is its
+/// run count.
+fn cut_draft(port: u16, owner: &str, pieces: u64) -> String {
+    const CHANGES_A_CALL: u64 = 4_096;
+    let draft = draft_with(port, owner, &"a".repeat(pieces as usize + 1));
+    let mut cut = 0;
+    while cut < pieces {
+        let step = (pieces - cut).min(CHANGES_A_CALL);
+        // The positions already cut hold two bytes apiece; the uncut tail
+        // begins after them, and each of its positions from the second
+        // takes a byte before it.
+        let tail = 2 * cut + 1;
+        let cuts: Vec<(u64, u64, &str)> = (1..=step).map(|k| (tail + k, 0, "b")).collect();
+        expect_resp(&op(port, Some(owner), &edit_frame(&draft, &cuts, None)), "ack_addr");
+        cut += step;
+    }
+    draft
+}
+
+/// A RUN LIST IS HELD TO ITS CAP, AND THE REFUSAL SAYS WHICH LIST AND BY HOW
+/// MUCH. A draft is cut to one run short of the most a run list may hold
+/// (`MAX_LIST_RUNS`). A call that would leave its list one run past the cap
+/// is refused `too_many_runs`, permanent, the site the draft and the detail
+/// the count the write would leave beside the cap; nothing of it is
+/// written — the head, the feed and the draft's extent as they stood. The
+/// same call placing one byte fewer leaves the list at the cap exactly, and
+/// lands. At the cap every write that would add a run is refused the same
+/// way — an `edit`, an `insert`, a `copy`, a `reinstate`, a
+/// `set_arrangement` — none drawing a position, and a write that adds none
+/// lands: an `edit` replacing one position, and a `delete`, after which the
+/// insert the cap refused lands.
+#[test]
+fn a_write_that_would_leave_a_run_list_past_its_cap_is_refused_and_one_at_the_cap_lands() {
+    let cap = skep_arrangement::MAX_LIST_RUNS as u64;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let sd = spawn(dir.path());
+    let port = sd.port();
+    let owner = open_session(port, CLAIMANT_PRINCIPAL);
+    let source = draft_with(port, &owner, "z");
+    let draft = cut_draft(port, &owner, cap / 2 - 1);
+    assert_eq!(content_extent(port, Some(&owner), &draft), cap - 1, "one run a position, one short of the cap");
+    // The refusal a write past the cap answers: the code, the document
+    // whose list it is, and the count the write would have left.
+    let refused_at = |v: &Value, runs: u64| {
+        let rej = expect_resp(v, "rejected");
+        assert_eq!((rej["code"].as_str(), rej["disposition"].as_str()), (Some("too_many_runs"), Some("permanent")), "{v}");
+        assert_eq!(rej["site"], json!({ "addr": draft }), "the document whose list it is: {v}");
+        let detail = format!("the write would leave the document's run list {runs} runs long, past the cap of {cap} runs on one list");
+        assert_eq!(rej["detail"].as_str(), Some(detail.as_str()), "{v}");
+    };
+    // And what it leaves: no position drawn, no row, the draft as it stood.
+    let nothing_written = |before: u64, extent: u64| {
+        assert_eq!(head_position(port), before, "a refused write draws no position");
+        assert!(changes_since(port, &owner, before).is_empty(), "and no row");
+        assert_eq!(content_extent(port, Some(&owner), &draft), extent, "and the draft is as it stood");
+    };
+    // One short of the cap: two bytes at two places would leave one run
+    // past it, and the first of them alone leaves the list at the cap.
+    let before = head_position(port);
+    refused_at(&op(port, Some(&owner), &edit_frame(&draft, &[(1, 0, "c"), (3, 0, "c")], None)), cap + 1);
+    nothing_written(before, cap - 1);
+    expect_resp(&op(port, Some(&owner), &edit_frame(&draft, &[(1, 0, "c")], None)), "ack_addr");
+    assert_eq!(content_extent(port, Some(&owner), &draft), cap, "the list at the cap exactly");
+    // At the cap, each write that would add a run. The runs placed by
+    // identity are the draft's own last byte, which continues no run at the
+    // draft's head.
+    let last = image_runs(port, Some(&owner), &draft, cap, 1).into_iter().next().expect("the last run");
+    let placed = [(origin_of(&last.0), last.0.clone(), 1u64)];
+    let placed: Vec<(&str, &str, u64)> = placed.iter().map(|(o, s, w)| (o.as_str(), s.as_str(), *w)).collect();
+    let before = head_position(port);
+    let growers = [
+        ("edit", edit_frame(&draft, &[(1, 0, "d")], None)),
+        ("insert", insert_frame(&draft, 1, "d", false, None)),
+        ("copy", copy_frame(&draft, 1, &source, 1, 1, None)),
+        ("reinstate", reinstate_frame(&draft, 1, &placed, None)),
+        ("set_arrangement", changes_frame("set_arrangement", &draft, &[(1, 0, &placed)], None, None, None, None)),
+    ];
+    for (name, frame) in &growers {
+        let v = op(port, Some(&owner), frame);
+        assert_eq!(v["resp"].as_str(), Some("rejected"), "{name} at the cap: {v}");
+        refused_at(&v, cap + 1);
+        nothing_written(before, cap);
+    }
+    // A write that adds no run lands at the cap: one position replaced.
+    expect_resp(&op(port, Some(&owner), &edit_frame(&draft, &[(1, 1, "e")], None)), "ack_addr");
+    assert_eq!(content_extent(port, Some(&owner), &draft), cap);
+    assert_eq!(text_of(port, Some(&owner), &draft, 1, 3), "eab");
+    // And one run removed makes room for the insert the cap refused.
+    expect_resp(&op(port, Some(&owner), &delete_frame(&draft, 1, 1, None)), "ack");
+    expect_resp(&op(port, Some(&owner), &insert_frame(&draft, 1, "d", false, None)), "ack_addr");
+    assert_eq!(content_extent(port, Some(&owner), &draft), cap);
+    assert_eq!(text_of(port, Some(&owner), &draft, 1, 3), "dab");
     sd.shutdown();
 }
 

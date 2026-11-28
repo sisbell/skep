@@ -9,7 +9,7 @@
 
 use serde::{Deserialize, Serialize};
 use skep_content::ContentStore;
-use skep_kernel::{Kernel, Seq};
+use skep_kernel::{Kernel, Seq, TxnError};
 use skep_namespace::{M3State, PrincipalId};
 
 use super::*;
@@ -17,7 +17,11 @@ use crate::error::{DeleteError, InsertError, PublishError, RearrangeError};
 use crate::ownership::Caller;
 use crate::shot::{Shot, ShotRun};
 use crate::state::{M5Rec, M5State};
-use crate::testutil::{a, ca, doc1, doc2, mem_kernel_of, n, nth_doc, pdoc, rejected, run, seeded_m3, vp};
+use crate::deposit::Deposit;
+use crate::run_list::RunList;
+use crate::seat::stage_seat_link;
+use crate::testutil::{a, ca, doc1, doc2, mem_kernel_of, n, nth_doc, pca, pdoc, rejected, run, seeded_m3, vp};
+use crate::vspace::VSpec;
 use crate::HasM5;
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -436,4 +440,165 @@ fn the_stale_edit_check_refuses_exactly_a_typed_state_below_the_recorded_positio
     assert_eq!(arrangement_moved(&arranged, &doc1(), AsOf::Unchecked), None, "the unchecked arm");
     assert_eq!(arrangement_moved(&arranged, &doc2(), AsOf::Typed(Seq(0))), None, "never arranged");
     assert_eq!(arrangement_moved(&never, &doc1(), AsOf::Typed(Seq(0))), None, "never arranged");
+}
+
+// ───────────────────────────── the list cap ─────────────────────────────
+
+/// The world of the list cap's cells: the `set_arrangement` suite's — M3,
+/// M4 and M5 under the real kernel — with pdoc's first member heading its
+/// chain,
+/// sixty-four one-byte values stored at pdoc's first addresses, and `doc1`,
+/// `doc2` and that member each holding a list of the count given, its nodes
+/// shared (`RunList::sharing`): no list here is built a run at a time.
+/// `doc2`'s runs are those stored words, so a copy of them finds them.
+fn capped_world(doc1_runs: usize, doc2_runs: usize, member_runs: usize) -> Kernel<super::set_arrangement::tests::LandWorld> {
+    use skep_content::{stage_stretch, ContentStore};
+    let stretch = stage_stretch(&ContentStore::default(), pca(1), std::sync::Arc::from(vec![b'p'; 64])).expect("stored once");
+    let content = ContentStore::default().apply_stretch(&stretch);
+    let m3 = seeded_m3().apply_m3(Seq(0), &M3Rec::allocate(capped_member(), true));
+    let m5 = M5State::genesis()
+        .holding(&doc1(), RunList::sharing(doc1_runs, &spaced_runs(40)), RunList::default())
+        .holding(&doc2(), RunList::sharing(doc2_runs, &std::array::from_fn(|k| run(&pca(1 + 4 * k as u32), 3))), RunList::default())
+        .holding(&capped_member(), RunList::sharing(member_runs, &spaced_runs(42)), RunList::default());
+    mem_kernel_of(super::set_arrangement::tests::LandWorld { m3, content, m5 })
+}
+
+/// pdoc's first member.
+fn capped_member() -> Address {
+    a(&[1, 0, 1, 0, nth_doc(3), 1])
+}
+
+/// Sixteen runs of document `doc`'s content chain, three positions wide
+/// and a gap apart: no two I-adjacent, the last not continuing into the
+/// first, so a list sharing them is maximally merged at every seam.
+fn spaced_runs(doc: u32) -> [Run; 16] {
+    std::array::from_fn(|k| run(&a(&[1, 0, 1, 0, doc, 0, 1, 1 + 4 * k as u32]), 3))
+}
+
+/// THE LIST CAP AT THE WRITE. Each operation that can leave a content list
+/// longer is refused `ListTooLong` where the list it would leave is one run
+/// past [`MAX_LIST_RUNS`] — naming the document and that count — and
+/// nothing is written: no commit, the list as it stood, no arranged-at
+/// position noted. The same write over a list a run shorter leaves the list
+/// exactly at the cap, and lands. INSERT at the end and inside a run; COPY;
+/// REINSTATE; DELETE of a run's middle; REARRANGE about three cuts inside
+/// runs; the edit; and the substitution of a place inside a run.
+#[test]
+fn a_write_that_would_leave_a_list_past_the_cap_is_refused_and_one_at_the_cap_lands() {
+    use super::set_arrangement::tests::LandWorld;
+    use crate::error::{CopyError, EditError, ReinstateError, SubstituteError};
+    use crate::run_list::MAX_LIST_RUNS as N;
+    let p1 = Caller::Principal(PrincipalId(1));
+    let published = |k: u32| ShotRun { origin: pdoc(), run: run(&pca(k), 1) };
+    // A write over doc1 holding `before` runs, and what it left: the
+    // refusal with nothing written, or the count it landed at.
+    fn judged<E: std::fmt::Debug>(before: usize, write: impl FnOnce(&Kernel<LandWorld>) -> Result<(), TxnError<E>>) -> Result<usize, E> {
+        let k = capped_world(before, 16, 16);
+        let seq = k.current_seq();
+        match write(&k) {
+            Ok(()) => Ok(k.snapshot().world().m5().content_run_count(&doc1())),
+            Err(TxnError::Rejected(refused)) => {
+                let s = k.snapshot();
+                assert_eq!((k.current_seq(), s.world().m5().content_run_count(&doc1()), s.world().m5().arranged_at(&doc1())), (seq, before, None), "a refusal writes nothing");
+                Err(refused)
+            }
+            Err(other) => panic!("{other:?}"),
+        }
+    }
+    // Every list here is 3 positions a run: its end is past position 3 × runs.
+    let end = |runs: usize| 3 * runs as u32 + 1;
+
+    // INSERT at the end: one run more.
+    let insert = |before: usize, at: u32| judged(before, |k| Vstream::new(k).insert(p1, &doc1(), vp(1, at), vec![Val::new(*b"x")], Deposit::Undeclared, AsOf::Unchecked).map(|_| ()));
+    assert_eq!(insert(N, end(N)), Err(InsertError::ListTooLong { doc: doc1(), runs: N + 1 }));
+    assert_eq!(insert(N - 1, end(N - 1)), Ok(N), "the cap itself is a list a write may leave");
+    // …and inside a run, which it cuts in two: two runs more.
+    assert_eq!(insert(N - 1, 2), Err(InsertError::ListTooLong { doc: doc1(), runs: N + 1 }));
+    assert_eq!(insert(N - 2, 2), Ok(N));
+
+    // COPY of one run of doc2's, and REINSTATE of one published word.
+    let copy = |before: usize| judged(before, |k| Vstream::new(k).copy(p1, &doc1(), vp(1, end(before)), &[VSpec { source: doc2(), span: crate::vspace::ordinal_vspan(vp(1, 1), n(3)).expect("a span") }], AsOf::Unchecked).map(|_| ()));
+    assert_eq!(copy(N), Err(CopyError::ListTooLong { doc: doc1(), runs: N + 1 }));
+    assert_eq!(copy(N - 1), Ok(N));
+    let reinstate = |before: usize| judged(before, |k| Vstream::new(k).reinstate(p1, &doc1(), vp(1, end(before)), &[published(1)], AsOf::Unchecked).map(|_| ()));
+    assert_eq!(reinstate(N), Err(ReinstateError::ListTooLong { doc: doc1(), runs: N + 1 }));
+    assert_eq!(reinstate(N - 1), Ok(N));
+
+    // DELETE of the middle position of a run: the run is two.
+    let delete = |before: usize| judged(before, |k| Vstream::new(k).delete(p1, &doc1(), vp(1, 2), n(1), AsOf::Unchecked).map(|_| ()));
+    assert_eq!(delete(N), Err(DeleteError::ListTooLong { doc: doc1(), runs: N + 1 }));
+    assert_eq!(delete(N - 1), Ok(N));
+
+    // REARRANGE about three cuts, each inside a run: three runs more.
+    let rearrange = |before: usize| judged(before, |k| Vstream::new(k).rearrange(p1, &doc1(), &[vp(1, 2), vp(1, 5), vp(1, 8)], AsOf::Unchecked).map(|_| ()));
+    assert_eq!(rearrange(N - 2), Err(RearrangeError::ListTooLong { doc: doc1(), runs: N + 1 }));
+    assert_eq!(rearrange(N - 3), Ok(N));
+
+    // THE EDIT, placing one published word at the end.
+    let edit = |before: usize| {
+        judged(before, |k| {
+            let change = Change { at: vp(1, end(before)), width: n(0), placed: Placed::Runs(vec![published(2)]) };
+            Vstream::new(k).edit(p1, &doc1(), Edit { changes: vec![change], head: None, base: None, merge: None }, AsOf::Unchecked).map(|_| ())
+        })
+    };
+    assert_eq!(edit(N), Err(EditError::ListTooLong { doc: doc1(), runs: N + 1 }));
+    assert_eq!(edit(N - 1), Ok(N));
+
+    // THE SUBSTITUTION of the middle position of a run: the run is three.
+    let substitute = |before: usize| {
+        judged(before, |k| {
+            let from = run(&a(&[1, 0, 1, 0, 40, 0, 1, 2]), 1);
+            let entry = Substitution { index: 7, at: vp(1, 2), pieces: Some(vec![Replacement { from, to: run(&pca(3), 1) }]) };
+            k.transact(&[M3State::content_lock_key(&doc1())], |stg| stage_substitute(stg, p1, &doc1(), &[entry], &mut |_| {})).map(|_| ())
+        })
+    };
+    assert_eq!(substitute(N - 1), Err(SubstituteError::ListTooLong { doc: doc1(), runs: N + 1 }));
+    assert_eq!(substitute(N - 2), Ok(N));
+}
+
+/// THE LIST CAP AT THE SHOT AND AT THE SEAT. A shot whose member would be
+/// born holding a list one run past the cap — its base's, a run spliced in
+/// — is refused `ListTooLong` naming the document published into and the
+/// count, no member minted and nothing committed; off a base a run shorter
+/// the member is born exactly at the cap. And a link seated in a home whose
+/// link list stands at the cap is refused where it would stand as a run of
+/// its own, ahead of its record, and admitted where it joins the list's
+/// last run.
+#[test]
+fn a_shot_and_a_seat_that_would_leave_a_list_past_the_cap_are_refused() {
+    use crate::error::SeatError;
+    use crate::run_list::MAX_LIST_RUNS as N;
+    use crate::shot::{Base, Shot};
+    let p1 = Caller::Principal(PrincipalId(1));
+    let anyone = |_: &super::set_arrangement::tests::LandWorld, _: &Address| true;
+    // A shot off the member, one published word placed before its second
+    // run: a run more than the base holds.
+    let shot = |extent: usize| Shot {
+        base: Some(Base { member: capped_member(), extent: n(3 * extent as u32) }),
+        draft: None,
+        also: vec![],
+        keep_base: false,
+        runs: vec![ShotRun { origin: pdoc(), run: run(&pca(5), 1) }],
+        stretches: vec![crate::ShotStretch { start: n(4), width: n(0), count: 1 }],
+    };
+    let k = capped_world(16, 16, N);
+    let seq = k.current_seq();
+    assert_eq!(rejected(Vstream::new(&k).publish(p1, &pdoc(), &shot(N), &anyone)), PublishError::ListTooLong { doc: pdoc(), runs: N + 1 });
+    assert_eq!(k.current_seq(), seq, "nothing committed");
+    assert!(!k.snapshot().world().m3().is_registered_document(&a(&[1, 0, 1, 0, nth_doc(3), 2])), "no member minted");
+    let k = capped_world(16, 16, N - 1);
+    let (member, _) = Vstream::new(&k).publish(p1, &pdoc(), &shot(N - 1), &anyone).expect("a member born at the cap");
+    assert_eq!(k.snapshot().world().m5().content_run_count(&member), N);
+
+    // THE SEAT. doc1's link list at the cap, its links a gap apart.
+    let la = |ordinal: u32| a(&[1, 0, 1, 0, 1, 0, 2, ordinal]);
+    let links: [Run; 16] = std::array::from_fn(|k| run(&la(1 + 3 * k as u32), 1));
+    let seated = |runs: usize| M5State::genesis().holding(&doc1(), RunList::default(), RunList::sharing(runs, &links));
+    let full = seated(N);
+    let last = full.link_runs(&doc1()).next_back().expect("a last run").clone();
+    let joining = a(&[1, 0, 1, 0, 1, 0, 2, 2 + (0..16).find(|k| links[*k] == last).expect("one of the sixteen") as u32 * 3]);
+    assert_eq!(stage_seat_link(&full, &doc1(), &la(1_000)).err(), Some(SeatError::ListTooLong { doc: doc1(), runs: N + 1 }), "a link apart from the last run is a run of its own");
+    assert!(stage_seat_link(&full, &doc1(), &joining).is_ok(), "a link that joins the list's last run leaves the list its length");
+    assert!(stage_seat_link(&seated(N - 1), &doc1(), &la(1_000)).is_ok(), "a run short of the cap, a run of its own lands at it");
+    assert_eq!(stage_seat_link(&full, &doc1(), &la(1)).err(), Some(SeatError::AlreadySeated), "a link the list holds answers as it did, ahead of the cap");
 }

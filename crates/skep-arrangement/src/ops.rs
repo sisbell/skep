@@ -108,7 +108,7 @@ use skep_namespace::{HasM3, M3Rec, M3State, MintError};
 
 use crate::chain::trunk_of;
 use crate::run::Run;
-use crate::run_list::extend_or_push_run;
+use crate::run_list::{extend_or_push_run, past_cap};
 use crate::state::M5State;
 
 // COPY (ASN-0118): transclusion by reference, allocating nothing.
@@ -744,6 +744,24 @@ fn arrangement_moved(m5: &M5State, doc: &Address, as_of: AsOf) -> Option<(Seq, S
         Some(current) if typed < current => Some((typed, current)),
         _ => None,
     }
+}
+
+/// Returns how many runs `doc`'s content list holds, where that is more
+/// than [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS): the list cap's judgment
+/// of a write.
+///
+/// It is the one check every operation that can grow a content list
+/// shares, asked of the transaction's working state once the operation's
+/// record is staged: the fold has made the list the record leaves, so the
+/// count read is the exact one — every seam the write joins merged, every
+/// run it cuts counted — and no operation works it out a second way. One
+/// map lookup and the count the list's root carries, reading no run. An
+/// operation that reads `Some` answers its `ListTooLong` with the count,
+/// and the transaction's closure returning `Err` discards the staging, the
+/// record with it: nothing is written. `None` where the list is within the
+/// cap, which every list a snapshot shares is.
+fn past_list_cap(m5: &M5State, doc: &Address) -> Option<usize> {
+    past_cap(m5.content_run_count(doc))
 }
 
 #[cfg(test)]

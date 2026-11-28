@@ -23,7 +23,7 @@
 use skep_address::Address;
 use skep_arrangement::{
     CopyError, DeleteError, EditError, InsertError, PublishError, RearrangeError, ReinstateError,
-    SeatError, StageError, VersionError,
+    SeatError, StageError, VersionError, MAX_LIST_RUNS,
 };
 use skep_content::ContentError;
 use skep_discovery::{OrphanError, QueryError};
@@ -270,14 +270,47 @@ fn arrangement_moved(as_of: Seq, current: Seq) -> (RejectCode, Option<FaultSite>
     )
 }
 
+/// The list cap's lowering, one for every write that can grow a run list.
+///
+/// The code is `too_many_runs`, the one a placement past M5's placed-runs
+/// budget answers, and what tells the two causes apart rides beside it: the
+/// document whose list the write would leave too long as `site.addr`, and
+/// the `detail` [`list_too_long_detail`] words. A placement past its budget
+/// carries neither.
+fn list_too_long(doc: Address) -> (RejectCode, Option<FaultSite>) {
+    (RejectCode::TooManyRuns, Some(FaultSite { addr: Some(doc), ..FaultSite::default() }))
+}
+
+/// Returns the `detail` of a list cap's refusal: the runs the write would
+/// leave the document's list holding, and the cap, M5's `MAX_LIST_RUNS`.
+fn list_too_long_detail(runs: usize) -> String {
+    format!(
+        "the write would leave the document's run list {runs} runs long, past the cap of \
+         {MAX_LIST_RUNS} runs on one list"
+    )
+}
+
 impl Lower for SeatError {
     fn lower(self) -> (RejectCode, Option<FaultSite>) {
         let code = match self {
             SeatError::NotLinkAddress => RejectCode::NotLinkAddress,
             SeatError::NotHomeLink => RejectCode::NotHomeLink,
             SeatError::AlreadySeated => RejectCode::AlreadySeated,
+            // The home's link list at the cap, its seats apart: the home
+            // rides `site.addr`.
+            SeatError::ListTooLong { doc, .. } => return list_too_long(doc),
         };
         (code, None)
+    }
+
+    /// The list cap's refusal carries its count and the cap as `detail`.
+    fn lower_with_detail(self) -> (RejectCode, Option<FaultSite>, Option<String>) {
+        let detail = match &self {
+            SeatError::ListTooLong { runs, .. } => Some(list_too_long_detail(*runs)),
+            _ => None,
+        };
+        let (code, site) = self.lower();
+        (code, site, detail)
     }
 }
 
@@ -291,9 +324,20 @@ impl Lower for InsertError {
             InsertError::NotContentSubspace => (RejectCode::NotContentSubspace, None),
             InsertError::OutOfBounds => (RejectCode::OutOfBounds, None),
             InsertError::EmptyContent => (RejectCode::EmptyContent, None),
+            InsertError::ListTooLong { doc, .. } => list_too_long(doc),
             InsertError::Mint(m) => m.lower(),
             InsertError::Content(c) => c.lower(),
         }
+    }
+
+    /// The list cap's refusal carries its count and the cap as `detail`.
+    fn lower_with_detail(self) -> (RejectCode, Option<FaultSite>, Option<String>) {
+        let detail = match &self {
+            InsertError::ListTooLong { runs, .. } => Some(list_too_long_detail(*runs)),
+            _ => None,
+        };
+        let (code, site) = self.lower();
+        (code, site, detail)
     }
 }
 
@@ -315,8 +359,19 @@ impl Lower for CopyError {
             CopyError::SourceNotContentSubspace => (RejectCode::NotContentSubspace, None),
             CopyError::DanglingSource => (RejectCode::DanglingSource, None),
             CopyError::TooManyRuns => (RejectCode::TooManyRuns, None),
+            CopyError::ListTooLong { doc, .. } => list_too_long(doc),
             CopyError::EmptyResult => (RejectCode::EmptyResult, None),
         }
+    }
+
+    /// The list cap's refusal carries its count and the cap as `detail`.
+    fn lower_with_detail(self) -> (RejectCode, Option<FaultSite>, Option<String>) {
+        let detail = match &self {
+            CopyError::ListTooLong { runs, .. } => Some(list_too_long_detail(*runs)),
+            _ => None,
+        };
+        let (code, site) = self.lower();
+        (code, site, detail)
     }
 }
 
@@ -339,8 +394,19 @@ impl Lower for ReinstateError {
             ReinstateError::SourceNotRegistered => (RejectCode::SourceNotRegistered, None),
             ReinstateError::DanglingSource => (RejectCode::DanglingSource, None),
             ReinstateError::TooManyRuns => (RejectCode::TooManyRuns, None),
+            ReinstateError::ListTooLong { doc, .. } => list_too_long(doc),
             ReinstateError::EmptyResult => (RejectCode::EmptyResult, None),
         }
+    }
+
+    /// The list cap's refusal carries its count and the cap as `detail`.
+    fn lower_with_detail(self) -> (RejectCode, Option<FaultSite>, Option<String>) {
+        let detail = match &self {
+            ReinstateError::ListTooLong { runs, .. } => Some(list_too_long_detail(*runs)),
+            _ => None,
+        };
+        let (code, site) = self.lower();
+        (code, site, detail)
     }
 }
 
@@ -355,7 +421,18 @@ impl Lower for DeleteError {
             DeleteError::NotArranged => (RejectCode::NotArranged, None),
             DeleteError::OutOfBounds => (RejectCode::OutOfBounds, None),
             DeleteError::EmptyWidth => (RejectCode::EmptyWidth, None),
+            DeleteError::ListTooLong { doc, .. } => list_too_long(doc),
         }
+    }
+
+    /// The list cap's refusal carries its count and the cap as `detail`.
+    fn lower_with_detail(self) -> (RejectCode, Option<FaultSite>, Option<String>) {
+        let detail = match &self {
+            DeleteError::ListTooLong { runs, .. } => Some(list_too_long_detail(*runs)),
+            _ => None,
+        };
+        let (code, site) = self.lower();
+        (code, site, detail)
     }
 }
 
@@ -422,9 +499,20 @@ impl Lower for EditError {
                 (RejectCode::DanglingSource, change_site(change))
             }
             EditError::TooManyRuns => (RejectCode::TooManyRuns, None),
+            EditError::ListTooLong { doc, .. } => list_too_long(doc),
             EditError::Mint(m) => m.lower(),
             EditError::Content(c) => c.lower(),
         }
+    }
+
+    /// The list cap's refusal carries its count and the cap as `detail`.
+    fn lower_with_detail(self) -> (RejectCode, Option<FaultSite>, Option<String>) {
+        let detail = match &self {
+            EditError::ListTooLong { runs, .. } => Some(list_too_long_detail(*runs)),
+            _ => None,
+        };
+        let (code, site) = self.lower();
+        (code, site, detail)
     }
 }
 
@@ -440,7 +528,18 @@ impl Lower for RearrangeError {
             RearrangeError::NotContentSubspace => (RejectCode::NotContentSubspace, None),
             RearrangeError::OutOfBounds => (RejectCode::OutOfBounds, None),
             RearrangeError::EmptyContentSubspace => (RejectCode::EmptyContentSubspace, None),
+            RearrangeError::ListTooLong { doc, .. } => list_too_long(doc),
         }
+    }
+
+    /// The list cap's refusal carries its count and the cap as `detail`.
+    fn lower_with_detail(self) -> (RejectCode, Option<FaultSite>, Option<String>) {
+        let detail = match &self {
+            RearrangeError::ListTooLong { runs, .. } => Some(list_too_long_detail(*runs)),
+            _ => None,
+        };
+        let (code, site) = self.lower();
+        (code, site, detail)
     }
 }
 
@@ -512,6 +611,7 @@ impl Lower for PublishError {
             ),
             PublishError::DanglingSource => (RejectCode::DanglingSource, None),
             PublishError::TooManyRuns => (RejectCode::TooManyRuns, None),
+            PublishError::ListTooLong { doc, .. } => list_too_long(doc),
             PublishError::TooManyValues => (RejectCode::TooManyValues, None),
             // The re-insert's second cause, the units past their budget:
             // one code with the positions' (the wire tells the two apart by
@@ -523,9 +623,14 @@ impl Lower for PublishError {
     }
 
     /// The claim's refusal carries its one cause, `member_stands`, as
-    /// `detail` beside the edition in `site.addr`.
+    /// `detail` beside the edition in `site.addr`; the list cap's carries
+    /// its count and the cap.
     fn lower_with_detail(self) -> (RejectCode, Option<FaultSite>, Option<String>) {
-        let detail = matches!(self, PublishError::ClaimRefused(_)).then(|| "member_stands".to_string());
+        let detail = match &self {
+            PublishError::ClaimRefused(_) => Some("member_stands".to_string()),
+            PublishError::ListTooLong { runs, .. } => Some(list_too_long_detail(*runs)),
+            _ => None,
+        };
         let (code, site) = self.lower();
         (code, site, detail)
     }
@@ -649,11 +754,15 @@ impl Lower for PublicationError {
     }
 
     /// The deposit plan's detailed refusals carry their cause through, and
-    /// so does the shot's table's one (`claim_refused`'s `member_stands`).
+    /// so do the shot's table's (`claim_refused`'s `member_stands`, the
+    /// list cap's count), the re-window's and a record's seat's (the list
+    /// cap's again).
     fn lower_with_detail(self) -> (RejectCode, Option<FaultSite>, Option<String>) {
         match self {
             PublicationError::Plan(f) => f.lower_with_detail(),
             PublicationError::Publish(e) => e.lower_with_detail(),
+            PublicationError::Reinstate(e) => e.lower_with_detail(),
+            PublicationError::Seat(s) => s.lower_with_detail(),
             other => {
                 let (code, site) = other.lower();
                 (code, site, None)
@@ -709,6 +818,18 @@ impl Lower for MakeLinkError {
             MakeLinkError::CorrespondenceClass => (RejectCode::DcViolation, None),
             MakeLinkError::Mint(m) => m.lower(),
             MakeLinkError::Seat(s) => s.lower(),
+        }
+    }
+
+    /// The seat's refusals carry their `detail` through: the list cap's
+    /// count, where the home's link list is at the cap.
+    fn lower_with_detail(self) -> (RejectCode, Option<FaultSite>, Option<String>) {
+        match self {
+            MakeLinkError::Seat(s) => s.lower_with_detail(),
+            other => {
+                let (code, site) = other.lower();
+                (code, site, None)
+            }
         }
     }
 }

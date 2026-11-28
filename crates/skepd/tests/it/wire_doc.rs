@@ -1575,8 +1575,12 @@ fn doc_states_the_reinserts_two_budgets_under_one_code_and_what_is_read_by_the_u
 }
 
 /// ONE CAUSE EACH, AND NO PRICED WAY TO A SPAN: §Rejection codes gives
-/// `too_many_runs` one cause, the runs a request places past M5's
-/// `MAX_PLACED_RUNS`, and `slot_too_large` one, the spans a slot keeps past
+/// each of `too_many_runs`' two budgets one cause — the placement's, the
+/// runs a request places past M5's `MAX_PLACED_RUNS`, naming the three
+/// placements a frame can carry that far and holding a reinstate at the
+/// wire's list cap, where the codec refuses the frame; and the list's
+/// (`doc_states_the_cap_on_a_run_list_and_each_write_it_refuses` below) —
+/// and `slot_too_large` one, the spans a slot keeps past
 /// M7's `MAX_SLOT_SPANS`, each with the store's own figure; says of a copy's
 /// spec and of a slot's that reaching a span is a descent of the source's
 /// arrangement, so neither is refused for the source's fragmentation; says
@@ -1594,7 +1598,8 @@ fn doc_states_one_cause_each_for_the_run_and_slot_refusals_and_prices_no_way_to_
     let walked = skep_retrieval::MAX_COMPARE_OPERAND_BLOCKS * skep_retrieval::MAX_COMPARE_OPERAND_BLOCKS;
     let codes = prose("\n### Rejection codes", &["\n### The version-chain refusals"]);
     for fact in [
-        format!("`too_many_runs` (a placement — a copy's, a reinstate's, a set_arrangement's or a shot's — past M5's `MAX_PLACED_RUNS` = {placed} runs, its one cause: the runs a request places are all it counts"),
+        format!("`too_many_runs` (two budgets of M5's under one code, each with one cause. THE PLACEMENT — a copy's, a set_arrangement's or a shot's — past M5's `MAX_PLACED_RUNS` = {placed} runs: the runs a request places are all it counts"),
+        format!("A reinstate never reaches it: its frame's runs are one list under the wire's list cap, {spans} runs, a frame past that `malformed` at the parse, so a reinstate of more runs is split by its caller at {spans} runs a frame"),
         "A copy's spec reaches its span by a descent of its source's arrangement, whatever the source holds, so a spec aimed past its source's arranged end places nothing and is never refused for the source's fragmentation".to_string(),
         format!("`slot_too_large` (a slot past M7's per-slot budget, its one cause: more than `MAX_SLOT_SPANS` = {spans} spans, in any of the three forms"),
         "The spans a slot keeps are all it counts: a V-spec reaches its span by a descent of its source's arrangement, whatever the source holds, so a spec aimed past its source's arranged end keeps no span and is never refused for the source's fragmentation".to_string(),
@@ -1613,6 +1618,27 @@ fn doc_states_one_cause_each_for_the_run_and_slot_refusals_and_prices_no_way_to_
     for retired in ["MAX_COPY_RESOLVE_STEPS", "MAX_SLOT_RESOLVE_STEPS"] {
         assert!(!whole.contains(retired), "wire.md names {retired}, a budget no store charges");
     }
+    // The placement names no reinstate among those that reach its budget,
+    // and the codec holds a reinstate's frame at the figure the clause
+    // states: that many runs parse, one more is a parse fault.
+    assert!(!codes.contains("a reinstate's, a set_arrangement's"), "§Rejection codes names a reinstate among the placements that reach the budget");
+    assert!(!codes.contains("a copy or a reinstate past it is split"), "§Rejection codes splits a reinstate at the placement budget");
+    let reinstate = |runs: usize| {
+        let run = r#"{"i_start":"1.0.1.0.64.0.1.4","origin":"1.0.1.0.64","width":"1"}"#;
+        format!(r#"{{"as_of":7,"at":{{"ordinal":"1","subspace":"1"}},"doc":"1.0.1.0.64","op":"reinstate","runs":[{}]}}"#, vec![run; runs].join(","))
+    };
+    assert!(spans < placed, "the wire's list cap stands inside the placement budget");
+    assert!(JsonCodec.parse(reinstate(spans).as_bytes()).is_ok(), "a reinstate of the list cap's runs is admitted");
+    let past = JsonCodec.parse(reinstate(spans + 1).as_bytes()).expect_err("one run past it is a parse fault");
+    assert!(past.to_string().contains(&format!("past the {spans}-element wire cap")), "the parse names the list cap: {past}");
+    let row = op_row("reinstate");
+    for fact in [
+        format!("The frame's `runs` is one list under the wire's list cap — {} runs, `malformed` past it at the parse", grouped(spans)),
+        format!("so a reinstate of more runs is split by its caller at {} a frame, and the store's budget on one placement, `MAX_PLACED_RUNS` = {}, stands past anything one frame carries", grouped(spans), grouped(placed)),
+    ] {
+        assert!(row.contains(&fact), "the `reinstate` row says {fact:?}");
+    }
+    assert!(!row.contains("a placement past `MAX_PLACED_RUNS` is `too_many_runs`"), "the `reinstate` row states a refusal no frame of it reaches");
     // The stores' own messages carry the one cause, and its figure.
     let runs = skep_arrangement::CopyError::TooManyRuns.to_string();
     let slot = skep_links::MakeLinkError::SlotTooLarge.to_string();
@@ -1621,6 +1647,76 @@ fn doc_states_one_cause_each_for_the_run_and_slot_refusals_and_prices_no_way_to_
     // The line read's refusal renders the figure the section states.
     let lines = skep_retrieval::LinesError::TooManyItems.to_string();
     assert!(lines.contains(&walked.to_string()), "the line read's message renders {walked}: {lines:?}");
+}
+
+/// `n` in decimal with its thousands grouped by commas, as the document's
+/// prose writes a count.
+fn grouped(n: usize) -> String {
+    let digits = n.to_string();
+    let head = digits.len() % 3;
+    let mut groups: Vec<&str> = Vec::new();
+    if head > 0 {
+        groups.push(&digits[..head]);
+    }
+    let mut at = head;
+    while at < digits.len() {
+        groups.push(&digits[at..at + 3]);
+        at += 3;
+    }
+    groups.join(",")
+}
+
+/// THE CAP ON A RUN LIST, AND EACH WRITE IT REFUSES: §Rejection codes gives
+/// `too_many_runs` its second budget, the runs a write would leave a
+/// document's list holding past M5's `MAX_LIST_RUNS`, with the store's own
+/// figure — the writes that answer it, what the rejection carries, how it
+/// is told from the placement's, that nothing is written and that a write
+/// leaving the list at the cap lands; §Arrangement states the cap once and
+/// each of its seven writes names the refusal in its own row; the publish
+/// table carries it beside the placement's row; and `make_link`'s row
+/// names the seat's. The store's lowering agrees with what the section
+/// says the rejection carries: the list's names its document and states
+/// the count and the cap, the placement's carries neither. The daemon's
+/// answer is pinned in `edit.rs`; this pins that the contract says so.
+#[test]
+fn doc_states_the_cap_on_a_run_list_and_each_write_it_refuses() {
+    use skep_febe::Lower;
+    let cap = skep_arrangement::MAX_LIST_RUNS;
+    let codes = prose("\n### Rejection codes", &["\n### The version-chain refusals"]);
+    for fact in [
+        format!("THE LIST — a write that would leave a document's run list longer than M5's `MAX_LIST_RUNS` = {cap} runs: the runs the list would hold once the write is made are all it counts, whatever the write places"),
+        "Every write that can grow a list answers it — an insert, a copy, a reinstate, an edit and a set_arrangement by what they place; a delete and a rearrange where a cut falls inside a run and leaves it two; a publish, of the member it mints and of each draft it re-windows; a make-link's seat, of its home's link list".to_string(),
+        "permanent, `site.addr` the document whose list it is and `detail` the count the write would have left beside the cap, so a rejection that names a site is the list's and one that names none is the placement's".to_string(),
+        "nothing is written, a write that leaves the list at the cap exactly lands, and so does every write that adds no run".to_string(),
+        "It caps how finely a list is cut, never what a document holds".to_string(),
+    ] {
+        assert!(codes.contains(&fact), "§Rejection codes says {fact:?}");
+    }
+    let arrangement = prose("\n### Arrangement (document editing)", &["\n**`insert`** —"]);
+    let stated = format!("The list cap: a document's arrangement is a list of runs, and one list holds at most {} of them (M5's `MAX_LIST_RUNS`)", grouped(cap));
+    assert!(arrangement.contains(&stated), "§Arrangement says {stated:?}");
+    assert!(
+        arrangement.contains("It is judged on the list as the write would leave it, behind the write's own checks: last of all for the five in-place edits, `edit` and `set_arrangement`; for `publish`, of the member at the end of the shot's own table and of each draft at the end of its re-window"),
+        "§Arrangement says where the cap is judged"
+    );
+    for op in ["insert", "delete", "copy", "reinstate", "rearrange", "edit", "set_arrangement"] {
+        let row = op_row(op);
+        assert!(row.contains("past the list cap (above)") && row.contains("`too_many_runs`"), "the `{op}` row names the list cap's refusal: {row}");
+    }
+    let table = prose("\n### The publish shot and head-float", &["\n### Credential refusals"]);
+    let row = format!("| `too_many_runs` | permanent | `addr` = the document whose list it is | the list cap (§Rejection codes): the member the shot would mint would hold more runs than a run list may (M5's `MAX_LIST_RUNS` = {cap};");
+    assert!(table.contains(&row), "the publish table carries {row:?}");
+    let seat = format!("a seat that would leave it longer than {} runs (M5's `MAX_LIST_RUNS`) is `too_many_runs`, naming `home`", grouped(cap));
+    assert!(op_row("make_link").contains(&seat), "the `make_link` row says {seat:?}");
+    // What the store's refusal lowers to is what the section says it
+    // carries.
+    let doc = a(&[1, 0, 1, 0, 64]);
+    let (code, site, detail) = skep_arrangement::InsertError::ListTooLong { doc: doc.clone(), runs: cap + 1 }.lower_with_detail();
+    assert_eq!((code, code.disposition()), (RejectCode::TooManyRuns, Disposition::Permanent));
+    assert_eq!(site.and_then(|site| site.addr), Some(doc), "the list's rejection names its document");
+    let detail = detail.expect("the list's rejection carries a detail");
+    assert!(detail.contains(&format!("{} runs long", cap + 1)) && detail.contains(&format!("the cap of {cap} runs")), "its detail states the count and the cap: {detail:?}");
+    assert_eq!(skep_arrangement::CopyError::TooManyRuns.lower_with_detail(), (RejectCode::TooManyRuns, None, None), "the placement's names no site and carries no detail");
 }
 
 /// THE PRICE's CLASS, FOR WHAT IT READS OF A NAMED DRAFT AND OF AN ORIGINAL:
@@ -1640,8 +1736,8 @@ fn doc_states_a_drafts_run_count_and_an_originals_type_are_priced_at_the_callers
     let shot = prose("\n### The publish shot and head-float", &["\n### Credential refusals"]);
     for fact in [
         "its content run count and the pieces its lists place, summed",
-        "a draft's run count is counted only where the caller may read that draft",
-        "a draft the caller may not read adding the pieces placed in it and no run, whatever it holds",
+        "a draft's run count and the height of its tree are read only where the caller may read that draft",
+        "a draft the caller may not read adding the pieces placed in it and nothing of its own, whatever it holds",
         "a link-holding home is counted only where the caller may read it",
         "a home the caller may not read counting nothing, whatever it holds",
         "for the node's own principal, seated above every account, the homes it may read and no private draft of another account's",
@@ -1800,7 +1896,7 @@ fn doc_states_the_price_read_whose_figures_it_answers_and_how_a_client_admits() 
     for fact in [
         "`homes`, your link-holding homes",
         "`entries`, the `links`, `originals`, `read_with` and `supersede` entries, summed",
-        "`rewindow`, per draft the commit re-windows its content runs and the pieces its lists place, summed",
+        "`rewindow`, per draft the commit re-windows the lesser of the walk of its content runs and the pieces its lists place and of what the commit reads at its places",
         "`fence`, one per re-inserted run",
         "`staged_bytes`, the bytes the commit would stage",
         "`read_budget`, which `homes × entries + rewindow + fence` is held to",
@@ -3304,8 +3400,13 @@ fn doc_states_the_received_frame_the_pending_frame_the_reads_budget_and_the_fenc
         "**The in-lock reads' budget**".to_string(),
         "PRICED BEFORE THE LOCK IS TAKEN".to_string(),
         "the caller's link-holding home count × (`links` entries + `originals` entries + `read_with` entries + `supersede` entries), plus, per draft the commit re-windows".to_string(),
+        "THE LESSER OF TWO FIGURES of that draft".to_string(),
         "its content run count and the pieces its lists place, summed".to_string(),
         "a place that cuts a run of the draft adds nothing".to_string(),
+        "the check descends to each kept place and reads no run between two".to_string(),
+        "bounded at `entries × (14 × levels + 183) + 12 × levels + 162 + 8 × pieces`".to_string(),
+        "a few places in a long draft are priced at the places, whatever the draft holds and with no step for a run no place reaches".to_string(),
+        "one typed word — one placed run — in a draft of any length, at its place: 2 steps in a draft of one run, 431 in a draft of 4,096 runs and 457 in one of 65,536".to_string(),
         "plus one per re-inserted run, against".to_string(),
         "a run no list places costs the re-window nothing".to_string(),
         format!("`MAX_PUBLICATION_READS` = {} (16 × `MAX_SLOT_SPANS`)", skep_links::MAX_PUBLICATION_READS),

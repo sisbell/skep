@@ -287,7 +287,7 @@ pub use ops::{
 };
 pub use ownership::Caller;
 pub use run::{Run, RunError};
-pub use run_list::{Runs, Splice};
+pub use run_list::{Runs, Splice, MAX_LIST_RUNS};
 #[cfg(feature = "test-hooks")]
 pub use seat::seat_link;
 pub use seat::stage_seat_link;

@@ -35,8 +35,11 @@
 //!    answers; THE TWINS (§5.1, the stray words), each named draft's
 //!    records whose `from` the selection holds, read as the twin pre-check
 //!    reads them, the published words they name joining the words any
-//!    answer can publish; one `find_links_v` over the selection's V-spans
-//!    as one region array, each address kept where its home's account is
+//!    answer can publish; the links on the selection's V-spans by
+//!    `find_links_v` — one region array where a board answers it, and past
+//!    the runs one region read resolves or the spans one frame carries, the
+//!    parts the draft's image cuts the region into, one read each, joined
+//!    ([`region_parts`]) — each address kept where its home's account is
 //!    the person's exactly, each kept link read once and kept where its
 //!    STORED endset touches the words any answer can publish through a
 //!    content span; THE COUNTERPART'S IDENTITY, the links on every named
@@ -145,7 +148,7 @@ pub mod send;
 mod tests;
 
 pub use base::{draft_base, left_behind, standing, Standing, Unrecorded};
-pub use enumerate::{enumerate, enumerate_again, is_formatting, is_formatting_type, is_merge_record, windows, AlsoImage, BaseImage, Candidate, Enumeration, Placement, Record, Successor, Via, MAX_WIRE_LIST, MAX_WIRE_RUNS, MERGE_RECORD_TYPE};
+pub use enumerate::{enumerate, enumerate_again, is_formatting, is_formatting_type, is_merge_record, region_links, region_parts, windows, AlsoImage, BaseImage, Candidate, Enumeration, Placement, Record, RegionBound, Successor, Via, MAX_WIRE_LIST, MAX_WIRE_RUNS, MERGE_RECORD_TYPE};
 pub use landed::{landed, twin_precheck, Base, Missing, Recomposed, Verdict};
 pub use parts::{answers_onto, compose_part, parts_of, renamed, Answer as OriginAnswer, OwedAnswer, Part, PartComposition, PartKey, Window};
 pub use panel::{count, inherited, panel, Count, Destination, FoldCounts, Formatting, Inherited, LineCounts, MergeRecords, Original, Panel, PartCounts, Removal, Row, RowKind, Switches, TypeFold};
@@ -633,6 +636,48 @@ impl<'a> Door<'a> {
         Ok(answers::addrs(&v).into_iter().map(str::to_string).collect())
     }
 
+    /// Reads the links whose ends touch `region` of `d`, in parts.
+    ///
+    /// `region` is cut by `image`, the draft's image the caller holds, into
+    /// parts a board answers under `bound` ([`region_parts`]), and each part
+    /// is one `find_links_v`, sent and answered before the next: a document
+    /// holds two region reads at once and refuses a third `scan_busy`
+    /// (wire.md §Transport errors), so the parts never contend with one
+    /// another. A region of one part is the one frame over its spans, and
+    /// its answer as the board served it. A region of several is their
+    /// answers joined — every address once, in ascending address order
+    /// (`enumerate::joined`) — which is the answer one read of the whole
+    /// region gives, [`region_parts`] saying why. A region of no position
+    /// sends nothing.
+    ///
+    /// **The state.** Each part is answered at the head as it stands when
+    /// the part is read, as every frame of the composition is, and the cut
+    /// is the image's, read ahead of it. A draft written between the two
+    /// answers each part for what it holds by then, and a part its writes
+    /// left reaching more runs than the board's budget is refused
+    /// `image_too_large` as the board refuses it. Neither is held off here:
+    /// the composition reads the draft again before it sends, and states
+    /// what moved ([`request::reread`]), and the board judges the
+    /// publication under its own lock.
+    ///
+    /// # Errors
+    ///
+    /// [`Door::addrs`]'s, at the first part that meets one.
+    pub(crate) fn region_addrs(&self, d: &str, image: &[IRun], region: &[(u64, u64)], bound: RegionBound) -> Result<Vec<String>, Fault> {
+        let mut parts = region_parts(image, region, bound);
+        if parts.len() < 2 {
+            return match parts.pop() {
+                Some(part) => self.addrs(d, &frames::find_links_v(d, &part)),
+                None => Ok(Vec::new()),
+            };
+        }
+        let mut answers = Vec::with_capacity(parts.len());
+        for part in &parts {
+            answers.push(self.addrs(d, &frames::find_links_v(d, part))?);
+        }
+        Ok(enumerate::joined(answers))
+    }
+
     /// Reads a link's value once — `None` for an absent address or one in a
     /// home the reader may not read — and keeps it: links never change.
     pub(crate) fn link(&self, a: &str) -> Result<Option<LinkValue>, Fault> {
@@ -833,67 +878,216 @@ pub(crate) fn positions_of(runs: &[Run]) -> Vec<u64> {
     out
 }
 
-/// Returns the canonical member-position spelling of `pieces` over `runs`:
-/// each piece's addresses at the LOWEST member position holding each,
-/// consecutive positions merged — the rule the daemon's `member_end` spells
-/// the row by (wire.md §Arrangement, `publish`; the link-sets design §5.7,
-/// W3 (a)), computed here from the client's own runs. `None` where a piece's
-/// address lies in no run.
-pub(crate) fn canonical_member_spans(runs: &[Run], pieces: &[ISpan]) -> Option<Vec<(u64, u64)>> {
-    let positions = positions_of(runs);
-    let mut out: Vec<(u64, u64)> = Vec::new();
-    for piece in pieces {
-        let reach = piece.reach();
-        let holding: Vec<(usize, &Run)> = runs.iter().enumerate().filter(|(_, r)| r.chain() == piece.chain && r.i_start < reach && r.reach() > piece.first).collect();
-        let mut cuts = std::collections::BTreeSet::from([piece.first, reach]);
-        for (_, r) in &holding {
-            for c in [r.i_start, r.reach()] {
-                if c > piece.first && c < reach {
-                    cuts.insert(c);
+/// One stretch of a content chain's addresses, and the lowest member
+/// position that holds its first: a mark of a [`MemberImage`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Lowest {
+    /// The stretch's first ordinal.
+    first: u64,
+    /// The ordinal one past its last.
+    reach: u64,
+    /// The lowest member position holding `first`; the stretch's other
+    /// addresses stand at the positions after it, in order.
+    position: u64,
+}
+
+/// One end of a run on its content chain, as the sweep that marks a
+/// [`MemberImage`] reads it: the ordinal, whether the run opens there, and
+/// the run by what orders it among the runs holding one address — its
+/// first position less its first ordinal — and its index.
+type RunEnd = (u64, bool, (i128, usize));
+
+/// A member's runs prepared for the two reads of its positions.
+///
+/// The runs are a request's own, or a member's image: they tile the
+/// member's positions from 1 ([`positions_of`]). Prepared once, the image
+/// answers each end of each entry by search — the canonical spelling of an
+/// end's pieces ([`MemberImage::canonical_spans`]) and the words a
+/// spelling's positions hold ([`MemberImage::resolve_spans`]) — where
+/// reading the runs again for every piece of every end costs a step a run
+/// squared for one wide end. It is the board's own preparation, mirrored
+/// (skep-links' `PositionImage`): this crate links no board crate.
+///
+/// **What is prepared.** Each run's first position; and, for each content
+/// chain, the chain's addresses that some run holds, cut into stretches
+/// over which one run holds them lowest, in address order (`Lowest`). A
+/// run holds its addresses at positions that rise with them one for one,
+/// so of the runs holding an address the lowest is the one whose first
+/// position less its first ordinal is least, whichever address is asked:
+/// one sweep of each chain's run ends in address order, the runs open at
+/// each kept in that order, marks the stretches.
+///
+/// **Cost.** With `n` runs and `L = ⌈log₂(n + 2)⌉`, the preparation is at
+/// most `8 × (n + 1) × (L + 1)` steps: a step a run, the sort of each
+/// chain's ends, a search for each end as it opens and closes, and a step a
+/// stretch marked, of which there are fewer than two a run. A step is
+/// counted through `steps`, the plain forms handing a count that compiles
+/// away.
+pub(crate) struct MemberImage<'r> {
+    runs: &'r [Run],
+    /// Each run's first member position.
+    positions: Vec<u64>,
+    /// How many positions the runs place.
+    placed: u64,
+    /// Each chain's marks, in address order.
+    lowest: BTreeMap<String, Vec<Lowest>>,
+    /// `⌈log₂(n + 2)⌉`: what one search of the image is charged.
+    search: u64,
+}
+
+impl<'r> MemberImage<'r> {
+    /// Prepares `runs`.
+    pub(crate) fn of(runs: &'r [Run]) -> MemberImage<'r> {
+        MemberImage::of_stepped(runs, &mut |_| {})
+    }
+
+    /// Prepares `runs`, the preparation's steps counted through `steps`.
+    pub(crate) fn of_stepped(runs: &'r [Run], steps: &mut impl FnMut(u64)) -> MemberImage<'r> {
+        let search = u64::from((runs.len() as u64 + 2).next_power_of_two().trailing_zeros());
+        let positions = positions_of(runs);
+        let placed = runs.iter().fold(0u64, |sum, r| sum.saturating_add(r.width));
+        // Each chain's run ends.
+        let mut ends: BTreeMap<String, Vec<RunEnd>> = BTreeMap::new();
+        let mut chain_of: Option<(&Address, String)> = None;
+        for (k, r) in runs.iter().enumerate() {
+            steps(1);
+            if r.width == 0 {
+                continue;
+            }
+            let chain = match &chain_of {
+                Some((origin, chain)) if **origin == r.origin => chain.clone(),
+                _ => {
+                    let chain = r.chain();
+                    chain_of = Some((&r.origin, chain.clone()));
+                    chain
+                }
+            };
+            let order = (i128::from(positions[k]) - i128::from(r.i_start), k);
+            let list = ends.entry(chain).or_default();
+            list.push((r.i_start, true, order));
+            list.push((r.reach(), false, order));
+        }
+        let mut lowest: BTreeMap<String, Vec<Lowest>> = BTreeMap::new();
+        for (chain, mut list) in ends {
+            steps(list.len() as u64 * (search + 1));
+            list.sort_unstable();
+            let mut open: std::collections::BTreeSet<(i128, usize)> = std::collections::BTreeSet::new();
+            let mut marks: Vec<Lowest> = Vec::new();
+            let mut at = 0usize;
+            while at < list.len() {
+                let here = list[at].0;
+                while at < list.len() && list[at].0 == here {
+                    steps(search);
+                    let (_, opens, order) = list[at];
+                    if opens {
+                        open.insert(order);
+                    } else {
+                        open.remove(&order);
+                    }
+                    at += 1;
+                }
+                let (Some(&(order, _)), Some(next)) = (open.first(), list.get(at)) else { continue };
+                steps(1);
+                // The position of `here`: its ordinal and the run's order.
+                let position = u64::try_from(i128::from(here) + order).unwrap_or(u64::MAX);
+                match marks.last_mut() {
+                    // The run before it goes on: one stretch.
+                    Some(last) if last.reach == here && last.position.saturating_add(last.reach - last.first) == position => last.reach = next.0,
+                    _ => marks.push(Lowest { first: here, reach: next.0, position }),
+                }
+            }
+            lowest.insert(chain, marks);
+        }
+        MemberImage { runs, positions, placed, lowest, search }
+    }
+
+    /// Returns the canonical member-position spelling of `pieces`.
+    ///
+    /// Each piece's addresses are spelled at the LOWEST member position
+    /// holding each, consecutive positions merged — the rule the daemon's
+    /// `member_end` spells the row by (wire.md §Arrangement, `publish`; the
+    /// link-sets design §5.7, W3 (a)), computed from the client's own runs.
+    /// `None` where a piece's address lies in no run.
+    pub(crate) fn canonical_spans(&self, pieces: &[ISpan]) -> Option<Vec<(u64, u64)>> {
+        self.canonical_spans_stepped(pieces, &mut |_| {})
+    }
+
+    /// Returns [`canonical_spans`](MemberImage::canonical_spans), counted.
+    ///
+    /// `steps` is charged a search and three steps a piece and two a
+    /// stretch of the image a piece reads: at most
+    /// `#pieces × (L + 3) + 2 × #stretches read`, whatever the runs number.
+    pub(crate) fn canonical_spans_stepped(&self, pieces: &[ISpan], steps: &mut impl FnMut(u64)) -> Option<Vec<(u64, u64)>> {
+        let mut out: Vec<(u64, u64)> = Vec::new();
+        for piece in pieces {
+            steps(self.search + 3);
+            let reach = piece.reach();
+            if piece.first >= reach {
+                continue;
+            }
+            let marks = self.lowest.get(&piece.chain).map_or(&[][..], Vec::as_slice);
+            let mut k = marks.partition_point(|mark| mark.reach <= piece.first);
+            let mut cursor = piece.first;
+            while cursor < reach {
+                steps(2);
+                // The stretch holding `cursor`, or no run holds it.
+                let mark = marks.get(k).filter(|mark| mark.first <= cursor)?;
+                let end = mark.reach.min(reach);
+                let ordinal = mark.position.saturating_add(cursor - mark.first);
+                match out.last_mut() {
+                    Some(last) if last.0.saturating_add(last.1) == ordinal => last.1 += end - cursor,
+                    _ => out.push((ordinal, end - cursor)),
+                }
+                cursor = end;
+                k += 1;
+            }
+        }
+        Some(out)
+    }
+
+    /// Resolves member-position spans to the I-spans the member holds at
+    /// them, I-adjacent pieces merged.
+    ///
+    /// It is the daemon's `member_end`'s stored half, which the landed test
+    /// compares a copy's stored slot to. `None` where a span holds no
+    /// position or lies outside the positions the runs place.
+    pub(crate) fn resolve_spans(&self, spans: &[(u64, u64)]) -> Option<Vec<ISpan>> {
+        self.resolve_spans_stepped(spans, &mut |_| {})
+    }
+
+    /// Returns [`resolve_spans`](MemberImage::resolve_spans), counted.
+    ///
+    /// `steps` is charged a search and three steps a span and two a run a
+    /// span reaches: at most `#spans × (L + 3) + 2 × #runs reached`.
+    pub(crate) fn resolve_spans_stepped(&self, spans: &[(u64, u64)], steps: &mut impl FnMut(u64)) -> Option<Vec<ISpan>> {
+        let mut pieces: Vec<ISpan> = Vec::new();
+        for &(ordinal, width) in spans {
+            steps(self.search + 3);
+            if ordinal == 0 || width == 0 || ordinal.checked_add(width)? - 1 > self.placed {
+                return None;
+            }
+            let reach = ordinal + width;
+            // The first run reaching past `ordinal`: the runs tile the
+            // positions, so the last one opening at or before it.
+            let first = self.positions.partition_point(|p| *p <= ordinal).saturating_sub(1);
+            for (r, &p) in self.runs[first..].iter().zip(&self.positions[first..]) {
+                if p >= reach {
+                    break;
+                }
+                steps(2);
+                let (lo, hi) = (ordinal.max(p), reach.min(p.saturating_add(r.width)));
+                if lo >= hi {
+                    continue;
+                }
+                let piece = ISpan { chain: r.chain(), first: r.i_start + (lo - p), width: hi - lo };
+                match pieces.last_mut() {
+                    Some(last) if last.chain == piece.chain && last.reach() == piece.first => last.width += piece.width,
+                    _ => pieces.push(piece),
                 }
             }
         }
-        let cuts: Vec<u64> = cuts.into_iter().collect();
-        for pair in cuts.windows(2) {
-            let (x, y) = (pair[0], pair[1]);
-            let best = holding.iter().filter(|(_, r)| r.i_start <= x && x < r.reach()).min_by_key(|(k, r)| positions[*k] + (x - r.i_start))?;
-            let ordinal = positions[best.0] + (x - best.1.i_start);
-            match out.last_mut() {
-                Some(last) if last.0 + last.1 == ordinal => last.1 += y - x,
-                _ => out.push((ordinal, y - x)),
-            }
-        }
+        Some(pieces)
     }
-    Some(out)
-}
-
-/// Resolves member-position spans over `runs` to the I-spans the member
-/// holds at them, I-adjacent pieces merged — the daemon's `member_end`'s
-/// stored half, which the landed test compares a copy's stored slot to.
-/// `None` where a span lies outside the positions the runs place.
-pub(crate) fn resolve_member_spans(runs: &[Run], spans: &[(u64, u64)]) -> Option<Vec<ISpan>> {
-    let positions = positions_of(runs);
-    let placed: u64 = runs.iter().map(|r| r.width).sum();
-    let mut pieces: Vec<ISpan> = Vec::new();
-    for &(ordinal, width) in spans {
-        if ordinal == 0 || width == 0 || ordinal.checked_add(width)? - 1 > placed {
-            return None;
-        }
-        let reach = ordinal + width;
-        for (k, r) in runs.iter().enumerate() {
-            let (p, p_reach) = (positions[k], positions[k] + r.width);
-            let (lo, hi) = (ordinal.max(p), reach.min(p_reach));
-            if lo >= hi {
-                continue;
-            }
-            let piece = ISpan { chain: r.chain(), first: r.i_start + (lo - p), width: hi - lo };
-            match pieces.last_mut() {
-                Some(last) if last.chain == piece.chain && last.reach() == piece.first => last.width += piece.width,
-                _ => pieces.push(piece),
-            }
-        }
-    }
-    Some(pieces)
 }
 
 /// Returns a fresh per-request `id`: sixteen OS-drawn bytes in lowercase hex

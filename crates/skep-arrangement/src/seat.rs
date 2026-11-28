@@ -12,6 +12,7 @@ use skep_namespace::M3State;
 
 use crate::error::SeatError;
 use crate::run::Run;
+use crate::run_list::past_cap;
 use crate::state::{M5Rec, M5State};
 #[cfg(feature = "test-hooks")]
 use crate::HasM5;
@@ -80,6 +81,17 @@ use crate::HasM5;
 ///   start, so the seat would be reported and never made.
 /// * `AlreadySeated` — CL-UNIQ, which the arrangement answers for itself (a
 ///   link interior to a coalesced link run counts as seated).
+/// * `ListTooLong` — the list cap: the seat would leave `doc`'s link list
+///   longer than [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS). The count is
+///   the seat's own arithmetic, taken ahead of the record: the list's run
+///   count as it stands, and one more where the link does not continue the
+///   list's last run. Links minted in a home one after another and each
+///   seated stand as one run; a run ends where a link that is not seated —
+///   a retraction, a supersession claim, an emitted tuple, each minted in
+///   the home's link subspace and placed in no arrangement — was minted
+///   between two that are. So the cap is met only by a home whose seated
+///   links such mints have parted that many times, and it then takes no
+///   further seat that would open a run.
 ///
 /// The shape check refuses nothing M3's `mint_link` produces.
 pub fn stage_seat_link(m5: &M5State, doc: &Address, link: &Address) -> Result<M5Rec, SeatError> {
@@ -91,6 +103,12 @@ pub fn stage_seat_link(m5: &M5State, doc: &Address, link: &Address) -> Result<M5
     }
     if m5.seats_link(doc, link) {
         return Err(SeatError::AlreadySeated);
+    }
+    // The list cap, on the seat's own arithmetic: the fold appends the
+    // link after the list's last run, joining it where the two are
+    // I-adjacent and standing as a run of its own where they are not.
+    if let Some(runs) = past_cap(m5.link_list(doc).run_count_appending(link)) {
+        return Err(SeatError::ListTooLong { doc: doc.clone(), runs });
     }
     Ok(M5Rec::LinkSeat {
         doc: doc.clone(),
@@ -123,9 +141,9 @@ pub fn stage_seat_link(m5: &M5State, doc: &Address, link: &Address) -> Result<M5
 /// # Errors
 ///
 /// `TxnError::Rejected` carrying [`stage_seat_link`]'s refusal, in its
-/// order: `NotLinkAddress`, `NotHomeLink`, `AlreadySeated`. The kernel's own
-/// failures — `OverBudget`, `Unencodable`, `Durability`, `Poisoned` — come
-/// back as `transact` returns them.
+/// order: `NotLinkAddress`, `NotHomeLink`, `AlreadySeated`, `ListTooLong`.
+/// The kernel's own failures — `OverBudget`, `Unencodable`, `Durability`,
+/// `Poisoned` — come back as `transact` returns them.
 #[cfg(feature = "test-hooks")]
 #[doc(hidden)]
 pub fn seat_link<W>(

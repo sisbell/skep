@@ -1821,8 +1821,9 @@ priced at, before it is sent. The five figures of the price a `publish`
 is refused `publication_over_budget` on (§The publish shot and
 head-float, the in-lock reads' budget) — `homes`, your link-holding
 homes; `entries`, the `links`, `originals`, `read_with` and `supersede`
-entries, summed; `rewindow`, per draft the commit re-windows its content
-runs and the pieces its lists place, summed; `fence`, one per
+entries, summed; `rewindow`, per draft the commit re-windows the lesser
+of the walk of its content runs and the pieces its lists place and of
+what the commit reads at its places; `fence`, one per
 re-inserted run; `staged_bytes`, the bytes the commit would stage — and
 the two budgets they are held to: `read_budget`, which `homes × entries
 + rewindow + fence` is held to, and `byte_budget`, which `staged_bytes`
@@ -2172,7 +2173,8 @@ its in-lock reads and its staged bytes, `publication_over_budget` (the reads the
 makes under the daemon's serialization lock, priced AHEAD of the lock
 off a lock-free snapshot — the caller's link-holding home count × the
 links, originals, read-with and supersede entries, plus, per draft the
-commit re-windows, its content runs and the pieces its lists place,
+commit re-windows, the lesser of the walk of its content runs and the
+pieces its lists place and of what the commit reads at its places,
 plus one per re-inserted run — past M7's
 `MAX_PUBLICATION_READS` = 65536; or the
 bytes the commit would stage, priced from M7's worst-case table off the
@@ -2189,20 +2191,38 @@ shot and head-float, the in-lock reads' budget); and three more of M5's — `not
 (make-link's seat step, M5 §8: the address it is to seat is not a full
 element position in the home's link subspace — with `not_home_link` and
 `already_seated` above, a defence on the link the same transaction just
-minted, never a well-formed request's refusal), `too_many_runs` (a
-placement — a copy's, a reinstate's, a set_arrangement's or a shot's —
-past M5's `MAX_PLACED_RUNS` = 65536 runs, its one cause: the runs a
-request places are all it counts. A copy's spec reaches its span by a
-descent of its source's arrangement, whatever the source holds, so a
-spec aimed past its source's arranged end places nothing and is never
-refused for the source's fragmentation;
-permanent, a copy or a reinstate past it is split by its caller, a
+minted, never a well-formed request's refusal), `too_many_runs` (two
+budgets of M5's under one code, each with one cause. THE PLACEMENT — a
+copy's, a set_arrangement's or a shot's — past M5's `MAX_PLACED_RUNS` =
+65536 runs: the runs a request places are all it counts. A copy's spec
+reaches its span by a descent of its source's arrangement, whatever the
+source holds, so a spec aimed past its source's arranged end places
+nothing and is never refused for the source's fragmentation; permanent,
+no site and no `detail`; a copy past it is split by its caller, a
 set_arrangement composed into fewer runs — its frame's own cap, the same
 65536 runs over all its changes, is the parse's, ahead of this one; a
 shot's placement is the runs it places, each stretch's accumulated
 apart, and no run of its base is counted, the shot's own list of runs
-held to the same 65536 at the parse; the
-publish table below carries the first) and `too_many_values` (a shot's
+held to the same 65536 at the parse. A reinstate never reaches it: its
+frame's runs are one list under the wire's list cap, 4096 runs, a frame
+past that `malformed` at the parse, so a reinstate of more runs is split
+by its caller at 4096 runs a frame. THE LIST — a write that would leave
+a document's run list longer than M5's `MAX_LIST_RUNS` = 262144 runs:
+the runs the list would hold once the write is made are all it counts,
+whatever the write places. Every write that can grow a list answers it —
+an insert, a copy, a reinstate, an edit and a set_arrangement by what
+they place; a delete and a rearrange where a cut falls inside a run and
+leaves it two; a publish, of the member it mints and of each draft it
+re-windows; a make-link's seat, of its home's link list — judged on the
+list as the write would leave it, behind that write's own checks;
+permanent, `site.addr` the document whose list it is and `detail` the
+count the write would have left beside the cap, so a rejection that
+names a site is the list's and one that names none is the placement's;
+nothing is written, a write that leaves the list at the cap exactly
+lands, and so does every write that adds no run. It caps how finely a
+list is cut, never what a document holds: the same content in fewer,
+wider runs is admitted; the
+publish table below carries both) and `too_many_values` (a shot's
 re-insert past either of M5's two budgets — one code for both causes,
 told apart by the store's message. THE POSITIONS: its draft-native runs
 name more than `MAX_REINSERTED_VALUES` = 1048576 distinct positions — a
@@ -2814,24 +2834,33 @@ the one commit makes under the daemon's serialization lock — the claim
 read per `links` entry and per `originals` entry, the presence read per
 `read_with` entry and the claim read per `supersede` entry, each over
 the caller's link-holding homes; the twin fence's stab per re-inserted
-run; and the re-window's run-list steps, one walk of each re-windowed
-draft's run-list that checks every kept place and one record that
-replaces them, a step a run and a step a piece — are
+run; and the re-window's run-list steps, the check of every kept place
+of each re-windowed draft and the one record that replaces them — are
 PRICED BEFORE THE LOCK IS TAKEN, off a lock-free snapshot of the head:
 the caller's link-holding home count × (`links` entries + `originals`
 entries + `read_with` entries + `supersede` entries), plus, per draft the
 commit re-windows — the rendering draft where `places` carries a place,
-each `also` draft where its `also_places` entry does — its content run
+each `also` draft where its `also_places` entry does — THE LESSER OF TWO
+FIGURES of that draft: the walk of its run-list, its content run
 count and the pieces its lists place, summed (a place that cuts a run of
-the draft adds nothing: the draft's run-list is walked once, whatever
-its places number), plus one per re-inserted run, against
+the draft adds nothing to it); and what the commit reads at its places —
+the check descends to each kept place and reads no run between two, and
+the record's two folds splice the list where the places cut it — bounded
+at `entries × (14 × levels + 183) + 12 × levels + 162 + 8 × pieces`, the
+entries the runs its lists carry a place at and `levels` the height of
+the draft's run-list's tree and one, a level for every eight to sixteen
+times the runs. So a few places in a long draft are priced at the
+places, whatever the draft holds and with no step for a run no place
+reaches, and many places beside the runs at the walk, as they were;
+plus one per re-inserted run, against
 `MAX_PUBLICATION_READS` = 65536 (16 × `MAX_SLOT_SPANS`) — a run no list
 places costs the re-window nothing, and a piece is a run's share of the
 pairing, or a stray run's per record covering it that the caller may
 read, a record homed in a document the caller may not read counting for
-nothing; and a draft's run count is counted only where the caller may
-read that draft, a draft the caller may not read adding the pieces
-placed in it and no run, whatever it holds; and a link-holding home is
+nothing; and a draft's run count and the height of its tree are read
+only where the caller may read that draft, a draft the caller may not
+read adding the pieces placed in it and nothing of its own, whatever it
+holds; and a link-holding home is
 counted only where the caller may read it, a home the caller may not
 read counting nothing, whatever it holds — every home under its account
 for a principal seated at one, and for the node's own principal, seated
@@ -2880,7 +2909,9 @@ conservative by design, a request it admits may cost a little more
 under the lock and one it refuses would have cost at least its price.
 What the reads admit: 4096 entries over 16 link-holding homes, 1024
 over 64, 256 over 256; one typed word — one placed run — in a draft of
-up to 65,534 runs; 1,613 placed pieces in a draft of 4,167 runs, at
+any length, at its place: 2 steps in a draft of one run, 431 in a draft
+of 4,096 runs and 457 in one of 65,536, and its one fence stab; 1,613
+placed pieces in a draft of 4,167 runs, at
 5,780 steps and 1,613 fence stabs; a first publication placed run for
 run of a draft of up to 21,845 runs, three steps a run — the run, its
 piece, its fence stab — which is inside the 65,536 runs one request's
@@ -3019,6 +3050,7 @@ commits nothing:
 | `too_many_values` | permanent | — | the units those positions come to exceed the re-insert's unit budget (M5's `MAX_REINSERTED_UNITS` = 131072 units: a value that is not one byte, or a whole run of one-byte values standing together in a stretch of positions the shot mints at one time, two staged records either way) — counted off the drafts' stored values as the commit will stage them, in the runs' order, ahead of anything staged; the count stops at the first unit past the budget or at the first position that holds no value, whichever it meets first; the code of the row above, told apart by the store's message |
 | `dangling_source` | permanent | — | an address a run names holds no value — a draft-native run's met by the count above where it stands ahead of a unit past the budget, any other run's asked after the count |
 | `too_many_runs` | permanent | — | the placement exceeds the arrangement's run budget |
+| `too_many_runs` | permanent | `addr` = the document whose list it is | the list cap (§Rejection codes): the member the shot would mint would hold more runs than a run list may (M5's `MAX_LIST_RUNS` = 262144; its base's list with every stretch spliced in, which no count of the shot's own runs tells) — `addr` the `doc` the shot names, judged at the end of the shot's own table; or a draft the commit re-windows would — `addr` that draft, judged at the end of its re-window; or a record's seat would leave its home's link list longer — `addr` the home; `detail` the count the write would have left beside the cap; the code of the row above, told apart by its site |
 | `kept_place_moved` | permanent | `index` = the `runs` entry, `addr` = the draft | the draft `addr` names — the rendering `draft`, or a draft `also` names — no longer arranges the entry's draft words at the kept place the request carries for it in that draft's list (the kept places, above) — a draft-native run's own identity, a stray run's record `from` — checked inside the transaction, last, draft by draft (the rendering draft first, then each `also` draft in `also`'s order), the earliest failing entry in `runs`' order answering; a published document named as the `draft` answers `published_target` instead, ahead of every entry's check |
 | `stray_place_unrecorded` | permanent | `index` = the `runs` entry, `addr` = the draft | a kept place in the draft `addr` names stands beside a run of published identity the shot does not mint — `doc`'s own, or another document's words — and no correspondence record the caller may read names that identity whole as its `to`, wherever homed (the stray places, above) — read inside the transaction at that draft's re-window, ahead of the entry's check |
 | `not_owner` | permanent | `addr` = the account | the mint form's parent account is not the session principal's (the deposits, above) — the shot's slot 1 on the account the edition is minted under |
@@ -4118,6 +4150,24 @@ for a declared deposit, the entry of the arrangement it lands in, which
 for a deposit naming an older member is the head's, served for the bare
 document.
 
+The list cap: a document's arrangement is a list of runs, and one list
+holds at most 262,144 of them (M5's `MAX_LIST_RUNS`). Every write here
+that can grow a list is refused `too_many_runs` (§Rejection codes) where
+it would leave the list longer — `insert`, `copy`, `reinstate`, `edit`
+and `set_arrangement` by what they place, `delete` and `rearrange` where
+a cut falls inside a run and leaves it two, and `publish` of the member
+it mints and of each draft it re-windows: permanent, `site.addr` the
+document whose list it is, `detail` the count the write would have left
+beside the cap, with nothing written. It is judged on the list as the
+write would leave it, behind the write's own checks: last of all for the
+five in-place edits, `edit` and `set_arrangement`; for `publish`, of the
+member at the end of the shot's own table and of each draft at the end
+of its re-window. A write that leaves the list at the cap exactly
+lands, and so does every write that adds no run. The cap is on how
+finely a list is cut and never on what a document holds: a run is one
+stretch of positions standing on consecutive addresses, so a document of
+any size in fewer, wider runs is admitted.
+
 **`insert`** — insert content into `doc` at V-position `at`; each element
 of `values` is a §Content values write form. → `ack_addr` (the first
 minted I-address). `content` and `gate` are defences (§Rejection codes):
@@ -4125,7 +4175,9 @@ M4's no-overwrite and M3's inc gate, which no well-formed request
 against a healthy store reaches. `as_of` is the document state the
 insert was typed against (above), REQUIRED; an insert typed against an
 older arrangement — for a declared deposit, the arrangement it lands in
-— is refused `arrangement_moved`. This example inserts **eleven
+— is refused `arrangement_moved`. An insert that would leave the list
+it lands in past the list cap (above) is `too_many_runs`, naming the
+document whose arrangement that is. This example inserts **eleven
 single-byte values at eleven positions** — the string form is per-byte:
 
 <!-- wire: request insert -->
@@ -4204,7 +4256,9 @@ second position:
 A `p` whose ordinal names no arranged content position is `not_arranged`.
 `as_of` is the document state the delete was typed against (the typed
 state, above), REQUIRED; a delete typed against an older arrangement is
-refused `arrangement_moved`.
+refused `arrangement_moved`. A removal that begins and ends inside one
+run leaves that run two, and one that would leave `doc`'s list past the
+list cap (above) is `too_many_runs`.
 
 <!-- wire: request delete -->
 ```json
@@ -4216,7 +4270,9 @@ identity, not copied bytes). → `ack`. A net placement that is empty once
 the specs are clipped is `empty_result`. `as_of` is the DESTINATION's
 typed state (above), REQUIRED; a copy typed against an older arrangement
 of `doc` is refused `arrangement_moved` — the sources are not judged for
-it.
+it. A placement past `MAX_PLACED_RUNS` (65,536 runs, the specs resolved)
+is `too_many_runs`, split by its caller, and so, naming `doc`, is one
+that would leave `doc`'s list past the list cap (above).
 
 <!-- wire: request copy -->
 ```json
@@ -4260,9 +4316,14 @@ content element, or whose stated `origin` is not the document that
 minted it, is `bad_run`; an unregistered `origin` is
 `source_not_registered`; every address a run names must hold a value —
 each is probed, not the run's start alone, a run being the client's
-I-extent and no arrangement's — `dangling_source` otherwise; a placement
-past `MAX_PLACED_RUNS` is `too_many_runs`; an empty `runs` is
-`empty_result`. The runs are placed in the order given, I-adjacent runs
+I-extent and no arrangement's — `dangling_source` otherwise; an empty
+`runs` is `empty_result`; and a placement that would leave `doc`'s list
+past the list cap (above) is `too_many_runs`, naming `doc`. The frame's
+`runs` is one list under the wire's list cap — 4,096 runs, `malformed`
+past it at the parse (§The request envelope) — so a reinstate of more
+runs is split by its caller at 4,096 a frame, and the store's budget on
+one placement, `MAX_PLACED_RUNS` = 65,536, stands past anything one
+frame carries. The runs are placed in the order given, I-adjacent runs
 of one origin coalescing as the arrangement holds them, and a run
 already arranged elsewhere in `doc` is placed again, as `copy` places a
 duplicate. A write: refused `write_at_history` on `/op-at`. On the
@@ -4291,7 +4352,9 @@ reach below position 1 or past the position one past the end
 one position it admits leaving no room for a second cut. `as_of` is the
 document state the cuts were typed against (the typed state, above),
 REQUIRED; a rearrange typed against an older arrangement is refused
-`arrangement_moved`, ahead of the cut count's own check.
+`arrangement_moved`, ahead of the cut count's own check. A cut inside a
+run leaves that run two, and a rearrange that would leave `doc`'s list
+past the list cap (above) is `too_many_runs`.
 
 <!-- wire: request rearrange -->
 ```json
@@ -4353,7 +4416,10 @@ stand before; where the change removes, `not_arranged` (its `at` holds
 no position of the draft) then `out_of_bounds` (its removal runs past
 the end), as `delete` answers them; where it removes nothing,
 `out_of_bounds` (its `at` outside the positions a placement admits), as
-`insert` answers it, then `empty_result` where it places nothing either.
+`insert` answers it, then `empty_result` where it places nothing either;
+and last, naming no change, `too_many_runs` where the changes together
+would leave `doc`'s list past the list cap (above), `site.addr` the
+draft.
 A write: refused `write_at_history` on `/op-at`. Never held by the
 shell's burst machine (an unholdable write, with `stage` and `publish`):
 a frame the board received is applied whatever became of its
@@ -4515,8 +4581,11 @@ the merge's position (`marker_not_restorable`), then `empty_result` and
 each change's shape as `edit` states them, then per change and per run
 in the order given the FIRST defective run deciding, naming its change
 in `site.index` — `bad_run`, `source_not_registered`, `dangling_source`
-(every address probed) — and `too_many_runs` past `MAX_PLACED_RUNS`,
-which the frame's own cap stands well inside. Every refusal writes
+(every address probed) — then `too_many_runs` past `MAX_PLACED_RUNS`,
+the frame's own cap at the parse being the same number and ahead of it,
+and last, naming no change, `too_many_runs` where the changes together
+would leave the draft's list past the list cap (above), `site.addr` the
+draft. Every refusal writes
 nothing. A write: refused
 `write_at_history` on `/op-at`. On the change feed its row carries `op:
 "set_arrangement"`, `docs` the draft, and the two terms `base` and
@@ -4906,8 +4975,9 @@ nothing: no position moves and the change feed gains no row; it takes no
 write permit and no lock, so the board may move between a price and the
 `publish`, which the daemon prices again ahead of its own lock. The
 drafts the frame names — `draft`, then each of `also`, in that order —
-are document arguments: the answer states each re-windowed draft's run
-count, so one you may not read answers `withheld`, `site.addr` that
+are document arguments: the answer is priced off each re-windowed
+draft's run count and the height of its tree, so one you may not read
+answers `withheld`, `site.addr` that
 draft; and so, by derivation, is the home of each `originals` entry,
 whose stored type the bytes are priced from. The `homes` are the
 documents under the session's principal's seat that hold a link, counted
@@ -6146,7 +6216,13 @@ retraction class is `retraction_class` — retraction writes only through
 `nullify`. The seat step's `not_link_address`, `not_home_link` and
 `already_seated`, and M3's `gate`, are defences on the link the
 transaction just minted, never a well-formed request's refusal
-(§Rejection codes).
+(§Rejection codes). The seat's one refusal a well-formed request can
+meet is the list cap's: `home`'s link list is a list of runs too, a run
+ending wherever a link that is not seated — a `nullify`'s retraction, an
+`assert_sup`'s claim, an `emit`'s tuple — was minted in `home` between
+two seated ones, and a seat that would leave it longer than 262,144 runs
+(M5's `MAX_LIST_RUNS`) is `too_many_runs`, naming `home` (§Rejection
+codes).
 
 <!-- wire: request make_link -->
 ```json

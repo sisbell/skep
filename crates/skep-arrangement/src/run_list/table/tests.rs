@@ -10,7 +10,7 @@ use num_traits::One;
 use skep_address::Address;
 
 use super::super::tree::tests::{made_anew, nodes_of};
-use super::super::Splice;
+use super::super::{Splice, MAX_LIST_RUNS};
 use super::*;
 use crate::testutil::{a, n, run};
 
@@ -446,24 +446,31 @@ fn a_seam_under_a_node_named_many_times_is_mended_once() {
     // — the leaf, then each node over it from its child's mended tree —
     // whatever number of times the list reaches it. A mend that walked the
     // list would build the leaf again for every time the root reaches it:
-    // 4,096 times four levels up, and 8¹² times twelve.
+    // 4,096 times four levels up, and 8¹² times twelve. Twelve levels up
+    // the list is past what a run-list may hold, and is refused — mended
+    // once a node all the same, the judgment being the mended list's.
     let whole = each(1);
     let halves = [Run { i_start: whole.i_start.clone(), width: Nat::one() }, Run { i_start: whole.addr_at(&Nat::one()), width: Nat::one() }];
     let mut leaf = vec![each(0)];
     leaf.extend(halves.iter().cloned());
     leaf.extend((2..7).map(each));
     assert_eq!(leaf.len(), MIN, "the premise: a leaf at the least a child holds");
-    for levels in [4u32, 12] {
+    for levels in [4u32, 5, 12] {
         let mut nodes = vec![Written::Leaf(&leaf)];
         for level in 0..u64::from(levels) {
             nodes.push(Written::Inner(vec![level; MIN]));
         }
         let mut decoded = read(&table_of(&nodes)).expect("the table is read");
         decoded.balanced().expect("every node holds eight entries");
-        let mended = decoded.list(Root(Some(u64::from(levels)))).expect("the root");
-        assert_eq!(decoded.mends, u64::from(levels) + 1, "{levels} levels: each node holding the seam is built again once");
         // The list is the leaf's seven merged runs, 8^levels times over.
         let leaves = 8usize.pow(levels);
+        if 7 * leaves > MAX_LIST_RUNS {
+            assert_eq!(decoded.list(Root(Some(u64::from(levels)))).err(), Some(Refused::ListTooLong), "{levels} levels: {} runs", 7 * leaves);
+            assert_eq!(decoded.mends, u64::from(levels) + 1, "{levels} levels: refused for the price of its entries, each node holding the seam built again once");
+            continue;
+        }
+        let mended = decoded.list(Root(Some(u64::from(levels)))).expect("the root");
+        assert_eq!(decoded.mends, u64::from(levels) + 1, "{levels} levels: each node holding the seam is built again once");
         assert_eq!((mended.run_count(), mended.total_width()), (7 * leaves, Nat::from(14 * leaves)), "{levels} levels");
         assert_eq!(mended.point(&n(3)), Some(whole.i_start.clone()), "the mended run stands where its two halves stood");
         assert_eq!(mended.point(&mended.total_width()), Some(each(6).addr_at(&Nat::one())), "the last position of the last leaf");
@@ -476,4 +483,48 @@ fn a_seam_under_a_node_named_many_times_is_mended_once() {
             assert!(mended.iter().eq((0..leaves).flat_map(|_| (0..7).map(each)).collect::<Vec<_>>().iter()), "the run sequence, merged");
         }
     }
+}
+
+/// THE LIST CAP AT THE DOOR. A table can name a list of far more runs than
+/// it carries: one leaf of eight runs, and twenty nodes each naming the node
+/// before it eight times — the last twice — is a list of `2^61` runs in
+/// twenty-one entries, every node of it well made. The door reads the
+/// twenty-one and refuses the list as it is taken, on the count its root
+/// carries: no node is entered and no run read. A list of the same table
+/// exactly at the cap is answered, and the next node up, eight times it,
+/// refused; and of two lists a run apart, one at the cap and one a run past
+/// it, the first is answered and the second refused.
+#[test]
+fn the_door_refuses_a_list_of_more_runs_than_a_run_list_may_hold() {
+    let runs: Vec<Run> = (0..17).map(each).collect();
+    // 2^61 runs in twenty-one entries: node `k` holds 8^(k + 1) runs.
+    let mut vast = vec![Written::Leaf(&runs[..8])];
+    vast.extend((0..19u64).map(|below| Written::Inner(vec![below; 8])));
+    vast.push(Written::Inner(vec![19; 2]));
+    let mut table = read(&table_of(&vast)).expect("every node of the table is well made");
+    assert_eq!((table.nodes.len(), table.nodes[20].node.count()), (21, 1usize << 61), "the premise: twenty-one entries naming 2^61 runs");
+    let entered = RunList::nodes_entered();
+    assert_eq!(table.list(Root(Some(20))).err(), Some(Refused::ListTooLong));
+    assert_eq!((RunList::nodes_entered(), table.mends), (entered, 0), "refused on the root's count: no node entered, nothing built again");
+    assert_eq!(MAX_LIST_RUNS, 8usize.pow(6), "the premise: the table's sixth node holds a list exactly at the cap");
+    assert_eq!(table.list(Root(Some(5))).map(|list| list.run_count()), Ok(MAX_LIST_RUNS), "a list at the cap is answered");
+    assert_eq!(table.list(Root(Some(6))).err(), Some(Refused::ListTooLong), "eight times the cap");
+    // Read through the door's own error, as a slice's decode meets it.
+    assert_eq!(Refused::ListTooLong.to_string(), "node table: a list holds more runs than a run-list may");
+    // One run past the cap, and exactly at it: two leaves, of eight runs
+    // and of nine, and at each level a node of eight of the node below and
+    // one of seven of it and the node a run longer.
+    let mut near = vec![Written::Leaf(&runs[..8]), Written::Leaf(&runs[8..17])];
+    for level in 0..4u64 {
+        let (even, odd) = (2 * level, 2 * level + 1);
+        near.push(Written::Inner(vec![even; 8]));
+        near.push(Written::Inner([vec![even; 7], vec![odd]].concat()));
+    }
+    near.push(Written::Inner(vec![8; 8]));
+    near.push(Written::Inner([vec![8; 7], vec![9]].concat()));
+    let mut table = read(&table_of(&near)).expect("every node of the table is well made");
+    assert_eq!((table.nodes[10].node.count(), table.nodes[11].node.count()), (MAX_LIST_RUNS, MAX_LIST_RUNS + 1), "the premise: the cap, and a run past it");
+    let at_the_cap = table.list(Root(Some(10))).expect("a list at the cap decodes");
+    assert_eq!((at_the_cap.run_count(), at_the_cap.check()), (MAX_LIST_RUNS, Ok(())));
+    assert_eq!(table.list(Root(Some(11))).err(), Some(Refused::ListTooLong), "one run past the cap");
 }

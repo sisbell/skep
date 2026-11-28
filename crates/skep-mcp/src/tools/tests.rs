@@ -1325,6 +1325,25 @@ fn the_publication_references_state_the_shells_shapes() {
     }
 }
 
+/// The count's reference says what its call sends the board.
+///
+/// `publication_count` re-keys the standing panel and its count off what
+/// the open read, and asks the board the price of the rows as switched in
+/// one read, `publish_cost`, as `publication_open` does. Its reference says
+/// so, and does not say the call sends the board nothing: an agent told
+/// that would count the call free of a board that is unreachable, and read
+/// a price it answers as worked without one.
+#[test]
+fn the_count_reference_says_its_price_is_one_read_of_the_board() {
+    let catalog = Catalog::load(EMBEDDED).expect("embedded tools.json must validate");
+    let count = reference(&catalog, "publication_count");
+    assert!(
+        count.contains("the panel and the count worked off what the open read, the price asked of the board in one read (publish_cost), as publication_open's is"),
+        "the count reference says its price is one read of the board: {count}"
+    );
+    assert!(!count.contains("nothing sent to the board"), "the count reference says the call sends the board nothing: {count}");
+}
+
 /// The merge tools' references state the shell's declared shapes.
 ///
 /// Each `merge` tool's reference spells every arm of the answer the shell

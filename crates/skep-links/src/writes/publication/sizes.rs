@@ -240,19 +240,39 @@ impl RunPieces {
     }
 }
 
-/// Returns how many lists carry a place at `index`: the rendering draft's
-/// `places` and each `also_places` entry — one re-window per list that
-/// places the run.
-pub(super) fn placed_in(places: &[Option<VPos>], also_places: &[AlsoPlaces], index: usize) -> u64 {
-    let rendering = u64::from(places.get(index).is_some_and(Option::is_some));
-    let also = also_places.iter().filter(|entry| entry.places.get(index).is_some_and(Option::is_some)).count() as u64;
-    rendering.saturating_add(also)
+/// Returns, for each of a request's `runs` runs, how many lists carry a
+/// place at it: the rendering draft's `places` and each `also_places` entry
+/// — one re-window per list that places the run.
+///
+/// Built once a request and read by every term that asks it — which runs a
+/// list places, for the pieces ([`run_pieces`]), and how many lists place
+/// each, for the bytes (`staged_bytes`) — where asking the lists again for
+/// every run costs a step a run for every entry, whatever the entries
+/// carry. An entry of a list past the runs is nothing's and is not read.
+///
+/// `steps` is charged one for every run, one for every entry of
+/// `also_places` and one for every place of a list it reads: at most
+/// `runs + #entries + Σ min(#places of a list, runs)` over the rendering
+/// draft's list and each entry's, which is linear in what the request
+/// carries. Request arithmetic: no world is read.
+pub(super) fn placed_in(runs: usize, places: &[Option<VPos>], also_places: &[AlsoPlaces], steps: &mut impl FnMut(u64)) -> Vec<u64> {
+    steps(runs as u64 + also_places.len() as u64);
+    let mut placed = vec![0u64; runs];
+    for list in std::iter::once(places).chain(also_places.iter().map(|entry| entry.places.as_slice())) {
+        let read = &list[..list.len().min(runs)];
+        steps(read.len() as u64);
+        for (count, place) in placed.iter_mut().zip(read) {
+            *count = count.saturating_add(u64::from(place.is_some()));
+        }
+    }
+    placed
 }
 
 /// Returns each run of `shot`, in `runs`' order, as [`RunPieces`]: a
 /// draft-native run's pieces bounded off the request, a stray's counted by
 /// one stab at the caller's visibility class — `placed` answering whether
-/// any list carries a place at an index.
+/// any list carries a place at an index, off the one count of them
+/// ([`placed_in`]).
 ///
 /// A draft-native run is one whose origin is a named draft's
 /// ([`Shot::is_draft_native`] of its origin, the one test the commit's
@@ -429,10 +449,11 @@ pub fn price_staged_bytes<W: LinkWorld + ReinsertWorld>(
     also_places: &[AlsoPlaces],
     deposits: &PublishDeposits,
 ) -> u64 {
-    let pieces = run_pieces(world, readable, shot, |index| placed_in(places, also_places, index) > 0);
+    let placed = placed_in(shot.runs.len(), places, also_places, &mut |_| {});
+    let pieces = run_pieces(world, readable, shot, |index| placed[index] > 0);
     let by_draft = also_places_by_draft(also_places);
     let units = reinsert_tally(world, readable, shot, &mut |_| {});
-    staged_bytes(world, readable, target, shot, places, also_places, deposits, &pieces, &rewindows(shot, places, &by_draft), units)
+    staged_bytes(world, readable, target, shot, deposits, &pieces, &placed, &rewindows(shot, places, &by_draft), units)
 }
 
 /// Returns the bytes the type slot of the fresh mark over a rest of the
@@ -466,10 +487,12 @@ fn original_type_bytes<W: LinkWorld>(world: &W, readable: &Visibility<'_, W>, ol
 }
 
 /// Returns [`price_staged_bytes`]'s figure over `pieces`, the shot's runs
-/// as [`run_pieces`] read them, `rewindows`, the documents the commit
+/// as [`run_pieces`] read them, `placed`, how many lists place each of them
+/// ([`placed_in`]), `rewindows`, the documents the commit
 /// re-windows, and `units`, the re-insert as M5's count tallied it — the
 /// one body both prices share, so the reads' price stabs each stray once,
-/// groups the lists once for its two terms and walks the draft's stored
+/// counts the lists' places once, groups the lists once for its two terms
+/// and walks the draft's stored
 /// pieces once for its units figure and these bytes. `readable` is the
 /// class the rider's read is made at (`original_type_bytes`): the one read
 /// of `world` this body makes, an original's stored type, is made only
@@ -480,10 +503,9 @@ pub(super) fn staged_bytes<W: LinkWorld>(
     readable: &Visibility<'_, W>,
     target: &PublishTarget,
     shot: &Shot,
-    places: &[Option<VPos>],
-    also_places: &[AlsoPlaces],
     deposits: &PublishDeposits,
     pieces: &[RunPieces],
+    placed: &[u64],
     rewindows: &[Rewindow<'_>],
     units: UnitTally,
 ) -> u64 {
@@ -508,8 +530,7 @@ pub(super) fn staged_bytes<W: LinkWorld>(
     }
     // Per run its pieces' records, and a kept place's change per piece per
     // list that places it: the rendering draft's, and each `also` draft's.
-    for (index, run) in pieces.iter().enumerate() {
-        let placed = placed_in(places, also_places, index);
+    for (run, &placed) in pieces.iter().zip(placed) {
         match *run {
             RunPieces::Native(cut) => {
                 bytes = bytes.saturating_add(cut.saturating_mul(PLACED_RUN_BYTES + CORRESPONDENCE_RECORD_BYTES));
@@ -623,5 +644,61 @@ mod tests {
         assert_eq!(stored_span_bytes(&wide), 168, "one digit still");
         let deep = Tumbler::new(std::iter::repeat_n(Nat::from(1u64 << 40), 8)).expect("nonempty");
         assert_eq!(stored_tumbler_bytes(&deep), 8 + 8 * 16, "two digits a component");
+    }
+
+    /// How many lists carry a place at `index`, as it was first spelled:
+    /// every entry of `also_places` asked again for the one run. `steps` is
+    /// charged one for the rendering list and one for each entry asked.
+    fn placed_in_a_scan(places: &[Option<VPos>], also_places: &[AlsoPlaces], index: usize, steps: &mut impl FnMut(u64)) -> u64 {
+        steps(1 + also_places.len() as u64);
+        let rendering = u64::from(places.get(index).is_some_and(Option::is_some));
+        let also = also_places.iter().filter(|entry| entry.places.get(index).is_some_and(Option::is_some)).count() as u64;
+        rendering.saturating_add(also)
+    }
+
+    /// A request's two lists of places over `runs` runs: the rendering
+    /// draft's, a place at every sixteenth run, and `entries` entries of
+    /// `also_places`, each a short list with a place at its last run — or
+    /// none, every fifth — the first of them one entry past the runs.
+    fn lists(runs: usize, entries: usize) -> (Vec<Option<VPos>>, Vec<AlsoPlaces>) {
+        let at = |ordinal: usize| VPos::content(Nat::from(ordinal as u64 + 1));
+        let draft = skep_address::validate(Tumbler::new([1u32, 0, 1, 0, 70].map(Nat::from)).expect("nonempty")).expect("a document");
+        let places = (0..runs).map(|index| (index % 16 == 0).then(|| at(index))).collect();
+        let also = (0..entries)
+            .map(|j| {
+                let length = if j == 0 { runs + 1 } else { j % 8 + 1 };
+                let places = (0..length).map(|index| (index + 1 == length && j % 5 != 0).then(|| at(index))).collect();
+                AlsoPlaces { draft: draft.clone(), places }
+            })
+            .collect();
+        (places, also)
+    }
+
+    /// THE LISTS' PLACES ARE COUNTED ONCE A REQUEST. How many lists place
+    /// each run is the first spelling's answer at every run — asked of
+    /// every run of a request of 4,096 runs and 256 entries, and of a run in
+    /// every seven of one of 65,536 runs and 4,096 entries — and is counted
+    /// in steps linear in what the request carries: within four steps a
+    /// run and an entry at the larger, where asking the entries again for
+    /// each run is a step a run for every entry, 268 million.
+    #[test]
+    fn the_lists_that_place_each_run_are_counted_once_a_request() {
+        for (runs, entries, every) in [(4_096usize, 256usize, 1usize), (1 << 16, 4_096, 7)] {
+            let (places, also) = lists(runs, entries);
+            let mut counted = 0u64;
+            let placed = placed_in(runs, &places, &also, &mut |steps| counted += steps);
+            assert_eq!(placed.len(), runs, "a count a run, and none for an entry past the runs");
+            let carried: usize = also.iter().map(|entry| entry.places.len().min(runs)).sum();
+            assert_eq!(counted as usize, runs + entries + runs + carried, "{runs} runs, {entries} entries: a step a run, an entry and a place read");
+            assert!(counted as usize <= 4 * (runs + entries), "{runs} runs, {entries} entries: {counted} steps, past four a run and an entry");
+            let mut scanned = 0u64;
+            for index in (0..runs).step_by(every) {
+                assert_eq!(placed[index], placed_in_a_scan(&places, &also, index, &mut |steps| scanned += steps), "{runs} runs, {entries} entries: run {index}");
+            }
+            let scan_of_all = (runs * (1 + entries)) as u64;
+            assert_eq!(scanned, scan_of_all.div_ceil(every as u64 * (1 + entries) as u64) * (1 + entries) as u64, "the first spelling: a step an entry for every run asked");
+            assert!(counted * 64 < scan_of_all, "{runs} runs, {entries} entries: {counted} steps where the scan of every run takes {scan_of_all}");
+            assert!(placed.iter().any(|count| *count > 1) && placed.contains(&0), "the shapes reach a run two lists place and a run none does");
+        }
     }
 }

@@ -200,6 +200,44 @@ impl M5State {
         self.link_list(doc).run_count()
     }
 
+    /// Returns the most steps a substitution into `doc` takes, in all.
+    ///
+    /// It bounds from above what
+    /// [`stage_substitute`](crate::stage_substitute) and the folds of its
+    /// one record read of `doc`'s content run-list, for `entries` places
+    /// holding `pieces` pieces between them — what a caller that owns the
+    /// refusal ahead of that work prices it at, as the publication's reads
+    /// price does for each draft it re-windows. Three parts, each its own
+    /// card's bound, `levels` the height of the list's tree and one:
+    ///
+    /// * the check: a step an entry judged, the walk that compares every
+    ///   place by identity (`RunList::arranges_each`), and a step a piece
+    ///   probed — at most `entries × (2 × levels + 21) + 4 × pieces`;
+    /// * the record's fold, at its push: the splice of every place
+    ///   (`RunList::spliced`), at most
+    ///   `(entries + 1) × (6 × levels + 81) + pieces`, and a span appended
+    ///   to R a piece;
+    /// * that fold again, at the seal of a transaction that staged more
+    ///   than the one record, as a composite's does.
+    ///
+    /// Summed, `entries × (14 × levels + 183) + 12 × levels + 162 +
+    /// 8 × pieces`, saturating. It grows with the places and the pieces,
+    /// and with what the list holds only by `levels`: the list's run count
+    /// does not enter it, and no run a place does not reach is charged a
+    /// step. No entry is no substitution: no step.
+    ///
+    /// One map lookup and the height the list's root carries, reading no
+    /// run; an absent doc is the empty list, of one level.
+    pub fn substitution_steps(&self, doc: &Address, entries: usize, pieces: usize) -> usize {
+        if entries == 0 {
+            return 0;
+        }
+        let levels = self.content_list(doc).height().saturating_add(1);
+        let check = entries.saturating_mul(levels.saturating_mul(2).saturating_add(21)).saturating_add(pieces.saturating_mul(4));
+        let fold = entries.saturating_add(1).saturating_mul(levels.saturating_mul(6).saturating_add(81)).saturating_add(pieces.saturating_mul(2));
+        check.saturating_add(fold.saturating_mul(2))
+    }
+
     /// Returns `|R↾doc|`, how many spans the provenance reads walk for `doc`.
     ///
     /// R↾doc is read from three places, and the count is theirs summed: one

@@ -8,7 +8,7 @@ use skep_content::HasContent;
 use skep_kernel::{Seq, Staging, TxnError, WorldState};
 use skep_namespace::{HasM3, M3State};
 
-use super::{arrangement_moved, AsOf, Vstream, MAX_PLACED_RUNS};
+use super::{arrangement_moved, past_list_cap, AsOf, Vstream, MAX_PLACED_RUNS};
 use crate::chain::{published_target, trunk_of};
 use crate::error::ReinstateError;
 use crate::ownership::{gate_write, Caller};
@@ -103,9 +103,15 @@ where
     /// client-named run was resolved from no arrangement and S3★'s induction
     /// does not cover its interior; the shot's rule for a by-reference run) →
     /// `TooManyRuns` ([`MAX_PLACED_RUNS`], measured as each run is
-    /// accumulated, so an over-budget list stops at the cap); finally
+    /// accumulated, so an over-budget list stops at the cap); then
     /// `EmptyResult` when `runs` is empty — a `Run` has width ≥ 1 by standing
-    /// invariant, so an empty placement is exactly an empty list. Cross-origin
+    /// invariant, so an empty placement is exactly an empty list; and last
+    /// `ListTooLong`, the list cap: the placement would leave the
+    /// destination's content list longer than
+    /// [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS), read off the
+    /// transaction's working state once the placement is staged — the
+    /// refusal ends the transaction, which discards the record, so nothing
+    /// is written. Cross-origin
     /// runs never coalesce (the accumulator's I-adjacency guard), preserving
     /// the origin multiset (CP11). The kernel's own failures — `OverBudget`,
     /// `Unencodable`, `Durability`, `Poisoned` — come back as `transact`
@@ -161,9 +167,13 @@ where
 /// # Errors
 ///
 /// `reinstate`'s refusals, in the order it states — `DocNotRegistered`
-/// through `EmptyResult` — as the bare `ReinstateError` the caller's
+/// through `ListTooLong` — as the bare `ReinstateError` the caller's
 /// transaction answers as `TxnError::Rejected`; an `Err` commits nothing of
 /// that transaction, the records this staged and every other staging's alike.
+/// Every refusal but the last is answered with no record staged.
+/// `ListTooLong` is answered with the placement staged, its count being the
+/// working state's, so the caller's transaction ends on it and may not go on
+/// to commit.
 pub fn stage_reinstate_at<W>(
     stg: &mut Staging<W>,
     caller: Caller,
@@ -234,6 +244,10 @@ where
         return Err(ReinstateError::EmptyResult);
     }
     stg.push(M5Rec::ContentPlace { doc: doc.clone(), at: at.ordinal, runs: placement }.into());
+    // The list cap, on the list the placement leaves.
+    if let Some(runs) = past_list_cap(stg.working().m5(), doc) {
+        return Err(ReinstateError::ListTooLong { doc: doc.clone(), runs });
+    }
     Ok(())
 }
 

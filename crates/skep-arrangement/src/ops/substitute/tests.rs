@@ -476,6 +476,9 @@ struct Taken {
     bound: usize,
     /// The walk of the draft: its runs and the pieces.
     walk: usize,
+    /// The bound as it was first drawn, off the entries and the pieces
+    /// alone: `entries × (14 × levels + 183) + 12 × levels + 162 + 8 × pieces`.
+    first_bound: usize,
 }
 
 impl Taken {
@@ -485,81 +488,328 @@ impl Taken {
         self.check + 2 * self.fold
     }
 
-    /// The term a price charges: the lesser of the walk and the bound.
-    fn term(&self) -> usize {
-        self.walk.min(self.bound)
+    /// The term a price charged before the bound stood alone: the lesser
+    /// of the walk and the first bound.
+    fn first_term(&self) -> usize {
+        self.walk.min(self.first_bound)
     }
+}
+
+/// A draft's content list, V-ordered: each run with the position it opens
+/// at.
+fn placed(m5: &M5State, doc: &Address) -> Vec<(u32, Run)> {
+    let mut at = 1u32;
+    m5.content_runs(doc)
+        .map(|held| {
+            let run = held.to_run();
+            let opens = at;
+            at += u32::try_from(run.width()).expect("a small run");
+            (opens, run)
+        })
+        .collect()
+}
+
+/// The places of `entries` as a price reads them off a request: where each
+/// opens, how many positions it holds and its pieces.
+fn stated(entries: &[Substitution]) -> Vec<(Nat, Nat, usize)> {
+    entries
+        .iter()
+        .map(|entry| {
+            let pieces = entry.pieces.as_deref().unwrap_or_default();
+            (entry.at.ordinal.clone(), pieces.iter().map(|piece| piece.from.width()).sum(), pieces.len())
+        })
+        .collect()
+}
+
+/// What `m5` charges a substitution of `entries` into doc1.
+fn charged(m5: &M5State, entries: &[Substitution]) -> usize {
+    m5.substitution_steps(&doc1(), stated(entries).iter().map(|(at, width, pieces)| (at, width, *pieces)))
+}
+
+/// Substitutes `entries` into doc1 of `k`'s world and counts what it takes.
+///
+/// The check is counted by the body's own `steps` and a fold by the splice
+/// the record's fold makes of the draft's list as it stood, with a step for
+/// each span R takes; a substitution that is refused stages no record, and
+/// is counted no fold. `entries` are ascending by place.
+fn taken_of(k: &Kernel<LandWorld>, entries: &[Substitution]) -> (Taken, Result<(), E>) {
+    let before = k.snapshot();
+    let m5 = before.world().m5();
+    let pieces: usize = entries.iter().map(|entry| entry.pieces.as_ref().map_or(0, Vec::len)).sum();
+    let levels = m5.content_list(&doc1()).height() + 1;
+    let (height, bound, walk) = (levels - 1, charged(m5, entries), m5.content_run_count(&doc1()) + pieces);
+    let first_bound = if entries.is_empty() { 0 } else { entries.len() * (14 * levels + 183) + 12 * levels + 162 + 8 * pieces };
+    let mut check = 0u64;
+    let staged = k.transact(&[M3State::content_lock_key(&doc1())], |stg| stage_substitute(stg, P1, &doc1(), entries, &mut |steps| check += steps));
+    let mut fold = 0u64;
+    if staged.is_ok() {
+        let changes: Vec<Splice> = entries
+            .iter()
+            .map(|entry| {
+                let pieces = entry.pieces.as_deref().unwrap_or_default();
+                Splice { at: entry.at.ordinal.clone(), width: pieces.iter().map(|piece| piece.from.width()).sum(), runs: pieces.iter().map(|piece| piece.to.clone()).collect() }
+            })
+            .collect();
+        fold = pieces as u64;
+        let (origins, _, spliced) = m5.content_edited(&doc1(), &changes, &mut |steps| fold += steps);
+        assert!(k.snapshot().world().m5().content_runs(&doc1()).eq(spliced.iter(&origins)), "the fold counted is the fold the record's push made");
+    }
+    let refused = staged.map(|_| ()).map_err(|refused| match refused {
+        skep_kernel::TxnError::Rejected(refused) => refused,
+        other => panic!("the kernel refused the transaction: {other:?}"),
+    });
+    (Taken { height, check, fold, bound, walk, first_bound }, refused)
 }
 
 /// Substitutes the whole of each run of `at_runs` in a draft of `runs`
 /// runs, a piece a place, and counts what it takes.
 ///
-/// The draft's runs are three positions wide and no two I-adjacent; the
-/// check is counted by the body's own `steps` and a fold by the splice the
-/// record's fold makes of the draft's list as it stood, with a step for
-/// each span R takes.
+/// The draft's runs are three positions wide and no two I-adjacent, its
+/// list built by one fold, so every leaf of it but the last is full.
+/// `at_runs` ascend.
 fn taken(runs: u32, at_runs: &[u32]) -> Taken {
     let k = world(&[(doc1(), (0..runs).map(|j| run(&ca(1 + 4 * j), 3)).collect())], 3 * at_runs.len() as u32);
     let entries: Vec<Substitution> = at_runs.iter().enumerate().map(|(j, at_run)| entry(j, 3 * at_run + 1, vec![piece(run(&ca(1 + 4 * at_run), 3), run(&pca(1 + 3 * j as u32), 3))])).collect();
-    let (places, pieces) = (entries.len(), entries.len());
-    let before = k.snapshot();
-    let m5 = before.world().m5();
-    let changes: Vec<Splice> = {
-        let mut by_place: Vec<&Substitution> = entries.iter().collect();
-        by_place.sort_by(|left, right| left.at.ordinal.cmp(&right.at.ordinal));
-        by_place.iter().map(|e| Splice { at: e.at.ordinal.clone(), width: n(3), runs: e.pieces.iter().flatten().map(|piece| piece.to.clone()).collect() }).collect()
-    };
-    let mut fold = pieces as u64;
-    let (origins, _, spliced) = m5.content_edited(&doc1(), &changes, &mut |steps| fold += steps);
-    let (height, bound, walk) = (m5.content_list(&doc1()).height(), m5.substitution_steps(&doc1(), places, pieces), m5.content_run_count(&doc1()) + pieces);
-    let mut check = 0u64;
-    k.transact(&[M3State::content_lock_key(&doc1())], |stg| stage_substitute(stg, P1, &doc1(), &entries, &mut |steps| check += steps)).expect("the places land");
-    assert!(k.snapshot().world().m5().content_runs(&doc1()).eq(spliced.iter(&origins)), "the fold counted is the fold the record's push made");
-    Taken { height, check, fold, bound, walk }
+    let (taken, landed) = taken_of(&k, &entries);
+    landed.expect("the places land");
+    taken
 }
 
-/// THE BOUND A PRICE CHARGES holds what a substitution takes: the check as
-/// the body counts it, and the record's fold at its push and at its seal —
-/// the splice's steps and a span to R a piece. Over one place in drafts of
-/// 1, 4,096 and 65,536 runs, sixteen places, 1,613 places in 4,167 runs and
-/// a place a run at 4,096 and at 21,845 runs, the steps taken are within
-/// `M5State::substitution_steps`, which moves from the shortest draft to
-/// the longest by its tree's levels alone. Beside it stands the walk a
-/// price may charge in its place, the draft's runs and the pieces: at or
-/// above the steps taken for a place or sixteen in a long draft, where the
-/// lesser of the two is the bound — and below them in a draft of one run,
-/// and wherever the places are many beside the runs, where the lesser is
-/// the walk and no bound.
+/// THE BOUND A PRICE CHARGES holds what a substitution takes, and stands
+/// close to it. Over one place in drafts of 1, 4,096 and 65,536 runs,
+/// sixteen places in 4,167 runs, 1,613 places in 4,167 runs and a place a
+/// run at 4,096 and at 21,845 runs, the steps taken — the check as the body
+/// counts it, and the record's fold at its push and at its seal, the
+/// splice's steps and a span to R a piece — are within
+/// `M5State::substitution_steps`, and in every draft of more than one leaf
+/// the bound is within four times them. A draft of one leaf is charged as a
+/// full leaf, whatever it holds: its one place 97 steps, within twice what
+/// a place at the end of sixteen runs takes. Beside each stand the walk and
+/// the bound as it was first drawn, whose lesser a price charged before:
+/// under the steps taken in a draft of one run and wherever the places are
+/// many beside the runs, and eight times them for one place in a long
+/// draft.
 #[test]
 fn the_steps_a_substitution_takes_are_within_the_bound_a_price_charges() {
-    // One place, a piece: the bound moves with the tree's levels alone.
-    let word: Vec<Taken> = [1u32, 4_096, 65_536].into_iter().map(|runs| taken(runs, &[runs / 2])).collect();
-    for (taken, runs) in word.iter().zip([1usize, 4_096, 65_536]) {
-        assert!(taken.steps() <= taken.bound as u64, "{runs} runs: {} steps taken, past the {} charged", taken.steps(), taken.bound);
-        assert_eq!(taken.bound, 26 * (taken.height + 1) + 353, "{runs} runs: one place, one piece, a tree of height {}", taken.height);
-        assert_eq!(taken.walk, runs + 1);
+    /// The most the bound may stand above the steps taken, in a draft of
+    /// more than one leaf.
+    const WITHIN: u64 = 4;
+    let run_for_run = |runs: u32| (0..runs).collect::<Vec<u32>>();
+    let cases: [(u32, Vec<u32>); 7] = [
+        (1, vec![0]),
+        (4_096, vec![2_048]),
+        (65_536, vec![32_768]),
+        (4_167, (0..16).map(|j| 260 * j + 7).collect()),
+        (4_167, (0..1_613).map(|j| 2 * j + 1).collect()),
+        (4_096, run_for_run(4_096)),
+        (21_845, run_for_run(21_845)),
+    ];
+    let took: Vec<Taken> = cases.iter().map(|(runs, places)| taken(*runs, places)).collect();
+    for (taken, (runs, places)) in took.iter().zip(&cases) {
+        let places = places.len();
+        assert!(taken.steps() <= taken.bound as u64, "{runs} runs, {places} places: {} steps taken, past the {} charged", taken.steps(), taken.bound);
+        if taken.height > 0 {
+            assert!(taken.bound as u64 <= WITHIN * taken.steps(), "{runs} runs, {places} places: {} charged, past {WITHIN} times the {} steps taken", taken.bound, taken.steps());
+        }
     }
-    assert_eq!(word.iter().map(|taken| (taken.height, taken.bound)).collect::<Vec<_>>(), [(0, 379), (2, 431), (3, 457)], "the heights of the three drafts, and what each one's place is charged");
-    assert_eq!(word.iter().map(Taken::term).collect::<Vec<_>>(), [2, 431, 457], "the term: the walk in a draft of one run, the places' bound in a long one");
-    assert!(word[1].walk as u64 >= word[1].steps() && word[2].walk as u64 >= word[2].steps(), "in a long draft the walk holds the steps taken too, and the lesser is the bound");
-    // The under-count the walk carries: one place in a draft of one run
-    // takes more steps than the two the walk charges.
-    assert!((word[0].walk as u64) < word[0].steps(), "a draft of one run: {} steps taken against a walk of {}", word[0].steps(), word[0].walk);
-    // Sixteen places in 4,167 runs: both hold, and the bound is the lesser.
-    let sixteen = taken(4_167, &(0..16).map(|j| 260 * j + 7).collect::<Vec<_>>());
-    assert!(sixteen.steps() <= sixteen.bound as u64 && sixteen.bound < sixteen.walk, "{} steps, {} charged, a walk of {}", sixteen.steps(), sixteen.bound, sixteen.walk);
-    assert_eq!((sixteen.height, sixteen.bound, sixteen.walk), (3, 4_162, 4_183));
-    // Many places beside the runs: within the bound, and past the walk.
-    for (runs, places) in [(4_167u32, (0..1_613).map(|j| 2 * j + 1).collect::<Vec<u32>>()), (4_096, (0..4_096).collect()), (21_845, (0..21_845).collect())] {
-        let many = taken(runs, &places);
-        assert!(many.steps() <= many.bound as u64, "{runs} runs, {} places: {} steps taken, past the {} charged", places.len(), many.steps(), many.bound);
-        assert!((many.walk as u64) < many.steps() && many.term() == many.walk, "{runs} runs, {} places: the walk, {}, is the lesser and under the {} steps taken", places.len(), many.walk, many.steps());
+    // The steps taken, the bound, and the term as it was: each case's
+    // figures, the height of its draft's tree before them.
+    assert_eq!(
+        took.iter().map(|taken| (taken.height, taken.steps(), taken.bound, taken.first_term())).collect::<Vec<_>>(),
+        [(0, 12, 97, 2), (2, 54, 189, 431), (3, 57, 201, 457), (3, 1_246, 2_573, 4_162), (3, 75_806, 255_127, 5_780), (2, 45_329, 111_763, 8_192), (3, 241_754, 639_747, 43_690)],
+        "the height, the steps taken, the bound charged and the term as it was"
+    );
+    // The term as it was: under the steps taken in a draft of one run and
+    // wherever the places are many beside the runs, and eight times them
+    // for one place in a long draft.
+    for under in [0, 4, 5, 6] {
+        assert!((took[under].first_term() as u64) < took[under].steps(), "case {under}: the term as it was, {}, under the {} steps taken", took[under].first_term(), took[under].steps());
     }
+    assert!(took[1].first_term() as u64 > 7 * took[1].steps() && took[2].first_term() as u64 > 7 * took[2].steps(), "one place in a long draft, as it was charged");
+    // One leaf: the bound is a full leaf's, and a full leaf's last run is
+    // within twice of it.
+    let full = taken(16, &[15]);
+    assert_eq!((full.height, full.bound), (0, 97), "a leaf of sixteen runs is charged as a leaf of one");
+    assert!(full.steps() <= 97 && 97 <= 2 * full.steps(), "the last run of a full leaf: {} steps taken", full.steps());
+    // The bound moves with the tree's levels alone: one place in a draft of
+    // 65,536 runs is charged twelve steps more than in one of 4,096.
+    assert_eq!(took[2].bound - took[1].bound, 12);
     // No entry stages nothing, and is charged nothing.
     let k = world(&[(doc1(), (0..64).map(|j| run(&ca(1 + 4 * j), 3)).collect())], 1);
-    let mut check = 0u64;
-    k.transact(&[M3State::content_lock_key(&doc1())], |stg| stage_substitute(stg, P1, &doc1(), &[], &mut |steps| check += steps)).expect("no entry is no refusal");
-    assert_eq!((check, k.snapshot().world().m5().substitution_steps(&doc1(), 0, 0)), (0, 0), "no entry: no step taken and none charged");
+    let (none, landed) = taken_of(&k, &[]);
+    assert_eq!((landed, none.check, none.bound), (Ok(()), 0, 0), "no entry: no step taken and none charged");
+}
+
+/// A sequence of numbers that is the same on every run: a seed stepped by
+/// xorshift, for the shapes of the bound's cell.
+struct Seeded(u64);
+
+impl Seeded {
+    /// The next number below `bound`.
+    fn below(&mut self, bound: u64) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0 % bound
+    }
+}
+
+/// A world as [`world`] builds it, doc1 arranging `runs`: in one fold, so
+/// its leaves are full, or — handed a seed — appended a few runs at a time,
+/// so they fill unevenly.
+fn world_arranging(runs: &[Run], stored: u32, piecewise: Option<&mut Seeded>) -> Kernel<LandWorld> {
+    let Some(seed) = piecewise else { return world(&[(doc1(), runs.to_vec())], stored) };
+    let k = world(&[], stored);
+    let mut m5 = k.snapshot().world().m5().clone();
+    let (mut at, mut held) = (1u32, 0usize);
+    while held < runs.len() {
+        let chunk = &runs[held..runs.len().min(held + 1 + seed.below(40) as usize)];
+        m5 = m5.apply_m5(Seq(0), &M5Rec::ContentPlace { doc: doc1(), at: n(at), runs: chunk.to_vec() });
+        at += chunk.iter().map(|run| u32::try_from(run.width()).expect("a small run")).sum::<u32>();
+        held += chunk.len();
+    }
+    let content = k.snapshot().world().content.clone();
+    mem_kernel_of(LandWorld { m3: seeded_m3(), content, m5 })
+}
+
+/// THE BOUND HOLDS OVER PLACES OF EVERY SHAPE, LANDED OR REFUSED. Seeded
+/// substitutions into drafts of one run to nine thousand, their lists built
+/// in one fold or a few runs at a time: places of one position to two
+/// hundred, opening and ending inside a run or on its edge, touching, a few
+/// positions apart or far apart, a piece for each run a place covers; the
+/// runs put in joining one another, joining nothing, or — in a draft whose
+/// own words stand between published ones — joining the runs kept on both
+/// sides, so the list closes shorter than it stood. And each shape again
+/// with a place in three made to name words the draft does not arrange
+/// there, at its first piece or a later one, so the substitution refuses
+/// after its check. The steps taken — the check, and both folds where the
+/// places land — are never past `M5State::substitution_steps`.
+#[test]
+fn the_bound_holds_what_a_substitution_takes_over_places_of_every_shape() {
+    let mut seed = Seeded(0x9e37_79b9_7f4a_7c15);
+    let (mut landed, mut refused, mut touching, mut healed) = (0u32, 0u32, 0u32, 0u32);
+    // The nearest the steps taken came to the bound, in hundredths, in a
+    // draft of one leaf and in a deeper one.
+    let mut nearest = [0u64; 2];
+    for runs in [1u32, 3, 8, 16, 17, 40, 130, 256, 300, 1_000, 2_500, 4_200, 9_000] {
+        let rounds = if runs >= 4_000 { 24 } else if runs >= 1_000 { 60 } else { 160 };
+        for _ in 0..rounds {
+            let piecewise = seed.below(3) > 0;
+            let heals = seed.below(3) == 0;
+            // The draft: own words throughout, or own words between runs of
+            // published ones the places' runs join.
+            let own = |j: u32| run(&ca(1 + 4 * j), 3);
+            let draft: Vec<Run> = (0..runs).map(|j| if heals && j % 2 == 0 { run(&pca(6 * (j / 2) + 1), 3) } else { own(j) }).collect();
+            let mut entries: Vec<Substitution> = Vec::new();
+            let mut stored = 3 * runs + 12;
+            if heals {
+                // Whole own runs, each put in as the published words between
+                // its two neighbours.
+                let density = 1 + seed.below(99);
+                for j in (1..runs).step_by(2).filter(|_| seed.below(100) < density) {
+                    entries.push(entry(entries.len(), 3 * j + 1, vec![piece(own(j), run(&pca(6 * (j / 2) + 4), 3))]));
+                }
+            } else {
+                let (lengths, gaps, joined) = (seed.below(5), seed.below(5), seed.below(2) == 0);
+                let (mut at, mut fresh) = (1 + seed.below(8) as u32, 1u32);
+                while at <= 3 * runs {
+                    let length = match lengths {
+                        0 => 1 + seed.below(3),
+                        1 => 1 + seed.below(60),
+                        2 => 3,
+                        3 => 40 + seed.below(30),
+                        _ => 1 + seed.below(200),
+                    } as u32;
+                    let reach = (at + length).min(3 * runs + 1);
+                    // A piece for each run the place covers, whole or in part.
+                    let mut pieces = Vec::new();
+                    let mut position = at;
+                    while position < reach {
+                        let (j, offset) = ((position - 1) / 3, (position - 1) % 3);
+                        let width = reach.min(3 * j + 4) - position;
+                        pieces.push(piece(run(&ca(1 + 4 * j + offset), width), run(&pca(fresh), width)));
+                        fresh += width + u32::from(!joined);
+                        position += width;
+                    }
+                    entries.push(entry(entries.len(), at, pieces));
+                    at = reach
+                        + match gaps {
+                            0 => 0,
+                            1 => seed.below(4),
+                            2 => 1 + seed.below(50),
+                            3 => 30 + seed.below(40),
+                            _ => 1 + seed.below(2_000),
+                        } as u32;
+                    if seed.below(80) == 0 {
+                        break;
+                    }
+                }
+                stored = fresh + 4;
+            }
+            if entries.is_empty() {
+                continue;
+            }
+            for moved in [false, true] {
+                let mut asked = entries.clone();
+                if moved {
+                    // A place in three names words the draft does not arrange
+                    // there: doc2's, at one of its pieces.
+                    for entry in &mut asked {
+                        if seed.below(3) > 0 {
+                            continue;
+                        }
+                        let pieces = entry.pieces.as_mut().expect("pieces");
+                        let at = seed.below(pieces.len() as u64) as usize;
+                        pieces[at].from = run(&ca2(1), u32::try_from(pieces[at].from.width()).expect("a small run"));
+                    }
+                }
+                let k = world_arranging(&draft, stored, piecewise.then_some(&mut seed));
+                let before = placed(k.snapshot().world().m5(), &doc1());
+                let (taken, answer) = taken_of(&k, &asked);
+                assert!(taken.steps() <= taken.bound as u64, "{runs} runs, {} places, moved: {moved}: {} steps taken ({} the check), past the {} charged, at height {}: {asked:?}", asked.len(), taken.steps(), taken.check, taken.bound, taken.height);
+                let near = &mut nearest[usize::from(taken.height > 0)];
+                *near = (*near).max(100 * taken.steps() / taken.bound as u64);
+                match answer {
+                    Ok(()) => {
+                        landed += 1;
+                        touching += u32::from(asked.windows(2).any(|pair| stated(pair).first().is_some_and(|(at, width, _)| at + width == pair[1].at.ordinal)));
+                        healed += u32::from(heals && placed(k.snapshot().world().m5(), &doc1()).len() < before.len());
+                    }
+                    Err(E::Moved { .. }) => {
+                        refused += 1;
+                        assert_eq!(placed(k.snapshot().world().m5(), &doc1()), before, "a refusal leaves the draft as it stood");
+                    }
+                    Err(other) => panic!("{runs} runs: {other:?}"),
+                }
+            }
+        }
+    }
+    assert!(landed > 1_000 && refused > 500 && touching > 200 && healed > 200, "the shapes reach every case: {landed} landed, {refused} refused, {touching} with places that touch, {healed} that left the list shorter");
+    assert!(nearest[0] >= 80 && nearest[1] >= 90, "the shapes come near the bound: {nearest:?} hundredths of it, in one leaf and past one");
+}
+
+/// A COMMIT THAT REFUSES TAKES MORE THAN ONE THAT LANDS, and the bound holds
+/// both. A draft of 4,096 runs a position wide, every leaf full; 255 places
+/// of sixteen positions, each opening where the one before it ends and at
+/// the last run of a leaf, each naming words the draft does not arrange. No
+/// place holds, so each is reached by a descent of its own — the three
+/// levels and the leaf's sixteen runs — where places that hold are reached
+/// by a step: twenty-two steps a place, twice what a place of a publication
+/// placed run for run takes, and no record is staged. The bound charges the
+/// greater: here the commit that refuses.
+#[test]
+fn a_refused_substitution_takes_a_descent_a_place_and_is_within_the_bound() {
+    let k = world(&[(doc1(), (0..4_096).map(|j| run(&ca(1 + 2 * j), 1)).collect())], 16);
+    let entries: Vec<Substitution> = (0..255).map(|j| entry(j as usize, 16 * j + 16, vec![piece(run(&ca2(1), 16), run(&pca(1), 16))])).collect();
+    let (refusal, answer) = taken_of(&k, &entries);
+    assert_eq!(answer, Err(E::Moved { index: 0 }), "the first place is the earliest that does not hold");
+    assert_eq!((refusal.height, refusal.check, refusal.fold), (2, 255 * 22, 0), "a step an entry, a place and a piece, three nodes and sixteen runs: nothing folded");
+    assert_eq!(refusal.bound, 255 * 24 + 3 * 255 + 73, "the commit that refuses: a descent a place, and a run more where a place holds in part");
+    assert!(refusal.steps() <= refusal.bound as u64 && 10 * refusal.steps() >= 8 * refusal.bound as u64, "{} steps taken against {} charged", refusal.steps(), refusal.bound);
+    // The same number of places landing, run for run, is charged the same
+    // and takes about half the steps.
+    let landing = taken(4_096, &(0..255).collect::<Vec<u32>>());
+    assert_eq!((landing.steps(), landing.bound), (2_897, refusal.bound), "landed: about eleven steps a place, charged as the refusal is");
 }
 
 /// A PIECE OF TWO WIDTHS moves what stands after its place by the

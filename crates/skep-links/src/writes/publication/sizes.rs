@@ -1,7 +1,7 @@
 //! THE WORST-CASE TABLE (the link-sets design §5.6, M6): the bytes the
 //! kernel prices each kind of record a publication stages at, one constant
 //! per entry kind; and the price of a request's staged bytes from it
-//! ([`price_staged_bytes`], the fifth term of the pre-lock price), over THE
+//! ([`price_staged_bytes`], the bytes' term of the pre-lock price), over THE
 //! PIECES each run is cut into ([`run_pieces`]), which the reads' price
 //! prices the re-window's pieces by too.
 //!
@@ -21,7 +21,18 @@
 //! ([`stored_span_bytes`]: the kernel's bincode fixint layout, an 8-byte
 //! length before every sequence and 4 bytes per 32-bit digit of a
 //! component), measured too, so a slot is priced at the spans the request
-//! spells and never at a depth it does not have.
+//! spells and never at a depth it does not have. So is every record that
+//! carries A RUN OF THE REQUEST: a placed run, a kept place's run and a
+//! correspondence record are priced at the bytes of the addresses they
+//! carry — the request's own run where the record holds it, the fresh
+//! identity's at the depth of the document published into, the link's at
+//! the depth of the draft it is homed in — and the shot's two fixed records
+//! at the bytes of the address its member is minted at, a daughter's one
+//! component longer than a trunk member's. For each the table's constant is
+//! that price at the shallow end, where a request of shallow addresses is
+//! priced exactly as the constant states. The codec admits addresses of 256
+//! components, where one placed run stores some three kilobytes: a figure
+//! held at the shallow end would price it at a hundred and four bytes.
 //!
 //! What a panel prices from it (M6), and what [`price_staged_bytes`]
 //! prices: a correspondence record per piece the shot mints
@@ -49,8 +60,8 @@
 //! ([`EDITION_MINT_BYTES`]) and, where the deposits claim at either form,
 //! the edition claim ([`EDITION_CLAIM_BYTES`]).
 
-use skep_address::{document_of, subtree_of, Address, Nat, Span, Tumbler};
-use skep_arrangement::{trunk_of, ReinsertWorld, Run, Shot, UnitTally, VPos};
+use skep_address::{document_of, ordinal, subtree_of, Address, Nat, Span, Tumbler};
+use skep_arrangement::{trunk_head, trunk_of, ReinsertWorld, Run, Shot, UnitTally, VPos};
 
 use super::plan::{EndArg, NamedAddress, PublishDeposits, PublishTarget};
 use super::{also_places_by_draft, rewindows, stray, AlsoPlaces, Rewindow};
@@ -61,9 +72,14 @@ use crate::LinkWorld;
 /// The bytes one correspondence record stages: the link's mint, its deposit
 /// — `from` one I-span, `to` one I-span, the correspondence type's unit span
 /// — and its seat in the link subspace of the named draft whose identity
-/// the piece was. One per piece of draft identity the shot mints; a record's
-/// bytes do not depend on its home, so the rendering draft's and an `also`
-/// draft's cost alike.
+/// the piece was. One per piece of draft identity the shot mints, at the
+/// shallow end: a draft of five components, its words and the published
+/// ones at eight. Two drafts at one depth cost alike, the rendering draft's
+/// record and an `also` draft's. A record is priced at its own depth
+/// (`correspondence_bytes`): the draft's address four times over — the
+/// link's own address in its mint, its deposit and its seat, and the
+/// draft's in the seat — and its two spans, `from` at the bytes of the
+/// request's run and `to` at those of the fresh identity.
 pub const CORRESPONDENCE_RECORD_BYTES: u64 = 1_057;
 
 /// The bytes one `links` entry's copy stages at the worst case: the link's
@@ -104,7 +120,11 @@ pub const READ_WITH_BYTES: u64 = 925;
 /// removes and its run count — placing one run, the published piece. A
 /// place of several pieces is one change of as many runs, so each piece
 /// past a place's first stages a run's bytes ([`PLACED_RUN_BYTES`]) and is
-/// priced at this figure all the same: an upper bound.
+/// priced at this figure all the same: an upper bound. The figure is the
+/// change around a run of the shallow end; a place is priced at the bytes
+/// of the run it puts in — the fresh identity at the depth of the document
+/// published into, or for a stray place the request's own run, the
+/// published words it names.
 pub const KEPT_PLACE_BYTES: u64 = 136;
 
 /// The bytes the re-window stages once for each draft it re-windows,
@@ -114,9 +134,14 @@ pub const KEPT_PLACE_BYTES: u64 = 136;
 pub const REWINDOWED_DRAFT_BYTES: u64 = 56;
 
 /// The bytes one run of the shot's placement adds to the shot's
-/// `ShotPlace` record: a run's start and width. The record holds the runs
-/// the shot placed and no run of its base, so a shot's bytes follow its
-/// change.
+/// `ShotPlace` record: a run's start and width, at the shallow end — a
+/// content element of eight components, a width under 2³². The record
+/// holds the runs the shot placed and no run of its base, so a shot's bytes
+/// follow its change. A run is priced at its own bytes
+/// (`stored_run_bytes`): a run placed by reference at the start and the
+/// width the request spells — some three kilobytes at the 256 components
+/// the codec admits — and a draft's words at the bytes of the fresh
+/// identity they are placed as, under the document published into.
 pub const PLACED_RUN_BYTES: u64 = 104;
 
 /// The bytes one stretch of a shot's stretch list adds to its `ShotPlace`
@@ -149,9 +174,12 @@ pub const REINSERTED_UNIT_BYTES: u64 = 300;
 /// count or an extent of nothing is four bytes fewer, and the birth shape,
 /// with no base and no extent to carry, fewer again, so the figure bounds
 /// every shot whose counts are under 2³² and whose member is minted on the
-/// trunk, where it is measured. A member minted as a daughter of its base
-/// carries an address one component longer, twelve bytes in its mint and
-/// twelve in its placing record, and no term prices them. A shot
+/// trunk of a document of five components, where it is measured. The
+/// member's own address stands in both records, and the two are priced at
+/// the bytes of the address the commit mints it at (`member_address`): a
+/// member minted as a daughter of its base carries an address one component
+/// longer, twelve bytes in its mint and twelve in its placing record, and
+/// is priced those twenty-four. A shot
 /// naming its rendering draft stages the draft's address in that slot
 /// beside them, priced the same way, and one naming stretches each of
 /// them at [`STRETCH_BYTES`].
@@ -203,6 +231,79 @@ pub fn stored_tumbler_bytes(t: &Tumbler) -> u64 {
 /// spans the request spells.
 pub fn stored_span_bytes(span: &Span) -> u64 {
     stored_tumbler_bytes(span.start()) + stored_tumbler_bytes(span.width())
+}
+
+/// The bytes a trunk member's address stores at the shallow end, six
+/// components (`1.0.1.0.65.k`): what [`SHOT_BYTES`] holds twice over.
+const SHALLOW_MEMBER_BYTES: u64 = 72;
+
+/// The bytes a document's address stores at the shallow end, five
+/// components: what [`CORRESPONDENCE_RECORD_BYTES`] holds four times over.
+const SHALLOW_DOCUMENT_BYTES: u64 = 60;
+
+/// The bytes a content I-span stores at the shallow end, a start and a
+/// width of eight components: what [`CORRESPONDENCE_RECORD_BYTES`] holds
+/// twice, its `from` and its `to`.
+const SHALLOW_CONTENT_SPAN_BYTES: u64 = 168;
+
+/// The bytes a natural of one 32-bit digit stores: a count, a width or an
+/// ordinal under 2³².
+const ONE_DIGIT_BYTES: u64 = 12;
+
+/// Returns the bytes `run` stores in a record that carries it whole: its
+/// start, a tumbler, and its width, a natural.
+///
+/// [`PLACED_RUN_BYTES`] at the shallow end; what a run placed by reference
+/// adds to the shot's placing record at the depth the request spells it.
+fn stored_run_bytes(run: &Run) -> u64 {
+    stored_tumbler_bytes(run.i_start().tumbler()) + nat_bytes(run.width())
+}
+
+/// Returns the most bytes the start of a piece of `run` stores: the run's
+/// own start, its ordinal priced as the last the run reaches — a piece
+/// opens at or past the run's start and before its reach, and a greater
+/// ordinal stores no fewer digits.
+fn piece_start_bytes(run: &Run) -> u64 {
+    let start = run.i_start().tumbler();
+    let first = ordinal(start);
+    stored_tumbler_bytes(start) - nat_bytes(first) + nat_bytes(&(first + run.width()))
+}
+
+/// Returns the most bytes a piece of `run` stores as a run of its own: a
+/// start within the run and a width no greater than the run's.
+fn piece_run_bytes(run: &Run) -> u64 {
+    piece_start_bytes(run) + nat_bytes(run.width())
+}
+
+/// Returns the most bytes a piece of `run` stores as an I-span: its start,
+/// and a width as deep as the start — a zero for every component but the
+/// last, eight bytes each, then the count.
+fn piece_span_bytes(run: &Run) -> u64 {
+    let depth = run.i_start().tumbler().len() as u64;
+    piece_start_bytes(run) + 8 + 8 * (depth - 1) + nat_bytes(run.width())
+}
+
+/// Returns the bytes one correspondence record of a piece of `run`, a
+/// draft-native run, stages: [`CORRESPONDENCE_RECORD_BYTES`] at the depth
+/// the record lies at.
+///
+/// The record's link is minted in the draft the run's identity is — the
+/// run's origin document — so the draft's address stands in it four times:
+/// in the link's own address, three components past the draft's, in its
+/// mint, its deposit and its seat, and as the seat's document. Its `from`
+/// is the piece's own I-span (`piece_span_bytes`) and its `to` the fresh
+/// span it became, `fresh_span` bytes. The table's figure with the shallow
+/// end's four addresses and two spans taken off, and these put on: equal to
+/// it for a draft of five components whose words lie at small ordinals. A
+/// run whose start derives no document — which the shot's admission
+/// refuses — is priced at the shallow draft's.
+fn correspondence_bytes(run: &Run, fresh_span: u64) -> u64 {
+    const PAST_ITS_ADDRESSES: u64 = CORRESPONDENCE_RECORD_BYTES - 4 * SHALLOW_DOCUMENT_BYTES - 2 * SHALLOW_CONTENT_SPAN_BYTES;
+    let draft = document_of(run.i_start()).map_or(SHALLOW_DOCUMENT_BYTES, |home| stored_tumbler_bytes(trunk_of(&home).tumbler()));
+    PAST_ITS_ADDRESSES
+        .saturating_add(draft.saturating_mul(4))
+        .saturating_add(piece_span_bytes(run))
+        .saturating_add(fresh_span)
 }
 
 /// One run of a shot as the two prices read it (THE PIECES): the pieces the
@@ -356,13 +457,18 @@ pub(super) fn reinsert_tally<W: ReinsertWorld>(
 /// one stab of every home's records per stray place, at the caller's
 /// visibility class `readable`, one walk of the stored pieces its
 /// re-insert reads (M5's count of its units), made only where that class
-/// admits every draft the shot names, and one read of the stored type of
+/// admits every draft the shot names, one read of the stored type of
 /// each original a rest is named of, made only where that class admits the
-/// original's home.
+/// original's home, and one read of the head of the chain published into,
+/// made only where that class admits the document.
 ///
-/// The terms, each at the table's figure:
+/// The terms, each at the table's figure, and those that carry a run of
+/// the request or the member's address at the bytes of that run or address:
 ///
-/// * the shot's fixed records ([`SHOT_BYTES`]), the address of the base the
+/// * the shot's fixed records ([`SHOT_BYTES`], the member's address in its
+///   mint and in its placing record priced at the address the commit mints
+///   it at — `member_address`: a trunk member's, the figure's own, or a
+///   daughter's, one component longer in each), the address of the base the
 ///   shot names where it names one ([`stored_tumbler_bytes`] of its member,
 ///   in the terms' own slot), each stretch of that base the shot names
 ///   ([`STRETCH_BYTES`], the partition its placing record carries in place
@@ -378,13 +484,19 @@ pub(super) fn reinsert_tally<W: ReinsertWorld>(
 ///   — [`REWINDOWED_DRAFT_BYTES`] and [`stored_tumbler_bytes`] of the
 ///   draft's address: its one record, past the places it holds;
 /// * per draft-native run — of any named draft, the rendering `draft`'s or
-///   an `also` draft's, a record costing the same in either home — its
-///   PIECES (`RunPieces::Native`) × ([`PLACED_RUN_BYTES`] +
-///   [`CORRESPONDENCE_RECORD_BYTES`]), and × [`KEPT_PLACE_BYTES`] beside
-///   PER LIST THAT PLACES IT — the rendering draft's `places`, and each
-///   `also_places` entry whose list carries a place at the entry, every such
-///   list re-windowing its own draft at the run; a run overlapping no other
-///   is one piece;
+///   an `also` draft's — its PIECES (`RunPieces::Native`) × (a placed run
+///   and a correspondence record), and × a kept place beside PER LIST THAT
+///   PLACES IT — the rendering draft's `places`, and each `also_places`
+///   entry whose list carries a place at the entry, every such list
+///   re-windowing its own draft at the run; a run overlapping no other is
+///   one piece. Each of the three at its own depth: the run placed and the
+///   run a kept place puts in are the fresh identity the words become, a
+///   run under the document published into ([`PLACED_RUN_BYTES`] and
+///   [`KEPT_PLACE_BYTES`] where that document has five components); the
+///   record lies in the draft the run's identity is, the draft's address
+///   in it four times, its `from` the request's run and its `to` the fresh
+///   one (`correspondence_bytes`; [`CORRESPONDENCE_RECORD_BYTES`] where
+///   draft and document both have five);
 /// * the re-insert, per UNIT the commit would stage
 ///   ([`Shot::reinserted_units`], M5's one count of them over this world's
 ///   stored content — an atom, or a maximal run of single-byte values of an
@@ -398,12 +510,16 @@ pub(super) fn reinsert_tally<W: ReinsertWorld>(
 ///   units'; the units ahead of a position holding no value; and no unit
 ///   where `readable` does not admit a draft the shot names
 ///   (`reinsert_tally`), no stored piece of any draft read;
-/// * per run of any other origin [`PLACED_RUN_BYTES`], and per list that
+/// * per run of any other origin its own start and width as the request
+///   spells them (`stored_run_bytes`: [`PLACED_RUN_BYTES`] for a start of
+///   eight components and a width under 2³², some three kilobytes at the
+///   256 components the codec admits), and per list that
 ///   places it — a STRAY run of published identity, the document's own or
 ///   another document's, re-windowed through the records in each draft
 ///   whose list carries a place at it — its pieces, one per record
 ///   overlapping it that the caller may read (`RunPieces::Stray`, one
-///   stab), × [`KEPT_PLACE_BYTES`];
+///   stab), × a kept place putting in a piece of that run
+///   ([`KEPT_PLACE_BYTES`] at the same eight components);
 /// * per `links` entry [`COPY_FIXED_BYTES`] + [`stored_span_bytes`] of
 ///   every span its three slots spell — an `addrs` element as its unit
 ///   span, a tag as a unit span at the member's depth, a `spans` element as
@@ -429,9 +545,20 @@ pub(super) fn reinsert_tally<W: ReinsertWorld>(
 /// run named twice stages its identity once, a member-position end's
 /// pieces merge where the member's runs are I-adjacent, a place's pieces
 /// past its first share its one change, and a unit past a shot's first, or
-/// an atom, stages a few bytes under the unit's figure. Request arithmetic — `run_pieces`'s,
+/// an atom, stages a few bytes under the unit's figure. A bound for every
+/// address of the request's runs, of its named drafts and of its base,
+/// whatever their depth, with each ordinal the commit mints priced under
+/// 2³². The figures that carry no run of the request stay at the depth
+/// they were measured at: a unit's two records and the edition's mint and
+/// claim under a document of five components, a copy homed in a trunk
+/// member of six, a claim, a retraction and a read-with between links and
+/// documents of the shallow end — so a member minted as a daughter stages
+/// twelve bytes more than priced for each place a copy homed in it, or a
+/// tag naming it, carries its address, and a document published into under
+/// a deeper account more for each fresh address. Request arithmetic — `run_pieces`'s,
 /// and linear in the lists — plus the stray stabs, one `readlink` per rest
-/// whose original's home the class admits and the count's walk of the
+/// whose original's home the class admits, the head of the chain published
+/// into where the class admits it, and the count's walk of the
 /// draft-native runs' stored pieces, at most
 /// M5's `MAX_REINSERTED_VALUES` of them and none past that budget;
 /// saturating, so an absurd request prices at `u64::MAX`.
@@ -509,7 +636,10 @@ pub(super) fn staged_bytes<W: LinkWorld>(
     rewindows: &[Rewindow<'_>],
     units: UnitTally,
 ) -> u64 {
-    let mut bytes = SHOT_BYTES;
+    // The shot's two fixed records, the member's address in each at the
+    // bytes of the address it is minted at.
+    let member = member_address(world, readable, target, shot);
+    let mut bytes = (SHOT_BYTES - 2 * SHALLOW_MEMBER_BYTES).saturating_add(stored_tumbler_bytes(&member).saturating_mul(2));
     if let Some(base) = &shot.base {
         bytes = bytes.saturating_add(stored_tumbler_bytes(base.member.tumbler()));
     }
@@ -529,24 +659,32 @@ pub(super) fn staged_bytes<W: LinkWorld>(
         bytes = bytes.saturating_add(REWINDOWED_DRAFT_BYTES).saturating_add(stored_tumbler_bytes(draft.tumbler()));
     }
     // Per run its pieces' records, and a kept place's change per piece per
-    // list that places it: the rendering draft's, and each `also` draft's.
-    for (run, &placed) in pieces.iter().zip(placed) {
-        match *run {
+    // list that places it: the rendering draft's, and each `also` draft's —
+    // every run at the bytes of the addresses it is journaled with. A
+    // draft's words are placed, recorded and re-windowed as the fresh
+    // identity they become, under the document published into; a run
+    // placed by reference as the request spells it.
+    let fresh = content_span_of(target);
+    let content_span = stored_span_bytes(&fresh);
+    let fresh_run = stored_tumbler_bytes(fresh.start()).saturating_add(ONE_DIGIT_BYTES);
+    let change = KEPT_PLACE_BYTES - PLACED_RUN_BYTES;
+    for ((entry, cut), &placed) in shot.runs.iter().zip(pieces).zip(placed) {
+        let run = &entry.run;
+        match *cut {
             RunPieces::Native(cut) => {
-                bytes = bytes.saturating_add(cut.saturating_mul(PLACED_RUN_BYTES + CORRESPONDENCE_RECORD_BYTES));
-                bytes = bytes.saturating_add(placed.saturating_mul(cut.saturating_mul(KEPT_PLACE_BYTES)));
+                bytes = bytes.saturating_add(cut.saturating_mul(fresh_run.saturating_add(correspondence_bytes(run, content_span))));
+                bytes = bytes.saturating_add(placed.saturating_mul(cut.saturating_mul(change.saturating_add(fresh_run))));
             }
             RunPieces::Stray(cut) => {
-                bytes = bytes.saturating_add(PLACED_RUN_BYTES);
-                bytes = bytes.saturating_add(placed.saturating_mul(cut.saturating_mul(KEPT_PLACE_BYTES)));
+                bytes = bytes.saturating_add(stored_run_bytes(run));
+                bytes = bytes.saturating_add(placed.saturating_mul(cut.saturating_mul(change.saturating_add(piece_run_bytes(run)))));
             }
-            RunPieces::Unplaced => bytes = bytes.saturating_add(PLACED_RUN_BYTES),
+            RunPieces::Unplaced => bytes = bytes.saturating_add(stored_run_bytes(run)),
         }
     }
     // The re-insert: each unit's two records, and its own bytes.
     bytes = bytes.saturating_add(units.units.saturating_mul(REINSERTED_UNIT_BYTES)).saturating_add(units.bytes);
     // The copies: their spans at the depth the request spells them at.
-    let content_span = stored_span_bytes(&content_span_of(target));
     let tag_span = stored_span_bytes(&subtree_of(&tag_depth_of(target)));
     let runs = shot.runs.len() as u64;
     let end_bytes = |end: &EndArg| -> u64 {
@@ -622,6 +760,51 @@ fn tag_depth_of(target: &PublishTarget) -> Tumbler {
         PublishTarget::Mint { .. } => &[0, 1, 1],
     };
     Tumbler::new(target.term().tumbler().iter().cloned().chain(tail.iter().map(|&c| Nat::from(c)))).expect("a term is nonempty")
+}
+
+/// Returns a tumbler as long as the address the commit mints the member
+/// at, each ordinal past the address it is minted under priced under 2³²:
+/// what the shot's mint and its placing record each store of it.
+///
+/// The member is the next of the chain the shot's admission anchors it at
+/// (M5's `publish`, the destination): the trunk's — the trunk's components
+/// and one ordinal — for the birth shape, for a base that is still the
+/// trunk's head, and for the bare document named as its base while no
+/// member stands; the first member's daughter, two ordinals past the trunk,
+/// for the bare document once a member stands; and THE BASE's OWN DAUGHTER,
+/// the base's components and one ordinal, for a base the head has moved
+/// past. At the mint form it is the first member of the edition the commit
+/// mints, three components past the account.
+///
+/// THE CLASS, for the one read. Whether a member stands, and which is the
+/// head, are read off M3 (`trunk_head`) only where `readable` admits the
+/// document published into. Where it does not, the longer of the two
+/// addresses the answer chooses between is priced — the base's daughter,
+/// or the first member's — so the bytes tell nothing of a chain the caller
+/// may not read, and stay a bound: such a shot is refused at its admission.
+/// Where the head moves between this read and the commit the member may be
+/// minted a component deeper than priced, twenty-four bytes, as every
+/// figure read ahead of the lock may move.
+fn member_address<W: LinkWorld>(world: &W, readable: &Visibility<'_, W>, target: &PublishTarget, shot: &Shot) -> Tumbler {
+    let under = |anchor: &Tumbler, ordinals: usize| {
+        Tumbler::new(anchor.iter().cloned().chain(std::iter::repeat_n(Nat::from(1u32), ordinals))).expect("an anchor is nonempty")
+    };
+    let PublishTarget::Document(doc) = target else { return tag_depth_of(target) };
+    let trunk = trunk_of(doc);
+    let Some(base) = &shot.base else { return under(trunk.tumbler(), 1) };
+    // `Some(head)` where the chain may be read: the head, or none standing.
+    let head = readable(world, &trunk).then(|| trunk_head(world.m3(), doc));
+    if base.member == trunk {
+        match head {
+            Some(None) => under(trunk.tumbler(), 1),
+            _ => under(trunk.tumbler(), 2),
+        }
+    } else {
+        match head {
+            Some(Some(head)) if head == base.member => under(trunk.tumbler(), 1),
+            _ => under(base.member.tumbler(), 1),
+        }
+    }
 }
 
 #[cfg(test)]

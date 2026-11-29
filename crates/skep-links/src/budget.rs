@@ -88,67 +88,91 @@ pub const MAX_SLOT_SPANS: usize = 4096;
 /// It bounds the price `price_publication_reads` computes — the caller's
 /// link-holding home count, the homes under its seat that the class the
 /// price is taken at admits, × (`links` + `originals` + `read_with` +
-/// `supersede` entries); plus, per document the commit re-windows, the
-/// lesser of the walk of its run-list and of what the commit reads at its
-/// places; plus one per re-inserted
-/// run — which is the work the composite's in-lock reads and the re-window's
-/// one pass do, counted in the two units they are paid in. The first
-/// product and the last term are index probes:
+/// `supersede` entries); plus, per document the commit re-windows, a bound
+/// on what the commit reads at its places; plus one per re-inserted run;
+/// plus one per run placed by reference — which is the work the composite's
+/// in-lock reads and the re-window's one pass do, counted in the two units
+/// they are paid in. The first product and the last two terms are probes:
 /// `stab_typed_in` of the supersession class per own home per `links`
 /// entry, twice — the claim's test and the successor's original's — and per
 /// `originals` entry, `read_with_in`'s probe per published own home per
-/// `read_with` entry, the claim read per own home per `supersede` entry, and
-/// the twin fence's one stab per re-inserted run. The re-window's term is
-/// priced in run-list steps, and is the lesser of two figures of each
-/// re-windowed draft. THE WALK is a step a content run of the draft and a
-/// step a piece: the ceiling of one reading of the draft's whole list.
-/// THE PLACES are what the commit reads: the list is held as a tree, so the
-/// check by identity descends to each kept place and each fold of the one
-/// record of those places reads the list at the places' cuts alone — at
-/// most `entries × (14 × levels + 183) + 12 × levels + 162 + 8 × pieces`
-/// steps for the check and the two folds together (M5's
-/// `substitution_steps`), `levels` the height of the draft's tree and one,
-/// which is all of the draft's run count that enters it. So a few places
-/// in a long draft are charged at the places, no step for a run no place
-/// reaches, and that charge is an upper bound on the commit's steps. Where
-/// the places are many beside the runs the walk is the lesser, and there
-/// the term is under what the commit reads — the check and the folds take
-/// several steps a placed run, and the walk charges it two — so it bounds
-/// nothing in that reach, and stands as it stood so that no request it
-/// admitted is refused. The probes' charge is an
-/// upper bound read before the work — every own home is charged whether or
-/// not it holds a claim, and every piece at the pairing's bound — so it is
-/// conservative in the one direction that is
-/// safe; a run no list places adds no piece to the re-window's term. The
-/// daemon prices it on a snapshot taken before its
+/// `read_with` entry, the claim read per own home per `supersede` entry,
+/// the twin fence's one stab per re-inserted run, and the shot's existence
+/// walk, one lookup of M4 for each run of the by-reference runs' union,
+/// which holds no more runs than went into it. The re-window's term is
+/// priced in run-list steps. The draft's list is held as a tree, so the
+/// check by identity descends to each kept place that stands apart from
+/// the one before it, steps along the list to one that touches it, and
+/// each fold of the one record of those places reads the list at the
+/// places' cuts alone. M5's `substitution_steps` bounds the check and the
+/// two folds together off the places as the request states them and the
+/// height of the draft's tree, which is all of the draft that enters it:
+/// with `E` the places, `P` their pieces, `A` the places that stand apart
+/// and `L` the tree's levels, the commit that lands takes at most
+/// `4 × E + 7 × P + ⌈P ÷ 7⌉ + A × (2 × L + 15)` steps and two folds' kept
+/// stretches, `2 × ((A − 1) × (4 × L + 46) + 5 × L + 63)`, and the commit
+/// that refuses, a place having
+/// moved, `E × (2 × L + 18) + 3 × P + ⌈(P + E) ÷ 7⌉` for its check alone;
+/// the term is the greater. So the places are charged at the places, few
+/// or many, no step for a run no place reaches, and that charge is an
+/// upper bound on the commit's steps whatever the draft holds and wherever
+/// the places fall: within four times what the commit takes in a draft of
+/// more than one leaf, the constants being each part's worst case. The
+/// probes' charge is an upper bound read before the work too — every own
+/// home is charged whether or not it holds a claim, every piece at the
+/// pairing's bound, every by-reference run whether or not it touches
+/// another — so it is conservative in the one direction that is safe; a
+/// run no list places adds no piece to the re-window's term. One part of
+/// the shot's work no term prices: under each lookup of a by-reference run
+/// the existence walk reads the stored pieces of the words it windows, a
+/// piece a position over atoms or over text typed a byte at a time, a
+/// count only that walk makes. The daemon prices it on a snapshot taken
+/// before its
 /// lock, so the counts may have moved by the time the composite reads: a
 /// request refused here would have cost at least this much, and one admitted
 /// may cost a little more.
 ///
-/// `16 × MAX_SLOT_SPANS`: a number kept by choice, and derived from no
-/// measured hold. The two units differ: a run-list step is a node of a
-/// re-windowed draft's tree opened or a run of it read or placed, where a
-/// place cuts the list, while an index probe
+/// `173 × MAX_SLOT_SPANS`, 708,608: a number kept by choice, and derived
+/// from no measured hold. It is the budget of `16 × MAX_SLOT_SPANS` the
+/// reads were first held to, raised by what the re-window's term rose by
+/// when it became a bound, so that the publication it was sized for is
+/// admitted still. That publication is a first one of a person's own
+/// words, placed run for run. Its term was a walk: a step the run, a step
+/// its piece, and its fence stab, three a run, 21,845 runs to the budget.
+/// The bound charges a placed run of it `2 × L + 21` steps and two
+/// sevenths — every place of it found by a descent, which the commit that
+/// refuses takes — 31 2/7 at five levels, the tallest a draft of that size
+/// stands and what one typed in order does, its leaves half full; with the
+/// fence stab 32 2/7, 10.76 times three, and sixteen times that is 172.2:
+/// 173, the least that admits those 21,845 runs. The two units differ: a
+/// run-list step is a node of a re-windowed draft's tree opened or a run of
+/// it read or placed, where a place cuts the list, while a probe
 /// descends the home's spanfilade and tests its hits, order one
-/// to a few microseconds. What holds the lock longest is neither: the
+/// to a few microseconds, or looks up M4's index of stored values. What
+/// holds the lock longest is neither: the
 /// writes the commit stages — a correspondence record a minted piece, the
 /// re-insert's records, every record folded again at the seal — are priced
 /// by no read. This budget bounds the reads; the staged bytes, held to the
 /// transaction budget by the same price (`ReadPrice::BYTE_BUDGET`), bound
 /// the writes. What it
-/// admits: the wire's 4096 entries over 16 link-holding homes, 1024 over
-/// 64, 256 over 256; one typed word — one placed run — in a draft of any
-/// length, at its place: two steps in a draft of one run, 431 in one of
-/// 4,096 runs and 457 in one of 65,536, twenty-six a level of the tree,
-/// and its one fence stab; a change of 1,613 pieces into a draft of 4,167
-/// runs, at the walk's 5,780 steps and its 1,613 fence stabs; a first
-/// publication placed run for run of a draft of up to 21,845 runs, the
-/// walk's three steps a run — the run
-/// walked, its piece, its fence stab — which is inside what one request's
-/// `runs` list carries (the store's 65,536, `MAX_PLACED_RUNS`), so a
-/// publication re-windowing a draft at more places than that is refused
-/// here though its frame parses; and the terms share the one budget, so a
+/// admits: the wire's 4096 entries over 173 link-holding homes, 1024 over
+/// 692, 256 over 2,768; one typed word — one placed run — in a draft of any
+/// length, at its place: 97 steps in a draft of one leaf, 189 in one of
+/// three levels and 201 in one of four, twelve a level of the tree — the
+/// levels drafts of 4,096 and of 65,536 runs stand at with their leaves
+/// full, where one built by edits may stand taller —
+/// and its one fence stab; 4,066 typed words, a place each, among the
+/// windows of a draft of 65,536 runs at four levels, 158 steps a word, its
+/// fence stab and a lookup a window; a change of 1,613 pieces into a draft of
+/// 4,167 runs, 255,127 steps and its 1,613 fence stabs; a first
+/// publication placed run for run of a draft of up to 21,948 runs at five
+/// levels, 32 2/7 a run with its fence stab, and of up to 23,397 at four,
+/// two steps fewer a run; which is inside what one
+/// request's `runs` list carries (the store's 65,536, `MAX_PLACED_RUNS`),
+/// so a publication re-windowing a draft at more places than that is
+/// refused here though its frame parses; every run one frame carries placed
+/// by reference, 65,536 lookups; and the terms share the one budget, so a
 /// request near it on one has little room on the others. A refusal is permanent for the
 /// request as sent — the same board prices it the same — and the act that
 /// exists is a narrower one: fewer entries, or fewer places.
-pub const MAX_PUBLICATION_READS: usize = 16 * MAX_SLOT_SPANS;
+pub const MAX_PUBLICATION_READS: usize = 173 * MAX_SLOT_SPANS;

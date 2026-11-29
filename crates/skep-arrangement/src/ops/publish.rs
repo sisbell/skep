@@ -958,16 +958,21 @@ pub fn stage_publish<W: PublishWorld>(
     shot: &Shot,
     readable: &dyn Fn(&W, &Address) -> bool,
 ) -> Result<(Address, Pairing), PublishError> {
-    stage_publish_stepped(stg, caller, doc, shot, readable, &mut |_| {})
+    stage_publish_stepped(stg, caller, doc, shot, readable, &mut |_| {}, &mut |_| {})
 }
 
-/// Stages [`stage_publish`], its walk of the draft's stored pieces counted.
+/// Stages [`stage_publish`], its walk of the draft's stored pieces counted,
+/// and its lookups of the by-reference runs beside it.
 ///
 /// `steps` is charged one for every stored piece of a draft-native run the
 /// staging reads — the count's walk ([`Shot::reinserted_units`], handed
 /// this same count), which is the only one: the placement stages from the
-/// parts the count returned. It is the staging's one body; the public form
-/// hands it a count that compiles away.
+/// parts the count returned. `probes` is charged one for every run of the
+/// by-reference runs' union the existence walk looks up — one `pieces`
+/// lookup each, never more than the by-reference runs — and nothing for the
+/// stored pieces that lookup then walks: a count of its own, so `steps`
+/// stays the draft's pieces alone. It is the staging's one body; the public
+/// form hands it two counts that compile away.
 ///
 /// # Errors
 ///
@@ -983,6 +988,7 @@ pub(crate) fn stage_publish_stepped<W: PublishWorld>(
     shot: &Shot,
     readable: &dyn Fn(&W, &Address) -> bool,
     steps: &mut impl FnMut(u64),
+    probes: &mut impl FnMut(u64),
 ) -> Result<(Address, Pairing), PublishError> {
     let trunk = trunk_of(doc);
     // Slots 1 through 6 — the shot's admission, asked of this transaction's
@@ -1033,10 +1039,16 @@ pub(crate) fn stage_publish_stepped<W: PublishWorld>(
     // the whole of its question, as it is of this walk's. The
     // draft-native runs are no part of it: the count above read every
     // position they name, and M4's fold only ever adds (S0), so no write
-    // staged below can take a value it found away.
+    // staged below can take a value it found away. WHAT PRICES IT: a
+    // route that refuses ahead of this work charges the lookups — one a
+    // run of the union, so at most one a by-reference run, the term the
+    // publication's reads price carries as `by_reference` — and not the
+    // walk piece by piece under each, which grows with how the windowed
+    // words are stored and stays a residue no term prices.
     let content = stg.working().content();
     let by_reference = supplied.iter().filter(|settled| !draft_native(&settled.origin_doc)).map(|settled| settled.run);
     for run in RunUnion::of(by_reference).runs() {
+        probes(1);
         if !content.pieces(run.i_start().tumbler(), run.width()).covered() {
             return Err(PublishError::DanglingSource);
         }

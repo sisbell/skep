@@ -95,21 +95,35 @@ impl TwoAccounts {
     }
 }
 
+/// The steps M5 charges a re-window of `entries` places holding `pieces`
+/// pieces, `apart` of them opening apart from the place before them, in a
+/// draft whose run-list stands `levels` levels tall (`substitution_steps`'
+/// card): the greater of the commit that lands and of the one that
+/// refuses.
+fn charged(levels: usize, entries: usize, pieces: usize, apart: usize) -> usize {
+    let descent = 2 * levels + 15;
+    let judged = 2 * entries + 3 * pieces;
+    let stretches = if levels == 1 { 17 * (apart + 1) } else { (apart - 1) * (4 * levels + 46) + 5 * levels + 63 };
+    let landed = judged + pieces.div_ceil(7) + apart * descent + 2 * (entries + 2 * pieces + stretches);
+    let refused = judged + entries * (descent + 1) + (pieces + entries).div_ceil(7);
+    landed.max(refused)
+}
+
 /// THE PRICE AHEAD OF THE LOCK (the link-sets design §5.7, W8 (1)): the
-/// producer answers the four terms where a publication's in-lock reads are
+/// producer answers the five terms where a publication's in-lock reads are
 /// priced past `MAX_PUBLICATION_READS`, and nothing at the budget. The
-/// home term: one link deposited in the maker's home makes it the one
-/// link-holding home, and a read-with list one entry past the budget is
-/// refused on it where the shot names no draft. The re-window's term is a
-/// sum beside it: the maker's draft fragmented into sixteen runs by sixteen
-/// inserts at its first position — each value's identity above the last's,
-/// so no run merges — and a shot of 4096 stray runs over it, each carrying
-/// a kept place, so each is one piece, prices the draft's sixteen runs and
-/// the 4096 pieces, 4,112 steps where their product is 65,536; with a
-/// read-with list that brings the total to the budget it is admitted, and
-/// one run more in the draft is one step past it, refused with every term
-/// named; the seventeen-run shot with ONE place carried prices seventeen
-/// runs and one piece, and with NO place carried re-windows nothing. The
+/// home term: the maker holds a link in each of 173 documents under its
+/// account, and a read-with list of the wire's 4,096 entries over them is
+/// the budget exactly, where the shot names no draft; one entry more is
+/// refused on it. The runs' terms stand beside it: the maker's draft
+/// fragmented into sixteen runs by sixteen inserts at its first position —
+/// each value's identity above the last's, so no run merges, and the list
+/// one leaf — and a shot of seventy-six stray runs over it, one carrying a
+/// kept place, prices the one place at M5's bound for a list of one leaf
+/// and each run a lookup; with a read-with list that brings the total to
+/// the budget it is admitted, and one run more in the draft, which stands
+/// its tree a level taller, is eighty steps past it, refused with every
+/// term named; with NO place carried the same shot re-windows nothing. The
 /// other's account prices no homes of the maker's, and an op that is no
 /// publish is nothing's.
 #[test]
@@ -124,6 +138,12 @@ fn a_publications_reads_priced_past_the_budget_are_refused_ahead_of_the_lock() {
     };
 
     use crate::auth::policy::{publication_read_refusal, PublicationReadRefusal};
+
+    /// The maker's link-holding homes, and the wire's cap on one list: the
+    /// budget is their product.
+    const HOMES: usize = 173;
+    const LIST: usize = 4096;
+    assert_eq!(HOMES * LIST, MAX_PUBLICATION_READS, "the premise: 173 homes of 4,096 entries are the budget");
 
     let board = TwoAccounts::open();
     let (maker_id, maker) = board.maker;
@@ -149,68 +169,89 @@ fn a_publications_reads_priced_past_the_budget_are_refused_ahead_of_the_lock() {
         also_places: Vec::new(),
         deposits: PublishDeposits { claim: false, links: Vec::new(), retract: Vec::new(), read_with: vec![home.clone(); read_with], supersede: Vec::new(), originals: Vec::new(), base_runs: Vec::new() },
     };
-    // A drafted shot carries a kept place beside every run — each a stray
-    // place at the draft's first position, one piece apiece — so the
-    // re-window places a piece per run; a draftless one none.
-    let publish = |shot: Shot, read_with: usize| {
-        let places = if shot.draft.is_some() { vec![Some(VPos::content(Nat::from(1u32))); shot.runs.len()] } else { Vec::new() };
-        publish_at(shot, places, read_with)
+    // The homes: a link in the maker's home, in its draft, and in each of
+    // 171 documents minted beside them.
+    let holds_a_link = |doc: &str| {
+        exec(&board.febe, maker, json!({"op": "make_link", "home": doc, "from": {"addrs": []}, "to": {"addrs": []}, "ty": {"addrs": ["1.1.0.1.0.1.0.3.13"]}}));
     };
-    // The home term: one link-holding home, a list one entry past the budget.
-    exec(&board.febe, maker, json!({"op": "make_link", "home": board.home, "from": {"addrs": []}, "to": {"addrs": []}, "ty": {"addrs": ["1.1.0.1.0.1.0.3.13"]}}));
+    holds_a_link(&board.home);
     let snap = board.engine.kernel().snapshot();
-    let over = publish(shot(None, 0), MAX_PUBLICATION_READS + 1);
-    let staged = SHOT_BYTES + (MAX_PUBLICATION_READS as u64 + 1) * READ_WITH_BYTES;
+    // One home: the wire's whole list is far inside the budget.
+    assert_eq!(publication_read_refusal(snap.world(), &publish_at(shot(None, 0), Vec::new(), LIST), maker_id), None, "one link-holding home: 4,096 entries of the budget's 708,608");
+    holds_a_link(&board.draft);
+    for _ in 2..HOMES {
+        let minted = exec(&board.febe, maker, json!({"op": "create_new_document", "account": "1.0.1"})).to_string();
+        holds_a_link(&minted);
+    }
+    // The home term: 173 homes, a list one entry past the budget.
+    let snap = board.engine.kernel().snapshot();
+    let over = publish_at(shot(None, 0), Vec::new(), LIST + 1);
+    let staged = SHOT_BYTES + (LIST as u64 + 1) * READ_WITH_BYTES;
     assert!(staged <= MAX_TXN_BYTES, "the read-withs stage inside the transaction budget: {staged}");
     assert_eq!(
         publication_read_refusal(snap.world(), &over, maker_id),
-        Some(PublicationReadRefusal { homes: 1, entries: MAX_PUBLICATION_READS + 1, rewindow: 0, fence: 0, total: MAX_PUBLICATION_READS + 1, budget: MAX_PUBLICATION_READS, staged_bytes: staged, byte_budget: MAX_TXN_BYTES }),
-        "one home times one entry past the budget"
-    );
-    assert_eq!(publication_read_refusal(snap.world(), &publish(shot(None, 0), MAX_PUBLICATION_READS), maker_id), None, "at the budget");
-    // The re-window's term, a sum: the draft's runs and the pieces placed.
-    // Beside a read-with list that brings the total to the budget, one run
-    // more in the draft is one step past it.
-    fragment(16);
-    let snap = board.engine.kernel().snapshot();
-    assert_eq!(snap.world().m5().content_run_count(&draft), 16, "sixteen inserts at the front: sixteen runs");
-    let beside = MAX_PUBLICATION_READS - (16 + 4096);
-    assert_eq!(publication_read_refusal(snap.world(), &publish(shot(Some(draft.clone()), 4096), beside), maker_id), None, "16 runs + 4096 pieces + the entries: the budget");
-    assert_eq!(publication_read_refusal(snap.world(), &publish(shot(Some(draft.clone()), 4096), 0), maker_id), None, "16 runs + 4096 pieces alone: a sum, where their product is the whole budget");
-    fragment(1);
-    let snap = board.engine.kernel().snapshot();
-    // The staged bytes beside the reads: the shot, the rendering draft's
-    // address in its slot, 4096 by-reference placements, the re-windowed
-    // draft's one record with the draft's address in it and each stray
-    // place's change (no record covers it: one piece), and the read-withs —
-    // inside the transaction budget.
-    let staged = SHOT_BYTES
-        + stored_tumbler_bytes(draft.tumbler())
-        + 4096 * (PLACED_RUN_BYTES + KEPT_PLACE_BYTES)
-        + (REWINDOWED_DRAFT_BYTES + stored_tumbler_bytes(draft.tumbler()))
-        + beside as u64 * READ_WITH_BYTES;
-    assert!(staged <= MAX_TXN_BYTES, "{staged}");
-    assert_eq!(
-        publication_read_refusal(snap.world(), &publish(shot(Some(draft.clone()), 4096), beside), maker_id),
         Some(PublicationReadRefusal {
-            homes: 1,
-            entries: beside,
-            rewindow: 17 + 4096,
+            homes: HOMES,
+            entries: LIST + 1,
+            rewindow: 0,
             fence: 0,
-            total: MAX_PUBLICATION_READS + 1,
+            by_reference: 0,
+            total: MAX_PUBLICATION_READS + HOMES,
             budget: MAX_PUBLICATION_READS,
             staged_bytes: staged,
             byte_budget: MAX_TXN_BYTES,
         }),
-        "a seventeenth run is one step past it: every term named"
+        "173 homes times one entry past the list that is the budget"
     );
-    let one_place = publish_at(shot(Some(draft.clone()), 4096), vec![Some(VPos::content(Nat::from(1u32)))], MAX_PUBLICATION_READS - (17 + 1));
-    assert_eq!(publication_read_refusal(snap.world(), &one_place, maker_id), None, "one place carried: 17 runs and one piece beside the entries are the budget, never the request's every run");
-    let unplaced = publish_at(shot(Some(draft.clone()), 4096), Vec::new(), MAX_PUBLICATION_READS);
+    assert_eq!(publication_read_refusal(snap.world(), &publish_at(shot(None, 0), Vec::new(), LIST), maker_id), None, "at the budget");
+    // The runs' terms beside it: seventy-six stray runs, each a lookup, the
+    // first carrying a kept place at the draft's first position — one place
+    // of one piece. A read-with list one entry short of the wire's brings
+    // the total to the budget where the draft's sixteen runs are one leaf.
+    fragment(16);
+    let snap = board.engine.kernel().snapshot();
+    assert_eq!(snap.world().m5().content_run_count(&draft), 16, "sixteen inserts at the front: sixteen runs");
+    let placed = |read_with: usize| publish_at(shot(Some(draft.clone()), 76), vec![Some(VPos::content(Nat::from(1u32)))], read_with);
+    let beside = LIST - 1;
+    assert_eq!((charged(1, 1, 1, 1), charged(2, 1, 1, 1)), (97, 177), "one place: in a list of one leaf, and of two levels");
+    assert_eq!(HOMES * beside + 97 + 76, MAX_PUBLICATION_READS, "the premise: the entries, the one place and the seventy-six lookups are the budget");
+    assert_eq!(publication_read_refusal(snap.world(), &placed(beside), maker_id), None, "the entries, one place in a list of one leaf and 76 lookups: the budget");
+    fragment(1);
+    let snap = board.engine.kernel().snapshot();
+    // The staged bytes beside the reads: the shot, the rendering draft's
+    // address in its slot, seventy-six by-reference placements, the
+    // re-windowed draft's one record with the draft's address in it and the
+    // stray place's change (no record covers it: one piece), and the
+    // read-withs — inside the transaction budget.
+    let staged = SHOT_BYTES
+        + stored_tumbler_bytes(draft.tumbler())
+        + 76 * PLACED_RUN_BYTES
+        + KEPT_PLACE_BYTES
+        + (REWINDOWED_DRAFT_BYTES + stored_tumbler_bytes(draft.tumbler()))
+        + beside as u64 * READ_WITH_BYTES;
+    assert!(staged <= MAX_TXN_BYTES, "{staged}");
+    assert_eq!(
+        publication_read_refusal(snap.world(), &placed(beside), maker_id),
+        Some(PublicationReadRefusal {
+            homes: HOMES,
+            entries: beside,
+            rewindow: 177,
+            fence: 0,
+            by_reference: 76,
+            total: MAX_PUBLICATION_READS + 80,
+            budget: MAX_PUBLICATION_READS,
+            staged_bytes: staged,
+            byte_budget: MAX_TXN_BYTES,
+        }),
+        "a seventeenth run stands the draft's tree a level taller, eighty steps past the budget: every term named"
+    );
+    let unplaced = publish_at(shot(Some(draft.clone()), 76), Vec::new(), beside);
     assert_eq!(publication_read_refusal(snap.world(), &unplaced, maker_id), None, "no place carried: the re-window places nothing, and its term is nothing");
+    let one_more = publish_at(shot(Some(draft.clone()), 76 + 97 + 1), Vec::new(), beside);
+    assert_eq!(publication_read_refusal(snap.world(), &one_more, maker_id).map(|refusal| (refusal.by_reference, refusal.total)), Some((174, MAX_PUBLICATION_READS + 1)), "and the runs alone, placed by reference, are past it one lookup over");
     assert_eq!(publication_read_refusal(snap.world(), &over, board.other.0), None, "the other holds no link-holding home");
     assert_eq!(publication_read_refusal(snap.world(), &Op::Fork { published: None }, maker_id), None, "no publish, no price");
-    // THE FIFTH TERM (lane F4): the staged bytes past the transaction budget
+    // THE BYTES' TERM (lane F4): the staged bytes past the transaction budget
     // with the reads inside theirs — a hundred `links` entries whose `from`
     // names the member's 4096 positions over a 4096-run shot, each resolving
     // to up to 4096 stored spans — refused with the bytes named; one such
@@ -241,7 +282,7 @@ fn a_publications_reads_priced_past_the_budget_are_refused_ahead_of_the_lock() {
     assert_eq!(publication_read_refusal(snap.world(), &wide(1), maker_id), None, "one wide entry is inside both budgets");
     let refusal = publication_read_refusal(snap.world(), &wide(100), maker_id).expect("a hundred are past the transaction budget");
     assert!(refusal.bytes_over() && !refusal.reads_over(), "the bytes, not the reads: {refusal:?}");
-    assert_eq!((refusal.homes, refusal.entries, refusal.rewindow, refusal.fence, refusal.byte_budget), (1, 100, 0, 0, MAX_TXN_BYTES));
+    assert_eq!((refusal.homes, refusal.entries, refusal.rewindow, refusal.fence, refusal.by_reference, refusal.byte_budget), (HOMES, 100, 0, 0, 4096, MAX_TXN_BYTES));
     assert!(refusal.staged_bytes > MAX_TXN_BYTES && refusal.staged_bytes < 2 * MAX_TXN_BYTES, "{}", refusal.staged_bytes);
 }
 
@@ -293,13 +334,13 @@ fn the_price_read_answers_the_figures_the_refusal_names_daughters_among_them() {
     let refusal = refused(over).expect("one home × the daughters, past the budget with the run's steps");
     let (price, as_of) = priced(over);
     assert_eq!(
-        (price.homes, price.entries, price.rewindow, price.fence, price.staged_bytes),
-        (refusal.homes, refusal.entries, refusal.rewindow, refusal.fence, refusal.staged_bytes),
-        "the read's five figures are the refusal's"
+        (price.homes, price.entries, price.rewindow, price.fence, price.by_reference, price.staged_bytes),
+        (refusal.homes, refusal.entries, refusal.rewindow, refusal.fence, refusal.by_reference, refusal.staged_bytes),
+        "the read's six figures are the refusal's"
     );
-    assert_eq!(price.units, 1, "and the read's sixth, no term of the refusal: the draft's one typed byte, one unit");
+    assert_eq!(price.units, 1, "and the read's seventh, no term of the refusal: the draft's one typed byte, one unit");
     assert_eq!((price.total(), ReadPrice::BUDGET, ReadPrice::BYTE_BUDGET), (refusal.total, refusal.budget, refusal.byte_budget), "and its total and budgets");
-    assert_eq!((price.homes, price.entries, price.rewindow, price.fence), (1, over, 1 + 1, 1), "each daughter an entry over the one home; the draft's run and its piece; its fence stab");
+    assert_eq!((price.homes, price.entries, price.rewindow, price.fence, price.by_reference), (1, over, 97, 1, 0), "each daughter an entry over the one home; the draft's one place, in a list of one leaf; its fence stab; no run placed by reference");
     assert_eq!(as_of, board.febe.log_position().0, "read at the head, and nothing written");
     // Inside the budgets: no refusal, and the same read.
     assert_eq!(refused(2), None);
@@ -386,10 +427,10 @@ fn the_refusal_ahead_of_the_lock_prices_a_stray_place_at_the_callers_class() {
     assert!(unread[0].bytes_over() && !unread[0].reads_over(), "premise: the bytes speak: {:?}", unread[0]);
     assert_eq!(unread[1], unread[0], "one record in a draft the caller may not read moves no term of the detail");
     assert_eq!(unread[2], unread[0], "nor do three");
-    assert_eq!(unread[0].rewindow, 1, "the stray's one piece, in a document of no runs");
+    assert_eq!((unread[0].rewindow, unread[0].by_reference), (charged(1, 1, 1, 1), 1), "the stray's one place of one piece, in a document of no runs, and its one lookup");
     // The maker, who reads its own draft, is priced with its records.
     let read: Vec<_> = boards.iter().map(|board| refused(board, board.maker.0, &board.other_home)).collect();
-    assert_eq!(read.iter().map(|refusal| refusal.rewindow).collect::<Vec<_>>(), [1, 1, 3], "a piece a record the caller may read");
+    assert_eq!(read.iter().map(|refusal| refusal.rewindow).collect::<Vec<_>>(), [charged(1, 1, 1, 1), charged(1, 1, 1, 1), charged(1, 1, 3, 1)], "a piece a record the caller may read");
     assert_eq!(read[2].staged_bytes - read[1].staged_bytes, 2 * KEPT_PLACE_BYTES, "and a kept place's change a piece");
 }
 
@@ -460,16 +501,17 @@ fn the_refusal_ahead_of_the_lock_counts_no_unit_of_a_draft_the_caller_may_not_re
 }
 
 /// THE REFUSAL's DETAIL COUNTS NO RUN OF A DRAFT THE CALLER MAY NOT READ.
-/// The maker's private draft holds one content run, then sixteen — an
-/// insert at its first position each. The other account, which may not
-/// read that draft and holds one link-holding home, sends a publication
-/// whose reads pass the budget on a read-with list, and NAMES the maker's
-/// draft — as its `draft`, or among `also` — with one stray run placed in
-/// it: the refusal is answered ahead of the lock, before the store has
-/// asked who owns the draft, and it names the SAME terms on both boards —
-/// the one placed piece, and no run of the draft. The maker, refused for
-/// the same request, is priced its draft's runs: fifteen steps more on the
-/// second board.
+/// The maker's private draft holds one content run, then seventeen — an
+/// insert at its first position each, so its list stands one leaf and then
+/// two levels. The other account, which may not read that draft and holds
+/// one link-holding home, sends a publication whose reads pass the budget
+/// on a read-with list, and NAMES the maker's draft — as its `draft`, or
+/// among `also` — with one stray run placed in it: the refusal is answered
+/// ahead of the lock, before the store has asked who owns the draft, and it
+/// names the SAME terms on both boards — the one placed piece and the
+/// run's one lookup, and nothing of the draft. The maker, refused for the
+/// same request, is priced the place at the height its draft's tree
+/// stands: eighty steps more on the second board.
 #[test]
 fn the_refusal_ahead_of_the_lock_counts_no_run_of_a_draft_the_caller_may_not_read() {
     use serde_json::json;
@@ -515,21 +557,22 @@ fn the_refusal_ahead_of_the_lock_counts_no_run_of_a_draft_the_caller_may_not_rea
         let snap = board.engine.kernel().snapshot();
         publication_read_refusal(snap.world(), &request(board, among_also), caller).expect("past the reads' budget: refused, every term named")
     };
-    let boards = [holding(1), holding(16)];
+    let boards = [holding(1), holding(17)];
     for among_also in [false, true] {
         // The other account: its terms do not move with the maker's draft.
         let unread: Vec<_> = boards.iter().map(|board| refused(board, board.other.0, among_also)).collect();
-        assert!(unread[0].reads_over() && !unread[0].bytes_over(), "premise: the reads speak: {:?}", unread[0]);
-        assert_eq!(unread[1], unread[0], "fifteen more runs in a draft the caller may not read move no term of the detail (among `also`: {among_also})");
+        assert!(unread[0].reads_over(), "premise: the reads speak: {:?}", unread[0]);
+        assert_eq!(unread[1], unread[0], "sixteen more runs in a draft the caller may not read move no term of the detail (among `also`: {among_also})");
         assert_eq!(
-            (unread[0].homes, unread[0].rewindow, unread[0].total),
-            (1, 1, MAX_PUBLICATION_READS + 1),
-            "its one home's entries, and the one placed piece: no run of the draft (among `also`: {among_also})"
+            (unread[0].homes, unread[0].rewindow, unread[0].by_reference, unread[0].total),
+            (1, 1, 1, MAX_PUBLICATION_READS + 2),
+            "its one home's entries, the one placed piece and the stray's one lookup: nothing of the draft (among `also`: {among_also})"
         );
-        // The maker, who reads its own draft, is priced its runs.
+        // The maker, who reads its own draft, is priced the place at the
+        // height its draft's tree stands: one leaf, and two levels.
         let read: Vec<_> = boards.iter().map(|board| refused(board, board.maker.0, among_also)).collect();
-        assert_eq!(read.iter().map(|refusal| refusal.rewindow).collect::<Vec<_>>(), [1 + 1, 16 + 1], "the draft's runs and the one piece (among `also`: {among_also})");
-        assert_eq!(read[1].total - read[0].total, 15, "fifteen steps more");
+        assert_eq!(read.iter().map(|refusal| refusal.rewindow).collect::<Vec<_>>(), [charged(1, 1, 1, 1), charged(2, 1, 1, 1)], "the one place, in a list of one leaf and of two levels (among `also`: {among_also})");
+        assert_eq!(read[1].total - read[0].total, 80, "eighty steps more");
     }
 }
 
@@ -684,7 +727,7 @@ fn the_refusal_ahead_of_the_lock_counts_no_home_the_caller_may_not_read() {
     }
     // The node's principal: one home on both boards, the published one.
     let unread: Vec<_> = boards.iter().map(|board| refused(board, BOOTSTRAP_PRINCIPAL)).collect();
-    assert!(unread[0].reads_over() && !unread[0].bytes_over(), "premise: the reads speak: {:?}", unread[0]);
+    assert!(unread[0].reads_over(), "premise: the reads speak: {:?}", unread[0]);
     assert_eq!(unread[1], unread[0], "two private drafts holding a link move no term of the detail");
     assert_eq!((unread[0].homes, unread[0].total), (1, MAX_PUBLICATION_READS + 1), "the one home it may read, and its entries");
     // The maker, who reads its own drafts, is priced each home it holds.

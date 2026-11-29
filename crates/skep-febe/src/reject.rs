@@ -767,7 +767,9 @@ impl RejectCode {
     /// corruption), `TxnOverBudget` (M2's per-transaction byte budget — no
     /// retry shrinks a transaction; the client splits it) and
     /// `PublicationOverBudget` beside it (the daemon's budget on a
-    /// publication's in-lock reads — the same board prices the same request
+    /// publication's in-lock reads — its homes' entries, its re-window's
+    /// steps, its fence's stabs and its runs placed by reference — and on
+    /// the bytes it would stage: the same board prices the same request
     /// the same; the client narrows it), `TxnUnencodable`
     /// (a record M2 could not frame, its serializer refusing it or the frame
     /// cap — the same request re-presented stages the same record), the

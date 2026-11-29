@@ -525,10 +525,10 @@ fn fixture(name: &str) -> Response {
             as_of: Seq(9),
         },
         "universal_grants_empty" => Response::UniversalGrants { rows: Vec::new(), as_of: Seq(9) },
-        // The price of a publication: the six figures, a member each, the
+        // The price of a publication: the seven figures, a member each, the
         // four budgets beside them.
         "publish_cost" => Response::PublishCost {
-            price: skep_links::ReadPrice { homes: 3, entries: 4, rewindow: 5_780, fence: 1_613, staged_bytes: 2_471_033, units: 1_613 },
+            price: skep_links::ReadPrice { homes: 3, entries: 4, rewindow: 255_127, fence: 1_613, by_reference: 2_554, staged_bytes: 2_471_033, units: 1_613 },
             as_of: Seq(9),
         },
         "rejected" => Response::Rejected(Rejection {
@@ -1486,16 +1486,17 @@ fn doc_states_the_stray_places_and_their_refusal() {
     assert!(codes.contains("that no correspondence record the caller may read names whole as its to-span, wherever homed"), "§Rejection codes states the widened read");
 }
 
-/// THE STAGED BYTES, THE PRICE's FIFTH TERM (the link-sets design §5.6, M6;
-/// lane F4): §The publish shot and head-float's budget paragraph states the
-/// term, its table, the transaction budget it is held to and why the body
-/// cap alone does not hold it; §Rejection codes' entry carries the second
-/// cause and the figure.
+/// THE STAGED BYTES, THE PRICE's TERM BESIDE ITS READS (the link-sets design
+/// §5.6, M6; lane F4): §The publish shot and head-float's budget paragraph
+/// states the term, its table, the transaction budget it is held to and why
+/// the body cap alone does not hold it; §Rejection codes' entry carries the
+/// second cause and the figure.
 #[test]
 fn doc_states_the_staged_bytes_term_of_the_publication_price() {
     let shot = prose("\n### The publish shot and head-float", &["\n### Credential refusals"]);
     for fact in [
-        "AND THE STAGED BYTES, the price's fifth term".to_string(),
+        "AND THE STAGED BYTES, beside the reads".to_string(),
+        "every run of the request at the bytes of the addresses it is journaled with".to_string(),
         "priced from the worst-case table off the request".to_string(),
         format!("against the kernel's transaction budget, `MAX_TXN_BYTES` = {} (64 MiB)", skep_links::ReadPrice::BYTE_BUDGET),
         "so the kernel's own `txn_over_budget` is met only by a bug or a race".to_string(),
@@ -1720,9 +1721,10 @@ fn doc_states_the_cap_on_a_run_list_and_each_write_it_refuses() {
 }
 
 /// THE PRICE's CLASS, FOR WHAT IT READS OF A NAMED DRAFT AND OF AN ORIGINAL:
-/// the budget paragraph states that a re-windowed draft's run count is
-/// counted only where the caller may read that draft — one it may not read
-/// adding its placed pieces and no run — that a link-holding home is
+/// the budget paragraph states that the height of a re-windowed draft's
+/// tree is read only where the caller may read that draft — one it may not
+/// read adding its placed pieces and nothing of its own — that a
+/// link-holding home is
 /// counted only where the caller may read it, with what that comes to for
 /// a principal seated at an account and for the node's own, and that the
 /// bytes price an
@@ -1732,11 +1734,11 @@ fn doc_states_the_cap_on_a_run_list_and_each_write_it_refuses() {
 /// The daemon's answers are pinned in `publication_reads.rs`; this pins
 /// that the contract says so.
 #[test]
-fn doc_states_a_drafts_run_count_and_an_originals_type_are_priced_at_the_callers_class() {
+fn doc_states_a_drafts_tree_height_and_an_originals_type_are_priced_at_the_callers_class() {
     let shot = prose("\n### The publish shot and head-float", &["\n### Credential refusals"]);
     for fact in [
-        "its content run count and the pieces its lists place, summed",
-        "a draft's run count and the height of its tree are read only where the caller may read that draft",
+        "`L` the height of the draft's run-list's tree and one",
+        "the height of a draft's tree is read only where the caller may read that draft",
         "a draft the caller may not read adding the pieces placed in it and nothing of its own, whatever it holds",
         "a link-holding home is counted only where the caller may read it",
         "a home the caller may not read counting nothing, whatever it holds",
@@ -1828,7 +1830,8 @@ fn doc_states_the_stretch_list_its_signed_row_and_the_terms_a_member_serves() {
         "the board stores NO SPAN OF A MEMBER's PROVENANCE",
         "A `stage`, a `version` and a fork likewise append none",
         "a member-position end to the I-spans the shot's own runs hold at those positions as the commit placed them",
-        "its placing record carrying a run's bytes per run the request places and one entry per stretch of `stretches`",
+        "its placing record carrying a run's bytes per run the request places, a run placed by reference at its own start and width as the request spells them",
+        "and one entry per stretch of `stretches`, so a shot that names its change is priced at the runs of the change",
     ] {
         assert!(shot.contains(fact), "§The publish shot and head-float says {fact:?}");
     }
@@ -1854,7 +1857,7 @@ fn doc_states_the_stretch_list_its_signed_row_and_the_terms_a_member_serves() {
 /// nothing; a guest is priced with no
 /// homes; the class the price is taken at, which counts no record of a
 /// document the caller may not read; and the rule a client admits a request
-/// by. The entry: the five figures the refusal names with what each counts,
+/// by. The entry: the six figures the refusal names with what each counts,
 /// the two budgets they are held to, the units of the re-insert with the
 /// two budgets the store holds it to, and that the read never answers
 /// either refusal. The entry's example is a price a client admits by that
@@ -1886,8 +1889,8 @@ fn doc_states_the_price_read_whose_figures_it_answers_and_how_a_client_admits() 
         "The price is taken at your own read rights, the ones a `publish` of the same members would be committed at",
         "a record homed in a document you may not read counts for nothing, in any figure",
         "nothing of a shot past `position_budget` is read at all",
-        "`homes`, `entries`, `rewindow`, `fence`, `staged_bytes`, `units`, the budgets `read_budget`, `byte_budget`, `unit_budget` and `position_budget`, and `as_of`",
-        "A client admits a request where `homes × entries + rewindow + fence` is at most `read_budget` and `staged_bytes` at most `byte_budget`, `units` at most `unit_budget` and the distinct positions its draft-native runs name — which it counts itself — at most `position_budget`",
+        "`homes`, `entries`, `rewindow`, `fence`, `by_reference`, `staged_bytes`, `units`, the budgets `read_budget`, `byte_budget`, `unit_budget` and `position_budget`, and `as_of`",
+        "A client admits a request where `homes × entries + rewindow + fence + by_reference` is at most `read_budget` and `staged_bytes` at most `byte_budget`, `units` at most `unit_budget` and the distinct positions its draft-native runs name — which it counts itself — at most `position_budget`",
         "keeps no copy of any of the four budgets",
     ] {
         assert!(row.contains(fact), "the publish_cost row says {fact:?}: {row}");
@@ -1896,10 +1899,12 @@ fn doc_states_the_price_read_whose_figures_it_answers_and_how_a_client_admits() 
     for fact in [
         "`homes`, your link-holding homes",
         "`entries`, the `links`, `originals`, `read_with` and `supersede` entries, summed",
-        "`rewindow`, per draft the commit re-windows the lesser of the walk of its content runs and the pieces its lists place and of what the commit reads at its places",
+        "The six figures of the price a `publish` is refused `publication_over_budget` on",
+        "`rewindow`, per draft the commit re-windows a bound on what the commit reads at its places",
         "`fence`, one per re-inserted run",
+        "`by_reference`, one per run placed by reference, each run the shot does not re-insert",
         "`staged_bytes`, the bytes the commit would stage",
-        "`read_budget`, which `homes × entries + rewindow + fence` is held to",
+        "`read_budget`, which `homes × entries + rewindow + fence + by_reference` is held to",
         "`byte_budget`, which `staged_bytes` is",
         "`units`, the units the shot's draft-native runs would be staged as — an atom, or a whole run of single bytes, two records each",
         "`unit_budget`, which `units` is held to",
@@ -1922,15 +1927,15 @@ fn doc_states_the_price_read_whose_figures_it_answers_and_how_a_client_admits() 
         (skep_arrangement::MAX_REINSERTED_UNITS as u64, skep_arrangement::MAX_REINSERTED_VALUES as u64),
         "and the two the store holds a re-insert to are M5's own"
     );
-    let reads = figure("homes") * figure("entries") + figure("rewindow") + figure("fence");
+    let reads = figure("homes") * figure("entries") + figure("rewindow") + figure("fence") + figure("by_reference");
     assert!(reads <= figure("read_budget") && figure("staged_bytes") <= figure("byte_budget"), "the example is a price a client admits: {reads} reads");
     assert!(figure("units") <= figure("unit_budget"), "its units among them");
     assert_eq!(figure("units"), figure("fence"), "the example's units: a unit a re-inserted run");
     let shot = prose("\n### The publish shot and head-float", &["\n### Credential refusals"]);
-    assert_eq!((figure("rewindow"), figure("fence")), (4_167 + 1_613, 1_613), "the example's re-window and fence are the budget paragraph's worked figure");
+    assert_eq!((figure("rewindow"), figure("fence"), figure("by_reference")), (255_127, 1_613, 4_167 - 1_613), "the example's re-window and fence are the budget paragraph's worked figure, the draft's other runs placed by reference");
     for fact in [
-        "1,613 placed pieces in a draft of 4,167 runs, at 5,780 steps and 1,613 fence stabs",
-        "`publish_cost` (§Arrangement) answers a request's five figures and the two budgets, by the function this refusal reads, to a client that asks before it sends",
+        "1,613 placed pieces in a draft of 4,167 runs, at 255,127 steps and 1,613 fence stabs",
+        "`publish_cost` (§Arrangement) answers a request's six figures and the two budgets, by the function this refusal reads, to a client that asks before it sends",
         "the units its re-insert comes to and the two budgets the store holds that to",
     ] {
         assert!(shot.contains(fact), "§The publish shot and head-float says {fact:?}");
@@ -3368,7 +3373,7 @@ fn doc_states_the_writes_member_and_the_health_examples_keys_are_the_daemons_in_
 /// frame's `id` waits at the serialization lock and is answered the
 /// acknowledgment from the memo, a refusal judged afresh, the `500` the one
 /// gap; §The publish shot and head-float states the in-lock reads' budget
-/// — the four terms, the re-window's counting the pieces its lists place,
+/// — the five terms, the re-window's a bound on what the commit reads,
 /// the constant, the refusal ahead of the permit and the locks, its table
 /// row — and the position-fenced read, the ordinals'
 /// pin across commits and the frontier's galloping probe; and §Rejection
@@ -3400,16 +3405,29 @@ fn doc_states_the_received_frame_the_pending_frame_the_reads_budget_and_the_fenc
         "**The in-lock reads' budget**".to_string(),
         "PRICED BEFORE THE LOCK IS TAKEN".to_string(),
         "the caller's link-holding home count × (`links` entries + `originals` entries + `read_with` entries + `supersede` entries), plus, per draft the commit re-windows".to_string(),
-        "THE LESSER OF TWO FIGURES of that draft".to_string(),
-        "its content run count and the pieces its lists place, summed".to_string(),
-        "a place that cuts a run of the draft adds nothing".to_string(),
-        "the check descends to each kept place and reads no run between two".to_string(),
-        "bounded at `entries × (14 × levels + 183) + 12 × levels + 162 + 8 × pieces`".to_string(),
-        "a few places in a long draft are priced at the places, whatever the draft holds and with no step for a run no place reaches".to_string(),
-        "one typed word — one placed run — in a draft of any length, at its place: 2 steps in a draft of one run, 431 in a draft of 4,096 runs and 457 in one of 65,536".to_string(),
-        "plus one per re-inserted run, against".to_string(),
+        "the shot's lookup of each run placed by reference, that every address it names holds a value".to_string(),
+        "A BOUND ON WHAT THE COMMIT READS AT ITS PLACES, whatever the draft holds and wherever the places fall".to_string(),
+        "The check descends to each kept place that stands apart from the one before it and steps along the list to one that opens where the one before it ends, reading no run between two".to_string(),
+        "the commit that lands takes at most `4 × E + 7 × P + ⌈P ÷ 7⌉ + A × (2 × L + 15) + 2 × ((A − 1) × (4 × L + 46) + 5 × L + 63)` steps".to_string(),
+        "`2 × 17 × (A + 1)` for the last term where the draft's list is one leaf".to_string(),
+        "the commit that refuses, a place having moved, `E × (2 × L + 18) + 3 × P + ⌈(P + E) ÷ 7⌉` for its check alone, every place found by a descent; the term is the greater".to_string(),
+        "the places are priced at the places, few or many, with no step for a run no place reaches, and the charge is within four times what the commit takes in a draft past one leaf".to_string(),
+        "one typed word — one placed run — in a draft of any length, at its place: 97 steps in a draft of one leaf, 189 in a draft of 4,096 runs and 201 in one of 65,536, their leaves full, twelve steps a level where a draft built by edits stands taller".to_string(),
+        "4,066 typed words, a place each, among the windows of a draft of 65,536 runs, 158 steps a word, its fence stab and a lookup a window".to_string(),
+        "a first publication placed run for run of a draft of up to 21,948 runs at five levels, 32 2/7 steps a run with its fence stab".to_string(),
+        "and of up to 23,397 at four levels, two steps fewer a run".to_string(),
+        "every run one request carries placed by reference, 65,536 lookups".to_string(),
+        "plus one per re-inserted run; plus one per run placed by reference — every run the shot does not re-insert, each looked up once at most".to_string(),
+        "the walk under a lookup, a step a stored piece of the words the run windows, is priced by no term".to_string(),
         "a run no list places costs the re-window nothing".to_string(),
-        format!("`MAX_PUBLICATION_READS` = {} (16 × `MAX_SLOT_SPANS`)", skep_links::MAX_PUBLICATION_READS),
+        format!("`MAX_PUBLICATION_READS` = {} (173 × `MAX_SLOT_SPANS`)", skep_links::MAX_PUBLICATION_READS),
+        "The budget is the 65536 reads were first held to, raised by what the re-window's term rose by when it became a bound".to_string(),
+        "with its fence stab 32 2/7 at five levels, the tallest a draft of 21,845 runs stands and what one typed in order does: 10.76 times, and sixteen times that is 172.2, so 173, the least that admits those runs still".to_string(),
+        format!("4096 entries over {} link-holding homes, 1024 over {}, 256 over {}", skep_links::MAX_PUBLICATION_READS / 4096, skep_links::MAX_PUBLICATION_READS / 1024, "2,768"),
+        "a run placed by reference at its own start and width as the request spells them, 104 bytes at eight components and some three kilobytes at the 256 an address may have".to_string(),
+        "the member's own address in its mint and in that record, a daughter's a component longer than a trunk member's, twelve bytes in each".to_string(),
+        "the commit resolves such an end no further than one span past a slot's budget before it refuses it `slot_too_large`".to_string(),
+        "`detail` naming the bound passed with its figures: the five read terms, their total and budget, or the bytes and the transaction budget".to_string(),
         "ahead of the write permit, both locks and every other refusal of a publication's".to_string(),
         "the budget is conservative by design".to_string(),
         "| `publication_over_budget` | permanent | — |".to_string(),
@@ -3422,7 +3440,20 @@ fn doc_states_the_received_frame_the_pending_frame_the_reads_budget_and_the_fenc
     ] {
         assert!(shot.contains(&fact), "§The publish shot and head-float says {fact:?}");
     }
-    assert_eq!(skep_links::MAX_PUBLICATION_READS, 16 * skep_links::MAX_SLOT_SPANS, "the constant as the document derives it");
+    assert_eq!(skep_links::MAX_PUBLICATION_READS, 173 * skep_links::MAX_SLOT_SPANS, "the constant as the document derives it");
+    assert_eq!(skep_links::MAX_PUBLICATION_READS / 256, 2_768);
+    // The figures the paragraph works: a first publication placed run for
+    // run, `2 × L + 22` steps and two sevenths a run with its fence stab at
+    // `L` levels, to the budget; and the typed words among a draft's windows.
+    let run_for_run = |levels: usize, runs: usize| (2 * levels + 22) * runs + (2 * runs).div_ceil(7);
+    assert!(run_for_run(5, 21_948) <= skep_links::MAX_PUBLICATION_READS && run_for_run(5, 21_949) > skep_links::MAX_PUBLICATION_READS, "21,948 runs are the most at five levels");
+    assert!(run_for_run(4, 23_397) <= skep_links::MAX_PUBLICATION_READS && run_for_run(4, 23_398) > skep_links::MAX_PUBLICATION_READS, "23,397 at four levels");
+    let typed = |words: usize| 158 * words + words.div_ceil(7) + 42 + words + (65_536 - words);
+    assert!(typed(4_066) <= skep_links::MAX_PUBLICATION_READS && typed(4_067) > skep_links::MAX_PUBLICATION_READS, "4,066 words are the most");
+    // Sixteen times the rise, rounded up: the least multiple of a slot's
+    // spans that admits the 21,845 runs the first budget was sized for.
+    assert_eq!((16 * run_for_run(5, 21_845)).div_ceil(3 * 21_845), 173, "sixteen times the rise, rounded up");
+    assert!(run_for_run(5, 21_845) <= skep_links::MAX_PUBLICATION_READS && run_for_run(5, 21_845) > 172 * skep_links::MAX_SLOT_SPANS, "173 is the least");
     let codes = prose("\n### Rejection codes", &["\n### The version-chain refusals"]);
     assert!(codes.contains("`publication_over_budget` (the reads the one commit makes"), "§Rejection codes carries the token");
     assert!(

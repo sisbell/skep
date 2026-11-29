@@ -129,9 +129,12 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   provenance relation gains a span a piece while the run-list holds
   adjacent pieces as one run. A publication stages it once for each draft
   it re-windows at its kept places, so a re-window costs a descent a place
-  and the pieces placed, and one record, however many places it has;
+  that stands apart from the one before it and the pieces placed, and
+  one record, however many places it has;
   `M5State::substitution_steps` bounds the check and the record's two
-  folds for a caller that prices them ahead of the work.
+  folds — and the check of a substitution that refuses — off the places
+  as a request states them and the height of the draft's tree, for a
+  caller that prices them ahead of the work.
 - **The publish shot** — `publish` appends the next member of a
   published document's version chain, born published, in ONE commit,
   from CLIENT-SUPPLIED I-address runs and never from any draft's

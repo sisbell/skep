@@ -843,10 +843,11 @@ fn changes_since(port: u16, token: &str, since: u64) -> Vec<Value> {
 }
 
 /// THE PRICE READ's ANSWER. A publication of a draft's three bytes with
-/// their kept place answers `publish_cost`: eleven members and the tag, each
+/// their kept place answers `publish_cost`: twelve members and the tag, each
 /// figure a JSON integer — the claimant's one link-holding home, its home
 /// page, where the claim ceremony left its credential links; no entry; the
-/// draft's one run and its one placed piece; one re-inserted run; the
+/// draft's one place, at the bound for a list of one leaf; one re-inserted
+/// run; no run placed by reference; the
 /// staged bytes from the table; the draft's three typed bytes as the one
 /// unit the commit would stage them as — beside the two budgets the refusal
 /// ahead of the lock holds the reads and the bytes to and the two the store
@@ -856,7 +857,7 @@ fn changes_since(port: u16, token: &str, since: u64) -> Vec<Value> {
 /// an `attest` is an unknown field; and a frame the codec refuses as a
 /// `publish` is refused the same.
 #[test]
-fn publish_cost_answers_the_six_figures_and_the_four_budgets_and_writes_nothing() {
+fn publish_cost_answers_the_seven_figures_and_the_four_budgets_and_writes_nothing() {
     use skep_links::{
         stored_tumbler_bytes, ReadPrice, CORRESPONDENCE_RECORD_BYTES, KEPT_PLACE_BYTES, PLACED_RUN_BYTES, REINSERTED_UNIT_BYTES, REWINDOWED_DRAFT_BYTES, SHOT_BYTES,
     };
@@ -873,7 +874,7 @@ fn publish_cost_answers_the_six_figures_and_the_four_budgets_and_writes_nothing(
     let keys: Vec<&str> = cost.as_object().expect("an object").keys().map(String::as_str).collect();
     assert_eq!(
         keys,
-        ["as_of", "byte_budget", "entries", "fence", "homes", "position_budget", "read_budget", "resp", "rewindow", "staged_bytes", "unit_budget", "units"],
+        ["as_of", "by_reference", "byte_budget", "entries", "fence", "homes", "position_budget", "read_budget", "resp", "rewindow", "staged_bytes", "unit_budget", "units"],
         "{v}"
     );
     // The draft's address rides the placing record's slot and the
@@ -886,8 +887,9 @@ fn publish_cost_answers_the_six_figures_and_the_four_budgets_and_writes_nothing(
             "resp": "publish_cost",
             "homes": 1,
             "entries": 0,
-            "rewindow": 1 + 1,
+            "rewindow": 97,
             "fence": 1,
+            "by_reference": 0,
             "staged_bytes": staged,
             "units": 1,
             "read_budget": ReadPrice::BUDGET,
@@ -896,8 +898,9 @@ fn publish_cost_answers_the_six_figures_and_the_four_budgets_and_writes_nothing(
             "position_budget": skep_arrangement::MAX_REINSERTED_VALUES,
             "as_of": before,
         }),
-        "the home page; the draft's one run and its one piece; one fence stab; the table's bytes; the three typed bytes one unit; the store's own two budgets"
+        "the home page; the draft's one place, in a list of one leaf; one fence stab; no run placed by reference; the table's bytes; the three typed bytes one unit; the store's own two budgets"
     );
+    assert_eq!(cost["read_budget"].as_u64(), Some(708_608), "the reads' budget, as the wire states it");
     assert_eq!((cost["unit_budget"].as_u64(), cost["position_budget"].as_u64()), (Some(1 << 17), Some(1 << 20)), "the two numbers, as the wire states them");
     assert_eq!(head(port), before, "a read moves no position");
     assert!(changes_since(port, &bare, before).is_empty(), "and leaves no row in the feed");
@@ -1062,10 +1065,11 @@ fn publish_cost_answers_the_units_the_publication_then_stages() {
 /// link of that draft with a rest is refused with the same detail, byte
 /// for byte, to the other account and to the principal seated at no
 /// account, whether the address holds no link, a link typed one span or a
-/// link typed three. Nor the draft's run count: a `publish` of the other
-/// account's past the reads' budget that names the draft and places a run
-/// in it is refused with the same detail while the draft holds one content
-/// run and once it holds sixteen.
+/// link typed three. Nor the draft's run count, nor how tall its list's
+/// tree stands: a `publish` of the other account's past the reads' budget
+/// that names the draft and places a run in it is refused with the same
+/// detail while the draft holds one content run and once it holds
+/// seventeen.
 #[test]
 fn publish_cost_and_the_refusal_count_no_record_homed_in_a_draft_the_caller_may_not_read() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -1095,11 +1099,11 @@ fn publish_cost_and_the_refusal_count_no_record_homed_in_a_draft_the_caller_may_
         let answers = priced(token);
         assert_eq!(answers[1], answers[0], "{reader}: one record in a draft it may not read moves no figure");
         assert_eq!(answers[2], answers[0], "{reader}: nor do three");
-        assert_eq!((answers[0][0], answers[0][2]), (0, 1), "{reader}: no home, and the stray's one piece in a document of no runs");
+        assert_eq!((answers[0][0], answers[0][2]), (0, 97), "{reader}: no home, and the stray's one place of one piece in a document of no runs");
     }
-    // The claimant reads its draft: a piece a record.
+    // The claimant reads its draft: a piece a record, in the one place.
     let mine = priced(Some(&bare));
-    assert_eq!(mine.iter().map(|answer| answer[2]).collect::<Vec<_>>(), [1, 1, 3], "the records the caller may read are its pieces");
+    assert_eq!(mine.iter().map(|answer| answer[2]).collect::<Vec<_>>(), [97, 97, 111], "the records the caller may read are its pieces: one, one and three, seven steps a piece");
     assert_eq!(mine[2][4] - mine[1][4], 2 * skep_links::KEPT_PLACE_BYTES, "and a kept place's change a piece");
     // The refusal ahead of the lock: the other account's own publication,
     // past the transaction budget on a hundred wide `links` entries over a
@@ -1185,18 +1189,19 @@ fn publish_cost_and_the_refusal_count_no_record_homed_in_a_draft_the_caller_may_
     assert_eq!(mine[2] - mine[1], 2 * type_span, "the claimant reads its draft: its link's three type spans against its one");
     assert_eq!(mine[0], staged(&theirs[0]), "and where no link stands, the one figure every caller is answered");
     assert_ne!(mine[1], mine[0], "which the link's one type span is not");
-    // NO RUN COUNT EITHER. The other account takes sixteen link-holding
-    // homes — sixteen drafts of its own, a link in each — and sends a
-    // `publish` that names the claimant's private draft as its `draft`, one
-    // stray run placed in it, beside a full `read_with` list: sixteen homes
-    // times 4,096 entries are the reads' budget exactly, so the one placed
-    // piece is past it and the refusal states the re-window's steps, ahead
-    // of the store's own judgment of who owns the draft. The claimant then
-    // fragments that draft from one content run into sixteen. The detail is
-    // the same, byte for byte, before and after: the one piece, and no run
-    // of a draft the caller may not read — where the claimant's own price of
-    // the same place grows by the fifteen runs.
-    for _ in 0..16 {
+    // NO RUN COUNT EITHER, NOR THE HEIGHT OF ITS TREE. The other account
+    // takes 173 link-holding homes — 173 drafts of its own, a link in each
+    // — and sends a `publish` that names the claimant's private draft as
+    // its `draft`, one stray run placed in it, beside a full `read_with`
+    // list: 173 homes times 4,096 entries are the reads' budget exactly, so
+    // the one placed piece and the run's one lookup are past it and the
+    // refusal states the re-window's steps, ahead of the store's own
+    // judgment of who owns the draft. The claimant then fragments that
+    // draft from one content run into seventeen, a second level of its
+    // list's tree. The detail is the same, byte for byte, before and after:
+    // the one piece, and nothing of a draft the caller may not read — where
+    // the claimant's own price of the same place grows by the level.
+    for _ in 0..173 {
         let home = acked_addr(&op(port, Some(&other), &create));
         expect_resp(&op(port, Some(&other), &format!(r#"{{"op":"make_link","home":"{home}","from":{{"addrs":["{home}"]}},"to":{{"addrs":[]}},"ty":{{"addrs":["{home}.0.3.6.1"]}}}}"#)), "ack_addr");
     }
@@ -1210,21 +1215,22 @@ fn publish_cost_and_the_refusal_count_no_record_homed_in_a_draft_the_caller_may_
     };
     let own_steps = || expect_resp(&op(port, Some(&bare), &placing("publish_cost", &p, &d, &strays[0].1, "")), "publish_cost")["rewindow"].as_u64();
     let (in_one_run, own_in_one_run) = (stepping(), own_steps());
-    for _ in 0..15 {
+    for _ in 0..16 {
         expect_resp(&op(port, Some(&bare), &format!(r#"{{"op":"insert","doc":"{d}","at":{{"subspace":"1","ordinal":"1"}},"values":["z"]}}"#)), "ack_addr");
     }
-    let (in_sixteen_runs, own_in_sixteen_runs) = (stepping(), own_steps());
-    assert_eq!((own_in_one_run, own_in_sixteen_runs), (Some(1 + 1), Some(16 + 1)), "premise: the draft's runs, as its owner is priced them beside the one piece");
+    let (in_seventeen_runs, own_in_seventeen_runs) = (stepping(), own_steps());
+    assert_eq!((own_in_one_run, own_in_seventeen_runs), (Some(97), Some(177)), "premise: the one place, as its owner is priced it in a list of one leaf and of two levels");
     let budget = skep_links::MAX_PUBLICATION_READS;
+    assert_eq!(173 * 4096, budget, "premise: 173 homes under one full list are the budget");
     assert_eq!(
         in_one_run,
         format!(
-            "{} in-lock reads priced over the budget of {budget}: 16 link-holding homes × 4096 links, originals, read-with and supersede entries + 1 re-window steps + 0 re-inserted runs; narrow the request",
-            budget + 1
+            "{} in-lock reads priced over the budget of {budget}: 173 link-holding homes × 4096 links, originals, read-with and supersede entries + 1 re-window steps + 0 re-inserted runs + 1 runs placed by reference; narrow the request",
+            budget + 2
         ),
-        "the one placed piece, and no run of the draft"
+        "the one placed piece and the run's one lookup, and nothing of the draft"
     );
-    assert_eq!(in_sixteen_runs, in_one_run, "fifteen more runs in a draft it may not read move no figure of the detail");
+    assert_eq!(in_seventeen_runs, in_one_run, "sixteen more runs in a draft it may not read move no figure of the detail");
     sd.shutdown();
 }
 
@@ -1232,14 +1238,14 @@ fn publish_cost_and_the_refusal_count_no_record_homed_in_a_draft_the_caller_may_
 /// counts the caller's link-holding homes, and the node's own principal is
 /// seated at the node, under which every account's documents lie. The
 /// claimant publishes editions holding a link each until the node's
-/// principal, which reads every published document, is priced seventeen
+/// principal, which reads every published document, is priced 174
 /// homes: enough that a `publish` of its own under one full `read_with`
 /// list passes the reads' budget, so the refusal ahead of the lock states
 /// its home count. Another account then takes sixteen private drafts, a
 /// link in each, none of which the node's principal may read. Its
 /// `publish_cost` answers the SAME `homes`, and its `publish` is refused
 /// with the SAME detail, byte for byte, before those drafts stand and
-/// after — seventeen homes, where that account's own price counts sixteen
+/// after — 174 homes, where that account's own price counts sixteen
 /// more. The claimant's own count does not move, and the guest, holding no
 /// account, is priced none.
 #[test]
@@ -1266,10 +1272,10 @@ fn publish_cost_and_the_refusal_count_no_home_the_caller_may_not_read() {
     let create = format!(r#"{{"op":"create_new_document","account":"{their_account}"}}"#);
     acked_addr(&op(port, Some(&other), &create));
     // Published homes holding a link, until the node's principal reads
-    // seventeen of them.
+    // 174 of them.
     let standing = homes(Some(&node));
     assert!(standing <= 17, "premise: a new board's published link-holding homes are few: {standing}");
-    for _ in standing..17 {
+    for _ in standing..174 {
         link_in(&signed, &published_edition(port, &signed));
     }
     let entries = vec![format!(r#""{e}""#); 4096].join(",");
@@ -1281,15 +1287,15 @@ fn publish_cost_and_the_refusal_count_no_home_the_caller_may_not_read() {
         rej["detail"].as_str().expect("the bound passed, with its figures").to_string()
     };
     let before = (homes(Some(&node)), refusal(), homes(Some(&bare)), homes(Some(&other)), homes(None));
-    assert_eq!((before.0, before.3, before.4), (17, 0, 0), "premise: the published homes the node's principal reads; the other account and the guest hold none");
+    assert_eq!((before.0, before.3, before.4), (174, 0, 0), "premise: the published homes the node's principal reads; the other account and the guest hold none");
     let budget = skep_links::MAX_PUBLICATION_READS;
     assert_eq!(
         before.1,
         format!(
-            "{} in-lock reads priced over the budget of {budget}: 17 link-holding homes × 4096 links, originals, read-with and supersede entries + 0 re-window steps + 0 re-inserted runs; narrow the request",
-            17 * 4096
+            "{} in-lock reads priced over the budget of {budget}: 174 link-holding homes × 4096 links, originals, read-with and supersede entries + 0 re-window steps + 0 re-inserted runs + 0 runs placed by reference; narrow the request",
+            174 * 4096
         ),
-        "seventeen homes under one full list are past the reads' budget"
+        "174 homes under one full list are past the reads' budget"
     );
     // Sixteen private drafts of the other account's, a link in each.
     let drafts: Vec<String> = (0..16).map(|_| acked_addr(&op(port, Some(&other), &create))).collect();
@@ -1416,13 +1422,21 @@ fn publish_cost_prices_a_change_by_its_runs_and_a_member_end_counts_the_changes_
     let fixed = |draft: &str| SHOT_BYTES + stored_tumbler(&first) + stored_tumbler(draft) + CORRESPONDENCE_RECORD_BYTES + REINSERTED_UNIT_BYTES + 1;
     let deposit = change_price - fixed(&by_change_draft) - PLACED_RUN_BYTES - STRETCH_BYTES;
     assert!(deposit > 0 && deposit < 4_096, "what is left is the one link's copy: {deposit}");
-    assert_eq!(whole_price, fixed(&whole_draft) + (count + 1) * PLACED_RUN_BYTES + deposit, "the whole form: every run of the arrangement");
-    assert_eq!(whole_price - change_price, count * PLACED_RUN_BYTES - STRETCH_BYTES);
+    // The whole form is priced once the change has landed, so its base is
+    // no longer the head and its member is minted the base's daughter: an
+    // address one component longer, twelve bytes in its mint and twelve in
+    // its placing record.
+    let daughter_bytes = 2 * (stored_tumbler(&daughter) - stored_tumbler(&member));
+    assert_eq!(daughter_bytes, 24);
+    assert_eq!(whole_price, fixed(&whole_draft) + (count + 1) * PLACED_RUN_BYTES + deposit + daughter_bytes, "the whole form: every run of the arrangement, and the daughter's longer address");
+    assert_eq!(whole_price - change_price, count * PLACED_RUN_BYTES - STRETCH_BYTES + daughter_bytes);
     // THE JOURNAL follows the change: the two commits differ by the base's
     // runs, a run's bytes each, and the change's commit journals no more
     // than its price and, beside it, its marker and its attestation — under
     // 8 KiB together. (The whole form lands here as a daughter of the base,
-    // whose longer address its own records carry and no term prices.)
+    // whose longer address its mint and its placing record carry and the
+    // price charges; the copy homed in it carries that address too, at the
+    // table's figure for a trunk member's.)
     let beside = change_journaled.checked_sub(change_price).expect("the price bounds no more than the commit journals with its marker and attestation");
     assert!(beside < 8 * 1024, "the marker and the attestation: {beside}");
     println!("a one-word change into {count} runs: priced {change_price} B, journaled {change_journaled} B; the whole form priced {whole_price} B, journaled {whole_journaled} B");
@@ -1432,17 +1446,22 @@ fn publish_cost_prices_a_change_by_its_runs_and_a_member_end_counts_the_changes_
     sd.shutdown();
 }
 
-/// ONE TYPED WORD IS PRICED AT ITS PLACE, WHATEVER ITS DRAFT HOLDS. Three
+/// TYPED WORDS ARE PRICED AT THEIR PLACES, WHATEVER THEIR DRAFT HOLDS. Three
 /// drafts hold one typed word among windows onto an edition's words: one
 /// run, 4,096 runs and 65,536. Each publishes its word into the edition's
 /// first member, 65,535 runs, by its change, the word's kept place beside
-/// it. THE PRICE READ answers the re-window of each: the walk of the
-/// one-run draft, two steps, and for the long drafts what the commit reads
-/// at the place — 431 and 457 steps, a level of the draft's tree apart —
-/// where the walk of their runs is 4,097 and 65,537 steps. So the longest
-/// draft's word is inside the reads' budget, which its walk alone passes,
-/// and its publication lands: the member one position longer than its
-/// base, the draft's word re-windowed onto the edition's identity.
+/// it. THE PRICE READ answers the re-window of each: a bound on what the
+/// commit reads at the place — 97 steps in the draft of one leaf, 189 and
+/// 201 in the long ones, a level of the draft's tree apart — and no step
+/// for a run of the draft. So the longest draft's word is far inside the
+/// reads' budget, and its publication lands: the member one position longer
+/// than its base, the draft's word re-windowed onto the edition's identity.
+/// MANY WORDS, each a place apart among the windows of a draft of 65,536
+/// runs, published whole: three hundred are priced at their three hundred
+/// places, 158 steps a word in a tree of four levels, their fence stabs
+/// and a lookup a window, and land; and so do 4,066, the most the reads'
+/// budget holds among so many windows, which the bound as it was first
+/// drawn — 247 steps a word — priced past it.
 #[test]
 fn a_typed_word_is_priced_at_its_place_whatever_its_draft_holds_and_its_publication_lands() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -1486,23 +1505,76 @@ fn a_typed_word_is_priced_at_its_place_whatever_its_draft_holds_and_its_publicat
         asked["op"] = json!("publish_cost");
         expect_resp(&op(port, Some(&bare), &asked.to_string()), "publish_cost").clone()
     };
+    let figure = |cost: &Value, member: &str| cost[member].as_u64().unwrap_or_else(|| panic!("{member}: {cost}"));
+    let reads = |cost: &Value| figure(cost, "homes") * figure(cost, "entries") + figure(cost, "rewindow") + figure(cost, "fence") + figure(cost, "by_reference");
     let mut terms = Vec::new();
     let mut last = None;
     for runs in [1u64, 4_096, longest] {
         let (d, place) = draft(runs);
         let frame = request(&d, place);
         let cost = priced(&frame);
-        assert_eq!((cost["homes"].as_u64().map(|homes| homes * cost["entries"].as_u64().unwrap_or(1)), cost["fence"].as_u64()), (Some(0), Some(1)), "{runs} runs: no entry, one fence stab: {cost}");
-        terms.push(cost["rewindow"].as_u64().expect("rewindow"));
+        assert_eq!((figure(&cost, "homes") * figure(&cost, "entries"), figure(&cost, "fence"), figure(&cost, "by_reference")), (0, 1, 0), "{runs} runs: no entry, one fence stab, no run placed by reference: {cost}");
+        terms.push(figure(&cost, "rewindow"));
         last = Some((d, place, frame, cost));
     }
-    assert_eq!(terms, [2, 431, 457], "the walk of the one-run draft; the place in a draft of 4,096 runs and in one of 65,536, a level of the tree apart");
+    assert_eq!(terms, [97, 189, 201], "the place in a draft of one leaf, in one of 4,096 runs and in one of 65,536, a level of the tree apart");
     let (d, place, frame, cost) = last.expect("the longest draft");
-    let reads = cost["rewindow"].as_u64().unwrap() + cost["fence"].as_u64().unwrap();
-    assert!(reads <= cost["read_budget"].as_u64().unwrap() && longest + 1 + 1 > cost["read_budget"].as_u64().unwrap(), "inside the reads' budget, which the walk of its 65,536 runs passes: {cost}");
+    let budget = figure(&cost, "read_budget");
+    assert_eq!((budget, reads(&cost)), (skep_links::MAX_PUBLICATION_READS as u64, 201 + 1), "inside the reads' budget, at its place: {cost}");
     let member = acked_addr(&op_with_publish_values(port, &signed, &frame.to_string(), &[b"w"]));
     assert_eq!(member, format!("{e}.2"));
     assert_eq!(content_extent(port, &signed, &member), longest, "the member: its base and the word");
     assert_eq!(origin_of(&image_runs(port, Some(&bare), &d, place, 1)[0].0), e, "the draft's word re-windowed onto the edition's identity");
+
+    // MANY TYPED WORDS: a draft of 65,536 runs holding `own` of them, a
+    // word after every stretch of windows, published whole — every run of
+    // it sent, a kept place beside each word.
+    let many = |own: u64| -> (String, Value, Vec<u64>) {
+        let d = draft_with(port, &bare, &"w".repeat(own as usize));
+        let between = (longest - own) / own;
+        let (mut runs, mut places, mut at_words) = (Vec::with_capacity(longest as usize), Vec::with_capacity(longest as usize), Vec::with_capacity(own as usize));
+        let mut windows = 0u64;
+        for word in 0..own {
+            let before = if word + 1 == own { longest - own - windows } else { between };
+            for k in windows..windows + before {
+                runs.push(window(k + 1));
+                places.push(Value::Null);
+            }
+            windows += before;
+            runs.push(run(&d, &format!("{d}.0.1.{}", word + 1), 1));
+            at_words.push(windows + word + 1);
+            places.push(json!({"subspace": "1", "ordinal": (windows + word + 1).to_string()}));
+        }
+        let arranged = format!(
+            r#"{{"op":"set_arrangement","doc":"{d}","changes":[{{"at":{{"subspace":"1","ordinal":"1"}},"width":"{own}","runs":[{}]}}],"as_of":{}}}"#,
+            runs.join(","),
+            head(port)
+        );
+        expect_resp(&op(port, Some(&bare), &arranged), "ack");
+        assert_eq!(content_extent(port, &bare, &d), longest, "the premise: a position a run");
+        let mut frame: Value = serde_json::from_str(&publish_frame(&e, Some((&first, longest - 1)), Some(&d), &runs)).expect("a frame");
+        frame["places"] = Value::Array(places);
+        (d, frame, at_words)
+    };
+    for own in [300u64, 4_066] {
+        let (d, frame, at_words) = many(own);
+        let cost = priced(&frame);
+        // A place a word, each apart from the one before it, in a tree of
+        // four levels; a fence stab a word; a lookup a window.
+        let at_the_places = 158 * own + own.div_ceil(7) + 42;
+        assert_eq!((figure(&cost, "rewindow"), figure(&cost, "fence"), figure(&cost, "by_reference")), (at_the_places, own, longest - own), "{own} words: {cost}");
+        assert!(reads(&cost) <= budget, "{own} words: inside the reads' budget: {cost}");
+        if own == 4_066 {
+            assert!(budget - reads(&cost) < 158, "the most the budget holds: one word more is past it: {cost}");
+            let as_first_drawn = own * (14 * 4 + 183) + 12 * 4 + 162 + 8 * own;
+            assert!(as_first_drawn + own + (longest - own) > budget, "the bound as it was first drawn priced them past the budget: {as_first_drawn}");
+        }
+        let words: Vec<&[u8]> = frame["runs"].as_array().expect("runs").iter().map(|run| if run["origin"] == d.as_str() { &b"w"[..] } else { &b"x"[..] }).collect();
+        let member = acked_addr(&op_with_publish_values(port, &signed, &frame.to_string(), &words));
+        assert_eq!(content_extent(port, &signed, &member), longest, "{own} words: the member is the draft's whole arrangement");
+        for at in [at_words[0], at_words[own as usize / 2], at_words[own as usize - 1]] {
+            assert_eq!(origin_of(&image_runs(port, Some(&bare), &d, at, 1)[0].0), e, "{own} words: the word at {at} re-windowed onto the edition's identity");
+        }
+    }
     sd.shutdown();
 }

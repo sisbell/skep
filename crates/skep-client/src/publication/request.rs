@@ -1420,7 +1420,7 @@ impl Lists {
     fn of(inputs: &Inputs, e: &Enumeration, panel: &Panel, switches: &Switches, records: &[Record], runs: &[Run]) -> Lists {
         let mut entries: Vec<Entry> = Vec::new();
         let mut unspellable: Vec<(Address, Unspellable)> = Vec::new();
-        let ctx = SpellContext { walk: RecordWalk::composed(inputs, records, e), runs, image: MemberImage::of(runs), held_back: e.held_back_words(), placeholders: e.placeholder_words() };
+        let ctx = SpellContext { walk: RecordWalk::composed(inputs, records, e), image: MemberImage::of(runs), held_back: e.held_back_words(), placeholders: e.placeholder_words() };
         let mut add = |candidate: usize, home: EntryHome| {
             let c = &e.candidates[candidate];
             let formatting = is_formatting(&c.value);
@@ -1493,27 +1493,28 @@ pub(crate) fn also_places_of(e: &Enumeration, runs: &[Run]) -> Vec<AlsoPlaces> {
 }
 
 /// What spelling an end needs.
-struct SpellContext<'a> {
+pub(super) struct SpellContext<'a> {
     /// The walk through the records — the enumeration's and the twin
     /// pre-check's — and the window parts taken by their counterpart, which
     /// reads a candidate's ends as the filter reads them.
-    walk: RecordWalk<'a>,
-    runs: &'a [Run],
-    /// The runs prepared once for every end's canonical spelling.
-    image: MemberImage<'a>,
+    pub(super) walk: RecordWalk<'a>,
+    /// The request's runs, prepared once for every end: what they hold of
+    /// a piece, whether they hold one whole, and an end's canonical
+    /// spelling over them.
+    pub(super) image: MemberImage<'a>,
     /// The words no answer publishes: every window part left out, answered
     /// publish-first or awaiting its answer.
-    held_back: Vec<ISpan>,
+    pub(super) held_back: Vec<ISpan>,
     /// The words kept behind a placeholder, which no formatting mark is
     /// spelled onto.
-    placeholders: Vec<ISpan>,
+    pub(super) placeholders: Vec<ISpan>,
 }
 
 impl SpellContext<'_> {
     /// Returns `span` less the words the end may not be spelled on: those
     /// no answer publishes, and for a formatting mark those behind a
     /// placeholder.
-    fn kept(&self, span: &ISpan, formatting: bool) -> Vec<ISpan> {
+    pub(super) fn kept(&self, span: &ISpan, formatting: bool) -> Vec<ISpan> {
         let mut cut = self.held_back.clone();
         if formatting {
             cut.extend(self.placeholders.iter().cloned());
@@ -1537,6 +1538,21 @@ impl SpellContext<'_> {
 /// over the pieces kept, or over the stored spans as written where every
 /// piece was cut.
 fn spell_end(slot: &[LinkSpan], via: &Via, ctx: &SpellContext<'_>, formatting: bool) -> Result<End, Unspellable> {
+    spell_end_stepped(slot, via, ctx, formatting, &mut |_| {})
+}
+
+/// Spells [`spell_end`], its reads of the shot's runs counted.
+///
+/// The runs are read through the image prepared once a request
+/// ([`SpellContext::image`]), never walked for a piece: `steps` is charged
+/// what the image's reads charge — for each piece on a named draft's own
+/// words a search for the piece and for each part of it the runs hold
+/// ([`MemberImage::held_pieces_stepped`]), and for each other piece of an
+/// end that holds new words one search ([`MemberImage::holds_stepped`]) —
+/// so an end costs a search a piece and a part, whatever the runs number,
+/// where a walk of the runs for every piece costs a step a run a piece and
+/// more. The plain form hands a count that compiles away.
+pub(super) fn spell_end_stepped(slot: &[LinkSpan], via: &Via, ctx: &SpellContext<'_>, formatting: bool, steps: &mut impl FnMut(u64)) -> Result<End, Unspellable> {
     if slot.is_empty() {
         return Ok(End::Addrs(Vec::new()));
     }
@@ -1559,25 +1575,16 @@ fn spell_end(slot: &[LinkSpan], via: &Via, ctx: &SpellContext<'_>, formatting: b
                     continue;
                 }
                 // The shot's runs of the piece's own chain hold the named
-                // draft's new words; the rest is left out and cut.
-                let native_runs: Vec<&Run> = ctx.runs.iter().filter(|r| r.chain() == p.chain).collect();
-                let mut cursor = p.first;
-                while cursor < p.reach() {
-                    match native_runs.iter().find(|r| r.i_start <= cursor && cursor < r.reach()) {
-                        Some(run) => {
-                            let end = run.reach().min(p.reach());
-                            sent.push((ISpan { chain: p.chain.clone(), first: cursor, width: end - cursor }, true));
-                            cursor = end;
-                        }
-                        None => cursor = native_runs.iter().filter(|r| r.i_start > cursor).map(|r| r.i_start).min().unwrap_or(p.reach()).min(p.reach()),
-                    }
-                }
+                // draft's new words: each part of the piece they hold, as
+                // far as the first run holding it reaches. The rest is left
+                // out and cut.
+                sent.extend(ctx.image.held_pieces_stepped(&p, steps).into_iter().map(|held| (held, true)));
             }
         }
     }
     if sent.iter().any(|(_, new)| *new) {
         // Every other piece of the end must be one the member holds.
-        if sent.iter().any(|(s, new)| !new && !s.within(ctx.runs)) {
+        if sent.iter().any(|(s, new)| !new && !ctx.image.holds_stepped(s, steps)) {
             return Err(Unspellable::MixedForms);
         }
         let pieces: Vec<ISpan> = sent.into_iter().map(|(s, _)| s).collect();

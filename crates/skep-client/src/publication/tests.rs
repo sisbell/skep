@@ -202,7 +202,7 @@ struct World {
     /// `/health` names a claimant and `H.1` answers its record.
     claim_at_publish: bool,
     key: Option<PublicKey>,
-    /// What `publish_cost` answers: the price's ten figures as the test
+    /// What `publish_cost` answers: the price's eleven figures as the test
     /// scripts them, or [`World::admitted`]'s where it scripts none.
     cost: Option<Value>,
     /// Every `publish_cost` answers `503 history_busy`, past every reissue:
@@ -215,8 +215,8 @@ impl World {
     /// budgets a board of this build answers, the re-insert's two M5's own.
     fn admitted() -> Value {
         json!({
-            "homes": 3, "entries": 2, "rewindow": 40, "fence": 1, "staged_bytes": 9_000, "units": 1,
-            "read_budget": 65_536, "byte_budget": 67_108_864,
+            "homes": 3, "entries": 2, "rewindow": 40, "fence": 1, "by_reference": 2, "staged_bytes": 9_000, "units": 1,
+            "read_budget": 708_608, "byte_budget": 67_108_864,
             "unit_budget": skep_arrangement::MAX_REINSERTED_UNITS, "position_budget": skep_arrangement::MAX_REINSERTED_VALUES,
         })
     }
@@ -2469,7 +2469,7 @@ fn the_shapes_two_caps_are_the_daemons() {
 /// THE PRICE IS THE BOARD's ANSWER, ASKED IN ONE FRAME. The build sends one
 /// `publish_cost` — the publication's own members under that name, no `id`
 /// and no `attest` — and the request's price is that answer: the reads the
-/// four terms the board counted, summed as the board sums them, the bytes
+/// five terms the board counted, summed as the board sums them, the bytes
 /// its staged bytes, the units its count of the re-insert, each held to the
 /// budget the board answered with it, whatever number that is — and the
 /// request's own distinct draft positions, counted here, held to the
@@ -2480,7 +2480,7 @@ fn the_build_asks_the_board_its_price_once_and_takes_the_answers_figures() {
     let (mut world, _) = World::base();
     // Figures no sum of this library's could reach, and budgets that are
     // no constant of it.
-    world.cost = Some(json!({"homes": 7, "entries": 3, "rewindow": 1_234, "fence": 5, "staged_bytes": 4_242, "units": 77, "read_budget": 2_000, "byte_budget": 5_000, "unit_budget": 100, "position_budget": 10}));
+    world.cost = Some(json!({"homes": 7, "entries": 3, "rewindow": 1_234, "fence": 5, "by_reference": 6, "staged_bytes": 4_242, "units": 77, "read_budget": 2_000, "byte_budget": 5_000, "unit_budget": 100, "position_budget": 10}));
     let (dialer, board, signer) = open(world);
     let tok = token();
     let (_, _, request) = built(&dialer, &board, &tok, &signer, &switched(None));
@@ -2491,18 +2491,23 @@ fn the_build_asks_the_board_its_price_once_and_takes_the_answers_figures() {
     sent.as_object_mut().unwrap().remove("id");
     assert_eq!(asked[0], sent, "the publication's own members, under the read's name, with no id");
     assert!(asked[0].get("attest").is_none() && asked[0].get("id").is_none());
-    assert_eq!((request.price.reads, request.price.bytes), (7 * 3 + 1_234 + 5, 4_242), "the board's figures, the reads summed as the board sums them");
+    assert_eq!((request.price.reads, request.price.bytes), (7 * 3 + 1_234 + 5 + 6, 4_242), "the board's figures, the reads summed as the board sums them: its homes' entries, the re-window's steps, the fence's stabs and the runs placed by reference");
     assert_eq!(request.price.units, 77, "the units are the board's count, taken as answered");
     assert!(request.price.admits(), "inside every budget as answered — its ten positions at a positions budget of ten: {:?}", request.price);
     assert_eq!(request.price.lists[0], request.runs.len(), "the shape beside them");
     assert!(request.price.body > 0 && request.price.values == 10, "{:?}", request.price);
     // Past the budgets the board answers, by the answer's own numbers: the
     // same request, the same figures, four other budgets.
-    dialer.world().cost = Some(json!({"homes": 7, "entries": 3, "rewindow": 1_234, "fence": 5, "staged_bytes": 4_242, "units": 77, "read_budget": 1_000, "byte_budget": 4_000, "unit_budget": 70, "position_budget": 9}));
+    dialer.world().cost = Some(json!({"homes": 7, "entries": 3, "rewindow": 1_234, "fence": 5, "by_reference": 6, "staged_bytes": 4_242, "units": 77, "read_budget": 1_000, "byte_budget": 4_000, "unit_budget": 70, "position_budget": 9}));
     let p = publisher(&board, &tok, &signer);
     let over = price(&p, &request).unwrap();
-    assert_eq!(over.over, vec![(Term::Values, 1), (Term::Units, 7), (Term::Reads, 260), (Term::Bytes, 242)], "{over:?}");
+    assert_eq!(over.over, vec![(Term::Values, 1), (Term::Units, 7), (Term::Reads, 266), (Term::Bytes, 242)], "{over:?}");
     assert_eq!(dialer.frames("publish_cost").len(), 2, "a price is one read");
+    // The runs placed by reference alone take a request past the reads'
+    // budget: the figure is in the sum the budget is held against.
+    dialer.world().cost = Some(json!({"homes": 7, "entries": 3, "rewindow": 1_234, "fence": 5, "by_reference": 6, "staged_bytes": 4_242, "units": 77, "read_budget": 1_260, "byte_budget": 5_000, "unit_budget": 100, "position_budget": 10}));
+    assert_eq!(price(&p, &request).unwrap().over, vec![(Term::Reads, 6)], "inside the budget without the runs placed by reference, six past it with them");
+    assert_eq!(dialer.frames("publish_cost").len(), 3, "each price one read");
 }
 
 /// THE RE-INSERT's TWO BUDGETS ARE THE BOARD's, AND NO NUMBER OF THIS
@@ -2537,7 +2542,7 @@ fn the_reinsert_is_held_to_the_budgets_the_board_answers_and_to_no_number_of_thi
         priced
     };
     let answering = |units: u64, unit_budget: u64, position_budget: u64| {
-        json!({"homes": 1, "entries": 0, "rewindow": 2, "fence": 1, "staged_bytes": 132_000, "units": units, "read_budget": 65_536, "byte_budget": 67_108_864, "unit_budget": unit_budget, "position_budget": position_budget})
+        json!({"homes": 1, "entries": 0, "rewindow": 97, "fence": 1, "by_reference": 0, "staged_bytes": 132_000, "units": units, "read_budget": 708_608, "byte_budget": 67_108_864, "unit_budget": unit_budget, "position_budget": position_budget})
     };
     // The budgets a board of this build answers: admitted.
     let admitted = asked(World::admitted());
@@ -2559,7 +2564,7 @@ fn a_request_naming_daughters_is_priced_by_the_board_with_its_supersede_list() {
     let (mut world, _) = World::base();
     let e11 = format!("{E}.1.1");
     world.doc(&e11, true, ACCOUNT, vec![run(E, 1, 19)]);
-    world.cost = Some(json!({"homes": 4, "entries": 1, "rewindow": 0, "fence": 1, "staged_bytes": 3_000, "units": 1, "read_budget": 65_536, "byte_budget": 67_108_864, "unit_budget": 131_072, "position_budget": 1_048_576}));
+    world.cost = Some(json!({"homes": 4, "entries": 1, "rewindow": 0, "fence": 1, "by_reference": 1, "staged_bytes": 3_000, "units": 1, "read_budget": 708_608, "byte_budget": 67_108_864, "unit_budget": 131_072, "position_budget": 1_048_576}));
     let (dialer, board, signer) = open(world);
     let tok = token();
     let p = publisher(&board, &tok, &signer);
@@ -2572,7 +2577,7 @@ fn a_request_naming_daughters_is_priced_by_the_board_with_its_supersede_list() {
     let priced = dialer.frames("publish_cost");
     assert_eq!(priced.len(), 1, "{:?}", dialer.ops());
     assert_eq!(priced[0]["supersede"], json!([e11]), "the daughter rides the frame the board prices");
-    assert_eq!((request.price.reads, request.price.bytes), (4 + 1, 3_000), "and the price is the board's for that frame");
+    assert_eq!((request.price.reads, request.price.bytes), (4 + 1 + 1, 3_000), "and the price is the board's for that frame: four homes' one entry, the fence's stab and the one run placed by reference");
 }
 
 /// THE SHAPE PAST ITS OWN CAP IS REFUSED HERE, WITH NO FRAME: the runs, or
@@ -6786,7 +6791,92 @@ fn a_one_word_publication_of_a_draft_of_5_000_runs_sends_one_run_and_one_stretch
 /// tested against, and once for each run holding a piece that a cut of it
 /// is tested against.
 mod first_spelling {
-    use super::{positions_of, ISpan, Run};
+    use super::request::{End, SpellContext, Unspellable};
+    use super::{positions_of, ISpan, LinkSpan, Run, Via};
+
+    /// Whether every position of `span` lies in `runs`, as the spelling
+    /// asked it of every piece: every run gathered, then every run cut out
+    /// of the span — two steps a run.
+    pub(super) fn within(span: &ISpan, runs: &[Run], steps: &mut impl FnMut(u64)) -> bool {
+        steps(2 * runs.len() as u64);
+        span.within(runs)
+    }
+
+    /// Whether any of `runs` holds a position of `span`, as the panel asked
+    /// it of every piece: a step a run, to the first that does.
+    pub(super) fn touches(span: &ISpan, runs: &[Run], steps: &mut impl FnMut(u64)) -> bool {
+        let at = runs.iter().position(|r| r.overlap(&span.chain, span.first, span.reach()).is_some());
+        steps(at.map_or(runs.len(), |at| at + 1) as u64);
+        at.is_some()
+    }
+
+    /// The parts of `p` that `runs` hold, as the spelling walked them for
+    /// every piece: the runs of the piece's chain gathered, a step a run;
+    /// then from each position the first of them holding it, a step for
+    /// each one looked at, and where none does, a step for each to find
+    /// the next that opens.
+    pub(super) fn native_pieces(runs: &[Run], p: &ISpan, steps: &mut impl FnMut(u64)) -> Vec<ISpan> {
+        steps(runs.len() as u64);
+        let native_runs: Vec<&Run> = runs.iter().filter(|r| r.chain() == p.chain).collect();
+        let mut out = Vec::new();
+        let mut cursor = p.first;
+        while cursor < p.reach() {
+            let found = native_runs.iter().position(|r| r.i_start <= cursor && cursor < r.reach());
+            steps(found.map_or(native_runs.len(), |at| at + 1) as u64);
+            match found.map(|at| native_runs[at]) {
+                Some(run) => {
+                    let end = run.reach().min(p.reach());
+                    out.push(ISpan { chain: p.chain.clone(), first: cursor, width: end - cursor });
+                    cursor = end;
+                }
+                None => {
+                    steps(native_runs.len() as u64);
+                    cursor = native_runs.iter().filter(|r| r.i_start > cursor).map(|r| r.i_start).min().unwrap_or(p.reach()).min(p.reach());
+                }
+            }
+        }
+        out
+    }
+
+    /// One end spelled as it was first spelled, the shot's runs walked for
+    /// every piece: `spell_end` word for word, its two walks the ones above.
+    pub(super) fn spell_end(slot: &[LinkSpan], via: &Via, ctx: &SpellContext<'_>, runs: &[Run], formatting: bool, steps: &mut impl FnMut(u64)) -> Result<End, Unspellable> {
+        if slot.is_empty() {
+            return Ok(End::Addrs(Vec::new()));
+        }
+        let spans: Vec<Option<ISpan>> = slot.iter().map(ISpan::of).collect();
+        if spans.iter().all(Option::is_none) {
+            return Ok(End::Addrs(slot.iter().map(|s| s.start.clone()).collect()));
+        }
+        if spans.iter().any(Option::is_none) {
+            return Err(Unspellable::MixedAddress);
+        }
+        let spans: Vec<ISpan> = spans.into_iter().flatten().collect();
+        let mut sent: Vec<(ISpan, bool)> = Vec::new();
+        for s in &spans {
+            for piece in ctx.walk.pieces(s, via) {
+                for p in ctx.kept(&piece.span, formatting) {
+                    if piece.mapped || !ctx.walk.is_named_chain(&p.chain) {
+                        sent.push((p, false));
+                        continue;
+                    }
+                    sent.extend(native_pieces(runs, &p, steps).into_iter().map(|held| (held, true)));
+                }
+            }
+        }
+        if sent.iter().any(|(_, new)| *new) {
+            if sent.iter().any(|(s, new)| !new && !within(s, runs, steps)) {
+                return Err(Unspellable::MixedForms);
+            }
+            let pieces: Vec<ISpan> = sent.into_iter().map(|(s, _)| s).collect();
+            let canonical = canonical_member_spans(runs, &pieces, &mut |_| {}).ok_or(Unspellable::MixedForms)?;
+            return Ok(End::Member(canonical));
+        }
+        if sent.is_empty() {
+            return Ok(End::Spans(spans));
+        }
+        Ok(End::Spans(sent.into_iter().map(|(s, _)| s).collect()))
+    }
 
     /// The canonical member-position spelling of `pieces` over `runs`.
     pub(super) fn canonical_member_spans(runs: &[Run], pieces: &[ISpan], steps: &mut impl FnMut(u64)) -> Option<Vec<(u64, u64)>> {
@@ -6963,3 +7053,215 @@ fn the_prepared_member_image_reads_within_its_bounds_at_the_store_s_run_count() 
         assert!(u128::from(prepared + one_end) * 16 < first_whole && u128::from(prepared + many) < first_scattered, "{n} runs: the preparation and the read together stay under the first spelling's {first_whole} and {first_scattered}");
     }
 }
+
+/// A stored content span of `width` positions from ordinal `first` of
+/// `doc`'s content chain, as a link's slot carries it.
+fn stored_span(doc: &str, first: u64, width: u64) -> LinkSpan {
+    LinkSpan { start: format!("{doc}.0.1.{first}"), width: format!("0.0.0.0.0.0.0.{width}") }
+}
+
+/// THE PREPARED RUNS ANSWER WHAT A WALK OF THEM ANSWERS. Over three
+/// thousand small run sets — up to twelve runs on up to three chains, runs
+/// repeating an address, overlapping, nesting, going on from one another
+/// and holding no position — and every span asked of them, spans of no
+/// position and spans on a chain no run lies on among them: whether the
+/// runs hold the span whole, whether they hold any position of it, and the
+/// parts of it they hold, each ending where the first run to hold it ends,
+/// are what the runs walked for the one span answer.
+#[test]
+fn the_prepared_runs_answer_what_a_walk_of_them_answers_for_every_span() {
+    let docs = [D, O, Z];
+    let mut seed = Seeded(0x51ed_270b_9f4a_7c15);
+    let (mut asked, mut whole, mut touched, mut parted, mut gapped) = (0u32, 0u32, 0u32, 0u32, 0u32);
+    for _ in 0..3_000 {
+        let chains = 1 + seed.below(3) as usize;
+        let runs: Vec<Run> = (0..1 + seed.below(12)).map(|_| run(docs[seed.below(chains as u64) as usize], 1 + seed.below(14), if seed.below(10) == 0 { 0 } else { 1 + seed.below(5) })).collect();
+        let image = MemberImage::of(&runs);
+        for _ in 0..8 {
+            let span = ISpan { chain: format!("{}.0.1", docs[seed.below(3) as usize]), first: seed.below(18), width: seed.below(9) };
+            let within = span.within(&runs);
+            assert_eq!(image.holds_stepped(&span, &mut |_| {}), within, "{span:?} whole in {runs:?}");
+            let touching = span.touches(&runs);
+            assert_eq!(image.touches_stepped(&span, &mut |_| {}), touching, "{span:?} touching {runs:?}");
+            let walked = first_spelling::native_pieces(&runs, &span, &mut |_| {});
+            assert_eq!(image.held_pieces_stepped(&span, &mut |_| {}), walked, "the parts of {span:?} held by {runs:?}");
+            asked += 1;
+            whole += u32::from(within);
+            touched += u32::from(touching);
+            parted += u32::from(walked.len() > 1);
+            gapped += u32::from(touching && walked.iter().map(|part| part.width).sum::<u64>() < span.width);
+        }
+    }
+    assert!(whole > 1_000 && whole < asked - 1_000 && touched > whole + 1_000 && touched < asked - 1_000 && parted > 1_000 && gapped > 1_000, "the shapes reach every answer: of {asked} spans {whole} held whole, {touched} touched, {parted} held in several parts, {gapped} held in part");
+}
+
+/// The runs of a request and the ends spelled over them, for the two cells
+/// below: `runs` in order, and a context over them through no record.
+fn spelled_over<'r>(inputs: &Inputs, runs: &'r [Run], held_back: Vec<ISpan>, placeholders: Vec<ISpan>) -> request::SpellContext<'r> {
+    // No record and no window part: every span is read as stored, a span
+    // on the draft's own chain as the shot's new words.
+    request::SpellContext { walk: RecordWalk::new(inputs, &[]), image: MemberImage::of(runs), held_back, placeholders }
+}
+
+/// AN END IS SPELLED AS A WALK OF THE RUNS FOR EVERY PIECE SPELLS IT. Over
+/// four thousand seeded requests — up to twelve runs of the draft's own
+/// words, of a window's and of the edition's, repeating, overlapping and
+/// apart — every end of one to four stored spans on those chains and on one
+/// no run lies on, a document's unit span among them, words held back and
+/// words behind a placeholder cut out of it: the end spelled through the
+/// runs prepared once is the end the first spelling answers, form for form
+/// and span for span, and so is each end it cannot spell, by its cause.
+#[test]
+fn an_end_is_spelled_as_a_walk_of_the_runs_for_every_piece_spells_it() {
+    let inp = inputs();
+    let docs = [D, O, E];
+    let mut seed = Seeded(0x7f4a_7c15_9e37_79b9);
+    let (mut member, mut spans, mut addrs, mut mixed_forms, mut mixed_address) = (0u32, 0u32, 0u32, 0u32, 0u32);
+    for _ in 0..4_000 {
+        let runs: Vec<Run> = (0..1 + seed.below(12)).map(|_| run(docs[seed.below(3) as usize], 1 + seed.below(14), 1 + seed.below(5))).collect();
+        let words = |seed: &mut Seeded| -> Vec<ISpan> { (0..seed.below(3)).map(|_| ISpan { chain: format!("{}.0.1", docs[seed.below(3) as usize]), first: 1 + seed.below(16), width: 1 + seed.below(4) }).collect() };
+        let (held_back, placeholders) = (words(&mut seed), words(&mut seed));
+        let ctx = spelled_over(&inp, &runs, held_back, placeholders);
+        for _ in 0..4 {
+            let slot: Vec<LinkSpan> = (0..1 + seed.below(4))
+                .map(|_| match seed.below(12) {
+                    0 => LinkSpan { start: S.to_string(), width: "0.0.0.0.1".to_string() },
+                    1 => stored_span(Z, 1 + seed.below(16), 1 + seed.below(6)),
+                    _ => stored_span(docs[seed.below(3) as usize], 1 + seed.below(16), 1 + seed.below(6)),
+                })
+                .collect();
+            let (via, formatting) = (if seed.below(2) == 0 { Via::Region } else { Via::ReadThrough(Vec::new()) }, seed.below(2) == 0);
+            let was = first_spelling::spell_end(&slot, &via, &ctx, &runs, formatting, &mut |_| {});
+            assert_eq!(request::spell_end_stepped(&slot, &via, &ctx, formatting, &mut |_| {}), was, "{slot:?} over {runs:?}");
+            match was {
+                Ok(End::Member(_)) => member += 1,
+                Ok(End::Spans(_)) => spans += 1,
+                Ok(End::Addrs(_)) => addrs += 1,
+                Err(Unspellable::MixedForms) => mixed_forms += 1,
+                Err(Unspellable::MixedAddress) => mixed_address += 1,
+            }
+        }
+    }
+    assert!(member > 500 && spans > 1_000 && addrs > 100 && mixed_forms > 1_000 && mixed_address > 1_000, "the shapes reach every form and both causes: {member} member ends, {spans} I-span ends, {addrs} address ends, {mixed_forms} of mixed forms, {mixed_address} of a mixed address");
+}
+
+/// AN END's SPELLING READS THE RUNS BY SEARCH, at 4,096 runs and at the
+/// 65,536 one request may carry. Two requests. EVERY PIECE ON THE DRAFT's
+/// OWN RUNS: the draft's words in as many runs as the request holds, each
+/// the next address, and one end over all of them — the walk of the runs
+/// took a step a run to gather them and then looked at every run before
+/// the one holding each position, a step a run squared and halved; the
+/// prepared runs take a search a part. SCATTERED: half the runs the
+/// draft's and half a window's, and an end of a piece every sixteenth run
+/// of each — the walk gathered every run for each of the draft's pieces,
+/// and cut every run out of each of the window's; the prepared runs take a
+/// search a piece. The first spelling is run at 4,096 runs, where it
+/// answers the same end in the steps its arithmetic states; at 65,536 its
+/// steps are that arithmetic's, two thousand million for the one end.
+#[test]
+fn an_ends_spelling_reads_the_shots_runs_by_search_at_the_run_count_one_request_carries() {
+    type Steps<'s> = &'s mut dyn FnMut(u64);
+    fn counted<T>(ask: &mut dyn FnMut(Steps<'_>) -> T) -> (T, u64) {
+        let mut steps = 0u64;
+        let answer = ask(&mut |charged| steps += charged);
+        (answer, steps)
+    }
+    let inp = inputs();
+    for n in [4_096u64, 1 << 16] {
+        let search = u64::from((n + 2).next_power_of_two().trailing_zeros());
+        // EVERY PIECE ON THE DRAFT's OWN RUNS, one end over them all.
+        let own: Vec<Run> = (0..n).map(|k| run(D, 1 + k, 1)).collect();
+        let ctx = spelled_over(&inp, &own, Vec::new(), Vec::new());
+        let whole = [stored_span(D, 1, n)];
+        let (end, steps) = counted(&mut |steps| request::spell_end_stepped(&whole, &Via::Region, &ctx, false, &mut |charged| steps(charged)));
+        assert_eq!(end, Ok(End::Member(vec![(1, n)])), "{n} runs: the member's every position, one span");
+        assert!(steps <= (search + 2) * (n + 1), "{n} runs: one end over every run in {steps} steps, past a search a part");
+        // The walk: a step a run to gather them, then the k-th position
+        // found behind k − 1 runs.
+        let walked = n + n * (n + 1) / 2;
+        if n == 4_096 {
+            let (was, first) = counted(&mut |steps| first_spelling::spell_end(&whole, &Via::Region, &ctx, &own, false, &mut |charged| steps(charged)));
+            assert_eq!((was, first), (end, walked), "the first spelling: the same end, a step a run squared and halved");
+        }
+        assert!(u128::from(steps) * 100 < u128::from(walked), "{n} runs: {steps} steps where the walk took {walked}");
+
+        // SCATTERED: the draft's runs and a window's, turn about, and an
+        // end of a piece every sixteenth run of each.
+        let mixed: Vec<Run> = (0..n).map(|k| if k % 2 == 0 { run(D, 1 + k, 1) } else { run(O, 1 + k, 1) }).collect();
+        let ctx = spelled_over(&inp, &mixed, Vec::new(), Vec::new());
+        let scattered: Vec<LinkSpan> = (0..n).step_by(16).flat_map(|k| [stored_span(D, 1 + k, 1), stored_span(O, 2 + k, 1)]).collect();
+        let pieces = scattered.len() as u64;
+        let (end, steps) = counted(&mut |steps| request::spell_end_stepped(&scattered, &Via::Region, &ctx, false, &mut |charged| steps(charged)));
+        assert_eq!(end, Ok(End::Member((0..n).step_by(16).map(|k| (1 + k, 2)).collect())), "{n} runs: each piece at its position, a draft's word and the window after it one span");
+        assert!(steps <= (search + 2) * (2 * pieces), "{n} runs: {pieces} scattered pieces in {steps} steps, past two searches a piece");
+        // The walk: for each of the draft's pieces every run gathered and
+        // the draft's runs before its own looked at; for each of the
+        // window's, every run gathered and every run cut out.
+        let walked: u64 = (0..n).step_by(16).map(|k| (n + k / 2 + 1) + 2 * n).sum();
+        if n == 4_096 {
+            let (was, first) = counted(&mut |steps| first_spelling::spell_end(&scattered, &Via::Region, &ctx, &mixed, false, &mut |charged| steps(charged)));
+            assert_eq!((was, first), (end, walked), "the first spelling: the same end in a step a run a piece and more");
+        }
+        assert!(steps * 100 < walked, "{n} runs: {steps} steps where the walk took {walked}");
+    }
+}
+
+/// THE PANEL's SPAN READINGS JUDGE BY SEARCH. A selection of 4,096 runs and
+/// of 65,536, every other address of one chain: a span read against it —
+/// one it holds whole, one it holds in part, one it holds nothing of, and
+/// one on another chain — touches and lies within as a walk of the runs
+/// says, by a search for each question, where the walk looked at a run
+/// after another to the first holding a position of the span, and cut
+/// every run out of it. And the run set a candidate is judged against is
+/// prepared once for all of them: the words a reader receives for a
+/// formatting mark, the selection for any other link.
+#[test]
+fn the_panels_span_readings_judge_by_search_at_the_run_count_one_request_carries() {
+    let inp = inputs();
+    let walk = RecordWalk::new(&inp, &[]);
+    for n in [4_096u64, 1 << 16] {
+        let search = u64::from((n + 2).next_power_of_two().trailing_zeros());
+        let selection: Vec<Run> = (0..n).map(|k| run(O, 1 + 2 * k, 1)).collect();
+        let prepared = MemberImage::of(&selection);
+        let chain = format!("{O}.0.1");
+        let spans = [
+            ISpan { chain: chain.clone(), first: 2 * n - 1, width: 1 },
+            ISpan { chain: chain.clone(), first: 2 * n - 1, width: 2 },
+            ISpan { chain: chain.clone(), first: 2 * n, width: 1 },
+            ISpan { chain: format!("{Z}.0.1"), first: 1, width: 1 },
+        ];
+        let (mut steps, mut walked) = (0u64, 0u64);
+        let mut answers = Vec::new();
+        for span in &spans {
+            let read = panel::SpanReading::of_stepped(&walk, span, &Via::Region, &prepared, &mut |charged| steps += charged);
+            assert_eq!(read.pieces.len(), 1, "no record: the span as stored");
+            let touching = first_spelling::touches(span, &selection, &mut |charged| walked += charged);
+            let within = first_spelling::within(span, &selection, &mut |charged| walked += charged);
+            assert_eq!((read.touching, read.within), (touching, within), "{n} runs: {span:?}");
+            answers.push((touching, within));
+        }
+        assert_eq!(answers, [(true, true), (true, false), (false, false), (false, false)], "held whole, held in part, held nowhere, and on another chain");
+        assert!(steps <= 2 * 4 * (search + 2), "{n} runs: four spans read in {steps} steps, past two searches a span");
+        assert_eq!(walked, (n + n + n + n) + 4 * 2 * n, "{n} runs: the walk, every run looked at to the last for each span and every run cut out of it");
+    }
+    // Which runs a candidate is judged against: one prepared set each.
+    let (dialer, board, signer) = open(World::base().0);
+    let tok = token();
+    let p = publisher(&board, &tok, &signer);
+    let e = enumerate(&p, &inp).unwrap();
+    drop(dialer);
+    let judged = panel::Judged::of(&e);
+    assert!(!e.candidates.is_empty(), "the premise: the base world offers candidates");
+    for c in &e.candidates {
+        let against = e.judged(c);
+        for span in c.end_spans() {
+            assert_eq!(
+                (judged.runs(c).touches_stepped(&span, &mut |_| {}), judged.runs(c).holds_stepped(&span, &mut |_| {})),
+                (span.touches(against), span.within(against)),
+                "{span:?} of {}: judged against the runs the enumeration names for it",
+                c.link
+            );
+        }
+    }
+}
+

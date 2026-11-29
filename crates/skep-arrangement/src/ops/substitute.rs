@@ -116,20 +116,32 @@ pub struct Replacement {
 /// **Cost, and who owns it.** Under M2's applier lock: `steps` is charged
 /// one for every entry judged, then the check's own — one for every place,
 /// every piece, every node of the list's tree it opens and every run of the
-/// list it reads — then one for every piece probed: at most
-/// `#entries × (2 × (height + 1) + 21) + 4 × #pieces`, `height` the
-/// height of the draft's tree, whatever the draft holds. The draft's run
-/// count does not enter it. Ordering the entries by place is
+/// list it reads — then one for every piece probed. With `L` the levels of
+/// the draft's tree, its height and one, and `#apart` the entries that do
+/// not open at the position the entry before them, in the order given,
+/// ends on — the first among them — a check that finds every place held
+/// takes at most
+/// `2 × #entries + 3 × #pieces + ⌈#pieces ÷ 7⌉ + #apart × (2 × L + 15)`:
+/// a descent a place apart, and a step along the list for a place that
+/// touches the one before it. A place that does not hold leaves the cursor
+/// where its comparison failed, so the place after it is reached by a
+/// descent though the two touch: a check that refuses takes at most
+/// `#entries × (2 × L + 18) + 3 × #pieces + ⌈(#pieces + #entries) ÷ 7⌉`.
+/// The draft's run count enters neither. Ordering the entries by place is
 /// `O(#entries log #entries)` comparisons of positions, reading no run.
 /// Each `to` run is probed at every address, as REINSTATE probes. The
 /// record's fold reads the list at its places' cuts alone, at the push, and
 /// M2 folds it again at the seal where the transaction staged more than
 /// this record: each fold the splice of every place, at most
-/// `(#entries + 1) × (6 × (height + 1) + 81) + #pieces` steps, and a span
-/// appended to R a piece. The three together are what
+/// `#entries + 2 × #pieces + (#apart − 1) × (4 × L + 46) + 5 × L + 63`
+/// steps — the kept stretches between the places apart, the one before the
+/// first and the one after the last, and the list's close — a span
+/// appended to R a piece among them; in a list of one leaf,
+/// `#entries + 2 × #pieces + 17 × (#apart + 1)`. The greater of the check
+/// that refuses and of the check that lands with its two folds is what
 /// [`M5State::substitution_steps`](crate::M5State::substitution_steps)
-/// answers for a document, a number of entries and a number of pieces: the
-/// one statement of the sum, for a caller that prices the work ahead of it.
+/// answers for a document and its places, constant by constant: the one
+/// statement of the sum, for a caller that prices the work ahead of it.
 /// The body counts nothing against
 /// [`MAX_PLACED_RUNS`](crate::MAX_PLACED_RUNS): the pieces are its
 /// caller's, built before the call, and M2's `MAX_TXN_BYTES` refuses the

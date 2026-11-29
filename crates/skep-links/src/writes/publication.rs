@@ -50,10 +50,10 @@
 //!
 //! Beside the composite sits its price, [`price_publication_reads`]: the
 //! reads the composite makes under the lock — the plan's per home and
-//! entry, the twin fence's per re-inserted run — the re-window's run-list
-//! steps per document it re-windows, the lesser of the walk of its content
-//! runs and placed pieces and of what the commit reads at its places, and,
-//! its fifth term, the bytes
+//! entry, the twin fence's per re-inserted run, the existence walk's lookup
+//! per run placed by reference — the re-window's run-list steps per
+//! document it re-windows, a bound on what the commit reads at its places,
+//! and, beside the reads, the bytes
 //! it would stage, priced from the child module `sizes` — the worst-case
 //! bytes per entry kind as the kernel prices them, the table a panel prices
 //! a request's records from before the act, over the pieces each run is cut
@@ -210,16 +210,18 @@ fn rewindows<'a>(
     out
 }
 
-/// The price of a publication: the four in-lock reads the design names,
-/// read off one snapshot (the link-sets design §5.7, EVERY IN-LOCK READ IS
-/// BOUNDED BY A REFUSAL AHEAD OF THE LOCK), its fifth term, the bytes
-/// the commit would stage, priced from the worst-case table (§5.6, M6), and
+/// The price of a publication: the in-lock reads the design names and the
+/// shot's own lookups beside them, five terms read off one snapshot (the
+/// link-sets design §5.7, EVERY IN-LOCK READ IS BOUNDED BY A REFUSAL AHEAD
+/// OF THE LOCK), the bytes the commit would stage, priced from the
+/// worst-case table (§5.6, M6), and
 /// the units its re-insert comes to, which those bytes are priced over.
 ///
 /// It is what [`price_publication_reads`] answers and a transport refuses
 /// on ([`ReadPrice::over_budget`]), carried whole so the refusal can name
 /// each term: the caller's link-holding home count, the entries that read
-/// per home, the re-window's steps, the twin fence's stabs, and the staged
+/// per home, the re-window's steps, the twin fence's stabs, the existence
+/// walk's lookups of the runs placed by reference, and the staged
 /// bytes against the transaction budget. The units are no term of that
 /// refusal: a shot past their budget is the store's own to refuse, and the
 /// figure rides here so a caller pricing a request ahead of the act reads
@@ -244,27 +246,42 @@ pub struct ReadPrice {
     /// The re-window's steps, summed over every document the commit
     /// re-windows — the rendering draft where `places` carries a place, each
     /// `also` draft whose `also_places` entry carries one, two lists naming
-    /// one document one term. A document's term is the lesser of two
-    /// figures. THE WALK: its content runs and the pieces its lists place,
-    /// summed. THE PLACES: what the commit reads of the document — the
-    /// check of every place on one cursor, which descends to each place and
+    /// one document one term. A document's term is an upper bound on what
+    /// the commit reads of it, whatever it holds: the check of every place
+    /// on one cursor, which descends to each place that stands apart and
     /// reads no run between two, and the two folds of the one record that
-    /// puts every piece in — bounded off its places, its pieces and the
-    /// height of its run-list's tree
+    /// puts every piece in — or, where a place has moved and the commit
+    /// refuses, the check alone, a descent a place — bounded off the places
+    /// as the request states them, their pieces and the height of the
+    /// document's run-list's tree
     /// ([`M5State::substitution_steps`](skep_arrangement::M5State::substitution_steps)),
-    /// charging no step for a run no place reaches. So a few places in a
-    /// long draft are priced at the places, whatever the draft holds, and
-    /// many places at the walk; a run no list places adds no piece, and `0`
-    /// is a shot that re-windows nothing. The document's own figures — its
-    /// runs and its tree's height — are read only where the class the
-    /// price is taken at admits it: a re-windowed draft the caller may not
-    /// read adds its pieces and nothing else, whatever it holds.
+    /// charging no step for a run no place reaches. So the places are
+    /// priced at the places, few or many, whatever the draft holds; a run
+    /// no list places adds no piece, and `0` is a shot that re-windows
+    /// nothing. The document's own figure — its tree's height — is read
+    /// only where the class the price is taken at admits it: a re-windowed
+    /// draft the caller may not read adds its pieces and nothing else,
+    /// whatever it holds.
     pub rewindow: usize,
     /// The twin fence's stabs: one per re-inserted run, of whichever named
     /// draft — each run one stab of its own draft's records
     /// ([`Shot::reinserted_runs_by_draft`], its groups summed), whether or
     /// not any list places it.
     pub fence: usize,
+    /// The runs placed by reference: every run the shot does not re-insert,
+    /// its origin no named draft's — a window onto another document's
+    /// words, the document's own carried or re-composed — which the shot
+    /// places as it is. The shot checks that every address such a run
+    /// names holds a value, one `pieces` lookup of M4 for each run of those
+    /// runs' union ([`stage_publish`]'s existence walk), and the union
+    /// holds no more runs than went into it: so this figure is at or above
+    /// the lookups, and equal to them where no two of the runs touch.
+    /// Request arithmetic, reading no world: with [`ReadPrice::fence`] it
+    /// counts every run of the shot once. THE RESIDUE it does not price is
+    /// the walk under each lookup, a step a stored piece of the windowed
+    /// words — a piece a position over atoms, or over text typed a byte at
+    /// a time — which only M4 could count, by the walk itself.
+    pub by_reference: usize,
     /// The bytes the commit would stage, as [`price_staged_bytes`] prices
     /// them from the worst-case table: an upper bound on what the kernel
     /// charges the transaction, held to [`ReadPrice::BYTE_BUDGET`].
@@ -308,10 +325,14 @@ impl ReadPrice {
     /// to, for the reason [`ReadPrice::UNIT_BUDGET`] is stated.
     pub const POSITION_BUDGET: u64 = MAX_REINSERTED_VALUES as u64;
 
-    /// Returns the reads' price: `homes × entries + rewindow + fence`,
-    /// saturating.
+    /// Returns the reads' price:
+    /// `homes × entries + rewindow + fence + by_reference`, saturating.
     pub fn total(&self) -> usize {
-        self.homes.saturating_mul(self.entries).saturating_add(self.rewindow).saturating_add(self.fence)
+        self.homes
+            .saturating_mul(self.entries)
+            .saturating_add(self.rewindow)
+            .saturating_add(self.fence)
+            .saturating_add(self.by_reference)
     }
 
     /// Returns whether the reads are priced past [`ReadPrice::BUDGET`].
@@ -339,7 +360,7 @@ impl ReadPrice {
     }
 }
 
-/// Prices a publication over `world`: [`ReadPrice`]'s four read terms, its
+/// Prices a publication over `world`: [`ReadPrice`]'s five read terms, its
 /// staged bytes and its units, read off the snapshot a transport admits on,
 /// ahead of its lock, as `caller` at the visibility class `readable`.
 ///
@@ -348,20 +369,22 @@ impl ReadPrice {
 /// counted where `readable` admits it (one seek per home found and one
 /// question of the class per home, the seat read off M3's principal table);
 /// a caller that is no principal — `Caller::System`, which no request path
-/// carries — has no seat and so no homes. The entries
-/// and the fence's stabs are request arithmetic, the stabs counted off the
-/// one grouping the fence walks ([`Shot::reinserted_runs_by_draft`]). The
+/// carries — has no seat and so no homes. The entries,
+/// the fence's stabs and the by-reference runs are request arithmetic, the
+/// stabs counted off the one grouping the fence walks
+/// ([`Shot::reinserted_runs_by_draft`]) and the by-reference runs every
+/// other run of the shot. The
 /// re-window is priced per document the commit re-windows, in two reads:
 /// THE PIECES each placed run is cut into — the pairing's bound for a
 /// draft-native run, one stab of every home's records for a stray, the
 /// records `readable` admits the home of — read
 /// once beside the staged bytes, which [`price_staged_bytes`] prices off
-/// the same pieces from the table; and THE DOCUMENT's two figures, its
-/// content run count and the height of its run-list's tree, each one map
-/// lookup off M5 reading no run, made of the documents `readable` admits
-/// and of no other. The term is the lesser of the walk — the runs and the
-/// pieces — and of what the commit reads at the places, which the height
-/// bounds and the run count does not enter (`rewindow_steps`). No run-list
+/// the same pieces from the table; and THE DOCUMENT's one figure, the
+/// height of its run-list's tree, one map lookup off M5 reading no run,
+/// made of the documents `readable` admits and of no other. The term is a
+/// bound on what the commit reads at the places, off the places as the
+/// request states them, which the height bounds and the document's run
+/// count does not enter (`rewindow_steps`). No run-list
 /// is walked for the price. THE UNITS are M5's own count of the shot's
 /// re-insert over `world`'s stored content ([`Shot::reinserted_units`]):
 /// the positions asked first, by arithmetic, and past their budget nothing
@@ -388,7 +411,7 @@ impl ReadPrice {
 /// store has asked who owns a draft, so without the class its bytes would
 /// tell a caller how a draft it may not read holds its content. Such a shot
 /// stages nothing: the store's ω of every named draft refuses it ahead of
-/// its count. THE RUNS and the tree's height are read at it draft by draft
+/// its count. THE TREE's HEIGHT is read at it draft by draft
 /// (`rewindow_steps`): a re-windowed draft `readable` does not admit adds
 /// its placed pieces to the re-window's steps and is not looked up, and one
 /// it admits beside it its own term.
@@ -451,6 +474,9 @@ pub fn price_publication_reads<W: LinkWorld + HasM5 + ReinsertWorld>(
     // the figure, and they and their bytes what the staged bytes price it
     // at — nothing, where the class does not admit a named draft.
     let units = sizes::reinsert_tally(world, readable, shot, steps);
+    // The runs the shot re-inserts, each a fence stab; every other run is
+    // placed by reference, and looked up by the existence walk.
+    let fence = shot.reinserted_runs_by_draft().iter().map(|(_, runs)| runs.len()).fold(0usize, usize::saturating_add);
     ReadPrice {
         homes,
         entries: deposits
@@ -463,51 +489,47 @@ pub fn price_publication_reads<W: LinkWorld + HasM5 + ReinsertWorld>(
             .iter()
             .map(|rewindow| rewindow_steps(world, readable, shot, rewindow, &pieces))
             .fold(0usize, usize::saturating_add),
-        fence: shot.reinserted_runs_by_draft().iter().map(|(_, runs)| runs.len()).fold(0usize, usize::saturating_add),
+        fence,
+        by_reference: shot.runs.len().saturating_sub(fence),
         staged_bytes: sizes::staged_bytes(world, readable, target, shot, deposits, &pieces, &placed, &rewindows, units),
         units: units.units,
     }
 }
 
 /// Returns the steps of one document's re-window, as the reads' price
-/// charges them at the class `readable`: the lesser of the walk of its
-/// run-list and of what the commit reads at its places.
+/// charges them at the class `readable`: a bound on what the commit reads
+/// of the document at its places.
 ///
-/// Two figures of the document, and the term the lesser:
+/// The bound is M5's
+/// ([`M5State::substitution_steps`](skep_arrangement::M5State::substitution_steps)),
+/// asked of the places as the commit will hand them to its substitution:
+/// every run a list of the document carries a place at, list by list and
+/// in `runs`' order, each as the position its place opens at, the run's
+/// own width — the positions the place holds, its pieces tiling the run —
+/// and its pieces ([`sizes::RunPieces::pieces`]). It holds the check, which
+/// descends to each place that stands apart from the one before it and
+/// reads no run between two, and the record's two folds, which splice the
+/// list at the places' cuts alone; and the check of a commit that refuses,
+/// a place having moved, which no fold follows. It charges no step for a
+/// run no place reaches, and grows with what the document holds only by
+/// the height of its run-list's tree. The commit takes at most this,
+/// whatever the document holds and wherever its places fall: the term is
+/// the bound alone, the many places of a publication placed run for run
+/// among them, and no walk of the document is set against it.
 ///
-/// * THE WALK: its content runs and the pieces its lists place, summed,
-///   saturating — a step a run of the document, and a step a piece;
-/// * THE PLACES: what the commit's re-window reads of the document, bounded
-///   off its entries, its pieces and the height of its run-list's tree
-///   ([`M5State::substitution_steps`](skep_arrangement::M5State::substitution_steps)):
-///   the check, which descends to each place on one cursor and reads no run
-///   between two, and the record's two folds, which splice the list at the
-///   places' cuts alone. It charges no step for a run no place reaches, and
-///   grows with what the document holds only by the height.
-///
-/// The entries are the runs a list of the document carries a place at, one
-/// for each list that places it; the pieces
-/// [`sizes::RunPieces::pieces`] of each, summed. The commit takes at most
-/// the places' figure, so where that is the lesser the term bounds the
-/// commit's steps. Where the walk is the lesser — many places in a short
-/// document, each placed run costing the commit more steps than the one
-/// the walk charges it — the term is the walk's and no bound on those
-/// steps: a request the walk admits stays admitted.
-///
-/// **The class**, for both figures of the document. How many runs a draft's
-/// content lies in, and how tall its list's tree stands, are facts about
-/// that draft, and the price is answered ahead of the store's ω of it, so
-/// each is read at the caller's own class and of no other document: a draft
-/// `readable` does not admit is not looked up, whatever it holds, and its
-/// term is its pieces alone, while one it admits — re-windowed beside it by
-/// the same shot — takes its own. The pieces stay either way: a
-/// draft-native run's are request arithmetic, and a stray's are counted at
-/// this class already (`sizes::run_pieces`). The pieces bound what such a
-/// request's commit reads of the draft, which is nothing: a principal's
-/// class admits every draft it owns, so a shot naming one its class does
-/// not admit is refused at the shot's admission, ω of every named draft,
-/// before any draft is re-windowed (`Caller::System` alone passes ω, and no
-/// request path carries it).
+/// **The class**, for the one figure of the document. How tall a draft's
+/// list's tree stands is a fact about that draft, and the price is answered
+/// ahead of the store's ω of it, so it is read at the caller's own class
+/// and of no other document: a draft `readable` does not admit is not
+/// looked up, whatever it holds, and its term is its pieces alone, while
+/// one it admits — re-windowed beside it by the same shot — takes its own.
+/// The pieces stay either way: a draft-native run's are request arithmetic,
+/// and a stray's are counted at this class already (`sizes::run_pieces`).
+/// The pieces bound what such a request's commit reads of the draft, which
+/// is nothing: a principal's class admits every draft it owns, so a shot
+/// naming one its class does not admit is refused at the shot's admission,
+/// ω of every named draft, before any draft is re-windowed
+/// (`Caller::System` alone passes ω, and no request path carries it).
 fn rewindow_steps<W: HasM5>(
     world: &W,
     readable: &Visibility<'_, W>,
@@ -516,17 +538,12 @@ fn rewindow_steps<W: HasM5>(
     pieces: &[sizes::RunPieces],
 ) -> usize {
     let (draft, lists) = rewindow;
-    let (mut entries, mut placed) = (0usize, 0usize);
-    for (index, _, _) in lists.iter().flat_map(|list| placed_runs(shot, list)) {
-        entries += 1;
-        placed = placed.saturating_add(usize::try_from(pieces[index].pieces()).unwrap_or(usize::MAX));
-    }
+    let held = |index: usize| usize::try_from(pieces[index].pieces()).unwrap_or(usize::MAX);
+    let placed = || lists.iter().flat_map(|list| placed_runs(shot, list));
     if !readable(world, draft) {
-        return placed;
+        return placed().map(|(index, _, _)| held(index)).fold(0usize, usize::saturating_add);
     }
-    let m5 = world.m5();
-    let walk = m5.content_run_count(draft).saturating_add(placed);
-    walk.min(m5.substitution_steps(draft, entries, placed))
+    world.m5().substitution_steps(draft, placed().map(|(index, place, entry)| (&place.ordinal, entry.run.width(), held(index))))
 }
 
 /// Returns the runs `list` carries a place at, each with its index and its
@@ -900,6 +917,18 @@ where
 /// mint form; `trunk` the document the shot appends — the edition's own
 /// address at the mint form, which the read-with's `from` names.
 ///
+/// **A member-position end is resolved no further than its refusal needs.**
+/// Each end of a copy is resolved through the member's image, prepared once
+/// for all of them, and an end of more spans than a slot holds is refused
+/// `Plan(SlotTooLarge)`, staging nothing. A span of positions can resolve
+/// to as many pieces as the shot has runs, and the request's own run count
+/// cannot tell how many ahead of the mint, so the resolution stops one span
+/// past the budget ([`resolve_end`]): the work ahead of that refusal is the
+/// budget's spans and one, whatever the end would have come to, where a
+/// resolution made whole built every piece under the lock before it was
+/// judged. The staged bytes charge such an end at a slot's spans already;
+/// an end the commit admits resolves as it always did.
+///
 /// # Errors
 ///
 /// A deposit's gate (`HomeNotRegistered`, `NotOwner`), its `Mint` and its
@@ -1113,11 +1142,10 @@ where
 /// descent a place, and ONE
 /// record ([`M5Rec::ContentEdit`](skep_arrangement::M5Rec::ContentEdit)), a
 /// change a place and a run a piece, which the fold splices at the places'
-/// cuts and R takes a span a piece from — a descent a place and the pieces
-/// placed, which M5 bounds
+/// cuts and R takes a span a piece from — a descent a place that stands
+/// apart and the pieces placed, which M5 bounds
 /// ([`M5State::substitution_steps`](skep_arrangement::M5State::substitution_steps))
-/// and [`price_publication_reads`] charges as its re-window term, or the
-/// walk of the draft's runs and pieces where that is the lesser.
+/// and [`price_publication_reads`] charges as its re-window term.
 ///
 /// # Errors
 ///

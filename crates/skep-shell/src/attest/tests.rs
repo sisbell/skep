@@ -188,7 +188,7 @@ impl Fake {
     /// A `publish_cost` answer of `units` units at the two re-insert
     /// budgets given, its other figures inside their own.
     fn priced(units: u64, unit_budget: u64, position_budget: u64) -> Value {
-        json!({"resp": "publish_cost", "as_of": 1, "homes": 1, "entries": 0, "rewindow": 0, "fence": 1, "staged_bytes": 2_000, "units": units, "read_budget": 65_536, "byte_budget": 67_108_864, "unit_budget": unit_budget, "position_budget": position_budget})
+        json!({"resp": "publish_cost", "as_of": 1, "homes": 1, "entries": 0, "rewindow": 0, "fence": 1, "by_reference": 0, "staged_bytes": 2_000, "units": units, "read_budget": 708_608, "byte_budget": 67_108_864, "unit_budget": unit_budget, "position_budget": position_budget})
     }
 
     /// Scripts the next `publish_cost` answers.

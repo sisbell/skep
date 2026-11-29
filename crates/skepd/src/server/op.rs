@@ -397,12 +397,12 @@ impl Daemon {
     /// lock-free snapshot of the head and the pre-lock resolution's
     /// principal: the caller's link-holding home count × (`links` +
     /// `originals` + `read_with` + `supersede` entries), plus, per draft the
-    /// commit re-windows, the lesser of the walk of its content runs and
-    /// the pieces its lists place and of what the commit reads at its
+    /// commit re-windows, a bound on what the commit reads at its
     /// places, plus the twin fence's stab per
-    /// re-inserted run — the work of the reads the composite makes under the
-    /// lock — against M7's `MAX_PUBLICATION_READS`; and, its fifth
-    /// term, the bytes the commit would stage, priced from M7's worst-case
+    /// re-inserted run and the existence walk's lookup per run placed by
+    /// reference — the work of the reads the composite makes under the
+    /// lock — against M7's `MAX_PUBLICATION_READS`; and, beside the
+    /// reads, the bytes the commit would stage, priced from M7's worst-case
     /// table off the request and the units its re-insert comes to — M5's
     /// own count of them off the named drafts' stored values, nothing read
     /// past its positions budget — against the kernel's `MAX_TXN_BYTES` — so
@@ -422,8 +422,9 @@ impl Daemon {
     /// units are counted only where that class admits every draft the shot
     /// names — this step stands ahead of the store's ω of a named draft, so
     /// of a draft the caller may not read it counts no unit and reads no
-    /// value, and no content run either: a re-windowed draft adds its runs
-    /// to the re-window's steps only where that class admits it. The step
+    /// value, and nothing of its arrangement either: the height of a
+    /// re-windowed draft's tree enters the re-window's steps only where
+    /// that class admits the draft. The step
     /// stands ahead of the plan's judgment of an original too, so the
     /// stored type an `originals` entry's rest is priced from is read only
     /// where that class admits the original's home, and a link homed

@@ -45,7 +45,7 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   the `originals` rider's, each judged as the `nullify` of its target would
   be); `precheck` with `RecordSig`, `DepositSpans` (`of`,
   `deposit`) and `op_shape_refusal`; `publication_read_refusal`
-  (`PublicationReadRefusal`: the price's four read terms, their total and
+  (`PublicationReadRefusal`: the price's five read terms, their total and
   budget, and the staged bytes with the transaction budget; `reads_over`
   and `bytes_over`, which bound was passed) — a publication's in-lock
   reads priced past M7's `MAX_PUBLICATION_READS`, or its staged bytes past

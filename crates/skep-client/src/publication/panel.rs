@@ -119,7 +119,7 @@ use crate::board::T_RETRACTION;
 
 use super::enumerate::{is_formatting, is_formatting_type, is_record_class, merged, selected_ranges, touches, Candidate, EndPiece, Enumeration, Record, RecordWalk, RegionBound, Via};
 use super::parts::{Answer, PartKey};
-use super::{home_of_link, owned_by, trunk_of, Door, Fault, ISpan, Inputs, Publisher, Run};
+use super::{home_of_link, owned_by, trunk_of, Door, Fault, ISpan, Inputs, MemberImage, Publisher, Run};
 
 /// How many positions of a home the label read takes at most: the first
 /// line is cut at the first newline within them.
@@ -544,24 +544,63 @@ fn original_of(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, mark: &str, 
     Ok(Some(Original { link, value, rest }))
 }
 
+/// The two run sets a candidate is judged against
+/// ([`Enumeration::judged`]) — the words a reader receives and the
+/// selection as published — each prepared once a panel, so every piece of
+/// every candidate's ends is judged by a search and never by a walk of the
+/// runs.
+pub(super) struct Judged<'e> {
+    e: &'e Enumeration,
+    selection: MemberImage<'e>,
+    received: MemberImage<'e>,
+}
+
+impl<'e> Judged<'e> {
+    /// Prepares `e`'s two run sets.
+    pub(super) fn of(e: &'e Enumeration) -> Judged<'e> {
+        Judged { e, selection: MemberImage::of(&e.selection), received: MemberImage::of(&e.received) }
+    }
+
+    /// Returns the runs `c` is judged against, prepared: the set
+    /// [`Enumeration::judged`] answers for it.
+    pub(super) fn runs(&self, c: &Candidate) -> &MemberImage<'e> {
+        if std::ptr::eq(self.e.judged(c), self.e.received.as_slice()) {
+            &self.received
+        } else {
+            &self.selection
+        }
+    }
+}
+
 /// One stored content span of a candidate's end, read through the records
 /// against the selection.
-struct SpanReading {
+pub(super) struct SpanReading {
     /// The pieces the walk reads the span in (`RecordWalk::pieces`).
-    pieces: Vec<EndPiece>,
+    pub(super) pieces: Vec<EndPiece>,
     /// Whether some piece holds a position the selection holds.
-    touching: bool,
+    pub(super) touching: bool,
     /// Whether every piece lies in the selection.
-    within: bool,
+    pub(super) within: bool,
 }
 
 impl SpanReading {
     /// Reads `span`, an end of a candidate reached `via`, through `walk`
-    /// against `selection`.
-    fn of(walk: &RecordWalk<'_>, span: &ISpan, via: &Via, selection: &[Run]) -> SpanReading {
+    /// against `selection`, the runs it is judged against, prepared.
+    fn of(walk: &RecordWalk<'_>, span: &ISpan, via: &Via, selection: &MemberImage<'_>) -> SpanReading {
+        SpanReading::of_stepped(walk, span, via, selection, &mut |_| {})
+    }
+
+    /// Reads [`SpanReading::of`], its reads of the selection counted.
+    ///
+    /// `steps` is charged a search a piece for each of the two questions,
+    /// asked as [`ISpan::touches`] and [`ISpan::within`] ask them — the
+    /// first to the first piece that touches, the second to the first that
+    /// does not lie within — where asking the runs themselves costs a step
+    /// a run a piece.
+    pub(super) fn of_stepped(walk: &RecordWalk<'_>, span: &ISpan, via: &Via, selection: &MemberImage<'_>, steps: &mut impl FnMut(u64)) -> SpanReading {
         let pieces = walk.pieces(span, via);
-        let touching = pieces.iter().any(|p| p.span.touches(selection));
-        let within = pieces.iter().all(|p| p.span.within(selection));
+        let touching = pieces.iter().any(|p| selection.touches_stepped(&p.span, steps));
+        let within = pieces.iter().all(|p| selection.holds_stepped(&p.span, steps));
         SpanReading { pieces, touching, within }
     }
 
@@ -741,11 +780,14 @@ fn compose(inputs: &Inputs, e: &Enumeration, reads: &PanelReads, frames: Vec<(&'
     let marks: Vec<usize> = own.iter().copied().filter(|&i| e.candidates[i].offered() && is_formatting(&e.candidates[i].value)).collect();
     let placeholders = e.placeholder_words();
     let on_placeholder = |s: &ISpan| placeholders.iter().any(|w| w.overlap(&s.chain, s.first, s.reach()).is_some());
+    // The runs each candidate is judged against, prepared once for every
+    // span read below.
+    let judged = Judged::of(e);
     let cut = marks
         .iter()
         .filter(|&&i| {
             let c = &e.candidates[i];
-            c.end_spans().iter().any(|s| SpanReading::of(&walk, s, &c.via, e.judged(c)).past_the_cut()) || walk.spans(c).iter().any(on_placeholder)
+            c.end_spans().iter().any(|s| SpanReading::of(&walk, s, &c.via, judged.runs(c)).past_the_cut()) || walk.spans(c).iter().any(on_placeholder)
         })
         .count();
 
@@ -815,7 +857,7 @@ fn compose(inputs: &Inputs, e: &Enumeration, reads: &PanelReads, frames: Vec<(&'
             for span in c.value.from.iter().chain(&c.value.to) {
                 match ISpan::of(span) {
                     Some(s) => {
-                        let read = SpanReading::of(&walk, &s, &c.via, e.judged(c));
+                        let read = SpanReading::of(&walk, &s, &c.via, judged.runs(c));
                         if read.past_the_cut() {
                             c_hit = true;
                         }

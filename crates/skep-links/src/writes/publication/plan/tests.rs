@@ -1545,7 +1545,7 @@ fn the_prepared_image_reads_the_worst_shapes_inside_its_bounds_at_the_caps() {
         let (pieces, _) = counted(within, "a sixteenth of those spans, walked", |mut steps| {
             let rows = image.rows(&mut steps).expect("an image");
             assert!(rows.holds(sixteenth, &mut steps));
-            rows.pieces(sixteenth, &mut steps).len()
+            rows.pieces(sixteenth, usize::MAX, &mut steps).0.len()
         });
         assert_eq!(pieces, sixteenth.len() * n, "{rows}: a piece a run a span");
         assert!(first_over_descending(r, list) > (prepared_within(n) + canonical_within(n, LIST)), "{rows}: the first spelling's steps");
@@ -1672,3 +1672,108 @@ fn the_bases_runs_are_the_walk_of_its_list_cut_at_the_extent() {
     assert!(base_runs(&world, &off_at(&member(2), 3)).is_empty());
     assert!(base_runs(&world, &Shot { base: None, ..off(&member(1)) }).is_empty());
 }
+
+/// Takes the count of pieces each resolution of a member-position end on
+/// this thread has built since the last take, in order.
+fn built_since() -> Vec<usize> {
+    BUILT.with(|log| std::mem::take(&mut *log.borrow_mut()))
+}
+
+/// The steps the card allows `stored_up_to` of `spans` spans asked for at
+/// most `most` spans.
+fn stored_up_to_within(runs: usize, spans: usize, most: usize) -> u64 {
+    (spans as u64 + 1) * (log_of(runs) + 3) + 2 * (most as u64 + 1 + spans as u64)
+}
+
+/// A MEMBER END PAST A SLOT IS RESOLVED NO FURTHER THAN ITS REFUSAL NEEDS.
+/// A member of 65,536 runs, no two of them I-adjacent, and one span over
+/// all its positions: the end resolves to 65,536 pieces, sixteen times the
+/// spans a slot holds. Resolved whole, as the commit resolved it before it
+/// judged the count, every one of them is built; the commit's resolution
+/// stops one span past the slot's budget — 4,097 pieces, the first 4,097 of
+/// the whole answer, past the budget still, so the refusal is the same —
+/// in the steps its card states. An end the commit admits resolves as it
+/// did: at the budget's 4,096 pieces whole, and over every seeded shape
+/// the first spans of the whole answer up to any count, with whether it
+/// runs on. THE PLAN's TWO READS of an entry naming an original are made
+/// whole still, over the request's image, for the plan judges the original
+/// by every span the entry publishes: 65,536 pieces each, where an entry
+/// naming none builds nothing ahead of the commit. THE PRICE is as it was:
+/// such an end is charged a slot's spans.
+#[test]
+fn a_member_end_past_a_slot_is_resolved_no_further_than_its_refusal_needs() {
+    use crate::budget::MAX_SLOT_SPANS;
+    const RUNS: u32 = 65_536;
+    let alternating: Vec<Run> = (0..RUNS).map(|j| run(&pca(1 + 2 * j), 1)).collect();
+    let image = PositionImage::of(alternating.clone());
+    let over_all = vec![span(1, u64::from(RUNS))];
+    let (minted, runs) = (member(3), RUNS as usize);
+    drop(built_since());
+    // Resolved whole: every piece built before its size is judged.
+    let (whole, taken) = counted(stored_within(runs, 1, runs) + prepared_within(runs), "one span over 65,536 runs, resolved whole", |mut steps| image.stored_counted(&over_all, &mut steps).expect("inside the positions"));
+    assert_eq!((whole.len(), built_since()), (runs, vec![runs]), "a piece a run: sixteen times a slot's spans");
+    assert!(taken > 2 * u64::from(RUNS), "two steps a piece: {taken}");
+    // The commit's resolution: one span past the budget, and no further.
+    let cut = resolve_end(&PlannedEnd::Member(over_all.clone()), &minted, None, &image).expect("it resolves");
+    assert_eq!((cut.len(), built_since()), (MAX_SLOT_SPANS + 1, vec![MAX_SLOT_SPANS + 1]), "4,097 pieces built, and the endset past the budget still");
+    assert!(cut.spans().eq(whole.spans().take(MAX_SLOT_SPANS + 1)), "the whole answer's first spans");
+    let ((bounded, more), taken) = counted(stored_up_to_within(runs, 1, MAX_SLOT_SPANS + 1), "one span over 65,536 runs, as far as the budget and one", |mut steps| {
+        image.stored_up_to_counted(&over_all, MAX_SLOT_SPANS + 1, &mut steps).expect("inside the positions")
+    });
+    assert!(bounded == cut && more, "the same cut, and it runs on");
+    assert!(taken < 2 * (MAX_SLOT_SPANS as u64 + 16), "the budget's pieces and a search: {taken} steps");
+    drop(built_since());
+    // An end the commit admits resolves as it did: at the budget whole,
+    // one span past it whole and past the budget, as the count judges it.
+    for pieces in [1usize, MAX_SLOT_SPANS, MAX_SLOT_SPANS + 1] {
+        let end = vec![span(1, pieces as u64)];
+        let resolved = resolve_end(&PlannedEnd::Member(end.clone()), &minted, None, &image).expect("it resolves");
+        assert_eq!(Some(&resolved), image.stored(&end).as_ref(), "{pieces} pieces: the endset the whole resolution answers");
+        assert_eq!(resolved.len(), pieces);
+    }
+    drop(built_since());
+    // Over every seeded shape: the first spans of the whole answer, up to
+    // any count, and whether it runs on.
+    let mut seed = Seeded(0x9e37_79b9_7f4a_7c15);
+    let mut cuts = 0u32;
+    for _ in 0..600 {
+        let runs = seeded_image(&mut seed);
+        let placed: u64 = runs.iter().map(|r| u64::try_from(r.width()).expect("a small width")).sum();
+        let prepared = PositionImage::of(runs.clone());
+        for _ in 0..4 {
+            let spans = seeded_spans(&mut seed, placed);
+            let Some(whole) = prepared.stored(&spans) else {
+                assert_eq!(prepared.stored_up_to(&spans, 3), None, "no end, bounded or whole: {runs:?} {spans:?}");
+                continue;
+            };
+            for most in [0usize, 1, 2, 5, usize::MAX] {
+                let (first, more) = prepared.stored_up_to(&spans, most).expect("the whole resolves");
+                assert!(first.spans().eq(whole.spans().take(most)) && more == (whole.len() > most), "the first {most} spans of {whole:?}: {runs:?} {spans:?}");
+                cuts += u32::from(more);
+            }
+            assert_eq!(resolve_end(&PlannedEnd::Member(spans.clone()), &minted, None, &prepared), Some(whole), "an end inside the budget resolves whole: {runs:?} {spans:?}");
+        }
+    }
+    assert!(cuts > 500, "the shapes reach ends that run on past the count: {cuts}");
+    drop(built_since());
+    // THE PLAN: an entry naming no original builds nothing of its end
+    // ahead of the commit; one naming an original resolves each end whole,
+    // twice, over the request's image.
+    let world = chain_world();
+    let shot = Shot { runs: alternating.iter().map(|run| ShotRun { origin: trunk(), run: run.clone() }).collect(), ..off(&member(2)) };
+    let entry = |old: Option<Address>| LinkEntry { home: NamedAddress::Member, from: EndArg::Member(over_all.clone()), to: EndArg::Addrs(Vec::new()), ty: EndArg::Addrs(vec![NamedAddress::Address(citation())]), old };
+    let target = PublishTarget::Document(trunk());
+    let planned = |old: Option<Address>| plan_deposits(&world, P1, &target, &shot, &PublishDeposits { links: vec![entry(old)], ..PublishDeposits::default() });
+    assert!(planned(None).is_ok() && built_since().is_empty(), "no original named: the plan keeps the end as positions and resolves nothing");
+    let absent = link_in(&a(&[1, 0, 1, 0, 1]), 9);
+    assert_eq!(planned(Some(absent)).map(|_| ()), Err(PlanFault::Old { index: 0, cause: OldCause::Absent }), "the original judged as it was, by the entry's index");
+    assert_eq!(built_since(), vec![runs, runs], "an original named: the end resolved whole for the spans it publishes, and again for its new words");
+    // THE PRICE, as it was: the end charged a slot's spans, the fewer of its
+    // width, the request's runs and the budget.
+    let all = |_: &World, _: &Address| true;
+    let price = |links: Vec<LinkEntry>| super::super::price_staged_bytes(&world, &all, &target, &shot, &[], &[], &PublishDeposits { links, ..PublishDeposits::default() });
+    let content_span = super::super::stored_span_bytes(&ispan(&pca(1), 1));
+    let type_span = super::super::stored_span_bytes(&subtree_of(citation().tumbler()));
+    assert_eq!(price(vec![entry(None)]) - price(Vec::new()), super::super::COPY_FIXED_BYTES + MAX_SLOT_SPANS as u64 * content_span + type_span, "a copy, its end at one slot's content spans, and its type");
+}
+

@@ -1057,7 +1057,7 @@ fn the_price_read_answers_the_price_the_one_function_computes_and_writes_nothing
         assert_eq!(price, direct, "the read answers the one function's price, whole");
         assert_eq!(price.units, 1, "the draft's three typed bytes: one unit, counted off the snapshot the read pins");
         assert_eq!(as_of, before, "read at the head");
-        assert_eq!((price.rewindow, price.fence, price.entries), (1 + 1, 1, deposits.supersede.len()), "the draft's run and its piece; the fence's stab; an entry a daughter");
+        assert_eq!((price.rewindow, price.fence, price.by_reference, price.entries), (97, 1, 0, deposits.supersede.len()), "the draft's one place, in a list of one leaf; the fence's stab; no run placed by reference; an entry a daughter");
         staged.push(price.staged_bytes);
     }
     assert_eq!(staged[1] - staged[0], 2 * skep_links::CLAIM_BYTES, "a claim staged a daughter");

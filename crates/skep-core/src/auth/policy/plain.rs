@@ -326,8 +326,8 @@ pub fn retract_class_refusal(
 
 /// A publication priced past a budget ahead of the lock (the link-sets
 /// design §5.7, EVERY IN-LOCK READ IS BOUNDED BY A REFUSAL AHEAD OF THE
-/// LOCK; §5.6, M6): the price's four read terms, their total and budget,
-/// and its fifth term, the staged bytes, with the transaction budget — for
+/// LOCK; §5.6, M6): the price's five read terms, their total and budget,
+/// and the staged bytes with the transaction budget — for
 /// the daemon's `publication_over_budget` refusal and its detail, which
 /// names the bound passed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -340,15 +340,19 @@ pub struct PublicationReadRefusal {
     pub entries: usize,
     /// The re-window's steps: per document the commit re-windows — the
     /// rendering draft where `places` carries a place, each `also` draft
-    /// where its `also_places` entry does — the lesser of the walk of its
-    /// content runs and the pieces its lists place and of what the commit
-    /// reads at its places, the document's own figures read only where the
-    /// caller may read it and its pieces alone charged where not; `0` for a
-    /// shot re-windowing none.
+    /// where its `also_places` entry does — a bound on what the commit
+    /// reads at its places, off the places as the request states them and
+    /// the height of the document's run-list's tree, that height read only
+    /// where the caller may read the document and its pieces alone charged
+    /// where not; `0` for a shot re-windowing none.
     pub rewindow: usize,
     /// The twin fence's stabs: one per re-inserted run.
     pub fence: usize,
-    /// The reads' price: `homes × entries + rewindow + fence`.
+    /// The runs placed by reference, every run the shot does not re-insert:
+    /// one lookup of the shot's existence walk each, at most.
+    pub by_reference: usize,
+    /// The reads' price:
+    /// `homes × entries + rewindow + fence + by_reference`.
     pub total: usize,
     /// The reads' budget, M7's `MAX_PUBLICATION_READS`.
     pub budget: usize,
@@ -378,9 +382,9 @@ impl PublicationReadRefusal {
 /// caller's own visibility class — the caller's link-holding homes ×
 /// (`links` + `originals` + `read_with` + `supersede` entries), plus the
 /// re-window's steps per document it
-/// re-windows (the lesser of the walk of its content runs and placed pieces
-/// and of what the commit reads at its places) and the
-/// twin fence's stab per re-inserted run,
+/// re-windows (a bound on what the commit reads at its places), the
+/// twin fence's stab per re-inserted run and the existence walk's lookup
+/// per run placed by reference,
 /// the work of the composite's in-lock reads counted before any is made,
 /// against M7's one reads budget; and the bytes the commit would stage,
 /// priced from M7's worst-case table off the request and the units its
@@ -407,10 +411,12 @@ impl PublicationReadRefusal {
 /// home, counting those the caller may read, wherever homed, and no other
 /// — and, for the units, the stored pieces of the named drafts' runs the
 /// shot re-inserts, by M5's one count, the positions' arithmetic first;
-/// for the re-window's term, the content run count and the height of the
-/// run-list's tree of each re-windowed draft the caller may read, each one
-/// lookup; and, for a rest's fresh mark, the stored
-/// type of its original where the caller may read the original's home.
+/// for the re-window's term, the height of the run-list's tree of each
+/// re-windowed draft the caller may read, one lookup; for the member's
+/// address in the staged bytes, the head of the chain published into where
+/// the caller may read the document; and, for a rest's fresh mark, the
+/// stored type of its original where the caller may read the original's
+/// home.
 ///
 /// **The class** is the one the commit reads at: the write's own
 /// visibility class, the engine's mapping of the caller
@@ -423,7 +429,7 @@ impl PublicationReadRefusal {
 /// draft the caller may not read: this refusal is answered ahead of the
 /// store's own judgment of who owns a named draft and whose an original
 /// is. The units are counted only where the class admits every draft the
-/// shot names; a re-windowed draft's runs and its tree's height only where
+/// shot names; a re-windowed draft's tree's height only where
 /// it admits that draft, one it does not admit adding its placed pieces
 /// and nothing read of it; and an
 /// original's stored type is read only where it admits the original's
@@ -461,12 +467,13 @@ pub fn publication_read_refusal(
     }
     // Every field, by name: the units are no term of this refusal — past
     // their budget the store answers its own `too_many_values`.
-    let ReadPrice { homes, entries, rewindow, fence, staged_bytes, units: _ } = price;
+    let ReadPrice { homes, entries, rewindow, fence, by_reference, staged_bytes, units: _ } = price;
     Some(PublicationReadRefusal {
         homes,
         entries,
         rewindow,
         fence,
+        by_reference,
         total: price.total(),
         budget: ReadPrice::BUDGET,
         staged_bytes,

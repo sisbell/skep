@@ -549,17 +549,25 @@ fn birth_shot(also: Vec<Address>, runs: &[(Address, Address, u32)]) -> Shot {
 /// Stages `shot` into pdoc in one transaction, its walk of the drafts'
 /// stored pieces counted: the staging's answer, and the pieces walked.
 fn staged_counting(k: &Kernel<ShotWorld>, shot: &Shot) -> (Result<(Address, Pairing), PublishError>, u64) {
+    let (staged, walked, _) = staged_probing(k, shot);
+    (staged, walked)
+}
+
+/// Stages `shot` as [`staged_counting`] does, its two counts kept apart:
+/// the staging's answer, the stored pieces of the drafts' runs it walked,
+/// and the lookups its existence walk made of the by-reference runs.
+fn staged_probing(k: &Kernel<ShotWorld>, shot: &Shot) -> (Result<(Address, Pairing), PublishError>, u64, u64) {
     let p1 = Caller::Principal(PrincipalId(1));
     let anyone = |_: &ShotWorld, _: &Address| true;
     let keys = [head_lock_key(&pdoc()), M3State::content_lock_key(&pdoc())];
-    let mut walked = 0u64;
-    let staged = k.transact(&keys, |stg| stage_publish_stepped(stg, p1, &pdoc(), shot, &anyone, &mut |pieces| walked += pieces));
+    let (mut walked, mut probed) = (0u64, 0u64);
+    let staged = k.transact(&keys, |stg| stage_publish_stepped(stg, p1, &pdoc(), shot, &anyone, &mut |pieces| walked += pieces, &mut |lookups| probed += lookups));
     let staged = match staged {
         Ok((answer, _)) => Ok(answer),
         Err(TxnError::Rejected(refused)) => Err(refused),
         Err(other) => panic!("the kernel refused the transaction: {other:?}"),
     };
-    (staged, walked)
+    (staged, walked, probed)
 }
 
 /// The count of `shot`'s units over `k`'s world, with the pieces it walked.
@@ -909,4 +917,46 @@ fn a_shot_stages_its_change_and_never_its_base_and_its_stretches_are_judged_befo
         assert!(matches!(shot_admission(k.snapshot().world(), p1, &pdoc(), &shot, &anyone), Err(PublishError::BadStretches)), "{label}");
     }
     assert_eq!(k.current_seq(), at, "no refusal took a position");
+}
+
+/// THE EXISTENCE WALK's LOOKUPS ARE AT MOST THE BY-REFERENCE RUNS. A shot
+/// placing 1, 4,096 and 65,536 windows onto another document's words: where
+/// no two of them touch, their union holds a piece a run and the walk makes
+/// one `pieces` lookup a run; where half of them name the words the other
+/// half names, the union holds half as many and the walk half the lookups.
+/// Either way the lookups are no more than the runs the shot does not
+/// re-insert, which is what a price charges them at. They are counted apart
+/// from the stored pieces of the draft's own runs: a draft's run placed
+/// beside the windows adds its one stored piece to that count and nothing
+/// to the lookups, and the windows add nothing to the pieces.
+#[test]
+fn the_existence_walk_looks_up_no_more_than_the_runs_placed_by_reference() {
+    const MOST: u32 = 65_536;
+    let stored = with_stretch(with_stretch(ContentStore::default(), d2(1), &vec![b'w'; 2 * MOST as usize]), ca(1), b"abcd");
+    // A window a position wide at every other address: no two touch.
+    let apart = |count: u32| -> Vec<(Address, Address, u32)> { (0..count).map(|j| (doc2(), d2(1 + 2 * j), 1)).collect() };
+    // The second half names the first half's words again.
+    let twice = |count: u32| -> Vec<(Address, Address, u32)> { (0..count).map(|j| (doc2(), d2(1 + 2 * (j % count.div_ceil(2))), 1)).collect() };
+    let by_reference = |shot: &Shot| (shot.runs.len() - shot.reinserted_runs().count()) as u64;
+    for count in [1u32, 4_096, MOST] {
+        for (runs, union) in [(apart(count), u64::from(count)), (twice(count), u64::from(count.div_ceil(2)))] {
+            let shot = birth_shot(Vec::new(), &runs);
+            assert_eq!(by_reference(&shot), u64::from(count), "every run is placed by reference");
+            let (staged, walked, probed) = staged_probing(&kernel_holding(stored.clone()), &shot);
+            staged.expect("the windows land");
+            assert_eq!((walked, probed), (0, union), "{count} windows: a lookup a piece of their union, and no piece of a draft walked");
+            assert!(probed <= by_reference(&shot), "{count} windows: {probed} lookups, past the runs placed by reference");
+        }
+    }
+    // A draft's own run beside the windows: its one stored piece is the
+    // other count's, and the lookups are the windows' still.
+    let mut runs = apart(4_096);
+    runs.insert(7, (doc1(), ca(1), 4));
+    let shot = birth_shot(Vec::new(), &runs);
+    let k = kernel_holding(stored);
+    let (_, counted_alone) = counted(&k, &shot);
+    let (staged, walked, probed) = staged_probing(&k, &shot);
+    staged.expect("the shot lands");
+    assert_eq!((by_reference(&shot), walked, probed), (4_096, counted_alone, 4_096), "the draft's run is no lookup, and the windows no piece");
+    assert_eq!(walked, 1, "the draft's four bytes, one stored piece");
 }

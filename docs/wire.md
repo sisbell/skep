@@ -1817,17 +1817,18 @@ same tag — an answer, never a rejection.
 ```
 
 **`publish_cost`** — publish_cost (§Arrangement): what a publication is
-priced at, before it is sent. The five figures of the price a `publish`
+priced at, before it is sent. The six figures of the price a `publish`
 is refused `publication_over_budget` on (§The publish shot and
 head-float, the in-lock reads' budget) — `homes`, your link-holding
 homes; `entries`, the `links`, `originals`, `read_with` and `supersede`
-entries, summed; `rewindow`, per draft the commit re-windows the lesser
-of the walk of its content runs and the pieces its lists place and of
+entries, summed; `rewindow`, per draft the commit re-windows a bound on
 what the commit reads at its places; `fence`, one per
-re-inserted run; `staged_bytes`, the bytes the commit would stage — and
-the two budgets they are held to: `read_budget`, which `homes × entries
-+ rewindow + fence` is held to, and `byte_budget`, which `staged_bytes`
-is. Beside them, the re-insert the store itself refuses `too_many_values`
+re-inserted run; `by_reference`, one per run placed by reference, each
+run the shot does not re-insert; `staged_bytes`, the bytes the commit
+would stage — and
+the two budgets they are held to: `read_budget`, which
+`homes × entries + rewindow + fence + by_reference` is held to, and
+`byte_budget`, which `staged_bytes` is. Beside them, the re-insert the store itself refuses `too_many_values`
 on: `units`, the units the shot's draft-native runs would be staged as —
 an atom, or a whole run of single bytes, two records each, counted off
 the drafts' stored values as the commit will stage them — with
@@ -1847,7 +1848,7 @@ nor `too_many_values`.
 
 <!-- wire: response publish_cost -->
 ```json
-{"as_of":9,"byte_budget":67108864,"entries":4,"fence":1613,"homes":3,"position_budget":1048576,"read_budget":65536,"resp":"publish_cost","rewindow":5780,"staged_bytes":2471033,"unit_budget":131072,"units":1613}
+{"as_of":9,"by_reference":2554,"byte_budget":67108864,"entries":4,"fence":1613,"homes":3,"position_budget":1048576,"read_budget":708608,"resp":"publish_cost","rewindow":255127,"staged_bytes":2471033,"unit_budget":131072,"units":1613}
 ```
 
 **`key_set`** — key_set: an account's credential table (§Identity
@@ -2173,10 +2174,9 @@ its in-lock reads and its staged bytes, `publication_over_budget` (the reads the
 makes under the daemon's serialization lock, priced AHEAD of the lock
 off a lock-free snapshot — the caller's link-holding home count × the
 links, originals, read-with and supersede entries, plus, per draft the
-commit re-windows, the lesser of the walk of its content runs and the
-pieces its lists place and of what the commit reads at its places,
-plus one per re-inserted run — past M7's
-`MAX_PUBLICATION_READS` = 65536; or the
+commit re-windows, a bound on what the commit reads at its places,
+plus one per re-inserted run and one per run placed by reference — past
+M7's `MAX_PUBLICATION_READS` = 708608; or the
 bytes the commit would stage, priced from M7's worst-case table off the
 request — a record per piece a run mints, a copy at its slots' spans and
 its claim per links entry, a retraction, a read-with, a claim per
@@ -2834,30 +2834,41 @@ the one commit makes under the daemon's serialization lock — the claim
 read per `links` entry and per `originals` entry, the presence read per
 `read_with` entry and the claim read per `supersede` entry, each over
 the caller's link-holding homes; the twin fence's stab per re-inserted
-run; and the re-window's run-list steps, the check of every kept place
+run; the shot's lookup of each run placed by reference, that every
+address it names holds a value; and the re-window's run-list steps, the
+check of every kept place
 of each re-windowed draft and the one record that replaces them — are
 PRICED BEFORE THE LOCK IS TAKEN, off a lock-free snapshot of the head:
 the caller's link-holding home count × (`links` entries + `originals`
 entries + `read_with` entries + `supersede` entries), plus, per draft the
 commit re-windows — the rendering draft where `places` carries a place,
-each `also` draft where its `also_places` entry does — THE LESSER OF TWO
-FIGURES of that draft: the walk of its run-list, its content run
-count and the pieces its lists place, summed (a place that cuts a run of
-the draft adds nothing to it); and what the commit reads at its places —
-the check descends to each kept place and reads no run between two, and
-the record's two folds splice the list where the places cut it — bounded
-at `entries × (14 × levels + 183) + 12 × levels + 162 + 8 × pieces`, the
-entries the runs its lists carry a place at and `levels` the height of
-the draft's run-list's tree and one, a level for every eight to sixteen
-times the runs. So a few places in a long draft are priced at the
-places, whatever the draft holds and with no step for a run no place
-reaches, and many places beside the runs at the walk, as they were;
-plus one per re-inserted run, against
-`MAX_PUBLICATION_READS` = 65536 (16 × `MAX_SLOT_SPANS`) — a run no list
+each `also` draft where its `also_places` entry does — A BOUND ON WHAT
+THE COMMIT READS AT ITS PLACES, whatever the draft holds and wherever
+the places fall. The check descends to each kept place that stands
+apart from the one before it and steps along the list to one that opens
+where the one before it ends, reading no run between two; the record's
+two folds splice the list where the places cut it. With `E` the runs the
+draft's lists carry a place at, `P` their pieces, `A` the places that do
+not open where the place before them, in the request's order, ends, and
+`L` the height of the draft's run-list's tree and one — a level for
+every eight to sixteen times the runs — the commit that lands takes at
+most `4 × E + 7 × P + ⌈P ÷ 7⌉ + A × (2 × L + 15) + 2 × ((A − 1) × (4 × L + 46) + 5 × L + 63)`
+steps (`2 × 17 × (A + 1)` for the last term where
+the draft's list is one leaf, sixteen runs or fewer), and the commit
+that refuses, a place having moved, `E × (2 × L + 18) + 3 × P + ⌈(P + E)
+÷ 7⌉` for its check alone, every place found by a descent; the term is
+the greater. So the places are priced at the places, few or many, with
+no step for a run no place reaches, and the charge is within four times
+what the commit takes in a draft past one leaf;
+plus one per re-inserted run; plus one per run placed by reference —
+every run the shot does not re-insert, each looked up once at most,
+where the walk under a lookup, a step a stored piece of the words the
+run windows, is priced by no term — against
+`MAX_PUBLICATION_READS` = 708608 (173 × `MAX_SLOT_SPANS`) — a run no list
 places costs the re-window nothing, and a piece is a run's share of the
 pairing, or a stray run's per record covering it that the caller may
 read, a record homed in a document the caller may not read counting for
-nothing; and a draft's run count and the height of its tree are read
+nothing; and the height of a draft's tree is read
 only where the caller may read that draft, a draft the caller may not
 read adding the pieces placed in it and nothing of its own, whatever it
 holds; and a link-holding home is
@@ -2866,11 +2877,14 @@ read counting nothing, whatever it holds — every home under its account
 for a principal seated at one, and for the node's own principal, seated
 above every account, the homes it may read and no private draft of
 another account's — AND THE STAGED
-BYTES, the price's fifth term (the link-sets design §5.6, M6): the
+BYTES, beside the reads (the link-sets design §5.6, M6): the
 bytes the one commit
-would stage, priced from the worst-case table off the request — per
-draft-native run its placement and its correspondence record, per piece
-the pairing cuts it into, and its values BY THE UNIT: an atom, or a
+would stage, priced from the worst-case table off the request, every
+run of the request at the bytes of the addresses it is journaled with —
+per draft-native run its placement and its correspondence record, per
+piece the pairing cuts it into, the words placed as the fresh identity
+they become and the record in the draft the words were, and its values
+BY THE UNIT: an atom, or a
 whole run of single bytes, each priced one fixed figure and its own
 bytes, the units being the ones M5's count answers (`too_many_values`,
 below), so a long run of typed bytes is priced near its length and
@@ -2883,7 +2897,9 @@ re-windows its one record of kept places, and per kept place that
 record's change per piece, a stray place's per record covering
 it that the caller may read; per `links` entry its copy at the spans its slots spell (an address
 as its unit span, an I-span as itself, a member-position span as up to
-the fewer of its width and the request's runs) and its claim; a
+the fewer of its width, the request's runs and one slot's 4096 spans —
+the commit resolves such an end no further than one span past a slot's
+budget before it refuses it `slot_too_large`) and its claim; a
 retraction per `retract` entry, a read-with per `read_with` entry, a
 claim per `supersede` entry; a retraction per `originals` entry and,
 where the entry names a `rest`, a fresh mark at the rest's spans and the
@@ -2891,15 +2907,20 @@ original's stored type — the type read only where the caller may read
 the original's home, a link homed where the caller may not read priced
 as an address where no link stands; the
 shot's own records — its placing record carrying a run's bytes per run
-the request places and one entry per stretch of `stretches`, so a shot
+the request places, a run placed by reference at its own start and
+width as the request spells them, 104 bytes at eight components and
+some three kilobytes at the 256 an address may have, and one entry per
+stretch of `stretches`, so a shot
 that names its change is priced at the runs of the change and one that
-sends its whole arrangement at every run of it — and, at the mint form,
+sends its whole arrangement at every run of it; the member's own
+address in its mint and in that record, a daughter's a component longer
+than a trunk member's, twelve bytes in each — and, at the mint form,
 the edition's mint and claim
 — against the kernel's transaction budget, `MAX_TXN_BYTES` = 67108864
 (64 MiB), an upper bound on what the kernel charges, so the kernel's
 own `txn_over_budget` is met only by a bug or a race; and a request
 past either budget is refused `publication_over_budget` — permanent,
-no `site`, `detail` naming the bound passed with its figures: the four
+no `site`, `detail` naming the bound passed with its figures: the five
 read terms, their total and budget, or the bytes and the transaction
 budget — ahead of the write permit, both locks and every other refusal
 of a publication's, the publish-class gate included, so a refused
@@ -2907,17 +2928,31 @@ request costs no permit, parks behind no writer and commits nothing.
 The counts may move between the pricing and the commit: the budget is
 conservative by design, a request it admits may cost a little more
 under the lock and one it refuses would have cost at least its price.
-What the reads admit: 4096 entries over 16 link-holding homes, 1024
-over 64, 256 over 256; one typed word — one placed run — in a draft of
-any length, at its place: 2 steps in a draft of one run, 431 in a draft
-of 4,096 runs and 457 in one of 65,536, and its one fence stab; 1,613
+The budget is the 65536 reads were first held to, raised by what the
+re-window's term rose by when it became a bound: a first publication
+placed run for run was charged three steps a run — the run, its piece,
+its fence stab — and is charged `2 × L + 21` and two sevenths a run, the
+commit that refuses finding each place by a descent, with its fence
+stab 32 2/7 at five levels, the tallest a draft of 21,845 runs stands
+and what one typed in order does: 10.76 times, and sixteen times that
+is 172.2, so 173, the least that admits those runs still.
+What the reads admit: 4096 entries over 173 link-holding homes, 1024
+over 692, 256 over 2,768; one typed word — one placed run — in a draft of
+any length, at its place: 97 steps in a draft of one leaf, 189 in a draft
+of 4,096 runs and 201 in one of 65,536, their leaves full, twelve steps
+a level where a draft built by edits stands taller, and its one fence
+stab; 4,066
+typed words, a place each, among the windows of a draft of 65,536 runs,
+158 steps a word, its fence stab and a lookup a window; 1,613
 placed pieces in a draft of 4,167 runs, at
-5,780 steps and 1,613 fence stabs; a first publication placed run for
-run of a draft of up to 21,845 runs, three steps a run — the run, its
-piece, its fence stab — which is inside the 65,536 runs one request's
+255,127 steps and 1,613 fence stabs; a first publication placed run for
+run of a draft of up to 21,948 runs at five levels, 32 2/7 steps a run
+with its fence stab, and of up to 23,397 at four levels, two steps
+fewer a run; which is inside the 65,536 runs one request's
 list carries, so a publication that re-windows a draft at more places
-than that is refused here though its frame parses; the terms share the
-one budget. What the bytes refuse that the
+than that is refused here though its frame parses; every run one
+request carries placed by reference, 65,536 lookups; the terms share
+the one budget. What the bytes refuse that the
 caps alone do not: a request within the 8 MiB body can command far more
 staged bytes than one
 transaction holds — a `links` entry's member-position slot is up to
@@ -2928,7 +2963,7 @@ body cap, is what keeps a publication's staging inside the budget. The
 same board prices the same request the same, so the act that exists is
 a narrower request — fewer entries, narrower slots, or fewer places —
 which the ceremony prices before the act: `publish_cost` (§Arrangement)
-answers a request's five figures and the two budgets, by the function
+answers a request's six figures and the two budgets, by the function
 this refusal reads, to a client that asks before it sends — and, beside
 them, the units its re-insert comes to and the two budgets the store
 holds that to, the shot's own refusal (`too_many_values`, below). Off the same
@@ -3034,7 +3069,7 @@ commits nothing:
 
 | code | disposition | `site` | when |
 | --- | --- | --- | --- |
-| `publication_over_budget` | permanent | — | the request's in-lock reads are priced past `MAX_PUBLICATION_READS`, or the bytes its commit would stage past the kernel's `MAX_TXN_BYTES` (the in-lock reads' budget, above) — off a lock-free snapshot ahead of the write permit, both locks and every refusal below, the daemon's publish-class gate included; `detail` names the bound passed with its figures |
+| `publication_over_budget` | permanent | — | the request's in-lock reads are priced past `MAX_PUBLICATION_READS`, or the bytes its commit would stage past the kernel's `MAX_TXN_BYTES` (the in-lock reads' budget, above) — off a lock-free snapshot ahead of the write permit, both locks and every refusal below, the daemon's publish-class gate included; `detail` names the bound passed with its figures, the reads' five terms — the runs placed by reference the last of them — or the bytes |
 | `doc_not_registered` | reorder | — | `doc` is not registered — answered ahead of ownership, so an unregistered address never discloses an ownership verdict |
 | `not_owner` | permanent | `addr` = `doc` | the session principal does not own `doc` (PUB-6.36's slot 1, judged once `doc` is registered) |
 | `source_not_registered` | reorder | — | `base`, `draft`, each draft `also` names in its order, or a run's `origin` is not registered (in that order) |
@@ -4975,8 +5010,8 @@ nothing: no position moves and the change feed gains no row; it takes no
 write permit and no lock, so the board may move between a price and the
 `publish`, which the daemon prices again ahead of its own lock. The
 drafts the frame names — `draft`, then each of `also`, in that order —
-are document arguments: the answer is priced off each re-windowed
-draft's run count and the height of its tree, so one you may not read
+are document arguments: the answer is priced off the height of each
+re-windowed draft's tree, so one you may not read
 answers `withheld`, `site.addr` that
 draft; and so, by derivation, is the home of each `originals` entry,
 whose stored type the bytes are priced from. The `homes` are the
@@ -4994,10 +5029,12 @@ nothing, in any figure. The named drafts' stored values are read for
 `units`, by the count the store refuses a shot on, and nothing of a
 shot past `position_budget` is read at all.
 → `publish_cost` (§The response envelope): `homes`, `entries`,
-`rewindow`, `fence`, `staged_bytes`, `units`, the budgets `read_budget`,
+`rewindow`, `fence`, `by_reference`, `staged_bytes`, `units`, the
+budgets `read_budget`,
 `byte_budget`, `unit_budget` and `position_budget`, and `as_of`. A
 client admits a request where `homes ×
-entries + rewindow + fence` is at most `read_budget` and `staged_bytes`
+entries + rewindow + fence + by_reference` is at most `read_budget` and
+`staged_bytes`
 at most `byte_budget`, `units` at most `unit_budget` and the distinct
 positions its draft-native runs name — which it counts itself — at most
 `position_budget`, by the answer's own numbers, and keeps no copy of

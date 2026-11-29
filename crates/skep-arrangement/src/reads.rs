@@ -210,38 +210,113 @@ impl M5State {
     ///
     /// It bounds from above what
     /// [`stage_substitute`](crate::stage_substitute) and the folds of its
-    /// one record read of `doc`'s content run-list, for `entries` places
-    /// holding `pieces` pieces between them — what a caller that owns the
-    /// refusal ahead of that work prices it at, as the publication's reads
-    /// price does for each draft it re-windows. Three parts, each its own
-    /// card's bound, `levels` the height of the list's tree and one:
+    /// one record read of `doc`'s content run-list, whatever the list
+    /// holds — what a caller that owns the refusal ahead of that work
+    /// prices it at, as the publication's reads price does for each draft
+    /// it re-windows. `places` are the substitution's entries in the order
+    /// it is handed them, each as the ordinal its place opens at, the
+    /// positions the place holds and its pieces: what a caller reads off
+    /// its own request, before any run of the list is read. Three counts
+    /// are taken of them: `E`, the entries; `P`, the pieces; and `A`, the
+    /// entries that stand APART — every entry that does not open at the
+    /// position the entry before it ends on, the first among them. Places
+    /// that touch are reached by a step along the list and joined by no
+    /// kept stretch, so a run of them costs one descent, where every place
+    /// apart costs its own.
     ///
-    /// * the check: a step an entry judged, the walk that compares every
-    ///   place by identity (`RunList::arranges_each`), and a step a piece
-    ///   probed — at most `entries × (2 × levels + 21) + 4 × pieces`;
-    /// * the record's fold, at its push: the splice of every place
-    ///   (`RunList::spliced`), at most
-    ///   `(entries + 1) × (6 × levels + 81) + pieces`, and a span appended
-    ///   to R a piece;
-    /// * that fold again, at the seal of a transaction that staged more
-    ///   than the one record, as a composite's does.
+    /// With `L` the list's levels, the height of its tree and one, the
+    /// bound is the greater of two commits.
     ///
-    /// Summed, `entries × (14 × levels + 183) + 12 × levels + 162 +
-    /// 8 × pieces`, saturating. It grows with the places and the pieces,
-    /// and with what the list holds only by `levels`: the list's run count
-    /// does not enter it, and no run a place does not reach is charged a
-    /// step. No entry is no substitution: no step.
+    /// THE ONE THAT LANDS: the check, and the record's fold twice, at its
+    /// push and at the seal of a transaction that staged more than the one
+    /// record, as a composite's does.
+    ///
+    /// * The check, at most `2 × E + 3 × P + ⌈P ÷ 7⌉ + A × (2 × L + 15)`:
+    ///   a step an entry judged and a step its place; for a piece, its
+    ///   comparison, the one run of the list it stands in — the list holds
+    ///   no two I-adjacent runs side by side — and its probe; a node
+    ///   entered for every seven runs read on, no leaf beside the root
+    ///   holding fewer than eight; and for a place apart the descent to
+    ///   it, `L` nodes and the sixteen runs of a leaf, and the `L − 1`
+    ///   nodes the walk on from it may enter at its first leaf's edge.
+    /// * One fold, at most `E + 2 × P` — a step a change, a step a run
+    ///   placed and a span appended to R a piece — and what the kept
+    ///   stretches open. Places apart are joined by `A − 1` stretches
+    ///   between them, one before the first and one after the last. A
+    ///   stretch between two reads at most `4 × L + 46`: the two paths to
+    ///   its ends, `2 × L − 1` nodes; the runs of the leaf each end falls
+    ///   in, sixteen and sixteen; a leaf opened whole where fewer than
+    ///   eight runs wait for a leaf of their own, seventeen; and a node a
+    ///   level on either side where a level waits short, `2 × (L − 1)`.
+    ///   Where a stretch ends on a leaf's edge and the run placed after it
+    ///   joins its last, that leaf is taken back in place of the one the
+    ///   end would have fallen in, by the same path and the same sixteen.
+    ///   The stretch before the first place has one end, `L + 16`; the one
+    ///   after the last has one end, a leaf opened whole and a short level
+    ///   a side, `2 × L + 32`; and closing the list repairs at most one
+    ///   leaf and a short level a level, `2 × L + 15`: together
+    ///   `(A − 1) × (4 × L + 46) + 5 × L + 63`. A list of one level is one
+    ///   leaf, with no path to open and no leaf beside it: each of its
+    ///   `A + 1` stretches reads it once, seventeen steps, and nothing is
+    ///   repaired.
+    ///
+    /// THE ONE THAT REFUSES, a place having moved: the check alone, no
+    /// record staged. A place that does not hold leaves the walk standing
+    /// where the comparison failed, so the place after it is reached by a
+    /// descent though the two touch, and a place holding in part reads one
+    /// run more before it fails: at most
+    /// `E × (2 × L + 18) + 3 × P + ⌈(P + E) ÷ 7⌉`. Where the places touch
+    /// this is the greater of the two, and where they stand apart the
+    /// commit that lands is.
+    ///
+    /// Saturating. It grows with the places and the pieces, and with what
+    /// the list holds only by `L`: the list's run count does not enter it,
+    /// and no run a place does not reach is charged a step. The constants
+    /// are the worst case of each part — a place at the far end of a full
+    /// leaf, every stretch's ends in three leaves — so one place that
+    /// falls on a leaf's edge takes under a third of what it is charged,
+    /// and a commit that lands on places each opening where the one before
+    /// it ends two fifths, the rest being the descents of the commit that
+    /// refuses; in a list of more than one leaf the bound is within four
+    /// times the steps taken. No entry is no substitution: no step.
     ///
     /// One map lookup and the height the list's root carries, reading no
     /// run; an absent doc is the empty list, of one level.
-    pub fn substitution_steps(&self, doc: &Address, entries: usize, pieces: usize) -> usize {
+    pub fn substitution_steps<'p>(&self, doc: &Address, places: impl IntoIterator<Item = (&'p Nat, &'p Nat, usize)>) -> usize {
+        let (mut entries, mut pieces, mut apart) = (0usize, 0usize, 0usize);
+        // Where the entry before this one ends: an entry opening there
+        // touches it.
+        let mut reach: Option<Nat> = None;
+        for (at, width, held) in places {
+            entries = entries.saturating_add(1);
+            pieces = pieces.saturating_add(held);
+            if reach.as_ref() != Some(at) {
+                apart += 1;
+            }
+            reach = Some(at + width);
+        }
         if entries == 0 {
             return 0;
         }
         let levels = self.content_list(doc).height().saturating_add(1);
-        let check = entries.saturating_mul(levels.saturating_mul(2).saturating_add(21)).saturating_add(pieces.saturating_mul(4));
-        let fold = entries.saturating_add(1).saturating_mul(levels.saturating_mul(6).saturating_add(81)).saturating_add(pieces.saturating_mul(2));
-        check.saturating_add(fold.saturating_mul(2))
+        let descent = levels.saturating_mul(2).saturating_add(15);
+        let judged = entries.saturating_mul(2).saturating_add(pieces.saturating_mul(3));
+        // The commit that lands: the check, a descent a place apart, and
+        // the fold twice.
+        let check = judged.saturating_add(pieces.div_ceil(7)).saturating_add(apart.saturating_mul(descent));
+        let stretches = if levels == 1 {
+            apart.saturating_add(1).saturating_mul(17)
+        } else {
+            (apart - 1).saturating_mul(levels.saturating_mul(4).saturating_add(46)).saturating_add(levels.saturating_mul(5).saturating_add(63))
+        };
+        let fold = entries.saturating_add(pieces.saturating_mul(2)).saturating_add(stretches);
+        let landed = check.saturating_add(fold.saturating_mul(2));
+        // The commit that refuses: the check alone, a descent a place and
+        // one run more read where a place holds in part.
+        let refused = judged
+            .saturating_add(entries.saturating_mul(descent.saturating_add(1)))
+            .saturating_add(pieces.saturating_add(entries).div_ceil(7));
+        landed.max(refused)
     }
 
     /// Returns `|R↾doc|`, how many spans the provenance reads walk for `doc`.

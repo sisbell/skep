@@ -2207,11 +2207,11 @@ fn all_responses() -> Vec<(&'static str, Response)> {
                 io_kind: None,
             }),
         ),
-        // The price of a publication: the six figures, whole.
+        // The price of a publication: the seven figures, whole.
         (
             "publish_cost",
             Response::PublishCost {
-                price: ReadPrice { homes: 3, entries: 4, rewindow: 5_780, fence: 1_613, staged_bytes: 2_471_033, units: 1_613 },
+                price: ReadPrice { homes: 3, entries: 4, rewindow: 255_127, fence: 1_613, by_reference: 2_554, staged_bytes: 2_471_033, units: 1_613 },
                 as_of: Seq(9),
             },
         ),

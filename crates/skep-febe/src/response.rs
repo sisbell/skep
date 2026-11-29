@@ -510,14 +510,15 @@ pub enum Response {
     /// as the transport's refusal ahead of its lock computes it — the
     /// caller's link-holding homes, those the caller may read, the entries
     /// read per home, the
-    /// re-window's steps, the twin fence's stabs and the bytes the commit
+    /// re-window's steps, the twin fence's stabs, the runs placed by
+    /// reference and the bytes the commit
     /// would stage — inside the budgets or past them: an answer, where the
     /// write past a budget is refused `publication_over_budget`; and the
     /// units the shot's re-insert comes to, M5's own count of them, which
     /// the store refuses a shot `too_many_values` past. It is the answer's
-    /// whole content beside the position: the wire writes the price's six
+    /// whole content beside the position: the wire writes the price's seven
     /// figures and, off the same type, the four budgets — the two the
-    /// first five are held to ([`ReadPrice::BUDGET`],
+    /// first six are held to ([`ReadPrice::BUDGET`],
     /// [`ReadPrice::BYTE_BUDGET`]) and the two the store holds a re-insert
     /// to ([`ReadPrice::UNIT_BUDGET`], [`ReadPrice::POSITION_BUDGET`]) — so
     /// a figure added to the price is added to the answer in the one place

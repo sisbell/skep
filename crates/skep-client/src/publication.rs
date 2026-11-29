@@ -268,11 +268,20 @@ impl ISpan {
     }
 
     /// Returns whether any of `runs` holds a position of the span.
+    ///
+    /// A step a run, to the first that holds one. A caller asking it of
+    /// many spans over one run set prepares the set once (`MemberImage`)
+    /// and asks that, a search a span.
     pub fn touches(&self, runs: &[Run]) -> bool {
         runs.iter().any(|r| r.overlap(&self.chain, self.first, self.reach()).is_some())
     }
 
     /// Returns whether every position of the span lies in `runs`.
+    ///
+    /// One pass over every run, each run of the span's chain cut out of it:
+    /// two steps a run a call. A caller asking it of many spans over one
+    /// run set prepares the set once (`MemberImage`) and asks that, a
+    /// search a span.
     pub fn within(&self, runs: &[Run]) -> bool {
         let held: Vec<ISpan> = runs.iter().map(|r| ISpan { chain: r.chain(), first: r.i_start, width: r.width }).collect();
         self.less(&held).is_empty()
@@ -897,15 +906,47 @@ struct Lowest {
 /// first position less its first ordinal — and its index.
 type RunEnd = (u64, bool, (i128, usize));
 
-/// A member's runs prepared for the two reads of its positions.
+/// One stretch of a content chain's addresses that one run of a
+/// [`MemberImage`] is the first to hold: of the runs holding each of its
+/// addresses, the earliest in the runs' own order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Holder {
+    /// The stretch's first ordinal.
+    first: u64,
+    /// The ordinal one past its last.
+    reach: u64,
+    /// The ordinal one past the last that first run holds: at or past
+    /// `reach`, the run going on where a run before it takes over.
+    run_reach: u64,
+}
+
+/// What each content chain of a [`MemberImage`] holds, prepared for the
+/// reads that ask what the runs hold of a span.
+#[derive(Debug, Default)]
+struct Extent {
+    /// The chain's addresses some run holds, as stretches no two of which
+    /// touch, in address order: the runs' extents, merged.
+    held: Vec<(u64, u64)>,
+    /// The same addresses cut where the first run to hold them changes, in
+    /// address order.
+    holders: Vec<Holder>,
+}
+
+/// A member's runs prepared for the reads of its positions and of what its
+/// runs hold.
 ///
 /// The runs are a request's own, or a member's image: they tile the
 /// member's positions from 1 ([`positions_of`]). Prepared once, the image
 /// answers each end of each entry by search — the canonical spelling of an
-/// end's pieces ([`MemberImage::canonical_spans`]) and the words a
-/// spelling's positions hold ([`MemberImage::resolve_spans`]) — where
+/// end's pieces ([`MemberImage::canonical_spans`]), the words a
+/// spelling's positions hold ([`MemberImage::resolve_spans`]), whether the
+/// runs hold a span whole or any position of it
+/// ([`MemberImage::holds_stepped`], [`MemberImage::touches_stepped`]) and
+/// the parts of a span they hold ([`MemberImage::held_pieces_stepped`]) —
+/// where
 /// reading the runs again for every piece of every end costs a step a run
-/// squared for one wide end. It is the board's own preparation, mirrored
+/// squared for one wide end, and a step a run for every piece of every end
+/// at the least. It is the board's own preparation, mirrored
 /// (skep-links' `PositionImage`): this crate links no board crate.
 ///
 /// **What is prepared.** Each run's first position; and, for each content
@@ -915,7 +956,12 @@ type RunEnd = (u64, bool, (i128, usize));
 /// so of the runs holding an address the lowest is the one whose first
 /// position less its first ordinal is least, whichever address is asked:
 /// one sweep of each chain's run ends in address order, the runs open at
-/// each kept in that order, marks the stretches.
+/// each kept in that order, marks the stretches. The same sweep keeps, for
+/// each chain, the addresses its runs hold merged into stretches that do
+/// not touch, and those addresses cut where the first run to hold them
+/// changes (`Extent`): the run of least position at an address is the
+/// earliest in the runs' order that holds it, the positions rising run by
+/// run.
 ///
 /// **Cost.** With `n` runs and `L = ⌈log₂(n + 2)⌉`, the preparation is at
 /// most `8 × (n + 1) × (L + 1)` steps: a step a run, the sort of each
@@ -931,6 +977,8 @@ pub(crate) struct MemberImage<'r> {
     placed: u64,
     /// Each chain's marks, in address order.
     lowest: BTreeMap<String, Vec<Lowest>>,
+    /// What each chain's runs hold, merged and by its first holder.
+    extents: BTreeMap<String, Extent>,
     /// `⌈log₂(n + 2)⌉`: what one search of the image is charged.
     search: u64,
 }
@@ -968,11 +1016,15 @@ impl<'r> MemberImage<'r> {
             list.push((r.reach(), false, order));
         }
         let mut lowest: BTreeMap<String, Vec<Lowest>> = BTreeMap::new();
+        let mut extents: BTreeMap<String, Extent> = BTreeMap::new();
         for (chain, mut list) in ends {
             steps(list.len() as u64 * (search + 1));
             list.sort_unstable();
             let mut open: std::collections::BTreeSet<(i128, usize)> = std::collections::BTreeSet::new();
             let mut marks: Vec<Lowest> = Vec::new();
+            let mut extent = Extent::default();
+            // The run that held the stretch before this one first.
+            let mut first_holder: Option<usize> = None;
             let mut at = 0usize;
             while at < list.len() {
                 let here = list[at].0;
@@ -986,7 +1038,10 @@ impl<'r> MemberImage<'r> {
                     }
                     at += 1;
                 }
-                let (Some(&(order, _)), Some(next)) = (open.first(), list.get(at)) else { continue };
+                let (Some(&(order, holder)), Some(next)) = (open.first(), list.get(at)) else {
+                    first_holder = None;
+                    continue;
+                };
                 steps(1);
                 // The position of `here`: its ordinal and the run's order.
                 let position = u64::try_from(i128::from(here) + order).unwrap_or(u64::MAX);
@@ -995,10 +1050,96 @@ impl<'r> MemberImage<'r> {
                     Some(last) if last.reach == here && last.position.saturating_add(last.reach - last.first) == position => last.reach = next.0,
                     _ => marks.push(Lowest { first: here, reach: next.0, position }),
                 }
+                // What the runs hold: the stretch joins the one before it
+                // where the two touch, and its holder's where the same run
+                // holds both first.
+                match extent.held.last_mut() {
+                    Some(last) if last.1 == here => last.1 = next.0,
+                    _ => extent.held.push((here, next.0)),
+                }
+                match extent.holders.last_mut() {
+                    Some(last) if last.reach == here && first_holder == Some(holder) => last.reach = next.0,
+                    _ => extent.holders.push(Holder { first: here, reach: next.0, run_reach: runs[holder].reach() }),
+                }
+                first_holder = Some(holder);
             }
-            lowest.insert(chain, marks);
+            lowest.insert(chain.clone(), marks);
+            extents.insert(chain, extent);
         }
-        MemberImage { runs, positions, placed, lowest, search }
+        MemberImage { runs, positions, placed, lowest, extents, search }
+    }
+
+    /// Returns whether every position of `span` lies in the runs:
+    /// [`ISpan::within`]'s answer over the runs prepared.
+    ///
+    /// The runs' extents on the span's chain are merged, so the span lies
+    /// in them exactly where the one stretch holding its first position
+    /// reaches as far as it does: `steps` is charged one search and two
+    /// steps, `L + 2`, whatever the runs number. A span of no position is
+    /// no stretch's to answer, and is asked of the runs as
+    /// [`ISpan::within`] asks them, a step a run twice over.
+    pub(crate) fn holds_stepped(&self, span: &ISpan, steps: &mut impl FnMut(u64)) -> bool {
+        let reach = span.reach();
+        if span.first >= reach {
+            steps(2 * self.runs.len() as u64);
+            return span.within(self.runs);
+        }
+        steps(self.search + 2);
+        let held = self.extents.get(&span.chain).map_or(&[][..], |extent| extent.held.as_slice());
+        let at = held.partition_point(|&(_, end)| end <= span.first);
+        held.get(at).is_some_and(|&(start, end)| start <= span.first && reach <= end)
+    }
+
+    /// Returns whether any run holds a position of `span`:
+    /// [`ISpan::touches`]'s answer over the runs prepared.
+    ///
+    /// The first stretch of the chain's merged extents ending past the
+    /// span's first position is the only one that can hold a position of
+    /// it, and does where it opens before the span's reach: `steps` is
+    /// charged one search and two steps, `L + 2`. A span of no position
+    /// touches nothing.
+    pub(crate) fn touches_stepped(&self, span: &ISpan, steps: &mut impl FnMut(u64)) -> bool {
+        steps(self.search + 2);
+        let reach = span.reach();
+        let held = self.extents.get(&span.chain).map_or(&[][..], |extent| extent.held.as_slice());
+        let at = held.partition_point(|&(_, end)| end <= span.first);
+        span.first < reach && held.get(at).is_some_and(|&(start, _)| start < reach)
+    }
+
+    /// Returns the parts of `span` the runs hold, in address order: from
+    /// each held position on, as far as the first run holding it reaches —
+    /// the earliest in the runs' own order — or to the span's end.
+    ///
+    /// What a walk of the runs of the span's chain answers, position by
+    /// position: the first run in order holding the position gives a part
+    /// to its reach, and a position no run holds is passed over to the next
+    /// a run opens at. Two parts touch where one run ends inside the span
+    /// and another holds the next position.
+    ///
+    /// `steps` is charged a search and two steps for the span and a search
+    /// and two for each part and each stretch no run holds that it crosses:
+    /// at most `(L + 2) × (1 + #parts + #gaps)`, whatever the runs number.
+    pub(crate) fn held_pieces_stepped(&self, span: &ISpan, steps: &mut impl FnMut(u64)) -> Vec<ISpan> {
+        let reach = span.reach();
+        let mut out: Vec<ISpan> = Vec::new();
+        steps(self.search + 2);
+        let holders = self.extents.get(&span.chain).map_or(&[][..], |extent| extent.holders.as_slice());
+        let mut cursor = span.first;
+        let mut k = holders.partition_point(|holder| holder.reach <= cursor);
+        while cursor < reach {
+            steps(self.search + 2);
+            let Some(holder) = holders.get(k) else { break };
+            if holder.first > cursor {
+                // No run holds the position: on to the next a run opens at.
+                cursor = holder.first.min(reach);
+                continue;
+            }
+            let end = holder.run_reach.min(reach);
+            out.push(ISpan { chain: span.chain.clone(), first: cursor, width: end - cursor });
+            cursor = end;
+            k += holders[k..].partition_point(|holder| holder.reach <= cursor);
+        }
+        out
     }
 
     /// Returns the canonical member-position spelling of `pieces`.

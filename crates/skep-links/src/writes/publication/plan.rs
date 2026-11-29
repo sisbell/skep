@@ -1544,9 +1544,11 @@ pub fn canonical_member_spans(image: &[Run], stored: &Endset) -> Option<Vec<Memb
 ///
 /// **What it answers.** [`PositionImage::end`] is [`member_end`]'s answer
 /// and [`PositionImage::canonical_spans`] is [`canonical_member_spans`]'s,
-/// span for span. Beside them, three answers that build less:
+/// span for span. Beside them, four answers that build less:
 /// [`PositionImage::stored`], the stored endset alone;
-/// [`PositionImage::is_canonical`], whether a request's spelling IS its
+/// [`PositionImage::stored_up_to`], that endset's first spans up to a
+/// count, for a caller that holds an end to a budget and refuses one past
+/// it; [`PositionImage::is_canonical`], whether a request's spelling IS its
 /// canonical row, with no row built; and [`PositionImage::canonical_row`],
 /// the row's first spans up to a count, for a refusal that names the
 /// spelling owed. Each answers `None` exactly where [`member_end`] does: a
@@ -1575,6 +1577,9 @@ pub fn canonical_member_spans(image: &[Run], stored: &Endset) -> Option<Vec<Memb
 ///   `4 · (s + m + 1) · (L + 3)` steps, whatever the row's whole length;
 /// * [`PositionImage::stored`], resolving to `p` pieces: at most
 ///   `(s + 1) · (L + 3) + 2 · (p + s)` steps;
+/// * [`PositionImage::stored_up_to`], asked for at most `m` spans: at most
+///   `(s + 1) · (L + 3) + 2 · (m + 1 + s)` steps, whatever the end resolves
+///   to — the read stops at the row that would cut a piece past `m`;
 /// * [`PositionImage::end`]: the two before it, the row asked whole, so
 ///   `m` its length; and [`PositionImage::canonical_spans`] of `p` stored
 ///   spans whose row has `m` spans: at most
@@ -1584,10 +1589,15 @@ pub fn canonical_member_spans(image: &[Run], stored: &Endset) -> Option<Vec<Memb
 /// and [`PositionImage::canonical_row`] of the one it refuses, pays the
 /// runs once a frame and the spans of its ends, and nothing for the pieces
 /// an end resolves to or the length of its canonical row — it parses ahead
-/// of every budget, so nothing else bounds it. The plan and the commit,
-/// which ask [`PositionImage::stored`], pay the pieces too, a number the
-/// price has bounded by then: it prices a member span at up to one slot's
-/// spans, and a span resolves to no more pieces than the image has runs.
+/// of every budget, so nothing else bounds it. The commit resolves each end
+/// only as far as one span past a slot's budget
+/// ([`PositionImage::stored_up_to`], through [`resolve_end`]), which is as
+/// far as it must read to refuse an end too large for a slot: an end the
+/// price charged at one slot's spans costs it no more than that to build,
+/// though a span can resolve to as many pieces as the image has runs. The
+/// plan asks [`PositionImage::stored`] whole, of the two ends of a `links`
+/// entry that names an original: it judges the original by every span the
+/// entry publishes, so it pays those pieces, twice an end.
 /// The check's first spelling
 /// looked at every row for each span, at every row again for each piece,
 /// and at every row holding a piece for each cut of it — a step a row
@@ -1626,6 +1636,22 @@ impl PositionImage {
     /// `None` where [`member_end`] answers `None`.
     pub fn stored(&self, spans: &[MemberSpan]) -> Option<Endset> {
         self.stored_counted(spans, &mut |_| {})
+    }
+
+    /// Returns the endset [`stored`](PositionImage::stored) answers up to
+    /// its first `most` spans, and whether it runs on past them: the endset
+    /// whole where it holds no more than `most` spans. `None` where
+    /// [`member_end`] answers `None`.
+    ///
+    /// The pieces are cut in order and a piece once followed by another is
+    /// never widened, so the first `most` of them are the whole answer's
+    /// first `most`, and the read stops at the row that would cut the next:
+    /// an end resolving to as many pieces as the image has runs costs its
+    /// first `most` and no more. What a caller holding an end to a budget
+    /// asks, with the budget and one: an answer of more spans than the
+    /// budget is past it, whatever the end would have come to.
+    pub fn stored_up_to(&self, spans: &[MemberSpan], most: usize) -> Option<(Endset, bool)> {
+        self.stored_up_to_counted(spans, most, &mut |_| {})
     }
 
     /// Returns whether `spans` is its own canonical spelling — whether
@@ -1676,7 +1702,7 @@ impl PositionImage {
         if !rows.holds(spans, steps) {
             return None;
         }
-        let pieces = rows.pieces(spans, steps);
+        let (pieces, _) = rows.pieces(spans, usize::MAX, steps);
         let stored = Endset::from_spans(pieces.iter().map(|piece| piece.span(&rows.chains)));
         let (canonical, _) = rows.row(spans, usize::MAX, steps);
         Some(MemberEnd { canonical, stored })
@@ -1684,11 +1710,17 @@ impl PositionImage {
 
     /// [`PositionImage::stored`], charging `steps` (the card's unit).
     fn stored_counted(&self, spans: &[MemberSpan], steps: &mut impl FnMut(u64)) -> Option<Endset> {
+        self.stored_up_to_counted(spans, usize::MAX, steps).map(|(stored, _)| stored)
+    }
+
+    /// [`PositionImage::stored_up_to`], charging `steps` (the card's unit).
+    fn stored_up_to_counted(&self, spans: &[MemberSpan], most: usize, steps: &mut impl FnMut(u64)) -> Option<(Endset, bool)> {
         let rows = self.rows(steps)?;
         if !rows.holds(spans, steps) {
             return None;
         }
-        Some(Endset::from_spans(rows.pieces(spans, steps).iter().map(|piece| piece.span(&rows.chains))))
+        let (pieces, more) = rows.pieces(spans, most, steps);
+        Some((Endset::from_spans(pieces.iter().map(|piece| piece.span(&rows.chains))), more))
     }
 
     /// [`PositionImage::is_canonical`], charging `steps` (the card's unit).
@@ -2063,16 +2095,19 @@ impl Rows {
         })
     }
 
-    /// Returns the pieces `spans` resolve to: the addresses the rows hold
-    /// at each span's positions, in order, a piece that continues the one
-    /// before it folded into it. `spans` are spans of the positions
+    /// Returns the pieces `spans` resolve to, up to the first `most` of
+    /// them, and whether they run on past those: the addresses the rows
+    /// hold at each span's positions, in order, a piece that continues the
+    /// one before it folded into it. `spans` are spans of the positions
     /// ([`Rows::holds`]).
     ///
     /// The rows under a span are found by one search and walked; no row
     /// continues the row before it, so inside one span every row walked
     /// cuts a piece of its own, and only a span's first piece can fold into
-    /// the piece before it.
-    fn pieces(&self, spans: &[MemberSpan], steps: &mut impl FnMut(u64)) -> Vec<Piece> {
+    /// the piece before it. So a piece another has followed is final, the
+    /// first `most` pieces are the whole answer's first `most`, and the
+    /// walk stops at the row that would cut one more.
+    fn pieces(&self, spans: &[MemberSpan], most: usize, steps: &mut impl FnMut(u64)) -> (Vec<Piece>, bool) {
         let mut pieces: Vec<Piece> = Vec::new();
         for span in spans {
             let reach = span.ordinal + span.width;
@@ -2085,13 +2120,18 @@ impl Rows {
                 let (lo, hi) = (span.ordinal.max(row.position), reach.min(row.end()));
                 let first = u128::from(row.first) + u128::from(lo - row.position);
                 let piece = Piece { chain: row.chain, first, width: hi - lo };
-                match pieces.last_mut() {
-                    Some(last) if last.chain == piece.chain && last.reach() == piece.first => last.width += piece.width,
-                    _ => pieces.push(piece),
+                if let Some(last) = pieces.last_mut().filter(|last| last.chain == piece.chain && last.reach() == piece.first) {
+                    last.width += piece.width;
+                } else if pieces.len() == most {
+                    built(pieces.len());
+                    return (pieces, true);
+                } else {
+                    pieces.push(piece);
                 }
             }
         }
-        pieces
+        built(pieces.len());
+        (pieces, false)
     }
 
     /// Returns whether `spans` is its own canonical row
@@ -2210,11 +2250,21 @@ impl Rows {
 /// Resolves a planned end to the endset the commit stores, once the member
 /// is minted: a stored end as it is, a named end's tags to the minted
 /// addresses, a member-position end through the member's image
-/// ([`PositionImage::stored`], [`member_end`]'s stored endset).
+/// ([`member_end`]'s stored endset) AS FAR AS ONE SPAN PAST A SLOT's BUDGET
+/// ([`PositionImage::stored_up_to`] of [`MAX_SLOT_SPANS`] and one).
+///
+/// An end that resolves to no more spans than a slot holds comes back
+/// whole, the endset the commit stores. One that resolves to more comes
+/// back as its first `MAX_SLOT_SPANS + 1` spans — past the budget still, so
+/// the commit refuses it as it refuses any slot too large, and no span past
+/// those is built: a span of positions can resolve to as many pieces as the
+/// image has runs, sixteen times a slot's budget at the runs one shot may
+/// place, and the commit reads only far enough to know the end is too
+/// large. The other two forms the plan has held to the budget already.
 ///
 /// `image` is the member's image ([`member_image`]) as the commit prepared
 /// it, once for every end it resolves: an end costs a search a span and its
-/// pieces, never the image's runs again.
+/// pieces up to that count, never the image's runs again.
 ///
 /// `None` where the member-position end does not resolve, which the plan's
 /// own check over the request's image rules out for every end it holds.
@@ -2226,8 +2276,25 @@ pub fn resolve_end(end: &PlannedEnd, member: &Address, edition: Option<&Address>
             NamedAddress::Edition => subtree_of(edition.unwrap_or(member).tumbler()),
             NamedAddress::Address(a) => subtree_of(a.tumbler()),
         })),
-        PlannedEnd::Member(spans) => image.stored(spans)?,
+        PlannedEnd::Member(spans) => image.stored_up_to(spans, MAX_SLOT_SPANS + 1)?.0,
     })
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many pieces each resolution of a member-position end on this
+    /// thread built, in order: the tests' count of what the plan and the
+    /// commit build of an end before its size is judged.
+    static BUILT: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Notes the pieces one resolution built, for the tests' count.
+#[inline]
+fn built(pieces: usize) {
+    #[cfg(test)]
+    BUILT.with(|log| log.borrow_mut().push(pieces));
+    #[cfg(not(test))]
+    let _ = pieces;
 }
 
 #[cfg(test)]

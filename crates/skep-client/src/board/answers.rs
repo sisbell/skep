@@ -272,10 +272,10 @@ pub fn link_value(v: &Value) -> Option<Option<LinkValue>> {
 /// The board's price of a publication: a `publish_cost` answer (wire.md
 /// §The response envelope).
 ///
-/// The first five figures are the terms of the price the board refuses a
+/// The first six figures are the terms of the price the board refuses a
 /// `publish` on ahead of its lock, each as the board counted it, and
 /// `read_budget` and `byte_budget` the two budgets it holds them to. The
-/// sixth, `units`, is the shot's re-insert as the store would stage it,
+/// seventh, `units`, is the shot's re-insert as the store would stage it,
 /// with the two budgets the store itself refuses a shot past
 /// (`too_many_values`): `unit_budget` for the units and `position_budget`
 /// for the distinct positions the draft-native runs name, which the board
@@ -293,6 +293,9 @@ pub struct PublishCost {
     pub rewindow: u64,
     /// The twin fence's stabs, one per re-inserted run.
     pub fence: u64,
+    /// The runs placed by reference, one lookup of the shot's existence
+    /// walk each: every run the shot does not re-insert.
+    pub by_reference: u64,
     /// The bytes the commit would stage.
     pub staged_bytes: u64,
     /// The units the shot's re-insert would be staged as: an atom, or a
@@ -313,15 +316,20 @@ pub struct PublishCost {
 }
 
 impl PublishCost {
-    /// Returns the in-lock reads: `homes × entries + rewindow + fence`,
-    /// saturating — the total the board holds to `read_budget`.
+    /// Returns the in-lock reads:
+    /// `homes × entries + rewindow + fence + by_reference`, saturating —
+    /// the total the board holds to `read_budget`.
     pub fn reads(&self) -> u64 {
-        self.homes.saturating_mul(self.entries).saturating_add(self.rewindow).saturating_add(self.fence)
+        self.homes
+            .saturating_mul(self.entries)
+            .saturating_add(self.rewindow)
+            .saturating_add(self.fence)
+            .saturating_add(self.by_reference)
     }
 }
 
 /// Decodes a `publish_cost` answer; `None` for a document that is no
-/// `publish_cost` answer or lacks one of its ten figures as a
+/// `publish_cost` answer or lacks one of its eleven figures as a
 /// non-negative integer.
 pub fn publish_cost(v: &Value) -> Option<PublishCost> {
     if v["resp"].as_str() != Some("publish_cost") {
@@ -333,6 +341,7 @@ pub fn publish_cost(v: &Value) -> Option<PublishCost> {
         entries: figure("entries")?,
         rewindow: figure("rewindow")?,
         fence: figure("fence")?,
+        by_reference: figure("by_reference")?,
         staged_bytes: figure("staged_bytes")?,
         units: figure("units")?,
         read_budget: figure("read_budget")?,

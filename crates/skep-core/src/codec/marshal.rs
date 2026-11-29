@@ -897,7 +897,7 @@ pub(super) fn j_response(r: &Response) -> Value {
             ("universal_grants", vec![("rows", j_universal_grants(rows)), ("as_of", j_seq(*as_of))])
         }
         // The price of a publication (wire.md §The response envelope,
-        // `publish_cost`): the price's six figures, a member each, then
+        // `publish_cost`): the price's seven figures, a member each, then
         // the four budgets — the two the reads and the staged bytes are
         // held to ahead of the lock, and the two the store holds the shot's
         // re-insert to, its units and its distinct positions — and the
@@ -905,7 +905,7 @@ pub(super) fn j_response(r: &Response) -> Value {
         // `ReadPrice` alone: a figure the price gains is a member added
         // here.
         Response::PublishCost { price, as_of } => {
-            let ReadPrice { homes, entries, rewindow, fence, staged_bytes, units } = *price;
+            let ReadPrice { homes, entries, rewindow, fence, by_reference, staged_bytes, units } = *price;
             (
                 "publish_cost",
                 vec![
@@ -913,6 +913,7 @@ pub(super) fn j_response(r: &Response) -> Value {
                     ("entries", j_usize(entries)),
                     ("rewindow", j_usize(rewindow)),
                     ("fence", j_usize(fence)),
+                    ("by_reference", j_usize(by_reference)),
                     ("staged_bytes", j_u64(staged_bytes)),
                     ("units", j_u64(units)),
                     ("read_budget", j_usize(ReadPrice::BUDGET)),

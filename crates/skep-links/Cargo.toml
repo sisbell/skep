@@ -15,9 +15,12 @@ readme = "README.md"
 # checkpoints.
 im.workspace = true
 # Plain serde: the slice's serialized reach is `links` and the carrier types
-# under it, none of which is reference-counted — M7's one `Arc` wraps the
-# format registry, which is a compiled constant and rides no checkpoint, so
-# the `rc` feature has nothing here to derive for.
+# under it. What is reference-counted there — the map's keys, a link's slots
+# and an endset's spans, each one shared allocation — is written and read by
+# this crate's own functions as the tumbler or the sequence it holds
+# (`keyed` in src/state.rs, `sequence` and `held_spans` in src/endset.rs),
+# and M7's other `Arc`s ride no checkpoint, so the `rc` feature has nothing
+# here to derive for.
 serde.workspace = true
 # M1 — tumbler/address/span algebra; M7 holds no address algebra of its own.
 skep-address = { path = "../skep-address" }

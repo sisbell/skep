@@ -170,10 +170,10 @@ pub use writes::{
 /// `impl WorldState for World` owes those bounds of [`LinkState`] and
 /// [`LinkRec`] through types no signature in this crate mentions — and they
 /// are kept by what the private fields contain, so swapping this crate's `im`
-/// for the `Rc`-backed `im-rc` would revoke them with nothing here failing to
-/// build. Asserted in the library rather than the suite, because that is the
-/// build a manifest change is made in, and it is this crate's manifest that
-/// names `im`.
+/// for the `Rc`-backed `im-rc`, or the carriers' shared blocks for `Rc`
+/// ones, would revoke them with nothing here failing to build. Asserted in
+/// the library rather than the suite, because that is the build a manifest
+/// change is made in, and it is this crate's manifest that names `im`.
 const _: fn() = || {
     fn owed<T: Send + Sync + 'static>() {}
     owed::<LinkState>(); // the `WorldState` bound reaches this through the engine

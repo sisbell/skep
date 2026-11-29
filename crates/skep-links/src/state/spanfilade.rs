@@ -202,21 +202,22 @@ pub(super) struct Spanfilade {
 }
 
 impl Spanfilade {
-    /// Files every span of `value`'s slots under the link at `addr`, homed
-    /// at `home`.
+    /// Files every span of `value`'s slots under the link `link`, homed at
+    /// `home`.
     ///
     /// It costs a few ordered-set inserts per span, `O(log n)` each, and a
     /// directory lookup per span — an insert too at a home's first filing in
-    /// a block or at a node.
-    pub(super) fn file(&mut self, addr: &Tumbler, home: &Tumbler, value: &Link) {
+    /// a block or at a node. `link` is the link's one allocation of its
+    /// address, the map's own key: every filing shares it, and no copy of
+    /// the address is made here.
+    pub(super) fn file(&mut self, link: &Arc<Tumbler>, home: &Tumbler, value: &Link) {
         let home = self.intern(home);
-        let link = Arc::new(addr.clone());
         for (position, endset) in value.slots().enumerate() {
             if position == self.slots.len() {
                 self.slots.push(SlotIndex::default());
             }
             for (index, span) in endset.spans().enumerate() {
-                self.slots[position].file(&home, &link, index, span);
+                self.slots[position].file(&home, link, index, span);
             }
         }
     }
@@ -242,6 +243,52 @@ impl Spanfilade {
     pub(super) fn slot(&self, slot: usize) -> Option<&SlotIndex> {
         slot.checked_sub(1)
             .and_then(|position| self.slots.get(position))
+    }
+
+    /// Lends `visit` the link every filing carries, a filing at a time.
+    ///
+    /// A link is lent once for each set a span of it is filed in, so a
+    /// caller counting allocations tells them apart by where each stands.
+    pub(super) fn each_link(&self, visit: &mut dyn FnMut(&Tumbler)) {
+        for slot in &self.slots {
+            for (_, _, link) in slot.starts.iter() {
+                visit(link);
+            }
+            for (_, _, _, _, link) in slot.by_first.iter().chain(slot.by_end.iter()) {
+                visit(link);
+            }
+            for (_, link, _) in slot.residue.keys() {
+                visit(link);
+            }
+        }
+    }
+
+    /// Takes the index apart onto `parts`: each slot's eight sets under the
+    /// slot's 1-based position, then the homes every set shares.
+    pub(super) fn into_parts(self, parts: &mut Vec<super::StorePart>) {
+        let Spanfilade { slots, homes } = self;
+        for (position, slot) in slots.into_iter().enumerate() {
+            let SlotIndex {
+                starts,
+                axes,
+                levels,
+                by_first,
+                by_end,
+                residue,
+                starting_homes,
+                containing_homes,
+            } = slot;
+            let at = position + 1;
+            parts.push(("spanfilade.starts", at, Box::new(starts)));
+            parts.push(("spanfilade.by_first", at, Box::new(by_first)));
+            parts.push(("spanfilade.by_end", at, Box::new(by_end)));
+            parts.push(("spanfilade.residue", at, Box::new(residue)));
+            parts.push(("spanfilade.levels", at, Box::new(levels)));
+            parts.push(("spanfilade.starting_homes", at, Box::new(starting_homes)));
+            parts.push(("spanfilade.containing_homes", at, Box::new(containing_homes)));
+            parts.push(("spanfilade.axes", at, Box::new(axes)));
+        }
+        parts.push(("spanfilade.homes", 0, Box::new(homes)));
     }
 }
 

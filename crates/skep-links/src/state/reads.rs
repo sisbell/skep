@@ -28,7 +28,7 @@ use skep_address::{
 };
 
 use super::spanfilade::{overlaps, Home, Parts, Stream, Touch, Touching};
-use super::{lift, LinkState, TYPE};
+use super::{lift, LinkKey, LinkState, TYPE};
 use crate::class::{coverage_class, CoverageClass};
 use crate::endset::{Endset, Link};
 use crate::error::{Invalid, NotBh4};
@@ -201,13 +201,13 @@ fn home_of_key(t: &Tumbler) -> Address {
 /// slot's candidate homes come from here rather than from the directory,
 /// whose block holds sibling types a query never names.
 struct ClassHomes<'a> {
-    slice: &'a OrdSet<Tumbler>,
+    slice: &'a OrdSet<LinkKey>,
     cursor: Option<Tumbler>,
 }
 
 impl<'a> ClassHomes<'a> {
     /// Opens the walk at `slice`'s first key.
-    fn over(slice: &'a OrdSet<Tumbler>) -> ClassHomes<'a> {
+    fn over(slice: &'a OrdSet<LinkKey>) -> ClassHomes<'a> {
         ClassHomes {
             slice,
             cursor: None,
@@ -220,7 +220,7 @@ impl Iterator for ClassHomes<'_> {
 
     fn next(&mut self) -> Option<Home> {
         let from = self.cursor.as_ref().map_or(Unbounded, Included);
-        let key = self.slice.range((from, Unbounded)).next()?;
+        let key = self.slice.range::<_, Tumbler>((from, Unbounded)).next()?;
         let home = home_of_key(key);
         self.cursor = Some(link_chain_bounds(&home).1);
         Some(Arc::new(home.into()))
@@ -430,7 +430,7 @@ impl LinkState {
             .retractions
             .get(a.tumbler())
             .into_iter()
-            .flat_map(|records| records.iter().map(lift))
+            .flat_map(|records| records.iter().map(|record| lift(record)))
     }
 
     /// Returns whether the probe falls under BH1's read-filter (§7).
@@ -941,7 +941,9 @@ impl LinkState {
         for span in home.spans() {
             let (start, reach) = (span.start(), span.reach());
             let mut cursor = start.clone();
-            while let Some((key, _)) = self.links.range((Included(&cursor), Unbounded)).next() {
+            while let Some((key, _)) =
+                self.links.range::<_, Tumbler>((Included(&cursor), Unbounded)).next()
+            {
                 let at = home_of_key(key);
                 if *at.tumbler() >= reach {
                     break; // every later key is homed at or past this one
@@ -998,7 +1000,7 @@ impl LinkState {
         let active = default_to_active(view) == View::Active;
         let (lo, hi) = link_chain_bounds(home);
         self.links
-            .range((Included(&lo), Excluded(&hi)))
+            .range::<_, Tumbler>((Included(&lo), Excluded(&hi)))
             .filter(|(t, _)| !(active && self.nullified(t)))
             .filter(|(_, link)| {
                 constraints
@@ -1044,7 +1046,7 @@ impl LinkState {
         let mut cursor: Option<Tumbler> = None;
         loop {
             let from = cursor.as_ref().map_or(Unbounded, Included);
-            let Some((key, _)) = self.links.range((from, Unbounded)).next() else {
+            let Some((key, _)) = self.links.range::<_, Tumbler>((from, Unbounded)).next() else {
                 return homes;
             };
             let at = home_of_key(key);
@@ -1463,7 +1465,7 @@ impl LinkState {
     /// call.
     fn stab_typed_in_slice<'s>(
         &self,
-        slice: &OrdSet<Tumbler>,
+        slice: &OrdSet<LinkKey>,
         home: &Address,
         slot: usize,
         query: impl IntoIterator<Item = &'s Span>,
@@ -1497,7 +1499,7 @@ impl LinkState {
         self.links
             .keys()
             .filter(|addr| !(active && self.nullified(addr)))
-            .map(lift)
+            .map(|addr| lift(addr))
             .collect()
     }
 
@@ -1513,7 +1515,7 @@ impl LinkState {
     /// decided here, and over-inclusion costs a candidate home where
     /// omission would lose a hit. `O(classes)`, a class being a distinct type
     /// the board has deposited.
-    fn related_slices<'a>(&'a self, ty: &'a Endset) -> impl Iterator<Item = &'a OrdSet<Tumbler>> + 'a {
+    fn related_slices<'a>(&'a self, ty: &'a Endset) -> impl Iterator<Item = &'a OrdSet<LinkKey>> + 'a {
         let named: Vec<&Tumbler> = ty.addrs().collect();
         self.hints
             .type_slices
@@ -1562,6 +1564,7 @@ impl LinkState {
             .get(class)
             .into_iter()
             .flatten()
+            .map(|t| &**t)
             .filter(move |t| !(active && self.nullified(t)))
     }
 

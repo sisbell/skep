@@ -127,11 +127,22 @@ fn an_endset_iterates_borrowed_and_consumes_owned() {
     for (got, want) in (&e).into_iter().zip(&spans) {
         assert_eq!(got, want);
     }
+    // A cursor clones: a second one at the same place, walked on its own.
+    let mut walk = e.spans();
+    assert_eq!(walk.next(), Some(&spans[0]));
+    let mut second = walk.clone();
+    assert_eq!((walk.next(), walk.next()), (Some(&spans[1]), None));
+    assert_eq!((second.next(), second.next()), (Some(&spans[1]), None), "a cloned cursor stands where its original stood");
 
-    // The owning form: the constructor accepts its own type, so a re-collection
-    // moves the spans out rather than cloning each one, and the round trip is
-    // the identity — verbatim, in order, nothing coalesced.
+    // The owning form: the constructor accepts its own type, and the round
+    // trip is the identity — verbatim, in order, nothing coalesced. Each span
+    // it hands over is a copy of its own, the endset's spans being shared
+    // with every clone of it; and the owning cursor clones as the borrowing
+    // one does.
     assert_eq!(Endset::from_spans(e.clone()), e);
+    let mut owned = e.clone().into_iter();
+    assert_eq!(owned.next(), Some(spans[0].clone()));
+    assert_eq!(owned.clone().collect::<Vec<Span>>(), owned.collect::<Vec<Span>>());
     let drained: Vec<Span> = e.clone().into_iter().collect();
     assert_eq!(drained, spans.to_vec());
     assert_eq!(e.clone().into_iter().len(), 2);

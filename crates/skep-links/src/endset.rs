@@ -4,12 +4,70 @@
 //! sequence of endsets and [`enc`] the canonical address-set encoding. Their
 //! type identity — the class every type, dedup and fence question compares —
 //! is `class.rs`'s.
+//!
+//! **What a value holds.** An endset's spans and a link's slots each stand
+//! in one shared block of exactly their length — the block's two counts and
+//! the elements, no room kept for more — and an endset of no span holds no
+//! block at all. A clone of either shares the block and copies nothing,
+//! which is what lets the store's map copy the path to a deposit without
+//! copying the links beside it, and lets every link of one type hold one
+//! type endset. Each is written as the sequence it is, its length and then
+//! its elements (`sequence`): a shared block never reaches a byte.
 
 use std::fmt;
+use std::sync::Arc;
 
-use im::Vector;
-use serde::{Deserialize, Serialize};
+use serde::ser::SerializeSeq;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use skep_address::{subtree_of, Address, Span, SpanSet, Tumbler};
+
+/// Writes a shared block as the sequence it holds: its length, then each
+/// element.
+///
+/// It is the written form of an endset's spans and of a link's slots, the
+/// bytes any sequence of the same elements writes.
+///
+/// # Errors
+///
+/// Answers the serializer's own refusal of the length or of an element.
+fn sequence<T, S>(held: &Arc<[T]>, serializer: S) -> Result<S::Ok, S::Error>
+where
+    T: Serialize,
+    S: Serializer,
+{
+    let mut written = serializer.serialize_seq(Some(held.len()))?;
+    for element in held.iter() {
+        written.serialize_element(element)?;
+    }
+    written.end()
+}
+
+/// Reads an endset's spans into a block of exactly their length.
+///
+/// The decode's own door to [`held`], so a decoded endset holds what a built
+/// one does: one block for its spans, and none where it has no span.
+///
+/// # Errors
+///
+/// Answers the deserializer's refusal of a sequence of spans.
+fn held_spans<'de, D>(deserializer: D) -> Result<Arc<[Span]>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Vec::<Span>::deserialize(deserializer).map(held)
+}
+
+/// Returns `spans` held in one block of exactly their length.
+///
+/// No span, no block: the empty sequence is the one every empty endset
+/// shares, which asks the heap for nothing.
+fn held(spans: Vec<Span>) -> Arc<[Span]> {
+    if spans.is_empty() {
+        Arc::default()
+    } else {
+        Arc::from(spans)
+    }
+}
 
 /// An M7-owned endset: a readable finite span sequence, held verbatim.
 ///
@@ -34,15 +92,21 @@ use skep_address::{subtree_of, Address, Span, SpanSet, Tumbler};
 /// verbatim construction [`Endset::from_spans`] performs, so a span pipeline
 /// `.collect()`s here, and `IntoIterator` walks the decomposition in both
 /// forms — borrowed ([`Spans`], what [`Endset::spans`] lends) and owned
-/// ([`IntoSpans`], the spans moved out of an endset the caller is finished
-/// with, so `Endset::from_spans(e)` costs no `Tumbler` copies).
+/// ([`IntoSpans`], each span handed over as a copy of its own).
+///
+/// The spans stand in one shared block of exactly their length, and `⟨⟩`
+/// holds none. `Clone` shares the block: a copy of an endset costs no span
+/// and no `Tumbler` copy, so a caller that wants the endset again clones it
+/// rather than collecting its spans anew.
 ///
 /// `Extend` is the one collection trait deliberately absent: it is a
 /// `&mut self` mutator, and an endset is verbatim at rest (ML2/RL1) — the
 /// decomposition a write deposited is the decomposition a read gets back.
 /// Growing one means building the new sequence and constructing from it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct Endset(Vector<Span>);
+pub struct Endset(
+    #[serde(serialize_with = "sequence", deserialize_with = "held_spans")] Arc<[Span]>,
+);
 
 impl FromIterator<Span> for Endset {
     fn from_iter<I: IntoIterator<Item = Span>>(spans: I) -> Endset {
@@ -54,9 +118,9 @@ impl Endset {
     /// Returns `⟨⟩`, the empty endset.
     ///
     /// It is distinct from any zero-width span, which M1's span constructor
-    /// rejects outright.
+    /// rejects outright. It holds no block and asks the heap for none.
     pub fn empty() -> Endset {
-        Endset(Vector::new())
+        Endset(Arc::default())
     }
 
     /// Builds an endset from `spans`, verbatim.
@@ -65,8 +129,17 @@ impl Endset {
     /// (ML2/RL1): M1's canonical form is a query-time key
     /// ([`coverage_class`](crate::coverage_class)), never the stored shape.
     /// MAKELINK and M10 content successors build here.
+    ///
+    /// The spans are moved into one block of exactly their length, and none
+    /// where there is no span. A sequence that states its length exactly — a
+    /// `Vec`, an array, a slice's clones — is moved there directly; any
+    /// other is gathered first and then moved.
     pub fn from_spans(spans: impl IntoIterator<Item = Span>) -> Endset {
-        Endset(spans.into_iter().collect())
+        let mut spans = spans.into_iter().peekable();
+        if spans.peek().is_none() {
+            return Endset::empty();
+        }
+        Endset(spans.collect())
     }
 
     /// Returns the readable decomposition.
@@ -172,6 +245,15 @@ impl Endset {
         Some(first)
     }
 
+    /// Returns whether `self` and `other` hold one block: the same spans in
+    /// the same storage, never merely equal ones.
+    ///
+    /// Crate-internal: the store's fold asks it, to leave a link whose type
+    /// slot already is the held copy as it stands.
+    pub(crate) fn same_block(&self, other: &Endset) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
     /// Returns the endset folded whole into a `SpanSet` — the one such fold.
     ///
     /// Crate-internal: concatenation, order-preserving, exactly M1's
@@ -192,11 +274,11 @@ impl Endset {
 /// Opacity hides the *container*, never the walk's capabilities: the reverse
 /// walk, the exact length and the fused guarantee are forwarded below, so a
 /// reader of a slot need not collect it to size it or to read it from the
-/// end. `Clone` is the one capability that does not reach the caller —
-/// `im`'s vector iterator is not cloneable — so a caller that needs two
-/// independent cursors takes them from the endset, which is.
+/// end, and `Clone` hands a second cursor at the same place, which copies no
+/// span.
+#[derive(Clone)]
 #[must_use = "iterators are lazy and do nothing unless consumed"]
-pub struct Spans<'a>(<&'a Vector<Span> as IntoIterator>::IntoIter);
+pub struct Spans<'a>(std::slice::Iter<'a, Span>);
 
 impl<'a> Iterator for Spans<'a> {
     type Item = &'a Span;
@@ -224,9 +306,7 @@ impl std::iter::FusedIterator for Spans<'_> {}
 
 /// Prints the cursor, not the spans.
 ///
-/// The backing's iterator is neither `Clone` nor `Debug`, so there is no way
-/// to show what is left without consuming it, and the endset it came from is
-/// `Debug` already.
+/// The endset it came from is `Debug` already, and shows them.
 impl fmt::Debug for Spans<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Spans").finish_non_exhaustive()
@@ -243,34 +323,53 @@ impl<'a> IntoIterator for &'a Endset {
 
 /// The owned component spans of an [`Endset`], in stored order.
 ///
-/// They are the decomposition moved out of an endset the caller is finished
-/// with, so a re-collection need not clone each one: `Endset::from_spans(e)`
-/// and `enc(x).into_iter()` cost no `Tumbler` copies. Carries the same
-/// reverse walk, exact length and fused guarantee as [`Spans`], and withholds
-/// `Clone` for the same reason: the backing's consuming iterator is not
-/// cloneable.
+/// Each is handed over as a copy of its own — its start and its width, two
+/// `Tumbler` copies a span — because an endset's block may be shared with
+/// another holder, which keeps the spans it has. So `Endset::from_spans(e)`
+/// and `enc(x).into_iter()` cost those copies for every span walked, and a
+/// caller that wants the endset itself keeps or clones it, which costs none.
+/// Carries the same reverse walk, exact length and fused guarantee as
+/// [`Spans`], and `Clone`, a second cursor over the same block.
+#[derive(Clone)]
 #[must_use = "iterators are lazy and do nothing unless consumed"]
-pub struct IntoSpans(<Vector<Span> as IntoIterator>::IntoIter);
+pub struct IntoSpans {
+    /// The endset's block, held for the walk.
+    spans: Arc<[Span]>,
+    /// The position of the next span from the front.
+    front: usize,
+    /// One past the position of the next span from the back.
+    back: usize,
+}
 
 impl Iterator for IntoSpans {
     type Item = Span;
     fn next(&mut self) -> Option<Span> {
-        self.0.next()
+        if self.front == self.back {
+            return None;
+        }
+        let span = self.spans[self.front].clone();
+        self.front += 1;
+        Some(span)
     }
     fn size_hint(&self) -> (usize, Option<usize>) {
-        self.0.size_hint()
+        let left = self.back - self.front;
+        (left, Some(left))
     }
 }
 
 impl DoubleEndedIterator for IntoSpans {
     fn next_back(&mut self) -> Option<Span> {
-        self.0.next_back()
+        if self.front == self.back {
+            return None;
+        }
+        self.back -= 1;
+        Some(self.spans[self.back].clone())
     }
 }
 
 impl ExactSizeIterator for IntoSpans {
     fn len(&self) -> usize {
-        self.0.len()
+        self.back - self.front
     }
 }
 
@@ -287,7 +386,11 @@ impl IntoIterator for Endset {
     type Item = Span;
     type IntoIter = IntoSpans;
     fn into_iter(self) -> IntoSpans {
-        IntoSpans(self.0.into_iter())
+        IntoSpans {
+            front: 0,
+            back: self.0.len(),
+            spans: self.0,
+        }
     }
 }
 
@@ -307,25 +410,34 @@ fn is_unit_depth(s: &Span) -> bool {
 /// [`Link::slots`]. Derived `Eq` is structural, never link-value identity —
 /// identity is the store address (L11b).
 ///
+/// The slots stand in one shared block of exactly the link's arity, so a
+/// `Clone` shares it and copies no endset: the store's map clones the links
+/// of every node a deposit's path copies, and each such clone is a count
+/// moved, never a block asked for.
+///
 /// Serde: a **symmetric shadow pair** — the derived `Serialize` emits the one
-/// named `slots` field and `Deserialize` reads that same shape back through a
-/// private shadow into [`Link::new`], so the arity floor holds at the trust
-/// boundary too. Load-bearing: [`crate::LinkState`] rides M2 checkpoints, and
-/// the positional accessors index slots 0–2 directly, so a sub-arity value
-/// smuggled in through a decoded checkpoint would fault inside the replay
-/// fold rather than at the boundary that admitted it.
+/// named `slots` field, as the sequence it is, and `Deserialize` reads that
+/// same shape back through a private shadow into [`Link::new`], so the arity
+/// floor holds at the trust boundary too. Load-bearing: [`crate::LinkState`]
+/// rides M2 checkpoints, and the positional accessors index slots 0–2
+/// directly, so a sub-arity value smuggled in through a decoded checkpoint
+/// would fault inside the replay fold rather than at the boundary that
+/// admitted it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "LinkShadow")]
 pub struct Link {
-    slots: Vector<Endset>,
+    #[serde(serialize_with = "sequence")]
+    slots: Arc<[Endset]>,
 }
 
 /// The deserialization shadow: the one `slots` field.
 ///
-/// Its shape is the one the derived `Serialize` writes.
+/// Its shape is the one the derived `Serialize` writes: a sequence of
+/// endsets, read here as the sequence it is and moved into the link's own
+/// block by [`Link::new`].
 #[derive(Deserialize)]
 struct LinkShadow {
-    slots: Vector<Endset>,
+    slots: Vec<Endset>,
 }
 
 /// The deserialization mint path, routed through [`Link::new`].
@@ -350,7 +462,7 @@ impl Link {
     /// covers the general L3 capacity case.
     pub fn triple(from: Endset, to: Endset, ty: Endset) -> Link {
         Link {
-            slots: [from, to, ty].into_iter().collect(),
+            slots: Arc::new([from, to, ty]),
         }
     }
 
@@ -360,7 +472,7 @@ impl Link {
     /// write-boundary check (`emit_core`'s gate / MAKELINK's ML6), not the
     /// type's (Conflicts §3).
     pub fn new(slots: impl IntoIterator<Item = Endset>) -> Option<Link> {
-        let slots: Vector<Endset> = slots.into_iter().collect();
+        let slots: Arc<[Endset]> = slots.into_iter().collect();
         if slots.len() < 3 {
             None
         } else {
@@ -409,6 +521,37 @@ impl Link {
     /// Returns `e₃` (`TYPE` = 3).
     pub fn type_slot(&self) -> &Endset {
         &self.slots[2]
+    }
+
+    /// Makes the type slot hold `held`'s block in place of its own.
+    ///
+    /// Crate-internal: the store's fold calls it with the one copy it holds
+    /// of this link's type endset, so every link of one type endset shares
+    /// one block of spans. The value does not move — `held` equals the slot
+    /// it replaces, span for span. A link that alone holds its slots takes
+    /// the block where they stand; one whose slots another holder shares —
+    /// a deposit's record — takes a block of slots of its own, the other
+    /// endsets shared into it.
+    ///
+    /// # Panics
+    ///
+    /// Panics in a debug build where `held` is not equal to the type slot.
+    pub(crate) fn hold_type(&mut self, held: &Endset) {
+        debug_assert_eq!(self.type_slot(), held, "the held copy is the type slot's own value");
+        if self.type_slot().same_block(held) {
+            return;
+        }
+        match Arc::get_mut(&mut self.slots) {
+            Some(slots) => slots[2] = held.clone(),
+            None => {
+                self.slots = self
+                    .slots
+                    .iter()
+                    .enumerate()
+                    .map(|(position, slot)| if position == 2 { held } else { slot }.clone())
+                    .collect();
+            }
+        }
     }
 }
 

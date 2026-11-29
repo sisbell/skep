@@ -16,10 +16,17 @@
 //! it cannot match. Beside them, `carrier` holds the carrier-type, registry
 //! and rejection contracts that need no kernel, `common` the assembled test
 //! world every suite shares and every kernel the suites open over it, `heap`
-//! the binary's allocator, which counts the heap bytes each thread asks for so
-//! a cost claim is a number, and `tidy` the module map `src/lib.rs` declares —
-//! that every file of this tree and of `src/` is declared, each module naming
-//! only the modules above it, and that `emit_core` alone mints a link.
+//! the binary's allocator, which counts on each thread the heap bytes it
+//! asks for, the bytes it holds live and, where a cell asks, every block by
+//! its size, so a cost claim is a number, `store_form` the store's form held
+//! by those counts — the blocks a link's slots and an endset's spans ask
+//! for, the bytes a link is written as, what a clone and a deposit ask, one
+//! allocation for a link's address and one stored copy for a type endset —
+//! `measure` the same figures printed for a board of each shape, every cell
+//! of it ignored and run by name, and `tidy` the module map `src/lib.rs`
+//! declares — that every file of this tree and of `src/` is declared, each
+//! module naming only the modules above it, and that `emit_core` alone mints
+//! a link.
 
 mod common;
 mod heap;
@@ -32,11 +39,13 @@ mod discovery;
 mod emit;
 mod fences;
 mod makelink;
+mod measure;
 mod nullify;
 mod ownership;
 mod publication;
 mod reads;
 mod recovery;
 mod spanfilade;
+mod store_form;
 mod supersession;
 mod tidy;

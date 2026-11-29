@@ -28,7 +28,7 @@ use std::ops::Bound::{Excluded, Unbounded};
 
 use im::OrdSet;
 use skep_address::Address;
-use skep_arrangement::Run;
+use skep_arrangement::RunView;
 use skep_links::{Endset, FROM, TO, TYPE};
 
 use crate::home::{home_admitted, home_behind};
@@ -47,7 +47,8 @@ pub(crate) const V1_SLOTS: [usize; 3] = [FROM, TO, TYPE];
 /// of them (the crate header's one shape).
 ///
 /// The lift reads the runs as a SET, keyed on the run itself — its start and
-/// its width, which is what `Run`'s `Eq` and `Hash` compare — one probe per
+/// its width, which is what a view's `Eq` and `Hash` compare, as `Run`'s do,
+/// whichever arrangement lent it — one probe per
 /// run: an image answers every placement (`image_on`), so a run the surface
 /// places twice, or two region spans resolve, comes twice and lifts once,
 /// and the directory is stepped and a home probed once for it. The set is a
@@ -67,13 +68,17 @@ pub(crate) const V1_SLOTS: [usize; 3] = [FROM, TO, TYPE];
 /// the lift reads: a caller whose runs are already contiguous passes the
 /// `&Vec<Run>` it holds, and one whose runs come from two arrangements —
 /// the preview's surviving content beside `d`'s link runs — chains M5's loan
-/// on rather than copying it into a vector to be read once.
-pub(crate) fn extents<'r>(runs: impl IntoIterator<Item = &'r Run>) -> Endset {
-    let mut seen: HashSet<&Run> = HashSet::new();
+/// on rather than copying it into a vector to be read once. Each run is
+/// taken as a view ([`RunView`]): M5's walk lends views, and a run the
+/// caller owns is viewed as it is taken, so the two are one sequence and
+/// neither is built or cloned to be read.
+pub(crate) fn extents<'r, V: Into<RunView<'r>>>(runs: impl IntoIterator<Item = V>) -> Endset {
+    let mut seen: HashSet<RunView<'r>> = HashSet::new();
     Endset::from_spans(
         runs.into_iter()
-            .filter(|r| seen.insert(*r))
-            .map(Run::iextent),
+            .map(Into::into)
+            .filter(|run| seen.insert(*run))
+            .map(|run| run.iextent()),
     )
 }
 

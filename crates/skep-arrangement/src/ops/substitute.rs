@@ -216,6 +216,7 @@ where
         }
         // The check by identity, every kept place on one cursor of the list.
         let held = m5.content_list(doc).arranges_each(
+            &m5.origins,
             kept.iter().map(|(at, (_, pieces))| (*at, pieces.iter().map(|piece| &piece.from))),
             steps,
         );

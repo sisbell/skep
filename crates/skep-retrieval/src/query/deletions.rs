@@ -2,7 +2,7 @@
 //! DELETED, both ways, and the CURRENT enumeration only it uses.
 
 use skep_address::Address;
-use skep_arrangement::{M5State, Run};
+use skep_arrangement::M5State;
 
 use super::{sorted_addr_set, Query, RetrievalWorld};
 use crate::error::DeletionsError;
@@ -31,7 +31,7 @@ use crate::types::Deletions;
 /// heap of a two-document combine the size of both documents, from a request
 /// naming two addresses and nothing else; streaming makes it the size of the
 /// part the caller's filter keeps. Each run's addresses are enumerated by the
-/// run that owns them — `Run::addrs`, over M5's lent run-list, so no run is
+/// view M5's walk lends of it — `RunView::addrs`, so no run is built or
 /// cloned to be walked and the stream holds one cursor into the snapshot's
 /// arrangement.
 ///
@@ -40,7 +40,7 @@ use crate::types::Deletions;
 /// only where content is placed — seating a link records nothing in it — so a
 /// link address enumerated here could only be filtered away again.
 fn current_content<'a>(m5: &'a M5State, d: &Address) -> impl Iterator<Item = Address> + 'a {
-    m5.content_runs(d).flat_map(Run::addrs)
+    m5.content_runs(d).flat_map(|run| run.addrs())
 }
 
 impl<W: RetrievalWorld> Query<'_, W> {

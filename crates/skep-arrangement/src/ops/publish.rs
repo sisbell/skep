@@ -37,7 +37,7 @@ use crate::chain::{birth_version, published_target, trunk_head, trunk_of};
 use crate::error::PublishError;
 use crate::ownership::{gate_write, Caller};
 use crate::run::Run;
-use crate::run_list::extend_or_push_run;
+use crate::run_list::{extend_or_push_run, RunView};
 use crate::run_union::RunUnion;
 use crate::shot::{run_origin_document, Shot};
 use crate::state::{M5Rec, ShotTerms};
@@ -1505,7 +1505,7 @@ fn source_gate<W: HasM3 + HasM5>(
     steps: &mut impl FnMut(u64),
 ) -> Result<(), PublishError> {
     let m5 = world.m5();
-    let mut base_union: Option<RunUnion<'_>> = None;
+    let mut base_union: Option<RunUnion<RunView<'_>>> = None;
     let mut admitted: BTreeSet<&Address> = BTreeSet::new();
     let mut withheld: BTreeSet<&Address> = BTreeSet::new();
     for SettledRun { run, origin_doc } in supplied {

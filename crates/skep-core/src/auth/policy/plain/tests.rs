@@ -748,7 +748,7 @@ fn a_publications_base_runs_are_set_ahead_of_the_lock_where_an_entry_names_an_or
         let Op::Publish { deposits, .. } = op else { unreachable!("a publish") };
         deposits.base_runs
     };
-    let runs: Vec<Run> = snap.world().m5().content_runs(&member).cloned().collect();
+    let runs: Vec<Run> = snap.world().m5().content_runs(&member).map(|run| run.to_run()).collect();
     assert_eq!(runs.len(), 1, "the premise: the member's one run of three");
     let original = Some(addr_of(&[1, 0, 1, 0, 64, 0, 2, 1]));
     assert_eq!(based(publish(&member, 3, original.clone())), runs, "the member's positions 1..3");

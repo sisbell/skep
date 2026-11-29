@@ -82,7 +82,7 @@ fn mixed_length_transclusion_flows_through_the_level_class_discipline() {
         let s = k.snapshot();
         let m5 = s.world().m5();
         assert_eq!(m5.content_count(&doc2()), n(4));
-        let runs: Vec<&Run> = m5.content_runs(&doc2()).collect();
+        let runs: Vec<Run> = m5.content_runs(&doc2()).map(|run| run.to_run()).collect();
         assert_eq!(runs.len(), 2); // cross-length runs never coalesce
         assert_eq!(runs[0].i_start(), &pca(1));
         assert_eq!(runs[1].i_start(), &vca(1));

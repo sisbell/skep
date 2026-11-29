@@ -9,9 +9,18 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   (what a reader sees) onto immutable content addresses (what is
   stored); every edit is a new arrangement, never a byte change. A run
   list is a counted tree: each node carries the width and the run count
-  beneath it and is shared by every list that holds it. An edit makes
-  anew only the nodes on the paths to its cuts, a position is found by
-  a descent, and a checkpoint writes each shared node once. A list holds
+  beneath it and is shared by every list that holds it. A leaf holds
+  each run as a place: the number the slice gives the run's origin —
+  the document and subspace its addresses run in — then its first
+  ordinal and its width, three machine words. The origins are numbered
+  in the order the records first place a run of each. A run whose reach
+  passes a machine word is held whole, as its start and its width, and
+  so is every run of the leaf it stands in. An edit makes anew only the
+  nodes on the paths to its cuts, a position is found by a descent, and
+  a checkpoint writes the origins once, ahead of the nodes, and each
+  shared node once. The walks (`content_runs`, `link_runs`) lend each
+  run as a view (`RunView`) that answers what the run answers and
+  allocates nothing. A list holds
   at most `MAX_LIST_RUNS` runs (262,144), a cap on fragmentation and
   never on a document's size: a write that would leave a content list or
   a link list longer is refused with nothing written (`ListTooLong` on
@@ -214,7 +223,10 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   addresses a document has ever contained, including a fork's shared
   ones. It is recorded, not recomputable: an arrangement that no longer holds an
   address cannot tell you it once did, which is what makes deletions
-  and "who has ever contained this" answerable at all.
+  and "who has ever contained this" answerable at all. Each recorded
+  span is held as the place its run was placed as, in the slice's
+  origins, in placement order and never merged; a span wider than a
+  machine word is kept whole beside them.
 - **Birth extents** — per trunk, the content count its birth version
   (`birth_version`, the member that opens the chain) was minted with
   (PUB-3.19), unmoved by the deposits that grow the head; noted by the

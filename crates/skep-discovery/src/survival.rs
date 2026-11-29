@@ -15,7 +15,7 @@
 
 use num_traits::{One, Zero};
 use skep_address::{Address, Nat, Span};
-use skep_arrangement::{M5State, Run, VPos};
+use skep_arrangement::{M5State, Run, RunView, VPos};
 use skep_kernel::Snapshot;
 use skep_links::{LinkState, Touch, View};
 
@@ -221,7 +221,7 @@ pub fn delete_orphans_on<W: DiscoveryWorld>(
         return Err(OrphanError::ImageTooLarge);
     }
     let deleted = extents(&a_del);
-    let kept = extents(retained.iter().chain(w.m5().link_runs(d)));
+    let kept = extents(retained.iter().map(RunView::from).chain(w.m5().link_runs(d)));
     // The candidate homes of both sides at every slot, in one walk: pairs
     // 0..3 are the deleted runs at FROM, TO, TYPE and pairs 3..6 the
     // retained. A home named by the retained side alone touches nothing the

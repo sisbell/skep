@@ -3,16 +3,83 @@
 //! what the table shares; and the door's refusals and repairs. The slice's
 //! own suite holds the same over a whole `M5State`.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 
-use num_traits::One;
+use bincode::Options;
 use skep_address::Address;
 
 use super::super::tree::tests::{made_anew, nodes_of};
-use super::super::{Splice, MAX_LIST_RUNS};
+use super::super::{PlacedSplice, Splice, MAX_LIST_RUNS};
 use super::*;
 use crate::testutil::{a, n, run};
+
+thread_local! {
+    /// The origins of the lists a cell holds: one table a cell, as a slice
+    /// holds one for every list it holds. It grows by the placing a fold's
+    /// arms call ([`placed`]) and by nothing else; the door reads beside it
+    /// ([`read`]).
+    static ORIGINS: RefCell<Origins> = RefCell::new(Origins::default());
+}
+
+/// The cell's table, as it stands.
+fn origins() -> Origins {
+    ORIGINS.with(|table| table.borrow().clone())
+}
+
+/// Places `runs` in the cell's table, as a fold places a record's runs:
+/// the table that leaves, and each run as a list of it holds one.
+fn placed(runs: &[Run]) -> (Origins, Vec<Held>) {
+    ORIGINS.with(|table| {
+        let (grown, placed) = table.borrow().placing(runs);
+        *table.borrow_mut() = grown.clone();
+        (grown, placed)
+    })
+}
+
+/// The place a list of the cell holds `run` as: its origin looked up in
+/// the cell's table, which a placing has put there.
+fn place_of(run: &Run) -> Place {
+    Held::of(run.clone(), &origins()).place().expect("a run that fits a place, its origin placed")
+}
+
+/// A list of `runs` built at once.
+fn of(runs: Vec<Run>) -> RunList {
+    let (origins, placed) = placed(&runs);
+    RunList::placed_in_order(&origins, placed)
+}
+
+/// `list` with `changes` made, as an edit's fold makes them.
+fn spliced(list: &RunList, changes: &[Splice]) -> RunList {
+    let runs: Vec<Run> = changes.iter().flat_map(|change| change.runs.iter().cloned()).collect();
+    let (origins, placed) = placed(&runs);
+    let mut rest = placed.as_slice();
+    let shares: Vec<PlacedSplice<'_>> = changes
+        .iter()
+        .map(|change| {
+            let (mine, later) = rest.split_at(change.runs.len());
+            rest = later;
+            PlacedSplice { at: &change.at, width: &change.width, placed: mine }
+        })
+        .collect();
+    list.spliced(&origins, &shares, &mut |_| {})
+}
+
+/// Whether two lists of the cell are one run sequence.
+fn same(one: &RunList, other: &RunList) -> bool {
+    let origins = origins();
+    one.same_runs(&origins, other, &origins)
+}
+
+/// Whether two rows of lists are the same run sequences, list for list.
+fn all_same(one: &[RunList], other: &[RunList]) -> bool {
+    one.len() == other.len() && one.iter().zip(other).all(|(one, other)| same(one, other))
+}
+
+/// Holds `list`'s tree to its invariants, beside the cell's table.
+fn check(list: &RunList) -> Result<(), String> {
+    list.check(&origins())
+}
 
 /// A content address of document `doc` at `ordinal`.
 fn at_doc(doc: u32, ordinal: u32) -> Address {
@@ -26,17 +93,20 @@ fn each(k: u32) -> Run {
 
 /// A list of `runs` runs built at once.
 fn bulk(runs: u32) -> RunList {
-    RunList::from_runs((0..runs).map(each))
+    of((0..runs).map(each).collect())
 }
 
 /// A list of `runs` runs grown a run at a time: leaves of nine.
 fn grown(runs: u32) -> RunList {
-    (0..runs).fold(RunList::default(), |list, k| list.append(each(k)))
+    (0..runs).fold(RunList::default(), |list, k| {
+        let (origins, placed) = placed(&[each(k)]);
+        placed.into_iter().fold(list, |list, run| list.append(&origins, run))
+    })
 }
 
 /// `list` with run `k` replaced by a run of another document.
 fn changed(list: &RunList, k: u32) -> RunList {
-    list.spliced(&[Splice { at: n(2 * k + 1), width: n(2), runs: vec![run(&at_doc(30, 1 + 3 * k), 2)] }], &mut |_| {})
+    spliced(list, &[Splice { at: n(2 * k + 1), width: n(2), runs: vec![run(&at_doc(30, 1 + 3 * k), 2)] }])
 }
 
 /// The table of `lists`, in order: its bytes, each list's root and how
@@ -47,9 +117,15 @@ fn written(lists: &[&RunList]) -> (Vec<u8>, Vec<Root>, usize) {
     (bincode::serialize(&table).expect("the table encodes"), roots, table.nodes.len())
 }
 
-/// `bytes` read through the door.
+/// `bytes` read through the door, beside the cell's table.
 fn read(bytes: &[u8]) -> bincode::Result<Decoded> {
-    bincode::deserialize(bytes)
+    read_beside(bytes, &origins())
+}
+
+/// `bytes` read through the door, beside `origins`: M2's own decoding, the
+/// door handed the table as the slice hands it.
+fn read_beside(bytes: &[u8], origins: &Origins) -> bincode::Result<Decoded> {
+    bincode::DefaultOptions::new().with_fixint_encoding().allow_trailing_bytes().deserialize_seed(Within(origins), bytes)
 }
 
 /// The door's refusal of `bytes`, in its words.
@@ -90,19 +166,23 @@ fn one_bucket(_: &Written<'_>) -> u64 {
 fn a_table_is_its_nodes_children_first_and_a_list_is_its_roots_id() {
     // Seventeen runs: two leaves and a root over them. The table writes
     // the first leaf, the second, then the root as their two ids — a leaf
-    // the variant's index 0 and its runs, an inner node the index 1 and its
-    // children's ids — and the list is the root's id. The empty list has no
+    // of places the variant's index 0 and its places, each three words: its
+    // origin's handle in the cell's table, its first ordinal and its width;
+    // an inner node the index 2 and its children's ids — and the list is
+    // the root's id. The empty list has no
     // node and no id, and a list written again is the id it was given.
     let list = bulk(17);
-    let runs: Vec<Run> = (0..17).map(each).collect();
     let empty = RunList::default();
     let (bytes, roots, nodes) = written(&[&list, &empty, &list.clone()]);
-    type RawNode<'r> = (u32, &'r [Run]);
+    // Run `k` is of document `10 + k % 4`, the cell's `k % 4`-th origin,
+    // opening at ordinal `1 + 3k`, two wide.
+    let words: Vec<(u64, u64, u64)> = (0..17u64).map(|k| (k % 4, 1 + 3 * k, 2)).collect();
+    type RawNode<'r> = (u32, &'r [(u64, u64, u64)]);
     let twin = [
         bincode::serialize(&3u64).expect("encodes"),
-        bincode::serialize::<RawNode<'_>>(&(0, &runs[..9])).expect("encodes"),
-        bincode::serialize::<RawNode<'_>>(&(0, &runs[9..])).expect("encodes"),
-        bincode::serialize(&(1u32, vec![0u64, 1])).expect("encodes"),
+        bincode::serialize::<RawNode<'_>>(&(0, &words[..9])).expect("encodes"),
+        bincode::serialize::<RawNode<'_>>(&(0, &words[9..])).expect("encodes"),
+        bincode::serialize(&(2u32, vec![0u64, 1])).expect("encodes"),
     ]
     .concat();
     assert_eq!(bytes, twin, "the table's bytes: a count, then each node");
@@ -112,9 +192,9 @@ fn a_table_is_its_nodes_children_first_and_a_list_is_its_roots_id() {
     let mut table = read(&bytes).expect("the table decodes");
     let back: Vec<RunList> = roots.iter().map(|root| table.list(*root).expect("a root of the table")).collect();
     table.balanced().expect("every node but the root holds eight or more");
-    assert_eq!(back, vec![list.clone(), empty, list]);
+    assert!(all_same(&back, &[list.clone(), empty, list]));
     assert!(back[0].shares_root_with(&back[2]));
-    back[0].check().expect("the decoded tree holds");
+    check(&back[0]).expect("the decoded tree holds");
 }
 
 #[test]
@@ -123,15 +203,15 @@ fn each_node_is_opened_once_and_written_once_whatever_roots_share_it() {
     // and a list sharing nothing with them: the table holds exactly the
     // nodes the twelve hold between them, the walk opens each of them once
     // — a subtree a root shares with an earlier one is met by its address
-    // and not entered — and the bytes are those nodes' own: a leaf its runs,
-    // an inner node its children's ids.
+    // and not entered — and the bytes are those nodes' own: a leaf its
+    // places, an inner node its children's ids.
     let first = bulk(65_536);
     let mut lists = vec![first];
     for j in 0..10u32 {
         let next = changed(lists.last().expect("a list"), j * 6_000 + 11);
         lists.push(next);
     }
-    lists.push(RunList::from_runs((0..300u32).map(|k| run(&at_doc(40, 1 + 3 * k), 2))));
+    lists.push(of((0..300u32).map(|k| run(&at_doc(40, 1 + 3 * k), 2)).collect()));
     let all: Vec<&RunList> = lists.iter().collect();
     let distinct = nodes_among(&all);
     OPENED.with(|opened| opened.set(0));
@@ -141,25 +221,28 @@ fn each_node_is_opened_once_and_written_once_whatever_roots_share_it() {
     assert_eq!(OPENED.with(Cell::get), distinct as u64, "the walk opens each node once");
     let bytes = bincode::serialize(&table).expect("the table encodes");
     // The bytes: the count, then for each node its tag, its length and its
-    // entries — 104 bytes a run of these lists, 8 a child id.
-    let run_bytes = bincode::serialize(&each(0)).expect("encodes").len();
-    assert_eq!(run_bytes, 104);
+    // entries — 24 bytes a place, where a run of these lists written whole
+    // is 104, and 8 a child id.
+    let (run_bytes, place_bytes) = (bincode::serialize(&each(0)).expect("encodes").len(), bincode::serialize(&place_of(&each(0))).expect("encodes").len());
+    assert_eq!((run_bytes, place_bytes), (104, 24));
     let mut held = HashSet::new();
     let (leaves, inner) = all.iter().filter_map(|list| list.root.as_ref()).fold((0, 0), |(leaves, inner), root| {
         let (more_leaves, more_inner) = made_anew(root, &mut held);
         (leaves + more_leaves, inner + more_inner)
     });
     let entries: usize = table.nodes.iter().map(|node| match node {
-        Written::Leaf(runs) => runs.len() * run_bytes,
+        Written::Places(places) => places.len() * place_bytes,
+        Written::Whole(runs) => runs.len() * run_bytes,
         Written::Inner(children) => children.len() * 8,
     }).sum();
     assert_eq!(bytes.len(), 8 + 12 * (leaves + inner) + entries, "the table's bytes are its distinct nodes'");
     // Eleven lists of 65,536 runs written whole are eleven times the
     // first; the table is the first and ten cut paths.
-    let whole: usize = all.iter().map(|list| bincode::serialize(list).expect("the list encodes").len()).sum();
-    let one = bincode::serialize(&lists[0]).expect("the list encodes").len();
+    let table_origins = origins();
+    let whole: usize = all.iter().map(|list| bincode::serialize(&list.in_order(&table_origins)).expect("the list encodes").len()).sum();
+    let one = bincode::serialize(&lists[0].in_order(&table_origins)).expect("the list encodes").len();
     assert_eq!((one, whole), (8 + 65_536 * 104, 11 * (8 + 65_536 * 104) + 8 + 300 * 104));
-    assert!(bytes.len() < one + one / 25, "the table: {} bytes against one list's {one} and the twelve's {whole}", bytes.len());
+    assert!(bytes.len() < one / 4, "the table: {} bytes against one list's {one} written whole and the twelve's {whole}", bytes.len());
     // Read back: every list equal, and every node shared before shared
     // after — the decoded lists hold as many nodes between them as the
     // table has.
@@ -167,7 +250,7 @@ fn each_node_is_opened_once_and_written_once_whatever_roots_share_it() {
     let back: Vec<RunList> = roots.iter().map(|root| decoded.list(*root).expect("a root of the table")).collect();
     decoded.balanced().expect("the table is balanced");
     drop(decoded);
-    assert_eq!(back, lists);
+    assert!(all_same(&back, &lists));
     assert_eq!(nodes_among(&back.iter().collect::<Vec<_>>()), distinct, "the decoded lists share as the written ones did");
     for (list, written) in back.iter().zip(&lists) {
         assert_eq!(list.fill(), written.fill(), "a decoded list has the shape that was written");
@@ -189,8 +272,8 @@ fn nodes_of_equal_content_at_two_addresses_are_one_entry() {
     assert_eq!((nodes_both, roots[0]), (nodes_alone, roots[1]), "the second tree adds no entry and is the first's root");
     assert_eq!(both, alone, "the table is the same bytes for one tree as for two of its content");
     // The change and its reversal: run 2,000 replaced, then put back.
-    let reverted = changed(&first, 2_000).spliced(&[Splice { at: n(4_001), width: n(2), runs: vec![each(2_000)] }], &mut |_| {});
-    assert_eq!(reverted, first);
+    let reverted = spliced(&changed(&first, 2_000), &[Splice { at: n(4_001), width: n(2), runs: vec![each(2_000)] }]);
+    assert!(same(&reverted, &first));
     assert_eq!(reverted.made_anew(&[&first]), (1, first.height()), "the premise: the path is new in memory");
     let (bytes, roots, nodes) = written(&[&first, &reverted]);
     assert_eq!((nodes, roots[0], bytes), (nodes_alone, roots[1], alone), "the reverted list is the first list's entries and its root");
@@ -219,7 +302,7 @@ fn nodes_whose_bucket_keys_collide_are_told_apart_by_their_contents() {
     assert_eq!(bincode::serialize(&colliding).expect("the table encodes"), bytes, "one bucket: the same bytes");
     let mut decoded = read(&bytes).expect("the table decodes");
     for (root, list) in roots.iter().zip(&lists) {
-        assert_eq!(&decoded.list(*root).expect("a root"), list, "each list decodes to its own runs");
+        assert!(same(&decoded.list(*root).expect("a root"), list), "each list decodes to its own runs");
     }
     assert_ne!(roots[0], roots[2], "two different lists are two roots");
     assert_eq!(roots[0], roots[3], "two equal lists of one shape are one");
@@ -238,7 +321,7 @@ fn the_bytes_are_the_lists_whatever_memory_holds_them() {
                 0 => bulk(3_000),
                 1 => grown(700),
                 2 => changed(&bulk(3_000), 1_234),
-                _ => grown(700).remove_range(&n(100), &n(333)),
+                _ => grown(700).remove_range(&origins(), &n(100), &n(333)),
             };
             made.push((which, list));
         }
@@ -266,8 +349,12 @@ fn table_of(nodes: &[Written<'_>]) -> Vec<u8> {
 
 #[test]
 fn the_door_refuses_a_table_no_fold_wrote() {
+    // The rows are written as a writer writes them: each run the place a
+    // list holds it as, its origin placed in the cell's table.
     let runs: Vec<Run> = (0..40).map(each).collect();
-    let leaf = |from: usize, to: usize| Written::Leaf(&runs[from..to]);
+    placed(&runs);
+    let places: Vec<Place> = runs.iter().map(place_of).collect();
+    let leaf = |from: usize, to: usize| Written::Places(&places[from..to]);
     // A child id equal to its node's own, one past it, and a cycle of two:
     // each names a node not yet read.
     for (what, nodes) in [
@@ -300,8 +387,9 @@ fn the_door_refuses_a_table_no_fold_wrote() {
     assert_eq!(refusal(&table_of(&[leaf(0, 8), Written::Inner(vec![])])), Refused::EmptyNode.to_string());
     assert_eq!(refusal(&table_of(&[leaf(0, 17)])), Refused::OverfullNode.to_string(), "a leaf of seventeen runs");
     assert_eq!(refusal(&table_of(&[leaf(0, 8), Written::Inner(vec![0; 17])])), Refused::OverfullNode.to_string(), "a node of seventeen children");
-    // A run its own door refuses: a width of zero, as the bytes spell it.
-    let mut zero_width = table_of(&[leaf(0, 1)]);
+    // A whole run its own door refuses: a width of zero, as the bytes
+    // spell it.
+    let mut zero_width = table_of(&[Written::Whole(&runs[..1])]);
     let width_at = zero_width.len() - 12;
     assert_eq!(zero_width[width_at..], bincode::serialize(&n(2)).expect("encodes")[..], "the premise: the run's width ends the body");
     zero_width.truncate(width_at);
@@ -360,7 +448,7 @@ fn a_count_the_body_does_not_carry_reserves_nothing() {
     // The last node written is the root: its tag, its children's count,
     // then their two ids.
     let root = bytes.len() - (4 + 8 + 2 * 8);
-    assert_eq!(bytes[root..root + 4], 1u32.to_le_bytes(), "the premise: the last node is an inner node");
+    assert_eq!(bytes[root..root + 4], 2u32.to_le_bytes(), "the premise: the last node is an inner node");
     assert_eq!(bytes[root + 4..root + 12], 2u64.to_le_bytes(), "the premise: two nodes under the root");
     assert!(declared(root + 4, 1 << 60).is_err(), "an inner node's count");
     let mut refused = 0usize;
@@ -388,37 +476,38 @@ fn an_unmerged_seam_is_mended_and_only_its_path_is_unshared() {
         // The leaf holding run 500, by its first run, and the leaf after
         // it. Run 500 is cut in two I-adjacent halves: both in its leaf, or
         // the second moved to open the next leaf.
-        let target = each(500);
-        let at = table.nodes.iter().position(|node| matches!(node, Written::Leaf(runs) if runs.contains(&target))).expect("the run's leaf");
-        let (Written::Leaf(first), Written::Leaf(next)) = (&table.nodes[at], &table.nodes[at + 1]) else {
+        let target = place_of(&each(500));
+        let at = table.nodes.iter().position(|node| matches!(node, Written::Places(places) if places.contains(&target))).expect("the run's leaf");
+        let (Written::Places(first), Written::Places(next)) = (&table.nodes[at], &table.nodes[at + 1]) else {
             panic!("two leaves side by side");
         };
         let (first, next) = (first.to_vec(), next.to_vec());
-        let halves = [Run { i_start: target.i_start.clone(), width: Nat::one() }, Run { i_start: target.addr_at(&Nat::one()), width: Nat::one() }];
-        let (damaged, damaged_next): (Vec<Run>, Vec<Run>) = if across {
+        // A place of two positions as its two halves: one handle, the
+        // second opening where the first reaches.
+        let halves = |whole: &Place| [whole.part(0, 1), whole.part(1, 2)];
+        let (damaged, damaged_next): (Vec<Place>, Vec<Place>) = if across {
             // The leaf's last run cut, its second half the next leaf's first.
-            let last = first.last().expect("a run").clone();
-            let cut = [Run { i_start: last.i_start.clone(), width: Nat::one() }, Run { i_start: last.addr_at(&Nat::one()), width: Nat::one() }];
+            let cut = halves(first.last().expect("a run"));
             let mut head = first[..first.len() - 1].to_vec();
-            head.push(cut[0].clone());
-            let mut tail = vec![cut[1].clone()];
-            tail.extend(next.iter().cloned());
+            head.push(cut[0]);
+            let mut tail = vec![cut[1]];
+            tail.extend(next.iter().copied());
             (head, tail)
         } else {
-            let seat = first.iter().position(|run| *run == target).expect("the run");
+            let seat = first.iter().position(|place| *place == target).expect("the run");
             let mut cut = first[..seat].to_vec();
-            cut.extend(halves.iter().cloned());
-            cut.extend(first[seat + 1..].iter().cloned());
+            cut.extend(halves(&target));
+            cut.extend(first[seat + 1..].iter().copied());
             (cut, next.clone())
         };
-        table.nodes[at] = Written::Leaf(&damaged);
-        table.nodes[at + 1] = Written::Leaf(&damaged_next);
+        table.nodes[at] = Written::Places(&damaged);
+        table.nodes[at + 1] = Written::Places(&damaged_next);
         let bytes = bincode::serialize(&table).expect("the table encodes");
         let mut decoded = read(&bytes).expect("an unmerged seam is read");
         let mended = decoded.list(root).expect("the root");
         decoded.balanced().expect("the table is balanced");
-        assert_eq!(mended, whole, "across leaves: {across}: the list comes back merged");
-        mended.check().expect("the mended tree holds");
+        assert!(same(&mended, &whole), "across leaves: {across}: the list comes back merged");
+        check(&mended).expect("the mended tree holds");
         assert!(decoded.list(root).expect("the root").shares_root_with(&mended), "the root asked twice is one mended tree");
         // What the mending made anew: against the nodes the table itself
         // decoded, the seam's path — a leaf or two and the nodes above
@@ -449,14 +538,15 @@ fn a_seam_under_a_node_named_many_times_is_mended_once() {
     // 4,096 times four levels up, and 8¹² times twelve. Twelve levels up
     // the list is past what a run-list may hold, and is refused — mended
     // once a node all the same, the judgment being the mended list's.
+    placed(&(0..7).map(each).collect::<Vec<Run>>());
+    let table = origins();
     let whole = each(1);
-    let halves = [Run { i_start: whole.i_start.clone(), width: Nat::one() }, Run { i_start: whole.addr_at(&Nat::one()), width: Nat::one() }];
-    let mut leaf = vec![each(0)];
-    leaf.extend(halves.iter().cloned());
-    leaf.extend((2..7).map(each));
+    let split = place_of(&whole);
+    let mut leaf = vec![place_of(&each(0)), split.part(0, 1), split.part(1, 2)];
+    leaf.extend((2..7).map(|k| place_of(&each(k))));
     assert_eq!(leaf.len(), MIN, "the premise: a leaf at the least a child holds");
     for levels in [4u32, 5, 12] {
-        let mut nodes = vec![Written::Leaf(&leaf)];
+        let mut nodes = vec![Written::Places(&leaf)];
         for level in 0..u64::from(levels) {
             nodes.push(Written::Inner(vec![level; MIN]));
         }
@@ -472,15 +562,15 @@ fn a_seam_under_a_node_named_many_times_is_mended_once() {
         let mended = decoded.list(Root(Some(u64::from(levels)))).expect("the root");
         assert_eq!(decoded.mends, u64::from(levels) + 1, "{levels} levels: each node holding the seam is built again once");
         assert_eq!((mended.run_count(), mended.total_width()), (7 * leaves, Nat::from(14 * leaves)), "{levels} levels");
-        assert_eq!(mended.point(&n(3)), Some(whole.i_start.clone()), "the mended run stands where its two halves stood");
-        assert_eq!(mended.point(&mended.total_width()), Some(each(6).addr_at(&Nat::one())), "the last position of the last leaf");
+        assert_eq!(mended.point(&table, &n(3)), Some(whole.i_start.clone()), "the mended run stands where its two halves stood");
+        assert_eq!(mended.point(&table, &mended.total_width()), Some(each(6).addr_at(&n(1))), "the last position of the last leaf");
         assert!(decoded.list(Root(Some(u64::from(levels)))).expect("the root").shares_root_with(&mended), "asked again, the one mended tree");
         // The mended tree shares as the table did: its nodes number with
         // the levels, never with the runs.
         assert!(nodes_among(&[&mended]) <= 4 * (levels as usize + 1), "{levels} levels: {} nodes", nodes_among(&[&mended]));
         if levels == 4 {
-            mended.check().expect("the mended tree holds its invariants");
-            assert!(mended.iter().eq((0..leaves).flat_map(|_| (0..7).map(each)).collect::<Vec<_>>().iter()), "the run sequence, merged");
+            check(&mended).expect("the mended tree holds its invariants");
+            assert!(mended.iter(&table).eq((0..leaves).flat_map(|_| (0..7).map(each)).collect::<Vec<_>>().iter()), "the run sequence, merged");
         }
     }
 }
@@ -496,9 +586,13 @@ fn a_seam_under_a_node_named_many_times_is_mended_once() {
 /// it, the first is answered and the second refused.
 #[test]
 fn the_door_refuses_a_list_of_more_runs_than_a_run_list_may_hold() {
+    // The leaves are written as a writer writes them: each run the place a
+    // list holds it as, its origin placed in the cell's table.
     let runs: Vec<Run> = (0..17).map(each).collect();
+    placed(&runs);
+    let runs: Vec<Place> = runs.iter().map(place_of).collect();
     // 2^61 runs in twenty-one entries: node `k` holds 8^(k + 1) runs.
-    let mut vast = vec![Written::Leaf(&runs[..8])];
+    let mut vast = vec![Written::Places(&runs[..8])];
     vast.extend((0..19u64).map(|below| Written::Inner(vec![below; 8])));
     vast.push(Written::Inner(vec![19; 2]));
     let mut table = read(&table_of(&vast)).expect("every node of the table is well made");
@@ -514,7 +608,7 @@ fn the_door_refuses_a_list_of_more_runs_than_a_run_list_may_hold() {
     // One run past the cap, and exactly at it: two leaves, of eight runs
     // and of nine, and at each level a node of eight of the node below and
     // one of seven of it and the node a run longer.
-    let mut near = vec![Written::Leaf(&runs[..8]), Written::Leaf(&runs[8..17])];
+    let mut near = vec![Written::Places(&runs[..8]), Written::Places(&runs[8..17])];
     for level in 0..4u64 {
         let (even, odd) = (2 * level, 2 * level + 1);
         near.push(Written::Inner(vec![even; 8]));
@@ -525,6 +619,134 @@ fn the_door_refuses_a_list_of_more_runs_than_a_run_list_may_hold() {
     let mut table = read(&table_of(&near)).expect("every node of the table is well made");
     assert_eq!((table.nodes[10].node.count(), table.nodes[11].node.count()), (MAX_LIST_RUNS, MAX_LIST_RUNS + 1), "the premise: the cap, and a run past it");
     let at_the_cap = table.list(Root(Some(10))).expect("a list at the cap decodes");
-    assert_eq!((at_the_cap.run_count(), at_the_cap.check()), (MAX_LIST_RUNS, Ok(())));
+    assert_eq!((at_the_cap.run_count(), check(&at_the_cap)), (MAX_LIST_RUNS, Ok(())));
     assert_eq!(table.list(Root(Some(11))).err(), Some(Refused::ListTooLong), "one run past the cap");
+}
+
+/// A table of rows spelled as the bytes spell them: for a leaf of places
+/// the variant's index, 0, and each place's three words.
+fn table_of_words(leaves: &[Vec<(u64, u64, u64)>]) -> Vec<u8> {
+    bincode::serialize(&leaves.iter().map(|places| (0u32, places)).collect::<Vec<_>>()).expect("the rows encode")
+}
+
+/// A content position of document `doc` whose ordinal is any number.
+fn at_ordinal(doc: u32, ordinal: Nat) -> Address {
+    let comps = [1u32, 0, 1, 0, doc, 0, 1].map(n).into_iter().chain([ordinal]);
+    skep_address::validate(skep_address::Tumbler::new(comps).expect("nonempty")).expect("a content address")
+}
+
+#[test]
+fn the_door_refuses_a_place_no_fold_wrote() {
+    // Each a body no fold wrote, one fault a body, and each a refusal by
+    // name — never a place a read would later trip on, and never a panic.
+    // The cell's table holds four origins.
+    placed(&(0..4).map(each).collect::<Vec<Run>>());
+    assert_eq!(origins().len(), 4);
+    let read_words = |leaves: &[Vec<(u64, u64, u64)>]| {
+        let bytes = table_of_words(leaves);
+        std::panic::catch_unwind(|| read(&bytes).map(|_| ())).expect("the read panicked").map_err(|refused| refused.to_string())
+    };
+    assert_eq!(read_words(&[vec![(0, 1, 2), (3, 9, 1)]]), Ok(()), "the premise: places of held origins are read");
+    for (what, place, refused) in [
+        ("a handle one past the origins", (4, 1, 2), Refused::HandlePastTheOrigins),
+        ("a handle no table holds", (u64::MAX, 1, 2), Refused::HandlePastTheOrigins),
+        ("an ordinal of zero", (0, 0, 2), Refused::NotAPlace),
+        ("a width of zero", (0, 1, 0), Refused::NotAPlace),
+        ("an ordinal and a width of zero", (0, 0, 0), Refused::NotAPlace),
+        ("a reach of exactly 2^64", (0, u64::MAX, 1), Refused::NotAPlace),
+        ("a reach of exactly 2^64, the other way", (0, 1, u64::MAX), Refused::NotAPlace),
+        ("two words whose sum wraps", (0, u64::MAX, u64::MAX), Refused::NotAPlace),
+    ] {
+        assert_eq!(read_words(&[vec![(1, 1, 2), place]]), Err(refused.to_string()), "{what}");
+        assert_eq!(read_words(&[vec![place]]), Err(refused.to_string()), "{what}, alone in its leaf");
+    }
+    assert_eq!(read_words(&[vec![(0, u64::MAX - 1, 1)]]), Ok(()), "a reach of 2^64 - 1 is a place");
+    // Read beside no origins at all, every handle is past them.
+    assert_eq!(
+        read_beside(&table_of_words(&[vec![(0, 1, 2)]]), &Origins::default()).err().map(|refused| refused.to_string()),
+        Some(Refused::HandlePastTheOrigins.to_string())
+    );
+    // A whole run whose origin is not among the origins: a fold mints a
+    // run's origin as it places the run, whether the run fits or not, so
+    // no fold wrote the row — fitting, or wider than a word.
+    let foreign = [run(&at_doc(77, 1), 2), Run::new(at_doc(78, 1), Nat::from(1u8) << 70usize).expect("a run")];
+    for row in [&foreign[..1], &foreign[1..]] {
+        assert_eq!(refusal(&table_of(&[Written::Whole(row)])), Refused::OriginNotHeld.to_string());
+    }
+    assert_eq!(origins().len(), 4, "the door added no origin to read them");
+}
+
+#[test]
+fn a_row_of_whole_runs_that_all_fit_is_read_back_as_the_places_a_fold_holds() {
+    // A row of whole runs every one of which fits a place is no fold's: a
+    // fold holds such runs as a leaf of places. The door reads the row and
+    // answers that leaf — each origin looked up, none added — so the list
+    // is the one the same runs build, in form as in runs, and writes the
+    // rows that list writes. A row holding one run too wide for a place
+    // stands whole, as written.
+    let runs: Vec<Run> = (0..12).map(each).collect();
+    let canonical = of(runs.clone());
+    let table_origins = origins();
+    let (canonical_bytes, canonical_roots, _) = written(&[&canonical]);
+    let whole_row = table_of(&[Written::Whole(&runs)]);
+    assert_ne!(whole_row, canonical_bytes, "the premise: another row for the same runs");
+    let mut decoded = read(&whole_row).expect("a row of whole runs is read");
+    let mended = decoded.list(Root(Some(0))).expect("the root");
+    decoded.balanced().expect("a root alone");
+    assert_eq!(decoded.mends, 0, "read as its leaf at once: nothing is built again");
+    assert!(same(&mended, &canonical));
+    assert_eq!((mended.held_whole(), check(&mended)), (0, Ok(())), "a leaf of places, as a fold holds the runs");
+    assert_eq!(written(&[&mended]), (canonical_bytes.clone(), canonical_roots.clone(), 1), "written again, the rows a fold's list writes");
+    assert!(origins().same_as(&table_origins), "no origin added");
+    // One run of the row wider than a word: the row is the leaf, whole.
+    let mut with_a_wide_run = runs.clone();
+    with_a_wide_run[5] = Run::new(at_doc(10, 500), Nat::from(1u8) << 70usize).expect("a run");
+    let wide = of(with_a_wide_run.clone());
+    assert_eq!(wide.held_whole(), 12, "the premise: the builder holds that leaf whole");
+    let (wide_bytes, wide_roots, _) = written(&[&wide]);
+    assert_eq!(wide_bytes, table_of(&[Written::Whole(&with_a_wide_run)]), "the writer writes it as its runs");
+    let mut decoded = read(&wide_bytes).expect("the row is read");
+    let back = decoded.list(wide_roots[0]).expect("the root");
+    assert!(same(&back, &wide) && back.held_whole() == 12 && check(&back).is_ok());
+    assert_eq!(written(&[&back]).0, wide_bytes, "read and written again, the same row");
+    // A seam between a place and a whole run across two leaves — the place
+    // reaching the last word, the whole run opening past it — is read
+    // unmerged and mended into the one run the two are, once.
+    let low = Run::new(at_ordinal(10, (Nat::from(1u8) << 64usize) - n(10)), n(5)).expect("a run");
+    let high = Run::new(at_ordinal(10, (Nat::from(1u8) << 64usize) - n(5)), n(5)).expect("a run");
+    let first: Vec<Place> = (0..7).map(|k| place_of(&each(k))).chain([place_of(&low)]).collect();
+    let second: Vec<Run> = std::iter::once(high.clone()).chain((20..27).map(each)).collect();
+    let apart = table_of(&[Written::Places(&first), Written::Whole(&second), Written::Inner(vec![0, 1])]);
+    let mut decoded = read(&apart).expect("an unmerged seam is read");
+    let joined = decoded.list(Root(Some(2))).expect("the root");
+    decoded.balanced().expect("two leaves of eight under a root");
+    assert_eq!(decoded.mends, 1, "the node over the seam is built again, once");
+    assert_eq!((joined.run_count(), check(&joined)), (15, Ok(())), "the two halves are one run");
+    let whole = Run::new(low.i_start.clone(), n(10)).expect("a run");
+    assert!(joined.iter(&table_origins).any(|run| run == whole), "the run the place and the whole run make together");
+}
+
+#[test]
+fn one_run_sequence_reached_as_places_and_through_a_wide_run_cut_back_is_one_entry() {
+    // The form follows the content: a list built of sixteen runs that fit,
+    // and a list that held a run wider than a word in the sixteenth's stead
+    // and was cut back to the same sixteen, hold one leaf of places each —
+    // equal leaves, so one entry of the table, one root id, and the bytes
+    // the first list writes alone.
+    let runs: Vec<Run> = (0..16).map(each).collect();
+    let as_places = of(runs.clone());
+    let mut through_a_wide_run = runs.clone();
+    let wide = Run::new(runs[15].i_start.clone(), Nat::from(1u8) << 70usize).expect("a run");
+    through_a_wide_run[15] = wide;
+    let held_wide = of(through_a_wide_run);
+    assert_eq!(held_wide.held_whole(), 16, "the premise: the leaf held whole while its last run was wide");
+    // The first fifteen runs hold thirty positions; the wide run is cut
+    // back to the two the sixteenth holds.
+    let cut_back = held_wide.remove_range(&origins(), &n(33), &((Nat::from(1u8) << 70usize) - n(2)));
+    assert!(same(&cut_back, &as_places) && !cut_back.shares_root_with(&as_places), "one run sequence, two trees");
+    assert_eq!(cut_back.held_whole(), 0, "cut back to runs that fit, the leaf is places again");
+    let (alone, _, nodes_alone) = written(&[&as_places]);
+    let (both, roots, nodes_both) = written(&[&as_places, &cut_back]);
+    assert_eq!((nodes_both, roots[0]), (nodes_alone, roots[1]), "the second list adds no entry and is the first's root");
+    assert_eq!(both, alone, "and the table is the bytes the first list writes alone");
 }

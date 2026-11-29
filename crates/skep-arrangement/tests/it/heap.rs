@@ -10,8 +10,9 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
-use skep_address::Address;
-use skep_arrangement::{Caller, Change, Edit, HasM5, Placed, Shot, Vstream};
+use skep_address::{Address, Nat};
+use skep_arrangement::{Caller, Change, Edit, HasM5, M5Rec, M5State, Placed, Run, Shot, Vstream};
+use skep_kernel::Seq;
 use skep_kernel::Kernel;
 use skep_namespace::PrincipalId;
 use tempfile::tempdir;
@@ -78,13 +79,13 @@ unsafe impl GlobalAlloc for CountingSystem {
 static COUNTING_SYSTEM: CountingSystem = CountingSystem;
 
 /// The bytes this thread holds live.
-fn live() -> i64 {
+pub(crate) fn live() -> i64 {
     LIVE.with(Cell::get)
 }
 
 /// Runs `f` and returns its value beside the bytes it left live on this
 /// thread: what it asked for and did not give back.
-fn kept<T>(f: impl FnOnce() -> T) -> (T, i64) {
+pub(crate) fn kept<T>(f: impl FnOnce() -> T) -> (T, i64) {
     let before = live();
     let value = f();
     (value, live() - before)
@@ -92,7 +93,7 @@ fn kept<T>(f: impl FnOnce() -> T) -> (T, i64) {
 
 /// Runs `f` and returns its value beside the most bytes this thread held
 /// during it above what it held at the start.
-fn most_above<T>(f: impl FnOnce() -> T) -> (T, i64) {
+pub(crate) fn most_above<T>(f: impl FnOnce() -> T) -> (T, i64) {
     let before = live();
     MOST.with(|most| most.set(before));
     let value = f();
@@ -131,6 +132,23 @@ fn slice_bytes(k: &Kernel<World>) -> usize {
     bincode::serialize(k.snapshot().world().m5()).expect("the slice serializes").len()
 }
 
+/// The origins the slice's checkpoint form leads with, as written: their
+/// count, then each origin a count of components and each component a
+/// count of digits, four bytes a digit.
+fn origins_written(k: &Kernel<World>) -> Vec<u8> {
+    let bytes = bincode::serialize(k.snapshot().world().m5()).expect("the slice serializes");
+    let word = |at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().expect("eight bytes")) as usize;
+    let mut at = 8;
+    for _ in 0..word(0) {
+        let components = word(at);
+        at += 8;
+        for _ in 0..components {
+            at += 8 + 4 * word(at);
+        }
+    }
+    bytes[..at].to_vec()
+}
+
 /// A version keeps what its change made, never a list of its own.
 ///
 /// A member of 65,536 runs is forked, and the fork edited twenty times, a
@@ -138,17 +156,24 @@ fn slice_bytes(k: &Kernel<World>) -> usize {
 /// changes spread over the list. Every version holds the list as its edit
 /// left it, and the fork's next edit leaves that list standing. What each
 /// round adds to the bytes held live is counted, and a round of one change
-/// must add less than a thousandth of what the member's list holds, and
+/// must add less than a hundredth of what the member's list holds, and
 /// one of 256 changes less than a tenth: a round that kept a whole list of
 /// its own adds as much as the member did. A round of one change adds
-/// about 6.4 kB — the nodes on its change's path, the span its placed run
-/// appends to R, and the version's own entries — against the member's
-/// 16.6 MB.
+/// about 2.4 kB — the nodes on its change's path, a leaf of places and the
+/// inner nodes above it; the place its placed run appends to R; and the
+/// version's own entries, the larger half, which no list holds — against
+/// the member's 1.9 MB.
+///
+/// **A run of the member keeps under forty bytes**: its place in a leaf,
+/// twenty-four, and its share of the leaf's and the tree's nodes — 29.7 in
+/// all on this board, where a run held whole keeps some 250.
 ///
 /// Then the board is checkpointed, twice with a round between, closed, and
 /// opened again: the opened board holds what the board held before its
 /// first checkpoint, to within a twentieth — the lists sharing as they
-/// shared, and no number decoded holding more than one built.
+/// shared, and no number decoded holding more than one built — and its
+/// origins are the origins the board held, entry for entry as a checkpoint
+/// writes them.
 ///
 /// The figures are printed, the bounds alone asserted: the bytes a run of
 /// the member's list holds, what each round adds, the slice's checkpoint
@@ -203,6 +228,8 @@ fn a_version_keeps_what_its_change_made_and_not_a_list_of_its_own() {
     }
     // What the board holds, every round folded and no checkpoint taken.
     let held_before = live() - before_the_board;
+    let origins_before = origins_written(&k);
+    eprintln!("heap: the slice's origins are written in {} B", origins_before.len());
     // The checkpoint's encode, through the kernel's own write: the first,
     // which no earlier checkpoint sizes, and a second after one more round,
     // sized by the first.
@@ -218,7 +245,12 @@ fn a_version_keeps_what_its_change_made_and_not_a_list_of_its_own() {
     let (reopened, held_after) = kept(|| Kernel::<World>::open(cfg_fsync(dir.path()), genesis()).expect("reopen"));
     eprintln!("heap: the board held {held_before} B before its first checkpoint and holds {held_after} B opened again, two rounds on");
     assert_eq!(reopened.snapshot().world().m5().content_run_count(&member), RUNS as usize);
-    for (changes, rounds, bound) in [(1, &one_change_rounds, member_bytes / 1000), (256, &many_change_rounds, member_bytes / 10)] {
+    assert!(
+        member_bytes < 40 * i64::from(RUNS),
+        "a run of the member keeps {:.1} B, past 40: the leaves hold their runs whole",
+        member_bytes as f64 / f64::from(RUNS)
+    );
+    for (changes, rounds, bound) in [(1, &one_change_rounds, member_bytes / 100), (256, &many_change_rounds, member_bytes / 10)] {
         for round in rounds {
             assert!(
                 *round < bound,
@@ -231,4 +263,148 @@ fn a_version_keeps_what_its_change_made_and_not_a_list_of_its_own() {
         held_after < held_before + held_before / 20,
         "the opened board holds {held_after} B where the board before its checkpoints held {held_before} B"
     );
+    // The rounds after the first checkpoint minted no origin — each edits
+    // the fork with values of its own chain — so the opened board's
+    // origins are the ones written before it, byte for byte.
+    assert_eq!(origins_written(&reopened), origins_before, "the opened board's origins are the board's, entry for entry");
+}
+
+/// A walk of a list's runs asks the allocator for nothing.
+///
+/// A member of 65,536 runs is walked forward, backward and from both ends
+/// at once, each run lent as a view read for its width and compared with
+/// the view before it. The most the thread holds above what it held at the
+/// walk's start is counted: nothing, where a walk that built each run it
+/// lent would hold a run's two numbers at every step. The walk's own state
+/// is on the stack, and a view is a borrow of the list's place and of its
+/// origins. An address's leading components are lent the same way, out of
+/// the address's own storage.
+#[test]
+fn a_walk_of_a_lists_runs_from_either_end_allocates_nothing() {
+    let k = mem_kernel();
+    let vs = Vstream::new(&k);
+    let values = (0..2 * RUNS + 8).map(|_| val(b"x")).collect();
+    vs.insert(P1, &pdoc(), vp(1, 1), values, declared(), now(&k)).expect("the edition's values");
+    let birth = Shot {
+        base: None,
+        draft: None,
+        also: vec![],
+        keep_base: false,
+        runs: (1..=RUNS).map(|i| shot_run(&pdoc(), &pca(2 * i), 1)).collect(),
+        stretches: Vec::new(),
+    };
+    let (member, _) = vs.publish(P1, &pdoc(), &birth, &readable_by(PrincipalId(1))).expect("the birth shot");
+    let s = k.snapshot();
+    let m5 = s.world().m5();
+    assert_eq!(m5.content_run_count(&member), RUNS as usize);
+    // What one step reads of a view: its width's one word, and whether it
+    // is the run the step before lent.
+    let word = |width: Nat| width.iter_u64_digits().next().unwrap_or(0);
+    let (forward, most) = most_above(|| {
+        let mut walk = m5.content_runs(&member);
+        let (mut count, mut width, mut repeats, mut last) = (0u64, 0u64, 0u64, None);
+        while let Some(view) = walk.next() {
+            assert_eq!(walk.len() as u64, u64::from(RUNS) - count - 1, "the walk knows what is left");
+            count += 1;
+            width += word(view.width());
+            repeats += u64::from(last == Some(view));
+            last = Some(view);
+        }
+        (count, width, repeats)
+    });
+    assert_eq!((forward, most), ((u64::from(RUNS), u64::from(RUNS), 0), 0), "a forward walk of {RUNS} runs held {most} B");
+    let (backward, most) = most_above(|| m5.content_runs(&member).rev().fold((0u64, 0u64), |(count, width), view| (count + 1, width + word(view.width()))));
+    assert_eq!((backward, most), ((u64::from(RUNS), u64::from(RUNS)), 0), "a backward walk of {RUNS} runs held {most} B");
+    let (met, most) = most_above(|| {
+        let mut walk = m5.content_runs(&member);
+        let mut met = 0u64;
+        while let (Some(front), Some(back)) = (walk.next(), walk.next_back()) {
+            met += 1 + u64::from(front != back);
+        }
+        met
+    });
+    assert_eq!((met, most), (u64::from(RUNS), 0), "a walk from both ends held {most} B");
+    // The lend: an address's leading components, out of its own storage.
+    let start = pca(77);
+    let (lent, most) = most_above(|| start.leading().len());
+    assert_eq!((lent, most), (start.tumbler().len() - 1, 0), "the lend held {most} B");
+}
+
+/// The record of a placement of `runs` at the head of `doc`'s content,
+/// decoded from its bytes as the journal decodes one: no foreign crate
+/// builds an `M5Rec`, and the fold takes any record's runs.
+fn placement(doc: &Address, runs: Vec<Run>) -> M5Rec {
+    let bytes = bincode::serialize(&(0u32, doc, n(1), runs)).expect("the record's fields encode");
+    bincode::deserialize(&bytes).expect("a placement's record decodes")
+}
+
+/// A new origin costs a path of the origins, never a copy of them, and a
+/// clone of the slice costs nothing.
+///
+/// Three slices are folded, holding 256, 4,096 and 65,536 origins: one
+/// placement of a run of each of that many documents' content. Onto each,
+/// with the slice still held, a record placing one run is folded twice:
+/// once a run of an origin the slice holds, once a run of an origin it
+/// does not. Each fold keeps the new list's path, the span it records and
+/// the maps' entries; the second keeps besides them the origin itself and
+/// the nodes of the origins' two structures on the way to it. The
+/// difference is what one new origin costs, counted in bytes: 8.2 kB at
+/// 256 origins, 11.4 kB at 4,096 and 13.5 kB at 65,536 — one node of the
+/// index more for each sixty-four times the origins — and so under
+/// [`MINT_BOUND`] at every size, and at 65,536 within [`TWO_NODES`] of the
+/// figure at 256, where a fold that copied the origins to add one would
+/// keep sixteen bytes an origin held and its index besides, megabytes at
+/// 65,536. A clone of the slice — what a snapshot, a past world's base and
+/// a transaction's working world each take — keeps nothing at any size: it
+/// is a reference more to each structure the slice holds, the origins
+/// among them.
+///
+/// Printed beside them, and judged nowhere: what the origins themselves
+/// keep live at each size, taken as what a slice of that many runs of as
+/// many origins keeps more than a slice of as many runs of one.
+#[test]
+fn a_new_origin_costs_a_path_of_the_origins_and_a_clone_of_the_slice_nothing() {
+    /// What a record placing one run of a new origin may keep more than
+    /// one placing a run of a held origin: the origin's seven components,
+    /// one chunk of the origins' sequence and the nodes above it, and one
+    /// node a level of their index.
+    const MINT_BOUND: i64 = 20 * 1024;
+    /// What 256 times the origins may add to that: two levels of the
+    /// index, a node each.
+    const TWO_NODES: i64 = 8 * 1024;
+    let content_of = |doc: u32, ordinal: u32| Run::new(a(&[1, 0, 2, 0, doc, 0, 1, ordinal]), n(1)).expect("a run");
+    let target = doc1();
+    let mut figures = Vec::new();
+    for origins in [256u32, 4_096, 65_536] {
+        let (state, of_many) = kept(|| M5State::genesis().apply_m5(Seq(1), &placement(&doc2(), (1..=origins).map(|doc| content_of(doc, 1)).collect())));
+        assert_eq!(state.content_run_count(&doc2()), origins as usize, "the premise: a run of each of {origins} origins");
+        // As many runs of one origin, no two adjacent: the same list and
+        // the same spans, and one origin where the other slice holds one a
+        // run. What the two keep apart is what the origins keep.
+        let (of_one, kept_of_one) = kept(|| M5State::genesis().apply_m5(Seq(1), &placement(&doc2(), (1..=origins).map(|k| content_of(1, 2 * k)).collect())));
+        assert_eq!(of_one.content_run_count(&doc2()), origins as usize);
+        eprintln!(
+            "heap: {origins} origins keep {} B live beside the runs that name them, {:.1} B an origin; their section is written in {} B",
+            of_many - kept_of_one,
+            (of_many - kept_of_one) as f64 / f64::from(origins - 1),
+            8 + 80 * u64::from(origins)
+        );
+        drop(of_one);
+        let (held, of_a_held_origin) = kept(|| state.apply_m5(Seq(2), &placement(&target, vec![content_of(origins / 2, 9)])));
+        let (minted, of_a_new_origin) = kept(|| state.apply_m5(Seq(2), &placement(&target, vec![content_of(origins + 1, 9)])));
+        let (cloned, of_a_clone) = kept(|| state.clone());
+        assert!(held.content_run_count(&target) == 1 && minted.content_run_count(&target) == 1 && cloned == state);
+        figures.push((origins, of_a_held_origin, of_a_new_origin, of_a_clone));
+        drop((held, minted, cloned));
+    }
+    for (origins, held, minted, cloned) in &figures {
+        eprintln!("heap: at {origins} origins a placement of a held origin keeps {held} B, of a new origin {minted} B: {} B the origin; a clone of the slice keeps {cloned} B", minted - held);
+    }
+    for (origins, held, minted, cloned) in &figures {
+        let mint = minted - held;
+        assert!(mint > 0 && mint < MINT_BOUND, "at {origins} origins a new origin kept {mint} B, past {MINT_BOUND} B: the origins were copied to add one");
+        assert_eq!(*cloned, 0, "at {origins} origins a clone of the slice kept {cloned} B");
+    }
+    let mint = |at: usize| figures[at].2 - figures[at].1;
+    assert!(mint(2) < mint(0) + TWO_NODES, "a new origin kept {} B at 65,536 origins and {} B at 256: what it costs grew with what the origins hold", mint(2), mint(0));
 }

@@ -244,7 +244,7 @@ fn set(
 }
 
 fn runs_of(k: &Kernel<LandWorld>, doc: &Address) -> Vec<Run> {
-    k.snapshot().world().m5().content_runs(doc).cloned().collect()
+    k.snapshot().world().m5().content_runs(doc).map(|run| run.to_run()).collect()
 }
 
 fn base_of(k: &Kernel<LandWorld>, doc: &Address) -> Option<DraftBase> {

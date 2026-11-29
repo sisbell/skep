@@ -10,6 +10,15 @@
 //! root. Two lists that share a subtree share it in the bytes, and after a
 //! decode share it in memory.
 //!
+//! **A leaf's row is the leaf as it is held** (`tree`): a leaf of places as
+//! its places — each its origin's handle, its first ordinal and its width,
+//! three words — and a leaf of whole runs as its runs, each through `Run`'s
+//! own form. Which row a leaf writes follows its runs, as which leaf it is
+//! does. A handle is the origin's place in the slice's table of origins,
+//! which the slice writes ahead of this table, as it stands (`origins`); a
+//! handle is written as the leaf holds it, and nothing here numbers an
+//! origin.
+//!
 //! **The bytes are canonical.** M2 names a checkpoint by the hash of its
 //! body, so two writes of one slice must be one byte string, on any process
 //! and after any history. Three rules hold it. *The order is the walk's*:
@@ -19,12 +28,15 @@
 //! content*: a node is one with a node already written exactly where their
 //! contents are equal — a leaf's runs, an inner node's child ids — compared
 //! in full, so a node content-equal to an earlier one at another address in
-//! memory, as a change and its reversal leave, is one entry. *Nothing else
+//! memory, as a change and its reversal leave, is one entry; the leaves of
+//! one slice name their origins in one table, so two of them hold equal
+//! places exactly where they hold equal runs. *Nothing else
 //! reaches a byte*: a pointer, a hash value and a map's iteration order
 //! each only find a candidate — a pointer met already names its node
 //! without a comparison, a node being never changed once built; a hash is a
 //! bucket key — and none orders or decides anything. The tree's shape, which
-//! the table does write, follows the fold's operations alone (`tree`), so a
+//! the table does write, follows the fold's operations alone (`tree`), and
+//! so do the handles its places carry (`origins`), so a
 //! body written after an open is the body written after a replay.
 //!
 //! **What a write costs** is the distinct nodes, never the sum of the roots'
@@ -34,8 +46,16 @@
 //! **The decode door** ([`Decoded`]) reads the table a node at a time,
 //! reserving nothing from a count the bytes declare, rebuilds each node
 //! once — recomputing its sums, of which the bytes carry none — and shares
-//! it wherever the table names it. It refuses what it cannot mend
-//! ([`Refused`]) and mends what it can: an unmerged seam, by building the
+//! it wherever the table names it. It is read beside the origins the slice
+//! read ahead of it ([`Within`]), and holds every run of every row to
+//! them: a place whose handle the origins do not hold, whose ordinal or
+//! width is zero, or whose two numbers pass a machine word between them,
+//! and a whole run whose origin is not among them, are no fold's and are
+//! refused before a node is built of them. It refuses what it cannot mend
+//! ([`Refused`]) and mends what it can: a row of whole runs every one of
+//! which fits a place, which is read back as the leaf of places a fold
+//! holds them as, each origin looked up and none added; and an unmerged
+//! seam, between two runs in either form, by building the
 //! nodes above it again through the tree's builder, each once however many
 //! lists and nodes name it, every subtree no such seam lies in kept shared.
 //! So reading a table costs its entries, whatever they repeat: a table's
@@ -56,11 +76,13 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use num_traits::Zero;
-use serde::de::{Error as _, SeqAccess, Visitor};
+use serde::de::{DeserializeSeed, Error as _, SeqAccess, Visitor};
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use skep_address::Nat;
 
+use super::origins::Origins;
+use super::place::{Held, Place, Words};
 use super::tree::{Builder, Node, View, MAX, MAX_HEIGHT, MIN};
 use super::{i_adjacent, past_cap, RunList};
 use crate::run::Run;
@@ -76,8 +98,12 @@ pub(crate) struct Root(Option<u64>);
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(rename = "Node")]
 enum Written<'l> {
-    /// A leaf: its runs in V-order, each through `Run`'s own form.
-    Leaf(&'l [Run]),
+    /// A leaf of places: its places in V-order, each its origin's handle,
+    /// its first ordinal and its width.
+    Places(&'l [Place]),
+    /// A leaf of whole runs: its runs in V-order, each through `Run`'s
+    /// own form.
+    Whole(&'l [Run]),
     /// An inner node: the ids of its children in V-order, each written
     /// before it.
     Inner(Vec<u64>),
@@ -91,12 +117,16 @@ enum Written<'l> {
 fn content_key(node: &Written<'_>) -> u64 {
     let mut hasher = DefaultHasher::new();
     match node {
-        Written::Leaf(runs) => {
+        Written::Places(places) => {
             0u8.hash(&mut hasher);
+            places.hash(&mut hasher);
+        }
+        Written::Whole(runs) => {
+            1u8.hash(&mut hasher);
             runs.hash(&mut hasher);
         }
         Written::Inner(children) => {
-            1u8.hash(&mut hasher);
+            2u8.hash(&mut hasher);
             children.hash(&mut hasher);
         }
     }
@@ -154,7 +184,8 @@ impl<'l> Writer<'l> {
             return id;
         }
         let written = match node.view() {
-            View::Runs(runs) => Written::Leaf(runs),
+            View::Places(places) => Written::Places(places),
+            View::Runs(runs) => Written::Whole(runs),
             View::Nodes(children) => Written::Inner(children.iter().map(|child| self.node(child)).collect()),
         };
         let key = (self.bucket)(&written);
@@ -214,10 +245,14 @@ impl<K: Ord + Serialize, T, V: Serialize> Serialize for Keyed<'_, K, T, V> {
     }
 }
 
-/// Why the decode door refused a table.
+/// Why a decode door refused a table, the origins it is read beside, or a
+/// place read against them.
 ///
 /// Each is a body no fold wrote and no repair can mend; M2 reads the
 /// refusal as a base that will not decode and falls back to an older one.
+/// The three doors that read a place or an origin share it: the origins'
+/// own (`origins`), this table's, and R's for its recorded spans
+/// (`provenance`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Refused {
     /// A node of no entry: no node is empty.
@@ -248,6 +283,31 @@ pub(crate) enum Refused {
     /// may name such a list in a handful of entries, each node naming one
     /// child many times.
     ListTooLong,
+    /// An entry of the origins that is no run's origin: not a full element
+    /// position less its ordinal.
+    NotAnOrigin,
+    /// An origin the origins hold twice: a handle names one origin, and an
+    /// origin has one handle.
+    RepeatedOrigin,
+    /// A place whose handle the origins do not hold.
+    HandlePastTheOrigins,
+    /// Three words that are no place: an ordinal of zero, a width of zero,
+    /// or an ordinal and a width whose sum passes a machine word.
+    ///
+    /// A fold holds a run of such numbers whole, or holds no such run at
+    /// all: no run starts at ordinal 0, and none is of no width.
+    NotAPlace,
+    /// A whole run whose origin is not among the origins.
+    ///
+    /// A fold mints a run's origin as it places the run, whether the run
+    /// fits a place or not.
+    OriginNotHeld,
+    /// A document's recorded spans whose markers do not name its whole
+    /// spans each once, in order.
+    MarkerAstray,
+    /// A whole recorded span that a place holds: the extent of a run that
+    /// fits one. A fold records it as its place.
+    SpanFitsAPlace,
 }
 
 impl fmt::Display for Refused {
@@ -263,6 +323,13 @@ impl fmt::Display for Refused {
             Refused::LoneChild => "node table: a root holds one child",
             Refused::ShortNode => "node table: a node that is not a root holds fewer than eight entries",
             Refused::ListTooLong => "node table: a list holds more runs than a run-list may",
+            Refused::NotAnOrigin => "origins: an entry is no run's origin",
+            Refused::RepeatedOrigin => "origins: an origin stands twice",
+            Refused::HandlePastTheOrigins => "place: a handle is past the origins",
+            Refused::NotAPlace => "place: an ordinal or a width of zero, or the two past a machine word",
+            Refused::OriginNotHeld => "node table: a whole run's origin is not among the origins",
+            Refused::MarkerAstray => "provenance: a document's markers do not name its whole spans each once, in order",
+            Refused::SpanFitsAPlace => "provenance: a whole span is the extent of a run that fits a place",
         })
     }
 }
@@ -271,10 +338,14 @@ impl std::error::Error for Refused {}
 
 /// One node as the decode door reads it: [`Written`]'s form, its entries
 /// read through the bounded door.
+///
+/// A place is read as its three words and nothing more ([`Words`]): it is
+/// a place only once [`Decoded::admit`] has held it to the origins.
 #[derive(Deserialize)]
 #[serde(rename = "Node")]
 enum Read {
-    Leaf(#[serde(deserialize_with = "a_nodes_entries")] Vec<Run>),
+    Places(#[serde(deserialize_with = "a_nodes_entries")] Vec<Words>),
+    Whole(#[serde(deserialize_with = "a_nodes_entries")] Vec<Run>),
     Inner(#[serde(deserialize_with = "a_nodes_entries")] Vec<u64>),
 }
 
@@ -342,7 +413,14 @@ struct Entry {
 /// and once every root is taken the nodes are held to the balance rule
 /// ([`balanced`](Decoded::balanced)), which only then knows which nodes are
 /// roots.
+///
+/// It is read beside the origins of its slice ([`Within`]) and keeps a
+/// handle on them: a row's places are held to them as it is read, a whole
+/// run's origin looked up in them, and the mend builds through them.
+/// Nothing is added to them here.
 pub(crate) struct Decoded {
+    /// The origins the table's places name: the slice's, read ahead of it.
+    origins: Origins,
     nodes: Vec<Entry>,
     /// The trees mended so far, by the place of the node each was read as:
     /// a node holding an unmerged seam is built again once, however many
@@ -359,21 +437,50 @@ impl Decoded {
     ///
     /// # Errors
     ///
-    /// In the order the checks run: [`Refused::EmptyNode`]; then, for an
+    /// In the order the checks run: [`Refused::EmptyNode`]; then, for a
+    /// leaf of places, place by place and at the first that breaks one,
+    /// [`Refused::HandlePastTheOrigins`] and [`Refused::NotAPlace`]; for a
+    /// leaf of whole runs, [`Refused::OriginNotHeld`] at the first run
+    /// whose origin the origins do not hold; for an
     /// inner node, child by child and at the first child that breaks one,
     /// [`Refused::ForwardId`], [`Refused::TooDeep`],
     /// [`Refused::UnevenChildren`] and [`Refused::TooManyRuns`]. Each is
     /// judged before the node is built, so no table holds a node taller
-    /// than the bound, whether its read ends in a refusal or not.
+    /// than the bound, or a place the origins do not answer for, whether
+    /// its read ends in a refusal or not.
+    ///
+    /// **A row of whole runs every one of which fits a place is mended**:
+    /// a fold holds such runs as a leaf of places, so the row is read back
+    /// as that leaf — each run's handle looked up, which the check above
+    /// has found — and the list that holds it writes the row a fold's
+    /// writes. A row holding one run that fits no place stands whole, as
+    /// written.
     fn admit(&mut self, read: Read) -> Result<(), Refused> {
         let id = self.nodes.len();
         let (node, unmerged) = match read {
-            Read::Leaf(runs) => {
+            Read::Places(words) => {
+                if words.is_empty() {
+                    return Err(Refused::EmptyNode);
+                }
+                let mut places = Vec::with_capacity(words.len());
+                for word in words {
+                    places.push(word.admitted(&self.origins)?);
+                }
+                let unmerged = places.windows(2).any(|pair| pair[0].joins(&pair[1]));
+                (Node::of_places(places), unmerged.then(|| Box::from([])))
+            }
+            Read::Whole(runs) => {
                 if runs.is_empty() {
                     return Err(Refused::EmptyNode);
                 }
+                if runs.iter().any(|run| self.origins.handle_of(run.i_start.leading()).is_none()) {
+                    return Err(Refused::OriginNotHeld);
+                }
                 let unmerged = runs.windows(2).any(|pair| i_adjacent(&pair[0], &pair[1].i_start));
-                (Node::leaf(runs), unmerged.then(|| Box::from([])))
+                // The leaf in the form its runs take: of places where
+                // every run fits one, as a fold holds them.
+                let held = runs.into_iter().map(|run| Held::of(run, &self.origins)).collect();
+                (Node::leaf(held, &self.origins), unmerged.then(|| Box::from([])))
             }
             Read::Inner(ids) => {
                 if ids.is_empty() {
@@ -401,7 +508,7 @@ impl Decoded {
                     children.push(Arc::clone(&entry.node));
                 }
                 unmerged |= children.windows(2).any(|pair| match (pair[0].last_run(), pair[1].first_run()) {
-                    (Some(last), Some(first)) => i_adjacent(last, &first.i_start),
+                    (Some(last), Some(first)) => last.joins(&first, &self.origins),
                     _ => false,
                 });
                 (Node::inner(children), unmerged.then(|| ids.into_boxed_slice()))
@@ -474,11 +581,17 @@ impl Decoded {
             return Some(Arc::clone(tree));
         }
         let node = Arc::clone(&entry.node);
-        let mut out = Builder::new();
+        let origins = self.origins.clone();
+        let mut out = Builder::new(&origins);
         match node.view() {
+            View::Places(places) => {
+                for place in places {
+                    out.place(Held::Place(*place), &mut |_| {});
+                }
+            }
             View::Runs(runs) => {
                 for run in runs {
-                    out.place(run.clone(), &mut |_| {});
+                    out.place(Held::of(run.clone(), &origins), &mut |_| {});
                 }
             }
             View::Nodes(_) => {
@@ -518,12 +631,20 @@ impl Decoded {
     }
 }
 
-/// Reads the table a node at a time, reserving nothing by its count.
-impl<'de> Deserialize<'de> for Decoded {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Decoded, D::Error> {
-        struct Nodes;
+/// The node table's door, handed the origins its places name.
+///
+/// The slice reads its origins first and the table after them, beside
+/// them: a row's places are held to these origins as the row is read.
+pub(crate) struct Within<'o>(pub(crate) &'o Origins);
 
-        impl<'de> Visitor<'de> for Nodes {
+/// Reads the table a node at a time, reserving nothing by its count.
+impl<'de> DeserializeSeed<'de> for Within<'_> {
+    type Value = Decoded;
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Decoded, D::Error> {
+        struct Nodes<'o>(&'o Origins);
+
+        impl<'de> Visitor<'de> for Nodes<'_> {
             type Value = Decoded;
 
             fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -532,6 +653,7 @@ impl<'de> Deserialize<'de> for Decoded {
 
             fn visit_seq<A: SeqAccess<'de>>(self, mut nodes: A) -> Result<Decoded, A::Error> {
                 let mut table = Decoded {
+                    origins: self.0.clone(),
                     nodes: Vec::new(),
                     mended: HashMap::new(),
                     #[cfg(test)]
@@ -544,7 +666,7 @@ impl<'de> Deserialize<'de> for Decoded {
             }
         }
 
-        deserializer.deserialize_seq(Nodes)
+        deserializer.deserialize_seq(Nodes(self.0))
     }
 }
 

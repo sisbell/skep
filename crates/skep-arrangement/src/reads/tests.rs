@@ -128,7 +128,7 @@ fn the_counts_a_caller_prices_with_are_the_lengths_of_what_they_count() {
     assert_eq!(s.link_run_count(&doc1()), 1);
     assert_eq!(
         s.recorded_span_count(&doc1()),
-        s.provenance.ever_contained(&doc1()).len()
+        s.provenance.ever_contained(&doc1(), &s.origins).len()
     );
     assert_eq!(s.recorded_span_count(&doc1()), 2, "two placements; the seats record nothing");
     // Emptiness is the count's zero, asked of the list rather than summed:
@@ -166,9 +166,9 @@ fn the_runs_are_lent_in_v_order_with_their_length_and_reverse_walk() {
     let mut lent = s.content_runs(&doc1());
     assert_eq!(lent.len(), s.content_run_count(&doc1()));
     assert_eq!(lent.len(), 2);
-    assert_eq!(lent.next(), Some(&first));
+    assert_eq!(lent.next().map(|run| run.to_run()), Some(first.clone()));
     assert_eq!((lent.len(), lent.size_hint()), (1, (1, Some(1))), "the length tracks the walk");
-    assert_eq!(lent.next_back(), Some(&second), "the reverse walk meets the forward one");
+    assert_eq!(lent.next_back().map(|run| run.to_run()), Some(second.clone()), "the reverse walk meets the forward one");
     assert_eq!(lent.len(), 0);
     assert_eq!(lent.next(), None);
     assert_eq!(lent.next(), None, "exhausted stays exhausted");
@@ -215,7 +215,7 @@ fn each_subspace_arranges_the_dense_prefix_its_count_names() {
     ] {
         assert!(count >= n(2), "the fixture arranges both subspaces");
         assert_eq!(
-            runs.map(Run::width).sum::<Nat>(),
+            runs.map(|run| run.width()).sum::<Nat>(),
             count,
             "subspace {subspace}: the count is the run widths' sum"
         );
@@ -524,7 +524,7 @@ fn deletions_is_ever_contained_minus_the_image_over_every_two_placement_history(
     let menu = [(ca(1), 2u32), (ca(2), 2), (ca(3), 1), (vca(1), 2)];
     let alphabet: Vec<Address> = (1..=5).map(ca).chain((1..=3).map(vca)).collect();
     let check = |s: &M5State, ever: &BTreeSet<Address>, label: &str| {
-        let image: BTreeSet<Address> = s.content_runs(&doc1()).flat_map(Run::addrs).collect();
+        let image: BTreeSet<Address> = s.content_runs(&doc1()).flat_map(|run| run.addrs()).collect();
         let deleted = s.deletions(&doc1());
         for address in &alphabet {
             assert_eq!(

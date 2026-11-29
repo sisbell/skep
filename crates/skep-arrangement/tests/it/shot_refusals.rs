@@ -655,7 +655,7 @@ fn a_shot_rendering_its_drafts_content_many_times_over_mints_each_identity_once(
     let s = k.snapshot();
     assert_eq!(s.world().content().len() - stored, 1, "one stretch: the 257, minted once");
     assert_eq!(s.world().m3().next_content_address(&pdoc()), Some(pca(4 + EACH)));
-    let runs: Vec<Run> = s.world().m5().content_runs(&member).cloned().collect();
+    let runs: Vec<Run> = s.world().m5().content_runs(&member).map(|run| run.to_run()).collect();
     assert_eq!(runs.len(), repeats, "one run per repeat, each the fresh run by reference");
     assert!(
         runs.iter().all(|run| *run == Run::new(pca(4), n(EACH)).expect("a run")),
@@ -682,7 +682,7 @@ fn a_shot_rendering_its_drafts_content_many_times_over_mints_each_identity_once(
         .expect("a re-insert inside the budget commits");
     let s = k.snapshot();
     assert_eq!(
-        s.world().m5().content_runs(&member2).cloned().collect::<Vec<_>>(),
+        s.world().m5().content_runs(&member2).map(|run| run.to_run()).collect::<Vec<_>>(),
         vec![Run::new(pca(1), n(3)).expect("a content run"), Run::new(pca(4 + EACH), n(EACH)).expect("a content run")],
         "the edition's own three, then 257 fresh identities past the first shot's: the draft is minted again at a later shot"
     );

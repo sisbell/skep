@@ -40,17 +40,23 @@
 //!
 //! Every map and vector the slice decodes comes through here: `M5State`'s
 //! maps, in its checkpoint form and in its run-sequence form, and R's maps
-//! and each document's spans behind their shadows. A run-list comes through
-//! neither door and is read by the same rule: the checkpoint's node table a
-//! node at a time, each node a run or a child id at a time
-//! (`run_list/table.rs`), and a list written as its run sequence a run at a
-//! time into the tree's builder (`run_list.rs`'s `RunListShadow`).
+//! and each document's spans — its places and the spans held whole beside
+//! them — behind their shadows. A run-list and the origins its places name
+//! come through neither door and are read by the same rule: the origins
+//! that lead the checkpoint form an origin at a time
+//! (`run_list/origins.rs`), the node table a node at a time, each node a
+//! place, a run or a child id at a time (`run_list/table.rs`), and a list
+//! written as its run sequence a run at a time (`run_list.rs`'s
+//! `RunsRead`).
 //! `the_slice_decodes_or_refuses_whatever_count_its_bytes_declare`
 //! (`state/tests.rs`) writes `u64::MAX` over every eight bytes of a slice
 //! holding all of them, so a collection decoded by `im`'s own visitor — a
-//! field added without its door — fails there, and
+//! field added without its door — fails there;
 //! `a_count_the_body_does_not_carry_reserves_nothing`
-//! (`run_list/table/tests.rs`) holds the table's door to the same sweep.
+//! (`run_list/table/tests.rs`) holds the table's door to the same sweep,
+//! and
+//! `the_door_refuses_an_origin_no_fold_minted_and_reserves_nothing_by_a_count`
+//! (`run_list/origins/tests.rs`) the origins'.
 
 use std::fmt;
 use std::marker::PhantomData;

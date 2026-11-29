@@ -40,7 +40,7 @@ fn seating_appends_a_home_link_refuses_a_reseat_and_never_touches_r() {
         let m5 = s.world().m5();
         assert_eq!(m5.link_count(&doc1()), n(2));
         // Sequential link allocations coalesce to one maximally-merged run.
-        let runs: Vec<&Run> = m5.link_runs(&doc1()).collect();
+        let runs: Vec<Run> = m5.link_runs(&doc1()).map(|run| run.to_run()).collect();
         assert_eq!(runs.len(), 1);
         assert_eq!(runs[0].i_start(), &link1);
         assert_eq!(m5.point(&doc1(), &vp(2, 2)), Some(link2.clone()));

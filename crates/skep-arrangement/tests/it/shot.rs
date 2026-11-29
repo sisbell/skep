@@ -94,7 +94,7 @@ fn a_shot_appends_the_next_trunk_member_from_the_clients_runs() {
     // The re-inserted text continues the edition's own content chain, so it
     // coalesces with the by-reference run: ONE run under pdoc.
     assert_eq!(
-        m5.content_runs(&member).cloned().collect::<Vec<_>>(),
+        m5.content_runs(&member).map(|run| run.to_run()).collect::<Vec<_>>(),
         vec![Run::new(pca(1), n(5)).expect("a run")]
     );
     assert_eq!(read_v(&s, &member, 4), b"d".to_vec());
@@ -708,7 +708,7 @@ fn the_values_a_shot_says_it_reinserts_are_the_values_its_commit_writes() {
     // with the edition's own three it is I-adjacent to, and once by
     // reference for the run's second occurrence — a window between them.
     assert_eq!(
-        s.world().m5().content_runs(&member).cloned().collect::<Vec<_>>(),
+        s.world().m5().content_runs(&member).map(|run| run.to_run()).collect::<Vec<_>>(),
         vec![
             Run::new(pca(1), n(5)).expect("a run"),
             Run::new(w.clone(), n(1)).expect("a run"),
@@ -781,7 +781,7 @@ fn a_run_overlapping_an_earlier_one_in_part_is_split_into_a_referenced_piece_and
     );
     assert_eq!(s.world().m3().next_content_address(&pdoc()), Some(pca(7)));
     assert_eq!(
-        s.world().m5().content_runs(&member).cloned().collect::<Vec<_>>(),
+        s.world().m5().content_runs(&member).map(|run| run.to_run()).collect::<Vec<_>>(),
         vec![run(&pca(1), 6), run(&pca(4), 2)],
         "the edition's three, the fresh b c and the fresh a as one run; then b c by reference"
     );

@@ -21,7 +21,6 @@ use super::super::set_arrangement::tests::{Folds, LandWorld, P1};
 use super::*;
 use crate::error::{DeleteError, ReinstateError, SubstituteError as E};
 use crate::ops::{stage_delete_at, stage_reinstate_at, AsOf};
-use crate::run_list::RunList;
 use crate::shot::ShotRun;
 use crate::state::M5State;
 use crate::testutil::{a, ca, doc1, doc2, la, mem_kernel_of, n, nth_doc, pca, pdoc, run, seeded_m3, vp};
@@ -131,13 +130,20 @@ fn piece_by_piece(stg: &mut Staging<LandWorld>, doc: &Address, entries: &[Substi
 /// the order appended, and whether its arranged-at position is the commit's.
 #[derive(Debug, Clone, PartialEq)]
 struct Left {
-    list: RunList,
+    list: Vec<Run>,
     spans: Vec<Span>,
     moved_at_the_commit: bool,
 }
 
+/// `doc`'s content runs, V-ordered and owned, off one snapshot.
+fn runs_of(k: &Kernel<LandWorld>, doc: &Address) -> Vec<Run> {
+    k.snapshot().world().m5().content_runs(doc).map(|run| run.to_run()).collect()
+}
+
 fn spans_of(k: &Kernel<LandWorld>, doc: &Address) -> Vec<Span> {
-    k.snapshot().world().m5().provenance.ever_contained(doc).iter().cloned().collect()
+    let s = k.snapshot();
+    let m5 = s.world().m5();
+    m5.provenance.ever_contained(doc, &m5.origins).iter().cloned().collect()
 }
 
 /// Runs `calls` — each a document and the entries substituted in it — in
@@ -147,7 +153,7 @@ fn spans_of(k: &Kernel<LandWorld>, doc: &Address) -> Vec<Span> {
 fn landed(world: &dyn Fn() -> Kernel<LandWorld>, calls: &[(Address, Vec<Substitution>)], one_pass: bool) -> Result<Vec<Left>, E> {
     let k = world();
     let before = k.current_seq();
-    let lists_before: Vec<RunList> = calls.iter().map(|(doc, _)| k.snapshot().world().m5().content_list(doc).clone()).collect();
+    let lists_before: Vec<Vec<Run>> = calls.iter().map(|(doc, _)| runs_of(&k, doc)).collect();
     let keys: Vec<_> = {
         let mut keys: Vec<_> = calls.iter().map(|(doc, _)| M3State::content_lock_key(doc)).collect();
         keys.sort();
@@ -170,13 +176,13 @@ fn landed(world: &dyn Fn() -> Kernel<LandWorld>, calls: &[(Address, Vec<Substitu
             .map(|(doc, _)| {
                 let s = k.snapshot();
                 let m5 = s.world().m5();
-                Left { list: m5.content_list(doc).clone(), spans: spans_of(&k, doc), moved_at_the_commit: m5.arranged_at(doc) == Some(seq) }
+                Left { list: runs_of(&k, doc), spans: spans_of(&k, doc), moved_at_the_commit: m5.arranged_at(doc) == Some(seq) }
             })
             .collect()),
         Err(refused) => {
             assert_eq!(k.current_seq(), before, "a refusal commits nothing");
             for ((doc, _), list) in calls.iter().zip(&lists_before) {
-                assert_eq!(k.snapshot().world().m5().content_list(doc), list, "a refusal leaves the draft as it stood");
+                assert_eq!(&runs_of(&k, doc), list, "a refusal leaves the draft as it stood");
             }
             Err(crate::testutil::rejected(Err::<(), _>(refused)))
         }
@@ -215,7 +221,7 @@ fn both_refuse(world: &dyn Fn() -> Kernel<LandWorld>, calls: &[(Address, Vec<Sub
 }
 
 fn list_of(left: &Left) -> Vec<Run> {
-    left.list.iter().cloned().collect()
+    left.list.clone()
 }
 
 /// ONE PASS LEAVES WHAT PIECE BY PIECE LEAVES. On each shape a publication
@@ -504,11 +510,11 @@ fn taken(runs: u32, at_runs: &[u32]) -> Taken {
         by_place.iter().map(|e| Splice { at: e.at.ordinal.clone(), width: n(3), runs: e.pieces.iter().flatten().map(|piece| piece.to.clone()).collect() }).collect()
     };
     let mut fold = pieces as u64;
-    let spliced = m5.content_list(&doc1()).spliced(&changes, &mut |steps| fold += steps);
+    let (origins, _, spliced) = m5.content_edited(&doc1(), &changes, &mut |steps| fold += steps);
     let (height, bound, walk) = (m5.content_list(&doc1()).height(), m5.substitution_steps(&doc1(), places, pieces), m5.content_run_count(&doc1()) + pieces);
     let mut check = 0u64;
     k.transact(&[M3State::content_lock_key(&doc1())], |stg| stage_substitute(stg, P1, &doc1(), &entries, &mut |steps| check += steps)).expect("the places land");
-    assert!(k.snapshot().world().m5().content_runs(&doc1()).eq(spliced.iter()), "the fold counted is the fold the record's push made");
+    assert!(k.snapshot().world().m5().content_runs(&doc1()).eq(spliced.iter(&origins)), "the fold counted is the fold the record's push made");
     Taken { height, check, fold, bound, walk }
 }
 
@@ -565,7 +571,7 @@ fn a_piece_whose_two_runs_differ_in_width_moves_the_positions_after_it() {
     let k = world(&[(doc1(), vec![run(&ca(1), 6)])], 8);
     let entries = vec![entry(0, 1, vec![piece(run(&ca(1), 2), run(&pca(1), 3))]), entry(1, 5, vec![piece(run(&ca(5), 2), run(&pca(6), 1))])];
     k.transact(&[M3State::content_lock_key(&doc1())], |stg| stage_substitute(stg, P1, &doc1(), &entries, &mut |_| {})).expect("the places land");
-    let left: Vec<Run> = k.snapshot().world().m5().content_runs(&doc1()).cloned().collect();
+    let left: Vec<Run> = k.snapshot().world().m5().content_runs(&doc1()).map(|run| run.to_run()).collect();
     assert_eq!(left, vec![run(&pca(1), 3), run(&ca(3), 2), run(&pca(6), 1)]);
 }
 

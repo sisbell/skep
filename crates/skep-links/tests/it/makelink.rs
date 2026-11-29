@@ -57,7 +57,7 @@ fn makelink_resolves_deposits_and_seats() {
         assert_eq!(snap.world().m5().link_count(&doc1()), n(1));
         assert_eq!(
             snap.world().m5().link_runs(&doc1()).next().expect("a seated link run").i_start(),
-            &l1
+            l1
         );
         // FOLLOWLINK: coverage-exact slot read; arity bound; ⊥ for absence.
         assert_eq!(links.followlink(&l1, 3), Ok(SpanSet::singleton(iext(3, 4))));

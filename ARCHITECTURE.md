@@ -1385,7 +1385,8 @@ address a document has ever held — the spans appended for it and the
 run-list a snapshot named for it, kept in `provenance.rs`; a member a
 shot minted stores neither, its arrangement being its own record, and
 its placing record carries the runs the shot placed, never the member's
-list, which `state.rs` builds from the base's at the fold), three
+list, which `state.rs` builds from the base's at the fold), the origins
+its lists' runs and R's spans are held as places in, three
 per-member facts — the birth
 extent, the shot terms and the fork source with the count its copy took
 — per document the position its content arrangement last changed at,
@@ -1399,8 +1400,11 @@ declaration under `src/` but a `tests` module carries its line, and that
 every file under `src/` and `tests/it/` is declared. `run.rs` is the run;
 beside it, `run_union.rs` holds the union of a run set's I-extents, in
 tumbler order, and `run_list.rs` the run-list, in V-order — two modules
-that share no private item; beneath `run_list.rs`, `run_list/tree.rs`
-holds the counted tree a list is held as, whose nodes lists share, and
+that share no private item; beneath `run_list.rs`, `run_list/place.rs`
+holds the place a list holds a run as, `run_list/origins.rs` the origins
+the places name, which only the fold adds to, `run_list/tree.rs`
+the counted tree a list is held as, whose nodes lists share,
+`run_list/view.rs` the view of a run the walks lend, and
 `run_list/table.rs` the node table `M5State` writes its lists as in a
 checkpoint, each shared node once. `ops.rs` is the `Vstream` handle and what its
 operations share; beneath it, `ops/insert.rs`, `ops/publish.rs`,
@@ -1425,7 +1429,7 @@ Rules that hold across its files:
 
 - **One fold.** A committed `M5State` comes only from `apply_m5` over an
   `M5Rec`, and inside this crate only `state.rs` builds one: four of its
-  eight fields are private there, the arrangement map among them, so every
+  nine fields are private there, the arrangement map among them, so every
   other module reaches an arrangement through `state.rs`'s `arrangement_of`
   and the absent-⇒-empty convention it applies. The fold reaches one the
   same way and calls nothing defined in `reads.rs` or `shot.rs`, the other

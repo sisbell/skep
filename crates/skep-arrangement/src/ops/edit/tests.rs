@@ -60,7 +60,7 @@ fn plain(changes: Vec<Change>) -> Edit {
 }
 
 fn runs_of(k: &Kernel<LandWorld>, doc: &Address) -> Vec<Run> {
-    k.snapshot().world().m5().content_runs(doc).cloned().collect()
+    k.snapshot().world().m5().content_runs(doc).map(|run| run.to_run()).collect()
 }
 
 /// `k` changes spread over a draft of `runs` runs of width 3: change `j`
@@ -89,7 +89,7 @@ fn a_call_of_many_changes_folds_the_list_twice_and_reads_it_at_its_cuts_alone() 
     const RUNS: u32 = 65_536;
     for changes in [1u32, 16, 256, 4_096] {
         let k = fragmented(RUNS);
-        let before = k.snapshot().world().m5().content_list(&doc1()).clone();
+        let before = k.snapshot().world().m5().clone();
         let (seq_before, _) = (k.current_seq(), Folds::take());
         // P: each change places the one run its two bytes are minted as, so
         // the call's own walks are a judgment a change and a run a change.
@@ -117,13 +117,13 @@ fn a_call_of_many_changes_folds_the_list_twice_and_reads_it_at_its_cuts_alone() 
             .map(|(j, c)| Splice { at: c.at.ordinal, width: c.width, runs: vec![part(&first, 2 * j as u32, 2)] })
             .collect();
         let mut walk = 0u64;
-        let spliced = before.spliced(&splices, &mut |steps| walk += steps);
-        assert_eq!(&spliced, k.snapshot().world().m5().content_list(&doc1()), "{changes} changes: the record's own splice");
+        let (origins, _, spliced) = before.content_edited(&doc1(), &splices, &mut |steps| walk += steps);
+        assert!(k.snapshot().world().m5().content_runs(&doc1()).eq(spliced.iter(&origins)), "{changes} changes: the record's own splice");
         // (b) The call's own walks and its record's two folds, within the
         // bound: each change judged and each run placed by the call, and
         // by each fold the tree opened at each change's cuts.
         assert_eq!(own, budget, "{changes} changes: one judgment a change, one run placed a change, and no run of the draft read");
-        let fold = (u64::from(changes) + 1) * before.cut_steps() + u64::from(changes);
+        let fold = (u64::from(changes) + 1) * before.content_list(&doc1()).cut_steps() + u64::from(changes);
         assert!(walk <= fold, "{changes} changes: {walk} steps a fold past the splice's {fold}");
         if changes <= 256 {
             assert!(own + 2 * walk < u64::from(RUNS), "{changes} changes: {} steps follow the draft's 65,536 runs", own + 2 * walk);

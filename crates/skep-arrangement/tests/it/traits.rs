@@ -6,7 +6,8 @@
 use skep_address::{Address, Span};
 use skep_arrangement::{
     as_ordinal_vspan, is_ordinal_vspan, seat_link, Base, Caller, CopyError, DeleteError, Deposit,
-    HasM5, InsertError, PublishError, RearrangeError, Run, RunError, Runs, SeatError, SegmentRun,
+    HasM5, InsertError, PublishError, RearrangeError, Run, RunError, RunView, Runs, SeatError,
+    SegmentRun,
     Shot, ShotRun, ShotTerms, VPos, VSpec, VersionError, Vstream,
 };
 
@@ -100,7 +101,8 @@ fn the_v_span_reading_hands_a_foreign_caller_the_parts_it_would_otherwise_index(
 
 #[test]
 fn the_run_reads_lend_a_walk_that_knows_its_length_and_both_ends() {
-    // `content_runs`/`link_runs` lend the stored runs as `Runs`, whose
+    // `content_runs`/`link_runs` lend the stored runs as `Runs`, a view of
+    // each, whose
     // backing is hidden and to which a foreign crate can add no trait — so
     // what the loan promises is witnessed from one: a nameable type, the
     // exact length, the reverse walk and fusing, `Debug`, and `Send + Sync`,
@@ -109,7 +111,7 @@ fn the_run_reads_lend_a_walk_that_knows_its_length_and_both_ends() {
     // saying so.
     fn lends<'a, I>(walk: I) -> usize
     where
-        I: ExactSizeIterator<Item = &'a Run>
+        I: ExactSizeIterator<Item = RunView<'a>>
             + DoubleEndedIterator
             + std::iter::FusedIterator
             + std::fmt::Debug
@@ -127,6 +129,41 @@ fn the_run_reads_lend_a_walk_that_knows_its_length_and_both_ends() {
     assert_eq!(format!("{content:?}"), "Runs { .. }", "the cursor, not the runs");
     assert_eq!(lends(content), m5.content_run_count(&doc1()));
     assert_eq!(lends(m5.link_runs(&doc1())), m5.link_run_count(&doc1()));
+}
+
+#[test]
+fn a_view_of_a_run_copies_compares_and_keys_a_set_as_the_run_it_stands_for() {
+    // A walk lends each run as a view, which a foreign crate cannot add a
+    // trait to: what it promises is witnessed from one. It copies, compares
+    // and hashes as the run it stands for — against another view, against
+    // an owned run and against a borrowed one — is made of a borrowed run,
+    // prints as the run, and crosses threads as what it borrows does.
+    fn promised<'a, V>()
+    where
+        V: Copy + Eq + std::hash::Hash + std::fmt::Debug + Send + Sync + PartialEq<Run> + PartialEq<&'a Run> + From<&'a Run>,
+    {
+    }
+    promised::<RunView<'_>>();
+    let k = mem_kernel();
+    insert_abc(&k);
+    let vs = Vstream::new(&k);
+    let specs: Vec<VSpec> = [3u32, 1, 2, 1].into_iter().map(|at| VSpec { source: doc1(), span: vspan(1, at, 1) }).collect();
+    vs.copy(P1, &doc2(), vp(1, 1), &specs, now(&k)).expect("the copy commits");
+    let s = k.snapshot();
+    let m5 = s.world().m5();
+    let owned: Vec<Run> = m5.content_runs(&doc2()).map(|view| view.to_run()).collect();
+    assert_eq!(owned.len(), 3, "the premise: several runs, two of them I-adjacent and merged");
+    let keyed: std::collections::HashSet<RunView<'_>> = m5.content_runs(&doc2()).chain(owned.iter().map(RunView::from)).collect();
+    assert_eq!(keyed.len(), owned.len(), "a view a walk lends and a view of the owned run are one key");
+    for (view, run) in m5.content_runs(&doc2()).zip(&owned) {
+        let copy = view;
+        assert!(view == copy && view == *run && view == run, "{run:?}");
+        assert_eq!(format!("{view:?}"), format!("{run:?}"));
+        assert_eq!((view.i_start(), view.width(), view.reach(), view.iextent()), (run.i_start().clone(), run.width().clone(), run.reach(), run.iextent()));
+        assert!(view.addrs().eq(run.addrs()), "{run:?}: its addresses");
+    }
+    let (first, second) = (RunView::from(&owned[0]), RunView::from(&owned[1]));
+    assert!(first != second && !keyed.is_empty());
 }
 
 #[test]

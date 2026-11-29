@@ -701,7 +701,7 @@ impl M5State {
         let list = self.content_list(member);
         let mut out: Vec<SegmentRun> = Vec::new();
         for (at, placed) in terms.images() {
-            out.extend(list.iter_resolve_range(&at, &placed).map(|run| {
+            out.extend(list.iter_resolve_range(&self.origins, &at, &placed).map(|run| {
                 if run_origin_document(&run).as_ref() == Some(&trunk) {
                     SegmentRun::Value(run)
                 } else {

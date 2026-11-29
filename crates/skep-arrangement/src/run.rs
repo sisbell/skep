@@ -266,12 +266,20 @@ impl Run {
     /// each keeping both invariants by its own argument; a new site joins this
     /// list, or the invariants are re-examined. The propagating sites build by
     /// struct literal from a start that already is a full element position —
-    /// another run's start, or an in-crate ordinal shift of one, which keeps
-    /// the element field's two components: the run-list's one part
-    /// (`part_of`: either piece of a run a cut of the tree builder's `keep`
-    /// falls inside, and the clip `RunList::clipped_runs` makes under every
-    /// range walk: `resolve`, the address form read at the member), and a
-    /// run union's merged pieces (`UnionPiece::to_run`). The originating sites
+    /// another run's start, an in-crate ordinal shift of one, which keeps
+    /// the element field's two components, or the origin and the ordinal of
+    /// a place a list holds, an origin being a full element position less
+    /// its ordinal and a place's ordinal and width each 1 or more
+    /// (`run_list/place.rs`, whose `address_at` is the one site that builds
+    /// an address from an origin). They are: the run a place stands for
+    /// (`Lent::to_run`, where a walk's view, a rendering by run sequences or
+    /// a cut of a leaf wants it owned); the run-list's one part, of a whole
+    /// run (`part_of`) or of a place (`run_part`) — either piece of a run a
+    /// cut of the tree builder's `keep` falls inside, and the clip under
+    /// every range walk: `resolve`, the address form read at the member;
+    /// two touching runs joined past a machine word (`joined`: the left
+    /// one's start, the two positive widths summed); and a run union's
+    /// merged pieces (`UnionPiece::to_run`). The originating sites
     /// establish it at their own door, and they are J0's two allocation steps,
     /// which the shot's re-insert shares with INSERT:
     /// `allocate_for_placement`, the per-atom step, places what

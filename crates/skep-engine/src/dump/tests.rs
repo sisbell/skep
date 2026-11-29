@@ -183,6 +183,106 @@ fn a_dump_renders_each_run_list_as_its_runs_whatever_its_shape() {
     assert!(matches!(field(of_doc, "link"), SerdeTree::Seq(links) if links.is_empty()), "an empty list renders as the empty sequence");
 }
 
+/// A dump writes whole runs and whole spans, never the number the slice
+/// gives an origin. M5 holds a run as a place in its origins — the origin's
+/// number, an ordinal and a width — and numbers the origins in the order
+/// its records first placed a run of each; its checkpoint form writes those
+/// numbers. The dump renders M5 by its run sequences, which carry none: a
+/// slice read back from that rendering numbers its origins in the order the
+/// reading meets them, another order, and the two worlds — equal as states
+/// — dump byte-equal. The slice here holds runs of many documents' content,
+/// placed so the two orders differ, a run wider than a machine word, which
+/// the slice holds whole and records as a whole span, and a version's
+/// named list.
+#[test]
+fn a_dump_is_the_same_whatever_numbers_the_slice_gives_its_origins() {
+    use serde::Deserialize;
+    use skep_address::Tumbler;
+    use skep_arrangement::{M5Rec, M5State, Run};
+    use skep_kernel::Seq;
+
+    use crate::canon::TreeDe;
+
+    let engine = mem_engine();
+    let acct = delegated_account(&engine, USER);
+    let (doc, _) = engine.namespace().create_new_document(USER, &acct, Some(false)).expect("the delegated owner may create a document");
+    let world = engine.kernel().snapshot().world().clone();
+    let address = |comps: &[u32]| validate(Tumbler::new(comps.iter().map(|&c| Nat::from(c))).expect("nonempty")).expect("an address");
+    // No foreign crate builds an `M5Rec`, so each record is decoded from
+    // its bytes as the journal decodes one: a variant's index, then its
+    // fields. A placement is variant 0 — its document, its ordinal, its
+    // runs — and a version's snapshot variant 4, its source and the new
+    // document.
+    let placement = |runs: Vec<Run>| -> M5Rec {
+        bincode::deserialize(&bincode::serialize(&(0u32, &doc, Nat::from(1u32), runs)).expect("the fields encode")).expect("a placement decodes")
+    };
+    let version = address(&[1, 0, 9, 0, 77]);
+    let snapshot: M5Rec = bincode::deserialize(&bincode::serialize(&(4u32, &doc, &version)).expect("the fields encode")).expect("a snapshot decodes");
+    let of = |document: u32, ordinal: u32, width: u32| Run::new(address(&[1, 0, 9, 0, document, 0, 1, ordinal]), Nat::from(width)).expect("a run");
+    let wide = Run::new(address(&[1, 0, 9, 0, 500, 0, 1, 3]), Nat::from(1u8) << 70usize).expect("a run");
+    // Twelve placements, each before everything placed so far, of
+    // documents 12 down to 1: the fold numbers document 12's origin first,
+    // and the draft's V-order — the order a reading of its runs meets them
+    // — starts at document 1's. Then the version, the wide run, and runs
+    // of two more documents.
+    let mut records: Vec<M5Rec> = (1..=12u32).rev().map(|document| placement(vec![of(document, 1, 2), of(document, 9, 1)])).collect();
+    records.push(snapshot);
+    records.push(placement(vec![wide.clone()]));
+    records.push(placement(vec![of(40, 1, 3), of(39, 1, 3)]));
+    let folded = records.iter().zip(1u64..).fold(world.arrangement.clone(), |slice, (record, at)| slice.apply_m5(Seq(1_000 + at), record));
+    assert_eq!(folded.content_run_count(&doc), 12 * 2 + 1 + 2, "the premise: every run arranged");
+    let numbered_by_the_fold = World { arrangement: folded.clone(), ..world.clone() };
+
+    // The same slice read back from its run-sequence rendering.
+    let rendered = to_tree(&folded.as_run_sequences());
+    let read_back = M5State::from_run_sequences(TreeDe(&rendered)).expect("the rendered slice reads back through M5's doors");
+    assert_eq!(read_back, folded, "the slice read back is the slice rendered");
+    // The origins lead a slice's checkpoint form, in the order numbered:
+    // their count, then each a count of components. The two slices write
+    // the same count and another first origin.
+    let first_origin = |slice: &M5State| {
+        let bytes = bincode::serialize(slice).expect("the slice serializes");
+        let word = |at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().expect("eight bytes")) as usize;
+        let (count, mut at) = (word(0), 16);
+        for _ in 0..word(8) {
+            at += 8 + 4 * word(at);
+        }
+        (count, bytes[8..at].to_vec())
+    };
+    let (by_the_fold, by_the_reading) = (first_origin(&folded), first_origin(&read_back));
+    assert_eq!((by_the_fold.0, by_the_reading.0), (15, 15), "the premise: fifteen origins either way");
+    assert_ne!(by_the_fold.1, by_the_reading.1, "the premise: the two slices number their origins in two orders");
+    let numbered_by_the_reading = World { arrangement: read_back, ..world.clone() };
+
+    // Equal states, two numberings, one dump.
+    assert_eq!(dump(&numbered_by_the_reading), dump(&numbered_by_the_fold), "equal worlds dump byte-equal whatever numbers their origins go by");
+    assert_eq!(
+        render_of(&authoritative_tree(&numbered_by_the_reading)),
+        render_of(&authoritative_tree(&numbered_by_the_fold)),
+        "…and so does the authoritative section alone"
+    );
+
+    // What is rendered is whole: the draft's list as runs, the wide one
+    // among them, and its record as spans, the wide run's extent among
+    // them.
+    let authoritative = authoritative_tree(&numbered_by_the_fold);
+    let of_doc = |map: &SerdeTree| -> SerdeTree {
+        let SerdeTree::Map(entries) = map else { panic!("a map by document") };
+        entries.iter().find(|(key, _)| Address::deserialize(TreeDe(key)).ok().as_ref() == Some(&doc)).expect("the draft's entry").1.clone()
+    };
+    let SerdeTree::Seq(content) = field(&of_doc(field(field(&authoritative, "arrangement"), "arrangements")), "content").clone() else {
+        panic!("a content list renders as a sequence of runs")
+    };
+    let runs: Vec<Run> = content.iter().map(|run| Run::deserialize(TreeDe(run)).expect("each element is a run")).collect();
+    assert!(folded.content_runs(&doc).eq(runs.iter()) && runs.contains(&wide), "the rendered sequence is the list's runs in V-order");
+    let SerdeTree::Seq(recorded) = of_doc(field(field(field(&authoritative, "arrangement"), "provenance"), "appended")) else {
+        panic!("a document's record renders as a sequence of spans")
+    };
+    let spans: Vec<Span> = recorded.iter().map(|span| Span::deserialize(TreeDe(span)).expect("each element is a span")).collect();
+    assert_eq!(spans.len(), 12 * 2 + 1 + 2, "a span a placed run");
+    assert!(spans.contains(&wide.iextent()) && spans.contains(&of(12, 1, 2).iextent()), "each span whole, the wide run's among them");
+}
+
 /// The term that dominates a dump's cost, pinned where the cost is
 /// claimed: a content byte is a whole serialized ELEMENT, not a byte of a
 /// blob. serde has no byte specialization for `[u8]`, so M4's `Val` walks

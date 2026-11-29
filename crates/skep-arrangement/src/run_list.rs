@@ -11,6 +11,16 @@
 //! always a prefix sum, so no holes), and insert/delete shift the suffix for
 //! free (the spec's ASN-0082 displacement is never computed).
 //!
+//! **How a run is held.** A run that fits two machine words is held as a
+//! *place*: the handle of its origin — its start's leading components,
+//! `doc·0·subspace`, held once in the slice's table of origins (`origins`)
+//! — its first ordinal and its width (`place`). A run that does not fit is
+//! held whole, in a leaf of whole runs, where it stands. A list holds no
+//! table: it is read and changed beside the table of the state that holds
+//! it, which every method here that reads or builds a run's address takes,
+//! and a [`Run`] is what a caller hands in and is handed back, never what a
+//! leaf keeps.
+//!
 //! **Decision #1**: the physical persistent structure is a counted tree
 //! (`tree`), each node carrying the width and the run count beneath it and
 //! shared between the lists that hold it. The reason is what a flat
@@ -30,7 +40,7 @@ use std::sync::Arc;
 use num_traits::{One, Zero};
 use serde::de::{SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use skep_address::{Address, Nat, SpanSet};
+use skep_address::{ordinal, Address, Nat, SpanSet};
 
 use crate::run::Run;
 #[cfg(test)]
@@ -39,14 +49,28 @@ use crate::run_union::RunUnion;
 // The vector-backed list the tree replaced, kept as the tests' oracle.
 #[cfg(test)]
 mod oracle;
+// The table of origins: each origin a slice's runs name, held once under
+// a handle, minted by the placing fold and written into a checkpoint as it
+// stands.
+pub(crate) mod origins;
+// The place: a run held as its origin's handle and two machine words, the
+// rule a run fits one by, and the whole form a run that does not is held
+// in.
+pub(crate) mod place;
 // The node table: every list of a slice written as one table of nodes, each
 // shared node once, and the decode door that rebuilds them shared.
 pub(crate) mod table;
 // The counted tree a list is held as: the node, the one builder, the
 // descents and the walk.
 mod tree;
+// The view of one run a walk of a list lends: a small plain value that
+// answers what a reader asks of a run, built with no allocation.
+mod view;
 
+use origins::Origins;
+use place::{Held, Lent};
 use tree::{Builder, Node, Walk};
+pub use view::RunView;
 
 /// Returns whether the run at `right_start` is I-adjacent to `left` (ASN-0058).
 ///
@@ -74,6 +98,13 @@ use tree::{Builder, Node, Walk};
 ///
 /// Asked of the left run rather than computed here: the ordinal advance and
 /// its TA7a safety argument belong to [`Run`], which states them once.
+///
+/// **Asked here of whole runs.** A list holds most runs as places, and the
+/// same test of a pair of places, or of a place and a whole run, is
+/// `place`'s (`Lent::joins`), which answers for every pair what this
+/// answers of the runs they stand for: one origin is one handle, so two
+/// places join where they name one handle and the left one's reach is the
+/// right one's ordinal.
 fn i_adjacent(left: &Run, right_start: &Address) -> bool {
     left.reach() == *right_start.tumbler()
 }
@@ -245,16 +276,26 @@ fn offset_before(ord: &Nat) -> Nat {
 /// structural fork share), and a mutator's answer holds every node of the
 /// receiver its change did not reach.
 ///
+/// **Read beside its state's table.** A leaf names each run's origin by its
+/// handle in the table of the state that holds the list (`origins`), so a
+/// list alone says nothing of where its runs lie in I-space: every read
+/// that builds or compares an address, and every mutator, takes that table.
+/// A list is moved between states only as the fold moves it — into the
+/// state made from the one that held it, whose table holds every handle the
+/// older one did, under the same numbers — so a node means one run sequence
+/// in every state that holds it.
+///
 /// **Maximal merge is the invariant**: the resident form is the unique
 /// maximally-merged decomposition (ASN-0058 M12), so
 /// [`content_runs`](crate::M5State::content_runs) and
 /// [`link_runs`](crate::M5State::link_runs) publish canonical run structure
 /// and `resolve` serves it. It holds across leaves and subtrees as inside a
-/// leaf. Every mutator here builds its answer through the tree's one builder,
-/// which tests each seam the change makes as it is made — and no other,
-/// the receiver holding the invariant already — and both decode doors
-/// establish it: this type's own, which reads a list as its runs in V-order,
-/// and the node table's (`table`), which reads the lists of a checkpoint.
+/// leaf, and across the two forms a run is held in. Every mutator here
+/// builds its answer through the tree's one builder, which tests each seam
+/// the change makes as it is made — and no other, the receiver holding the
+/// invariant already — and both decode doors establish it: the one that
+/// reads a list as its runs in V-order ([`RunList::placed_in_order`]), and
+/// the node table's (`table`), which reads the lists of a checkpoint.
 /// Without them a recovered list could hold two I-adjacent runs and every
 /// read publishing canonicality would answer off it, silently and across
 /// restarts.
@@ -267,133 +308,134 @@ fn offset_before(ord: &Nat) -> Nat {
 /// dead one for no gain. The reads therefore rest on the type, not on M2's
 /// checksum.
 ///
-/// **Equality is the run sequence's**, never the tree's shape: two lists of
-/// one run sequence are equal however their nodes are grouped, and `Debug`
-/// prints the sequence. A shape is a fact about how a list was reached — a
-/// bulk build, a history of splices — and no read answers off it.
+/// **Equality is the run sequence's**, never the tree's shape and never the
+/// handles' numbering: two lists of one run sequence are equal however
+/// their nodes are grouped and whichever tables number their origins
+/// ([`same_runs`](RunList::same_runs)). A shape is a fact about how a list
+/// was reached — a bulk build, a history of splices — and a numbering a
+/// fact about the order a state's records first placed each origin; no
+/// read answers off either. So the type carries no `PartialEq` of its own,
+/// which would have no table to read a handle by: the comparison is asked
+/// with both, as [`M5State`](crate::M5State)'s equality asks it.
 ///
-/// **Its serde form here is its runs in V-order**: a sequence of [`Run`]s,
-/// what a list reads as wherever it is written alone. A checkpoint does not
-/// write a list so — `M5State`'s own form writes every list it holds as a
-/// root of one node table — and the form here is the one a rendering of the
-/// slice by its run sequences takes
-/// ([`M5State::as_run_sequences`](crate::M5State::as_run_sequences)).
-#[derive(Clone, Default, Deserialize)]
-#[serde(from = "RunListShadow")]
+/// **It has no serde form of its own**, for the same want of a table. A
+/// checkpoint writes every list a slice holds as a root of one node table
+/// (`table`), beside the table of origins its places name. Written alone a
+/// list is its runs in V-order, each whole ([`RunList::in_order`]): the form
+/// a rendering of the slice by its run sequences takes
+/// ([`M5State::as_run_sequences`](crate::M5State::as_run_sequences)), which
+/// carries no handle.
+#[derive(Clone, Default)]
 pub(crate) struct RunList {
     /// The root of the list's tree, `None` for the empty list.
     root: Option<Arc<Node>>,
 }
 
-impl PartialEq for RunList {
-    fn eq(&self, other: &RunList) -> bool {
-        match (&self.root, &other.root) {
-            (None, None) => true,
-            (Some(mine), Some(theirs)) => {
-                Arc::ptr_eq(mine, theirs)
-                    || (mine.count() == theirs.count() && mine.width() == theirs.width() && self.iter().eq(other.iter()))
-            }
-            _ => false,
-        }
-    }
+/// A list beside the table its places are read by: the list as its runs in
+/// V-order, each whole.
+///
+/// It is how a list is printed and how it is written where it is written
+/// alone: `Debug` prints the run sequence as a list of runs prints, and
+/// `Serialize` writes a sequence, each run through `Run`'s own form. Both
+/// are functions of the run sequence alone, so two lists of one run
+/// sequence print and write alike whatever their shapes and whichever
+/// tables number their origins.
+pub(crate) struct InOrder<'l> {
+    list: &'l RunList,
+    origins: &'l Origins,
 }
-
-impl Eq for RunList {}
 
 /// Formats the run sequence, as a list of runs prints.
-impl fmt::Debug for RunList {
+impl fmt::Debug for InOrder<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        struct InOrder<'l>(&'l RunList);
-        impl fmt::Debug for InOrder<'_> {
+        struct Runs<'l>(&'l InOrder<'l>);
+        impl fmt::Debug for Runs<'_> {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.debug_list().entries(self.0.iter()).finish()
+                f.debug_list().entries(self.0.list.iter(self.0.origins).map(|run| run.to_run())).finish()
             }
         }
-        f.debug_tuple("RunList").field(&InOrder(self)).finish()
+        f.debug_tuple("RunList").field(&Runs(self)).finish()
     }
 }
 
-/// Writes the list as its runs in V-order: a sequence, each run through
-/// `Run`'s own form.
-impl Serialize for RunList {
+/// Writes the list as its runs in V-order: a sequence, each run whole,
+/// through `Run`'s own form.
+impl Serialize for InOrder<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        struct InOrder<'l>(&'l RunList);
-        impl Serialize for InOrder<'_> {
+        struct Runs<'l>(&'l InOrder<'l>);
+        impl Serialize for Runs<'_> {
             fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-                serializer.collect_seq(self.0.iter())
+                serializer.collect_seq(self.0.list.iter(self.0.origins).map(|run| run.to_run()))
             }
         }
-        serializer.serialize_newtype_struct("RunList", &InOrder(self))
+        serializer.serialize_newtype_struct("RunList", &Runs(self))
     }
 }
 
-/// The deserialization mint path of a list written as its runs.
+/// A list as [`InOrder`] writes it, read back: its runs in V-order, whole,
+/// not yet placed in any state's table.
 ///
-/// [`Run`] and `Provenance` each carry a shadow too; this one takes `from`
-/// rather than `try_from` because the conversion is total. The decoded runs
-/// enter the tree's builder one by one, each tested against the run before
-/// it, so the maximal-merge invariant holds for every `RunList` in the
-/// process rather than for every one the folds built, and the list comes
-/// out in the shape a bulk build gives it.
-///
-/// It reads exactly what a `RunList` writes — a sequence of runs — run by
-/// run, each through `Run`'s own door, so no count the bytes declare sizes
-/// a reservation.
-#[derive(Deserialize)]
-struct RunListShadow(#[serde(deserialize_with = "run_by_run")] RunList);
+/// The deserialization mint path of a list written as its runs. It reads
+/// exactly what [`InOrder`] writes — a sequence of runs — run by run, each
+/// through `Run`'s own door, so no count the bytes declare sizes a
+/// reservation. The runs are held as read until the slice that decodes
+/// them places them ([`RunList::placed_in_order`]), which is where they
+/// are merged and where their origins meet a table.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename = "RunList")]
+pub(crate) struct RunsRead(#[serde(deserialize_with = "run_by_run")] pub(crate) Vec<Run>);
 
-impl From<RunListShadow> for RunList {
-    fn from(shadow: RunListShadow) -> RunList {
-        shadow.0
-    }
-}
-
-/// Decodes a sequence of runs into a list, one run at a time, in order.
+/// Decodes a sequence of runs one run at a time, in order.
 ///
-/// Reserves nothing; each run is decoded by its own `Deserialize` and handed
-/// to the tree's builder, which merges it into the run before it where the
-/// two are I-adjacent.
+/// Reserves nothing; each run is decoded by its own `Deserialize`.
 ///
 /// # Errors
 ///
 /// Returns `D::Error` where a run does not decode, including where the input
 /// runs out before the count its bytes declare.
-fn run_by_run<'de, D: Deserializer<'de>>(deserializer: D) -> Result<RunList, D::Error> {
-    struct InOrder;
+fn run_by_run<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Run>, D::Error> {
+    struct Each;
 
-    impl<'de> Visitor<'de> for InOrder {
-        type Value = RunList;
+    impl<'de> Visitor<'de> for Each {
+        type Value = Vec<Run>;
 
         fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
             f.write_str("a sequence of runs")
         }
 
-        fn visit_seq<A: SeqAccess<'de>>(self, mut runs: A) -> Result<RunList, A::Error> {
-            let mut out = Builder::new();
+        fn visit_seq<A: SeqAccess<'de>>(self, mut runs: A) -> Result<Vec<Run>, A::Error> {
+            let mut out = Vec::new();
             while let Some(run) = runs.next_element()? {
-                out.place(run, &mut |_| {});
+                out.push(run);
             }
-            Ok(RunList { root: out.finish(&mut |_| {}) })
+            Ok(out)
         }
     }
 
-    deserializer.deserialize_seq(InOrder)
+    deserializer.deserialize_seq(Each)
 }
 
-/// Borrowed runs of one subspace's run-list, in V-order.
+/// The runs of one subspace's run-list, in V-order, each lent as a view.
 ///
 /// They are what [`M5State::content_runs`](crate::M5State::content_runs) and
 /// [`link_runs`](crate::M5State::link_runs) lend. Opaque, as M1's `Spans` is,
-/// so the list's backing (Decision #1) stays this module's own.
+/// so the list's backing (Decision #1) stays this module's own. Each item
+/// is a [`RunView`]: a small plain value standing for one run, read off the
+/// leaf that holds it and the table its origin is named in, built with no
+/// allocation whatever form the run is held in.
 ///
 /// Opacity hides the container, never the walk's capabilities: the exact
 /// length is `#runs`, read off the tree's root without reading a run; the
 /// walk runs from either end, each end descending its own side of the tree
 /// when it is first pulled, the two meeting on the count; and it is fused.
+/// The walk holds its place in the tree inside itself, so it asks the
+/// allocator for nothing from its first pull to its last.
 /// `Clone` is withheld, as M1 withholds it on `Spans`: a caller wanting two
 /// cursors asks the arrangement for two.
 #[must_use = "iterators are lazy and do nothing unless consumed"]
 pub struct Runs<'a> {
+    /// The table the runs' origins are named in.
+    origins: &'a Origins,
     /// The tree walked, `None` for the empty list.
     root: Option<&'a Node>,
     /// How many runs neither end has yielded.
@@ -405,14 +447,16 @@ pub struct Runs<'a> {
 }
 
 impl<'a> Iterator for Runs<'a> {
-    type Item = &'a Run;
-    fn next(&mut self) -> Option<&'a Run> {
+    type Item = RunView<'a>;
+    #[inline]
+    fn next(&mut self) -> Option<RunView<'a>> {
         if self.left == 0 {
             return None;
         }
         let root = self.root?;
         self.left -= 1;
-        self.front.get_or_insert_with(|| Walk::from_first(root, &mut |_| {})).next(&mut |_| {})
+        let run = self.front.get_or_insert_with(|| Walk::from_first(root, &mut |_| {})).next(&mut |_| {})?;
+        Some(RunView::of(run, self.origins))
     }
     fn size_hint(&self) -> (usize, Option<usize>) {
         (self.left, Some(self.left))
@@ -420,13 +464,15 @@ impl<'a> Iterator for Runs<'a> {
 }
 
 impl<'a> DoubleEndedIterator for Runs<'a> {
-    fn next_back(&mut self) -> Option<&'a Run> {
+    #[inline]
+    fn next_back(&mut self) -> Option<RunView<'a>> {
         if self.left == 0 {
             return None;
         }
         let root = self.root?;
         self.left -= 1;
-        self.back.get_or_insert_with(|| Walk::from_last(root)).back()
+        let run = self.back.get_or_insert_with(|| Walk::from_last(root)).back()?;
+        Some(RunView::of(run, self.origins))
     }
 }
 
@@ -465,8 +511,8 @@ impl fmt::Debug for Runs<'_> {
 pub(crate) struct Block<'a> {
     /// The block's first V-ordinal — the prefix sum + 1.
     pub(crate) v_start: Nat,
-    /// The stored run: its I-start and width.
-    pub(crate) run: &'a Run,
+    /// The stored run, lent: its I-start and width.
+    pub(crate) run: RunView<'a>,
 }
 
 impl Block<'_> {
@@ -475,7 +521,7 @@ impl Block<'_> {
     /// It is the V-side twin of [`Run::reach`].
     #[cfg(test)]
     fn v_reach(&self) -> Nat {
-        &self.v_start + &self.run.width
+        &self.v_start + self.run.width()
     }
 }
 
@@ -484,14 +530,14 @@ impl Block<'_> {
 /// Each run stands at the running prefix sum + 1. This is the one prefix-sum
 /// walk of every run: [`RunList::iter_blocks`] is this over the list's own
 /// runs, for the reads that answer off every block.
-fn blocks_of<'a>(runs: impl Iterator<Item = &'a Run>) -> impl Iterator<Item = Block<'a>> {
+fn blocks_of<'a>(runs: impl Iterator<Item = RunView<'a>>) -> impl Iterator<Item = Block<'a>> {
     let mut v_start = Nat::one();
     runs.map(move |run| {
         let block = Block {
             v_start: v_start.clone(),
             run,
         };
-        v_start = &v_start + &run.width;
+        v_start = &v_start + run.width();
         block
     })
 }
@@ -509,7 +555,7 @@ struct Cursor<'l> {
     root: Option<&'l Node>,
     /// The run in hand and the ordinal it stands at: none before the first
     /// seek.
-    hand: Option<(&'l Run, Nat)>,
+    hand: Option<(Lent<'l>, Nat)>,
     /// The walk standing just past the run in hand.
     walk: Option<Walk<'l>>,
 }
@@ -525,13 +571,13 @@ impl<'l> Cursor<'l> {
     /// every run read: one run where the cursor moves on to the next, and
     /// a descent — the tree's height plus one in nodes, a leaf's runs at
     /// most — where it jumps.
-    fn seek(&mut self, ord: &Nat, steps: &mut impl FnMut(u64)) -> Option<(&'l Run, Nat)> {
+    fn seek(&mut self, ord: &Nat, steps: &mut impl FnMut(u64)) -> Option<(Lent<'l>, Nat)> {
         loop {
             if let Some((run, v_start)) = &self.hand {
                 if ord < v_start {
                     return None;
                 }
-                let v_reach = v_start + &run.width;
+                let v_reach = run.past(v_start);
                 if *ord < v_reach {
                     return Some((*run, ord - v_start));
                 }
@@ -560,7 +606,7 @@ impl<'l> Cursor<'l> {
                     // Past the end: the last run comes to hand, as it would
                     // by reading on to it.
                     let (walk, last) = Walk::at_last(root, steps)?;
-                    self.hand = Some((last, root.width() - &last.width + Nat::one()));
+                    self.hand = Some((last, root.width() - last.width() + Nat::one()));
                     self.walk = Some(walk);
                     return None;
                 }
@@ -570,11 +616,13 @@ impl<'l> Cursor<'l> {
 }
 
 /// The clip's walk: the runs over the offsets `[from, to)`, cut at the two
-/// ends, pulled one at a time.
+/// ends, pulled one at a time, each built as an owned [`Run`].
 ///
 /// Nothing is read before the first pull, which descends to `from`; each
 /// later pull reads the next run of the list's own order.
 struct Clipped<'l, F> {
+    /// The table the list's places are read by.
+    origins: &'l Origins,
     state: Clip<'l>,
     /// The offset of the first position kept.
     from: Nat,
@@ -598,43 +646,131 @@ impl<F: FnMut(u64)> Iterator for Clipped<'_, F> {
     type Item = Run;
 
     fn next(&mut self) -> Option<Run> {
-        let (run, at) = match std::mem::replace(&mut self.state, Clip::Done) {
+        // The walk is read where it stands: it holds its place in the tree
+        // inside itself, and is not moved for a pull.
+        let (run, at) = match &mut self.state {
             Clip::Done => return None,
-            Clip::Unopened(root) => {
-                let (walk, run, at) = Walk::seek(root, &self.from, &mut self.steps)?;
-                self.state = Clip::Open { walk, at: &at + &run.width };
-                (run, at)
-            }
-            Clip::Open { mut walk, at } => {
-                if self.to.as_ref().is_some_and(|to| *to <= at) {
+            Clip::Unopened(root) => match Walk::seek(root, &self.from, &mut self.steps) {
+                Some((walk, run, at)) => {
+                    self.state = Clip::Open { walk, at: run.past(&at) };
+                    (run, at)
+                }
+                None => {
+                    self.state = Clip::Done;
                     return None;
                 }
-                let run = walk.next(&mut self.steps)?;
-                self.state = Clip::Open { walk, at: &at + &run.width };
-                (run, at)
+            },
+            Clip::Open { walk, at } => {
+                let pulled = if self.to.as_ref().is_some_and(|to| *to <= *at) { None } else { walk.next(&mut self.steps) };
+                match pulled {
+                    Some(run) => {
+                        let stood = std::mem::replace(at, run.past(at));
+                        (run, stood)
+                    }
+                    None => {
+                        self.state = Clip::Done;
+                        return None;
+                    }
+                }
             }
         };
-        let reach = &at + &run.width;
+        let reach = run.past(&at);
         let first = std::cmp::max(&at, &self.from) - &at;
         let past = self.to.as_ref().map_or(&reach, |to| std::cmp::min(&reach, to)) - &at;
-        Some(part_of(run, &first, &past))
+        Some(run_part(&run, &first, &past, self.origins))
     }
 }
 
+/// Returns the part of `run` that holds its offsets `[from, to)`, as an
+/// owned [`Run`].
+///
+/// A whole run the range keeps whole is cloned, and one it cuts clipped
+/// ([`part_of`]); a place's part is built from its origin and its ordinal
+/// moved on by `from`.
+///
+/// **Precondition.** `from < to ≤ width`, as [`part_of`]'s.
+fn run_part(run: &Lent<'_>, from: &Nat, to: &Nat, origins: &Origins) -> Run {
+    match run {
+        Lent::Place(_) => Run { i_start: run.addr_at(from, origins), width: to - from },
+        Lent::Whole(whole) => part_of(whole, from, to),
+    }
+}
+
+/// Returns whether a run opening at `start` would be I-adjacent to `last`:
+/// whether `start` is the address `last` reaches.
+///
+/// [`i_adjacent`] asked of a run in either form and a bare start. The two
+/// origins are compared as components and the reach with the ordinal as
+/// numbers, so nothing is looked up in the table and nothing added to it.
+fn reaches(last: &Lent<'_>, start: &Address, origins: &Origins) -> bool {
+    match last {
+        Lent::Place(_) => last.origin(origins) == start.leading() && last.past(&last.ord()) == *ordinal(start.tumbler()),
+        Lent::Whole(run) => i_adjacent(run, start),
+    }
+}
+
+/// One positional change to a run-list as the fold hands it over: a
+/// [`Splice`] with its runs placed in the state's table.
+///
+/// `width` positions are removed from ordinal `at` on, and `placed` put
+/// where they stood. The runs are the record's own, each in the form the
+/// list holds it (`Origins::placing`).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PlacedSplice<'c> {
+    /// The ordinal of the first position removed.
+    pub(crate) at: &'c Nat,
+    /// How many positions are removed from `at` on.
+    pub(crate) width: &'c Nat,
+    /// The runs placed where the removed positions stood, in order.
+    pub(crate) placed: &'c [Held],
+}
+
 impl RunList {
-    /// Returns the list of `runs` in order, maximally merged.
+    /// Returns the list of `placed` in order, maximally merged.
     ///
     /// The bulk build: the runs handed to the tree's builder one by one, so
     /// two I-adjacent neighbours come out one run, leaves and inner nodes
     /// are packed full from the left, and the last two of a level share
-    /// what is left so neither is short.
-    #[cfg(test)]
-    pub(crate) fn from_runs(runs: impl IntoIterator<Item = Run>) -> RunList {
-        let mut out = Builder::new();
-        for run in runs {
+    /// what is left so neither is short. It is the decode door of a list
+    /// written as its runs in V-order: the slice that read the runs places
+    /// them in its table (`Origins::placing`) and builds each list here,
+    /// so the maximal-merge invariant holds for every `RunList` in the
+    /// process rather than for every one the folds built.
+    ///
+    /// **Precondition.** `placed` are in the form their content takes
+    /// under `origins`, as `Origins::placing` answers them.
+    pub(crate) fn placed_in_order(origins: &Origins, placed: impl IntoIterator<Item = Held>) -> RunList {
+        let mut out = Builder::new(origins);
+        for run in placed {
             out.place(run, &mut |_| {});
         }
         RunList { root: out.finish(&mut |_| {}) }
+    }
+
+    /// Returns the list beside `origins`, the table its places are read
+    /// by: the list as its runs in V-order, to print or to write.
+    pub(crate) fn in_order<'l>(&'l self, origins: &'l Origins) -> InOrder<'l> {
+        InOrder { list: self, origins }
+    }
+
+    /// Returns whether this list, read by `mine`, and `other`, read by
+    /// `theirs`, are one run sequence: the list's equality.
+    ///
+    /// Blind to each tree's shape and to each table's numbering. Two
+    /// handles on one root are one list, by a pointer test before any run
+    /// is read: a node means one run sequence in every state that holds it
+    /// ([`RunList`]). Otherwise the two are compared on the sums their
+    /// roots carry and then run by run, each pair by the origins'
+    /// components, the ordinals and the widths (`RunView`'s equality) —
+    /// as the places stand where the two tables are one value.
+    pub(crate) fn same_runs(&self, mine: &Origins, other: &RunList, theirs: &Origins) -> bool {
+        match (&self.root, &other.root) {
+            (None, None) => true,
+            (Some(a), Some(b)) => {
+                Arc::ptr_eq(a, b) || (a.count() == b.count() && a.width() == b.width() && self.iter(mine).eq(other.iter(theirs)))
+            }
+            _ => false,
+        }
     }
 
     /// Returns `n(d)` for this subspace: the total arranged width.
@@ -659,9 +795,12 @@ impl RunList {
     /// `start`, the appended run joining it, and one more where it is not
     /// or the list is empty. It is the list cap's arithmetic for a write
     /// that appends ([`MAX_LIST_RUNS`]): the right spine's last run is
-    /// read, a node a level, and nothing is built.
-    pub(crate) fn run_count_appending(&self, start: &Address) -> usize {
-        let joins = self.iter().next_back().is_some_and(|last| i_adjacent(last, start));
+    /// read, a node a level, and nothing is built. A read: the last run's
+    /// origin is compared with `start`'s leading components, so an origin
+    /// `origins` does not hold answers "not adjacent" and is not added.
+    pub(crate) fn run_count_appending(&self, origins: &Origins, start: &Address) -> usize {
+        let last = self.root.as_deref().and_then(|root| root.last_run());
+        let joins = last.is_some_and(|last| reaches(&last, start, origins));
         self.run_count().saturating_add(usize::from(!joins))
     }
 
@@ -689,7 +828,7 @@ impl RunList {
     /// read already resolved. A descent on the tree's width sums: it opens
     /// one node a level and reads the runs of one leaf, whatever the list
     /// holds left of `ord`.
-    pub(crate) fn locate(&self, ord: &Nat) -> Option<(&Run, Nat)> {
+    pub(crate) fn locate(&self, ord: &Nat) -> Option<(Lent<'_>, Nat)> {
         self.locate_counted(ord, &mut |_| {})
     }
 
@@ -697,7 +836,7 @@ impl RunList {
     ///
     /// `steps` is charged one for every node opened and one for every run
     /// read: at most `height + 1` nodes and 16 runs.
-    fn locate_counted(&self, ord: &Nat, steps: &mut impl FnMut(u64)) -> Option<(&Run, Nat)> {
+    fn locate_counted(&self, ord: &Nat, steps: &mut impl FnMut(u64)) -> Option<(Lent<'_>, Nat)> {
         if ord.is_zero() {
             return None; // ordinal 0 lies before every run
         }
@@ -706,10 +845,12 @@ impl RunList {
 
     /// Returns `M(d)(p)` for this subspace: the I-address at ordinal `ord`.
     ///
-    /// It answers `None` when `ord` is unarranged (§2 point).
-    pub(crate) fn point(&self, ord: &Nat) -> Option<Address> {
+    /// It answers `None` when `ord` is unarranged (§2 point). The address
+    /// is built from the located run's origin and its ordinal moved on by
+    /// the offset.
+    pub(crate) fn point(&self, origins: &Origins, ord: &Nat) -> Option<Address> {
         let (run, off) = self.locate(ord)?;
-        Some(run.addr_at(&off))
+        Some(run.addr_at(&off, origins))
     }
 
     /// Returns whether this list holds `a`, inside some run's I-extent (§8).
@@ -720,8 +861,34 @@ impl RunList {
     /// being contiguous I-extents rather than enumerated addresses. CL-UNIQ
     /// asks this of a document's link list. The tree is ordered by V and
     /// says nothing of I, so this reads every run until one holds `a`.
-    pub(crate) fn holds(&self, a: &Address) -> bool {
-        self.iter().any(|r| r.iextent().contains(a.tumbler()))
+    ///
+    /// **A full element position is compared by word.** Its origin is
+    /// looked up once: a run holds it exactly where the run's origin is
+    /// its own and its ordinal lies in the run's, so a place is two word
+    /// comparisons, and an origin `origins` does not hold is held by no
+    /// run of a list of its state — the lookup adds nothing. An address of
+    /// any other shape is asked of each run's I-extent, in the tumbler
+    /// order, as it lies there.
+    pub(crate) fn holds(&self, origins: &Origins, a: &Address) -> bool {
+        if !Run::admits_start(a) {
+            return self.iter(origins).any(|run| run.iextent().contains(a.tumbler()));
+        }
+        let ord = ordinal(a.tumbler());
+        let Some(origin) = origins.handle_of(a.leading()) else {
+            return false;
+        };
+        let word = u64::try_from(ord).ok();
+        let Some(root) = self.root.as_deref() else {
+            return false;
+        };
+        let mut walk = Walk::from_first(root, &mut |_| {});
+        std::iter::from_fn(|| walk.next(&mut |_| {})).any(|run| match run {
+            Lent::Place(place) => place.origin() == origin && word.is_some_and(|at| place.ord() <= at && at < place.reach()),
+            Lent::Whole(run) => {
+                let first = ordinal(run.i_start.tumbler());
+                run.i_start.leading() == a.leading() && first <= ord && *ord < first + &run.width
+            }
+        })
     }
 
     /// Returns whether this list holds every address of `run`.
@@ -733,8 +900,8 @@ impl RunList {
     /// must judge, and asks it of each run the gate judges (`admit`, in
     /// `ops/publish.rs`).
     #[cfg(test)]
-    fn covers(&self, run: &Run) -> bool {
-        RunUnion::of(self.iter()).covers(run)
+    fn covers(&self, origins: &Origins, run: &Run) -> bool {
+        RunUnion::of(self.iter(origins)).covers(run)
     }
 
     /// Returns the list with `new_runs` spliced in at `ord` (§1).
@@ -747,8 +914,9 @@ impl RunList {
     /// (ASN-0119 tile-by-placement note) — and `ord` past the append
     /// boundary `n + 1` places after everything. An interior `ord` cuts the
     /// run it falls in, `Run(a, w) → Run(a, kept), Run(a ⊕ kept, w − kept)`.
-    /// Takes the runs by value, as `Vec::extend` does: the placing fold
-    /// hands over clones of the record it borrows.
+    /// Takes the runs by value, as `Vec::extend` does, each in the form
+    /// the list holds it: the placing fold hands over what
+    /// `Origins::placing` made of the record it borrows.
     ///
     /// **What it makes anew.** The nodes on the path to the boundary and
     /// the leaves the placed runs fill; every other node of the receiver is
@@ -757,8 +925,8 @@ impl RunList {
     /// are tested as they are made, and a run that joins one across a leaf's
     /// edge is merged into it there.
     #[must_use = "splice_in returns the new run-list; it does not modify the receiver"]
-    pub(crate) fn splice_in(&self, ord: &Nat, new_runs: impl IntoIterator<Item = Run>) -> RunList {
-        self.splice_in_counted(ord, new_runs, &mut |_| {})
+    pub(crate) fn splice_in(&self, origins: &Origins, ord: &Nat, new_runs: impl IntoIterator<Item = Held>) -> RunList {
+        self.splice_in_counted(origins, ord, new_runs, &mut |_| {})
     }
 
     /// Returns [`splice_in`](RunList::splice_in), its walk counted.
@@ -767,9 +935,9 @@ impl RunList {
     /// opened leaf read and one for every run placed: at most
     /// `2 · c + #runs placed`, `c` as [`spliced`](RunList::spliced) states
     /// it, whatever the list holds.
-    fn splice_in_counted(&self, ord: &Nat, new_runs: impl IntoIterator<Item = Run>, steps: &mut impl FnMut(u64)) -> RunList {
+    fn splice_in_counted(&self, origins: &Origins, ord: &Nat, new_runs: impl IntoIterator<Item = Held>, steps: &mut impl FnMut(u64)) -> RunList {
         let at = offset_before(ord);
-        let mut out = Builder::new();
+        let mut out = Builder::new(origins);
         if let Some(root) = &self.root {
             out.keep(root, &Nat::zero(), Some(&at), steps);
         }
@@ -792,8 +960,8 @@ impl RunList {
     /// placed after its last. Coalesces with the last run when I-adjacent, as
     /// any splice does.
     #[must_use = "append returns the new run-list; it does not modify the receiver"]
-    pub(crate) fn append(&self, run: Run) -> RunList {
-        self.append_counted(run, &mut |_| {})
+    pub(crate) fn append(&self, origins: &Origins, run: Held) -> RunList {
+        self.append_counted(origins, run, &mut |_| {})
     }
 
     /// Returns [`append`](RunList::append), its walk counted.
@@ -801,8 +969,8 @@ impl RunList {
     /// `steps` is charged as [`splice_in_counted`](RunList::splice_in_counted)
     /// charges, within the same bound: the nodes of the right spine the
     /// run's leaf is made beside, and that leaf's runs.
-    fn append_counted(&self, run: Run, steps: &mut impl FnMut(u64)) -> RunList {
-        let mut out = Builder::new();
+    fn append_counted(&self, origins: &Origins, run: Held, steps: &mut impl FnMut(u64)) -> RunList {
+        let mut out = Builder::new(origins);
         if let Some(root) = &self.root {
             out.keep(root, &Nat::zero(), None, steps);
         }
@@ -824,8 +992,8 @@ impl RunList {
     /// the gap against the run kept after — is tested, and the two merge
     /// where they are I-adjacent, across a leaf's edge as inside a leaf.
     #[must_use = "remove_range returns the new run-list; it does not modify the receiver"]
-    pub(crate) fn remove_range(&self, from: &Nat, width: &Nat) -> RunList {
-        self.remove_range_counted(from, width, &mut |_| {})
+    pub(crate) fn remove_range(&self, origins: &Origins, from: &Nat, width: &Nat) -> RunList {
+        self.remove_range_counted(origins, from, width, &mut |_| {})
     }
 
     /// Returns [`remove_range`](RunList::remove_range), its walk counted.
@@ -834,12 +1002,12 @@ impl RunList {
     /// an opened leaf read: at most `2 · c`, `c` as
     /// [`spliced`](RunList::spliced) states it, whatever the list and the
     /// removed range hold.
-    fn remove_range_counted(&self, from: &Nat, width: &Nat, steps: &mut impl FnMut(u64)) -> RunList {
+    fn remove_range_counted(&self, origins: &Origins, from: &Nat, width: &Nat, steps: &mut impl FnMut(u64)) -> RunList {
         let Some(root) = &self.root else {
             return RunList::default();
         };
         let first = offset_before(from);
-        let mut out = Builder::new();
+        let mut out = Builder::new(origins);
         out.keep(root, &Nat::zero(), Some(&first), steps);
         out.keep(root, &(first + width), None, steps);
         RunList { root: out.finish(steps) }
@@ -848,7 +1016,8 @@ impl RunList {
     /// Returns the list with every change of `changes` made (§1).
     ///
     /// Each change removes its `width` positions from its `at` on and places
-    /// its `runs` where they stood ([`Splice`]). The changes name ordinals of
+    /// its runs where they stood ([`PlacedSplice`], a [`Splice`] with its runs
+    /// placed in the state's table). The changes name ordinals of
     /// this list as it stands, so the answer is what
     /// [`remove_range`](RunList::remove_range) and
     /// [`splice_in`](RunList::splice_in) leave when each change is made by
@@ -903,27 +1072,27 @@ impl RunList {
     /// removal ended, one whose site lies past the list is made at its end,
     /// and a removal running past the end removes what is there.
     #[must_use = "spliced returns the new run-list; it does not modify the receiver"]
-    pub(crate) fn spliced(&self, changes: &[Splice], steps: &mut impl FnMut(u64)) -> RunList {
+    pub(crate) fn spliced(&self, origins: &Origins, changes: &[PlacedSplice<'_>], steps: &mut impl FnMut(u64)) -> RunList {
         if changes.is_empty() {
             return self.clone();
         }
-        let mut out = Builder::new();
+        let mut out = Builder::new(origins);
         // The offset of the first position of the list no change has
         // passed: what stands from here on is still to keep or remove.
         let mut passed = Nat::zero();
         for change in changes {
             steps(1);
-            let site = offset_before(&change.at);
+            let site = offset_before(change.at);
             if site > passed {
                 if let Some(root) = &self.root {
                     out.keep(root, &passed, Some(&site), steps);
                 }
                 passed = site;
             }
-            for run in &change.runs {
+            for run in change.placed {
                 out.place(run.clone(), steps);
             }
-            passed += &change.width;
+            passed += change.width;
         }
         if let Some(root) = &self.root {
             out.keep(root, &passed, None, steps);
@@ -966,8 +1135,18 @@ impl RunList {
     /// or past the reach of the site before it. Outside it the check is
     /// total all the same: a site the cursor has passed is answered not
     /// held, whatever the list arranges there.
+    ///
+    /// **A place is compared by word.** Each run asked is a caller's whole
+    /// [`Run`]; its origin is looked up in `origins` once — a lookup that
+    /// adds nothing and charges no step, and none where the run before it
+    /// named the same origin — and a stretch of it stands at a place of the
+    /// list exactly where the two name one handle and one ordinal. An
+    /// origin the table does not hold is one no place of the list names,
+    /// so its run is not held; against a run the list holds whole, the two
+    /// origins are compared as components.
     pub(crate) fn arranges_each<'r, S>(
         &self,
+        origins: &Origins,
         sites: impl IntoIterator<Item = (&'r Nat, S)>,
         steps: &mut impl FnMut(u64),
     ) -> Vec<bool>
@@ -976,6 +1155,9 @@ impl RunList {
     {
         let mut cursor = Cursor { root: self.root.as_deref(), hand: None, walk: None };
         let mut held = Vec::new();
+        // The origin the last run asked named, and its handle where the
+        // table holds it.
+        let mut last: Option<(&'r [Nat], Option<place::Handle>)> = None;
         for (at, asked) in sites {
             steps(1);
             // The next position of the site still to compare.
@@ -985,6 +1167,16 @@ impl RunList {
             'site: for piece in asked {
                 steps(1);
                 any = true;
+                let origin = piece.i_start.leading();
+                let handle = match last {
+                    Some((named, handle)) if named == origin => handle,
+                    _ => {
+                        let handle = origins.handle_of(origin);
+                        last = Some((origin, handle));
+                        handle
+                    }
+                };
+                let first = ordinal(piece.i_start.tumbler());
                 // How many of the piece's positions are compared already.
                 let mut done = Nat::zero();
                 while done < piece.width {
@@ -992,11 +1184,15 @@ impl RunList {
                         same = false;
                         break 'site;
                     };
-                    if run.addr_at(&offset) != piece.addr_at(&done) {
+                    let one_origin = match run {
+                        Lent::Place(place) => handle == Some(place.origin()),
+                        Lent::Whole(whole) => whole.i_start.leading() == origin,
+                    };
+                    if !one_origin || &offset + &*run.ord() != first + &done {
                         same = false;
                         break 'site;
                     }
-                    let stretch = std::cmp::min(&run.width - &offset, &piece.width - &done);
+                    let stretch = std::cmp::min(run.width() - &offset, &piece.width - &done);
                     here += &stretch;
                     done += stretch;
                 }
@@ -1041,8 +1237,8 @@ impl RunList {
     /// of this method, a corrupt cut vector being something the replay path
     /// must tile rather than stop on.
     #[must_use = "reorder returns the new run-list; it does not modify the receiver"]
-    pub(crate) fn reorder(&self, cut_ordinals: &[Nat]) -> RunList {
-        self.reorder_counted(cut_ordinals, &mut |_| {})
+    pub(crate) fn reorder(&self, origins: &Origins, cut_ordinals: &[Nat]) -> RunList {
+        self.reorder_counted(origins, cut_ordinals, &mut |_| {})
     }
 
     /// Returns [`reorder`](RunList::reorder), its walk counted.
@@ -1051,7 +1247,7 @@ impl RunList {
     /// one for every run of an opened leaf read: at most `(#cuts + 1) · c`,
     /// `c` as [`spliced`](RunList::spliced) states it, whatever the list
     /// holds.
-    fn reorder_counted(&self, cut_ordinals: &[Nat], steps: &mut impl FnMut(u64)) -> RunList {
+    fn reorder_counted(&self, origins: &Origins, cut_ordinals: &[Nat], steps: &mut impl FnMut(u64)) -> RunList {
         let (Some(root), Some((last, earlier))) = (&self.root, cut_ordinals.split_last()) else {
             return self.clone();
         };
@@ -1065,7 +1261,7 @@ impl RunList {
             at = std::cmp::min(offset_before(cut), at);
             cuts.push(at.clone());
         }
-        let mut out = Builder::new();
+        let mut out = Builder::new(origins);
         // What lies left of the first cut.
         out.keep(root, &Nat::zero(), cuts.last(), steps);
         // The regions between the cuts, from the last pair down.
@@ -1113,18 +1309,20 @@ impl RunList {
     /// cannot underflow. A run the range keeps whole is cloned rather than
     /// rebuilt: no shift and no validation for a run the clip does not
     /// touch, which is every interior run of a wide range and every run but
-    /// the first of a suffix.
+    /// the first of a suffix. A run the list holds as a place is built as
+    /// it is pulled: its start from its origin, read by `origins`, and its
+    /// ordinal, one allocation a run either way.
     ///
     /// # Panics
     ///
     /// Panics where the precondition is broken with `to < from` and a run
     /// spans both: `past − first` underflows.
-    fn clipped_runs<'l, F: FnMut(u64) + 'l>(&'l self, from: Nat, to: Option<Nat>, steps: F) -> impl Iterator<Item = Run> + 'l {
+    fn clipped_runs<'l, F: FnMut(u64) + 'l>(&'l self, origins: &'l Origins, from: Nat, to: Option<Nat>, steps: F) -> impl Iterator<Item = Run> + 'l {
         let state = match self.root.as_deref() {
             Some(root) => Clip::Unopened(root),
             None => Clip::Done,
         };
-        Clipped { state, from, to, steps }
+        Clipped { origins, state, from, to, steps }
     }
 
     /// Returns the I-runs covering ordinals `[ord, ord + count)`.
@@ -1141,13 +1339,13 @@ impl RunList {
     /// The upper clip needs no `total_width`: no run reaches past `total + 1`,
     /// so clipping each run at the range's end already drops everything
     /// beyond the arrangement.
-    pub(crate) fn iter_resolve_range(&self, ord: &Nat, count: &Nat) -> impl Iterator<Item = Run> + '_ {
-        self.iter_resolve_range_counted(ord, count, |_| {})
+    pub(crate) fn iter_resolve_range<'l>(&'l self, origins: &'l Origins, ord: &Nat, count: &Nat) -> impl Iterator<Item = Run> + 'l {
+        self.iter_resolve_range_counted(origins, ord, count, |_| {})
     }
 
     /// Returns [`iter_resolve_range`](RunList::iter_resolve_range), its
     /// walk counted as the clip counts it.
-    fn iter_resolve_range_counted<'l, F: FnMut(u64) + 'l>(&'l self, ord: &Nat, count: &Nat, steps: F) -> impl Iterator<Item = Run> + 'l {
+    fn iter_resolve_range_counted<'l, F: FnMut(u64) + 'l>(&'l self, origins: &'l Origins, ord: &Nat, count: &Nat, steps: F) -> impl Iterator<Item = Run> + 'l {
         let lo = std::cmp::max(ord.clone(), Nat::one());
         let hi_excl = ord + count;
         // An empty range names no position, and it is excluded here rather
@@ -1155,7 +1353,7 @@ impl RunList {
         // otherwise clip to `past − first = hi_excl − lo`, which underflows
         // where `hi_excl < lo` and is a zero-width run where the two are equal.
         (lo < hi_excl)
-            .then(|| self.clipped_runs(lo - Nat::one(), Some(hi_excl - Nat::one()), steps))
+            .then(|| self.clipped_runs(origins, lo - Nat::one(), Some(hi_excl - Nat::one()), steps))
             .into_iter()
             .flatten()
     }
@@ -1175,8 +1373,8 @@ impl RunList {
     /// so nothing walks a base's tail — and it stands for this module's
     /// tests, which hold the unbounded clip to the bounded one.
     #[cfg(test)]
-    pub(crate) fn iter_resolve_from(&self, ord: &Nat) -> impl Iterator<Item = Run> + '_ {
-        self.clipped_runs(offset_before(ord), None, |_| {})
+    pub(crate) fn iter_resolve_from<'l>(&'l self, origins: &'l Origins, ord: &Nat) -> impl Iterator<Item = Run> + 'l {
+        self.clipped_runs(origins, offset_before(ord), None, |_| {})
     }
 
     /// Returns the mapping blocks in V-order (§1's `iter_runs`).
@@ -1184,26 +1382,19 @@ impl RunList {
     /// It is [`blocks_of`] over the list's own runs, each stored run at its
     /// implicit V-start: a walk of every run, which `project` asks rather
     /// than summing widths for itself.
-    pub(crate) fn iter_blocks(&self) -> impl Iterator<Item = Block<'_>> + '_ {
-        blocks_of(self.iter())
+    pub(crate) fn iter_blocks<'l>(&'l self, origins: &'l Origins) -> impl Iterator<Item = Block<'l>> + 'l {
+        blocks_of(self.iter(origins))
     }
 
     /// Returns the canonical run decomposition, lent (maximally merged — M12).
     ///
-    /// It is V-ordered: the runs alone, borrowed from the tree's leaves
-    /// rather than cloned out of them. [`iter_blocks`](RunList::iter_blocks)
-    /// is the form that also reports each run's implicit V-start — the
-    /// blocks.
-    pub(crate) fn iter(&self) -> Runs<'_> {
-        Runs { root: self.root.as_deref(), left: self.run_count(), front: None, back: None }
-    }
-
-    /// Returns the same decomposition collected.
-    ///
-    /// It is for this module's tests to compare against a literal sequence.
-    #[cfg(test)]
-    fn runs(&self) -> Vec<Run> {
-        self.iter().cloned().collect()
+    /// It is V-ordered: the runs alone, each a view read off the leaf that
+    /// holds it beside `origins`, the table its origin is named in — never
+    /// a run built or cloned out of the tree.
+    /// [`iter_blocks`](RunList::iter_blocks) is the form that also reports
+    /// each run's implicit V-start — the blocks.
+    pub(crate) fn iter<'l>(&'l self, origins: &'l Origins) -> Runs<'l> {
+        Runs { origins, root: self.root.as_deref(), left: self.run_count(), front: None, back: None }
     }
 
     /// Returns the I-image as a SpanSet: `⋃ r.iextent()`.
@@ -1211,8 +1402,8 @@ impl RunList {
     /// It is a union (concatenation) only, total, not normalized, possibly
     /// mixed-length across transcluded origins (§2). M5-internal consumers
     /// apply the level-class discipline.
-    pub(crate) fn image(&self) -> SpanSet {
-        self.iter().map(Run::iextent).collect()
+    pub(crate) fn image(&self, origins: &Origins) -> SpanSet {
+        self.iter(origins).map(|run| run.iextent()).collect()
     }
 }
 
@@ -1230,19 +1421,29 @@ impl RunList {
     /// at most; the tree keeps the bounds a fold's tree keeps. It is how a
     /// suite stands a list at the list cap, where placing a run at a time
     /// would cost the runs.
-    pub(crate) fn sharing(count: usize, runs: &[Run; 16]) -> RunList {
+    ///
+    /// **It adds no origin.** Each run is judged by a lookup in `origins`,
+    /// the table of the state the list is to be held by (`Held::of`): a
+    /// run whose origin the table holds is a place, as a fold would hold
+    /// it, and one whose origin it does not hold stands whole. So a suite
+    /// first folds a placement of each origin `runs` name, and hands the
+    /// table that fold left.
+    pub(crate) fn sharing(count: usize, runs: &[Run; 16], origins: &Origins) -> RunList {
         use std::collections::HashMap;
-        fn node(height: usize, count: usize, runs: &[Run; 16], made: &mut HashMap<(usize, usize), Arc<Node>>) -> Arc<Node> {
+        fn leaf(count: usize, runs: &[Run; 16], origins: &Origins) -> Arc<Node> {
+            Node::leaf(runs[..count].iter().map(|run| Held::of(run.clone(), origins)).collect(), origins)
+        }
+        fn node(height: usize, count: usize, runs: &[Run; 16], origins: &Origins, made: &mut HashMap<(usize, usize), Arc<Node>>) -> Arc<Node> {
             if let Some(made) = made.get(&(height, count)) {
                 return Arc::clone(made);
             }
             let built = if height == 0 {
-                Node::leaf(runs[..count].to_vec())
+                leaf(count, runs, origins)
             } else {
                 let most = tree::MAX.pow(height as u32);
                 let children = count.div_ceil(most).max(tree::MIN);
                 let (each, over) = (count / children, count % children);
-                Node::inner((0..children).map(|k| node(height - 1, each + usize::from(k < over), runs, made)).collect())
+                Node::inner((0..children).map(|k| node(height - 1, each + usize::from(k < over), runs, origins, made)).collect())
             };
             made.insert((height, count), Arc::clone(&built));
             built
@@ -1256,18 +1457,42 @@ impl RunList {
         }
         let mut made = HashMap::new();
         let root = if height == 0 {
-            Node::leaf(runs[..count].to_vec())
+            leaf(count, runs, origins)
         } else {
             // A root holds two children or more; every node beneath it
             // keeps the bounds of a node that is none.
             let most = tree::MAX.pow(height as u32);
             let children = count.div_ceil(most).max(2);
             let (each, over) = (count / children, count % children);
-            Node::inner((0..children).map(|k| node(height - 1, each + usize::from(k < over), runs, &mut made)).collect())
+            Node::inner((0..children).map(|k| node(height - 1, each + usize::from(k < over), runs, origins, &mut made)).collect())
         };
         let list = RunList { root: Some(root) };
         debug_assert_eq!(list.run_count(), count);
         list
+    }
+
+    /// Counts what the lists of `lists` hold between them, each node once:
+    /// the leaves of places and their places; the leaves of whole runs,
+    /// their runs and the bytes those runs are written in; and the inner
+    /// nodes and their children.
+    pub(crate) fn held_among(lists: &[&RunList]) -> [usize; 7] {
+        let mut held = std::collections::HashSet::new();
+        lists.iter().filter_map(|list| list.root.as_ref()).fold([0; 7], |sum, root| {
+            let more = tree::tests::counted(root, &mut held);
+            std::array::from_fn(|at| sum[at] + more[at])
+        })
+    }
+
+    /// Returns how many of the list's runs stand in a leaf of whole runs:
+    /// the runs it holds in its long form.
+    pub(crate) fn held_whole(&self) -> usize {
+        self.root.as_deref().map_or(0, tree::tests::whole_runs)
+    }
+
+    /// Returns this list with every leaf a leaf of whole runs, node for
+    /// node: one run sequence, in the form no builder gives runs that fit.
+    pub(crate) fn forced_whole(&self, origins: &Origins) -> RunList {
+        RunList { root: self.root.as_ref().map(|root| tree::tests::forced_whole(root, origins)) }
     }
 
     /// Returns what one kept stretch and the seam before it may open of
@@ -1282,8 +1507,8 @@ impl RunList {
     /// # Errors
     ///
     /// Says which invariant the first node to break one broke.
-    pub(crate) fn check(&self) -> Result<(), String> {
-        self.root.as_ref().map_or(Ok(()), |root| tree::tests::check(root))
+    pub(crate) fn check(&self, origins: &Origins) -> Result<(), String> {
+        self.root.as_ref().map_or(Ok(()), |root| tree::tests::check(root, origins))
     }
 
     /// Returns whether `self` and `other` are handles on one root.

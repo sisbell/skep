@@ -1,10 +1,10 @@
 //! M2-driven recovery: the slice survives checkpoint load and tail replay,
 //! byte for byte.
 
-use skep_address::{Address, Span};
+use skep_address::{Address, Nat, Span};
 use skep_arrangement::{
-    reading_surface, seat_link, Caller, Change, Deposit, DraftBase, Edit, HasM5, Marker, Placed,
-    SetMerge, Shot, VSpec, Vstream,
+    reading_surface, seat_link, Caller, Change, Deposit, DraftBase, Edit, HasM5, M5Rec, Marker,
+    Placed, Run, SetMerge, Shot, VSpec, Vstream,
 };
 use skep_kernel::Kernel;
 use skep_namespace::{HasM3, PrincipalId};
@@ -183,9 +183,45 @@ fn the_arrangement_survives_durable_recovery_by_checkpoint_and_replay() {
         .expect("post-recovery insert commits");
 }
 
+/// How many documents' content [`place_far_and_wide`] places runs of.
+const FAR_DOCUMENTS: u32 = 48;
+
+/// Stages the record of a placement no body stages, at the end of doc2's
+/// content: 144 runs of the content of [`FAR_DOCUMENTS`] documents, in an
+/// order that is not their addresses', and after them a run 2^70 positions
+/// wide — wider than a machine word.
+///
+/// No body places a run that wide, and no foreign crate builds an `M5Rec`,
+/// so the record is decoded from its bytes as the journal decodes one: a
+/// placement's variant, then its document, its ordinal and its runs. The
+/// fold takes any record's runs. The board then holds many origins, first
+/// placed in the order the record names them, a list whose last leaf holds
+/// a run no two words could, and a recorded span of that width.
+pub(crate) fn place_far_and_wide(k: &Kernel<World>) {
+    let far = |j: u32| a(&[1, 0, 1, 0, 2_000 + (j * 29) % FAR_DOCUMENTS, 0, 1, 1 + 5 * j]);
+    let mut runs: Vec<Run> = (0..144u32).map(|j| Run::new(far(j), n(2)).expect("a run")).collect();
+    runs.push(Run::new(a(&[1, 0, 1, 0, 3_000, 0, 1, 7]), Nat::from(1u8) << 70usize).expect("a run"));
+    let at = k.snapshot().world().m5().content_count(&doc2()) + n(1);
+    let bytes = bincode::serialize(&(0u32, doc2(), at, runs)).expect("the record's fields encode");
+    let record: M5Rec = bincode::deserialize(&bytes).expect("a placement's record decodes");
+    k.transact(&[], |stg| {
+        stg.push(record.into());
+        Ok::<(), ()>(())
+    })
+    .expect("the record commits");
+}
+
+/// How many origins the slice of `k`'s world writes: the count that leads
+/// its checkpoint form.
+fn origins_held(k: &Kernel<World>) -> u64 {
+    let bytes = bincode::serialize(k.snapshot().world().m5()).expect("the slice serializes");
+    u64::from_le_bytes(bytes[..8].try_into().expect("eight bytes"))
+}
+
 /// The first part of a board's life: a draft fragmented into 2,000 runs,
-/// two cross-owner forks of it a removal apart, and a pivot. Returns the
-/// later fork.
+/// runs of many documents and one wider than a machine word placed after
+/// them, two cross-owner forks of it a removal apart, and a pivot. Returns
+/// the later fork.
 fn fragment_and_fork(k: &Kernel<World>) -> Address {
     let vs = Vstream::new(k);
     vs.insert(P1, &doc1(), vp(1, 1), vec![val(b"a"), val(b"b"), val(b"c")], Deposit::Undeclared, now(k)).expect("insert commits");
@@ -193,6 +229,7 @@ fn fragment_and_fork(k: &Kernel<World>) -> Address {
     // neighbours are I-adjacent: 2,000 runs, a tree of several levels.
     let specs: Vec<VSpec> = (0..2_000u32).map(|i| VSpec { source: doc1(), span: vspan(1, 3 - i % 3, 1) }).collect();
     vs.copy(P1, &doc2(), vp(1, 1), &specs, now(k)).expect("the copy commits");
+    place_far_and_wide(k);
     vs.version(PrincipalId(2), &doc2(), Some(false)).expect("the first fork");
     vs.delete(P1, &doc2(), vp(1, 700), n(9), now(k)).expect("delete commits");
     let (fork, _) = vs.version(PrincipalId(2), &doc2(), Some(false)).expect("the second fork");
@@ -217,12 +254,15 @@ fn edit_on(k: &Kernel<World>, fork: &Address) {
 #[test]
 fn a_checkpoints_body_is_one_byte_string_after_an_open_and_after_a_replay() {
     // M2 names a checkpoint by the hash of its body. The slice writes its
-    // run-lists as the nodes they are held as, so the hash holds only if a
-    // list's nodes are the same however the board reached it: checkpointed,
-    // opened and checkpointed again with no record between; opened and
-    // written on, against a board that folded the whole with no checkpoint
-    // between; and replayed from genesis, against the board that folded
-    // live.
+    // run-lists as the nodes they are held as and each run as a place in
+    // its origins, so the hash holds only if a list's nodes, and the number
+    // each origin goes by, are the same however the board reached them:
+    // checkpointed, opened and checkpointed again with no record between;
+    // opened and written on, against a board that folded the whole with no
+    // checkpoint between; opened from a checkpoint with a tail of records
+    // replayed over it; and replayed from genesis, against the board that
+    // folded live. The board holds many origins, a run wider than a
+    // machine word in a leaf of its own form, and that run's span.
     let hash_at = |k: &Kernel<World>| {
         let at = k.checkpoint().expect("checkpoint");
         (at, k.checkpoint_header(at).expect("the checkpoint just written").body_hash)
@@ -233,6 +273,8 @@ fn a_checkpoints_body_is_one_byte_string_after_an_open_and_after_a_replay() {
         let k = Kernel::<World>::open(cfg_fsync(dir.path()), genesis()).expect("open");
         let fork = fragment_and_fork(&k);
         assert!(k.snapshot().world().m5().content_run_count(&doc2()) > 1_900, "the premise: a list of several levels");
+        assert!(origins_held(&k) > u64::from(FAR_DOCUMENTS), "the premise: many origins");
+        assert!(k.snapshot().world().m5().content_count(&doc2()) > Nat::from(u64::MAX), "the premise: a run wider than a machine word");
         (fork, hash_at(&k))
     };
     let whole = {
@@ -246,6 +288,23 @@ fn a_checkpoints_body_is_one_byte_string_after_an_open_and_after_a_replay() {
         // Opened from the later checkpoint, and again with nothing new.
         let k = Kernel::<World>::open(cfg_fsync(dir.path()), genesis()).expect("reopen");
         assert_eq!(hash_at(&k), whole, "the later checkpoint, opened and written again");
+    }
+    // A board checkpointed part way, written on and closed with no
+    // checkpoint after: its open decodes the checkpoint and replays the
+    // tail over it, the tail's new origins numbered on from the decoded
+    // ones.
+    let tail = tempdir().expect("tempdir");
+    {
+        let k = Kernel::<World>::open(cfg_fsync(tail.path()), genesis()).expect("open");
+        fragment_and_fork(&k);
+        let part_way = origins_held(&k);
+        assert_eq!(hash_at(&k), first);
+        edit_on(&k, &fork);
+        assert!(origins_held(&k) > part_way, "the premise: the tail places origins the checkpoint does not hold");
+    }
+    {
+        let k = Kernel::<World>::open(cfg_fsync(tail.path()), genesis()).expect("open from the checkpoint, the tail replayed");
+        assert_eq!(hash_at(&k), whole, "a tail replayed over a decoded checkpoint, against opened part way and written on");
     }
     // Another board folding the same life with no checkpoint between: its
     // lists were never decoded.

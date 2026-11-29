@@ -456,10 +456,28 @@ fn capped_world(doc1_runs: usize, doc2_runs: usize, member_runs: usize) -> Kerne
     let stretch = stage_stretch(&ContentStore::default(), pca(1), std::sync::Arc::from(vec![b'p'; 64])).expect("stored once");
     let content = ContentStore::default().apply_stretch(&stretch);
     let m3 = seeded_m3().apply_m3(Seq(0), &M3Rec::allocate(capped_member(), true));
-    let m5 = M5State::genesis()
-        .holding(&doc1(), RunList::sharing(doc1_runs, &spaced_runs(40)), RunList::default())
-        .holding(&doc2(), RunList::sharing(doc2_runs, &std::array::from_fn(|k| run(&pca(1 + 4 * k as u32), 3))), RunList::default())
-        .holding(&capped_member(), RunList::sharing(member_runs, &spaced_runs(42)), RunList::default());
+    // The three origins the lists' runs name, each placed once by a fold,
+    // into a document no cell judges: the lists are then stood beside the
+    // table that fold left, their runs places by a lookup, and no entry of
+    // doc1, doc2 or the member — an arranged-at position among them — is
+    // written by it.
+    let (doc2_runs_of, placed_in) = (std::array::from_fn(|k| run(&pca(1 + 4 * k as u32), 3)), a(&[1, 0, 1, 1, 0, 1]));
+    let seeded = M5State::genesis().apply_m5(
+        Seq(0),
+        &M5Rec::ContentPlace { doc: placed_in, at: n(1), runs: vec![spaced_runs(40)[0].clone(), doc2_runs_of[0].clone(), spaced_runs(42)[0].clone()] },
+    );
+    let shared = |count: usize, runs: &[Run; 16]| RunList::sharing(count, runs, &seeded.origins);
+    let m5 = seeded
+        .holding(&doc1(), shared(doc1_runs, &spaced_runs(40)), RunList::default())
+        .holding(&doc2(), shared(doc2_runs, &doc2_runs_of), RunList::default())
+        .holding(&capped_member(), shared(member_runs, &spaced_runs(42)), RunList::default());
+    // The seams added no origin and looked each run's up: the state holds
+    // the table the fold left, and every run of the three lists is a
+    // place in it, as a fold would hold it.
+    assert!(m5.origins.same_as(&seeded.origins) && m5.origins.len() == 3, "the seams add no origin");
+    for doc in [doc1(), doc2(), capped_member()] {
+        assert_eq!(m5.content_list(&doc).held_whole(), 0, "{doc}: every run a place");
+    }
     mem_kernel_of(super::set_arrangement::tests::LandWorld { m3, content, m5 })
 }
 
@@ -593,9 +611,12 @@ fn a_shot_and_a_seat_that_would_leave_a_list_past_the_cap_are_refused() {
     // THE SEAT. doc1's link list at the cap, its links a gap apart.
     let la = |ordinal: u32| a(&[1, 0, 1, 0, 1, 0, 2, ordinal]);
     let links: [Run; 16] = std::array::from_fn(|k| run(&la(1 + 3 * k as u32), 1));
-    let seated = |runs: usize| M5State::genesis().holding(&doc1(), RunList::default(), RunList::sharing(runs, &links));
+    // The links' origin placed once by a fold — a seat in a document no
+    // cell judges — so the list is stood beside a table that holds it.
+    let seeded = M5State::genesis().apply_m5(Seq(0), &M5Rec::LinkSeat { doc: a(&[1, 0, 1, 1, 0, 1]), link: la(1) });
+    let seated = |runs: usize| seeded.holding(&doc1(), RunList::default(), RunList::sharing(runs, &links, &seeded.origins));
     let full = seated(N);
-    let last = full.link_runs(&doc1()).next_back().expect("a last run").clone();
+    let last = full.link_runs(&doc1()).next_back().expect("a last run").to_run();
     let joining = a(&[1, 0, 1, 0, 1, 0, 2, 2 + (0..16).find(|k| links[*k] == last).expect("one of the sixteen") as u32 * 3]);
     assert_eq!(stage_seat_link(&full, &doc1(), &la(1_000)).err(), Some(SeatError::ListTooLong { doc: doc1(), runs: N + 1 }), "a link apart from the last run is a run of its own");
     assert!(stage_seat_link(&full, &doc1(), &joining).is_ok(), "a link that joins the list's last run leaves the list its length");

@@ -7,20 +7,24 @@
 //! this file's own accessors and calls nothing `reads.rs` or `shot.rs`
 //! defines.
 
+use std::fmt;
 use std::sync::LazyLock;
 
 use num_traits::One;
-use serde::de::Error as _;
+use serde::de::{Error as _, SeqAccess, Visitor};
+use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use skep_address::{content_subspace, link_subspace, Address, Nat};
 use skep_kernel::Seq;
 
 use crate::chain::is_birth_version;
 use crate::decode::entry_by_entry;
-use crate::provenance::{Provenance, Rooted, RootedShadow};
+use crate::provenance::{InWhole, Provenance, ProvenanceShadow, Rooted, RootedShadow};
 use crate::run::{held_as_built, Run};
-use crate::run_list::table::{Decoded, Keyed, Root, Writer};
-use crate::run_list::{RunList, Splice};
+use crate::run_list::origins::{Origins, Section};
+use crate::run_list::place::Held;
+use crate::run_list::table::{Decoded, Keyed, Root, Within, Writer};
+use crate::run_list::{InOrder, PlacedSplice, RunList, RunsRead, Splice};
 
 /// Decodes a count holding what a built one of its value holds.
 ///
@@ -64,14 +68,34 @@ fn counts<'de, D: Deserializer<'de>>(deserializer: D) -> Result<im::OrdMap<Addre
 /// [`M5State::content_list`]/[`M5State::link_list`], and only the fold
 /// replaces one.
 ///
-/// Its serde form here is its two lists, each as its runs in V-order: what
-/// a rendering of the slice by its run sequences writes for a document
-/// ([`M5State::as_run_sequences`]). A checkpoint writes [`ArrangementRoots`]
-/// in its place.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// It has no written form of its own, a list being read beside its
+/// state's table: a rendering of the slice by its run sequences writes a
+/// document as its two lists, each its runs in V-order ([`Lists`], through
+/// [`M5State::as_run_sequences`]), and a checkpoint writes
+/// [`ArrangementRoots`] in its place. Its equality is its two lists'
+/// (`RunList::same_runs`), asked by the slice with both states' tables.
+#[derive(Clone, Default)]
 pub(crate) struct DocArrangement {
     content: RunList,
     link: RunList,
+}
+
+/// One document's arrangement as a rendering by run sequences writes it:
+/// its two lists, each as its runs in V-order.
+#[derive(Debug, Serialize)]
+#[serde(rename = "DocArrangement")]
+struct Lists<'l> {
+    content: InOrder<'l>,
+    link: InOrder<'l>,
+}
+
+/// [`Lists`]' shadow: a document's two run sequences as read, not yet
+/// placed in a state's table.
+#[derive(Clone, Deserialize)]
+#[serde(rename = "DocArrangement")]
+struct ListsRead {
+    content: RunsRead,
+    link: RunsRead,
 }
 
 /// One document's arrangement as a checkpoint writes it: each of its two
@@ -84,6 +108,12 @@ struct ArrangementRoots {
 }
 
 impl DocArrangement {
+    /// Returns the document's two lists beside `origins`, the table they
+    /// are read by: each as its runs in V-order, to write or to print.
+    fn lists<'l>(&'l self, origins: &'l Origins) -> Lists<'l> {
+        Lists { content: self.content.in_order(origins), link: self.link.in_order(origins) }
+    }
+
     /// Returns the run-list `subspace` selects; `None` when it names neither.
     ///
     /// `s_C` and `s_L` (M1's numerals) are the only two that exist. Every
@@ -486,7 +516,7 @@ static EMPTY_ARRANGEMENT: LazyLock<DocArrangement> = LazyLock::new(DocArrangemen
 /// prescribes; and an `Address` re-validates on the way in (M1's `try_from`
 /// shadow), so a key that is not T4-valid is a decode failure M2 reports as
 /// corruption rather than a value some later read has to assert about.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default)]
 pub struct M5State {
     // Private but for `provenance`, which the reads R answers reach, and
     // `fork_sources`, `draft_bases` and `source_copied` (below): only this
@@ -496,6 +526,20 @@ pub struct M5State {
     // fold").
     // The slice's serde forms are written out below the type (`TableForm`,
     // `RunSequences`), each field under the rule stated here.
+    //
+    // The origins the slice's runs name, each once, by handle
+    // (`run_list::origins`): what every list of `arrangements` and every
+    // recorded span and named list of `provenance` is read by. A
+    // persistent value, as every field here is, and added to by the four
+    // placing arms of the fold alone, in the order their records place
+    // runs — so a state made from another shares the table, a state whose
+    // record placed no new origin holds the very table it was made from,
+    // and a handle's number is a function of the records folded. It leads
+    // the checkpoint form, as it stands. No default in that form: a body
+    // written without it meets its origins where another field stood and
+    // fails to decode. Equality and `Debug` are of what the slice holds
+    // and never of this numbering (below the type).
+    pub(crate) origins: Origins,
     arrangements: im::OrdMap<Address, DocArrangement>,
     pub(crate) provenance: Provenance,
     birth_extents: im::OrdMap<Address, Nat>,
@@ -531,7 +575,71 @@ pub struct M5State {
     pub(crate) source_copied: im::OrdMap<Address, Nat>,
 }
 
-/// The slice as a checkpoint writes it: one node table, then the fields.
+/// The slice's equality: what it arranges and records, never how.
+///
+/// Two slices are equal where every document has the same two run
+/// sequences, R records the same spans and names the same lists, and the
+/// six maps beside them are equal. It is blind to the shape of each list's
+/// tree and to the numbering of each slice's origins: a state a fold built
+/// and the same state read back from its rendering by run sequences, whose
+/// origins are numbered in the order that reading met them, are equal, as
+/// two states either side of a record that changed nothing are. The
+/// origins themselves are no part of it. Where two slices hold one
+/// arrangement map, or one list, by identity, nothing beneath is read; a
+/// list is otherwise compared run by run through each slice's own origins
+/// (`RunList::same_runs`), as the two places stand where the slices share
+/// one table.
+impl PartialEq for M5State {
+    fn eq(&self, other: &M5State) -> bool {
+        self.birth_extents == other.birth_extents
+            && self.shot_terms == other.shot_terms
+            && self.fork_sources == other.fork_sources
+            && self.arranged_at == other.arranged_at
+            && self.draft_bases == other.draft_bases
+            && self.source_copied == other.source_copied
+            && self.same_arrangements(other)
+            && self.provenance.same(&self.origins, &other.provenance, &other.origins)
+    }
+}
+
+impl Eq for M5State {}
+
+/// Formats what the slice holds: every list as its runs, every recorded
+/// span whole, the six maps as they stand.
+///
+/// A function of the slice's value, as its equality is: the origins'
+/// numbering is not printed, and two equal slices print alike.
+impl fmt::Debug for M5State {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        struct Arrangements<'l>(&'l M5State);
+        impl fmt::Debug for Arrangements<'_> {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.debug_map().entries(self.0.arrangements.iter().map(|(doc, arrangement)| (doc, arrangement.lists(&self.0.origins)))).finish()
+            }
+        }
+        f.debug_struct("M5State")
+            .field("arrangements", &Arrangements(self))
+            .field("provenance", &self.provenance.in_whole(&self.origins))
+            .field("birth_extents", &self.birth_extents)
+            .field("shot_terms", &self.shot_terms)
+            .field("fork_sources", &self.fork_sources)
+            .field("arranged_at", &self.arranged_at)
+            .field("draft_bases", &self.draft_bases)
+            .field("source_copied", &self.source_copied)
+            .finish()
+    }
+}
+
+/// The slice as a checkpoint writes it: its origins, one node table, then
+/// the fields.
+///
+/// `origins` leads: the table of origins as it stands
+/// ([`Section`]), each origin once, in handle order — the order the fold
+/// minted them in, so nothing is numbered or walked to write it. Every
+/// place written after it, in a leaf's row or among R's recorded spans,
+/// carries the handle it holds in memory. Leading, so a body written
+/// before the slice held origins meets them where its node table began
+/// and fails to decode.
 ///
 /// `nodes` is the table ([`Writer`]): every run-list the slice holds — both
 /// lists of every document, and every list R names for a snapshot — as a
@@ -544,8 +652,9 @@ pub struct M5State {
 /// **The roots are taken in the order the fields name them**: each
 /// document's content list and then its link list, the documents in address
 /// order, and then R's named lists in address order. That order, the
-/// table's own rule for a node's place and the tree's shape — which follows
-/// the fold's records alone — are everything the bytes are a function of,
+/// table's own rule for a node's place, the tree's shape and the origins'
+/// handles — which follow the fold's records alone — are everything the
+/// bytes are a function of,
 /// which is what M2's canonical-body obligation asks of this slice. R's
 /// named lists are roots in their own right: a named list outlives its
 /// source's next edit, reached from R alone, so a walk from the
@@ -557,6 +666,7 @@ pub struct M5State {
 #[derive(Serialize)]
 #[serde(rename = "M5State")]
 struct TableForm<'w, 'l> {
+    origins: Section<'l>,
     nodes: &'w Writer<'l>,
     arrangements: Keyed<'l, Address, DocArrangement, ArrangementRoots>,
     provenance: Rooted<'l>,
@@ -568,34 +678,42 @@ struct TableForm<'w, 'l> {
     source_copied: &'l im::OrdMap<Address, Nat>,
 }
 
-/// The slice as the checkpoint's decode door reads it: [`TableForm`]'s
-/// shadow.
-///
-/// The table is read first, a node at a time ([`Decoded`]), and each map
-/// entry by entry (`decode`), never through `im`'s own visitor, which
-/// reserves room for the count a checkpoint body declares; R's two maps
-/// decode the same way behind their own shadow. No field carries a default:
-/// a body written without one fails to decode and hands the open to the
-/// journal.
-#[derive(Deserialize)]
-#[serde(rename = "M5State")]
-struct TableShadow {
-    nodes: Decoded,
-    #[serde(deserialize_with = "entry_by_entry")]
-    arrangements: im::OrdMap<Address, ArrangementRoots>,
-    provenance: RootedShadow,
-    #[serde(deserialize_with = "counts")]
-    birth_extents: im::OrdMap<Address, Nat>,
-    #[serde(deserialize_with = "entry_by_entry")]
-    shot_terms: im::OrdMap<Address, ShotTerms>,
-    #[serde(deserialize_with = "entry_by_entry")]
-    fork_sources: im::OrdMap<Address, Address>,
-    #[serde(deserialize_with = "entry_by_entry")]
-    arranged_at: im::OrdMap<Address, Seq>,
-    #[serde(deserialize_with = "entry_by_entry")]
-    draft_bases: im::OrdMap<Address, DraftBase>,
-    #[serde(deserialize_with = "counts")]
-    source_copied: im::OrdMap<Address, Nat>,
+/// The names of [`TableForm`]'s fields, in the order it writes them.
+const TABLE_FIELDS: &[&str] = &[
+    "origins",
+    "nodes",
+    "arrangements",
+    "provenance",
+    "birth_extents",
+    "shot_terms",
+    "fork_sources",
+    "arranged_at",
+    "draft_bases",
+    "source_copied",
+];
+
+/// A map read through the slice's door for maps, an entry at a time
+/// (`decode`): what a field of the checkpoint form decodes as where it is
+/// read in order, with no field attribute to name the door.
+struct ByEntry<K, V>(im::OrdMap<K, V>);
+
+impl<'de, K, V> Deserialize<'de> for ByEntry<K, V>
+where
+    K: Deserialize<'de> + Ord + Clone,
+    V: Deserialize<'de> + Clone,
+{
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<ByEntry<K, V>, D::Error> {
+        entry_by_entry(deserializer).map(ByEntry)
+    }
+}
+
+/// A map of counts read through [`counts`], as [`ByEntry`] reads a map.
+struct Counts(im::OrdMap<Address, Nat>);
+
+impl<'de> Deserialize<'de> for Counts {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Counts, D::Error> {
+        counts(deserializer).map(Counts)
+    }
 }
 
 /// Writes the slice in its checkpoint form (`TableForm`).
@@ -608,6 +726,7 @@ impl Serialize for M5State {
         });
         let provenance = self.provenance.rooted(&mut nodes);
         TableForm {
+            origins: self.origins.section(),
             nodes: &nodes,
             arrangements,
             provenance,
@@ -622,64 +741,94 @@ impl Serialize for M5State {
     }
 }
 
-/// Reads the slice from its checkpoint form (`TableShadow`).
+/// Reads the slice from its checkpoint form (`TableForm`'s).
 ///
-/// Every list is taken off the decoded table by its root, shared with every
-/// other list that names the same nodes, and the table is then held to the
-/// balance rule, which needs every root named first.
+/// The fields are read in the order written, each through its door. The
+/// origins come first, an origin at a time (`Origins`' own door). The node
+/// table is read beside them, a node at a time (`Within`), every place of
+/// every row held to them as it is read. Each map is read entry by entry
+/// (`decode`), never through `im`'s own visitor, which reserves room for
+/// the count a checkpoint body declares; R's two maps decode the same way
+/// behind their own shadow, and its recorded spans are then held to the
+/// origins as a row's places were. Every list is taken off the decoded
+/// table by its root, shared with every other list that names the same
+/// nodes, and the table is then held to the balance rule, which needs every
+/// root named first. No field carries a default: a body written without
+/// one fails to decode and hands the open to the journal.
+///
+/// The form is positional — a struct's fields in order, as M2's codec
+/// writes and reads one — and is read so.
 ///
 /// # Errors
 ///
-/// A field that does not decode, the table's own refusals (`table`'s
-/// `Refused`) and R's span-shape clause, each as the decoder's error, which
-/// M2 reads as a base that will not decode.
+/// A field that does not decode or is not there, the origins' and the
+/// table's own refusals (`table`'s `Refused`) and R's refusals of a
+/// recorded span, each as the decoder's error, which M2 reads as a base
+/// that will not decode.
 impl<'de> Deserialize<'de> for M5State {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<M5State, D::Error> {
-        let TableShadow {
-            mut nodes,
-            arrangements: rooted,
-            provenance,
-            birth_extents,
-            shot_terms,
-            fork_sources,
-            arranged_at,
-            draft_bases,
-            source_copied,
-        } = TableShadow::deserialize(deserializer)?;
-        let mut arrangements = im::OrdMap::new();
-        for (doc, roots) in rooted {
-            let content = nodes.list(roots.content).map_err(D::Error::custom)?;
-            let link = nodes.list(roots.link).map_err(D::Error::custom)?;
-            arrangements.insert(doc, DocArrangement { content, link });
+        struct Fields;
+
+        impl<'de> Visitor<'de> for Fields {
+            type Value = M5State;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("the arrangement slice's checkpoint form")
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut fields: A) -> Result<M5State, A::Error> {
+                let missing = |at: usize| A::Error::invalid_length(at, &"the arrangement slice's ten fields");
+                let origins: Origins = fields.next_element()?.ok_or_else(|| missing(0))?;
+                let mut nodes: Decoded = fields.next_element_seed(Within(&origins))?.ok_or_else(|| missing(1))?;
+                let ByEntry::<Address, ArrangementRoots>(rooted) = fields.next_element()?.ok_or_else(|| missing(2))?;
+                let provenance: RootedShadow = fields.next_element()?.ok_or_else(|| missing(3))?;
+                let Counts(birth_extents) = fields.next_element()?.ok_or_else(|| missing(4))?;
+                let ByEntry::<Address, ShotTerms>(shot_terms) = fields.next_element()?.ok_or_else(|| missing(5))?;
+                let ByEntry::<Address, Address>(fork_sources) = fields.next_element()?.ok_or_else(|| missing(6))?;
+                let ByEntry::<Address, Seq>(arranged_at) = fields.next_element()?.ok_or_else(|| missing(7))?;
+                let ByEntry::<Address, DraftBase>(draft_bases) = fields.next_element()?.ok_or_else(|| missing(8))?;
+                let Counts(source_copied) = fields.next_element()?.ok_or_else(|| missing(9))?;
+                let mut arrangements = im::OrdMap::new();
+                for (doc, roots) in rooted {
+                    let content = nodes.list(roots.content).map_err(A::Error::custom)?;
+                    let link = nodes.list(roots.link).map_err(A::Error::custom)?;
+                    arrangements.insert(doc, DocArrangement { content, link });
+                }
+                let provenance = provenance.resolved(&mut nodes, &origins)?;
+                nodes.balanced().map_err(A::Error::custom)?;
+                Ok(M5State {
+                    origins,
+                    arrangements,
+                    provenance,
+                    birth_extents,
+                    shot_terms,
+                    fork_sources,
+                    arranged_at,
+                    draft_bases,
+                    source_copied,
+                })
+            }
         }
-        let provenance = provenance.resolved(&mut nodes)?;
-        nodes.balanced().map_err(D::Error::custom)?;
-        Ok(M5State {
-            arrangements,
-            provenance,
-            birth_extents,
-            shot_terms,
-            fork_sources,
-            arranged_at,
-            draft_bases,
-            source_copied,
-        })
+
+        deserializer.deserialize_struct("M5State", TABLE_FIELDS, Fields)
     }
 }
 
 /// The slice with every run-list as its runs in V-order: what
 /// [`M5State::as_run_sequences`] writes.
 ///
-/// The slice's eight fields in their order, a document's arrangement its
-/// two run sequences and R's named lists a run sequence each. It is a
-/// function of the slice's run sequences alone — equal slices write equal
-/// forms whatever shapes their lists' trees have — where the checkpoint
-/// form writes those shapes.
+/// Every field of the slice but its origins, eight, in their order: a
+/// document's arrangement its two run sequences, R's recorded spans whole
+/// and its named lists a run sequence each. It is a function of the slice's run
+/// sequences alone — equal slices write equal forms whatever shapes their
+/// lists' trees have and however their origins are numbered — where the
+/// checkpoint form writes those shapes and those handles. It carries no
+/// handle and no origins: every run and every span in it is whole.
 #[derive(Serialize)]
 #[serde(rename = "M5State")]
 struct RunSequences<'l> {
-    arrangements: &'l im::OrdMap<Address, DocArrangement>,
-    provenance: &'l Provenance,
+    arrangements: Arranged<'l>,
+    provenance: InWhole<'l>,
     birth_extents: &'l im::OrdMap<Address, Nat>,
     shot_terms: &'l im::OrdMap<Address, ShotTerms>,
     fork_sources: &'l im::OrdMap<Address, Address>,
@@ -688,16 +837,31 @@ struct RunSequences<'l> {
     source_copied: &'l im::OrdMap<Address, Nat>,
 }
 
+/// The arrangement map as a rendering by run sequences writes it: each
+/// document beside its two run sequences, in address order.
+struct Arranged<'l>(&'l M5State);
+
+impl Serialize for Arranged<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(Some(self.0.arrangements.len()))?;
+        for (doc, arrangement) in &self.0.arrangements {
+            map.serialize_entry(doc, &arrangement.lists(&self.0.origins))?;
+        }
+        map.end()
+    }
+}
+
 /// [`RunSequences`]' shadow: what [`M5State::from_run_sequences`] reads.
 ///
-/// Each map decodes entry by entry and each list run by run, through the
-/// run-list's own door, which merges what it reads.
+/// Each map decodes entry by entry and each list run by run, every run
+/// whole and through `Run`'s own door; nothing is placed in a table until
+/// the whole form is read.
 #[derive(Deserialize)]
 #[serde(rename = "M5State")]
 struct RunSequencesShadow {
     #[serde(deserialize_with = "entry_by_entry")]
-    arrangements: im::OrdMap<Address, DocArrangement>,
-    provenance: Provenance,
+    arrangements: im::OrdMap<Address, ListsRead>,
+    provenance: ProvenanceShadow,
     #[serde(deserialize_with = "counts")]
     birth_extents: im::OrdMap<Address, Nat>,
     #[serde(deserialize_with = "entry_by_entry")]
@@ -1095,7 +1259,11 @@ pub enum M5Rec {
     /// between a transact's base and its commit); any future M2 concurrency
     /// realization that lets disjoint-key commits land in that window must
     /// re-examine this record first (or move to the explicit-runs form, Open
-    /// decision #4).
+    /// decision #4), and beside it the slice's origins, a third thing read
+    /// at the fold: every record that places a run of an origin the slice
+    /// does not hold gives it the next number, whatever document the
+    /// record's keys name, so two folds at once could not both take it. The
+    /// origins are one value all placing records add to, in journal order.
     ///
     /// **`source` is a fact the record must keep**, whatever form it takes
     /// (the fork-source design record, decision 9): the fold notes
@@ -1150,7 +1318,10 @@ pub enum M5Rec {
     /// commit), and deterministic at replay, records folding in journal
     /// order; any M2 concurrency realization that lets disjoint-key commits
     /// land in that window must re-examine this record first, beside the
-    /// snapshot.
+    /// snapshot — and beside both the slice's origins, which this record's
+    /// fold adds to as every placing record's does: an origin first placed
+    /// takes the next number at the record's commit slot, and two folds at
+    /// once could not both take it.
     ///
     /// Pushed for every member the shot mints, an empty placement included:
     /// the terms exist whatever the placement holds, and a birth version
@@ -1271,15 +1442,18 @@ impl M5State {
     /// writes how each list's tree is grouped, which follows the records
     /// the list was folded from and not its run sequence alone, so two
     /// equal slices reached two ways write two tables. This form writes
-    /// none of it: the eight fields in their order, a document's
-    /// arrangement its content runs and then its link runs, R's named lists
-    /// a run sequence each. It is a function of the slice's value, which is
-    /// what a rendering compared across histories needs — the engine's
-    /// world dump renders the slice through it.
+    /// none of it: every field but the origins, eight, in their order, a
+    /// document's arrangement its content runs and then its link runs,
+    /// R's recorded spans whole and its named lists a run sequence each.
+    /// No handle is written, and no origins: every run and span is its
+    /// whole address and width, built from the place the slice holds. It
+    /// is a function of the slice's value, which is what a rendering
+    /// compared across histories needs — the engine's world dump renders
+    /// the slice through it.
     pub fn as_run_sequences(&self) -> impl Serialize + '_ {
         RunSequences {
-            arrangements: &self.arrangements,
-            provenance: &self.provenance,
+            arrangements: Arranged(self),
+            provenance: self.provenance.in_whole(&self.origins),
             birth_extents: &self.birth_extents,
             shot_terms: &self.shot_terms,
             fork_sources: &self.fork_sources,
@@ -1293,10 +1467,19 @@ impl M5State {
     ///
     /// Each map is decoded entry by entry and each list run by run, every
     /// address, run and span through its own door; a list's runs are merged
-    /// as they are read, so the slice holds the maximal merge whatever the
+    /// as they are placed, so the slice holds the maximal merge whatever the
     /// form presented, and each list's tree comes out as a bulk build
     /// shapes it. The lists share no node with one another: this form
     /// writes each whole.
+    ///
+    /// **The origins are numbered as the form is read**: each document's
+    /// content runs and then its link runs, the documents in address
+    /// order, then R's recorded spans and its named lists' runs — an origin
+    /// minted where its first run stands in that order
+    /// (`Origins::placing`), which is not the order a fold of the slice's
+    /// records met them in. The slice read is equal to the one that wrote
+    /// the form all the same: the slice's equality is of what it holds and
+    /// never of that numbering.
     ///
     /// [`as_run_sequences`]: M5State::as_run_sequences
     ///
@@ -1315,7 +1498,22 @@ impl M5State {
             draft_bases,
             source_copied,
         } = RunSequencesShadow::deserialize(deserializer)?;
+        let mut origins = Origins::default();
+        let mut placed = |runs: &RunsRead| {
+            let (table, placed) = origins.placing(&runs.0);
+            origins = table;
+            RunList::placed_in_order(&origins, placed)
+        };
+        let arrangements: im::OrdMap<Address, DocArrangement> = arrangements
+            .into_iter()
+            .map(|(doc, lists)| {
+                let content = placed(&lists.content);
+                (doc, DocArrangement { content, link: placed(&lists.link) })
+            })
+            .collect();
+        let (origins, provenance) = Provenance::placed(provenance, origins).map_err(D::Error::custom)?;
         Ok(M5State {
+            origins,
             arrangements,
             provenance,
             birth_extents,
@@ -1362,10 +1560,54 @@ impl M5State {
     /// A suite stands a document at a list no sequence of records it could
     /// afford builds — one at the list cap, its nodes shared
     /// (`RunList::sharing`) — and drives the operations from there. No fold
-    /// arm installs a list whole: every other field is left as it stands.
+    /// arm installs a list whole: every other field is left as it stands,
+    /// the origins among them.
+    ///
+    /// **Precondition.** The two lists were built beside this state's
+    /// origins (`RunList::sharing` handed them): a place of theirs names a
+    /// handle of this state's table. The seam adds no origin.
     #[cfg(test)]
     pub(crate) fn holding(&self, doc: &Address, content: RunList, link: RunList) -> M5State {
         M5State { arrangements: self.arrangements.update(doc.clone(), DocArrangement { content, link }), ..self.clone() }
+    }
+
+    /// Returns whether this slice and `other` hold the same arrangement
+    /// map: the same documents, each with the same two run sequences.
+    ///
+    /// One map held twice is one map, by identity, no entry read.
+    pub(crate) fn same_arrangements(&self, other: &M5State) -> bool {
+        self.arrangements.ptr_eq(&other.arrangements)
+            || (self.arrangements.len() == other.arrangements.len()
+                && self.arrangements.iter().zip(other.arrangements.iter()).all(|((doc, mine), (other_doc, theirs))| {
+                    doc == other_doc
+                        && mine.content.same_runs(&self.origins, &theirs.content, &other.origins)
+                        && mine.link.same_runs(&self.origins, &theirs.link, &other.origins)
+                }))
+    }
+
+    /// Returns whether `doc` is arranged alike in this state and in
+    /// `other`: the same content run sequence and the same link one.
+    ///
+    /// It is what comparing the two states'
+    /// [`content_runs`](M5State::content_runs) and then their
+    /// [`link_runs`](M5State::link_runs) with `Iterator::eq` answers, for
+    /// a caller that wants the answer and no run — the question a reader of
+    /// two states of one board asks of each document, the world before a
+    /// commit and the world after it. Each list is first tested for
+    /// identity: two states that hold one list for `doc`, as every state
+    /// either side of a record that did not touch `doc` does, answer on a
+    /// pointer comparison and read no run. Only where the two hold
+    /// different lists are the run sequences compared, run by run, each
+    /// through its own state's origins, so the answer is the same whatever
+    /// each state numbers an origin — two states rebuilt apart included.
+    ///
+    /// Absent in both is alike; an absent document is the empty
+    /// arrangement, as every read here takes it. Answers the address
+    /// named, and never floats to a head.
+    pub fn arranged_alike(&self, other: &M5State, doc: &Address) -> bool {
+        let (mine, theirs) = (self.arrangement_of(doc), other.arrangement_of(doc));
+        let alike = |a: &RunList, b: &RunList| a.same_runs(&self.origins, b, &other.origins);
+        alike(&mine.content, &theirs.content) && alike(&mine.link, &theirs.link)
     }
 
     /// Returns the arrangements map whole, for a test.
@@ -1548,18 +1790,28 @@ impl M5State {
             // `ContentPlace` naming one is a deposit the head took, and one
             // that names it before its mint's record — which no op stages —
             // notes nothing rather than its own count as the birth.
-            M5Rec::ContentPlace { doc, at: ordinal, runs } => M5State {
-                arrangements: self.arrangements_with_content(doc, |c| {
-                    c.splice_in(ordinal, runs.iter().cloned())
-                }),
-                provenance: self.provenance.append(doc, runs),
-                birth_extents: self.birth_extents.clone(),
-                shot_terms: self.shot_terms.clone(),
-                fork_sources: self.fork_sources.clone(),
-                arranged_at: moved(doc),
-                draft_bases: self.draft_bases.clone(),
-                source_copied: self.source_copied.clone(),
-            },
+            //
+            // The record's runs are placed in the origins once, in the
+            // record's order (`Origins::placing`): each run looked up, an
+            // origin first met here minted, and the run then the place the
+            // list holds — or the whole run, where it fits no place. The
+            // splice and R are handed those very values, so R records each
+            // span as the place its run was, with no second lookup.
+            M5Rec::ContentPlace { doc, at: ordinal, runs } => {
+                let (origins, placed) = self.origins.placing(runs);
+                let provenance = self.provenance.append(doc, &placed);
+                M5State {
+                    arrangements: self.arrangements_with_content(doc, |c| c.splice_in(&origins, ordinal, placed)),
+                    origins,
+                    provenance,
+                    birth_extents: self.birth_extents.clone(),
+                    shot_terms: self.shot_terms.clone(),
+                    fork_sources: self.fork_sources.clone(),
+                    arranged_at: moved(doc),
+                    draft_bases: self.draft_bases.clone(),
+                    source_copied: self.source_copied.clone(),
+                }
+            }
             // The shot's placement (signed-ops D25): the member's list built
             // from its base's, read at this record's own slot, with every
             // stretch replaced by its runs (`shot_member_list`) — the base's
@@ -1590,7 +1842,7 @@ impl M5State {
             // gains one naming the member as its source too. A record naming
             // no draft moves nothing.
             M5Rec::ShotPlace { doc, runs, terms, draft } => {
-                let content = self.shot_member_list(runs, terms, &mut |_| {});
+                let (origins, content) = self.shot_member_list(runs, terms, &mut |_| {});
                 let birth_extents = self.birth_extents_noting(doc, || content.total_width());
                 let shot_terms = self.shot_terms.update(doc.clone(), terms.clone());
                 let draft_bases = match draft {
@@ -1617,6 +1869,7 @@ impl M5State {
                 // empty placement included.
                 let arranged_at = moved(doc);
                 M5State {
+                    origins,
                     arrangements: if content.is_empty() {
                         self.arrangements.clone()
                     } else {
@@ -1637,7 +1890,8 @@ impl M5State {
             // structural — M5 has no content-reclamation path; P2 keeps every
             // R pair). A text delete never touches the link run-list (P4).
             M5Rec::ContentRemove { doc, from, width } => M5State {
-                arrangements: self.arrangements_with_content(doc, |c| c.remove_range(from, width)),
+                origins: self.origins.clone(),
+                arrangements: self.arrangements_with_content(doc, |c| c.remove_range(&self.origins, from, width)),
                 provenance: self.provenance.clone(),
                 birth_extents: self.birth_extents.clone(),
                 shot_terms: self.shot_terms.clone(),
@@ -1649,7 +1903,8 @@ impl M5State {
             // §6 fold: split at cut ordinals, tile by placement. Pure
             // permutation — C, L, R untouched (ASN-0119 RA1/RA6).
             M5Rec::ContentReorder { doc, cut_ordinals } => M5State {
-                arrangements: self.arrangements_with_content(doc, |c| c.reorder(cut_ordinals)),
+                origins: self.origins.clone(),
+                arrangements: self.arrangements_with_content(doc, |c| c.reorder(&self.origins, cut_ordinals)),
                 provenance: self.provenance.clone(),
                 birth_extents: self.birth_extents.clone(),
                 shot_terms: self.shot_terms.clone(),
@@ -1677,19 +1932,30 @@ impl M5State {
             // No arranged-at entry moves (MOVED★): the link run-list is no
             // part of the content arrangement, so a link write homed in the
             // draft never refuses an edit typed before it.
-            M5Rec::LinkSeat { doc, link } => M5State {
-                arrangements: match Run::new(link.clone(), Nat::one()) {
-                    Ok(seated) => self.arrangements_with_link(doc, |l| l.append(seated)),
-                    Err(_) => self.arrangements.clone(),
-                },
-                provenance: self.provenance.clone(),
-                birth_extents: self.birth_extents.clone(),
-                shot_terms: self.shot_terms.clone(),
-                fork_sources: self.fork_sources.clone(),
-                arranged_at: self.arranged_at.clone(),
-                draft_bases: self.draft_bases.clone(),
-                source_copied: self.source_copied.clone(),
-            },
+            //
+            // The seated run is placed in the origins as a placement's runs
+            // are: a home's first seat mints its link subspace's origin.
+            M5Rec::LinkSeat { doc, link } => {
+                let (origins, arrangements) = match Run::new(link.clone(), Nat::one()) {
+                    Ok(seated) => {
+                        let (origins, placed) = self.origins.placing([&seated]);
+                        let arrangements = self.arrangements_with_link(doc, |l| placed.into_iter().fold(l.clone(), |list, run| list.append(&origins, run)));
+                        (origins, arrangements)
+                    }
+                    Err(_) => (self.origins.clone(), self.arrangements.clone()),
+                };
+                M5State {
+                    origins,
+                    arrangements,
+                    provenance: self.provenance.clone(),
+                    birth_extents: self.birth_extents.clone(),
+                    shot_terms: self.shot_terms.clone(),
+                    fork_sources: self.fork_sources.clone(),
+                    arranged_at: self.arranged_at.clone(),
+                    draft_bases: self.draft_bases.clone(),
+                    source_copied: self.source_copied.clone(),
+                }
+            }
             // §7 fold: share `source`'s then-current content run-list into
             // `new` (one more handle on its tree's root — O(1)) and NAME
             // that list in R as what `new` contained at its mint
@@ -1734,7 +2000,10 @@ impl M5State {
             // the count the copy took, on both branches too: the width of the
             // list shared, zero for an empty surface, read once here off
             // the list's root and by the birth extent as well — no run of
-            // the list it shares is read.
+            // the list it shares is read. The origins are shared as the
+            // list is: the snapshot places no run, so the state it leaves
+            // holds the very table this one does, and the three handles on
+            // the one root read their places by it.
             //
             // The arranged-at entry is noted for `new` on both branches too
             // (MOVED★): the mint is the first change to the arrangement `new`
@@ -1750,6 +2019,7 @@ impl M5State {
                 let arranged_at = moved(new);
                 if content.is_empty() {
                     M5State {
+                        origins: self.origins.clone(),
                         arrangements: self.arrangements.clone(),
                         provenance: self.provenance.clone(),
                         birth_extents,
@@ -1766,6 +2036,7 @@ impl M5State {
                         link: RunList::default(),
                     };
                     M5State {
+                        origins: self.origins.clone(),
                         arrangements: self.arrangements.update(new.clone(), arr),
                         provenance,
                         birth_extents,
@@ -1794,6 +2065,7 @@ impl M5State {
                 let mut stamped = self.stamped_on(draft);
                 stamped.extend(marker.clone());
                 M5State {
+                    origins: self.origins.clone(),
                     arrangements: self.arrangements.clone(),
                     provenance: self.provenance.clone(),
                     birth_extents: self.birth_extents.clone(),
@@ -1820,6 +2092,7 @@ impl M5State {
             // arrangement and no arranged-at entry moves for it, as for the
             // base record above.
             M5Rec::MarkerRestore { draft, base, extent, source, marker } => M5State {
+                origins: self.origins.clone(),
                 arrangements: self.arrangements.clone(),
                 provenance: self.provenance.clone(),
                 birth_extents: self.birth_extents.clone(),
@@ -1853,19 +2126,17 @@ impl M5State {
             // fact is the record, so an edit of no change — a landing whose
             // words already stand, its base in the record beside it —
             // refuses the next frame typed before it all the same.
+            //
+            // Every run the record places is placed in the origins once,
+            // the changes in their order and each change's runs in theirs
+            // (`Origins::placing`), and the splice and R are handed those
+            // values, as the placement's arm hands them.
             M5Rec::ContentEdit { doc, changes } => {
-                let placed = || changes.iter().flat_map(|change| change.runs.iter());
+                let (origins, placed, content) = self.content_edited(doc, changes, &mut |_| {});
                 M5State {
-                    arrangements: if changes.is_empty() {
-                        self.arrangements.clone()
-                    } else {
-                        self.arrangements_with_content(doc, |c| c.spliced(changes, &mut |_| {}))
-                    },
-                    provenance: if placed().next().is_none() {
-                        self.provenance.clone()
-                    } else {
-                        self.provenance.append(doc, placed())
-                    },
+                    arrangements: if changes.is_empty() { self.arrangements.clone() } else { self.arrangements_with_content(doc, |_| content) },
+                    provenance: if placed.is_empty() { self.provenance.clone() } else { self.provenance.append(doc, &placed) },
+                    origins,
                     birth_extents: self.birth_extents.clone(),
                     shot_terms: self.shot_terms.clone(),
                     fork_sources: self.fork_sources.clone(),
@@ -1877,13 +2148,44 @@ impl M5State {
         }
     }
 
-    /// Returns the arrangement a shot's placing record leaves its member
-    /// holding: its base's content run-list with every stretch replaced by
-    /// its runs.
+    /// Returns what an edit's record leaves of `doc`'s content run-list:
+    /// the origins with every run the record places held, those runs as
+    /// the list holds them, and the list with every change made.
     ///
-    /// The base is `terms.base`'s list as this state holds it — the empty
+    /// The record's runs are placed in the origins once, the changes in
+    /// their order and each change's runs in theirs (`Origins::placing`),
+    /// and the list is spliced with each change's share of them
+    /// ([`RunList::spliced`]): as many as the change carries, in order. The
+    /// placed runs are handed back for R, which records each as it is held.
+    ///
+    /// `steps` is `spliced`'s; the fold hands it a count that compiles
+    /// away, and a lookup in the origins is no step.
+    pub(crate) fn content_edited(&self, doc: &Address, changes: &[Splice], steps: &mut impl FnMut(u64)) -> (Origins, Vec<Held>, RunList) {
+        let (origins, placed) = self.origins.placing(changes.iter().flat_map(|change| change.runs.iter()));
+        let mut rest = placed.as_slice();
+        let shares: Vec<PlacedSplice<'_>> = changes
+            .iter()
+            .map(|change| {
+                let (mine, later) = rest.split_at(change.runs.len().min(rest.len()));
+                rest = later;
+                PlacedSplice { at: &change.at, width: &change.width, placed: mine }
+            })
+            .collect();
+        let content = self.content_list(doc).spliced(&origins, &shares, steps);
+        (origins, placed, content)
+    }
+
+    /// Returns the arrangement a shot's placing record leaves its member
+    /// holding — its base's content run-list with every stretch replaced
+    /// by its runs — and the origins with every run the record places
+    /// held.
+    ///
+    /// The record's runs are placed in the origins first, in the record's
+    /// order (`Origins::placing`), which is its stretches' order, each run
+    /// then the place the list holds or the whole run. The base is
+    /// `terms.base`'s list as this state holds it — the empty
     /// list in the birth shape — and the changes are the record's partition
-    /// (`shot_splices`): each stretch of the base and the runs that replace
+    /// (`shot_stretches`): each stretch of the base and the runs that replace
     /// it, ascending and apart, made together by [`RunList::spliced`]. So a
     /// record of `k` stretches reads the base's tree at its stretches' ends
     /// alone, the member shares every node of its base no stretch reaches,
@@ -1893,18 +2195,23 @@ impl M5State {
     /// node of the base, reads none of its runs and shares none of its
     /// nodes, its member being the bulk build of the runs the record
     /// carries — with the base's tail past the extent kept after them,
-    /// where a deposit grew the base since the copy.
+    /// where a deposit grew the base since the copy. No run of the record
+    /// is copied on the way: a run that fits is placed as three words.
     ///
     /// `steps` is `spliced`'s: one for every stretch, one for every run
     /// placed, one for every node of the base's tree opened and one for
     /// every run of an opened leaf read. The fold hands it a count that
-    /// compiles away.
-    pub(crate) fn shot_member_list(&self, runs: &[Run], terms: &ShotTerms, steps: &mut impl FnMut(u64)) -> RunList {
-        let changes = shot_splices(runs, terms);
-        match &terms.base {
-            Some(base) => self.content_list(base).spliced(&changes, steps),
-            None => RunList::default().spliced(&changes, steps),
-        }
+    /// compiles away. A lookup in the origins is no step.
+    pub(crate) fn shot_member_list(&self, runs: &[Run], terms: &ShotTerms, steps: &mut impl FnMut(u64)) -> (Origins, RunList) {
+        let (origins, placed) = self.origins.placing(runs);
+        let stretches = shot_stretches(runs, terms);
+        let changes: Vec<PlacedSplice<'_>> =
+            stretches.iter().map(|stretch| PlacedSplice { at: &stretch.at, width: &stretch.width, placed: &placed[stretch.runs.clone()] }).collect();
+        let member = match &terms.base {
+            Some(base) => self.content_list(base).spliced(&origins, &changes, steps),
+            None => RunList::default().spliced(&origins, &changes, steps),
+        };
+        (origins, member)
     }
 
     /// Returns the members a shot minted, in tumbler order.
@@ -1935,46 +2242,54 @@ impl M5State {
     }
 }
 
+/// One change a shot's placing record makes to its base's list: the
+/// positions removed, and which of the record's runs replace them.
+struct Stretched {
+    /// The ordinal of the first position of the base removed.
+    at: Nat,
+    /// How many positions are removed from `at` on.
+    width: Nat,
+    /// The runs placed where they stood, as a range of the record's runs.
+    runs: std::ops::Range<usize>,
+}
+
 /// Returns a shot's placing record as the changes its fold makes to the
-/// base's list: one [`Splice`] a stretch.
+/// base's list: one a stretch, each with its share of the record's runs.
 ///
 /// Each stretch removes its `width` positions of the base from its `start`
 /// on and places the next runs of `runs` that hold its `placed` positions;
 /// the staging closes a run at every stretch boundary, so the positions
 /// partition `runs` exactly. A record with no stretch list is the one
 /// change over the base's positions `[1, base_extent]` placing every run —
-/// over nothing where it names no base, the birth shape.
+/// over nothing where it names no base, the birth shape. The runs are
+/// named by where they stand in the record and not copied.
 ///
 /// Total over records no staging wrote, as the fold's panic-free promise
 /// requires: a run that passes its stretch's count is placed whole in that
 /// stretch, and the runs left past the last stretch's count are placed with
 /// it.
-fn shot_splices(runs: &[Run], terms: &ShotTerms) -> Vec<Splice> {
+fn shot_stretches(runs: &[Run], terms: &ShotTerms) -> Vec<Stretched> {
     if terms.stretches.is_empty() {
-        return vec![Splice {
-            at: Nat::one(),
-            width: terms.base_extent.clone().unwrap_or_default(),
-            runs: runs.to_vec(),
-        }];
+        return vec![Stretched { at: Nat::one(), width: terms.base_extent.clone().unwrap_or_default(), runs: 0..runs.len() }];
     }
-    let mut rest = runs.iter();
+    let mut next = 0usize;
     let last = terms.stretches.len() - 1;
     terms
         .stretches
         .iter()
         .enumerate()
         .map(|(index, stretch)| {
-            let mut placed: Vec<Run> = Vec::new();
+            let first = next;
             let mut held = Nat::default();
             while held < stretch.placed {
-                let Some(run) = rest.next() else { break };
+                let Some(run) = runs.get(next) else { break };
                 held += run.width();
-                placed.push(run.clone());
+                next += 1;
             }
             if index == last {
-                placed.extend(rest.by_ref().cloned());
+                next = runs.len();
             }
-            Splice { at: stretch.start.clone(), width: stretch.width.clone(), runs: placed }
+            Stretched { at: stretch.start.clone(), width: stretch.width.clone(), runs: first..next }
         })
         .collect()
 }

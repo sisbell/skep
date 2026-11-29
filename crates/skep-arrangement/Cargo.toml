@@ -22,13 +22,18 @@ test-hooks = []
 # The design's mandated slice shapes (§Core data model): persistent im
 # collections for the four fields of M5's slice — arrangements keyed by the
 # document Address (im::OrdMap), the provenance relation (im::OrdMap of
-# im::Vector<Span>, behind the Provenance type that keeps it append-only,
-# keyed the same way), the birth extents the fold derives
+# a document's spans, an im::Vector of places and an im::Vector<Span> of
+# the spans too wide for one, behind the Provenance type that keeps it
+# append-only, keyed the same way), the birth extents the fold derives
 # (im::OrdMap<Address, Nat>, keyed by each trunk's birth version), and the
 # shot terms the shot journals (im::OrdMap<Address, ShotTerms>, keyed by each
 # member it mints). A run list is none of them: it is this crate's own
-# counted tree (src/run_list/tree.rs), and im::Vector<Run> backs only the
-# vector-backed list the unit tests keep as their oracle. The serde feature
+# counted tree (src/run_list/tree.rs), a leaf holding each run as a place —
+# its origin's number, an ordinal and a width — or, past a machine word,
+# whole; the origins the places name are an im::Vector of shared entries
+# under an im::OrdMap that finds one (src/run_list/origins.rs), and
+# im::Vector<Run> backs only the vector-backed list the unit tests keep as
+# their oracle. The serde feature
 # because the maps are fully serialized in checkpoints (no skip-serialize;
 # rebuild_derived is identity): im's `Serialize` writes them, and their
 # decode is this crate's own (src/decode.rs), entry by entry, since im's

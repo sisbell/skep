@@ -7,6 +7,19 @@
 //! an `Arc`, so a list handed on is one more handle on its root, and a list
 //! made from another holds every node of it the change did not reach.
 //!
+//! **What a leaf holds.** Its runs as *places* — an origin's handle, a
+//! first ordinal and a width, twenty-four bytes each (`place`) — where
+//! every one of them fits a place, which is every leaf of a list whose
+//! numbers fit a machine word. A leaf holding any run that does not fit
+//! holds all its runs *whole*, as [`Run`]s: the long form, which costs a
+//! list nothing until it holds such a run, and then that leaf alone. Which
+//! of the two a leaf is follows its runs and nothing else — the builder
+//! decides it as it closes the leaf ([`Node::leaf`]) — so two leaves of one
+//! run sequence are one form, and a leaf cut back to runs that all fit is
+//! a leaf of places again. A place names its origin by its handle in the
+//! table of the state that holds the list (`origins`), so every walk that
+//! must build or compare an address is handed that table.
+//!
 //! **The shape.** A leaf holds [`MIN`] to [`MAX`] runs and an inner node
 //! `MIN` to `MAX` children, the root excepted: a root leaf holds one run or
 //! more, a root inner node two children or more. Every leaf stands at one
@@ -29,11 +42,13 @@
 //! a list from its runs is the same builder handed runs alone.
 //!
 //! **Maximal merge.** No two neighbouring runs of a list are I-adjacent
-//! (ASN-0058 M12), across leaves and subtrees as inside a leaf. The builder
-//! keeps it at the seams and nowhere else: a run placed is tested against
-//! the run out before it, and so is the first run of each kept stretch; the
-//! runs after it in the stretch were neighbours in a list that held the
-//! invariant, and are not tested again.
+//! (ASN-0058 M12), across leaves and subtrees as inside a leaf, and
+//! whichever form each of the two is held in. The builder keeps it at the
+//! seams and nowhere else: a run placed is tested against the run out
+//! before it, and so is the first run of each kept stretch; the runs after
+//! it in the stretch were neighbours in a list that held the invariant, and
+//! are not tested again. Two runs that join are one run in the form its
+//! content takes (`place`'s `joined`): past a machine word, one whole run.
 //!
 //! **The counted unit.** Each walk here charges its `steps` one for every
 //! node it opens — reads the entries of — and one for every run it reads or
@@ -44,7 +59,8 @@ use std::sync::Arc;
 use num_traits::Zero;
 use skep_address::Nat;
 
-use super::{extend_or_push_run, i_adjacent, part_of};
+use super::origins::Origins;
+use super::place::{joined, Held, Lent, Place};
 use crate::run::Run;
 
 /// The fewest entries a node holds, the root excepted.
@@ -94,7 +110,9 @@ pub(super) struct Node {
 
 /// A node's entries, in V-order.
 enum Entries {
-    /// A leaf's runs.
+    /// A leaf's runs, each a place: every run of the leaf fits one.
+    Places(Box<[Place]>),
+    /// A leaf's runs, each whole: one of them or more fits no place.
     Runs(Box<[Run]>),
     /// An inner node's children, each one level lower than `height`.
     Nodes { height: u8, children: Box<[Arc<Node>]> },
@@ -102,18 +120,60 @@ enum Entries {
 
 /// A node's entries, lent: what [`Node::view`] answers.
 pub(super) enum View<'l> {
-    /// A leaf's runs, in V-order.
+    /// A leaf's runs as places, in V-order.
+    Places(&'l [Place]),
+    /// A leaf's runs held whole, in V-order.
     Runs(&'l [Run]),
     /// An inner node's children, in V-order.
     Nodes(&'l [Arc<Node>]),
 }
 
 impl Node {
-    /// Builds a leaf of `runs`, its sums counted.
+    /// Builds a leaf of `runs`, its sums counted, in the form its runs
+    /// take: of places where every run is held as one, and of whole runs
+    /// where any is not, each place then built whole from its origin.
+    ///
+    /// The one decision of a leaf's form. Each run handed over is in the
+    /// form its own content takes (`Held`), so the leaf's form is a
+    /// function of the runs it holds and of nothing else.
     ///
     /// **Precondition.** `runs` holds one run or more, no two neighbours
     /// I-adjacent; the caller keeps the leaf's bounds.
-    pub(super) fn leaf(runs: Vec<Run>) -> Arc<Node> {
+    ///
+    /// # Panics
+    ///
+    /// Panics where the leaf holds a whole run and a place names a handle
+    /// `origins` does not hold (`Lent::origin`).
+    pub(super) fn leaf(runs: Vec<Held>, origins: &Origins) -> Arc<Node> {
+        if runs.iter().all(|run| run.place().is_some()) {
+            Node::of_places(runs.iter().filter_map(Held::place).collect())
+        } else {
+            let whole = |run: Held| match run {
+                Held::Place(place) => Lent::Place(place).to_run(origins),
+                Held::Whole(run) => run,
+            };
+            Node::of_runs(runs.into_iter().map(whole).collect())
+        }
+    }
+
+    /// Builds a leaf of `places`, its sums counted.
+    ///
+    /// The width is summed past a machine word and carried as a number
+    /// with no upper bound, as every node's is: sixteen widths of a word
+    /// each are more than a word holds.
+    ///
+    /// **Precondition.** As [`leaf`](Node::leaf)'s.
+    pub(super) fn of_places(places: Vec<Place>) -> Arc<Node> {
+        let width = Nat::from(places.iter().map(|place| u128::from(place.width())).sum::<u128>());
+        Arc::new(Node { width, count: places.len(), entries: Entries::Places(places.into_boxed_slice()) })
+    }
+
+    /// Builds a leaf of whole `runs`, its sums counted: the long form.
+    ///
+    /// **Precondition.** As [`leaf`](Node::leaf)'s; and one run or more of
+    /// `runs` fits no place, or the leaf is one the decode door reads and
+    /// mends.
+    pub(super) fn of_runs(runs: Vec<Run>) -> Arc<Node> {
         let width = runs.iter().map(|run| &run.width).sum();
         Arc::new(Node { width, count: runs.len(), entries: Entries::Runs(runs.into_boxed_slice()) })
     }
@@ -146,7 +206,7 @@ impl Node {
     /// Returns the node's height: 0 for a leaf.
     pub(super) fn height(&self) -> usize {
         match &self.entries {
-            Entries::Runs(_) => 0,
+            Entries::Places(_) | Entries::Runs(_) => 0,
             Entries::Nodes { height, .. } => usize::from(*height),
         }
     }
@@ -154,6 +214,7 @@ impl Node {
     /// Returns how many entries the node holds: its runs, or its children.
     pub(super) fn len(&self) -> usize {
         match &self.entries {
+            Entries::Places(places) => places.len(),
             Entries::Runs(runs) => runs.len(),
             Entries::Nodes { children, .. } => children.len(),
         }
@@ -162,6 +223,7 @@ impl Node {
     /// Returns the node's entries, lent.
     pub(super) fn view(&self) -> View<'_> {
         match &self.entries {
+            Entries::Places(places) => View::Places(places),
             Entries::Runs(runs) => View::Runs(runs),
             Entries::Nodes { children, .. } => View::Nodes(children),
         }
@@ -170,28 +232,30 @@ impl Node {
     /// Returns an inner node's children, `None` for a leaf.
     pub(super) fn children(&self) -> Option<&[Arc<Node>]> {
         match &self.entries {
-            Entries::Runs(_) => None,
+            Entries::Places(_) | Entries::Runs(_) => None,
             Entries::Nodes { children, .. } => Some(children),
         }
     }
 
     /// Returns the first run under the node, down its left spine.
-    pub(super) fn first_run(&self) -> Option<&Run> {
+    pub(super) fn first_run(&self) -> Option<Lent<'_>> {
         let mut node = self;
         loop {
             match &node.entries {
-                Entries::Runs(runs) => return runs.first(),
+                Entries::Places(places) => return places.first().map(|place| Lent::Place(*place)),
+                Entries::Runs(runs) => return runs.first().map(Lent::Whole),
                 Entries::Nodes { children, .. } => node = children.first()?,
             }
         }
     }
 
     /// Returns the last run under the node, down its right spine.
-    pub(super) fn last_run(&self) -> Option<&Run> {
+    pub(super) fn last_run(&self) -> Option<Lent<'_>> {
         let mut node = self;
         loop {
             match &node.entries {
-                Entries::Runs(runs) => return runs.last(),
+                Entries::Places(places) => return places.last().map(|place| Lent::Place(*place)),
+                Entries::Runs(runs) => return runs.last().map(Lent::Whole),
                 Entries::Nodes { children, .. } => node = children.last()?,
             }
         }
@@ -247,9 +311,21 @@ fn closed<T>(entries: &mut Vec<T>) -> Vec<Vec<T>> {
 /// children of two opened siblings may come out grouped otherwise than they
 /// went in. A node shared whole keeps its group. No pass re-packs a node the
 /// pieces did not open.
-pub(super) struct Builder {
+///
+/// **The forms.** A run waits in the form its own content takes: a place
+/// where it fits, whole where it does not (`Held`). A placed run comes so
+/// from the fold; a run read out of an opened leaf of places is a place,
+/// and one read out of an opened leaf of whole runs, or clipped from one,
+/// is judged again, by a lookup of its origin that adds nothing. The
+/// leaf a level's runs close into then takes the form they have between
+/// them ([`Node::leaf`]). A node shared whole is not read, and keeps its
+/// form with its content.
+pub(super) struct Builder<'o> {
+    /// The table of the state the list is built for: where a place's
+    /// origin is read and a whole run's looked up. Nothing is added to it.
+    origins: &'o Origins,
     /// The runs out and under no leaf yet.
-    runs: Vec<Run>,
+    runs: Vec<Held>,
     /// For each height, the nodes out and under no parent yet.
     open: Vec<Vec<Arc<Node>>>,
     /// Whether the next kept run opens a stretch, and so is tested against
@@ -257,10 +333,11 @@ pub(super) struct Builder {
     seam: bool,
 }
 
-impl Builder {
-    /// Returns a builder that has taken nothing.
-    pub(super) fn new() -> Builder {
-        Builder { runs: Vec::new(), open: Vec::new(), seam: false }
+impl<'o> Builder<'o> {
+    /// Returns a builder that has taken nothing, building for the state
+    /// whose table is `origins`.
+    pub(super) fn new(origins: &'o Origins) -> Builder<'o> {
+        Builder { origins, runs: Vec::new(), open: Vec::new(), seam: false }
     }
 
     /// Takes one placed run: the next of the list being built.
@@ -270,7 +347,10 @@ impl Builder {
     /// runs placed need hold no merge among themselves. `steps` is charged
     /// one for the run, and one for every node and run a merge across a
     /// leaf's edge reads back.
-    pub(super) fn place(&mut self, run: Run, steps: &mut impl FnMut(u64)) {
+    ///
+    /// **Precondition.** `run` is in the form its content takes under the
+    /// builder's table: what `Origins::placing` and `Held::of` answer.
+    pub(super) fn place(&mut self, run: Held, steps: &mut impl FnMut(u64)) {
         steps(1);
         self.out(run, true, steps);
     }
@@ -305,34 +385,31 @@ impl Builder {
         }
         steps(1);
         let mut at = at.clone();
-        match &node.entries {
-            Entries::Runs(runs) => {
-                for run in runs.iter() {
-                    if to.is_some_and(|to| *to <= at) {
-                        break;
-                    }
-                    steps(1);
-                    let reach = &at + &run.width;
-                    if reach > *from {
-                        let first = std::cmp::max(&at, from) - &at;
-                        let past = to.map_or(&reach, |to| std::cmp::min(&reach, to)) - &at;
-                        self.kept(part_of(run, &first, &past), steps);
-                    }
-                    at = reach;
+        if let Entries::Nodes { children, .. } = &node.entries {
+            for child in children.iter() {
+                if to.is_some_and(|to| *to <= at) {
+                    break;
                 }
-            }
-            Entries::Nodes { children, .. } => {
-                for child in children.iter() {
-                    if to.is_some_and(|to| *to <= at) {
-                        break;
-                    }
-                    let reach = &at + &child.width;
-                    if reach > *from {
-                        self.within(child, &at, &reach, from, to, steps);
-                    }
-                    at = reach;
+                let reach = &at + &child.width;
+                if reach > *from {
+                    self.within(child, &at, &reach, from, to, steps);
                 }
+                at = reach;
             }
+            return;
+        }
+        for run in Leaf::of(node) {
+            if to.is_some_and(|to| *to <= at) {
+                break;
+            }
+            steps(1);
+            let reach = run.past(&at);
+            if reach > *from {
+                let first = std::cmp::max(&at, from) - &at;
+                let past = to.map_or(&reach, |to| std::cmp::min(&reach, to)) - &at;
+                self.kept(run.part(&first, &past, self.origins), steps);
+            }
+            at = reach;
         }
     }
 
@@ -341,7 +418,7 @@ impl Builder {
     fn whole(&mut self, node: &Arc<Node>, steps: &mut impl FnMut(u64)) {
         if self.seam {
             let joins = match (self.last_out(), node.first_run()) {
-                (Some(last), Some(first)) => i_adjacent(last, &first.i_start),
+                (Some(last), Some(first)) => last.joins(&first, self.origins),
                 _ => false,
             };
             // Tested, and the stretch's first run stands apart: nothing
@@ -357,23 +434,32 @@ impl Builder {
             return;
         }
         steps(1);
-        match &node.entries {
-            Entries::Runs(runs) => {
-                for run in runs.iter() {
-                    steps(1);
-                    self.kept(run.clone(), steps);
-                }
+        if let Entries::Nodes { children, .. } = &node.entries {
+            for child in children.iter() {
+                self.whole(child, steps);
             }
-            Entries::Nodes { children, .. } => {
-                for child in children.iter() {
-                    self.whole(child, steps);
-                }
-            }
+            return;
+        }
+        for run in Leaf::of(node) {
+            steps(1);
+            self.kept(self.judged(run), steps);
+        }
+    }
+
+    /// Returns a run read out of an opened leaf in the form its content
+    /// takes: a place as it stands, a whole run judged again.
+    ///
+    /// A whole leaf holds the runs beside its wide one whole too; read out
+    /// of it they are places again wherever they fit.
+    fn judged(&self, run: Lent<'_>) -> Held {
+        match run {
+            Lent::Place(place) => Held::Place(place),
+            Lent::Whole(run) => Held::of(run.clone(), self.origins),
         }
     }
 
     /// Takes one run of a kept stretch, tested where it opens the stretch.
-    fn kept(&mut self, run: Run, steps: &mut impl FnMut(u64)) {
+    fn kept(&mut self, run: Held, steps: &mut impl FnMut(u64)) {
         let opens = std::mem::replace(&mut self.seam, false);
         self.out(run, opens, steps);
     }
@@ -381,32 +467,35 @@ impl Builder {
     /// Puts one run out, and cuts a leaf where enough wait.
     ///
     /// A `tested` run widens the run out before it where the two are
-    /// I-adjacent: through the one accumulator where that run waits in
-    /// `runs`, and, where it stands in a leaf already made, with that leaf
-    /// taken back first.
-    fn out(&mut self, run: Run, tested: bool, steps: &mut impl FnMut(u64)) {
+    /// I-adjacent — the two then one run, in the form the joined run's
+    /// content takes — where that run waits in `runs`, and, where it stands
+    /// in a leaf already made, with that leaf taken back first.
+    fn out(&mut self, run: Held, tested: bool, steps: &mut impl FnMut(u64)) {
         if self.runs.capacity() == 0 {
             self.runs.reserve_exact(CUT_AT);
         }
         if tested {
-            if self.runs.is_empty() && self.last_out().is_some_and(|last| i_adjacent(last, &run.i_start)) {
+            if self.runs.is_empty() && self.last_out().is_some_and(|last| last.joins(&run.lent(), self.origins)) {
                 self.take_back_last_leaf(steps);
             }
-            extend_or_push_run(&mut self.runs, run);
+            match self.runs.last_mut() {
+                Some(last) if last.lent().joins(&run.lent(), self.origins) => *last = joined(&last.lent(), &run.lent(), self.origins),
+                _ => self.runs.push(run),
+            }
         } else {
             self.runs.push(run);
         }
         if self.runs.len() >= CUT_AT {
-            let leaf = Node::leaf(self.runs.drain(..MAX).collect());
+            let leaf = Node::leaf(self.runs.drain(..MAX).collect(), self.origins);
             self.push_at(leaf, 0);
         }
     }
 
     /// Returns the last run out: the last waiting, or the last under the
     /// rightmost node of the lowest level holding one.
-    fn last_out(&self) -> Option<&Run> {
+    fn last_out(&self) -> Option<Lent<'_>> {
         if let Some(run) = self.runs.last() {
-            return Some(run);
+            return Some(run.lent());
         }
         let lowest = self.open.iter().find(|level| !level.is_empty())?;
         lowest.last().and_then(|node| node.last_run())
@@ -426,21 +515,18 @@ impl Builder {
         };
         loop {
             steps(1);
-            let last = match &node.entries {
-                Entries::Runs(runs) => {
-                    steps(runs.len() as u64);
-                    self.runs.extend(runs.iter().cloned());
-                    return;
-                }
-                Entries::Nodes { children, .. } => {
-                    let Some((last, rest)) = children.split_last() else {
-                        return;
-                    };
-                    height -= 1;
-                    self.open[height].extend(rest.iter().cloned());
-                    Arc::clone(last)
-                }
+            let Entries::Nodes { children, .. } = &node.entries else {
+                steps(node.len() as u64);
+                let runs: Vec<Held> = Leaf::of(&node).map(|run| self.judged(run)).collect();
+                self.runs.extend(runs);
+                return;
             };
+            let Some((last, rest)) = children.split_last() else {
+                return;
+            };
+            height -= 1;
+            self.open[height].extend(rest.iter().cloned());
+            let last = Arc::clone(last);
             node = last;
         }
     }
@@ -484,7 +570,7 @@ impl Builder {
     /// `height`.
     fn close_below(&mut self, height: usize) {
         for leaf in closed(&mut self.runs) {
-            self.put(Node::leaf(leaf), 0);
+            self.put(Node::leaf(leaf, self.origins), 0);
         }
         for level in 0..height {
             if self.open.get(level).is_some_and(|nodes| !nodes.is_empty()) {
@@ -558,10 +644,10 @@ impl Builder {
         }
         if !self.runs.is_empty() {
             if !self.any_open() && self.runs.len() <= MAX {
-                return Some(Node::leaf(self.runs));
+                return Some(Node::leaf(self.runs, self.origins));
             }
             for leaf in closed(&mut self.runs) {
-                self.put(Node::leaf(leaf), 0);
+                self.put(Node::leaf(leaf, self.origins), 0);
             }
         }
         let mut height = 0;
@@ -588,6 +674,56 @@ impl Builder {
     }
 }
 
+/// The runs of one leaf still to read, lent, in whichever form the leaf
+/// holds them.
+///
+/// A walk reads a leaf through it from either end, so the code that reads
+/// a leaf's runs is written once for both forms.
+enum Leaf<'l> {
+    /// A leaf of places.
+    Places(std::slice::Iter<'l, Place>),
+    /// A leaf of whole runs.
+    Runs(std::slice::Iter<'l, Run>),
+}
+
+impl<'l> Leaf<'l> {
+    /// Returns the runs of `node`, a leaf; none for an inner node.
+    fn of(node: &'l Node) -> Leaf<'l> {
+        match &node.entries {
+            Entries::Places(places) => Leaf::Places(places.iter()),
+            Entries::Runs(runs) => Leaf::Runs(runs.iter()),
+            Entries::Nodes { .. } => Leaf::none(),
+        }
+    }
+
+    /// Returns a leaf with nothing to read.
+    fn none() -> Leaf<'l> {
+        Leaf::Places([].iter())
+    }
+}
+
+impl<'l> Iterator for Leaf<'l> {
+    type Item = Lent<'l>;
+
+    #[inline]
+    fn next(&mut self) -> Option<Lent<'l>> {
+        match self {
+            Leaf::Places(places) => places.next().map(|place| Lent::Place(*place)),
+            Leaf::Runs(runs) => runs.next().map(Lent::Whole),
+        }
+    }
+}
+
+impl DoubleEndedIterator for Leaf<'_> {
+    #[inline]
+    fn next_back(&mut self) -> Option<Self::Item> {
+        match self {
+            Leaf::Places(places) => places.next_back().map(|place| Lent::Place(*place)),
+            Leaf::Runs(runs) => runs.next_back().map(Lent::Whole),
+        }
+    }
+}
+
 /// Returns the run of `root`'s list holding the offset `at`, lent, and
 /// `at`'s offset in it; `None` where `at` lies past the list.
 ///
@@ -595,7 +731,7 @@ impl Builder {
 /// opened — one a level, the root and the leaf among them — and one for
 /// every run of the leaf read: at most the tree's height plus one, and
 /// [`MAX`].
-pub(super) fn locate<'l>(root: &'l Node, at: &Nat, steps: &mut impl FnMut(u64)) -> Option<(&'l Run, Nat)> {
+pub(super) fn locate<'l>(root: &'l Node, at: &Nat, steps: &mut impl FnMut(u64)) -> Option<(Lent<'l>, Nat)> {
     if *at >= root.width {
         return None;
     }
@@ -604,27 +740,68 @@ pub(super) fn locate<'l>(root: &'l Node, at: &Nat, steps: &mut impl FnMut(u64)) 
     'descent: loop {
         steps(1);
         entered();
-        match &node.entries {
-            Entries::Runs(runs) => {
-                for run in runs.iter() {
-                    steps(1);
-                    if left < run.width {
-                        return Some((run, left));
-                    }
-                    left -= &run.width;
+        let Entries::Nodes { children, .. } = &node.entries else {
+            for run in Leaf::of(node) {
+                steps(1);
+                if run.holds_offset(&left) {
+                    return Some((run, left));
                 }
-                return None;
+                left -= run.width();
             }
-            Entries::Nodes { children, .. } => {
-                for child in children.iter() {
-                    if left < child.width {
-                        node = child;
-                        continue 'descent;
-                    }
-                    left -= &child.width;
-                }
-                return None;
+            return None;
+        };
+        for child in children.iter() {
+            if left < child.width {
+                node = child;
+                continue 'descent;
             }
+            left -= &child.width;
+        }
+        return None;
+    }
+}
+
+/// The children still to enter at each level above a walk's leaf, root
+/// first.
+///
+/// A stack no taller than a tree ([`MAX_HEIGHT`]), held in the walk
+/// itself: a walk asks the allocator for nothing, however tall its tree
+/// and however many runs it reads.
+struct Above<'l> {
+    /// The levels in hand, root first; `None` past `depth`.
+    levels: [Option<std::slice::Iter<'l, Arc<Node>>>; MAX_HEIGHT],
+    /// How many levels are in hand.
+    depth: usize,
+}
+
+impl<'l> Above<'l> {
+    /// Returns a stack with no level in hand.
+    fn new() -> Above<'l> {
+        Above { levels: std::array::from_fn(|_| None), depth: 0 }
+    }
+
+    /// Takes `siblings` as the level beneath the ones in hand.
+    ///
+    /// A level past [`MAX_HEIGHT`] is not taken: no tree a fold builds or
+    /// the decode door admits is taller, so the walk of one that were
+    /// would end early rather than write past the stack.
+    fn push(&mut self, siblings: std::slice::Iter<'l, Arc<Node>>) {
+        if let Some(level) = self.levels.get_mut(self.depth) {
+            *level = Some(siblings);
+            self.depth += 1;
+        }
+    }
+
+    /// Returns the lowest level in hand.
+    fn last_mut(&mut self) -> Option<&mut std::slice::Iter<'l, Arc<Node>>> {
+        self.depth.checked_sub(1).and_then(|at| self.levels[at].as_mut())
+    }
+
+    /// Lets the lowest level in hand go.
+    fn pop(&mut self) {
+        if let Some(at) = self.depth.checked_sub(1) {
+            self.levels[at] = None;
+            self.depth = at;
         }
     }
 }
@@ -634,19 +811,19 @@ pub(super) fn locate<'l>(root: &'l Node, at: &Nat, steps: &mut impl FnMut(u64)) 
 /// It holds the leaf in hand as the runs of it still to read, and for each
 /// level above it the siblings still to enter, so moving on to the next run
 /// reads no sum and opens a node only where a leaf, or a node above it, is
-/// used up.
+/// used up. It holds both inside itself: a walk allocates nothing.
 pub(super) struct Walk<'l> {
     /// For each level above the leaf in hand, root first, the children
     /// still to enter.
-    above: Vec<std::slice::Iter<'l, Arc<Node>>>,
+    above: Above<'l>,
     /// The runs of the leaf in hand still to read.
-    leaf: std::slice::Iter<'l, Run>,
+    leaf: Leaf<'l>,
 }
 
 impl<'l> Walk<'l> {
     /// Returns a walk that has nothing to read.
     fn spent() -> Walk<'l> {
-        Walk { above: Vec::new(), leaf: [].iter() }
+        Walk { above: Above::new(), leaf: Leaf::none() }
     }
 
     /// Returns a walk standing before the first run under `root`.
@@ -654,7 +831,7 @@ impl<'l> Walk<'l> {
     /// `steps` is charged one for every node entered on the way down: the
     /// tree's height plus one.
     pub(super) fn from_first(root: &'l Node, steps: &mut impl FnMut(u64)) -> Walk<'l> {
-        let mut walk = Walk { above: Vec::with_capacity(root.height()), leaf: [].iter() };
+        let mut walk = Walk::spent();
         walk.enter_first(root, steps);
         walk
     }
@@ -662,7 +839,7 @@ impl<'l> Walk<'l> {
     /// Returns a walk standing past the last run under `root`, to be read
     /// [`back`](Walk::back).
     pub(super) fn from_last(root: &'l Node) -> Walk<'l> {
-        let mut walk = Walk { above: Vec::with_capacity(root.height()), leaf: [].iter() };
+        let mut walk = Walk::spent();
         walk.enter_last(root);
         walk
     }
@@ -672,61 +849,57 @@ impl<'l> Walk<'l> {
     /// where `at` lies past `root`'s list.
     ///
     /// A descent on the width sums, charged as [`locate`] is.
-    pub(super) fn seek(root: &'l Node, at: &Nat, steps: &mut impl FnMut(u64)) -> Option<(Walk<'l>, &'l Run, Nat)> {
+    pub(super) fn seek(root: &'l Node, at: &Nat, steps: &mut impl FnMut(u64)) -> Option<(Walk<'l>, Lent<'l>, Nat)> {
         if *at >= root.width {
             return None;
         }
-        let mut walk = Walk { above: Vec::with_capacity(root.height()), leaf: [].iter() };
+        let mut walk = Walk::spent();
         // The offset the entry in hand stands at.
         let mut before = Nat::zero();
         let mut node = root;
         'descent: loop {
             steps(1);
             entered();
-            match &node.entries {
-                Entries::Runs(runs) => {
-                    let mut leaf = runs.iter();
-                    while let Some(run) = leaf.next() {
-                        steps(1);
-                        let reach = &before + &run.width;
-                        if *at < reach {
-                            walk.leaf = leaf;
-                            return Some((walk, run, before));
-                        }
-                        before = reach;
+            let Entries::Nodes { children, .. } = &node.entries else {
+                let mut leaf = Leaf::of(node);
+                while let Some(run) = leaf.next() {
+                    steps(1);
+                    let reach = run.past(&before);
+                    if *at < reach {
+                        walk.leaf = leaf;
+                        return Some((walk, run, before));
                     }
-                    return None;
+                    before = reach;
                 }
-                Entries::Nodes { children, .. } => {
-                    let mut siblings = children.iter();
-                    while let Some(child) = siblings.next() {
-                        let reach = &before + &child.width;
-                        if *at < reach {
-                            walk.above.push(siblings);
-                            node = child;
-                            continue 'descent;
-                        }
-                        before = reach;
-                    }
-                    return None;
+                return None;
+            };
+            let mut siblings = children.iter();
+            while let Some(child) = siblings.next() {
+                let reach = &before + &child.width;
+                if *at < reach {
+                    walk.above.push(siblings);
+                    node = child;
+                    continue 'descent;
                 }
+                before = reach;
             }
+            return None;
         }
     }
 
     /// Returns the walk standing just past the last run under `root`, with
     /// that run: nothing is left to read forward.
-    pub(super) fn at_last(root: &'l Node, steps: &mut impl FnMut(u64)) -> Option<(Walk<'l>, &'l Run)> {
+    pub(super) fn at_last(root: &'l Node, steps: &mut impl FnMut(u64)) -> Option<(Walk<'l>, Lent<'l>)> {
         let mut node = root;
         loop {
             steps(1);
             entered();
             match &node.entries {
-                Entries::Runs(runs) => {
-                    steps(1);
-                    return runs.last().map(|run| (Walk::spent(), run));
-                }
                 Entries::Nodes { children, .. } => node = children.last()?,
+                _ => {
+                    steps(1);
+                    return Leaf::of(node).next_back().map(|run| (Walk::spent(), run));
+                }
             }
         }
     }
@@ -737,20 +910,16 @@ impl<'l> Walk<'l> {
         loop {
             steps(1);
             entered();
-            match &node.entries {
-                Entries::Runs(runs) => {
-                    self.leaf = runs.iter();
-                    return;
-                }
-                Entries::Nodes { children, .. } => {
-                    let mut siblings = children.iter();
-                    let Some(first) = siblings.next() else {
-                        return;
-                    };
-                    self.above.push(siblings);
-                    node = first;
-                }
-            }
+            let Entries::Nodes { children, .. } = &node.entries else {
+                self.leaf = Leaf::of(node);
+                return;
+            };
+            let mut siblings = children.iter();
+            let Some(first) = siblings.next() else {
+                return;
+            };
+            self.above.push(siblings);
+            node = first;
         }
     }
 
@@ -759,20 +928,16 @@ impl<'l> Walk<'l> {
     fn enter_last(&mut self, mut node: &'l Node) {
         loop {
             entered();
-            match &node.entries {
-                Entries::Runs(runs) => {
-                    self.leaf = runs.iter();
-                    return;
-                }
-                Entries::Nodes { children, .. } => {
-                    let mut siblings = children.iter();
-                    let Some(last) = siblings.next_back() else {
-                        return;
-                    };
-                    self.above.push(siblings);
-                    node = last;
-                }
-            }
+            let Entries::Nodes { children, .. } = &node.entries else {
+                self.leaf = Leaf::of(node);
+                return;
+            };
+            let mut siblings = children.iter();
+            let Some(last) = siblings.next_back() else {
+                return;
+            };
+            self.above.push(siblings);
+            node = last;
         }
     }
 
@@ -780,7 +945,8 @@ impl<'l> Walk<'l> {
     ///
     /// `steps` is charged one for the run read, and one for every node
     /// entered where the leaf in hand is used up.
-    pub(super) fn next(&mut self, steps: &mut impl FnMut(u64)) -> Option<&'l Run> {
+    #[inline]
+    pub(super) fn next(&mut self, steps: &mut impl FnMut(u64)) -> Option<Lent<'l>> {
         loop {
             if let Some(run) = self.leaf.next() {
                 steps(1);
@@ -799,7 +965,8 @@ impl<'l> Walk<'l> {
 
     /// Returns the run before the place in V-order, `None` before the
     /// first: [`next`](Walk::next) read the other way.
-    pub(super) fn back(&mut self) -> Option<&'l Run> {
+    #[inline]
+    pub(super) fn back(&mut self) -> Option<Lent<'l>> {
         loop {
             if let Some(run) = self.leaf.next_back() {
                 return Some(run);

@@ -107,7 +107,7 @@ pub fn stage_seat_link(m5: &M5State, doc: &Address, link: &Address) -> Result<M5
     // The list cap, on the seat's own arithmetic: the fold appends the
     // link after the list's last run, joining it where the two are
     // I-adjacent and standing as a run of its own where they are not.
-    if let Some(runs) = past_cap(m5.link_list(doc).run_count_appending(link)) {
+    if let Some(runs) = past_cap(m5.link_list(doc).run_count_appending(&m5.origins, link)) {
         return Err(SeatError::ListTooLong { doc: doc.clone(), runs });
     }
     Ok(M5Rec::LinkSeat {

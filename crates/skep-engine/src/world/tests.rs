@@ -48,7 +48,7 @@ fn the_world_serializes_its_slices_in_declaration_order() {
 /// Each slice's own checkpoint layout, at its TOP LEVEL, pinned to the
 /// World format count that names it. A slice's layout is a World layout
 /// ([`FormatStamp`]), and the author who changes one is a store's, with
-/// no edge to this file: count 1 names fifteen layouts because slices grew
+/// no edge to this file: count 1 names sixteen layouts because slices grew
 /// fields under it. This pin is where such a change meets the count — a
 /// field appended, removed, renamed or reordered on any slice fails here,
 /// and the failure says what it owes. The count is asserted beside the
@@ -58,7 +58,7 @@ fn the_world_serializes_its_slices_in_declaration_order() {
 /// moves the World's bytes with every name here unchanged. A store that
 /// pins its slice's bytes whole meets that change in its own suite — M4's
 /// `the_slice_serializes_as_its_map_alone_in_tumbler_order` and M5's
-/// `the_slice_serializes_as_its_node_table_and_nine_maps_down_to_each_entry_s_fields`,
+/// `the_slice_serializes_as_its_origins_its_node_table_and_nine_maps_down_to_each_entry_s_fields`,
 /// each message naming the same debt, and `skep-identity`'s checkpoint
 /// encodings (AUTH-1.40) — and M3's and M7's nested forms are held by M2's
 /// golden where its fixture's ops reach them. Nor is the
@@ -97,11 +97,15 @@ fn each_slice_serializes_the_fields_the_format_count_names() {
         // count of its source the copy took (skep #1111), under the same
         // ruling once more — and `nodes`, which leads them: the table of
         // the nodes its run-lists are held as, each list a root of it,
-        // under the same ruling again.
+        // under the same ruling again — and `origins`, which leads that:
+        // the origins the slice's runs name, each once, which a leaf's
+        // places and the relation's recorded spans name by their place in
+        // it, under the same ruling once more.
         (
             "arrangement",
             field_names(&world.arrangement),
             &[
+                "origins",
                 "nodes",
                 "arrangements",
                 "provenance",
@@ -975,16 +979,16 @@ fn written_before_the_node_table(world: &World) -> Vec<u8> {
 /// A base written before M5's node table fails to decode under a header
 /// this build loads, on each shape its misreading takes.
 ///
-/// This build reads the arrangement slice's first count as the table's
-/// length, where such a body holds its arrangement map's. With no document
-/// arranged that count is zero, an empty table, and every count after it is
-/// read one field late: the slice ends eight bytes into M7's, and the
-/// decode stops in the slices after it. With a document arranged, the
-/// table's first node is read off that document's address: a node opens
-/// with its kind's index in four bytes, and an address with the count of
-/// its components in eight, so the index read is the component count — five
-/// or more for any document, where a node's is 0 or 1 — and the decode
-/// stops in the arrangement slice. Each world's own bytes decode beside it,
+/// This build reads the arrangement slice's first count as its origins',
+/// where such a body holds its arrangement map's. With a document arranged,
+/// the first origin is read off that document's address — an address, and
+/// no origin: an origin is a run start less its ordinal, its element field
+/// one component, and a document has no element field — and the decode
+/// stops in the arrangement slice. With no document arranged that count is
+/// zero, no origin, and every count after it is read two fields late: the
+/// slice's last two counts are taken off M7's first bytes, and the decode
+/// stops where those bytes are read as the entries they count. Each
+/// world's own bytes decode beside it,
 /// so the layout and not the fixture is what refuses; every refusal says
 /// the body is in another layout of this format and names the slice it
 /// stopped in, and M2 passes the base over for an older one, or genesis.
@@ -1004,14 +1008,100 @@ fn a_base_written_before_the_node_table_fails_to_decode() {
             "{shape}: the slice the decode stopped in"
         );
     }
-    // No document arranged: the slice's ten counts read off a body that
-    // carries nine, and the decode stops past it.
+    // No document arranged: the slice's eleven counts read off a body that
+    // carries nine, the last two off M7's bytes, and the decode stops there.
     let bare = World::genesis();
     assert!(bare.arrangement == M5State::genesis(), "the premise: genesis arranges nothing");
-    assert_ne!(
-        refused_in(&written_before_the_node_table(&bare), "genesis, no document arranged"),
+    refused_in(&written_before_the_node_table(&bare), "genesis, no document arranged");
+}
+
+/// `world`'s bytes as a build from before M5's origins wrote them: the
+/// arrangement slice led by its node table, a leaf of that table its runs
+/// whole, and no origins before it; the rest as this build writes it.
+///
+/// For a world whose arrangement slice holds one list and nothing else —
+/// `draft`'s link list, a leaf — so the slice is hand-built whole from what
+/// the world answers: the list's runs, and beside them the root that names
+/// the leaf and the empty maps. Checked rather than assumed: the same parts
+/// with this build's origins before them, and the leaf its places, must be
+/// this build's own bytes.
+fn written_before_the_origins(world: &World, draft: &Address) -> Vec<u8> {
+    let m5 = &world.arrangement;
+    let links: Vec<skep_arrangement::Run> = m5.link_runs(draft).map(|run| run.to_run()).collect();
+    assert!((1..=16).contains(&links.len()) && m5.content_run_count(draft) == 0, "the premise: one list, a leaf");
+    // Everything after the node table: the draft's two roots — no content,
+    // and the table's first node its links — then the relation's two maps
+    // and the six maps after it, each empty.
+    let none: Vec<(Address, u64)> = Vec::new();
+    let after_the_table =
+        bincode::serialize(&(vec![(draft, (None::<u64>, Some(0u64)))], (&none, &none), (&none, &none, &none, &none, &none, &none)))
+            .expect("the fields serialize");
+    // The links' one origin, and each run its place under it: the origin's
+    // handle, 0, the run's first ordinal and its width.
+    let origin = skep_address::Tumbler::new(links[0].i_start().leading().iter().cloned()).expect("a start holds components before its ordinal");
+    let word = |n: &Nat| u64::try_from(n).expect("the fixture's numbers fit a word");
+    let places: Vec<(u64, u64, u64)> = links.iter().map(|run| (0, word(skep_address::ordinal(run.i_start().tumbler())), word(run.width()))).collect();
+    let this_build = [
+        bincode::serialize(&vec![origin]).expect("the origins serialize"),
+        bincode::serialize(&vec![(0u32, places)]).expect("the table serializes"),
+        after_the_table.clone(),
+    ]
+    .concat();
+    assert_eq!(this_build, bincode::serialize(m5).expect("M5 serializes"), "the premise: the parts are this build's slice");
+    let before = [bincode::serialize(&vec![(0u32, &links)]).expect("the table serializes"), after_the_table].concat();
+    [
+        bincode::serialize(&FormatStamp).expect("the stamp serializes"),
+        bincode::serialize(&world.namespace).expect("M3 serializes"),
+        bincode::serialize(&world.content).expect("M4 serializes"),
+        before,
+        bincode::serialize(&world.links).expect("M7 serializes"),
+        bincode::serialize(&world.identity).expect("the identity slice serializes"),
+    ]
+    .concat()
+}
+
+/// A base written before M5's origins fails to decode under a header this
+/// build loads, on a slice that holds a list and on one that holds none.
+///
+/// This build reads the arrangement slice's first count as its origins',
+/// where such a body holds its node table's. With a list held, the first
+/// origin is read off the table's first node: an address opens with the
+/// count of its components in eight bytes, and a node with its kind's index
+/// in four and its entries' count in eight, so the count read is the two
+/// run together — more components than any body carries — and the decode
+/// stops in the arrangement slice. With no list held the table is empty,
+/// that count is zero, and every count after it is read one field late: the
+/// slice's last is taken off M7's first bytes, and the decode stops where
+/// those bytes are read as the entries it counts. Each world's own bytes
+/// decode beside it, so the layout and not the fixture is what refuses;
+/// every refusal says the body is in another layout of this format and
+/// names the slice it stopped in, and M2 passes the base over for an older
+/// one, or genesis — or, a board holding neither, stops the open with the
+/// no-migration remedy.
+#[test]
+fn a_base_written_before_the_origins_fails_to_decode() {
+    let (world, draft) = links_in_a_draft_named(&[(true, true), (false, false)]);
+    bincode::deserialize::<World>(&bincode::serialize(&world).expect("a world serializes")).expect("this build's own bytes decode");
+    assert!(world.arrangement != M5State::genesis(), "the premise is a slice that holds a list");
+    assert_eq!(
+        refused_in(&written_before_the_origins(&world, &draft), "a draft holding links"),
         "arrangement",
-        "an empty slice is read whole, one count late, and the slice after it refuses"
+        "the slice the decode stopped in"
     );
+    // No list held: the slice was its ten counts, each zero, where this
+    // build writes eleven; the body is this build's less the first.
+    let bare = World::genesis();
+    let slice = bincode::serialize(&bare.arrangement).expect("M5 serializes");
+    assert_eq!(slice, [0u8; 88], "the premise: genesis's slice is eleven empty counts, its origins' the first");
+    let before = [
+        bincode::serialize(&FormatStamp).expect("the stamp serializes"),
+        bincode::serialize(&bare.namespace).expect("M3 serializes"),
+        bincode::serialize(&bare.content).expect("M4 serializes"),
+        slice[8..].to_vec(),
+        bincode::serialize(&bare.links).expect("M7 serializes"),
+        bincode::serialize(&bare.identity).expect("the identity slice serializes"),
+    ]
+    .concat();
+    refused_in(&before, "genesis, no list held");
 }
 

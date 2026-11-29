@@ -252,14 +252,14 @@ fn the_carried_tail_is_the_folds_and_meets_no_run_budget() {
         .publish(p1, &pdoc(), &shot_off_the_head(0, vec![]), &anyone)
         .expect("a tail past the placement budget is carried: the shot placed nothing");
     assert_eq!(
-        k.snapshot().world().m5().content_runs(&whole).cloned().collect::<Vec<_>>(),
+        k.snapshot().world().m5().content_runs(&whole).map(|run| run.to_run()).collect::<Vec<_>>(),
         head_runs
     );
     let (member, _) = Vstream::new(&k)
         .publish(p1, &pdoc(), &shot_off_the_head(1, vec![]), &anyone)
         .expect("and from extent 1, the tail past it");
     assert_eq!(
-        k.snapshot().world().m5().content_runs(&member).cloned().collect::<Vec<_>>(),
+        k.snapshot().world().m5().content_runs(&member).map(|run| run.to_run()).collect::<Vec<_>>(),
         head_runs[1..].to_vec()
     );
 }
@@ -422,12 +422,9 @@ fn an_empty_shot_mints_its_member_places_nothing_and_journals_its_terms() {
     assert!(s.world().m3().is_registered_document(&member), "the member is minted");
     assert_eq!(m5.content_runs(&member).len(), 0, "nothing is placed for it");
     assert_eq!(m5.content_count(&member), n(0));
-    assert_eq!(m5.provenance, before.provenance, "nothing in R for it");
-    assert_eq!(
-        m5.arrangement_map(),
-        before.arrangement_map(),
-        "no arrangement entry: the lazy empty one"
-    );
+    assert!(m5.provenance.same(&m5.origins, &before.provenance, &before.origins), "nothing in R for it");
+    assert!(m5.same_arrangements(&before), "no arrangement entry: the lazy empty one");
+    assert_eq!(m5.arrangement_map().len(), before.arrangement_map().len(), "no entry added");
     assert_eq!(
         m5.shot_terms(&member),
         Some(&ShotTerms {
@@ -875,7 +872,7 @@ fn a_shot_stages_its_change_and_never_its_base_and_its_stretches_are_judged_befo
     let s = k.snapshot();
     let mut expected = head_runs.clone();
     expected[2_499] = run(&pca(ordinals[count as usize]), 1);
-    assert_eq!(s.world().m5().content_runs(&member).cloned().collect::<Vec<_>>(), expected);
+    assert_eq!(s.world().m5().content_runs(&member).map(|run| run.to_run()).collect::<Vec<_>>(), expected);
     assert!(k.current_seq() > before, "the shot committed");
     // Each fault of the list's arithmetic, at the store: refused, nothing
     // staged, no position taken.

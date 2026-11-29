@@ -1,10 +1,25 @@
 use num_traits::Zero;
-use skep_address::{Span, Tumbler};
+use skep_address::{Span, SpanSet, Tumbler};
 
 use super::*;
-use crate::run_list::Splice;
+use crate::run_list::{Runs, Splice};
 use crate::testutil::{a, ca, doc1, doc2, la, n, nth_doc, pca, pdoc, run, vca, vdoc};
 use crate::vspace::VPos;
+
+/// What `s` records in R, whole and owned: each document's appended spans
+/// and its named list's runs. Two states' relations are compared by it,
+/// whatever each numbers an origin.
+fn recorded(s: &M5State) -> crate::provenance::Listed {
+    s.provenance.listed(&s.origins)
+}
+
+/// What `s` arranges, owned: each document of its map beside its content
+/// runs and its link runs. An absent document and one whose two lists are
+/// empty are told apart here, as the map tells them.
+fn arranged(s: &M5State) -> Vec<(Address, Vec<Run>, Vec<Run>)> {
+    let runs = |walk: Runs<'_>| walk.map(|run| run.to_run()).collect::<Vec<Run>>();
+    s.arrangement_map().keys().map(|doc| (doc.clone(), runs(s.content_runs(doc)), runs(s.link_runs(doc)))).collect()
+}
 
 fn place(s: &M5State, doc: &Address, at: u32, runs: Vec<Run>) -> M5State {
     s.apply_m5(Seq(1), &M5Rec::ContentPlace {
@@ -42,13 +57,15 @@ fn cut_after(s: &M5State, kept: usize) -> Vec<u8> {
 /// The checkpoint form `bytes` ends with the six maps after R as they
 /// stand, in declaration order — what stands before them, the node table,
 /// the arrangements and R, is the byte pin's — and the run-sequence form is
-/// the eight fields in declaration order, each as it writes itself.
+/// the eight fields in declaration order: the arrangements each document's
+/// two run sequences, R its whole spans and named run sequences, and the
+/// six maps each as it writes itself.
 #[track_caller]
 fn assert_field_order(s: &M5State, bytes: &[u8], said: &str) {
     assert!(bytes.ends_with(&maps_after_r(s, 6)), "{said}");
     let fields = bincode::serialize(&(
-        &s.arrangements,
-        &s.provenance,
+        Arranged(s),
+        s.provenance.in_whole(&s.origins),
         &s.birth_extents,
         &s.shot_terms,
         &s.fork_sources,
@@ -67,7 +84,7 @@ fn content_place_splices_and_appends_provenance_in_one_fold() {
     let s0 = M5State::genesis();
     let s1 = place(&s0, &doc1(), 1, vec![run(&ca(1), 3)]);
     assert_eq!(s1.content_count(&doc1()), n(3));
-    assert_eq!(s1.content_runs(&doc1()).cloned().collect::<Vec<_>>(), vec![run(&ca(1), 3)]);
+    assert_eq!(s1.content_runs(&doc1()).map(|run| run.to_run()).collect::<Vec<_>>(), vec![run(&ca(1), 3)]);
     // ever_contained ∖ image is empty right after a place…
     assert!(s1.deletions(&doc1()).is_empty());
     // …and the R side is visible through docs_ever_containing.
@@ -89,7 +106,7 @@ fn content_remove_contracts_the_arrangement_and_leaves_r_standing() {
     });
     assert_eq!(s.content_count(&doc1()), n(3));
     assert_eq!(
-        s.content_runs(&doc1()).cloned().collect::<Vec<_>>(),
+        s.content_runs(&doc1()).map(|run| run.to_run()).collect::<Vec<_>>(),
         vec![run(&ca(1), 1), run(&ca(4), 2)]
     );
     // The deleted iextent [ca(2), ca(4)) is ever-contained minus image.
@@ -112,7 +129,7 @@ fn link_seat_appends_at_the_next_link_position_and_never_touches_r() {
     let s = s.apply_m5(Seq(1), &M5Rec::LinkSeat { doc: doc1(), link: la(1) });
     let s = s.apply_m5(Seq(1), &M5Rec::LinkSeat { doc: doc1(), link: la(2) });
     assert_eq!(s.link_count(&doc1()), n(2));
-    assert_eq!(s.link_runs(&doc1()).cloned().collect::<Vec<_>>(), vec![run(&la(1), 2)]);
+    assert_eq!(s.link_runs(&doc1()).map(|run| run.to_run()).collect::<Vec<_>>(), vec![run(&la(1), 2)]);
     assert_eq!(s.content_count(&doc1()), n(0));
     // J-LV: no provenance from link seating.
     let cov = skep_address::SpanSet::singleton(run(&la(1), 2).iextent());
@@ -149,7 +166,7 @@ fn the_link_seat_fold_mints_through_the_run_door_and_drops_what_it_refuses() {
             link: la(1),
         });
         assert_eq!(
-            after.link_runs(&doc1()).cloned().collect::<Vec<_>>(),
+            after.link_runs(&doc1()).map(|run| run.to_run()).collect::<Vec<_>>(),
             vec![run(&la(1), 1)],
             "{link:?}"
         );
@@ -161,7 +178,7 @@ fn the_link_seat_fold_mints_through_the_run_door_and_drops_what_it_refuses() {
         doc: doc1(),
         link: la(1),
     });
-    assert_eq!(ok.link_runs(&doc1()).cloned().collect::<Vec<_>>(), vec![run(&la(1), 1)]);
+    assert_eq!(ok.link_runs(&doc1()).map(|run| run.to_run()).collect::<Vec<_>>(), vec![run(&la(1), 1)]);
 }
 
 #[test]
@@ -185,7 +202,7 @@ fn version_snapshot_shares_the_map_preserving_multiplicity() {
     assert_eq!(s.docs_ever_containing(&cov), vec![doc1(), vdoc()]);
     // Source untouched (V3).
     assert_eq!(
-        s.content_runs(&doc1()).cloned().collect::<Vec<_>>(),
+        s.content_runs(&doc1()).map(|run| run.to_run()).collect::<Vec<_>>(),
         vec![run(&ca(1), 2), run(&ca(1), 2)]
     );
 }
@@ -241,7 +258,7 @@ fn a_fork_names_its_sources_list_in_r_and_appends_no_span() {
         (
             s.content_runs(&doc1()).len(),
             fork_bytes,
-            forked.provenance.ever_contained(&vdoc()).len(),
+            forked.provenance.ever_contained(&vdoc(), &forked.origins).len(),
         )
     };
     // One span of R↾fork per source run, at both sizes…
@@ -316,12 +333,12 @@ fn a_fork_keeps_the_arrangement_its_source_had_at_the_fork_point() {
     });
     assert_eq!(s.content_count(&doc1()), n(2));
     assert_eq!(
-        s.content_runs(&doc1()).cloned().collect::<Vec<_>>(),
+        s.content_runs(&doc1()).map(|run| run.to_run()).collect::<Vec<_>>(),
         vec![run(&ca(2), 1), run(&ca(5), 1)]
     );
     // The fork still reads as doc1 did at the fork point.
     assert_eq!(s.content_count(&vdoc()), n(2));
-    assert_eq!(s.content_runs(&vdoc()).cloned().collect::<Vec<_>>(), vec![run(&ca(1), 2)]);
+    assert_eq!(s.content_runs(&vdoc()).map(|run| run.to_run()).collect::<Vec<_>>(), vec![run(&ca(1), 2)]);
     // And the fork's R records the fork-point placement and nothing the
     // source placed afterwards.
     let later = skep_address::SpanSet::singleton(run(&ca(5), 1).iextent());
@@ -346,7 +363,7 @@ fn every_address_a_document_arranged_is_recorded_in_r() {
         new: vdoc(),
     });
     for doc in [doc1(), vdoc()] {
-        let arranged: Vec<Address> = s.content_runs(&doc).flat_map(Run::addrs).collect();
+        let arranged: Vec<Address> = s.content_runs(&doc).flat_map(|run| run.addrs()).collect();
         assert_eq!(
             arranged.len(),
             5,
@@ -395,8 +412,8 @@ fn only_a_placement_appends_to_r_and_only_a_snapshot_names_in_it() {
         },
     ] {
         assert_eq!(
-            s.apply_m5(Seq(1), &r).provenance,
-            s.provenance,
+            recorded(&s.apply_m5(Seq(1), &r)),
+            recorded(&s),
             "{r:?} must not append to R"
         );
     }
@@ -415,7 +432,7 @@ fn only_a_placement_appends_to_r_and_only_a_snapshot_names_in_it() {
         draft: None,
     });
     assert_eq!(shot.content_count(&vdoc()), n(1), "the member is placed");
-    assert_eq!(shot.provenance, s.provenance, "a shot's member stores no span");
+    assert_eq!(recorded(&shot), recorded(&s), "a shot's member stores no span");
     // The two that DO move R, so the comparisons above cannot pass
     // vacuously — a `provenance` that had stopped changing at all would
     // satisfy them: a placement appends a span a run, and a snapshot names
@@ -425,13 +442,13 @@ fn only_a_placement_appends_to_r_and_only_a_snapshot_names_in_it() {
         at: n(1),
         runs: vec![run(&ca(1), 1)],
     });
-    assert_ne!(placed.provenance, s.provenance);
+    assert_ne!(recorded(&placed), recorded(&s));
     assert_eq!(placed.provenance.appended_span_count(&doc2()), 1);
     let forked = s.apply_m5(Seq(1), &M5Rec::VersionSnapshot {
         source: doc1(),
         new: vdoc(),
     });
-    assert_ne!(forked.provenance, s.provenance);
+    assert_ne!(recorded(&forked), recorded(&s));
     assert_eq!(forked.provenance.appended_span_count(&vdoc()), 0, "named, never appended");
     assert!(forked.provenance.is_recorded(&vdoc()));
 }
@@ -470,7 +487,7 @@ fn a_birth_version_s_extent_is_frozen_at_its_mint_and_a_deposit_never_joins_it()
     // deposit INTO the last birth run, so afterwards no run boundary marks
     // where the birth content ended.
     let grown = place(&born, &vdoc(), 4, vec![run(&ca(4), 1)]);
-    assert_eq!(grown.content_runs(&vdoc()).cloned().collect::<Vec<_>>(), vec![run(&ca(1), 4)]);
+    assert_eq!(grown.content_runs(&vdoc()).map(|run| run.to_run()).collect::<Vec<_>>(), vec![run(&ca(1), 4)]);
     assert_eq!(grown.content_count(&vdoc()), n(4), "the head's arrangement grew");
     assert_eq!(grown.birth_extent(&vdoc()), Some(&n(3)), "the birth content did not");
     // A second deposit, minted under the member's own content chain: the
@@ -610,11 +627,11 @@ fn shot_place_builds_the_member_from_its_base_and_notes_the_terms() {
     };
     let by_shot = base.apply_m5(Seq(1), &shot);
     assert_eq!(
-        by_shot.content_runs(&vdoc()).cloned().collect::<Vec<_>>(),
+        by_shot.content_runs(&vdoc()).map(|run| run.to_run()).collect::<Vec<_>>(),
         vec![run(&vca(1), 3), run(&pca(1), 2), run(&ca(3), 2)],
         "the runs placed, then the base's positions past the extent its copy took"
     );
-    assert_eq!(by_shot.provenance, base.provenance, "nothing appended to R, nothing named");
+    assert_eq!(recorded(&by_shot), recorded(&base), "nothing appended to R, nothing named");
     assert_eq!(by_shot.recorded_span_count(&vdoc()), 3, "R↾member is its arrangement, run for run");
     assert_eq!(by_shot.birth_extent(&vdoc()), Some(&n(7)), "the whole member is the birth");
     assert_eq!(
@@ -686,7 +703,7 @@ fn shot_place_builds_the_member_from_its_base_and_notes_the_terms() {
         "a stretch is its start, its width and its placed count, in that order"
     );
     assert_eq!(
-        base.apply_m5(Seq(1), &places).content_runs(&vdoc()).cloned().collect::<Vec<_>>(),
+        base.apply_m5(Seq(1), &places).content_runs(&vdoc()).map(|run| run.to_run()).collect::<Vec<_>>(),
         vec![run(&ca(1), 1), run(&pca(1), 2), run(&ca(3), 2)],
         "the base whole, its one stretch replaced"
     );
@@ -1000,9 +1017,17 @@ type RawRun = (Tumbler, Nat);
 /// then links.
 type RawArrangement = (Vec<RawRun>, Vec<RawRun>);
 
-/// A leaf of the node table as the checkpoint form writes it: the variant's
-/// index, 0, then its runs.
-type RawLeaf = (u32, Vec<RawRun>);
+/// A place as the checkpoint form writes it: its origin's handle, its
+/// first ordinal and its width.
+type RawPlace = (u64, u64, u64);
+
+/// A leaf of places of the node table as the checkpoint form writes it: the
+/// variant's index, 0, then its places.
+type RawLeaf = (u32, Vec<RawPlace>);
+
+/// A document's recorded spans as the checkpoint form writes them: a place
+/// a span, then the spans held whole beside them.
+type RawRecorded = (Vec<RawPlace>, Vec<Span>);
 
 /// A list as the checkpoint form writes it: its root's id in the node
 /// table, none for the empty list.
@@ -1029,22 +1054,26 @@ type RawDraftBase = (Tumbler, Nat, Tumbler, Option<RawMarker>, Vec<RawMarker>);
 /// names alone, so a field gained, lost or reordered *beneath* them — a
 /// draft base's marker or stamps, a marker's position, a shot's terms, a
 /// run, a node of the table — moves the World's bytes with every name
-/// unchanged. This pin sees it. The checkpoint twin is the node table and
-/// then the eight fields in declaration order: the table a `Vec` of nodes,
-/// each list's root written at its first meeting — a document's content
+/// unchanged. This pin sees it. The checkpoint twin is the origins, the
+/// node table and then the eight fields after them in declaration order:
+/// the origins a `Vec` of their addresses in the order the fixture's
+/// records first placed a run of each; the table a `Vec` of nodes, each a
+/// leaf of places — a place its origin's number, its ordinal and its width
+/// — each list's root written at its first meeting — a document's content
 /// list, then its link list, the documents in address order, then R's named
 /// lists — and a list two documents share written once; the arrangements a
 /// `Vec` of pairs in address order (bincode writes a map exactly so), each
-/// a document's two root ids; R's appended spans each run's I-extent in
-/// placing order and then its named lists each a root id; and the six maps
-/// after R every entry its fields in order — a shot's terms its count,
-/// extent, base, stretches and depth, a draft base its base, extent,
-/// source, marker and stamps. The run-sequence twin is the eight fields
-/// with every list its runs in V-order, the form the engine's world dump
-/// renders. Each twin decodes back to the fixture through its own door, so
-/// it is the slice's form and not merely bytes alike.
+/// a document's two root ids; R's appended spans each the place its run
+/// was, in placing order, beside the spans held whole, none here, and then
+/// its named lists each a root id; and the six maps after R every entry
+/// its fields in order — a shot's terms its count, extent, base, stretches
+/// and depth, a draft base its base, extent, source, marker and stamps.
+/// The run-sequence twin is the eight fields but the origins with every
+/// list its runs in V-order and every span whole, the form the engine's
+/// world dump renders. Each twin decodes back to the fixture through its
+/// own door, so it is the slice's form and not merely bytes alike.
 #[test]
-fn the_slice_serializes_as_its_node_table_and_nine_maps_down_to_each_entry_s_fields() {
+fn the_slice_serializes_as_its_origins_its_node_table_and_nine_maps_down_to_each_entry_s_fields() {
     let tumbler = |address: Address| address.tumbler().clone();
     let raw_run = |start: Address, width: u32| -> RawRun { (tumbler(start), n(width)) };
     let extent = |start: Address, reach: Address| {
@@ -1061,7 +1090,20 @@ fn the_slice_serializes_as_its_node_table_and_nine_maps_down_to_each_entry_s_fie
     let doc1_link = || vec![raw_run(la(1), 1)];
     let member = || vec![raw_run(ca(1), 2), raw_run(ca(2), 2), raw_run(vca(1), 1)];
     let birth = || vec![raw_run(pca(1), 1)];
-    let nodes: Vec<RawLeaf> = vec![(0, doc1_content()), (0, doc1_link()), (0, member()), (0, birth())];
+    // The origins, in the order the fixture's records first placed a run of
+    // each: doc1's content at position 1, the version's at 2, doc1's links
+    // at 3, the edition's at 5 — a start's components but its ordinal.
+    let origin = |start: Address| Tumbler::new(start.leading().iter().cloned()).expect("a start holds components before its ordinal");
+    let origins: Vec<Tumbler> = vec![origin(ca(1)), origin(vca(1)), origin(la(1)), origin(pca(1))];
+    let (in_doc1, in_version, a_link, in_edition) = (0u64, 1u64, 2u64, 3u64);
+    // The same lists as the leaves hold them: each run its origin's
+    // handle, its first ordinal and its width.
+    let nodes: Vec<RawLeaf> = vec![
+        (0, vec![(in_doc1, 1, 3), (in_version, 1, 1)]),
+        (0, vec![(a_link, 1, 1)]),
+        (0, vec![(in_doc1, 1, 2), (in_doc1, 2, 2), (in_version, 1, 1)]),
+        (0, vec![(in_edition, 1, 1)]),
+    ];
     let rooted: Vec<(Tumbler, (RawRoot, RawRoot))> = vec![
         (tumbler(doc1()), (Some(0), Some(1))),
         (tumbler(vdoc()), (Some(2), None)),
@@ -1077,6 +1119,9 @@ fn the_slice_serializes_as_its_node_table_and_nine_maps_down_to_each_entry_s_fie
     // R's two maps: the spans appended — the placements' alone, a shot's
     // member storing none — then the lists named, the snapshot's.
     let appended = || -> Vec<(Tumbler, Vec<Span>)> { vec![(tumbler(doc1()), vec![extent(ca(1), ca(4)), extent(vca(1), vca(2))])] };
+    // …which the checkpoint form writes as the places their runs were, no
+    // span of them whole.
+    let recorded: Vec<(Tumbler, RawRecorded)> = vec![(tumbler(doc1()), (vec![(in_doc1, 1, 3), (in_version, 1, 1)], vec![]))];
     let named_roots: Vec<(Tumbler, RawRoot)> = vec![(tumbler(doc2()), Some(0))];
     let named_runs: Vec<(Tumbler, Vec<RawRun>)> = vec![(tumbler(doc2()), doc1_content())];
     let birth_extents: Vec<(Tumbler, Nat)> =
@@ -1112,11 +1157,12 @@ fn the_slice_serializes_as_its_node_table_and_nine_maps_down_to_each_entry_s_fie
     ];
     let source_copied: Vec<(Tumbler, Nat)> = vec![(tumbler(doc2()), n(4))];
     let maps = (&birth_extents, &shot_terms, &fork_sources, &arranged_at, &draft_bases, &source_copied);
-    let twin = bincode::serialize(&(nodes, rooted, (appended(), named_roots), maps)).expect("the twin encodes");
+    let twin = bincode::serialize(&(origins, nodes, rooted, (recorded, named_roots), maps)).expect("the twin encodes");
     let state = every_field_held();
     assert!(
         bincode::serialize(&state).expect("the slice serializes") == twin,
-        "M5's slice serialized as something other than its node table and then its nine maps in declaration \
+        "M5's slice serialized as something other than its origins in the order minted, its node table and then \
+         its nine maps in declaration \
          order, each in address order and each entry its fields as the twin spells them: those bytes are M2's \
          hashed checkpoint body and a slice of the engine's World layout — a change to them owes the engine's \
          WORLD_FORMAT bump (or, under the owner's no-stamp ruling, a line in its list of the layouts its count \
@@ -1476,8 +1522,8 @@ fn a_staging_record_notes_the_drafts_base_extent_and_source_and_moves_nothing_el
         "the record as it was carried"
     );
     assert_eq!(staged.draft_base(&doc1()), None, "the source answers none: the address named");
-    assert_eq!(staged.arrangements, shared.arrangements, "no arrangement moves");
-    assert_eq!(staged.provenance, shared.provenance, "no R-append");
+    assert_eq!(arranged(&staged), arranged(&shared), "no arrangement moves");
+    assert_eq!(recorded(&staged), recorded(&shared), "no R-append");
     assert_eq!(staged.arranged_at, shared.arranged_at, "no arranged-at entry moves");
     assert_eq!(staged.fork_sources, shared.fork_sources, "the snapshot noted the source already");
     // An alternative's record names the source draft and its inherited base.
@@ -1871,7 +1917,7 @@ fn the_stamps_keep_every_marker_stamped_and_the_restore_installs_one_as_carried(
         Some(&DraftBase { base: pdoc(), extent: n(2), source: pdoc(), merge: Some(m8.clone()), stamped: stamps.clone() }),
         "the marker as carried, its `at` the stamp's and never 13, the stamps kept"
     );
-    assert_eq!(restored.arrangements, relanded.arrangements, "no arrangement moves");
+    assert_eq!(arranged(&restored), arranged(&relanded), "no arrangement moves");
     assert_eq!(restored.arranged_at(&doc2()), relanded.arranged_at(&doc2()), "no arranged-at entry moves");
     // A stage of the restored draft: the alternative's stamps hold its
     // inherited marker alone, stamped at the stage.
@@ -1922,29 +1968,29 @@ fn the_edits_record_splices_its_changes_appends_what_it_places_and_always_moves_
     };
     let s = base.apply_m5(Seq(7), &edit);
     assert_eq!(
-        s.content_runs(&doc1()).cloned().collect::<Vec<_>>(),
+        s.content_runs(&doc1()).map(|run| run.to_run()).collect::<Vec<_>>(),
         vec![run(&ca(1), 1), run(&vca(1), 1), run(&ca(4), 1), run(&pca(1), 2)]
     );
     assert_eq!(s.arranged_at(&doc1()), Some(Seq(7)));
     // R: the two placed runs appended, in the changes' order, after what
     // stood; the removed addresses keep the span that placed them.
     assert_eq!(s.recorded_span_count(&doc1()), base.recorded_span_count(&doc1()) + 2);
-    let ever = s.provenance.ever_contained(&doc1());
+    let ever = s.provenance.ever_contained(&doc1(), &s.origins);
     for placed in [run(&ca(1), 5), run(&vca(1), 1), run(&pca(1), 2)] {
         assert!(ever.iter().any(|span| *span == placed.iextent()), "{placed:?} is recorded");
     }
     assert!(!s.deletions(&doc1()).is_empty(), "what the changes removed reads as deleted");
     // A record of removals alone appends nothing to R.
     let removing = M5Rec::ContentEdit { doc: doc1(), changes: vec![Splice { at: n(1), width: n(2), runs: vec![] }] };
-    assert_eq!(base.apply_m5(Seq(7), &removing).provenance, base.provenance);
+    assert_eq!(recorded(&base.apply_m5(Seq(7), &removing)), recorded(&base));
     // A record of no change: the position moves, and nothing else does.
     let none = M5Rec::ContentEdit { doc: doc1(), changes: vec![] };
     let bytes = bincode::serialize(&none).expect("record serializes");
     assert_eq!(bincode::deserialize::<M5Rec>(&bytes).expect("record deserializes"), none);
     let moved = base.apply_m5(Seq(9), &none);
     assert_eq!(moved.arranged_at(&doc1()), Some(Seq(9)));
-    assert_eq!(moved.arrangement_map(), base.arrangement_map());
-    assert_eq!(moved.provenance, base.provenance);
+    assert_eq!(arranged(&moved), arranged(&base));
+    assert_eq!(recorded(&moved), recorded(&base));
     let absent = M5State::genesis().apply_m5(Seq(9), &M5Rec::ContentEdit { doc: doc2(), changes: vec![] });
     assert_eq!(absent.arranged_at(&doc2()), Some(Seq(9)));
     assert!(absent.arrangement_map().is_empty(), "an absent document stays absent");
@@ -1961,7 +2007,7 @@ fn the_edits_record_splices_its_changes_appends_what_it_places_and_always_moves_
     };
     let folded = base.apply_m5(Seq(7), &wild);
     assert_eq!(
-        folded.content_runs(&doc1()).cloned().collect::<Vec<_>>(),
+        folded.content_runs(&doc1()).map(|run| run.to_run()).collect::<Vec<_>>(),
         vec![run(&ca(1), 2), run(&vca(1), 1), run(&pca(1), 1)]
     );
 }
@@ -1983,7 +2029,7 @@ fn a_re_windows_record_that_does_not_fit_its_draft_is_folded_without_a_panic() {
     let folded = |over: &M5State, changes: Vec<Splice>| -> (Vec<Run>, usize) {
         let s = over.apply_m5(Seq(7), &M5Rec::ContentEdit { doc: doc1(), changes });
         assert_eq!(s.arranged_at(&doc1()), Some(Seq(7)));
-        (s.content_runs(&doc1()).cloned().collect(), s.recorded_span_count(&doc1()) - over.recorded_span_count(&doc1()))
+        (s.content_runs(&doc1()).map(|run| run.to_run()).collect(), s.recorded_span_count(&doc1()) - over.recorded_span_count(&doc1()))
     };
     // An ordinal past the end: made at the end, nothing there to remove.
     assert_eq!(folded(&base, vec![kept(9, 1, 2)]), (vec![run(&ca(1), 6), run(&pca(1), 2)], 1));
@@ -2032,7 +2078,7 @@ fn a_shots_fold_reads_its_base_at_its_stretches_alone_and_shares_the_rest() {
         };
         let runs: Vec<Run> = (1..=stretches).map(|i| run(&pca(2 * i), 1)).collect();
         let mut steps = 0u64;
-        let member = base.shot_member_list(&runs, &terms, &mut |n| steps += n);
+        let (origins, member) = base.shot_member_list(&runs, &terms, &mut |n| steps += n);
         let bound = (u64::from(stretches) + 1) * base_list.cut_steps() + u64::from(stretches);
         assert!(steps <= bound, "{stretches} stretches: {steps} steps past {bound}");
         if stretches < 4_096 {
@@ -2040,7 +2086,7 @@ fn a_shots_fold_reads_its_base_at_its_stretches_alone_and_shares_the_rest() {
         }
         // The member holds the base's nodes but for the stretches' paths:
         // a leaf a stretch, and the nodes above it.
-        member.check().expect("the member's tree holds");
+        member.check(&origins).expect("the member's tree holds");
         let (leaves, inner) = member.made_anew(&[&base_list]);
         assert_eq!(leaves, stretches as usize, "{stretches} stretches: one leaf made anew a stretch");
         assert!(inner <= stretches as usize * base_list.height(), "{stretches} stretches: {inner} inner nodes made anew");
@@ -2049,7 +2095,7 @@ fn a_shots_fold_reads_its_base_at_its_stretches_alone_and_shares_the_rest() {
         for i in 0..stretches {
             expected[(i * spread) as usize] = run(&pca(2 * (i + 1)), 1);
         }
-        assert!(member.iter().eq(expected.iter()), "{stretches} stretches: the base, each stretch replaced");
+        assert!(member.iter(&origins).eq(expected.iter()), "{stretches} stretches: the base, each stretch replaced");
         // The record's fold is that list, installed.
         let folded = base.apply_m5(Seq(2), &M5Rec::ShotPlace { doc: vdoc(), runs: runs.clone(), terms, draft: None });
         assert!(folded.content_runs(&vdoc()).eq(expected.iter()));
@@ -2115,19 +2161,20 @@ fn the_fold_leaves_each_list_sharing_what_its_record_did_not_change() {
     let whole: Vec<Run> = (1..=runs).map(|k| run(&pca(2 * k), 1)).collect();
     let terms = ShotTerms { placed: n(runs), base_extent: Some(n(runs)), base: Some(doc1()), stretches: Vec::new(), chain_depth: 1 };
     let mut steps = 0u64;
-    let member = state.shot_member_list(&whole, &terms, &mut |by| steps += by);
+    let (origins, member) = state.shot_member_list(&whole, &terms, &mut |by| steps += by);
     assert_eq!(steps, 1 + u64::from(runs), "the whole form: its one change and each run placed, no step of the base's");
     let base_list = state.content_list(&doc1());
     let (leaves, inner) = member.made_anew(&[base_list]);
     assert_eq!(leaves + inner, RunList::nodes_among(&[&member]), "the whole form shares no node with its base");
-    assert!(member.iter().eq(whole.iter()));
-    assert_eq!(member.fill(), RunList::from_runs(whole.clone()).fill(), "the member is the bulk build of its runs");
+    assert!(member.iter(&origins).eq(whole.iter()));
+    let (table, placed) = Origins::default().placing(&whole);
+    assert_eq!(member.fill(), RunList::placed_in_order(&table, placed).fill(), "the member is the bulk build of its runs");
     // …and where the base grew past the extent the copy took, the tail is
     // kept after the runs placed, by a descent to it.
     let grown = state.apply_m5(Seq(100), &M5Rec::ContentPlace { doc: doc1(), at: n(runs + 1), runs: vec![run(&vca(1), 3)] });
     let mut steps = 0u64;
-    let member = grown.shot_member_list(&whole, &terms, &mut |by| steps += by);
-    assert!(member.iter().eq(whole.iter().chain([&run(&vca(1), 3)])), "the base's tail past the extent stands after the runs placed");
+    let (origins, member) = grown.shot_member_list(&whole, &terms, &mut |by| steps += by);
+    assert!(member.iter(&origins).eq(whole.iter().chain([&run(&vca(1), 3)])), "the base's tail past the extent stands after the runs placed");
     assert!(steps <= 1 + u64::from(runs) + grown.content_list(&doc1()).cut_steps(), "the tail kept by one descent: {steps} steps");
 }
 
@@ -2138,10 +2185,21 @@ fn every_list(s: &M5State) -> Vec<&RunList> {
     s.arrangements.values().flat_map(|arrangement| [&arrangement.content, &arrangement.link]).chain(s.provenance.named_lists()).collect()
 }
 
-/// How many nodes the slice's checkpoint form writes: the table's count,
-/// which leads its bytes.
+/// How many nodes the slice's checkpoint form writes: the node table's
+/// count, which follows the origins that lead its bytes.
 fn table_nodes(bytes: &[u8]) -> usize {
-    u64::from_le_bytes(bytes[..8].try_into().expect("eight bytes")) as usize
+    let word = |at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().expect("eight bytes")) as usize;
+    // The origins: their count, then each a count of components and each
+    // component a count of digits, four bytes a digit.
+    let mut at = 8;
+    for _ in 0..word(0) {
+        let components = word(at);
+        at += 8;
+        for _ in 0..components {
+            at += 8 + 4 * word(at);
+        }
+    }
+    word(at)
 }
 
 /// A draft of `runs` runs, then `versions` rounds of one change and a
@@ -2176,14 +2234,19 @@ fn the_checkpoint_form_writes_each_node_the_slices_lists_share_once() {
     // The lists' own bytes in each form. Written whole, a list is a count
     // and 104 bytes a run of these lists; in the checkpoint form it is a
     // root — one byte for the empty list, nine for any other — and its
-    // nodes' share of the table. Everything else the two forms write alike.
-    let by_runs = bincode::serialize(&state.as_run_sequences()).expect("the run-sequence form serializes");
+    // nodes' share of the table, a place 24 bytes where the run it stands
+    // for is 104.
     let whole: usize = lists.iter().map(|list| 8 + 104 * list.run_count()).sum();
-    let roots: usize = lists.iter().map(|list| if list.is_empty() { 1 } else { 9 }).sum();
-    let table = bytes.len() - (by_runs.len() - whole) - roots;
+    let table = {
+        let mut table = Writer::new();
+        for list in &lists {
+            table.root(list);
+        }
+        bincode::serialize(&table).expect("the table encodes").len()
+    };
     let one_list = 8 + (1usize << 16) * 104;
     assert!(whole > 21 * one_list, "the lists written whole: {whole} bytes");
-    assert!(table < one_list + one_list / 20, "the table: {table} bytes against one list's {one_list}");
+    assert!(table < one_list / 4, "the table: {table} bytes against one list's {one_list} written whole");
     eprintln!("slice: 21 lists of 65,536 runs and one of 300: a table of {distinct} nodes in {table} bytes, {whole} bytes written whole");
     // Decoded: equal, and sharing as written — across the document, its
     // versions and the lists R names.
@@ -2205,7 +2268,10 @@ fn the_checkpoint_form_writes_each_node_the_slices_lists_share_once() {
     assert!(!named.shares_root_with(moved_on.content_list(&first)));
     let back: M5State = bincode::deserialize(&bincode::serialize(&moved_on).expect("the slice serializes")).expect("the slice decodes");
     assert_eq!(back, moved_on);
-    assert_eq!(back.provenance.named_list(&first), Some(&named), "the named list stands as it stood");
+    assert!(
+        back.provenance.named_list(&first).is_some_and(|list| list.same_runs(&back.origins, &named, &moved_on.origins)),
+        "the named list stands as it stood"
+    );
     assert_eq!(RunList::nodes_among(&every_list(&back)), RunList::nodes_among(&every_list(&moved_on)));
 }
 
@@ -2257,11 +2323,11 @@ fn the_checkpoint_form_is_a_function_of_the_records_folded() {
     // kept, in content, on nodes of its own along one path. The table
     // writes that path once.
     let kept = first.apply_m5(Seq(100), &M5Rec::VersionSnapshot { source: doc1(), new: a(&[1, 0, 2, 0, 99]) });
-    let was = kept.content_list(&doc1()).point(&n(500)).expect("arranged");
+    let was = kept.content_list(&doc1()).point(&kept.origins, &n(500)).expect("arranged");
     let changed = kept.apply_m5(Seq(101), &M5Rec::ContentEdit { doc: doc1(), changes: vec![Splice { at: n(500), width: n(1), runs: vec![run(&pca(9_001), 1)] }] });
     let reverted = changed.apply_m5(Seq(102), &M5Rec::ContentEdit { doc: doc1(), changes: vec![Splice { at: n(500), width: n(1), runs: vec![Run::new(was, n(1)).expect("a run")] }] });
     let (list, version) = (reverted.content_list(&doc1()), reverted.content_list(&a(&[1, 0, 2, 0, 99])));
-    assert_eq!(list, version, "the change reversed leaves the version's runs");
+    assert!(list.same_runs(&reverted.origins, version, &reverted.origins), "the change reversed leaves the version's runs");
     assert!(!list.shares_root_with(version) && list.made_anew(&[version]).0 >= 1, "the premise: on nodes of its own");
     assert_eq!(
         table_nodes(&bincode::serialize(&reverted).expect("the slice serializes")),
@@ -2289,9 +2355,21 @@ fn a_checkpoint_naming_a_list_past_the_cap_does_not_decode_and_an_older_base_sta
     use skep_kernel::{BurnedSeqPolicy, CheckpointPolicy, Durability, Kernel, KernelConfig, Reclaim, SaltSource, WorldState};
 
     let spaced: [Run; 16] = std::array::from_fn(|k| run(&a(&[1, 0, 1, 0, 40, 0, 1, 1 + 4 * k as u32]), 3));
-    let holding = |runs: usize| M5State::genesis().holding(&doc2(), RunList::sharing(runs, &spaced), RunList::default());
+    // The runs' origin placed once by a fold, into a document the cell
+    // asks nothing of, so the long list is stood beside a table that holds
+    // it and its runs are places, as a fold's are.
+    let seeded = M5State::genesis().apply_m5(Seq(0), &M5Rec::ContentPlace { doc: a(&[1, 0, 1, 1, 0, 1]), at: n(1), runs: vec![spaced[0].clone()] });
+    let holding = |runs: usize| seeded.holding(&doc2(), RunList::sharing(runs, &spaced, &seeded.origins), RunList::default());
     // The slice alone, through M2's own encoding.
     let (past, at_the_cap) = (holding(N + 1), holding(N));
+    assert!(past.origins.same_as(&seeded.origins) && at_the_cap.origins.same_as(&seeded.origins), "the seams add no origin");
+    assert_eq!((past.content_list(&doc2()).held_whole(), at_the_cap.content_list(&doc2()).held_whole()), (0, 0), "every run a place, by a lookup");
+    // Handed runs of an origin the table does not hold, the seams add none
+    // either: the runs stand whole, which is how a suite sees that it
+    // folded no placement of their origin first.
+    let unplaced: [Run; 16] = std::array::from_fn(|k| run(&a(&[1, 0, 1, 0, 77, 0, 1, 1 + 4 * k as u32]), 3));
+    let unheld = seeded.holding(&doc1(), RunList::sharing(16, &unplaced, &seeded.origins), RunList::default());
+    assert!(unheld.origins.same_as(&seeded.origins) && unheld.content_list(&doc1()).held_whole() == 16, "a seam adds no origin for runs of one the table does not hold");
     let Err(refused) = bincode::deserialize::<M5State>(&bincode::serialize(&past).expect("the slice encodes")) else { panic!("a list past the cap decodes") };
     assert!(refused.to_string().contains("a list holds more runs than a run-list may"), "{refused}");
     let back: M5State = bincode::deserialize(&bincode::serialize(&at_the_cap).expect("the slice encodes")).expect("a list at the cap decodes");
@@ -2350,4 +2428,707 @@ fn a_checkpoint_naming_a_list_past_the_cap_does_not_decode_and_an_older_base_sta
     assert!(recovery.skipped[0].why.contains("a list holds more runs than a run-list may"), "{}", recovery.skipped[0].why);
     let s = k.snapshot();
     assert_eq!((k.current_seq(), s.world().0.content_run_count(&doc2()), s.world().0.content_count(&doc1())), (head, 0, n(4)), "the world the journal's records make, the long list no part of it");
+}
+
+/// What the two placing folds take, printed: a measurement, judged nowhere.
+///
+/// One record placing 65,536 runs, no two I-adjacent, folded into an empty
+/// slice: as a placement, whose fold builds the list and appends a span a
+/// run to R, and as a shot's birth, whose fold builds the same list and
+/// appends nothing. The difference is what recording the spans takes. Run
+/// by name in the release profile; `SKEP_MEASURE_REPEATS` says how many
+/// times each fold is taken, once where it is unset.
+#[test]
+#[ignore = "a measurement: times printed, nothing judged"]
+fn measure_what_the_placing_folds_take() {
+    let repeats: usize = std::env::var("SKEP_MEASURE_REPEATS").ok().and_then(|said| said.parse().ok()).filter(|&n| n >= 1).unwrap_or(1);
+    let runs: Vec<Run> = (1..=1u32 << 16).map(|k| run(&ca(2 * k), 1)).collect();
+    let placement = M5Rec::ContentPlace { doc: doc1(), at: n(1), runs: runs.clone() };
+    let birth = M5Rec::ShotPlace {
+        doc: vdoc(),
+        runs: runs.clone(),
+        terms: ShotTerms { placed: n(1 << 16), base_extent: None, base: None, stretches: Vec::new(), chain_depth: 0 },
+        draft: None,
+    };
+    let empty = M5State::genesis();
+    let median = |record: &M5Rec| {
+        let mut times: Vec<std::time::Duration> = (0..repeats)
+            .map(|_| {
+                let start = std::time::Instant::now();
+                let folded = empty.apply_m5(Seq(1), record);
+                let took = start.elapsed();
+                drop(folded);
+                took
+            })
+            .collect();
+        times.sort();
+        (times[times.len() / 2], times[0], times[times.len() - 1])
+    };
+    let (placed, placed_least, placed_most) = median(&placement);
+    let (born, born_least, born_most) = median(&birth);
+    let each = |took: std::time::Duration| took.as_nanos() as f64 / 65_536.0;
+    eprintln!(
+        "measure: a placement of 65,536 runs folds in {placed:?} (min {placed_least:?}, max {placed_most:?}; {repeats} taken), \
+         {:.1} ns a run: the list built and a span a run recorded",
+        each(placed)
+    );
+    eprintln!(
+        "measure: a birth of the same runs folds in {born:?} (min {born_least:?}, max {born_most:?}), {:.1} ns a run: the list \
+         alone; the spans' share is {:.1} ns a run",
+        each(born),
+        each(placed) - each(born)
+    );
+}
+
+/// A content position of document `[1,0,1,0,doc]`.
+fn at_doc(doc: u32, ordinal: u32) -> Address {
+    a(&[1, 0, 1, 0, doc, 0, 1, ordinal])
+}
+
+/// A run of `2^70 + more` positions from `start`: wider than a machine
+/// word.
+fn wide_run(start: Address, more: u32) -> Run {
+    Run::new(start, (Nat::one() << 70usize) + n(more)).expect("a run")
+}
+
+/// A record stream that reaches every arm that places a run, over many
+/// origins and two address lengths, with a run wider than a machine word
+/// placed by a placement and by an edit — so one leaf of the draft holds
+/// its runs whole and R holds two spans whole — a snapshot whose list R
+/// names, a shot's member built over a base, seated links, removals and a
+/// reorder.
+fn a_stream_of_many_origins() -> Vec<(u64, M5Rec)> {
+    let shot = |doc: Address, runs: Vec<Run>, placed: u32, base: Option<(Address, u32)>| M5Rec::ShotPlace {
+        doc,
+        runs,
+        terms: ShotTerms { placed: n(placed), base_extent: base.as_ref().map(|(_, extent)| n(*extent)), base: base.map(|(member, _)| member), stretches: Vec::new(), chain_depth: 0 },
+        draft: None,
+    };
+    let records = vec![
+        M5Rec::ContentPlace { doc: doc1(), at: n(1), runs: (0..300u32).map(|k| run(&at_doc(36 - k % 7, 1 + 3 * k), 2)).collect() },
+        M5Rec::LinkSeat { doc: doc1(), link: la(1) },
+        M5Rec::ContentPlace { doc: doc1(), at: n(101), runs: vec![wide_run(at_doc(40, 5), 0)] },
+        M5Rec::VersionSnapshot { source: doc1(), new: doc2() },
+        M5Rec::ContentEdit {
+            doc: doc1(),
+            changes: vec![
+                Splice { at: n(5), width: n(2), runs: vec![run(&at_doc(50, 1), 3)] },
+                Splice { at: n(40), width: n(0), runs: vec![run(&vca(7), 1), run(&at_doc(30, 9_000), 2), wide_run(at_doc(51, 9), 3)] },
+                Splice { at: n(61), width: n(4), runs: vec![] },
+            ],
+        },
+        M5Rec::LinkSeat { doc: doc1(), link: la(2) },
+        M5Rec::LinkSeat { doc: doc2(), link: a(&[1, 0, 1, 0, nth_doc(2), 0, 2, 1]) },
+        shot(vdoc(), vec![run(&vca(1), 3), run(&at_doc(52, 1), 2)], 5, Some((doc1(), 4))),
+        M5Rec::ContentRemove { doc: doc1(), from: n(20), width: n(6) },
+        M5Rec::ContentReorder { doc: doc1(), cut_ordinals: vec![n(3), n(9), n(15)] },
+        M5Rec::ContentPlace { doc: doc2(), at: n(1), runs: vec![run(&pca(1), 4), run(&at_doc(36, 5_000), 1)] },
+        shot(pca_member(), vec![run(&pca(9), 2)], 2, None),
+        M5Rec::ContentEdit { doc: doc2(), changes: vec![] },
+    ];
+    records.into_iter().enumerate().map(|(at, record)| (at as u64 + 1, record)).collect()
+}
+
+/// `records` folded, each at its position, onto `from`.
+fn folded_onto(from: M5State, records: &[(u64, M5Rec)]) -> M5State {
+    records.iter().fold(from, |state, (at, record)| state.apply_m5(Seq(*at), record))
+}
+
+/// The runs `record` places, in the order its fold places them.
+fn placed_by(record: &M5Rec) -> Vec<Run> {
+    match record {
+        M5Rec::ContentPlace { runs, .. } | M5Rec::ShotPlace { runs, .. } => runs.clone(),
+        M5Rec::ContentEdit { changes, .. } => changes.iter().flat_map(|change| change.runs.iter().cloned()).collect(),
+        M5Rec::LinkSeat { link, .. } => vec![Run::new(link.clone(), n(1)).expect("a link is a run of one")],
+        _ => Vec::new(),
+    }
+}
+
+/// The origins `records` place a run of, each once, in the order first
+/// placed: worked out from the records alone.
+fn first_placed(records: &[(u64, M5Rec)]) -> Vec<Vec<Nat>> {
+    let mut origins: Vec<Vec<Nat>> = Vec::new();
+    for run in records.iter().flat_map(|(_, record)| placed_by(record)) {
+        let origin = run.i_start.leading().to_vec();
+        if !origins.contains(&origin) {
+            origins.push(origin);
+        }
+    }
+    origins
+}
+
+/// `s` read back from its rendering by run sequences.
+fn read_back_from_run_sequences(s: &M5State) -> M5State {
+    use bincode::Options;
+    let bytes = bincode::serialize(&s.as_run_sequences()).expect("the form serializes");
+    let options = bincode::DefaultOptions::new().with_fixint_encoding().allow_trailing_bytes();
+    M5State::from_run_sequences(&mut bincode::Deserializer::from_slice(&bytes, options)).expect("the form decodes")
+}
+
+#[test]
+fn only_the_fold_adds_an_origin_and_in_the_order_its_records_place_runs() {
+    // The origins a slice holds are exactly the origins its records placed
+    // a run of, each under its rank among first placements in the stream's
+    // order — a placement's runs in theirs, an edit's changes in theirs, a
+    // shot's runs, a seat — whether the stream is folded once, folded
+    // again, or folded part way: a prefix of the stream leaves a prefix of
+    // the origins.
+    let stream = a_stream_of_many_origins();
+    let state = folded_onto(M5State::genesis(), &stream);
+    let expected = first_placed(&stream);
+    assert!(expected.len() >= 12 && expected.iter().any(|origin| origin.len() == 8), "the premise: many origins, of two lengths: {}", expected.len());
+    assert_eq!(state.origins.listed(), expected, "numbered by first placement, in journal order");
+    assert_eq!(folded_onto(M5State::genesis(), &stream).origins.listed(), expected, "a second fold numbers alike");
+    for cut in 0..=stream.len() {
+        assert_eq!(folded_onto(M5State::genesis(), &stream[..cut]).origins.listed(), first_placed(&stream[..cut]), "the stream to record {cut}");
+    }
+    // A record that places no run of a new origin leaves the very table it
+    // found: the snapshot, the removal, the reorder, the base records, an
+    // edit of no change, and a placement of origins already held.
+    let no_mint = [
+        M5Rec::VersionSnapshot { source: doc1(), new: a(&[1, 0, 2, 0, 77]) },
+        M5Rec::ContentRemove { doc: doc1(), from: n(1), width: n(9) },
+        M5Rec::ContentReorder { doc: doc1(), cut_ordinals: vec![n(2), n(5), n(8)] },
+        M5Rec::DraftBase { draft: doc2(), base: doc1(), extent: n(4), source: doc1(), merge: None },
+        M5Rec::ContentEdit { doc: doc1(), changes: vec![] },
+        M5Rec::ContentEdit { doc: doc1(), changes: vec![Splice { at: n(1), width: n(1), runs: vec![] }] },
+        M5Rec::ContentPlace { doc: doc2(), at: n(1), runs: vec![run(&at_doc(33, 70_000), 2), run(&vca(900), 1)] },
+        M5Rec::LinkSeat { doc: doc1(), link: la(50) },
+        M5Rec::LinkSeat { doc: doc1(), link: doc1() },
+        M5Rec::ShotPlace {
+            doc: a(&[1, 0, 1, 0, nth_doc(2), 7]),
+            runs: vec![run(&at_doc(34, 90_000), 2), run(&pca(40), 1)],
+            terms: ShotTerms { placed: n(3), base_extent: Some(n(2)), base: Some(doc1()), stretches: Vec::new(), chain_depth: 0 },
+            draft: None,
+        },
+    ];
+    for record in &no_mint {
+        let after = state.apply_m5(Seq(99), record);
+        assert!(after.origins.same_as(&state.origins), "{record:?} placed no new origin: the state it leaves holds the table it found");
+    }
+    // …and one that does leaves the older state's table as it stood.
+    let minted = state.apply_m5(Seq(99), &M5Rec::ContentPlace { doc: doc2(), at: n(1), runs: vec![run(&at_doc(900, 1), 1)] });
+    assert_eq!((minted.origins.len(), state.origins.len()), (expected.len() + 1, expected.len()));
+    assert_eq!(minted.origins.shared_with(&state.origins), expected.len(), "the newer table shares every origin of the older");
+    assert_eq!(state.origins.listed(), expected, "the state the mint was folded from reads what it read");
+}
+
+#[test]
+fn every_read_given_an_address_of_no_held_origin_leaves_the_origins_as_they_were() {
+    // A read that must learn whether a list holds a run of some origin
+    // looks the origin up and takes its absence for "not held": no read
+    // and no check ahead of a write adds one. Each read of the slice, and
+    // the two list reads the staging checks ask — the count a list would
+    // hold with a run appended, and whether it arranges given runs at
+    // given places — is asked about addresses of an origin no record
+    // placed, and of a document no record named, and the table is the
+    // very value it was.
+    let state = folded_onto(M5State::genesis(), &a_stream_of_many_origins());
+    let before = state.origins.clone();
+    let foreign = at_doc(4_000, 3);
+    let foreign_run = run(&foreign, 2);
+    let coverage: SpanSet = [foreign_run.iextent(), Span::from_endpoints(foreign.tumbler().clone(), at_doc(4_000, 900).tumbler()).expect("a span")].into_iter().collect();
+    for doc in [doc1(), doc2(), vdoc(), a(&[1, 0, 9, 0, 1])] {
+        assert!(!state.seats_link(&doc, &foreign) && !state.seats_link(&doc, &a(&[1, 0, 1, 0, 4_000, 0, 2, 1])), "no link of an origin not held is seated");
+        assert!(!state.arranges_any(&doc, &coverage));
+        assert!(state.project(&doc, &coverage).is_empty());
+        assert_eq!(state.content_list(&doc).run_count_appending(&state.origins, &foreign), state.content_run_count(&doc) + 1, "a run of an origin not held joins nothing");
+        assert!(state.content_list(&doc).arranges_each(&state.origins, [(&n(1), [&foreign_run])], &mut |_| {}).iter().all(|held| !held));
+        let _ = (state.point(&doc, &VPos::content(n(1))), state.resolve(&doc, &crate::testutil::vspan(1, 1, 5)), state.deletions(&doc), state.recorded_span_count(&doc));
+        assert_eq!(state.content_runs(&doc).count() + state.link_runs(&doc).count(), state.content_run_count(&doc) + state.link_run_count(&doc));
+        assert!(state.arranged_alike(&state, &doc));
+    }
+    assert!(state.docs_ever_containing(&coverage).is_empty());
+    assert!(state.origins.same_as(&before) && state.origins.len() == before.len(), "the origins are the value they were");
+    // The run-sequence rendering and the checkpoint form are reads too.
+    let _ = (bincode::serialize(&state).expect("the slice serializes"), bincode::serialize(&state.as_run_sequences()).expect("the form serializes"));
+    assert!(state.origins.same_as(&before));
+}
+
+#[test]
+fn a_refused_write_a_past_world_and_an_older_snapshot_each_meet_their_own_origins() {
+    use serde::{Deserialize, Serialize};
+    use skep_kernel::{BurnedSeqPolicy, CheckpointPolicy, Durability, Kernel, KernelConfig, Reclaim, SaltSource, WorldState};
+
+    // A board of the one slice, driven by its records.
+    #[derive(Clone, Serialize, Deserialize)]
+    struct Board(M5State);
+    impl WorldState for Board {
+        type Record = M5Rec;
+        fn apply(&self, at: Seq, r: &M5Rec) -> Board {
+            Board(self.0.apply_m5(at, r))
+        }
+    }
+    let dir = tempfile::tempdir().expect("tempdir");
+    let cfg = || KernelConfig {
+        durability: Durability::Fsync { journal_path: dir.path().to_path_buf(), retain_checkpoints: 2, reclaim: Reclaim::Never, burned_seq: BurnedSeqPolicy::Rollback, cut_damaged_tail: false },
+        checkpoint: CheckpointPolicy::Manual,
+        salt: SaltSource::Seeded(0),
+    };
+    let k = Kernel::open(cfg(), Board(M5State::genesis())).expect("open");
+    let place = |doc: u32, ordinal: u32| M5Rec::ContentPlace { doc: doc1(), at: n(1), runs: vec![run(&at_doc(doc, ordinal), 1)] };
+    let commit = |record: M5Rec| k.transact(&[], |stg| { stg.push(record); Ok::<(), ()>(()) }).expect("the record commits").1;
+    let first = commit(place(30, 1));
+    let second = commit(place(31, 1));
+    let origin = |doc: u32| at_doc(doc, 1).leading().to_vec();
+    let root = k.snapshot();
+    assert_eq!(root.world().0.origins.listed(), vec![origin(30), origin(31)]);
+    // A REFUSED WRITE. The transaction stages a placement of a new origin —
+    // its working world holds the origin, minted by the staging's own fold
+    // — and refuses: the root's origins are the value they were.
+    let refused = k.transact(&[], |stg| {
+        stg.push(place(32, 1));
+        assert_eq!(stg.working().0.origins.listed(), vec![origin(30), origin(31), origin(32)], "the staged fold minted it, in the working world");
+        Err::<(), &str>("refused")
+    });
+    assert!(refused.is_err());
+    assert!(k.snapshot().world().0.origins.same_as(&root.world().0.origins), "the refused write's mint died with its staging");
+    // A composite's first fold leaves nothing either: two records staged,
+    // folded at the push and again at the seal, mint each origin once.
+    k.transact(&[], |stg| { stg.push(place(33, 1)); stg.push(place(34, 1)); stg.push(place(33, 2)); Ok::<(), ()>(()) }).expect("the composite commits");
+    assert_eq!(k.snapshot().world().0.origins.listed(), vec![origin(30), origin(31), origin(33), origin(34)], "handle 2 is the composite's first, the refused origin nowhere");
+    // AN OLDER SNAPSHOT. The snapshot taken before those mints holds the
+    // table it was built with, and reads every run it holds as it read it.
+    assert_eq!(root.world().0.origins.listed(), vec![origin(30), origin(31)]);
+    assert_eq!(root.world().0.content_runs(&doc1()).map(|view| view.to_run()).collect::<Vec<_>>(), vec![run(&at_doc(31, 1), 1), run(&at_doc(30, 1), 1)]);
+    // A PAST WORLD. Rebuilt at each earlier position, the slice holds the
+    // origins placed up to it, numbered as the live fold numbered them.
+    assert_eq!(k.world_at(first).expect("a past world").0.origins.listed(), vec![origin(30)]);
+    assert_eq!(k.world_at(second).expect("a past world").0.origins.listed(), vec![origin(30), origin(31)]);
+    assert!(k.world_at(second).expect("a past world").0 == root.world().0);
+    // A REPLAY. The board closed and opened again from its journal alone
+    // holds the origins the live fold held, under the same numbers.
+    let live = k.snapshot().world().0.clone();
+    drop((k, root));
+    let reopened = Kernel::open(cfg(), Board(M5State::genesis())).expect("the board reopens");
+    assert_eq!(reopened.snapshot().world().0.origins.listed(), live.origins.listed(), "the replay numbers as the live fold numbered");
+    assert!(reopened.snapshot().world().0 == live);
+}
+
+#[test]
+fn a_slice_is_equal_to_itself_read_back_under_another_numbering() {
+    // The rendering by run sequences carries no handle, and reading it back
+    // numbers the origins in the order that reading meets them — each
+    // document's runs in address order, then R's — which is not the order
+    // the records first placed them. The slice read back is equal to the
+    // slice folded all the same: every list the same run sequence, view for
+    // view, R the same spans and named lists, and the two renderings one
+    // byte string. Its checkpoint form is other bytes, the handles being
+    // other numbers; decoded, that is the slice again.
+    let state = folded_onto(M5State::genesis(), &a_stream_of_many_origins());
+    let back = read_back_from_run_sequences(&state);
+    assert_ne!(back.origins.listed(), state.origins.listed(), "the premise: two numberings");
+    let sorted = |origins: &Origins| {
+        let mut listed = origins.listed();
+        listed.sort();
+        listed
+    };
+    assert_eq!(sorted(&back.origins), sorted(&state.origins), "…of the same origins");
+    assert!(back == state && state == back, "equal, whatever numbers their origins");
+    assert_eq!(arranged(&back), arranged(&state));
+    assert_eq!(recorded(&back), recorded(&state));
+    for doc in state.arrangement_map().keys() {
+        assert!(back.arranged_alike(&state, doc) && state.arranged_alike(&back, doc), "{doc}: arranged alike");
+        assert!(back.content_runs(doc).eq(state.content_runs(doc)) && back.link_runs(doc).rev().eq(state.link_runs(doc).rev()), "{doc}: view for view");
+        assert_eq!(back.deletions(doc), state.deletions(doc), "{doc}: what it deleted");
+    }
+    assert_eq!(
+        bincode::serialize(&back.as_run_sequences()).expect("the form serializes"),
+        bincode::serialize(&state.as_run_sequences()).expect("the form serializes"),
+        "one rendering by run sequences"
+    );
+    assert_eq!(format!("{back:?}"), format!("{state:?}"), "and one printing: neither shows a handle");
+    let (back_bytes, state_bytes) = (bincode::serialize(&back).expect("the slice serializes"), bincode::serialize(&state).expect("the slice serializes"));
+    assert_ne!(back_bytes, state_bytes, "the checkpoint form writes each slice's own handles");
+    assert!(bincode::deserialize::<M5State>(&back_bytes).expect("the slice decodes") == state);
+    // Two slices that differ in one run are unequal, whichever numbering.
+    let other = state.apply_m5(Seq(50), &M5Rec::ContentEdit { doc: doc1(), changes: vec![Splice { at: n(2), width: n(1), runs: vec![run(&at_doc(31, 77_000), 1)] }] });
+    assert!(other != state && read_back_from_run_sequences(&other) != state && back != other);
+    assert!(!other.arranged_alike(&back, &doc1()) && other.arranged_alike(&back, &doc2()));
+    // …and in one recorded span: a placement and its removal leave the
+    // arrangement as it stood and R one span longer.
+    let placed_and_removed = state
+        .apply_m5(Seq(50), &M5Rec::ContentPlace { doc: doc2(), at: n(1), runs: vec![run(&at_doc(31, 5), 1)] })
+        .apply_m5(Seq(51), &M5Rec::ContentRemove { doc: doc2(), from: n(1), width: n(1) });
+    assert!(placed_and_removed.same_arrangements(&state) && placed_and_removed != state && placed_and_removed != back);
+}
+
+#[test]
+fn the_checkpoint_form_is_the_origins_once_each_leaf_its_places_and_each_span_its_place() {
+    // What the slice's bytes are, counted: its origins, each once, in the
+    // order minted; its node table — a count, and for each node a tag and a
+    // count, then 24 bytes a place of a leaf of places, a whole run's own
+    // bytes in a leaf of whole runs, and 8 a child id; each document's two
+    // roots; and for R each document's key, 24 bytes a recorded span, its
+    // whole spans as they are written, and a named list's root. Beside
+    // them, what the same lists and spans take written whole.
+    let mut state = folded_onto(M5State::genesis(), &a_stream_of_many_origins());
+    // Versions of the draft, each a change on: lists that share nodes.
+    for j in 0..6u32 {
+        state = state.apply_m5(Seq(100 + 2 * u64::from(j)), &M5Rec::ContentEdit { doc: doc1(), changes: vec![Splice { at: n(7 + 40 * j), width: n(1), runs: vec![run(&at_doc(60 + j, 1), 1)] }] });
+        state = state.apply_m5(Seq(101 + 2 * u64::from(j)), &M5Rec::VersionSnapshot { source: doc1(), new: a(&[1, 0, 2, 0, 100 + j]) });
+    }
+    let bytes = bincode::serialize(&state).expect("the slice serializes");
+    let size = |value: &dyn Fn() -> Vec<u8>| value().len();
+    // The origins: each once, in handle order, as its address.
+    let origins: Vec<Tumbler> = state.origins.listed().into_iter().map(|origin| Tumbler::new(origin).expect("nonempty")).collect();
+    let section = bincode::serialize(&origins).expect("the origins encode");
+    assert_eq!(bytes[..section.len()], section[..], "the slice leads with its origins, each once, in the order minted");
+    assert_eq!(section.len(), 8 + origins.iter().map(|origin| 8 + origin.iter().map(|part| if *part == n(0) { 8 } else { 12 }).sum::<usize>()).sum::<usize>());
+    // The table.
+    let lists = every_list(&state);
+    let [place_leaves, places, whole_leaves, whole_runs, whole_run_bytes, inner, children] = RunList::held_among(&lists);
+    assert!(place_leaves > 20 && whole_leaves >= 1 && inner >= 2, "the premise: leaves of both forms under inner nodes");
+    assert_eq!(table_nodes(&bytes), place_leaves + whole_leaves + inner, "each node the lists hold between them, once");
+    let table = 8 + 12 * (place_leaves + whole_leaves + inner) + 24 * places + whole_run_bytes + 8 * children;
+    // The arrangements' roots and R.
+    let key = |doc: &Address| bincode::serialize(doc).expect("an address encodes").len();
+    let root = |list: &RunList| if list.is_empty() { 1 } else { 9 };
+    let roots: usize = 8 + state.arrangements.iter().map(|(doc, arrangement)| key(doc) + root(&arrangement.content) + root(&arrangement.link)).sum::<usize>();
+    let listed = recorded(&state);
+    let whole_spans = |doc: &Address| state.provenance.whole_span_count(doc);
+    let appended: usize = 8 + listed.appended.iter().map(|(doc, spans)| key(doc) + 8 + 24 * spans.len() + 8 + whole_bytes(spans)).sum::<usize>();
+    let named: usize = 8 + listed.named.iter().map(|(doc, _)| key(doc) + 9).sum::<usize>();
+    let maps = maps_after_r(&state, 6).len();
+    assert_eq!(bytes.len(), section.len() + table + roots + appended + named + maps, "the slice's bytes are those and no other");
+    assert!(listed.appended.iter().map(|(doc, _)| whole_spans(doc)).sum::<usize>() == 2, "the premise: two spans held whole");
+    // The same lists and spans written whole: 104 bytes a run of seven
+    // components, each list in full, and 168 a span.
+    let by_runs = size(&|| bincode::serialize(&state.as_run_sequences()).expect("the form serializes"));
+    eprintln!(
+        "slice: {} origins in {} B; {} nodes, {places} places and {whole_runs} whole runs in {table} B; {} spans in {appended} B; the slice {} B, its rendering by run sequences {by_runs} B",
+        origins.len(),
+        section.len(),
+        place_leaves + whole_leaves + inner,
+        listed.appended.iter().map(|(_, spans)| spans.len()).sum::<usize>(),
+        bytes.len()
+    );
+    assert!(bytes.len() * 3 < by_runs, "the slice is under a third of its lists and spans written whole");
+    // Decoded: the slice again — its origins entry for entry, its lists
+    // sharing every node they shared, every span the span written — and
+    // written again, the same bytes.
+    let back: M5State = bincode::deserialize(&bytes).expect("the slice decodes");
+    assert!(back == state);
+    assert_eq!(back.origins.listed(), state.origins.listed(), "the origins, entry for entry");
+    assert_eq!(RunList::held_among(&every_list(&back)), RunList::held_among(&lists), "every node shared before is shared after");
+    assert_eq!(recorded(&back), listed, "every span");
+    assert_eq!(bincode::serialize(&back).expect("the slice serializes"), bytes, "decoded and written again");
+    // One pass of the encoder reads each origin once.
+    let before = crate::run_list::origins::WRITTEN.with(std::cell::Cell::get);
+    bincode::serialize_into(&mut Vec::new(), &state).expect("the slice serializes");
+    assert_eq!(crate::run_list::origins::WRITTEN.with(std::cell::Cell::get) - before, origins.len() as u64, "each origin read once an encode");
+}
+
+/// The bytes the spans of `spans` wider than a machine word are written
+/// in: the spans a document's record holds whole.
+fn whole_bytes(spans: &[Span]) -> usize {
+    let wide = |span: &&Span| *skep_address::ordinal(span.width()) > Nat::from(u64::MAX);
+    spans.iter().filter(wide).map(|span| bincode::serialize(span).expect("a span encodes").len()).sum()
+}
+
+#[test]
+fn the_checkpoint_form_of_a_slice_of_many_origins_is_one_body_however_it_was_reached() {
+    // The slice's bytes are one byte string however the state was reached,
+    // its origins among them: a stream that places many origins, a run
+    // wider than a machine word and spans of both forms, folded twice;
+    // decoded and written again; and decoded at every cut of the stream
+    // and folded on, against the fold of the whole — the decoded table
+    // holding each origin under the number the fold gave it, so the tail's
+    // new origins take the numbers they take in a fold from the start.
+    let stream = a_stream_of_many_origins();
+    let (first, second) = (folded_onto(M5State::genesis(), &stream), folded_onto(M5State::genesis(), &stream));
+    let bytes = bincode::serialize(&first).expect("the slice serializes");
+    assert_eq!(bincode::serialize(&second).expect("the slice serializes"), bytes, "two folds of one record stream");
+    let [_, _, whole_leaves, ..] = RunList::held_among(&every_list(&first));
+    assert!(whole_leaves >= 1 && first.provenance.whole_span_count(&doc1()) == 2, "the premise: a leaf of whole runs and spans held whole");
+    let back: M5State = bincode::deserialize(&bytes).expect("the slice decodes");
+    assert_eq!(bincode::serialize(&back).expect("the slice serializes"), bytes, "decoded and written again");
+    for cut in 0..=stream.len() {
+        let part = bincode::serialize(&folded_onto(M5State::genesis(), &stream[..cut])).expect("the slice serializes");
+        let opened: M5State = bincode::deserialize(&part).expect("the slice decodes");
+        assert_eq!(opened.origins.listed(), first_placed(&stream[..cut]), "opened after {cut} records: the origins as the fold numbered them");
+        assert_eq!(bincode::serialize(&folded_onto(opened, &stream[cut..])).expect("the slice serializes"), bytes, "opened after {cut} records and folded on, against the fold of the whole");
+    }
+}
+
+#[test]
+fn the_door_refuses_a_recorded_span_no_fold_wrote() {
+    // A slice's body built by hand: its origins, no list, and one
+    // document's recorded spans — three words a span, and the spans held
+    // whole beside them. What a fold writes decodes. One fault a body, in a
+    // span's place, is a decode error and never a panic.
+    let tumbler = |address: Address| address.tumbler().clone();
+    let origin = Tumbler::new(ca(1).leading().iter().cloned()).expect("a start holds components before its ordinal");
+    let wide = wide_run(ca(9), 0).iextent();
+    let body = |spans: Vec<RawPlace>, whole: Vec<Span>| {
+        let nodes: Vec<RawLeaf> = vec![];
+        let rooted: Vec<(Tumbler, (RawRoot, RawRoot))> = vec![];
+        let named: Vec<(Tumbler, RawRoot)> = vec![];
+        let recorded: Vec<(Tumbler, RawRecorded)> = vec![(tumbler(doc1()), (spans, whole))];
+        bincode::serialize(&(vec![origin.clone()], nodes, rooted, (recorded, named), [0u64; 6])).expect("the body encodes")
+    };
+    let read = |bytes: &[u8]| {
+        let outcome = std::panic::catch_unwind(|| bincode::deserialize::<M5State>(bytes).map_err(|refused| refused.to_string()));
+        outcome.unwrap_or_else(|_| panic!("the door panicked"))
+    };
+    // What a fold writes: a place, a place whose reach is the last a
+    // machine word holds, the marker of a whole span, and a place after it.
+    let last_that_fits = Run::new(ca(1), Nat::from(u64::MAX - 1)).expect("a run");
+    let good = read(&body(vec![(0, 1, 3), (0, 1, u64::MAX - 1), (0, 0, 0), (0, 9, 2)], vec![wide.clone()])).expect("what a fold writes decodes");
+    assert_eq!(recorded(&good).appended, vec![(doc1(), vec![run(&ca(1), 3).iextent(), last_that_fits.iextent(), wide.clone(), run(&ca(9), 2).iextent()])]);
+    assert_eq!((good.provenance.appended_span_count(&doc1()), good.provenance.whole_span_count(&doc1())), (4, 1));
+    use crate::run_list::table::Refused;
+    let skew = Span::new(ca(1).tumbler().clone(), Tumbler::new([n(1)]).expect("nonempty")).expect("T12");
+    let fits = run(&ca(1), 3).iextent();
+    let faults: Vec<(&str, Vec<RawPlace>, Vec<Span>, String)> = vec![
+        ("a handle past the origins", vec![(1, 1, 3)], vec![], Refused::HandlePastTheOrigins.to_string()),
+        ("a handle far past the origins", vec![(u64::MAX, 1, 3)], vec![], Refused::HandlePastTheOrigins.to_string()),
+        ("an ordinal of 0", vec![(0, 0, 3)], vec![], Refused::NotAPlace.to_string()),
+        ("an ordinal and a width whose sum is one past a word", vec![(0, 1, u64::MAX)], vec![], Refused::NotAPlace.to_string()),
+        ("an ordinal and a width that wrap a word", vec![(0, u64::MAX, 2)], vec![], Refused::NotAPlace.to_string()),
+        ("a width of 0 where no span is held whole", vec![(0, 1, 0)], vec![], Refused::MarkerAstray.to_string()),
+        ("a width of 0 and an ordinal of 0 where no span is held whole", vec![(0, 0, 0)], vec![], Refused::MarkerAstray.to_string()),
+        ("a marker under a handle", vec![(1, 0, 0)], vec![wide.clone()], Refused::MarkerAstray.to_string()),
+        ("a marker that names the second whole span first", vec![(0, 1, 0), (0, 0, 0)], vec![wide.clone(), wide.clone()], Refused::MarkerAstray.to_string()),
+        ("a whole span named twice", vec![(0, 0, 0), (0, 0, 0)], vec![wide.clone()], Refused::MarkerAstray.to_string()),
+        ("a whole span no marker names", vec![(0, 1, 3)], vec![wide.clone()], Refused::MarkerAstray.to_string()),
+        ("a whole span that is the extent of a run that fits", vec![(0, 0, 0)], vec![fits], Refused::SpanFitsAPlace.to_string()),
+        ("a whole span no run's extent could be", vec![(0, 0, 0)], vec![skew], "provenance: every recorded span is a run I-extent (level-uniform)".to_owned()),
+    ];
+    for (what, spans, whole, refusal) in faults {
+        let refused = read(&body(spans, whole)).err().unwrap_or_else(|| panic!("{what} decoded"));
+        assert!(refused.contains(&refusal), "{what}: {refused}");
+    }
+    // A count the body does not carry: 2^60 spans declared, and 2^60 whole
+    // spans, over a body of four and one. The door takes a span as it
+    // arrives and runs out of body; it sizes no room by the count.
+    let bytes = body(vec![(0, 1, 3), (0, 1, 9), (0, 0, 0), (0, 9, 2)], vec![wide.clone()]);
+    let spans_at = bincode::serialize(&vec![origin.clone()]).expect("encodes").len() + 8 + 8 + 8 + bincode::serialize(&tumbler(doc1())).expect("encodes").len();
+    let whole_at = spans_at + 8 + 4 * 24;
+    assert_eq!((&bytes[spans_at..spans_at + 8], &bytes[whole_at..whole_at + 8]), (&4u64.to_le_bytes()[..], &1u64.to_le_bytes()[..]), "the premise: the two counts");
+    for (what, at) in [("spans", spans_at), ("whole spans", whole_at)] {
+        let mut lying = bytes.clone();
+        lying[at..at + 8].copy_from_slice(&(1u64 << 60).to_le_bytes());
+        assert!(read(&lying).is_err(), "2^60 {what} declared over a short body");
+    }
+    // And `u64::MAX` over every eight bytes of the body: decoded or
+    // refused, never reserved for and never a panic.
+    for at in 0..=bytes.len() - 8 {
+        let mut lying = bytes.clone();
+        lying[at..at + 8].copy_from_slice(&u64::MAX.to_le_bytes());
+        let _decoded_or_refused = read(&lying);
+    }
+}
+
+#[test]
+fn the_recorded_spans_answer_what_the_extents_of_the_runs_placed_answer() {
+    use skep_address::{classify_spans, difference_sets, union, SpanRel};
+    use std::collections::{BTreeMap, BTreeSet};
+    // R against an oracle that keeps every recorded span whole: the
+    // I-extent of each run a placement or an edit placed, in the order
+    // placed, and for a version the runs of the list it was taken from.
+    // After each record of a stream of placements, edits, snapshots, wide
+    // runs, seats, shots, removals and a reorder, the relation's reads are
+    // the oracle's.
+    let stream = a_stream_of_many_origins();
+    let (mut appended, mut named): (BTreeMap<Address, Vec<Span>>, BTreeMap<Address, Vec<Run>>) = Default::default();
+    let mut state = M5State::genesis();
+    let foreign = run(&at_doc(4_000, 3), 2).iextent();
+    for (at, record) in &stream {
+        match record {
+            M5Rec::ContentPlace { doc, runs, .. } => appended.entry(doc.clone()).or_default().extend(runs.iter().map(Run::iextent)),
+            M5Rec::ContentEdit { doc, changes } if changes.iter().any(|change| !change.runs.is_empty()) => {
+                appended.entry(doc.clone()).or_default().extend(changes.iter().flat_map(|change| change.runs.iter().map(Run::iextent)));
+            }
+            M5Rec::VersionSnapshot { source, new } => {
+                named.insert(new.clone(), state.content_runs(source).map(|view| view.to_run()).collect());
+            }
+            _ => {}
+        }
+        state = state.apply_m5(Seq(*at), record);
+        let listed = recorded(&state);
+        assert_eq!(listed.appended, appended.clone().into_iter().collect::<Vec<_>>(), "record {at}: the spans appended, each whole, in the order placed");
+        assert_eq!(listed.named, named.clone().into_iter().collect::<Vec<_>>(), "record {at}: the lists named");
+        // What a document ever contained, by the oracle: its named list's
+        // runs and its appended spans, and a shot's member's own runs.
+        let content = |doc: &Address| -> Vec<Span> { state.content_runs(doc).map(|view| view.iextent()).collect() };
+        let ever = |doc: &Address| -> Vec<Span> {
+            let named = named.get(doc).into_iter().flatten().map(Run::iextent);
+            let member = if state.shot_terms(doc).is_some() { content(doc) } else { Vec::new() };
+            member.into_iter().chain(named).chain(appended.get(doc).into_iter().flatten().cloned()).collect()
+        };
+        let docs: BTreeSet<Address> = state.arrangement_map().keys().chain(appended.keys()).chain(named.keys()).cloned().chain([a(&[1, 0, 9, 0, 9])]).collect();
+        for doc in &docs {
+            let recorded_alone: SpanSet = named.get(doc).into_iter().flatten().map(Run::iextent).chain(appended.get(doc).into_iter().flatten().cloned()).collect();
+            assert_eq!(state.provenance.ever_contained(doc, &state.origins), recorded_alone, "record {at}, {doc}: what it ever contained");
+            assert_eq!(state.recorded_span_count(doc), ever(doc).len(), "record {at}, {doc}: how many spans");
+            // What it deleted: per length class, what it ever contained
+            // less what it holds.
+            let (ever_set, image): (SpanSet, SpanSet) = (ever(doc).into_iter().collect(), content(doc).into_iter().collect());
+            let image = image.by_level_class();
+            let mut deleted = SpanSet::empty();
+            for (len, ever) in ever_set.by_level_class() {
+                let less = difference_sets(&ever, image.get(&len).unwrap_or(&SpanSet::empty())).expect("one length class");
+                deleted = union(&deleted, &less);
+            }
+            assert_eq!(state.deletions(doc), deleted, "record {at}, {doc}: what it deleted");
+        }
+        // Which documents ever contained a coverage: a span of each
+        // document's record, the spans beside them, a wide one, a
+        // mixed-length set, and one of an origin no record placed.
+        let mut coverages: Vec<SpanSet> = vec![SpanSet::singleton(foreign.clone()), [foreign.clone(), run(&vca(7), 1).iextent(), run(&at_doc(33, 40), 9).iextent()].into_iter().collect()];
+        for doc in &docs {
+            let spans = ever(doc);
+            coverages.extend(spans.first().into_iter().chain(spans.last()).chain(spans.get(spans.len() / 2)).map(|span| SpanSet::singleton(span.clone())));
+        }
+        for coverage in &coverages {
+            let touching: Vec<Address> = docs.iter().filter(|doc| ever(doc).iter().any(|span| coverage.iter().any(|cover| classify_spans(span, cover) != SpanRel::Separated))).cloned().collect();
+            assert_eq!(state.docs_ever_containing(coverage), touching, "record {at}: the documents that ever contained {coverage:?}");
+        }
+    }
+    assert!(appended.values().flatten().count() > 300 && named.len() == 1, "the premise: many spans and a named list");
+    // A PLACEMENT APPENDS ONE SPAN A PLACED RUN, NEVER MERGED. Two
+    // I-adjacent runs placed together are one run of the list and two
+    // spans of the record.
+    let target = a(&[1, 0, 3, 0, 1]);
+    let together = state.apply_m5(Seq(90), &M5Rec::ContentPlace { doc: target.clone(), at: n(1), runs: vec![run(&at_doc(33, 100), 2), run(&at_doc(33, 102), 3)] });
+    assert_eq!((together.content_run_count(&target), together.provenance.appended_span_count(&target)), (1, 2));
+    assert_eq!(recorded(&together).appended.last(), Some(&(target.clone(), vec![run(&at_doc(33, 100), 2).iextent(), run(&at_doc(33, 102), 3).iextent()])));
+    // A RUN WIDER THAN A WORD IS RECORDED WHOLE. Its span is held beside
+    // the places and reads back as the run's own extent, where a place's
+    // two words could not hold its width.
+    let (first_wide, second_wide) = (wide_run(at_doc(40, 5), 0), wide_run(at_doc(51, 9), 3));
+    assert_eq!(state.provenance.whole_span_count(&doc1()), 2);
+    let of_doc1 = &appended[&doc1()];
+    assert!(of_doc1.contains(&first_wide.iextent()) && of_doc1.contains(&second_wide.iextent()));
+    // …and is found by a coverage deep inside it: in the draft that placed
+    // it, and in the shot's member, whose list holds the draft's runs past
+    // its own.
+    assert_eq!(state.docs_ever_containing(&SpanSet::singleton(run(&at_doc(51, 1 << 30), 1).iextent())), vec![doc1(), vdoc()], "found deep inside the wide span");
+    // THE RECORD LOOKS UP NO ORIGIN OF ITS OWN. A placement asks the
+    // origins once for each run it places, and the record takes the places
+    // that answer made: a placement of five runs asks five times, an edit
+    // placing three asks three, a seat one.
+    let asked = |record: M5Rec| {
+        let before = crate::run_list::origins::ASKED.with(std::cell::Cell::get);
+        let after = state.apply_m5(Seq(91), &record);
+        assert!(after != state, "the premise: the record lands");
+        crate::run_list::origins::ASKED.with(std::cell::Cell::get) - before
+    };
+    let five: Vec<Run> = (0..5u32).map(|k| run(&at_doc(31 + k, 70_000 + 9 * k), 2)).collect();
+    assert_eq!(asked(M5Rec::ContentPlace { doc: target.clone(), at: n(1), runs: five.clone() }), 5, "a placement of five runs");
+    assert_eq!(asked(M5Rec::ContentPlace { doc: doc2(), at: n(3), runs: five.clone() }), 5, "…into a list that holds runs");
+    assert_eq!(asked(M5Rec::ContentEdit { doc: doc2(), changes: vec![Splice { at: n(2), width: n(1), runs: five[..3].to_vec() }] }), 3, "an edit placing three");
+    assert_eq!(asked(M5Rec::LinkSeat { doc: doc2(), link: a(&[1, 0, 1, 0, nth_doc(2), 0, 2, 9]) }), 1, "a seat");
+}
+
+#[test]
+fn a_document_is_arranged_alike_exactly_where_its_two_run_walks_compare_equal() {
+    // The question a reader of two states asks of each document — is it
+    // arranged alike in both — against the comparison it stands for: the
+    // two states' content walks compared, then their link walks. Over a
+    // state and itself, a state a record on from it, a draft edited and
+    // edited back (the runs it had, on nodes of its own), a state rebuilt
+    // apart under another numbering, and a document neither holds.
+    let base = folded_onto(M5State::genesis(), &a_stream_of_many_origins());
+    let by_walks = |one: &M5State, other: &M5State, doc: &Address| one.content_runs(doc).eq(other.content_runs(doc)) && one.link_runs(doc).eq(other.link_runs(doc));
+    let swap = |doc: Address, at: u32, with: Run| M5Rec::ContentEdit { doc, changes: vec![Splice { at: n(at), width: with.width.clone(), runs: vec![with] }] };
+    let was = base.content_list(&doc2()).point(&base.origins, &n(2)).expect("arranged");
+    let edited = base.apply_m5(Seq(60), &swap(doc2(), 2, run(&at_doc(33, 80_000), 1)));
+    let edited_back = edited.apply_m5(Seq(61), &swap(doc2(), 2, Run::new(was, n(1)).expect("a run")));
+    let states: Vec<(&str, M5State)> = vec![
+        ("the state itself", base.clone()),
+        ("a draft edited", edited.clone()),
+        ("the draft edited back", edited_back.clone()),
+        ("a link seated", base.apply_m5(Seq(60), &M5Rec::LinkSeat { doc: doc1(), link: la(77) })),
+        ("a version taken", base.apply_m5(Seq(60), &M5Rec::VersionSnapshot { source: doc2(), new: a(&[1, 0, 2, 0, 5]) })),
+        ("a run removed", base.apply_m5(Seq(60), &M5Rec::ContentRemove { doc: doc1(), from: n(3), width: n(2) })),
+        ("rebuilt apart", read_back_from_run_sequences(&base)),
+        ("the edited state rebuilt apart", read_back_from_run_sequences(&edited)),
+        ("nothing", M5State::genesis()),
+    ];
+    let docs: Vec<Address> = base.arrangement_map().keys().cloned().chain([a(&[1, 0, 2, 0, 5]), a(&[1, 0, 9, 0, 9])]).collect();
+    let mut differing = 0;
+    for (what, one) in &states {
+        for (other_what, other) in &states {
+            for doc in &docs {
+                let alike = one.arranged_alike(other, doc);
+                assert_eq!(alike, by_walks(one, other, doc), "{doc} in {what} and in {other_what}");
+                differing += usize::from(!alike);
+            }
+        }
+    }
+    assert!(differing > 20, "the premise: the cases differ: {differing}");
+    assert!(!edited_back.content_list(&doc2()).shares_root_with(base.content_list(&doc2())), "the premise: the draft edited back holds nodes of its own");
+    // A DOCUMENT NO RECORD TOUCHED IS ANSWERED WITHOUT READING A RUN. The
+    // two states hold one list for it: the read enters no node of either,
+    // where the comparison of a document whose list was replaced by one of
+    // the same count and width walks both.
+    let entered = |one: &M5State, other: &M5State, doc: &Address| {
+        let before = RunList::nodes_entered();
+        let alike = one.arranged_alike(other, doc);
+        (alike, RunList::nodes_entered() - before)
+    };
+    for doc in docs.iter().filter(|doc| **doc != doc2()) {
+        assert_eq!(entered(&base, &edited, doc), (true, 0), "{doc}: untouched by the edit, and no node entered");
+        assert_eq!(entered(&edited, &edited_back, doc), (true, 0), "{doc}: untouched by the edit back");
+    }
+    assert_eq!(entered(&base, &edited, &doc2()), (false, 0), "the edit left the draft another count of runs: told apart on the roots' sums");
+    // One run swapped for another of its width: the same count and the
+    // same width, and other runs.
+    let swapped = base.apply_m5(Seq(60), &swap(doc2(), 5, run(&at_doc(33, 80_000), 1)));
+    assert_eq!((swapped.content_run_count(&doc2()), swapped.content_count(&doc2())), (base.content_run_count(&doc2()), base.content_count(&doc2())), "the premise: the sums alike");
+    let (alike, walked) = entered(&base, &swapped, &doc2());
+    assert!(!alike && walked >= 2, "a draft of the same sums and other runs is compared run by run: {walked} nodes entered");
+    let (alike, walked) = entered(&base, &edited_back, &doc2());
+    assert!(alike && walked >= 2, "…and the draft edited back is equal by its runs: {walked} nodes entered");
+}
+
+#[test]
+fn two_slices_are_compared_without_reading_what_both_hold() {
+    // The slice's equality is asked of the worlds either side of every
+    // commit, so it reads what moved and not what the two share. A slice
+    // and a clone of it, and a slice and the slice a record on that moved
+    // no list and recorded no span, are equal reading no recorded span and
+    // entering no node of a list. Two relations either side of a
+    // placement into one document read that document's spans and not the
+    // hundreds another holds, though the placement added an origin and the
+    // two slices hold two tables. A document of a span or two is read
+    // either way: so short a vector is held inside its handle, and has no
+    // pointer to be known by.
+    let spans_read = || crate::provenance::READ.with(std::cell::Cell::get);
+    let state = folded_onto(M5State::genesis(), &a_stream_of_many_origins());
+    let counted = |one: &M5State, other: &M5State| {
+        let (spans, nodes) = (spans_read(), RunList::nodes_entered());
+        let equal = one == other;
+        (equal, spans_read() - spans, RunList::nodes_entered() - nodes)
+    };
+    assert_eq!(counted(&state, &state.clone()), (true, 0, 0), "a slice and its clone");
+    // A seat of an address that is no link's is folded to no change: the
+    // state it leaves holds every field the state before it held.
+    let unmoved = state.apply_m5(Seq(70), &M5Rec::LinkSeat { doc: doc1(), link: doc1() });
+    assert_eq!(counted(&state, &unmoved), (true, 0, 0), "a slice and the slice a record on that changed nothing");
+    // A placement into a document of few spans, of an origin the slice
+    // does not hold: R is another map, the origins another table, and the
+    // other documents' vectors the very ones.
+    let small = a(&[1, 0, 3, 0, 1]);
+    let seeded = state.apply_m5(Seq(70), &M5Rec::ContentPlace { doc: small.clone(), at: n(1), runs: (0..70u32).map(|k| run(&at_doc(31, 90_000 + 3 * k), 2)).collect() });
+    let placed = seeded.apply_m5(Seq(71), &M5Rec::ContentPlace { doc: small.clone(), at: n(1), runs: vec![run(&at_doc(950, 1), 1)] });
+    assert!(!placed.origins.same_as(&seeded.origins), "the premise: the placement added an origin");
+    let short: usize = recorded(&seeded).appended.iter().map(|(_, spans)| spans.len()).filter(|spans| *spans <= 2).sum();
+    let before = spans_read();
+    assert!(!seeded.provenance.same(&seeded.origins, &placed.provenance, &placed.origins));
+    let read = spans_read() - before;
+    assert!(read <= 2 * short as u64, "told apart on the count of the one document's spans, {read} spans read of the short documents' {short}");
+    // …and the relation with that one span more against itself rebuilt by
+    // the same two folds: equal, and only the one document's spans read,
+    // from each side.
+    let again = state
+        .apply_m5(Seq(70), &M5Rec::ContentPlace { doc: small.clone(), at: n(1), runs: (0..70u32).map(|k| run(&at_doc(31, 90_000 + 3 * k), 2)).collect() })
+        .apply_m5(Seq(71), &M5Rec::ContentPlace { doc: small.clone(), at: n(1), runs: vec![run(&at_doc(950, 1), 1)] });
+    let before = spans_read();
+    assert!(placed.provenance.same(&placed.origins, &again.provenance, &again.origins));
+    let read = spans_read() - before;
+    assert!((2 * 71..=2 * (71 + short as u64)).contains(&read), "the one document's seventy-one spans, from each side, and the short documents': {read}");
+    assert!(recorded(&state).appended.iter().map(|(_, spans)| spans.len()).sum::<usize>() > 300, "the premise: the other documents hold hundreds");
 }

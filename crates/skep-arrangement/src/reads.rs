@@ -31,7 +31,7 @@
 use num_traits::One;
 use skep_address::{difference_sets, union, Address, Nat, Span, SpanSet};
 
-use crate::provenance::touches;
+use crate::provenance::Covers;
 use crate::run::Run;
 use crate::run_list::Runs;
 use crate::state::{DraftBase, M5State};
@@ -106,7 +106,7 @@ impl M5State {
             .and_then(|vspan| {
                 self.arrangement_of(doc)
                     .list(vspan.subspace)
-                    .map(|list| list.iter_resolve_range(vspan.ordinal, vspan.count))
+                    .map(|list| list.iter_resolve_range(&self.origins, vspan.ordinal, vspan.count))
             })
             .into_iter()
             .flatten()
@@ -122,7 +122,7 @@ impl M5State {
     pub fn point(&self, doc: &Address, p: &VPos) -> Option<Address> {
         self.arrangement_of(doc)
             .list(&p.subspace)?
-            .point(&p.ordinal)
+            .point(&self.origins, &p.ordinal)
     }
 
     /// Returns the canonical, V-ordered content run decomposition, lent.
@@ -133,13 +133,19 @@ impl M5State {
     /// prefix `[1, n_C]` contiguously (D-SEQ★, stated on [`M5State`]), so the
     /// first begins at V-ordinal 1 and each next where the previous ends.
     ///
-    /// **Lent, not cloned**: the runs are stored whole, so this hands out a
-    /// borrow of each. A caller that keeps runs `.cloned()` the ones it keeps;
-    /// two decompositions compare with `Iterator::eq` without collecting
-    /// either; and `.len()` is the number
+    /// **Lent as views, not built**: each item is a [`RunView`](crate::RunView)
+    /// of one run, a small plain value read off the arrangement with no
+    /// allocation, which answers the run's start, width, reach, I-extent
+    /// and addresses when asked. A caller that keeps a run asks its view
+    /// for the owned [`Run`] (`RunView::to_run`); two decompositions
+    /// compare with `Iterator::eq` without collecting either, views of two
+    /// states comparing as their runs do — though a caller that wants only
+    /// whether a document is arranged alike in two states asks
+    /// [`arranged_alike`](M5State::arranged_alike), which reads no run
+    /// where the two hold one list — and `.len()` is the number
     /// [`content_run_count`](M5State::content_run_count) answers.
     pub fn content_runs(&self, doc: &Address) -> Runs<'_> {
-        self.content_list(doc).iter()
+        self.content_list(doc).iter(&self.origins)
     }
 
     /// Returns the canonical, V-ordered link run decomposition, lent.
@@ -148,11 +154,11 @@ impl M5State {
     /// [`content_runs`](M5State::content_runs)' is: two link arrangements are
     /// the same V→I map exactly when their decompositions are equal. Absent
     /// doc ⇒ yields nothing; it tiles `[1, n_L]` as `content_runs` tiles the
-    /// content prefix, D-SEQ★ holding per subspace. Lent as `content_runs`'
-    /// runs are, and its `.len()` is
+    /// content prefix, D-SEQ★ holding per subspace. Lent as views, as
+    /// `content_runs`' runs are, and its `.len()` is
     /// [`link_run_count`](M5State::link_run_count).
     pub fn link_runs(&self, doc: &Address) -> Runs<'_> {
-        self.link_list(doc).iter()
+        self.link_list(doc).iter(&self.origins)
     }
 
     /// Returns `n_C(d)`, the arranged content width.
@@ -337,7 +343,7 @@ impl M5State {
     /// It is the link run-list's own membership answer, so a link interior to
     /// a coalesced link run counts as seated. Absent doc ⇒ not seated.
     pub(crate) fn seats_link(&self, doc: &Address, link: &Address) -> bool {
-        self.link_list(doc).holds(link)
+        self.link_list(doc).holds(&self.origins, link)
     }
 
     /// Returns the V-positions whose content I-address falls in `coverage`.
@@ -382,9 +388,12 @@ impl M5State {
         let mut vspans: Vec<Span> = Vec::new();
         // An absent document is a case and not a path: its content run-list is
         // the empty one, which iterates no blocks and answers ⟨⟩.
-        for block in self.content_list(doc).iter_blocks() {
+        for block in self.content_list(doc).iter_blocks(&self.origins) {
+            // The run's own arithmetic is asked of the run: lent where the
+            // list holds it whole, built once a block where it is a place.
+            let run = block.run.as_run();
             for cover in coverage.iter() {
-                let Some(covered) = block.run.offsets_covered_by(cover) else {
+                let Some(covered) = run.offsets_covered_by(cover) else {
                     continue;
                 };
                 let at = VPos::content(&block.v_start + covered.lo());
@@ -425,7 +434,8 @@ impl M5State {
     /// factors, whose admission control stays the caller's — and no heap
     /// beyond one pair's. Absent doc or empty coverage ⇒ `false`.
     pub fn arranges_any(&self, doc: &Address, coverage: &SpanSet) -> bool {
-        self.content_list(doc).iter().any(|run| {
+        self.content_list(doc).iter(&self.origins).any(|run| {
+            let run = run.as_run();
             coverage
                 .iter()
                 .any(|cover| run.offsets_covered_by(cover).is_some())
@@ -439,7 +449,7 @@ impl M5State {
     /// across transcluded origins — never blindly normalized, and it never
     /// crosses a module seam.
     fn content_image(&self, doc: &Address) -> SpanSet {
-        self.content_list(doc).image()
+        self.content_list(doc).image(&self.origins)
     }
 
     /// Returns R↾doc: the iextent cover of everything `doc` ever contained.
@@ -452,11 +462,11 @@ impl M5State {
     /// arranges is what it ever contained. M5-internal, raw and possibly
     /// mixed-length, as [`content_image`](M5State::content_image) is.
     fn ever_contained(&self, doc: &Address) -> SpanSet {
-        let recorded = self.provenance.ever_contained(doc);
+        let recorded = self.provenance.ever_contained(doc, &self.origins);
         if self.shot_terms(doc).is_none() {
             return recorded;
         }
-        self.content_list(doc).iter().map(Run::iextent).chain(recorded.iter().cloned()).collect()
+        self.content_list(doc).iter(&self.origins).map(|run| run.iextent()).chain(recorded.iter().cloned()).collect()
     }
 
     /// Returns what `doc` has ever contained, minus its current content image.
@@ -668,8 +678,10 @@ impl M5State {
     /// **Cost, and who owns it.** Per call: at most one span comparison for
     /// every pair of (recorded span, coverage span) over the whole relation
     /// and (arranged run, coverage span) over every shot's member —
-    /// a document's walk stops at its first match — each deriving both
-    /// operands' endpoints. Neither factor is bounded here — R never
+    /// a document's walk stops at its first match — the coverage's
+    /// endpoints derived once a call, and a recorded span or a run compared
+    /// on its origin's components and its two ordinals, with no span built
+    /// for it. Neither factor is bounded here — R never
     /// loses a member (P2), so it is the sum of every run ever placed by any
     /// document, of every list a snapshot named, and of every shot member's
     /// run count, each member walked for itself whatever it shares with its
@@ -684,9 +696,10 @@ impl M5State {
     /// [`recorded_span_count`](M5State::recorded_span_count) summed over every
     /// document, which v1 does not keep.
     pub fn docs_ever_containing(&self, coverage: &SpanSet) -> Vec<Address> {
-        let mut docs = self.provenance.docs_ever_containing(coverage);
+        let covers = Covers::of(coverage);
+        let mut docs = self.provenance.docs_ever_containing(&covers, &self.origins);
         for member in self.shot_members() {
-            let held = || self.content_list(member).iter().any(|run| touches(&run.iextent(), coverage));
+            let held = || self.content_list(member).iter(&self.origins).any(|run| covers.touch_run(&run));
             if !docs.contains(member) && held() {
                 docs.insert(member.clone());
             }

@@ -1622,3 +1622,53 @@ fn the_first_spelling_looks_at_every_row_for_every_piece_of_an_end() {
     assert_eq!((steps, end.stored.len(), end.canonical.len()), (first_over_striped(r, 16), 16, 16 * (2 * n - 1)), "sixteen spans over the wide run: a piece a span, a span a cut");
     assert!(steps > (prepared_within(n) + canonical_within(n, 16) + row_within(n, 16, 16 * (2 * n - 1))));
 }
+
+/// THE BASE'S RUNS, against the walk they stood for: `base_runs` asks M5
+/// to resolve the member's positions `1 ..= extent`, and answers what
+/// walking the member's list and cutting it at the extent answers — at
+/// every extent from none to past the list's end, over a list of several
+/// runs across two documents' content: whole runs up to the extent, the
+/// run it ends inside cut there, nothing for an extent of no position, and
+/// the whole list for an extent at or past its width.
+#[test]
+fn the_bases_runs_are_the_walk_of_its_list_cut_at_the_extent() {
+    use skep_arrangement::M5Rec;
+
+    // The member's list, placed by one record: no foreign crate builds an
+    // `M5Rec`, so it is decoded from its bytes as the journal decodes one —
+    // a placement's variant, its document, its ordinal, its runs.
+    let runs = vec![run(&pca(1), 3), run(&ca(7), 1), run(&pca(20), 4), run(&ca(40), 2), run(&pca(9), 5)];
+    let bytes = bincode::serialize(&(0u32, member(1), Nat::from(1u32), &runs)).expect("the fields encode");
+    let placement: M5Rec = bincode::deserialize(&bytes).expect("a placement decodes");
+    let world = World { m5: M5State::genesis().apply_m5(Seq(1), &placement), ..chain_world() };
+    let off_at = |base: &Address, extent: u32| Shot { base: Some(Base { member: base.clone(), extent: Nat::from(extent) }), ..off(base) };
+    let walked = |extent: u32| -> Vec<Run> {
+        let mut left = Nat::from(extent);
+        let mut out = Vec::new();
+        for view in world.m5().content_runs(&member(1)) {
+            if left == Nat::default() {
+                break;
+            }
+            let held = view.to_run();
+            if *held.width() <= left {
+                left -= held.width();
+                out.push(held);
+            } else {
+                out.extend(Run::new(held.i_start().clone(), left).ok());
+                break;
+            }
+        }
+        out
+    };
+    for extent in 0..=18 {
+        assert_eq!(base_runs(&world, &off_at(&member(1), extent)), walked(extent), "an extent of {extent}");
+    }
+    assert_eq!(base_runs(&world, &off_at(&member(1), 15)), runs, "the whole list at its width");
+    assert_eq!(base_runs(&world, &off_at(&member(1), 5)), vec![run(&pca(1), 3), run(&ca(7), 1), run(&pca(20), 1)], "cut inside the third run");
+    assert!(base_runs(&world, &off_at(&member(1), 0)).is_empty(), "an extent of no position");
+    // Nothing for the bare document, for a member that arranges nothing,
+    // or for the birth shape.
+    assert!(base_runs(&world, &off_at(&trunk(), 3)).is_empty());
+    assert!(base_runs(&world, &off_at(&member(2), 3)).is_empty());
+    assert!(base_runs(&world, &Shot { base: None, ..off(&member(1)) }).is_empty());
+}

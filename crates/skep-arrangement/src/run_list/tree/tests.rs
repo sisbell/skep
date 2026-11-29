@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, HashSet};
 use num_traits::One;
 
 use super::*;
+use crate::run_list::origins::Origins;
 use crate::testutil::{a, n, run};
 
 /// Holds the tree at `root` to every invariant of the module's card.
@@ -13,26 +14,41 @@ use crate::testutil::{a, n, run};
 /// Each node's two sums equal a recount of what stands under it; every node
 /// holds [`MIN`] to [`MAX`] entries, the root excepted — a root leaf one
 /// run or more, a root inner node two children or more; every child of a
-/// node is one level lower than it, so every leaf stands at one depth; and
-/// no two neighbouring runs are I-adjacent, across every boundary.
+/// node is one level lower than it, so every leaf stands at one depth; a
+/// leaf's form follows its runs — every place names a handle `origins`
+/// holds, and a leaf of whole runs holds one run or more that `origins`
+/// makes no place of; and no two neighbouring runs are I-adjacent, across
+/// every boundary and whichever form each is held in.
 ///
 /// # Errors
 ///
 /// Says which invariant the first node to break one broke.
-pub(in crate::run_list) fn check(root: &Node) -> Result<(), String> {
-    fn held(node: &Node, is_root: bool) -> Result<(), String> {
+pub(in crate::run_list) fn check(root: &Node, origins: &Origins) -> Result<(), String> {
+    fn held(node: &Node, is_root: bool, origins: &Origins) -> Result<(), String> {
         let len = node.len();
+        let leaf = |width: Nat| {
+            if node.height() != 0 {
+                return Err(format!("a leaf at height {}", node.height()));
+            }
+            if len == 0 || len > MAX || (!is_root && len < MIN) {
+                return Err(format!("a leaf of {len} runs (root: {is_root})"));
+            }
+            if width != *node.width() || node.count() != len {
+                return Err(format!("a leaf's sums {}/{} against its recount {width}/{len}", node.width(), node.count()));
+            }
+            Ok(())
+        };
         match node.view() {
+            View::Places(places) => {
+                leaf(places.iter().map(|place| Nat::from(place.width())).sum())?;
+                if let Some(astray) = places.iter().find(|place| !origins.holds(place.origin())) {
+                    return Err(format!("a place of handle {} past the table's {} origins", astray.origin(), origins.len()));
+                }
+            }
             View::Runs(runs) => {
-                if node.height() != 0 {
-                    return Err(format!("a leaf at height {}", node.height()));
-                }
-                if len == 0 || len > MAX || (!is_root && len < MIN) {
-                    return Err(format!("a leaf of {len} runs (root: {is_root})"));
-                }
-                let width: Nat = runs.iter().map(|run| &run.width).sum();
-                if width != *node.width() || node.count() != len {
-                    return Err(format!("a leaf's sums {}/{} against its recount {width}/{len}", node.width(), node.count()));
+                leaf(runs.iter().map(|run| &run.width).sum())?;
+                if runs.iter().all(|run| Held::of(run.clone(), origins).place().is_some()) {
+                    return Err(format!("a leaf of {len} whole runs every one of which fits a place"));
                 }
             }
             View::Nodes(children) => {
@@ -48,18 +64,18 @@ pub(in crate::run_list) fn check(root: &Node) -> Result<(), String> {
                     if child.height() + 1 != node.height() {
                         return Err(format!("a child of height {} under a node of height {}", child.height(), node.height()));
                     }
-                    held(child, false)?;
+                    held(child, false, origins)?;
                 }
             }
         }
         Ok(())
     }
-    held(root, true)?;
+    held(root, true, origins)?;
     let mut walk = Walk::from_first(root, &mut |_| {});
-    let mut before: Option<&Run> = None;
+    let mut before: Option<Lent<'_>> = None;
     let mut at = 0usize;
     while let Some(run) = walk.next(&mut |_| {}) {
-        if before.is_some_and(|before| i_adjacent(before, &run.i_start)) {
+        if before.is_some_and(|before| before.joins(&run, origins)) {
             return Err(format!("runs {} and {at} are I-adjacent", at - 1));
         }
         before = Some(run);
@@ -90,7 +106,7 @@ pub(in crate::run_list) fn made_anew(root: &Arc<Node>, held: &mut HashSet<*const
         return (0, 0);
     }
     match root.view() {
-        View::Runs(_) => (1, 0),
+        View::Places(_) | View::Runs(_) => (1, 0),
         View::Nodes(children) => children.iter().fold((0, 1), |(leaves, inner), child| {
             let (more_leaves, more_inner) = made_anew(child, held);
             (leaves + more_leaves, inner + more_inner)
@@ -103,7 +119,7 @@ pub(in crate::run_list) fn made_anew(root: &Arc<Node>, held: &mut HashSet<*const
 pub(in crate::run_list) fn fill(root: &Node) -> (BTreeMap<usize, usize>, BTreeMap<usize, usize>) {
     fn count(node: &Node, leaves: &mut BTreeMap<usize, usize>, inner: &mut BTreeMap<usize, usize>) {
         match node.view() {
-            View::Runs(runs) => *leaves.entry(runs.len()).or_default() += 1,
+            View::Places(_) | View::Runs(_) => *leaves.entry(node.len()).or_default() += 1,
             View::Nodes(children) => {
                 *inner.entry(children.len()).or_default() += 1;
                 for child in children {
@@ -117,31 +133,84 @@ pub(in crate::run_list) fn fill(root: &Node) -> (BTreeMap<usize, usize>, BTreeMa
     (leaves, inner)
 }
 
+/// Counts what the nodes under `root` whose address `held` does not hold
+/// hold between them: the leaves of places and the places in them, the
+/// leaves of whole runs, the runs in them and the bytes those runs are
+/// written in, and the inner nodes and the children under them. Each node
+/// is added to `held` as it is counted.
+pub(in crate::run_list) fn counted(root: &Arc<Node>, held: &mut HashSet<*const Node>) -> [usize; 7] {
+    if !held.insert(Arc::as_ptr(root)) {
+        return [0; 7];
+    }
+    match root.view() {
+        View::Places(places) => [1, places.len(), 0, 0, 0, 0, 0],
+        View::Runs(runs) => {
+            let written = runs.iter().map(|run| bincode::serialize(run).expect("a run encodes").len()).sum();
+            [0, 0, 1, runs.len(), written, 0, 0]
+        }
+        View::Nodes(children) => children.iter().fold([0, 0, 0, 0, 0, 1, children.len()], |sum, child| {
+            let more = counted(child, held);
+            std::array::from_fn(|at| sum[at] + more[at])
+        }),
+    }
+}
+
+/// Counts the runs under `root` that stand in a leaf of whole runs: the
+/// runs the list holds in its long form.
+pub(in crate::run_list) fn whole_runs(root: &Node) -> usize {
+    match root.view() {
+        View::Places(_) => 0,
+        View::Runs(runs) => runs.len(),
+        View::Nodes(children) => children.iter().map(|child| whole_runs(child)).sum(),
+    }
+}
+
+/// Returns the tree at `root` with every leaf a leaf of whole runs, node
+/// for node: the same runs in the same groups, each place built whole.
+///
+/// No builder makes such a tree of runs that fit; it is how a suite holds
+/// the two forms of one list side by side.
+pub(in crate::run_list) fn forced_whole(root: &Arc<Node>, origins: &Origins) -> Arc<Node> {
+    match root.view() {
+        View::Places(places) => Node::of_runs(places.iter().map(|place| Lent::Place(*place).to_run(origins)).collect()),
+        View::Runs(runs) => Node::of_runs(runs.to_vec()),
+        View::Nodes(children) => Node::inner(children.iter().map(|child| forced_whole(child, origins)).collect()),
+    }
+}
+
 /// `count` runs of width 2, none I-adjacent to the next.
 fn apart(count: u32) -> impl Iterator<Item = Run> {
     (0..count).map(|k| run(&a(&[1, 0, 1, 0, 1, 0, 1, 1 + 3 * k]), 2))
 }
 
-/// The tree a builder handed `runs` alone answers.
-fn built(runs: impl IntoIterator<Item = Run>) -> Option<Arc<Node>> {
-    let mut out = Builder::new();
+/// The table the cells here build beside: the two origins their runs
+/// name, each placed once, as a fold places a run.
+fn table() -> Origins {
+    Origins::default().placing([&run(&a(&[1, 0, 1, 0, 1, 0, 1, 1]), 1), &run(&a(&[1, 0, 1, 0, 64, 0, 1, 1]), 1)]).0
+}
+
+/// The tree a builder handed `runs` alone answers, each run in the form
+/// `origins` gives it.
+fn built(runs: impl IntoIterator<Item = Run>, origins: &Origins) -> Option<Arc<Node>> {
+    let mut out = Builder::new(origins);
     for run in runs {
-        out.place(run, &mut |_| {});
+        out.place(Held::of(run, origins), &mut |_| {});
     }
     out.finish(&mut |_| {})
 }
 
 #[test]
 fn a_bulk_build_packs_every_node_full_and_balances_the_last_two() {
+    let origins = table();
     // Runs alone, handed in order: leaves of sixteen from the left, the
     // last two sharing what is left so neither is short, and every level
     // above them packed the same way. Every count from none to past two
     // levels holds the invariants, and the shape is the one this arithmetic
     // gives.
-    assert!(built(apart(0)).is_none(), "no run, no root");
+    assert!(built(apart(0), &origins).is_none(), "no run, no root");
     for count in (1..=600u32).chain([4_096, 4_097, 4_103, 4_104, 65_536]) {
-        let root = built(apart(count)).expect("a list of a run or more has a root");
-        check(&root).unwrap_or_else(|fault| panic!("{count} runs: {fault}"));
+        let root = built(apart(count), &origins).expect("a list of a run or more has a root");
+        check(&root, &origins).unwrap_or_else(|fault| panic!("{count} runs: {fault}"));
         assert_eq!(root.count(), count as usize);
         assert_eq!(*root.width(), n(2 * count));
         let (leaves, _) = fill(&root);
@@ -168,30 +237,31 @@ fn a_bulk_build_packs_every_node_full_and_balances_the_last_two() {
         };
         assert_eq!(leaves, want, "{count} runs: the leaves' fill");
     }
-    let (leaves, inner) = fill(&built(apart(65_536)).expect("a root"));
+    let (leaves, inner) = fill(&built(apart(65_536), &origins).expect("a root"));
     assert_eq!((leaves, inner), (BTreeMap::from([(16, 4_096)]), BTreeMap::from([(16, 273)])), "65,536 runs: three full levels over full leaves");
 }
 
 #[test]
 fn a_list_grown_by_appends_settles_at_leaves_of_nine() {
+    let origins = table();
     // One run appended at a time: the last leaf fills to sixteen, and the
     // seventeenth run splits it nine and eight; the nine stand for good and
     // the eight fill again. So every leaf but the last few holds nine, and
     // the levels above them the same.
     let mut root: Option<Arc<Node>> = None;
     for (at, run) in apart(4_096).enumerate() {
-        let mut out = Builder::new();
+        let mut out = Builder::new(&origins);
         if let Some(root) = &root {
             out.keep(root, &Nat::zero(), None, &mut |_| {});
         }
-        out.place(run, &mut |_| {});
+        out.place(Held::of(run, &origins), &mut |_| {});
         root = out.finish(&mut |_| {});
         if at < 200 || at % 97 == 0 {
-            check(root.as_ref().expect("a root")).unwrap_or_else(|fault| panic!("{} runs: {fault}", at + 1));
+            check(root.as_ref().expect("a root"), &origins).unwrap_or_else(|fault| panic!("{} runs: {fault}", at + 1));
         }
     }
     let root = root.expect("a root");
-    check(&root).expect("the grown tree holds");
+    check(&root, &origins).expect("the grown tree holds");
     let (leaves, inner) = fill(&root);
     let nines = leaves.get(&9).copied().unwrap_or(0);
     let all: usize = leaves.values().sum();
@@ -201,34 +271,36 @@ fn a_list_grown_by_appends_settles_at_leaves_of_nine() {
 
 #[test]
 fn a_short_root_is_never_shared_beneath_another_node() {
+    let origins = table();
     // A root may hold fewer than eight entries, and may not stand so under
     // a node. Kept whole and followed by enough runs to stand beneath a new
     // root, a root of three runs — and one of three children — is opened,
     // its entries joining the levels.
     for short in [3u32, 7, 40, 100] {
-        let old = built(apart(short)).expect("a root");
-        let mut out = Builder::new();
+        let old = built(apart(short), &origins).expect("a root");
+        let mut out = Builder::new(&origins);
         out.keep(&old, &Nat::zero(), None, &mut |_| {});
         for k in 0..5_000u32 {
-            out.place(run(&a(&[1, 0, 1, 0, 64, 0, 1, 1 + 3 * k]), 2), &mut |_| {});
+            out.place(Held::of(run(&a(&[1, 0, 1, 0, 64, 0, 1, 1 + 3 * k]), 2), &origins), &mut |_| {});
         }
         let root = out.finish(&mut |_| {}).expect("a root");
-        check(&root).unwrap_or_else(|fault| panic!("a root of {short} runs kept: {fault}"));
+        check(&root, &origins).unwrap_or_else(|fault| panic!("a root of {short} runs kept: {fault}"));
         assert_eq!(root.count(), (short + 5_000) as usize);
     }
 }
 
 #[test]
 fn keeping_a_tree_whole_shares_its_root() {
+    let origins = table();
     // Nothing placed and the whole tree kept: the root itself, where it
     // holds eight entries or more, and an equal tree over the same
     // children where it holds fewer.
     for count in [1u32, 5, 8, 16, 17, 100, 300, 5_000] {
-        let old = built(apart(count)).expect("a root");
-        let mut out = Builder::new();
+        let old = built(apart(count), &origins).expect("a root");
+        let mut out = Builder::new(&origins);
         out.keep(&old, &Nat::zero(), None, &mut |_| {});
         let kept = out.finish(&mut |_| {}).expect("a root");
-        check(&kept).expect("the kept tree holds");
+        check(&kept, &origins).expect("the kept tree holds");
         if old.len() >= MIN {
             assert!(Arc::ptr_eq(&old, &kept), "{count} runs: the root is shared");
         } else {
@@ -242,19 +314,20 @@ fn keeping_a_tree_whole_shares_its_root() {
 
 #[test]
 fn a_run_that_joins_across_a_leafs_edge_is_merged_into_the_leaf() {
+    let origins = table();
     // The last run of a kept tree stands in a leaf already shared whole. A
     // run placed after it that continues it widens it there: the leaf is
     // taken back and made anew, and no two runs stand I-adjacent across the
     // edge.
     for count in [16u32, 32, 300, 4_096] {
-        let old = built(apart(count)).expect("a root");
-        let last = old.last_run().expect("a last run").clone();
+        let old = built(apart(count), &origins).expect("a root");
+        let last = old.last_run().expect("a last run").to_run(&origins);
         let continues = Run { i_start: last.addr_at(&last.width), width: Nat::one() };
-        let mut out = Builder::new();
+        let mut out = Builder::new(&origins);
         out.keep(&old, &Nat::zero(), None, &mut |_| {});
-        out.place(continues, &mut |_| {});
+        out.place(Held::of(continues, &origins), &mut |_| {});
         let root = out.finish(&mut |_| {}).expect("a root");
-        check(&root).unwrap_or_else(|fault| panic!("{count} runs: {fault}"));
+        check(&root, &origins).unwrap_or_else(|fault| panic!("{count} runs: {fault}"));
         assert_eq!(root.count(), count as usize, "the run joined the last and added none");
         assert_eq!(*root.width(), n(2 * count + 1));
         let mut held = HashSet::new();
@@ -266,21 +339,50 @@ fn a_run_that_joins_across_a_leafs_edge_is_merged_into_the_leaf() {
 
 #[test]
 fn a_stretch_is_kept_by_its_two_paths_and_the_rest_is_shared() {
+    let origins = table();
     // A stretch cut out of the middle of a tree: the runs its ends fall in
     // are clipped, the nodes whole inside it are shared, and the walk opens
     // the two paths and what stands beside them, however many runs the
     // stretch holds.
-    let old = built(apart(65_536)).expect("a root");
+    let old = built(apart(65_536), &origins).expect("a root");
     let mut steps = 0u64;
-    let mut out = Builder::new();
+    let mut out = Builder::new(&origins);
     // Offsets 3 to 100,001: from inside the second run to inside a far one.
     out.keep(&old, &n(3), Some(&n(100_001)), &mut |by| steps += by);
     let root = out.finish(&mut |by| steps += by).expect("a root");
-    check(&root).expect("the stretch's tree holds");
+    check(&root, &origins).expect("the stretch's tree holds");
     assert_eq!(*root.width(), n(99_998));
     let mut held = HashSet::new();
     nodes_of(&old, &mut held);
     let (leaves, inner) = made_anew(&root, &mut held);
     assert!(leaves <= 4 && inner <= 4 * (old.height() + 1), "the two paths made anew: {leaves} leaves, {inner} inner");
     assert!(steps <= (4 * (old.height() as u64 + 1)) + 4 * MAX as u64, "the two paths opened: {steps} steps");
+}
+
+/// What a node, a place, a run and a view of one occupy, printed: a
+/// measurement, judged nowhere.
+///
+/// A node is held through an `Arc`, whose block adds its two counts. A
+/// place is what a leaf of places holds for a run and a whole run what a
+/// leaf of whole runs holds; the run as the builder holds it while a leaf
+/// fills, the run as a descent lends it and the view a walk lends are
+/// beside them, with the handle a slice holds its origins by.
+#[test]
+#[ignore = "a measurement: sizes printed, nothing judged"]
+fn measure_what_a_node_and_a_run_occupy() {
+    use std::mem::size_of;
+
+    use crate::run_list::place::{Held, Lent, Place};
+    use crate::run_list::RunView;
+    eprintln!(
+        "measure: a node is {} B, {} B with its Arc's two counts; a place {} B; a whole run {} B; a run as the builder holds it {} B, as a descent lends it {} B; a view {} B; the origins' handle {} B",
+        size_of::<Node>(),
+        size_of::<Node>() + 2 * size_of::<usize>(),
+        size_of::<Place>(),
+        size_of::<Run>(),
+        size_of::<Held>(),
+        size_of::<Lent<'_>>(),
+        size_of::<RunView<'_>>(),
+        size_of::<Origins>()
+    );
 }

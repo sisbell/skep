@@ -311,7 +311,7 @@ pub fn bytes_of(s: &Snapshot<World>, doc: &Address) -> Vec<Vec<u8>> {
 
 /// `doc`'s content runs, V-ordered and owned, off one snapshot.
 pub fn content_runs_of(s: &Snapshot<World>, doc: &Address) -> Vec<Run> {
-    s.world().m5().content_runs(doc).cloned().collect()
+    s.world().m5().content_runs(doc).map(|run| run.to_run()).collect()
 }
 
 /// One run's I-extent as a coverage: what `project` is asked about.

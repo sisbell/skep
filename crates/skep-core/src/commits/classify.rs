@@ -173,9 +173,13 @@ pub(super) fn parse_dotted(s: &str) -> Option<Address> {
 /// pass over M3's registered documents at `after` with a registration probe
 /// at `before` per document, one
 /// probe of `before`'s exception set per draft `after` holds, and, where the
-/// arrangement slice moved at all, a second such pass with a comparison of
-/// the content and the link run lists per draft `before` held. Paid once per
-/// bare boundary at the open that reconstructs it, never at serve.
+/// arrangement slice moved at all, a second such pass asking M5 whether
+/// each draft `before` held is arranged alike in the two worlds
+/// (`M5State::arranged_alike`): a pointer test a list for a draft the
+/// commit did not touch, the two worlds then holding one list for it, and a
+/// comparison run by run only for a draft whose list the commit replaced.
+/// Paid once per bare boundary at the open that reconstructs it, never at
+/// serve.
 pub(super) fn derived_docs(before: &World, after: &World) -> Vec<Address> {
     derived_docs_over(before, after, &new_links(before, after), minted_member(before, after))
 }
@@ -257,16 +261,16 @@ fn derived_docs_over(
     }
     // 3. Drafts whose arrangement this commit moved. Skipped whole when the
     //    arrangement slice is unchanged (a `create_new_document` or `fork`
-    //    mint, a delegate, an `emit`).
+    //    mint, a delegate, an `emit`). M5 answers each draft by the lists'
+    //    identity where the two worlds share one, and by their run
+    //    sequences otherwise, whatever each world numbers an origin.
     if before.m5() != after.m5() {
         for draft in after.drafts() {
             let doc = draft.document;
             if before.owner_account(doc).is_none() {
                 continue; // minted by this commit — named by witness 1
             }
-            if before.m5().content_runs(doc).ne(after.m5().content_runs(doc))
-                || before.m5().link_runs(doc).ne(after.m5().link_runs(doc))
-            {
+            if !before.m5().arranged_alike(after.m5(), doc) {
                 docs.insert(doc.clone());
             }
         }

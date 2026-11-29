@@ -343,7 +343,7 @@ fn makelink_replacing_commits_record_and_link_together() {
         let mut runs = snap.world().m5().link_runs(&doc1());
         assert_eq!(
             runs.next().expect("a seated link run").i_start(),
-            &record,
+            record,
             "one run, starting at the record, its link seated right after it"
         );
         assert!(runs.next().is_none(), "the pair seats as ONE run — no fragment per re-share");

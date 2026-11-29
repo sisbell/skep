@@ -114,7 +114,7 @@ fn a_shot_naming_also_re_inserts_the_other_drafts_runs_as_fresh_identity() {
     );
     for placed in s.world().m5().content_runs(&member) {
         assert_eq!(
-            document_of(placed.i_start()).map(|d| trunk_of(&d)),
+            document_of(&placed.i_start()).map(|d| trunk_of(&d)),
             Some(pdoc()),
             "no address of either draft survives in the member"
         );

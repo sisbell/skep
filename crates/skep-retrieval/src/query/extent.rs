@@ -4,7 +4,7 @@
 
 use num_traits::Zero;
 use skep_address::{Address, Nat, Span, SpanSet};
-use skep_arrangement::{ordinal_vspan, reading_surface, M5State, Run};
+use skep_arrangement::{ordinal_vspan, reading_surface, M5State};
 
 use super::{Query, RetrievalWorld};
 use crate::error::ExtentError;
@@ -55,7 +55,7 @@ fn debug_assert_sequential_positions(m5: &M5State, doc: &Address) {
             // Each subspace asks M5 for its OWN count and runs, so the two
             // reads compared below cannot be paired across subspaces.
             let (count, runs) = (sub.count(m5, doc), sub.runs(m5, doc));
-            let width_sum: Nat = runs.map(Run::width).sum();
+            let width_sum: Nat = runs.map(|run| run.width()).sum();
             debug_assert!(
                 width_sum == count,
                 "D-SEQ★: a subspace's run widths must sum to its count"

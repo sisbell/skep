@@ -6,29 +6,69 @@
 //! by V-position; the two share no private item, and this module's privacy
 //! is what makes [`RunUnion::of`] the union's one constructor.
 
-use skep_address::{ordinal, Tumbler};
+use std::borrow::Cow;
+use std::cmp::Ordering;
+
+use skep_address::{ordinal, Address, Nat};
 
 use crate::run::Run;
 
-/// Returns whether `a` and `b` lie in one content chain.
+/// A run as the union reads it: its content chain, and where in the chain
+/// it opens and reaches.
 ///
-/// That is, their starts are equal in every component but the ordinal, the
-/// `doc·0·subspace` both share (each a full element position,
-/// [`Run::admits_start`](crate::Run::admits_start)). Two runs share an
-/// address only within one content chain. And among run starts one content
-/// chain's positions lie together in the tumbler order: a start strictly
-/// between two positions of a content chain either is of that content chain
-/// or extends its `doc·0·subspace` by two components or more — an element
-/// field of three or more, which no run admits — while a start differing
-/// earlier compares alike with every position of it. What [`RunUnion`]
-/// merges within and searches by.
-fn same_content_chain(a: &Run, b: &Run) -> bool {
-    let (s, t) = (a.i_start.tumbler(), b.i_start.tumbler());
-    s.len() == t.len()
-        && s.iter()
-            .zip(t.iter())
-            .take(s.len() - 1)
-            .all(|(x, y)| x == y)
+/// The union sorts, joins and searches on these alone, so it is built of a
+/// caller's own runs, borrowed, and of the views a run-list's walk lends
+/// (`run_list`'s `RunView`) alike, with no run built for either. A content
+/// chain is a start's leading components, the `doc·0·subspace` every
+/// position of the chain shares (each start a full element position,
+/// [`Run::admits_start`](crate::Run::admits_start)).
+pub(crate) trait Chained: Copy {
+    /// Returns the run's content chain: its start's leading components.
+    fn chain(&self) -> &[Nat];
+
+    /// Returns the run's first ordinal: its start's last component.
+    fn first(&self) -> Cow<'_, Nat>;
+
+    /// Returns the ordinal one past the run's last.
+    fn reach(&self) -> Nat;
+
+    /// Returns the run's first address, owned.
+    fn start(&self) -> Address;
+
+    /// Returns whether `other` lies in this run's content chain.
+    ///
+    /// The chains compared component for component, where the implementer
+    /// knows no shorter test.
+    fn same_chain(&self, other: &Self) -> bool {
+        self.chain() == other.chain()
+    }
+}
+
+impl Chained for &Run {
+    fn chain(&self) -> &[Nat] {
+        self.i_start.leading()
+    }
+
+    fn first(&self) -> Cow<'_, Nat> {
+        Cow::Borrowed(ordinal(self.i_start.tumbler()))
+    }
+
+    fn reach(&self) -> Nat {
+        ordinal(self.i_start.tumbler()) + &self.width
+    }
+
+    fn start(&self) -> Address {
+        self.i_start.clone()
+    }
+}
+
+/// Compares two runs' starts in the tumbler order (T1), neither built.
+///
+/// A start is its chain's components and then its ordinal, read as one
+/// sequence, a prefix the smaller: the order of the two addresses.
+fn by_start<A: Chained, B: Chained>(a: &A, b: &B) -> Ordering {
+    let (first, other) = (a.first(), b.first());
+    a.chain().iter().chain([&*first]).cmp(b.chain().iter().chain([&*other]))
 }
 
 /// The union of a run set's I-extents, merged: every address some run holds.
@@ -41,11 +81,22 @@ fn same_content_chain(a: &Run, b: &Run) -> bool {
 /// promise its caller keeps.
 ///
 /// **Borrowed**: a piece names the run that opens it and the run that
-/// reaches furthest, two pointers apiece, so the union of a document's runs
-/// costs pointers beside the run-list it is asked of rather than a clone of
-/// it, whose size stored state, and not the asking request, sets: one pointer
-/// per run while [`of`](RunUnion::of) sorts them, and room for one piece, two
-/// pointers, per run once built.
+/// reaches furthest — a pointer apiece where the set is a caller's runs,
+/// and a view apiece, a few words, where it is a run-list's ([`Chained`]) —
+/// so the union of a document's runs costs that beside the run-list it is
+/// asked of rather than a run built for each, whose number stored state,
+/// and not the asking request, sets: one per run while
+/// [`of`](RunUnion::of) sorts them, and room for one piece, two of them,
+/// per run once built. Two runs lie in one content chain
+/// ([`Chained::same_chain`]) where their starts are equal in every
+/// component but the ordinal; two runs share an address only within one
+/// content chain. And among run starts one content chain's positions lie
+/// together in the tumbler order: a start strictly between two positions of
+/// a content chain either is of that content chain or extends its
+/// `doc·0·subspace` by two components or more — an element field of three
+/// or more, which no run admits — while a start differing earlier compares
+/// alike with every position of it. That is what the union merges within
+/// and searches by.
 ///
 /// The publish shot asks it twice. Its existence walk (S3★) probes the union
 /// of the supplied runs, each address once, so a request naming one stored
@@ -54,43 +105,45 @@ fn same_content_chain(a: &Run, b: &Run) -> bool {
 /// source gate must judge, and asks each run the gate judges of the union by
 /// one search, so a request of many carried runs pays the base's run count
 /// once and not once a run.
-pub(crate) struct RunUnion<'r>(Vec<UnionPiece<'r>>);
+pub(crate) struct RunUnion<V>(Vec<UnionPiece<V>>);
 
 /// One piece of a [`RunUnion`]: a range of one content chain's addresses.
 ///
-/// Its addresses are `[first.i_start, furthest.reach())` — `first` the run
+/// Its addresses are `[first.start, furthest.reach)` — `first` the run
 /// that opens the piece, `furthest` the one of its runs reaching furthest,
 /// both of that content chain, so the piece is one contiguous ordinal range.
 /// Named fields, both being runs: a positional pair would put them within
 /// swapping distance.
-struct UnionPiece<'r> {
-    first: &'r Run,
-    furthest: &'r Run,
+struct UnionPiece<V> {
+    first: V,
+    furthest: V,
 }
 
-impl<'r> RunUnion<'r> {
+impl<V: Chained> RunUnion<V> {
     /// Returns the union of `runs`' I-extents.
     ///
     /// The runs are sorted by start, then each run is joined to the piece
     /// before it when it is of that piece's content chain and opens at or
     /// before the piece's reach — overlapping or abutting it — and opens a
     /// piece of its own otherwise. Sorting is what lets one pass join: one
-    /// content chain's runs lie together among the starts
-    /// ([`same_content_chain`]) and come in ordinal order within it, so a run
+    /// content chain's runs lie together among the starts and come in
+    /// ordinal order within it, so a run
     /// joining no piece before it opens past every address that piece holds.
-    /// `O(n log n)` comparisons for `n` runs, and pointers alone: one per run
-    /// to sort them, and room for one piece, two pointers, per run.
-    pub(crate) fn of(runs: impl IntoIterator<Item = &'r Run>) -> RunUnion<'r> {
-        let mut sorted: Vec<&'r Run> = runs.into_iter().collect();
-        sorted.sort_unstable_by(|a, b| a.i_start.tumbler().cmp(b.i_start.tumbler()));
-        let mut pieces: Vec<UnionPiece<'r>> = Vec::with_capacity(sorted.len());
-        // The last piece's reach, kept beside it rather than derived again for
-        // every run asked whether it joins.
-        let mut last_reach: Option<Tumbler> = None;
+    /// `O(n log n)` comparisons for `n` runs, and what a run is read by
+    /// alone: one per run to sort them, and room for one piece, two of
+    /// them, per run.
+    pub(crate) fn of(runs: impl IntoIterator<Item = V>) -> RunUnion<V> {
+        let mut sorted: Vec<V> = runs.into_iter().collect();
+        sorted.sort_unstable_by(|a, b| if a.same_chain(b) { a.first().cmp(&b.first()) } else { by_start(a, b) });
+        let mut pieces: Vec<UnionPiece<V>> = Vec::with_capacity(sorted.len());
+        // The last piece's reach, an ordinal of its content chain, kept
+        // beside it rather than derived again for every run asked whether
+        // it joins.
+        let mut last_reach: Option<Nat> = None;
         for run in sorted {
             let run_reach = run.reach();
             if let (Some(piece), Some(piece_reach)) = (pieces.last_mut(), last_reach.as_mut()) {
-                if same_content_chain(piece.first, run) && *run.i_start.tumbler() <= *piece_reach {
+                if piece.first.same_chain(&run) && *run.first() <= *piece_reach {
                     if run_reach > *piece_reach {
                         piece.furthest = run;
                         *piece_reach = run_reach;
@@ -112,7 +165,7 @@ impl<'r> RunUnion<'r> {
     /// One binary search, the pieces being sorted by start and disjoint: the
     /// only piece that can hold `run`'s start is the last one opening at or
     /// before it, which is of `run`'s content chain whenever any piece of it
-    /// opens there ([`same_content_chain`]); and no two pieces of a content
+    /// opens there; and no two pieces of a content
     /// chain abut, so `run` is held whole exactly when that piece is of its
     /// content chain and reaches as far.
     ///
@@ -128,12 +181,8 @@ impl<'r> RunUnion<'r> {
     /// the run. Transclusion multiplicity costs nothing — the union holds a
     /// doubly arranged address once.
     pub(crate) fn covers(&self, run: &Run) -> bool {
-        let at = self
-            .0
-            .partition_point(|piece| piece.first.i_start.tumbler() <= run.i_start.tumbler());
-        self.0[..at].last().is_some_and(|piece| {
-            same_content_chain(piece.first, run) && run.reach() <= piece.reach()
-        })
+        let at = self.0.partition_point(|piece| by_start(&piece.first, &run) != Ordering::Greater);
+        self.0[..at].last().is_some_and(|piece| piece.first.chain() == run.chain() && Chained::reach(&run) <= piece.furthest.reach())
     }
 
     /// Returns the union's pieces as owned runs, in tumbler order.
@@ -145,14 +194,7 @@ impl<'r> RunUnion<'r> {
     }
 }
 
-impl UnionPiece<'_> {
-    /// Returns the piece's reach: its furthest run's reach.
-    ///
-    /// It is one I-step past the piece's last address.
-    fn reach(&self) -> Tumbler {
-        self.furthest.reach()
-    }
-
+impl<V: Chained> UnionPiece<V> {
     /// Returns the piece as an owned run, `first`'s start widened to its reach.
     ///
     /// It is a propagating mint, as
@@ -163,8 +205,8 @@ impl UnionPiece<'_> {
     /// subtraction cannot underflow.
     fn to_run(&self) -> Run {
         Run {
-            i_start: self.first.i_start.clone(),
-            width: ordinal(&self.reach()) - ordinal(self.first.i_start.tumbler()),
+            i_start: self.first.start(),
+            width: self.furthest.reach() - &*self.first.first(),
         }
     }
 }

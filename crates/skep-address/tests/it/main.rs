@@ -8,6 +8,7 @@ mod errors;
 mod heap;
 mod hostile_shapes;
 mod laws;
+mod lend;
 mod serde_boundary;
 mod spans;
 mod spansets;

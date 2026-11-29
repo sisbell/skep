@@ -130,8 +130,8 @@ fn rewindow(
         assert_eq!(&minted.from, run, "the pairing names the draft-native run it was minted for");
         let fresh = minted.to.clone();
         assert_eq!(
-            stg.working().m5().content_runs(&member).next(),
-            Some(&fresh),
+            stg.working().m5().content_runs(&member).next().map(|run| run.to_run()),
+            Some(fresh.clone()),
             "the member's one run IS the fresh run the pairing names"
         );
         // (iii) The check by identity, against the place the client read:
@@ -210,7 +210,7 @@ fn a_shots_fresh_run_replaces_the_drafts_run_at_its_kept_place_in_the_same_commi
     // piece replaced by the same piece of the fresh run, the rest of the run
     // untouched at its own addresses.
     let fresh = Run::new(pca(1), n(1)).expect("the fresh run, the edition's first content address");
-    assert_eq!(m5.content_runs(&member).cloned().collect::<Vec<_>>(), vec![fresh.clone()]);
+    assert_eq!(m5.content_runs(&member).map(|run| run.to_run()).collect::<Vec<_>>(), vec![fresh.clone()]);
     assert_eq!(
         content_runs_of(&s, &doc1()),
         vec![Run::new(ca(1), n(1)).expect("a"), fresh.clone(), Run::new(ca(3), n(1)).expect("c")],

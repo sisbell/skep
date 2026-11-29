@@ -53,7 +53,7 @@ fn draft_of_mixed_widths(runs: u32) -> Kernel<World> {
 /// Every run `doc` arranges, off M5's own resolution: what a whole image
 /// read in pages must equal, run for run.
 fn arranged(snap: &Snapshot<World>, doc: &Address) -> Vec<Run> {
-    snap.world().m5().content_runs(doc).cloned().collect()
+    snap.world().m5().content_runs(doc).map(|run| run.to_run()).collect()
 }
 
 /// The rest of the one span `[from, from + width)` from the go-on on.

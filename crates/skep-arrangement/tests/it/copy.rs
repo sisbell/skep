@@ -72,7 +72,7 @@ fn copy_transcludes_by_reference_and_records_provenance() {
     assert_eq!(s.world().content().len(), stored_before); // nothing minted/written
     let m5 = s.world().m5();
     assert_eq!(m5.content_count(&doc2()), n(2));
-    let runs: Vec<&Run> = m5.content_runs(&doc2()).collect();
+    let runs: Vec<Run> = m5.content_runs(&doc2()).map(|run| run.to_run()).collect();
     assert_eq!(runs.len(), 1);
     assert_eq!(runs[0].i_start(), &ca(1)); // doc1's address, carried verbatim (S7)
     assert_eq!(read_v(&s, &doc2(), 2), b"b".to_vec());

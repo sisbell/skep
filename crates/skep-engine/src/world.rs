@@ -243,7 +243,7 @@ impl fmt::Debug for World {
 /// bytes whole fails below that level: M4's map and M5's slice, each message
 /// naming this card's debt, and the identity slice's encodings (AUTH-1.40).
 ///
-/// `1` names fifteen layouts, each the one before it with one change: the
+/// `1` names sixteen layouts, each the one before it with one change: the
 /// first carries M3's publication bit; the second appends M5's birth memo to
 /// its slice, and the third the shot terms after it; the fourth appends the
 /// identity slice after M7's (AUTH-2.79); the fifth holds each of M4's
@@ -268,17 +268,33 @@ impl fmt::Debug for World {
 /// held as, each shared node once, and writes every list — a document's
 /// content and link lists, and each list the provenance relation names —
 /// as the id of its root in that table, where the fourteenth wrote each
-/// list as its runs.
+/// list as its runs. The sixteenth leads the arrangement slice with the
+/// origins its runs name — a run start's components but its ordinal, each
+/// origin once, in the order the fold first placed a run of each — ahead of
+/// the node table, and writes a run that fits two machine words as three:
+/// its origin's place among those origins, its first ordinal and its width
+/// — in a leaf of the node table and among the provenance relation's
+/// appended spans alike — where the fifteenth wrote each run and each span
+/// as its whole addresses; a run that does not fit two words is written
+/// whole, as before.
 ///
 /// No base any build wrote in the first reaches this word through a header
 /// this build loads: every one carries an M2 stamp older than this build's,
 /// which M2 refuses at load by name, with the no-migration remedy (PUB-1.2).
-/// A body in a later layout but the fifteenth, under a current header, does
+/// A body in a later layout but the sixteenth, under a current header, does
 /// reach the decoder and is not refused at this word, and each change it
-/// predates meets it further in. One written before the fifteenth meets
-/// the node table where its arrangement map begins, so that map's count is
-/// read as the table's and its first key as a node, whose kind no address
-/// spells (`a_base_written_before_the_node_table_fails_to_decode` holds it
+/// predates meets it further in. One written before the sixteenth meets
+/// the origins where its node table begins, so that table's count is read
+/// as the origins' and its first node as an origin — an address, whose
+/// component count the node's kind and length are read as, a count no body
+/// carries — and one whose slice holds no list is read whole, a count late,
+/// the slice's last count taken off M7's first bytes
+/// (`a_base_written_before_the_origins_fails_to_decode` holds it
+/// on a slice that holds a list and on one that holds none). One written
+/// before the fifteenth as well meets the origins where its arrangement
+/// map begins, so that map's count is read as theirs and its first key, a
+/// document's address, as an origin, which no document is
+/// (`a_base_written_before_the_node_table_fails_to_decode` holds it
 /// on a slice that holds a list and on one that holds none); one written
 /// before the fourteenth as well would meet the provenance relation's
 /// second map where its birth extents begin, and each shot-terms entry

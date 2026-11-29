@@ -78,7 +78,7 @@ use skep_address::{
     content_subspace, document_of, is_prefix, subtree_of, validate, Address, Level, Nat, Span,
     SpanSet, Tumbler,
 };
-use skep_arrangement::{trunk_head, trunk_of, Caller, HasM5, MintedRun, Pairing, Run, Shot};
+use skep_arrangement::{ordinal_vspan, trunk_head, trunk_of, Caller, HasM5, MintedRun, Pairing, Run, Shot, VPos};
 use skep_namespace::M3State;
 use std::sync::{LazyLock, OnceLock};
 
@@ -331,26 +331,19 @@ impl PublishDeposits {
 /// version member: the bare document keys no save (E4 1.1). A base the
 /// world does not hold reads empty, and the shot's own admission refuses
 /// it.
+///
+/// The runs are M5's own resolution of the member's content positions
+/// `1 ..= extent` ([`M5State::resolve`](skep_arrangement::M5State::resolve)):
+/// the runs the range covers, owned, the one the extent ends inside clipped
+/// there by the arrangement's own clip. An extent of no position names no
+/// span and reads empty.
 pub fn base_runs<W: HasM5>(world: &W, shot: &Shot) -> Vec<Run> {
     let Some(base) = &shot.base else { return Vec::new() };
     if trunk_of(&base.member) == base.member {
         return Vec::new();
     }
-    let mut left = base.extent.clone();
-    let mut out = Vec::new();
-    for run in world.m5().content_runs(&base.member) {
-        if left == Nat::default() {
-            break;
-        }
-        if *run.width() <= left {
-            left -= run.width();
-            out.push(run.clone());
-        } else {
-            out.extend(Run::new(run.i_start().clone(), left).ok());
-            break;
-        }
-    }
-    out
+    let positions = ordinal_vspan(VPos::content(Nat::from(1u32)), base.extent.clone());
+    positions.map_or_else(Vec::new, |span| world.m5().resolve(&base.member, &span))
 }
 
 /// The words VERSION ⟨k⟩ holds, as THE VALIDATION's (3) subtracts them: the

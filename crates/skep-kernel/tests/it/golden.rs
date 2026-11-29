@@ -107,7 +107,16 @@
 //!   runs: the checkpoint's body moves, the cross-owner version's list, its
 //!   source's and its named list written as one node; the segment, the
 //!   fixture's ops and every dump — which renders a list as its runs — do
-//!   not.
+//!   not;
+//! - M5's slice leads with the origins its runs name — a run start's
+//!   components but its ordinal, each origin once, in the order the fold
+//!   first placed a run of each — and writes a run that fits two machine
+//!   words as its origin's place among them, its first ordinal and its
+//!   width, in a leaf of the node table and among the provenance relation's
+//!   appended spans alike, where it wrote each run and each span as its
+//!   whole addresses: the checkpoint's body moves; the segment — the
+//!   records carry whole runs — the fixture's ops and every dump — which
+//!   renders each run and each span whole — do not.
 
 use std::collections::BTreeMap;
 use std::fs;

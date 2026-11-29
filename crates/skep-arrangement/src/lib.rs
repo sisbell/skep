@@ -65,8 +65,8 @@
 //! spell: each `.expect` here guards an internal invariant and states its
 //! proof beside it, every read is total, [`M5State::apply_m5`] answers a
 //! record outside its input class without panicking, and the decode doors
-//! refuse (`Run`, R) or repair (the run-list) a malformed value rather than
-//! admit one a later read would panic on. No collection the slice decodes
+//! refuse (`Run`, R, a place, an origin) or repair (the run-list) a
+//! malformed value rather than admit one a later read would panic on. No collection the slice decodes
 //! reserves room for the count its bytes declare (`decode.rs`, M2's
 //! hostile-input obligation on `WorldState`): a checkpoint body counting more
 //! entries than it carries runs out of input and is refused, where a
@@ -232,12 +232,15 @@ mod run;
 // search.
 mod run_union;
 // The implicit-position run-list, held as a counted tree its versions
-// share: splice, contract, reorder, the splice of several changes, the
+// share, each run a place in the slice's origins or, past a machine word,
+// whole: splice, contract, reorder, the splice of several changes, the
 // check of several places by identity, the merge condition and its one
-// accumulator, the mapping blocks, the lazy walks, and the node table a
-// checkpoint writes the lists as.
+// accumulator, the mapping blocks, the lazy walks and the view they lend,
+// the origins the places name, and the node table a checkpoint writes the
+// lists as.
 mod run_list;
-// R, the append-only provenance relation, and its decode door.
+// R, the append-only provenance relation, each recorded span a place in
+// the same origins, and its decode door.
 mod provenance;
 // Request-side V-space values: `VPos`, `VSpec`, the ordinal V-span shape.
 mod vspace;
@@ -287,7 +290,7 @@ pub use ops::{
 };
 pub use ownership::Caller;
 pub use run::{Run, RunError};
-pub use run_list::{Runs, Splice, MAX_LIST_RUNS};
+pub use run_list::{RunView, Runs, Splice, MAX_LIST_RUNS};
 #[cfg(feature = "test-hooks")]
 pub use seat::seat_link;
 pub use seat::stage_seat_link;

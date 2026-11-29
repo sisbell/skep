@@ -464,6 +464,34 @@ impl Address {
         self.element_field().map(|e| &e[0])
     }
 
+    /// Returns the components before the last, `t₁..t_{#t−1}`, lent.
+    ///
+    /// For a full element position `doc·0·subspace·ordinal` they are its
+    /// `doc·0·subspace`: the chain its ordinal counts within, which every
+    /// position of one run of content shares and which ⊕ and
+    /// [`crate::shift`] never move. Two full element positions lie in one
+    /// chain exactly when the slices lent are equal, and a position is
+    /// that slice and [`ordinal`], so a caller that keeps many positions
+    /// of few chains compares, hashes or keys the slice and holds the
+    /// ordinal beside it, building no tumbler to do so. A borrow into the
+    /// address's own components, like every field projection here: no
+    /// allocation.
+    ///
+    /// **Total, and it reads no field.** Asked of any other address it
+    /// answers the same cut: a subspace base `doc·0·subspace` lends
+    /// `doc·0`, its separator last; a document lends its components but
+    /// its last numeral; and an address of one component lends the empty
+    /// slice. Only for a full element position is the slice a chain, and
+    /// which the address is, is the caller's knowledge, as what the last
+    /// component means is on [`ordinal`]: [`element_field`] of exactly two
+    /// components is the test.
+    ///
+    /// [`element_field`]: Self::element_field
+    pub fn leading(&self) -> &[Nat] {
+        let comps = self.tumbler.comps();
+        &comps[..comps.len() - 1]
+    }
+
     /// Returns the `N·0·U·0·D` component prefix, or `None` when zeros < 2.
     ///
     /// It is where a document's subtree begins. The address form is

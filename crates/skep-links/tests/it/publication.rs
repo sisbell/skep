@@ -147,7 +147,7 @@ fn a_publication_mints_one_correspondence_record_per_minted_piece_in_one_commit(
          addresses rise in minting order"
     );
     assert_eq!(
-        m5.link_runs(&doc1()).cloned().collect::<Vec<_>>(),
+        m5.link_runs(&doc1()).map(|run| run.to_run()).collect::<Vec<_>>(),
         vec![run(&la(1), 2)],
         "both records seated in the draft's link subspace, as one run"
     );
@@ -365,7 +365,7 @@ fn places(n: usize, named: &[(usize, u32)]) -> Vec<Option<VPos>> {
 
 /// `doc`'s content runs, V-ordered, off one snapshot.
 fn runs_of(k: &Kernel<World>, doc: &Address) -> Vec<Run> {
-    k.snapshot().world().m5().content_runs(doc).cloned().collect()
+    k.snapshot().world().m5().content_runs(doc).map(|run| run.to_run()).collect()
 }
 
 /// Where `doc` arranges `run`'s identity — M5's I→V projection.
@@ -1189,7 +1189,7 @@ fn shot_off_head(k: &Kernel<World>, fresh: Vec<ShotRun>) -> Shot {
     let (m3, m5) = (s.world().m3(), s.world().m5());
     let head = trunk_head(m3, &pdoc()).expect("a head");
     let extent = m5.content_count(&head);
-    let mut runs: Vec<ShotRun> = m5.content_runs(&head).map(|r| ShotRun { origin: pdoc(), run: r.clone() }).collect();
+    let mut runs: Vec<ShotRun> = m5.content_runs(&head).map(|r| ShotRun { origin: pdoc(), run: r.to_run() }).collect();
     runs.extend(fresh);
     Shot { base: Some(skep_arrangement::Base { member: head, extent }), draft: Some(doc1()), also: vec![], keep_base: false, runs, stretches: Vec::new() }
 }
@@ -1274,7 +1274,7 @@ fn a_publication_lands_its_copy_claim_retraction_and_read_with_in_one_commit() {
         Some(&Link::triple(Endset::from_spans([run(&pca(1), 3).iextent()]), enc([&doc2()]), enc([&citation()]))),
         "the copy: the member-position end stored as the published I-span"
     );
-    assert_eq!(s.world().m5().link_runs(&member).cloned().collect::<Vec<_>>(), vec![run(&copy, 1)], "seated in the member");
+    assert_eq!(s.world().m5().link_runs(&member).map(|run| run.to_run()).collect::<Vec<_>>(), vec![run(&copy, 1)], "seated in the member");
     assert_eq!(links.readlink(&link_of(&doc2(), 2)), Some(&supersession_claim(&l, &copy)), "the claim in the notes");
     assert!(links.is_active(&l), "the original stands, superseded");
     assert_eq!(links.readlink(&link_of(&pmember(1), 2)), Some(&retraction_tuple(&pmember(1), &m)), "the retraction at the mark's home");
@@ -1286,7 +1286,7 @@ fn a_publication_lands_its_copy_claim_retraction_and_read_with_in_one_commit() {
     );
     let rw = link_of(&set_s(), 1);
     assert_eq!(links.readlink(&rw), Some(&Link::triple(enc([&pdoc()]), enc([&set_s()]), enc([read_with_type()]))), "the read-with in S");
-    assert_eq!(s.world().m5().link_runs(&set_s()).cloned().collect::<Vec<_>>(), vec![run(&rw, 1)], "seated in S");
+    assert_eq!(s.world().m5().link_runs(&set_s()).map(|run| run.to_run()).collect::<Vec<_>>(), vec![run(&rw, 1)], "seated in S");
     let m3 = s.world().m3();
     for addr in [&copy, &link_of(&doc2(), 2), &link_of(&pmember(1), 2), &rw, &member] {
         assert_eq!(m3.minted_at(addr), Some(seq), "{addr} minted at the one commit");
@@ -1399,7 +1399,7 @@ fn a_minting_publication_mints_the_edition_and_homes_the_claim_in_it() {
         Some(&Link::triple(enc([&edition]), enc([&doc1()]), enc([edition_type()]))),
         "the edition claim: from the edition, to the origin D, typed edition"
     );
-    assert_eq!(s.world().m5().link_runs(&edition).cloned().collect::<Vec<_>>(), vec![run(&claim, 1)], "seated in the edition");
+    assert_eq!(s.world().m5().link_runs(&edition).map(|run| run.to_run()).collect::<Vec<_>>(), vec![run(&claim, 1)], "seated in the edition");
     assert_eq!(
         links.readlink(&link_of(&set_s(), 1)),
         Some(&Link::triple(enc([&edition]), enc([&set_s()]), enc([read_with_type()]))),
@@ -1466,7 +1466,7 @@ fn a_first_version_into_an_empty_edition_carries_its_claim_homed_in_it() {
         Some(&Link::triple(enc([&pdoc()]), enc([&doc1()]), enc([edition_type()]))),
         "the edition claim: from the edition, to the origin D, typed edition — the mint form's record"
     );
-    assert_eq!(s.world().m5().link_runs(&pdoc()).cloned().collect::<Vec<_>>(), vec![run(&claim, 1)], "seated in the edition");
+    assert_eq!(s.world().m5().link_runs(&pdoc()).map(|run| run.to_run()).collect::<Vec<_>>(), vec![run(&claim, 1)], "seated in the edition");
     assert_eq!(m3.minted_at(&claim), Some(seq), "minted at the one commit");
     // A member stands: a second claiming publication is refused naming the
     // edition, off the member so the shot's own table passes — the plan
@@ -2292,7 +2292,7 @@ fn the_plan_is_a_pure_function_of_the_world_and_the_request() {
 fn shot_off(k: &Kernel<World>, base: &Address) -> Shot {
     let s = k.snapshot();
     let m5 = s.world().m5();
-    let runs = m5.content_runs(base).map(|r| ShotRun { origin: pdoc(), run: r.clone() }).collect();
+    let runs = m5.content_runs(base).map(|r| ShotRun { origin: pdoc(), run: r.to_run() }).collect();
     Shot { base: Some(skep_arrangement::Base { member: base.clone(), extent: m5.content_count(base) }), draft: None, also: vec![], keep_base: false, runs, stretches: Vec::new() }
 }
 
@@ -2604,8 +2604,8 @@ fn a_family_publication_homes_each_record_in_the_draft_whose_identity_it_was_in_
     let s = k.snapshot();
     let (m3, m5) = (s.world().m3(), s.world().m5());
     assert_eq!((m3.minted_at(&la(1)), m3.minted_at(&la2(1)), m3.minted_at(&member)), (Some(seq), Some(seq), Some(seq)), "the one commit's coordinate");
-    assert_eq!(m5.link_runs(&doc1()).cloned().collect::<Vec<_>>(), vec![run(&la(1), 1)]);
-    assert_eq!(m5.link_runs(&doc2()).cloned().collect::<Vec<_>>(), vec![run(&la2(1), 1)], "seated in doc2's own link subspace");
+    assert_eq!(m5.link_runs(&doc1()).map(|run| run.to_run()).collect::<Vec<_>>(), vec![run(&la(1), 1)]);
+    assert_eq!(m5.link_runs(&doc2()).map(|run| run.to_run()).collect::<Vec<_>>(), vec![run(&la2(1), 1)], "seated in doc2's own link subspace");
     assert_eq!(bytes_of(&k, &member), "abcxyb", "every occurrence the client placed");
     assert_eq!((bytes_of(&k, &doc1()), bytes_of(&k, &doc2())), ("abc".to_string(), "xy".to_string()), "both drafts untouched");
 }
@@ -3930,7 +3930,7 @@ fn a_stretch_shots_journal_follows_its_change_and_never_the_file() {
         // The same change with no stretch list: every run of the file.
         let s = board.snapshot();
         let mut runs: Vec<ShotRun> =
-            s.world().m5().content_runs(&first).map(|r| ShotRun { origin: doc2(), run: r.clone() }).collect();
+            s.world().m5().content_runs(&first).map(|r| ShotRun { origin: doc2(), run: r.to_run() }).collect();
         runs[99] = fresh(count, 1);
         let whole = Shot { base: Some(skep_arrangement::Base { member: first.clone(), extent: n(count) }), draft: None, also: vec![], keep_base: false, runs, stretches: Vec::new() };
         let (whole_bytes, whole_member) = journaled(&board, &whole);

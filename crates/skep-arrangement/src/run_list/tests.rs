@@ -25,6 +25,231 @@ fn entered<T>(f: impl FnOnce() -> T) -> (T, u64) {
     (answer, tree::ENTERED.with(Cell::get) - before)
 }
 
+/// A list as a cell of this suite holds one: the tree, beside the table its
+/// runs are placed in.
+///
+/// A state holds one table of origins for every list it holds. A cell here
+/// holds lists and no state, so each list it makes carries a table of its
+/// own, and a list made from another carries the table that list's placing
+/// left: what a slice is to its lists, a list here is to itself. A run
+/// enters a list by the path it enters one in a fold — placed in the table
+/// (`Origins::placing`, the one mint), then handed to the store's mutator —
+/// and every read is the store's own, handed the table. So the cells drive
+/// the store under the surface a list has to its callers: whole runs in,
+/// whole runs out, and equality on the run sequence, whichever table
+/// numbers an origin.
+///
+/// It shadows the store's `RunList` in this module, which the cells below
+/// name it by.
+#[derive(Clone, Default)]
+struct RunList {
+    tree: super::RunList,
+    origins: Origins,
+}
+
+/// The run sequence's equality, through each list's own table.
+impl PartialEq for RunList {
+    fn eq(&self, other: &RunList) -> bool {
+        self.tree.same_runs(&self.origins, &other.tree, &other.origins)
+    }
+}
+
+impl Eq for RunList {}
+
+/// Formats the run sequence, as the store prints a list beside its table.
+impl fmt::Debug for RunList {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.tree.in_order(&self.origins).fmt(f)
+    }
+}
+
+/// Writes the list as its runs in V-order, as the store writes one alone.
+impl Serialize for RunList {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.tree.in_order(&self.origins).serialize(serializer)
+    }
+}
+
+/// Reads a list written as its runs, and places them: the store's two
+/// steps of that door, the runs read and then built into a list.
+impl<'de> Deserialize<'de> for RunList {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<RunList, D::Error> {
+        RunsRead::deserialize(deserializer).map(|RunsRead(runs)| RunList::from_runs(runs))
+    }
+}
+
+impl RunList {
+    /// Returns the list `f` makes of this one with `runs` placed in its
+    /// table.
+    fn placing(&self, runs: Vec<Run>, f: impl FnOnce(&super::RunList, &Origins, Vec<Held>) -> super::RunList) -> RunList {
+        let (origins, placed) = self.origins.placing(&runs);
+        RunList { tree: f(&self.tree, &origins, placed), origins }
+    }
+
+    /// Returns the list `f` makes of this one, nothing placed.
+    fn kept(&self, f: impl FnOnce(&super::RunList, &Origins) -> super::RunList) -> RunList {
+        RunList { tree: f(&self.tree, &self.origins), origins: self.origins.clone() }
+    }
+
+    fn from_runs(runs: impl IntoIterator<Item = Run>) -> RunList {
+        RunList::default().placing(runs.into_iter().collect(), |_, origins, placed| super::RunList::placed_in_order(origins, placed))
+    }
+
+    fn total_width(&self) -> Nat {
+        self.tree.total_width()
+    }
+
+    fn run_count(&self) -> usize {
+        self.tree.run_count()
+    }
+
+    fn height(&self) -> usize {
+        self.tree.height()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.tree.is_empty()
+    }
+
+    fn locate(&self, ord: &Nat) -> Option<(Run, Nat)> {
+        self.tree.locate(ord).map(|(run, offset)| (run.to_run(&self.origins), offset))
+    }
+
+    fn locate_counted(&self, ord: &Nat, steps: &mut impl FnMut(u64)) -> Option<(Run, Nat)> {
+        self.tree.locate_counted(ord, steps).map(|(run, offset)| (run.to_run(&self.origins), offset))
+    }
+
+    fn point(&self, ord: &Nat) -> Option<Address> {
+        self.tree.point(&self.origins, ord)
+    }
+
+    fn holds(&self, a: &Address) -> bool {
+        self.tree.holds(&self.origins, a)
+    }
+
+    fn covers(&self, run: &Run) -> bool {
+        self.tree.covers(&self.origins, run)
+    }
+
+    fn splice_in(&self, ord: &Nat, runs: impl IntoIterator<Item = Run>) -> RunList {
+        self.placing(runs.into_iter().collect(), |tree, origins, placed| tree.splice_in(origins, ord, placed))
+    }
+
+    fn splice_in_counted(&self, ord: &Nat, runs: impl IntoIterator<Item = Run>, steps: &mut impl FnMut(u64)) -> RunList {
+        self.placing(runs.into_iter().collect(), |tree, origins, placed| tree.splice_in_counted(origins, ord, placed, steps))
+    }
+
+    fn append(&self, run: Run) -> RunList {
+        self.append_counted(run, &mut |_| {})
+    }
+
+    fn append_counted(&self, run: Run, steps: &mut impl FnMut(u64)) -> RunList {
+        self.placing(vec![run], |tree, origins, placed| placed.into_iter().fold(tree.clone(), |list, run| list.append_counted(origins, run, steps)))
+    }
+
+    fn remove_range(&self, from: &Nat, width: &Nat) -> RunList {
+        self.kept(|tree, origins| tree.remove_range(origins, from, width))
+    }
+
+    fn remove_range_counted(&self, from: &Nat, width: &Nat, steps: &mut impl FnMut(u64)) -> RunList {
+        self.kept(|tree, origins| tree.remove_range_counted(origins, from, width, steps))
+    }
+
+    fn spliced(&self, changes: &[Splice], steps: &mut impl FnMut(u64)) -> RunList {
+        let runs: Vec<Run> = changes.iter().flat_map(|change| change.runs.iter().cloned()).collect();
+        self.placing(runs, |tree, origins, placed| {
+            let mut rest = placed.as_slice();
+            let changes: Vec<PlacedSplice<'_>> = changes
+                .iter()
+                .map(|change| {
+                    let (mine, later) = rest.split_at(change.runs.len());
+                    rest = later;
+                    PlacedSplice { at: &change.at, width: &change.width, placed: mine }
+                })
+                .collect();
+            tree.spliced(origins, &changes, steps)
+        })
+    }
+
+    fn arranges_each<'r, S>(&self, sites: impl IntoIterator<Item = (&'r Nat, S)>, steps: &mut impl FnMut(u64)) -> Vec<bool>
+    where
+        S: IntoIterator<Item = &'r Run>,
+    {
+        self.tree.arranges_each(&self.origins, sites, steps)
+    }
+
+    fn reorder(&self, cut_ordinals: &[Nat]) -> RunList {
+        self.kept(|tree, origins| tree.reorder(origins, cut_ordinals))
+    }
+
+    fn reorder_counted(&self, cut_ordinals: &[Nat], steps: &mut impl FnMut(u64)) -> RunList {
+        self.kept(|tree, origins| tree.reorder_counted(origins, cut_ordinals, steps))
+    }
+
+    fn iter_resolve_range(&self, ord: &Nat, count: &Nat) -> impl Iterator<Item = Run> + '_ {
+        self.tree.iter_resolve_range(&self.origins, ord, count)
+    }
+
+    fn iter_resolve_range_counted<'l, F: FnMut(u64) + 'l>(&'l self, ord: &Nat, count: &Nat, steps: F) -> impl Iterator<Item = Run> + 'l {
+        self.tree.iter_resolve_range_counted(&self.origins, ord, count, steps)
+    }
+
+    fn iter_resolve_from(&self, ord: &Nat) -> impl Iterator<Item = Run> + '_ {
+        self.tree.iter_resolve_from(&self.origins, ord)
+    }
+
+    fn iter_blocks(&self) -> impl Iterator<Item = Block<'_>> + '_ {
+        self.tree.iter_blocks(&self.origins)
+    }
+
+    fn iter(&self) -> Runs<'_> {
+        self.tree.iter(&self.origins)
+    }
+
+    /// The list's runs, collected and owned: what a cell compares against
+    /// a literal sequence.
+    fn runs(&self) -> Vec<Run> {
+        self.iter().map(|run| run.to_run()).collect()
+    }
+
+    fn image(&self) -> SpanSet {
+        self.tree.image(&self.origins)
+    }
+
+    fn check(&self) -> Result<(), String> {
+        self.tree.check(&self.origins)
+    }
+
+    fn shares_root_with(&self, other: &RunList) -> bool {
+        self.tree.shares_root_with(&other.tree)
+    }
+
+    fn made_anew(&self, others: &[&RunList]) -> (usize, usize) {
+        let others: Vec<&super::RunList> = others.iter().map(|other| &other.tree).collect();
+        self.tree.made_anew(&others)
+    }
+
+    fn fill(&self) -> (std::collections::BTreeMap<usize, usize>, std::collections::BTreeMap<usize, usize>) {
+        self.tree.fill()
+    }
+
+    /// How many of the list's runs it holds whole, in its long form.
+    fn held_whole(&self) -> usize {
+        self.tree.held_whole()
+    }
+
+    /// The list with every leaf forced to its long form: one run sequence,
+    /// each run whole, in the same groups.
+    fn forced_whole(&self) -> RunList {
+        self.kept(|tree, origins| tree.forced_whole(origins))
+    }
+
+    fn nodes_among(lists: &[&RunList]) -> usize {
+        let lists: Vec<&super::RunList> = lists.iter().map(|list| &list.tree).collect();
+        super::RunList::nodes_among(&lists)
+    }
+}
+
 /// A list through the coalesce every `RunList` passes, so a fixture holds the
 /// maximally-merged decomposition the type promises of every list in the
 /// process.
@@ -108,10 +333,10 @@ fn the_blocks_are_the_stored_runs_at_v_positions_that_tile_from_one() {
     assert_eq!(last.v_reach(), frag.total_width() + n(1));
     for block in &blocks {
         let mut k = n(0);
-        while k < block.run.width {
+        while k < block.run.width() {
             assert_eq!(
                 frag.locate(&(&block.v_start + &k)),
-                Some((block.run, k.clone())),
+                Some((block.run.to_run(), k.clone())),
                 "{block:?} at offset {k}"
             );
             k = &k + &n(1);
@@ -1011,7 +1236,7 @@ type Seat = (Nat, Run);
 
 /// The vector-backed list of `l`'s runs, placed at once.
 fn vector_backed(l: &RunList) -> oracle::RunList {
-    oracle::RunList::default().splice_in(&Nat::one(), l.iter().cloned())
+    oracle::RunList::default().splice_in(&Nat::one(), l.runs())
 }
 
 impl Twin {
@@ -1089,7 +1314,7 @@ impl Twin {
             ordinals.push(v_start + (&run.width / n(2)));
         }
         for ord in &ordinals {
-            assert_eq!(self.tree.locate(ord), self.oracle.locate(ord), "{label}: locate {ord}");
+            assert_eq!(self.tree.locate(ord), self.oracle.locate(ord).map(|(run, at)| (run.clone(), at)), "{label}: locate {ord}");
             assert_eq!(self.tree.point(ord), self.oracle.point(ord), "{label}: point {ord}");
         }
         // Range reads opening at those ordinals: one position, a few, to
@@ -1117,7 +1342,7 @@ impl Twin {
         // The whole-list reads, where the list is short enough to take
         // them at every step: the blocks, the image, and the walk backward.
         if seats.len() <= 600 {
-            assert!(self.tree.iter_blocks().map(|b| (b.v_start, b.run)).eq(self.oracle.iter_blocks().map(|b| (b.v_start, b.run))), "{label}: the blocks");
+            assert!(self.tree.iter_blocks().map(|b| (b.v_start, b.run.to_run())).eq(self.oracle.iter_blocks().map(|b| (b.v_start, b.run.clone()))), "{label}: the blocks");
             assert_eq!(self.tree.image(), self.oracle.image(), "{label}: the image");
             assert!(self.tree.iter().rev().eq(self.oracle.iter().rev()), "{label}: the walk backward");
         }
@@ -1788,7 +2013,7 @@ fn the_runs_are_walked_from_either_end_with_their_count_exact() {
         let label = format!("{runs} runs (grown: {grown})");
         assert!(l.iter().eq(old.iter()), "{label}: forward");
         assert!(l.iter().rev().eq(old.iter().rev()), "{label}: backward");
-        assert_eq!(l.iter().next_back(), old.iter().next_back(), "{label}: the last run first");
+        assert_eq!(l.iter().next_back().map(|run| run.to_run()), old.iter().next_back().cloned(), "{label}: the last run first");
         // Both ends, in a generated order, until they meet.
         let mut gen = Gen(0x0123_4567_89ab_cdef ^ u64::from(runs));
         let (mut mine, mut theirs) = (l.iter(), old.iter());
@@ -1797,6 +2022,7 @@ fn the_runs_are_walked_from_either_end_with_their_count_exact() {
             assert_eq!(mine.len(), left, "{label}: the length, {left} runs from the end");
             assert_eq!(mine.size_hint(), (left, Some(left)));
             let (got, want) = if gen.below(2) == 0 { (mine.next(), theirs.next()) } else { (mine.next_back(), theirs.next_back()) };
+            let (got, want) = (got.map(|run| run.to_run()), want.cloned());
             assert_eq!(got, want, "{label}: {left} runs from the end");
             if got.is_none() {
                 break;
@@ -1824,4 +2050,249 @@ fn the_runs_are_walked_from_either_end_with_their_count_exact() {
     });
     assert_eq!(walked, 0, "the length of a walk pulled at both ends");
     assert_eq!(format!("{runs:?}"), "Runs { .. }");
+}
+
+/// A content position of document `doc` whose ordinal is any number: the
+/// door for ordinals no `u32` literal reaches.
+fn at_ordinal(doc: u32, ordinal: Nat) -> Address {
+    let comps = [1u32, 0, 1, 0, doc, 0, 1].map(n).into_iter().chain([ordinal]);
+    validate(Tumbler::new(comps).expect("nonempty")).expect("a content address")
+}
+
+/// 2^64 less `below`.
+fn below_a_word(below: u64) -> Nat {
+    (Nat::one() << 64usize) - Nat::from(below)
+}
+
+#[test]
+fn a_run_is_held_as_a_place_exactly_where_its_reach_is_within_a_machine_word() {
+    // The fit rule at its edge, through the list: a run whose reach is
+    // 2^64 - 1 is a place; one whose reach is exactly 2^64, or past it, is
+    // held whole, and so is one whose width or whose ordinal alone passes a
+    // word. Whole or a place, the list answers the run it was handed —
+    // its start, its width, the address at its last position — and its
+    // tree holds its invariants.
+    let narrow = |ordinal: Nat, width: Nat| wide_run(&at_ordinal(40, ordinal), width);
+    for (what, run, whole) in [
+        ("a reach of 2^64 - 1", narrow(below_a_word(6), n(5)), false),
+        ("a reach of exactly 2^64", narrow(below_a_word(5), n(5)), true),
+        ("a reach of 2^64 + 1", narrow(below_a_word(4), n(5)), true),
+        ("the widest run that fits", narrow(n(1), below_a_word(2)), false),
+        ("a width of 2^64 - 1 from ordinal 1", narrow(n(1), below_a_word(1)), true),
+        ("a width of 2^70", narrow(n(1), Nat::one() << 70usize), true),
+        ("an ordinal of 2^64", narrow(below_a_word(0), n(1)), true),
+        ("an ordinal of 2^64 + 5", narrow(below_a_word(0) + n(5), n(3)), true),
+    ] {
+        let l = list(vec![run.clone()]);
+        l.check().unwrap_or_else(|fault| panic!("{what}: {fault}"));
+        assert_eq!(l.held_whole(), usize::from(whole), "{what}: held whole");
+        assert_eq!(l.runs(), vec![run.clone()], "{what}: the run as handed");
+        assert_eq!(l.total_width(), run.width, "{what}");
+        assert_eq!(l.point(&n(1)), Some(run.i_start.clone()), "{what}: its first position");
+        assert_eq!(l.point(&run.width), Some(run.addr_at(&(&run.width - n(1)))), "{what}: its last position");
+        assert_eq!(l.point(&(&run.width + n(1))), None, "{what}: nothing past it");
+        assert!(l.holds(&run.i_start) && !l.holds(&at_ordinal(41, n(1))), "{what}: membership");
+        // Beside fifteen runs that fit, in one leaf: the leaf is whole
+        // where the run is, and of places where it is not.
+        let mut beside: Vec<Run> = (0..15u32).map(|k| super::tests::run(&ca(1 + 3 * k), 2)).collect();
+        beside.insert(7, run.clone());
+        let l = list(beside.clone());
+        l.check().unwrap_or_else(|fault| panic!("{what}, in a leaf of sixteen: {fault}"));
+        assert_eq!((l.runs(), l.held_whole()), (beside, if whole { 16 } else { 0 }), "{what}: a leaf holding it");
+    }
+}
+
+#[test]
+fn two_runs_that_join_past_a_machine_word_are_one_whole_run() {
+    // A place and the run that continues it past the last word: the two
+    // are I-adjacent, and the list holds one run for them — whole, the
+    // join's reach fitting no place — never two runs that touch. Inside one
+    // leaf, across a leaf's edge, and whichever of the two was placed
+    // first; and the same where both are wider than a word already.
+    let low = wide_run(&at_ordinal(40, below_a_word(10)), n(5));
+    let high = wide_run(&at_ordinal(40, below_a_word(5)), n(5));
+    let joined = wide_run(&at_ordinal(40, below_a_word(10)), n(10));
+    assert!(i_adjacent(&low, &high.i_start), "the premise: the second opens where the first reaches");
+    assert_eq!((list(vec![low.clone()]).held_whole(), list(vec![high.clone()]).held_whole()), (0, 1), "the premise: a place, and a run held whole");
+    for (what, l) in [
+        ("appended", list(vec![low.clone()]).append(high.clone())),
+        ("built together", list(vec![low.clone(), high.clone()])),
+        ("placed before", list(vec![high.clone()]).splice_in(&n(1), vec![low.clone()])),
+    ] {
+        l.check().unwrap_or_else(|fault| panic!("{what}: {fault}"));
+        assert_eq!((l.runs(), l.held_whole()), (vec![joined.clone()], 1), "{what}: one run, held whole");
+    }
+    // Across a leaf's edge: lists whose last run is the place, standing in
+    // a leaf already made, and the wide run appended after it.
+    for count in [16u32, 32, 300, 4_096] {
+        let mut runs: Vec<Run> = (0..count - 1).map(|k| run(&ca(1 + 3 * k), 2)).collect();
+        runs.push(low.clone());
+        let l = list(runs.clone()).append(high.clone());
+        l.check().unwrap_or_else(|fault| panic!("{count} runs: {fault}"));
+        runs[count as usize - 1] = joined.clone();
+        assert_eq!(l.run_count(), count as usize, "{count} runs: the appended run joined the last and added none");
+        assert_eq!(l.runs(), runs, "{count} runs: the last run widened past a word");
+        assert!(l.held_whole() >= 1, "{count} runs: its leaf holds it whole");
+    }
+    // Two runs each past a word already join as any two do.
+    let (wide, wider) = (wide_run(&ca(1), Nat::one() << 70usize), wide_run(&at_ordinal(1, (Nat::one() << 70usize) + n(1)), Nat::one() << 71usize));
+    let l = list(vec![wide.clone()]).append(wider);
+    assert_eq!(l.runs(), vec![wide_run(&ca(1), (Nat::one() << 70usize) + (Nat::one() << 71usize))]);
+    // A run that fits, continued by a run that fits, is a place: its reach
+    // is the second run's own.
+    let l = list(vec![wide_run(&at_ordinal(40, below_a_word(30)), n(9))]).append(wide_run(&at_ordinal(40, below_a_word(21)), n(20)));
+    assert_eq!((l.run_count(), l.held_whole()), (1, 0), "two places whose join's reach is 2^64 - 1");
+}
+
+#[test]
+fn a_wide_run_cut_back_to_parts_that_fit_is_held_as_places_again() {
+    // A leaf holding a run wider than a word holds every run whole. Cut so
+    // that what is left of the wide run fits — by a removal, a reorder, a
+    // splice over it — the leaf is made again of places, each part of the
+    // wide run among them, and the list is the one the same runs build
+    // when placed as they are.
+    let wide = wide_run(&at_ordinal(40, n(1)), Nat::one() << 70usize);
+    let mut runs: Vec<Run> = (0..15u32).map(|k| run(&ca(1 + 3 * k), 2)).collect();
+    runs.insert(7, wide.clone());
+    let held = list(runs.clone());
+    assert_eq!(held.held_whole(), 16, "the premise: one wide run, and its leaf whole");
+    // The wide run stands at ordinals 15 to 14 + 2^70. All of it but its
+    // first hundred positions removed.
+    let cut = held.remove_range(&n(115), &((Nat::one() << 70usize) - n(100)));
+    cut.check().expect("the cut list holds");
+    runs[7] = wide_run(&at_ordinal(40, n(1)), n(100));
+    assert_eq!((cut.runs(), cut.held_whole()), (runs.clone(), 0), "what is left of it fits, and the leaf is places");
+    assert_eq!(cut, list(runs.clone()), "the list the same runs build");
+    assert_eq!(cut.fill(), list(runs.clone()).fill());
+    // Its middle removed: two parts, the first a place and the second,
+    // opening past where a word reaches, whole still.
+    let middle = held.remove_range(&n(115), &(Nat::one() << 64usize));
+    middle.check().expect("the cut list holds");
+    assert_eq!(middle.run_count(), 17);
+    assert!(middle.held_whole() >= 1 && middle.held_whole() < 17, "one part fits and one does not: {}", middle.held_whole());
+    // Replaced whole by a splice: no run of the leaf is wide, and it is
+    // places.
+    let replaced = held.spliced(&[change(15, 0, vec![])], &mut |_| {}).remove_range(&n(15), &(Nat::one() << 70usize));
+    replaced.check().expect("the list holds");
+    assert_eq!(replaced.held_whole(), 0, "the wide run gone, the leaf is places");
+    // A reorder that cuts inside the wide run leaves both parts wide, and
+    // one that only moves it leaves it whole and its old neighbours places
+    // where they no longer share its leaf.
+    let moved = held.reorder(&[n(1), n(3), n(5)]);
+    moved.check().expect("the reordered list holds");
+    assert_eq!(moved.runs().iter().filter(|run| run.width > Nat::from(u64::MAX)).count(), 1);
+}
+
+#[test]
+fn a_list_answers_alike_whether_its_leaves_hold_places_or_whole_runs() {
+    // One run sequence held two ways: as the builder holds it, leaves of
+    // places, and with every leaf forced to whole runs. Every read answers
+    // alike of the two, and every mutator leaves equal lists — the one made
+    // from the forced list in the builder's own form wherever the change
+    // reached, its opened leaves places again.
+    for (label, base) in [("bulk", fragmented(700, false)), ("grown", fragmented(700, true)), ("one leaf", fragmented(9, false))] {
+        let forced = base.forced_whole();
+        assert_eq!((base.held_whole(), forced.held_whole()), (0, base.run_count()), "{label}: the premise");
+        assert_eq!(forced, base, "{label}: one run sequence");
+        assert_eq!(forced.fill(), base.fill(), "{label}: one shape");
+        let end = base.total_width();
+        let ordinals: Vec<Nat> = [0u32, 1, 2, 3, 100, 1_399, 1_400, 1_401].iter().map(|k| n(*k)).chain([end.clone(), &end + n(1)]).collect();
+        for ord in &ordinals {
+            assert_eq!(forced.locate(ord), base.locate(ord), "{label}: locate {ord}");
+            assert_eq!(forced.point(ord), base.point(ord), "{label}: point {ord}");
+            for count in [0u32, 1, 5, 200] {
+                assert!(forced.iter_resolve_range(ord, &n(count)).eq(base.iter_resolve_range(ord, &n(count))), "{label}: resolve {count} from {ord}");
+            }
+        }
+        assert!(forced.iter().eq(base.iter()) && forced.iter().rev().eq(base.iter().rev()), "{label}: the walk, both ways");
+        assert!(forced.iter_blocks().map(|b| (b.v_start, b.run.to_run())).eq(base.iter_blocks().map(|b| (b.v_start, b.run.to_run()))), "{label}: the blocks");
+        assert_eq!(forced.image(), base.image(), "{label}: the image");
+        for run in base.runs().iter().step_by(37) {
+            assert!(forced.holds(&run.i_start) && forced.covers(run), "{label}: membership of {run:?}");
+            assert_eq!(forced.holds(&run.addr_at(&run.width)), base.holds(&run.addr_at(&run.width)), "{label}: one past {run:?}");
+        }
+        let sites = [(n(1), vec![base.runs()[0].clone()]), (n(5), vec![base.runs()[2].clone()]), (n(9), vec![run(&at_doc(77, 1), 2)])];
+        let asked = |l: &RunList| l.arranges_each(sites.iter().map(|(at, runs)| (at, runs.iter())), &mut |_| {});
+        assert_eq!(asked(&forced), asked(&base), "{label}: the check by identity");
+        // The mutators: equal lists either way, the tree holding.
+        let placed = vec![run(&at_doc(50, 1), 3), run(&at_doc(51, 9), 1)];
+        let changes = vec![change(3, 2, vec![run(&at_doc(52, 1), 2)]), change(9, 0, placed.clone()), change(11, 4, vec![])];
+        for (what, from_forced, from_base) in [
+            ("splice_in", forced.splice_in(&n(4), placed.clone()), base.splice_in(&n(4), placed.clone())),
+            ("append", forced.append(placed[0].clone()), base.append(placed[0].clone())),
+            ("remove_range", forced.remove_range(&n(4), &n(9)), base.remove_range(&n(4), &n(9))),
+            ("reorder", forced.reorder(&[n(2), n(6), n(11)]), base.reorder(&[n(2), n(6), n(11)])),
+            ("spliced", forced.spliced(&changes, &mut |_| {}), base.spliced(&changes, &mut |_| {})),
+        ] {
+            from_base.check().unwrap_or_else(|fault| panic!("{label}, {what}: {fault}"));
+            assert_eq!(from_forced, from_base, "{label}, {what}: equal lists");
+            assert_eq!(from_forced.runs(), from_base.runs(), "{label}, {what}: run for run");
+            assert!(from_forced.held_whole() < forced.held_whole(), "{label}, {what}: the leaves the change opened are places again");
+        }
+    }
+}
+
+#[test]
+fn lists_of_one_run_sequence_are_equal_whichever_tables_number_their_origins() {
+    // The same runs placed in two orders number their origins two ways:
+    // the lists are equal all the same, run for run, and so are the views
+    // their walks lend, which hash alike — each by its origin's components
+    // and never by its handle. A list of another sequence is unequal, in
+    // one table and across two.
+    let runs: Vec<Run> = (0..300u32).map(|k| run(&at_doc(30 + k % 5, 1 + 3 * k), 2)).collect();
+    let one = list(runs.clone());
+    // The other table meets the five origins in the reverse order first.
+    let other = list((0..5u32).rev().map(|d| run(&at_doc(30 + d, 9_000), 1)).collect()).remove_range(&n(1), &n(5)).splice_in(&n(1), runs.clone());
+    assert_ne!(one.origins.listed(), other.origins.listed(), "the premise: two numberings");
+    assert_eq!(other.origins.len(), one.origins.len(), "…of the same origins");
+    assert_eq!(one, other);
+    assert!(one.iter().eq(other.iter()) && one.iter().rev().eq(other.iter().rev()), "view for view, from either end");
+    let hashed = |view: RunView<'_>| {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        view.hash(&mut hasher);
+        hasher.finish()
+    };
+    assert!(one.iter().map(hashed).eq(other.iter().map(hashed)), "views of one run hash alike under either table");
+    let both: std::collections::HashSet<RunView<'_>> = one.iter().chain(other.iter()).collect();
+    assert_eq!(both.len(), 300, "a set of views keeps each run once, whichever list lent it");
+    // The places themselves differ: a handle read beside the wrong table
+    // is another origin.
+    let handles = |l: &RunList| -> Vec<Vec<Nat>> { l.runs().iter().map(|run| run.i_start.leading().to_vec()).collect() };
+    assert_eq!(handles(&one), handles(&other));
+    let changed = other.spliced(&[change(11, 2, vec![run(&at_doc(99, 1), 2)])], &mut |_| {});
+    assert_ne!(one, changed);
+    assert_ne!(one, one.remove_range(&n(1), &n(2)));
+    // A view of a run a caller owns is the view a list lends of it.
+    for (view, owned) in one.iter().zip(&runs) {
+        assert!(view == RunView::from(owned) && view == *owned && view == owned, "{owned:?}");
+        assert_eq!(hashed(view), hashed(RunView::from(owned)));
+    }
+}
+
+#[test]
+fn a_view_answers_what_the_run_it_stands_for_answers() {
+    // Each view a walk lends — of a place, and of a run a whole leaf holds
+    // — beside the run it stands for: its start, width, reach, I-extent,
+    // addresses and the owned run are that run's own, and it prints as it.
+    let mut runs: Vec<Run> = (0..40u32).map(|k| run(&at_doc(30 + k % 3, 1 + 5 * k), 1 + k % 4)).collect();
+    runs.push(wide_run(&at_ordinal(40, below_a_word(5)), n(5)));
+    runs.push(wide_run(&at_ordinal(41, n(7)), (Nat::one() << 70usize) + n(3)));
+    runs.extend((0..14u32).map(|k| run(&vca(1 + 4 * k), 2)));
+    let l = list(runs.clone());
+    assert!(l.held_whole() >= 2 && l.held_whole() < runs.len(), "the premise: both forms are walked");
+    assert_eq!(l.iter().len(), runs.len());
+    for (view, run) in l.iter().zip(&runs) {
+        assert_eq!(view.i_start(), run.i_start, "{run:?}: start");
+        assert_eq!(view.width(), run.width, "{run:?}: width");
+        assert_eq!(view.reach(), run.reach(), "{run:?}: reach");
+        assert_eq!(view.iextent(), run.iextent(), "{run:?}: I-extent");
+        assert_eq!(view.to_run(), *run, "{run:?}: the owned run");
+        assert_eq!(format!("{view:?}"), format!("{run:?}"), "{run:?}: as it prints");
+        if run.width <= n(4) {
+            assert!(view.addrs().eq(run.addrs()), "{run:?}: addresses");
+        } else {
+            assert!(view.addrs().take(3).eq(run.addrs().take(3)), "{run:?}: its first addresses");
+        }
+    }
 }

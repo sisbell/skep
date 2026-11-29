@@ -59,7 +59,7 @@ fn a_delete_then_a_reinstate_of_the_same_run_restores_the_arrangement_byte_for_b
     let k = mem_kernel();
     let vs = insert_abc(&k);
     let before = k.snapshot();
-    let runs_before: Vec<Run> = before.world().m5().content_runs(&doc1()).cloned().collect();
+    let runs_before: Vec<Run> = before.world().m5().content_runs(&doc1()).map(|run| run.to_run()).collect();
     let addrs_before: Vec<Address> = (1..=3)
         .map(|o| before.world().m5().point(&doc1(), &vp(1, o)).expect("arranged"))
         .collect();

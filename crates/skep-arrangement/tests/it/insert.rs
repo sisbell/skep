@@ -69,7 +69,7 @@ fn insert_mints_writes_places_and_returns_the_run_start() {
     let m5 = s.world().m5();
     assert_eq!(m5.content_count(&doc1()), n(3));
     // Held-lock mints are contiguous ⇒ exactly ONE placed run.
-    let runs: Vec<&Run> = m5.content_runs(&doc1()).collect();
+    let runs: Vec<Run> = m5.content_runs(&doc1()).map(|run| run.to_run()).collect();
     assert_eq!(runs.len(), 1);
     assert_eq!(runs[0].i_start(), &ca(1));
     assert_eq!(runs[0].width(), &n(3));

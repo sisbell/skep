@@ -28,7 +28,12 @@ above it.
 
 **The foundation**
 - `skep-address` — tumblers, addresses and span algebra. Pure values; it
-  depends on no other skep crate.
+  depends on no other skep crate. It owns a number's written form: the
+  one spelling a journal's records and a checkpoint's sections write a
+  tumbler and a natural in, its read and its written length (`written`),
+  which every store's slice and record name for the numbers they hold;
+  and the doors a slice's collections are decoded through one entry at a
+  time (`decode`).
 - `skep-registry` — the registry's stable core as values: the commons rows
   the registry allocates (its kinds and their subtype rows) at the
   addresses commons-map pins, the bodies the daemon parses — the
@@ -406,8 +411,11 @@ Rules that hold across its files:
   `journal::codec`, checkpoint bodies included; `checkpoint.rs` borrows it
   and the directory fsync from `journal`.
 - **The formats are pinned.** `tests/golden/` holds the bytes the
-  fixture's ops must reproduce; a moved byte is a format event and bumps
-  the `SKJ` and `SKC` stamps. A moved bound the reader holds every journal
+  fixture's ops must reproduce; a moved byte is a format event: it bumps
+  the `SKJ` and `SKC` stamps once a served board exists, and while none
+  does it lands under the stamps that stand, the golden regenerated and
+  the change listed in `tests/it/golden.rs`. A moved bound the reader
+  holds every journal
   to — the frame cap, the transaction budget, the segment ceiling, the
   slot's width — is a format event too, though it keeps every golden byte,
   so `src/journal/tests.rs` pins those four beside the stamps; the

@@ -146,7 +146,7 @@ pub trait Codec {
     /// components, ~16–20 KB at 256. A slot M7 accepts is stored, so this
     /// parser's cap on one tumbler's components multiplies the permanent cost
     /// of every link: at 256 components a slot at budget is ~70 MB live and
-    /// ~21 MB journaled, and an [`Op::MakeLink`] of three address-form slots —
+    /// ~2 MB journaled, and an [`Op::MakeLink`] of three address-form slots —
     /// names the frame carries itself — stores up to ~200 MB from a ~6 MB
     /// frame, inside M2's per-transaction budget. A resolved slot reaches that
     /// depth without naming it: M5 mints a daughter chain one component per

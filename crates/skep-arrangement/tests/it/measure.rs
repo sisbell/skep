@@ -1,6 +1,8 @@
 //! What the slice costs, measured through a kernel: the bytes a board keeps
-//! live and writes, and the time its checkpoint, its open, a full landing,
-//! the provenance reads and a walk of a document's runs take.
+//! live and writes — its journal by record kind and its checkpoint by
+//! section — what a decode of them reads and asks of the heap, and the time
+//! its checkpoint, its open, a full landing, the provenance reads and a walk
+//! of a document's runs take.
 //!
 //! Every cell here is `#[ignore]`d and asserts no time: a time is a fact of
 //! the machine it was taken on, printed and never judged. The cells are run
@@ -18,16 +20,20 @@
 //! whatever runs beside it; a time is not, and is taken with nothing else
 //! building.
 
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use bincode::Options;
 use skep_address::{Address, SpanSet};
 use skep_arrangement::{Caller, Change, Edit, HasM5, M5State, Placed, Run, Shot, VSpec, Vstream};
+use skep_content::HasContent;
 use skep_kernel::Kernel;
-use skep_namespace::PrincipalId;
+use skep_namespace::{HasM3, PrincipalId};
 use tempfile::{tempdir, TempDir};
 
 use crate::common::*;
-use crate::heap::{kept, live, most_above};
+use crate::heap::{asked, kept, live, most_above};
 
 /// How many runs the member under every cell holds: one frame's most.
 const RUNS: u32 = 65_536;
@@ -344,4 +350,117 @@ fn a_walk_of_the_runs_is_measured() {
     say("each of 65,536 runs lifted to its I-extent", timed(|| m5.content_runs(&member).map(|run| run.iextent()).count()), Some(RUNS));
     let (_, lift_asked) = most_above(|| m5.content_runs(&member).map(|run| run.iextent()).count());
     eprintln!("measure: the lift holds {lift_asked} B at its most");
+}
+
+/// The bytes of a frame's header: its sync word, its length and its
+/// checksum.
+const FRAME_HEADER: usize = 12;
+
+/// What a record's frame wraps round the record's own bytes: the payload's
+/// kind, the record's position, its transaction and its length.
+const RECORD_WRAP: usize = 28;
+
+/// The bytes of a checkpoint's header, ahead of its body.
+const CHECKPOINT_HEADER: usize = 88;
+
+/// The codec a checkpoint's body and a journal's records are written under,
+/// spelled as the kernel spells it.
+fn codec() -> impl Options + Copy {
+    bincode::DefaultOptions::new().with_fixint_encoding().with_little_endian().with_no_limit().reject_trailing_bytes()
+}
+
+/// The files of `dir` whose names start with `prefix`, in name order.
+fn files_named(dir: &Path, prefix: &str) -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = std::fs::read_dir(dir)
+        .expect("the board's directory lists")
+        .map(|entry| entry.expect("an entry").path())
+        .filter(|path| path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.starts_with(prefix) && !name.ends_with(".tmp")))
+        .collect();
+    found.sort();
+    found
+}
+
+/// What the board writes and what a decode of it reads.
+///
+/// On the board a member of 65,536 runs, its fork and twenty rounds leave:
+/// the journal as it stands before the first checkpoint, by frame header,
+/// commit marker and record kind; that checkpoint's body by section; and
+/// what one decode of the body and one decode of every record read and ask
+/// of the heap. Every figure is a count.
+#[test]
+#[ignore = "a measurement: bytes and counts printed, nothing judged"]
+fn the_written_forms_are_measured() {
+    let word = |bytes: &[u8]| u32::from_le_bytes(bytes[..4].try_into().expect("four bytes"));
+    let Board { dir, k } = board();
+    let member = member_of(&k);
+    twenty_rounds(&k, &member);
+    // The journal, frame by frame, before any checkpoint.
+    let (mut frames, mut journal, mut markers, mut marker_bytes) = (0u64, 0u64, 0u64, 0u64);
+    let mut kinds: BTreeMap<u32, (u64, u64)> = BTreeMap::new();
+    let mut records: Vec<Vec<u8>> = Vec::new();
+    for segment in files_named(dir.path(), "seg-") {
+        let bytes = std::fs::read(&segment).expect("a segment reads");
+        journal += bytes.len() as u64;
+        let mut at = 0;
+        while at < bytes.len() {
+            let payload = word(&bytes[at + 4..]) as usize;
+            let (from, to) = (at + FRAME_HEADER, at + FRAME_HEADER + payload);
+            frames += 1;
+            if word(&bytes[from..]) == 0 {
+                let record = &bytes[from + RECORD_WRAP..to];
+                let kind = kinds.entry(word(record)).or_insert((0, 0));
+                *kind = (kind.0 + 1, kind.1 + payload as u64);
+                records.push(record.to_vec());
+            } else {
+                (markers, marker_bytes) = (markers + 1, marker_bytes + payload as u64);
+            }
+            at = to;
+        }
+    }
+    let by_kind: Vec<String> = kinds
+        .iter()
+        .map(|(kind, (count, bytes))| {
+            let name = ["Namespace", "Content", "Arrangement", "ContentStretch"].get(*kind as usize).copied().unwrap_or("another");
+            format!("{name} {count} records {bytes} B")
+        })
+        .collect();
+    let record_payloads: u64 = kinds.values().map(|(_, bytes)| bytes).sum();
+    assert_eq!(frames * FRAME_HEADER as u64 + marker_bytes + record_payloads, journal, "the frames are the journal");
+    eprintln!(
+        "measure: the journal is {journal} B: frame headers {} B, commit markers {marker_bytes} B over {markers} commits, {}",
+        frames * FRAME_HEADER as u64,
+        by_kind.join(", ")
+    );
+    // The first checkpoint, by section: the world's three slices in order.
+    k.checkpoint().expect("the first checkpoint");
+    let checkpoints = files_named(dir.path(), "checkpoint.");
+    assert_eq!(checkpoints.len(), 1, "one checkpoint stands after the first");
+    let file = std::fs::read(&checkpoints[0]).expect("the checkpoint reads");
+    let body = &file[CHECKPOINT_HEADER..];
+    let snapshot = k.snapshot();
+    let world = snapshot.world();
+    let size = |section: bincode::Result<u64>| section.expect("a section's size");
+    let (namespace, content, arrangement) = (
+        size(codec().serialized_size(world.m3())),
+        size(codec().serialized_size(world.content())),
+        size(codec().serialized_size(world.m5())),
+    );
+    assert_eq!(namespace + content + arrangement, body.len() as u64, "the sections are the body");
+    eprintln!(
+        "measure: the first checkpoint is {} B, its body {} B: namespace {namespace} B, content {content} B, arrangement {arrangement} B",
+        file.len(),
+        body.len()
+    );
+    // One decode of the body, and one of every record.
+    let (decoded, requests, bytes) = asked(|| codec().deserialize::<World>(body).expect("the body decodes"));
+    eprintln!("measure: a decode of the checkpoint body reads {} B in {requests} heap requests asking {bytes} B", body.len());
+    drop(decoded);
+    let read: u64 = records.iter().map(|record| record.len() as u64).sum();
+    let (count, requests, bytes) = asked(|| {
+        records.iter().fold(0usize, |count, record| {
+            drop(codec().deserialize::<Rec>(record).expect("a record decodes"));
+            count + 1
+        })
+    });
+    eprintln!("measure: a decode of every record reads {read} B over {count} records in {requests} heap requests asking {bytes} B");
 }

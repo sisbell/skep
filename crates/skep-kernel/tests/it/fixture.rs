@@ -195,8 +195,8 @@ enum Extent {
 pub const HAZARD_OPS: usize = 11;
 pub const GOLDEN_OPS: usize = 22;
 
-/// A node component above 2³²: two base-`u32` digits, the `Nat` form the
-/// hazard ops never reach.
+/// A node component above 2³²: five bytes in a number's written form, a
+/// width the hazard ops never reach.
 pub const WIDE_NODE_COMPONENT: u64 = (1u64 << 32) + 7;
 
 impl Fixture {

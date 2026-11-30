@@ -6,6 +6,7 @@ mod admission;
 mod checkpoint;
 mod common;
 mod entry;
+mod entry_frames;
 mod fold;
 mod grammar;
 mod keyset;

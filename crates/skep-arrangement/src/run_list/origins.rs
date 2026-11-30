@@ -39,7 +39,8 @@
 //! a map the world holds for good.
 //!
 //! **A checkpoint writes the table as it stands** ([`Section`]): its origins
-//! in handle order, each as its address. The order is the stream's, so two
+//! in handle order, each as a tumbler of its components is written. The
+//! order is the stream's, so two
 //! writes of one slice are one byte string with nothing renumbered and
 //! nothing walked for the table's sake, and a body written after an open is
 //! the body written after a replay. The index below is never written: it
@@ -63,6 +64,7 @@ use std::sync::{Arc, LazyLock};
 
 use serde::de::{Error as _, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use skep_address::written::Sequence;
 use skep_address::{ordinal, Address, Nat};
 
 use super::place::{Handle, Held, Place};
@@ -368,15 +370,25 @@ impl Origins {
 ///
 /// The section leads the slice's checkpoint form, ahead of the node table
 /// whose leaves name its handles. An origin's components are an address's —
-/// a subspace base — and are written as M1 writes an address: the bare
-/// component sequence.
+/// a subspace base — and are written as M1 writes an address, through the
+/// one form M1 has for a component sequence (`skep_address::written`'s
+/// `Sequence`): the count of components and then each, the bytes the same
+/// components write as a tumbler. The door below reads each back as an
+/// address, so the write and the read are one spelling's two halves.
 pub(crate) struct Section<'o>(&'o Origins);
 
+/// Writes the origins in handle order, each as its component sequence.
+///
+/// # Panics
+///
+/// Panics where the table holds an origin of no component, which neither a
+/// mint nor the door admits: an origin is a full element position less its
+/// ordinal ([`Origins`]' card).
 impl Serialize for Section<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.collect_seq(self.0.table.entries.iter().map(|origin| {
             written();
-            &**origin
+            Sequence::new(origin).expect("an origin holds a run start's components but its ordinal: never none")
         }))
     }
 }

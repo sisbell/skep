@@ -460,11 +460,16 @@ enum FramePayload {
 /// (the seven production sites and every test fixture that pins bytes). Its
 /// settings, each load-bearing:
 ///
-/// * fixed-width integers — a `u64` is eight bytes whatever its value, a
-///   length prefix is a `u64`, an enum tag a `u32`, a `bool` or `u8` one
-///   byte, an `Option` one tag byte then its payload, a struct or tuple its
-///   fields in declaration order with no names and no count, a newtype its
-///   inner value with nothing added, an array a tuple with no prefix;
+/// * fixed-width integers — a `u64` is eight bytes whatever its value, the
+///   length the codec writes before a sequence, a map or a byte vector is a
+///   `u64`, an enum tag a `u32`, a `bool` or `u8` one byte, an `Option` one
+///   tag byte then its payload, a struct or tuple its fields in declaration
+///   order with no names and no count, a newtype its inner value with
+///   nothing added, an array a tuple with no prefix. A number a value
+///   writes by a spelling of its own is that spelling's bytes and nothing
+///   of the codec's: a tumbler and a natural are handed over as tuples of
+///   bytes (`skep_address::written`), which the codec writes as they stand,
+///   with no length before them;
 /// * little-endian;
 /// * no byte limit (the frame cap and the transaction budget bound a frame's
 ///   bytes before the codec sees them) — and the checkpoint body streams in
@@ -477,10 +482,19 @@ enum FramePayload {
 ///   bytes past its value is a decode refusal (`Corruption` at replay — save
 ///   a frame payload of the journal's last transaction, which the open's tail
 ///   cut takes — and a skipped base at load) rather than a silent pass. This
-///   is the read-side half of "one byte-form per value" — the codec's half;
-///   the order a value's own `Serialize` visits a map or a set is
+///   is the read-side half of "one byte-form per value" — the codec's half,
+///   which holds every width the codec lays; a number written by its own
+///   spelling is held by that spelling's read, which admits exactly the
+///   bytes its write makes and refuses every other form by name; and the
+///   order a value's own `Serialize` visits a map or a set is
 ///   [`crate::WorldState`]'s canonical-encoding obligation, which no codec
 ///   setting can fix.
+///
+/// Two hashes commit to every byte written through it, the widths it lays
+/// and the spellings it carries alike: the commit chain hashes each record
+/// frame's payload as framed (`chain.rs`), and a checkpoint's header carries
+/// the hash of its body. A second writer of one history reproduces either
+/// only by writing every value as this build does.
 ///
 /// The first three are the configuration of bincode's free functions, which
 /// `SKJ2`'s frames share, so between `SKJ2` and this format no byte moves

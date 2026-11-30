@@ -274,9 +274,10 @@ pub fn validate(t: Tumbler) -> Result<Address, T4Error> {
 /// `level` is a **derived constant** on an immutable value — a standing fact,
 /// never a stale-able cache (ASN-0045 level stability). Serde: serializes as
 /// its **bare tumbler** (`level` is never persisted; journal entries stay
-/// flat tumblers exactly as the data model prescribes) and deserializes
-/// through `validate`, so a stored level can never disagree with
-/// [`classify`].
+/// flat tumblers exactly as the data model prescribes), so its bytes are
+/// the tumbler's written form — its count of components and then each
+/// ([`crate::written`]) — and deserializes through `validate`, so a stored
+/// level can never disagree with [`classify`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(into = "Tumbler", try_from = "Tumbler")]
 pub struct Address {

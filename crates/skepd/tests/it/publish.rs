@@ -2368,7 +2368,7 @@ fn a_publication_priced_past_the_reads_budget_is_refused_ahead_of_the_write_pool
 
 /// THE STAGED BYTES PRICED AHEAD OF THE LOCK over the wire (the link-sets
 /// design §5.6, M6; lane F4): a shot of 4096 runs, one per byte of a
-/// 4096-byte burst in the draft, and a hundred `links` entries whose `from`
+/// 4096-byte burst in the draft, and seven hundred `links` entries whose `from`
 /// names the member's 4096 positions in the member-position form — each up
 /// to 4096 stored spans for 36 bytes of body, which the price bounds by the
 /// runs — prices past `MAX_TXN_BYTES` with the reads inside their budget,
@@ -2401,7 +2401,7 @@ fn a_publication_priced_past_the_transaction_budget_is_refused_ahead_of_the_writ
         held.push(permit);
     }
     assert!(!held.is_empty(), "the pool's permits, every one held");
-    let v = op_as_written(port, Some(&b.signed), &wide(100));
+    let v = op_as_written(port, Some(&b.signed), &wide(700));
     let rej = expect_resp(&v, "rejected");
     assert_eq!(rej["code"].as_str(), Some("publication_over_budget"), "{v}");
     assert_eq!(rej["disposition"].as_str(), Some("permanent"), "{v}");

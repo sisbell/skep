@@ -12,10 +12,12 @@ categories = ["data-structures", "mathematics"]
 
 [dependencies]
 # M1 owns the journaled value types, so M1 carries the design's feature
-# obligations: num-bigint's `serde` feature (Nat = BigUint must serialize) and
-# im's `serde` feature (the default SpanSet backing im::Vector<Span> must
-# serialize). The composition contract places these here — the shared base
-# crate sits above skep-address, so they cannot land there without a cycle.
+# obligation: im's `serde` feature (the default SpanSet backing
+# im::Vector<Span> must serialize). The composition contract places it here —
+# the shared base crate sits above skep-address, so it cannot land there
+# without a cycle. num-bigint's `serde` feature is not taken: Nat = BigUint
+# is written by this crate's own spelling (`written`), and with no serde of
+# the dependency's a field that names no spelling does not compile.
 im.workspace = true
 num-bigint.workspace = true
 serde.workspace = true

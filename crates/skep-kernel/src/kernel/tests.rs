@@ -885,6 +885,14 @@ fn an_undecodable_record_carries_the_serializers_own_account() {
     // …and it reaches an operator reading the error, not only one walking
     // the chain.
     assert!(err.to_string().contains("variant index"), "got {err}");
+    // The record's frame passed its checksum and its chain link — the scan
+    // verified both before the fold decoded a byte — so what the serializer
+    // refused is another layout's record, and the line says what an
+    // operator of a development board does about that.
+    assert!(
+        err.to_string().ends_with("delete the data directory and start over"),
+        "a record the serializer refused is said with the remedy: {err}"
+    );
 }
 
 #[test]
@@ -912,6 +920,7 @@ fn a_committed_record_carrying_bytes_past_its_value_does_not_fold() {
         cause.downcast_ref::<bincode::ErrorKind>().is_some(),
         "the decode refused, not another check: {cause}"
     );
+    assert!(err.to_string().ends_with("delete the data directory and start over"), "said with the remedy: {err}");
 }
 
 #[test]

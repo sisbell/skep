@@ -315,10 +315,13 @@ pub(crate) fn select_base<W: WorldState>(
 /// The account, where there was one, is of what could not be read there.
 ///
 /// The two conditions differ in whether an account exists at all. A record
-/// that does not decode has the serializer's own refusal, and that refusal is
-/// what separates a writer/reader skew (roll the binary forward) from bit-rot
-/// (restore the media) — two conditions [`journal::decode_record`] answers
-/// alike and an operator must not. A `Seq` the committed set presents twice
+/// that does not decode has the serializer's own refusal. The fold is handed
+/// only records whose frames passed their checksums and whose transactions
+/// passed their chain links, so that refusal is of bytes a writer framed: a
+/// layout this build does not read, never decay, and the account travels
+/// unwrapped so the open's line can tell it from damage and end with the
+/// no-migration remedy ([`crate::OpenError::Corruption`], condition 8). A
+/// `Seq` the committed set presents twice
 /// has none: the journal is malformed rather than unreadable, and the
 /// coordinate is the whole of what there is to say.
 pub(crate) struct FoldFail {

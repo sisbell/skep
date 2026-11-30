@@ -269,6 +269,7 @@ fn decoding_a_run_re_enters_the_constructor() {
     #[derive(Serialize)]
     struct Wire {
         i_start: Address,
+        #[serde(with = "skep_address::written::natural")]
         width: Nat,
     }
     let zero = bincode::serialize(&Wire {

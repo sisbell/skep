@@ -38,7 +38,11 @@ static EMPTY_KEY_SET: LazyLock<KeySet> = LazyLock::new(KeySet::default);
 /// which the engine writes, and the cross-mirror `/dump` pin, which it does
 /// not — and freezes with the first checkpoint a served board writes.
 /// `IdentityState` at N is a function of the record stream ≤ N and the
-/// fold's frozen constants, and of nothing else (I2, AUTH-2.90).
+/// fold's frozen constants, and of nothing else (I2, AUTH-2.90). Its decode
+/// reads `sets` one row at a time, as each row reads its two maps
+/// (`skep_address::decode::entry_by_entry`), so a count the bytes do not
+/// carry reserves nothing and is refused where the bytes end; the bytes
+/// written are the derive's, unmoved.
 ///
 /// **Standing invariant.** Every row of `sets` is keyed, its enrolled map
 /// non-empty: what [`keyed_accounts`] promises (AUTH-2.59, "every keyed
@@ -61,6 +65,7 @@ static EMPTY_KEY_SET: LazyLock<KeySet> = LazyLock::new(KeySet::default);
 /// [`step`]: IdentityState::step
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IdentityState {
+    #[serde(deserialize_with = "skep_address::decode::entry_by_entry")]
     sets: OrdMap<Address, KeySet>,
     claimant: Option<Address>,
 }

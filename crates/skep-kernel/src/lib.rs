@@ -296,9 +296,12 @@ use serde::{Deserialize, Serialize};
 ///
 /// **Canonical-encoding obligation.** This type's `Serialize`, and
 /// [`Record`]'s, must write *one* byte string per value, on every process and
-/// every machine. M2's codec fixes every integer's width and every field's
-/// place; the order a type's own `Serialize` visits the entries of a map or a
-/// set is the type's, so an authoritative collection serializes in an order
+/// every machine. M2's codec fixes the width of every integer it lays and
+/// every field's place; what a type writes by a spelling of its own is the
+/// type's to keep to one byte string a value — a number of no fixed width
+/// among them, as M1 spells a tumbler and a natural (`skep_address::written`)
+/// — and so is the order its `Serialize` visits the entries of a map or a
+/// set: an authoritative collection serializes in an order
 /// that is a function of its contents — never a hash map's iteration order
 /// under a per-process `RandomState`, which a derived hint may still hold
 /// behind `#[serde(skip)]`. Two promises rest on it, and recovery on neither:
@@ -307,9 +310,11 @@ use serde::{Deserialize, Serialize};
 /// carry one body and a replica that derived that world can check a published
 /// base by it; and one op sequence under one [`SaltSource::Seeded`] seed
 /// writes one journal byte for byte, so two replicas of one history agree on
-/// every chain link. Recovery reads back the very bytes it framed, so nothing
-/// but a comparison across two processes notices a violation. M2 cannot check
-/// this.
+/// every chain link. Both commit to every byte a value writes, each number's
+/// spelling among them, so a second writer reproduces a body's hash or a
+/// chain value only by spelling every value as this build does. Recovery
+/// reads back the very bytes it framed, so nothing but a comparison across
+/// two processes notices a violation. M2 cannot check this.
 ///
 /// [`Record`]: WorldState::Record
 pub trait WorldState: Clone + Serialize + DeserializeOwned + Send + Sync + 'static {

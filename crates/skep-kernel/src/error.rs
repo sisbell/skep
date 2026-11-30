@@ -11,7 +11,11 @@ use crate::Seq;
 /// Dev boards regenerate; no migration path, no dual-stamp reading. Rendered
 /// by [`OpenError::ForeignFormat`] for the journal and by the checkpoint's own
 /// load refusal for a checkpoint, so the daemon prints the same sentence
-/// whichever file names the foreign stamp.
+/// whichever file names the foreign stamp — and, under this build's own
+/// stamp, where the serializer refused a body or a committed record that
+/// passed every check made over its bytes: [`OpenError::BadCheckpoint`]'s
+/// line for an exhausted fallback, and [`OpenError::Corruption`]'s for a
+/// record that does not decode.
 pub(crate) const NO_MIGRATION_REMEDY: &str = "there is no migration path — every board is a \
     development artifact: delete the data directory and start over";
 
@@ -307,7 +311,18 @@ pub enum OpenError {
     /// 7. a committed head that leaves no coordinate for a successor, which
     ///    no sequencer here could have written;
     /// 8. the fold's own verdict: a committed record that does not decode as
-    ///    `W::Record`, or a `Seq` the committed set presents twice;
+    ///    `W::Record`, or a `Seq` the committed set presents twice. The first
+    ///    is the one condition here that is no damage: the record's frame
+    ///    passed its checksum and its transaction's chain link, both taken
+    ///    over the bytes as they lie, so the bytes are the ones a writer
+    ///    framed, and it is the record's own layout this build does not
+    ///    read — a development board written before a layout change made
+    ///    under this stamp, or a binary on the wrong side of a record
+    ///    format. Its line ends with `NO_MIGRATION_REMEDY`, the one act that
+    ///    serves both, as an exhausted fallback's does for a body
+    ///    ([`OpenError::BadCheckpoint`]); the predicate is the same
+    ///    (`checkpoint::refused_at_decode`), and every other condition of
+    ///    this list is said with no remedy added;
     /// 9. a damaged journal tail ([`DamagedTail`]): the bytes after the last
     ///    committed marker are not what one interrupted append leaves — an
     ///    intact commit marker committing nothing, a CRC-intact frame that
@@ -359,10 +374,12 @@ pub enum OpenError {
         /// checkpoint file, and it, the edited transaction and a chain break
         /// each say which chain link failed and how, the last two by position
         /// alone, naming no file; and a committed record that does not decode
-        /// carries the serializer's own refusal, which is what separates a
-        /// writer/reader skew — a binary rolled back over a record format —
-        /// from bit-rot, two conditions this variant otherwise reports alike
-        /// and an operator must not treat alike; and a damaged tail's is
+        /// carries the serializer's own refusal, unwrapped, which is what
+        /// tells a layout this build does not read — a board written before
+        /// a layout change, or a binary rolled back over a record format —
+        /// from damage: the line that carries it ends with the no-migration
+        /// remedy, and no account of damage is the serializer's; and a
+        /// damaged tail's is
         /// [`DamagedTail`], a typed value a caller above may read back
         /// through `source`, naming the frame, the segment and the two acts.
         /// `None` for the rest: an exhausted order is arithmetic, and a `Seq`
@@ -547,6 +564,17 @@ impl fmt::Display for OpenError {
             OpenError::Corruption { at, cause: None } => write!(
                 f,
                 "durable committed data cannot be read; position {at} names the damage"
+            ),
+            // The no-migration remedy after the serializer's words, where a
+            // committed record passed its frame's checksum and its
+            // transaction's chain link and the record's own decode refused
+            // it (condition 8 of the variant's doc): the one account of this
+            // variant that is the serializer's own error. Every account of
+            // damage is said as it stands, with no remedy added.
+            OpenError::Corruption { at, cause: Some(e) } if refused_at_decode(&**e) => write!(
+                f,
+                "durable committed data cannot be read; position {at} names the damage: {e}; \
+                 {NO_MIGRATION_REMEDY}"
             ),
             OpenError::Corruption { at, cause: Some(e) } => write!(
                 f,

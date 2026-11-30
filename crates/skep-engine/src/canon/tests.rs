@@ -129,10 +129,10 @@ fn the_transcode_takes_the_checkpoint_s_serde_branch() {
 }
 
 /// The way back, over the shapes the exception set's seed needs and the
-/// ones a store slice could add: nested sequences of narrow integers
-/// (num-bigint's digit form), maps with structured keys, options, nested
-/// structs, and every enum variant shape. A value that goes in through
-/// `Serialize` comes back out through `Deserialize` equal.
+/// ones a store slice could add: nested sequences of narrow integers,
+/// maps with structured keys, options, nested structs, and every enum
+/// variant shape. A value that goes in through `Serialize` comes back out
+/// through `Deserialize` equal.
 #[test]
 fn a_tree_deserializes_back_into_the_value_that_produced_it() {
     #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -171,6 +171,45 @@ fn a_tree_deserializes_back_into_the_value_that_produced_it() {
     let tree = to_tree(&value);
     let back = S::deserialize(TreeDe(&tree)).expect("the tree re-enters through S's own door");
     assert_eq!(back, value);
+}
+
+/// A tumbler renders as it is stored: its count of components, then each
+/// component's written bytes, one bracketed sequence of bytes; an address
+/// renders as its tumbler; a bare natural renders as its written bytes
+/// alone. The dump shows the bytes the checkpoint holds for a number, the
+/// dotted text nowhere. The way back reads each rendering through its own
+/// type's door, to the value that made it.
+#[test]
+fn a_tumbler_and_a_natural_render_as_their_stored_bytes() {
+    use skep_address::written::Natural;
+    use skep_address::{Address, Nat, Tumbler};
+
+    /// A bare natural as a record's field holds it.
+    #[derive(Debug, PartialEq, Deserialize)]
+    struct Held(#[serde(with = "skep_address::written::natural")] Nat);
+
+    let tumbler = Tumbler::new([1u32, 0, 1, 0, 300].map(Nat::from)).expect("five components");
+    let tree = to_tree(&tumbler);
+    assert_eq!(render_of(&tree), "[5, 1, 0, 1, 0, 172, 2]");
+    assert_eq!(Tumbler::deserialize(TreeDe(&tree)).expect("the tumbler's own door"), tumbler);
+
+    let address = crate::testkit::addr(&[1, 0, 1, 0, 1, 0, 1, 2]);
+    let tree = to_tree(&address);
+    assert_eq!(render_of(&tree), "[8, 1, 0, 1, 0, 1, 0, 1, 2]");
+    assert_eq!(Address::deserialize(TreeDe(&tree)).expect("the address's own door"), address);
+
+    let three_hundred = Nat::from(300u32);
+    let tree = to_tree(&Natural(&three_hundred));
+    assert_eq!(render_of(&tree), "[172, 2]");
+    assert_eq!(
+        Held::deserialize(TreeDe(&tree)).expect("the natural's own door"),
+        Held(three_hundred)
+    );
+
+    // The door is the type's own: a rendering one spelling too long is
+    // refused on the way back as it is at the codec.
+    let long = SerdeTree::Seq(vec![SerdeTree::U64(1), SerdeTree::U64(0x85), SerdeTree::U64(0)]);
+    assert!(Tumbler::deserialize(TreeDe(&long)).is_err(), "5 written in two bytes");
 }
 
 /// A shadow's `try_from` refusal travels as an error, never a panic: the

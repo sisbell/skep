@@ -466,7 +466,8 @@ impl Allocation {
 /// Read through [`RangeAllocation::first`] and [`RangeAllocation::count`].
 ///
 /// Its bytes are a struct variant's, as [`Allocation`]'s are: the variant's
-/// index, then `first` as its bare tumbler and `count` as a natural — the
+/// index, then `first` as its bare tumbler and `count` as a natural in M1's
+/// written form (`skep_address::written`) — the
 /// field order is journal format, a field appended, never inserted or
 /// reordered. `first` re-enters through `Allocation.addr`'s at-rest door
 /// (`parented_address`) and the element-tier check this kind alone needs
@@ -480,7 +481,10 @@ pub struct RangeAllocation {
     #[serde(deserialize_with = "content_range_first")]
     pub(crate) first: Address,
     /// How many addresses the mint issued, at least one.
-    #[serde(deserialize_with = "nonzero_count")]
+    #[serde(
+        serialize_with = "skep_address::written::natural::serialize",
+        deserialize_with = "nonzero_count"
+    )]
     pub(crate) count: Nat,
 }
 
@@ -634,16 +638,17 @@ fn content_range_first<'de, D: Deserializer<'de>>(d: D) -> Result<Address, D::Er
 
 /// Decodes `RangeAllocation.count`, refusing zero.
 ///
-/// It is the field's at-rest door: a natural of at least one. A zero count is
-/// a range of nothing — a frontier moved by nothing under a record that says
-/// it moved — and is refused where it is decoded.
+/// It is the field's at-rest door: a natural of at least one, read through
+/// M1's written form of a natural, which holds it to its one spelling. A
+/// zero count is a range of nothing — a frontier moved by nothing under a
+/// record that says it moved — and is refused where it is decoded.
 ///
 /// # Errors
 ///
-/// Fails where the bytes decode to no natural, and where the natural is
+/// Fails where the bytes are no natural's spelling, and where the natural is
 /// zero.
 fn nonzero_count<'de, D: Deserializer<'de>>(d: D) -> Result<Nat, D::Error> {
-    let count = Nat::deserialize(d)?;
+    let count = skep_address::written::natural::deserialize(d)?;
     if count == Nat::default() {
         return Err(serde::de::Error::custom("an AllocateRange count is at least one"));
     }
@@ -675,8 +680,8 @@ fn nonzero_count<'de, D: Deserializer<'de>>(d: D) -> Result<Nat, D::Error> {
 ///
 /// The door is therefore tighter than O1a, and deliberately: a state-level
 /// door could not be, since genesis's seat is node-tier, so [`M3State`]'s
-/// bare-derive checkpoint path keeps that exposure and ω's tier filter
-/// (`omega`) is not removable. An op that ever seats a principal at a node
+/// checkpoint path, which holds a seat to no tier, keeps that exposure and
+/// ω's tier filter (`omega`) is not removable. An op that ever seats a principal at a node
 /// prefix changes this door first.
 ///
 /// A field door carries facts about its own field and no others. The standing

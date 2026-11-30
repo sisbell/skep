@@ -12,15 +12,15 @@ use skep_address::*;
 fn tumbler_round_trips_and_revalidates_at_the_boundary() {
     let x = t(&[1, 0, 2, 0, 67]);
     let json = serde_json::to_string(&x).unwrap();
-    // Symmetric shadow: the serialize side emits exactly the `Vec<Nat>` shape
-    // the validating `try_from` side reads, so the round trip below holds by
-    // construction and not by the two shapes happening to agree.
-    assert_eq!(
-        json,
-        serde_json::to_string(&x.iter().cloned().collect::<Vec<Nat>>()).unwrap()
-    );
+    // The tumbler's written form, as a self-describing format shows it: one
+    // sequence of the spelling's bytes, the count of components and then
+    // each. The read side takes exactly that shape, so the round trip below
+    // holds by construction and not by two shapes happening to agree.
+    assert_eq!(json, "[5,1,0,2,0,67]");
     assert_eq!(serde_json::from_str::<Tumbler>(&json).unwrap(), x);
-    // The mint path rejects the empty sequence (T0) on replay.
+    // The mint path rejects the empty sequence (T0) on replay: a count of
+    // zero, and no count at all.
+    assert!(serde_json::from_str::<Tumbler>("[0]").is_err());
     assert!(serde_json::from_str::<Tumbler>("[]").is_err());
     // T0(a) crosses the journal boundary intact — a narrowed component would
     // truncate here, where nothing downstream could tell it had.

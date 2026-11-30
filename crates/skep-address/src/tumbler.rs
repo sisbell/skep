@@ -4,7 +4,10 @@ use std::cmp::Ordering;
 use std::error::Error;
 use std::fmt;
 
-use serde::{Deserialize, Serialize};
+use serde::de::{Error as _, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+use crate::written;
 
 /// ℕ, the type of a tumbler component.
 ///
@@ -56,13 +59,15 @@ impl Error for EmptySequence {}
 /// sentinels and displacement values — TA6), but they are not addresses;
 /// address admission is [`crate::validate`].
 ///
-/// Serde: the derived `Serialize` (a newtype over the sequence) emits the bare
-/// `Vec<Nat>` shape; `Deserialize` is a mint path and routes through
-/// [`Tumbler::new`] via the `try_from` shadow, re-checking T0 nonemptiness at
-/// the trust boundary (design preamble: validating deserialization, never a
-/// bare derive). The shadow also re-makes each decoded component so that a
-/// decoded tumbler holds what a built one of its value holds
-/// (`held_as_built`).
+/// Serde: a tumbler is written as its count of components and then each
+/// component, every number in the one spelling [`crate::written`] defines —
+/// `1.0.2` is the four bytes `03 01 00 02`. `Deserialize` is a mint path: it
+/// reads that spelling strictly, a component at a time, and enters
+/// [`Tumbler::new`], re-checking T0 nonemptiness at the trust boundary
+/// (design preamble: validating deserialization, never a bare derive). Each
+/// component is built as it is read — one of a machine word from the word,
+/// a wider one from its bytes — so a decoded tumbler holds what a built one
+/// of its value holds.
 ///
 /// **Open decision.** Storage is a plain contiguous `Vec<Nat>` — the simplest
 /// contiguous form, which the `&[Nat]` field projections (§B) rely on: one
@@ -71,8 +76,7 @@ impl Error for EmptySequence {}
 /// small-length inline-buffer refinement and the `im::Vector` alternative
 /// are profiling-gated options, not defaults; `im` earns its keep on
 /// span-sets, not on the short flat tumbler.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(try_from = "Decoded")]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Tumbler(Vec<Nat>);
 
 #[allow(clippy::len_without_is_empty)] // len ≥ 1 by invariant: is_empty would be constantly false, and the interface does not declare it
@@ -209,44 +213,49 @@ impl TryFrom<Vec<Nat>> for Tumbler {
     }
 }
 
-/// Re-makes a decoded component so it holds what a built one holds.
+/// Writes the tumbler in its written form (`written`).
 ///
-/// A [`Nat`] built from a machine word holds its one digit inside itself
-/// and nothing on the heap. One decoded from a sequence of digits keeps the
-/// vector it was decoded into, where the decoder sized that vector to the
-/// digits exactly: a heap block of one digit, eight bytes, for every nonzero
-/// component, and so for every component of every address, run and span a
-/// checkpoint decodes. A component of one digit or none is built again from
-/// its word, which frees that block; a wider one stands as decoded, its
-/// vector already as long as its digits. The cost a component is one length
-/// read, and for a narrow one a word copied.
-fn held_as_built(comp: &mut Nat) {
-    if comp.bits() <= u64::from(u64::BITS) {
-        *comp = Nat::from(comp.iter_u64_digits().next().unwrap_or(0));
+/// Its count of components and then each, as a tuple of the spelling's
+/// bytes: the length is computed first and no byte is gathered, so a write
+/// asks the heap for nothing.
+impl Serialize for Tumbler {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        written::Sequence::from(self).serialize(serializer)
     }
 }
 
-/// The deserialization mint path's shadow: the component sequence as the
-/// decoder made it.
-///
-/// It reads exactly the bare `Vec<Nat>` shape a [`Tumbler`] writes, and
-/// enters [`Tumbler::new`] with each component re-made
-/// ([`held_as_built`]), so no journal replay and no checkpoint load can
-/// mint an empty tumbler, or one that holds more than a built one does.
-#[derive(Deserialize)]
-#[serde(transparent)]
-struct Decoded(Vec<Nat>);
-
 /// The deserialization mint path, routed through [`Tumbler::new`] (T0).
+///
+/// It reads exactly the spelling a [`Tumbler`] writes, a component at a
+/// time, and admits the sequence read through [`Tumbler::new`], so no
+/// journal replay and no checkpoint load can mint an empty tumbler, or one
+/// that holds more than a built one does. Room is reserved for a bounded
+/// number of components ahead of the first, whatever count the bytes
+/// declare.
 ///
 /// # Errors
 ///
-/// Returns [`EmptySequence`] when the decoded sequence is empty.
-impl TryFrom<Decoded> for Tumbler {
-    type Error = EmptySequence;
-    fn try_from(Decoded(mut comps): Decoded) -> Result<Tumbler, EmptySequence> {
-        comps.iter_mut().for_each(held_as_built);
-        Tumbler::new(comps)
+/// Refuses, by name, a spelling the write never makes: a count or a
+/// component written long, bytes that end before the components the count
+/// declares or inside a number, a count past a machine word — and a count of
+/// zero, as [`EmptySequence`].
+impl<'de> Deserialize<'de> for Tumbler {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Tumbler, D::Error> {
+        struct Spelled;
+
+        impl<'de> Visitor<'de> for Spelled {
+            type Value = Tumbler;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a tumbler in its written form: its count of components, then each")
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut bytes: A) -> Result<Tumbler, A::Error> {
+                Tumbler::new(written::read_sequence(&mut bytes)?).map_err(A::Error::custom)
+            }
+        }
+
+        written::read_through(deserializer, Spelled)
     }
 }
 

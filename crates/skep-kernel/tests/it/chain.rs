@@ -445,11 +445,20 @@ fn set_marker_salt(data: &mut [u8], txn: &Txn, salt: &[u8; 32]) {
     data[at..at + 32].copy_from_slice(salt);
 }
 
+/// Where the middle byte of a record's own bytes stands in a record
+/// payload of `len` bytes: past what the frame wraps round the record, and
+/// inside the record whatever length its numbers are written at.
+fn middle_record_byte(len: usize) -> usize {
+    assert!(len > RECORD_BYTES_AT, "the payload holds a record");
+    RECORD_BYTES_AT + (len - RECORD_BYTES_AT) / 2
+}
+
 /// Flip a byte of one of a transaction's RECORD payloads, inside the
-/// record's own bytes.
-fn flip_record_byte(data: &mut [u8], txn: &Txn, record_index: usize, offset: usize) {
-    let at = txn.records[record_index].payload.start + RECORD_BYTES_AT + offset;
-    assert!(at < txn.records[record_index].payload.end, "the byte lies inside the record");
+/// record's own bytes: the middle one.
+fn flip_record_byte(data: &mut [u8], txn: &Txn, record_index: usize) {
+    let payload = &txn.records[record_index].payload;
+    let at = payload.start + middle_record_byte(payload.end - payload.start);
+    assert!(at < payload.end, "the byte lies inside the record");
     data[at] ^= 0xFF;
 }
 
@@ -575,7 +584,7 @@ fn c01_a_record_payload_rewritten_with_every_crc_refixed_breaks_at_that_transact
     const OP: usize = 9;
 
     let case = golden.case_from_genesis("c01-consistent");
-    rewrite_txn(&seg_file(&case, 1), OP - 1, |data, txn| flip_record_byte(data, txn, 0, 40));
+    rewrite_txn(&seg_file(&case, 1), OP - 1, |data, txn| flip_record_byte(data, txn, 0));
     open_halts_with_chain_break(
         &case,
         golden.seq(OP),
@@ -584,7 +593,7 @@ fn c01_a_record_payload_rewritten_with_every_crc_refixed_breaks_at_that_transact
 
     let case = golden.case_from_genesis("c01-frame-crc-only");
     rewrite_frame(&seg_file(&case, 1), golden.txn(OP).records[0].start, |payload| {
-        payload[RECORD_BYTES_AT + 40] ^= 0xFF
+        payload[middle_record_byte(payload.len())] ^= 0xFF
     });
     open_halts_naming(
         &case,
@@ -1341,7 +1350,7 @@ fn c12_damage_below_a_standing_base_is_unseen_at_open_and_seen_by_a_replay_from_
     let golden = Golden::build();
     const OP: usize = 9;
     let case = golden.case("c12");
-    rewrite_txn(&seg_file(&case, 1), OP - 1, |data, txn| flip_record_byte(data, txn, 0, 40));
+    rewrite_txn(&seg_file(&case, 1), OP - 1, |data, txn| flip_record_byte(data, txn, 0));
     let engine = open_recovers(
         &case,
         &golden,
@@ -1396,8 +1405,8 @@ fn c13_two_damages_name_the_first_of_one_kind_and_the_kind_listed_first_of_two()
 
     let case = golden.case_from_genesis("c13-records");
     let seg = seg_file(&case, 1);
-    rewrite_txn(&seg, 5 - 1, |data, txn| flip_record_byte(data, txn, 0, 40));
-    rewrite_txn(&seg, 12 - 1, |data, txn| flip_record_byte(data, txn, 0, 20));
+    rewrite_txn(&seg, 5 - 1, |data, txn| flip_record_byte(data, txn, 0));
+    rewrite_txn(&seg, 12 - 1, |data, txn| flip_record_byte(data, txn, 0));
     open_halts_with_chain_break(&case, golden.seq(5), "case 13: consistent rewrites at ops 5 and 12");
 
     let case = golden.case_from_genesis("c13-chain-fields");
@@ -1408,7 +1417,7 @@ fn c13_two_damages_name_the_first_of_one_kind_and_the_kind_listed_first_of_two()
 
     let case = golden.case_from_genesis("c13-two-kinds");
     let seg = seg_file(&case, 1);
-    rewrite_txn(&seg, 5 - 1, |data, txn| flip_record_byte(data, txn, 0, 40));
+    rewrite_txn(&seg, 5 - 1, |data, txn| flip_record_byte(data, txn, 0));
     rewrite_frame(&seg, golden.txn(12).marker.start, |payload| {
         payload[MARKER_CHECKSUM_AT] ^= 0xFF
     });

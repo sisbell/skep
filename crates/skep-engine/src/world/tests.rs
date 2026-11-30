@@ -249,18 +249,19 @@ fn the_central_record_lifts_each_store_to_its_own_variant_index() {
         *bincode::deserialize::<Record>(&tag.to_le_bytes())
             .expect_err("a bare tag is not a whole record")
     };
+    // A tag naming a variant runs out of payload, in the words of whichever
+    // read met the end: the codec's own for M7's inner tag, M1's for the
+    // stretch's address, which says where in a tumbler the bytes ended and
+    // carries the codec's words beside it.
+    let ran_out = |tag: u32| refuses(tag).to_string().contains("unexpected end of file");
     assert!(
-        matches!(refuses(3), bincode::ErrorKind::Io(_)),
+        matches!(refuses(3), bincode::ErrorKind::Io(_)) && ran_out(3),
         "index 3 names no variant, so Links is not there: {}",
         refuses(3)
     );
+    assert!(ran_out(4), "index 4 names no variant, so ContentStretch is not there: {}", refuses(4));
     assert!(
-        matches!(refuses(4), bincode::ErrorKind::Io(_)),
-        "index 4 names no variant, so ContentStretch is not there: {}",
-        refuses(4)
-    );
-    assert!(
-        matches!(refuses(5), bincode::ErrorKind::Custom(_)),
+        matches!(refuses(5), bincode::ErrorKind::Custom(_)) && !ran_out(5),
         "index 5 names a variant, so ContentStretch is not the last: {}",
         refuses(5)
     );
@@ -352,6 +353,151 @@ fn a_range_mint_and_its_stretch_fold_into_a_world_that_answers_every_byte() {
         bincode::deserialize(&bincode::serialize(world).expect("a world serializes"))
             .expect("this build's own bytes decode");
     assert_eq!(decoded.content().len(), 1);
+}
+
+/// A journaled board's configuration over `dir`, checkpointing only when
+/// asked.
+fn journaled(dir: &std::path::Path) -> skep_kernel::KernelConfig {
+    use skep_kernel::{BurnedSeqPolicy, CheckpointPolicy, Durability, KernelConfig, Reclaim, SaltSource};
+    KernelConfig {
+        durability: Durability::Fsync {
+            journal_path: dir.to_path_buf(),
+            retain_checkpoints: 1,
+            reclaim: Reclaim::BelowOldestRetained,
+            burned_seq: BurnedSeqPolicy::Rollback,
+            cut_damaged_tail: false,
+        },
+        checkpoint: CheckpointPolicy::Manual,
+        salt: SaltSource::Seeded(0),
+    }
+}
+
+/// A number of any size crosses the board's two files whole.
+///
+/// The numbers are the ones a written form turns at: 1, the last of one
+/// byte and the first of two, the first past a machine word and three
+/// beyond it, and one of the widest a request may carry, 4,096 decimal
+/// digits. Each rides a record and a section twice over. As a bare natural
+/// it is a range mint's count, and then part of the frontier the mint
+/// moved; as a part of a tumbler it is the ordinal a span starts at and the
+/// width it reaches, in a link's slot, and the last component of the
+/// address the next mint issues. Zero is every address's separators.
+///
+/// The board is checkpointed mid-history, so one open reads the first half
+/// from a section and the second from the journal's records, and a second
+/// open, the checkpoint removed, reads every record from genesis: each
+/// holds the world the writes left, to the byte, and answers each number
+/// as written.
+#[test]
+fn a_number_of_any_size_crosses_a_journal_and_a_checkpoint_whole() {
+    use skep_address::{Span, Tumbler};
+
+    let two_to = |bits: u32, more: u32| (Nat::from(1u32) << bits) + Nat::from(more);
+    let numbers = [
+        Nat::from(1u32),
+        Nat::from(127u32),
+        Nat::from(128u32),
+        two_to(64, 0),
+        two_to(64, 7),
+        two_to(128, 9),
+        two_to(12_288, 1),
+        Nat::from(10u32).pow(4_095),
+    ];
+    assert_eq!(numbers[7].to_string().len(), 4_096, "the premise: a number of 4,096 decimal digits");
+    // The span of `doc`'s content that starts at ordinal `number` and
+    // reaches `number` positions.
+    let span_at = |doc: &Address, number: &Nat| {
+        let start: Vec<Nat> =
+            doc.tumbler().iter().cloned().chain([Nat::from(0u32), Nat::from(1u32), number.clone()]).collect();
+        let mut width = vec![Nat::from(0u32); start.len()];
+        width[start.len() - 1] = number.clone();
+        Span::new(Tumbler::new(start).expect("nonempty"), Tumbler::new(width).expect("nonempty"))
+            .expect("a span of content positions")
+    };
+    // What a world must answer: the frontier past every count, and each
+    // link's span.
+    let answers = |world: &World, draft: &Address, first: &Address, links: &[Address], what: &str| {
+        let minted: Nat = numbers.iter().sum();
+        assert_eq!(
+            world.m3().next_content_address(draft),
+            Some(validate(shift(first.tumbler(), &minted)).expect("T4-valid")),
+            "{what}: the frontier stands past every count"
+        );
+        for (link, number) in links.iter().zip(&numbers) {
+            let held = world.links().readlink(link).unwrap_or_else(|| panic!("{what}: a link is not held"));
+            let from = held.slots().next().expect("a link has a from slot");
+            assert_eq!(from.spans().collect::<Vec<_>>(), [&span_at(draft, number)], "{what}: the span a link names");
+        }
+    };
+
+    let dir = tempfile::tempdir().expect("a directory for the board");
+    let (draft, first, links, base, head, live) = {
+        let engine = crate::Engine::open(journaled(dir.path())).expect("a fresh journaled board");
+        let acct = delegated_account(&engine, USER);
+        let namespace = engine.namespace();
+        let (home, _) = namespace.create_new_document(USER, &acct, None).expect("the account's home, born published");
+        let (draft, _) = namespace.create_new_document(USER, &acct, Some(false)).expect("a draft");
+        let caller = Caller::Principal(USER);
+        let (mut firsts, mut links, mut base) = (Vec::new(), Vec::new(), None);
+        for (k, number) in numbers.iter().enumerate() {
+            let (first, _) = engine
+                .kernel()
+                .transact::<_, skep_content::ContentError>(&[M3State::content_lock_key(&draft)], |stg| {
+                    let (first, range) =
+                        stg.working().m3().mint_content_range(&draft, number).expect("the draft is registered");
+                    stg.push(range.into());
+                    Ok(first)
+                })
+                .expect("a range of any count commits");
+            firsts.push(first);
+            let (link, _) = engine
+                .linkstore(&World::visible_to(caller))
+                .makelink(
+                    caller,
+                    &home,
+                    SlotArg::Spans(vec![span_at(&draft, number)]),
+                    SlotArg::Addrs(vec![]),
+                    SlotArg::Addrs(vec![element(&home, 3, 1)]),
+                )
+                .expect("a link of a span at any ordinal");
+            links.push(link);
+            if k == numbers.len() / 2 {
+                base = Some(engine.kernel().checkpoint().expect("a checkpoint mid-history"));
+            }
+        }
+        let snapshot = engine.kernel().snapshot();
+        answers(snapshot.world(), &draft, &firsts[0], &links, "as written");
+        let live = bincode::serialize(snapshot.world()).expect("a world serializes");
+        (draft, firsts.swap_remove(0), links, base.expect("a checkpoint was taken"), snapshot.seq(), live)
+    };
+    assert!(dir.path().join("seg-1.wal").exists(), "the premise: the journal still reaches genesis");
+
+    let holds = |engine: &crate::Engine, what: &str| {
+        let snapshot = engine.kernel().snapshot();
+        assert_eq!(snapshot.seq(), head, "{what}: the head");
+        assert!(
+            bincode::serialize(snapshot.world()).expect("a world serializes") == live,
+            "{what}: the world is not the one the writes left"
+        );
+        answers(snapshot.world(), &draft, &first, &links, what);
+        engine.check_hints().unwrap_or_else(|unfaithful| panic!("{what}: {unfaithful}"));
+    };
+    {
+        let engine = crate::Engine::open(journaled(dir.path())).expect("the board opens from its checkpoint");
+        let recovery = engine.recovery().expect("a journaled open says what it found");
+        assert_eq!(recovery.start_point, base, "the open starts from the checkpoint's section");
+        assert!(recovery.replayed > 0, "and replays the records past it");
+        holds(&engine, "an open from the checkpoint and the journal past it");
+    }
+    for entry in std::fs::read_dir(dir.path()).expect("the board's directory lists") {
+        let path = entry.expect("an entry").path();
+        if path.file_name().is_some_and(|name| name.to_string_lossy().starts_with("checkpoint.")) {
+            std::fs::remove_file(&path).expect("the checkpoint, removed");
+        }
+    }
+    let engine = crate::Engine::open(journaled(dir.path())).expect("the board replays from genesis");
+    assert_eq!(engine.recovery().expect("journaled").start_point, Seq(0), "no section read: every record replayed");
+    holds(&engine, "a replay of every record from genesis");
 }
 
 /// The stamp leads the encoding, and it is eight bytes of a value no
@@ -563,31 +709,26 @@ fn written_before_the_birth_memo(world: &World) -> Vec<u8> {
 /// header.
 ///
 /// This build reads such a base's M7 bytes as the memo. With no link, the
-/// memo takes M7's link count as its own empty length, and M7 then finds
-/// nothing left to read. Otherwise the memo takes that count as its own,
-/// the first link's key as its first key (both are addresses), and the
-/// first 20 bytes of that link as its first value: a `Nat` is a counted
-/// run of `u32`s, and the count it meets is the link's arity, which is 3
-/// for every stored link. Byte 20 falls midway through a count whose high
-/// half is zero — `to`'s span count where `from` is empty, else the first
-/// `from` span's component count — so the NEXT count read, M7's link
-/// count where the store holds one link and the memo's second key where it
-/// holds more, is the low half of the count after that one, shifted up 32
-/// bits: the type slot's span count, a `to` span's component count, or a
-/// component's digit count. At least 2³² runs the decode off the end.
-/// Zero reads as an empty tumbler where there is a second key, which
-/// `Tumbler`'s door refuses; where there is none it DECODES, as an empty
-/// links map. And zero needs a link whose three slots are all empty, or
-/// whose first `from` span opens with a zero component, and no deposit
-/// surface leaves either as a store's sole link: the open gate refuses an
-/// empty type slot (MAKELINK's `EmptyTypeResolution`) and the managed gate
-/// types every tuple with a registered class; and a sole link is
-/// MAKELINK's, `emit`'s or `nullify`'s — `assert_sup` and `editlink` need
-/// resident links beside the ones they deposit — each of which starts
-/// every `from` span at an address, which opens nonzero (T4).
+/// memo takes M7's link count as its own empty length, and the map after
+/// the memo finds nothing left to read. Otherwise the memo takes that count
+/// as its own, the first link's key as its first key (both are addresses),
+/// and the first byte of that link as its first value: a natural under 128
+/// is written in one byte, and the byte it meets is the low byte of the
+/// link's arity, 3 for every stored link. The seven bytes after it are the
+/// rest of that count, zeros. Where the store holds more links the memo's
+/// second key opens on them — a tumbler of no component, which `Tumbler`'s
+/// door refuses. Where it holds one, every count M5 reads after the memo
+/// is read seven bytes early: seven zeros and then the low byte of a
+/// count, the link's three span counts in turn — `from`'s, `to`'s and the
+/// type slot's. A slot of no span reads as an empty map; the first slot
+/// that holds one reads as a map of 2⁵⁶ entries, whose first key opens on
+/// the zeros that follow and is refused likewise. One of the three always
+/// holds a span: the open gate refuses an empty type slot (MAKELINK's
+/// `EmptyTypeResolution`) and the managed gate types every tuple with a
+/// registered class.
 ///
 /// So the refusal is held on each shape that arithmetic branches on: no
-/// link; one link through its type count, through a `to` and through a
+/// link; one link through its type slot, through a `to` and through a
 /// `from`; and two links — each world's own bytes decoding beside it, so
 /// the cut and not the fixture is what refuses, and each refusal saying the
 /// body is in another layout of this format and naming the slice it stopped
@@ -600,9 +741,9 @@ fn written_before_the_birth_memo(world: &World) -> Vec<u8> {
 fn a_base_written_before_the_birth_memo_fails_to_decode() {
     let stores: [(&str, &[(bool, bool)]); 5] = [
         ("no link", &[]),
-        ("one link, `from` and `to` empty: the type count", &[(false, false)]),
-        ("one link with a `to`: a span start's component count", &[(false, true)]),
-        ("one link with a `from`: a component's digit count", &[(true, false)]),
+        ("one link, `from` and `to` empty: the type slot's span count", &[(false, false)]),
+        ("one link with a `to`: the `to` slot's span count", &[(false, true)]),
+        ("one link with a `from`: the `from` slot's span count", &[(true, false)]),
         ("two links: the memo's second key", &[(false, false), (false, false)]),
     ];
     for (store, shapes) in stores {
@@ -654,13 +795,17 @@ fn written_before_the_position_map(world: &World, addresses: &[Address]) -> Vec<
 /// A base written before the position map — the seventh layout count 1
 /// names, under a current header — fails to DECODE, by the encoding's
 /// arithmetic: this build reads the content slice's bytes as the map, and
-/// every slice after it the bytes of the slice before, so the decode runs
-/// off the body's end — an unexpected end of file on every shape held here,
-/// never a decoded world, and a refusal that says the body is in another
-/// layout of this format and names the slice it stopped in. Held on
-/// genesis, where every slice is empty and
-/// the shifted read finds nothing to refuse until the body ends, and on the
-/// link worlds the birth-memo pin uses — each world's own bytes decoding
+/// every slice after it the bytes of the slice before, so the decode stops
+/// where a shifted read meets bytes no entry is written as — never a
+/// decoded world, and a refusal that says the body is in another layout of
+/// this format and names the slice it stopped in. Held on genesis, where
+/// every slice is empty and the shifted read finds nothing to refuse until
+/// M7 reads the identity slice's tag and its table's count as one link,
+/// whose key opens on the zero after them, a tumbler of no component; and
+/// on the link worlds the birth-memo pin uses, where M4 reads M5's leading
+/// origin as its first key and the node table's count after it as that
+/// entry's tag and length, a stretch of no bytes, which M4's door refuses
+/// — each world's own bytes decoding
 /// beside it, so the cut and not the fixture is what refuses. The engine
 /// opens such a board from genesis where its journal still reaches it
 /// (`FormatStamp`'s card); what this pins is that it never opens it from
@@ -694,6 +839,76 @@ fn a_base_written_before_the_position_map_fails_to_decode() {
             &format!("{store}: a base written before the position map"),
         );
     }
+}
+
+/// The genesis world's body as a build wrote it while a tumbler was its
+/// count of components in eight bytes and each component a count of 32-bit
+/// digits in eight more and its digits, four bytes each: 1,024 bytes, kept
+/// from then, thirty-two a line.
+const GENESIS_AS_COUNTED_DIGITS: &str = "\
+    0100000057504b53020000000000000002000000000000000100000000000000 \
+    0100000001000000000000000100000002010000000000000001000000040000 \
+    0000000000010000000000000001000000010000000000000001000000000000 \
+    0000000000010000000000000001000000020100000000000000010000000200 \
+    0000000000000100000000000000010000000000000001000000020000000000 \
+    0000010000000000000001000000010000000000000001000000020000000000 \
+    0000010000000000000001000000000000000100000000000000000000000400 \
+    0000000000000100000000000000010000000100000000000000010000000000 \
+    0000000000000100000000000000010000000080faca73f91f00040000000000 \
+    0000060000000000000001000000000000000100000001000000000000000100 \
+    0000000000000000000001000000000000000100000000000000000000000100 \
+    0000000000000100000001060000000000000001000000000000000100000001 \
+    0000000000000001000000000000000000000001000000000000000100000000 \
+    0000000000000001000000000000000200000001060000000000000001000000 \
+    0000000001000000010000000000000001000000000000000000000001000000 \
+    0000000001000000000000000000000001000000000000000300000000060000 \
+    0000000000010000000000000001000000010000000000000001000000000000 \
+    0000000000010000000000000001000000000000000000000001000000000000 \
+    0004000000010400000000000000060000000000000001000000000000000100 \
+    0000010000000000000001000000000000000000000001000000000000000100 \
+    0000000000000000000001000000000000000100000000000000000000000600 \
+    0000000000000100000000000000010000000100000000000000010000000000 \
+    0000000000000100000000000000010000000000000000000000010000000000 \
+    0000020000000000000000000000060000000000000001000000000000000100 \
+    0000010000000000000001000000000000000000000001000000000000000100 \
+    0000000000000000000001000000000000000300000000000000000000000600 \
+    0000000000000100000000000000010000000100000000000000010000000000 \
+    0000000000000100000000000000010000000000000000000000010000000000 \
+    0000040000000000000000000000000000000000000000000000000000000000 \
+    0000000000000000000000000000000000000000000000000000000000000000 \
+    0000000000000000000000000000000000000000000000000000000000000000 \
+    0000000000000000000000000000000000000000000001000000000000000000";
+
+/// A base written before a number had its one spelling fails to decode, on
+/// every board: the first tumbler its namespace slice holds stops the
+/// read. The body is genesis's own, kept byte for byte from a build that
+/// wrote a tumbler as counted digits; this build's body of the same world
+/// opens with the same stamp and the same first count, and is under a
+/// third of its length. Past that count stands the first frontier's
+/// anchor, which the older body opens with its count of components in
+/// eight bytes: this build reads the first of them as the whole count and
+/// the zero bytes after it as that many components, an address of zeros,
+/// and the anchor's own door refuses it. The refusal says the body is in
+/// another layout of this format and names the namespace slice; M2 passes
+/// such a base over for an older one, or genesis, where the board's
+/// journal is refused in its turn, with the remedy.
+#[test]
+fn a_base_written_before_the_one_spelling_of_a_number_fails_to_decode() {
+    let digits: Vec<u8> = GENESIS_AS_COUNTED_DIGITS.bytes().filter(|byte| !byte.is_ascii_whitespace()).collect();
+    let before: Vec<u8> = digits
+        .chunks(2)
+        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).expect("ascii"), 16).expect("hex digits"))
+        .collect();
+    assert_eq!(before.len(), 1_024, "the premise: the body kept is whole");
+    let now = bincode::serialize(&World::genesis()).expect("a world serializes");
+    bincode::deserialize::<World>(&now).expect("this build's own bytes decode");
+    assert_eq!(before[..16], now[..16], "the premise: one stamp and one first count, so the two part at a tumbler");
+    assert!(now.len() * 3 < before.len(), "the premise: the same world, each number written shorter: {} bytes", now.len());
+    assert_eq!(
+        refused_in(&before, "genesis as a build before the one spelling wrote it"),
+        "namespace",
+        "the slice the decode stopped in"
+    );
 }
 
 /// Returns a world of staged drafts, with merges landed and links homed.
@@ -767,10 +982,10 @@ fn written_before_the_marker_stamps(world: &World, drafts: &[Address]) -> Vec<u8
     let mut minted: Vec<Address> = drafts.to_vec();
     minted.push(version);
     minted.sort();
-    let copied: Vec<(&Address, &skep_address::Nat)> = minted
+    let copied: Vec<(&Address, skep_address::written::Natural<'_>)> = minted
         .iter()
         .map(|doc| {
-            (doc, world.arrangement.fork_source_copied(doc).expect("a snapshot noted its count"))
+            (doc, skep_address::written::Natural(world.arrangement.fork_source_copied(doc).expect("a snapshot noted its count")))
         })
         .collect();
     let copied = bincode::serialize(&copied).expect("the counts serialize");
@@ -782,7 +997,7 @@ fn written_before_the_marker_stamps(world: &World, drafts: &[Address]) -> Vec<u8
     let unstamped = bincode::serialize(
         &entries
             .iter()
-            .map(|(draft, b)| (*draft, (&b.base, &b.extent, &b.source, &b.merge)))
+            .map(|(draft, b)| (*draft, (&b.base, skep_address::written::Natural(&b.extent), &b.source, &b.merge)))
             .collect::<Vec<_>>(),
     )
     .expect("the entries serialize");
@@ -806,14 +1021,19 @@ fn written_before_the_marker_stamps(world: &World, drafts: &[Address]) -> Vec<u8
 /// slice the decode stopped in and the layout: this build reads the eight
 /// bytes after each entry's marker as that entry's stamp count. Held on each
 /// shape that read branches on.
-/// An entry with another after it reads the next key's component count, and
-/// the markers it then reads run off the body's end. The last entry, with a
-/// link after it, reads M7's link count, and the one marker it then reads
-/// takes its first side from the link's key, an address T4 refuses. The last
-/// entry with no link after it reads a count of zero, so the draft bases
-/// decode: the copied counts then read their count off the identity slice's
-/// first eight bytes — one, the slice's tag beside its empty table's count —
-/// and the entry they then read runs off the body's end. Each world's own
+/// An entry with another after it reads the next key's first bytes, its
+/// count of components and the components after it, and the markers it then
+/// reads are taken off the next entry's own bytes, where a zero stands as a
+/// side's count of components: a tumbler of no component, which M1's door
+/// refuses. The last entry, with a link after it, reads M7's link count,
+/// and the one marker it then reads takes its count of sides from the
+/// link's key and its sides from the bytes after it, where a zero byte of
+/// the link's slot count stands as a side's count of components, refused
+/// likewise. The last entry with no link after it reads a count of zero, so
+/// the draft bases decode: the copied counts then read their count off the
+/// identity slice's first eight bytes — one, the slice's tag beside its
+/// empty table's count — and the entry they then read opens on the zero
+/// after them, a tumbler of no component again. Each world's own
 /// bytes decode beside it, so the cut and not the fixture is what refuses. A
 /// body whose draft bases are empty needs no pin: it meets the copied
 /// counts' absence, as every body before the thirteenth layout does.
@@ -906,7 +1126,7 @@ fn written_before_the_shot_base(world: &World, members: &[Address]) -> Vec<u8> {
     let unbased = bincode::serialize(
         &entries
             .iter()
-            .map(|(member, t)| (*member, (&t.placed, &t.base_extent)))
+            .map(|(member, t)| (*member, (skep_address::written::Natural(&t.placed), t.base_extent.as_ref().map(skep_address::written::Natural))))
             .collect::<Vec<_>>(),
     )
     .expect("the entries serialize");
@@ -934,10 +1154,10 @@ fn written_before_the_shot_base(world: &World, members: &[Address]) -> Vec<u8> {
 /// after each entry's extent as that entry's base's option tag. Held on each
 /// shape that read branches on. An entry with another after it reads the
 /// next key's component count, which no option tag spells. The last entry
-/// reads the fork sources' count, zero in this fixture, as no base; the
-/// fork sources then read their count off the arranged-at positions' count
-/// shifted up 56 bits, and the entries they then read run off the body's
-/// end. Each world's own bytes decode beside it, so the cut and not the
+/// reads the low byte of the count after it, zero in this fixture, as no
+/// base, and every field after it is read one byte early: the decode runs
+/// off the body's end inside the arrangement slice, at a number where no
+/// byte is left. Each world's own bytes decode beside it, so the cut and not the
 /// fixture is what refuses. A body whose shot terms are empty needs no pin:
 /// it meets the copied counts' absence, as every body before the thirteenth
 /// layout does.
@@ -1066,13 +1286,15 @@ fn written_before_the_origins(world: &World, draft: &Address) -> Vec<u8> {
 /// This build reads the arrangement slice's first count as its origins',
 /// where such a body holds its node table's. With a list held, the first
 /// origin is read off the table's first node: an address opens with the
-/// count of its components in eight bytes, and a node with its kind's index
-/// in four and its entries' count in eight, so the count read is the two
-/// run together — more components than any body carries — and the decode
-/// stops in the arrangement slice. With no list held the table is empty,
-/// that count is zero, and every count after it is read one field late: the
-/// slice's last is taken off M7's first bytes, and the decode stops where
-/// those bytes are read as the entries it counts. Each world's own bytes
+/// count of its components, and a node with its kind's index, a leaf of
+/// places' a zero, so the count read is no component, which no tumbler has
+/// — and the decode stops in the arrangement slice. With no list held the
+/// table is empty, that count is zero, and every count after it is read one
+/// field late: the slice's last is taken off M7's first bytes, an empty
+/// map's, and M7's own count off the identity slice's tag and its table's
+/// count, read as one link, whose key opens on the zero after them — a
+/// tumbler of no component — so the decode stops in the links slice. Each
+/// world's own bytes
 /// decode beside it, so the layout and not the fixture is what refuses;
 /// every refusal says the body is in another layout of this format and
 /// names the slice it stopped in, and M2 passes the base over for an older

@@ -202,7 +202,7 @@ pub(crate) fn place_far_and_wide(k: &Kernel<World>) {
     let mut runs: Vec<Run> = (0..144u32).map(|j| Run::new(far(j), n(2)).expect("a run")).collect();
     runs.push(Run::new(a(&[1, 0, 1, 0, 3_000, 0, 1, 7]), Nat::from(1u8) << 70usize).expect("a run"));
     let at = k.snapshot().world().m5().content_count(&doc2()) + n(1);
-    let bytes = bincode::serialize(&(0u32, doc2(), at, runs)).expect("the record's fields encode");
+    let bytes = bincode::serialize(&(0u32, doc2(), skep_address::written::Natural(&at), runs)).expect("the record's fields encode");
     let record: M5Rec = bincode::deserialize(&bytes).expect("a placement's record decodes");
     k.transact(&[], |stg| {
         stg.push(record.into());

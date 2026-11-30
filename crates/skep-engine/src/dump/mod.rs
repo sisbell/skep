@@ -23,7 +23,14 @@
 //! human-readable flag, which the transcode answers the way bincode does — so
 //! a branching `Serialize` impl renders the branch the journal stores, and a
 //! `#[serde(skip)]` field is excluded here exactly as the checkpoint excludes
-//! it. M5's slice is the one exception, and for the determinism above: its
+//! it. A tumbler and a natural stand in that form as the bytes they are
+//! stored as — M1's one spelling of a number, handed over as a tuple of
+//! bytes — so this section renders each as the sequence of its stored bytes:
+//! the address `1.0.1.0.1` as `[5, 1, 0, 1, 0, 1]`, its count of components
+//! and then each, and a number of 128 or more as two bytes or more (`300` is
+//! `[172, 2]`). The sections built from the stores' read surfaces render an
+//! address dotted. M5's slice is the one exception, and for the determinism
+//! above: its
 //! checkpoint form writes its run-lists as one table of the nodes they are
 //! held as, and how a list's nodes are grouped follows the records it was
 //! folded from, not its run sequence — two equal slices reached two ways

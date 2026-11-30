@@ -106,7 +106,9 @@ mod keyed {
     /// Reads the map back, each address into one allocation of its own.
     ///
     /// An entry is inserted as it is read, so a body naming one address
-    /// twice keeps the later entry. Nothing is shared here: the type
+    /// twice keeps the later entry, and nothing is reserved from the count
+    /// the bytes declare: a count the body does not carry runs out of input
+    /// and is refused. Nothing is shared here: the type
     /// endsets a decoded map holds are each link's own until
     /// [`LinkState::rebuild_derived`](super::LinkState::rebuild_derived)
     /// folds them.

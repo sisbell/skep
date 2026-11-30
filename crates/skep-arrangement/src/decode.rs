@@ -2,7 +2,9 @@
 //!
 //! The two doors are [`entry_by_entry`] and [`element_by_element`]: an
 //! `im::OrdMap` or `im::Vector` read one entry at a time, reserving nothing
-//! from the count its bytes declare.
+//! from the count its bytes declare. They are M1's (`skep_address::decode`),
+//! the doors every store's slice reads its collections through, named here
+//! for this slice's fields.
 //!
 //! M2 decodes [`M5State`](crate::M5State) from a checkpoint body, bytes it
 //! does not trust (its hostile-input obligation on `WorldState`): the header's
@@ -31,7 +33,8 @@
 //! visitor admits is refused. What bounds the loop is the *element*: each
 //! must consume at least one byte, so a count larger than the entries that
 //! follow costs at most one pass over the body. Every element the slice holds
-//! does — an address, a run, a span, a natural, the shot terms and a
+//! does — an address, a run and a span each open with a count of
+//! components, a natural is one byte at the least, the shot terms and a
 //! document's recorded spans each open with a count of their own, a node of
 //! the run-lists' table with its kind and a list's root with its presence —
 //! and an element that decoded from zero bytes would turn a lying
@@ -41,7 +44,10 @@
 //! Every map and vector the slice decodes comes through here: `M5State`'s
 //! maps, in its checkpoint form and in its run-sequence form, and R's maps
 //! and each document's spans — its places and the spans held whole beside
-//! them — behind their shadows. A run-list and the origins its places name
+//! them — behind their shadows. The two maps of counts come through the
+//! door M1's written form of a natural has for a map's values
+//! (`skep_address::written::natural_values`), which reads an entry at a
+//! time as these do. A run-list and the origins its places name
 //! come through neither door and are read by the same rule: the origins
 //! that lead the checkpoint form an origin at a time
 //! (`run_list/origins.rs`), the node table a node at a time, each node a
@@ -58,88 +64,7 @@
 //! `the_door_refuses_an_origin_no_fold_minted_and_reserves_nothing_by_a_count`
 //! (`run_list/origins/tests.rs`) the origins'.
 
-use std::fmt;
-use std::marker::PhantomData;
-
-use serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
-
-/// Decodes an `im::OrdMap` one entry at a time.
-///
-/// It is the door every map the slice holds decodes through, named in its
-/// field's `#[serde(deserialize_with = …)]`. Reserves nothing; each key and
-/// value is decoded by its own `Deserialize`, and a repeated key keeps the
-/// later value.
-///
-/// # Errors
-///
-/// Returns `D::Error` where a key or a value does not decode, including
-/// where the input runs out before the count its bytes declare.
-pub(crate) fn entry_by_entry<'de, D, K, V>(deserializer: D) -> Result<im::OrdMap<K, V>, D::Error>
-where
-    D: Deserializer<'de>,
-    K: Deserialize<'de> + Ord + Clone,
-    V: Deserialize<'de> + Clone,
-{
-    struct MapVisitor<K, V>(PhantomData<(K, V)>);
-
-    impl<'de, K, V> Visitor<'de> for MapVisitor<K, V>
-    where
-        K: Deserialize<'de> + Ord + Clone,
-        V: Deserialize<'de> + Clone,
-    {
-        type Value = im::OrdMap<K, V>;
-
-        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            f.write_str("a map")
-        }
-
-        fn visit_map<A: MapAccess<'de>>(self, mut entries: A) -> Result<Self::Value, A::Error> {
-            let mut map = im::OrdMap::new();
-            while let Some((key, value)) = entries.next_entry()? {
-                map.insert(key, value);
-            }
-            Ok(map)
-        }
-    }
-
-    deserializer.deserialize_map(MapVisitor(PhantomData))
-}
-
-/// Decodes an `im::Vector` one element at a time, in order.
-///
-/// It is the door every vector the slice holds decodes through, as
-/// [`entry_by_entry`] is every map's. Reserves nothing; each element is
-/// decoded by its own `Deserialize`.
-///
-/// # Errors
-///
-/// Returns `D::Error` where an element does not decode, including where the
-/// input runs out before the count its bytes declare.
-pub(crate) fn element_by_element<'de, D, T>(deserializer: D) -> Result<im::Vector<T>, D::Error>
-where
-    D: Deserializer<'de>,
-    T: Deserialize<'de> + Clone,
-{
-    struct SeqVisitor<T>(PhantomData<T>);
-
-    impl<'de, T: Deserialize<'de> + Clone> Visitor<'de> for SeqVisitor<T> {
-        type Value = im::Vector<T>;
-
-        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            f.write_str("a sequence")
-        }
-
-        fn visit_seq<A: SeqAccess<'de>>(self, mut elements: A) -> Result<Self::Value, A::Error> {
-            let mut vector = im::Vector::new();
-            while let Some(element) = elements.next_element()? {
-                vector.push_back(element);
-            }
-            Ok(vector)
-        }
-    }
-
-    deserializer.deserialize_seq(SeqVisitor(PhantomData))
-}
+pub(crate) use skep_address::decode::{element_by_element, entry_by_entry};
 
 #[cfg(test)]
 mod tests {

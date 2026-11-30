@@ -503,7 +503,11 @@ enum RawM3Rec {
     Allocate { addr: Tumbler, published: bool },
     RegisterNode { addr: Tumbler },
     RegisterPrincipal { prefix: Tumbler, id: PrincipalId },
-    AllocateRange { first: Tumbler, count: Nat },
+    AllocateRange {
+        first: Tumbler,
+        #[serde(with = "skep_address::written::natural")]
+        count: Nat,
+    },
 }
 
 #[test]

@@ -243,7 +243,7 @@ impl fmt::Debug for World {
 /// bytes whole fails below that level: M4's map and M5's slice, each message
 /// naming this card's debt, and the identity slice's encodings (AUTH-1.40).
 ///
-/// `1` names sixteen layouts, each the one before it with one change: the
+/// `1` names seventeen layouts, each the one before it with one change: the
 /// first carries M3's publication bit; the second appends M5's birth memo to
 /// its slice, and the third the shot terms after it; the fourth appends the
 /// identity slice after M7's (AUTH-2.79); the fifth holds each of M4's
@@ -276,19 +276,38 @@ impl fmt::Debug for World {
 /// — in a leaf of the node table and among the provenance relation's
 /// appended spans alike — where the fifteenth wrote each run and each span
 /// as its whole addresses; a run that does not fit two words is written
-/// whole, as before.
+/// whole, as before. The seventeenth writes every number of no fixed width
+/// in M1's one spelling (`skep_address::written`): every tumbler a slice
+/// holds — each address, each span's two, each key, each origin of the
+/// arrangement slice's leading table — as its count of components and then
+/// each component, and every natural that stands outside one — a frontier's
+/// count, a run's width, an extent, a shot's terms, a marker's count — each
+/// number seven bits a byte for as long as it needs, where the sixteenth
+/// wrote a tumbler as an eight-byte count of its components and each
+/// natural as an eight-byte count of 32-bit digits and its digits. The
+/// widths M2's codec lays — a collection's count, a tag, a position, a
+/// place's three words — stand as they were.
 ///
 /// No base any build wrote in the first reaches this word through a header
 /// this build loads: every one carries an M2 stamp older than this build's,
 /// which M2 refuses at load by name, with the no-migration remedy (PUB-1.2).
-/// A body in a later layout but the sixteenth, under a current header, does
-/// reach the decoder and is not refused at this word, and each change it
-/// predates meets it further in. One written before the sixteenth meets
+/// A body in a later layout but the seventeenth, under a current header,
+/// does reach the decoder and is not refused at this word, and each change
+/// it predates meets it further in. One written before the seventeenth
+/// meets the spelling at the first tumbler the namespace slice holds, the
+/// anchor of its first frontier: the eight-byte count that tumbler opened
+/// with is read as a count of one byte, and the zero bytes after it as that
+/// many components, zeros, which the anchor's own door refuses (T4)
+/// (`a_base_written_before_the_one_spelling_of_a_number_fails_to_decode`
+/// holds it; every world holds a frontier, genesis's among them). The
+/// changes below it are each told of a body that differs by that change
+/// alone. One written before the sixteenth meets
 /// the origins where its node table begins, so that table's count is read
 /// as the origins' and its first node as an origin — an address, whose
-/// component count the node's kind and length are read as, a count no body
-/// carries — and one whose slice holds no list is read whole, a count late,
-/// the slice's last count taken off M7's first bytes
+/// count of components is read off the node's kind, a leaf of places'
+/// zero: no component, which no tumbler has — and one whose slice holds no
+/// list is read whole, a count late, the slice's last count taken off M7's
+/// first bytes and M7's own off the identity slice's
 /// (`a_base_written_before_the_origins_fails_to_decode` holds it
 /// on a slice that holds a list and on one that holds none). One written
 /// before the fifteenth as well meets the origins where its arrangement

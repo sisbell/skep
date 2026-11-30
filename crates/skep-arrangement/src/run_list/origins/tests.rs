@@ -132,10 +132,11 @@ fn origins_whose_keys_collide_are_told_apart_by_their_components() {
 #[test]
 fn the_section_is_the_origins_in_handle_order_each_as_its_address() {
     // What a checkpoint writes of the table: a count, then each origin as
-    // M1 writes an address — its components, 80 bytes for one of seven —
-    // in handle order, which is the order minted and no other. Read back,
-    // it is the same origins under the same handles; and the encode read
-    // each origin once.
+    // M1 writes an address — the count of its components and each
+    // component, eight bytes for one of seven components under 128 and nine
+    // where one takes two — in handle order, which is the order minted and
+    // no other. Read back, it is the same origins under the same handles;
+    // and the encode read each origin once.
     let runs: Vec<Run> = [50u32, 7, 1_000, 7, 3].iter().map(|doc| run(&at_doc(*doc, 1), 1)).collect();
     let (table, _) = Origins::default().placing(&runs);
     let origins: Vec<Address> = [50u32, 7, 1_000, 3].iter().map(|doc| a(&[1, 0, 1, 0, *doc, 0, 1])).collect();
@@ -147,7 +148,7 @@ fn the_section_is_the_origins_in_handle_order_each_as_its_address() {
     assert_eq!(WRITTEN.with(Cell::get) - before, 4, "each origin read once");
     assert_eq!(bytes, section(&table));
     assert_eq!(bytes, bincode::serialize(&origins).expect("addresses encode"), "the section is its origins' addresses, in handle order");
-    assert_eq!(bytes.len(), 8 + 4 * 80);
+    assert_eq!(bytes.len(), 8 + 8 + 8 + 9 + 8);
     let back = read(&bytes).expect("the section decodes");
     assert_eq!(back.listed(), table.listed());
     assert_eq!(section(&back), bytes, "read and written again, the same bytes");
@@ -157,6 +158,46 @@ fn the_section_is_the_origins_in_handle_order_each_as_its_address() {
     // No origin, no entry: a count of zero and nothing after it.
     assert_eq!(section(&Origins::default()), 0u64.to_le_bytes());
     assert_eq!(read(&0u64.to_le_bytes()).expect("an empty section decodes").len(), 0);
+}
+
+#[test]
+fn the_section_writes_each_origin_in_the_form_its_door_reads_at_any_component_size() {
+    // An origin whose document number is past a machine word, between two
+    // that are not: the section is the count of origins and then each
+    // origin in M1's written form of a component sequence — the count of
+    // its components, then each component seven bits a byte — spelled out
+    // here byte for byte; and the door, which reads each origin as M1 reads
+    // an address, gives back the same origins under the same handles. A
+    // section that wrote its components in another form than the door
+    // reads moves these bytes and does not read back.
+    let wide = (Nat::from(1u32) << 64u32) + n(7);
+    let past_a_word = |ordinal: u32| {
+        let comps = [n(1), n(0), n(1), n(0), wide.clone(), n(0), n(1), n(ordinal)];
+        skep_address::validate(Tumbler::new(comps).expect("nonempty")).expect("an element position")
+    };
+    let starts = [at_doc(5, 1), past_a_word(1), at_doc(300, 1)];
+    let runs: Vec<Run> = starts.iter().map(|start| Run::new(start.clone(), n(1)).expect("a run of one")).collect();
+    let (table, _) = Origins::default().placing(&runs);
+    let bytes = section(&table);
+    let spelled: &[&[u8]] = &[
+        &[3, 0, 0, 0, 0, 0, 0, 0],
+        &[7, 1, 0, 1, 0, 5, 0, 1],
+        &[7, 1, 0, 1, 0, 0x87, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x02, 0, 1],
+        &[7, 1, 0, 1, 0, 0xac, 0x02, 0, 1],
+    ];
+    assert_eq!(bytes, spelled.concat(), "the count of origins, then each as its component count and its components");
+    let back = read(&bytes).expect("the section decodes");
+    assert_eq!(back.listed(), table.listed());
+    assert_eq!(section(&back), bytes, "read and written again, the same bytes");
+    for (handle, start) in starts.iter().enumerate() {
+        let origin: Vec<Nat> = start.tumbler().iter().take(7).cloned().collect();
+        assert_eq!(table.handle_of(&origin), Some(handle as Handle), "minted in the order placed");
+        assert_eq!(back.handle_of(&origin), table.handle_of(&origin), "the same origin under the same handle");
+    }
+    // One spelling a value: the wide origin's component written a byte
+    // longer than it needs is no origin the door reads.
+    let long: &[&[u8]] = &[&[1, 0, 0, 0, 0, 0, 0, 0], &[7, 1, 0, 1, 0, 0x85, 0x00, 0, 1]];
+    assert!(read(&long.concat()).is_err(), "a component written long is refused at the door");
 }
 
 #[test]

@@ -145,9 +145,8 @@ fn a_line_break_is_a_position_holding_the_single_byte_0x0a() {
 
     // A one-byte value as a journal written before stretches holds it: a
     // `ContentWrite`'s bytes, its address then its value.
-    let key: Vec<Nat> = ca(13).tumbler().iter().cloned().collect();
     let old_form: ContentWrite = bincode::deserialize(
-        &bincode::serialize(&(key, b"\n".to_vec())).expect("the raw record serializes"),
+        &bincode::serialize(&(ca(13).tumbler(), b"\n".to_vec())).expect("the raw record serializes"),
     )
     .expect("a record's bytes are its address, then its value");
     let c = c.apply_write(&old_form);
@@ -496,9 +495,8 @@ fn an_address_of_any_shape_counts_on_its_own_chain_a_one_component_one_included(
     // — and the two under the account `1.0.1` count apart, the account's
     // passed over from `2`.
     let record = |key: &[u32], b: &[u8]| -> ContentStretch {
-        let key: Vec<Nat> = key.iter().map(|&c| Nat::from(c)).collect();
         bincode::deserialize(
-            &bincode::serialize(&(key, b.to_vec())).expect("the raw stretch serializes"),
+            &bincode::serialize(&(t(key), b.to_vec())).expect("the raw stretch serializes"),
         )
         .expect("a stretch's bytes are its first address, then its bytes")
     };
@@ -522,7 +520,7 @@ fn an_address_of_any_shape_counts_on_its_own_chain_a_one_component_one_included(
         assert_eq!(decoded, c, "{shape}: the decode's counts are not the fold's");
     }
     let node: ContentWrite = bincode::deserialize(
-        &bincode::serialize(&(vec![Nat::from(1u32)], b"\n".to_vec()))
+        &bincode::serialize(&(t(&[1]), b"\n".to_vec()))
             .expect("the raw record serializes"),
     )
     .expect("a record's bytes are its address, then its value");

@@ -31,14 +31,28 @@
 //! [`Tumbler::new`] (T0 nonemptiness), [`Address`] through [`validate`] (T4,
 //! with `level` re-derived rather than restored, so a stored level cannot
 //! disagree with [`classify`]), [`Span`] through [`Span::new`] (T12). Each
-//! pairs that with the serialize shadow its own at-rest shape needs — the
-//! bare component sequence, the flat tumbler, the `(start, width)` pair — so
+//! pairs that with the serialize side its own at-rest shape needs — the
+//! tumbler's written form, the flat tumbler, the `(start, width)` pair — so
 //! the two sides agree and a self-describing format round-trips by
 //! construction rather than by coincidence. [`SpanSet`], [`Level`] and
 //! [`Class`] derive both sides: none carries a standing invariant, and a
 //! span-set's component spans validate through `Span`'s shadows, so the round
 //! trip is inherited. [`CanonicalForm`] carries no serde at all; what a future
 //! one would have to re-establish is recorded on the type.
+//!
+//! ## A number's written form
+//!
+//! [`written`] is the one spelling of a natural and of a tumbler in a
+//! journal's records and a checkpoint's sections: seven bits a byte for as
+//! long as the number needs, a tumbler its count of components and then
+//! each, one byte string a value, and a read that refuses every other.
+//! [`Tumbler`] writes itself through it, and so do [`Address`] and [`Span`]
+//! through their shadows; a natural a record or a slice holds outside a
+//! tumbler names it at its field (`written::natural` and its companions),
+//! and ℕ has no serde of its own here, so a field that names no spelling
+//! does not compile. [`decode`] holds the doors a store's collections are
+//! read through one entry at a time, reserving nothing from a count the
+//! bytes declare.
 //!
 //! ## Boundary — deliberately not owned here
 //!
@@ -83,10 +97,12 @@
 
 mod address;
 mod arithmetic;
+pub mod decode;
 mod error;
 mod span;
 mod spanset;
 mod tumbler;
+pub mod written;
 
 pub use address::{
     classify, content_subspace, document_of, is_t4_valid, link_subspace, ordinal, parent,

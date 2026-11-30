@@ -13,3 +13,4 @@ mod serde_boundary;
 mod spans;
 mod spansets;
 mod values;
+mod written;

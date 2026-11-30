@@ -21,9 +21,13 @@
 //!   `assert_eq!` a delivery reads it in one line.
 //! * [`CorrPair`]/[`CompareReport`] have no `Serialize`, because M5's `VPos`
 //!   has none. They are destructure-and-marshal values M10 writes out
-//!   **field-by-field** — every leaf serializes individually, `VPos`'s
-//!   `pub Nat` fields included. [`LineNumbers`] has none for the same reason:
-//!   a line's start is a `VPos`.
+//!   **field-by-field** — every leaf serializes individually, an address as
+//!   itself and a `Nat`, `VPos`'s `pub` fields among them, in M1's written
+//!   form of a natural (`skep_address::written::Natural`): ℕ has no serde of
+//!   its own, so a natural is serialized only where its spelling is named,
+//!   as [`DeliveryItem`]'s withheld width names it. [`LineNumbers`] has none
+//!   for the same reason: a line's start is a `VPos`, and a [`Flagged`]
+//!   number is a `Nat`.
 //!
 //! NOTHING here derives `Deserialize`, and that one is M6's own decision
 //! rather than a leaf's: M10 constructs requests through M1's validating front
@@ -143,7 +147,11 @@ pub enum DeliveryItem {
     /// A masked run (PUB-6.41): `origin` is the run's origin DOCUMENT and
     /// `width` the number of positions withheld, emitted at the run's own
     /// position.
-    Withheld { origin: Address, width: Nat },
+    Withheld {
+        origin: Address,
+        #[serde(serialize_with = "skep_address::written::natural::serialize")]
+        width: Nat,
+    },
     /// A maximal run of consecutive single-byte positions, as one item: the
     /// bytes of one piece of a stored stretch, in V-order, `bytes[k]` the
     /// value at the piece's first position plus `k`. The one renderer feeds

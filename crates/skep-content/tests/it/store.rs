@@ -26,7 +26,7 @@
 //! before they look at what is stored there, and stage every such address as
 //! given in release.
 
-use skep_address::{Address, Nat};
+use skep_address::{Address, Nat, Tumbler};
 use skep_content::{
     stage_stretch, stage_write, ContentError, ContentStore, ContentStretch, ContentWrite, Iter,
     Piece, Val,
@@ -957,7 +957,7 @@ fn the_interloper_key_inside_a_stretchs_reach_is_refused_at_both_doors_and_by_th
         Value(Vec<u8>),
         Stretch(Vec<u8>),
     }
-    let key = |addr: &Address| -> Vec<Nat> { addr.tumbler().iter().cloned().collect() };
+    let key = |addr: &Address| -> Tumbler { addr.tumbler().clone() };
     for order in [
         vec![(key(&ca(3)), RawStored::Stretch(b"abcd".to_vec())), (key(&interloper), RawStored::Value(b"i".to_vec()))],
         vec![(key(&interloper), RawStored::Value(b"i".to_vec())), (key(&ca(3)), RawStored::Stretch(b"abcd".to_vec()))],
@@ -984,9 +984,8 @@ fn apply_write_drops_an_on_chain_write_inside_a_stored_stretch_and_the_bytes_abo
     // shadowed, which "no stored byte changes" does not cover. A debug build
     // fail-stops on the fold's own message.
     let c0 = with_stretch(&ContentStore::default(), 3, b"abcdef"); // 3..=8
-    let key: Vec<Nat> = ca(5).tumbler().iter().cloned().collect();
     let interior: ContentWrite = bincode::deserialize(
-        &bincode::serialize(&(key, b"X".to_vec())).expect("the raw record serializes"),
+        &bincode::serialize(&(ca(5).tumbler(), b"X".to_vec())).expect("the raw record serializes"),
     )
     .expect("a record's bytes are its address, then its value");
     assert_eq!(interior.addr(), &ca(5));
@@ -1118,7 +1117,7 @@ fn a_stretch_of_zero_bytes_is_refused_at_the_records_decode() {
     // refused where it is decoded, as the door refuses it — a frame M2
     // reports as corruption rather than an entry the slice's own decoder
     // would refuse at the next checkpoint. The control, one byte, decodes.
-    let key: Vec<Nat> = ca(1).tumbler().iter().cloned().collect();
+    let key = ca(1).tumbler().clone();
     let empty = bincode::serialize(&(key.clone(), Vec::<u8>::new())).expect("serializes");
     let refusal = bincode::deserialize::<ContentStretch>(&empty)
         .expect_err("a stretch of zero bytes is refused")

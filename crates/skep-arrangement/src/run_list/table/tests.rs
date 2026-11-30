@@ -221,10 +221,13 @@ fn each_node_is_opened_once_and_written_once_whatever_roots_share_it() {
     assert_eq!(OPENED.with(Cell::get), distinct as u64, "the walk opens each node once");
     let bytes = bincode::serialize(&table).expect("the table encodes");
     // The bytes: the count, then for each node its tag, its length and its
-    // entries — 24 bytes a place, where a run of these lists written whole
-    // is 104, and 8 a child id.
-    let (run_bytes, place_bytes) = (bincode::serialize(&each(0)).expect("encodes").len(), bincode::serialize(&place_of(&each(0))).expect("encodes").len());
-    assert_eq!((run_bytes, place_bytes), (104, 24));
+    // entries — 24 bytes a place, three words of fixed width, where the
+    // run it stands for written whole is its address and its width at
+    // their written length, ten bytes for the lists' first — and 8 a child
+    // id.
+    let whole_run = |run: &Run| bincode::serialize(run).expect("encodes").len();
+    let (run_bytes, place_bytes) = (whole_run(&each(0)), bincode::serialize(&place_of(&each(0))).expect("encodes").len());
+    assert_eq!((run_bytes, place_bytes), (10, 24));
     let mut held = HashSet::new();
     let (leaves, inner) = all.iter().filter_map(|list| list.root.as_ref()).fold((0, 0), |(leaves, inner), root| {
         let (more_leaves, more_inner) = made_anew(root, &mut held);
@@ -232,17 +235,25 @@ fn each_node_is_opened_once_and_written_once_whatever_roots_share_it() {
     });
     let entries: usize = table.nodes.iter().map(|node| match node {
         Written::Places(places) => places.len() * place_bytes,
-        Written::Whole(runs) => runs.len() * run_bytes,
+        Written::Whole(runs) => runs.iter().map(whole_run).sum(),
         Written::Inner(children) => children.len() * 8,
     }).sum();
     assert_eq!(bytes.len(), 8 + 12 * (leaves + inner) + entries, "the table's bytes are its distinct nodes'");
     // Eleven lists of 65,536 runs written whole are eleven times the
-    // first; the table is the first and ten cut paths.
+    // first, ten to twelve bytes a run; the table is the first and ten cut
+    // paths. A place is wider than the run it stands for, so the table is
+    // past one list written whole, and under a quarter of the eleven: what
+    // it saves is what the lists share.
     let table_origins = origins();
     let whole: usize = all.iter().map(|list| bincode::serialize(&list.in_order(&table_origins)).expect("the list encodes").len()).sum();
     let one = bincode::serialize(&lists[0].in_order(&table_origins)).expect("the list encodes").len();
-    assert_eq!((one, whole), (8 + 65_536 * 104, 11 * (8 + 65_536 * 104) + 8 + 300 * 104));
-    assert!(bytes.len() < one / 4, "the table: {} bytes against one list's {one} written whole and the twelve's {whole}", bytes.len());
+    assert!((8 + 65_536 * 10..=8 + 65_536 * 12).contains(&one), "one list written whole: {one} bytes");
+    assert!(whole > 10 * one + one / 2, "the twelve written whole: {whole} bytes against the first's {one}");
+    assert!(
+        one < bytes.len() && bytes.len() < whole / 4,
+        "the table: {} bytes against one list's {one} written whole and the twelve's {whole}",
+        bytes.len()
+    );
     // Read back: every list equal, and every node shared before shared
     // after — the decoded lists hold as many nodes between them as the
     // table has.
@@ -390,10 +401,11 @@ fn the_door_refuses_a_table_no_fold_wrote() {
     // A whole run its own door refuses: a width of zero, as the bytes
     // spell it.
     let mut zero_width = table_of(&[Written::Whole(&runs[..1])]);
-    let width_at = zero_width.len() - 12;
-    assert_eq!(zero_width[width_at..], bincode::serialize(&n(2)).expect("encodes")[..], "the premise: the run's width ends the body");
+    let width_of = |width: u32| bincode::serialize(&skep_address::written::Natural(&n(width))).expect("encodes");
+    let width_at = zero_width.len() - width_of(2).len();
+    assert_eq!(zero_width[width_at..], width_of(2)[..], "the premise: the run's width ends the body");
     zero_width.truncate(width_at);
-    zero_width.extend(bincode::serialize(&n(0)).expect("encodes"));
+    zero_width.extend(width_of(0));
     assert!(refusal(&zero_width).contains("width must be ≥ 1"), "a run of no width");
     // The roots, once the table is read: an id past it; an inner root of
     // one child; and a short node that is not a root alone.

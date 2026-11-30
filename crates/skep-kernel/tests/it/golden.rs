@@ -116,17 +116,33 @@
 //!   appended spans alike, where it wrote each run and each span as its
 //!   whole addresses: the checkpoint's body moves; the segment — the
 //!   records carry whole runs — the fixture's ops and every dump — which
-//!   renders each run and each span whole — do not.
+//!   renders each run and each span whole — do not;
+//! - every tumbler and every natural the slices and the records hold is
+//!   written in M1's one spelling of a number — a natural seven bits a byte
+//!   for as long as it needs, a tumbler its count of components and then
+//!   each — where each was an eight-byte count of 32-bit digits and its
+//!   digits, behind an eight-byte count of components: the segment, the
+//!   checkpoint's body and every dump move — a dump renders a tumbler as
+//!   its stored bytes — and with them every marker's chain and the header's
+//!   chain head and body hash; the fixture's ops do not.
 
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use crate::fixture::{cfg_manual, node1, Fixture, GOLDEN_OPS, GOLDEN_SALT_SEED, USER};
 use crate::mutilate::{ckpt_file, copy_dir, flip_byte, seg_file};
-use skep_engine::Engine;
+use bincode::Options;
+use sha2::{Digest, Sha256};
+use skep_arrangement::HasM5;
+use skep_content::HasContent;
+use skep_engine::{Engine, Record, World};
 use skep_kernel::Seq;
+use skep_links::HasLinks;
 use skep_namespace::{HasM3, BOOTSTRAP_PRINCIPAL};
 use tempfile::tempdir;
 
@@ -420,6 +436,47 @@ fn the_stamp_gate_the_golden_carries_this_builds_format_stamps() {
     assert_eq!(&golden_checkpoint_stamp, b"SKC4");
 }
 
+/// THE TWO HASHES — the golden's header commits to the bytes this build
+/// writes. Its `body_hash` is SHA-256 of the body under it, and its
+/// `chain_head` is the chain a replay from genesis, with no checkpoint to
+/// read, computes at the checkpoint's own position, link by link over the
+/// journal's records as framed. Both are taken over a number's written
+/// form, so neither is the value the header carried while a tumbler was
+/// written as a count of components and each component as a count of
+/// digits; those two are spelled here. A header kept from then over a body
+/// written now is a base refused by its hash.
+#[test]
+fn the_golden_header_commits_to_the_body_and_the_chain_as_this_build_writes_them() {
+    const BODY_HASH_AS_COUNTED_DIGITS: &str = "dca86b0799fc19c19951b9c37cb5e7f099ad934c410042c7744858fcc61c4d86";
+    const CHAIN_HEAD_AS_COUNTED_DIGITS: &str = "a670e9d60d229ab861cdfa2170fd8be16c2c592ee6aaa4eb21423f8364880ea0";
+    // The `SKC4` header: the chain head at 24, the body's hash at 56, the
+    // body from 88.
+    let hex = |bytes: &[u8]| bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    let path = checkpoint_in(&golden_dir());
+    let at: u64 = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.strip_prefix("checkpoint."))
+        .and_then(|seq| seq.parse().ok())
+        .expect("the checkpoint is named for its position");
+    let file = fs::read(&path).expect("the golden checkpoint");
+    let (header, body) = file.split_at(88);
+    let (chain_head, body_hash) = (hex(&header[24..56]), hex(&header[56..88]));
+    assert_eq!(body_hash, hex(&Sha256::digest(body)), "the header's body hash is SHA-256 of the body under it");
+    assert_ne!(body_hash, BODY_HASH_AS_COUNTED_DIGITS, "the body's hash is over each number's written form, and moves with it");
+
+    // The chain at the checkpoint's position, from the journal alone.
+    let tmp = tempdir().expect("tempdir");
+    let case = tmp.path().join("journal");
+    copy_dir(&golden_dir(), &case);
+    fs::remove_file(checkpoint_in(&case)).expect("the copy's checkpoint, removed");
+    let engine =
+        Engine::open(cfg_manual(&case)).unwrap_or_else(|e| panic!("the golden's journal does not replay from genesis: {e}"));
+    let chain = engine.kernel().chain_at(Seq(at)).expect("the chain at the checkpoint's position, replayed from genesis");
+    assert_eq!(chain_head, hex(&chain), "the header's chain head is the chain the journal's records make at its position");
+    assert_ne!(chain_head, CHAIN_HEAD_AS_COUNTED_DIGITS, "the chain hashes each record as framed, and moves with the records");
+}
+
 /// Option (i)'s claim, proved directly: two PROCESSES — this one and a
 /// re-exec of this test binary, each with its own `RandomState`, its own
 /// hasher instances, its own allocation order — write one history to one
@@ -462,4 +519,212 @@ fn two_processes_write_one_history_to_one_checkpoint_byte_string() {
         &fs::read(seg_file(&theirs, 1)).expect("their segment"),
         "seg-1.wal across two processes",
     );
+}
+
+// ───────────────────────────── the golden, measured ─────────────────────────────
+
+thread_local! {
+    // `const`-initialized, and a `Cell<u64>` needs no destructor, so each
+    // slot is a plain thread-local with no lazy initializer and no
+    // destructor to register: the allocator can touch it without reentering
+    // itself.
+    static REQUESTS: Cell<u64> = const { Cell::new(0) };
+    static ASKED: Cell<u64> = const { Cell::new(0) };
+}
+
+/// `System`, counting what each thread asks of it: how many blocks, and
+/// their bytes. It is the test binary's global allocator, installed here
+/// because the golden's measure is the one cell of the binary that counts,
+/// and `main.rs` holds module declarations alone.
+struct CountingSystem;
+
+/// Counts one block asked for.
+///
+/// Wrapping, so the count can never panic inside the allocator, which must
+/// not unwind.
+fn requested(bytes: usize) {
+    REQUESTS.with(|requests| requests.set(requests.get().wrapping_add(1)));
+    ASKED.with(|asked| asked.set(asked.get().wrapping_add(bytes as u64)));
+}
+
+// SAFETY: every method forwards its own arguments to `System` unchanged; the
+// one addition, two thread-local cells written, neither allocates nor
+// unwinds.
+unsafe impl GlobalAlloc for CountingSystem {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        requested(layout.size());
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        requested(layout.size());
+        unsafe { System.alloc_zeroed(layout) }
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        requested(new_size);
+        unsafe { System.realloc(ptr, layout, new_size) }
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        unsafe { System.dealloc(ptr, layout) }
+    }
+}
+
+#[global_allocator]
+static COUNTING_SYSTEM: CountingSystem = CountingSystem;
+
+/// Runs `f` and returns its value beside what it asked of the heap on this
+/// thread: how many blocks, and their bytes.
+fn asked<T>(f: impl FnOnce() -> T) -> (T, u64, u64) {
+    let (requests, bytes) = (REQUESTS.with(Cell::get), ASKED.with(Cell::get));
+    let value = f();
+    (value, REQUESTS.with(Cell::get).wrapping_sub(requests), ASKED.with(Cell::get).wrapping_sub(bytes))
+}
+
+/// The codec a checkpoint's body and a journal's records are written under,
+/// spelled as the kernel spells it.
+fn codec() -> impl Options + Copy {
+    bincode::DefaultOptions::new().with_fixint_encoding().with_little_endian().with_no_limit().reject_trailing_bytes()
+}
+
+/// What a record's frame wraps round the record's own bytes: the payload's
+/// kind, the record's position, its transaction and its length.
+const RECORD_WRAP: usize = 28;
+
+/// The bytes of a checkpoint's header, ahead of its body.
+const CHECKPOINT_HEADER: usize = 88;
+
+/// How many times each timed figure is taken: `SKEP_MEASURE_REPEATS`, and
+/// once where it is unset.
+fn repeats() -> usize {
+    std::env::var("SKEP_MEASURE_REPEATS").ok().and_then(|said| said.parse().ok()).filter(|&n| n >= 1).unwrap_or(1)
+}
+
+/// Runs `f` once unmeasured and then [`repeats`] times, and says the time
+/// each took: every repeat, the median, the least and the most.
+fn timed<T>(what: &str, mut f: impl FnMut() -> T) {
+    drop(f());
+    let mut times: Vec<Duration> = (0..repeats())
+        .map(|_| {
+            let start = Instant::now();
+            let value = f();
+            let took = start.elapsed();
+            drop(value);
+            took
+        })
+        .collect();
+    let each: Vec<String> = times.iter().map(|took| format!("{took:?}")).collect();
+    times.sort();
+    eprintln!(
+        "measure: {what}: median {:?} (min {:?}, max {:?}; {} taken after one unmeasured: {})",
+        times[times.len() / 2],
+        times[0],
+        times[times.len() - 1],
+        repeats(),
+        each.join(" ")
+    );
+}
+
+/// The golden as it is written and as it is read, measured.
+///
+/// Of the golden directory — or the one `SKEP_MEASURE_GOLDEN` names, a
+/// golden another build wrote: its journal's bytes by frame header, commit
+/// marker and record kind; its checkpoint's bytes by section; what one
+/// decode of the checkpoint's body and one decode of every record read and
+/// ask of the heap; and the time this build's open over it takes, from the
+/// checkpoint and, the checkpoint left out, by replaying the journal from
+/// genesis. Every figure but the times is a count; a time is a fact of the
+/// machine it was taken on, printed and never judged. Where the directory
+/// is another build's and this build does not read it, each decode and each
+/// open says its refusal in place of a figure.
+#[test]
+#[ignore = "a measurement: bytes, counts and times printed, nothing judged"]
+fn the_golden_is_measured() {
+    let golden = std::env::var_os("SKEP_MEASURE_GOLDEN").map_or_else(golden_dir, PathBuf::from);
+    let word = |bytes: &[u8]| u32::from_le_bytes(bytes[..4].try_into().expect("four bytes"));
+    // The journal, frame by frame.
+    let segment = fs::read(golden.join("seg-1.wal")).expect("the golden segment");
+    let (mut frames, mut markers, mut marker_bytes) = (0u64, 0u64, 0u64);
+    let mut kinds: BTreeMap<u32, (u64, u64)> = BTreeMap::new();
+    let mut records: Vec<&[u8]> = Vec::new();
+    let mut at = 0;
+    while at < segment.len() {
+        let payload = word(&segment[at + 4..]) as usize;
+        let (from, to) = (at + FRAME_HEADER_LEN as usize, at + FRAME_HEADER_LEN as usize + payload);
+        frames += 1;
+        if word(&segment[from..]) == 0 {
+            let record = &segment[from + RECORD_WRAP..to];
+            let kind = kinds.entry(word(record)).or_insert((0, 0));
+            *kind = (kind.0 + 1, kind.1 + payload as u64);
+            records.push(record);
+        } else {
+            (markers, marker_bytes) = (markers + 1, marker_bytes + payload as u64);
+        }
+        at = to;
+    }
+    let by_kind: Vec<String> = kinds
+        .iter()
+        .map(|(kind, (count, bytes))| {
+            let name = ["Namespace", "Content", "Arrangement", "Links", "ContentStretch"].get(*kind as usize).copied().unwrap_or("another");
+            format!("{name} {count} records {bytes} B")
+        })
+        .collect();
+    eprintln!(
+        "measure: the golden journal is {} B: frame headers {} B, commit markers {marker_bytes} B over {markers} commits, {}",
+        segment.len(),
+        frames * FRAME_HEADER_LEN,
+        by_kind.join(", ")
+    );
+    // The checkpoint, by section: the format word, then the world's slices.
+    let file = fs::read(checkpoint_in(&golden)).expect("the golden checkpoint");
+    let body = &file[CHECKPOINT_HEADER..];
+    eprintln!("measure: the golden checkpoint is {} B, its body {} B", file.len(), body.len());
+    match asked(|| codec().deserialize::<World>(body)) {
+        (Ok(world), requests, bytes) => {
+            let size = |section: bincode::Result<u64>| section.expect("a section's size");
+            let (format, namespace, content, arrangement, links) = (
+                std::mem::size_of::<u64>() as u64,
+                size(codec().serialized_size(world.m3())),
+                size(codec().serialized_size(world.content())),
+                size(codec().serialized_size(world.m5())),
+                size(codec().serialized_size(world.links())),
+            );
+            let identity = body.len() as u64 - format - namespace - content - arrangement - links;
+            eprintln!(
+                "measure: the body by section: format {format} B, namespace {namespace} B, content {content} B, arrangement {arrangement} B, \
+                 links {links} B, identity {identity} B"
+            );
+            eprintln!("measure: a decode of the checkpoint body reads {} B in {requests} heap requests asking {bytes} B", body.len());
+        }
+        (Err(refused), _, _) => eprintln!("measure: this build does not decode the checkpoint body: {refused}"),
+    }
+    let read: u64 = records.iter().map(|record| record.len() as u64).sum();
+    let (decoded, requests, bytes) = asked(|| records.iter().map(|record| codec().deserialize::<Record>(record)).collect::<Result<Vec<_>, _>>());
+    match decoded {
+        Ok(decoded) => {
+            eprintln!("measure: a decode of every record reads {read} B over {} records in {requests} heap requests asking {bytes} B", decoded.len())
+        }
+        Err(refused) => eprintln!("measure: this build does not decode the journal's records: {refused}"),
+    }
+    // The open, from the checkpoint; and the replay, the checkpoint left out.
+    let tmp = tempdir().expect("tempdir");
+    let (whole, journal) = (tmp.path().join("whole"), tmp.path().join("journal"));
+    copy_dir(&golden, &whole);
+    fs::create_dir_all(&journal).expect("a directory for the journal alone");
+    fs::copy(golden.join("seg-1.wal"), journal.join("seg-1.wal")).expect("the segment copies");
+    for (what, dir) in [("an open of the golden from its checkpoint", &whole), ("a replay of the golden from genesis, no checkpoint read", &journal)] {
+        match Engine::open(cfg_manual(dir)) {
+            Ok(engine) => {
+                let head = engine.kernel().current_seq();
+                drop(engine);
+                timed(what, || {
+                    let engine = Engine::open(cfg_manual(dir)).expect("the golden opens again");
+                    assert_eq!(engine.kernel().current_seq(), head);
+                    engine
+                });
+            }
+            Err(refused) => eprintln!("measure: {what}: this build refuses it: {refused}"),
+        }
+    }
 }

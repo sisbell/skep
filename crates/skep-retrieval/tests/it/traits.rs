@@ -15,6 +15,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use skep_address::written::Natural;
 use skep_arrangement::AsOf;
 use skep_arrangement::VSpec;
 use skep_retrieval::{
@@ -84,22 +85,22 @@ fn results_and_errors_marshal_through_serialize_per_the_derive_policy() {
     assert_eq!(rep.len(), 1);
     let pair = &rep.as_slice()[0];
     assert!(!bincode::serialize(&pair.d1).expect("Address serializes").is_empty());
-    assert!(!bincode::serialize(&pair.u1.subspace).expect("Nat serializes").is_empty());
-    assert!(!bincode::serialize(&pair.u1.ordinal).expect("Nat serializes").is_empty());
+    assert!(!bincode::serialize(&Natural(&pair.u1.subspace)).expect("Nat serializes").is_empty());
+    assert!(!bincode::serialize(&Natural(&pair.u1.ordinal)).expect("Nat serializes").is_empty());
     assert!(!bincode::serialize(&pair.d2).expect("Address serializes").is_empty());
-    assert!(!bincode::serialize(&pair.width).expect("Nat serializes").is_empty());
+    assert!(!bincode::serialize(&Natural(&pair.width)).expect("Nat serializes").is_empty());
     // LineNumbers the same way: a line's start is a VPos, so the answer
-    // marshals field by field, and a line and the count — each a flagged
-    // Nat — serialize whole, as the line read's rejection does.
+    // marshals field by field — a line and the count each a flagged Nat,
+    // its number in M1's written form beside its flag — and the line read's
+    // rejection serializes whole.
     let numbers = ok_of(q.line_numbers(&doc1(), &[vp(1, 1)], &[n(1)]));
-    assert!(!bincode::serialize(&numbers.positions)
-        .expect("flagged lines serialize")
-        .is_empty());
-    assert!(!bincode::serialize(&numbers.count)
+    let flagged: Vec<(Natural<'_>, bool)> = numbers.positions.iter().map(|line| (Natural(&line.number), line.masked)).collect();
+    assert!(!bincode::serialize(&flagged).expect("flagged lines serialize").is_empty());
+    assert!(!bincode::serialize(&(Natural(&numbers.count.number), numbers.count.masked))
         .expect("the count serializes")
         .is_empty());
     let start = numbers.lines[0].as_ref().expect("line 1 starts");
-    assert!(!bincode::serialize(&start.number.ordinal)
+    assert!(!bincode::serialize(&Natural(&start.number.ordinal))
         .expect("Nat serializes")
         .is_empty());
     assert_eq!(numbers.clone(), numbers);

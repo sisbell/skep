@@ -214,7 +214,7 @@ fn a_dump_is_the_same_whatever_numbers_the_slice_gives_its_origins() {
     // runs — and a version's snapshot variant 4, its source and the new
     // document.
     let placement = |runs: Vec<Run>| -> M5Rec {
-        bincode::deserialize(&bincode::serialize(&(0u32, &doc, Nat::from(1u32), runs)).expect("the fields encode")).expect("a placement decodes")
+        bincode::deserialize(&bincode::serialize(&(0u32, &doc, skep_address::written::Natural(&Nat::from(1u32)), runs)).expect("the fields encode")).expect("a placement decodes")
     };
     let version = address(&[1, 0, 9, 0, 77]);
     let snapshot: M5Rec = bincode::deserialize(&bincode::serialize(&(4u32, &doc, &version)).expect("the fields encode")).expect("a snapshot decodes");
@@ -238,16 +238,13 @@ fn a_dump_is_the_same_whatever_numbers_the_slice_gives_its_origins() {
     let read_back = M5State::from_run_sequences(TreeDe(&rendered)).expect("the rendered slice reads back through M5's doors");
     assert_eq!(read_back, folded, "the slice read back is the slice rendered");
     // The origins lead a slice's checkpoint form, in the order numbered:
-    // their count, then each a count of components. The two slices write
-    // the same count and another first origin.
+    // their count, then each as M1 writes a component sequence. The two
+    // slices write the same count and another first origin.
     let first_origin = |slice: &M5State| {
         let bytes = bincode::serialize(slice).expect("the slice serializes");
-        let word = |at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().expect("eight bytes")) as usize;
-        let (count, mut at) = (word(0), 16);
-        for _ in 0..word(8) {
-            at += 8 + 4 * word(at);
-        }
-        (count, bytes[8..at].to_vec())
+        let count = u64::from_le_bytes(bytes[..8].try_into().expect("eight bytes"));
+        let first: Tumbler = bincode::deserialize(&bytes[8..]).expect("the first origin reads as a component sequence");
+        (count, first)
     };
     let (by_the_fold, by_the_reading) = (first_origin(&folded), first_origin(&read_back));
     assert_eq!((by_the_fold.0, by_the_reading.0), (15, 15), "the premise: fifteen origins either way");

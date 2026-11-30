@@ -18,6 +18,55 @@ use serde_json::{json, Value};
 /// client names it — the type an edition claim's link carries.
 const T_EDITION: &str = "1.1.0.1.0.1.0.3.14";
 
+/// What the bytes' price holds a run of the request's own at, where the
+/// table's figure for its kind holds every number at five bytes: the price
+/// reads the request's numbers as the request spells them.
+mod spelled {
+    use skep_address::written::natural_len;
+    use skep_address::{shift, Nat, Tumbler};
+    use skep_arrangement::Run;
+    use skep_links::{stored_tumbler_bytes, CORRESPONDENCE_RECORD_BYTES, KEPT_PLACE_BYTES, PLACED_RUN_BYTES};
+
+    /// The run of `doc`'s content from ordinal `first`, `width` positions.
+    pub fn run(doc: &str, first: u64, width: u64) -> Run {
+        let start = skep_core::codec::wire_address(&format!("{doc}.0.1.{first}")).expect("a content position");
+        Run::new(start, Nat::from(width)).expect("a run")
+    }
+
+    /// A run placed by reference, in its shot's placing record: its start
+    /// and its width.
+    pub fn placed(run: &Run) -> u64 {
+        stored_tumbler_bytes(run.i_start().tumbler()) + natural_len(run.width())
+    }
+
+    /// The start of a piece of `run` at the most it is written in: the
+    /// run's start, its ordinal the last the run reaches.
+    fn piece_start(run: &Run) -> u64 {
+        stored_tumbler_bytes(&shift(run.i_start().tumbler(), run.width()))
+    }
+
+    /// A kept place on a piece of a stray run: the table's change around
+    /// the piece, a run of the request's own.
+    pub fn stray_place(run: &Run) -> u64 {
+        KEPT_PLACE_BYTES - PLACED_RUN_BYTES + piece_start(run) + natural_len(run.width())
+    }
+
+    /// A correspondence record of a piece of the draft-native `run`, its
+    /// draft and the document published into both of the shallow end: the
+    /// table's figure with `from` at a piece of the request's run, where
+    /// the figure holds the widest a shallow span is written.
+    pub fn record(run: &Run) -> u64 {
+        // A tumbler with its last component the greatest under 2³².
+        let widest = |tumbler: &Tumbler| {
+            let comps = tumbler.iter().take(tumbler.len() - 1).cloned().chain([Nat::from(u32::MAX)]);
+            stored_tumbler_bytes(&Tumbler::new(comps).expect("nonempty"))
+        };
+        let extent = run.iextent();
+        let table = widest(run.i_start().tumbler()) + widest(extent.width());
+        CORRESPONDENCE_RECORD_BYTES - table + piece_start(run) + stored_tumbler_bytes(extent.width())
+    }
+}
+
 /// A stranger account under node 1, delegated from the bootstrap principal,
 /// with its own session. Returns `(account, session)`.
 fn stranger(port: u16, id: u64) -> (String, String) {
@@ -880,7 +929,12 @@ fn publish_cost_answers_the_seven_figures_and_the_four_budgets_and_writes_nothin
     // The draft's address rides the placing record's slot and the
     // re-window's one record; both drafts of the claimant lie at one depth.
     let draft_addr = stored_tumbler_bytes(&skep_core::codec::wire_address(&d).expect("an address").tumbler().clone());
-    let staged = SHOT_BYTES + draft_addr + (PLACED_RUN_BYTES + CORRESPONDENCE_RECORD_BYTES) + (REINSERTED_UNIT_BYTES + 3) + (REWINDOWED_DRAFT_BYTES + draft_addr) + KEPT_PLACE_BYTES;
+    // The draft's run is placed as the fresh identity, the table's figure,
+    // and recorded with a piece of the request's own run as the record's
+    // `from`, at the bytes the request spells it in.
+    let record = spelled::record(&spelled::run(&d, 1, 3));
+    assert!(record < CORRESPONDENCE_RECORD_BYTES, "{record}");
+    let staged = SHOT_BYTES + draft_addr + (PLACED_RUN_BYTES + record) + (REINSERTED_UNIT_BYTES + 3) + (REWINDOWED_DRAFT_BYTES + draft_addr) + KEPT_PLACE_BYTES;
     assert_eq!(
         *cost,
         json!({
@@ -1033,9 +1087,10 @@ fn publish_cost_answers_the_units_the_publication_then_stages() {
     let draft_addr = stored_tumbler_bytes(&skep_core::codec::wire_address(&d).expect("an address").tumbler().clone());
     assert_eq!(
         cost["staged_bytes"].as_u64(),
-        Some(SHOT_BYTES + draft_addr + (PLACED_RUN_BYTES + CORRESPONDENCE_RECORD_BYTES) + 3 * REINSERTED_UNIT_BYTES + (3 + 2 + 2)),
-        "a unit at the table's figure and its own bytes: {v}"
+        Some(SHOT_BYTES + draft_addr + (PLACED_RUN_BYTES + spelled::record(&spelled::run(&d, 1, 6))) + 3 * REINSERTED_UNIT_BYTES + (3 + 2 + 2)),
+        "a unit at the table's figure and its own bytes — three, two and two: {v}"
     );
+    assert!(spelled::record(&spelled::run(&d, 1, 6)) < CORRESPONDENCE_RECORD_BYTES, "the record's `from` a piece of the request's own run");
     let member = shot(port, &signed, &e, None, Some(&d), &runs);
     let delivered = op(port, None, &format!(r#"{{"op":"retrieve_v","specs":[{{"doc":"{member}","span":{{"start":"1.1","width":"0.6"}}}}]}}"#));
     let items = expect_resp(&delivered, "delivery")["items"].as_array().expect("items").clone();
@@ -1104,9 +1159,18 @@ fn publish_cost_and_the_refusal_count_no_record_homed_in_a_draft_the_caller_may_
     // The claimant reads its draft: a piece a record, in the one place.
     let mine = priced(Some(&bare));
     assert_eq!(mine.iter().map(|answer| answer[2]).collect::<Vec<_>>(), [97, 97, 111], "the records the caller may read are its pieces: one, one and three, seven steps a piece");
-    assert_eq!(mine[2][4] - mine[1][4], 2 * skep_links::KEPT_PLACE_BYTES, "and a kept place's change a piece");
+    // Each stray is the request's own run, placed by reference, and each
+    // of its pieces a kept place's change around a piece of that run: the
+    // third's three pieces against the second's one.
+    let (one_record, three_records) = (spelled::run(&e, 4, 2), spelled::run(&e, 1, 3));
+    assert_eq!(
+        mine[2][4] - mine[1][4],
+        (spelled::placed(&three_records) + 3 * spelled::stray_place(&three_records)) - (spelled::placed(&one_record) + spelled::stray_place(&one_record)),
+        "and a kept place's change a piece"
+    );
+    assert!(spelled::stray_place(&three_records) < skep_links::KEPT_PLACE_BYTES);
     // The refusal ahead of the lock: the other account's own publication,
-    // past the transaction budget on a hundred wide `links` entries over a
+    // past the transaction budget on seven hundred wide `links` entries over a
     // shot of 4,096 runs — the stray its first and its one placed run, then
     // one run a byte of a burst typed into a draft of its own.
     let create = format!(r#"{{"op":"create_new_document","account":"{their_account}"}}"#);
@@ -1114,7 +1178,7 @@ fn publish_cost_and_the_refusal_count_no_record_homed_in_a_draft_the_caller_may_
     expect_resp(&op(port, Some(&other), &format!(r#"{{"op":"insert","doc":"{their_draft}","at":{{"subspace":"1","ordinal":"1"}},"values":["{}"]}}"#, "x".repeat(4095))), "ack_addr");
     let burst: String = (1..=4095).map(|k| format!(",{}", run(&their_draft, &format!("{their_draft}.0.1.{k}"), 1))).collect();
     let wide = r#"{"home":"member","from":{"member":[{"ordinal":"1","width":"4096"}]},"to":{"addrs":[]},"ty":{"addrs":["1.1.0.1.0.1.0.3.13"]}}"#;
-    let links = format!(r#","links":[{}]}}"#, vec![wide; 100].join(","));
+    let links = format!(r#","links":[{}]}}"#, vec![wide; 700].join(","));
     let details: Vec<String> = strays
         .iter()
         .map(|(_, stray)| {
@@ -1135,7 +1199,10 @@ fn publish_cost_and_the_refusal_count_no_record_homed_in_a_draft_the_caller_may_
     // far past its end, which hold nothing. It may not read that draft, and
     // this refusal stands ahead of the store's own judgment of who owns it,
     // so no unit of either draft is counted: the detail is the same, byte
-    // for byte, whichever positions the run names.
+    // for byte, whichever positions the run names. The two runs spell their
+    // ordinals in as many bytes, a hundred being one as one is: the price
+    // reads the request's own numbers at the bytes the request spells them
+    // in, and tells nothing else apart.
     let naming = |first: u64| {
         let theirs = run(&d, &format!("{d}.0.1.{first}"), 3);
         let frame = format!(r#"{{"op":"publish","doc":"{their_home}","draft":"{their_draft}","also":["{d}"],"runs":[{theirs}{burst}]{links}"#);
@@ -1144,14 +1211,14 @@ fn publish_cost_and_the_refusal_count_no_record_homed_in_a_draft_the_caller_may_
         assert_eq!(rej["code"].as_str(), Some("publication_over_budget"), "{}", rej["detail"]);
         rej["detail"].as_str().expect("the bound passed, with its figures").to_string()
     };
-    let (held, missing) = (naming(1), naming(5_000));
+    let (held, missing) = (naming(1), naming(100));
     assert!(held.contains("bytes would be staged against the transaction budget"), "premise: the bytes speak: {held}");
     assert_eq!(held, missing, "a draft it may not read moves no byte of the detail, whatever its positions hold");
     // NO STORED TYPE EITHER. The claimant's private draft takes two links
     // of its own, their type slots one span and three, and the address
     // past them holds no link. A `publish` past the transaction budget —
-    // 128 runs placed by reference, under 3,200 `links` entries whose
-    // `from` names the member's 128 positions — names one of the three in
+    // 1,024 runs placed by reference, under 3,200 `links` entries whose
+    // `from` names the member's 1,024 positions — names one of the three in
     // `originals` with a rest, whose fresh mark is priced at the
     // original's stored type, read off the link. Neither the other account
     // nor the principal seated at no account may read that draft, and this
@@ -1166,8 +1233,8 @@ fn publish_cost_and_the_refusal_count_no_record_homed_in_a_draft_the_caller_may_
     };
     let (one_span, three_spans) = (link_typed(1), link_typed(3));
     let olds = [next_link_address(&three_spans), one_span, three_spans];
-    let by_reference = (1..=128).map(|k| run(CLAIMANT_DOC1, &format!("{CLAIMANT_DOC1}.0.1.{k}"), 1)).collect::<Vec<_>>().join(",");
-    let entry = r#"{"home":"member","from":{"member":[{"ordinal":"1","width":"128"}]},"to":{"addrs":[]},"ty":{"addrs":["1.1.0.1.0.1.0.3.13"]}}"#;
+    let by_reference = (1..=1_024).map(|k| run(CLAIMANT_DOC1, &format!("{CLAIMANT_DOC1}.0.1.{k}"), 1)).collect::<Vec<_>>().join(",");
+    let entry = r#"{"home":"member","from":{"member":[{"ordinal":"1","width":"1024"}]},"to":{"addrs":[]},"ty":{"addrs":["1.1.0.1.0.1.0.3.13"]}}"#;
     let many = vec![entry; 3200].join(",");
     let ending = |token: &str, old: &str| {
         let frame = format!(r#"{{"op":"publish","doc":"{their_home}","runs":[{by_reference}],"originals":[{{"old":"{old}","rest":[{{"start":"{d}.0.1.1","width":"1"}}]}}],"links":[{many}]}}"#);
@@ -1419,17 +1486,25 @@ fn publish_cost_prices_a_change_by_its_runs_and_a_member_end_counts_the_changes_
 
     // THE PRICE: the change's, by the table; the whole form's a run's bytes
     // more for every run of the base, less the one stretch entry.
-    let fixed = |draft: &str| SHOT_BYTES + stored_tumbler(&first) + stored_tumbler(draft) + CORRESPONDENCE_RECORD_BYTES + REINSERTED_UNIT_BYTES + 1;
+    // The draft's one word is placed as the fresh identity, the table's
+    // figure, and recorded with the request's own run as its record's
+    // `from`.
+    let fixed = |draft: &str| SHOT_BYTES + stored_tumbler(&first) + stored_tumbler(draft) + spelled::record(&spelled::run(draft, 1, 1)) + REINSERTED_UNIT_BYTES + 1;
+    assert!(fixed(&by_change_draft) < SHOT_BYTES + stored_tumbler(&first) + stored_tumbler(&by_change_draft) + CORRESPONDENCE_RECORD_BYTES + REINSERTED_UNIT_BYTES + 1);
     let deposit = change_price - fixed(&by_change_draft) - PLACED_RUN_BYTES - STRETCH_BYTES;
     assert!(deposit > 0 && deposit < 4_096, "what is left is the one link's copy: {deposit}");
     // The whole form is priced once the change has landed, so its base is
     // no longer the head and its member is minted the base's daughter: an
-    // address one component longer, twelve bytes in its mint and twelve in
-    // its placing record.
+    // address one component longer, a byte in its mint and a byte in its
+    // placing record.
     let daughter_bytes = 2 * (stored_tumbler(&daughter) - stored_tumbler(&member));
-    assert_eq!(daughter_bytes, 24);
-    assert_eq!(whole_price, fixed(&whole_draft) + (count + 1) * PLACED_RUN_BYTES + deposit + daughter_bytes, "the whole form: every run of the arrangement, and the daughter's longer address");
-    assert_eq!(whole_price - change_price, count * PLACED_RUN_BYTES - STRETCH_BYTES + daughter_bytes);
+    assert_eq!(daughter_bytes, 2);
+    // The base's runs ride the whole form by reference, each at the bytes
+    // the request spells it in.
+    let by_reference: u64 = (1..=count).map(|k| spelled::placed(&spelled::run(&e, 2 * k, 1))).sum();
+    assert!(by_reference > count * 10 && by_reference < count * PLACED_RUN_BYTES, "ten to twelve bytes a run of the base: {by_reference}");
+    assert_eq!(whole_price, fixed(&whole_draft) + PLACED_RUN_BYTES + by_reference + deposit + daughter_bytes, "the whole form: every run of the arrangement, and the daughter's longer address");
+    assert_eq!(whole_price - change_price, by_reference - STRETCH_BYTES + daughter_bytes);
     // THE JOURNAL follows the change: the two commits differ by the base's
     // runs, a run's bytes each, and the change's commit journals no more
     // than its price and, beside it, its marker and its attestation — under
@@ -1442,7 +1517,10 @@ fn publish_cost_prices_a_change_by_its_runs_and_a_member_end_counts_the_changes_
     println!("a one-word change into {count} runs: priced {change_price} B, journaled {change_journaled} B; the whole form priced {whole_price} B, journaled {whole_journaled} B");
     assert!(change_journaled < 16 * 1024, "the change's commit, not the document's: {change_journaled}");
     let more = whole_journaled - change_journaled;
-    assert!(more >= (count - 1) * PLACED_RUN_BYTES && more <= (count + 1) * PLACED_RUN_BYTES, "the whole form journals a run's bytes for every run of the document: {more}");
+    assert!(
+        more + PLACED_RUN_BYTES >= by_reference && more <= by_reference + PLACED_RUN_BYTES,
+        "the whole form journals a run's bytes for every run of the document: {more} against {by_reference}"
+    );
     sd.shutdown();
 }
 

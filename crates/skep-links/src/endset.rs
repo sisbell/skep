@@ -19,6 +19,7 @@ use std::sync::Arc;
 
 use serde::ser::SerializeSeq;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use skep_address::decode::one_by_one;
 use skep_address::{subtree_of, Address, Span, SpanSet, Tumbler};
 
 /// Writes a shared block as the sequence it holds: its length, then each
@@ -45,16 +46,22 @@ where
 /// Reads an endset's spans into a block of exactly their length.
 ///
 /// The decode's own door to [`held`], so a decoded endset holds what a built
-/// one does: one block for its spans, and none where it has no span.
+/// one does: one block for its spans, and none where it has no span. The
+/// spans are read one at a time (`skep_address::decode::one_by_one`), each
+/// through M1's own door, with room reserved from the count the bytes
+/// declare for a few spans and no further: a count the body does not carry
+/// runs out of input and is refused, having asked the heap for that
+/// constant and the spans that arrived.
 ///
 /// # Errors
 ///
-/// Answers the deserializer's refusal of a sequence of spans.
+/// Answers the deserializer's refusal of a sequence of spans, including
+/// where the input runs out before the count its bytes declare.
 fn held_spans<'de, D>(deserializer: D) -> Result<Arc<[Span]>, D::Error>
 where
     D: Deserializer<'de>,
 {
-    Vec::<Span>::deserialize(deserializer).map(held)
+    one_by_one::<D, Span>(deserializer).map(held)
 }
 
 /// Returns `spans` held in one block of exactly their length.
@@ -433,10 +440,13 @@ pub struct Link {
 /// The deserialization shadow: the one `slots` field.
 ///
 /// Its shape is the one the derived `Serialize` writes: a sequence of
-/// endsets, read here as the sequence it is and moved into the link's own
-/// block by [`Link::new`].
+/// endsets, read here as the sequence it is — one endset at a time
+/// (`skep_address::decode::one_by_one`), room reserved from the count the
+/// bytes declare for a few endsets and no further — and moved into the
+/// link's own block by [`Link::new`].
 #[derive(Deserialize)]
 struct LinkShadow {
+    #[serde(deserialize_with = "one_by_one")]
     slots: Vec<Endset>,
 }
 

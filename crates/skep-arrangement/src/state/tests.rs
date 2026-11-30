@@ -6,6 +6,23 @@ use crate::run_list::{Runs, Splice};
 use crate::testutil::{a, ca, doc1, doc2, la, n, nth_doc, pca, pdoc, run, vca, vdoc};
 use crate::vspace::VPos;
 
+/// A count as the slice and its records write one outside an address: a
+/// natural in M1's written form (`skep_address::written`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Written(#[serde(with = "skep_address::written::natural")] Nat);
+
+/// `x`, as a count is written.
+fn w(x: u32) -> Written {
+    Written(n(x))
+}
+
+/// A map of counts as the slice writes one: each count in M1's written
+/// form.
+#[derive(Serialize)]
+struct WrittenCounts<'m>(
+    #[serde(serialize_with = "skep_address::written::natural_values::serialize")] &'m im::OrdMap<Address, Nat>,
+);
+
 /// What `s` records in R, whole and owned: each document's appended spans
 /// and its named list's runs. Two states' relations are compared by it,
 /// whatever each numbers an origin.
@@ -33,12 +50,12 @@ fn place(s: &M5State, doc: &Address, at: u32, runs: Vec<Run>) -> M5State {
 /// the first `kept` of them.
 fn maps_after_r(s: &M5State, kept: usize) -> Vec<u8> {
     let maps = [
-        bincode::serialize(&s.birth_extents),
+        bincode::serialize(&WrittenCounts(&s.birth_extents)),
         bincode::serialize(&s.shot_terms),
         bincode::serialize(&s.fork_sources),
         bincode::serialize(&s.arranged_at),
         bincode::serialize(&s.draft_bases),
-        bincode::serialize(&s.source_copied),
+        bincode::serialize(&WrittenCounts(&s.source_copied)),
     ];
     maps.into_iter().take(kept).flat_map(|map| map.expect("a map serializes")).collect()
 }
@@ -66,12 +83,12 @@ fn assert_field_order(s: &M5State, bytes: &[u8], said: &str) {
     let fields = bincode::serialize(&(
         Arranged(s),
         s.provenance.in_whole(&s.origins),
-        &s.birth_extents,
+        WrittenCounts(&s.birth_extents),
         &s.shot_terms,
         &s.fork_sources,
         &s.arranged_at,
         &s.draft_bases,
-        &s.source_copied,
+        WrittenCounts(&s.source_copied),
     ))
     .expect("the fields serialize");
     assert_eq!(bincode::serialize(&s.as_run_sequences()).expect("the run-sequence form serializes"), fields, "{said}");
@@ -661,10 +678,10 @@ fn shot_place_builds_the_member_from_its_base_and_notes_the_terms() {
             5u32,
             vdoc(),
             &runs,
-            n(5),
-            Some(n(2)),
+            w(5),
+            Some(w(2)),
             Some(doc1()),
-            Vec::<(Nat, Nat, Nat)>::new(),
+            Vec::<(Written, Written, Written)>::new(),
             0u64,
             None::<Address>
         ))
@@ -692,10 +709,10 @@ fn shot_place_builds_the_member_from_its_base_and_notes_the_terms() {
             5u32,
             vdoc(),
             vec![run(&pca(1), 2)],
-            n(2),
-            Some(n(4)),
+            w(2),
+            Some(w(4)),
             Some(doc1()),
-            vec![(n(2), n(1), n(2))],
+            vec![(w(2), w(1), w(2))],
             1u64,
             None::<Address>
         ))
@@ -1011,7 +1028,7 @@ fn the_slice_decodes_or_refuses_whatever_count_its_bytes_declare() {
 }
 
 /// A run as the slice writes it: its start, then its width.
-type RawRun = (Tumbler, Nat);
+type RawRun = (Tumbler, Written);
 
 /// A document's arrangement as the run-sequence form writes it: content,
 /// then links.
@@ -1037,12 +1054,12 @@ type RawRoot = Option<u64>;
 ///
 /// Its sides, its head, the head's extent as read at the compose, then the
 /// position it was put at.
-type RawMarker = (Vec<Tumbler>, Tumbler, Nat, u64);
+type RawMarker = (Vec<Tumbler>, Tumbler, Written, u64);
 
 /// A draft base as the slice writes it.
 ///
 /// Its base, extent and source, then its marker and its stamps.
-type RawDraftBase = (Tumbler, Nat, Tumbler, Option<RawMarker>, Vec<RawMarker>);
+type RawDraftBase = (Tumbler, Written, Tumbler, Option<RawMarker>, Vec<RawMarker>);
 
 /// The slice's bytes down to each entry's fields, against a plain twin, in
 /// both its forms.
@@ -1075,12 +1092,12 @@ type RawDraftBase = (Tumbler, Nat, Tumbler, Option<RawMarker>, Vec<RawMarker>);
 #[test]
 fn the_slice_serializes_as_its_origins_its_node_table_and_nine_maps_down_to_each_entry_s_fields() {
     let tumbler = |address: Address| address.tumbler().clone();
-    let raw_run = |start: Address, width: u32| -> RawRun { (tumbler(start), n(width)) };
+    let raw_run = |start: Address, width: u32| -> RawRun { (tumbler(start), w(width)) };
     let extent = |start: Address, reach: Address| {
         Span::from_endpoints(tumbler(start), reach.tumbler()).expect("a run's I-extent is a span")
     };
     let raw_marker = |sides: Vec<Address>, head: Address, copied: u32, at: u64| -> RawMarker {
-        (sides.into_iter().map(tumbler).collect(), tumbler(head), n(copied), at)
+        (sides.into_iter().map(tumbler).collect(), tumbler(head), w(copied), at)
     };
     // The lists, each a leaf: doc1's content, which its snapshot doc2 and
     // doc2's named list share; doc1's link; the shot's member — its two
@@ -1124,12 +1141,12 @@ fn the_slice_serializes_as_its_origins_its_node_table_and_nine_maps_down_to_each
     let recorded: Vec<(Tumbler, RawRecorded)> = vec![(tumbler(doc1()), (vec![(in_doc1, 1, 3), (in_version, 1, 1)], vec![]))];
     let named_roots: Vec<(Tumbler, RawRoot)> = vec![(tumbler(doc2()), Some(0))];
     let named_runs: Vec<(Tumbler, Vec<RawRun>)> = vec![(tumbler(doc2()), doc1_content())];
-    let birth_extents: Vec<(Tumbler, Nat)> =
-        vec![(tumbler(vdoc()), n(5)), (tumbler(pca_member()), n(1))];
-    type RawTerms = (Nat, Option<Nat>, Option<Tumbler>, Vec<(Nat, Nat, Nat)>, u64);
+    let birth_extents: Vec<(Tumbler, Written)> =
+        vec![(tumbler(vdoc()), w(5)), (tumbler(pca_member()), w(1))];
+    type RawTerms = (Written, Option<Written>, Option<Tumbler>, Vec<(Written, Written, Written)>, u64);
     let shot_terms: Vec<(Tumbler, RawTerms)> = vec![
-        (tumbler(vdoc()), (n(2), Some(n(1)), Some(tumbler(doc1())), vec![], 0)),
-        (tumbler(pca_member()), (n(1), None, None, vec![], 0)),
+        (tumbler(vdoc()), (w(2), Some(w(1)), Some(tumbler(doc1())), vec![], 0)),
+        (tumbler(pca_member()), (w(1), None, None, vec![], 0)),
     ];
     let fork_sources: Vec<(Tumbler, Tumbler)> = vec![(tumbler(doc2()), tumbler(doc1()))];
     let arranged_at: Vec<(Tumbler, u64)> = vec![
@@ -1144,7 +1161,7 @@ fn the_slice_serializes_as_its_origins_its_node_table_and_nine_maps_down_to_each
             tumbler(doc2()),
             (
                 tumbler(doc1()),
-                n(4),
+                w(4),
                 tumbler(doc1()),
                 Some(first()),
                 vec![first(), raw_marker(vec![vdoc(), pca_member()], doc1(), 4, 11)],
@@ -1152,10 +1169,10 @@ fn the_slice_serializes_as_its_origins_its_node_table_and_nine_maps_down_to_each
         ),
         (
             tumbler(alternative()),
-            (tumbler(vdoc()), n(2), tumbler(vdoc()), None, vec![raw_marker(vec![], vdoc(), 2, 15)]),
+            (tumbler(vdoc()), w(2), tumbler(vdoc()), None, vec![raw_marker(vec![], vdoc(), 2, 15)]),
         ),
     ];
-    let source_copied: Vec<(Tumbler, Nat)> = vec![(tumbler(doc2()), n(4))];
+    let source_copied: Vec<(Tumbler, Written)> = vec![(tumbler(doc2()), w(4))];
     let maps = (&birth_extents, &shot_terms, &fork_sources, &arranged_at, &draft_bases, &source_copied);
     let twin = bincode::serialize(&(origins, nodes, rooted, (recorded, named_roots), maps)).expect("the twin encodes");
     let state = every_field_held();
@@ -1661,7 +1678,7 @@ fn the_draft_bases_ride_the_checkpoint_seventh_and_replay_re_derives_them() {
     let rec = M5Rec::DraftBase { draft: doc2(), base: doc1(), extent: n(3), source: doc1(), merge: None };
     assert_eq!(
         bincode::serialize(&rec).expect("encodes"),
-        bincode::serialize(&(6u32, doc2(), doc1(), n(3), doc1(), None::<Merge>)).expect("encodes"),
+        bincode::serialize(&(6u32, doc2(), doc1(), w(3), doc1(), None::<Merge>)).expect("encodes"),
         "`DraftBase` is index 6, then its five fields in order"
     );
     let marked = M5Rec::DraftBase {
@@ -1673,19 +1690,19 @@ fn the_draft_bases_ride_the_checkpoint_seventh_and_replay_re_derives_them() {
     };
     assert_eq!(
         bincode::serialize(&marked).expect("encodes"),
-        bincode::serialize(&(6u32, doc2(), doc1(), n(3), doc1(), Some((vec![vdoc()], doc1(), n(3)))))
+        bincode::serialize(&(6u32, doc2(), doc1(), w(3), doc1(), Some((vec![vdoc()], doc1(), w(3)))))
             .expect("encodes"),
         "the marker's content: its sides, its head and the head's extent, in order, with no position"
     );
     // An entry written before the marker — three fields — or before the
     // stamps — four — no longer decodes: the entry carries no default for
     // either (the owner's accepted cost, a development board regenerating).
-    let old_entry: Vec<u8> = bincode::serialize(&(doc1(), n(3), doc1())).expect("encodes");
+    let old_entry: Vec<u8> = bincode::serialize(&(doc1(), w(3), doc1())).expect("encodes");
     assert!(
         bincode::deserialize::<DraftBase>(&old_entry).is_err(),
         "an entry without the marker must fail to decode, never read as unmarked"
     );
-    let unstamped: Vec<u8> = bincode::serialize(&(doc1(), n(3), doc1(), None::<Marker>)).expect("encodes");
+    let unstamped: Vec<u8> = bincode::serialize(&(doc1(), w(3), doc1(), None::<Marker>)).expect("encodes");
     assert!(
         bincode::deserialize::<DraftBase>(&unstamped).is_err(),
         "an entry without the stamps must fail to decode, never read as stamping nothing"
@@ -1945,7 +1962,7 @@ fn the_stamps_keep_every_marker_stamped_and_the_restore_installs_one_as_carried(
     // The record's index and its fields, in order.
     assert_eq!(
         bincode::serialize(&restore).expect("encodes"),
-        bincode::serialize(&(7u32, doc2(), pdoc(), n(2), pdoc(), (vec![vca(1)], pdoc(), n(2), Seq(8)))).expect("encodes"),
+        bincode::serialize(&(7u32, doc2(), pdoc(), w(2), pdoc(), (vec![vca(1)], pdoc(), w(2), Seq(8)))).expect("encodes"),
         "`MarkerRestore` is index 7, then its five fields, the marker whole with its position"
     );
 }
@@ -2188,18 +2205,15 @@ fn every_list(s: &M5State) -> Vec<&RunList> {
 /// How many nodes the slice's checkpoint form writes: the node table's
 /// count, which follows the origins that lead its bytes.
 fn table_nodes(bytes: &[u8]) -> usize {
-    let word = |at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().expect("eight bytes")) as usize;
-    // The origins: their count, then each a count of components and each
-    // component a count of digits, four bytes a digit.
-    let mut at = 8;
-    for _ in 0..word(0) {
-        let components = word(at);
-        at += 8;
-        for _ in 0..components {
-            at += 8 + 4 * word(at);
-        }
+    use bincode::Options;
+    let options = bincode::DefaultOptions::new().with_fixint_encoding().allow_trailing_bytes();
+    let mut body = bincode::Deserializer::from_slice(bytes, options);
+    // The origins: their count, then each as M1 writes a component
+    // sequence.
+    for _ in 0..u64::deserialize(&mut body).expect("the origins' count") {
+        Tumbler::deserialize(&mut body).expect("an origin's components");
     }
-    word(at)
+    u64::deserialize(&mut body).expect("the node table's count") as usize
 }
 
 /// A draft of `runs` runs, then `versions` rounds of one change and a
@@ -2232,11 +2246,17 @@ fn the_checkpoint_form_writes_each_node_the_slices_lists_share_once() {
     let bytes = bincode::serialize(&state).expect("the slice serializes");
     assert_eq!(table_nodes(&bytes), distinct, "the table holds each node the lists hold, once");
     // The lists' own bytes in each form. Written whole, a list is a count
-    // and 104 bytes a run of these lists; in the checkpoint form it is a
-    // root — one byte for the empty list, nine for any other — and its
-    // nodes' share of the table, a place 24 bytes where the run it stands
-    // for is 104.
-    let whole: usize = lists.iter().map(|list| 8 + 104 * list.run_count()).sum();
+    // and each run as M1 writes its address and its width, ten to twelve
+    // bytes a run of these lists; in the checkpoint form it is a root — one
+    // byte for the empty list, nine for any other — and its nodes' share of
+    // the table, a place 24 bytes, twice the run it stands for. What the
+    // table saves is what the lists share: twenty-one of them are one
+    // list's nodes and ten paths.
+    let written_whole = |list: &RunList| -> usize {
+        let runs = list.iter(&state.origins).map(|run| bincode::serialized_size(&run.to_run()).expect("a run's size") as usize);
+        8 + runs.sum::<usize>()
+    };
+    let whole: usize = lists.iter().map(|list| written_whole(list)).sum();
     let table = {
         let mut table = Writer::new();
         for list in &lists {
@@ -2244,9 +2264,11 @@ fn the_checkpoint_form_writes_each_node_the_slices_lists_share_once() {
         }
         bincode::serialize(&table).expect("the table encodes").len()
     };
-    let one_list = 8 + (1usize << 16) * 104;
-    assert!(whole > 21 * one_list, "the lists written whole: {whole} bytes");
-    assert!(table < one_list / 4, "the table: {table} bytes against one list's {one_list} written whole");
+    let one_list = written_whole(state.content_list(&doc1()));
+    assert!((10 << 16..=12 << 16).contains(&one_list), "one list written whole: {one_list} bytes, ten to twelve a run");
+    assert!(whole > 20 * one_list, "the lists written whole: {whole} bytes");
+    assert!(table < 3 * one_list, "the table: {table} bytes against one list's {one_list} written whole");
+    assert!(table < whole / 5, "the table: {table} bytes against the lists' {whole} written whole");
     eprintln!("slice: 21 lists of 65,536 runs and one of 300: a table of {distinct} nodes in {table} bytes, {whole} bytes written whole");
     // Decoded: equal, and sharing as written — across the document, its
     // versions and the lists R names.
@@ -2774,7 +2796,8 @@ fn the_checkpoint_form_is_the_origins_once_each_leaf_its_places_and_each_span_it
     let origins: Vec<Tumbler> = state.origins.listed().into_iter().map(|origin| Tumbler::new(origin).expect("nonempty")).collect();
     let section = bincode::serialize(&origins).expect("the origins encode");
     assert_eq!(bytes[..section.len()], section[..], "the slice leads with its origins, each once, in the order minted");
-    assert_eq!(section.len(), 8 + origins.iter().map(|origin| 8 + origin.iter().map(|part| if *part == n(0) { 8 } else { 12 }).sum::<usize>()).sum::<usize>());
+    let written = |origin: &Tumbler| skep_address::written::sequence_len(origin.iter()) as usize;
+    assert_eq!(section.len(), 8 + origins.iter().map(written).sum::<usize>(), "a count, then each origin at its written length");
     // The table.
     let lists = every_list(&state);
     let [place_leaves, places, whole_leaves, whole_runs, whole_run_bytes, inner, children] = RunList::held_among(&lists);
@@ -2792,8 +2815,8 @@ fn the_checkpoint_form_is_the_origins_once_each_leaf_its_places_and_each_span_it
     let maps = maps_after_r(&state, 6).len();
     assert_eq!(bytes.len(), section.len() + table + roots + appended + named + maps, "the slice's bytes are those and no other");
     assert!(listed.appended.iter().map(|(doc, _)| whole_spans(doc)).sum::<usize>() == 2, "the premise: two spans held whole");
-    // The same lists and spans written whole: 104 bytes a run of seven
-    // components, each list in full, and 168 a span.
+    // The same lists and spans written whole: each run and each span as M1
+    // writes its addresses, every list in full.
     let by_runs = size(&|| bincode::serialize(&state.as_run_sequences()).expect("the form serializes"));
     eprintln!(
         "slice: {} origins in {} B; {} nodes, {places} places and {whole_runs} whole runs in {table} B; {} spans in {appended} B; the slice {} B, its rendering by run sequences {by_runs} B",
@@ -3131,4 +3154,109 @@ fn two_slices_are_compared_without_reading_what_both_hold() {
     let read = spans_read() - before;
     assert!((2 * 71..=2 * (71 + short as u64)).contains(&read), "the one document's seventy-one spans, from each side, and the short documents': {read}");
     assert!(recorded(&state).appended.iter().map(|(_, spans)| spans.len()).sum::<usize>() > 300, "the premise: the other documents hold hundreds");
+}
+
+/// No record writes a number in any form but M1's.
+///
+/// Each of the nine variants, built with a different natural past a machine
+/// word in every numeric field it has, is exactly its variant's index, the
+/// codec's own counts, tags and positions, each address's written length
+/// and each natural's (`skep_address::written`): a field left on another
+/// form — a count of digits and then the digits — moves the sum. And each
+/// reads back the record it was.
+#[test]
+fn every_record_writes_each_natural_at_its_written_length() {
+    use skep_address::written::{natural_len, sequence_len};
+
+    // The codec's own widths: a variant's index, a sequence's count, an
+    // option's tag, and a position or a depth.
+    const INDEX: u64 = 4;
+    const COUNT: u64 = 8;
+    const TAG: u64 = 1;
+    const WORD: u64 = 8;
+
+    // Twenty naturals past a word, no two of one length: 2^64 + 1 is ten
+    // bytes written and each after it nine or ten more.
+    let v: Vec<Nat> = (1..=20u32).map(|k| (Nat::from(1u32) << (64 * k)) + n(k)).collect();
+    let nat = natural_len;
+    let adr = |a: &Address| sequence_len(a.tumbler().iter());
+    let wide = |width: &Nat| Run::new(ca(1), width.clone()).expect("a run of a width past a word");
+    let run = |width: &Nat| adr(&ca(1)) + nat(width);
+    let (doc, other) = (doc1(), doc2());
+
+    let records: Vec<(&str, M5Rec, u64)> = vec![
+        (
+            "a placement",
+            M5Rec::ContentPlace { doc: doc.clone(), at: v[0].clone(), runs: vec![wide(&v[1])] },
+            INDEX + adr(&doc) + nat(&v[0]) + COUNT + run(&v[1]),
+        ),
+        (
+            "a removal",
+            M5Rec::ContentRemove { doc: doc.clone(), from: v[2].clone(), width: v[3].clone() },
+            INDEX + adr(&doc) + nat(&v[2]) + nat(&v[3]),
+        ),
+        (
+            "a reorder",
+            M5Rec::ContentReorder { doc: doc.clone(), cut_ordinals: vec![v[4].clone(), v[5].clone(), v[6].clone()] },
+            INDEX + adr(&doc) + COUNT + nat(&v[4]) + nat(&v[5]) + nat(&v[6]),
+        ),
+        ("a link's seat", M5Rec::LinkSeat { doc: doc.clone(), link: la(1) }, INDEX + adr(&doc) + adr(&la(1))),
+        ("a version", M5Rec::VersionSnapshot { source: doc.clone(), new: other.clone() }, INDEX + adr(&doc) + adr(&other)),
+        (
+            "a shot",
+            M5Rec::ShotPlace {
+                doc: doc.clone(),
+                runs: vec![wide(&v[7])],
+                terms: ShotTerms {
+                    placed: v[8].clone(),
+                    base_extent: Some(v[9].clone()),
+                    base: Some(other.clone()),
+                    stretches: vec![Stretch { start: v[10].clone(), width: v[11].clone(), placed: v[12].clone() }],
+                    chain_depth: 3,
+                },
+                draft: Some(other.clone()),
+            },
+            INDEX
+                + adr(&doc)
+                + (COUNT + run(&v[7]))
+                + (nat(&v[8]) + (TAG + nat(&v[9])) + (TAG + adr(&other)) + (COUNT + nat(&v[10]) + nat(&v[11]) + nat(&v[12])) + WORD)
+                + (TAG + adr(&other)),
+        ),
+        (
+            "a draft's base",
+            M5Rec::DraftBase {
+                draft: other.clone(),
+                base: doc.clone(),
+                extent: v[13].clone(),
+                source: doc.clone(),
+                merge: Some(Merge { sides: vec![doc.clone()], head: other.clone(), head_copied: v[14].clone() }),
+            },
+            INDEX + adr(&other) + adr(&doc) + nat(&v[13]) + adr(&doc) + (TAG + COUNT + adr(&doc) + adr(&other) + nat(&v[14])),
+        ),
+        (
+            "a marker's restore",
+            M5Rec::MarkerRestore {
+                draft: other.clone(),
+                base: doc.clone(),
+                extent: v[15].clone(),
+                source: doc.clone(),
+                marker: Marker { sides: vec![doc.clone()], head: other.clone(), head_copied: v[16].clone(), at: Seq(9) },
+            },
+            INDEX + adr(&other) + adr(&doc) + nat(&v[15]) + adr(&doc) + (COUNT + adr(&doc) + adr(&other) + nat(&v[16]) + WORD),
+        ),
+        (
+            "an edit",
+            M5Rec::ContentEdit {
+                doc: doc.clone(),
+                changes: vec![Splice { at: v[17].clone(), width: v[18].clone(), runs: vec![wide(&v[19])] }],
+            },
+            INDEX + adr(&doc) + COUNT + (nat(&v[17]) + nat(&v[18]) + COUNT + run(&v[19])),
+        ),
+    ];
+    assert_eq!(records.len(), 9, "every variant of the record");
+    for (what, record, by_field) in records {
+        let bytes = bincode::serialize(&record).expect("a record encodes");
+        assert_eq!(bytes.len() as u64, by_field, "{what}: the record is its fields, each number at its written length");
+        assert_eq!(bincode::deserialize::<M5Rec>(&bytes).expect("a record decodes"), record, "{what}: read back");
+    }
 }

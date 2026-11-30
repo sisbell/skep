@@ -188,47 +188,63 @@ fn the_placement_budget_stays_inside_the_transaction_budget() {
     // transaction M2 could accept: a cap above the journal's own ceiling
     // would be no cap at all, since the work would be done and then refused
     // downstream, which is the cost the cap exists to refuse. The card's
-    // scope is measured too: every further component lengthens each run, so
-    // a full placement still fits at eighty components and no longer at
-    // ninety — the card's "about eighty-five", held to the real encoding.
-    const SAMPLE: usize = 64;
-    // The encoded bytes per run of a placement of SAMPLE content runs whose
-    // starts are `depth` components long — node, account, a document field
-    // of `depth − 7` components (a member nested `depth − 8` deep), then the
-    // element's subspace and ordinal — none I-adjacent to the next.
-    let per_run = |depth: usize| -> u64 {
-        let runs: Vec<Run> = (1..=SAMPLE as u32)
-            .map(|k| {
-                let mut comps = vec![1, 0, 1, 0];
-                comps.resize(depth - 3, 1);
-                comps.extend([0, 1, 2 * k]);
-                run(&a(&comps), 1)
-            })
-            .collect();
-        let rec = M5Rec::ContentPlace {
-            doc: doc1(),
-            at: n(1),
-            runs,
+    // scope is measured too. A run journals as its start and its width in
+    // M1's written form of a number, so every further component lengthens
+    // each run by a byte and every seven bits a component holds past its
+    // first seven by a byte more: with every component under 128 a full
+    // placement still fits at a thousand and twenty components and no
+    // longer at a thousand and twenty-one, and at the deepest address a
+    // frame spells, 256 components, it fits while each component takes
+    // four bytes and no longer where each takes five.
+    const SAMPLE: u32 = 32;
+    // The encoded bytes each run adds to a placement of content runs whose
+    // starts are `depth` components long, every component the address's
+    // shape leaves free of them `part` — node, account, a document field of
+    // `depth − 7` components (a member nested `depth − 8` deep), then the
+    // element's subspace and an ordinal: the three separators and the
+    // subspace numeral are a byte each whatever `part` is, and each ordinal
+    // is `part` and a little more, so none is I-adjacent to the next and
+    // all are as long as `part`.
+    let per_run = |depth: usize, part: u32| -> u64 {
+        let placement = |runs: u32| -> u64 {
+            let runs: Vec<Run> = (1..=runs)
+                .map(|k| {
+                    let mut comps = vec![part, 0, part, 0];
+                    comps.resize(depth - 3, part);
+                    comps.extend([0, 1, part + 2 * k]);
+                    run(&a(&comps), 1)
+                })
+                .collect();
+            let rec = M5Rec::ContentPlace { doc: doc1(), at: n(1), runs };
+            bincode::serialize(&rec).expect("the record encodes").len() as u64
         };
-        (bincode::serialize(&rec).expect("the record encodes").len() / SAMPLE) as u64
+        let each = (placement(SAMPLE) - placement(0)) / u64::from(SAMPLE);
+        assert_eq!(placement(SAMPLE) - placement(0), each * u64::from(SAMPLE), "every run of the sample is as long as the next");
+        each
     };
-    let full = |depth: usize| MAX_PLACED_RUNS as u64 * per_run(depth);
+    let full = |depth: usize, part: u32| MAX_PLACED_RUNS as u64 * per_run(depth, part);
     assert_eq!(
         ca(1).tumbler().len(),
         8,
         "the premise: the shallowest content address"
     );
+    assert_eq!(per_run(8, 1), 10, "a run at the shallowest content address: its start's count and eight components, and its width");
     assert!(
-        full(8) < skep_kernel::MAX_TXN_BYTES,
-        "a full placement encodes to ~{} bytes, past M2's {}",
-        full(8),
+        full(8, 1) < skep_kernel::MAX_TXN_BYTES / 100,
+        "a full placement encodes to ~{} bytes, two orders inside M2's {}",
+        full(8, 1),
         skep_kernel::MAX_TXN_BYTES
     );
-    assert!(
-        full(80) < skep_kernel::MAX_TXN_BYTES,
-        "eighty components still fit"
-    );
-    assert!(full(90) > skep_kernel::MAX_TXN_BYTES, "ninety no longer do");
+    // Every component under 128: the crossing lies past a thousand
+    // components, four times the 256 a frame spells.
+    assert!(full(256, 1) < skep_kernel::MAX_TXN_BYTES, "the deepest address a frame spells fits, each component a byte");
+    assert!(full(1_020, 1) < skep_kernel::MAX_TXN_BYTES, "a thousand and twenty components still fit");
+    assert!(full(1_021, 1) >= skep_kernel::MAX_TXN_BYTES, "a thousand and twenty-one no longer do");
+    // At 256 components, 252 of them free: the count, four of a byte each,
+    // the free ones at four bytes or at five, and the width.
+    assert_eq!((per_run(256, 1 << 21), per_run(256, 1 << 28)), (2 + 4 + 4 * 252 + 1, 2 + 4 + 5 * 252 + 1), "four bytes a component, and five");
+    assert!(full(256, 1 << 21) < skep_kernel::MAX_TXN_BYTES, "256 components of four bytes each still fit");
+    assert!(full(256, 1 << 28) > skep_kernel::MAX_TXN_BYTES, "256 components of five bytes each no longer do");
 }
 
 #[test]

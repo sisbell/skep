@@ -97,6 +97,16 @@ const NO_PUBLICATION_STATE: bool = false;
 /// follow this one, so there the field it lacks would read the next slice's
 /// bytes, which the world's leading format stamp exists to prevent.
 ///
+/// Each of the five is decoded one entry at a time, through M1's doors
+/// (`skep_address::decode`; `frontiers` through the door M1's written form
+/// of a natural has for a map's values, its counts written in that form):
+/// nothing is reserved from the count a collection's bytes declare, so a
+/// count the body does not carry — a crafted file, or a skew reading
+/// another field's bytes as this length — runs out of input and is refused,
+/// where a reservation sized by it would panic or abort the process. The
+/// bytes each collection writes are `im`'s own, a count and then its
+/// entries in order.
+///
 /// Equality is structural, and it is the meaning of the type: two slices are
 /// equal iff their three registries, the publication map and the position map
 /// hold the same entries. So a slice recovered from a checkpoint is comparable
@@ -142,6 +152,7 @@ pub struct M3State {
     /// [`M3State::entity_level`] then filters by tier.
     ///
     /// [`GHOST_POSITIONS`]: crate::GHOST_POSITIONS
+    #[serde(with = "skep_address::written::natural_values")]
     frontiers: im::OrdMap<NsKey, Nat>,
 
     /// The node registry.
@@ -159,6 +170,7 @@ pub struct M3State {
     /// an invariant this field carries: [`M3State::apply_m3`] states which
     /// they are, why the record door does not carry them, and what a violation
     /// costs on each of the three.
+    #[serde(deserialize_with = "skep_address::decode::member_by_member")]
     nodes: im::OrdSet<Address>,
 
     /// The principal registry Π: ownership prefix ↦ opaque id.
@@ -193,8 +205,9 @@ pub struct M3State {
     ///   O1a, since every seat `delegate` stages is account-tier exactly — and
     ///   the record's payload keeps its fields private ([`crate::Principal`]),
     ///   so no holder rewrites a decoded prefix past that door. But a seat can
-    ///   also arrive inside a whole [`M3State`], which decodes by bare derive
-    ///   because genesis's own seat is node-tier. So ω re-checks it as well —
+    ///   also arrive inside a whole [`M3State`], whose decode holds a seat to
+    ///   no tier because genesis's own seat is node-tier. So ω re-checks it
+    ///   as well —
     ///   the private walk `omega` filters by tier — ω being the one reader
     ///   whose answer to a below-tier entry would be a pass.
     /// * the seat–allocation coupling — an account-tier prefix is seated iff
@@ -218,6 +231,7 @@ pub struct M3State {
     /// private `omega` walk absorbs once, serving all four of its readers
     /// (the id, the seat, the whole entry, and the authorization predicate
     /// stated in terms of the id).
+    #[serde(deserialize_with = "skep_address::decode::entry_by_entry")]
     principals: im::OrdMap<Address, PrincipalId>,
 
     /// The publication map: the publication state of every registered document.
@@ -272,6 +286,7 @@ pub struct M3State {
     /// [`M3State::documents`], the walk the exception set's seed makes, yields
     /// them in address order. `nodes`, `principals` and `frontiers` pay that
     /// price for the same reason.
+    #[serde(deserialize_with = "skep_address::decode::entry_by_entry")]
     publication: im::OrdMap<Address, bool>,
 
     /// The position map: the commit position of every document, member and
@@ -311,6 +326,7 @@ pub struct M3State {
     /// to members and links. No cap, for the reason that map has none: the
     /// count is the docuverse's. An `OrdMap` so the checkpoint's bytes are a
     /// function of the contents, as every sibling is.
+    #[serde(deserialize_with = "skep_address::decode::entry_by_entry")]
     minted_at: im::OrdMap<Address, Seq>,
 }
 

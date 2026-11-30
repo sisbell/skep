@@ -145,9 +145,9 @@ const MAX_WIRE_LIST: usize = MAX_SLOT_SPANS;
 ///
 /// It is the store's own number for what one request places,
 /// [`MAX_PLACED_RUNS`], and that constant's card is this one's argument:
-/// what a placed run costs is a run held live and about a hundred bytes of
-/// the transaction, which the store's budget already prices at this count,
-/// an order inside M2's ceiling. [`MAX_WIRE_LIST`] argues another cost —
+/// what a placed run costs is a run held live and about ten bytes of the
+/// transaction, which the store's budget already prices at this count, two
+/// orders inside M2's ceiling. [`MAX_WIRE_LIST`] argues another cost —
 /// a span of a slot or of a query, which multiplies the links it meets —
 /// and its own card says that reading it onto a list of runs is a use that
 /// argument does not cover. Held to the list cap, a frame could place a
@@ -174,22 +174,25 @@ const MAX_WIRE_RUNS: usize = MAX_PLACED_RUNS;
 /// commands. That ratio, not the body size, is what this cap exists to
 /// bound.
 ///
-/// The number is M2's transaction budget divided by what one value costs
-/// inside it, at the worst case that holds. An `insert` of N atoms commits
-/// 2N + 1 records (a mint and a content write per atom, plus one placement),
-/// each content record carrying a multi-component address, so an atom's
-/// encoded share of the transaction runs to order three hundred bytes; a
-/// run of N single-byte values commits two records however long (one range
-/// mint and one stretch, about N + 300 bytes), so the per-byte case the cap
-/// is cut for stages a few hundred kilobytes under it. For small atoms
-/// the cap does not reach M2's ceiling: 2¹⁸ two-byte atoms are about 3.7 MB
-/// of request, inside the daemon's body cap, and stage about 75 MB past
-/// [`skep_kernel::MAX_TXN_BYTES`] (64 MiB) — there the refusal is M2's,
-/// after the staging, lifting with a smaller request. The cap stays
-/// denominated in values at this number — the point being *when* it is
-/// enforced for the request shapes it bounds: without it the refusal
-/// arrives from M2 after the codec has allocated and M5 has staged; with
-/// it, a frame that cannot commit is refused before either. Whether the
+/// The number is held against M2's transaction budget and what one value
+/// costs inside it, at the worst case that holds. An `insert` of N atoms
+/// commits 2N + 1 records (a mint and a content write per atom, plus one
+/// placement), each content record carrying a multi-component address, so
+/// an atom's encoded share of the transaction is about a hundred and
+/// twenty bytes and the atom's own; a run of N single-byte values commits
+/// two records however long (one range mint and one stretch, about N + 120
+/// bytes), so the per-byte case the cap is cut for stages a quarter of a
+/// megabyte under it. Small atoms stay inside M2's ceiling too: 2¹⁸
+/// two-byte atoms are about 3.7 MB of request, inside the daemon's body
+/// cap, and stage about 33 MB, half of [`skep_kernel::MAX_TXN_BYTES`]
+/// (64 MiB), and the body cap holds the atoms' own bytes to 8 MiB beside
+/// them. So at the shallowest content address a frame under the cap stages
+/// inside M2's budget whatever it holds; a deeper document's addresses
+/// lengthen every record, and there M2's refusal can still arrive after
+/// the staging, lifting with a smaller request. The cap stays denominated
+/// in values at this number — the point being *when* it is enforced for
+/// the request shapes it bounds: it is judged on the frame, before the
+/// codec has allocated and before M5 has staged a record. Whether the
 /// number moves is the configuration register's question.
 const MAX_INSERT_VALUES: usize = 1 << 18;
 
@@ -209,16 +212,17 @@ const MAX_INSERT_VALUES: usize = 1 << 18;
 /// **M2's transaction budget.** The values of every change are minted in one
 /// walk in the frame's order, a run of single-byte values running on across
 /// the changes: text of N bytes over any number of changes stages one range
-/// mint and one stretch, about N + 300 bytes, and one record of the
+/// mint and one stretch, about N + 120 bytes, and one record of the
 /// changes, which carries each change's position, its width and the one run
-/// its bytes were minted as — about 130 bytes a change at the shallowest
-/// content address, so at most half a megabyte at the list cap
+/// its bytes were minted as — about 25 bytes a change at the shallowest
+/// content address, so about a tenth of a megabyte at the list cap
 /// ([`MAX_WIRE_LIST`] changes). At the cap a frame of text therefore stages
-/// under a megabyte, as an insert's does. A frame of atoms stages a mint and
-/// a write an atom, order three hundred bytes each: 2¹⁸ two-byte atoms pass
-/// [`skep_kernel::MAX_TXN_BYTES`] (64 MiB), and there the refusal is M2's,
-/// after the staging, lifting with a smaller frame — exactly the insert's
-/// case, which this cap leaves where that one leaves it.
+/// under half a megabyte, as an insert's does. A frame of atoms stages a
+/// mint and a write an atom, about a hundred and twenty bytes and the
+/// atom's own: 2¹⁸ two-byte atoms stage about 33 MB, half of
+/// [`skep_kernel::MAX_TXN_BYTES`] (64 MiB) — exactly the insert's case,
+/// which this cap leaves where that one leaves it, M2's refusal arriving
+/// only where a deeper document's addresses lengthen every record.
 ///
 /// So the cap prices the mint, and the list cap prices the changes: neither
 /// multiplies the other past M2's budget, and a frame under both whose

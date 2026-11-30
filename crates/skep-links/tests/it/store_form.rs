@@ -1,9 +1,10 @@
 //! The store's form, held by count: what a link's slots and an endset's
 //! spans ask of the heap and keep, the bytes a link and a board's `links`
 //! section are written as, what a clone and a deposit ask, how many
-//! allocations hold a link's address and a type endset, and what the links
-//! map keeps live a link. Every figure here is a count — of blocks or bytes
-//! from the binary's allocator (`heap`), of written bytes under the
+//! allocations hold a link's address and a type endset, what the links
+//! map keeps live a link, and what a count the bytes do not carry costs the
+//! decode that refuses it. Every figure here is a count — of blocks or
+//! bytes from the binary's allocator (`heap`), of written bytes under the
 //! checkpoint's codec, of entries, or of the places a value stands; none is
 //! a time.
 
@@ -12,11 +13,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use bincode::Options;
 use skep_address::{Address, Span, Tumbler};
 use skep_kernel::Kernel;
-use skep_links::{enc, Endset, HasLinks, Link, LinkState, Pattern, SlotArg, View, FROM, TO, TYPE};
+use skep_links::{enc, Endset, HasLinks, Link, LinkRec, LinkState, Pattern, SlotArg, View, FROM, TO, TYPE};
 use tempfile::tempdir;
 
 use crate::common::*;
-use crate::heap::{blocks, freed_by_dropping, heap_bytes};
+use crate::heap::{blocks, freed_by_dropping, heap_bytes, requested};
 use crate::measure::{
     board_links, board_world, codec, deposit_record, digest, document_spans, documents_for, folded, journaled_at,
     links_section, passage_slots, write_board, Shape,
@@ -64,35 +65,30 @@ fn a_link_of_four() -> Link {
 
 /// The bytes [`a_link_of_three`] is written as under the checkpoint's codec.
 ///
-/// A line a count or a tumbler: the slot count; then each endset its span
-/// count and, indented, each span's start and its width, a tumbler being its
-/// component count and each component a digit count and its digits of four
-/// bytes. Every count is eight bytes, least byte first.
+/// A line a count or a span: the slot count; then each endset its span count
+/// and, indented, each span's start and its width. A slot count and a span
+/// count are the codec's, eight bytes, least byte first. A tumbler is M1's
+/// written form: the count of its components and then each component, every
+/// one a single byte here, as a number under 128 is written.
 const A_LINK_OF_THREE: &str = "\
     03 00 00 00 00 00 00 00 \
     00 00 00 00 00 00 00 00 \
     01 00 00 00 00 00 00 00 \
-        01 00 00 00 00 00 00 00  01 00 00 00 00 00 00 00  05 00 00 00 \
-        01 00 00 00 00 00 00 00  01 00 00 00 00 00 00 00  01 00 00 00 \
+        01 05  01 01 \
     02 00 00 00 00 00 00 00 \
-        01 00 00 00 00 00 00 00  01 00 00 00 00 00 00 00  07 00 00 00 \
-        01 00 00 00 00 00 00 00  01 00 00 00 00 00 00 00  02 00 00 00 \
-        01 00 00 00 00 00 00 00  01 00 00 00 00 00 00 00  09 00 00 00 \
-        01 00 00 00 00 00 00 00  01 00 00 00 00 00 00 00  03 00 00 00";
+        01 07  01 02 \
+        01 09  01 03";
 
 /// The bytes [`a_link_of_four`] is written as.
 const A_LINK_OF_FOUR: &str = "\
     04 00 00 00 00 00 00 00 \
     01 00 00 00 00 00 00 00 \
-        01 00 00 00 00 00 00 00  01 00 00 00 00 00 00 00  01 00 00 00 \
-        01 00 00 00 00 00 00 00  01 00 00 00 00 00 00 00  01 00 00 00 \
+        01 01  01 01 \
     00 00 00 00 00 00 00 00 \
     01 00 00 00 00 00 00 00 \
-        01 00 00 00 00 00 00 00  01 00 00 00 00 00 00 00  02 00 00 00 \
-        01 00 00 00 00 00 00 00  01 00 00 00 00 00 00 00  01 00 00 00 \
+        01 02  01 01 \
     01 00 00 00 00 00 00 00 \
-        01 00 00 00 00 00 00 00  01 00 00 00 00 00 00 00  03 00 00 00 \
-        01 00 00 00 00 00 00 00  01 00 00 00 00 00 00 00  01 00 00 00";
+        01 03  01 01";
 
 #[test]
 fn a_link_is_written_as_its_slot_count_and_each_slots_span_sequence() {
@@ -119,6 +115,14 @@ fn a_link_is_written_as_its_slot_count_and_each_slots_span_sequence() {
             assert_eq!(written[within..within + alone.len()], alone[..], "{what}: an endset is written alone as it is in its link");
             let back: Endset = codec().deserialize(&alone).expect("an endset decodes");
             assert_eq!(&back, endset);
+            // And an endset is its span count and then each span as M1
+            // writes one, whatever form M1 gives a tumbler.
+            let spans: Vec<&Span> = endset.spans().collect();
+            let mut parts = codec().serialize(&(spans.len() as u64)).expect("a count encodes");
+            for span in spans {
+                parts.extend(codec().serialize(span).expect("a span encodes"));
+            }
+            assert_eq!(alone, parts, "{what}: an endset is its span count and each span's own bytes");
             within += alone.len();
         }
         assert_eq!(within, written.len(), "{what}: the link is its slot count and its endsets, and nothing more");
@@ -330,15 +334,15 @@ struct Held {
 /// The two boards the cells below hold, at a thousand links: passage links,
 /// and commits of eighteen whose `to` slots hold thirteen and sixteen spans.
 const A_THOUSAND: [Held; 2] = [
-    Held { shape: Shape::P, section: (572_008, 0x7d6a_a08c_9709_30bd), map_most: 900.0 },
-    Held { shape: Shape::T, section: (1_782_448, 0x3530_262c_41c0_b018), map_most: 4_000.0 },
+    Held { shape: Shape::P, section: (90_581, 0xe9c2_7f45_5b6c_a1c5), map_most: 900.0 },
+    Held { shape: Shape::T, section: (223_817, 0xd735_7d69_5e8b_a1bf), map_most: 4_000.0 },
 ];
 
 /// The same two at ten thousand links, where the map stands three nodes
 /// deep.
 const TEN_THOUSAND: [Held; 2] = [
-    Held { shape: Shape::P, section: (5_720_008, 0x0ff1_c791_1ead_ddac), map_most: 900.0 },
-    Held { shape: Shape::T, section: (17_986_448, 0x2509_4188_7281_8ef2), map_most: 4_000.0 },
+    Held { shape: Shape::P, section: (919_492, 0xd451_d35c_19a2_3503), map_most: 900.0 },
+    Held { shape: Shape::T, section: (2_335_085, 0x66a7_8291_92e8_9e0f), map_most: 4_000.0 },
 ];
 
 /// Holds each board of `links` links, written through a kernel, to its
@@ -714,4 +718,73 @@ fn only_the_fold_adds_a_held_type_endset_and_a_rebuild_holds_what_the_fold_held(
     assert_eq!(rebuilt.succs(&supersedes_ty(), &old), live.succs(&supersedes_ty(), &old));
     assert_eq!(rebuilt.retractions_of(&old).collect::<Vec<_>>(), live.retractions_of(&old).collect::<Vec<_>>());
     assert_eq!(rebuilt.stab(FROM, &enc([&ca(3)]), View::Audit), live.stab(FROM, &enc([&ca(3)]), View::Audit));
+}
+
+// ───────────────────────── a count the bytes do not carry ─────────────────────────
+
+/// The count each crafted body below claims, as the codec writes a count:
+/// 2^60 in eight bytes, least byte first.
+const CLAIMED: [u8; 8] = (1u64 << 60).to_le_bytes();
+
+/// The most one refused decode below may ask of the heap: its blocks and
+/// their bytes.
+///
+/// The refusals below ask from 2 blocks of 536 bytes in all — a link's
+/// slot count with no slot after it: room for thirty-two endsets, and the
+/// refusal's own words — to 20 blocks and to 4,312 bytes, where an entry
+/// arrived whole before the bytes ran out; a slice of one link, decoded
+/// whole, asks 29 blocks of 16,160 bytes. A door that reserved room from
+/// the claimed count asks a mebibyte for it where it is cautious, and more
+/// than a process may ask where it is not.
+const REFUSAL_MOST: (u64, u64) = (32, 8_192);
+
+/// Decodes `bytes` as a `T` under the checkpoint's codec, which must refuse
+/// them for running out, and holds what the refused decode asked of the
+/// heap under [`REFUSAL_MOST`].
+#[track_caller]
+fn refused_for_running_out<T: serde::de::DeserializeOwned>(what: &str, bytes: &[u8]) {
+    let (outcome, blocks, asked) = requested(|| codec().deserialize::<T>(bytes).map(drop));
+    let Err(refusal) = outcome else { panic!("{what}: a body of {} bytes decoded", bytes.len()) };
+    assert!(refusal.to_string().contains("unexpected end of file"), "{what}: refused in other words: {refusal}");
+    assert!(
+        blocks <= REFUSAL_MOST.0 && asked <= REFUSAL_MOST.1,
+        "{what}: the refused decode asked the heap for {blocks} blocks of {asked} B in all, past {REFUSAL_MOST:?}"
+    );
+}
+
+#[test]
+fn a_count_the_bytes_do_not_carry_is_refused_having_reserved_no_room_for_it() {
+    // The slice's map, a link's slots and an endset's spans each open with a
+    // count, and each is read one entry at a time: a body that claims 2^60
+    // of them and carries none, or one, runs out of input and is refused —
+    // never a panic, never an abort — having asked the heap for what
+    // arrived and a constant. As a checkpoint's section, and as a journal's
+    // deposit record, each decoded under the codec.
+    let link = a_link_of_three();
+    let at = la(1);
+    let under = |parts: &[&[u8]]| parts.concat();
+    let entry = codec().serialize(&(at.tumbler(), &link)).expect("a map entry encodes");
+    let endset = codec().serialize(link.slots().nth(1).expect("three slots")).expect("an endset encodes");
+    let span = codec().serialize(&short(5, 1)).expect("a span encodes");
+    let three = 3u64.to_le_bytes();
+
+    // The premise: with its own counts each body is the value it names.
+    let whole: LinkState = codec().deserialize(&under(&[&1u64.to_le_bytes(), &entry])).expect("a slice of one link decodes");
+    assert_eq!(whole.match_links(&[], View::Audit).len(), 1);
+    let head = bincode::serialize(&(0u32, at.tumbler())).expect("a record's head encodes");
+    let record = under(&[&head, &codec().serialize(&link).expect("a link encodes")]);
+    codec().deserialize::<LinkRec>(&record).expect("a deposit record is its head and its link");
+
+    refused_for_running_out::<LinkState>("the slice's map count, no entry carried", &CLAIMED);
+    refused_for_running_out::<LinkState>("the slice's map count, one entry carried", &under(&[&CLAIMED, &entry]));
+    refused_for_running_out::<Link>("a link's slot count, no slot carried", &CLAIMED);
+    refused_for_running_out::<Link>("a link's slot count, one slot carried", &under(&[&CLAIMED, &endset]));
+    refused_for_running_out::<Endset>("an endset's span count, no span carried", &CLAIMED);
+    refused_for_running_out::<Endset>("an endset's span count, one span carried", &under(&[&CLAIMED, &span]));
+    refused_for_running_out::<LinkRec>("a deposit record's slot count", &under(&[&head, &CLAIMED]));
+    refused_for_running_out::<LinkRec>("a deposit record's span count", &under(&[&head, &three, &CLAIMED, &span]));
+    refused_for_running_out::<LinkState>(
+        "a span count inside the slice's first link",
+        &under(&[&1u64.to_le_bytes(), &codec().serialize(at.tumbler()).expect("a key encodes"), &three, &CLAIMED, &span]),
+    );
 }

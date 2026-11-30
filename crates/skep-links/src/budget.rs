@@ -48,7 +48,7 @@
 /// the eight components of a top-level document's element, ~16–20 KB at the
 /// 256 components skepd's codec admits — a depth M5's daughter chains let a
 /// `Resolve` slot reach without naming it. So a slot at budget is ~2 MB live
-/// at the shallow end and ~70 MB at the deep one (~21 MB journaled), and a
+/// at the shallow end and ~70 MB at the deep one (~2 MB journaled), and a
 /// three-slot MAKELINK stores up to ~200 MB from a ~6 MB frame; M10's
 /// `Codec::parse` doc carries the arithmetic. The spanfilade files every kept
 /// span once more — its start, a pointer to its link, a pointer to its home

@@ -156,25 +156,31 @@ pub use substitute::{stage_substitute, Replacement, Substitution};
 /// It is the ceiling on what one request can make M5 hold live while it
 /// decides whether to place anything at all.
 ///
-/// **The budget**: a `Run` journals as an element `Address` and a width —
-/// about a hundred bytes as bincode writes them at the shallowest content
-/// address, eight components, and about twelve more for each further
-/// component — so at that depth M2's `MAX_TXN_BYTES` (64 MiB) admits on the
-/// order of half a million of them and no more: past that the transaction
-/// cannot commit whatever M5 does, and the work of building it is spent for a
-/// refusal. There `2^16` sits an order inside the ceiling, which keeps the
-/// live heap one placing request commands to the same order as the
-/// transaction budget M2 already prices rather than several times it. The
-/// argument is the shallow address's: a run's journal bytes and its resident
-/// address both grow with the address's component count — an account prefix
-/// up to M3's `MAX_PRINCIPAL_COMPONENTS`, then the version components of the
-/// nested members beneath it — so from about eighty-five components on a
-/// placement of the cap's runs does not fit M2's ceiling, and one under the
-/// cap can be built whole and then refused `OverBudget`. The cap bounds the
-/// runs one request commands; it does not promise that every placement under
-/// it commits, and a route that wants depth priced ahead of the work owes
-/// that number. The arithmetic, the shallow case and the crossing alike, is
-/// checked against the real encoding rather than restated here
+/// **The budget**: a `Run` journals as an element `Address` and a width,
+/// each number in M1's written form — ten bytes at the shallowest content
+/// address, eight components, where every component and the width is under
+/// 128, one more for each further component, and one more for each seven
+/// bits a component or the width holds past its first seven — so at that
+/// depth M2's `MAX_TXN_BYTES` (64 MiB) admits some six million of them, and
+/// `2^16` sits two orders inside the ceiling. What the cap keeps is the
+/// live heap one placing request commands, a run held live being its
+/// start's components and its width whatever it journals as: at `2^16` runs
+/// that heap is of the order of the transaction budget M2 already prices,
+/// never several times it. A run's journal bytes and its resident address
+/// both grow with the address's component count — an account prefix up to
+/// M3's `MAX_PRINCIPAL_COMPONENTS`, then the version components of the
+/// nested members beneath it — and with its components' magnitudes. With
+/// every component under 128 a placement of the cap's runs fits M2's
+/// ceiling to a thousand and twenty components, four times the deepest
+/// address a frame spells; at that deepest address, 256 components, it fits
+/// while every component is under 2^28 and no longer where each takes five
+/// bytes. So a placement under the cap whose addresses are both deep and of
+/// large components can be built whole and then refused `OverBudget`. The
+/// cap bounds the runs one request commands; it does not promise that every
+/// placement under it commits, and a route that wants depth priced ahead of
+/// the work owes that number. The arithmetic, the shallow case and the
+/// crossings alike, is checked against the real encoding rather than
+/// restated here
 /// (`the_placement_budget_stays_inside_the_transaction_budget`).
 ///
 /// **It binds what one COPY, one REINSTATE, one EDIT or one shot places and
@@ -209,8 +215,8 @@ pub use substitute::{stage_substitute, Replacement, Substitution};
 /// **A transport's door holds the request's own list to this number.** A
 /// codec that bounds every request array by a span budget reads that budget
 /// onto a list of runs by reuse, which the span budget's argument does not
-/// cover; this card's does — a placed run is a run held live and about a
-/// hundred bytes of the transaction, priced here at `2^16`. So the wire's
+/// cover; this card's does — a placed run is a run held live and ten bytes
+/// or more of the transaction, priced here at `2^16`. So the wire's
 /// door takes this constant for a shot's `runs` and for the runs of an
 /// edit's changes together (skepd's `MAX_WIRE_RUNS`), judged on the request
 /// before a run is parsed, and the store judges the placement as it
@@ -305,10 +311,10 @@ pub const MAX_REINSERTED_VALUES: usize = 1 << 20;
 ///
 /// **The budget**, measured at the worst case that holds: every unit an
 /// atom. M2 charges each record its encoded bytes plus forty of framing —
-/// about 290 journal bytes for a two-byte atom at the shallowest content
-/// address, so M2's `MAX_TXN_BYTES` (64 MiB) carries some 230,000 of them
-/// and no more. `2^17` is the largest power of two inside that ceiling, so a
-/// re-insert at the cap is a transaction M2 accepts
+/// about 120 journal bytes for a two-byte atom at the shallowest content
+/// address, so M2's `MAX_TXN_BYTES` (64 MiB) carries some 540,000 of them.
+/// `2^17` is under a quarter of that, so a re-insert at the cap is a
+/// transaction M2 accepts
 /// (`the_reinsert_budget_is_a_transaction_m2_accepts` measures it against
 /// M2's own accounting, atom by atom), and the live heap one shot commands
 /// stays on the order of the budget M2 already prices, as

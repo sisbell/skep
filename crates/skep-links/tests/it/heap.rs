@@ -32,6 +32,7 @@ thread_local! {
     // destructor to register: the allocator can touch it without reentering
     // itself.
     static HEAP_BYTES: Cell<u64> = const { Cell::new(0) };
+    static HEAP_BLOCKS: Cell<u64> = const { Cell::new(0) };
     static LIVE: Cell<i64> = const { Cell::new(0) };
     static SIZING: Cell<bool> = const { Cell::new(false) };
     static ASKED: [Cell<u32>; SIZED + 1] = const { [const { Cell::new(0) }; SIZED + 1] };
@@ -49,6 +50,7 @@ thread_local! {
 /// not unwind.
 fn asked(bytes: usize) {
     HEAP_BYTES.with(|n| n.set(n.get().wrapping_add(bytes as u64)));
+    HEAP_BLOCKS.with(|n| n.set(n.get().wrapping_add(1)));
     LIVE.with(|n| n.set(n.get().wrapping_add(bytes as i64)));
     if SIZING.with(Cell::get) {
         sized(bytes, true);
@@ -140,6 +142,16 @@ pub fn heap_bytes<T>(f: impl FnOnce() -> T) -> (T, u64) {
     let before = HEAP_BYTES.with(Cell::get);
     let value = f();
     (value, HEAP_BYTES.with(Cell::get).wrapping_sub(before))
+}
+
+/// Run `f` and return its value beside what it asked of the heap on this
+/// thread: how many blocks — every request, fresh, zeroed or resized — and
+/// their bytes. A count of every request, whatever its size, where
+/// [`blocks`] names each size apiece and holds no more than a table's worth.
+pub fn requested<T>(f: impl FnOnce() -> T) -> (T, u64, u64) {
+    let (blocks, bytes) = (HEAP_BLOCKS.with(Cell::get), HEAP_BYTES.with(Cell::get));
+    let value = f();
+    (value, HEAP_BLOCKS.with(Cell::get).wrapping_sub(blocks), HEAP_BYTES.with(Cell::get).wrapping_sub(bytes))
 }
 
 /// [`heap_bytes`] of `f`'s SECOND run: `f` runs once unmeasured and then once

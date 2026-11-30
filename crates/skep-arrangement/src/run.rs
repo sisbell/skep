@@ -102,6 +102,7 @@ pub struct Run {
     // sites and what each keeps (ARCHITECTURE.md §The arrangement, "One door
     // for a run").
     pub(crate) i_start: Address,
+    #[serde(with = "skep_address::written::natural")]
     pub(crate) width: Nat,
 }
 
@@ -146,36 +147,21 @@ impl Error for RunError {}
 /// advanced as an ordinal when it is not one.
 ///
 /// It reads exactly what a `Run` writes: the same two fields in the same
-/// order, and `Serialize` is derived on `Run` itself, so the shadow costs the
-/// encoding nothing. The width enters the constructor re-made
-/// ([`held_as_built`]), so a decoded run holds what a built one holds.
+/// order, the start as M1 writes an address and the width in M1's written
+/// form of a natural (`skep_address::written`), and `Serialize` is derived
+/// on `Run` itself, so the shadow costs the encoding nothing. The width is
+/// built as it is read, so a decoded run holds what a built one holds.
 #[derive(Deserialize)]
 struct RunShadow {
     i_start: Address,
+    #[serde(with = "skep_address::written::natural")]
     width: Nat,
 }
 
 impl TryFrom<RunShadow> for Run {
     type Error = RunError;
     fn try_from(s: RunShadow) -> Result<Run, RunError> {
-        Run::new(s.i_start, held_as_built(s.width))
-    }
-}
-
-/// Returns a decoded count holding what a built one of its value holds.
-///
-/// A [`Nat`] decoded from its digits keeps the vector the decoder sized to
-/// them, a heap block of eight bytes for a count of one machine word, where
-/// a count built from a word holds its digit inside itself. A count of one
-/// word is built again from the word, which frees the block; a wider one
-/// stands as decoded. M1's `Tumbler` door does the same for every component
-/// of a decoded address; this is the door for the counts this slice decodes
-/// outside one: a run's width, and the counts its state keeps.
-pub(crate) fn held_as_built(count: Nat) -> Nat {
-    if count.bits() <= u64::from(u64::BITS) {
-        Nat::from(count.iter_u64_digits().next().unwrap_or(0))
-    } else {
-        count
+        Run::new(s.i_start, s.width)
     }
 }
 

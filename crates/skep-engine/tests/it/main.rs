@@ -6,6 +6,7 @@
 //! here.
 
 mod common;
+mod crafted_counts;
 mod dump_visible;
 mod editions;
 mod febe_demand;

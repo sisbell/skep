@@ -98,7 +98,13 @@ generic over the world the engine assembles.
 A journal written under an older format stamp is refused by name
 (`OpenError::ForeignFormat`), and the remedy is the ruled one: there is
 no migration path — every board is a development artifact (PUB-1.2):
-delete the data directory and start over.
+delete the data directory and start over. A journal written under this
+build's own stamp by a build with another layout of a record — a
+development board written before a layout change made under the stamp —
+passes its checksums and its chain, which are taken over the bytes as
+they lie, and is refused at the first committed record this build does
+not decode (`OpenError::Corruption`); that line ends with the same
+remedy, where every account of damage names none.
 
 Under the `test-hooks` feature — default off, and never in a shipped
 build — the kernel carries a write-fault seam: a test makes the next

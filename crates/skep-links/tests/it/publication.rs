@@ -403,6 +403,49 @@ fn run(start: &Address, width: u32) -> Run {
 }
 
 /// A test run's width, as the small number it is.
+/// What the bytes' price holds a run of the request's own at, where the
+/// table's figure for its kind holds every number at five bytes: the price
+/// reads the request's numbers as the request spells them, and these cells
+/// spell them in a byte or two.
+mod spelled {
+    use skep_address::shift;
+    use skep_address::written::natural_len;
+    use skep_arrangement::Run;
+    use skep_links::{stored_span_bytes, stored_tumbler_bytes, CORRESPONDENCE_RECORD_BYTES, KEPT_PLACE_BYTES, PLACED_RUN_BYTES};
+
+    /// A run placed by reference, in its shot's placing record: its start
+    /// and its width.
+    pub fn placed(run: &Run) -> u64 {
+        stored_tumbler_bytes(run.i_start().tumbler()) + natural_len(run.width())
+    }
+
+    /// The start of a piece of `run` at the most it is written in: the
+    /// run's start, its ordinal the last the run reaches.
+    fn piece_start(run: &Run) -> u64 {
+        stored_tumbler_bytes(&shift(run.i_start().tumbler(), run.width()))
+    }
+
+    /// A kept place on a piece of a stray run: the table's change around
+    /// the piece, a run of the request's own.
+    pub fn stray_place(run: &Run) -> u64 {
+        KEPT_PLACE_BYTES - PLACED_RUN_BYTES + piece_start(run) + natural_len(run.width())
+    }
+
+    /// A correspondence record of a piece of the draft-native `run`, its
+    /// draft and the document published into both of the shallow end: the
+    /// table's figure with `from` at a piece of the request's run, where
+    /// the figure holds the widest a shallow span is written.
+    pub fn record(run: &Run) -> u64 {
+        CORRESPONDENCE_RECORD_BYTES - widest_span() + piece_start(run) + stored_tumbler_bytes(run.iextent().width())
+    }
+
+    /// A content span of the shallow end at the widest it is written: its
+    /// ordinal and its width each the greatest under 2³².
+    pub fn widest_span() -> u64 {
+        stored_span_bytes(&super::run(&super::ca(u32::MAX), u32::MAX).iextent())
+    }
+}
+
 fn width_of(run: &Run) -> u32 {
     u32::try_from(run.width()).expect("a test run's width fits")
 }
@@ -1107,13 +1150,18 @@ fn a_window_onto_words_published_into_another_document_is_re_windowed_through_th
     assert_eq!(runs_of(&k, &doc1()), vec![run(&ca(1), 2), run(&ca2(1), 2)], "the draft unchanged");
     // The price: the all-homes stab finds doc2's two records for the placed
     // run of F's words — two pieces, not one.
+    // The draft-native run's record holds a piece of the request's run as
+    // its `from`; the window is the request's own run, by reference, and
+    // each kept place on it a piece of that run.
     let drafted = SHOT_BYTES + stored_tumbler_bytes(doc1().tumbler());
+    let (native, window) = (run(&ca(1), 2), run(&fca(1), 2));
+    assert!(spelled::record(&native) < CORRESPONDENCE_RECORD_BYTES);
     assert_eq!(
         price_staged_bytes(before.world(), &ALL_VISIBLE, &into_e, &the_shot, &the_places, &[], &none),
         drafted
             + (REWINDOWED_DRAFT_BYTES + stored_tumbler_bytes(doc1().tumbler()))
-            + (PLACED_RUN_BYTES + CORRESPONDENCE_RECORD_BYTES + KEPT_PLACE_BYTES)
-            + (PLACED_RUN_BYTES + 2 * KEPT_PLACE_BYTES)
+            + (PLACED_RUN_BYTES + spelled::record(&native) + KEPT_PLACE_BYTES)
+            + (spelled::placed(&window) + 2 * spelled::stray_place(&window))
             + (REINSERTED_UNIT_BYTES + 2),
         "doc1's one record of its kept places; the draft-native run as one piece, its two typed bytes one unit; the placed run of F's words at its two records"
     );
@@ -1125,8 +1173,8 @@ fn a_window_onto_words_published_into_another_document_is_re_windowed_through_th
         price_staged_bytes(before.world(), all_but_doc2, &into_e, &the_shot, &the_places, &[], &none),
         drafted
             + (REWINDOWED_DRAFT_BYTES + stored_tumbler_bytes(doc1().tumbler()))
-            + (PLACED_RUN_BYTES + CORRESPONDENCE_RECORD_BYTES + KEPT_PLACE_BYTES)
-            + (PLACED_RUN_BYTES + KEPT_PLACE_BYTES)
+            + (PLACED_RUN_BYTES + spelled::record(&native) + KEPT_PLACE_BYTES)
+            + (spelled::placed(&window) + spelled::stray_place(&window))
             + (REINSERTED_UNIT_BYTES + 2),
         "a record homed in a draft the caller may not read is no piece of the price"
     );
@@ -1876,8 +1924,9 @@ fn the_price_of_a_publications_reads_is_its_five_terms_against_the_one_budget() 
     let price = price_publication_reads(world, P1, &ALL_VISIBLE, &target, &the_shot, &places(2, &[(1, 1)]), &[], &deposits, &mut |_| {});
     // The bytes' term, from the table: the member-position `from` of width 3
     // over a shot of two runs is at most two content spans of the edition's
-    // chain; `to` and `ty` one unit span each.
-    let content_span = stored_span_bytes(&run(&pca(1), 1).iextent());
+    // chain, each the widest one is written, since the commit mints what it
+    // names; `to` and `ty` one unit span each.
+    let content_span = spelled::widest_span();
     let unit = |a: &Address| stored_span_bytes(&skep_address::subtree_of(a.tumbler()));
     // The rendering draft's address rides the placing record's own slot, and
     // the base's — the head the shot is made off — the terms' own.
@@ -1885,11 +1934,15 @@ fn the_price_of_a_publications_reads_is_its_five_terms_against_the_one_budget() 
     let based = skep_links::stored_tumbler_bytes(
         the_shot.base.as_ref().expect("a shot off the head").member.tumbler(),
     );
+    // The head's run rides by reference, as the request spells it; the
+    // draft's run is placed as the fresh identity, the table's figure, and
+    // recorded with a piece of the request's run as the record's `from`.
+    assert!(spelled::record(&run(&ca(1), 3)) < CORRESPONDENCE_RECORD_BYTES);
     let staged = SHOT_BYTES
         + based
         + rendering_draft
-        + PLACED_RUN_BYTES
-        + (PLACED_RUN_BYTES + CORRESPONDENCE_RECORD_BYTES)
+        + spelled::placed(&run(&pca(1), 3))
+        + (PLACED_RUN_BYTES + spelled::record(&run(&ca(1), 3)))
         + (REINSERTED_UNIT_BYTES + 3)
         + COPY_FIXED_BYTES
         + 2 * content_span
@@ -1908,7 +1961,7 @@ fn the_price_of_a_publications_reads_is_its_five_terms_against_the_one_budget() 
     );
     assert_eq!(price.rewindow, 97, "one place in a draft of one leaf");
     assert_eq!(unplaced, ReadPrice { rewindow: 0, staged_bytes: staged, ..price }, "unplaced: no re-window term, no record of kept places staged");
-    assert_eq!((staged, rewindowed), (6_741, 252), "the figures, at the shallow depth");
+    assert_eq!((staged, rewindowed), (1_933, 98), "the figures, at the shallow depth");
     assert_eq!(price.total(), 3 * 3 + 97 + 1 + 1, "homes × entries + the re-window's steps + the fence's stabs + the runs placed by reference");
     assert!(!price.over_budget());
     assert_eq!(ReadPrice::BUDGET, MAX_PUBLICATION_READS);
@@ -1953,9 +2006,15 @@ fn the_price_of_a_publications_reads_is_its_five_terms_against_the_one_budget() 
     let over = priced(vec![shot_run(&doc1(), &ca(1), 3), shot_run(&doc1(), &ca(2), 1), shot_run(&pdoc(), &pca(2), 1)]);
     assert_eq!((over.fence, over.by_reference, over.total()), (2, 2 + spare, MAX_PUBLICATION_READS + 1));
     assert!(over.reads_over_budget(), "one more run placed by reference is past the budget on its lookup");
-    // So many read-withs are past the bytes' budget whatever the runs: the
-    // reads are judged beside the bytes, each against its own.
-    assert!(two_runs.bytes_over_budget() && two_runs.over_budget(), "so many read-withs stage past one transaction");
+    // So many read-withs stage inside one transaction, within a tenth of
+    // its budget at the table's figure: the reads' budget is the bound a
+    // request of read-withs meets first, and the bytes' stands beside it,
+    // each judged against its own, for a request that stages more than it
+    // reads.
+    let read_with_bytes = entries as u64 * READ_WITH_BYTES;
+    assert!(two_runs.staged_bytes > read_with_bytes, "the read-withs' bytes are among the staged: {read_with_bytes}");
+    assert!(read_with_bytes > ReadPrice::BYTE_BUDGET / 10 * 9 && read_with_bytes < ReadPrice::BYTE_BUDGET, "the read-withs' bytes: {read_with_bytes}");
+    assert!(!two_runs.bytes_over_budget() && !two_runs.over_budget(), "so many read-withs stage inside one transaction");
 }
 
 /// THE STAGED BYTES' SHAPES (lane F4): what the bytes' term prices off the
@@ -1966,8 +2025,8 @@ fn the_price_of_a_publications_reads_is_its_five_terms_against_the_one_budget() 
 /// run (per record of the draft overlapping it, one here; one where none
 /// does, the arm refusing it); the mint form's two; a copy's `spans` form at
 /// its own spans; and the member-position form's amplification, which the
-/// product of caps hid: a hundred `links` entries whose `from` names the
-/// member's 4096 positions, over a shot of 4096 runs, price past
+/// product of caps hid: seven hundred `links` entries whose `from` names
+/// the member's 4096 positions, over a shot of 4096 runs, price past
 /// `MAX_TXN_BYTES` from a request of a few hundred kilobytes, where one
 /// such entry is well inside it.
 #[test]
@@ -1992,25 +2051,30 @@ fn the_staged_bytes_are_priced_per_piece_per_record_and_per_span_the_request_spe
     let rewindowed = REWINDOWED_DRAFT_BYTES + skep_links::stored_tumbler_bytes(doc1().tumbler());
     // Draft-native: `a b c` whole and `b` inside it — the first cut at `b`'s
     // two endpoints into three pieces, the second one piece; both placed.
+    // Each piece is a placed run — the fresh identity, the table's figure —
+    // and a record, its `from` a piece of the request's own run.
     let nested = birth(vec![shot_run(&doc1(), &ca(1), 3), shot_run(&doc1(), &ca(2), 1)]);
-    let per_piece = PLACED_RUN_BYTES + CORRESPONDENCE_RECORD_BYTES;
+    let pieces = 3 * (PLACED_RUN_BYTES + spelled::record(&run(&ca(1), 3))) + (PLACED_RUN_BYTES + spelled::record(&run(&ca(2), 1)));
+    assert_eq!(CORRESPONDENCE_RECORD_BYTES - spelled::record(&run(&ca(1), 3)), 8, "a record of a piece whose ordinal and width are each a byte");
     assert_eq!(
         price_staged_bytes(world, &ALL_VISIBLE, &target, &nested, &[], &[], &none),
-        drafted + (3 + 1) * per_piece + (REINSERTED_UNIT_BYTES + 3),
+        drafted + pieces + (REINSERTED_UNIT_BYTES + 3),
         "three pieces and one; the re-insert one unit — the three typed bytes, the second run's position minted by the first — and its bytes"
     );
     assert_eq!(
         price_staged_bytes(world, &ALL_VISIBLE, &target, &nested, &places(2, &[(0, 1), (1, 2)]), &[], &none),
-        drafted + rewindowed + (3 + 1) * (per_piece + KEPT_PLACE_BYTES) + (REINSERTED_UNIT_BYTES + 3),
+        drafted + rewindowed + pieces + (3 + 1) * KEPT_PLACE_BYTES + (REINSERTED_UNIT_BYTES + 3),
         "a kept place per piece, and the draft's one record once"
     );
     // Stray: the head's identity, which the board's one record names, with
     // a place — one record; identity no record names — priced as one piece,
-    // the arm refusing it.
+    // the arm refusing it. The run and its place's piece are the request's
+    // own, at the bytes it spells them in.
     let stray = birth(vec![shot_run(&pdoc(), &pca(1), 3)]);
-    assert_eq!(price_staged_bytes(world, &ALL_VISIBLE, &target, &stray, &places(1, &[(0, 1)]), &[], &none), drafted + rewindowed + PLACED_RUN_BYTES + KEPT_PLACE_BYTES);
+    let by_reference = |run: &Run| spelled::placed(run) + spelled::stray_place(run);
+    assert_eq!(price_staged_bytes(world, &ALL_VISIBLE, &target, &stray, &places(1, &[(0, 1)]), &[], &none), drafted + rewindowed + by_reference(&run(&pca(1), 3)));
     let unrecorded = birth(vec![shot_run(&pdoc(), &pca(9), 1)]);
-    assert_eq!(price_staged_bytes(world, &ALL_VISIBLE, &target, &unrecorded, &places(1, &[(0, 1)]), &[], &none), drafted + rewindowed + PLACED_RUN_BYTES + KEPT_PLACE_BYTES);
+    assert_eq!(price_staged_bytes(world, &ALL_VISIBLE, &target, &unrecorded, &places(1, &[(0, 1)]), &[], &none), drafted + rewindowed + by_reference(&run(&pca(9), 1)));
     // The mint form's two, and a copy in the I-span form at its own spans.
     let mint = PublishTarget::Mint { account: a(&[1, 0, 1]) };
     let spans = EndArg::Spans(vec![run(&pca(1), 2).iextent(), run(&pca(5), 1).iextent()]);
@@ -2042,12 +2106,15 @@ fn the_staged_bytes_are_priced_per_piece_per_record_and_per_span_the_request_spe
         ..PublishDeposits::default()
     };
     let many = birth((0..4096).map(|_| shot_run(&doc1(), &ca(1), 1)).collect());
+    // A position's span is the fresh identity's, which the commit mints:
+    // priced at the widest a shallow content span is written.
     let one = price_staged_bytes(world, &ALL_VISIBLE, &target, &many, &[], &[], &wide(1));
-    let hundred = price_staged_bytes(world, &ALL_VISIBLE, &target, &many, &[], &[], &wide(100));
-    let content_span = stored_span_bytes(&run(&pca(1), 1).iextent());
-    assert_eq!(hundred - one, 99 * (COPY_FIXED_BYTES + 4096 * content_span + stored_span_bytes(&skep_address::subtree_of(citation().tumbler()))));
+    let seven_hundred = price_staged_bytes(world, &ALL_VISIBLE, &target, &many, &[], &[], &wide(700));
+    let an_entry = COPY_FIXED_BYTES + 4096 * spelled::widest_span() + stored_span_bytes(&skep_address::subtree_of(citation().tumbler()));
+    assert_eq!(seven_hundred - one, 699 * an_entry);
     assert!(one < ReadPrice::BYTE_BUDGET, "one wide entry over the many-run shot is inside the budget: {one}");
-    assert!(hundred > ReadPrice::BYTE_BUDGET, "a hundred are past it: {hundred} against {}", ReadPrice::BYTE_BUDGET);
+    assert!(seven_hundred > ReadPrice::BYTE_BUDGET, "seven hundred are past it: {seven_hundred} against {}", ReadPrice::BYTE_BUDGET);
+    assert_eq!(ReadPrice::BYTE_BUDGET / an_entry, 628, "the entries of that shape one transaction's bytes hold");
 }
 
 /// THE WORST-CASE TABLE, PINNED (the link-sets design §5.6, M6): each
@@ -2058,6 +2125,13 @@ fn the_staged_bytes_are_priced_per_piece_per_record_and_per_span_the_request_spe
 /// off two commits of one and two correspondence records; every other figure
 /// is a difference of two commits of the same shape but the kind. A figure
 /// that moves with an encoding fails here, and the table is re-pinned.
+///
+/// A number is written at the length it needs, and the table prices each
+/// ordinal beneath a document, and each count, width, extent and position,
+/// at five bytes, the most a number under 2³² takes. The board measured
+/// here writes every one of those in one byte, so a figure is what its
+/// commit measures and four bytes for each such number its records hold:
+/// the count stands beside each row, with the numbers it counts.
 #[test]
 fn the_worst_case_table_is_the_bytes_the_kernel_prices_each_kind_at() {
     use skep_address::subtree_of;
@@ -2135,12 +2209,12 @@ fn the_worst_case_table_is_the_bytes_the_kernel_prices_each_kind_at() {
     let with = |links: Vec<LinkEntry>, retract: Vec<Address>, read_with: Vec<Address>| PublishDeposits { claim: false, links, retract, read_with, supersede: vec![], originals: vec![], base_runs: vec![] };
     let copy = measure(&|| commit(&into_e, &base_shot(vec![]), &[], &with(vec![full.clone()], vec![], vec![]))) - shot_bytes;
     // THE SHOT AT AN EMPTY HEAD: the shots above left the head a member of
-    // no positions, and a shot off it carries `base_extent` 0 — a zero
-    // `Nat` is four bytes shorter than 3 — so every records-less shot from
-    // here is measured against this shot of the same shape, not the first
-    // (which S4 subtracted, leaving two of its figures four bytes low).
+    // no positions, and a shot off it carries `base_extent` 0 where the
+    // first carried 3 — each one byte, so the two shots weigh the same —
+    // and every records-less shot from here is measured against this shot
+    // of the same shape.
     let shot_bytes_at_an_empty_head = measure(&|| commit(&into_e, &base_shot(vec![]), &[], &none));
-    assert_eq!(shot_bytes - shot_bytes_at_an_empty_head, 4, "a zero base extent is one 32-bit digit shorter");
+    assert_eq!(shot_bytes, shot_bytes_at_an_empty_head, "a base extent of three and of none are each one byte");
     // The copy's fixed part and a span's own bytes, each at its depth (lane
     // F4): the copy with `from` and `to` empty and one type address; then
     // one content span in `from`; then a second type address — the two
@@ -2163,10 +2237,9 @@ fn the_worst_case_table_is_the_bytes_the_kernel_prices_each_kind_at() {
     // The re-insert: an atom at ca(4), a byte at ca(5), a byte at ca(6)
     // re-windowed at its place — each shot placing its one fresh run, and
     // minting its one record. The atom's shot is made off the empty head
-    // the shots above left, and is measured against the shot of that shape
-    // (against the first it reads four bytes low, a zero base extent being
-    // one digit shorter); every shot after it is off a head holding a
-    // position, as the first was.
+    // the shots above left, and is measured against the shot of that
+    // shape; every shot after it is off a head holding a position, as the
+    // first was.
     let vs = Vstream::new(&k);
     vs.insert(P1, &doc1(), vp(1, 4), vec![Val::new([b'x', b'y'])], Deposit::Undeclared, AsOf::Typed(k.current_seq())).expect("an atom at ca(4)");
     vs.insert(P1, &doc1(), vp(1, 5), vec![Val::new([b'd'])], Deposit::Undeclared, AsOf::Typed(k.current_seq())).expect("d at ca(5)");
@@ -2234,8 +2307,8 @@ fn the_worst_case_table_is_the_bytes_the_kernel_prices_each_kind_at() {
     // first as the whole arrangement and then as the change that replaces
     // all three — one member either way, and two records that differ by the
     // one entry, its start, its width and its count of positions each a
-    // 32-bit digit. The first shot leaves the head at three positions for
-    // the two measured.
+    // byte here. The first shot leaves the head at three positions for the
+    // two measured.
     let window_shot = || base_shot(vec![shot_run(&pdoc(), &pca(1), 3)]);
     commit(&into_e, &window_shot(), &[], &none);
     let whole_form = measure(&|| commit(&into_e, &window_shot(), &[], &none));
@@ -2248,45 +2321,80 @@ fn the_worst_case_table_is_the_bytes_the_kernel_prices_each_kind_at() {
     });
     let stretch = by_its_stretch - whole_form;
 
+    // The copy at every slot's cap is its fixed part and its spans, each at
+    // its own bytes: an ordinal past 127 is two bytes of a span.
+    let full_spans: u64 = (1..=MAX_SLOT_SPANS as u32)
+        .map(|i| 2 * stored_span_bytes(&run(&pca(i), 1).iextent()) + stored_span_bytes(&subtree_of(a(&[1, 1, 0, 1, 0, 1, 0, 3, 23, i]).tumbler())))
+        .sum();
+    // Four bytes for each number a figure prices at five and this board
+    // writes in one.
+    const SHORT: u64 = 4;
     let table = [
-        ("CORRESPONDENCE_RECORD_BYTES", record, CORRESPONDENCE_RECORD_BYTES),
-        ("COPY_BYTES", copy, COPY_BYTES),
-        ("COPY_FIXED_BYTES", copy_fixed, COPY_FIXED_BYTES),
-        ("CLAIM_BYTES", claim, CLAIM_BYTES),
-        ("RETRACTION_BYTES", retraction, RETRACTION_BYTES),
-        ("READ_WITH_BYTES", read_with, READ_WITH_BYTES),
-        ("KEPT_PLACE_BYTES", kept_place, KEPT_PLACE_BYTES),
+        // The link's ordinal, in its mint, its deposit and its seat; the
+        // ordinal and the width of `from`, and of `to`.
+        ("CORRESPONDENCE_RECORD_BYTES", record + 7 * SHORT, CORRESPONDENCE_RECORD_BYTES),
+        // The member's ordinal and the link's in the link's address — in
+        // its mint, its deposit and its seat — and the member's in the
+        // seat's document.
+        ("COPY_FIXED_BYTES, the copy at every slot's cap past its spans", copy - full_spans + 7 * SHORT, COPY_FIXED_BYTES),
+        ("COPY_FIXED_BYTES", copy_fixed + 7 * SHORT, COPY_FIXED_BYTES),
+        // The claim's ordinal, in its mint and its deposit; the original's;
+        // the copy's and its member's.
+        ("CLAIM_BYTES", claim + 5 * SHORT, CLAIM_BYTES),
+        // The home member's ordinal and the tuple's in the tuple's address,
+        // in its mint and its deposit; the member's in `from`; the member's
+        // and the target's in `to`.
+        ("RETRACTION_BYTES", retraction + 7 * SHORT, RETRACTION_BYTES),
+        // The link's ordinal, in its mint, its deposit and its seat.
+        ("READ_WITH_BYTES", read_with + 3 * SHORT, READ_WITH_BYTES),
+        // The change's ordinal and its width; its run's ordinal and width.
+        ("KEPT_PLACE_BYTES", kept_place + 4 * SHORT, KEPT_PLACE_BYTES),
+        // Its one record holds no number of its own.
         ("REWINDOWED_DRAFT_BYTES", rewindowed_draft, REWINDOWED_DRAFT_BYTES),
-        ("PLACED_RUN_BYTES", placed_run, PLACED_RUN_BYTES),
-        ("STRETCH_BYTES", stretch, STRETCH_BYTES),
-        ("REINSERTED_UNIT_BYTES, a run of one byte past its byte", byte - 1, REINSERTED_UNIT_BYTES),
-        ("REINSERTED_UNIT_BYTES, a run of four bytes past its bytes", run_of_four - 4, REINSERTED_UNIT_BYTES),
-        // The shot measured places nothing: its count is a zero, one 32-bit
-        // digit under the figure, which is a shot's with a count and an
-        // extent both.
-        ("SHOT_BYTES", shot_bytes - based + 4, SHOT_BYTES),
+        // The run's ordinal and its width.
+        ("PLACED_RUN_BYTES", placed_run + 2 * SHORT, PLACED_RUN_BYTES),
+        // The stretch's start, its width and its count.
+        ("STRETCH_BYTES", stretch + 3 * SHORT, STRETCH_BYTES),
+        // The first address's ordinal, in the range mint and in the
+        // stretch, and the range's count.
+        ("REINSERTED_UNIT_BYTES, a run of one byte past its byte", byte - 1 + 3 * SHORT, REINSERTED_UNIT_BYTES),
+        ("REINSERTED_UNIT_BYTES, a run of four bytes past its bytes", run_of_four - 4 + 3 * SHORT, REINSERTED_UNIT_BYTES),
+        // The member's ordinal, in its mint and in its placing record; the
+        // terms' count and their base extent.
+        ("SHOT_BYTES", shot_bytes - based + 4 * SHORT, SHOT_BYTES),
+        // The edition's number is a document's: a byte, as the table has it.
         ("EDITION_MINT_BYTES", edition_mint, EDITION_MINT_BYTES),
-        ("EDITION_CLAIM_BYTES", edition_claim, EDITION_CLAIM_BYTES),
-        ("EDITION_CLAIM_BYTES at the document form", document_claim, EDITION_CLAIM_BYTES),
+        // The claim's ordinal, in its mint, its deposit and its seat.
+        ("EDITION_CLAIM_BYTES", edition_claim + 3 * SHORT, EDITION_CLAIM_BYTES),
+        ("EDITION_CLAIM_BYTES at the document form", document_claim + 3 * SHORT, EDITION_CLAIM_BYTES),
     ];
     println!(
         "the marker: {marker}; a one-byte value's stretch and range mint: {byte}; a birth shot: {birth_s}; a copy at one span a slot: {}",
         small_alone - shot_bytes_at_an_empty_head
     );
     for (name, measured, pinned) in table {
-        println!("{name}: measured {measured}, pinned {pinned}");
+        println!("{name}: measured {measured} with its short numbers at five bytes, pinned {pinned}");
     }
     for (name, measured, pinned) in table {
-        assert_eq!(measured, pinned, "{name} moved: the kernel prices the kind at {measured} bytes, the table says {pinned}");
+        assert_eq!(measured, pinned, "{name} moved: the kernel prices the kind at {measured} bytes, its short numbers at five, and the table says {pinned}");
     }
+    // The copy at every slot's cap is under the table's figure for it, which
+    // holds each span at the widest a shallow content span is written.
+    let widest_span = stored_span_bytes(&run(&pca(u32::MAX), u32::MAX).iextent());
+    assert_eq!(COPY_BYTES, COPY_FIXED_BYTES + 3 * MAX_SLOT_SPANS as u64 * widest_span, "the copy at its cap: its fixed part and every span at its widest");
+    assert!(copy + 7 * SHORT < COPY_BYTES, "the copy at every slot's cap, measured: {copy}");
     // An atom is a unit priced at the same figure and its own length: as a
-    // shot's one unit its two records are eleven bytes under a byte-run's —
-    // its mint carries no count — so the figure bounds it, whatever its
-    // length. (Each unit after a shot's first stages four bytes fewer still;
-    // `a_reinsert_of_atoms_or_of_long_byte_runs_is_priced_at_or_above_what_it_stages`
-    // counts that.)
+    // shot's one unit its two records hold one number fewer than a
+    // byte-run's — its mint carries a flag where a range's carries its
+    // count — so the figure bounds it by four bytes, whatever its length.
+    // (`a_reinsert_of_atoms_or_of_long_byte_runs_is_priced_at_or_above_what_it_stages`
+    // counts what each unit after a shot's first stages.)
     println!("an atom of two bytes: {atom}; of five: {atom_of_five}");
-    assert_eq!((atom - 2, atom_of_five - 5), (REINSERTED_UNIT_BYTES - 11, REINSERTED_UNIT_BYTES - 11), "an atom past its bytes, at either length");
+    assert_eq!(
+        (atom - 2 + 2 * SHORT, atom_of_five - 5 + 2 * SHORT),
+        (REINSERTED_UNIT_BYTES - SHORT, REINSERTED_UNIT_BYTES - SHORT),
+        "an atom past its bytes, at either length: its address's ordinal in two records, and no count"
+    );
     // The figures the module's cards quote beside the table: the marker the
     // kernel's own card states, the birth shape's shot, a byte run's stretch
     // and the one-span copy the arithmetic's second verdict reads — the
@@ -2294,14 +2402,15 @@ fn the_worst_case_table_is_the_bytes_the_kernel_prices_each_kind_at() {
     let one_span_copy = small_alone - shot_bytes_at_an_empty_head;
     assert_eq!(
         (marker, birth_s, byte, one_span_copy),
-        (109, 276, 301, 1_029),
-        "the quoted figures"
+        (109, 139, 120, 264),
+        "the quoted figures, as this board writes them"
     );
-    // A kept place's change is its ordinal, its width and its run count
-    // around the one run it places, which is the placement's own figure.
-    assert_eq!(KEPT_PLACE_BYTES - PLACED_RUN_BYTES, 32, "a change past its run");
+    // A kept place's change is its ordinal and its width, five bytes each,
+    // and its run count, eight, around the one run it places, which is the
+    // placement's own figure.
+    assert_eq!(KEPT_PLACE_BYTES - PLACED_RUN_BYTES, 18, "a change past its run");
     assert_eq!(
-        one_span_copy,
+        one_span_copy + 7 * SHORT,
         COPY_FIXED_BYTES + stored_span_bytes(&run(&pca(1), 3).iextent()) + stored_span_bytes(&subtree_of(doc2().tumbler())) + stored_span_bytes(&subtree_of(citation().tumbler())),
         "the one-span copy is the fixed part and its three spans"
     );
@@ -2388,13 +2497,14 @@ fn world_with_a_draft_at(components: usize) -> (World, Address, Address) {
 /// STRAY PLACE, a run of words an earlier shot published under the deep
 /// account, re-windowed in the draft through that shot's record. Each is
 /// priced at or above what the kernel charges its commit; at eight
-/// components the price is the table's own figures, as it was; and the
-/// price stands as far above the charge at 64 and at 256 components as at
-/// eight — every byte the depth adds is priced, where a run priced at the
-/// table's 104 bytes journals some three kilobytes at 256 components. And A
-/// DAUGHTER: the same shot off a base the head has moved past mints its
-/// member one component deeper, twelve bytes in its mint and twelve in its
-/// placing record, and is priced those twenty-four.
+/// components the price is the table's own figures, with each run of the
+/// request's own at the bytes the request spells it in; and the price
+/// stands as far above the charge at 64 and at 256 components as at eight —
+/// every byte the depth adds is priced, where a run priced at the table's
+/// eighteen bytes journals some two hundred and sixty at 256 components.
+/// And A DAUGHTER: the same shot off a base the head has moved past mints
+/// its member one component deeper, an ordinal in its mint and in its
+/// placing record, and is priced those two at five bytes each.
 #[test]
 fn a_placed_run_is_priced_at_its_depth_and_a_daughter_at_her_longer_address() {
     use skep_links::{
@@ -2412,8 +2522,8 @@ fn a_placed_run_is_priced_at_its_depth_and_a_daughter_at_her_longer_address() {
     };
     let birth = |draft: Option<&Address>, runs: Vec<ShotRun>| Shot { base: None, draft: draft.cloned(), also: vec![], keep_base: false, runs, stretches: Vec::new() };
     // The three shots at one depth, each over a world of its own: the price
-    // and the charge of each.
-    let at_depth = |components: usize| -> [(u64, u64); 3] {
+    // and the charge of each, and the run the third places by reference.
+    let at_depth = |components: usize| -> ([(u64, u64); 3], Run) {
         let (world, draft, edition) = world_with_a_draft_at(components);
         let word = |ordinal: u32| a(&[draft.tumbler().iter().map(|c| u32::try_from(c).expect("a small component")).collect::<Vec<u32>>().as_slice(), &[0, 1, ordinal]].concat());
         assert_eq!(word(1).tumbler().len(), components, "the premise: the draft's content elements");
@@ -2442,20 +2552,24 @@ fn a_placed_run_is_priced_at_its_depth_and_a_daughter_at_her_longer_address() {
         let stray = birth(Some(&draft), vec![shot_run(&edition, published[0].i_start(), 3)]);
         let strayed = priced_and_charged(&k, &into, &stray, &places(1, &[(0, 1)]));
         assert_eq!(runs_of(&k, &draft)[0], published[0], "the draft re-windowed onto the published words through the record");
-        [placed_by_reference, re_inserted, strayed]
+        ([placed_by_reference, re_inserted, strayed], published[0].clone())
     };
-    let [shallow, deeper, deepest] = [at_depth(8), at_depth(64), at_depth(256)];
-    // At the shallow end the price is the table's, as it was.
+    let [(shallow, published), (deeper, _), (deepest, _)] = [at_depth(8), at_depth(64), at_depth(256)];
+    // At the shallow end the price is the table's: a run placed by
+    // reference and a stray place's piece at the bytes the request spells
+    // the run in, the draft's own words at the table's figures — placed as
+    // the fresh identity, and recorded with a piece of the request's run.
     let draft_address = stored_tumbler_bytes(doc1().tumbler());
     assert_eq!(
         shallow.map(|(price, _)| price),
         [
-            SHOT_BYTES + 3 * PLACED_RUN_BYTES,
-            SHOT_BYTES + draft_address + PLACED_RUN_BYTES + CORRESPONDENCE_RECORD_BYTES + (REINSERTED_UNIT_BYTES + 3) + REWINDOWED_DRAFT_BYTES + draft_address + KEPT_PLACE_BYTES,
-            SHOT_BYTES + draft_address + PLACED_RUN_BYTES + REWINDOWED_DRAFT_BYTES + draft_address + KEPT_PLACE_BYTES,
+            SHOT_BYTES + spelled::placed(&run(&ca(1), 2)) + spelled::placed(&run(&ca(4), 2)) + spelled::placed(&run(&ca(7), 1)),
+            SHOT_BYTES + draft_address + PLACED_RUN_BYTES + spelled::record(&run(&ca(1), 3)) + (REINSERTED_UNIT_BYTES + 3) + REWINDOWED_DRAFT_BYTES + draft_address + KEPT_PLACE_BYTES,
+            SHOT_BYTES + draft_address + spelled::placed(&published) + REWINDOWED_DRAFT_BYTES + draft_address + spelled::stray_place(&published),
         ],
         "eight components: the table's figures"
     );
+    assert!(spelled::placed(&published) < PLACED_RUN_BYTES && spelled::record(&run(&ca(1), 3)) < CORRESPONDENCE_RECORD_BYTES);
     // The kernel's commit marker, which no figure of the table holds: a
     // birth shot of no run is priced the shot's fixed part and charged the
     // marker beside it.
@@ -2468,7 +2582,9 @@ fn a_placed_run_is_priced_at_its_depth_and_a_daughter_at_her_longer_address() {
             assert!(price + marker >= charged, "{kind} at {components} components: priced {price}, charged {charged} with its marker");
             assert_eq!(price as i64 - charged as i64, at_eight.0 as i64 - at_eight.1 as i64, "{kind} at {components} components: priced {price} and charged {charged}: as far above the charge as at eight components");
         }
-        assert!(at_256.1 > at_eight.1 + 2_900, "{kind}: the commit at 256 components journals {} bytes, at eight {}", at_256.1, at_eight.1);
+        // 248 components more, a byte each, and a second byte of count: 249
+        // bytes an address, of which each kind's commit writes three or more.
+        assert!(at_256.1 >= at_eight.1 + 3 * 249, "{kind}: the commit at 256 components journals {} bytes, at eight {}", at_256.1, at_eight.1);
     }
     // A DAUGHTER. The edition's second member lands; a shot off the first,
     // which the head has moved past, mints the first's daughter.
@@ -2486,9 +2602,17 @@ fn a_placed_run_is_priced_at_its_depth_and_a_daughter_at_her_longer_address() {
     let (daughter_price, daughter_charge) = priced_and_charged(&k, &into, &daughter_shot, &[]);
     let daughter = a(&[1, 0, 1, 0, nth_doc(3), 1, 1]);
     assert_eq!(runs_of(&k, &daughter), vec![run(&pca(2), 1)], "the premise: the shot landed as the first member's daughter");
-    assert_eq!(on_the_trunk_price, SHOT_BYTES + stored_tumbler_bytes(first.tumbler()) + PLACED_RUN_BYTES, "a member of the trunk: the table's figure");
-    assert_eq!((daughter_price - on_the_trunk_price, daughter_charge - on_the_trunk_charge), (24, 24), "the daughter's address, a component longer in her mint and in her placing record: charged twenty-four bytes more, and priced them");
-    assert_eq!(on_the_trunk_price + marker, on_the_trunk_charge, "and each priced to the byte of its charge");
+    assert_eq!(on_the_trunk_price, SHOT_BYTES + stored_tumbler_bytes(first.tumbler()) + spelled::placed(&run(&pca(1), 1)), "a member of the trunk: the table's figure, and its one run as spelled");
+    assert_eq!(
+        (daughter_price - on_the_trunk_price, daughter_charge - on_the_trunk_charge),
+        (2, 2),
+        "the daughter's address, a component longer in her mint and in her placing record — her base's ordinal, which the request spells in a byte: charged a byte more in each, and priced them"
+    );
+    // The trunk's shot is priced above its charge by the four numbers the
+    // table holds at five bytes and this board writes in one: the member's
+    // ordinal, in its mint and in its placing record, the count and the
+    // extent.
+    assert_eq!(on_the_trunk_price + marker, on_the_trunk_charge + 4 * 4, "and each priced within its numbers' widths of its charge");
 }
 
 /// A MEMBER END TOO LARGE FOR A SLOT IS REFUSED AT ITS ENTRY, AND ONE AT
@@ -3036,7 +3160,9 @@ fn the_price_of_a_family_publication_sums_the_draft_term_over_every_draft_a_list
     // doc1's two (its own run and doc2's, which it holds by identity) and
     // doc2's one.
     let drafted = SHOT_BYTES + stored_tumbler_bytes(doc1().tumbler());
-    let runs_and_records = 2 * (PLACED_RUN_BYTES + CORRESPONDENCE_RECORD_BYTES) + (2 * REINSERTED_UNIT_BYTES + 5);
+    let records = spelled::record(&run(&ca(1), 3)) + spelled::record(&run(&ca2(1), 2));
+    assert!(records < 2 * CORRESPONDENCE_RECORD_BYTES, "each record's `from` a piece of the request's own run");
+    let runs_and_records = 2 * PLACED_RUN_BYTES + records + (2 * REINSERTED_UNIT_BYTES + 5);
     assert_eq!(unplaced.units, 2, "a unit a draft: a run of typed bytes each");
     assert_eq!(price_staged_bytes(world, &ALL_VISIBLE, &into, &with, &[], &[], &none), drafted + runs_and_records, "the `also` draft's run priced as any draft-native run's, its record beside it");
     let a_draft = REWINDOWED_DRAFT_BYTES + stored_tumbler_bytes(doc1().tumbler());
@@ -3582,12 +3708,13 @@ fn the_re_windows_term_is_the_pieces_alone_for_a_draft_the_class_does_not_admit(
 
 /// THE RE-WINDOW's SHARE OF THE PRICE IS AT OR ABOVE WHAT IT STAGES. On a
 /// journaled kernel, a publication with its kept places against the same
-/// publication with none, over one world: the bytes the places add to the
-/// journal are the bytes they add to the price where every place is one
-/// piece — one place, a stray through its record, sixteen places, two
-/// drafts each at its own list — and fewer where a place holds several
-/// pieces, each piece past the first staging a run and priced a whole
-/// change.
+/// publication with none, over one world: where every place is one piece —
+/// one place, a stray through its record, sixteen places, two drafts each
+/// at its own list — the bytes the places add to the price are the bytes
+/// they add to the journal and four for each number of a place the table
+/// holds at five bytes and this board writes in one; and fewer are staged
+/// where a place holds several pieces, each piece past the first staging a
+/// run and priced a whole change.
 #[test]
 fn the_re_windows_share_of_the_price_is_at_or_above_what_it_stages() {
     use skep_links::{price_staged_bytes, stored_tumbler_bytes, KEPT_PLACE_BYTES, PLACED_RUN_BYTES, REWINDOWED_DRAFT_BYTES};
@@ -3612,16 +3739,21 @@ fn the_re_windows_share_of_the_price_is_at_or_above_what_it_stages() {
         world
     };
     let a_draft = REWINDOWED_DRAFT_BYTES + stored_tumbler_bytes(doc1().tumbler());
+    // A kept place as these boards write one: its change's ordinal and
+    // width and its run's ordinal and width each a byte, where the table
+    // holds each at five; and a run past a place's first, its two numbers.
+    let as_written = KEPT_PLACE_BYTES - 4 * 4;
+    let a_run_as_written = PLACED_RUN_BYTES - 2 * 4;
 
     // One place, one piece.
     let abc = after(&|k| draft_holding(k, "abc"));
-    assert_eq!(share(&abc, &shot(None, vec![shot_run(&doc1(), &ca(2), 1)]), &places(1, &[(0, 2)]), &[]), (a_draft + KEPT_PLACE_BYTES, a_draft + KEPT_PLACE_BYTES));
+    assert_eq!(share(&abc, &shot(None, vec![shot_run(&doc1(), &ca(2), 1)]), &places(1, &[(0, 2)]), &[]), (a_draft + KEPT_PLACE_BYTES, a_draft + as_written));
 
     // Sixteen places, a piece each.
     let wide = after(&|k| draft_holding(k, &"x".repeat(32)));
     let every_other: Vec<ShotRun> = (1..=32).map(|j| shot_run(&doc1(), &ca(j), 1)).collect();
     let kept: Vec<(usize, u32)> = (0..32).step_by(2).map(|index| (index, index as u32 + 1)).collect();
-    assert_eq!(share(&wide, &shot(None, every_other), &places(32, &kept), &[]), (a_draft + 16 * KEPT_PLACE_BYTES, a_draft + 16 * KEPT_PLACE_BYTES));
+    assert_eq!(share(&wide, &shot(None, every_other), &places(32, &kept), &[]), (a_draft + 16 * KEPT_PLACE_BYTES, a_draft + 16 * as_written));
 
     // Two drafts, each at its own list.
     let two = after(&|k| {
@@ -3630,7 +3762,7 @@ fn the_re_windows_share_of_the_price_is_at_or_above_what_it_stages() {
     });
     let both = family(None, vec![shot_run(&doc1(), &ca(1), 3), shot_run(&doc2(), &ca2(1), 2)]);
     let in_doc2 = vec![AlsoPlaces { draft: doc2(), places: vec![None, Some(vp(1, 1))] }];
-    assert_eq!(share(&two, &both, &places(2, &[(0, 1)]), &in_doc2), (2 * (a_draft + KEPT_PLACE_BYTES), 2 * (a_draft + KEPT_PLACE_BYTES)));
+    assert_eq!(share(&two, &both, &places(2, &[(0, 1)]), &in_doc2), (2 * (a_draft + KEPT_PLACE_BYTES), 2 * (a_draft + as_written)));
 
     // A stray, through its one record.
     let strayed = after(&|k| {
@@ -3639,14 +3771,16 @@ fn the_re_windows_share_of_the_price_is_at_or_above_what_it_stages() {
     let k = kernel_over(strayed.clone());
     let mut heal = shot_off_head(&k, vec![shot_run(&pdoc(), &pca(1), 2)]);
     heal.draft = Some(doc1());
-    assert_eq!(share(&strayed, &heal, &places(2, &[(1, 4)]), &[]), (a_draft + KEPT_PLACE_BYTES, a_draft + KEPT_PLACE_BYTES));
+    // The stray's place is priced at a piece of the request's own run, its
+    // start at the last ordinal the run reaches, around the table's change.
+    assert_eq!(share(&strayed, &heal, &places(2, &[(1, 4)]), &[]), (a_draft + spelled::stray_place(&run(&pca(1), 2)), a_draft + as_written));
 
     // One place of three pieces: `a b c` whole, cut at `b`'s two ends by the
     // run that names `b` first. The record holds one change of three runs.
     let cut = shot(None, vec![shot_run(&doc1(), &ca(2), 1), shot_run(&doc1(), &ca(1), 3)]);
     let (priced, staged) = share(&abc, &cut, &places(2, &[(1, 1)]), &[]);
     assert_eq!(priced, a_draft + 3 * KEPT_PLACE_BYTES);
-    assert_eq!(staged, a_draft + KEPT_PLACE_BYTES + 2 * PLACED_RUN_BYTES, "the place's one change, a run a piece");
+    assert_eq!(staged, a_draft + as_written + 2 * a_run_as_written, "the place's one change, a run a piece");
     assert!(priced >= staged);
 }
 
@@ -3692,9 +3826,10 @@ fn the_price_answers_the_units_the_count_counts_and_the_commit_stages() {
     assert_eq!(counted.tally(), UnitTally { units: price.units, bytes: 7 }, "the price's figure is the count's");
     assert_eq!(
         price.staged_bytes,
-        SHOT_BYTES + stored_tumbler_bytes(doc1().tumbler()) + (PLACED_RUN_BYTES + CORRESPONDENCE_RECORD_BYTES) + 3 * REINSERTED_UNIT_BYTES + 7,
+        SHOT_BYTES + stored_tumbler_bytes(doc1().tumbler()) + (PLACED_RUN_BYTES + spelled::record(&run(&ca(1), 6))) + 3 * REINSERTED_UNIT_BYTES + 7,
         "each unit at the table's figure and its own bytes"
     );
+    assert!(spelled::record(&run(&ca(1), 6)) < CORRESPONDENCE_RECORD_BYTES, "the record's `from` a piece of the request's own run");
     let stored = s.world().content().len();
     let (member, _) = writer(&k).publication(P1, &into, &the_shot, &[], &[], &none).expect("the publication lands");
     let after = k.snapshot();
@@ -3711,12 +3846,12 @@ fn the_price_answers_the_units_the_count_counts_and_the_commit_stages() {
 /// less; a thousand typed bytes, one unit as the byte is, add to both
 /// exactly the unit and its thousand; and the three runs around their two
 /// atoms, five units, add to the price what they stage and a little more.
-/// The little is counted: the table's figure is what a shot's FIRST unit
-/// stages past its bytes where it is a run of single bytes — every unit
-/// after a shot's first stages four bytes fewer, and an atom eleven fewer
-/// than a run, its mint carrying no count — so the price is an upper bound,
-/// tight to a few bytes a unit. A price read off the positions alone, a
-/// byte a position, comes short at the atoms.
+/// The little is counted: the table holds each number of a unit at five
+/// bytes — its address's ordinal, in its mint and in its write, and a
+/// range's count, where an atom's mint carries a flag — and these commits
+/// write each in one byte or two, so the price is an upper bound, tight to
+/// twelve bytes a unit. A price read off the positions alone, a byte a
+/// position, comes short at the atoms.
 #[test]
 fn a_reinsert_of_atoms_or_of_long_byte_runs_is_priced_at_or_above_what_it_stages() {
     use skep_links::{price_staged_bytes, REINSERTED_UNIT_BYTES};
@@ -3737,27 +3872,52 @@ fn a_reinsert_of_atoms_or_of_long_byte_runs_is_priced_at_or_above_what_it_stages
         writer(&k).publication(P1, &into, &the_shot, &[], &[], &none).expect("the publication lands");
         (price_staged_bytes(&world, &ALL_VISIBLE, &into, &the_shot, &[], &[], &none), k.journal_bytes() - before)
     };
-    let (priced_byte, staged_byte) = of(1, 1);
-    let share = |first: u32, width: u32| {
+    // What a shot's price adds to the one byte's, and what the shot is
+    // priced over what its one commit stages, the commit's marker aside —
+    // never under: the difference is taken unsigned.
+    let (priced_byte, _) = of(1, 1);
+    let marker = 109;
+    let priced_past_the_byte = |first: u32, width: u32| of(first, width).0 - priced_byte;
+    let over = |first: u32, width: u32| {
         let (priced, staged) = of(first, width);
-        (priced - priced_byte, staged - staged_byte)
+        priced + marker - staged
     };
     let one_byte = REINSERTED_UNIT_BYTES + 1;
-    // What the price is over what is staged, for a re-insert of `units`
-    // units, `atoms` of them atoms.
-    let over = |units: u64, atoms: u64| 4 * (units - 1) + 11 * atoms;
-    // Fifty atoms of sixty-four bytes.
-    let (priced, staged) = share(2, 50);
-    assert_eq!(priced, 50 * (REINSERTED_UNIT_BYTES + 64) - one_byte, "a unit an atom, each at its own length");
-    assert!(priced >= staged, "the atoms are priced {priced} and stage {staged}");
-    assert_eq!(priced - staged, over(50, 50), "over by a few bytes a unit, never under");
-    // One run of a thousand typed bytes: priced exactly.
-    assert_eq!(share(52, 1_000), (REINSERTED_UNIT_BYTES + 1_000 - one_byte, REINSERTED_UNIT_BYTES + 1_000 - one_byte));
-    // The three runs around their two atoms: five units.
-    let (priced, staged) = share(52, 3_002);
-    assert_eq!(priced, 5 * REINSERTED_UNIT_BYTES + 3_004 - one_byte);
-    assert!(priced >= staged, "the runs and their atoms are priced {priced} and stage {staged}");
-    assert_eq!(priced - staged, over(5, 2));
+    // The table holds a number at five bytes: a commit that writes it in
+    // one byte is priced four over for it, and in two bytes three over.
+    let (in_one, in_two) = (4, 3);
+    // The shot of the one byte writes thirteen such numbers, each in one:
+    // the member's ordinal, twice, and its count of positions; the fresh
+    // run's ordinal and width; the record's ordinal, three times, and the
+    // ordinal and the width of its `to`; and the unit's ordinal, twice,
+    // and its count. The record's `from` is the request's own run, priced
+    // as spelled. And a birth shot carries no base extent, which the shot's
+    // figure holds: five bytes more.
+    let the_byte = 13 * in_one + 5;
+    assert_eq!(over(1, 1), the_byte, "the one byte: over by its thirteen numbers and the extent a birth has none of");
+    // Fifty atoms of sixty-four bytes: a unit an atom, and each past the
+    // first three numbers more, each in one byte — its ordinal, in its
+    // mint and in its write, and the flag that stands where a range's
+    // count does.
+    assert_eq!(priced_past_the_byte(2, 50), 50 * (REINSERTED_UNIT_BYTES + 64) - one_byte, "a unit an atom, each at its own length");
+    assert_eq!(over(2, 50), the_byte + 49 * 3 * in_one, "over by twelve bytes a unit, never under");
+    // One run of a thousand typed bytes, one unit as the byte is. The
+    // record's `from` is priced a piece of the request's run at the last
+    // ordinal the run reaches, 1,052, and at its width, each two bytes
+    // where the byte's were one: two more in the price, and one over, the
+    // record being written at the run's own start, 52. And a thousand is
+    // written in two bytes four times — the shot's count, the fresh run's
+    // width, the width of the record's `to`, the unit's count — each a
+    // byte less over.
+    assert_eq!(priced_past_the_byte(52, 1_000), REINSERTED_UNIT_BYTES + 1_000 - one_byte + 2, "one unit and its thousand bytes");
+    assert_eq!(over(52, 1_000), the_byte + 1 - 4 * (in_one - in_two));
+    // The three runs around their two atoms: five units. Fourteen numbers
+    // are written in two bytes: the shot's count, the fresh run's width and
+    // the width of the record's `to`, each 3,002; the three runs' counts;
+    // and the ordinals of the four units past the first, each in its mint
+    // and its write.
+    assert_eq!(priced_past_the_byte(52, 3_002), 5 * REINSERTED_UNIT_BYTES + 3_004 - one_byte + 2);
+    assert_eq!(over(52, 3_002), the_byte + 4 * 3 * in_one + 1 - 14 * (in_one - in_two));
 }
 
 /// A PORTION OF SINGLE-BYTE PIECES IS PRICED AS THE ONE UNIT IT IS. doc1
@@ -3765,7 +3925,7 @@ fn a_reinsert_of_atoms_or_of_long_byte_runs_is_priced_at_or_above_what_it_stages
 /// draft written a byte an insert. The price of the shot naming them all
 /// walks every piece once, answers ONE unit, and prices the re-insert at the
 /// table's figure and the bytes themselves: inside the transaction budget,
-/// where a price of a position an atom was four times past it.
+/// where a price of a position an atom was twice past it.
 #[test]
 fn a_portion_of_single_byte_pieces_is_priced_at_one_unit_and_its_bytes() {
     use std::sync::Arc;
@@ -3786,11 +3946,15 @@ fn a_portion_of_single_byte_pieces_is_priced_at_one_unit_and_its_bytes() {
     assert_eq!((price.units, walked), (1, u64::from(positions)), "one unit, after one walk of every piece");
     assert_eq!(
         price.staged_bytes,
-        SHOT_BYTES + stored_tumbler_bytes(doc1().tumbler()) + (PLACED_RUN_BYTES + CORRESPONDENCE_RECORD_BYTES) + REINSERTED_UNIT_BYTES + u64::from(positions),
+        SHOT_BYTES + stored_tumbler_bytes(doc1().tumbler()) + (PLACED_RUN_BYTES + spelled::record(&run(&ca(1), positions))) + REINSERTED_UNIT_BYTES + u64::from(positions),
         "the unit's fixed figure and a byte a position"
     );
+    assert!(spelled::record(&run(&ca(1), positions)) < CORRESPONDENCE_RECORD_BYTES, "the record's `from` a piece of the request's run, three bytes its ordinal and its width");
     assert!(!price.over_budget(), "inside both budgets: {price:?}");
-    assert!(u64::from(positions) * 287 > 4 * ReadPrice::BYTE_BUDGET, "priced a position an atom, the same shot was past the bytes' budget four times over");
+    assert!(
+        u64::from(positions) * (REINSERTED_UNIT_BYTES + 1) > 2 * ReadPrice::BYTE_BUDGET,
+        "priced a position an atom, the same shot was past the bytes' budget twice over"
+    );
 }
 
 /// THE POSITIONS' ARITHMETIC ANSWERS AHEAD OF EVERY STORED PIECE. doc1 holds
@@ -3816,13 +3980,16 @@ fn a_shot_past_the_positions_is_priced_with_no_stored_piece_read() {
         let price = price_publication_reads(&world, P1, &ALL_VISIBLE, &into, &the_shot, &[], &[], &none, &mut |pieces| walked += pieces);
         (price, walked)
     };
-    let fixed = SHOT_BYTES + stored_tumbler_bytes(doc1().tumbler()) + (PLACED_RUN_BYTES + CORRESPONDENCE_RECORD_BYTES);
+    // The shot's records past its re-insert: the record's `from` a piece of
+    // the request's own run, at the bytes its ordinal and its width take.
+    let fixed = |width: u32| SHOT_BYTES + stored_tumbler_bytes(doc1().tumbler()) + (PLACED_RUN_BYTES + spelled::record(&run(&ca(1), width)));
+    assert!(fixed(budget) < fixed(u32::MAX) && fixed(u32::MAX) == SHOT_BYTES + stored_tumbler_bytes(doc1().tumbler()) + PLACED_RUN_BYTES + CORRESPONDENCE_RECORD_BYTES);
     let (past, walked) = priced(budget + 1);
     assert_eq!((past.units, walked), (0, 0), "past the positions: nothing counted, no stored piece read");
-    assert_eq!(past.staged_bytes, fixed, "and no re-insert priced: the store refuses the shot before it stages a record");
+    assert_eq!(past.staged_bytes, fixed(budget + 1), "and no re-insert priced: the store refuses the shot before it stages a record");
     let (at, walked) = priced(budget);
     assert_eq!((at.units, walked), (2, 2), "at the budget: the atom and the one run of typed bytes");
-    assert_eq!(at.staged_bytes, fixed + 2 * REINSERTED_UNIT_BYTES + 2 + u64::from(budget - 1));
+    assert_eq!(at.staged_bytes, fixed(budget) + 2 * REINSERTED_UNIT_BYTES + 2 + u64::from(budget - 1));
     // A draft of two stored values, and a shot of three positions from them.
     let short = world_after(&|k| typed_at(k, &doc1(), 1, vec![Val::new(&b"XY"[..]), Val::new(*b"x")]));
     let reaching = shot(None, vec![shot_run(&doc1(), &ca(1), 3)]);
@@ -3944,7 +4111,8 @@ fn a_stray_place_is_priced_at_the_callers_class_and_counts_no_record_it_may_not_
     let read: Vec<_> = worlds.iter().map(|world| priced(world, P2, &ALL_VISIBLE)).collect();
     assert_eq!(read.iter().map(|price| price.rewindow).collect::<Vec<_>>(), [charged(1, 1, 1, 1), charged(1, 1, 1, 1), charged(1, 1, 3, 1)], "a piece a record the caller may read, one at least");
     assert_eq!(read.iter().map(|price| price.by_reference).collect::<Vec<_>>(), [1, 1, 1], "the stray run is placed by reference, whatever records name it");
-    assert_eq!(read[2].staged_bytes - read[0].staged_bytes, 2 * KEPT_PLACE_BYTES, "and a kept place's change a piece");
+    assert_eq!(read[2].staged_bytes - read[0].staged_bytes, 2 * spelled::stray_place(&run(&fca(1), 3)), "and a kept place's change a piece, around a piece of the request's own run");
+    assert!(spelled::stray_place(&run(&fca(1), 3)) < KEPT_PLACE_BYTES);
     assert_eq!((read[0], read[1]), (unread[0], unread[1]), "where at most one record names the words the two classes are priced alike");
 }
 
@@ -4263,12 +4431,18 @@ fn a_stretch_shots_journal_follows_its_change_and_never_the_file() {
         let priced = price_staged_bytes(world_before.world(), &ALL_VISIBLE, &into_e, &shot, &[], &[], &none);
         let (bytes, member) = journaled(&board, &shot);
         assert_eq!(board.snapshot().world().m5().content_run_count(&member), count as usize);
-        assert_eq!(bytes - priced, 109, "{count}: the price is exactly the records', the commit's marker beside them");
+        // The price is the records' and what the table holds wider than
+        // the commit writes: four bytes for each of six numbers written in
+        // one byte — the member's ordinal, twice, the shot's count, and the
+        // stretch's start, width and count — and three for the base's
+        // extent, written in two. The commit's marker stands beside them.
+        assert_eq!(priced + 109 - bytes, 6 * 4 + 3, "{count}: the price is the records', its numbers at the table's widths");
         assert_eq!(
             priced,
-            SHOT_BYTES + stored_tumbler_bytes(first.tumbler()) + PLACED_RUN_BYTES + STRETCH_BYTES,
-            "{count}: the shot's fixed part, its base's address, one run and one stretch"
+            SHOT_BYTES + stored_tumbler_bytes(first.tumbler()) + spelled::placed(&shot.runs[0].run) + STRETCH_BYTES,
+            "{count}: the shot's fixed part, its base's address, one run as the request spells it and one stretch"
         );
+        assert!(spelled::placed(&shot.runs[0].run) < PLACED_RUN_BYTES);
         one_run_change.push((bytes, priced));
         // The same change with no stretch list: every run of the file.
         let s = board.snapshot();
@@ -4291,18 +4465,21 @@ fn a_stretch_shots_journal_follows_its_change_and_never_the_file() {
             // its address is a component longer, in its mint and in its
             // placing record.
             let (one, _) = journaled(&board, &places(count, &first, 1, 1));
-            assert_eq!(one - bytes, 2 * 12, "a daughter's address, one component longer, twice");
+            assert_eq!(one - bytes, 2, "a daughter's address, one component longer — an ordinal's byte — twice");
+            // The bytes of the fresh windows past the first, each a run by
+            // reference as it is written.
+            let further_runs = |runs: u32| (2..=runs).map(|k| spelled::placed(&fresh(count, k).run)).sum::<u64>();
             for runs in [10u32, 100] {
                 let (many, _) = journaled(&board, &places(count, &first, 1, runs));
-                assert_eq!(many - one, u64::from(runs - 1) * PLACED_RUN_BYTES, "{runs} runs in one stretch");
+                assert_eq!(many - one, further_runs(runs), "{runs} runs in one stretch");
             }
             for stretches in [10u32, 100] {
                 let (many, _) = journaled(&board, &places(count, &first, stretches, 1));
-                assert_eq!(
-                    many - one,
-                    u64::from(stretches - 1) * (PLACED_RUN_BYTES + STRETCH_BYTES),
-                    "{stretches} stretches of one run each: a run and a stretch entry apiece"
-                );
+                // A stretch's entry as written: its start, and a width and a
+                // count of one, a byte each.
+                let further_entries: u64 = (1..stretches).map(|j| skep_address::written::natural_len(&n(100 + 10 * j)) + 2).sum();
+                assert_eq!(many - one, further_runs(stretches) + further_entries, "{stretches} stretches of one run each: a run and a stretch entry apiece");
+                assert!(further_entries <= u64::from(stretches - 1) * STRETCH_BYTES, "each entry under the table's figure for one");
             }
         }
     }
@@ -4316,7 +4493,7 @@ fn a_stretch_shots_journal_follows_its_change_and_never_the_file() {
     assert_eq!(priced_small, priced_large);
     assert_eq!(
         whole_form[1] - whole_form[0],
-        4_000 * PLACED_RUN_BYTES,
+        (1_001..=5_000u32).map(|i| spelled::placed(&run(&ca2(2 * i), 1))).sum::<u64>(),
         "the whole form journals a run's bytes for every run of the file"
     );
 }

@@ -20,44 +20,11 @@ use skep_kernel::Seq;
 use crate::chain::is_birth_version;
 use crate::decode::entry_by_entry;
 use crate::provenance::{InWhole, Provenance, ProvenanceShadow, Rooted, RootedShadow};
-use crate::run::{held_as_built, Run};
+use crate::run::Run;
 use crate::run_list::origins::{Origins, Section};
 use crate::run_list::place::Held;
 use crate::run_list::table::{Decoded, Keyed, Root, Within, Writer};
 use crate::run_list::{InOrder, PlacedSplice, RunList, RunsRead, Splice};
-
-/// Decodes a count holding what a built one of its value holds.
-///
-/// It is the door of every count this file's types decode outside an
-/// address and a run (`held_as_built` says why).
-///
-/// # Errors
-///
-/// Returns `D::Error` where the count does not decode.
-fn count<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Nat, D::Error> {
-    Nat::deserialize(deserializer).map(held_as_built)
-}
-
-/// Decodes an optional count as [`count`] decodes one.
-///
-/// # Errors
-///
-/// Returns `D::Error` where the option does not decode.
-fn count_if_any<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Nat>, D::Error> {
-    Option::<Nat>::deserialize(deserializer).map(|count| count.map(held_as_built))
-}
-
-/// Decodes a map of counts entry by entry, each count as [`count`] decodes
-/// one.
-///
-/// # Errors
-///
-/// Returns `D::Error` where a key or a count does not decode, including
-/// where the input runs out before the count its bytes declare.
-fn counts<'de, D: Deserializer<'de>>(deserializer: D) -> Result<im::OrdMap<Address, Nat>, D::Error> {
-    let decoded: im::OrdMap<Address, Nat> = entry_by_entry(deserializer)?;
-    Ok(decoded.into_iter().map(|(doc, count)| (doc, held_as_built(count))).collect())
-}
 
 /// One document's POOM: the content and link run-lists (§Core data model).
 ///
@@ -670,11 +637,13 @@ struct TableForm<'w, 'l> {
     nodes: &'w Writer<'l>,
     arrangements: Keyed<'l, Address, DocArrangement, ArrangementRoots>,
     provenance: Rooted<'l>,
+    #[serde(serialize_with = "skep_address::written::natural_values::serialize")]
     birth_extents: &'l im::OrdMap<Address, Nat>,
     shot_terms: &'l im::OrdMap<Address, ShotTerms>,
     fork_sources: &'l im::OrdMap<Address, Address>,
     arranged_at: &'l im::OrdMap<Address, Seq>,
     draft_bases: &'l im::OrdMap<Address, DraftBase>,
+    #[serde(serialize_with = "skep_address::written::natural_values::serialize")]
     source_copied: &'l im::OrdMap<Address, Nat>,
 }
 
@@ -707,12 +676,14 @@ where
     }
 }
 
-/// A map of counts read through [`counts`], as [`ByEntry`] reads a map.
+/// A map of counts read an entry at a time, as [`ByEntry`] reads a map:
+/// each count in M1's written form of a natural, through the door that form
+/// has for a map's values (`skep_address::written::natural_values`).
 struct Counts(im::OrdMap<Address, Nat>);
 
 impl<'de> Deserialize<'de> for Counts {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Counts, D::Error> {
-        counts(deserializer).map(Counts)
+        skep_address::written::natural_values::deserialize(deserializer).map(Counts)
     }
 }
 
@@ -829,11 +800,13 @@ impl<'de> Deserialize<'de> for M5State {
 struct RunSequences<'l> {
     arrangements: Arranged<'l>,
     provenance: InWhole<'l>,
+    #[serde(serialize_with = "skep_address::written::natural_values::serialize")]
     birth_extents: &'l im::OrdMap<Address, Nat>,
     shot_terms: &'l im::OrdMap<Address, ShotTerms>,
     fork_sources: &'l im::OrdMap<Address, Address>,
     arranged_at: &'l im::OrdMap<Address, Seq>,
     draft_bases: &'l im::OrdMap<Address, DraftBase>,
+    #[serde(serialize_with = "skep_address::written::natural_values::serialize")]
     source_copied: &'l im::OrdMap<Address, Nat>,
 }
 
@@ -862,7 +835,7 @@ struct RunSequencesShadow {
     #[serde(deserialize_with = "entry_by_entry")]
     arrangements: im::OrdMap<Address, ListsRead>,
     provenance: ProvenanceShadow,
-    #[serde(deserialize_with = "counts")]
+    #[serde(deserialize_with = "skep_address::written::natural_values::deserialize")]
     birth_extents: im::OrdMap<Address, Nat>,
     #[serde(deserialize_with = "entry_by_entry")]
     shot_terms: im::OrdMap<Address, ShotTerms>,
@@ -872,7 +845,7 @@ struct RunSequencesShadow {
     arranged_at: im::OrdMap<Address, Seq>,
     #[serde(deserialize_with = "entry_by_entry")]
     draft_bases: im::OrdMap<Address, DraftBase>,
-    #[serde(deserialize_with = "counts")]
+    #[serde(deserialize_with = "skep_address::written::natural_values::deserialize")]
     source_copied: im::OrdMap<Address, Nat>,
 }
 
@@ -915,7 +888,7 @@ pub struct DraftBase {
     /// is never past `base`'s count, at the commit that set it or after,
     /// since a published document's count never falls (PUB-2.43); and it is
     /// the `base_extent` a shot off this base carries.
-    #[serde(deserialize_with = "count")]
+    #[serde(with = "skep_address::written::natural")]
     pub extent: Nat,
     /// The surface the draft was copied from.
     ///
@@ -979,7 +952,7 @@ pub struct Marker {
     /// The head the merge was composed on.
     pub head: Address,
     /// The head's content count as read at the compose.
-    #[serde(deserialize_with = "count")]
+    #[serde(with = "skep_address::written::natural")]
     pub head_copied: Nat,
     /// The position the marker was put on this document.
     pub at: Seq,
@@ -997,7 +970,7 @@ pub struct Merge {
     /// The head the merge was composed on.
     pub head: Address,
     /// The head's content count as read at the compose.
-    #[serde(deserialize_with = "count")]
+    #[serde(with = "skep_address::written::natural")]
     pub head_copied: Nat,
 }
 
@@ -1043,13 +1016,13 @@ pub struct Stretch {
     ///
     /// Where `width` is zero it is the base position the stretch's runs are
     /// placed before, the boundary past the base's extent among them.
-    #[serde(deserialize_with = "count")]
+    #[serde(with = "skep_address::written::natural")]
     pub start: Nat,
     /// How many positions of the base the stretch replaces.
-    #[serde(deserialize_with = "count")]
+    #[serde(with = "skep_address::written::natural")]
     pub width: Nat,
     /// How many positions of the shot's runs replace them.
-    #[serde(deserialize_with = "count")]
+    #[serde(with = "skep_address::written::natural")]
     pub placed: Nat,
 }
 
@@ -1072,7 +1045,7 @@ pub struct ShotTerms {
     /// tail, and a head member's later deposits land after it. For a shot
     /// with a list it is the sum of the stretches' `placed`, and the
     /// positions lie where [`images`](ShotTerms::images) says.
-    #[serde(deserialize_with = "count")]
+    #[serde(with = "skep_address::written::natural")]
     pub placed: Nat,
     /// The base's extent the staged copy took; `None` in the birth shape.
     ///
@@ -1083,7 +1056,7 @@ pub struct ShotTerms {
     /// its memberless document as its base carries `Some` of the extent that
     /// copy took, and a `placed` short of its birth extent by the tail it
     /// carried.
-    #[serde(deserialize_with = "count_if_any")]
+    #[serde(with = "skep_address::written::optional_natural")]
     pub base_extent: Option<Nat>,
     /// The member or memberless document the shot was made against.
     ///
@@ -1229,17 +1202,32 @@ pub enum M5Rec {
     /// [`ShotPlace`](M5Rec::ShotPlace), which carries terms this record has
     /// no place for.
     #[non_exhaustive]
-    ContentPlace { doc: Address, at: Nat, runs: Vec<Run> },
+    ContentPlace {
+        doc: Address,
+        #[serde(with = "skep_address::written::natural")]
+        at: Nat,
+        runs: Vec<Run>,
+    },
     /// DELETE's removal: contract + reseat (no C, no R — ASN-0117 P0/P2).
     #[non_exhaustive]
-    ContentRemove { doc: Address, from: Nat, width: Nat },
+    ContentRemove {
+        doc: Address,
+        #[serde(with = "skep_address::written::natural")]
+        from: Nat,
+        #[serde(with = "skep_address::written::natural")]
+        width: Nat,
+    },
     /// REARRANGE's reorder: the cut sequence's 3|4 ordinals, tile-by-placement.
     ///
     /// It touches no C and no R. A cut is a V-position (ASN-0119); the record
     /// carries `ord(cⱼ)` for each, the subspace being fixed to s_C by the op's
     /// own validation.
     #[non_exhaustive]
-    ContentReorder { doc: Address, cut_ordinals: Vec<Nat> },
+    ContentReorder {
+        doc: Address,
+        #[serde(with = "skep_address::written::naturals")]
+        cut_ordinals: Vec<Nat>,
+    },
     /// MAKELINK seating (no R — J-LV).
     #[non_exhaustive]
     LinkSeat { doc: Address, link: Address },
@@ -1360,7 +1348,14 @@ pub enum M5Rec {
     /// record. `merge` carries no position: the
     /// fold stamps the commit's own on the marker it installs.
     #[non_exhaustive]
-    DraftBase { draft: Address, base: Address, extent: Nat, source: Address, merge: Option<Merge> },
+    DraftBase {
+        draft: Address,
+        base: Address,
+        #[serde(with = "skep_address::written::natural")]
+        extent: Nat,
+        source: Address,
+        merge: Option<Merge>,
+    },
     /// The record of a stamped marker put back as it stood (skep #870).
     ///
     /// The landing op pushes it in place of [`DraftBase`](M5Rec::DraftBase)
@@ -1376,7 +1371,14 @@ pub enum M5Rec {
     /// the one record whose marker the fold does not stamp. The draft's
     /// stamps stand (BASE★).
     #[non_exhaustive]
-    MarkerRestore { draft: Address, base: Address, extent: Nat, source: Address, marker: Marker },
+    MarkerRestore {
+        draft: Address,
+        base: Address,
+        #[serde(with = "skep_address::written::natural")]
+        extent: Nat,
+        source: Address,
+        marker: Marker,
+    },
     /// The edit's record: a list of positional changes to one document's
     /// content arrangement, made in one fold.
     ///

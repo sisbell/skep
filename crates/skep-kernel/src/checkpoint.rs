@@ -43,7 +43,7 @@ use crate::{Seam, Seq, Step};
 // `body_hash` and the body is canonical, the layout `SKC3`'s, but
 // `chain_head` is a value under the salted preimage, which no `SKC3`
 // header's is; and M7's slice carries no sealed type config, so a body that
-// carries one is not this format's. Four changes stand under the same stamps,
+// carries one is not this format's. Five changes stand under the same stamps,
 // each a format event by the marker doc's own definition: the chain's
 // preimage hashes the signature slot's digest and M5's slice holds a fourth
 // field (the shot terms); M4's slice holds the stretch entry (each
@@ -55,13 +55,21 @@ use crate::{Seam, Seq, Step};
 // once, and writes a run that fits two machine words as its origin's place
 // among them and the two words, in its node table and among its recorded
 // spans, where it wrote each as its whole addresses — the body moves again,
-// and the journal's records, which carry whole runs, do not. No served board
-// exists and dev boards regenerate, so the
+// and the journal's records, which carry whole runs, do not; and every
+// tumbler and every natural a slice or a record holds is written in the one
+// spelling M1 defines (`skep_address::written`), seven bits a byte and a
+// tumbler its count of components then each, where each was a count of
+// 32-bit digits and its digits behind an eight-byte length — the body and
+// every record move, and with them every chain value and every body hash.
+// No served board exists and dev boards regenerate, so the
 // golden fixture is regenerated under the stamps (`tests/golden/`). A
 // checkpoint under another stamp is refused at `load` naming the stamp
-// found; one written under this stamp before any of the four fails at the
+// found; one written under this stamp before any of the five fails at the
 // body's decode — a skipped base whose account `refused_at_decode` tells
-// from damage — or at the chain, as corruption.
+// from damage — or at the chain, as corruption; and a journal written
+// before the fifth passes its checksums and its chain and is refused at the
+// first record the fold decodes, by the same account, its line ending with
+// the remedy the body's does.
 const MAGIC: [u8; 4] = *b"SKC4";
 /// The checkpoint's format stamp, as a caller above the kernel names it.
 ///
@@ -269,6 +277,11 @@ pub(crate) type LoadRefused = Cause;
 /// serializer's; a base that decoded and could not seed travels as
 /// `RebuildError`. Read along the `source` chain, since a named refusal
 /// ([`RefusedBase`]) carries the account beneath its name.
+///
+/// The same question is asked of a committed record's refusal at the fold,
+/// whose account is the serializer's own error where the record's decode
+/// refused bytes that passed their frame's checksum and their chain link
+/// ([`crate::OpenError::Corruption`] reads it so, condition 8).
 ///
 /// What it means for the exhausted fallback chain, where
 /// [`crate::OpenError::BadCheckpoint`] reads it: a newest base this build's

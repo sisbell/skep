@@ -221,7 +221,8 @@ pub(crate) fn extend_or_push_run(runs: &mut Vec<Run>, run: Run) {
 ///
 /// It is what [`M5Rec::ContentEdit`](crate::M5Rec::ContentEdit) carries, one
 /// a change, and so a part of that record's journal encoding: its fields in
-/// this order, each [`Run`] through `Run`'s own decode door. Sealed as the
+/// this order, the ordinal and the width in M1's written form of a natural
+/// and each [`Run`] through `Run`'s own decode door. Sealed as the
 /// record's variants are (`#[non_exhaustive]`): a foreign crate reads one
 /// and builds none.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -231,8 +232,10 @@ pub struct Splice {
     ///
     /// Where `width` is zero it is the ordinal `runs` are placed before, the
     /// append boundary `n + 1` among them.
+    #[serde(with = "skep_address::written::natural")]
     pub at: Nat,
     /// How many positions are removed from `at` on.
+    #[serde(with = "skep_address::written::natural")]
     pub width: Nat,
     /// The runs placed where the removed positions stood, in order.
     pub runs: Vec<Run>,

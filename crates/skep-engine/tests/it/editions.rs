@@ -59,17 +59,20 @@ thread_local! {
     // is a plain thread-local with no lazy initializer and no destructor to
     // register: the allocator can touch it without reentering itself.
     static HEAP_BYTES: Cell<u64> = const { Cell::new(0) };
+    static HEAP_REQUESTS: Cell<u64> = const { Cell::new(0) };
 }
 
 /// Wrapping, so the count can never panic inside the allocator, which must
 /// not unwind.
 fn count(bytes: usize) {
     HEAP_BYTES.with(|n| n.set(n.get().wrapping_add(bytes as u64)));
+    HEAP_REQUESTS.with(|n| n.set(n.get().wrapping_add(1)));
 }
 
-/// `System`, counting the heap bytes each thread asks for — the test
-/// binary's global allocator, installed here because this is the one suite
-/// of the binary that counts, and `main.rs` holds module declarations alone.
+/// `System`, counting what each thread asks of the heap — its requests and
+/// their bytes. It is the test binary's global allocator, installed here
+/// because this suite counts by it and `main.rs` holds module declarations
+/// alone; `crafted_counts` counts through it too ([`asked`]).
 struct CountingSystem;
 
 // SAFETY: every method forwards its own arguments to `System` unchanged; the
@@ -97,6 +100,15 @@ unsafe impl GlobalAlloc for CountingSystem {
 
 #[global_allocator]
 static COUNTING_SYSTEM: CountingSystem = CountingSystem;
+
+/// Runs `f` and returns its value beside what it asked of the heap on this
+/// thread: how many blocks — every request, fresh, zeroed or resized — and
+/// their bytes.
+pub(crate) fn asked<T>(f: impl FnOnce() -> T) -> (T, u64, u64) {
+    let (requests, bytes) = (HEAP_REQUESTS.with(Cell::get), HEAP_BYTES.with(Cell::get));
+    let value = f();
+    (value, HEAP_REQUESTS.with(Cell::get).wrapping_sub(requests), HEAP_BYTES.with(Cell::get).wrapping_sub(bytes))
+}
 
 /// The heap bytes `f`'s SECOND run asks for on this thread: `f` runs once
 /// unmeasured and then once measured, so nothing its first run sets up is

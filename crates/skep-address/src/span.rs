@@ -75,8 +75,9 @@ impl Error for WfError {}
 /// this boundary.
 ///
 /// Serde: a **symmetric shadow pair** — serializes as the `(start, width)`
-/// pair (via `From<Span> for (Tumbler, Tumbler)`) and deserializes through
-/// [`Span::new`], re-checking T12 on replay. The symmetry is load-bearing: a
+/// pair (via `From<Span> for (Tumbler, Tumbler)`), each of the two in the
+/// tumbler's written form ([`crate::written`]) with nothing between them,
+/// and deserializes through [`Span::new`], re-checking T12 on replay. The symmetry is load-bearing: a
 /// plain derived `Serialize` beside the shadowed `Deserialize` could not
 /// round-trip its own output under a self-describing format (design
 /// preamble).

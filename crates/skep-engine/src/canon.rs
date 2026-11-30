@@ -18,7 +18,8 @@
 //! derived indexes reach the dump as map nodes its own builders write, and
 //! both are sorted here; what serializes as a sequence is
 //! `im::Vector`/`OrdSet` or a `Vec` whose order is the value's own (a
-//! tumbler's components, a value's bytes). A slice that serializes an
+//! value's bytes), or a tuple of bytes in the order a number is spelled (a
+//! tumbler's count and its components, a natural). A slice that serializes an
 //! unordered collection as a sequence breaks the world dump's determinism
 //! clause, and this transcode cannot detect it.
 //!
@@ -104,12 +105,14 @@ pub(crate) enum SerdeTree {
 /// `ser::Error::custom` in one place — a map value arriving before its key,
 /// which serde's own contract forbids — so the only way to an `Err` is a
 /// `Serialize` impl in the world's closure raising it. None can today,
-/// because every impl in that closure is a derive, a library's (`im`,
-/// `num-bigint`, serde's `rc` impls) or one of four hand-written ones that
-/// raise nothing of their own — the content slice's two forwards, its map's
-/// `serialize_with`, a `collect_map`, and its key's `Serialize`, its
-/// tumbler's; the format stamp's, one `u64`; and the identity slice's
-/// key-array `with` module, a tuple of bytes — and every serde shadow is
+/// because every impl in that closure is a derive, a library's (`im`) or a
+/// hand-written one that raises nothing of its own — M1's written form of a
+/// tumbler and of a natural, each a tuple of its spelling's bytes; the
+/// content slice's two forwards, its map's `serialize_with`, a
+/// `collect_map`, and its key's `Serialize`, its tumbler's; the arrangement
+/// slice's and the link store's own forms, which write what their fields
+/// write; the format stamp's, one `u64`; and the identity slice's key-array
+/// `with` module, a tuple of bytes — and every serde shadow is
 /// spelled `into`, which cannot fail, rather than `try_into`. A slice that
 /// adds a fallible `serialize_with`, or writes a shadow `try_into` on the
 /// serialize side, is what makes this reachable — and it lands in the world

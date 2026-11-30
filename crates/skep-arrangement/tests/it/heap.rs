@@ -1,7 +1,8 @@
 //! What the slice keeps live, counted: the test binary's global allocator is
 //! the system's, keeping for each thread the bytes it holds — every block
-//! asked for, less every block given back — and the most it has held since
-//! the count was last marked. A claim about what a version keeps then
+//! asked for, less every block given back — the most it has held since
+//! the count was last marked, and how many blocks it has asked for with
+//! their bytes. A claim about what a version keeps then
 //! becomes a number a regression moves at once, where a wall-clock bound
 //! would flake. It counts the sizes asked for, never the allocator's own
 //! rounding, and each thread counts alone, so a cell measures on its own
@@ -10,7 +11,8 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
-use skep_address::{Address, Nat};
+use skep_address::written::Natural;
+use skep_address::{Address, Nat, Tumbler};
 use skep_arrangement::{Caller, Change, Edit, HasM5, M5Rec, M5State, Placed, Run, Shot, Vstream};
 use skep_kernel::Seq;
 use skep_kernel::Kernel;
@@ -26,6 +28,16 @@ thread_local! {
     // itself.
     static LIVE: Cell<i64> = const { Cell::new(0) };
     static MOST: Cell<i64> = const { Cell::new(0) };
+    // What this thread has asked of the heap: how many blocks, and their
+    // bytes.
+    static REQUESTS: Cell<u64> = const { Cell::new(0) };
+    static ASKED: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Counts one block asked for. Wrapping, as [`moved`] is.
+fn requested(bytes: usize) {
+    REQUESTS.with(|requests| requests.set(requests.get().wrapping_add(1)));
+    ASKED.with(|asked| asked.set(asked.get().wrapping_add(bytes as u64)));
 }
 
 /// Wrapping, so the count can never panic inside the allocator, which must
@@ -48,6 +60,7 @@ unsafe impl GlobalAlloc for CountingSystem {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let block = unsafe { System.alloc(layout) };
         if !block.is_null() {
+            requested(layout.size());
             moved(layout.size() as i64);
         }
         block
@@ -56,6 +69,7 @@ unsafe impl GlobalAlloc for CountingSystem {
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         let block = unsafe { System.alloc_zeroed(layout) };
         if !block.is_null() {
+            requested(layout.size());
             moved(layout.size() as i64);
         }
         block
@@ -64,6 +78,7 @@ unsafe impl GlobalAlloc for CountingSystem {
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         let block = unsafe { System.realloc(ptr, layout, new_size) };
         if !block.is_null() {
+            requested(new_size);
             moved(new_size as i64 - layout.size() as i64);
         }
         block
@@ -100,6 +115,15 @@ pub(crate) fn most_above<T>(f: impl FnOnce() -> T) -> (T, i64) {
     (value, MOST.with(Cell::get) - before)
 }
 
+/// Runs `f` and returns its value beside what it asked of the heap on this
+/// thread: how many blocks — every request, fresh, zeroed or resized — and
+/// their bytes.
+pub(crate) fn asked<T>(f: impl FnOnce() -> T) -> (T, u64, u64) {
+    let (requests, bytes) = (REQUESTS.with(Cell::get), ASKED.with(Cell::get));
+    let value = f();
+    (value, REQUESTS.with(Cell::get).wrapping_sub(requests), ASKED.with(Cell::get).wrapping_sub(bytes))
+}
+
 /// How many runs the member under the cell holds.
 const RUNS: u32 = 65_536;
 
@@ -132,21 +156,16 @@ fn slice_bytes(k: &Kernel<World>) -> usize {
     bincode::serialize(k.snapshot().world().m5()).expect("the slice serializes").len()
 }
 
-/// The origins the slice's checkpoint form leads with, as written: their
-/// count, then each origin a count of components and each component a
-/// count of digits, four bytes a digit.
-fn origins_written(k: &Kernel<World>) -> Vec<u8> {
+/// The origins the slice's checkpoint form leads with, in the order
+/// written: their count, then each as M1 writes a component sequence.
+fn origins_written(k: &Kernel<World>) -> Vec<Tumbler> {
+    use bincode::Options;
+    use serde::Deserialize;
     let bytes = bincode::serialize(k.snapshot().world().m5()).expect("the slice serializes");
-    let word = |at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().expect("eight bytes")) as usize;
-    let mut at = 8;
-    for _ in 0..word(0) {
-        let components = word(at);
-        at += 8;
-        for _ in 0..components {
-            at += 8 + 4 * word(at);
-        }
-    }
-    bytes[..at].to_vec()
+    let options = bincode::DefaultOptions::new().with_fixint_encoding().allow_trailing_bytes();
+    let mut body = bincode::Deserializer::from_slice(&bytes, options);
+    let count = u64::deserialize(&mut body).expect("the origins' count");
+    (0..count).map(|_| Tumbler::deserialize(&mut body).expect("an origin's components")).collect()
 }
 
 /// A version keeps what its change made, never a list of its own.
@@ -334,7 +353,7 @@ fn a_walk_of_a_lists_runs_from_either_end_allocates_nothing() {
 /// decoded from its bytes as the journal decodes one: no foreign crate
 /// builds an `M5Rec`, and the fold takes any record's runs.
 fn placement(doc: &Address, runs: Vec<Run>) -> M5Rec {
-    let bytes = bincode::serialize(&(0u32, doc, n(1), runs)).expect("the record's fields encode");
+    let bytes = bincode::serialize(&(0u32, doc, Natural(&n(1)), runs)).expect("the record's fields encode");
     bincode::deserialize(&bytes).expect("a placement's record decodes")
 }
 

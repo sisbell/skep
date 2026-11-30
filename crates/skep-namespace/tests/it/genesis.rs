@@ -105,20 +105,23 @@ fn genesis_is_the_roots_and_the_seed_byte_for_byte() {
         parent: Tumbler,
         g: u8,
     }
+    // A frontier's count, as the slice writes a natural: in M1's written
+    // form.
+    let one = Nat::from(1u32);
     let frontiers = bincode::serialize(&vec![
         (
             RawNsKey {
                 parent: t(&[1, 1]),
                 g: 2,
             },
-            Nat::from(1u32),
+            skep_address::written::Natural(&one),
         ),
         (
             RawNsKey {
                 parent: t(&[1, 1, 0, 1]),
                 g: 2,
             },
-            Nat::from(1u32),
+            skep_address::written::Natural(&one),
         ),
     ])
     .expect("the frontier map");

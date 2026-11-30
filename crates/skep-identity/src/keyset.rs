@@ -48,9 +48,15 @@ pub struct Enrolled {
 /// never held, enrolled or retired. That one fact holds AUTH-1.35 and I9's
 /// per-set flag alike (AUTH-2.104, which [`Enrolled::anchor`] states), since
 /// the enrolling mutator replaces an enrolled row, flag and all.
+///
+/// Each map is decoded one entry at a time
+/// (`skep_address::decode::entry_by_entry`), reserving nothing from the
+/// count its bytes declare; what is written is the derive's own.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeySet {
+    #[serde(deserialize_with = "skep_address::decode::entry_by_entry")]
     enrolled: OrdMap<Fingerprint, Enrolled>,
+    #[serde(deserialize_with = "skep_address::decode::entry_by_entry")]
     retired: OrdMap<Fingerprint, bool /* anchor */>,
 }
 

@@ -1638,7 +1638,7 @@ fn the_bases_runs_are_the_walk_of_its_list_cut_at_the_extent() {
     // `M5Rec`, so it is decoded from its bytes as the journal decodes one —
     // a placement's variant, its document, its ordinal, its runs.
     let runs = vec![run(&pca(1), 3), run(&ca(7), 1), run(&pca(20), 4), run(&ca(40), 2), run(&pca(9), 5)];
-    let bytes = bincode::serialize(&(0u32, member(1), Nat::from(1u32), &runs)).expect("the fields encode");
+    let bytes = bincode::serialize(&(0u32, member(1), skep_address::written::Natural(&Nat::from(1u32)), &runs)).expect("the fields encode");
     let placement: M5Rec = bincode::deserialize(&bytes).expect("a placement decodes");
     let world = World { m5: M5State::genesis().apply_m5(Seq(1), &placement), ..chain_world() };
     let off_at = |base: &Address, extent: u32| Shot { base: Some(Base { member: base.clone(), extent: Nat::from(extent) }), ..off(base) };
@@ -1769,10 +1769,12 @@ fn a_member_end_past_a_slot_is_resolved_no_further_than_its_refusal_needs() {
     assert_eq!(planned(Some(absent)).map(|_| ()), Err(PlanFault::Old { index: 0, cause: OldCause::Absent }), "the original judged as it was, by the entry's index");
     assert_eq!(built_since(), vec![runs, runs], "an original named: the end resolved whole for the spans it publishes, and again for its new words");
     // THE PRICE, as it was: the end charged a slot's spans, the fewer of its
-    // width, the request's runs and the budget.
+    // width, the request's runs and the budget — each a span of the
+    // identity the commit mints, priced the widest a shallow one is
+    // written, its ordinal and its width each the greatest under 2³².
     let all = |_: &World, _: &Address| true;
     let price = |links: Vec<LinkEntry>| super::super::price_staged_bytes(&world, &all, &target, &shot, &[], &[], &PublishDeposits { links, ..PublishDeposits::default() });
-    let content_span = super::super::stored_span_bytes(&ispan(&pca(1), 1));
+    let content_span = super::super::stored_span_bytes(&ispan(&pca(u32::MAX), u32::MAX));
     let type_span = super::super::stored_span_bytes(&subtree_of(citation().tumbler()));
     assert_eq!(price(vec![entry(None)]) - price(Vec::new()), super::super::COPY_FIXED_BYTES + MAX_SLOT_SPANS as u64 * content_span + type_span, "a copy, its end at one slot's content spans, and its type");
 }

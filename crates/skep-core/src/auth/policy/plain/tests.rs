@@ -6,6 +6,22 @@ use skep_engine::types::t_enroll;
 use super::*;
 use crate::auth::policy::addr_of;
 
+/// The bytes a run placed by reference is priced at, in its shot's placing
+/// record: its start and its width, as the request spells them.
+fn placed_by_reference(run: &skep_arrangement::Run) -> u64 {
+    skep_links::stored_tumbler_bytes(run.i_start().tumbler()) + skep_address::written::natural_len(run.width())
+}
+
+/// The bytes a kept place on a piece of a stray run is priced at: the
+/// table's change around the piece, a run of the request's own whose start
+/// is priced at the last ordinal the run reaches.
+fn stray_place(run: &skep_arrangement::Run) -> u64 {
+    let reach = skep_address::shift(run.i_start().tumbler(), run.width());
+    skep_links::KEPT_PLACE_BYTES - skep_links::PLACED_RUN_BYTES
+        + skep_links::stored_tumbler_bytes(&reach)
+        + skep_address::written::natural_len(run.width())
+}
+
 /// An in-memory engine built through M10 alone, its board unclaimed, with
 /// two bootstrap-delegated accounts — the MAKER `1.0.1` (principal 900) and
 /// ANOTHER `1.0.2` (901) — each holding its born-published home, and the
@@ -222,11 +238,15 @@ fn a_publications_reads_priced_past_the_budget_are_refused_ahead_of_the_lock() {
     // address in its slot, seventy-six by-reference placements, the
     // re-windowed draft's one record with the draft's address in it and the
     // stray place's change (no record covers it: one piece), and the
-    // read-withs — inside the transaction budget.
+    // read-withs — inside the transaction budget. The runs are the
+    // request's own, each priced as the request spells it, under the
+    // table's figures for a run and a kept place at their widest.
+    let stray = Run::new(addr_of(&[1, 0, 1, 0, 1, 0, 1, 1]), Nat::from(1u32)).expect("a run");
+    assert!(placed_by_reference(&stray) < PLACED_RUN_BYTES && stray_place(&stray) < KEPT_PLACE_BYTES);
     let staged = SHOT_BYTES
         + stored_tumbler_bytes(draft.tumbler())
-        + 76 * PLACED_RUN_BYTES
-        + KEPT_PLACE_BYTES
+        + 76 * placed_by_reference(&stray)
+        + stray_place(&stray)
         + (REWINDOWED_DRAFT_BYTES + stored_tumbler_bytes(draft.tumbler()))
         + beside as u64 * READ_WITH_BYTES;
     assert!(staged <= MAX_TXN_BYTES, "{staged}");
@@ -252,10 +272,10 @@ fn a_publications_reads_priced_past_the_budget_are_refused_ahead_of_the_lock() {
     assert_eq!(publication_read_refusal(snap.world(), &over, board.other.0), None, "the other holds no link-holding home");
     assert_eq!(publication_read_refusal(snap.world(), &Op::Fork { published: None }, maker_id), None, "no publish, no price");
     // THE BYTES' TERM (lane F4): the staged bytes past the transaction budget
-    // with the reads inside theirs — a hundred `links` entries whose `from`
-    // names the member's 4096 positions over a 4096-run shot, each resolving
-    // to up to 4096 stored spans — refused with the bytes named; one such
-    // entry is inside both budgets.
+    // with the reads inside theirs — seven hundred `links` entries whose
+    // `from` names the member's 4096 positions over a 4096-run shot, each
+    // resolving to up to 4096 stored spans — refused with the bytes named;
+    // one such entry is inside both budgets.
     let wide = |count: usize| Op::Publish {
         target: PublishTarget::Document(home.clone()),
         shot: shot(None, 4096),
@@ -280,9 +300,9 @@ fn a_publications_reads_priced_past_the_budget_are_refused_ahead_of_the_lock() {
         },
     };
     assert_eq!(publication_read_refusal(snap.world(), &wide(1), maker_id), None, "one wide entry is inside both budgets");
-    let refusal = publication_read_refusal(snap.world(), &wide(100), maker_id).expect("a hundred are past the transaction budget");
+    let refusal = publication_read_refusal(snap.world(), &wide(700), maker_id).expect("seven hundred are past the transaction budget");
     assert!(refusal.bytes_over() && !refusal.reads_over(), "the bytes, not the reads: {refusal:?}");
-    assert_eq!((refusal.homes, refusal.entries, refusal.rewindow, refusal.fence, refusal.by_reference, refusal.byte_budget), (HOMES, 100, 0, 0, 4096, MAX_TXN_BYTES));
+    assert_eq!((refusal.homes, refusal.entries, refusal.rewindow, refusal.fence, refusal.by_reference, refusal.byte_budget), (HOMES, 700, 0, 0, 4096, MAX_TXN_BYTES));
     assert!(refusal.staged_bytes > MAX_TXN_BYTES && refusal.staged_bytes < 2 * MAX_TXN_BYTES, "{}", refusal.staged_bytes);
 }
 
@@ -402,8 +422,8 @@ fn the_refusal_ahead_of_the_lock_prices_a_stray_place_at_the_callers_class() {
     };
     let boards = [published(0), published(1), published(3)];
     // The request: a stray run of the home's three published words, placed
-    // at the first position of a document of the caller's, beside a hundred
-    // `links` entries whose slots spell enough spans to pass the
+    // at the first position of a document of the caller's, beside five
+    // hundred `links` entries whose slots spell enough spans to pass the
     // transaction budget — so the refusal speaks, and names every term.
     let request = |board: &TwoAccounts, into: &str| {
         let (home, into) = (crate::codec::wire_address(&board.home).expect("the home"), crate::codec::wire_address(into).expect("the caller's document"));
@@ -415,7 +435,7 @@ fn the_refusal_ahead_of_the_lock_prices_a_stray_place_at_the_callers_class() {
             shot: Shot { base: None, draft: Some(into), also: vec![], keep_base: false, runs: vec![ShotRun { origin: home, run: words }], stretches: Vec::new() },
             places: vec![Some(VPos::content(Nat::from(1u32)))],
             also_places: Vec::new(),
-            deposits: PublishDeposits { links: vec![wide; 100], ..PublishDeposits::default() },
+            deposits: PublishDeposits { links: vec![wide; 500], ..PublishDeposits::default() },
         }
     };
     let refused = |board: &TwoAccounts, caller: PrincipalId, into: &str| {
@@ -431,7 +451,11 @@ fn the_refusal_ahead_of_the_lock_prices_a_stray_place_at_the_callers_class() {
     // The maker, who reads its own draft, is priced with its records.
     let read: Vec<_> = boards.iter().map(|board| refused(board, board.maker.0, &board.other_home)).collect();
     assert_eq!(read.iter().map(|refusal| refusal.rewindow).collect::<Vec<_>>(), [charged(1, 1, 1, 1), charged(1, 1, 1, 1), charged(1, 1, 3, 1)], "a piece a record the caller may read");
-    assert_eq!(read[2].staged_bytes - read[1].staged_bytes, 2 * KEPT_PLACE_BYTES, "and a kept place's change a piece");
+    // Each piece's place is a change around a piece of the request's own
+    // run, the home's three words.
+    let words = Run::new(crate::codec::wire_address(&format!("{}.0.1.1", boards[2].home)).expect("the home's first word"), Nat::from(3u32)).expect("a run");
+    assert_eq!(read[2].staged_bytes - read[1].staged_bytes, 2 * stray_place(&words), "and a kept place's change a piece");
+    assert!(stray_place(&words) < KEPT_PLACE_BYTES);
 }
 
 /// THE REFUSAL's DETAIL COUNTS NO UNIT OF A DRAFT THE CALLER MAY NOT READ.
@@ -468,9 +492,9 @@ fn the_refusal_ahead_of_the_lock_counts_no_unit_of_a_draft_the_caller_may_not_re
         holding(vec![Val::new(*b"a")]),
     ];
     // The request: the maker's draft named, its first three positions
-    // re-inserted into a document of the caller's, beside a hundred `links`
-    // entries whose slots spell enough spans to pass the transaction budget
-    // — so the refusal speaks, and its bytes are stated.
+    // re-inserted into a document of the caller's, beside five hundred
+    // `links` entries whose slots spell enough spans to pass the transaction
+    // budget — so the refusal speaks, and its bytes are stated.
     let request = |board: &TwoAccounts, into: &str| {
         let (draft, into) = (crate::codec::wire_address(&board.draft).expect("the draft"), crate::codec::wire_address(into).expect("the caller's document"));
         let words = Run::new(crate::codec::wire_address(&format!("{}.0.1.1", board.draft)).expect("the draft's first position"), Nat::from(3u32)).expect("a run");
@@ -481,7 +505,7 @@ fn the_refusal_ahead_of_the_lock_counts_no_unit_of_a_draft_the_caller_may_not_re
             shot: Shot { base: None, draft: Some(draft.clone()), also: vec![], keep_base: false, runs: vec![ShotRun { origin: draft, run: words }], stretches: Vec::new() },
             places: Vec::new(),
             also_places: Vec::new(),
-            deposits: PublishDeposits { links: vec![wide; 100], ..PublishDeposits::default() },
+            deposits: PublishDeposits { links: vec![wide; 500], ..PublishDeposits::default() },
         }
     };
     let refused = |board: &TwoAccounts, caller: PrincipalId| {
@@ -621,10 +645,10 @@ fn the_refusal_ahead_of_the_lock_prices_no_stored_type_of_a_link_the_caller_may_
         .collect();
     let (narrow, wide) = (stored[1].expect("a link of one type span"), stored[2].expect("a link of three"));
     assert!(stored[0].is_none() && wide == 3 * narrow, "premise: no link, one type span and three: {stored:?}");
-    // The request: 4,096 runs placed by reference and a hundred `links`
-    // entries whose `from` names the member's 4,096 positions — past the
-    // transaction budget, so the refusal speaks and states its bytes — and
-    // the rider naming the address with a rest.
+    // The request: 4,096 runs placed by reference and seven hundred
+    // `links` entries whose `from` names the member's 4,096 positions — past
+    // the transaction budget, so the refusal speaks and states its bytes —
+    // and the rider naming the address with a rest.
     let request = |board: &TwoAccounts, old: &Address| {
         let (home, theirs) = (wire(&board.home), wire(&board.other_home));
         let by_reference = ShotRun { origin: home.clone(), run: Run::new(wire(&format!("{}.0.1.1", board.home)), Nat::from(1u32)).expect("a run") };
@@ -641,7 +665,7 @@ fn the_refusal_ahead_of_the_lock_prices_no_stored_type_of_a_link_the_caller_may_
             shot: Shot { base: None, draft: None, also: vec![], keep_base: false, runs: vec![by_reference; 4096], stretches: Vec::new() },
             places: Vec::new(),
             also_places: Vec::new(),
-            deposits: PublishDeposits { links: vec![entry; 100], originals: vec![OriginalEntry { old: old.clone(), rest: vec![rest] }], ..PublishDeposits::default() },
+            deposits: PublishDeposits { links: vec![entry; 700], originals: vec![OriginalEntry { old: old.clone(), rest: vec![rest] }], ..PublishDeposits::default() },
         }
     };
     let refused = |(board, first): &(TwoAccounts, Address), caller: PrincipalId| {

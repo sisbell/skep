@@ -27,6 +27,18 @@ fallible operation returns a typed error naming the violated
 condition. The journaled value types (`Tumbler`, `Address`, `Span`,
 `SpanSet`, `Level`) implement `serde` serialization.
 
+It also owns **a number's written form** (`written`): the one spelling
+a journal and a checkpoint write a tumbler and a natural in — seven
+bits a byte for as long as the number needs, a tumbler its count of
+components and then each — with a read that admits exactly the bytes
+the write makes, the written length of each, and the `serde` modules a
+field holding a natural outside a tumbler names
+(`#[serde(with = "skep_address::written::natural")]`). ℕ has no `serde`
+of its own here, so a field that names no spelling does not compile.
+Beside it, `decode` holds the doors a store's collections are read
+through one entry at a time, reserving nothing from a count the bytes
+declare.
+
 This crate is the bottom of the skep workspace: everything above it
 (stores, engine, daemon) consumes these types; it consumes nothing
 of theirs.

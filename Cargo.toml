@@ -54,7 +54,9 @@ license = "MIT OR Apache-2.0"
 im = { version = "15", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-num-bigint = { version = "0.4", features = ["serde"] }
+# No `serde` feature: a natural is written by skep-address's own spelling
+# (`skep_address::written`), which every field that holds one names.
+num-bigint = "0.4"
 num-traits = "0.2"
 # sha2 — credential fingerprint hashing in skep-identity (AUTH fold).
 sha2 = "0.10"

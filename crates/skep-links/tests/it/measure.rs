@@ -5,20 +5,23 @@
 //! the heap, and the bytes of a board's journal and first checkpoint.
 //!
 //! Every cell here is `#[ignore]`d and asserts no figure: each is printed,
-//! one `measure:` line a row, for a reader to set beside another build's. No
-//! time is taken. The cells are run by name, one thread, in the release
-//! profile:
+//! one `measure:` line a row, for a reader to set beside another build's.
+//! One cell takes times, `startup` — an open from a board's checkpoint and
+//! a replay of its journal — and a time is a fact of the machine it was
+//! taken on, printed and never judged; every other figure is a count. The
+//! cells are run by name, one thread, in the release profile:
 //!
 //! ```text
 //! SKEP_MEASURE_BOARDS=P:1000,P:10000,P:50000,T:1000,T:10000,T:50000,K:10000,S:10000,N:10000 \
-//! SKEP_MEASURE_STORES=1000,10000,50000 SKEP_MEASURE_KEEP=/tmp/kept \
+//! SKEP_MEASURE_STORES=1000,10000,50000 SKEP_MEASURE_KEEP=/tmp/kept SKEP_MEASURE_REPEATS=5 \
 //!     cargo test --release -p skep-links --test it measure:: -- --ignored --nocapture --test-threads=1
 //! ```
 //!
 //! A run that names no board measures the two smallest and one store of a
 //! thousand links, which is what the gate's run of the ignored partition
 //! does: the cells then only show that they still build their boards and
-//! read them. Where `SKEP_MEASURE_KEEP` names a directory, each board's first
+//! read them, and a run that names no repeats takes each time once. Where
+//! `SKEP_MEASURE_KEEP` names a directory, each board's first
 //! checkpoint and the `links` section of it are kept there, for a byte
 //! comparison with another build's. The bytes are the counting allocator's
 //! (`heap`), each thread's own, so a cell's figures are its own whatever runs
@@ -34,19 +37,20 @@ use std::any::Any;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use bincode::Options;
 use skep_address::{Address, Span, Tumbler};
 use skep_arrangement::{AsOf, Deposit, M5State, Vstream};
 use skep_content::{ContentStore, Val};
 use skep_kernel::{
-    BurnedSeqPolicy, CheckpointPolicy, Durability, Kernel, KernelConfig, Reclaim, SaltSource,
+    BurnedSeqPolicy, CheckpointPolicy, Durability, Kernel, KernelConfig, Reclaim, SaltSource, WorldState,
 };
 use skep_links::{enc, Caller, Endset, HasLinks, Link, LinkRec, LinkState, Pattern, SlotArg, View, FROM};
 use tempfile::tempdir;
 
 use crate::common::*;
-use crate::heap::{blocks, freed_by_dropping, kept, Blocks};
+use crate::heap::{blocks, freed_by_dropping, kept, requested, Blocks};
 
 // ───────────────────────────── the boards ─────────────────────────────
 
@@ -548,6 +552,243 @@ fn boards() {
         let (shape, links) = board.split_once(':').unwrap_or_else(|| panic!("a board is SHAPE:LINKS, not {board:?}"));
         let links: u32 = links.parse().unwrap_or_else(|_| panic!("a board's links are a number, not {links:?}"));
         measure_board(Shape::named(shape), links, &format!("L-{shape}-{links}"), keep.as_deref());
+    }
+}
+
+// ───────────────────────────── the written forms ─────────────────────────────
+
+/// A journal's frames, told apart: its headers, its commit markers and each
+/// kind of record, and every record's own bytes.
+struct Frames {
+    /// The frames met, and so the frame headers: twelve bytes each.
+    frames: u64,
+    /// The commit markers met, and their payloads' bytes.
+    markers: (u64, u64),
+    /// Each record kind's records and their payloads' bytes: the record's
+    /// own bytes and what the frame wraps round them.
+    kinds: BTreeMap<u32, (u64, u64)>,
+    /// Every record's own bytes, in journal order.
+    records: Vec<Vec<u8>>,
+}
+
+/// The bytes of a frame's header: its sync word, its length and its
+/// checksum.
+const FRAME_HEADER: usize = 12;
+
+/// What a record's frame wraps round the record's own bytes: the payload's
+/// kind, the record's position, its transaction and its length.
+const RECORD_WRAP: usize = 28;
+
+/// The bytes of a checkpoint's header, ahead of its body.
+const CHECKPOINT_HEADER: usize = 88;
+
+/// The name of the record kind the world's record writes as `index`.
+fn kind_name(index: u32) -> &'static str {
+    ["Namespace", "Content", "Arrangement", "Links", "ContentStretch"].get(index as usize).copied().unwrap_or("another")
+}
+
+/// Reads the journal `segments` hold, frame by frame.
+fn frames_of(segments: &[(PathBuf, u64)]) -> Frames {
+    let word = |bytes: &[u8]| u32::from_le_bytes(bytes[..4].try_into().expect("four bytes"));
+    let mut frames = Frames { frames: 0, markers: (0, 0), kinds: BTreeMap::new(), records: Vec::new() };
+    for (segment, _) in segments {
+        let bytes = std::fs::read(segment).expect("a segment reads");
+        let mut at = 0;
+        while at < bytes.len() {
+            let payload = word(&bytes[at + 4..]) as usize;
+            let (from, to) = (at + FRAME_HEADER, at + FRAME_HEADER + payload);
+            frames.frames += 1;
+            if word(&bytes[from..]) == 0 {
+                let record = &bytes[from + RECORD_WRAP..to];
+                let kind = frames.kinds.entry(word(record)).or_insert((0, 0));
+                *kind = (kind.0 + 1, kind.1 + payload as u64);
+                frames.records.push(record.to_vec());
+            } else {
+                frames.markers = (frames.markers.0 + 1, frames.markers.1 + payload as u64);
+            }
+            at = to;
+        }
+    }
+    frames
+}
+
+/// A board of `shape` written into `dir`: its journal's segments as they
+/// stood before the first checkpoint, each copied into `journal` and named
+/// there, since the checkpoint reclaims the closed ones from `dir`; then
+/// that checkpoint's position and its file.
+fn board_in(dir: &Path, journal: &Path, shape: Shape, links: u32) -> (u64, Vec<(PathBuf, u64)>, skep_kernel::Seq, Vec<u8>) {
+    let documents = documents_for(links);
+    let k = Kernel::<World>::open(journaled_at(dir), board_world(documents)).expect("the board opens");
+    let written = write_board(&k, shape, links, documents);
+    let segments: Vec<(PathBuf, u64)> = files_named(dir, "seg-")
+        .into_iter()
+        .map(|(segment, bytes)| {
+            let copy = journal.join(segment.file_name().expect("a segment's name"));
+            std::fs::copy(&segment, &copy).expect("a segment copies");
+            (copy, bytes)
+        })
+        .collect();
+    let at = k.checkpoint().expect("the board's first checkpoint");
+    let checkpoints = files_named(dir, "checkpoint.");
+    assert_eq!(checkpoints.len(), 1, "one checkpoint stands after the first");
+    let file = std::fs::read(&checkpoints[0].0).expect("the checkpoint reads");
+    (written, segments, at, file)
+}
+
+/// The boards `SKEP_MEASURE_BOARDS` names, each as a shape and its links.
+fn named_boards() -> Vec<(Shape, u32, String)> {
+    named("BOARDS", "P:1000,T:1000")
+        .into_iter()
+        .map(|board| {
+            let (shape, links) = board.split_once(':').unwrap_or_else(|| panic!("a board is SHAPE:LINKS, not {board:?}"));
+            let links: u32 = links.parse().unwrap_or_else(|_| panic!("a board's links are a number, not {links:?}"));
+            (Shape::named(shape), links, format!("L-{shape}-{links}"))
+        })
+        .collect()
+}
+
+/// Says a board as it is written and as a decode reads it: the journal's
+/// bytes by frame header, commit marker and record kind; the first
+/// checkpoint's bytes by section; and what one decode of that checkpoint's
+/// body and one decode of every record read and ask of the heap.
+fn say_written_forms(name: &str, written: u64, segments: &[(PathBuf, u64)], file: &[u8]) {
+    {
+        // The journal, as it stood before the checkpoint.
+        let journal: u64 = segments.iter().map(|(_, bytes)| bytes).sum();
+        let frames = frames_of(segments);
+        let record_payloads: u64 = frames.kinds.values().map(|(_, bytes)| bytes).sum();
+        assert_eq!(frames.frames * FRAME_HEADER as u64 + frames.markers.1 + record_payloads, journal, "the frames are the journal");
+        let mut row = Row::of(&format!("{name} journal"))
+            .n("links", written)
+            .n("bytes", journal)
+            .n("frame_headers", frames.frames * FRAME_HEADER as u64)
+            .n("commit_markers", frames.markers.1)
+            .n("commits", frames.markers.0);
+        for (kind, (records, bytes)) in &frames.kinds {
+            row = row.n(&format!("{}.records", kind_name(*kind)), records).n(&format!("{}.bytes", kind_name(*kind)), bytes);
+        }
+        row.say();
+        // The checkpoint, by section: the world's four slices in order.
+        let body = &file[CHECKPOINT_HEADER..];
+        let world: World = codec().deserialize(body).expect("the body decodes");
+        let size = |section: bincode::Result<u64>| section.expect("a section's size");
+        let (namespace, content, arrangement, links_section) = (
+            size(codec().serialized_size(&world.m3)),
+            size(codec().serialized_size(&world.content)),
+            size(codec().serialized_size(&world.m5)),
+            size(codec().serialized_size(&world.links)),
+        );
+        assert_eq!(namespace + content + arrangement + links_section, body.len() as u64, "the sections are the body");
+        Row::of(&format!("{name} checkpoint"))
+            .n("file", file.len())
+            .n("body", body.len())
+            .n("namespace", namespace)
+            .n("content", content)
+            .n("arrangement", arrangement)
+            .n("links", links_section)
+            .say();
+        drop(world);
+        // One decode of the body, and one of every record.
+        let (world, requests, asked) = requested(|| codec().deserialize::<World>(body).expect("the body decodes"));
+        Row::of(&format!("{name} decode of the checkpoint body"))
+            .n("bytes_read", body.len())
+            .n("heap_requests", requests)
+            .n("heap_bytes_asked", asked)
+            .say();
+        drop(world);
+        let read: u64 = frames.records.iter().map(|record| record.len() as u64).sum();
+        let (decoded, requests, asked) =
+            requested(|| frames.records.iter().fold(0usize, |decoded, record| {
+                drop(codec().deserialize::<Record>(record).expect("a record decodes"));
+                decoded + 1
+            }));
+        Row::of(&format!("{name} decode of every record"))
+            .n("records", decoded)
+            .n("bytes_read", read)
+            .n("heap_requests", requests)
+            .n("heap_bytes_asked", asked)
+            .say();
+    }
+}
+
+/// The boards named, each as it is written and as a decode reads it
+/// ([`say_written_forms`]).
+#[test]
+#[ignore = "a measurement, run by name"]
+fn written_forms() {
+    for (shape, links, name) in named_boards() {
+        let (dir, journal) = (tempdir().expect("a directory for the board"), tempdir().expect("a directory for its journal alone"));
+        let (written, segments, _, file) = board_in(dir.path(), journal.path(), shape, links);
+        say_written_forms(&name, written, &segments, &file);
+    }
+}
+
+// ───────────────────────────── the start-up times ─────────────────────────────
+
+/// How many times each timed figure is taken: `SKEP_MEASURE_REPEATS`, and
+/// once where it is unset.
+fn repeats() -> usize {
+    std::env::var("SKEP_MEASURE_REPEATS").ok().and_then(|said| said.parse().ok()).filter(|&n| n >= 1).unwrap_or(1)
+}
+
+/// The median, the least and the most of `times`.
+fn spread_of(mut times: Vec<Duration>) -> (Duration, Duration, Duration) {
+    times.sort();
+    (times[times.len() / 2], times[0], times[times.len() - 1])
+}
+
+/// Runs `f` once unmeasured and then [`repeats`] times, and says the time
+/// each took: every repeat, the median, the least and the most.
+fn timed<T>(what: &str, mut f: impl FnMut() -> T) {
+    drop(f());
+    let times: Vec<Duration> = (0..repeats())
+        .map(|_| {
+            let start = Instant::now();
+            let value = f();
+            let took = start.elapsed();
+            drop(value);
+            took
+        })
+        .collect();
+    let each: Vec<String> = times.iter().map(|took| format!("{took:?}")).collect();
+    let (median, least, most) = spread_of(times);
+    eprintln!("measure: {what}: median {median:?} (min {least:?}, max {most:?}; {} taken after one unmeasured: {})", repeats(), each.join(" "));
+}
+
+/// The boards named, each opened and each replayed, timed, after its
+/// written forms are said ([`say_written_forms`]): one board built serves
+/// both.
+///
+/// The open is the kernel's own over the board's directory, from its first
+/// checkpoint: the file read, its body decoded, the derived state rebuilt.
+/// Beside it, the body's decode alone and the rebuild alone, off the same
+/// file. The replay is the kernel's open over the board's journal as it
+/// stood before that checkpoint, with no checkpoint to read: every record
+/// decoded and folded from the genesis world. A time is a fact of the
+/// machine it was taken on, printed and never judged.
+#[test]
+#[ignore = "a measurement: times printed, nothing judged"]
+fn startup() {
+    for (shape, links, name) in named_boards() {
+        let documents = documents_for(links);
+        let (dir, journal) = (tempdir().expect("a directory for the board"), tempdir().expect("a directory for its journal alone"));
+        let (written, segments, at, file) = board_in(dir.path(), journal.path(), shape, links);
+        say_written_forms(&name, written, &segments, &file);
+        let body = &file[CHECKPOINT_HEADER..];
+        timed(&format!("{name} an open from the first checkpoint"), || {
+            let k = Kernel::<World>::open(journaled_at(dir.path()), board_world(documents)).expect("the board opens again");
+            assert_eq!(k.current_seq(), at, "the open stands at the checkpoint");
+            k
+        });
+        timed(&format!("{name} the checkpoint body's decode alone"), || codec().deserialize::<World>(body).expect("the body decodes"));
+        let decoded: World = codec().deserialize(body).expect("the body decodes");
+        timed(&format!("{name} the derived state's rebuild alone"), || decoded.clone().rebuild_derived().expect("the world rebuilds"));
+        drop(decoded);
+        timed(&format!("{name} a replay from genesis, no checkpoint read"), || {
+            let k = Kernel::<World>::open(journaled_at(journal.path()), board_world(documents)).expect("the journal replays");
+            assert_eq!(k.current_seq(), at, "the replay stands where the checkpoint was taken");
+            k
+        });
     }
 }
 

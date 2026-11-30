@@ -23,6 +23,7 @@
 
 use serde::de::DeserializeOwned;
 use serde::Serialize;
+use skep_address::written::Sequence;
 use skep_address::{content_subspace, validate, Level, Nat, T4Clause, Tumbler};
 use skep_content::{
     stage_stretch, stage_write, write, write_stretch, ContentError, ContentStore, ContentStretch,
@@ -181,11 +182,12 @@ fn the_records_and_the_slice_refuse_a_count_their_bytes_do_not_carry() {
     // declared count the bytes do not carry (a writer/reader skew reading
     // another slice's bytes as this length, or a crafted file) must decode as
     // an `Err`, by running out of input — at each count the form carries: the
-    // slice's entries, an address's components, a component's digits, a
-    // value's bytes and a stretch's bytes. Reserving room for the count first
-    // breaks that: past `isize::MAX` bytes the reservation panics, and short
-    // of it a count the allocator cannot grant aborts the process. A count
-    // one past what the bytes hold is the control, refused the ordinary way.
+    // slice's entries, an address's components, a value's bytes and a
+    // stretch's bytes — and so must a component whose last byte says another
+    // follows where none does. Reserving room for the count first breaks
+    // that: past `isize::MAX` bytes the reservation panics, and short of it a
+    // count the allocator cannot grant aborts the process. A count one past
+    // what the bytes hold is the control, refused the ordinary way.
     let held = ContentStore::default()
         .apply_write(&stage_write(&ContentStore::default(), ca(1), val(b"held")).expect("fresh"));
     let mut one_past = bincode::serialize(&held).expect("slice serializes");
@@ -224,26 +226,44 @@ fn the_records_and_the_slice_refuse_a_count_their_bytes_do_not_carry() {
                 assert_refused::<ContentStretch>(msg, bytes)
             }
         };
+        // An address's count of components is a number in M1's written
+        // form: 2^60 is eight bytes that each say another follows and a
+        // ninth that ends it. Three components follow it.
+        let overlong_address = [&[0x80u8; 8][..], &[0x10, 1, 0, 1]].concat();
         refused(
-            &u64::MAX.to_le_bytes(),
+            &overlong_address,
             &format!("{what} whose address counts more components than follow"),
         );
-        // One component, which counts more `u32` digits than follow.
-        let mut overlong_digits = 1u64.to_le_bytes().to_vec();
-        overlong_digits.extend_from_slice(&u64::MAX.to_le_bytes());
+        // One component, whose one byte says another follows.
         refused(
-            &overlong_digits,
-            &format!("{what} whose address's one component counts more digits than follow"),
+            &[1, 0x80],
+            &format!("{what} whose address's one component ends where its next byte should stand"),
         );
     }
 }
 
-/// `comps` in the form a tumbler serializes as, its components' `Vec<Nat>`,
-/// built without M1's doors — so a test can lay any key where an address
-/// belongs, one no door admits (empty, or breaking T4) as readily as one it
-/// does.
-fn raw_key(comps: &[u32]) -> Vec<Nat> {
-    comps.iter().map(|&c| Nat::from(c)).collect()
+/// A component sequence in the form a tumbler is written in — its count of
+/// components and then each, every number in M1's one spelling — built
+/// without M1's doors: so a test can lay any key where an address belongs,
+/// one no door admits (no component at all, or breaking T4) as readily as
+/// one it does.
+#[derive(Clone)]
+struct RawKey(Vec<Nat>);
+
+impl Serialize for RawKey {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match Sequence::new(&self.0) {
+            Ok(written) => written.serialize(serializer),
+            // No component: the count alone, a zero, which M1 writes for no
+            // tumbler.
+            Err(_) => (0u8,).serialize(serializer),
+        }
+    }
+}
+
+/// `comps` as a [`RawKey`].
+fn raw_key(comps: &[u32]) -> RawKey {
+    RawKey(comps.iter().map(|&c| Nat::from(c)).collect())
 }
 
 /// A slice body naming each of `keys`, in the order given and repeats kept,
@@ -514,49 +534,45 @@ fn the_slice_refuses_a_body_naming_one_address_twice() {
     // address twice — its encoder walks a map whose keys are unique — and a
     // decode that took one would have to choose which value stands, where the
     // fold keeps the stored one (S0(b)) and `OrdMap::insert` would keep the
-    // later. So the body is refused, by the decode's own message, and "one
-    // address" is the DECODED address: ca(1) twice as serialized, then ca(1)
-    // twice spelled two ways — its ordinal's `u32` digits with and without a
-    // trailing zero digit, which num-bigint reads as one number. The bytes
-    // are laid as `raw_slice` lays a body, but each key is spelled as the
-    // `u32` digits its components serialize as and each value is its own; the
-    // same form naming two addresses is the control, decoding to the slice
-    // that holds both values.
-    let digits = |key: &Tumbler| -> Vec<Vec<u32>> { key.iter().map(Nat::to_u32_digits).collect() };
-    assert_eq!(
-        bincode::serialize(&digits(ca(1).tumbler())).expect("the digits serialize"),
-        bincode::serialize(ca(1).tumbler()).expect("the address serializes"),
-        "a tumbler's bytes are not its components' `u32` digits"
-    );
-    let body = |first: Vec<Vec<u32>>, second: Vec<Vec<u32>>| {
-        bincode::serialize(&vec![
-            (first, RawStored::Value(b"first".to_vec())),
-            (second, RawStored::Value(b"second".to_vec())),
-        ])
-        .expect("the raw slice serializes")
+    // later. So the body is refused, by the decode's own message. "One
+    // address" is the DECODED address, and a decoded address has one written
+    // form: a body names it twice only in the same bytes. The same address
+    // with its ordinal written a byte longer than it needs is no second
+    // spelling of it but a key M1's door refuses, before the slice compares
+    // it with any other. The bytes are laid as `raw_slice` lays a body, each
+    // key as its address serializes and each value its own; the same form
+    // naming two addresses is the control, decoding to the slice that holds
+    // both values.
+    let key = |address: &Tumbler| bincode::serialize(address).expect("the address serializes");
+    let entry = |key: &[u8], value: &[u8]| {
+        [key, &bincode::serialize(&RawStored::Value(value.to_vec())).expect("the entry serializes")].concat()
     };
+    let body = |first: &[u8], second: &[u8]| {
+        [&2u64.to_le_bytes()[..], &entry(first, b"first"), &entry(second, b"second")].concat()
+    };
+    let (ca1, ca2) = (key(ca(1).tumbler()), key(ca(2).tumbler()));
     let both: ContentStore =
-        bincode::deserialize(&body(digits(ca(1).tumbler()), digits(ca(2).tumbler())))
-            .expect("a body naming two addresses decodes");
+        bincode::deserialize(&body(&ca1, &ca2)).expect("a body naming two addresses decodes");
     assert_eq!(read(&both, ca(1).tumbler()), Some(b"first".to_vec()));
     assert_eq!(read(&both, ca(2).tumbler()), Some(b"second".to_vec()));
-    // ca(1) as serialized, and again with its ordinal `[1]` spelled `[1, 0]`:
-    // a trailing zero digit, which num-bigint drops, so that key decodes to
-    // ca(1) itself.
-    let as_serialized = digits(ca(1).tumbler());
-    let mut respelled = as_serialized.clone();
-    respelled.last_mut().expect("a tumbler is nonempty").push(0);
-    for (how, second) in [("as serialized", as_serialized.clone()), ("spelled two ways", respelled)]
-    {
-        assert_eq!(
-            assert_refused::<ContentStore>(
-                &format!("a slice naming ca(1) twice, {how}"),
-                &body(as_serialized.clone(), second),
-            ),
-            "a content address named twice in one slice",
-            "a slice naming ca(1) twice, {how}, was refused for another reason"
-        );
-    }
+    assert_eq!(
+        assert_refused::<ContentStore>("a slice naming ca(1) twice", &body(&ca1, &ca1)),
+        "a content address named twice in one slice",
+        "a slice naming ca(1) twice was refused for another reason"
+    );
+    // ca(1) again, its ordinal `01` written `81 00`: seven bits, then a byte
+    // of none.
+    let mut long = ca1.clone();
+    let ordinal = long.pop().expect("the ordinal's one byte");
+    long.extend([ordinal | 0x80, 0x00]);
+    let refusal = assert_refused::<ContentStore>(
+        "a slice naming ca(1) and then ca(1) with its ordinal written long",
+        &body(&ca1, &long),
+    );
+    assert!(
+        refusal.contains("is written long"),
+        "a key written long is refused at M1's door, as no address: {refusal}"
+    );
 }
 
 #[test]
@@ -794,7 +810,7 @@ fn the_old_form_slice_fails_to_decode_on_a_value_and_decodes_empty_where_it_hold
     // empty slice. The old form is pinned first against the current one, so
     // the hand-built bytes are the old ones and not a strawman.
     let old_form = |entries: &[(&[u32], &[u8])]| -> Vec<u8> {
-        let entries: Vec<(Vec<Nat>, Vec<u8>)> =
+        let entries: Vec<(RawKey, Vec<u8>)> =
             entries.iter().map(|(key, b)| (raw_key(key), b.to_vec())).collect();
         bincode::serialize(&entries).expect("the old-form slice serializes")
     };
@@ -805,7 +821,8 @@ fn the_old_form_slice_fails_to_decode_on_a_value_and_decodes_empty_where_it_hold
         old.len() + 4,
         "the current form adds the four-byte tag to each entry and nothing else"
     );
-    assert_eq!(&current[..8 + 92], &old[..8 + 92], "the count and the key are as they were");
+    let key = bincode::serialize(&raw_key(CA1)).expect("the key serializes").len();
+    assert_eq!(&current[..8 + key], &old[..8 + key], "the count and the key are as they were");
     assert_refused::<ContentStore>("an old-form slice holding a one-byte value", &old);
     assert_refused::<ContentStore>(
         "an old-form slice holding a multi-byte atom",

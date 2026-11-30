@@ -3260,3 +3260,75 @@ fn every_record_writes_each_natural_at_its_written_length() {
         assert_eq!(bincode::deserialize::<M5Rec>(&bytes).expect("a record decodes"), record, "{what}: read back");
     }
 }
+
+/// A restamped state is the state its records fold to at the transaction's
+/// own position.
+///
+/// The seal's claim, held against the fold itself: for every transaction of
+/// one to four records drawn from ten — three that move a document's
+/// arranged-at entry, a seat that moves none, a base record carrying a merge
+/// for each of two drafts and one carrying none, a restore whose marker
+/// carries a position a record of the transaction may be folded at, a shot
+/// naming a draft and one naming none — the state the records leave when
+/// each is folded at its own place in the journal, then restamped, equals
+/// the state they leave when each is folded at the transaction's last
+/// position. Over a state holding nothing, and over one whose drafts already
+/// carry a marker and stamps and whose documents were arranged before.
+#[test]
+fn a_restamped_state_is_the_state_its_records_fold_to_at_the_transactions_own_position() {
+    const FIRST: u64 = 10;
+    let merge = |side: u32| Merge { sides: vec![vca(side)], head: pdoc(), head_copied: n(2) };
+    let terms = || ShotTerms { placed: n(0), base_extent: None, base: None, stretches: Vec::new(), chain_depth: 0 };
+    let base_record =
+        |draft: Address, merge: Option<Merge>| M5Rec::DraftBase { draft, base: pdoc(), extent: n(2), source: pdoc(), merge };
+    let records = [
+        M5Rec::ContentPlace { doc: doc1(), at: n(1), ispans: vec![ispan(&ca(1), 1)] },
+        M5Rec::ContentEdit { doc: doc2(), changes: Vec::new() },
+        M5Rec::VersionSnapshot { source: doc1(), new: vdoc() },
+        M5Rec::LinkSeat { doc: doc1(), link: la(1) },
+        base_record(doc2(), Some(merge(1))),
+        base_record(doc2(), None),
+        base_record(alternative(), Some(merge(2))),
+        M5Rec::MarkerRestore { draft: doc2(), base: pdoc(), extent: n(2), source: pdoc(), marker: merge(1).stamped(Seq(FIRST + 1)) },
+        M5Rec::ShotPlace { doc: pca_member(), ispans: Vec::new(), terms: terms(), draft: Some(doc2()) },
+        M5Rec::ShotPlace { doc: vdoc(), ispans: Vec::new(), terms: terms(), draft: None },
+    ];
+    let arranged_before = [
+        M5Rec::ContentPlace { doc: doc1(), at: n(1), ispans: vec![ispan(&ca(5), 1)] },
+        base_record(doc2(), Some(merge(1))),
+        base_record(doc2(), Some(merge(3))),
+        base_record(alternative(), Some(merge(2))),
+        M5Rec::ContentEdit { doc: doc2(), changes: Vec::new() },
+    ];
+    let standing = [
+        M5State::genesis(),
+        arranged_before.iter().enumerate().fold(M5State::genesis(), |s, (place, record)| s.apply_m5(Seq(2 + place as u64), record)),
+    ];
+    let mut held = 0u32;
+    for (which, base) in standing.iter().enumerate() {
+        for length in 1..=4u32 {
+            for code in 0..records.len().pow(length) {
+                let staged_records: Vec<&M5Rec> =
+                    (0..length).map(|place| &records[code / records.len().pow(place) % records.len()]).collect();
+                let last = Seq(FIRST + u64::from(length) - 1);
+                let staged = staged_records
+                    .iter()
+                    .enumerate()
+                    .fold(base.clone(), |s, (place, record)| s.apply_m5(Seq(FIRST + place as u64), record));
+                let folded = staged_records.iter().fold(base.clone(), |s, record| s.apply_m5(last, record));
+                assert!(
+                    staged.restamped(staged_records.iter().copied(), last) == folded,
+                    "over standing state {which}, the transaction {staged_records:?}: restamped, it is not the state folded at {last:?}"
+                );
+                held += 1;
+            }
+        }
+    }
+    assert_eq!(held, 2 * (10 + 100 + 1_000 + 10_000), "every transaction of one to four records");
+    // The claim has teeth where a transaction of more than one record keeps
+    // a position: staged and not restamped, it is another state.
+    let pair = [&records[4], &records[0]];
+    let staged = pair.iter().enumerate().fold(M5State::genesis(), |s, (place, record)| s.apply_m5(Seq(FIRST + place as u64), record));
+    let folded = pair.iter().fold(M5State::genesis(), |s, record| s.apply_m5(Seq(FIRST + 1), record));
+    assert!(staged != folded, "the premise: a marker stamped at its record's own place is not the marker the fold stamps");
+}

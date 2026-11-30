@@ -20,23 +20,20 @@ use crate::world::World;
 
 /// What [`Engine::open`] found in the journal directory and did there.
 ///
-/// It is M2's own account of the open (AUTH-2.85, AUTH-2.86) — the start
-/// point its derivation resolved from, every retained checkpoint it passed
-/// over, each with why, the commits it replayed above the start point, the
-/// un-acked tail it cut, in bytes and from where, with the intact frames
-/// among them no torn write leaves, the position their markers claimed and
-/// the files the cut's bytes were kept in, whether any journal stood to
-/// recover at all, and the corrupt runs below the start point it read and
-/// passed over — and the one fact only this assembler can add to it,
-/// whether the start point's identity slice was resolved to the empty table
-/// rather than carried (AUTH-2.83). The daemon above logs them at startup: a
-/// skipped checkpoint with the start point it resolved from, a slice-less
-/// checkpoint that resolved empty — the operator's one tell of a build that
-/// wrote no slice — the corrupt runs passed over below the start point, the
-/// open's own landing in figures, a journal the open began, and the tail it
-/// cut. A report and never a verdict: the open succeeded from the start
-/// point named; the chain's one failure is [`EngineError::Open`]'s. Absent
-/// under `Durability::InMemory`, which loads nothing.
+/// It is M2's own account of the open (AUTH-2.86) — the start point its
+/// derivation resolved from, every retained checkpoint it passed over, each
+/// with why, the commits it replayed above the start point, the un-acked
+/// tail it cut, in bytes and from where, with the intact frames among them
+/// no torn write leaves, the position their markers claimed and the files
+/// the cut's bytes were kept in, whether any journal stood to recover at
+/// all, and the corrupt runs below the start point it read and passed over
+/// — and the assembler adds nothing to it. The daemon above logs them at
+/// startup: a skipped checkpoint with the start point it resolved from, the
+/// corrupt runs passed over below the start point, the open's own landing
+/// in figures, a journal the open began, and the tail it cut. A report and
+/// never a verdict: the open succeeded from the start point named; the
+/// chain's one failure is [`EngineError::Open`]'s. Absent under
+/// `Durability::InMemory`, which loads nothing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Recovery {
     /// The base the recovered world was folded from.
@@ -46,8 +43,8 @@ pub struct Recovery {
     /// The checkpoints above the start point that were not start points.
     ///
     /// They are retained ones, newest first, each with the refusal that
-    /// passed it over — a base written without the identity slice over
-    /// credential deposits among the causes, in M2's slice-agnostic words.
+    /// passed it over — a body whose identity slice does not decode, or
+    /// that ends before it, among the causes, named as any slice's is.
     pub skipped: Vec<SkippedBase>,
     /// The commits the open replayed above the start point.
     ///
@@ -108,12 +105,6 @@ pub struct Recovery {
     /// That is its files and bytes, the position it holds none above, and the
     /// act that clears it (`skep_kernel::Recovery`'s `first_run_passed_over`).
     pub first_run_passed_over: Option<String>,
-    /// Whether the start point's identity table resolved empty (AUTH-2.83).
-    ///
-    /// It did where the start point carried no identity slice and its link
-    /// slice held no credential deposit — the true table, and the one case a
-    /// slice-less base is a start point.
-    pub identity_resolved_empty: bool,
 }
 
 /// The `Engine::open` failure: M2's `Kernel::open` refused.
@@ -267,16 +258,17 @@ impl Engine {
     /// contracts, byte-identical on every reopen and consistent in its derived
     /// state as passed, are the caller contracts this method discharges.
     ///
-    /// **The identity slice's load (AUTH-2.83–2.86).** A retained checkpoint
-    /// written *without* the slice — by a build that writes none — is a start
-    /// point only where its link slice holds no credential deposit, resolving
-    /// to the empty table; one holding any is *not* a start point, and M2's
+    /// **The identity slice's load.** The slice is read as the store slices
+    /// are: a retained checkpoint whose body ends before it, or whose bytes
+    /// there do not decode, is refused at the decode naming the identity
+    /// slice and is *not* a start point, whatever its links hold — M2's
     /// fallback chain steps back to the next-older retained checkpoint that
-    /// is, or to genesis while the journal reaches it, and replays forward —
-    /// the true table, slower, once; with no start point left the open
-    /// refuses, `OpenError::BadCheckpoint` carrying the slice's own sentence
-    /// and remedy (AUTH-2.88). What the chain did is [`Engine::recovery`]'s to
-    /// tell, and the daemon's to log.
+    /// loads, or to genesis while the journal reaches it, and replays
+    /// forward — the true table, slower, once; with no start point left the
+    /// open refuses, `OpenError::BadCheckpoint` carrying the decode's own
+    /// sentence and M2's one remedy, no migration (AUTH-2.88). No open
+    /// stands on a world without its table. What the chain did is
+    /// [`Engine::recovery`]'s to tell, and the daemon's to log.
     ///
     /// # Errors
     ///
@@ -294,16 +286,14 @@ impl Engine {
     /// T4-valid element address among them, and the exception set's that a
     /// registered draft's owner resolves to an account, reached from a
     /// checkpoint base through its seed and from a replayed `Allocate` through
-    /// its fold. `WorldState::rebuild_derived`'s one error channel is the
-    /// identity slice's refusal above, `WorldState::apply` has none, and M2
-    /// selects and folds a base with no unwind boundary, so such a checkpoint
-    /// does not fall back to an older retained base. No state the stores' ops
+    /// its fold. This world's `WorldState::rebuild_derived` answers no
+    /// refusal, `WorldState::apply` has no channel for one, and M2 selects
+    /// and folds a base with no unwind boundary, so such a checkpoint does
+    /// not fall back to an older retained base. No state the stores' ops
     /// produce holds such a shape.
     pub fn open(cfg: KernelConfig) -> Result<Engine, EngineError> {
         let kernel = Arc::new(Kernel::open(cfg, World::genesis())?);
-        // M2's account of the open, and the assembler's one addition to it —
-        // read off the recovered root before anything commits over it, which
-        // is this constructor's own position.
+        // M2's account of the open, carried whole.
         let recovery = kernel.recovery().map(|found| Recovery {
             start_point: found.start_point,
             skipped: found.skipped.clone(),
@@ -316,7 +306,6 @@ impl Engine {
             began: found.began,
             runs_passed_over: found.runs_passed_over,
             first_run_passed_over: found.first_run_passed_over.clone(),
-            identity_resolved_empty: kernel.snapshot().world().identity_resolved,
         });
         Ok(Engine { stores: EngineStores::new(kernel), recovery })
     }
@@ -324,8 +313,7 @@ impl Engine {
     /// Returns what this engine's open found in the journal directory and did.
     ///
     /// That is the [`Recovery`]: the start point, the checkpoints it passed
-    /// over, the commits it replayed, the tail it cut, and whether the start
-    /// point's identity slice resolved empty — `None` under
+    /// over, the commits it replayed and the tail it cut — `None` under
     /// `Durability::InMemory`. Fixed at [`Engine::open`]; a checkpoint taken
     /// since does not move it.
     pub fn recovery(&self) -> Option<&Recovery> {

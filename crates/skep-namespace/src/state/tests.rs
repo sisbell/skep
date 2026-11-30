@@ -258,8 +258,8 @@ fn an_unnamed_number_of_the_block_is_no_member_whatever_the_maps_hold() {
     let first_unnamed = crate::POLICY_SLOT + 1;
     for number in first_unnamed..FIRST_ORDINARY_DOCUMENT {
         let unnamed = a(&[1, 1, 0, 1, 0, number]);
-        s.publication.insert(unnamed.clone(), true);
-        s.minted_at.insert(unnamed.clone(), Seq(0));
+        s.publication.insert(Key::new(unnamed.clone()), true);
+        s.minted_at.insert(Key::new(unnamed.clone()), Seq(0));
         assert!(!s.is_allocated(&unnamed), "document {number} reads allocated off the map");
         assert!(!s.is_registered_document(&unnamed), "document {number} reads registered");
         assert_eq!(s.entity_level(&unnamed), None, "document {number} reads as an entity");
@@ -588,4 +588,127 @@ fn effective_owner_pair_is_omega_unprojected() {
             "the pair's principal is the id projection at {probe:?}"
         );
     }
+}
+
+/// A restamped slice is the slice its records fold to at the transaction's
+/// own position.
+///
+/// The seal's claim, held against the fold itself: for every transaction of
+/// one to four mints drawn from six — a document, a version member and a
+/// link, each of which enters the position map; a content address and a
+/// content range, which enter nothing; and a node's registration — the
+/// slice the records leave when each is folded at its own place in the
+/// journal, then restamped, equals the slice they leave when each is folded
+/// at the transaction's last position. Each mint reads the slice the mints
+/// before it left, as a transaction's closure does.
+#[test]
+fn a_restamped_slice_is_the_slice_its_records_fold_to_at_the_transactions_own_position() {
+    const FIRST: u64 = 10;
+    let acct = system_account();
+    // A base holding a document to mint under, minted well before.
+    let (home, home_rec) = M3State::genesis()
+        .mint_document(&acct, true)
+        .expect("a document mints");
+    let base = M3State::genesis().apply_m3(Seq(3), &home_rec);
+    // A mint: the record it stages over the slice so far, at its place.
+    type Mint<'m> = &'m dyn Fn(&M3State, u32) -> M3Rec;
+    let mints: [Mint<'_>; 6] = [
+        &|s, _| s.mint_document(&acct, false).expect("a document mints").1,
+        &|s, _| s.mint_version(&home, true).expect("a member mints").1,
+        &|s, _| s.mint_link(&home).expect("a link mints").1,
+        &|s, _| s.mint_content(&home).expect("a content address mints").1,
+        &|s, _| {
+            s.mint_content_range(&home, &Nat::from(3u32))
+                .expect("a range mints")
+                .1
+        },
+        &|_, place| M3Rec::RegisterNode {
+            addr: a(&[1, 7 + place]),
+        },
+    ];
+    let mut held = 0u32;
+    for length in 1..=4u32 {
+        for code in 0..mints.len().pow(length) {
+            let last = Seq(FIRST + u64::from(length) - 1);
+            let (mut staged, mut records) = (base.clone(), Vec::new());
+            for place in 0..length {
+                let record = mints[code / mints.len().pow(place) % mints.len()](&staged, place);
+                staged = staged.apply_m3(Seq(FIRST + u64::from(place)), &record);
+                records.push(record);
+            }
+            let folded = records
+                .iter()
+                .fold(base.clone(), |s, record| s.apply_m3(last, record));
+            assert_eq!(
+                staged.restamped(&base, &records, last),
+                folded,
+                "the transaction {records:?}: restamped, it is not the slice folded at {last:?}"
+            );
+            held += 1;
+        }
+    }
+    assert_eq!(
+        held,
+        6 + 36 + 216 + 1_296,
+        "every transaction of one to four mints"
+    );
+    // The claim has teeth where a mint that keeps a position has another
+    // after it: staged and not restamped, it is another slice.
+    let (link, first) = base.mint_link(&home).expect("a link mints");
+    let staged = base.apply_m3(Seq(FIRST), &first);
+    let second = staged
+        .mint_content(&home)
+        .expect("a content address mints")
+        .1;
+    let staged = staged.apply_m3(Seq(FIRST + 1), &second);
+    assert_eq!(
+        staged.minted_at(&link),
+        Some(Seq(FIRST)),
+        "the premise: the link stands at its record's own place"
+    );
+    assert_eq!(
+        staged
+            .restamped(&base, &[first, second], Seq(FIRST + 1))
+            .minted_at(&link),
+        Some(Seq(FIRST + 1))
+    );
+    // An address the base holds keeps its position through the restamp, as
+    // it does through the fold. A record names one only over a slice whose
+    // frontier a damaged checkpoint set back — the mint is then its chain's
+    // next again, and the fold, which writes an entry once, leaves the
+    // standing one — so that is the slice this is held on: the home's member
+    // minted, the member chain's count then written down as none, and the
+    // member minted over it again with a link after it.
+    let (member, minted) = base.mint_version(&home, true).expect("a member mints");
+    let mut regressed = base.apply_m3(Seq(5), &minted);
+    regressed.frontiers.insert(version_ns(&home), Nat::zero());
+    let again = regressed
+        .mint_version(&home, true)
+        .expect("the chain's next")
+        .1;
+    assert_eq!(
+        again, minted,
+        "the premise: over the regressed count the same member is next"
+    );
+    let staged = regressed.apply_m3(Seq(FIRST), &again);
+    let after = staged.mint_link(&home).expect("a link mints").1;
+    let staged = staged.apply_m3(Seq(FIRST + 1), &after);
+    let records = [again, after];
+    let folded = records.iter().fold(regressed.clone(), |s, record| {
+        s.apply_m3(Seq(FIRST + 1), record)
+    });
+    assert_eq!(
+        folded.minted_at(&member),
+        Some(Seq(5)),
+        "the fold leaves the standing entry"
+    );
+    assert_eq!(
+        staged.restamped(&regressed, &records, Seq(FIRST + 1)),
+        folded,
+        "restamped, a member the base holds stands where the fold leaves it"
+    );
+    assert_eq!(
+        base.clone().restamped(&base, &[], Seq(99)).minted_at(&home),
+        Some(Seq(3))
+    );
 }

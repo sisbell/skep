@@ -85,7 +85,11 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   the record that mints the address (the fold is handed the record's
   journal position) and kept in every checkpoint, so an address's age is
   answered at any age and never rebuilt from the feed; a content element
-  and an account enter none. `time_document`, doc 4 of the system
+  and an account enter none. The slice holds each address its position
+  map, publication map, principal registry and node registry are keyed
+  by behind a shared pointer, one allocation an address, so the path a
+  mint copies to enter one copies pointers, and it writes each as the
+  address it is. `time_document`, doc 4 of the system
   account, is the daemon's hourly time record's home, beside
   `head_document`, doc 2, and `staging_draft`, doc 3, the account's
   one private document; genesis seeds all three with doc 1.

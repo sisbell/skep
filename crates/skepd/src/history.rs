@@ -327,13 +327,14 @@ impl History {
     /// Admitted through [`History::admit`], so [`Unavailable::Busy`]
     /// precedes every journal verdict about `at`; the replay's own refusal
     /// is [`Unavailable::Journal`]. A position no retained checkpoint at or
-    /// below it can stand in for — every one slice-less over credential
-    /// deposits, the journal below reclaimed — is refused whole as
-    /// `Reclaimed` (AUTH-2.87), never served without its table. A position
-    /// below the oldest retained checkpoint is served where the journal
-    /// still reaches it — every such position where the start keeps the
-    /// journal whole (`--reclaim-journal never`) — by the fold from genesis
-    /// through the kept journal, under the same permit as any other.
+    /// below it can stand in for — every one refused at its decode, its
+    /// identity slice's among the causes, the journal below reclaimed — is
+    /// refused whole as `Reclaimed` (AUTH-2.87), never served without its
+    /// table. A position below the oldest retained checkpoint is served
+    /// where the journal still reaches it — every such position where the
+    /// start keeps the journal whole (`--reclaim-journal never`) — by the
+    /// fold from genesis through the kept journal, under the same permit as
+    /// any other.
     pub(crate) fn reconstruct(
         &self,
         engine: &Engine,

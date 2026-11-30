@@ -1,11 +1,11 @@
-//! The identity slice's seat in the World (AUTH-2.79–2.84).
+//! The identity slice's seat in the World (AUTH-2.79–2.82).
 //!
-//! It holds the fold hook `World::apply` runs after every link deposit, the
-//! slice-less resolution the load runs, the trailing field's reading, and the
-//! fold's seam — [`Values`], [`FoldCtx`], [`HasIdentity`] — implemented over
-//! the assembled world, so `skep-identity`'s pure fold reads every fact it
-//! needs off one `World` and the engine implements the record read zero
-//! times.
+//! It holds the fold hook `World::apply` runs after every link deposit and
+//! the fold's seam — [`Values`], [`FoldCtx`], [`HasIdentity`] — implemented
+//! over the assembled world, so `skep-identity`'s pure fold reads every fact
+//! it needs off one `World` and the engine implements the record read zero
+//! times. The slice's bytes are read where every slice's are, at the World's
+//! own door (`slice`), and nothing here reads a body.
 //!
 //! The fold's decisions are the fold's (`skep-identity`'s `IdentityState`,
 //! AUTH-2.56–2.78); what this module decides is *when* the fold runs and over
@@ -16,27 +16,13 @@
 //! deposit set exists anywhere: the verdicts depend on the commit order, and
 //! the journal is the one record of that order.
 
-use serde::{Deserialize, Deserializer};
 use skep_address::{document_of, validate, Address, Span, Tumbler};
 use skep_identity::{FoldCtx, HasIdentity, IdentityState, LinkDeposit, Owner, Values};
-use skep_kernel::RebuildError;
-use skep_links::{enc, LinkRec, LinkState, View};
+use skep_links::LinkRec;
 use skep_namespace::BOOTSTRAP_PRINCIPAL;
 
 use super::World;
-use crate::types::{t_claim, t_enroll, t_retire, IDENTITY_TYPES};
-
-/// The slice's name in M2's slice-agnostic refusal (AUTH-2.85).
-///
-/// It is also the name in the line an operator reads when the chain is
-/// exhausted (AUTH-2.88).
-const SLICE: &str = "identity";
-
-/// The type slot's number in M7's 1-based slot vocabulary.
-///
-/// The vocabulary is `Link::slot`'s — `FROM` = 1, `TO` = 2, `TYPE` = 3 — and
-/// the number is what [`LinkState::match_links`]'s constraints are keyed by.
-const TYPE_SLOT: usize = 3;
+use crate::types::IDENTITY_TYPES;
 
 /// Steps the identity slice of `w` by the link deposit `rec` (AUTH-2.80).
 ///
@@ -60,20 +46,11 @@ const TYPE_SLOT: usize = 3;
 ///
 /// # Panics
 ///
-/// Panics in a debug build at either of two defects of its own, each
-/// unreachable by construction; a release build returns the un-folded world
-/// at each, never a panic (M2 requires `apply` total), and says nothing.
-///
-/// * A deposit's address that fails that lift is a defect, and a debug build
-///   says so at its `debug_assert!` rather than dropping the deposit
-///   silently.
-/// * The post-load invariant (AUTH-2.81) — every world reaching this hook
-///   carries `Some` — is debug-asserted here, where a violation would cost
-///   its first deposit; the `None` arm returns the un-folded world, total
-///   either way. `HasIdentity for World` `expect`s the same invariant at the
-///   read, so the two handlings of one unreachable state agree about what it
-///   means: a defect, surfaced where it is caused in a debug build and where
-///   it is read in a release one.
+/// Panics in a debug build at a defect of its own, unreachable by
+/// construction: a deposit's address that fails that lift. A debug build
+/// says so at its `debug_assert!` rather than dropping the deposit silently;
+/// a release build returns the un-folded world there, never a panic (M2
+/// requires `apply` total), and says nothing.
 ///
 /// A debug build also panics inside `IdentityState::step`, at its assertion
 /// that no value an enrollment's or a retirement's `from` covers is empty.
@@ -90,13 +67,6 @@ pub(super) fn fold(w: World, rec: &LinkRec) -> World {
     if IDENTITY_TYPES.kind_of(value.type_slot().spans()).is_none() {
         return w;
     }
-    debug_assert!(
-        w.identity.is_some(),
-        "post-load invariant (AUTH-2.81): a world reaching the fold hook carries its slice"
-    );
-    let Some(identity) = w.identity.as_ref() else {
-        return w;
-    };
     let home = match validate(addr.clone()).ok().and_then(|a| document_of(&a)) {
         Some(home) => home,
         None => {
@@ -108,105 +78,18 @@ pub(super) fn fold(w: World, rec: &LinkRec) -> World {
     let to: Vec<Span> = value.to_slot().spans().cloned().collect();
     let ty: Vec<Span> = value.type_slot().spans().cloned().collect();
     let dep = LinkDeposit { home: &home, from: &from, to: &to, ty: &ty };
-    let (next, _verdict) = identity.step(&IDENTITY_TYPES, &w, &dep);
-    World { identity: Some(next), ..w }
-}
-
-/// Resolves a slice-less body at load (AUTH-2.83), or carries the slice.
-///
-/// `Some` is carried; `None` — a body written without the slice — is
-/// resolved from the rebuilt link slice, or refused. The candidates are the
-/// deposits `match_links(&[(TYPE, enc([T]))], View::Audit)` answers for each
-/// credential type `T`, a deposit-level, registration-independent read that
-/// M7 answers from its coverage index — a hint the link slice's own rebuild
-/// re-derives from its serialized map, which is why `World::rebuild_derived`
-/// rebuilds that slice ahead of this one — filtered exactly by `kind_of` on
-/// each candidate's stored type slot (overlap ⊇ equality, so the filter loses
-/// nothing). No candidate recognized ⇒ the fold over that stream is provably
-/// empty ⇒ the genesis table, flagged resolved for the open's warning
-/// (AUTH-2.86).
-///
-/// # Errors
-///
-/// Any candidate recognized ⇒ `Err(RebuildError::Unresolved)` naming this
-/// slice: the table those deposits fold to depends on the order they
-/// committed in, which no checkpoint holds, so the base is not a start point
-/// (AUTH-2.84) and M2's fallback chain steps back to one that is — a replay
-/// in position order, never a re-fold out of order.
-pub(super) fn resolve(
-    identity: Option<IdentityState>,
-    links: &LinkState,
-) -> Result<(IdentityState, bool), RebuildError> {
-    if let Some(carried) = identity {
-        return Ok((carried, false));
-    }
-    for ty in [t_enroll(), t_retire(), t_claim()] {
-        let query = enc([ty]);
-        let recognized = links.match_links(&[(TYPE_SLOT, &query)], View::Audit).iter().any(|a| {
-            links
-                .readlink(a)
-                .is_some_and(|link| IDENTITY_TYPES.kind_of(link.type_slot().spans()).is_some())
-        });
-        if recognized {
-            return Err(RebuildError::Unresolved { slice: SLICE });
-        }
-    }
-    Ok((IdentityState::genesis(), true))
-}
-
-/// Reads the trailing field, so a body without the slice decodes as `None`.
-///
-/// `identity: None` is what a body written without the slice reads as
-/// (AUTH-2.79); a slice that does not decode, or that encodes `None`, reads
-/// as it too. Serde's `default` fills a field a self-describing body omits;
-/// M2's codec is not one — bincode lays fields down positionally with no
-/// names — so a body written without the slice does not omit the field, it
-/// *ends* where the field would begin, and the derived `Deserialize` would
-/// refuse the whole body at that end. This reads a slice the deserializer
-/// cannot produce as the absent slice instead — `None`, the shape AUTH-2.83
-/// then resolves or refuses at load — and so realizes the spec's
-/// `#[serde(default)]` under this codec.
-///
-/// A slice whose own layout moves is a World layout change (`FormatStamp`'s
-/// card). Under a bumped count such a body is refused at byte 0 and never
-/// reaches this arm; under the no-stamp ruling it does reach it, and reads
-/// as `None` as a body written without the slice does, resolved or refused
-/// at load by the same rule.
-///
-/// # Errors
-///
-/// None: every refusal of the slice reads as absence, not the end-of-body
-/// alone, and that is sound rather than lenient. The body's bytes are what
-/// the header's CRC and hash verified, so no refusal here is rot, and
-/// whatever the slice's bytes were, `None` is never served — it is resolved
-/// to the empty table only over a link slice holding no credential deposit,
-/// where the empty table is the true one, and refused as a start point
-/// everywhere else.
-pub(super) fn slice_or_absent<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<IdentityState>, D::Error> {
-    Ok(Option::<IdentityState>::deserialize(deserializer).unwrap_or(None))
+    let (next, _verdict) = w.identity.step(&IDENTITY_TYPES, &w, &dep);
+    World { identity: next, ..w }
 }
 
 /// The slice, read off the world (AUTH-2.60).
 ///
-/// The world is the host that seats it, in AUTH-2.79's cast. The post-load
-/// invariant (AUTH-2.81) makes the `expect` unreachable: every loaded World
-/// carries `Some` — resolved or refused at load — and so does every world
-/// this crate builds but a decoded one before its rebuild ([`World::genesis`]
-/// among them).
-///
-/// # Panics
-///
-/// Panics where the world carries no slice: this is where a construction
-/// path that broke the invariant is caught, at the first identity read,
-/// beside the fold hook's `debug_assert`, which catches it at the first
-/// credential deposit.
+/// The world is the host that seats it, in AUTH-2.79's cast, and every world
+/// holds it: the field is the table itself, which genesis builds and a
+/// checkpoint body carries or is refused for want of.
 impl HasIdentity for World {
     fn identity(&self) -> &IdentityState {
-        self.identity
-            .as_ref()
-            .expect("post-load invariant (AUTH-2.81): every loaded World carries its identity slice")
+        &self.identity
     }
 }
 

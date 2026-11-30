@@ -366,36 +366,80 @@ pub trait WorldState: Clone + Serialize + DeserializeOwned + Send + Sync + 'stat
     /// covers `S_load < Seq ≤ W`; §6/§7).
     ///
     /// **The position** (DOCTRINE D1: positions are fold inputs, the clock is
-    /// not). `at` is the coordinate of the transaction that commits the
-    /// record — its terminal `last_seq`, the one position a transaction is
-    /// known by outside the kernel: the acknowledgment's `at`, the boundary
-    /// a history read names — never an interior coordinate of a composite,
-    /// so a world may keep, as authoritative state, the position at which a
-    /// fact entered it and answer it in the coordinate every reader holds.
-    /// On the write path it is named before the transaction commits: the
-    /// order's high-water under the applier lock plus the records staged in
-    /// the same transaction ([`Staging::push`]) — the coordinate the
-    /// sequencer then mints as the transaction's last, since nothing else
-    /// draws from the order while the lock is held; a composite's records
-    /// are folded once more at that coordinate when the closure has staged
-    /// them all. At replay and at every history fold it is the marker's
-    /// `last_seq` of the group the record came in. The two agree by
-    /// construction, which is what lets a position folded live be the
-    /// position a fold from genesis answers; a world that ignores it loses
-    /// nothing.
+    /// not). The position a world keeps for a record is the coordinate of
+    /// the transaction that commits it — its terminal `last_seq`, the one
+    /// position a transaction is known by outside the kernel: the
+    /// acknowledgment's `at`, the boundary a history read names — never an
+    /// interior coordinate of a composite, so a world may keep, as
+    /// authoritative state, the position at which a fact entered it and
+    /// answer it in the coordinate every reader holds. At replay and at
+    /// every history fold `at` is that coordinate, the marker's `last_seq`
+    /// of the group the record came in. On the write path `at` is named
+    /// before the transaction commits: the order's high-water under the
+    /// applier lock plus the records staged in the same transaction
+    /// ([`Staging::push`]) — for a transaction's last record the coordinate
+    /// the sequencer then mints as its last, since nothing else draws from
+    /// the order while the lock is held, and for a record with others
+    /// staged after it a provisional one, its own place in the journal. The
+    /// staged world of such a composite is sealed at the transaction's own
+    /// once the closure has staged them all ([`sealed`]), so no world the
+    /// kernel installs keeps a provisional one. The two agree by
+    /// construction, which is what lets a position kept live be the position
+    /// a fold from genesis answers; a world that ignores it loses nothing.
     ///
     /// **Where it runs.** Once per [`Staging::push`], inside the
     /// [`Kernel::transact`] closure and therefore on the applier lock's
-    /// critical section, and once per replayed record at [`Kernel::open`] and
-    /// [`Kernel::world_at`]. So it must be cheap for the reason `Clone` must
-    /// be: a fold that copies the world builds one copy per record, and on
-    /// the commit path it does so with every other writer in the process
-    /// waiting.
+    /// critical section — and there once more per record of a transaction of
+    /// more than one, under [`sealed`]'s default alone — and once per
+    /// replayed record at [`Kernel::open`] and [`Kernel::world_at`]. So it
+    /// must be cheap for the reason `Clone` must be: a fold that copies the
+    /// world builds one copy per record, and on the commit path it does so
+    /// with every other writer in the process waiting.
     ///
     /// [`Record`]: WorldState::Record
     ///
     /// [`rebuild_derived`]: WorldState::rebuild_derived
+    ///
+    /// [`sealed`]: WorldState::sealed
     fn apply(&self, at: Seq, record: &Self::Record) -> Self;
+
+    /// Returns the staged world of a transaction of more than one record, at
+    /// the transaction's own coordinate.
+    ///
+    /// `self` is the world [`Staging::push`] built: `base` with `records`
+    /// folded in, in order, each at the position it takes in the journal —
+    /// the `i`-th of `n` at `at − (n − 1) + i`, a provisional coordinate for
+    /// every record but the last. The answer is the world those records
+    /// fold to from `base` each at `at`, the coordinate a replay hands
+    /// [`apply`] for every one of them, and it is what the kernel installs.
+    /// The default is that fold itself — `base` cloned and every record
+    /// folded again — which is right for every world and costs the
+    /// transaction's folds a second time. A world that knows which facts
+    /// its folds keep at a position overrides it, to move those facts in
+    /// `self` to `at` and fold nothing again; one that keeps no position
+    /// answers `self`.
+    ///
+    /// **Consistency obligation.** An override answers exactly the world the
+    /// default answers, in every field [`apply`] writes, the derived hints
+    /// among them. Where it does not, the installed world differs from the
+    /// replayed one by whatever the override left at a provisional
+    /// coordinate — a position that names no commit, served until a restart
+    /// replaces it with the journal's — silently. M2 cannot check this.
+    ///
+    /// **Where it runs.** Once per transaction of more than one record, as
+    /// its closure returns `Ok` and before any coordinate is drawn, on the
+    /// applier lock's critical section as [`apply`] is. Never for a
+    /// transaction of one record, which was folded at its own coordinate
+    /// already; never for a rejected or a zero-step one; and never at
+    /// replay, which hands [`apply`] the marker's position.
+    ///
+    /// [`apply`]: WorldState::apply
+    fn sealed(self, base: &Self, records: &[Self::Record], at: Seq) -> Self {
+        drop(self);
+        records
+            .iter()
+            .fold(base.clone(), |world, record| world.apply(at, record))
+    }
 
     /// Seeds derived hints from authoritative state, or refuses the base.
     ///

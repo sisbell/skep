@@ -88,10 +88,8 @@ impl World {
             links: LinkState::genesis(),
             // The identity slice at Σ₀ is the fold's own genesis (AUTH-1.41):
             // no credential deposit exists, so no account is keyed and the
-            // board is unclaimed — `Some`, as every loaded World must carry
-            // it (AUTH-2.81), and carried rather than resolved.
-            identity: Some(IdentityState::genesis()),
-            identity_resolved: false,
+            // board is unclaimed.
+            identity: IdentityState::genesis(),
             drafts,
             // Σ₀ has no links, so no grants — the fold's failure sign
             // (PUB-7.68: a seeded fold is empty only where no link is an

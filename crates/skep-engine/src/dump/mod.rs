@@ -904,20 +904,11 @@ impl crate::Engine {
     /// asserts what the stores' rebuilds and the exception set's seed assert.
     /// So this certifies derived state against authoritative state those
     /// assertions accept, and does not grade the authoritative state itself.
-    /// It panics too where `world` carries no identity slice over credential
-    /// deposits — a world decoded from a body written without the slice — on
-    /// the rebuild's one refusal.
     pub fn check_hints_of(&self, world: &World) -> Result<(), HintDivergence> {
         let live = dump(world);
-        // A live world carries its identity slice (the post-load invariant),
-        // so for one the one refusal the rebuild can answer — a slice-less
-        // base over credential deposits — is unreachable; a world decoded
-        // without the slice over such deposits meets it here.
+        // M2's trait gives the rebuild a refusal; this world's answers none.
         let rebuilt = dump(
-            &world
-                .clone()
-                .rebuild_derived()
-                .expect("a live world carries its identity slice, so its rebuild resolves"),
+            &world.clone().rebuild_derived().expect("the engine's rebuild answers no refusal"),
         );
         if live == rebuilt {
             Ok(())

@@ -198,8 +198,10 @@ where
     /// So a call that mints stages `2 × (maximal single-byte runs + atoms) +
     /// 1` records, one more with a base, and one that mints nothing one or
     /// two. M2 folds each at its push and, where the call staged more than
-    /// one, once more at the seal: the draft's ispan-list is rebuilt by this
-    /// record alone, so once or twice a call, never once a change.
+    /// one, seals the transaction: under M2's default seal every record is
+    /// folded once more, and a world that answers the seal itself, as the
+    /// engine's does, folds none again. The draft's ispan-list is rebuilt
+    /// by this record alone, so once or twice a call, never once a change.
     ///
     /// **The published target** (PUB-2.11). An edit is an in-place edit and
     /// carries no deposit form: where the document `doc` projects to

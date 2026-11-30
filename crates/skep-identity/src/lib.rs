@@ -32,10 +32,10 @@
 //!   the slice through [`IdentityState::step`] at every credential deposit's
 //!   commit, inside the transaction that deposits the link (AUTH-2.80,
 //!   AUTH-2.66) — so a reopen and every historical read carry the table the
-//!   live fold answered. At load a checkpoint written without the slice is
-//!   resolved — the empty table over no credential deposit — or refused as a
-//!   start point (AUTH-2.83, AUTH-2.84), through M2's fallible seed seam
-//!   (AUTH-2.85).
+//!   live fold answered. At load a checkpoint whose body ends before the
+//!   slice, or whose bytes there do not decode, is refused at the decode,
+//!   naming the slice, and is not a start point (AUTH-2.84): no world is
+//!   read without its table.
 //! * `skepd` reads the slice off whichever World snapshot it holds, through
 //!   [`HasIdentity`].
 //! * `skep-core`, the daemon's core, reads the slice the same way and guards
@@ -200,7 +200,7 @@
 //!   the board's claim ([`IdentityState::claimant`]) plus
 //!   `AuthConfig.local_trust`, computed daemon-side with nothing stored; no
 //!   signature is pinned for it here.
-//! * `IDENTITY_TYPES`, the `World::apply` hook, slice-less recovery
+//! * `IDENTITY_TYPES`, the `World::apply` hook, the slice's load
 //!   (AUTH-2.79–2.88) — the engine's integration over this crate's types
 //!   (`skep-engine`'s `world::identity` and `types`), and skepd's startup
 //!   warnings over the engine's report (AUTH-2.86).

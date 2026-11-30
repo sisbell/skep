@@ -132,7 +132,9 @@ pub struct Replacement {
 /// Each `to` ispan is probed at every address, as REINSTATE probes. The
 /// record's fold reads the list at its places' cuts alone, at the push, and
 /// M2 folds it again at the seal where the transaction staged more than
-/// this record: each fold the splice of every place, at most
+/// this record and its world takes M2's default seal — a world that
+/// answers the seal itself, as the engine's does, folds no record twice:
+/// each fold the splice of every place, at most
 /// `#entries + 2 × #pieces + (#apart − 1) × (4 × L + 46) + 5 × L + 63`
 /// steps — the kept stretches between the places apart, the one before the
 /// first and the one after the last, and the list's close — a span

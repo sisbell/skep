@@ -81,11 +81,11 @@ impl Daemon {
                 // world, in commit order (AUTH-2.95: equal to the live
                 // `key_set` when the head was `at`) — under the
                 // reconstruction budget like every historical answer. A
-                // position whose every base is slice-less over credential
-                // deposits is refused whole as `history_reclaimed`
-                // (AUTH-2.87), as every read at that position is. Exempt
-                // from the predicate (PUB-6.50): it reads only the
-                // born-published credential class.
+                // position whose every base is refused at its decode — its
+                // identity slice not read among the causes — is refused
+                // whole as `history_reclaimed` (AUTH-2.87), as every read at
+                // that position is. Exempt from the predicate (PUB-6.50): it
+                // reads only the born-published credential class.
                 match self.history.reconstruct(&self.engine, at) {
                     Ok((_permit, world)) => {
                         op_answer(key_set_reply(at, key_set_of(&world, &account)))

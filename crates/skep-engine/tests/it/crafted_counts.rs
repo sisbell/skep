@@ -9,12 +9,14 @@
 //! an abort, and in work the bytes it does carry bound. The cells here hold
 //! that for the namespace slice and the identity slice, counted by the
 //! binary's allocator (`editions`), and for a board: a checkpoint whose
-//! namespace or links slice holds such a count is a base the open passes
-//! over, naming the slice, and the board opens off its journal; one whose
-//! identity slice does reads as a base without that slice, as that slice's
-//! door reads every refusal. The links slice's own counts, a link's and an
-//! endset's are held in M7's crate, and a tumbler's and a natural's in
-//! M1's.
+//! namespace, links or identity slice holds such a count is a base the open
+//! passes over, naming the slice, and the board opens off its journal — the
+//! identity slice as the store slices are, whether the board's links hold a
+//! credential deposit or none, and so is a body that ends before it, one cut
+//! short in it, and one holding a single zero byte in its place; with no
+//! other base to stand in, the open refuses with the kernel's one remedy.
+//! The links slice's own counts, a link's and an endset's are held in M7's
+//! crate, and a tumbler's and a natural's in M1's.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -94,13 +96,14 @@ fn identity_slice() -> (Vec<u8>, [usize; 3]) {
 /// The most one decode of a lying namespace slice may ask of the heap: its
 /// requests and their bytes.
 ///
-/// The genesis slice's own decode asks 19 blocks of 17,640 bytes in all,
-/// most of them its maps' first nodes; with 2^60 written over any eight of
-/// its bytes a decode asks at most 24 blocks and 18,264 bytes. The bound is
-/// under twice the slice's own. A collection read through a visitor that
-/// reserves from the count asks for 2^60 entries at the first count it
-/// meets, which no process is given.
-const NAMESPACE_MOST: (u64, u64) = (48, 32_768);
+/// The genesis slice's own decode asks 31 blocks of 12,072 bytes in all,
+/// most of the bytes its maps' first nodes and twelve of the blocks the
+/// shared pointers its twelve keys are held behind; with 2^60 written over
+/// any eight of its bytes a decode asks at most 36 blocks and 12,648 bytes.
+/// The bound is under twice the slice's own. A collection read through a
+/// visitor that reserves from the count asks for 2^60 entries at the first
+/// count it meets, which no process is given.
+const NAMESPACE_MOST: (u64, u64) = (48, 24_000);
 
 /// The same bound for the identity slice of one keyed account, whose own
 /// decode asks 4 blocks of 11,568 bytes and whose lying ones at most 6
@@ -195,7 +198,7 @@ struct Board {
     live: Vec<u8>,
     /// The checkpoint's body, and where its links slice and its identity
     /// slice begin; the namespace slice begins after the stamp's eight
-    /// bytes.
+    /// bytes, and the identity slice is the body's last.
     body: Vec<u8>,
     links_at: usize,
     identity_at: usize,
@@ -223,16 +226,14 @@ fn a_board() -> Board {
     let body = fs::read(checkpoint_file(dir.path())).expect("the checkpoint reads")[CKPT_HEADER_LEN..].to_vec();
     assert_eq!(body, live, "the premise: the checkpoint's body is the head's world");
     // The slices' places, from the world's own parts: the body ends with
-    // the identity slice — one tag byte, then the slice — and the links
-    // slice ends where that begins.
+    // the identity slice, and the links slice ends where that begins.
     let world: World = bincode::deserialize(&body).expect("the base's own body decodes");
     let links = bincode::serialize(world.links()).expect("the links slice encodes");
     let identity = bincode::serialize(world.identity()).expect("the identity slice encodes");
-    let identity_at = body.len() - identity.len() - 1;
+    let identity_at = body.len() - identity.len();
     let links_at = identity_at - links.len();
     assert_eq!(body[links_at..identity_at], links[..], "the premise: where the links slice stands");
-    assert_eq!(body[identity_at], 1, "the premise: the identity slice is carried, its tag before it");
-    assert_eq!(body[identity_at + 1..], identity[..], "the premise: where the identity slice stands");
+    assert_eq!(body[identity_at..], identity[..], "the premise: where the identity slice stands");
     let namespace = bincode::serialize(world.m3()).expect("the namespace slice encodes");
     assert_eq!(body[8..8 + namespace.len()], namespace[..], "the premise: the namespace slice follows the stamp");
     Board { dir, head, live, body, links_at, identity_at }
@@ -255,12 +256,16 @@ fn reopened(board: &Board, what: &str) -> Engine {
 
 #[test]
 fn a_checkpoint_whose_slice_claims_more_entries_than_it_carries_is_passed_over_and_the_board_opens() {
-    // The namespace slice's first count and the links slice's map count,
-    // each claiming 2^60 entries in a body whose header M2 reads: the base
-    // is passed over, its refusal naming the slice the decode stopped in,
-    // genesis stands in, and the journal replays the board whole. The
-    // process that met the count is the one asserting here.
-    for (slice, at_of) in [("namespace", (|_: &Board| 8) as fn(&Board) -> usize), ("links", |board: &Board| board.links_at)] {
+    // The namespace slice's first count, the links slice's map count and
+    // the identity slice's, each claiming 2^60 entries in a body whose
+    // header M2 reads: the base is passed over, its refusal naming the slice
+    // the decode stopped in, genesis stands in, and the journal replays the
+    // board whole. The process that met the count is the one asserting here.
+    for (slice, at_of) in [
+        ("namespace", (|_: &Board| 8) as fn(&Board) -> usize),
+        ("links", |board: &Board| board.links_at),
+        ("identity", |board: &Board| board.identity_at),
+    ] {
         let board = a_board();
         rewrite_checkpoint_body(board.dir.path(), &claiming(&board.body, at_of(&board)));
         let engine = reopened(&board, slice);
@@ -282,18 +287,99 @@ fn a_checkpoint_whose_slice_claims_more_entries_than_it_carries_is_passed_over_a
     let recovery = reopened(&board, "the body as it was").recovery().expect("journaled").clone();
     assert_eq!((recovery.start_point, recovery.skipped.len()), (board.head, 0), "the base stands in");
 
-    // The identity slice's map count: that slice's door reads every refusal
-    // of it as a body written without the slice, so the body decodes and
-    // the base is judged as a slice-less one is. This board's links hold no
-    // credential deposit, so the table such a base resolves to is the empty
-    // one this board's is, and the base stands in, saying so.
-    let board = a_board();
-    let mut lying = board.body[..=board.identity_at].to_vec();
-    lying.extend_from_slice(&CLAIMED);
-    rewrite_checkpoint_body(board.dir.path(), &lying);
-    let recovery = reopened(&board, "identity").recovery().expect("journaled").clone();
-    assert_eq!((recovery.start_point, recovery.skipped.len()), (board.head, 0), "identity: the base stands in");
-    assert!(recovery.identity_resolved_empty, "identity: its table resolved empty, off the links it carries");
+}
+
+/// A checkpoint whose identity slice does not read is passed over, whatever
+/// the board's links hold, and with no base left the open refuses.
+///
+/// The identity slice is read as the store slices are. On a board whose
+/// links hold a credential deposit and on one whose links hold none, a body
+/// that ends before the slice, one holding a single zero byte in its place,
+/// one whose first count claims 2^60 entries, one cut short half way and
+/// one with a stray byte ahead of the table's own are each a base the open
+/// passes over, its refusal naming the identity slice in the slices' words;
+/// genesis stands in, the journal replays, and the board stands at its head
+/// on the table it was closed with. Where the journal below the checkpoint
+/// is reclaimed, no base is left: the open refuses, naming the slice and
+/// ending on the kernel's one remedy.
+#[test]
+fn a_checkpoint_whose_identity_slice_does_not_read_is_passed_over_and_refused_where_no_base_is_left(
+) {
+    for claimed in [false, true] {
+        let whose =
+            if claimed { "a board with a credential deposit" } else { "a board without one" };
+        let board = an_open_board(claimed, false);
+        let crafted = board.crafted();
+        let (as_written, crafted) =
+            crafted.split_first().expect("the body as written, then the crafted ones");
+        assert_eq!(crafted.len(), 5, "the premise: every crafted body");
+        // The premise: the body as written is a base the open starts from.
+        rewrite_checkpoint_body(board.dir.path(), &as_written.1);
+        let engine =
+            Engine::open(fsync_cfg(board.dir.path())).expect("the board opens off its checkpoint");
+        let recovery = engine.recovery().expect("journaled");
+        assert_eq!(
+            (recovery.start_point, recovery.skipped.len()),
+            (board.head, 0),
+            "{whose}: the base as written stands in"
+        );
+        drop(engine);
+        for (what, body) in crafted {
+            rewrite_checkpoint_body(board.dir.path(), body);
+            let engine = Engine::open(fsync_cfg(board.dir.path())).unwrap_or_else(|refused| {
+                panic!("{whose}, {what}: the board did not open: {refused}")
+            });
+            let recovery = engine.recovery().expect("a journaled open says what it found");
+            assert_eq!(
+                recovery.start_point,
+                Seq(0),
+                "{whose}, {what}: genesis stood in for the base"
+            );
+            assert_eq!(
+                recovery.skipped.len(),
+                1,
+                "{whose}, {what}: the one base was passed over: {:?}",
+                recovery.skipped
+            );
+            assert_eq!(
+                recovery.skipped[0].seq, board.head,
+                "{whose}, {what}: the base passed over is the checkpoint"
+            );
+            let why = &recovery.skipped[0].why;
+            assert!(
+                why.contains("its identity slice does not decode"),
+                "{whose}, {what}: the base is passed over for its identity slice: {why}"
+            );
+            assert!(recovery.replayed > 0, "{whose}, {what}: the journal was replayed");
+            let snapshot = engine.kernel().snapshot();
+            assert_eq!(snapshot.seq(), board.head, "{whose}, {what}: the open stands at the head");
+            assert!(
+                bincode::serialize(snapshot.world().identity()).expect("the table encodes")
+                    == board.table,
+                "{whose}, {what}: the table is the one the board was closed with"
+            );
+            engine
+                .check_hints()
+                .unwrap_or_else(|unfaithful| panic!("{whose}, {what}: {unfaithful}"));
+        }
+
+        let board = an_open_board(claimed, true);
+        for (what, body) in &board.crafted()[1..] {
+            rewrite_checkpoint_body(board.dir.path(), body);
+            let refused = match Engine::open(fsync_cfg(board.dir.path())) {
+                Ok(_) => panic!("{whose}, its journal reclaimed, {what}: the board opened"),
+                Err(refused) => refused.to_string(),
+            };
+            assert!(
+                refused.contains("its identity slice does not decode"),
+                "{whose}, {what}: the refusal names the slice: {refused}"
+            );
+            assert!(
+                refused.ends_with("there is no migration path — every board is a development artifact: delete the data directory and start over"),
+                "{whose}, {what}: the refusal ends on the kernel's one remedy: {refused}"
+            );
+        }
+    }
 }
 
 // ───────────────────────── the figures, printed ─────────────────────────
@@ -405,4 +491,339 @@ fn one_values_bytes_and_a_crafted_count_are_measured() {
         met.most.0,
         met.most.1
     );
+}
+
+// ───────────────────── a board at an open, its identity slice crafted ─────────────────────
+
+/// A deterministic hybrid key: the tag-1 row's widths, both halves one byte.
+fn key(seed: u8) -> skep_identity::PublicKey {
+    skep_identity::PublicKey::from_halves(
+        skep_identity::ALG_MLDSA65_ED25519,
+        &[seed; skep_identity::MLDSA65_KEY_LEN],
+        &[seed; 32],
+    )
+    .expect("the tag-1 row's widths")
+}
+
+/// Claims the board for `account` out of its published `home`: a genesis
+/// enrolling one key, declared and linked, then the claim — two credential
+/// deposits in the links slice.
+fn claim(engine: &Engine, account: &skep_address::Address, home: &skep_address::Address) {
+    use skep_arrangement::{AsOf, Deposit};
+    let record =
+        skep_identity::encode_enroll(&[
+            skep_identity::Enrollment::new(key(1), true, None).expect("no label")
+        ]);
+    let (atom, _) = engine
+        .vstream()
+        .insert(
+            OWNER,
+            home,
+            vp(1, 1),
+            vec![skep_content::Val::new(record.into_bytes())],
+            Deposit::Declared(skep_engine::types::t_enroll().clone()),
+            AsOf::Typed(engine.kernel().current_seq()),
+        )
+        .expect("the record's atom lands at the home's first position");
+    let visible = World::visible_to(OWNER);
+    let writer = engine.linkstore(&visible);
+    writer
+        .makelink(
+            OWNER,
+            home,
+            SlotArg::Addrs(vec![atom]),
+            SlotArg::Addrs(vec![account.clone()]),
+            SlotArg::Addrs(vec![skep_engine::types::t_enroll().clone()]),
+        )
+        .expect("the enrollment's link");
+    writer
+        .makelink(
+            OWNER,
+            home,
+            SlotArg::Addrs(vec![account.clone()]),
+            SlotArg::Addrs(vec![]),
+            SlotArg::Addrs(vec![skep_engine::types::t_claim().clone()]),
+        )
+        .expect("the claim");
+}
+
+/// A journaled board checkpointed at its head and closed, as [`a_board`]
+/// makes one, with the choices a cell of an open turns on: whether its links
+/// hold a credential deposit, and whether the journal below its checkpoint
+/// is reclaimed, so that no base but the checkpoint can stand in.
+struct OpenBoard {
+    dir: TempDir,
+    head: Seq,
+    /// The checkpoint's body up to where the identity slice's bytes begin.
+    before: Vec<u8>,
+    /// What this build writes between that and the table's own bytes.
+    lead: Vec<u8>,
+    /// The table's own bytes.
+    table: Vec<u8>,
+}
+
+fn an_open_board(claimed: bool, reclaimed: bool) -> OpenBoard {
+    use skep_arrangement::{AsOf, Deposit};
+    let dir = tempdir().expect("a directory for the board");
+    let (head, table) = {
+        let engine = Engine::open(fsync_cfg(dir.path())).expect("a fresh journaled board");
+        let (account, home) = setup_home(&engine);
+        if claimed {
+            claim(&engine, &account, &home);
+        } else {
+            let visible = World::visible_to(OWNER);
+            engine
+                .linkstore(&visible)
+                .makelink(
+                    OWNER,
+                    &home,
+                    SlotArg::Addrs(vec![home.clone()]),
+                    SlotArg::Addrs(vec![]),
+                    SlotArg::Addrs(vec![element(&home, 3, 1)]),
+                )
+                .expect("a link into the owner's own published document");
+        }
+        if reclaimed {
+            // Four values of 300 KiB and one small write rotate the journal,
+            // so the checkpoint below reclaims the segment under it.
+            let (draft, _) = engine
+                .namespace()
+                .create_new_document(USER, &account, Some(false))
+                .expect("a private document");
+            for ordinal in 1..=5u32 {
+                let value = if ordinal == 5 { vec![b'.'] } else { vec![b'z'; 300 * 1024] };
+                engine
+                    .vstream()
+                    .insert(
+                        OWNER,
+                        &draft,
+                        vp(1, ordinal),
+                        vec![skep_content::Val::new(value)],
+                        Deposit::Undeclared,
+                        AsOf::Typed(engine.kernel().current_seq()),
+                    )
+                    .expect("a bulk insert");
+            }
+        }
+        engine.kernel().checkpoint().expect("a checkpoint at the head");
+        if reclaimed {
+            assert!(
+                engine.world_at(Seq(0)).is_err(),
+                "the premise: the journal below the checkpoint is reclaimed"
+            );
+        }
+        let snapshot = engine.kernel().snapshot();
+        (
+            snapshot.seq(),
+            bincode::serialize(snapshot.world().identity()).expect("the table encodes"),
+        )
+    };
+    let body = fs::read(checkpoint_file(dir.path())).expect("the checkpoint reads")
+        [CKPT_HEADER_LEN..]
+        .to_vec();
+    let (before, lead) = split_at_the_identity_slice(&body, &table);
+    OpenBoard { dir, head, before, lead, table }
+}
+
+/// Splits a checkpoint's `body`, which ends with `table`'s bytes, where its
+/// identity slice's bytes begin: the body up to there, and what this build
+/// writes between there and the table's own bytes.
+///
+/// The place is found from the front, slice by slice, so it holds whatever
+/// stands between the links slice and the table.
+fn split_at_the_identity_slice(body: &[u8], table: &[u8]) -> (Vec<u8>, Vec<u8>) {
+    let world: World = bincode::deserialize(body).expect("the base's own body decodes");
+    let table_at = body.len() - table.len();
+    assert_eq!(body[table_at..], table[..], "the premise: the body ends with the table's bytes");
+    let namespace = bincode::serialize(world.m3()).expect("the namespace slice encodes");
+    let content = bincode::serialize(skep_content::HasContent::content(&world))
+        .expect("the content slice encodes");
+    let arrangement = bincode::serialize(skep_arrangement::HasM5::m5(&world))
+        .expect("the arrangement slice encodes");
+    let links = bincode::serialize(world.links()).expect("the links slice encodes");
+    let identity_at = 8 + namespace.len() + content.len() + arrangement.len() + links.len();
+    assert_eq!(
+        body[identity_at - links.len()..identity_at],
+        links[..],
+        "the premise: where the links slice stands"
+    );
+    (body[..identity_at].to_vec(), body[identity_at..table_at].to_vec())
+}
+
+impl OpenBoard {
+    /// The bodies an open is asked of, each this board's own with its
+    /// identity slice's bytes replaced.
+    fn crafted(&self) -> Vec<(&'static str, Vec<u8>)> {
+        let with = |parts: &[&[u8]]| [&self.before[..], &parts.concat()].concat();
+        vec![
+            ("the body as written", with(&[&self.lead, &self.table])),
+            ("a body ending before the slice", with(&[])),
+            ("a slice written as one zero byte", with(&[&[0]])),
+            ("a slice whose first count claims 2^60 entries", with(&[&self.lead, &CLAIMED])),
+            ("a slice cut short mid-way", with(&[&self.lead, &self.table[..self.table.len() / 2]])),
+            ("a byte of 2 ahead of the table's bytes", with(&[&[2], &self.table])),
+        ]
+    }
+}
+
+/// What an open answers for each crafted identity slice, on a board with a
+/// credential deposit and on one without, each with its journal whole and
+/// with the journal below its checkpoint reclaimed: the start point, the
+/// bases passed over and why, or the refusal; and what the body's decode
+/// asked of the heap. Printed, judged nowhere.
+#[test]
+#[ignore = "a measurement, run by name"]
+fn what_an_open_answers_for_a_crafted_identity_slice_is_measured() {
+    for (claimed, reclaimed) in [(false, false), (true, false), (false, true), (true, true)] {
+        let board = an_open_board(claimed, reclaimed);
+        let whose = format!(
+            "a board {} a credential deposit, its journal {}",
+            if claimed { "with" } else { "without" },
+            if reclaimed { "reclaimed below the checkpoint" } else { "whole" }
+        );
+        for (what, body) in board.crafted() {
+            let (refused, requests, bytes) = decode_of::<World>(&body);
+            rewrite_checkpoint_body(board.dir.path(), &body);
+            let answered = match Engine::open(fsync_cfg(board.dir.path())) {
+                Ok(engine) => {
+                    let recovery =
+                        engine.recovery().expect("a journaled open says what it found").clone();
+                    let table = if bincode::serialize(engine.kernel().snapshot().world().identity())
+                        .expect("the table encodes")
+                        == board.table
+                    {
+                        "the board's own table"
+                    } else {
+                        "ANOTHER TABLE"
+                    };
+                    assert_eq!(
+                        engine.kernel().snapshot().seq(),
+                        board.head,
+                        "{whose}, {what}: the open stands at the head"
+                    );
+                    format!("OPENED on {table}; {recovery:?}")
+                }
+                Err(refusal) => format!("REFUSED: {refusal}"),
+            };
+            eprintln!(
+                "measure: {whose}: {what}: the body's decode {}, {requests} heap requests, {bytes} B asked; the open: {answered}",
+                if refused { "refused" } else { "decoded" }
+            );
+        }
+    }
+}
+
+/// How long an open takes on a board whose one checkpoint's identity slice
+/// claims a count its bytes do not carry, and what it answers: a time, a
+/// fact of the machine it was taken on, printed and never judged. The board
+/// holds no credential deposit. Taken twice: on a board that reclaims its
+/// journal below its checkpoint, where a board grown past a segment has no
+/// base but that checkpoint, and on one that keeps its journal whole, where
+/// genesis stands in and the open replays every commit.
+#[test]
+#[ignore = "a measurement: times printed, nothing judged"]
+fn an_open_over_a_damaged_identity_slice_is_timed() {
+    use skep_arrangement::{AsOf, Deposit};
+    let links: u32 = std::env::var("SKEP_MEASURE_STORES")
+        .ok()
+        .and_then(|said| said.split(',').next().and_then(|first| first.trim().parse().ok()))
+        .unwrap_or(100);
+    let documents = match links {
+        10_000 => 4_300,
+        other => (other / 10).max(16),
+    };
+    for (journal, reclaim) in [
+        ("its journal reclaimed below the checkpoint", skep_kernel::Reclaim::BelowOldestRetained),
+        ("its journal kept whole", skep_kernel::Reclaim::Never),
+    ] {
+        let dir = tempdir().expect("a directory for the board");
+        let cfg = || {
+            let mut cfg = fsync_cfg(dir.path());
+            if let skep_engine::Durability::Fsync { reclaim: policy, .. } = &mut cfg.durability {
+                *policy = reclaim;
+            }
+            cfg
+        };
+        let (before, lead) = {
+            let engine = Engine::open(cfg()).expect("a fresh journaled board");
+            let (account, home) = setup_home(&engine);
+            let text: Vec<skep_content::Val> =
+                (0..=255u8).map(|i| skep_content::Val::new(vec![b'a'.wrapping_add(i)])).collect();
+            let cited: Vec<skep_address::Address> = (0..documents)
+                .map(|_| {
+                    let (document, _) = engine
+                        .namespace()
+                        .create_new_document(USER, &account, Some(false))
+                        .expect("a private document");
+                    engine
+                        .vstream()
+                        .insert(
+                            OWNER,
+                            &document,
+                            vp(1, 1),
+                            text.clone(),
+                            Deposit::Undeclared,
+                            AsOf::Typed(engine.kernel().current_seq()),
+                        )
+                        .expect("its text");
+                    document
+                })
+                .collect();
+            let visible = World::visible_to(OWNER);
+            let writer = engine.linkstore(&visible);
+            for k in 0..links as usize {
+                writer
+                    .makelink(
+                        OWNER,
+                        &cited[0],
+                        SlotArg::Resolve(vec![vspec(&cited[k % cited.len()], 1, 16)]),
+                        SlotArg::Addrs(vec![cited[(k + 1) % cited.len()].clone()]),
+                        SlotArg::Addrs(vec![element(&home, 3, 1 + (k % 8) as u32)]),
+                    )
+                    .expect("a link");
+            }
+            engine.kernel().checkpoint().expect("a checkpoint at the head");
+            let snapshot = engine.kernel().snapshot();
+            let table = bincode::serialize(snapshot.world().identity()).expect("the table encodes");
+            let body = fs::read(checkpoint_file(dir.path())).expect("the checkpoint reads")
+                [CKPT_HEADER_LEN..]
+                .to_vec();
+            split_at_the_identity_slice(&body, &table)
+        };
+        let whole = fs::read(checkpoint_file(dir.path())).expect("the checkpoint reads");
+        for (what, damaged) in [
+            ("its checkpoint as written", false),
+            ("its checkpoint's identity slice claiming 2^60 entries", true),
+        ] {
+            fs::write(checkpoint_file(dir.path()), &whole).expect("the checkpoint is put back");
+            if damaged {
+                rewrite_checkpoint_body(dir.path(), &[&before[..], &lead, &CLAIMED].concat());
+            }
+            for round in 1..=3 {
+                let began = std::time::Instant::now();
+                let opened = Engine::open(cfg());
+                let took = began.elapsed();
+                let answered = match &opened {
+                    Ok(engine) => {
+                        let recovery = engine.recovery().expect("journaled");
+                        format!(
+                            "opened; start point {:?}, {} passed over, {} commits replayed",
+                            recovery.start_point,
+                            recovery.skipped.len(),
+                            recovery.replayed
+                        )
+                    }
+                    Err(refused) => {
+                        let said = refused.to_string();
+                        let remedy = said.rsplit("; ").next().unwrap_or_default().to_string();
+                        format!(
+                            "REFUSED, naming the identity slice: {}; its last words: {remedy}",
+                            said.contains("its identity slice does not decode")
+                        )
+                    }
+                };
+                eprintln!("measure: a board of {links} links, {journal}, {what}: round {round}: the open took {took:?}; {answered}");
+            }
+        }
+    }
 }

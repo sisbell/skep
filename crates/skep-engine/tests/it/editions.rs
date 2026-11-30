@@ -60,19 +60,32 @@ thread_local! {
     // register: the allocator can touch it without reentering itself.
     static HEAP_BYTES: Cell<u64> = const { Cell::new(0) };
     static HEAP_REQUESTS: Cell<u64> = const { Cell::new(0) };
+    static SIZING: Cell<bool> = const { Cell::new(false) };
+    static SIZES: [Cell<u32>; SIZED + 1] = const { [const { Cell::new(0) }; SIZED + 1] };
 }
+
+/// Requests of up to this many bytes are counted a size apiece while a cell
+/// asks for it ([`sized`]); a larger one is counted at this size.
+const SIZED: usize = 4096;
 
 /// Wrapping, so the count can never panic inside the allocator, which must
 /// not unwind.
 fn count(bytes: usize) {
     HEAP_BYTES.with(|n| n.set(n.get().wrapping_add(bytes as u64)));
     HEAP_REQUESTS.with(|n| n.set(n.get().wrapping_add(1)));
+    if SIZING.with(Cell::get) {
+        SIZES.with(|table| {
+            let slot = &table[bytes.min(SIZED)];
+            slot.set(slot.get().wrapping_add(1));
+        });
+    }
 }
 
 /// `System`, counting what each thread asks of the heap — its requests and
-/// their bytes. It is the test binary's global allocator, installed here
-/// because this suite counts by it and `main.rs` holds module declarations
-/// alone; `crafted_counts` counts through it too ([`asked`]).
+/// their bytes, and while a cell asks for it each request by its size. It is
+/// the test binary's global allocator, installed here because this suite
+/// counts by it and `main.rs` holds module declarations alone;
+/// `crafted_counts` and `folds` count through it too ([`asked`], [`sized`]).
 struct CountingSystem;
 
 // SAFETY: every method forwards its own arguments to `System` unchanged; the
@@ -108,6 +121,27 @@ pub(crate) fn asked<T>(f: impl FnOnce() -> T) -> (T, u64, u64) {
     let (requests, bytes) = (HEAP_REQUESTS.with(Cell::get), HEAP_BYTES.with(Cell::get));
     let value = f();
     (value, HEAP_REQUESTS.with(Cell::get).wrapping_sub(requests), HEAP_BYTES.with(Cell::get).wrapping_sub(bytes))
+}
+
+/// Runs `f` and returns its value beside the blocks it asked for on this
+/// thread, each size with how many blocks of it, ascending by size; a block
+/// past [`SIZED`] bytes is counted at that size. A copied address is one
+/// block of its components' size, so a count by size is a count of the
+/// addresses a call copied.
+pub(crate) fn sized<T>(f: impl FnOnce() -> T) -> (T, Vec<(usize, u64)>) {
+    SIZES.with(|table| table.iter().for_each(|slot| slot.set(0)));
+    SIZING.with(|on| on.set(true));
+    let value = f();
+    SIZING.with(|on| on.set(false));
+    let by_size = SIZES.with(|table| {
+        table
+            .iter()
+            .enumerate()
+            .filter(|(_, slot)| slot.get() > 0)
+            .map(|(size, slot)| (size, u64::from(slot.get())))
+            .collect()
+    });
+    (value, by_size)
 }
 
 /// The heap bytes `f`'s SECOND run asks for on this thread: `f` runs once

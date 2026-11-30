@@ -35,8 +35,7 @@
 //!   do not track; [`Engine::open`] states what either door's refusal does.
 //! * **Recovery order** (`WorldState::rebuild_derived` for `World`) — the
 //!   cross-store rebuild sequence at load, stated in one place, with its two
-//!   engine edges pinned by the tests that method names — and, last, the
-//!   identity slice's resolution, the one arm that can refuse a base.
+//!   engine edges pinned by the tests that method names.
 //! * **The identity slice** ([`World`]'s `identity`; the `world::identity`
 //!   module; the pins [`types::IDENTITY_TYPES`], [`types::t_enroll`],
 //!   [`types::t_retire`], [`types::t_claim`]) — AUTH's key table and claim,
@@ -44,8 +43,9 @@
 //!   stepped by `World::apply` at each credential deposit's commit
 //!   (AUTH-2.80), checkpointed with the world, read through
 //!   `skep_identity::HasIdentity`, and never rebuilt from the deposits —
-//!   a checkpoint written without it over credential deposits is not a
-//!   start point (AUTH-2.83, AUTH-2.84), which [`Engine::recovery`] reports.
+//!   a checkpoint whose body ends before it, or whose bytes there do not
+//!   decode, is refused naming the slice and is not a start point
+//!   (AUTH-2.84), which [`Engine::recovery`] reports.
 //!   The World implements the fold's seam (`FoldCtx`, `Values`), so the
 //!   fold reads every fact as of the deposit's own commit (AUTH-2.66).
 //! * **The exception set** ([`World::published`], [`World::owner_account`];

@@ -11,10 +11,11 @@
 //! rows at the daemon: a skipped checkpoint reported with the start point
 //! (AUTH-2.86), a head with no start point refusing to serve (AUTH-2.88), and
 //! a position below the resolving floor answering `history_reclaimed`
-//! (AUTH-2.87). The slice-shaped bases — a checkpoint written without the
-//! slice, over credential deposits and over none — are the engine's own
-//! cells, which doctor a checkpoint's body under a valid header; here the
-//! base that cannot stand in is a damaged one, and the chain is the same.
+//! (AUTH-2.87). The slice-shaped bases — a checkpoint whose body ends
+//! before the slice, or whose bytes there do not decode, over credential
+//! deposits and over none — are the engine's own cells, which doctor a
+//! checkpoint's body under a valid header; here the base that cannot stand
+//! in is a damaged one, and the chain is the same.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -463,9 +464,9 @@ fn the_open_reports_a_skipped_checkpoint_and_the_start_point_it_resolved_from() 
         let before = table(&key_set(port, &a));
         sd.daemon().checkpoint_now();
         assert_eq!(
-            sd.daemon().recovery().map(|r| (r.start_point, r.skipped.len(), r.identity_resolved_empty)),
-            Some((Seq(0), 0, false)),
-            "a fresh board's open: genesis, nothing skipped, nothing resolved"
+            sd.daemon().recovery().map(|r| (r.start_point, r.skipped.len())),
+            Some((Seq(0), 0)),
+            "a fresh board's open: genesis, nothing skipped"
         );
         sd.shutdown();
         (a, before)
@@ -478,7 +479,6 @@ fn the_open_reports_a_skipped_checkpoint_and_the_start_point_it_resolved_from() 
     assert_eq!(recovery.start_point, Seq(0), "genesis stood in");
     assert_eq!(recovery.skipped.len(), 1, "{recovery:?}");
     assert_eq!(recovery.skipped[0].seq, Seq(at), "the damaged checkpoint, by name");
-    assert!(!recovery.identity_resolved_empty);
     assert_eq!(table(&key_set(port, &a)), before, "replayed from genesis: the true table");
     sd.shutdown();
 }

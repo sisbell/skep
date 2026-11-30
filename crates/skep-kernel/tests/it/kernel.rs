@@ -358,15 +358,17 @@ impl WorldState for PositionedWorld {
     }
 }
 
-/// The position `apply` is handed is the journal's own coordinate for the
-/// transaction that commits the record — its marker's `last_seq`, the one
+/// The position a world keeps for a record is the journal's own coordinate
+/// for the transaction that commits it — its marker's `last_seq`, the one
 /// every record of a composite shares and the one its acknowledgment names:
 /// on the write path the transaction's first position plus its records
-/// less one, folded again at that number once the closure has staged them
-/// all, and at every derivation — recovery from genesis, bounded replay, and
-/// a load from a checkpoint — the marker's. Under `TolerateGap` a burned range
-/// is skipped live exactly as recovery skips it, so the live world and every
-/// derived one agree entry for entry.
+/// less one, where the staged world is sealed once the closure has staged
+/// them all — under the trait's default, which this world takes, by folding
+/// every record again at that number — and at every derivation — recovery
+/// from genesis, bounded replay, and a load from a checkpoint — the
+/// marker's. Under `TolerateGap` a burned range is skipped live exactly as
+/// recovery skips it, so the live world and every derived one agree entry
+/// for entry.
 #[test]
 fn the_position_folded_is_the_journals_own_commit_position_live_and_derived() {
     let dir = tempfile::tempdir().unwrap();
@@ -428,5 +430,262 @@ fn the_position_folded_is_the_journals_own_commit_position_live_and_derived() {
         k.snapshot().world().log.back().copied(),
         Some((8, 70)),
         "the record replayed above the checkpoint folds at its own seq"
+    );
+}
+
+// ---- the seal of a composite: what it folds, and what it installs ----
+
+thread_local! {
+    /// How many records this thread's counted worlds have folded.
+    static FOLDS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// This thread's count of folds since the last call, started again from
+/// nothing.
+fn folds_taken() -> u64 {
+    FOLDS.with(|folds| folds.replace(0))
+}
+
+/// [`PositionedWorld`]'s log with the fold counted: the step both worlds
+/// below share.
+fn counted_push(log: &im::Vector<(u64, u64)>, at: Seq, record: u64) -> im::Vector<(u64, u64)> {
+    FOLDS.with(|folds| folds.set(folds.get() + 1));
+    let mut log = log.clone();
+    log.push_back((at.0, record));
+    log
+}
+
+/// A world that keeps each record's position and takes the trait's default
+/// seal: a composite's records are folded again from its base.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct RefoldedWorld {
+    log: im::Vector<(u64, u64)>,
+}
+
+impl WorldState for RefoldedWorld {
+    type Record = u64;
+
+    fn apply(&self, at: Seq, record: &u64) -> Self {
+        RefoldedWorld {
+            log: counted_push(&self.log, at, *record),
+        }
+    }
+}
+
+/// The same world answering the seal itself: the positions its folds kept
+/// for the composite's records moved to the transaction's own, and no record
+/// folded again.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct SealingWorld {
+    log: im::Vector<(u64, u64)>,
+}
+
+impl WorldState for SealingWorld {
+    type Record = u64;
+
+    fn apply(&self, at: Seq, record: &u64) -> Self {
+        SealingWorld {
+            log: counted_push(&self.log, at, *record),
+        }
+    }
+
+    fn sealed(mut self, _base: &Self, records: &[u64], at: Seq) -> Self {
+        let standing = self.log.len() - records.len();
+        for entry in self.log.iter_mut().skip(standing) {
+            entry.0 = at.0;
+        }
+        self
+    }
+}
+
+/// The segments of the journal in `dir`, by name.
+fn segment_files(dir: &Path) -> Vec<std::path::PathBuf> {
+    let mut found: Vec<_> = fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            path.file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with("seg-"))
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+/// Drives one history through a kernel of `W` and holds what it folded and
+/// what it installed.
+///
+/// `folds_of_a_composite` is what a transaction of `n > 1` records asks of
+/// the fold in all; `log` reads a world's entries. Every world the kernel
+/// installed is then held to the world a second kernel folds from the
+/// journal alone, at that position, and the two kernels' checkpoints to one
+/// byte string.
+fn a_history_is_sealed<W>(
+    genesis: W,
+    log: fn(&W) -> Vec<(u64, u64)>,
+    folds_of_a_composite: fn(u64) -> u64,
+) where
+    W: WorldState<Record = u64> + PartialEq + std::fmt::Debug,
+{
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = |dir: &Path| KernelConfig {
+        durability: Durability::Fsync {
+            journal_path: dir.to_path_buf(),
+            retain_checkpoints: 2,
+            reclaim: Reclaim::BelowOldestRetained,
+            burned_seq: BurnedSeqPolicy::TolerateGap,
+            cut_damaged_tail: false,
+        },
+        checkpoint: CheckpointPolicy::Manual,
+        salt: SaltSource::Seeded(TEST_SEED),
+    };
+    let k = Kernel::open(cfg(dir.path()), genesis.clone()).unwrap();
+    let push = |xs: &[u64]| {
+        k.transact(&[], |stg| {
+            for &x in xs {
+                stg.push(x);
+            }
+            Ok::<(), ()>(())
+        })
+    };
+    let _ = folds_taken();
+    let mut installed: Vec<(Seq, W)> = Vec::new();
+    let mut next = 0u64;
+    // A transaction of one record is folded once and never sealed; one of
+    // two, of four and of seven is folded as its world seals it.
+    for records in [1u64, 2, 4, 7, 1, 3] {
+        let xs: Vec<u64> = (0..records).map(|i| next + i).collect();
+        next += records;
+        let (_, at) = push(&xs).unwrap();
+        let folded = folds_taken();
+        let expected = if records == 1 {
+            1
+        } else {
+            folds_of_a_composite(records)
+        };
+        assert_eq!(
+            folded, expected,
+            "a transaction of {records} records was folded {folded} times"
+        );
+        installed.push((at, k.snapshot().world().clone()));
+    }
+    // A rejected closure folds what it staged and seals nothing; a zero-step
+    // one folds nothing.
+    let rejected: Result<((), Seq), TxnError<&str>> = k.transact(&[], |stg| {
+        stg.push(900);
+        stg.push(901);
+        stg.push(902);
+        Err("rejected")
+    });
+    assert!(matches!(rejected, Err(TxnError::Rejected(_))));
+    assert_eq!(
+        folds_taken(),
+        3,
+        "a rejected closure's three pushes, and no seal"
+    );
+    push(&[]).unwrap();
+    assert_eq!(folds_taken(), 0, "a zero-step transaction folds nothing");
+    // A composite the journal refuses was sealed before the refusal, and its
+    // positions burned: the composite after it stands above them.
+    k.fail_the_next(Step::JournalAppend, std::io::ErrorKind::StorageFull);
+    assert!(matches!(push(&[910, 911]), Err(TxnError::Durability(_))));
+    assert_eq!(
+        folds_taken(),
+        folds_of_a_composite(2),
+        "the seal precedes the journal"
+    );
+    let (_, at) = push(&[next, next + 1, next + 2]).unwrap();
+    assert_eq!(
+        at,
+        Seq(23),
+        "positions 19 and 20 were burned and are not reused"
+    );
+    assert_eq!(folds_taken(), folds_of_a_composite(3));
+    installed.push((at, k.snapshot().world().clone()));
+
+    let live = k.snapshot().world().clone();
+    let entries = log(&live);
+    let positions: Vec<u64> = entries.iter().map(|(at, _)| *at).collect();
+    assert_eq!(
+        positions,
+        [
+            vec![1],
+            vec![3; 2],
+            vec![7; 4],
+            vec![14; 7],
+            vec![15],
+            vec![18; 3],
+            vec![23; 3]
+        ]
+        .concat(),
+        "live, each record's position is the coordinate of the transaction that committed it"
+    );
+    assert_eq!(
+        entries.iter().map(|(_, x)| *x).collect::<Vec<_>>(),
+        (0..21).collect::<Vec<u64>>(),
+        "each record once, in order"
+    );
+    assert_eq!(k.checkpoint().unwrap(), Seq(23));
+    let checkpoint = fs::read(dir.path().join("checkpoint.23")).unwrap();
+    drop(k);
+
+    // A second directory holding the journal alone: a kernel opened there
+    // folds every record from genesis, each at its marker's position.
+    let replay = tempfile::tempdir().unwrap();
+    for segment in segment_files(dir.path()) {
+        fs::copy(&segment, replay.path().join(segment.file_name().unwrap())).unwrap();
+    }
+    let replayed = Kernel::open(cfg(replay.path()), genesis).unwrap();
+    assert_eq!(
+        replayed.recovery().map(|found| found.start_point),
+        Some(Seq(0)),
+        "the replay starts at genesis"
+    );
+    assert_eq!(
+        replayed.snapshot().world(),
+        &live,
+        "the world installed is the world a fold from genesis derives"
+    );
+    for (at, world) in &installed {
+        assert_eq!(
+            &replayed.world_at(*at).unwrap(),
+            world,
+            "the world installed at {at:?} is the genesis fold's"
+        );
+    }
+    assert_eq!(replayed.checkpoint().unwrap(), Seq(23));
+    assert_eq!(
+        fs::read(replay.path().join("checkpoint.23")).unwrap(),
+        checkpoint,
+        "the two kernels' checkpoints are one byte string"
+    );
+}
+
+/// A composite is folded once where its world answers the seal, and twice
+/// under the trait's default; either way the world installed is the world a
+/// fold from genesis derives, and its checkpoint that fold's byte for byte.
+///
+/// Two worlds of one shape keep each record's position. The one that takes
+/// the default pays `2n` folds for a transaction of `n > 1` records — the
+/// refold from its base, which is right for any world. The one that answers
+/// [`WorldState::sealed`] by moving the positions its folds kept pays `n`.
+/// Both are driven through one history — a burned range and a rejected
+/// closure in it — and each world a kernel installed is held to a second
+/// kernel's fold of the journal alone.
+#[test]
+fn a_composite_is_folded_once_where_its_world_answers_the_seal_and_installs_the_genesis_fold() {
+    a_history_is_sealed(
+        RefoldedWorld {
+            log: im::Vector::new(),
+        },
+        |world| world.log.iter().copied().collect(),
+        |records| 2 * records,
+    );
+    a_history_is_sealed(
+        SealingWorld {
+            log: im::Vector::new(),
+        },
+        |world| world.log.iter().copied().collect(),
+        |records| records,
     );
 }

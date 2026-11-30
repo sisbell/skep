@@ -1237,12 +1237,14 @@ impl Daemon {
     /// commits asking the journal nothing. The identity table costs nothing
     /// here: it rides in the World the engine recovered, checkpointed with it
     /// and stepped by the replay (AUTH-2.79, AUTH-2.80). What the engine's
-    /// recovery can cost over it is a base written without the slice over
-    /// credential deposits — not a start point, so the open steps back to an
-    /// older one or to genesis and replays, slower, once — and that is said on
-    /// the operator stream (AUTH-2.86; [`Engine::recovery`]). A board with no
-    /// start point left refuses to open (AUTH-2.88): `Engine` carries
-    /// `BadCheckpoint` with the slice's own remedy, and nothing is invented.
+    /// recovery can cost over it is a base whose identity slice does not
+    /// read — a body that ends before it, or whose bytes there do not decode
+    /// — which is not a start point, as a base refused in any slice is not,
+    /// so the open steps back to an older one or to genesis and replays,
+    /// slower, once — and that is said on the operator stream (AUTH-2.86;
+    /// [`Engine::recovery`]). A board with no start point left refuses to
+    /// open (AUTH-2.88): `Engine` carries `BadCheckpoint` with the decode's
+    /// sentence and the kernel's one remedy, and nothing is invented.
     ///
     /// # Errors
     ///
@@ -1522,10 +1524,9 @@ impl Daemon {
         let open_ms = began.elapsed().as_millis();
         // The start point's account (AUTH-2.86): every retained checkpoint
         // the engine's open passed over, with the start point it resolved
-        // from, a slice-less start point that resolved to the empty table,
-        // and the corrupt runs below the start point the open's scan read
-        // and passed over — said before anything is served, and only where
-        // there is something to say.
+        // from, and the corrupt runs below the start point the open's scan
+        // read and passed over — said before anything is served, and only
+        // where there is something to say.
         for warning in recovery_warnings(engine.recovery()) {
             notice::emit(Class::Warning(Moment::AtOpen), warning);
         }
@@ -3413,25 +3414,21 @@ impl fmt::Display for BackstopLine {
 
 /// Renders the startup warnings from what the engine's open found.
 ///
-/// AUTH-2.86's two startup warnings are one line per retained checkpoint
-/// that was not a start point, naming it, why, and the start point the world
-/// was resolved from; and one line where the start point itself carried no
-/// identity slice and resolved to the empty table (AUTH-2.83), naming that
-/// checkpoint and the empty resolution — the operator's one tell that a
-/// build which wrote no slice ran on this board. After them comes one line
-/// where the open's scan read corrupt runs below the start point and passed
-/// them over (`Recovery::runs_passed_over`): the start point embodies every
-/// position they hold, so the open answered around them, and no other line
-/// of an open that succeeds says so — while a history read from an older
-/// base, and the open that falls back past this start point the day its
-/// checkpoint fails to load, meet the first of them and refuse. It is said
-/// with how many and the kernel's account of the first
-/// (`Recovery::first_run_passed_over`): its files and bytes, the position it
-/// holds none above, and the act that clears it. Nothing where there is
-/// nothing to say, which is every open on a board whose retained
-/// checkpoints all load and carry the slice and whose journal holds no run.
-/// The downgrade window's own commits read `key: null` on `/changes`
-/// (AUTH-1.52), which needs no line here.
+/// AUTH-2.86's startup warning is one line per retained checkpoint that was
+/// not a start point, naming it, why, and the start point the world was
+/// resolved from — a checkpoint whose identity slice does not read among
+/// them, said as any slice's refusal is, in the decode's words. After them
+/// comes one line where the open's scan read corrupt runs below the start
+/// point and passed them over (`Recovery::runs_passed_over`): the start
+/// point embodies every position they hold, so the open answered around
+/// them, and no other line of an open that succeeds says so — while a
+/// history read from an older base, and the open that falls back past this
+/// start point the day its checkpoint fails to load, meet the first of them
+/// and refuse. It is said with how many and the kernel's account of the
+/// first (`Recovery::first_run_passed_over`): its files and bytes, the
+/// position it holds none above, and the act that clears it. Nothing where
+/// there is nothing to say, which is every open on a board whose retained
+/// checkpoints all load and whose journal holds no run.
 fn recovery_warnings(recovery: Option<&Recovery>) -> Vec<String> {
     let Some(recovery) = recovery else { return Vec::new() };
     let start = Base(recovery.start_point);
@@ -3446,13 +3443,6 @@ fn recovery_warnings(recovery: Option<&Recovery>) -> Vec<String> {
             )
         })
         .collect();
-    if recovery.identity_resolved_empty {
-        lines.push(format!(
-            "{start} carries no identity slice and no credential deposit: its key table \
-             RESOLVED EMPTY — no account keyed, the board unclaimed — rather than being read \
-             from the checkpoint; a build that wrote no identity slice ran on this board"
-        ));
-    }
     if let Some(first) = &recovery.first_run_passed_over {
         lines.push(match recovery.runs_passed_over {
             1 => format!(

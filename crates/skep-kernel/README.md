@@ -8,7 +8,11 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
 - **`WorldState`** — the one trait a world implements: a pure,
   deterministic `apply` folds each journaled record at the position it
   takes in the journal — handed in, so a world may keep a fact's commit
-  position as state, and the same number live and on replay;
+  position as state, and the same number live and on replay; `sealed`
+  hands the staged world of a transaction of several records the
+  transaction's own position once all are staged — by default every
+  record folded again there, and a world that knows which facts its
+  folds kept at a position moves those and folds each record once;
   `rebuild_derived` reseeds skip-serialized hints at load.
 - **Append-only journal** — CRC-framed records, committed by marker;
   recovery is replay: checkpoint (or genesis) plus every committed

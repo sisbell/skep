@@ -1168,10 +1168,10 @@ impl Daemon {
     ///
     /// **Test hook** (the `fuzz_support` standing: `#[doc(hidden)]`, not a
     /// stable API). It is the start point, the retained checkpoints it
-    /// passed over and whether a slice-less start point resolved empty — the
-    /// account the open's two warnings are rendered from
-    /// (`recovery_warnings`), so a suite can pin what the daemon *logged*
-    /// against the report it logged it from.
+    /// passed over and the corrupt runs below the start point — the account
+    /// the open's warnings are rendered from (`recovery_warnings`), so a
+    /// suite can pin what the daemon *logged* against the report it logged
+    /// it from.
     #[doc(hidden)]
     pub fn recovery(&self) -> Option<&Recovery> {
         self.engine.recovery()

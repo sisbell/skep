@@ -1,12 +1,12 @@
 //! The identity slice's seat, held where the spec pins it: the fold hook
 //! steps the slice at a credential deposit's commit and nothing else moves
-//! it (AUTH-2.80, AUTH-2.66); a body written without the slice reads `None`
-//! (AUTH-2.79); a slice-less base resolves to the empty table over no
-//! credential deposit and is refused over any (AUTH-2.83); and over a
+//! it (AUTH-2.80, AUTH-2.66); a body that ends before the slice, or whose
+//! bytes there do not decode, is refused naming the slice, whatever its
+//! links hold, and never read as a world without its table; and over a
 //! journal, M2's fallback chain steps back from such a base and replays the
-//! true table (AUTH-2.84), reports what it skipped (AUTH-2.85, AUTH-2.86),
-//! refuses the read below a base that cannot stand in (AUTH-2.87) and the
-//! open with no start point at all (AUTH-2.88).
+//! true table (AUTH-2.84), reports what it skipped (AUTH-2.86), refuses the
+//! read below a base that cannot stand in (AUTH-2.87) and the open with no
+//! start point at all (AUTH-2.88).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -17,17 +17,17 @@ use skep_arrangement::AsOf;
 use skep_arrangement::{Caller, Deposit, VPos};
 use skep_content::Val;
 use skep_identity::{
-    encode_enroll, encode_retire, Enrollment, Fingerprint, HasIdentity, IdentityState, PublicKey,
+    encode_enroll, Enrollment, Fingerprint, HasIdentity, IdentityState, PublicKey,
     ALG_MLDSA65_ED25519, MLDSA65_KEY_LEN,
 };
 use skep_kernel::{
-    BurnedSeqPolicy, CheckpointPolicy, Durability, HistoryError, KernelConfig, OpenError,
-    RebuildError, Reclaim, SaltSource, Seq, WorldState,
+    BurnedSeqPolicy, CheckpointPolicy, Durability, HistoryError, KernelConfig, OpenError, Reclaim,
+    SaltSource, Seq, WorldState,
 };
 use skep_links::SlotArg;
 
 use crate::testkit::{delegated_account, mem_engine, USER};
-use crate::types::{t_claim, t_enroll, t_grant, t_retire};
+use crate::types::{t_claim, t_enroll, t_grant};
 use crate::world::{FormatStamp, World};
 use crate::{Engine, EngineError, Recovery};
 
@@ -173,7 +173,7 @@ fn an_inert_credential_deposit_enters_the_links_and_moves_the_slice_nowhere() {
     assert_eq!(identity_of(&engine), IdentityState::genesis(), "an unpublished home folds inert");
 }
 
-/// The body a build before the slice wrote: the stamp and the four store
+/// A body cut where the identity slice begins: the stamp and the four store
 /// slices, and nothing after them.
 fn body_without_the_slice(world: &World) -> Vec<u8> {
     bincode::serialize(&(
@@ -186,94 +186,95 @@ fn body_without_the_slice(world: &World) -> Vec<u8> {
     .expect("the slices serialize")
 }
 
-/// AUTH-2.79's `None`: a body that ENDS where the slice would begin — every
-/// checkpoint written before it — decodes with the slice absent, where the
-/// derived reading would refuse the body at its end; a body carrying the
-/// slice decodes with it; and a body carrying it as an explicit `None`
-/// decodes the same as an absent one. The decoded world is not yet one to
-/// serve — the resolution below is what makes it one.
+/// What decoding `bytes` as a world was refused in: the refusal's words,
+/// which must name the identity slice as the slices' door names one.
+#[track_caller]
+fn refused_at_the_slice(bytes: &[u8], what: &str) -> String {
+    let refusal = match bincode::deserialize::<World>(bytes) {
+        Ok(_) => panic!("{what}: the body decoded"),
+        Err(refusal) => refusal.to_string(),
+    };
+    assert!(
+        refusal.contains("its identity slice does not decode"),
+        "{what}: the refusal does not name the identity slice: {refusal}"
+    );
+    refusal
+}
+
+/// The slice is the tail of a body, nothing ahead of it, and a body without
+/// it does not decode: one that ENDS where the slice would begin, one cut
+/// short inside it, and one holding a single zero byte in its place — what
+/// an absent option is written as — are each refused naming the identity
+/// slice, where a body that carries the slice decodes with it. No body
+/// decodes to a world without its table.
 #[test]
-fn a_body_that_ends_before_the_slice_reads_none() {
+fn a_body_that_ends_before_the_slice_is_refused_naming_it() {
     let engine = mem_engine();
     claim_ceremony(&engine, &[(key(1), true)]);
     let world = engine.kernel().snapshot().world().clone();
     let current = bincode::serialize(&world).expect("a world serializes");
     let short = body_without_the_slice(&world);
     let slice = bincode::serialize(&world.identity).expect("the slice serializes");
-    assert_eq!(current, [short.clone(), slice].concat(), "the slice is the body's tail");
+    assert_eq!(
+        current,
+        [short.clone(), slice.clone()].concat(),
+        "the slice is the body's tail, nothing ahead of it"
+    );
 
-    let decoded = bincode::deserialize::<World>(&short).expect("the short body decodes");
-    assert!(decoded.identity.is_none(), "a body ending before the slice reads None");
     let full = bincode::deserialize::<World>(&current).expect("this build's own bytes decode");
     assert_eq!(full.identity, world.identity, "a carried slice decodes as itself");
-    let explicit_none = [short, vec![0u8]].concat();
-    let decoded = bincode::deserialize::<World>(&explicit_none).expect("an explicit None decodes");
-    assert!(decoded.identity.is_none());
+    let ended = refused_at_the_slice(&short, "a body ending before the slice");
+    assert!(
+        ended.contains("a body in another layout of world format"),
+        "refused in the slices' words: {ended}"
+    );
+    refused_at_the_slice(&current[..current.len() - 1], "a body cut one byte short of its end");
+    refused_at_the_slice(
+        &[short.as_slice(), &slice[..slice.len() / 2]].concat(),
+        "a body cut half way into the slice",
+    );
+    refused_at_the_slice(
+        &[short.as_slice(), &[0u8]].concat(),
+        "a body holding one zero byte where the slice begins",
+    );
+    // The same over a world that never held a credential: the table there
+    // is the genesis one, and a body without it is refused all the same.
+    let bare = World::genesis();
+    refused_at_the_slice(&body_without_the_slice(&bare), "a genesis body ending before the slice");
 }
 
-/// AUTH-2.83, the resolving arm: a slice-less world whose link slice holds no
-/// credential deposit — none at all, or a grant-typed one, which the exact
-/// filter does not count — resolves to the EMPTY table and says it resolved;
-/// a world that carries its slice is carried, not resolved.
+/// The rebuild carries the table as the body held it and answers no
+/// refusal: over genesis, over a claimed board, and over a board whose links
+/// hold a credential deposit the fold answered inert. The table is
+/// authoritative — no order to rebuild it by — so the rebuild neither seeds
+/// it nor judges it.
 #[test]
-fn a_slice_less_world_without_a_credential_deposit_resolves_to_the_empty_table() {
-    let bare = World { identity: None, ..World::genesis() }
-        .rebuild_derived()
-        .expect("no credential deposit: a start point");
-    assert_eq!(bare.identity, Some(IdentityState::genesis()));
-    assert!(bare.identity_resolved, "resolved, not carried");
+fn the_rebuild_carries_the_table_and_answers_no_refusal() {
+    let bare = World::genesis().rebuild_derived().expect("genesis rebuilds");
+    assert_eq!(bare.identity, IdentityState::genesis());
 
     let engine = mem_engine();
-    let acct = delegated_account(&engine, USER);
-    let (home, _) =
-        engine.namespace().create_new_document(USER, &acct, None).expect("the home mint");
-    link_to_nothing(&engine, &home, &home, t_grant());
-    let with_a_grant = World { identity: None, ..engine.kernel().snapshot().world().clone() };
-    let resolved = with_a_grant.rebuild_derived().expect("a grant is no credential deposit");
-    assert_eq!(resolved.identity, Some(IdentityState::genesis()));
-    assert!(resolved.identity_resolved);
+    let (acct, _) = claim_ceremony(&engine, &[(key(1), true)]);
+    let live = engine.kernel().snapshot().world().clone();
+    let decoded: World =
+        bincode::deserialize(&bincode::serialize(&live).expect("a world serializes"))
+            .expect("its own bytes decode");
+    let rebuilt = decoded.rebuild_derived().expect("a decoded world rebuilds");
+    assert_eq!(rebuilt.identity, live.identity, "carried, not derived");
+    assert_eq!(rebuilt.identity.claimant(), Some(&acct));
 
-    let carried = engine.kernel().snapshot().world().clone().rebuild_derived().expect("carried");
-    assert!(!carried.identity_resolved, "a carried slice is carried, not resolved");
-}
-
-/// AUTH-2.83, the refusing arm: a slice-less world whose link slice holds a
-/// credential deposit of any kind — an enrollment, a claim with no genesis
-/// before it (inert, and a deposit all the same, AUTH-2.78), a retirement —
-/// is NOT a start point: M2's slice-agnostic refusal names the slice and the
-/// remedy.
-#[test]
-fn a_slice_less_world_carrying_a_credential_deposit_is_not_a_start_point() {
-    let refused = |engine: &Engine| {
-        World { identity: None, ..engine.kernel().snapshot().world().clone() }
-            .rebuild_derived()
-            .expect_err("a credential deposit without the slice is not a start point")
-    };
-    let engine = mem_engine();
-    claim_ceremony(&engine, &[(key(1), true)]);
-    let unresolved = refused(&engine);
-    assert_eq!(unresolved, RebuildError::Unresolved { slice: "identity" });
-    assert!(unresolved.to_string().contains("`identity` slice"), "{unresolved}");
-    assert!(unresolved.to_string().contains("restore a checkpoint"), "{unresolved}");
-
-    // A claim alone, folded inert (a keyless claimant) — still a deposit.
+    // A claim alone, folded inert (a keyless claimant): a credential deposit
+    // in the links, and the genesis table carried over it.
     let engine = mem_engine();
     let acct = delegated_account(&engine, USER);
     let (doc1, _) =
         engine.namespace().create_new_document(USER, &acct, None).expect("the home mint");
     link_to_nothing(&engine, &doc1, &acct, t_claim());
-    assert_eq!(identity_of(&engine).claimant(), None, "keyless, the claim folded inert");
-    assert_eq!(refused(&engine), RebuildError::Unresolved { slice: "identity" });
-
-    // A retirement record alone, likewise inert over an empty set.
-    let engine = mem_engine();
-    let acct = delegated_account(&engine, USER);
-    let (doc1, _) =
-        engine.namespace().create_new_document(USER, &acct, None).expect("the home mint");
-    let retire = encode_retire(&[Fingerprint::of(&key(9))]);
-    deposit_record(&engine, Caller::Principal(USER), &doc1, 1, t_retire(), &acct, retire);
-    assert_eq!(identity_of(&engine), IdentityState::genesis(), "folded inert");
-    assert_eq!(refused(&engine), RebuildError::Unresolved { slice: "identity" });
+    let live = engine.kernel().snapshot().world().clone();
+    assert_eq!(live.identity, IdentityState::genesis(), "keyless, the claim folded inert");
+    let rebuilt =
+        live.clone().rebuild_derived().expect("a world over an inert credential deposit rebuilds");
+    assert_eq!(rebuilt.identity, IdentityState::genesis());
 }
 
 // ── over a journal ────────────────────────────────────────────────────────
@@ -323,21 +324,43 @@ fn rewrite_checkpoint_body(dir: &Path, seq: u64, body: &[u8]) {
     fs::write(&path, [header.as_slice(), body].concat()).expect("rewrite the checkpoint");
 }
 
-/// Strip the identity slice off `checkpoint.<seq>`'s body: the body a build
-/// before the slice would have written of the same world. `with_explicit_none`
-/// appends the `None` tag instead, the shape a body that SERIALIZED the slice
-/// as absent has.
-fn strip_the_slice(dir: &Path, seq: u64, slice: &IdentityState, with_explicit_none: bool) {
+/// What stands where a checkpoint's identity slice stood.
+#[derive(Clone, Copy, Debug)]
+enum InItsPlace {
+    /// Nothing: the body ends where the slice would begin.
+    Nothing,
+    /// One zero byte: what an absent option is written as.
+    AZeroByte,
+    /// A count of 2^60 entries and nothing after it.
+    ACountItDoesNotCarry,
+    /// The slice less its last byte.
+    AllButItsLastByte,
+}
+
+/// Replace the identity slice of `checkpoint.<seq>`'s body, which must end
+/// with `slice`'s bytes, by `left`.
+fn strip_the_slice(dir: &Path, seq: u64, slice: &IdentityState, left: InItsPlace) {
     let path = checkpoint_in(dir, seq);
     let body = fs::read(&path).expect("read the checkpoint")[HEADER_LEN..].to_vec();
-    let suffix = bincode::serialize(&Some(slice.clone())).expect("the slice serializes");
+    let suffix = bincode::serialize(slice).expect("the slice serializes");
     assert!(body.ends_with(&suffix), "the body ends with the carried slice");
     let mut stripped = body[..body.len() - suffix.len()].to_vec();
-    if with_explicit_none {
-        stripped.push(0);
+    match left {
+        InItsPlace::Nothing => {}
+        InItsPlace::AZeroByte => stripped.push(0),
+        InItsPlace::ACountItDoesNotCarry => stripped.extend_from_slice(&(1u64 << 60).to_le_bytes()),
+        InItsPlace::AllButItsLastByte => stripped.extend_from_slice(&suffix[..suffix.len() - 1]),
     }
     rewrite_checkpoint_body(dir, seq, &stripped);
 }
+
+/// Every shape [`strip_the_slice`] leaves.
+const EVERY_SHAPE: [InItsPlace; 4] = [
+    InItsPlace::Nothing,
+    InItsPlace::AZeroByte,
+    InItsPlace::ACountItDoesNotCarry,
+    InItsPlace::AllButItsLastByte,
+];
 
 /// Bulk content into a private draft of `acct`, enough to rotate the journal
 /// at `dir`: four values of 300 KiB, then one small write, which is the first
@@ -370,14 +393,17 @@ fn rotate_the_journal(engine: &Engine, dir: &Path, acct: &Address) {
     assert!(segments >= 2, "the fixture must rotate the segment, found {segments}");
 }
 
-/// AUTH-2.84, AUTH-2.85, AUTH-2.86: a checkpoint written without the slice
-/// over a claimed board is NOT a start point — the open steps back to
-/// genesis, replays, and the table is the live fold's, at the head and at
-/// the checkpoint's own position alike (`world_at` runs the same chain) —
-/// and the open REPORTS the checkpoint it skipped and the start point it
-/// resolved from. The explicit-`None` body steps back the same way.
+/// AUTH-2.84, AUTH-2.86: a checkpoint whose identity slice does not read —
+/// the body ending before it, a zero byte in its place, a count its bytes do
+/// not carry, the slice cut short — over a claimed board is NOT a start
+/// point: the open steps back to genesis, replays, and the table is the live
+/// fold's, at the head and at the checkpoint's own position alike
+/// (`world_at` runs the same chain) — and the open REPORTS the checkpoint it
+/// skipped, its refusal naming the identity slice, and the start point it
+/// resolved from.
 #[test]
-fn the_load_steps_back_from_a_slice_less_checkpoint_and_replays_the_true_table() {
+fn the_load_steps_back_from_a_checkpoint_whose_identity_slice_does_not_read_and_replays_the_true_table(
+) {
     let dir = tempfile::tempdir().expect("tempdir");
     let (acct, live, at) = {
         let engine = open_at(dir.path(), 2).expect("genesis open");
@@ -399,41 +425,45 @@ fn the_load_steps_back_from_a_slice_less_checkpoint_and_replays_the_true_table()
                 began: true,
                 runs_passed_over: 0,
                 first_run_passed_over: None,
-                identity_resolved_empty: false,
             })
         );
         (acct, identity_of(&engine), at)
     };
     let as_written = fs::read(checkpoint_in(dir.path(), at)).expect("the carried checkpoint");
-    for explicit_none in [false, true] {
+    for left in EVERY_SHAPE {
         fs::write(checkpoint_in(dir.path(), at), &as_written).expect("restore the checkpoint");
-        strip_the_slice(dir.path(), at, &live, explicit_none);
+        strip_the_slice(dir.path(), at, &live, left);
         let engine = open_at(dir.path(), 2).expect("the open steps back to genesis");
         let recovery = engine.recovery().expect("journaled");
-        assert_eq!(recovery.start_point, Seq(0), "genesis stood in");
-        assert_eq!(recovery.skipped.len(), 1, "{recovery:?}");
-        assert_eq!(recovery.skipped[0].seq, Seq(at), "the slice-less checkpoint was skipped");
-        assert!(recovery.skipped[0].why.contains("`identity` slice"), "{}", recovery.skipped[0].why);
-        assert!(!recovery.identity_resolved_empty);
-        assert_eq!(identity_of(&engine), live, "the replayed table is the live fold's");
+        assert_eq!(recovery.start_point, Seq(0), "{left:?}: genesis stood in");
+        assert_eq!(recovery.skipped.len(), 1, "{left:?}: {recovery:?}");
+        assert_eq!(recovery.skipped[0].seq, Seq(at), "{left:?}: the checkpoint was skipped");
+        assert!(
+            recovery.skipped[0].why.contains("its identity slice does not decode"),
+            "{left:?}: {}",
+            recovery.skipped[0].why
+        );
+        assert_eq!(identity_of(&engine), live, "{left:?}: the replayed table is the live fold's");
         let at_the_checkpoint = engine.world_at(Seq(at)).expect("the history read runs the same chain");
         assert_eq!(at_the_checkpoint.identity(), &live);
         assert_eq!(
             at_the_checkpoint.identity().key_set(&acct).enrolled().count(),
             2,
-            "both keys, the genesis's and the holder's, as the live fold held them"
+            "{left:?}: both keys, the genesis's and the holder's, as the live fold held them"
         );
     }
 }
 
-/// AUTH-2.83 over a journal, with the open's second warning: a checkpoint
-/// written without the slice over a board that never deposited a credential
-/// IS a start point — it loads as the empty table, equal to a from-genesis
-/// replay — and the open says it resolved.
+/// The same base over a board that never deposited a credential is passed
+/// over all the same: its links holding no credential is no licence to read
+/// the body as a world with an empty table. The open steps back to genesis
+/// and replays, the table the genesis one because the journal says so, and
+/// the open reports the checkpoint it skipped by the identity slice's name.
 #[test]
-fn a_slice_less_checkpoint_with_no_credential_deposit_loads_as_the_empty_table_and_says_so() {
+fn a_checkpoint_whose_identity_slice_does_not_read_is_passed_over_where_no_credential_was_deposited(
+) {
     let dir = tempfile::tempdir().expect("tempdir");
-    let at = {
+    let (at, head) = {
         let engine = open_at(dir.path(), 2).expect("genesis open");
         let acct = delegated_account(&engine, USER);
         let (home, _) =
@@ -451,10 +481,38 @@ fn a_slice_less_checkpoint_with_no_credential_deposit_loads_as_the_empty_table_a
                 AsOf::Typed(engine.kernel().current_seq()),
             )
             .expect("prose declared under a member type lands");
-        engine.kernel().checkpoint().expect("checkpoint").0
+        let at = engine.kernel().checkpoint().expect("checkpoint").0;
+        (at, bincode::serialize(engine.kernel().snapshot().world()).expect("a world serializes"))
     };
-    strip_the_slice(dir.path(), at, &IdentityState::genesis(), false);
-    let engine = open_at(dir.path(), 2).expect("a slice-less base over no deposit is a start point");
+    let as_written = fs::read(checkpoint_in(dir.path(), at)).expect("the carried checkpoint");
+    for left in EVERY_SHAPE {
+        fs::write(checkpoint_in(dir.path(), at), &as_written).expect("restore the checkpoint");
+        strip_the_slice(dir.path(), at, &IdentityState::genesis(), left);
+        let engine = open_at(dir.path(), 2).expect("the open steps back to genesis");
+        let recovery = engine.recovery().expect("journaled");
+        assert_eq!(
+            (recovery.start_point, recovery.skipped.len()),
+            (Seq(0), 1),
+            "{left:?}: the base is passed over: {recovery:?}"
+        );
+        assert_eq!(recovery.skipped[0].seq, Seq(at));
+        assert!(
+            recovery.skipped[0].why.contains("its identity slice does not decode"),
+            "{left:?}: {}",
+            recovery.skipped[0].why
+        );
+        assert!(recovery.replayed > 0, "{left:?}: the journal was replayed from genesis");
+        assert_eq!(identity_of(&engine), IdentityState::genesis());
+        assert!(
+            bincode::serialize(engine.kernel().snapshot().world()).expect("a world serializes")
+                == head,
+            "{left:?}: the replayed world is the one the board was closed at"
+        );
+    }
+    // The checkpoint as written is a start point: what refused the four
+    // above was their identity slice.
+    fs::write(checkpoint_in(dir.path(), at), &as_written).expect("restore the checkpoint");
+    let engine = open_at(dir.path(), 2).expect("the board opens off its checkpoint");
     assert_eq!(
         engine.recovery(),
         Some(&Recovery {
@@ -469,45 +527,65 @@ fn a_slice_less_checkpoint_with_no_credential_deposit_loads_as_the_empty_table_a
             began: false,
             runs_passed_over: 0,
             first_run_passed_over: None,
-            identity_resolved_empty: true,
         })
     );
-    assert_eq!(identity_of(&engine), IdentityState::genesis());
-    // Equal to the from-genesis replay the same journal answers.
-    assert_eq!(engine.world_at(Seq(0)).expect("genesis").identity(), &IdentityState::genesis());
 }
 
 /// AUTH-2.88: a HEAD with no start point — its one retained checkpoint
-/// slice-less over credential deposits, the journal below it reclaimed —
-/// refuses to open, the refusal naming the slice and the remedy.
+/// holding no identity slice that reads, the journal below it reclaimed —
+/// refuses to open, on a board with a credential deposit and on one without
+/// alike: the refusal names the slice and ends on M2's one remedy, no
+/// migration.
 #[test]
 fn a_head_with_no_start_point_refuses_to_open_naming_the_remedy() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let (live, at) = {
-        let engine = open_at(dir.path(), 1).expect("genesis open");
-        let (acct, _) = claim_ceremony(&engine, &[(key(1), true)]);
-        rotate_the_journal(&engine, dir.path(), &acct);
-        let at = engine.kernel().checkpoint().expect("checkpoint, reclaiming below").0;
-        assert!(engine.world_at(Seq(0)).is_err(), "the fixture must have reclaimed genesis");
-        (identity_of(&engine), at)
-    };
-    strip_the_slice(dir.path(), at, &live, false);
-    let refused = open_at(dir.path(), 1).expect_err("no start point: the open refuses");
-    let EngineError::Open(OpenError::BadCheckpoint { cause: Some(cause) }) = refused else {
-        panic!("expected BadCheckpoint with the slice's cause, got {refused:?}");
-    };
-    let sentence = cause.to_string();
-    assert!(sentence.contains("`identity` slice"), "{sentence}");
-    assert!(sentence.contains("restore a checkpoint that carries the slice"), "{sentence}");
-    assert!(sentence.contains("a journal that reaches one"), "{sentence}");
+    for claimed in [true, false] {
+        for left in EVERY_SHAPE {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let (live, at) = {
+                let engine = open_at(dir.path(), 1).expect("genesis open");
+                let acct = if claimed {
+                    claim_ceremony(&engine, &[(key(1), true)]).0
+                } else {
+                    let acct = delegated_account(&engine, USER);
+                    engine
+                        .namespace()
+                        .create_new_document(USER, &acct, None)
+                        .expect("the home mint");
+                    acct
+                };
+                rotate_the_journal(&engine, dir.path(), &acct);
+                let at = engine.kernel().checkpoint().expect("checkpoint, reclaiming below").0;
+                assert!(
+                    engine.world_at(Seq(0)).is_err(),
+                    "the fixture must have reclaimed genesis"
+                );
+                (identity_of(&engine), at)
+            };
+            strip_the_slice(dir.path(), at, &live, left);
+            let refused = open_at(dir.path(), 1).expect_err("no start point: the open refuses");
+            let said = refused.to_string();
+            let EngineError::Open(OpenError::BadCheckpoint { cause: Some(cause) }) = refused else {
+                panic!("claimed {claimed}, {left:?}: expected BadCheckpoint with the decode's cause, got {refused:?}");
+            };
+            assert!(
+                cause.to_string().contains("its identity slice does not decode"),
+                "claimed {claimed}, {left:?}: {cause}"
+            );
+            assert!(
+                said.contains("there is no migration path")
+                    && said.contains("delete the data directory and start over"),
+                "claimed {claimed}, {left:?}: the refusal ends on the one remedy: {said}"
+            );
+        }
+    }
 }
 
-/// AUTH-2.87: where the only retained checkpoint at or below `N` is
-/// slice-less over credential deposits and the journal below it is
-/// reclaimed, the history read at `N` is REFUSED whole — `Reclaimed`, the
-/// floor named, the cause the slice's own — while the head, which has a
-/// start point above, serves; and a boundary below the floor refuses as it
-/// always did.
+/// AUTH-2.87: where the only retained checkpoint at or below `N` ends
+/// before its identity slice and the journal below it is reclaimed, the
+/// history read at `N` is REFUSED whole — `Reclaimed`, the floor named, the
+/// cause the decode's, naming the slice — while the head, which has a start
+/// point above, serves; and a boundary below the floor refuses as it always
+/// did.
 #[test]
 fn a_history_read_below_a_base_that_cannot_stand_in_is_reclaimed_with_its_cause() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -529,7 +607,7 @@ fn a_history_read_below_a_base_that_cannot_stand_in_is_reclaimed_with_its_cause(
         engine.world_at(Seq(older)).expect("the older base, still carried").identity().clone()
     };
     assert_ne!(before_the_holder, live, "the holder's key joined after the older base");
-    strip_the_slice(dir.path(), older, &before_the_holder, false);
+    strip_the_slice(dir.path(), older, &before_the_holder, InItsPlace::Nothing);
     let engine = open_at(dir.path(), 2).expect("the head has a start point: the newer base");
     assert_eq!(engine.recovery().expect("journaled").skipped, vec![], "the newer base stood in");
     assert_eq!(identity_of(&engine), live);
@@ -537,7 +615,7 @@ fn a_history_read_below_a_base_that_cannot_stand_in_is_reclaimed_with_its_cause(
     match engine.world_at(Seq(older)) {
         Err(HistoryError::Reclaimed { floor, cause: Some(cause) }) => {
             assert_eq!(floor, Some(Seq(older)), "the floor is the oldest retained checkpoint");
-            assert!(cause.to_string().contains("`identity` slice"), "{cause}");
+            assert!(cause.to_string().contains("its identity slice does not decode"), "{cause}");
         }
         other => panic!("expected Reclaimed with the slice's cause, got {other:?}"),
     }

@@ -229,7 +229,10 @@ impl M5State {
     ///
     /// THE ONE THAT LANDS: the check, and the record's fold twice, at its
     /// push and at the seal of a transaction that staged more than the one
-    /// record, as a composite's does.
+    /// record, as a composite's does under M2's default seal. A world that
+    /// answers the seal itself, as the engine's does, folds the record
+    /// once, and the bound, counting two, stands a fold above what that
+    /// commit takes.
     ///
     /// * The check, at most `2 × E + 3 × P + ⌈P ÷ 7⌉ + A × (2 × L + 15)`:
     ///   a step an entry judged and a step its place; for a piece, its
@@ -302,7 +305,8 @@ impl M5State {
         let descent = levels.saturating_mul(2).saturating_add(15);
         let judged = entries.saturating_mul(2).saturating_add(pieces.saturating_mul(3));
         // The commit that lands: the check, a descent a place apart, and
-        // the fold twice.
+        // the fold twice — the default seal's; a world that answers the
+        // seal itself folds once, under the same bound.
         let check = judged.saturating_add(pieces.div_ceil(7)).saturating_add(apart.saturating_mul(descent));
         let stretches = if levels == 1 {
             apart.saturating_add(1).saturating_mul(17)

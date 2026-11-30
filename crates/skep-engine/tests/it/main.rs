@@ -11,6 +11,7 @@ mod dump_visible;
 mod editions;
 mod febe_demand;
 mod fires;
+mod folds;
 mod genesis;
 mod grants;
 mod lifecycle;

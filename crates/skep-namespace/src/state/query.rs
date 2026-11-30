@@ -323,7 +323,7 @@ impl M3State {
     ) -> impl DoubleEndedIterator<Item = (&Address, bool)> + ExactSizeIterator + '_ {
         self.publication
             .iter()
-            .map(|(doc, published)| (doc, *published))
+            .map(|(doc, published)| (&**doc, *published))
     }
 
     /// Returns the Π entry with the longest prefix covering `a` (§5).
@@ -394,7 +394,7 @@ impl M3State {
                 matches!(p.level(), Level::Node | Level::Account) && prefix_contains(p, a)
             })
             .max_by_key(|(p, _)| p.tumbler().len())
-            .map(|(p, id)| (p, *id))
+            .map(|(p, id)| (&**p, *id))
     }
 
     /// Returns ω(a), *who* owns `a`, as the owning id (§5; ASN-0042 O2/O3/O5).
@@ -534,7 +534,7 @@ impl M3State {
             validate(prefix).expect("acct(a) of a T4-valid address is a T4-valid account");
         self.principals
             .get_key_value(&account)
-            .map(|(seat, id)| (seat, *id))
+            .map(|(seat, id)| (&**seat, *id))
     }
 
     /// Returns whether `id` is the effective owner ω of `a`.
@@ -573,7 +573,7 @@ impl M3State {
         self.principals
             .iter()
             .find(|(_, pid)| **pid == id)
-            .map(|(prefix, _)| prefix)
+            .map(|(prefix, _)| &**prefix)
     }
 
     /// Returns every seat in Π (§5) with the principal seated there.
@@ -611,7 +611,7 @@ impl M3State {
     pub fn principals(
         &self,
     ) -> impl DoubleEndedIterator<Item = (&Address, PrincipalId)> + ExactSizeIterator + '_ {
-        self.principals.iter().map(|(prefix, id)| (prefix, *id))
+        self.principals.iter().map(|(prefix, id)| (&**prefix, *id))
     }
 
     /// Returns whether a registered principal sits strictly under `p`.

@@ -124,7 +124,14 @@
 //!   digits, behind an eight-byte count of components: the segment, the
 //!   checkpoint's body and every dump move — a dump renders a tumbler as
 //!   its stored bytes — and with them every marker's chain and the header's
-//!   chain head and body hash; the fixture's ops do not.
+//!   chain head and body hash; the fixture's ops do not;
+//! - the World writes its identity slice as the table's own bytes, where it
+//!   wrote an option's tag ahead of them — one byte, always the one that
+//!   says a value follows — for a slice it then read as absent where the
+//!   body ended before it: the checkpoint's body loses that byte and its
+//!   header's length, checksum and body hash move with it; the segment, the
+//!   fixture's ops and every dump — which renders no identity slice — do
+//!   not.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;

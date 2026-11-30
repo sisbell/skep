@@ -201,32 +201,43 @@ fn populated_state_survives_serde() {
     assert!(back.key_set(&addr(ACCT_A)).contains(&fp(1)));
 }
 
-/// AUTH-1.40 — the slice AS THE WORLD CARRIES IT: the engine's
-/// `#[serde(default)] identity: Option<IdentityState>`, the LAST field of a
-/// checkpoint body (AUTH-2.79). Under bincode the `Option` is ONE tag byte
-/// then the state's own bytes — `1` then `genesis_checkpoint_encoding_is_pinned`'s
-/// nine for the genesis table, `0` alone for a slice serialized as absent —
-/// so a body written before the slice ENDS where this tag would be, which is
-/// what the engine reads as `None` and resolves at load (AUTH-2.83). The
-/// tag's width is the pin: an `Option` whose discriminant widened, or a slice
-/// wrapped in a struct of its own, moves every later byte of every
-/// checkpoint written since, and the state's own pins would not notice.
+/// AUTH-1.40 — the slice AS THE WORLD CARRIES IT: the engine's `identity`
+/// field, an `IdentityState` and the LAST field of a checkpoint body
+/// (AUTH-2.79). It is the state's own bytes with nothing ahead of them —
+/// `genesis_checkpoint_encoding_is_pinned`'s nine for the genesis table —
+/// so a body ends where the state's last byte does. Nothing less is a slice:
+/// no bytes at all, where a body ends before it, and the one zero byte an
+/// absent option is written as, each run out before the state's first count
+/// is read, which the engine refuses naming the slice. The absence of a tag
+/// is the pin: a slice wrapped in an `Option` or in a struct of its own
+/// moves every later byte of every checkpoint written since, and the
+/// state's own pins would not notice.
 #[test]
-fn the_world_slice_encodes_as_one_tag_byte_then_the_state() {
-    let mut want: Vec<u8> = vec![1]; // `Some`
+fn the_world_slice_encodes_as_the_state_and_nothing_ahead_of_it() {
+    let mut want: Vec<u8> = Vec::new();
     want.extend_from_slice(&0u64.to_le_bytes()); // `sets`: an empty map
     want.push(0); // `claimant`: None
     assert_eq!(
-        bincode::serialize(&Some(IdentityState::genesis())).expect("serialize the slice"),
+        bincode::serialize(&IdentityState::genesis()).expect("serialize the slice"),
         want,
-        "a carried genesis table: the tag, then its nine bytes"
+        "the genesis table: its nine bytes, no tag ahead of them"
     );
-    assert_eq!(
-        bincode::serialize(&None::<IdentityState>).expect("serialize the absent slice"),
-        [0],
-        "a slice serialized as absent is the one tag byte"
+    let back: IdentityState = bincode::deserialize(&want).expect("deserialize the slice");
+    assert_eq!(back, IdentityState::genesis());
+    for short in [&[][..], &[0u8][..]] {
+        assert!(
+            bincode::deserialize::<IdentityState>(short).is_err(),
+            "{short:?} is no slice: the bytes end before the first count is read"
+        );
+    }
+    // What an option of the state writes — one tag byte, then the state — is
+    // another byte string, and read as the state it is refused: its count
+    // reads one entry, whose address the zero after it is not.
+    let tagged = bincode::serialize(&Some(IdentityState::genesis()))
+        .expect("serialize an option of the slice");
+    assert_eq!(tagged, [&[1u8][..], &want].concat());
+    assert!(
+        bincode::deserialize::<IdentityState>(&tagged).is_err(),
+        "a tagged slice is not read as the state"
     );
-    let back: Option<IdentityState> =
-        bincode::deserialize(&want).expect("deserialize the carried slice");
-    assert_eq!(back, Some(IdentityState::genesis()));
 }

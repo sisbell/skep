@@ -303,9 +303,10 @@ pub struct Staging<W: WorldState> {
     /// an accepted cut's claim (the sequencer's floor) — so it is the `first`
     /// the sequencer mints once the closure returns: nothing else draws from
     /// the order while the lock is held. The `i`-th record staged takes
-    /// `first + i`, and the transaction's own coordinate — the one the fold
-    /// is handed for every record of it — is `first + n − 1`, known once the
-    /// closure has staged its `n` ([`Staging::push`], `Staging::sealed`).
+    /// `first + i`, and the transaction's own coordinate — the one every
+    /// record of it is folded at by a replay, and the one a world keeps for
+    /// each — is `first + n − 1`, known once the closure has staged its `n`
+    /// ([`Staging::push`], `Staging::sealed`).
     ///
     /// [`BurnedSeqPolicy::Rollback`]: crate::BurnedSeqPolicy::Rollback
     /// [`BurnedSeqPolicy::TolerateGap`]: crate::BurnedSeqPolicy::TolerateGap
@@ -354,42 +355,56 @@ impl<W: WorldState> Staging<W> {
     /// transaction's first position plus the records staged ahead of it
     /// (the `first` field states why that is the journal's own number) — a
     /// provisional coordinate where more records follow: the fold's input
-    /// is the transaction's own coordinate, `first + n − 1`, and a
-    /// transaction of more than one record is folded again from its base at
-    /// that coordinate once the closure has staged its `n`
-    /// (`Staging::sealed`), so a world that keeps a fact's position keeps,
-    /// live, what a fold from genesis will answer for it (D1: a position,
-    /// never a clock). The working state the closure reads is right for
-    /// everything but that one number, which no mint or gate reads.
+    /// is the transaction's own coordinate, `first + n − 1`, and the staged
+    /// world of a transaction of more than one record is sealed at that
+    /// coordinate once the closure has staged its `n` (`Staging::sealed`,
+    /// [`WorldState::sealed`]), so a world that keeps a fact's position
+    /// keeps, live, what a fold from genesis will answer for it (D1: a
+    /// position, never a clock). The working state the closure reads is
+    /// right for everything but that one number: a closure that reads a
+    /// position one of its own earlier pushes kept reads the provisional
+    /// one, at or above the transaction's first and never above its own.
     pub fn push(&mut self, record: W::Record) {
         let at = Seq(self.first + self.records.len() as u64);
         self.working = self.working.apply(at, &record);
         self.records.push(record);
     }
 
-    /// Returns the staging with every record folded at the transaction's own
+    /// Returns the staging with its world at the transaction's own
     /// coordinate.
     ///
-    /// It is the one site the write path folds a record twice, and only a
-    /// composite's: a transaction of one record was folded at its own
-    /// coordinate already, and is returned as it stands; one of `n > 1`
-    /// records is refolded from its base, each record at `first + n − 1` —
-    /// the marker's `last_seq` replay will stamp on every one of them, so
-    /// the world installed is the world a fold from genesis derives. The
-    /// cost is `n` further folds under the applier lock, paid by composites
-    /// alone, and before any coordinate is drawn: an unwind here is the
-    /// closure phase's, repairing nothing.
+    /// A transaction of one record was folded at its own coordinate already,
+    /// and is returned as it stands. One of `n > 1` records is handed to the
+    /// world to seal ([`WorldState::sealed`]): the staged world, the base it
+    /// was folded from, the records and `first + n − 1` — the marker's
+    /// `last_seq` replay will stamp on every one of them — and what the
+    /// world answers is what is installed, so the world installed is the
+    /// world a fold from genesis derives. What that costs is the world's:
+    /// under the trait's default every record is folded again from the base,
+    /// `n` further folds; a world that answers the seal itself moves the
+    /// positions its folds kept and folds no record twice. Either way it is
+    /// paid under the applier lock, by composites alone, and before any
+    /// coordinate is drawn: an unwind here is the closure phase's, repairing
+    /// nothing.
     fn sealed(self) -> Staging<W> {
         let n = self.records.len() as u64;
         if n <= 1 {
             return self;
         }
         let last = Seq(self.first + n - 1);
-        let working = self
-            .records
-            .iter()
-            .fold(self.base.world.clone(), |world, record| world.apply(last, record));
-        Staging { working, ..self }
+        let Staging {
+            base,
+            working,
+            records,
+            first,
+        } = self;
+        let working = working.sealed(&base.world, &records, last);
+        Staging {
+            base,
+            working,
+            records,
+            first,
+        }
     }
 }
 
@@ -1433,14 +1448,16 @@ impl<W: WorldState> Kernel<W> {
     /// scales with the record count instead: [`Staging::push`] folds each
     /// staged record through [`WorldState::apply`], which builds a new world
     /// per record, and it runs inside `f` and therefore on that same critical
-    /// section — so a composite of `m` records costs `m` folds of `W` there,
-    /// over and above the one clone every transaction pays. The budget bounds
-    /// `m` only at [`crate::MAX_TXN_BYTES`] over the 40 journal bytes a record
-    /// occupies at minimum — over a million and a half — so a caller batching
-    /// small records is choosing that figure rather than inheriting one from
-    /// here. A composite too large for the budget is split by the caller;
-    /// atomicity of the split is then the caller's, as it already is for every
-    /// multi-`transact` batch (ASN-0134 A5).
+    /// section — so a composite of `m` records costs `m` folds of `W` there
+    /// and then its seal ([`WorldState::sealed`]: `m` more folds under that
+    /// method's default, and what a world's own answer costs where it
+    /// overrides it), over and above the one clone every transaction pays.
+    /// The budget bounds `m` only at [`crate::MAX_TXN_BYTES`] over the 40
+    /// journal bytes a record occupies at minimum — over a million and a half
+    /// — so a caller batching small records is choosing that figure rather
+    /// than inheriting one from here. A composite too large for the budget is
+    /// split by the caller; atomicity of the split is then the caller's, as
+    /// it already is for every multi-`transact` batch (ASN-0134 A5).
     ///
     /// Under the v1 single applier the global lock subsumes `keys` (§4):
     /// callers still pass the keys they would need under the deferred per-key
@@ -1628,7 +1645,7 @@ impl<W: WorldState> Kernel<W> {
             Err(e) => return Err(TxnError::Rejected(e)),
             Ok(value) => value,
         };
-        // A composite's records are folded again at the transaction's own
+        // A composite's staged world is sealed at the transaction's own
         // coordinate, now that its count is known (`Staging::sealed`): still
         // the closure phase, no coordinate drawn. Bound to a name, so the
         // destructure below is of a local that lives to the end of this call

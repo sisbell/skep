@@ -383,11 +383,14 @@ static EMPTY_ARRANGEMENT: LazyLock<DocArrangement> = LazyLock::new(DocArrangemen
 ///   neither base record ([`DraftBase`](M5Rec::DraftBase),
 ///   [`MarkerRestore`](M5Rec::MarkerRestore)) moves one, the record
 ///   pushed before it having done so. The
-///   position handed is the record's commit position, every record of a
-///   transaction folded at the transaction's own (M2's `Staging::sealed`,
-///   its replay at the marker's `committed_at`), so an entry equals the `at`
-///   the commit that wrote it was acknowledged at and never exceeds it — a
-///   writer typing after its own ack is never refused for it. On the decode
+///   position an entry holds is its record's commit position: a replay
+///   folds every record of a transaction at the transaction's own (the
+///   marker's `committed_at`), and live an entry a record wrote at its own
+///   place in a longer transaction is moved there as the transaction is
+///   sealed ([`restamped`](M5State::restamped), M2's `Staging::sealed`), so
+///   an entry equals the `at` the commit that wrote it was acknowledged at
+///   and never exceeds it — a writer typing after its own ack is never
+///   refused for it. On the decode
 ///   path, as SOURCE★: carried whole, re-established by no door, and a
 ///   checkpoint written without the field fails to decode rather than
 ///   answering `None` — which would admit every stale edit — the map
@@ -2148,6 +2151,99 @@ impl M5State {
                 }
             }
         }
+    }
+
+    /// Returns the state with every position its folds of `records` kept
+    /// moved to `at`: the state a transaction of more than one record
+    /// installs.
+    ///
+    /// `self` is a state with a transaction's records folded in, each at the
+    /// position it takes in the journal — its own for the transaction's last
+    /// record and a provisional one for every record before it — and
+    /// `records` those of them that are M5's, in order. The answer is the
+    /// state those records fold to each at `at`, the transaction's own
+    /// coordinate (M2's `WorldState::sealed`), reached by moving the three
+    /// things the fold keeps a position in, no record folded again:
+    ///
+    /// * the arranged-at entry of every document a record moved (MOVED★) —
+    ///   the `doc` of a placement, a shot, a removal, a reorder and an edit,
+    ///   and the `new` of a snapshot — which the fold sets to its record's
+    ///   position whatever stood there;
+    /// * the marker a base record stamped (BASE★), where the draft's entry
+    ///   still carries it: where the last record of the transaction to write
+    ///   the draft's marker is a base record carrying a merge, and neither a
+    ///   restore, whose marker stands as its record carries it, nor a shot
+    ///   naming the draft, which clears it;
+    /// * the stamps those base records appended to the draft's: the last of
+    ///   the list, one for each base record carrying a merge since the last
+    ///   shot of the transaction that named the draft and cleared them.
+    ///
+    /// Nothing else of the state moves. The fold reads a position nowhere —
+    /// it copies a draft's stamps and compares none — so the state the
+    /// pushes built differs from the one folded at `at` in those positions
+    /// alone. One lookup a record that moves an entry, and no node of a map
+    /// is copied that the transaction's own folds did not make.
+    #[must_use = "restamped returns the state; it does not modify a receiver the caller keeps"]
+    pub fn restamped<'r>(mut self, records: impl IntoIterator<Item = &'r M5Rec>, at: Seq) -> M5State {
+        // Each draft whose base a record of the transaction wrote: how many
+        // stamps its base records appended since a shot last cleared them,
+        // and whether the marker its entry carries is the last of them.
+        struct Stamped<'r> {
+            draft: &'r Address,
+            appended: usize,
+            last_stands: bool,
+        }
+        fn of<'s, 'r>(drafts: &'s mut Vec<Stamped<'r>>, draft: &'r Address) -> &'s mut Stamped<'r> {
+            let place = drafts.iter().position(|held| held.draft == draft).unwrap_or_else(|| {
+                drafts.push(Stamped { draft, appended: 0, last_stands: false });
+                drafts.len() - 1
+            });
+            &mut drafts[place]
+        }
+        let mut drafts: Vec<Stamped<'r>> = Vec::new();
+        for record in records {
+            let moved = match record {
+                M5Rec::ContentPlace { doc, .. }
+                | M5Rec::ContentRemove { doc, .. }
+                | M5Rec::ContentReorder { doc, .. }
+                | M5Rec::ContentEdit { doc, .. } => Some(doc),
+                M5Rec::ShotPlace { doc, draft, .. } => {
+                    if let Some(draft) = draft {
+                        *of(&mut drafts, draft) = Stamped { draft, appended: 0, last_stands: false };
+                    }
+                    Some(doc)
+                }
+                M5Rec::VersionSnapshot { new, .. } => Some(new),
+                M5Rec::LinkSeat { .. } => None,
+                M5Rec::DraftBase { draft, merge, .. } => {
+                    let stamped = of(&mut drafts, draft);
+                    stamped.appended += usize::from(merge.is_some());
+                    stamped.last_stands = merge.is_some();
+                    None
+                }
+                M5Rec::MarkerRestore { draft, .. } => {
+                    of(&mut drafts, draft).last_stands = false;
+                    None
+                }
+            };
+            if let Some(position) = moved.and_then(|doc| self.arranged_at.get_mut(doc)) {
+                *position = at;
+            }
+        }
+        for Stamped { draft, appended, last_stands } in drafts {
+            if appended == 0 && !last_stands {
+                continue;
+            }
+            let Some(base) = self.draft_bases.get_mut(draft) else { continue };
+            if let Some(marker) = base.merge.as_mut().filter(|_| last_stands) {
+                marker.at = at;
+            }
+            let standing = base.stamped.len().saturating_sub(appended);
+            for marker in &mut base.stamped[standing..] {
+                marker.at = at;
+            }
+        }
+        self
     }
 
     /// Returns what an edit's record leaves of `doc`'s content ispan-list:

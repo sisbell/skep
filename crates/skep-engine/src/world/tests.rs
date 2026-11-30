@@ -33,10 +33,8 @@ fn field_names(value: &impl Serialize) -> Vec<String> {
 /// COLLECTION order (before a rendering sorts it) is that order. The names
 /// are here to identify the fields; the ORDER is the claim — the format
 /// stamp FIRST (it is what refuses a base under a foreign format count
-/// before any slice is read), the identity slice LAST (a body written before
-/// it ends where it would begin, which is what lets that body read as the
-/// absent slice, AUTH-2.79), and the three skip-serialized derived fields
-/// absent, since they occupy no bytes.
+/// before any slice is read), the identity slice LAST, and the two
+/// skip-serialized derived fields absent, since they occupy no bytes.
 #[test]
 fn the_world_serializes_its_slices_in_declaration_order() {
     assert_eq!(
@@ -48,7 +46,7 @@ fn the_world_serializes_its_slices_in_declaration_order() {
 /// Each slice's own checkpoint layout, at its TOP LEVEL, pinned to the
 /// World format count that names it. A slice's layout is a World layout
 /// ([`FormatStamp`]), and the author who changes one is a store's, with
-/// no edge to this file: count 1 names sixteen layouts because slices grew
+/// no edge to this file: count 1 names eighteen layouts because slices grew
 /// fields under it. This pin is where such a change meets the count — a
 /// field appended, removed, renamed or reordered on any slice fails here,
 /// and the failure says what it owes. The count is asserted beside the
@@ -120,11 +118,7 @@ fn each_slice_serializes_the_fields_the_format_count_names() {
         ("links", field_names(&world.links), &["links"]),
         // AUTH-1.40's compatibility surface, at the World: the slice's two
         // fields, in the order `skep-identity`'s own suite pins their bytes.
-        (
-            "identity",
-            field_names(world.identity.as_ref().expect("Σ₀ carries its slice")),
-            &["sets", "claimant"],
-        ),
+        ("identity", field_names(&world.identity), &["sets", "claimant"]),
     ] {
         assert_eq!(
             found, pinned,
@@ -136,11 +130,11 @@ fn each_slice_serializes_the_fields_the_format_count_names() {
     }
 }
 
-/// Decodes `bytes` as a World and returns the store slice its refusal names.
+/// Decodes `bytes` as a World and returns the slice its refusal names.
 ///
 /// The refusal must say the body is in another layout of this build's format
-/// (`slice`'s words) and name one of the four store slices; a body that
-/// decodes, or a refusal in other words, fails at the caller's line.
+/// (`slice`'s words) and name one of the five slices; a body that decodes,
+/// or a refusal in other words, fails at the caller's line.
 #[track_caller]
 fn refused_in(bytes: &[u8], what: &str) -> &'static str {
     let refusal = match bincode::deserialize::<World>(bytes) {
@@ -151,23 +145,24 @@ fn refused_in(bytes: &[u8], what: &str) -> &'static str {
         refusal.contains(&format!("a body in another layout of world format {WORLD_FORMAT:#018x}")),
         "{what}: the refusal does not name another layout of this build's format: {refusal}"
     );
-    ["namespace", "content", "arrangement", "links"]
+    ["namespace", "content", "arrangement", "links", "identity"]
         .into_iter()
         .find(|slice| refusal.contains(&format!("its {slice} slice does not decode")))
-        .unwrap_or_else(|| panic!("{what}: the refusal names no store slice: {refusal}"))
+        .unwrap_or_else(|| panic!("{what}: the refusal names no slice: {refusal}"))
 }
 
-/// Each store slice's decode refusal names that slice by its field name.
+/// Each slice's decode refusal names that slice by its field name.
 ///
 /// Each decodes through a door that names it: a body cut one byte into a
 /// slice, every slice before it whole, is refused naming that slice by the
 /// field name the World's serde form gives it, and the format beside it.
-/// So the four names the doors spell are the four store fields
+/// So the five names the doors spell are the five slice fields
 /// `the_world_serializes_its_slices_in_declaration_order` pins, in that
-/// order. The identity slice has no such door: a body that ends in it reads
-/// as the absent slice (`identity::slice_or_absent`).
+/// order, the identity slice the last of them. And a body that ends where
+/// a slice would begin is refused naming that slice, the identity slice's
+/// too: the end of the bytes is no slice.
 #[test]
-fn a_body_that_stops_decoding_in_a_store_slice_is_refused_naming_it() {
+fn a_body_that_stops_decoding_in_a_slice_is_refused_naming_it() {
     let world = World::genesis();
     let names = field_names(&world);
     let slices = [
@@ -175,13 +170,24 @@ fn a_body_that_stops_decoding_in_a_store_slice_is_refused_naming_it() {
         bincode::serialize(&world.content).expect("M4 serializes"),
         bincode::serialize(&world.arrangement).expect("M5 serializes"),
         bincode::serialize(&world.links).expect("M7 serializes"),
+        bincode::serialize(&world.identity).expect("the identity slice serializes"),
     ];
+    assert_eq!(names.len(), 1 + slices.len(), "the premise: the stamp, then a field a slice");
     let mut whole = bincode::serialize(&FormatStamp).expect("the stamp serializes");
-    for (field, bytes) in names[1..5].iter().zip(&slices) {
+    for (field, bytes) in names[1..].iter().zip(&slices) {
+        assert_eq!(
+            refused_in(&whole, field),
+            field.as_str(),
+            "the body ending where {field} would begin"
+        );
         let cut = [whole.as_slice(), &bytes[..1]].concat();
         assert_eq!(refused_in(&cut, field), field.as_str(), "the body cut one byte into {field}");
         whole.extend_from_slice(bytes);
     }
+    assert!(
+        bincode::deserialize::<World>(&whole).is_ok(),
+        "the premise: the five slices whole are a body"
+    );
 }
 
 /// [`Record`]'s VARIANT ORDER is what M2's replay decodes by: bincode
@@ -800,8 +806,10 @@ fn written_before_the_position_map(world: &World, addresses: &[Address]) -> Vec<
 /// decoded world, and a refusal that says the body is in another layout of
 /// this format and names the slice it stopped in. Held on genesis, where
 /// every slice is empty and the shifted read finds nothing to refuse until
-/// M7 reads the identity slice's tag and its table's count as one link,
-/// whose key opens on the zero after them, a tumbler of no component; and
+/// the last: M7 reads the identity slice's count, a table that keys no
+/// account, as a map of no link, and the identity slice is left the one
+/// byte of the table's claimant where its own count would stand — the
+/// bytes end, and it is the identity slice that is refused; and
 /// on the link worlds the birth-memo pin uses, where M4 reads M5's leading
 /// origin as its first key and the node table's count after it as that
 /// entry's tag and length, a stretch of no bytes, which M4's door refuses
@@ -815,9 +823,13 @@ fn a_base_written_before_the_position_map_fails_to_decode() {
     let genesis = World::genesis();
     bincode::deserialize::<World>(&bincode::serialize(&genesis).expect("a world serializes"))
         .expect("this build's own bytes decode");
-    refused_in(
-        &written_before_the_position_map(&genesis, &[]),
-        "genesis written before the position map",
+    assert_eq!(
+        refused_in(
+            &written_before_the_position_map(&genesis, &[]),
+            "genesis written before the position map"
+        ),
+        "identity",
+        "genesis: the slice the decode stopped in"
     );
     let stores: [(&str, &[(bool, bool)]); 3] = [
         ("one link, `from` and `to` empty", &[(false, false)]),
@@ -1030,10 +1042,11 @@ fn written_before_the_marker_stamps(world: &World, drafts: &[Address]) -> Vec<u8
 /// link's key and its sides from the bytes after it, where a zero byte of
 /// the link's slot count stands as a side's count of components, refused
 /// likewise. The last entry with no link after it reads a count of zero, so
-/// the draft bases decode: the copied counts then read their count off the
-/// identity slice's first eight bytes — one, the slice's tag beside its
-/// empty table's count — and the entry they then read opens on the zero
-/// after them, a tumbler of no component again. Each world's own
+/// the draft bases decode, and the copied counts after them read their
+/// count off the identity slice's own — a table that keys no account,
+/// zero — so the arrangement slice is read whole, a slice early, and M7's
+/// map is left the one byte of the table's claimant where its count would
+/// stand: the bytes end in the links slice. Each world's own
 /// bytes decode beside it, so the cut and not the fixture is what refuses. A
 /// body whose draft bases are empty needs no pin: it meets the copied
 /// counts' absence, as every body before the thirteenth layout does.
@@ -1042,7 +1055,7 @@ fn a_base_written_before_the_marker_stamps_fails_to_decode() {
     let shapes: [(&str, &[bool], u32, &str); 3] = [
         ("an entry with a marker, another after it", &[true, false], 1, "arrangement"),
         ("the one entry, a link after it", &[true], 1, "arrangement"),
-        ("the one entry, no link after it", &[true], 0, "arrangement"),
+        ("the one entry, no link after it", &[true], 0, "links"),
     ];
     for (shape, landed, links, slice) in shapes {
         let (world, drafts) = staged_drafts(landed, links);
@@ -1206,8 +1219,10 @@ fn written_before_the_node_table(world: &World) -> Vec<u8> {
 /// one component, and a document has no element field — and the decode
 /// stops in the arrangement slice. With no document arranged that count is
 /// zero, no origin, and every count after it is read two fields late: the
-/// slice's last two counts are taken off M7's first bytes, and the decode
-/// stops where those bytes are read as the entries they count. Each
+/// slice's last two counts are taken off M7's count and the identity
+/// slice's, each zero, so the slice is read whole, and M7's map is left the
+/// one byte of the identity table's claimant where its count would stand —
+/// the bytes end in the links slice. Each
 /// world's own bytes decode beside it,
 /// so the layout and not the fixture is what refuses; every refusal says
 /// the body is in another layout of this format and names the slice it
@@ -1229,10 +1244,15 @@ fn a_base_written_before_the_node_table_fails_to_decode() {
         );
     }
     // No document arranged: the slice's eleven counts read off a body that
-    // carries nine, the last two off M7's bytes, and the decode stops there.
+    // carries nine, the last two off M7's count and the identity table's,
+    // and the decode stops in the links slice, a byte left to it.
     let bare = World::genesis();
     assert!(bare.arrangement == M5State::genesis(), "the premise: genesis arranges nothing");
-    refused_in(&written_before_the_node_table(&bare), "genesis, no document arranged");
+    assert_eq!(
+        refused_in(&written_before_the_node_table(&bare), "genesis, no document arranged"),
+        "links",
+        "genesis: the slice the decode stopped in"
+    );
 }
 
 /// `world`'s bytes as a build from before M5's origins wrote them: the
@@ -1291,9 +1311,10 @@ fn written_before_the_origins(world: &World, draft: &Address) -> Vec<u8> {
 /// — and the decode stops in the arrangement slice. With no list held the
 /// table is empty, that count is zero, and every count after it is read one
 /// field late: the slice's last is taken off M7's first bytes, an empty
-/// map's, and M7's own count off the identity slice's tag and its table's
-/// count, read as one link, whose key opens on the zero after them — a
-/// tumbler of no component — so the decode stops in the links slice. Each
+/// map's, and M7's own count off the identity slice's — a table that keys
+/// no account, a map of no link — so the identity slice is left the one
+/// byte of the table's claimant where its count would stand, and the
+/// decode stops there, the bytes ended. Each
 /// world's own bytes
 /// decode beside it, so the layout and not the fixture is what refuses;
 /// every refusal says the body is in another layout of this format and
@@ -1324,6 +1345,387 @@ fn a_base_written_before_the_origins_fails_to_decode() {
         bincode::serialize(&bare.identity).expect("the identity slice serializes"),
     ]
     .concat();
-    refused_in(&before, "genesis, no list held");
+    assert_eq!(
+        refused_in(&before, "genesis, no list held"),
+        "identity",
+        "genesis: the slice the decode stopped in"
+    );
 }
 
+/// `world`'s bytes as a build from before the identity slice lost its tag
+/// wrote them: one byte ahead of the table's own — the tag of an option
+/// that holds a value — and the rest as this build writes it.
+fn written_with_the_identity_slices_tag(world: &World) -> Vec<u8> {
+    let table = bincode::serialize(&world.identity).expect("the identity slice serializes");
+    let body = bincode::serialize(world).expect("a world serializes");
+    assert!(body.ends_with(&table), "the premise: the table's bytes are the body's last");
+    [&body[..body.len() - table.len()], &[1u8], &table[..]].concat()
+}
+
+/// A base written while the identity slice carried a tag ahead of its table
+/// fails to decode under a header this build loads, whatever the table
+/// holds.
+///
+/// Such a body holds one byte this build's does not, a `1`, where the
+/// table's count of keyed accounts begins. This build reads that byte and
+/// the count's first seven as the count — one more than 256 times the
+/// accounts keyed, so one at the least — and the count's last byte, a zero
+/// short of 2^56 accounts, as the first account's address: a tumbler of no
+/// component, which M1's door refuses. So the refusal does not turn on what
+/// the table holds: held on a table that keys no account and on one that
+/// keys one and names a claimant, each world's own bytes decoding beside
+/// it. The refusal names the identity slice, and M2 passes the base over
+/// for an older one, or genesis — or, a board holding neither, stops the
+/// open with the no-migration remedy.
+#[test]
+fn a_base_written_before_the_identity_slice_lost_its_tag_fails_to_decode() {
+    let claimed = {
+        let engine = mem_engine();
+        let account = delegated_account(&engine, USER);
+        let caller = Caller::Principal(USER);
+        let (home, _) =
+            engine.namespace().create_new_document(USER, &account, None).expect("the home mint");
+        let key = skep_identity::PublicKey::from_halves(
+            skep_identity::ALG_MLDSA65_ED25519,
+            &[1; skep_identity::MLDSA65_KEY_LEN],
+            &[1; 32],
+        )
+        .expect("the tag-1 row's widths");
+        let record =
+            skep_identity::encode_enroll(&[
+                skep_identity::Enrollment::new(key, true, None).expect("no label")
+            ]);
+        let (atom, _) = engine
+            .vstream()
+            .insert(
+                caller,
+                &home,
+                skep_arrangement::VPos::content(Nat::from(1u32)),
+                vec![Val::new(record.into_bytes())],
+                skep_arrangement::Deposit::Declared(crate::types::t_enroll().clone()),
+                AsOf::Typed(engine.kernel().current_seq()),
+            )
+            .expect("the record's atom");
+        let visible = World::visible_to(caller);
+        let links = engine.linkstore(&visible);
+        links
+            .makelink(
+                caller,
+                &home,
+                SlotArg::Addrs(vec![atom]),
+                SlotArg::Addrs(vec![account.clone()]),
+                SlotArg::Addrs(vec![crate::types::t_enroll().clone()]),
+            )
+            .expect("the enrollment's link");
+        links
+            .makelink(
+                caller,
+                &home,
+                SlotArg::Addrs(vec![account.clone()]),
+                SlotArg::Addrs(vec![]),
+                SlotArg::Addrs(vec![crate::types::t_claim().clone()]),
+            )
+            .expect("the claim");
+        let world = engine.kernel().snapshot().world().clone();
+        assert_eq!(
+            world.identity.claimant(),
+            Some(&account),
+            "the premise: a table that keys an account and names a claimant"
+        );
+        world
+    };
+    for (shape, world) in [
+        ("a table that keys no account", World::genesis()),
+        ("a table that keys an account", claimed),
+    ] {
+        bincode::deserialize::<World>(&bincode::serialize(&world).expect("a world serializes"))
+            .expect("this build's own bytes decode");
+        assert_eq!(
+            refused_in(&written_with_the_identity_slices_tag(&world), shape),
+            "identity",
+            "{shape}: the slice the decode stopped in"
+        );
+    }
+}
+
+// ───────────────────── what a transaction asks of the fold ─────────────────────
+
+thread_local! {
+    /// How many records M2 has handed this thread's counted worlds to fold.
+    static FOLDED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// The engine's world, counting what M2 asks of its fold.
+///
+/// Every answer is the wrapped world's — the fold, the seal and each
+/// accessor forward — so a kernel over this type runs the engine's own
+/// records through the engine's own folds, and the count is of the calls
+/// M2 makes: one a record staged, and under M2's default seal one more a
+/// record of a transaction of more than one. A fold the wrapped world's own
+/// seal made would not be seen here; `the_seal_of_a_links_records_asks_no_block`
+/// (the integration suite) holds that it makes none.
+#[derive(Clone, Serialize, Deserialize)]
+struct Counted(World);
+
+impl WorldState for Counted {
+    type Record = Record;
+
+    fn apply(&self, at: Seq, record: &Record) -> Counted {
+        FOLDED.with(|folded| folded.set(folded.get() + 1));
+        Counted(self.0.apply(at, record))
+    }
+
+    fn sealed(self, base: &Counted, records: &[Record], at: Seq) -> Counted {
+        Counted(self.0.sealed(&base.0, records, at))
+    }
+}
+
+impl HasM3 for Counted {
+    fn m3(&self) -> &M3State {
+        &self.0.namespace
+    }
+}
+
+impl HasContent for Counted {
+    fn content(&self) -> &ContentStore {
+        &self.0.content
+    }
+}
+
+impl HasM5 for Counted {
+    fn m5(&self) -> &M5State {
+        &self.0.arrangement
+    }
+}
+
+impl HasLinks for Counted {
+    fn links(&self) -> &LinkState {
+        &self.0.links
+    }
+}
+
+/// A deposit record of `value` at `at`, read through the record's own
+/// decode: no foreign crate builds one by literal.
+fn deposit_record(at: &Address, value: &skep_links::Link) -> LinkRec {
+    let bytes =
+        bincode::serialize(&(0u32, at.tumbler(), value)).expect("the record's parts serialize");
+    bincode::deserialize(&bytes).expect("a deposit record decodes")
+}
+
+/// A base record naming `draft`'s base and carrying a merge, read through
+/// the record's own decode, as [`deposit_record`] is.
+fn base_record(draft: &Address, base: &Address) -> M5Rec {
+    let extent = Nat::from(0u32);
+    let merge =
+        skep_arrangement::Merge { sides: vec![], head: base.clone(), head_copied: Nat::from(0u32) };
+    let bytes = bincode::serialize(&(
+        6u32,
+        draft,
+        base,
+        skep_address::written::Natural(&extent),
+        base,
+        Some(merge),
+    ))
+    .expect("the record's parts serialize");
+    bincode::deserialize(&bytes).expect("a base record decodes")
+}
+
+/// A transaction folds each of its records once, however many it stages.
+///
+/// Counted through a kernel over the engine's world, by what M2 asks of the
+/// fold: transactions of one, two and four records, a link's deposit (its
+/// address, the deposit, its seat), a transaction staged by hand of every
+/// store's records — two mints, a base record carrying a marker, a content
+/// address and its value, a link's three — and a publication of a hundred
+/// links, three hundred and seven records. The world answers M2's seal by
+/// moving the positions its folds kept (`World::sealed`); under M2's
+/// default, which folds every record again from the base, each count past
+/// the first is twice its records.
+#[test]
+fn a_transaction_folds_each_of_its_records_once() {
+    let cfg = skep_kernel::KernelConfig {
+        durability: skep_kernel::Durability::InMemory,
+        checkpoint: skep_kernel::CheckpointPolicy::Manual,
+        salt: skep_kernel::SaltSource::Seeded(0),
+    };
+    let kernel = skep_kernel::Kernel::open(cfg, Counted(World::genesis()))
+        .expect("in-memory open cannot fail");
+    let caller = Caller::Principal(USER);
+    let visible = move |world: &Counted, doc: &Address| World::visible_to(caller)(&world.0, doc);
+    let (namespace, vstream, links) = (
+        skep_namespace::Namespace::new(&kernel),
+        skep_arrangement::Vstream::new(&kernel),
+        skep_links::LinkWriter::new(&kernel, &visible),
+    );
+    let prefix = kernel
+        .snapshot()
+        .world()
+        .0
+        .namespace
+        .next_account_prefix(&addr(&[1]))
+        .expect("a delegable prefix");
+    let (account, _) = namespace
+        .delegate(skep_namespace::BOOTSTRAP_PRINCIPAL, prefix.tumbler().clone(), USER)
+        .expect("delegation of the peeked prefix");
+    let (home, _) = namespace.create_new_document(USER, &account, None).expect("the home mint");
+    let (draft, _) = namespace.create_new_document(USER, &account, Some(false)).expect("a draft");
+    let text: Vec<Val> = b"some words to publish".iter().map(|&b| Val::new(vec![b])).collect();
+    vstream
+        .insert(
+            caller,
+            &draft,
+            skep_arrangement::VPos::content(Nat::from(1u32)),
+            text,
+            skep_arrangement::Deposit::Undeclared,
+            AsOf::Typed(kernel.current_seq()),
+        )
+        .expect("the draft's text");
+    // What `write` committed — the positions the board moved by — and what
+    // M2 asked of the fold for it.
+    let folds_of = |write: &dyn Fn()| {
+        let (position, folded) = (kernel.current_seq().0, FOLDED.with(std::cell::Cell::get));
+        write();
+        (kernel.current_seq().0 - position, FOLDED.with(std::cell::Cell::get) - folded)
+    };
+    let mut counted: Vec<(String, u64, u64)> = Vec::new();
+    for mints in [1usize, 2, 4] {
+        let (records, folds) = folds_of(&|| {
+            kernel
+                .transact::<_, ()>(&[], |stg| {
+                    for _ in 0..mints {
+                        let (_, record) = stg
+                            .working()
+                            .0
+                            .namespace
+                            .mint_document(&account, false)
+                            .expect("a document mints");
+                        stg.push(record.into());
+                    }
+                    Ok(())
+                })
+                .expect("the transaction commits");
+        });
+        counted.push((format!("{mints} mints"), records, folds));
+    }
+    let (records, folds) = folds_of(&|| {
+        links
+            .makelink(
+                caller,
+                &draft,
+                SlotArg::Addrs(vec![draft.clone()]),
+                SlotArg::Addrs(vec![home.clone()]),
+                SlotArg::Addrs(vec![element(&draft, 3, 1)]),
+            )
+            .expect("a link");
+    });
+    counted.push(("a link's deposit".into(), records, folds));
+    let (records, folds) = folds_of(&|| {
+        kernel
+            .transact::<_, ()>(&[], |stg| {
+                let (_, mint) = stg
+                    .working()
+                    .0
+                    .namespace
+                    .mint_document(&account, false)
+                    .expect("a document mints");
+                stg.push(mint.into());
+                stg.push(base_record(&draft, &home).into());
+                let (atom, allocation) = stg
+                    .working()
+                    .0
+                    .namespace
+                    .mint_content(&draft)
+                    .expect("a content address mints");
+                stg.push(allocation.into());
+                let write = skep_content::stage_write(
+                    &stg.working().0.content,
+                    atom,
+                    Val::new(b"by hand".to_vec()),
+                )
+                .expect("a fresh address");
+                stg.push(write.into());
+                let (link, allocation) =
+                    stg.working().0.namespace.mint_link(&draft).expect("a link address mints");
+                stg.push(allocation.into());
+                let value = skep_links::Link::triple(
+                    skep_links::enc([&draft]),
+                    skep_links::enc([&home]),
+                    skep_links::enc([&element(&draft, 3, 2)]),
+                );
+                stg.push(deposit_record(&link, &value).into());
+                let seat =
+                    skep_arrangement::stage_seat_link(&stg.working().0.arrangement, &draft, &link)
+                        .expect("an unseated link");
+                stg.push(seat.into());
+                let (_, mint) = stg
+                    .working()
+                    .0
+                    .namespace
+                    .mint_document(&account, false)
+                    .expect("a document mints");
+                stg.push(mint.into());
+                Ok(())
+            })
+            .expect("the transaction commits");
+    });
+    counted.push(("every store's records, by hand".into(), records, folds));
+    // A publication of a hundred links: the draft's words into the home's
+    // first member, each link homed in that member.
+    let ispans: Vec<skep_arrangement::ShotIspan> = kernel
+        .snapshot()
+        .world()
+        .0
+        .arrangement
+        .content_ispans(&draft)
+        .map(|ispan| skep_arrangement::ShotIspan { origin: draft.clone(), ispan: ispan.to_ispan() })
+        .collect();
+    let shot = Shot {
+        base: None,
+        draft: Some(draft.clone()),
+        also: vec![],
+        keep_base: false,
+        ispans,
+        stretches: Vec::new(),
+    };
+    let entries = (1..=100u32)
+        .map(|k| skep_links::LinkEntry {
+            home: skep_links::NamedAddress::Member,
+            from: skep_links::EndArg::Addrs(vec![skep_links::NamedAddress::Member]),
+            to: skep_links::EndArg::Addrs(vec![skep_links::NamedAddress::Address(draft.clone())]),
+            ty: skep_links::EndArg::Addrs(vec![skep_links::NamedAddress::Address(element(
+                &home, 3, k,
+            ))]),
+            old: None,
+        })
+        .collect();
+    let deposits =
+        skep_links::PublishDeposits { links: entries, ..skep_links::PublishDeposits::default() };
+    let (records, folds) = folds_of(&|| {
+        links
+            .publication(
+                caller,
+                &skep_links::PublishTarget::Document(home.clone()),
+                &shot,
+                &[],
+                &[],
+                &deposits,
+            )
+            .expect("the publication commits");
+    });
+    counted.push(("a publication of a hundred links".into(), records, folds));
+    assert_eq!(
+        counted.iter().map(|(what, records, _)| (what.as_str(), *records)).collect::<Vec<_>>(),
+        vec![
+            ("1 mints", 1),
+            ("2 mints", 2),
+            ("4 mints", 4),
+            ("a link's deposit", 3),
+            ("every store's records, by hand", 8),
+            ("a publication of a hundred links", 307),
+        ],
+        "the premise: the records each transaction stages"
+    );
+    for (what, records, folds) in &counted {
+        assert_eq!(folds, records, "{what}: {records} records were folded {folds} times");
+    }
+}

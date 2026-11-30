@@ -32,7 +32,7 @@ mod query;
 
 pub use query::prefix_contains;
 
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use num_traits::Zero;
 use serde::{Deserialize, Serialize};
@@ -60,6 +60,171 @@ use crate::record::{
 /// `false` on an account or element `Allocate` is an absence and not a
 /// verdict.
 const NO_PUBLICATION_STATE: bool = false;
+
+/// A registered address as the slice's maps hold one: one allocation, which
+/// a clone of the key shares.
+///
+/// The node registry, the principal registry, the publication map and the
+/// position map are keyed by it. A path copy of an `im` map or set clones
+/// every entry of each node it copies, so a fold that enters one address
+/// would copy the tumbler of every key along its path were the keys held
+/// whole; held so, it copies a pointer apiece. The fold makes one for the
+/// address it enters and hands it to every map that takes the address — a
+/// document's entry in the publication map and in the position map are one
+/// allocation — and each map's decode makes one a key it reads. It compares,
+/// orders and looks up as the address it holds (`Arc`'s own `Ord`, and its
+/// `Borrow`, are the address's), so a map's order and every read by address
+/// are the address's own, and it is written as that address: the pointer
+/// never reaches a byte, and decides nothing.
+type Key = Arc<Address>;
+
+/// The written form of the maps keyed by [`Key`]: the bytes a map, or a set,
+/// of addresses writes, whatever form the slice holds an address in.
+///
+/// `im` writes a map as its entry count and then each key and value in
+/// order, and a set as its member count and then each member; an address is
+/// written as the tumbler it holds, in M1's one spelling
+/// (`skep_address::written`). The two doors here write exactly that off a
+/// shared key, lending the tumbler where the address's own `Serialize`
+/// would copy it first, and read it back one entry at a time through the
+/// address's own validating door, as M1's doors do (`skep_address::decode`):
+/// an entry is added as it is read and nothing is reserved from the count
+/// the bytes declare, so a count the body does not carry runs out of input
+/// and is refused.
+mod keyed {
+    use std::fmt;
+    use std::marker::PhantomData;
+    use std::sync::Arc;
+
+    use serde::de::{Deserialize, MapAccess, SeqAccess, Visitor};
+    use serde::ser::{Serialize, SerializeMap, SerializeSeq};
+    use serde::{Deserializer, Serializer};
+    use skep_address::{Address, Tumbler};
+
+    use super::Key;
+
+    /// A map of addresses to `V`, keyed by [`Key`].
+    pub(super) mod map {
+        use super::*;
+
+        /// Writes the map as its entry count, then each address and its
+        /// value in address order.
+        ///
+        /// # Errors
+        ///
+        /// Answers the serializer's own refusal of the count or of an entry.
+        pub(in super::super) fn serialize<V, S>(
+            entries: &im::OrdMap<Key, V>,
+            serializer: S,
+        ) -> Result<S::Ok, S::Error>
+        where
+            V: Serialize + Clone,
+            S: Serializer,
+        {
+            let mut written = serializer.serialize_map(Some(entries.len()))?;
+            for (address, value) in entries.iter() {
+                written.serialize_entry::<Tumbler, V>(address.tumbler(), value)?;
+            }
+            written.end()
+        }
+
+        /// Reads the map back, each address into one allocation of its own.
+        ///
+        /// A repeated address keeps the later value, as `im`'s
+        /// insert-in-order does.
+        ///
+        /// # Errors
+        ///
+        /// Returns `D::Error` where an address or a value does not decode,
+        /// including where the input runs out before the count its bytes
+        /// declare.
+        pub(in super::super) fn deserialize<'de, V, D>(
+            deserializer: D,
+        ) -> Result<im::OrdMap<Key, V>, D::Error>
+        where
+            V: Deserialize<'de> + Clone,
+            D: Deserializer<'de>,
+        {
+            struct Entries<V>(PhantomData<V>);
+
+            impl<'de, V: Deserialize<'de> + Clone> Visitor<'de> for Entries<V> {
+                type Value = im::OrdMap<Key, V>;
+
+                fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                    f.write_str("a map keyed by addresses")
+                }
+
+                fn visit_map<A: MapAccess<'de>>(
+                    self,
+                    mut entries: A,
+                ) -> Result<Self::Value, A::Error> {
+                    let mut map = im::OrdMap::new();
+                    while let Some((address, value)) = entries.next_entry::<Address, V>()? {
+                        map.insert(Arc::new(address), value);
+                    }
+                    Ok(map)
+                }
+            }
+
+            deserializer.deserialize_map(Entries(PhantomData))
+        }
+    }
+
+    /// A set of addresses, held as [`Key`]s.
+    pub(super) mod set {
+        use super::*;
+
+        /// Writes the set as its member count, then each address in order.
+        ///
+        /// # Errors
+        ///
+        /// Answers the serializer's own refusal of the count or of a member.
+        pub(in super::super) fn serialize<S: Serializer>(
+            members: &im::OrdSet<Key>,
+            serializer: S,
+        ) -> Result<S::Ok, S::Error> {
+            let mut written = serializer.serialize_seq(Some(members.len()))?;
+            for address in members.iter() {
+                written.serialize_element::<Tumbler>(address.tumbler())?;
+            }
+            written.end()
+        }
+
+        /// Reads the set back, each address into one allocation of its own;
+        /// an address named twice stands once.
+        ///
+        /// # Errors
+        ///
+        /// Returns `D::Error` where an address does not decode, including
+        /// where the input runs out before the count its bytes declare.
+        pub(in super::super) fn deserialize<'de, D: Deserializer<'de>>(
+            deserializer: D,
+        ) -> Result<im::OrdSet<Key>, D::Error> {
+            struct Members;
+
+            impl<'de> Visitor<'de> for Members {
+                type Value = im::OrdSet<Key>;
+
+                fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                    f.write_str("a set of addresses")
+                }
+
+                fn visit_seq<A: SeqAccess<'de>>(
+                    self,
+                    mut members: A,
+                ) -> Result<Self::Value, A::Error> {
+                    let mut set = im::OrdSet::new();
+                    while let Some(address) = members.next_element::<Address>()? {
+                        set.insert(Arc::new(address));
+                    }
+                    Ok(set)
+                }
+            }
+
+            deserializer.deserialize_seq(Members)
+        }
+    }
+}
 
 /// M3's slice of the engine's `WorldState`, reached via [`crate::HasM3::m3`].
 ///
@@ -97,15 +262,18 @@ const NO_PUBLICATION_STATE: bool = false;
 /// follow this one, so there the field it lacks would read the next slice's
 /// bytes, which the world's leading format stamp exists to prevent.
 ///
-/// Each of the five is decoded one entry at a time, through M1's doors
-/// (`skep_address::decode`; `frontiers` through the door M1's written form
-/// of a natural has for a map's values, its counts written in that form):
-/// nothing is reserved from the count a collection's bytes declare, so a
-/// count the body does not carry — a crafted file, or a skew reading
-/// another field's bytes as this length — runs out of input and is refused,
-/// where a reservation sized by it would panic or abort the process. The
-/// bytes each collection writes are `im`'s own, a count and then its
-/// entries in order.
+/// Each of the five is decoded one entry at a time: `frontiers` through the
+/// door M1's written form of a natural has for a map's values, its counts
+/// written in that form, and the four keyed by an address through this
+/// slice's own (`keyed`), which read as M1's doors do
+/// (`skep_address::decode`). Nothing is reserved from the count a
+/// collection's bytes declare, so a count the body does not carry — a
+/// crafted file, or a skew reading another field's bytes as this length —
+/// runs out of input and is refused, where a reservation sized by it would
+/// panic or abort the process. The bytes each collection writes are those
+/// `im` writes for it, a count and then its entries in order: the four
+/// hold each address behind a shared pointer (`Key`) and write it as the
+/// address it is.
 ///
 /// Equality is structural, and it is the meaning of the type: two slices are
 /// equal iff their three registries, the publication map and the position map
@@ -170,8 +338,8 @@ pub struct M3State {
     /// an invariant this field carries: [`M3State::apply_m3`] states which
     /// they are, why the record door does not carry them, and what a violation
     /// costs on each of the three.
-    #[serde(deserialize_with = "skep_address::decode::member_by_member")]
-    nodes: im::OrdSet<Address>,
+    #[serde(with = "keyed::set")]
+    nodes: im::OrdSet<Key>,
 
     /// The principal registry Π: ownership prefix ↦ opaque id.
     ///
@@ -231,8 +399,8 @@ pub struct M3State {
     /// private `omega` walk absorbs once, serving all four of its readers
     /// (the id, the seat, the whole entry, and the authorization predicate
     /// stated in terms of the id).
-    #[serde(deserialize_with = "skep_address::decode::entry_by_entry")]
-    principals: im::OrdMap<Address, PrincipalId>,
+    #[serde(with = "keyed::map")]
+    principals: im::OrdMap<Key, PrincipalId>,
 
     /// The publication map: the publication state of every registered document.
     ///
@@ -286,8 +454,8 @@ pub struct M3State {
     /// [`M3State::documents`], the walk the exception set's seed makes, yields
     /// them in address order. `nodes`, `principals` and `frontiers` pay that
     /// price for the same reason.
-    #[serde(deserialize_with = "skep_address::decode::entry_by_entry")]
-    publication: im::OrdMap<Address, bool>,
+    #[serde(with = "keyed::map")]
+    publication: im::OrdMap<Key, bool>,
 
     /// The position map: the commit position of every document, member and
     /// link minted.
@@ -296,17 +464,20 @@ pub struct M3State {
     /// address — a document (`create_new_document`, `fork`, a cross-owner
     /// `version`), a version member (an owned `version`'s mint and the publish
     /// shot's) or a link (every link deposit) — and valued by the position of
-    /// the commit that minted it: the `Seq` [`M3State::apply_m3`] is handed
-    /// for the `Allocate` that realizes the address, which M2 makes the
-    /// transaction's own coordinate (its marker's `last_seq`, the one the
-    /// acknowledgment, the change feed's row and a history read name — never
-    /// an interior position of a composite), written once, at that record,
-    /// and never moved (an address is never reused, so no later record names
-    /// it). A content element is not entered — a run of bytes is minted per
-    /// byte, and its position is the placement's — and neither is an account,
-    /// whose seat the principal registry already dates by nothing: the map
-    /// is for the addresses a reader asks the age of, which `doc_metadata`
-    /// and `read_link` answer from it (`at`).
+    /// the commit that minted it: the transaction's own coordinate (its
+    /// marker's `last_seq`, the one the acknowledgment, the change feed's row
+    /// and a history read name — never an interior position of a
+    /// composite), which is the `Seq` [`M3State::apply_m3`] is handed for
+    /// the `Allocate` that realizes the address at every replay, and live
+    /// where the record is its transaction's last; an entry a record wrote
+    /// ahead of others in its transaction is moved there as the transaction
+    /// is sealed ([`M3State::restamped`]). Written once, at that record,
+    /// and never moved past its commit (an address is never reused, so no
+    /// later record names it). A content element is not entered — a run of
+    /// bytes is minted per byte, and its position is the placement's — and
+    /// neither is an account, whose seat the principal registry already
+    /// dates by nothing: the map is for the addresses a reader asks the age
+    /// of, which `doc_metadata` and `read_link` answer from it (`at`).
     ///
     /// Authoritative working state like its four siblings — an ordinary
     /// serde field, restored from the checkpoint and advanced by replay,
@@ -323,11 +494,15 @@ pub struct M3State {
     /// re-serialized into every checkpoint — about 0.4 MB per 50,000 links
     /// beside the address keys the link slice already pays for every one of
     /// them; the `publication` map's one-entry-per-document charge, extended
-    /// to members and links. No cap, for the reason that map has none: the
-    /// count is the docuverse's. An `OrdMap` so the checkpoint's bytes are a
-    /// function of the contents, as every sibling is.
-    #[serde(deserialize_with = "skep_address::decode::entry_by_entry")]
-    minted_at: im::OrdMap<Address, Seq>,
+    /// to members and links. Held, the key is one allocation (`Key`), which
+    /// a document's entry shares with its entry in the publication map, so
+    /// the path a mint copies to enter one copies a pointer an entry and no
+    /// address; a link holds about three hundred bytes here, its address's
+    /// own block the most of it. No cap, for the reason that map has none:
+    /// the count is the docuverse's. An `OrdMap` so the checkpoint's bytes
+    /// are a function of the contents, as every sibling is.
+    #[serde(with = "keyed::map")]
+    minted_at: im::OrdMap<Key, Seq>,
 }
 
 // ---------------------------------------------------------------------------
@@ -555,11 +730,11 @@ impl M3State {
     ///
     /// [`GHOST_POSITIONS`]: crate::GHOST_POSITIONS
     pub fn genesis() -> M3State {
-        let root = bootstrap_root();
+        let root = Key::new(bootstrap_root().clone());
         let roots = M3State {
             frontiers: im::OrdMap::new(),
-            nodes: im::OrdSet::unit(root.clone()),
-            principals: im::OrdMap::unit(root.clone(), BOOTSTRAP_PRINCIPAL),
+            nodes: im::OrdSet::unit(Key::clone(&root)),
+            principals: im::OrdMap::unit(root, BOOTSTRAP_PRINCIPAL),
             publication: im::OrdMap::new(),
             minted_at: im::OrdMap::new(),
         };
@@ -807,26 +982,35 @@ impl M3State {
                 // for a registered document contiguous: this `contains_key`
                 // test holds the bit there. A slot's record always passes it,
                 // the once rule above having refused the other case.
-                if addr.level() == Level::Document && !s.publication.contains_key(addr) {
-                    s.publication.insert(addr.clone(), *published);
-                }
+                let bit = addr.level() == Level::Document && !s.publication.contains_key(addr);
                 // The position map (the `minted_at` field's card): a document
                 // or a version member — Document-tier — and a link element;
                 // written once, at the record that mints the address, on
-                // every build, as the bit above is.
-                if (addr.level() == Level::Document || is_link_slot(addr))
-                    && !s.minted_at.contains_key(addr)
-                {
-                    s.minted_at.insert(addr.clone(), at);
+                // every build, as the bit is.
+                let position = keeps_a_position(addr) && !s.minted_at.contains_key(addr);
+                // One allocation for the address, whichever of the two maps
+                // take it: a document's two entries share it.
+                if bit || position {
+                    let key = Key::new(addr.clone());
+                    if bit {
+                        s.publication.insert(Key::clone(&key), *published);
+                    }
+                    if position {
+                        s.minted_at.insert(key, at);
+                    }
                 }
             }
             M3Rec::RegisterNode { addr } => {
-                s.nodes.insert(addr.clone());
+                // A node registered twice stands once, and its first key
+                // stands: no allocation is made for one already held.
+                if !s.nodes.contains(addr) {
+                    s.nodes.insert(Key::new(addr.clone()));
+                }
             }
             M3Rec::RegisterPrincipal(Principal { prefix, id }) => {
                 // Written once (O12/O13): the first seat stands.
                 if !s.principals.contains_key(prefix) {
-                    s.principals.insert(prefix.clone(), *id);
+                    s.principals.insert(Key::new(prefix.clone()), *id);
                 }
             }
             M3Rec::AllocateRange(RangeAllocation { first, count }) => {
@@ -850,6 +1034,15 @@ impl M3State {
     }
 }
 
+/// Returns whether the position map enters `addr`: a document or a version
+/// member — Document-tier — or a link element.
+///
+/// It is the one test the fold writes an entry by and the seal moves one by
+/// ([`M3State::restamped`]), so the two name the same addresses.
+fn keeps_a_position(addr: &Address) -> bool {
+    addr.level() == Level::Document || is_link_slot(addr)
+}
+
 /// Returns whether `e` is an element of a link chain: `d·0·2·n`.
 ///
 /// It is the position map's test for the one element family it enters —
@@ -860,6 +1053,45 @@ fn is_link_slot(e: &Address) -> bool {
 }
 
 impl M3State {
+    /// Returns the slice with the position of every address `records`
+    /// minted moved to `at`: the slice a transaction of more than one record
+    /// installs.
+    ///
+    /// `self` is `base` with a transaction's records folded in, each at the
+    /// position it takes in the journal — its own for the transaction's
+    /// last record and a provisional one for every record before it — and
+    /// `records` those of them that are M3's, in order. The answer is the
+    /// slice those records fold to from `base` each at `at`, the
+    /// transaction's own coordinate (M2's `WorldState::sealed`): every
+    /// entry the position map gained from them stands at `at`, and nothing
+    /// else of the slice moves, the fold reading a position nowhere. An
+    /// entry gained is one `base` does not hold: the fold writes an entry
+    /// once, at the record that mints the address, so an address `base`
+    /// holds kept its entry through every record here.
+    ///
+    /// Two lookups a minted document, member or link, one in `base`'s map
+    /// and one in this one's; no record is folded again, and no node of the
+    /// map is copied that the transaction's own folds did not make.
+    #[must_use = "restamped returns the slice; it does not modify a receiver the caller keeps"]
+    pub fn restamped<'r>(
+        mut self,
+        base: &M3State,
+        records: impl IntoIterator<Item = &'r M3Rec>,
+        at: Seq,
+    ) -> M3State {
+        for record in records {
+            let M3Rec::Allocate(Allocation { addr, .. }) = record else {
+                continue;
+            };
+            if keeps_a_position(addr) && !base.minted_at.contains_key(addr) {
+                if let Some(minted) = self.minted_at.get_mut(addr) {
+                    *minted = at;
+                }
+            }
+        }
+        self
+    }
+
     /// Returns the position the record that minted `a` committed at.
     ///
     /// It is the position map's entry (the `minted_at` field's card): `Some`
@@ -874,6 +1106,32 @@ impl M3State {
     /// (`doc_metadata`'s and `read_link`'s `at`, `time`, `time_from`).
     pub fn minted_at(&self, a: &Address) -> Option<Seq> {
         self.minted_at.get(a).copied()
+    }
+}
+
+impl M3State {
+    /// TEST SEAM: lends `visit` every address the slice's four address-keyed
+    /// collections hold, each where it stands, with the collection's name.
+    ///
+    /// A suite counts them, and tells one allocation from two by where a
+    /// lent address stands: a document's entry in the publication map and in
+    /// the position map are one where the fold entered them, and two in a
+    /// slice read back from its bytes. Read-only: nothing is added.
+    #[cfg(feature = "test-hooks")]
+    #[doc(hidden)]
+    pub fn each_held_address(&self, visit: &mut dyn FnMut(&'static str, &Address)) {
+        for address in self.nodes.iter() {
+            visit("nodes", address);
+        }
+        for address in self.principals.keys() {
+            visit("principals", address);
+        }
+        for address in self.publication.keys() {
+            visit("publication", address);
+        }
+        for address in self.minted_at.keys() {
+            visit("minted_at", address);
+        }
     }
 }
 

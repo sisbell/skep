@@ -10,8 +10,8 @@
 //! M6/M8/M9/M10 contribute no slice and no record variant, so nothing of
 //! theirs appears here but one role impl, M10's `PublicationWorld` seam.
 
-// The identity slice's seat: the fold hook, the slice-less resolution at
-// load, the trailing field's reading, and the fold's seam over this world.
+// The identity slice's seat: the fold hook and the fold's seam over this
+// world.
 mod identity;
 
 use std::fmt;
@@ -48,12 +48,12 @@ use crate::publication::{self, Drafts};
 /// value comparison, before any slice's bytes are read as another's. Which
 /// bases reach that word at all, and what count 1 names for the rest, is
 /// `FormatStamp`'s card. A body past that word that this build's layout does
-/// not read is refused naming the store slice its decode stopped in and the
-/// format (`slice`). The three skip-serialized fields —
-/// `identity_resolved`, `drafts` and `grants` — sit outside the surface: none
-/// occupies a byte. The identity slice is the last serialized field, and that
-/// is load-bearing too: a body written without it ends where it would begin,
-/// which `identity::slice_or_absent` reads as `None`.
+/// not read is refused naming the slice its decode stopped in and the format
+/// (`slice`). The two skip-serialized fields — `drafts` and `grants` — sit
+/// outside the surface: neither occupies a byte. The identity slice is the
+/// last serialized field and is read through the door the four store slices
+/// are: a body that ends before it, or whose bytes there do not decode, is
+/// refused naming it, and no body decodes to a world without its table.
 ///
 /// **Canonical bytes.** This type's serialization *is* the checkpoint body
 /// M2 hashes into its header (`body_hash`, which a published head names), so
@@ -163,30 +163,18 @@ pub struct World {
     /// order the deposits committed in, and the journal is the one record of
     /// that order. Authoritative in the checkpoint sense — serialized, last
     /// of the serialized fields, and never rebuilt from the deposits (no
-    /// order to rebuild by) — though derived in the fold's: `None` is a
-    /// checkpoint body written without the slice (by a build that writes
-    /// none), or one whose slice does not decode or encodes `None`, the one
-    /// case the load resolves or refuses (AUTH-2.83, AUTH-2.84) in
-    /// [`WorldState::rebuild_derived`], so every loaded World carries `Some`
-    /// (the post-load invariant, AUTH-2.81) and
-    /// [`skep_identity::HasIdentity`] reads it through an `expect` that
-    /// cannot fire. The field's serde form is AUTH-1.40's compatibility
-    /// surface, which freezes with the first checkpoint a served board
-    /// writes; how a body that ends before this field reads is
-    /// `identity::slice_or_absent`'s, stated there.
-    #[serde(default, deserialize_with = "identity::slice_or_absent")]
-    pub(crate) identity: Option<IdentityState>,
-    /// Whether the slice above was resolved at load rather than carried.
-    ///
-    /// Resolved is AUTH-2.83's case: a body without it, over a link slice
-    /// holding no credential deposit, resolves to the empty table. It is a
-    /// fact about the load, recorded by [`WorldState::rebuild_derived`] and
-    /// carried as it is through every commit after it, read once at
-    /// [`crate::Engine::open`] for the startup warning AUTH-2.86 owes the
-    /// operator. Derived and skipped: it occupies no byte of the checkpoint,
-    /// and a decoded world holds it `false` until the rebuild says otherwise.
-    #[serde(skip)]
-    pub(crate) identity_resolved: bool,
+    /// order to rebuild by) — though derived in the fold's. Every world
+    /// carries it: genesis holds the fold's own genesis table, and a
+    /// checkpoint body holds the table's bytes as its last, read through the
+    /// door every slice is read through (`slice`) — so a body that ends
+    /// before them, or whose bytes there do not decode, is refused naming
+    /// this slice and its base passed over, as for any slice, and
+    /// [`skep_identity::HasIdentity`] reads a field that is always there.
+    /// The field's serde form is AUTH-1.40's compatibility surface, which
+    /// freezes with the first checkpoint a served board writes: the table's
+    /// own bytes, nothing ahead of them.
+    #[serde(deserialize_with = "identity_slice")]
+    pub(crate) identity: IdentityState,
     /// The exception set (PUB-7.5): derived, never checkpointed.
     ///
     /// It is seeded by [`WorldState::rebuild_derived`] and folded by
@@ -243,7 +231,7 @@ impl fmt::Debug for World {
 /// bytes whole fails below that level: M4's map and M5's slice, each message
 /// naming this card's debt, and the identity slice's encodings (AUTH-1.40).
 ///
-/// `1` names seventeen layouts, each the one before it with one change: the
+/// `1` names eighteen layouts, each the one before it with one change: the
 /// first carries M3's publication bit; the second appends M5's birth memo to
 /// its slice, and the third the shot terms after it; the fourth appends the
 /// identity slice after M7's (AUTH-2.79); the fifth holds each of M4's
@@ -286,14 +274,26 @@ impl fmt::Debug for World {
 /// wrote a tumbler as an eight-byte count of its components and each
 /// natural as an eight-byte count of 32-bit digits and its digits. The
 /// widths M2's codec lays — a collection's count, a tag, a position, a
-/// place's three words — stand as they were.
+/// place's three words — stand as they were. The eighteenth writes the
+/// identity slice as the table's own bytes, where the seventeenth wrote one
+/// byte ahead of them: the tag of an option, always the one that says a
+/// value follows, which a build that read a body without the slice as a
+/// world without its table wrote for the table it carried.
 ///
 /// No base any build wrote in the first reaches this word through a header
 /// this build loads: every one carries an M2 stamp older than this build's,
 /// which M2 refuses at load by name, with the no-migration remedy (PUB-1.2).
-/// A body in a later layout but the seventeenth, under a current header,
+/// A body in a later layout but the eighteenth, under a current header,
 /// does reach the decoder and is not refused at this word, and each change
-/// it predates meets it further in. One written before the seventeenth
+/// it predates meets it further in. One written before the eighteenth
+/// meets the change at the identity slice's first count, the count of its
+/// keyed accounts: the tag and the count's first seven bytes are read as a
+/// count, one at the least, and the count's last byte — zero, short of 2^56
+/// accounts — as the first account's address, a tumbler of no component,
+/// which no tumbler is
+/// (`a_base_written_before_the_identity_slice_lost_its_tag_fails_to_decode`
+/// holds it on a table that holds no account and on one that holds some).
+/// One written before the seventeenth as well
 /// meets the spelling at the first tumbler the namespace slice holds, the
 /// anchor of its first frontier: the eight-byte count that tumbler opened
 /// with is read as a count of one byte, and the zero bytes after it as that
@@ -307,7 +307,8 @@ impl fmt::Debug for World {
 /// count of components is read off the node's kind, a leaf of places'
 /// zero: no component, which no tumbler has — and one whose slice holds no
 /// list is read whole, a count late, the slice's last count taken off M7's
-/// first bytes and M7's own off the identity slice's
+/// first bytes and M7's own off the identity slice's, which is left a byte
+/// where its count would stand and refused
 /// (`a_base_written_before_the_origins_fails_to_decode` holds it
 /// on a slice that holds a list and on one that holds none). One written
 /// before the fifteenth as well meets the origins where its arrangement
@@ -344,13 +345,11 @@ impl fmt::Debug for World {
 /// where its journal still reaches it, replaying its per-byte frames into
 /// one-byte values the readers serve as they serve any value.
 ///
-/// A body that ends where the identity slice would begin reads as
-/// `identity: None` (`World`'s field states the reading), and is resolved or
-/// refused at load by AUTH-2.83's rule rather than defaulted into a table —
-/// the one layout change this count names whose old bodies the spec gives a
-/// reading, though a slice-less body from any build meets the content and
-/// arrangement changes first. So the count names layouts beside the current
-/// one whose bodies reach the decoder: the cost the no-stamp ruling accepts.
+/// A body that ends where the identity slice would begin is refused there
+/// as a body cut short in any slice is, naming the identity slice: no
+/// layout this count names is read as a world without its table. So the
+/// count names layouts beside the current one whose bodies reach the
+/// decoder: the cost the no-stamp ruling accepts.
 /// A body in the first layout under a current header — which only hand-built
 /// bytes produce — still fails to decode, and not by chance:
 /// `a_base_written_before_the_birth_memo_fails_to_decode` states why, in the
@@ -399,10 +398,11 @@ impl<'de> Deserialize<'de> for FormatStamp {
     }
 }
 
-/// Decodes one store slice of a checkpoint body, naming it in a refusal.
+/// Decodes one slice of a checkpoint body, naming it in a refusal.
 ///
-/// Each of [`World`]'s four store slices decodes through it, past the format
-/// word, so the body it reads carries this build's stamp — and M2 hands over
+/// Each of [`World`]'s five slices decodes through it — the four stores' and
+/// the identity slice — past the format word, so the body it reads carries
+/// this build's stamp — and M2 hands over
 /// only bytes that passed their header's checksum and hash. A slice that does
 /// not decode is therefore no damage: a build with another layout of this
 /// format wrote the body, an older one most often, as the no-stamp ruling
@@ -466,6 +466,18 @@ fn arrangement_slice<'de, D: Deserializer<'de>>(deserializer: D) -> Result<M5Sta
 /// [`slice`]'s refusal, naming `links`.
 fn links_slice<'de, D: Deserializer<'de>>(deserializer: D) -> Result<LinkState, D::Error> {
     slice("links", deserializer)
+}
+
+/// Decodes the identity slice through [`slice()`].
+///
+/// The last of a body's bytes: one that ends before them is refused here as
+/// a slice cut short is, the decoder's words saying the input ran out.
+///
+/// # Errors
+///
+/// [`slice()`]'s refusal, naming `identity`.
+fn identity_slice<'de, D: Deserializer<'de>>(deserializer: D) -> Result<IdentityState, D::Error> {
+    slice("identity", deserializer)
 }
 
 /// The one central record enum: one variant per store record type.
@@ -549,11 +561,15 @@ impl WorldState for World {
     /// It dispatches each variant into its store's own pure/total/deterministic
     /// fold, replacing that store's slice and the engine state that rides its
     /// arm (below; contract §The engine crate assembles). No semantics here —
-    /// the folds own every decision. `at`, the record's own journal position
-    /// (DOCTRINE D1: a position is a fold input), goes to the one store that
-    /// keeps one — M3, whose position map dates every document, member and
-    /// link an `Allocate` mints — and to no other: M4, M5 and M7 keep no
-    /// position, so their arms do not read it.
+    /// the folds own every decision. `at`, the position of the commit the
+    /// record belongs to (DOCTRINE D1: a position is a fold input), goes to
+    /// the two stores that keep one — M3, whose position map dates every
+    /// document, member and link an `Allocate` mints, and M5, whose
+    /// arranged-at map dates each document's last change of arrangement and
+    /// whose base records stamp the marker they carry — and to no other: M4
+    /// and M7 keep no position, so their arms do not read it, and neither
+    /// does either index that rides an arm. [`WorldState::sealed`] rests on
+    /// exactly that list.
     ///
     /// Two derived indexes ride these arms, one apiece, each on the arm whose
     /// records can move it (PUB-7.7's fold half). The exception set rides the
@@ -651,6 +667,60 @@ impl WorldState for World {
         }
     }
 
+    /// Returns the staged world of a transaction of more than one record at
+    /// the transaction's own position: M2's seal, answered without folding
+    /// any record a second time.
+    ///
+    /// `self` was folded record by record at each record's own place in the
+    /// journal; what M2 installs is the world those records fold to from
+    /// `base` each at `at`. The two differ in the positions the folds kept
+    /// and in nothing else, by three facts about [`WorldState::apply`]'s
+    /// arms. Two slices keep a position: M3's position map, and M5's
+    /// arranged-at map with the markers its base records stamp. No fold
+    /// reads one: M3's asks only whether an address has an entry, M5's
+    /// copies a draft's stamps and compares none, and the Links arm's grant
+    /// and identity folds read M3's owners and seats, the exception set and
+    /// M4's values. And no arm branches on `at`. So the world sealed is
+    /// `self` with those positions moved — each slice's own to move
+    /// (`M3State::restamped`, `M5State::restamped`), over the records that
+    /// are its own — and the content slice, the links slice, the identity
+    /// slice and both derived indexes as the pushes left them. A slice that
+    /// starts keeping a position, or a fold that starts reading one, joins
+    /// this method or returns the transaction to M2's default, which folds
+    /// every record again;
+    /// `a_transaction_of_many_records_installs_the_world_a_replay_from_genesis_derives`
+    /// holds the two equal over every record kind.
+    ///
+    /// The world is destructured rather than updated, as the rebuild below
+    /// does it, so a field added to [`World`] cannot be sealed unanswered.
+    ///
+    /// **Cost.** One pass over the transaction's records, and per record
+    /// that kept a position the lookups its slice's method states: no world
+    /// is cloned, no record folded, and no node of a map copied that the
+    /// transaction's own folds did not make.
+    fn sealed(self, base: &World, records: &[Record], at: Seq) -> World {
+        let World { format, namespace, content, arrangement, links, identity, drafts, grants } =
+            self;
+        let minted = records.iter().filter_map(|record| match record {
+            Record::Namespace(minted) => Some(minted),
+            _ => None,
+        });
+        let arranged = records.iter().filter_map(|record| match record {
+            Record::Arrangement(arranged) => Some(arranged),
+            _ => None,
+        });
+        World {
+            format,
+            namespace: namespace.restamped(&base.namespace, minted, at),
+            content,
+            arrangement: arrangement.restamped(arranged, at),
+            links,
+            identity,
+            drafts,
+            grants,
+        }
+    }
+
     /// Rebuilds the derived state at load: the one statement of the order.
     ///
     /// It is the recovery order — the one place the cross-store rebuild
@@ -703,54 +773,38 @@ impl WorldState for World {
     /// identity rebuild has restored verbatim, so it has no edge beyond
     /// coming after M3.
     ///
-    /// Then the identity slice's resolution (AUTH-2.83), last and after M7's
-    /// rebuild — `identity::resolve`, which reads the rebuilt link slice and
-    /// nothing else: a body that carried the slice keeps it; a body that did
-    /// not, over a link slice holding no credential deposit, resolves to the
-    /// empty table (the fold over no credential deposit *is* the genesis
-    /// table, so nothing is guessed); and one holding any such deposit is
-    /// refused (below). The order is a correctness pin too: the candidates
-    /// come from `match_links`, which answers off M7's skip-serialized
-    /// coverage index, empty until `links.rebuild_derived()` has run — over
-    /// unrebuilt links the resolution finds no credential deposit and
-    /// resolves a slice-less body that holds some to the empty table, and
-    /// `the_load_steps_back_from_a_slice_less_checkpoint_and_replays_the_true_table`
-    /// fails when that edge is crossed.
+    /// The identity slice takes no part in the order: it is authoritative,
+    /// carried by the body as the store slices are and refused with it at
+    /// the decode where its bytes do not read (`slice`), so nothing of it is
+    /// left for a rebuild to seed or to find missing.
     ///
-    /// **Cost.** It is the two seeds', each stated at its own, and the
-    /// identity slice's resolution where a body carried no slice:
+    /// **Cost.** It is the two seeds', each stated at its own:
     /// `publication::seed` walks M3's documents and pays, per draft, one owner
     /// lookup — `M3State::account_seat`, one point lookup in the principal
-    /// registry, never ω's walk of the whole of it — `grants::seed` pays one
-    /// per grant-typed link homed in a published document, and
-    /// `identity::resolve` asks the link slice's coverage index once per
-    /// credential type and reads each candidate's type slot until one is
-    /// recognized. So beside the two store rebuilds, which are M5's and M7's
-    /// to state (M3's slice takes none), this recovery is linear in the
-    /// documents, the grant-typed links and those candidates, up to the
-    /// logarithm of each lookup, and every factor is the store's size rather
-    /// than a caller's. A walk of Π per draft or link would make it a product
-    /// of two such sizes, each grown by one committed write, which whatever
-    /// serves historical reads would pay per reconstruction it admits that
-    /// reads its base from disk or genesis — one that stands on a base M2
-    /// holds runs no rebuild. This is what M2's `Kernel::world_at` means
-    /// where its own cost names this method and does not size it — so a
-    /// caller reading that figure for a historical reconstruction reads this
-    /// one for the rest of it.
+    /// registry, never ω's walk of the whole of it — and `grants::seed` pays
+    /// one per grant-typed link homed in a published document. So beside the
+    /// two store rebuilds, which are M5's and M7's to state (M3's slice takes
+    /// none), this recovery is linear in the documents and the grant-typed
+    /// links, up to the logarithm of each lookup, and every factor is the
+    /// store's size rather than a caller's. A walk of Π per draft or link
+    /// would make it a product of two such sizes, each grown by one
+    /// committed write, which whatever serves historical reads would pay per
+    /// reconstruction it admits that reads its base from disk or genesis —
+    /// one that stands on a base M2 holds runs no rebuild. This is what M2's
+    /// `Kernel::world_at` means where its own cost names this method and
+    /// does not size it — so a caller reading that figure for a historical
+    /// reconstruction reads this one for the rest of it.
     ///
     /// # Errors
     ///
-    /// Fallible by M2's trait on the identity arm (the AUTH spec's seam
-    /// delta, AUTH-2.85): a body that carried no slice, over a link slice
-    /// holding any credential deposit, is refused — the one `Err` this method
-    /// answers, M2's own `RebuildError`, which makes the base not a start
-    /// point (AUTH-2.84) and hands M2's fallback chain its turn, at
-    /// `Kernel::open` and at every `Kernel::world_at` that reads its base
-    /// from disk alike.
+    /// None. M2's trait gives the method a refusal for a base it cannot seed
+    /// from, and no arm here answers one: every slice a decoded world holds
+    /// decoded, the identity slice among them, so a base that lacks one was
+    /// refused before this ran. It answers `Ok` always.
     ///
     /// # Panics
     ///
-    /// Panics, fail-stop, on every other arm: the store rebuilds composed here
+    /// Panics, fail-stop, on every arm: the store rebuilds composed here
     /// run over state that was just deserialized, and M7's asserts what it
     /// needs of it — that every stored link key is T4-valid and element-level,
     /// and that every slot its fold classifies is level-uniform — as the seed
@@ -771,7 +825,6 @@ impl WorldState for World {
             arrangement,
             links,
             identity,
-            identity_resolved: _,
             drafts: _,
             grants: _,
         } = self;
@@ -787,19 +840,9 @@ impl WorldState for World {
         // admitted only when its home is a published document).
         let drafts = publication::seed(&namespace);
         let grants = grants::seed(&namespace, &links, &drafts);
-        // Last, the identity slice: carried, resolved, or refused (AUTH-2.83).
-        let (identity, identity_resolved) = identity::resolve(identity, &links)?;
-        Ok(World {
-            format,
-            namespace,
-            content,
-            arrangement,
-            links,
-            identity: Some(identity),
-            identity_resolved,
-            drafts,
-            grants,
-        })
+        // The identity slice is carried as it was decoded: authoritative,
+        // and no part of the rebuild.
+        Ok(World { format, namespace, content, arrangement, links, identity, drafts, grants })
     }
 }
 

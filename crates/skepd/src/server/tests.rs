@@ -467,7 +467,6 @@ fn the_opens_two_lines_carry_the_directory_the_base_the_replay_and_the_duration_
         began: false,
         runs_passed_over: 0,
         first_run_passed_over: None,
-        identity_resolved_empty: false,
     };
     assert_eq!(
         RecoveredLine::of(Some(&account), Seq(2057), 5).to_string(),
@@ -524,7 +523,6 @@ fn the_opens_beginning_and_its_tail_cut_say_what_the_open_found_in_their_words()
         began: false,
         runs_passed_over: 0,
         first_run_passed_over: None,
-        identity_resolved_empty: false,
     };
     assert_eq!(
         BeganUnderCreateLine.to_string(),
@@ -1562,20 +1560,19 @@ fn a_connecting_subscriber_is_told_the_announced_position_not_the_head() {
     server.shutdown();
 }
 
-/// AUTH-2.86's two startup warnings, rendered from the open's report
+/// AUTH-2.86's startup warning, rendered from the open's report
 /// ([`recovery_warnings`]): nothing for an in-memory engine or a start point
-/// that carried its slice with nothing skipped; one line per SKIPPED
-/// checkpoint, naming it by name, why, and the start point the world was
-/// resolved from — genesis, or the checkpoint that stood in; and one line
-/// where the start point carried no identity slice and RESOLVED EMPTY,
-/// naming that checkpoint and the empty resolution. And after them, one line
-/// where the open's scan PASSED OVER corrupt runs below its start point,
-/// naming the start point, how many, and the kernel's account of the first.
-/// The daemon writes each through the operator stream at open, which no test
-/// can read back, so the rendering is pinned here against the report the
-/// daemon renders it from.
+/// that loaded with nothing skipped; one line per SKIPPED checkpoint, naming
+/// it by name, why — a checkpoint whose identity slice does not decode said
+/// in the decode's own words, as any slice's is — and the start point the
+/// world was resolved from: genesis, or the checkpoint that stood in. And
+/// after them, one line where the open's scan PASSED OVER corrupt runs below
+/// its start point, naming the start point, how many, and the kernel's
+/// account of the first. The daemon writes each through the operator stream
+/// at open, which no test can read back, so the rendering is pinned here
+/// against the report the daemon renders it from.
 #[test]
-fn the_recovery_warnings_name_the_skipped_checkpoint_the_start_point_and_the_empty_resolution() {
+fn the_recovery_warnings_name_the_skipped_checkpoint_and_the_start_point() {
     use skep_engine::{Recovery, SkippedBase};
 
     assert!(recovery_warnings(None).is_empty(), "in memory, nothing to say");
@@ -1591,7 +1588,6 @@ fn the_recovery_warnings_name_the_skipped_checkpoint_the_start_point_and_the_emp
         began: false,
         runs_passed_over: 0,
         first_run_passed_over: None,
-        identity_resolved_empty: false,
     };
     assert!(recovery_warnings(Some(&carried)).is_empty(), "a carried start point: nothing to say");
 
@@ -1599,7 +1595,7 @@ fn the_recovery_warnings_name_the_skipped_checkpoint_the_start_point_and_the_emp
         start_point: Seq(0),
         skipped: vec![SkippedBase {
             seq: Seq(2048),
-            why: "the `identity` slice could not be resolved from this checkpoint".into(),
+            why: "its identity slice does not decode under this build's layout".into(),
         }],
         replayed: 2048,
         tail_cut: 0,
@@ -1610,11 +1606,10 @@ fn the_recovery_warnings_name_the_skipped_checkpoint_the_start_point_and_the_emp
         began: false,
         runs_passed_over: 0,
         first_run_passed_over: None,
-        identity_resolved_empty: false,
     };
     let lines = recovery_warnings(Some(&stepped_back));
     assert_eq!(lines.len(), 1, "{lines:?}");
-    for needle in ["checkpoint.2048", "SKIPPED", "`identity` slice", "resolved from genesis"] {
+    for needle in ["checkpoint.2048", "SKIPPED", "its identity slice does not decode", "resolved from genesis"] {
         assert!(lines[0].contains(needle), "{needle:?} missing from {:?}", lines[0]);
     }
 
@@ -1623,7 +1618,7 @@ fn the_recovery_warnings_name_the_skipped_checkpoint_the_start_point_and_the_emp
         skipped: vec![
             SkippedBase {
                 seq: Seq(3072),
-                why: "the `identity` slice could not be resolved".into(),
+                why: "its identity slice does not decode under this build's layout".into(),
             },
             SkippedBase {
                 seq: Seq(2048),
@@ -1639,7 +1634,6 @@ fn the_recovery_warnings_name_the_skipped_checkpoint_the_start_point_and_the_emp
         began: false,
         runs_passed_over: 0,
         first_run_passed_over: None,
-        identity_resolved_empty: false,
     };
     let lines = recovery_warnings(Some(&two_skipped_one_stood));
     assert_eq!(lines.len(), 2, "{lines:?}");
@@ -1654,31 +1648,9 @@ fn the_recovery_warnings_name_the_skipped_checkpoint_the_start_point_and_the_emp
         lines[1]
     );
 
-    let resolved_empty = Recovery {
-        start_point: Seq(1024),
-        skipped: vec![],
-        replayed: 0,
-        tail_cut: 0,
-        tail_cut_intact: 0,
-        tail_cut_from: None,
-        tail_cut_kept: vec![],
-        tail_cut_claimed: None,
-        began: false,
-        runs_passed_over: 0,
-        first_run_passed_over: None,
-        identity_resolved_empty: true,
-    };
-    let lines = recovery_warnings(Some(&resolved_empty));
-    assert_eq!(lines.len(), 1, "{lines:?}");
-    for needle in
-        ["checkpoint.1024", "no identity slice", "RESOLVED EMPTY", "wrote no identity slice"]
-    {
-        assert!(lines[0].contains(needle), "{needle:?} missing from {:?}", lines[0]);
-    }
-
     // The runs the open's scan PASSED OVER below its start point: one line,
-    // after the AUTH warnings, naming the start point and carrying the
-    // kernel's account of the first — one run, and several.
+    // after the skipped checkpoints', naming the start point and carrying
+    // the kernel's account of the first — one run, and several.
     let account = "corrupt run in seg-1.wal from byte 0 to byte 64, holding no position above \
                    position 3: a history read from a base below position 3, or an open that falls \
                    back to one, meets it and refuses; the act";
@@ -1697,7 +1669,6 @@ fn the_recovery_warnings_name_the_skipped_checkpoint_the_start_point_and_the_emp
         began: false,
         runs_passed_over: runs,
         first_run_passed_over: Some(account.to_string()),
-        identity_resolved_empty: false,
     };
     let lines = recovery_warnings(Some(&passed_over(1)));
     assert_eq!(lines.len(), 2, "{lines:?}");
@@ -2150,7 +2121,7 @@ fn the_checkpoint_threads_lines_go_through_the_classed_door() {
     let start =
         source.find("// ── the checkpoint thread's work").expect("the section's marker");
     let end = source[start..]
-        .find("/// AUTH-2.86's two startup warnings")
+        .find("/// AUTH-2.86's startup warning")
         .expect("the section's end")
         + start;
     let section = &source[start..end];

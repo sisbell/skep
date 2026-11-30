@@ -240,14 +240,14 @@ fn unmatched<T: Eq + Hash>(a: &[T], b: &[T]) -> Vec<(Range<usize>, Range<usize>)
     if a.len().saturating_mul(b.len()) > MAX_MATCH_PRODUCT {
         return vec![(0..a.len(), 0..b.len())];
     }
-    let (mut runs, mut i, mut j) = (Vec::new(), 0, 0);
+    let (mut ispans, mut i, mut j) = (Vec::new(), 0, 0);
     for (in_a, in_b, size) in matching_blocks(a, b).into_iter().chain([(a.len(), b.len(), 0)]) {
         if i < in_a || j < in_b {
-            runs.push((i..in_a, j..in_b));
+            ispans.push((i..in_a, j..in_b));
         }
         (i, j) = (in_a + size, in_b + size);
     }
-    runs
+    ispans
 }
 
 /// Returns the blocks `a` and `b` share, ascending.

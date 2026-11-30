@@ -54,7 +54,7 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   `publish_cost` answers whole to a client that asks first, and which the
   codec parses a `publish`'s members for under either name; `publication_base`, off the same
   snapshot, which sets on a publication whose `links` name an original the
-  runs its base member arranges over its positions 1..`base_extent`, the
+  ispans its base member arranges over its positions 1..`base_extent`, the
   words (3) leaves out of what a successor must cover; `registry_admission` and
   `genesis_seeding_check`; `upload_admission` (`UploadRefusal`, `token`);
   the two classifiers `deposits_credential_link` and

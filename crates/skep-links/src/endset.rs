@@ -9,10 +9,13 @@
 //! in one shared block of exactly their length — the block's two counts and
 //! the elements, no room kept for more — and an endset of no span holds no
 //! block at all. A clone of either shares the block and copies nothing,
-//! which is what lets the store's map copy the path to a deposit without
-//! copying the links beside it, and lets every link of one type hold one
-//! type endset. Each is written as the sequence it is, its length and then
-//! its elements (`sequence`): a shared block never reaches a byte.
+//! which is what lets the store fold a record's link without copying an
+//! endset of it — a type endset is held once for every link of its value,
+//! and an end the store holds whole is the endset the deposit carried.
+//! Each is written as the sequence it is, its length and then its elements
+//! (`sequence`): a shared block never reaches a byte. The store's map holds
+//! a link in a form of its own (`state/stored.rs`), which reads back as
+//! these carriers and writes their bytes.
 
 use std::fmt;
 use std::sync::Arc;
@@ -219,8 +222,8 @@ impl Endset {
     /// precondition, and the test a caller applies to an endset of its own
     /// making. Implied by [`Endset::is_address_denoting`] (a unit-depth span
     /// is its own start's subtree, so start and width share a length) and
-    /// strictly weaker than it: a content endset of M5 `Run::iextent`s passes
-    /// this, fails that wherever a run is wider than one position, and is a
+    /// strictly weaker than it: a content endset of M5 `Ispan::iextent`s passes
+    /// this, fails that wherever an ispan is wider than one position, and is a
     /// legal `coverage_class` input.
     pub fn is_level_uniform(&self) -> bool {
         self.spans().all(Span::is_level_uniform)
@@ -255,8 +258,8 @@ impl Endset {
     /// Returns whether `self` and `other` hold one block: the same spans in
     /// the same storage, never merely equal ones.
     ///
-    /// Crate-internal: the store's fold asks it, to leave a link whose type
-    /// slot already is the held copy as it stands.
+    /// Crate-internal: the store's rebuild asks it, to leave a link whose
+    /// stored slots already are the ones it comes to as they stand.
     pub(crate) fn same_block(&self, other: &Endset) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
@@ -418,9 +421,8 @@ fn is_unit_depth(s: &Span) -> bool {
 /// identity is the store address (L11b).
 ///
 /// The slots stand in one shared block of exactly the link's arity, so a
-/// `Clone` shares it and copies no endset: the store's map clones the links
-/// of every node a deposit's path copies, and each such clone is a count
-/// moved, never a block asked for.
+/// `Clone` shares it and copies no endset: a link handed on — a record
+/// folded, an answer kept — is a count moved, never a block asked for.
 ///
 /// Serde: a **symmetric shadow pair** — the derived `Serialize` emits the one
 /// named `slots` field, as the sequence it is, and `Deserialize` reads that
@@ -531,37 +533,6 @@ impl Link {
     /// Returns `e₃` (`TYPE` = 3).
     pub fn type_slot(&self) -> &Endset {
         &self.slots[2]
-    }
-
-    /// Makes the type slot hold `held`'s block in place of its own.
-    ///
-    /// Crate-internal: the store's fold calls it with the one copy it holds
-    /// of this link's type endset, so every link of one type endset shares
-    /// one block of spans. The value does not move — `held` equals the slot
-    /// it replaces, span for span. A link that alone holds its slots takes
-    /// the block where they stand; one whose slots another holder shares —
-    /// a deposit's record — takes a block of slots of its own, the other
-    /// endsets shared into it.
-    ///
-    /// # Panics
-    ///
-    /// Panics in a debug build where `held` is not equal to the type slot.
-    pub(crate) fn hold_type(&mut self, held: &Endset) {
-        debug_assert_eq!(self.type_slot(), held, "the held copy is the type slot's own value");
-        if self.type_slot().same_block(held) {
-            return;
-        }
-        match Arc::get_mut(&mut self.slots) {
-            Some(slots) => slots[2] = held.clone(),
-            None => {
-                self.slots = self
-                    .slots
-                    .iter()
-                    .enumerate()
-                    .map(|(position, slot)| if position == 2 { held } else { slot }.clone())
-                    .collect();
-            }
-        }
     }
 }
 

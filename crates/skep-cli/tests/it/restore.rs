@@ -5,7 +5,7 @@
 //! WHOLE WALK on the real daemon — a draft typed in two bursts put back to
 //! the state after the first, the talk saying what the draft held and the
 //! way back, the report one JSON document with nothing else on stdout, the
-//! draft's image the state's run; then `--at` at the head refused
+//! draft's image the state's ispan; then `--at` at the head refused
 //! `not_past`, exit 1, nothing on stdout, nothing written.
 
 use serde_json::json;
@@ -73,7 +73,7 @@ fn the_whole_walk_puts_a_draft_back_and_prints_one_report() {
     };
     let p1 = typed_insert(1, "the cat");
     typed_insert(8, " sat");
-    assert_eq!(rig.image(&token, &d, 11), vec![(format!("{d}.0.1.1"), "11".into())], "the premise: two bursts at one caret, one run");
+    assert_eq!(rig.image(&token, &d, 11), vec![(format!("{d}.0.1.1"), "11".into())], "the premise: two bursts at one caret, one ispan");
     let as_of = position();
     let r = restore(&rig, &["--draft", &d_s, "--at", &p1.to_string()]);
     let v = report(&r);
@@ -81,12 +81,12 @@ fn the_whole_walk_puts_a_draft_back_and_prints_one_report() {
     assert!(landed_at > as_of, "{v}");
     assert_eq!(
         v,
-        json!({"act": "restore", "draft": d_s, "at": p1, "as_of": as_of, "position": landed_at, "runs": [{"origin": d_s, "i_start": format!("{d}.0.1.1"), "width": "7"}], "extent": 7, "covered": 0, "marker": null}),
+        json!({"act": "restore", "draft": d_s, "at": p1, "as_of": as_of, "position": landed_at, "ispans": [{"origin": d_s, "i_start": format!("{d}.0.1.1"), "width": "7"}], "extent": 7, "covered": 0, "marker": null}),
         "the report"
     );
     assert_eq!(rig.image(&token, &d, 7), vec![(format!("{d}.0.1.1"), "7".into())], "the draft holds the first burst");
     assert!(r.err.contains(&format!("restoring {d} to how it stood at position {p1}, at {}", rig.origin)), "the entry line: {}", r.err);
-    assert!(r.err.contains(&format!("at position {p1} {d} held 7 positions in 1 run")), "the statement before the write: {}", r.err);
+    assert!(r.err.contains(&format!("at position {p1} {d} held 7 positions in 1 ispan")), "the statement before the write: {}", r.err);
     assert!(!r.err.contains("carries a merge"), "no marker, nothing said of one: {}", r.err);
     assert!(r.err.contains(&format!("restored {d} at position {landed_at}: it holds what it held at position {p1}; to put it back as it stood before this restore, run `skep restore --draft {d} --at {as_of}`")), "the way back: {}", r.err);
     // AT THE HEAD: no past state lies there.

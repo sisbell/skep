@@ -399,7 +399,7 @@ impl Daemon {
     /// `originals` + `read_with` + `supersede` entries), plus, per draft the
     /// commit re-windows, a bound on what the commit reads at its
     /// places, plus the twin fence's stab per
-    /// re-inserted run and the existence walk's lookup per run placed by
+    /// re-inserted ispan and the existence walk's lookup per ispan placed by
     /// reference — the work of the reads the composite makes under the
     /// lock — against M7's `MAX_PUBLICATION_READS`; and, beside the
     /// reads, the bytes the commit would stage, priced from M7's worst-case

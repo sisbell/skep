@@ -28,8 +28,8 @@ fn minted_head_world() -> World {
         .expect("the head's mint")
         .at;
     let d = w.docs.get_mut(&head).unwrap();
-    let runs = d.history.remove(&0).expect("the head as planted");
-    d.history.insert(minted, runs);
+    let ispans = d.history.remove(&0).expect("the head as planted");
+    d.history.insert(minted, ispans);
     w
 }
 
@@ -244,7 +244,7 @@ fn a_landing_begun_of_other_sides_is_not_this_merges() {
     let world = || {
         let mut w = minted_head_world();
         w.text(T, 1, "??");
-        w.doc(T, false, ACCOUNT, vec![run(D, 1, 11), run(T, 1, 2)]);
+        w.doc(T, false, ACCOUNT, vec![ispan(D, 1, 11), ispan(T, 1, 2)]);
         w.staged(T, &format!("{D}.1"), 11);
         w
     };
@@ -329,7 +329,7 @@ fn a_landing_cut_off_before_its_record_is_completed_by_resume_naming_it() {
 fn a_landing_cut_off_before_its_record_is_completed_by_resume_after_an_edit() {
     let (dialer, board, signer, l, at) =
         cut_off_before_the_record(minted_head_world, &draft_inputs(), None);
-    let edited = dialer.world().change(&l.to_string(), vec![run(D, 1, 4), run(D, 12, 4)]);
+    let edited = dialer.world().change(&l.to_string(), vec![ispan(D, 1, 4), ispan(D, 12, 4)]);
     assert!(edited > at, "the premise: an edit past the landing");
     let session = sign_in(&board, &signer);
     let into_l = || draft_landing(&session, &signer, Some(l.clone()));
@@ -377,7 +377,7 @@ fn a_landing_begun_whose_list_cannot_be_read_back_is_named_never_recorded() {
         cut_off_before_the_record(minted_head_world, &draft_inputs(), None);
     {
         let mut w = dialer.world();
-        let edited = w.change(&l.to_string(), vec![run(D, 1, 4), run(D, 12, 4)]);
+        let edited = w.change(&l.to_string(), vec![ispan(D, 1, 4), ispan(D, 12, 4)]);
         w.floor = Some(edited);
     }
     let session = sign_in(&board, &signer);
@@ -483,14 +483,14 @@ fn a_landing_begun_in_another_accounts_draft_is_not_the_mergers() {
 #[test]
 fn a_landing_recorded_in_another_state_is_no_landing_begun() {
     let mut w = World::race();
-    w.fork(F, "1.0.2", &format!("{D}.1"), vec![run(D, 1, 7)]);
+    w.fork(F, "1.0.2", &format!("{D}.1"), vec![ispan(D, 1, 7)]);
     let (dialer, board, signer) = open(w);
     let session = sign_in(&board, &signer);
     let inputs = Inputs { sides: vec![Side::Fork(a(F))], ..race_inputs() };
     let merged = compose(&board, Some(session.token()), &inputs).expect("composed");
     let first = land(&board, &merged, draft_landing(&session, &signer, None)).expect("landed");
     let Landed::Draft { into: l, position, .. } = first else { panic!("{first:?}") };
-    dialer.world().change(F, vec![run(D, 5, 3)]);
+    dialer.world().change(F, vec![ispan(D, 5, 3)]);
     let again = compose(&board, Some(session.token()), &inputs).expect("composed again");
     assert_ne!(again.key, merged.key, "the premise: another key");
     assert_eq!(
@@ -525,7 +525,7 @@ fn a_landing_begun_before_a_take_back_elsewhere_is_named() {
     const Y: &str = "1.0.1.0.68";
     let mut w = minted_head_world();
     for draft in [X, Y] {
-        w.doc(draft, false, ACCOUNT, vec![run(D, 1, 11)]);
+        w.doc(draft, false, ACCOUNT, vec![ispan(D, 1, 11)]);
         w.staged(draft, &format!("{D}.1"), 11);
     }
     let (dialer, board, signer) = open(w);
@@ -573,7 +573,7 @@ fn a_landing_begun_before_a_take_back_elsewhere_is_named() {
 fn a_landing_begun_in_a_draft_its_records_take_back_left_is_named() {
     const X: &str = "1.0.1.0.67";
     let mut w = minted_head_world();
-    w.doc(X, false, ACCOUNT, vec![run(D, 1, 11)]);
+    w.doc(X, false, ACCOUNT, vec![ispan(D, 1, 11)]);
     w.staged(X, &format!("{D}.1"), 11);
     let (dialer, board, signer) = open(w);
     let session = sign_in(&board, &signer);
@@ -642,7 +642,7 @@ fn a_landing_begun_in_a_baseless_draft_re_arranged_since_is_named() {
     const P: &str = "1.0.1.0.67";
     let world = || {
         let mut w = minted_head_world();
-        w.doc(P, false, ACCOUNT, vec![run(D, 1, 11)]);
+        w.doc(P, false, ACCOUNT, vec![ispan(D, 1, 11)]);
         w
     };
     let (dialer, board, signer, p, at) =

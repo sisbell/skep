@@ -181,7 +181,7 @@ impl World {
                     .expect("a link address is element-level, so its home document exists");
                 Some(EditionClaim {
                     home,
-                    to: link.to_slot().clone(),
+                    to: link.to_slot().to_endset(),
                     active: links.is_active(&claim),
                     claim,
                 })

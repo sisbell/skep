@@ -26,43 +26,43 @@
 //! The decode is otherwise `im`'s own. The bytes are the ones `im`'s
 //! `Serialize` writes — a count, then the entries in order — so the encoding
 //! is untouched; each entry is decoded by its own `Deserialize`, door and all
-//! (a key re-enters M1's `Address` door, a run [`Run::new`](crate::Run::new),
+//! (a key re-enters M1's `Address` door, an ispan [`Ispan::new`](crate::Ispan::new),
 //! a span T12); a map's later entry under a repeated key replaces the
 //! earlier, as `im`'s insert-in-order does (M4's door refuses a body naming
 //! one key twice instead, leaving no tie to break); and nothing `im`'s
 //! visitor admits is refused. What bounds the loop is the *element*: each
 //! must consume at least one byte, so a count larger than the entries that
 //! follow costs at most one pass over the body. Every element the slice holds
-//! does — an address, a run and a span each open with a count of
+//! does — an address, an ispan and a span each open with a count of
 //! components, a natural is one byte at the least, the shot terms and a
 //! document's recorded spans each open with a count of their own, a node of
-//! the run-lists' table with its kind and a list's root with its presence —
+//! the ispan-lists' table with its kind and a list's root with its presence —
 //! and an element that decoded from zero bytes would turn a lying
 //! count into an unbounded loop (M2's obligation states that hazard on
 //! `Record`).
 //!
 //! Every map and vector the slice decodes comes through here: `M5State`'s
-//! maps, in its checkpoint form and in its run-sequence form, and R's maps
+//! maps, in its checkpoint form and in its ispan-sequence form, and R's maps
 //! and each document's spans — its places and the spans held whole beside
 //! them — behind their shadows. The two maps of counts come through the
 //! door M1's written form of a natural has for a map's values
 //! (`skep_address::written::natural_values`), which reads an entry at a
-//! time as these do. A run-list and the origins its places name
+//! time as these do. An ispan-list and the origins its places name
 //! come through neither door and are read by the same rule: the origins
 //! that lead the checkpoint form an origin at a time
-//! (`run_list/origins.rs`), the node table a node at a time, each node a
-//! place, a run or a child id at a time (`run_list/table.rs`), and a list
-//! written as its run sequence a run at a time (`run_list.rs`'s
-//! `RunsRead`).
+//! (`ispan_list/origins.rs`), the node table a node at a time, each node a
+//! place, an ispan or a child id at a time (`ispan_list/table.rs`), and a list
+//! written as its ispan sequence an ispan at a time (`ispan_list.rs`'s
+//! `IspansRead`).
 //! `the_slice_decodes_or_refuses_whatever_count_its_bytes_declare`
 //! (`state/tests.rs`) writes `u64::MAX` over every eight bytes of a slice
 //! holding all of them, so a collection decoded by `im`'s own visitor — a
 //! field added without its door — fails there;
 //! `a_count_the_body_does_not_carry_reserves_nothing`
-//! (`run_list/table/tests.rs`) holds the table's door to the same sweep,
+//! (`ispan_list/table/tests.rs`) holds the table's door to the same sweep,
 //! and
 //! `the_door_refuses_an_origin_no_fold_minted_and_reserves_nothing_by_a_count`
-//! (`run_list/origins/tests.rs`) the origins'.
+//! (`ispan_list/origins/tests.rs`) the origins'.
 
 pub(crate) use skep_address::decode::{element_by_element, entry_by_entry};
 

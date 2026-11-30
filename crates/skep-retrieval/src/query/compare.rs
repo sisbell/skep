@@ -18,7 +18,7 @@ use std::cmp;
 
 use num_traits::CheckedSub;
 use skep_address::{ordinal, Address, Nat, Tumbler};
-use skep_arrangement::{as_ordinal_vspan, reading_surface, M5State, Run, VPos};
+use skep_arrangement::{as_ordinal_vspan, reading_surface, M5State, Ispan, VPos};
 
 use skep_namespace::M3State;
 
@@ -86,8 +86,8 @@ impl<W: RetrievalWorld> Query<'_, W> {
     /// (`TooManyBlocks`: the spans refused before the operand's first span is
     /// walked, the blocks as it resolves, both before the join runs, ρ₁
     /// resolved first) — which is the whole of what its resolutions read,
-    /// each reaching its span by a descent of the run-list and reading from
-    /// there the runs it yields (crate doc, *What M6 refuses for size*); and
+    /// each reaching its span by a descent of the ispan-list and reading from
+    /// there the ispans it yields (crate doc, *What M6 refuses for size*); and
     /// the report to the pair budget,
     /// [`MAX_COMPARE_PAIRS`] correspondences (`TooManyPairs`, refused AS THE
     /// PAIRS ARE PRODUCED, so an over-budget fan-out stops accumulating rather
@@ -112,7 +112,7 @@ impl<W: RetrievalWorld> Query<'_, W> {
     /// whose [`CompareRegion::own`] is set resolves against the arrangement of
     /// the address it names rather than its reading surface (the type's card
     /// says where the two part), and its
-    /// blocks are that arrangement's runs. An unset region reads exactly as
+    /// blocks are that arrangement's ispans. An unset region reads exactly as
     /// `compare` reads it. The gate runs on the address named either way, so
     /// a flagged region of an unregistered document is refused as an
     /// unflagged one is.
@@ -260,13 +260,13 @@ fn gate_spec_set<R: OperandRegion>(
 
 /// Transient per-query working row for COMPARE: built by [`resolve_blocks`],
 /// consumed by [`overlap_pair`]/[`interval_join`]; dropped at return. One
-/// block per resolved I-run of one region's span — the run as M5 handed it
+/// block per resolved ispan of one region's span — the ispan as M5 handed it
 /// over, plus where the block's first position sits in its document's V-space
 /// and one I-step past its last position.
 ///
 /// A block REFERS TO the document of the region that named it, which outlives
 /// every block built from it, so the row borrows what it only reads and owns
-/// only what it computed. The join builds one block per resolved run BEFORE it
+/// only what it computed. The join builds one block per resolved ispan BEFORE it
 /// emits anything, so an owned document here would be one `Address` clone per
 /// block — paid in full by a query whose two operand regions share nothing
 /// and report no pairs at all.
@@ -274,8 +274,8 @@ fn gate_spec_set<R: OperandRegion>(
 struct Block<'a> {
     doc: &'a Address,
     v_start: VPos,
-    run: Run,
-    /// One I-step past the block: the run's own exclusive reach, which is all
+    ispan: Ispan,
+    /// One I-step past the block: the ispan's own exclusive reach, which is all
     /// the half-open `start < reach` compare needs. A `Tumbler` endpoint,
     /// because no `Address` invariant is consumed by a comparison.
     ///
@@ -289,24 +289,24 @@ struct Block<'a> {
 }
 
 impl<'a> Block<'a> {
-    /// One block over one resolved run, with its reach taken once —
-    /// [`Run::reach`], the run's own exclusive I-end.
-    fn new(doc: &'a Address, v_start: VPos, run: Run) -> Block<'a> {
-        let reach = run.reach();
+    /// One block over one resolved ispan, with its reach taken once —
+    /// [`Ispan::reach`], the ispan's own exclusive I-end.
+    fn new(doc: &'a Address, v_start: VPos, ispan: Ispan) -> Block<'a> {
+        let reach = ispan.reach();
         Block {
             doc,
             v_start,
-            run,
+            ispan,
             reach,
         }
     }
 
-    /// The block's inclusive I-start, borrowed — the run's own, unpacked to
+    /// The block's inclusive I-start, borrowed — the ispan's own, unpacked to
     /// the `Tumbler` a comparison consumes. Paired with the stored `reach` so
     /// the block answers for BOTH its endpoints and the overlap guard reads as
     /// the half-open interval it is.
     fn i_start(&self) -> &Tumbler {
-        self.run.i_start().tumbler()
+        self.ispan.i_start().tumbler()
     }
 
     /// The FOOT this block contributes at the I-address `i` — X11's word for
@@ -333,11 +333,11 @@ impl<'a> Block<'a> {
 }
 
 /// The operand region a spec-set denotes, as blocks: resolve every region's
-/// spans to their I-run blocks, reconstructing each run's V-start by
+/// spans to their ispan blocks, reconstructing each ispan's V-start by
 /// accumulation. `Err(OverBudget)` in two passes, each count a [`Count`]:
 /// before the operand's first span is walked, when it names more spans than
 /// [`MAX_COMPARE_OPERAND_BLOCKS`]; and as `iter_resolve`
-/// produces each run, when its blocks would exceed
+/// produces each ispan, when its blocks would exceed
 /// [`MAX_COMPARE_OPERAND_BLOCKS`]. The budget's card says why spans are
 /// counted beside blocks; `Count`'s says where the boundary falls.
 ///
@@ -373,7 +373,7 @@ impl<'a> Block<'a> {
 /// named — while the block's document — the foot a correspondence reports —
 /// stays the one the region NAMED. The two are bound by the region they both
 /// come from, so a region can be paired with no arrangement but its own: a
-/// block whose `doc` is one document and whose runs are another's — feet
+/// block whose `doc` is one document and whose ispans are another's — feet
 /// naming one document with positions from another, the X12 R1 failure — is
 /// not a thing this walk can build.
 fn resolve_blocks<'a, R: OperandRegion>(
@@ -398,37 +398,37 @@ fn resolve_blocks<'a, R: OperandRegion>(
             // through — so this let-else is LIVE: a span it declines
             // (well-formed but depth-incompatible, `#start ≥ 3`) opens no
             // cursor and contributes no blocks, as the resolution would have
-            // yielded no runs for it.
+            // yielded no ispans for it.
             let Some(shape) = as_ordinal_vspan(span) else {
                 continue;
             };
             // V-RECONSTRUCTION (load-bearing for X12-R1 soundness):
-            // `iter_resolve` yields `resolve`'s runs in `resolve`'s order, and
+            // `iter_resolve` yields `resolve`'s ispans in `resolve`'s order, and
             // `resolve` PROMISES that they tile V contiguously from the first
-            // run's `max(ordinal, 1)`, each next run beginning where the
+            // ispan's `max(ordinal, 1)`, each next ispan beginning where the
             // previous one ends — which is precisely what lets this loop
-            // recover every run's V-start by accumulating widths from the
+            // recover every ispan's V-start by accumulating widths from the
             // span's own ordinal, with no V-gaps to skip and no second
             // question asked. That promise rests on D-SEQ★ (ASN-0047), a
             // subspace's arranged positions being its dense prefix, and D-SEQ★
-            // is what the per-run assertion tripwires. Asserting on EVERY run
+            // is what the per-ispan assertion tripwires. Asserting on EVERY ispan
             // (not first-run-only) localizes a future M5 regression to the
-            // EXACT mis-aligning run instead of letting a mid-document V-gap
+            // EXACT mis-aligning ispan instead of letting a mid-document V-gap
             // slip past a first-run check and silently mis-set a later
             // block's `v_start`.
             let mut cursor = VPos {
                 subspace: shape.subspace.clone(),
                 ordinal: shape.ordinal.clone(),
             };
-            for run in m5.iter_resolve(&surface, span) {
+            for ispan in m5.iter_resolve(&surface, span) {
                 blocks_built.admit(1)?;
                 debug_assert!(
-                    m5.point(&surface, &cursor).as_ref() == Some(run.i_start()),
-                    "D-SEQ★: each content run must begin at the V-cursor (gap-free tiling)"
+                    m5.point(&surface, &cursor).as_ref() == Some(ispan.i_start()),
+                    "D-SEQ★: each content ispan must begin at the V-cursor (gap-free tiling)"
                 );
                 let v_start = cursor.clone();
-                cursor.ordinal += run.width();
-                out.push(Block::new(&r.doc, v_start, run));
+                cursor.ordinal += ispan.width();
+                out.push(Block::new(&r.doc, v_start, ispan));
             }
         }
     }
@@ -439,7 +439,7 @@ fn resolve_blocks<'a, R: OperandRegion>(
 //
 // CO-CHAIN PRECONDITION: `overlap_pair` calls `ordinal_gap` — directly, and
 // through `Block::foot_at` — only AFTER the `start < reach` overlap guard,
-// i.e. only on runs whose I-intervals overlap. Overlapping content runs lie on
+// i.e. only on ispans whose I-intervals overlap. Overlapping content ispans lie on
 // ONE content chain (shared origin sub-allocator ⇒ equal-length, equal prefix
 // below the action point), so the ordinal subtraction is a TOTAL `Nat` op —
 // no borrow, no underflow. Different-chain pairs have disjoint I-intervals
@@ -567,7 +567,7 @@ fn corr_key(c: &CorrPair) -> (&Address, &VPos, &Address, &VPos) {
 /// both FEET by one V-position and asks only that the stepped element be in
 /// the relation; it says nothing about the shared I-addresses, which X10(c)
 /// lets be any sequence, so two abutting pairs merge whether or not their
-/// I-runs are consecutive. A pure presentation post-pass that never changes
+/// ispans are consecutive. A pure presentation post-pass that never changes
 /// ⟦Γ⟧. Implementing that merge is exactly what would make the output X11's
 /// `CANON`, and only then would *canonical* be the right word for this step.
 ///
@@ -615,7 +615,7 @@ mod tests {
         Block::new(
             doc,
             vp(1, v_ordinal),
-            Run::new(i_start, n(width)).expect("test runs are well-formed"),
+            Ispan::new(i_start, n(width)).expect("test ispans are well-formed"),
         )
     }
 
@@ -664,9 +664,9 @@ mod tests {
         // 9-component fork-chain start — is the one that would underflow
         // `ordinal_gap` if it reached it: `ordinal` reads the last component
         // of each, and two lengths share no chain. It never reaches it. A
-        // 9-component tumbler nested inside an 8-component run's half-open
-        // interval would agree with the run on its first seven components
-        // and so carry a THREE-component element field, which `Run::new`
+        // 9-component tumbler nested inside an 8-component ispan's half-open
+        // interval would agree with the ispan on its first seven components
+        // and so carry a THREE-component element field, which `Ispan::new`
         // (element field exactly two) refuses — so a valid 9-component start
         // diverges from an 8-component chain at or before the document
         // separator, the two intervals sit in strict tumbler order, and the

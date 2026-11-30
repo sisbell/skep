@@ -10,7 +10,7 @@
 //! refuse `published_target`) and I1.c (PUB-2.7 / PUB-2.9, every session
 //! class) — `version_chain.rs`, `auth_wire/gates.rs`; I1's build bound
 //! (PUB-8.43) — `read_surface.rs`; I2.b's grain (two non-contiguous masked
-//! runs, two items) — `read_surface.rs`; I2.c (the H1 matrix) —
+//! ispans, two items) — `read_surface.rs`; I2.c (the H1 matrix) —
 //! `read_surface.rs`, `source_gate.rs`, `publication_reads.rs`,
 //! `dedup_class.rs`, `feed_class.rs`, `h1_residue.rs`; I2.d's mirror image (a
 //! guest dump holds no draft section, content line or slice entry) —
@@ -85,8 +85,8 @@ fn i1_a_publication_is_fixed_at_birth_at_every_position_and_the_exception_set_on
     let v = version_of(port, &signed, &edition, None);
     let (member, at_member) = (acked_addr(&v), acked_at(&v));
     let at_link = acked_at(&op(port, Some(&owner), &link_frame(&draft, r#"{"addrs":[]}"#, r#"{"addrs":[]}"#, &ghost_ty(&draft, 1))));
-    let runs = shot_runs(port, None, &member, 1, 1);
-    let at_shot = acked_at(&op(port, Some(&signed), &publish_frame(&edition, Some((&member, 1)), None, &runs)));
+    let ispans = shot_ispans(port, None, &member, 1, 1);
+    let at_shot = acked_at(&op(port, Some(&signed), &publish_frame(&edition, Some((&member, 1)), None, &ispans)));
     let head = head_position(port);
     let positions = [at_draft, at_edition, at_write, at_deposit, at_member, at_link, at_shot, head];
 
@@ -160,35 +160,35 @@ fn i1_d_a_pinned_member_s_image_at_any_later_position_equals_its_image_at_mint()
     let v = version_of(port, &signed, &e, None);
     let (m1, at_m1) = (acked_addr(&v), acked_at(&v));
     assert_eq!(m1, format!("{e}.1"));
-    let mint_image = image_runs(port, None, &m1, 1, 3);
-    assert_eq!(expand_runs(&mint_image), i_range(&e, 1, 3));
+    let mint_image = image_ispans(port, None, &m1, 1, 3);
+    assert_eq!(expand_ispans(&mint_image), i_range(&e, 1, 3));
 
-    // The trunk advances past m1: a shot staged off it re-supplying its runs
+    // The trunk advances past m1: a shot staged off it re-supplying its ispans
     // plus a draft's text.
     let d = draft_with(port, &owner, "d");
-    let mut runs = shot_runs(port, None, &m1, 1, 3);
-    runs.push(run(&d, &format!("{d}.0.1.1"), 1));
-    let v = op(port, Some(&signed), &publish_frame(&e, Some((&m1, 3)), Some(&d), &runs));
+    let mut ispans = shot_ispans(port, None, &m1, 1, 3);
+    ispans.push(ispan(&d, &format!("{d}.0.1.1"), 1));
+    let v = op(port, Some(&signed), &publish_frame(&e, Some((&m1, 3)), Some(&d), &ispans));
     let (m2, at_m2) = (acked_addr(&v), acked_at(&v));
     assert_eq!(m2, format!("{e}.2"));
     // A deposit into the chain — it lands in the head m2 (PUB-2.66).
     let at_z = acked_at(&op(port, Some(&signed), &insert_frame(&e, 5, "z", true, head_position(port))));
     // A daughter off the pinned m1 (PUB-2.55).
     let d2 = draft_with(port, &owner, "q");
-    let mut runs2 = shot_runs(port, None, &m1, 1, 3);
-    runs2.push(run(&d2, &format!("{d2}.0.1.1"), 1));
+    let mut runs2 = shot_ispans(port, None, &m1, 1, 3);
+    runs2.push(ispan(&d2, &format!("{d2}.0.1.1"), 1));
     let v = op(port, Some(&signed), &publish_frame(&e, Some((&m1, 3)), Some(&d2), &runs2));
     let (daughter, at_daughter) = (acked_addr(&v), acked_at(&v));
     assert_eq!(daughter, format!("{m1}.1"), "the daughter's address nests under its base (PUB-2.55)");
 
     for at in [at_m1, at_m2, at_z, at_daughter, head_position(port)] {
         let v = op_at_ok(port, None, at, &image_frame(&m1, 1, 3));
-        assert_eq!(runs_in(&v), mint_image, "I1.d: image(m1) at {at} is its image at mint: {v}");
+        assert_eq!(ispans_in(&v), mint_image, "I1.d: image(m1) at {at} is its image at mint: {v}");
         let v = op_at_ok(port, None, at, &spanset_frame(&m1));
         let width = expect_resp(&v, "span_set")["set"][0]["width"].as_str();
         assert_eq!(width, Some("0.3"), "I1.d: a pinned member's extent never moves: {v}");
     }
-    assert_eq!(image_runs(port, None, &m1, 1, 3), mint_image, "…and live");
+    assert_eq!(image_ispans(port, None, &m1, 1, 3), mint_image, "…and live");
     assert_eq!(content_extent(port, None, &e), 5, "the bare address floats to the trunk head");
     assert_eq!(content_extent(port, None, &m2), 5);
     assert_eq!(content_extent(port, None, &daughter), 4, "a daughter never floats anything (PUB-2.53)");
@@ -214,7 +214,7 @@ fn i1_e_a_credential_deposit_appends_to_the_head_alone_and_a_pinned_member_never
     let m2 = acked_addr(&version_of(port, &signed, CLAIMANT_DOC1, None)); // k, the head
     assert_eq!(m1, format!("{CLAIMANT_DOC1}.1"));
     assert_eq!(m2, format!("{CLAIMANT_DOC1}.2"));
-    let pinned_image = image_runs(port, None, &m1, 1, 1);
+    let pinned_image = image_ispans(port, None, &m1, 1, 1);
     assert_eq!(content_extent(port, None, &m1), 1);
 
     // The pair: the atom at the head's next free ordinal, read back and
@@ -244,7 +244,7 @@ fn i1_e_a_credential_deposit_appends_to_the_head_alone_and_a_pinned_member_never
     assert_eq!(content_extent(port, None, &m2), 2, "the head member's arrangement grew (PUB-2.66)");
     assert_eq!(content_extent(port, None, CLAIMANT_DOC1), 2, "…and the bare address floats to it");
     assert_eq!(content_extent(port, None, &m1), 1, "a pinned member's arrangement never grows (PUB-2.65)");
-    assert_eq!(image_runs(port, None, &m1, 1, 1), pinned_image, "image on member k−1 unchanged");
+    assert_eq!(image_ispans(port, None, &m1, 1, 1), pinned_image, "image on member k−1 unchanged");
     let v = op(port, None, &format!(r#"{{"op":"key_set","account":"{CLAIMANT_ACCOUNT}"}}"#));
     assert_eq!(v["enrolled"].as_array().map(Vec::len), Some(3), "the deposit was honored: {v}");
     sd.shutdown();
@@ -298,13 +298,13 @@ fn i2_a_a_reference_into_a_draft_is_public_and_the_draft_s_existence_and_owner_a
     sd.shutdown();
 }
 
-/// I2.b — delivery per origin, per run, and the lapse: a grantee reads the
-/// draft-origin runs of a published member through its grant; once the
+/// I2.b — delivery per origin, per ispan, and the lapse: a grantee reads the
+/// draft-origin ispans of a published member through its grant; once the
 /// issuer's superseding record lands, delivery is withdrawn AT ONCE, wherever
-/// the runs sit (PUB-1.66, PUB-7.23) — each masked run its own withheld item
+/// the ispans sit (PUB-1.66, PUB-7.23) — each masked ispan its own withheld item
 /// (PUB-1.57).
 #[test]
-fn i2_b_revoking_the_origin_s_grant_withdraws_delivery_at_once_wherever_the_runs_sit() {
+fn i2_b_revoking_the_origin_s_grant_withdraws_delivery_at_once_wherever_the_ispans_sit() {
     let dir = tempfile::tempdir().expect("tempdir");
     let sd = spawn(dir.path());
     let port = sd.port();
@@ -318,13 +318,13 @@ fn i2_b_revoking_the_origin_s_grant_withdraws_delivery_at_once_wherever_the_runs
         CLAIMANT_DOC1,
         None,
         None,
-        &[run(&d, &format!("{d}.0.1.1"), 2), run(&d, &format!("{d}.0.1.4"), 2)],
+        &[ispan(&d, &format!("{d}.0.1.1"), 2), ispan(&d, &format!("{d}.0.1.4"), 2)],
     );
     let masked = json!([withheld_item(&d, 2), withheld_item(&d, 2)]);
     assert_eq!(delivery(port, Some(&b.session), &member, 1, 4), masked, "before the grant");
 
     let grant = deposit_grant(port, &signed, CLAIMANT_DOC1, &d, Some(&b.account));
-    assert_eq!(text_of(port, Some(&b.session), &member, 1, 4), "abde", "granted: the runs deliver");
+    assert_eq!(text_of(port, Some(&b.session), &member, 1, 4), "abde", "granted: the ispans deliver");
     assert_eq!(text_of(port, Some(&b.session), &d, 1, 5), "abcde");
 
     // Revocation by supersession from the same home (PUB-5.13).
@@ -359,7 +359,7 @@ fn i2_d_a_born_published_fork_carries_the_draft_s_addresses_publicly_and_never_i
         let v = doc_metadata(port, token, &fork);
         assert_eq!(expect_resp(&v, "doc_metadata")["published"].as_bool(), Some(true), "born published: {v}");
         assert_eq!(delivery(port, token, &fork, 1, 5), json!([withheld_item(&d, 5)]), "I2.d: D's bytes never come back");
-        assert_eq!(image_runs(port, token, &fork, 1, 5), vec![(format!("{d}.0.1.1"), 5)], "…but its I-ranges do");
+        assert_eq!(image_ispans(port, token, &fork, 1, 5), vec![(format!("{d}.0.1.1"), 5)], "…but its I-ranges do");
         assert_eq!(origins_of(port, token, &fork, 1, 5), vec![d.clone()], "…and its owner's document");
         assert_withheld(&op(port, token, &read1_frame(&d)), &d);
     }
@@ -700,12 +700,12 @@ fn i4_c_d_supersession_from_the_same_home_is_the_only_revocation_and_grants_are_
 // I6 — Nothing is accepted or published sight-unseen (PUB-3.43)
 // ═══════════════════════════════════════════════════════════════════════
 
-/// I6.a — the shot composes from the rendered runs the client supplies and
+/// I6.a — the shot composes from the rendered ispans the client supplies and
 /// reads no draft's arrangement at commit (PUB-8.1, PUB-2.33): the staging
 /// draft moved between the render and the shot, and the member reflects the
 /// render.
 #[test]
-fn i6_a_the_shot_composes_from_the_rendered_runs_never_the_draft_s_arrangement_at_commit() {
+fn i6_a_the_shot_composes_from_the_rendered_ispans_never_the_draft_s_arrangement_at_commit() {
     let dir = tempfile::tempdir().expect("tempdir");
     let sd = spawn(dir.path());
     let port = sd.port();
@@ -716,7 +716,7 @@ fn i6_a_the_shot_composes_from_the_rendered_runs_never_the_draft_s_arrangement_a
     let d = owner_draft(port, &owner);
     expect_resp(&copy_span(port, &owner, &d, 1, &e, 1, 3), "ack");
     expect_resp(&insert_text(port, &owner, &d, 4, "xy"), "ack_addr");
-    let render = shot_runs(port, Some(&owner), &d, 1, 5);
+    let render = shot_ispans(port, Some(&owner), &d, 1, 5);
     assert_eq!(text_of(port, Some(&owner), &d, 1, 5), "abcxy");
     // The draft moves after the sight.
     expect_resp(&op(port, Some(&owner), &delete_frame(&d, 1, 1, head_position(port))), "ack");

@@ -6,7 +6,7 @@
 //! The edit ([`Vstream::edit`](super::Vstream::edit)) is one composition
 //! under two wire names, and the terms ride it under both: a merge's
 //! landing into a draft, its undo, a withdrawal and a restore are sent as
-//! `set_arrangement`, whose changes place runs by identity, and a call that
+//! `set_arrangement`, whose changes place ispans by identity, and a call that
 //! mints text may name the same three members. This module holds what is
 //! theirs alone — [`SetMerge`], the judgment of the three off the
 //! transaction's working world ([`judge`]) and the record that moves the
@@ -123,7 +123,7 @@ pub(super) struct Judged {
 /// ([`DraftBase::stamped`]).
 ///
 /// **Cost.** The content count of each pair judged — the head on a draft
-/// with a chain, the base to record — a sum over that member's runs, never
+/// with a chain, the base to record — a sum over that member's ispans, never
 /// the draft's; and where the merge names a position, one scan of the
 /// draft's stamps, each compared whole.
 ///

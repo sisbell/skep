@@ -85,7 +85,7 @@ pub fn compare_content(
     enum RawSegment {
         Text(String),
         Addr(Address),
-        // A masked run (lane 3.3, §4): its own segment, matching no golden
+        // A masked ispan (lane 3.3, §4): its own segment, matching no golden
         // content, so a delivery carrying one diverges from a golden that does
         // not (the two-account goldens item 6 names).
         Withheld(String),
@@ -426,7 +426,7 @@ mod tests {
 
     /// Content agrees only byte for byte once consecutive text is glued on
     /// both sides — a byte-run item, a per-byte item and a mix of the two
-    /// alike: case, length and a withheld run all disagree — a withheld run
+    /// alike: case, length and a withheld ispan all disagree — a withheld ispan
     /// is its own segment, never glued and never dropped.
     #[test]
     fn content_agrees_only_byte_for_byte_once_text_is_glued() {

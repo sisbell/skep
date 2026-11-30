@@ -12,7 +12,7 @@ use bincode::Options;
 use skep_address::Tumbler;
 
 use super::*;
-use crate::testutil::{a, n, run};
+use crate::testutil::{a, n, ispan};
 
 /// A content position of document `doc`: ordinal `ordinal` of its content
 /// subspace.
@@ -28,8 +28,8 @@ fn origin_of(doc: u32) -> Vec<Nat> {
 /// A table holding the content origins of documents `1 ..= count`, each
 /// placed once, in that order.
 fn of(count: u32) -> Origins {
-    let runs: Vec<Run> = (1..=count).map(|doc| run(&at_doc(doc, 1), 1)).collect();
-    Origins::default().placing(&runs).0
+    let ispans: Vec<Ispan> = (1..=count).map(|doc| ispan(&at_doc(doc, 1), 1)).collect();
+    Origins::default().placing(&ispans).0
 }
 
 /// What a lookup of `origin` answers, beside how many held origins it
@@ -57,28 +57,28 @@ fn one_bucket(_: &[Nat]) -> u64 {
 
 #[test]
 fn a_handle_is_its_origins_rank_among_first_placements_in_the_order_given() {
-    // Runs placed in one order: each origin takes the next integer where
-    // its first run stands, a run of an origin already held takes that
-    // origin's handle, and a run too wide for a place mints its origin all
+    // Ispans placed in one order: each origin takes the next integer where
+    // its first ispan stands, an ispan of an origin already held takes that
+    // origin's handle, and an ispan too wide for a place mints its origin all
     // the same. Placed again from nothing, in the same order, the handles
     // are the same; in another order, other handles for the same origins.
-    let wide = Run::new(at_doc(9, 1), Nat::from(1u8) << 70usize).expect("a run");
-    let runs = vec![run(&at_doc(5, 1), 2), run(&at_doc(3, 7), 1), run(&at_doc(5, 40), 3), wide.clone(), run(&at_doc(3, 1), 1), run(&at_doc(9, 2), 1)];
-    let (table, placed) = Origins::default().placing(&runs);
+    let wide = Ispan::new(at_doc(9, 1), Nat::from(1u8) << 70usize).expect("an ispan");
+    let ispans = vec![ispan(&at_doc(5, 1), 2), ispan(&at_doc(3, 7), 1), ispan(&at_doc(5, 40), 3), wide.clone(), ispan(&at_doc(3, 1), 1), ispan(&at_doc(9, 2), 1)];
+    let (table, placed) = Origins::default().placing(&ispans);
     assert_eq!(table.listed(), vec![origin_of(5), origin_of(3), origin_of(9)], "the origins, in the order first placed");
     let handles: Vec<Option<Handle>> = placed.iter().map(|held| held.place().map(|place| place.origin())).collect();
-    assert_eq!(handles, vec![Some(0), Some(1), Some(0), None, Some(1), Some(2)], "each run its origin's handle; the wide run whole");
-    assert!(matches!(&placed[3], Held::Whole(held) if *held == wide), "a run past a machine word is kept as it is");
-    assert_eq!(table.handle_of(&origin_of(9)), Some(2), "…and its origin is held, minted where the wide run stood");
-    let (again, _) = Origins::default().placing(&runs);
-    assert_eq!(again.listed(), table.listed(), "the same runs in the same order number the same");
-    let reversed: Vec<Run> = runs.iter().rev().cloned().collect();
+    assert_eq!(handles, vec![Some(0), Some(1), Some(0), None, Some(1), Some(2)], "each ispan its origin's handle; the wide ispan whole");
+    assert!(matches!(&placed[3], Held::Whole(held) if *held == wide), "an ispan past a machine word is kept as it is");
+    assert_eq!(table.handle_of(&origin_of(9)), Some(2), "…and its origin is held, minted where the wide ispan stood");
+    let (again, _) = Origins::default().placing(&ispans);
+    assert_eq!(again.listed(), table.listed(), "the same ispans in the same order number the same");
+    let reversed: Vec<Ispan> = ispans.iter().rev().cloned().collect();
     assert_eq!(Origins::default().placing(&reversed).0.listed(), vec![origin_of(9), origin_of(3), origin_of(5)], "another order, another numbering");
     // A placing that meets no new origin answers the very table it was
     // asked of, and one that mints leaves the older table as it stood.
-    let (same, _) = table.placing(&runs);
+    let (same, _) = table.placing(&ispans);
     assert!(same.same_as(&table), "nothing minted: one table, held twice");
-    let (grown, _) = table.placing(&[run(&at_doc(77, 1), 1)]);
+    let (grown, _) = table.placing(&[ispan(&at_doc(77, 1), 1)]);
     assert!(!grown.same_as(&table));
     assert_eq!((table.len(), grown.len()), (3, 4), "the older table holds what it held");
     assert_eq!(grown.shared_with(&table), 3, "every origin the two hold is one value in memory");
@@ -113,9 +113,9 @@ fn origins_whose_keys_collide_are_told_apart_by_their_components() {
     // with the origins before it, so different origins are different
     // handles, a held one is found as itself, and the section is the
     // section any key gives — and reads back to the same origins.
-    let runs: Vec<Run> = [4u32, 9, 4, 2, 9, 30].iter().map(|doc| run(&at_doc(*doc, 1), 1)).collect();
-    let (colliding, placed) = Origins::keyed_by(one_bucket).placing(&runs);
-    let (plain, plain_placed) = Origins::default().placing(&runs);
+    let ispans: Vec<Ispan> = [4u32, 9, 4, 2, 9, 30].iter().map(|doc| ispan(&at_doc(*doc, 1), 1)).collect();
+    let (colliding, placed) = Origins::keyed_by(one_bucket).placing(&ispans);
+    let (plain, plain_placed) = Origins::default().placing(&ispans);
     assert_eq!(colliding.listed(), vec![origin_of(4), origin_of(9), origin_of(2), origin_of(30)], "four origins, one key");
     let handles = |placed: &[Held]| placed.iter().map(|held| held.place().expect("a place").origin()).collect::<Vec<_>>();
     assert_eq!((handles(&placed), handles(&plain_placed)), (vec![0, 1, 0, 2, 1, 3], vec![0, 1, 0, 2, 1, 3]));
@@ -137,8 +137,8 @@ fn the_section_is_the_origins_in_handle_order_each_as_its_address() {
     // where one takes two — in handle order, which is the order minted and
     // no other. Read back, it is the same origins under the same handles;
     // and the encode read each origin once.
-    let runs: Vec<Run> = [50u32, 7, 1_000, 7, 3].iter().map(|doc| run(&at_doc(*doc, 1), 1)).collect();
-    let (table, _) = Origins::default().placing(&runs);
+    let ispans: Vec<Ispan> = [50u32, 7, 1_000, 7, 3].iter().map(|doc| ispan(&at_doc(*doc, 1), 1)).collect();
+    let (table, _) = Origins::default().placing(&ispans);
     let origins: Vec<Address> = [50u32, 7, 1_000, 3].iter().map(|doc| a(&[1, 0, 1, 0, *doc, 0, 1])).collect();
     // One pass of the encoder, as M2's checkpoint write makes one into its
     // buffer: each origin read once.
@@ -176,8 +176,8 @@ fn the_section_writes_each_origin_in_the_form_its_door_reads_at_any_component_si
         skep_address::validate(Tumbler::new(comps).expect("nonempty")).expect("an element position")
     };
     let starts = [at_doc(5, 1), past_a_word(1), at_doc(300, 1)];
-    let runs: Vec<Run> = starts.iter().map(|start| Run::new(start.clone(), n(1)).expect("a run of one")).collect();
-    let (table, _) = Origins::default().placing(&runs);
+    let ispans: Vec<Ispan> = starts.iter().map(|start| Ispan::new(start.clone(), n(1)).expect("an ispan of one")).collect();
+    let (table, _) = Origins::default().placing(&ispans);
     let bytes = section(&table);
     let spelled: &[&[u8]] = &[
         &[3, 0, 0, 0, 0, 0, 0, 0],
@@ -205,7 +205,7 @@ fn the_door_refuses_an_origin_no_fold_minted_and_reserves_nothing_by_a_count() {
     let tumbler = |comps: &[u32]| Tumbler::new(comps.iter().map(|c| n(*c))).expect("nonempty");
     let refusal = |entries: &[Tumbler]| read(&bincode::serialize(entries).expect("the entries encode")).expect_err("the section is refused").to_string();
     let origin = tumbler(&[1, 0, 1, 0, 5, 0, 1]);
-    // An entry no run's start could have: a full element position, whose
+    // An entry no ispan's start could have: a full element position, whose
     // element field is two components; a subdivision of one; a document, an
     // account and a node, which have no element field at all.
     for (what, entry) in [
@@ -264,7 +264,7 @@ fn measure_what_a_lookup_and_a_mint_take() {
         // The origins asked: spread over the table, built outside the clock.
         let held: Vec<Vec<Nat>> = (0..CALLS).map(|k| origin_of(1 + k.wrapping_mul(2_654_435_761) % count)).collect();
         let foreign: Vec<Vec<Nat>> = (0..CALLS).map(|k| origin_of(count + 1 + k)).collect();
-        let fresh: Vec<Run> = (0..CALLS).map(|k| run(&at_doc(count + 1 + k, 1), 1)).collect();
+        let fresh: Vec<Ispan> = (0..CALLS).map(|k| ispan(&at_doc(count + 1 + k, 1), 1)).collect();
         let each = |took: Duration| took.as_nanos() as f64 / f64::from(CALLS);
         let timed = |f: &dyn Fn() -> u64| {
             spread((0..rounds).map(|_| { let start = Instant::now(); let sum = f(); let took = start.elapsed(); assert!(sum < u64::MAX); took }).collect())
@@ -274,7 +274,7 @@ fn measure_what_a_lookup_and_a_mint_take() {
         // Each mint is into a fresh handle on the shared table, so each
         // copies the path it changes and the next starts from the same
         // table: a mint as a fold's first placement of an origin makes it.
-        let (minted, minted_least, minted_most) = timed(&|| fresh.iter().map(|run| table.placing([run]).0.len() as u64).sum());
+        let (minted, minted_least, minted_most) = timed(&|| fresh.iter().map(|ispan| table.placing([ispan]).0.len() as u64).sum());
         let (cloned, ..) = timed(&|| (0..CALLS).map(|_| table.clone().len() as u64).sum());
         eprintln!(
             "measure: {count} origins: a lookup of a held origin {:.1} ns (min {:.1}, max {:.1}; {rounds} rounds of {CALLS}), of one not held {:.1} ns; \

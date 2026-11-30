@@ -3,7 +3,7 @@
 //! minted, one correspondence record homed in the draft, `from` the piece's
 //! draft-native span and `to` the fresh span it became, both of one width,
 //! typed the correspondence class and seated in the draft; THE TWIN FENCE —
-//! "a draft-native run of the request whose I-span OVERLAPS a span a
+//! "a draft-native ispan of the request whose I-span OVERLAPS a span a
 //! correspondence record homed in `D` already names as its `from` — any part
 //! of it … is REFUSED `already_published`, `site.addr` the record's `to`'s
 //! member", nothing staged; the unowned-draft edge ahead of the fence; the
@@ -14,18 +14,18 @@
 //!
 //! And THE RE-WINDOW OF THE DRAFT AT ITS KEPT PLACES, CHECKED BY IDENTITY
 //! (§5.7; the S-gate's composite, now the publication's own): the request
-//! carries, per draft-native run, the V-place it held in the draft when the
+//! carries, per draft-native ispan, the V-place it held in the draft when the
 //! client composed it, and the one commit checks the draft still arranges
-//! that run's identity there and replaces it there by the fresh run it
-//! became — "a `reinstate` of the fresh I-run at the run's place and a
-//! `delete` of the draft-native run, staged in the same commit and applied
-//! in turn so positions stay true, a piece of a run by the same piece of the
-//! fresh run at its offset" — refusing the whole publication, with the
-//! entry, where it does not: "`D` moved the run, split it, deleted it or
+//! that ispan's identity there and replaces it there by the fresh ispan it
+//! became — "a `reinstate` of the fresh ispan at the ispan's place and a
+//! `delete` of the draft-native ispan, staged in the same commit and applied
+//! in turn so positions stay true, a piece of an ispan by the same piece of the
+//! fresh ispan at its offset" — refusing the whole publication, with the
+//! entry, where it does not: "`D` moved the ispan, split it, deleted it or
 //! arranged it elsewhere since P4 … never a guess". The commit stages that
 //! pair as ONE record a re-windowed draft, every kept place of the draft
-//! checked on one walk of its run-list (M5's `stage_substitute`), and the
-//! price counts it as a sum: the draft's runs and the pieces placed. The
+//! checked on one walk of its ispan-list (M5's `stage_substitute`), and the
+//! price counts it as a sum: the draft's ispans and the pieces placed. The
 //! check is by
 //! MEMBERSHIP (the S-gate's ruling): the named place alone, a draft
 //! arranging the identity twice re-windowed at the named place and left
@@ -35,8 +35,8 @@
 use skep_address::{Address, Span, SpanSet};
 use skep_arrangement::AsOf;
 use skep_arrangement::{
-    head_lock_key, trunk_head, Caller, Deposit, DraftBase, HasM5, PublishError, ReinstateError, Run,
-    Shot, ShotRun, VPos, Vstream,
+    head_lock_key, trunk_head, Caller, Deposit, DraftBase, HasM5, PublishError, ReinstateError, Ispan,
+    Shot, ShotIspan, VPos, Vstream,
 };
 use skep_content::{HasContent, Val};
 use skep_kernel::{Attestation, Kernel, Seq, TxnError};
@@ -49,20 +49,20 @@ use skep_namespace::{first_version_address, HasM3, M3Rec, M3State, PrincipalId};
 
 use crate::common::*;
 
-/// A run of `width` positions from `start`, windowing `origin`.
-fn shot_run(origin: &Address, start: &Address, width: u32) -> ShotRun {
-    ShotRun { origin: origin.clone(), run: Run::new(start.clone(), n(width)).expect("a content run") }
+/// An ispan of `width` positions from `start`, windowing `origin`.
+fn shot_ispan(origin: &Address, start: &Address, width: u32) -> ShotIspan {
+    ShotIspan { origin: origin.clone(), ispan: Ispan::new(start.clone(), n(width)).expect("a content ispan") }
 }
 
 /// A shot into the edition from doc1, in the birth shape where `base` is
 /// `None`, else off `(member, extent)`.
-fn shot(base: Option<(&Address, u32)>, runs: Vec<ShotRun>) -> Shot {
+fn shot(base: Option<(&Address, u32)>, ispans: Vec<ShotIspan>) -> Shot {
     Shot {
         base: base.map(|(member, extent)| skep_arrangement::Base { member: member.clone(), extent: n(extent) }),
         draft: Some(doc1()),
         also: vec![],
         keep_base: false,
-        runs,
+        ispans,
         stretches: Vec::new(),
     }
 }
@@ -87,7 +87,7 @@ fn bytes_of(k: &Kernel<World>, doc: &Address) -> String {
 }
 
 /// The correspondence record `(from, to)`, as the publication deposits it.
-fn record(from: &Run, to: &Run) -> Link {
+fn record(from: &Ispan, to: &Ispan) -> Link {
     Link::triple(Endset::from_spans([from.iextent()]), Endset::from_spans([to.iextent()]), enc([correspondence_type()]))
 }
 
@@ -97,7 +97,7 @@ fn records_in_doc1(k: &Kernel<World>) -> Vec<Link> {
     let s = k.snapshot();
     let links = s.world().links();
     (1u32..)
-        .map_while(|ordinal| links.readlink(&la(ordinal)).cloned())
+        .map_while(|ordinal| links.readlink(&la(ordinal)).map(|link| link.to_link()))
         .filter(|link| is_correspondence_class(link.type_slot()))
         .collect()
 }
@@ -115,8 +115,8 @@ fn refused(r: Result<(Address, skep_kernel::Seq), TxnError<PublicationError>>) -
 /// commits the member and TWO records in ONE transaction: exactly one
 /// boundary above the position before it. Each record is homed in doc1,
 /// typed the correspondence class, `from` the draft-native piece and `to`
-/// the fresh run it became, the two of one width; they rise in minting order
-/// and are seated in the draft's link subspace as one run; the member reads
+/// the fresh ispan it became, the two of one width; they rise in minting order
+/// and are seated in the draft's link subspace as one ispan; the member reads
 /// every occurrence the client placed; and the draft reads as it did.
 #[test]
 fn a_publication_mints_one_correspondence_record_per_minted_piece_in_one_commit() {
@@ -124,7 +124,7 @@ fn a_publication_mints_one_correspondence_record_per_minted_piece_in_one_commit(
     draft_holding(&k, "abc");
     let before = k.snapshot();
     let (member, seq) = writer(&k)
-        .publication(P1, &PublishTarget::Document(pdoc()), &shot(None, vec![shot_run(&doc1(), &ca(2), 2), shot_run(&doc1(), &ca(1), 3)]), &[], &[], &PublishDeposits::default())
+        .publication(P1, &PublishTarget::Document(pdoc()), &shot(None, vec![shot_ispan(&doc1(), &ca(2), 2), shot_ispan(&doc1(), &ca(1), 3)]), &[], &[], &PublishDeposits::default())
         .expect("the publication commits");
     assert_eq!(member, pmember(1), "the edition's first member");
     assert_eq!(
@@ -132,10 +132,10 @@ fn a_publication_mints_one_correspondence_record_per_minted_piece_in_one_commit(
         vec![(seq, None)],
         "ONE commit: the member, its placement and the records under one boundary"
     );
-    let run = |start: &Address, width: u32| Run::new(start.clone(), n(width)).expect("a run");
+    let ispan = |start: &Address, width: u32| Ispan::new(start.clone(), n(width)).expect("an ispan");
     assert_eq!(
         records_in_doc1(&k),
-        vec![record(&run(&ca(2), 2), &run(&pca(1), 2)), record(&run(&ca(1), 1), &run(&pca(3), 1))],
+        vec![record(&ispan(&ca(2), 2), &ispan(&pca(1), 2)), record(&ispan(&ca(1), 1), &ispan(&pca(3), 1))],
         "one record per minted piece, in minting order: b c, then a"
     );
     let s = k.snapshot();
@@ -147,13 +147,13 @@ fn a_publication_mints_one_correspondence_record_per_minted_piece_in_one_commit(
          addresses rise in minting order"
     );
     assert_eq!(
-        m5.link_runs(&doc1()).map(|run| run.to_run()).collect::<Vec<_>>(),
-        vec![run(&la(1), 2)],
-        "both records seated in the draft's link subspace, as one run"
+        m5.link_ispans(&doc1()).map(|ispan| ispan.to_ispan()).collect::<Vec<_>>(),
+        vec![ispan(&la(1), 2)],
+        "both records seated in the draft's link subspace, as one ispan"
     );
     for (link, slot) in [(la(1), FROM), (la(1), TO), (la(2), FROM), (la(2), TO)] {
         let value = s.world().links().readlink(&link).expect("a record");
-        let span: Vec<&Span> = value.slot(slot).expect("a slot").spans().collect();
+        let span: Vec<Span> = value.slot(slot).expect("a slot").spans().map(|span| span.to_span()).collect();
         assert_eq!(span.len(), 1, "one span per slot: the permanent I-span");
     }
     assert_eq!(bytes_of(&k, &member), "bcabc", "every occurrence the client placed");
@@ -161,43 +161,43 @@ fn a_publication_mints_one_correspondence_record_per_minted_piece_in_one_commit(
 }
 
 /// THE TWIN FENCE: once `a b c` is published from doc1, a second shot naming
-/// `b` alone — a sub-run of the record's `from` — is refused
+/// `b` alone — a sub-ispan of the record's `from` — is refused
 /// `AlreadyPublished`, its `site` the member the record's `to` was minted
 /// into, with nothing staged: no member, no record, the `Seq` unchanged. The
 /// site is the record's OWN member, not the chain's head: after a second
 /// member places the fresh span by reference, the fence still names the
-/// first. A FRESH run of the draft lands, with a record of its own; and a
+/// first. A FRESH ispan of the draft lands, with a record of its own; and a
 /// link typed the parent `counterpart` — an ordinary link the owner
 /// deposits — fences nothing, the test being the stored type slot's exact
 /// one.
 #[test]
-fn the_twin_fence_refuses_a_run_a_record_already_names_and_stages_nothing() {
+fn the_twin_fence_refuses_an_ispan_a_record_already_names_and_stages_nothing() {
     let k = kernel_over(edition_world());
     draft_holding(&k, "abc");
     let w = writer(&k);
-    let (m1, _) = w.publication(P1, &PublishTarget::Document(pdoc()), &shot(None, vec![shot_run(&doc1(), &ca(1), 3)]), &[], &[], &PublishDeposits::default()).expect("the first shot");
+    let (m1, _) = w.publication(P1, &PublishTarget::Document(pdoc()), &shot(None, vec![shot_ispan(&doc1(), &ca(1), 3)]), &[], &[], &PublishDeposits::default()).expect("the first shot");
     // A second member, placing the published words by reference and a
     // fresh `d` from the draft: a record for `d` alone.
     Vstream::new(&k).insert(P1, &doc1(), vp(1, 4), vec![Val::new([b'd'])], Deposit::Undeclared, AsOf::Typed(k.current_seq())).expect("d at ca(4)");
     let (m2, _) = w
-        .publication(P1, &PublishTarget::Document(pdoc()), &shot(Some((&m1, 3)), vec![shot_run(&pdoc(), &pca(1), 3), shot_run(&doc1(), &ca(4), 1)]), &[], &[], &PublishDeposits::default())
-        .expect("a fresh run lands");
+        .publication(P1, &PublishTarget::Document(pdoc()), &shot(Some((&m1, 3)), vec![shot_ispan(&pdoc(), &pca(1), 3), shot_ispan(&doc1(), &ca(4), 1)]), &[], &[], &PublishDeposits::default())
+        .expect("a fresh ispan lands");
     assert_eq!((m1, m2.clone()), (pmember(1), pmember(2)));
     assert_eq!(records_in_doc1(&k).len(), 2, "one record per shot that re-inserted: a b c, then d");
     assert_eq!(bytes_of(&k, &m2), "abcd");
 
     let before = k.snapshot();
-    // `b` alone: a sub-run of the first record's `from`, split from its run.
-    let refusal = refused(w.publication(P1, &PublishTarget::Document(pdoc()), &shot(Some((&m2, 4)), vec![shot_run(&doc1(), &ca(2), 1)]), &[], &[], &PublishDeposits::default()));
+    // `b` alone: a sub-ispan of the first record's `from`, split from its ispan.
+    let refusal = refused(w.publication(P1, &PublishTarget::Document(pdoc()), &shot(Some((&m2, 4)), vec![shot_ispan(&doc1(), &ca(2), 1)]), &[], &[], &PublishDeposits::default()));
     assert_eq!(
         refusal,
         PublicationError::AlreadyPublished { site: pmember(1) },
         "the record's own member — the first, though the second arranges the span too"
     );
-    // The whole run again, and a run straddling the record's reach.
-    for run in [shot_run(&doc1(), &ca(1), 3), shot_run(&doc1(), &ca(3), 2)] {
+    // The whole ispan again, and an ispan straddling the record's reach.
+    for ispan in [shot_ispan(&doc1(), &ca(1), 3), shot_ispan(&doc1(), &ca(3), 2)] {
         assert_eq!(
-            refused(w.publication(P1, &PublishTarget::Document(pdoc()), &shot(Some((&m2, 4)), vec![run]), &[], &[], &PublishDeposits::default())),
+            refused(w.publication(P1, &PublishTarget::Document(pdoc()), &shot(Some((&m2, 4)), vec![ispan]), &[], &[], &PublishDeposits::default())),
             PublicationError::AlreadyPublished { site: pmember(1) }
         );
     }
@@ -213,14 +213,14 @@ fn the_twin_fence_refuses_a_run_a_record_already_names_and_stages_nothing() {
     w.makelink(
         P1,
         &doc1(),
-        SlotArg::Spans(vec![Run::new(ca(5), n(1)).expect("a run").iextent()]),
+        SlotArg::Spans(vec![Ispan::new(ca(5), n(1)).expect("an ispan").iextent()]),
         SlotArg::Addrs(vec![doc2()]),
         SlotArg::Addrs(vec![parent]),
     )
     .expect("a counterpart-typed link is an ordinary link");
     let (m3, _) = w
-        .publication(P1, &PublishTarget::Document(pdoc()), &shot(Some((&m2, 4)), vec![shot_run(&pdoc(), &pca(1), 4), shot_run(&doc1(), &ca(5), 1)]), &[], &[], &PublishDeposits::default())
-        .expect("the parent-typed link is no record: the run lands");
+        .publication(P1, &PublishTarget::Document(pdoc()), &shot(Some((&m2, 4)), vec![shot_ispan(&pdoc(), &pca(1), 4), shot_ispan(&doc1(), &ca(5), 1)]), &[], &[], &PublishDeposits::default())
+        .expect("the parent-typed link is no record: the ispan lands");
     assert_eq!(bytes_of(&k, &m3), "abcde");
     assert_eq!(records_in_doc1(&k).len(), 3, "three records, the counterpart link beside them at la(3)");
     assert!(
@@ -240,9 +240,9 @@ fn a_draft_the_caller_does_not_own_is_refused_ahead_of_the_fence() {
     let k = kernel_over(edition_world());
     draft_holding(&k, "abc");
     let w = writer(&k);
-    w.publication(P1, &PublishTarget::Document(pdoc()), &shot(None, vec![shot_run(&doc1(), &ca(1), 3)]), &[], &[], &PublishDeposits::default()).expect("P1 publishes a b c");
+    w.publication(P1, &PublishTarget::Document(pdoc()), &shot(None, vec![shot_ispan(&doc1(), &ca(1), 3)]), &[], &[], &PublishDeposits::default()).expect("P1 publishes a b c");
     let before = k.snapshot();
-    let theirs = Shot { base: None, draft: Some(doc1()), also: vec![], keep_base: false, runs: vec![shot_run(&doc1(), &ca(2), 1)], stretches: Vec::new() };
+    let theirs = Shot { base: None, draft: Some(doc1()), also: vec![], keep_base: false, ispans: vec![shot_ispan(&doc1(), &ca(2), 1)], stretches: Vec::new() };
     assert_eq!(
         refused(w.publication(P2, &PublishTarget::Document(sib_doc()), &theirs, &[], &[], &PublishDeposits::default())),
         PublicationError::Publish(PublishError::NotOwner(doc1())),
@@ -270,7 +270,7 @@ fn a_shot_that_re_inserts_nothing_stages_no_record_and_commits_as_the_shot_alone
         draft,
         also: vec![],
         keep_base: false,
-        runs: vec![],
+        ispans: vec![],
         stretches: Vec::new(),
     };
     let seq0 = k.current_seq();
@@ -296,7 +296,7 @@ fn the_composite_stages_under_a_callers_transaction_and_a_refusal_discards_it_wh
     let k = kernel_over(edition_world());
     draft_holding(&k, "abc");
     let keys = [head_lock_key(&pdoc()), M3State::content_lock_key(&pdoc()), M3State::link_lock_key(&doc1())];
-    let the_shot = shot(None, vec![shot_run(&doc1(), &ca(1), 3)]);
+    let the_shot = shot(None, vec![shot_ispan(&doc1(), &ca(1), 3)]);
     let before = k.current_seq();
     // A refusal after the publication staged: nothing of it stands.
     let r: Result<((), skep_kernel::Seq), TxnError<PublicationError>> = k.transact(&keys, |stg| {
@@ -311,8 +311,8 @@ fn the_composite_stages_under_a_callers_transaction_and_a_refusal_discards_it_wh
     let (member, _) = k
         .transact(&keys, |stg| {
             let (member, _) = stage_publication(stg, P1, &PublishTarget::Document(pdoc()), &the_shot, &[], &[], &PublishDeposits::default(), &ALL_VISIBLE)?;
-            let from = Run::new(ca(1), n(1)).expect("a run");
-            let to = Run::new(pca(9), n(1)).expect("a run");
+            let from = Ispan::new(ca(1), n(1)).expect("an ispan");
+            let to = Ispan::new(pca(9), n(1)).expect("an ispan");
             stage_correspondence(stg, &ALL_VISIBLE, P1, &doc1(), &from, &to)?;
             Ok::<_, PublicationError>(member)
         })
@@ -320,8 +320,8 @@ fn the_composite_stages_under_a_callers_transaction_and_a_refusal_discards_it_wh
     assert_eq!(member, pmember(1));
     assert_eq!(records_in_doc1(&k).len(), 2, "the publication's record and the caller's own");
     // The backstops.
-    let from = Run::new(ca(2), n(1)).expect("a run");
-    let to = Run::new(pca(8), n(1)).expect("a run");
+    let from = Ispan::new(ca(2), n(1)).expect("an ispan");
+    let to = Ispan::new(pca(8), n(1)).expect("an ispan");
     let staged = |caller: Caller, draft: Address| {
         k.transact(&[M3State::link_lock_key(&draft)], |stg| {
             stage_correspondence(stg, &ALL_VISIBLE, caller, &draft, &from, &to).map(|_| ())
@@ -343,9 +343,9 @@ fn an_attested_publication_fills_its_one_commits_slot() {
     draft_holding(&k, "abc");
     let tag1 = Attestation::new(1, vec![0x11; 3_373]).expect("tag 1");
     let attested = LinkWriter::attested(&k, &ALL_VISIBLE, Some(&tag1));
-    let (m1, s1) = attested.publication(P1, &PublishTarget::Document(pdoc()), &shot(None, vec![shot_run(&doc1(), &ca(1), 2)]), &[], &[], &PublishDeposits::default()).expect("attested");
+    let (m1, s1) = attested.publication(P1, &PublishTarget::Document(pdoc()), &shot(None, vec![shot_ispan(&doc1(), &ca(1), 2)]), &[], &[], &PublishDeposits::default()).expect("attested");
     let (_, s2) = writer(&k)
-        .publication(P1, &PublishTarget::Document(pdoc()), &shot(Some((&m1, 2)), vec![shot_run(&pdoc(), &pca(1), 2), shot_run(&doc1(), &ca(3), 1)]), &[], &[], &PublishDeposits::default())
+        .publication(P1, &PublishTarget::Document(pdoc()), &shot(Some((&m1, 2)), vec![shot_ispan(&pdoc(), &pca(1), 2), shot_ispan(&doc1(), &ca(3), 1)]), &[], &[], &PublishDeposits::default())
         .expect("plain");
     assert_eq!(k.attestation_at(s1).unwrap(), Some(tag1), "the attested publication's one slot");
     assert_eq!(k.attestation_at(s2).unwrap(), None, "the plain one's");
@@ -365,7 +365,7 @@ fn places(n: usize, named: &[(usize, u32)]) -> Vec<Option<VPos>> {
 
 /// The steps a re-window of `entries` places holding `pieces` pieces,
 /// `apart` of them opening apart from the place before them, is charged in
-/// a draft whose run-list stands `levels` levels tall: M5's bound
+/// a draft whose ispan-list stands `levels` levels tall: M5's bound
 /// (`substitution_steps`' card), spelled here once more so each cell pins
 /// the figure the card states and not only what the function answers. The
 /// greater of the commit that lands — the check, a descent a place apart,
@@ -381,73 +381,73 @@ fn charged(levels: usize, entries: usize, pieces: usize, apart: usize) -> usize 
 }
 
 /// The term as it was charged before the bound stood alone: the lesser of
-/// the walk — the draft's `runs` and the pieces — and of the bound as it
+/// the walk — the draft's `ispans` and the pieces — and of the bound as it
 /// was first drawn off the entries and the pieces.
-fn charged_before(levels: usize, runs: usize, entries: usize, pieces: usize) -> usize {
-    (runs + pieces).min(entries * (14 * levels + 183) + 12 * levels + 162 + 8 * pieces)
+fn charged_before(levels: usize, ispans: usize, entries: usize, pieces: usize) -> usize {
+    (ispans + pieces).min(entries * (14 * levels + 183) + 12 * levels + 162 + 8 * pieces)
 }
 
-/// `doc`'s content runs, V-ordered, off one snapshot.
-fn runs_of(k: &Kernel<World>, doc: &Address) -> Vec<Run> {
-    k.snapshot().world().m5().content_runs(doc).map(|run| run.to_run()).collect()
+/// `doc`'s content ispans, V-ordered, off one snapshot.
+fn ispans_of(k: &Kernel<World>, doc: &Address) -> Vec<Ispan> {
+    k.snapshot().world().m5().content_ispans(doc).map(|ispan| ispan.to_ispan()).collect()
 }
 
-/// Where `doc` arranges `run`'s identity — M5's I→V projection.
-fn footprint(k: &Kernel<World>, doc: &Address, run: &Run) -> SpanSet {
-    k.snapshot().world().m5().project(doc, &SpanSet::singleton(run.iextent()))
+/// Where `doc` arranges `ispan`'s identity — M5's I→V projection.
+fn footprint(k: &Kernel<World>, doc: &Address, ispan: &Ispan) -> SpanSet {
+    k.snapshot().world().m5().project(doc, &SpanSet::singleton(ispan.iextent()))
 }
 
-/// A run of `width` positions from `start`.
-fn run(start: &Address, width: u32) -> Run {
-    Run::new(start.clone(), n(width)).expect("a run")
+/// An ispan of `width` positions from `start`.
+fn ispan(start: &Address, width: u32) -> Ispan {
+    Ispan::new(start.clone(), n(width)).expect("an ispan")
 }
 
-/// A test run's width, as the small number it is.
-/// What the bytes' price holds a run of the request's own at, where the
+/// A test ispan's width, as the small number it is.
+/// What the bytes' price holds an ispan of the request's own at, where the
 /// table's figure for its kind holds every number at five bytes: the price
 /// reads the request's numbers as the request spells them, and these cells
 /// spell them in a byte or two.
 mod spelled {
     use skep_address::shift;
     use skep_address::written::natural_len;
-    use skep_arrangement::Run;
-    use skep_links::{stored_span_bytes, stored_tumbler_bytes, CORRESPONDENCE_RECORD_BYTES, KEPT_PLACE_BYTES, PLACED_RUN_BYTES};
+    use skep_arrangement::Ispan;
+    use skep_links::{stored_span_bytes, stored_tumbler_bytes, CORRESPONDENCE_RECORD_BYTES, KEPT_PLACE_BYTES, PLACED_ISPAN_BYTES};
 
-    /// A run placed by reference, in its shot's placing record: its start
+    /// An ispan placed by reference, in its shot's placing record: its start
     /// and its width.
-    pub fn placed(run: &Run) -> u64 {
-        stored_tumbler_bytes(run.i_start().tumbler()) + natural_len(run.width())
+    pub fn placed(ispan: &Ispan) -> u64 {
+        stored_tumbler_bytes(ispan.i_start().tumbler()) + natural_len(ispan.width())
     }
 
-    /// The start of a piece of `run` at the most it is written in: the
-    /// run's start, its ordinal the last the run reaches.
-    fn piece_start(run: &Run) -> u64 {
-        stored_tumbler_bytes(&shift(run.i_start().tumbler(), run.width()))
+    /// The start of a piece of `ispan` at the most it is written in: the
+    /// ispan's start, its ordinal the last the ispan reaches.
+    fn piece_start(ispan: &Ispan) -> u64 {
+        stored_tumbler_bytes(&shift(ispan.i_start().tumbler(), ispan.width()))
     }
 
-    /// A kept place on a piece of a stray run: the table's change around
-    /// the piece, a run of the request's own.
-    pub fn stray_place(run: &Run) -> u64 {
-        KEPT_PLACE_BYTES - PLACED_RUN_BYTES + piece_start(run) + natural_len(run.width())
+    /// A kept place on a piece of a stray ispan: the table's change around
+    /// the piece, an ispan of the request's own.
+    pub fn stray_place(ispan: &Ispan) -> u64 {
+        KEPT_PLACE_BYTES - PLACED_ISPAN_BYTES + piece_start(ispan) + natural_len(ispan.width())
     }
 
-    /// A correspondence record of a piece of the draft-native `run`, its
+    /// A correspondence record of a piece of the draft-native `ispan`, its
     /// draft and the document published into both of the shallow end: the
-    /// table's figure with `from` at a piece of the request's run, where
+    /// table's figure with `from` at a piece of the request's ispan, where
     /// the figure holds the widest a shallow span is written.
-    pub fn record(run: &Run) -> u64 {
-        CORRESPONDENCE_RECORD_BYTES - widest_span() + piece_start(run) + stored_tumbler_bytes(run.iextent().width())
+    pub fn record(ispan: &Ispan) -> u64 {
+        CORRESPONDENCE_RECORD_BYTES - widest_span() + piece_start(ispan) + stored_tumbler_bytes(ispan.iextent().width())
     }
 
     /// A content span of the shallow end at the widest it is written: its
     /// ordinal and its width each the greatest under 2³².
     pub fn widest_span() -> u64 {
-        stored_span_bytes(&super::run(&super::ca(u32::MAX), u32::MAX).iextent())
+        stored_span_bytes(&super::ispan(&super::ca(u32::MAX), u32::MAX).iextent())
     }
 }
 
-fn width_of(run: &Run) -> u32 {
-    u32::try_from(run.width()).expect("a test run's width fits")
+fn width_of(ispan: &Ispan) -> u32 {
+    u32::try_from(ispan.width()).expect("a test ispan's width fits")
 }
 
 /// Every V-span of `doc` the draft's kept state is read against, as the
@@ -456,21 +456,21 @@ fn spans(pairs: &[(u32, u32)]) -> SpanSet {
     pairs.iter().map(|&(ordinal, width)| vspan(1, ordinal, width)).collect()
 }
 
-/// SAME COMMIT, WHOLE RUN AND PIECE. The invariant, §5.7's: the member
+/// SAME COMMIT, WHOLE ISPAN AND PIECE. The invariant, §5.7's: the member
 /// minted and the draft re-windowed at its kept place are ONE transaction —
 /// exactly one boundary above the position before it, on a journaled kernel
-/// — and the fresh run is placed THERE, whether the named span is a whole
-/// run of the draft or a strict piece of one, "a piece of a run by the same
-/// piece of the fresh run at its offset". Two cells: doc1 built by three
-/// inserts so `b` is a run of its own (a at `ca(1)`, c at `ca(2)`, b at
-/// `ca(3)`), and the one-run draft of `abc`, `b c` a piece at offset 1. In
-/// each the client's P4 reading is the run's place, and after the one
+/// — and the fresh ispan is placed THERE, whether the named span is a whole
+/// ispan of the draft or a strict piece of one, "a piece of an ispan by the same
+/// piece of the fresh ispan at its offset". Two cells: doc1 built by three
+/// inserts so `b` is an ispan of its own (a at `ca(1)`, c at `ca(2)`, b at
+/// `ca(3)`), and the one-ispan draft of `abc`, `b c` a piece at offset 1. In
+/// each the client's P4 reading is the ispan's place, and after the one
 /// commit, on one snapshot: doc1 reads the same bytes at every position; its
-/// run at the place IS the member's fresh run, the draft-native one arranged
+/// ispan at the place IS the member's fresh ispan, the draft-native one arranged
 /// nowhere in doc1 and the rest of the draft at its own addresses; the
 /// member reads the shot's bytes; and the record names the piece.
 #[test]
-fn a_shots_fresh_run_replaces_the_drafts_run_at_its_kept_place_in_the_one_commit() {
+fn a_shots_fresh_ispan_replaces_the_drafts_ispan_at_its_kept_place_in_the_one_commit() {
     let whole = |k: &Kernel<World>| {
         let vs = Vstream::new(k);
         vs.insert(P1, &doc1(), vp(1, 1), vec![Val::new([b'a'])], Deposit::Undeclared, AsOf::Typed(k.current_seq())).expect("a at ca(1)");
@@ -478,20 +478,20 @@ fn a_shots_fresh_run_replaces_the_drafts_run_at_its_kept_place_in_the_one_commit
         vs.insert(P1, &doc1(), vp(1, 2), vec![Val::new([b'b'])], Deposit::Undeclared, AsOf::Typed(k.current_seq())).expect("b at ca(3), between");
     };
     let piece = |k: &Kernel<World>| draft_holding(k, "abc");
-    let cells: [(&str, &dyn Fn(&Kernel<World>), Run, u32, Vec<Run>, Vec<Run>); 2] = [
-        ("whole", &whole, run(&ca(3), 1), 2, vec![run(&ca(1), 1), run(&ca(3), 1), run(&ca(2), 1)], vec![run(&ca(1), 1), run(&pca(1), 1), run(&ca(2), 1)]),
-        ("piece", &piece, run(&ca(2), 2), 2, vec![run(&ca(1), 3)], vec![run(&ca(1), 1), run(&pca(1), 2)]),
+    let cells: [(&str, &dyn Fn(&Kernel<World>), Ispan, u32, Vec<Ispan>, Vec<Ispan>); 2] = [
+        ("whole", &whole, ispan(&ca(3), 1), 2, vec![ispan(&ca(1), 1), ispan(&ca(3), 1), ispan(&ca(2), 1)], vec![ispan(&ca(1), 1), ispan(&pca(1), 1), ispan(&ca(2), 1)]),
+        ("piece", &piece, ispan(&ca(2), 2), 2, vec![ispan(&ca(1), 3)], vec![ispan(&ca(1), 1), ispan(&pca(1), 2)]),
     ];
-    for (what, build, named, place, before_runs, after_runs) in cells {
+    for (what, build, named, place, before_ispans, after_ispans) in cells {
         let k = journaled_over(edition_world());
         build(&k);
         let before = k.snapshot();
-        assert_eq!(runs_of(&k, &doc1()), before_runs, "{what}: the draft's shape");
+        assert_eq!(ispans_of(&k, &doc1()), before_ispans, "{what}: the draft's shape");
         assert_eq!(bytes_of(&k, &doc1()), "abc");
-        // The client's P4 reading: where doc1 arranges the named run.
+        // The client's P4 reading: where doc1 arranges the named ispan.
         assert_eq!(footprint(&k, &doc1(), &named), spans(&[(place, width_of(&named))]), "{what}");
 
-        let the_shot = Shot { base: None, draft: Some(doc1()), also: vec![], keep_base: false, runs: vec![ShotRun { origin: doc1(), run: named.clone() }], stretches: Vec::new() };
+        let the_shot = Shot { base: None, draft: Some(doc1()), also: vec![], keep_base: false, ispans: vec![ShotIspan { origin: doc1(), ispan: named.clone() }], stretches: Vec::new() };
         let (member, seq) = writer(&k)
             .publication(P1, &PublishTarget::Document(pdoc()), &the_shot, &places(1, &[(0, place)]), &[], &PublishDeposits::default())
             .expect("the one commit stands whole");
@@ -501,11 +501,11 @@ fn a_shots_fresh_run_replaces_the_drafts_run_at_its_kept_place_in_the_one_commit
             vec![(seq, None)],
             "{what}: ONE commit — the member, its records and the re-window under one boundary"
         );
-        let fresh = run(&pca(1), width_of(&named));
+        let fresh = ispan(&pca(1), width_of(&named));
         assert_eq!(bytes_of(&k, &doc1()), "abc", "{what}: the draft reads the same bytes at every position");
-        assert_eq!(runs_of(&k, &doc1()), after_runs, "{what}: the fresh run at the place, the rest at its own addresses");
-        assert!(footprint(&k, &doc1(), &named).is_empty(), "{what}: the draft-native run is arranged nowhere in the draft");
-        assert_eq!(footprint(&k, &doc1(), &fresh), spans(&[(place, width_of(&named))]), "{what}: the fresh run holds the place");
+        assert_eq!(ispans_of(&k, &doc1()), after_ispans, "{what}: the fresh ispan at the place, the rest at its own addresses");
+        assert!(footprint(&k, &doc1(), &named).is_empty(), "{what}: the draft-native ispan is arranged nowhere in the draft");
+        assert_eq!(footprint(&k, &doc1(), &fresh), spans(&[(place, width_of(&named))]), "{what}: the fresh ispan holds the place");
         assert_eq!(bytes_of(&k, &member), if what == "whole" { "b" } else { "bc" }, "{what}: the member reads the shot's bytes");
         assert_eq!(records_in_doc1(&k), vec![record(&named, &fresh)], "{what}: one record, naming the piece");
         assert_eq!(trunk_head(k.snapshot().world().m3(), &pdoc()), Some(member));
@@ -515,7 +515,7 @@ fn a_shots_fresh_run_replaces_the_drafts_run_at_its_kept_place_in_the_one_commit
 /// A shot keeping its draft's base (skep #944) is re-windowed as any shot.
 ///
 /// The draft is staged from the memberless edition, so the board records a
-/// base for it, and holds `a b` as its own run. The shot names it as the
+/// base for it, and holds `a b` as its own ispan. The shot names it as the
 /// rendering draft with its kept place: with `keep_base` the one commit
 /// still homes the record in the draft and re-windows it at the place, and
 /// the draft's recorded base stands as the stage wrote it; without the flag
@@ -531,23 +531,23 @@ fn a_shot_keeping_its_drafts_base_re_windows_the_draft_and_leaves_its_base_stand
             .insert(P1, &d, vp(1, 1), vec![Val::new(*b"a"), Val::new(*b"b")], Deposit::Undeclared, AsOf::Typed(k.current_seq()))
             .expect("the draft's own words");
         let recorded = k.snapshot().world().m5().draft_base(&d).cloned().expect("the stage records a base");
-        let named = run(&start, 2);
+        let named = ispan(&start, 2);
         let the_shot = Shot {
             base: Some(skep_arrangement::Base { member: pdoc(), extent: n(0) }),
             draft: Some(d.clone()),
             also: vec![],
             keep_base,
-            runs: vec![ShotRun { origin: d.clone(), run: named.clone() }],
+            ispans: vec![ShotIspan { origin: d.clone(), ispan: named.clone() }],
             stretches: Vec::new(),
         };
         let (member, _) = writer(&k)
             .publication(P1, &PublishTarget::Document(pdoc()), &the_shot, &places(1, &[(0, 1)]), &[], &PublishDeposits::default())
             .expect("the one commit stands whole");
-        let fresh = run(&pca(1), 2);
-        assert_eq!(runs_of(&k, &d), vec![fresh.clone()], "keep_base {keep_base}: re-windowed at its place");
+        let fresh = ispan(&pca(1), 2);
+        assert_eq!(ispans_of(&k, &d), vec![fresh.clone()], "keep_base {keep_base}: re-windowed at its place");
         assert_eq!(bytes_of(&k, &d), "ab", "keep_base {keep_base}");
         let s = k.snapshot();
-        let homed = s.world().links().readlink(&link_of(&minted(1), 1)).cloned();
+        let homed = s.world().links().readlink(&link_of(&minted(1), 1)).map(|link| link.to_link());
         assert_eq!(homed, Some(record(&named, &fresh)), "keep_base {keep_base}: the record homed in the draft");
         let moved = DraftBase { base: member.clone(), extent: n(2), source: pdoc(), merge: None, stamped: vec![] };
         assert_eq!(
@@ -558,7 +558,7 @@ fn a_shot_keeping_its_drafts_base_re_windows_the_draft_and_leaves_its_base_stand
     }
 }
 
-/// What the draft did to a named run between the kept place's reading and
+/// What the draft did to a named ispan between the kept place's reading and
 /// the commit, and what the check must find.
 struct Since {
     what: &'static str,
@@ -569,24 +569,24 @@ struct Since {
 }
 
 /// REFUSED WITH THE ENTRY, NOTHING WRITTEN. The invariant, §5.7's: "where
-/// the check fails — `D` moved the run, split it, deleted it or arranged it
+/// the check fails — `D` moved the ispan, split it, deleted it or arranged it
 /// elsewhere since P4 — the request is REFUSED … never a guess", with
 /// `site.index` the entry, and the one transaction "either stands whole or
 /// not at all": the shot's mints, its records and every earlier entry's
 /// re-window are staged before the check, and the refusal discards them
-/// with it. The draft holds `a b c d` as one run; the shot names `a` with
+/// with it. The draft holds `a b c d` as one ispan; the shot names `a` with
 /// its place and then `b c` with its own, so the refusal must name the
 /// SECOND entry while the first's place still holds. Four cells, each an
 /// edit of doc1 after the places were read: `b c` MOVED by a rearrangement
-/// that swaps `b` and `c` inside the span — the draft arranges the run's
+/// that swaps `b` and `c` inside the span — the draft arranges the ispan's
 /// addresses at the place still, in another order, which M5's projection
 /// cannot tell from the kept state and the check must (a replacement there
 /// would silently undo the edit); MOVED elsewhere, `b c` after `d`; SPLIT by
 /// an insert inside it; DELETED. Afterwards nothing is committed: no member,
 /// no record, no fresh identity, doc1 what the disturbance left at every
-/// position and in every run.
+/// position and in every ispan.
 #[test]
-fn a_run_moved_split_or_deleted_since_its_place_was_read_refuses_with_its_entry_and_writes_nothing() {
+fn an_ispan_moved_split_or_deleted_since_its_place_was_read_refuses_with_its_entry_and_writes_nothing() {
     let cells = [
         Since {
             what: "swapped within the span",
@@ -620,14 +620,14 @@ fn a_run_moved_split_or_deleted_since_its_place_was_read_refuses_with_its_entry_
     for cell in cells {
         let k = kernel_over(edition_world());
         draft_holding(&k, "abcd");
-        let (a, bc) = (run(&ca(1), 1), run(&ca(2), 2));
+        let (a, bc) = (ispan(&ca(1), 1), ispan(&ca(2), 2));
         // The client's P4 reading: `a` at 1, `b c` at 2.
         assert_eq!(footprint(&k, &doc1(), &a), spans(&[(1, 1)]), "{}", cell.what);
         assert_eq!(footprint(&k, &doc1(), &bc), spans(&[(2, 2)]), "{}", cell.what);
         (cell.disturb)(&k, &Vstream::new(&k));
         let disturbed = k.snapshot();
         assert_eq!(bytes_of(&k, &doc1()), cell.after, "{}", cell.what);
-        let runs_before = runs_of(&k, &doc1());
+        let ispans_before = ispans_of(&k, &doc1());
         let stored_before = disturbed.world().content().len();
 
         let the_shot = Shot {
@@ -635,7 +635,7 @@ fn a_run_moved_split_or_deleted_since_its_place_was_read_refuses_with_its_entry_
             draft: Some(doc1()),
             also: vec![],
             keep_base: false,
-            runs: vec![ShotRun { origin: doc1(), run: a.clone() }, ShotRun { origin: doc1(), run: bc.clone() }],
+            ispans: vec![ShotIspan { origin: doc1(), ispan: a.clone() }, ShotIspan { origin: doc1(), ispan: bc.clone() }],
             stretches: Vec::new(),
         };
         let refusal = refused(writer(&k).publication(P1, &PublishTarget::Document(pdoc()), &the_shot, &places(2, &[(0, 1), (1, 2)]), &[], &PublishDeposits::default()));
@@ -652,68 +652,68 @@ fn a_run_moved_split_or_deleted_since_its_place_was_read_refuses_with_its_entry_
         assert!(!s.world().m3().is_registered_document(&pmember(1)), "{}", cell.what);
         assert!(records_in_doc1(&k).is_empty(), "{}: no record", cell.what);
         assert_eq!(s.world().content().len(), stored_before, "{}: no fresh identity written", cell.what);
-        assert_eq!(runs_of(&k, &doc1()), runs_before, "{}: the draft's runs unchanged", cell.what);
+        assert_eq!(ispans_of(&k, &doc1()), ispans_before, "{}: the draft's ispans unchanged", cell.what);
         assert_eq!(bytes_of(&k, &doc1()), cell.after, "{}: the draft unchanged at every position", cell.what);
     }
 }
 
-/// MEMBERSHIP (the S-gate's ruling): a draft that arranges a run's identity
+/// MEMBERSHIP (the S-gate's ruling): a draft that arranges an ispan's identity
 /// twice — `a b c b`, the second `b` a self-copy of the first — answers two
 /// V-spans to the projection, and a place on ONE of them re-windows that
 /// occurrence and leaves the other standing as the draft's own words, "an
-/// occurrence of a run's identity the request did not name stays as it
+/// occurrence of an ispan's identity the request did not name stays as it
 /// stands, the twin fence meeting it at its own publication". Two cells: the
 /// place on the second occurrence, then on the first. In each, the named
-/// occurrence holds the fresh run afterwards, the other still the
-/// draft-native run, and the bytes read the same.
+/// occurrence holds the fresh ispan afterwards, the other still the
+/// draft-native ispan, and the bytes read the same.
 #[test]
-fn a_run_the_draft_arranges_twice_is_re_windowed_at_the_named_place_and_left_standing_at_the_other() {
+fn an_ispan_the_draft_arranges_twice_is_re_windowed_at_the_named_place_and_left_standing_at_the_other() {
     for (named, other) in [(4u32, 2u32), (2, 4)] {
         let k = kernel_over(edition_world());
         draft_holding(&k, "abc");
         Vstream::new(&k).copy(P1, &doc1(), vp(1, 4), &[spec(&doc1(), 1, 2, 1)], AsOf::Typed(k.current_seq())).expect("a b c b: b twice");
-        let b = run(&ca(2), 1);
+        let b = ispan(&ca(2), 1);
         assert_eq!(bytes_of(&k, &doc1()), "abcb");
         assert_eq!(footprint(&k, &doc1(), &b), spans(&[(2, 1), (4, 1)]), "the premise: the identity at two places");
 
-        let the_shot = Shot { base: None, draft: Some(doc1()), also: vec![], keep_base: false, runs: vec![ShotRun { origin: doc1(), run: b.clone() }], stretches: Vec::new() };
+        let the_shot = Shot { base: None, draft: Some(doc1()), also: vec![], keep_base: false, ispans: vec![ShotIspan { origin: doc1(), ispan: b.clone() }], stretches: Vec::new() };
         let (member, _) = writer(&k).publication(P1, &PublishTarget::Document(pdoc()), &the_shot, &places(1, &[(0, named)]), &[], &PublishDeposits::default()).expect("the named place holds");
-        let fresh = run(&pca(1), 1);
+        let fresh = ispan(&pca(1), 1);
         assert_eq!(bytes_of(&k, &doc1()), "abcb", "at {named}: the draft reads the same");
-        assert_eq!(footprint(&k, &doc1(), &fresh), spans(&[(named, 1)]), "at {named}: the fresh run holds the named place");
+        assert_eq!(footprint(&k, &doc1(), &fresh), spans(&[(named, 1)]), "at {named}: the fresh ispan holds the named place");
         assert_eq!(footprint(&k, &doc1(), &b), spans(&[(other, 1)]), "at {named}: the other occurrence stands as the draft's own");
         assert_eq!(bytes_of(&k, &member), "b");
         assert_eq!(records_in_doc1(&k), vec![record(&b, &fresh)], "one record, the identity minted once");
     }
 }
 
-/// THE REFERENCED PIECE: a run named twice in `runs` — the draft arranging
+/// THE REFERENCED PIECE: an ispan named twice in `ispans` — the draft arranging
 /// its identity twice, `a b c b` — with a place on each: the first entry
-/// mints the fresh run and the second places the identity by reference to
-/// it, "a later occurrence of a minted identity with the first's fresh run",
-/// and the re-window puts the first's fresh run at BOTH places, so the
-/// draft-native run is arranged nowhere in the draft afterwards and the
+/// mints the fresh ispan and the second places the identity by reference to
+/// it, "a later occurrence of a minted identity with the first's fresh ispan",
+/// and the re-window puts the first's fresh ispan at BOTH places, so the
+/// draft-native ispan is arranged nowhere in the draft afterwards and the
 /// member reads the identity twice; one record, the identity minted once.
 #[test]
-fn a_run_named_twice_with_a_place_on_each_re_windows_the_second_to_the_firsts_fresh_run() {
+fn an_ispan_named_twice_with_a_place_on_each_re_windows_the_second_to_the_firsts_fresh_ispan() {
     let k = kernel_over(edition_world());
     draft_holding(&k, "abc");
     Vstream::new(&k).copy(P1, &doc1(), vp(1, 4), &[spec(&doc1(), 1, 2, 1)], AsOf::Typed(k.current_seq())).expect("a b c b");
-    let b = run(&ca(2), 1);
+    let b = ispan(&ca(2), 1);
     let the_shot = Shot {
         base: None,
         draft: Some(doc1()),
         also: vec![],
         keep_base: false,
-        runs: vec![ShotRun { origin: doc1(), run: b.clone() }, ShotRun { origin: doc1(), run: b.clone() }],
+        ispans: vec![ShotIspan { origin: doc1(), ispan: b.clone() }, ShotIspan { origin: doc1(), ispan: b.clone() }],
         stretches: Vec::new(),
     };
     let (member, _) = writer(&k).publication(P1, &PublishTarget::Document(pdoc()), &the_shot, &places(2, &[(0, 2), (1, 4)]), &[], &PublishDeposits::default()).expect("both places hold");
-    let fresh = run(&pca(1), 1);
+    let fresh = ispan(&pca(1), 1);
     assert_eq!(bytes_of(&k, &doc1()), "abcb", "the draft reads the same");
-    assert!(footprint(&k, &doc1(), &b).is_empty(), "the draft-native run is arranged nowhere in the draft");
-    assert_eq!(footprint(&k, &doc1(), &fresh), spans(&[(2, 1), (4, 1)]), "the one fresh run at both places");
-    assert_eq!(runs_of(&k, &member), vec![fresh.clone(), fresh.clone()], "the member places the identity twice, the second time by reference");
+    assert!(footprint(&k, &doc1(), &b).is_empty(), "the draft-native ispan is arranged nowhere in the draft");
+    assert_eq!(footprint(&k, &doc1(), &fresh), spans(&[(2, 1), (4, 1)]), "the one fresh ispan at both places");
+    assert_eq!(ispans_of(&k, &member), vec![fresh.clone(), fresh.clone()], "the member places the identity twice, the second time by reference");
     assert_eq!(bytes_of(&k, &member), "bb");
     assert_eq!(records_in_doc1(&k), vec![record(&b, &fresh)], "one record: the identity was minted once");
     assert_eq!(k.snapshot().world().m3().next_content_address(&pdoc()), Some(pca(2)), "one fresh position minted");
@@ -725,7 +725,7 @@ fn a_run_named_twice_with_a_place_on_each_re_windows_the_second_to_the_firsts_fr
 /// refuses `published_target` — the verdict `reinstate` answers a published
 /// destination, lowered as `Reinstate` — and the whole publication falls
 /// with it: no member, no record. The gate answers ahead of every entry's
-/// check, so a place the draft does not hold the run at is refused
+/// check, so a place the draft does not hold the ispan at is refused
 /// `published_target` too, never `kept_place_moved`. With no place the same
 /// shot lands, the published draft's words re-inserted and the draft left
 /// as it stands.
@@ -737,8 +737,8 @@ fn a_published_document_named_as_the_draft_is_refused_at_its_gate_and_lands_with
     Vstream::new(&k)
         .insert(P1, &published_draft, vp(1, 1), vec![Val::new([b'q'])], Deposit::Declared(skep_arrangement::deposit_class_types()[0].clone()), AsOf::Typed(k.current_seq()))
         .expect("a declared deposit at the published document's fresh position");
-    let q = Run::new(a(&[1, 0, 1, 0, nth_doc(4), 0, 1, 1]), n(1)).expect("a run");
-    let the_shot = Shot { base: None, draft: Some(published_draft.clone()), also: vec![], keep_base: false, runs: vec![ShotRun { origin: published_draft.clone(), run: q }], stretches: Vec::new() };
+    let q = Ispan::new(a(&[1, 0, 1, 0, nth_doc(4), 0, 1, 1]), n(1)).expect("an ispan");
+    let the_shot = Shot { base: None, draft: Some(published_draft.clone()), also: vec![], keep_base: false, ispans: vec![ShotIspan { origin: published_draft.clone(), ispan: q }], stretches: Vec::new() };
     let before = k.current_seq();
     assert_eq!(
         refused(writer(&k).publication(P1, &PublishTarget::Document(pdoc()), &the_shot, &places(1, &[(0, 1)]), &[], &PublishDeposits::default())),
@@ -747,7 +747,7 @@ fn a_published_document_named_as_the_draft_is_refused_at_its_gate_and_lands_with
     assert_eq!(
         refused(writer(&k).publication(P1, &PublishTarget::Document(pdoc()), &the_shot, &places(1, &[(0, 5)]), &[], &PublishDeposits::default())),
         PublicationError::Reinstate(ReinstateError::PublishedTarget),
-        "a place the draft does not hold the run at: the gate answers before the entry is checked"
+        "a place the draft does not hold the ispan at: the gate answers before the entry is checked"
     );
     assert_eq!(k.current_seq(), before, "nothing committed");
     assert!(!k.snapshot().world().m3().is_registered_document(&pmember(1)), "no member");
@@ -771,50 +771,50 @@ fn ca2(k: u32) -> Address {
 /// again, at 4. Answers `E.1`.
 fn stray_board(k: &Kernel<World>) -> Address {
     draft_holding(k, "abc");
-    let the_shot = Shot { base: None, draft: Some(doc1()), also: vec![], keep_base: false, runs: vec![shot_run(&doc1(), &ca(2), 2)], stretches: Vec::new() };
+    let the_shot = Shot { base: None, draft: Some(doc1()), also: vec![], keep_base: false, ispans: vec![shot_ispan(&doc1(), &ca(2), 2)], stretches: Vec::new() };
     let (member, _) = writer(k).publication(P1, &PublishTarget::Document(pdoc()), &the_shot, &places(1, &[(0, 2)]), &[], &PublishDeposits::default()).expect("E.1");
-    Vstream::new(k).reinstate(P1, &doc1(), vp(1, 4), &[ShotRun { origin: doc1(), run: run(&ca(2), 2) }], AsOf::Typed(k.current_seq())).expect("the stray act");
+    Vstream::new(k).reinstate(P1, &doc1(), vp(1, 4), &[ShotIspan { origin: doc1(), ispan: ispan(&ca(2), 2) }], AsOf::Typed(k.current_seq())).expect("the stray act");
     assert_eq!(bytes_of(k, &doc1()), "abcbc");
-    assert_eq!(runs_of(k, &doc1()), vec![run(&ca(1), 1), run(&pca(1), 2), run(&ca(2), 2)], "the premise: the record's from, back in the draft at 4");
-    assert_eq!(records_in_doc1(k), vec![record(&run(&ca(2), 2), &run(&pca(1), 2))]);
+    assert_eq!(ispans_of(k, &doc1()), vec![ispan(&ca(1), 1), ispan(&pca(1), 2), ispan(&ca(2), 2)], "the premise: the record's from, back in the draft at 4");
+    assert_eq!(records_in_doc1(k), vec![record(&ispan(&ca(2), 2), &ispan(&pca(1), 2))]);
     member
 }
 
 /// THE STRAY (the link-sets design §5.7, "AND THE STRAY PLACES WITH THEM"):
-/// a second publication whose `runs` names the stray words BY REFERENCE to
-/// the record's `to` — E's own identity, a run the pairing never holds —
+/// a second publication whose `ispans` names the stray words BY REFERENCE to
+/// the record's `to` — E's own identity, an ispan the pairing never holds —
 /// with their kept place beside it: ONE commit (one boundary on a journaled
 /// kernel) after which doc1 reads the same bytes and arranges E's identity
 /// at the place, the draft-native words arranged nowhere in it; the member
-/// holds the run by reference, twice, as any run of the document's own;
+/// holds the ispan by reference, twice, as any ispan of the document's own;
 /// NO new record, the S1 record standing alone; no identity minted.
 #[test]
-fn a_stray_run_re_composed_by_reference_to_its_record_is_re_windowed_at_its_kept_place_in_one_commit() {
+fn a_stray_ispan_re_composed_by_reference_to_its_record_is_re_windowed_at_its_kept_place_in_one_commit() {
     let k = journaled_over(edition_world());
     stray_board(&k);
     let before = k.snapshot();
-    // The head's `b c` by reference, then the stray run re-composed by
+    // The head's `b c` by reference, then the stray ispan re-composed by
     // reference to the record's `to`, its place beside it.
-    let the_shot = shot_off_head(&k, vec![shot_run(&pdoc(), &pca(1), 2)]);
-    assert_eq!(the_shot.runs.len(), 2);
+    let the_shot = shot_off_head(&k, vec![shot_ispan(&pdoc(), &pca(1), 2)]);
+    assert_eq!(the_shot.ispans.len(), 2);
     let (member, seq) = writer(&k)
         .publication(P1, &PublishTarget::Document(pdoc()), &the_shot, &places(2, &[(1, 4)]), &[], &PublishDeposits::default())
         .expect("the stray re-window commits");
     assert_eq!(member, pmember(2));
     assert_eq!(k.boundaries_above(before.seq()).expect("a journaled kernel answers its boundaries"), vec![(seq, None)], "ONE commit");
     assert_eq!(bytes_of(&k, &doc1()), "abcbc", "the draft reads the same bytes at every position");
-    assert_eq!(runs_of(&k, &doc1()), vec![run(&ca(1), 1), run(&pca(1), 2), run(&pca(1), 2)], "E's identity at the place");
-    assert!(footprint(&k, &doc1(), &run(&ca(2), 2)).is_empty(), "the draft-native words arranged nowhere in the draft");
-    assert_eq!(footprint(&k, &doc1(), &run(&pca(1), 2)), spans(&[(2, 4)]), "E's identity at 2 and at 4, one V-span to the projection");
-    assert_eq!(runs_of(&k, &member), vec![run(&pca(1), 2), run(&pca(1), 2)], "the member holds the run by reference, twice");
+    assert_eq!(ispans_of(&k, &doc1()), vec![ispan(&ca(1), 1), ispan(&pca(1), 2), ispan(&pca(1), 2)], "E's identity at the place");
+    assert!(footprint(&k, &doc1(), &ispan(&ca(2), 2)).is_empty(), "the draft-native words arranged nowhere in the draft");
+    assert_eq!(footprint(&k, &doc1(), &ispan(&pca(1), 2)), spans(&[(2, 4)]), "E's identity at 2 and at 4, one V-span to the projection");
+    assert_eq!(ispans_of(&k, &member), vec![ispan(&pca(1), 2), ispan(&pca(1), 2)], "the member holds the ispan by reference, twice");
     assert_eq!(bytes_of(&k, &member), "bcbc");
-    assert_eq!(records_in_doc1(&k), vec![record(&run(&ca(2), 2), &run(&pca(1), 2))], "NO new record: the S1 record stands alone");
+    assert_eq!(records_in_doc1(&k), vec![record(&ispan(&ca(2), 2), &ispan(&pca(1), 2))], "NO new record: the S1 record stands alone");
     assert_eq!(k.snapshot().world().m3().next_content_address(&pdoc()), Some(pca(3)), "no identity minted");
     assert_eq!(trunk_head(k.snapshot().world().m3(), &pdoc()), Some(member));
 }
 
 /// A DRAFT LEFT AS IT STANDS (§5.1's residue; "shot again, it meets the
-/// twin fence at every run already published from it, and those runs are
+/// twin fence at every ispan already published from it, and those ispans are
 /// re-composed by reference to the records' `to` … re-windowed onto them at
 /// their kept places"): today's shot of `b c` with no place leaves doc1
 /// arranging the record's `from`; the next shot re-supplies the whole draft
@@ -826,15 +826,15 @@ fn a_stray_run_re_composed_by_reference_to_its_record_is_re_windowed_at_its_kept
 fn a_draft_left_arranging_published_words_is_re_windowed_by_the_next_shot_that_sends_their_place() {
     let k = kernel_over(edition_world());
     draft_holding(&k, "abc");
-    let first = Shot { base: None, draft: Some(doc1()), also: vec![], keep_base: false, runs: vec![shot_run(&doc1(), &ca(2), 2)], stretches: Vec::new() };
+    let first = Shot { base: None, draft: Some(doc1()), also: vec![], keep_base: false, ispans: vec![shot_ispan(&doc1(), &ca(2), 2)], stretches: Vec::new() };
     writer(&k).publication(P1, &PublishTarget::Document(pdoc()), &first, &[], &[], &PublishDeposits::default()).expect("today's shot");
-    assert_eq!(runs_of(&k, &doc1()), vec![run(&ca(1), 3)], "the draft left as it stands");
+    assert_eq!(ispans_of(&k, &doc1()), vec![ispan(&ca(1), 3)], "the draft left as it stands");
     let the_shot = Shot {
         base: Some(skep_arrangement::Base { member: pmember(1), extent: n(2) }),
         draft: Some(doc1()),
         also: vec![],
         keep_base: false,
-        runs: vec![shot_run(&doc1(), &ca(1), 1), shot_run(&pdoc(), &pca(1), 2)],
+        ispans: vec![shot_ispan(&doc1(), &ca(1), 1), shot_ispan(&pdoc(), &pca(1), 2)],
         stretches: Vec::new(),
     };
     let (member, _) = writer(&k)
@@ -842,10 +842,10 @@ fn a_draft_left_arranging_published_words_is_re_windowed_by_the_next_shot_that_s
         .expect("both kinds of place hold");
     assert_eq!(member, pmember(2));
     assert_eq!(bytes_of(&k, &doc1()), "abc");
-    assert_eq!(runs_of(&k, &doc1()), vec![run(&pca(3), 1), run(&pca(1), 2)], "a's fresh identity, then E's b c");
-    assert!(footprint(&k, &doc1(), &run(&ca(1), 3)).is_empty(), "the draft's own words arranged nowhere");
+    assert_eq!(ispans_of(&k, &doc1()), vec![ispan(&pca(3), 1), ispan(&pca(1), 2)], "a's fresh identity, then E's b c");
+    assert!(footprint(&k, &doc1(), &ispan(&ca(1), 3)).is_empty(), "the draft's own words arranged nowhere");
     assert_eq!(bytes_of(&k, &member), "abc");
-    assert_eq!(records_in_doc1(&k), vec![record(&run(&ca(2), 2), &run(&pca(1), 2)), record(&run(&ca(1), 1), &run(&pca(3), 1))], "b c's standing, a's new");
+    assert_eq!(records_in_doc1(&k), vec![record(&ispan(&ca(2), 2), &ispan(&pca(1), 2)), record(&ispan(&ca(1), 1), &ispan(&pca(3), 1))], "b c's standing, a's new");
 }
 
 /// A PIECE, AND ACROSS TWO RECORDS: doc1 `a b c d e` published twice with
@@ -855,34 +855,34 @@ fn a_draft_left_arranging_published_words_is_re_windowed_by_the_next_shot_that_s
 /// both records); the shot re-composes the first as `pca(2)` and the second
 /// as `pca(1..=4)`, each with its place, and the one commit re-windows the
 /// piece at its offset and the span piece by piece — the draft holding the
-/// two records' words as one run, which the check walks as one — leaving
+/// two records' words as one ispan, which the check walks as one — leaving
 /// doc1 reading the same bytes with E's identity at both places, the
 /// records as they were, no identity minted.
 #[test]
-fn a_stray_run_that_is_a_piece_of_a_record_or_spans_two_records_is_re_windowed_piece_by_piece() {
+fn a_stray_ispan_that_is_a_piece_of_a_record_or_spans_two_records_is_re_windowed_piece_by_piece() {
     let k = journaled_over(edition_world());
     draft_holding(&k, "abcde");
     let none = PublishDeposits::default();
     let into_e = PublishTarget::Document(pdoc());
-    let first = Shot { base: None, draft: Some(doc1()), also: vec![], keep_base: false, runs: vec![shot_run(&doc1(), &ca(2), 2)], stretches: Vec::new() };
+    let first = Shot { base: None, draft: Some(doc1()), also: vec![], keep_base: false, ispans: vec![shot_ispan(&doc1(), &ca(2), 2)], stretches: Vec::new() };
     writer(&k).publication(P1, &into_e, &first, &places(1, &[(0, 2)]), &[], &none).expect("E.1");
-    let second = shot_off_head(&k, vec![shot_run(&doc1(), &ca(4), 2)]);
+    let second = shot_off_head(&k, vec![shot_ispan(&doc1(), &ca(4), 2)]);
     writer(&k).publication(P1, &into_e, &second, &places(2, &[(1, 4)]), &[], &none).expect("E.2");
-    assert_eq!(runs_of(&k, &doc1()), vec![run(&ca(1), 1), run(&pca(1), 4)], "the premise: the fresh identity adjoining, one run");
-    assert_eq!(records_in_doc1(&k), vec![record(&run(&ca(2), 2), &run(&pca(1), 2)), record(&run(&ca(4), 2), &run(&pca(3), 2))]);
+    assert_eq!(ispans_of(&k, &doc1()), vec![ispan(&ca(1), 1), ispan(&pca(1), 4)], "the premise: the fresh identity adjoining, one ispan");
+    assert_eq!(records_in_doc1(&k), vec![record(&ispan(&ca(2), 2), &ispan(&pca(1), 2)), record(&ispan(&ca(4), 2), &ispan(&pca(3), 2))]);
     let vs = Vstream::new(&k);
-    vs.reinstate(P1, &doc1(), vp(1, 6), &[ShotRun { origin: doc1(), run: run(&ca(3), 1) }], AsOf::Typed(k.current_seq())).expect("c, the piece");
-    vs.reinstate(P1, &doc1(), vp(1, 7), &[ShotRun { origin: doc1(), run: run(&ca(2), 4) }], AsOf::Typed(k.current_seq())).expect("b c d e, across both");
+    vs.reinstate(P1, &doc1(), vp(1, 6), &[ShotIspan { origin: doc1(), ispan: ispan(&ca(3), 1) }], AsOf::Typed(k.current_seq())).expect("c, the piece");
+    vs.reinstate(P1, &doc1(), vp(1, 7), &[ShotIspan { origin: doc1(), ispan: ispan(&ca(2), 4) }], AsOf::Typed(k.current_seq())).expect("b c d e, across both");
     assert_eq!(bytes_of(&k, &doc1()), "abcdecbcde");
     let before = k.snapshot();
-    let the_shot = shot_off_head(&k, vec![shot_run(&pdoc(), &pca(2), 1), shot_run(&pdoc(), &pca(1), 4)]);
-    assert_eq!(the_shot.runs.len(), 3, "the head's run, the piece, the span");
+    let the_shot = shot_off_head(&k, vec![shot_ispan(&pdoc(), &pca(2), 1), shot_ispan(&pdoc(), &pca(1), 4)]);
+    assert_eq!(the_shot.ispans.len(), 3, "the head's ispan, the piece, the span");
     let (member, seq) = writer(&k).publication(P1, &into_e, &the_shot, &places(3, &[(1, 6), (2, 7)]), &[], &none).expect("piece by piece");
     assert_eq!(member, pmember(3));
     assert_eq!(k.boundaries_above(before.seq()).expect("boundaries"), vec![(seq, None)], "ONE commit");
     assert_eq!(bytes_of(&k, &doc1()), "abcdecbcde", "the same bytes");
-    assert_eq!(runs_of(&k, &doc1()), vec![run(&ca(1), 1), run(&pca(1), 4), run(&pca(2), 1), run(&pca(1), 4)], "E's identity at both places");
-    assert!(footprint(&k, &doc1(), &run(&ca(2), 4)).is_empty(), "the draft-native words arranged nowhere");
+    assert_eq!(ispans_of(&k, &doc1()), vec![ispan(&ca(1), 1), ispan(&pca(1), 4), ispan(&pca(2), 1), ispan(&pca(1), 4)], "E's identity at both places");
+    assert!(footprint(&k, &doc1(), &ispan(&ca(2), 4)).is_empty(), "the draft-native words arranged nowhere");
     assert_eq!(bytes_of(&k, &member), "bcdecbcde");
     assert_eq!(records_in_doc1(&k).len(), 2, "no new record");
     assert_eq!(k.snapshot().world().m3().next_content_address(&pdoc()), Some(pca(5)), "no identity minted");
@@ -895,27 +895,27 @@ fn a_stray_run_that_is_a_piece_of_a_record_or_spans_two_records_is_re_windowed_p
 /// at 2) names no draft words to re-window and is refused the same — the
 /// check asks for the record's `from` at the place, never a guess.
 #[test]
-fn a_stray_run_whose_draft_words_moved_since_is_refused_with_its_entry_and_writes_nothing() {
+fn a_stray_ispan_whose_draft_words_moved_since_is_refused_with_its_entry_and_writes_nothing() {
     let k = kernel_over(edition_world());
     stray_board(&k);
     Vstream::new(&k).delete(P1, &doc1(), vp(1, 4), n(1), AsOf::Typed(k.current_seq())).expect("a b c c");
     assert_eq!(bytes_of(&k, &doc1()), "abcc");
     let disturbed = k.snapshot();
-    let runs_before = runs_of(&k, &doc1());
-    let the_shot = shot_off_head(&k, vec![shot_run(&pdoc(), &pca(1), 2)]);
+    let ispans_before = ispans_of(&k, &doc1());
+    let the_shot = shot_off_head(&k, vec![shot_ispan(&pdoc(), &pca(1), 2)]);
     for (place, what) in [(4u32, "the stray words moved"), (2, "E's identity already there")] {
         let refusal = refused(writer(&k).publication(P1, &PublishTarget::Document(pdoc()), &the_shot, &places(2, &[(1, place)]), &[], &PublishDeposits::default()));
         assert_eq!(refusal, PublicationError::KeptPlaceMoved { index: 1, draft: doc1() }, "{what}");
         let s = k.snapshot();
         assert_eq!(s.seq(), disturbed.seq(), "{what}: nothing committed");
         assert!(!s.world().m3().is_registered_document(&pmember(2)), "{what}: no member");
-        assert_eq!(runs_of(&k, &doc1()), runs_before, "{what}: the draft unchanged");
+        assert_eq!(ispans_of(&k, &doc1()), ispans_before, "{what}: the draft unchanged");
         assert_eq!(records_in_doc1(&k).len(), 1, "{what}: the one record");
     }
 }
 
 /// RECORDED ELSEWHERE, OR UNRECORDED: the stray read runs over every
-/// correspondence record the caller may read whose `to` covers the run,
+/// correspondence record the caller may read whose `to` covers the ispan,
 /// WHEREVER HOMED — so E's `x y`, minted from doc2's words and recorded in
 /// doc2 alone, IS found from doc1's shot (the same caller's), and the check
 /// then asks doc1 for doc2's words at the place, where doc1 arranges its
@@ -928,7 +928,7 @@ fn a_stray_run_whose_draft_words_moved_since_is_refused_with_its_entry_and_write
 /// used. Each commits nothing: the shot's mints and the re-window of an
 /// earlier entry are discarded with it.
 #[test]
-fn a_stray_run_no_record_the_caller_may_read_covers_whole_is_refused_with_its_entry_and_writes_nothing() {
+fn a_stray_ispan_no_record_the_caller_may_read_covers_whole_is_refused_with_its_entry_and_writes_nothing() {
     let k = kernel_over(edition_world());
     stray_board(&k);
     let into_e = PublishTarget::Document(pdoc());
@@ -941,7 +941,7 @@ fn a_stray_run_no_record_the_caller_may_read_covers_whole_is_refused_with_its_en
         draft: Some(doc2()),
         also: vec![],
         keep_base: false,
-        runs: vec![shot_run(&pdoc(), &pca(1), 2), shot_run(&doc2(), &ca2(1), 2)],
+        ispans: vec![shot_ispan(&pdoc(), &pca(1), 2), shot_ispan(&doc2(), &ca2(1), 2)],
         stretches: Vec::new(),
     };
     writer(&k).publication(P1, &into_e, &from_doc2, &[], &[], &none).expect("E.2, x y minted from doc2");
@@ -950,34 +950,34 @@ fn a_stray_run_no_record_the_caller_may_read_covers_whole_is_refused_with_its_en
     // The caller's visibility class that does not admit doc2: the record
     // homed there is the caller's own, and still never read.
     let all_but_doc2: &Visibility<'_, World> = &|_: &World, d: &Address| *d != doc2();
-    let cells: [(&str, ShotRun, &Visibility<'_, World>, PublicationError); 4] = [
-        ("x y, recorded in doc2 alone: found, and doc1 arranges `a` at the place", shot_run(&pdoc(), &pca(3), 2), &ALL_VISIBLE, PublicationError::KeptPlaceMoved { index: 2, draft: doc1() }),
-        ("b c x, covered by doc1's record and doc2's: found whole, the check fails", shot_run(&pdoc(), &pca(1), 3), &ALL_VISIBLE, PublicationError::KeptPlaceMoved { index: 2, draft: doc1() }),
-        ("a window onto doc2's own words: no record names them", shot_run(&doc2(), &ca2(1), 2), &ALL_VISIBLE, PublicationError::StrayPlaceUnrecorded { index: 2, draft: doc1() }),
-        ("x y, its record homed in a draft the caller may not read", shot_run(&pdoc(), &pca(3), 2), all_but_doc2, PublicationError::StrayPlaceUnrecorded { index: 2, draft: doc1() }),
+    let cells: [(&str, ShotIspan, &Visibility<'_, World>, PublicationError); 4] = [
+        ("x y, recorded in doc2 alone: found, and doc1 arranges `a` at the place", shot_ispan(&pdoc(), &pca(3), 2), &ALL_VISIBLE, PublicationError::KeptPlaceMoved { index: 2, draft: doc1() }),
+        ("b c x, covered by doc1's record and doc2's: found whole, the check fails", shot_ispan(&pdoc(), &pca(1), 3), &ALL_VISIBLE, PublicationError::KeptPlaceMoved { index: 2, draft: doc1() }),
+        ("a window onto doc2's own words: no record names them", shot_ispan(&doc2(), &ca2(1), 2), &ALL_VISIBLE, PublicationError::StrayPlaceUnrecorded { index: 2, draft: doc1() }),
+        ("x y, its record homed in a draft the caller may not read", shot_ispan(&pdoc(), &pca(3), 2), all_but_doc2, PublicationError::StrayPlaceUnrecorded { index: 2, draft: doc1() }),
     ];
     for (what, stray, readable, expected) in cells {
-        // The head's run by reference, the stray `b c` with its place (which
+        // The head's ispan by reference, the stray `b c` with its place (which
         // holds), then the entry under test with a place of its own.
-        let mut the_shot = shot_off_head(&k, vec![shot_run(&pdoc(), &pca(1), 2), stray]);
+        let mut the_shot = shot_off_head(&k, vec![shot_ispan(&pdoc(), &pca(1), 2), stray]);
         the_shot.draft = Some(doc1());
-        assert_eq!(the_shot.runs.len(), 3, "{what}");
+        assert_eq!(the_shot.ispans.len(), 3, "{what}");
         let refusal = refused(writer_at(&k, readable).publication(P1, &into_e, &the_shot, &places(3, &[(1, 4), (2, 1)]), &[], &none));
         assert_eq!(refusal, expected, "{what}");
         let s = k.snapshot();
         assert_eq!(s.seq(), before.seq(), "{what}: nothing committed, the first entry's re-window with it");
         assert_eq!(bytes_of(&k, &doc1()), "abcbc", "{what}");
-        assert_eq!(runs_of(&k, &doc1()), vec![run(&ca(1), 1), run(&pca(1), 2), run(&ca(2), 2)], "{what}: the draft unchanged");
+        assert_eq!(ispans_of(&k, &doc1()), vec![ispan(&ca(1), 1), ispan(&pca(1), 2), ispan(&ca(2), 2)], "{what}: the draft unchanged");
         assert!(!s.world().m3().is_registered_document(&pmember(3)), "{what}: no member");
     }
 }
 
 /// #747 HEALED (the stray read widened): a family publication that sent NO
-/// place beside doc2's run — none in `places`, no `also_places` entry: an
+/// place beside doc2's ispan — none in `places`, no `also_places` entry: an
 /// earlier client's request, or a raw op's — re-mints doc2's words with the
 /// record homed in doc2 and leaves the rendering draft doc1, holding those
 /// words by identity, arranging doc2's old identity for them, and doc2 as
-/// it stands; at doc1's OWN next shot the run re-composed to the trunk's
+/// it stands; at doc1's OWN next shot the ispan re-composed to the trunk's
 /// identity is sent with doc1's place in `places` and — doc2 named `also`
 /// beside it — with doc2's place in `also_places`, and the one commit finds
 /// doc2's record by its `to`, wherever homed, and re-windows BOTH drafts
@@ -990,21 +990,21 @@ fn a_rendering_draft_holding_an_also_drafts_published_words_heals_at_its_own_nex
     draft_holding(&k, "ab");
     other_draft_holding(&k, "xy");
     Vstream::new(&k).copy(P1, &doc1(), vp(1, 3), &[spec(&doc2(), 1, 1, 2)], AsOf::Typed(k.current_seq())).expect("doc1 a b x y, doc2's words by identity");
-    assert_eq!(runs_of(&k, &doc1()), vec![run(&ca(1), 2), run(&ca2(1), 2)]);
+    assert_eq!(ispans_of(&k, &doc1()), vec![ispan(&ca(1), 2), ispan(&ca2(1), 2)]);
     let into = PublishTarget::Document(pdoc());
     let none = PublishDeposits::default();
     let w = writer(&k);
-    // The family shot: doc1's own run with its place; doc2's run, named
+    // The family shot: doc1's own ispan with its place; doc2's ispan, named
     // `also`, with no place in either list.
-    let the_family = family(None, vec![shot_run(&doc1(), &ca(1), 2), shot_run(&doc2(), &ca2(1), 2)]);
+    let the_family = family(None, vec![shot_ispan(&doc1(), &ca(1), 2), shot_ispan(&doc2(), &ca2(1), 2)]);
     let (m1, _) = w.publication(P1, &into, &the_family, &places(2, &[(0, 1)]), &[], &none).expect("E.1");
     assert_eq!(bytes_of(&k, &m1), "abxy");
-    assert_eq!(runs_of(&k, &doc1()), vec![run(&pca(1), 2), run(&ca2(1), 2)], "the premise: doc1 re-windowed for its own words, doc2's old identity standing — #747");
-    assert_eq!(runs_of(&k, &doc2()), vec![run(&ca2(1), 2)], "and doc2 as it stands: no list placed its run");
-    assert_eq!(records_in_doc2(&k), vec![record(&run(&ca2(1), 2), &run(&pca(3), 2))], "the record homed in doc2");
+    assert_eq!(ispans_of(&k, &doc1()), vec![ispan(&pca(1), 2), ispan(&ca2(1), 2)], "the premise: doc1 re-windowed for its own words, doc2's old identity standing — #747");
+    assert_eq!(ispans_of(&k, &doc2()), vec![ispan(&ca2(1), 2)], "and doc2 as it stands: no list placed its ispan");
+    assert_eq!(records_in_doc2(&k), vec![record(&ispan(&ca2(1), 2), &ispan(&pca(3), 2))], "the record homed in doc2");
     assert_eq!(records_in_doc1(&k).len(), 1);
     let before = k.snapshot();
-    // doc1's next shot: the head's runs by reference, the stale run
+    // doc1's next shot: the head's ispans by reference, the stale ispan
     // re-composed to the trunk's identity with doc1's place beside it in
     // `places` and doc2's place beside it in doc2's `also_places` entry.
     let healing = Shot {
@@ -1012,7 +1012,7 @@ fn a_rendering_draft_holding_an_also_drafts_published_words_heals_at_its_own_nex
         draft: Some(doc1()),
         also: vec![doc2()],
         keep_base: false,
-        runs: vec![shot_run(&pdoc(), &pca(1), 2), shot_run(&pdoc(), &pca(3), 2)],
+        ispans: vec![shot_ispan(&pdoc(), &pca(1), 2), shot_ispan(&pdoc(), &pca(3), 2)],
         stretches: Vec::new(),
     };
     let doc2_places = vec![AlsoPlaces { draft: doc2(), places: vec![None, Some(vp(1, 1))] }];
@@ -1020,11 +1020,11 @@ fn a_rendering_draft_holding_an_also_drafts_published_words_heals_at_its_own_nex
     assert_eq!(m2, pmember(2));
     assert_eq!(k.boundaries_above(before.seq()).expect("boundaries"), vec![(seq, None)], "ONE commit");
     assert_eq!(bytes_of(&k, &doc1()), "abxy", "the same bytes");
-    assert_eq!(runs_of(&k, &doc1()), vec![run(&pca(1), 4)], "E's identity throughout: doc2's words healed at doc1's place");
-    assert!(footprint(&k, &doc1(), &run(&ca2(1), 2)).is_empty(), "doc2's identity arranged nowhere in doc1");
+    assert_eq!(ispans_of(&k, &doc1()), vec![ispan(&pca(1), 4)], "E's identity throughout: doc2's words healed at doc1's place");
+    assert!(footprint(&k, &doc1(), &ispan(&ca2(1), 2)).is_empty(), "doc2's identity arranged nowhere in doc1");
     assert_eq!(bytes_of(&k, &doc2()), "xy", "doc2 reads the same bytes");
-    assert_eq!(runs_of(&k, &doc2()), vec![run(&pca(3), 2)], "doc2 healed at its own place in the same commit, through its own record");
-    assert!(footprint(&k, &doc2(), &run(&ca2(1), 2)).is_empty(), "doc2's private copy arranged nowhere");
+    assert_eq!(ispans_of(&k, &doc2()), vec![ispan(&pca(3), 2)], "doc2 healed at its own place in the same commit, through its own record");
+    assert!(footprint(&k, &doc2(), &ispan(&ca2(1), 2)).is_empty(), "doc2's private copy arranged nowhere");
     assert_eq!((records_in_doc1(&k).len(), records_in_doc2(&k).len()), (1, 1), "no new record");
     assert_eq!(k.snapshot().world().m3().next_content_address(&pdoc()), Some(pca(5)), "no identity minted");
     assert_eq!(bytes_of(&k, &m2), "abxy");
@@ -1035,7 +1035,7 @@ fn a_rendering_draft_holding_an_also_drafts_published_words_heals_at_its_own_nex
 /// mints them with the record homed in doc2 and re-windows doc2, doc1
 /// still arranging doc2's old identity; at doc1's own next shot — doc2 not
 /// named — the window re-composed to the record's `to` is sent with doc1's
-/// place beside doc1's own fresh run's, and the one commit re-windows both:
+/// place beside doc1's own fresh ispan's, and the one commit re-windows both:
 /// doc1 arranges its own fresh identity and E's for doc2's words, the
 /// member holds the second by reference, no record but doc1's own new one,
 /// nothing of doc2's minted again.
@@ -1049,10 +1049,10 @@ fn a_draft_that_transcluded_another_drafts_words_before_they_were_published_heal
     let none = PublishDeposits::default();
     let w = writer(&k);
     // doc2 publishes its words itself, re-windowed at its place.
-    let doc2_shot = Shot { base: None, draft: Some(doc2()), also: vec![], keep_base: false, runs: vec![shot_run(&doc2(), &ca2(1), 2)], stretches: Vec::new() };
+    let doc2_shot = Shot { base: None, draft: Some(doc2()), also: vec![], keep_base: false, ispans: vec![shot_ispan(&doc2(), &ca2(1), 2)], stretches: Vec::new() };
     let (m1, _) = w.publication(P1, &into, &doc2_shot, &places(1, &[(0, 1)]), &[], &none).expect("E.1 from doc2");
-    assert_eq!(runs_of(&k, &doc2()), vec![run(&pca(1), 2)], "doc2 re-windowed");
-    assert_eq!(runs_of(&k, &doc1()), vec![run(&ca(1), 2), run(&ca2(1), 2)], "the premise: doc1 holds doc2's old identity — H1");
+    assert_eq!(ispans_of(&k, &doc2()), vec![ispan(&pca(1), 2)], "doc2 re-windowed");
+    assert_eq!(ispans_of(&k, &doc1()), vec![ispan(&ca(1), 2), ispan(&ca2(1), 2)], "the premise: doc1 holds doc2's old identity — H1");
     // doc1's next shot: its own `a b` with its place, then the window
     // re-composed by reference to doc2's record's `to` with its place.
     let healing = Shot {
@@ -1060,17 +1060,17 @@ fn a_draft_that_transcluded_another_drafts_words_before_they_were_published_heal
         draft: Some(doc1()),
         also: vec![],
         keep_base: false,
-        runs: vec![shot_run(&doc1(), &ca(1), 2), shot_run(&pdoc(), &pca(1), 2)],
+        ispans: vec![shot_ispan(&doc1(), &ca(1), 2), shot_ispan(&pdoc(), &pca(1), 2)],
         stretches: Vec::new(),
     };
     let (m2, _) = w.publication(P1, &into, &healing, &places(2, &[(0, 1), (1, 3)]), &[], &none).expect("both kinds of place hold");
     assert_eq!(m2, pmember(2));
     assert_eq!(bytes_of(&k, &doc1()), "abxy", "the same bytes");
-    assert_eq!(runs_of(&k, &doc1()), vec![run(&pca(3), 2), run(&pca(1), 2)], "doc1's fresh identity, then E's for doc2's words");
-    assert!(footprint(&k, &doc1(), &run(&ca2(1), 2)).is_empty(), "doc2's identity arranged nowhere in doc1");
+    assert_eq!(ispans_of(&k, &doc1()), vec![ispan(&pca(3), 2), ispan(&pca(1), 2)], "doc1's fresh identity, then E's for doc2's words");
+    assert!(footprint(&k, &doc1(), &ispan(&ca2(1), 2)).is_empty(), "doc2's identity arranged nowhere in doc1");
     assert_eq!(bytes_of(&k, &m2), "abxy");
-    assert_eq!(runs_of(&k, &m2), vec![run(&pca(3), 2), run(&pca(1), 2)], "the member holds doc2's published words by reference");
-    assert_eq!(records_in_doc1(&k), vec![record(&run(&ca(1), 2), &run(&pca(3), 2))], "doc1's own record alone");
+    assert_eq!(ispans_of(&k, &m2), vec![ispan(&pca(3), 2), ispan(&pca(1), 2)], "the member holds doc2's published words by reference");
+    assert_eq!(records_in_doc1(&k), vec![record(&ispan(&ca(1), 2), &ispan(&pca(3), 2))], "doc1's own record alone");
     assert_eq!(records_in_doc2(&k).len(), 1, "doc2's record stands, no new one");
     assert_eq!(k.snapshot().world().m3().next_content_address(&pdoc()), Some(pca(5)), "nothing of doc2's minted again");
 }
@@ -1095,22 +1095,22 @@ fn two_editions_world() -> World {
 }
 
 /// A COUNTERPART INTO ANOTHER DOCUMENT (the link-sets design §5.5: a window
-/// onto a run of any draft the person reads that an earlier shot re-minted
+/// onto an ispan of any draft the person reads that an earlier shot re-minted
 /// is re-composed by reference to the record's `to`, in whichever document
 /// it lies): doc2 is F's draft, its `x` and `y` published into F by two
 /// shots — two records homed in doc2, `to` F's identity; doc1, E's
 /// rendering draft, holds doc2's words by transclusion from before. At a
-/// visibility class that does not admit doc2 the run re-composed to F's
+/// visibility class that does not admit doc2 the ispan re-composed to F's
 /// identity with its place is refused `StrayPlaceUnrecorded`, nothing
 /// committed. At the caller's own class the price counts the two records
 /// the stab finds, and the commit re-windows doc1 onto F's identity
-/// through them, a run a piece — each windowing F, the document whose shot
+/// through them, an ispan a piece — each windowing F, the document whose shot
 /// minted it — the member holding F's words by reference, no
 /// record written, nothing minted in F.
 #[test]
 fn a_window_onto_words_published_into_another_document_is_re_windowed_through_that_drafts_record() {
     use skep_links::{
-        price_staged_bytes, stored_tumbler_bytes, CORRESPONDENCE_RECORD_BYTES, KEPT_PLACE_BYTES, PLACED_RUN_BYTES, REINSERTED_UNIT_BYTES, REWINDOWED_DRAFT_BYTES,
+        price_staged_bytes, stored_tumbler_bytes, CORRESPONDENCE_RECORD_BYTES, KEPT_PLACE_BYTES, PLACED_ISPAN_BYTES, REINSERTED_UNIT_BYTES, REWINDOWED_DRAFT_BYTES,
         SHOT_BYTES,
     };
     let k = kernel_over(two_editions_world());
@@ -1121,59 +1121,59 @@ fn a_window_onto_words_published_into_another_document_is_re_windowed_through_th
     let none = PublishDeposits::default();
     let w = writer(&k);
     // doc2 into F, twice: `x`, then `y` beside it — two records in doc2.
-    let first = Shot { base: None, draft: Some(doc2()), also: vec![], keep_base: false, runs: vec![shot_run(&doc2(), &ca2(1), 1)], stretches: Vec::new() };
+    let first = Shot { base: None, draft: Some(doc2()), also: vec![], keep_base: false, ispans: vec![shot_ispan(&doc2(), &ca2(1), 1)], stretches: Vec::new() };
     let (f1, _) = w.publication(P1, &into_f, &first, &places(1, &[(0, 1)]), &[], &none).expect("F.1");
     let second = Shot {
         base: Some(skep_arrangement::Base { member: f1, extent: n(1) }),
         draft: Some(doc2()),
         also: vec![],
         keep_base: false,
-        runs: vec![shot_run(&fdoc(), &fca(1), 1), shot_run(&doc2(), &ca2(2), 1)],
+        ispans: vec![shot_ispan(&fdoc(), &fca(1), 1), shot_ispan(&doc2(), &ca2(2), 1)],
         stretches: Vec::new(),
     };
     w.publication(P1, &into_f, &second, &places(2, &[(1, 2)]), &[], &none).expect("F.2");
-    assert_eq!(records_in_doc2(&k), vec![record(&run(&ca2(1), 1), &run(&fca(1), 1)), record(&run(&ca2(2), 1), &run(&fca(2), 1))], "two records homed in doc2, `to` F's identity");
-    assert_eq!(runs_of(&k, &doc2()), vec![run(&fca(1), 2)], "doc2 re-windowed onto F");
-    assert_eq!(runs_of(&k, &doc1()), vec![run(&ca(1), 2), run(&ca2(1), 2)], "the premise: doc1 holds doc2's old identity");
+    assert_eq!(records_in_doc2(&k), vec![record(&ispan(&ca2(1), 1), &ispan(&fca(1), 1)), record(&ispan(&ca2(2), 1), &ispan(&fca(2), 1))], "two records homed in doc2, `to` F's identity");
+    assert_eq!(ispans_of(&k, &doc2()), vec![ispan(&fca(1), 2)], "doc2 re-windowed onto F");
+    assert_eq!(ispans_of(&k, &doc1()), vec![ispan(&ca(1), 2), ispan(&ca2(1), 2)], "the premise: doc1 holds doc2's old identity");
     // doc1's shot into E: its own `a b` with its place, the window
     // re-composed to F's identity with its place.
-    let the_shot = Shot { base: None, draft: Some(doc1()), also: vec![], keep_base: false, runs: vec![shot_run(&doc1(), &ca(1), 2), shot_run(&fdoc(), &fca(1), 2)], stretches: Vec::new() };
+    let the_shot = Shot { base: None, draft: Some(doc1()), also: vec![], keep_base: false, ispans: vec![shot_ispan(&doc1(), &ca(1), 2), shot_ispan(&fdoc(), &fca(1), 2)], stretches: Vec::new() };
     let the_places = places(2, &[(0, 1), (1, 3)]);
     let before = k.snapshot();
     let all_but_doc2: &Visibility<'_, World> = &|_: &World, d: &Address| *d != doc2();
     assert_eq!(
         refused(writer_at(&k, all_but_doc2).publication(P1, &into_e, &the_shot, &the_places, &[], &none)),
         PublicationError::StrayPlaceUnrecorded { index: 1, draft: doc1() },
-        "the records' home unreadable to the caller: no readable record covers the run"
+        "the records' home unreadable to the caller: no readable record covers the ispan"
     );
     assert_eq!(k.snapshot().seq(), before.seq(), "nothing committed");
-    assert_eq!(runs_of(&k, &doc1()), vec![run(&ca(1), 2), run(&ca2(1), 2)], "the draft unchanged");
+    assert_eq!(ispans_of(&k, &doc1()), vec![ispan(&ca(1), 2), ispan(&ca2(1), 2)], "the draft unchanged");
     // The price: the all-homes stab finds doc2's two records for the placed
-    // run of F's words — two pieces, not one.
-    // The draft-native run's record holds a piece of the request's run as
-    // its `from`; the window is the request's own run, by reference, and
-    // each kept place on it a piece of that run.
+    // ispan of F's words — two pieces, not one.
+    // The draft-native ispan's record holds a piece of the request's ispan as
+    // its `from`; the window is the request's own ispan, by reference, and
+    // each kept place on it a piece of that ispan.
     let drafted = SHOT_BYTES + stored_tumbler_bytes(doc1().tumbler());
-    let (native, window) = (run(&ca(1), 2), run(&fca(1), 2));
+    let (native, window) = (ispan(&ca(1), 2), ispan(&fca(1), 2));
     assert!(spelled::record(&native) < CORRESPONDENCE_RECORD_BYTES);
     assert_eq!(
         price_staged_bytes(before.world(), &ALL_VISIBLE, &into_e, &the_shot, &the_places, &[], &none),
         drafted
             + (REWINDOWED_DRAFT_BYTES + stored_tumbler_bytes(doc1().tumbler()))
-            + (PLACED_RUN_BYTES + spelled::record(&native) + KEPT_PLACE_BYTES)
+            + (PLACED_ISPAN_BYTES + spelled::record(&native) + KEPT_PLACE_BYTES)
             + (spelled::placed(&window) + 2 * spelled::stray_place(&window))
             + (REINSERTED_UNIT_BYTES + 2),
-        "doc1's one record of its kept places; the draft-native run as one piece, its two typed bytes one unit; the placed run of F's words at its two records"
+        "doc1's one record of its kept places; the draft-native ispan as one piece, its two typed bytes one unit; the placed ispan of F's words at its two records"
     );
     // …and at the class the commit above was refused at, doc2 unreadable,
-    // the same stab counts no record of doc2's: the run is priced as the
+    // the same stab counts no record of doc2's: the ispan is priced as the
     // one piece every placed stray is at least, where it is two for a
     // caller who reads doc2.
     assert_eq!(
         price_staged_bytes(before.world(), all_but_doc2, &into_e, &the_shot, &the_places, &[], &none),
         drafted
             + (REWINDOWED_DRAFT_BYTES + stored_tumbler_bytes(doc1().tumbler()))
-            + (PLACED_RUN_BYTES + spelled::record(&native) + KEPT_PLACE_BYTES)
+            + (PLACED_ISPAN_BYTES + spelled::record(&native) + KEPT_PLACE_BYTES)
             + (spelled::placed(&window) + spelled::stray_place(&window))
             + (REINSERTED_UNIT_BYTES + 2),
         "a record homed in a draft the caller may not read is no piece of the price"
@@ -1181,11 +1181,11 @@ fn a_window_onto_words_published_into_another_document_is_re_windowed_through_th
     let (m1, _) = w.publication(P1, &into_e, &the_shot, &the_places, &[], &none).expect("re-windowed onto F's identity through doc2's records");
     assert_eq!(m1, pmember(1));
     assert_eq!(bytes_of(&k, &doc1()), "abxy", "the same bytes");
-    assert_eq!(runs_of(&k, &doc1()), vec![run(&pca(1), 2), run(&fca(1), 2)], "doc1's fresh identity, then F's for doc2's words");
-    assert!(footprint(&k, &doc1(), &run(&ca2(1), 2)).is_empty(), "doc2's identity arranged nowhere in doc1");
+    assert_eq!(ispans_of(&k, &doc1()), vec![ispan(&pca(1), 2), ispan(&fca(1), 2)], "doc1's fresh identity, then F's for doc2's words");
+    assert!(footprint(&k, &doc1(), &ispan(&ca2(1), 2)).is_empty(), "doc2's identity arranged nowhere in doc1");
     assert_eq!(bytes_of(&k, &m1), "abxy");
-    assert_eq!(runs_of(&k, &m1), vec![run(&pca(1), 2), run(&fca(1), 2)], "the member holds F's words by reference");
-    assert_eq!(records_in_doc1(&k), vec![record(&run(&ca(1), 2), &run(&pca(1), 2))], "doc1's own record alone, none for the window");
+    assert_eq!(ispans_of(&k, &m1), vec![ispan(&pca(1), 2), ispan(&fca(1), 2)], "the member holds F's words by reference");
+    assert_eq!(records_in_doc1(&k), vec![record(&ispan(&ca(1), 2), &ispan(&pca(1), 2))], "doc1's own record alone, none for the window");
     assert_eq!(records_in_doc2(&k).len(), 2, "doc2's records stand");
     let s = k.snapshot();
     assert_eq!(s.world().m3().next_content_address(&pdoc()), Some(pca(3)), "E minted doc1's words alone");
@@ -1195,7 +1195,7 @@ fn a_window_onto_words_published_into_another_document_is_re_windowed_through_th
 // ───────────────────────── the deposits in the one commit (S3) ─────────────────────────
 
 use skep_links::{
-    base_runs, edition_type, plan_deposits, read_with_type, retraction_tuple, supersession_claim, EndArg,
+    base_ispans, edition_type, plan_deposits, read_with_type, retraction_tuple, supersession_claim, EndArg,
     LinkEntry, MemberSpan, NamedAddress, OldCause, OriginalCause, OriginalEntry, PlanFault,
     PlannedDeposit, ReadWithCause, RetractCause, TYPE,
 };
@@ -1239,9 +1239,9 @@ fn addrs(list: &[&Address]) -> EndArg {
     EndArg::Addrs(list.iter().map(|&a| NamedAddress::Address(a.clone())).collect())
 }
 
-/// The I-span form over one run.
-fn ispans(start: &Address, width: u32) -> EndArg {
-    EndArg::Spans(vec![run(start, width).iextent()])
+/// The I-span form over one ispan.
+fn iextents(start: &Address, width: u32) -> EndArg {
+    EndArg::Spans(vec![ispan(start, width).iextent()])
 }
 
 /// The member-position form over one span.
@@ -1255,15 +1255,15 @@ fn entry(home: NamedAddress, from: EndArg, to: EndArg, ty: EndArg, old: Option<A
 }
 
 /// The shot off the edition's current head, re-supplying the head's
-/// positions by reference and then `fresh`, the draft's runs.
-fn shot_off_head(k: &Kernel<World>, fresh: Vec<ShotRun>) -> Shot {
+/// positions by reference and then `fresh`, the draft's ispans.
+fn shot_off_head(k: &Kernel<World>, fresh: Vec<ShotIspan>) -> Shot {
     let s = k.snapshot();
     let (m3, m5) = (s.world().m3(), s.world().m5());
     let head = trunk_head(m3, &pdoc()).expect("a head");
     let extent = m5.content_count(&head);
-    let mut runs: Vec<ShotRun> = m5.content_runs(&head).map(|r| ShotRun { origin: pdoc(), run: r.to_run() }).collect();
-    runs.extend(fresh);
-    Shot { base: Some(skep_arrangement::Base { member: head, extent }), draft: Some(doc1()), also: vec![], keep_base: false, runs, stretches: Vec::new() }
+    let mut ispans: Vec<ShotIspan> = m5.content_ispans(&head).map(|r| ShotIspan { origin: pdoc(), ispan: r.to_ispan() }).collect();
+    ispans.extend(fresh);
+    Shot { base: Some(skep_arrangement::Base { member: head, extent }), draft: Some(doc1()), also: vec![], keep_base: false, ispans, stretches: Vec::new() }
 }
 
 /// Publishes `shot` with `deposits` into the edition, as the owner.
@@ -1291,14 +1291,14 @@ fn board(k: &Kernel<World>) -> (Address, Address) {
     draft_holding(k, "abc");
     let w = writer(k);
     let l = w
-        .makelink(P1, &doc2(), SlotArg::Spans(vec![run(&ca(1), 3).iextent()]), SlotArg::Addrs(vec![doc2()]), SlotArg::Addrs(vec![citation()]))
+        .makelink(P1, &doc2(), SlotArg::Spans(vec![ispan(&ca(1), 3).iextent()]), SlotArg::Addrs(vec![doc2()]), SlotArg::Addrs(vec![citation()]))
         .expect("the original in the notes")
         .0;
     assert_eq!(l, link_of(&doc2(), 1));
-    let (e1, _) = publish(k, &shot(None, vec![shot_run(&doc1(), &ca(1), 3)]), &PublishDeposits::default()).expect("E.1");
+    let (e1, _) = publish(k, &shot(None, vec![shot_ispan(&doc1(), &ca(1), 3)]), &PublishDeposits::default()).expect("E.1");
     assert_eq!(e1, pmember(1));
     let m = w
-        .makelink(P1, &e1, SlotArg::Spans(vec![run(&pca(1), 3).iextent()]), SlotArg::Addrs(vec![]), SlotArg::Addrs(vec![a(&[1, 1, 0, 1, 0, 1, 0, 3, 23, 2])]))
+        .makelink(P1, &e1, SlotArg::Spans(vec![ispan(&pca(1), 3).iextent()]), SlotArg::Addrs(vec![]), SlotArg::Addrs(vec![a(&[1, 1, 0, 1, 0, 1, 0, 3, 23, 2])]))
         .expect("the mark in E.1")
         .0;
     assert_eq!(m, link_of(&e1, 1));
@@ -1319,7 +1319,7 @@ fn a_publication_lands_its_copy_claim_retraction_and_read_with_in_one_commit() {
     let (l, m) = board(&k);
     Vstream::new(&k).insert(P1, &doc1(), vp(1, 4), vec![Val::new([b'd'])], Deposit::Undeclared, AsOf::Typed(k.current_seq())).expect("d at ca(4)");
     let before = k.snapshot();
-    let the_shot = shot_off_head(&k, vec![shot_run(&doc1(), &ca(4), 1)]);
+    let the_shot = shot_off_head(&k, vec![shot_ispan(&doc1(), &ca(4), 1)]);
     let deposits = PublishDeposits {
         claim: false,
         links: vec![entry(NamedAddress::Member, member_spans(1, 3), addrs(&[&doc2()]), addrs(&[&citation()]), Some(l.clone()))],
@@ -1327,7 +1327,7 @@ fn a_publication_lands_its_copy_claim_retraction_and_read_with_in_one_commit() {
         read_with: vec![set_s()],
         supersede: vec![],
         originals: vec![],
-        base_runs: vec![],
+        base_ispans: vec![],
     };
     let (member, seq) = publish(&k, &the_shot, &deposits).expect("the one commit");
     assert_eq!(member, pmember(2));
@@ -1342,14 +1342,14 @@ fn a_publication_lands_its_copy_claim_retraction_and_read_with_in_one_commit() {
     assert_eq!(records_in_doc1(&k).len(), 2, "the second shot's record for `d`");
     let copy = link_of(&member, 1);
     assert_eq!(
-        links.readlink(&copy),
-        Some(&Link::triple(Endset::from_spans([run(&pca(1), 3).iextent()]), enc([&doc2()]), enc([&citation()]))),
+        links.readlink(&copy).map(|link| link.to_link()),
+        Some(Link::triple(Endset::from_spans([ispan(&pca(1), 3).iextent()]), enc([&doc2()]), enc([&citation()]))),
         "the copy: the member-position end stored as the published I-span"
     );
-    assert_eq!(s.world().m5().link_runs(&member).map(|run| run.to_run()).collect::<Vec<_>>(), vec![run(&copy, 1)], "seated in the member");
-    assert_eq!(links.readlink(&link_of(&doc2(), 2)), Some(&supersession_claim(&l, &copy)), "the claim in the notes");
+    assert_eq!(s.world().m5().link_ispans(&member).map(|ispan| ispan.to_ispan()).collect::<Vec<_>>(), vec![ispan(&copy, 1)], "seated in the member");
+    assert_eq!(links.readlink(&link_of(&doc2(), 2)).map(|link| link.to_link()), Some(supersession_claim(&l, &copy)), "the claim in the notes");
     assert!(links.is_active(&l), "the original stands, superseded");
-    assert_eq!(links.readlink(&link_of(&pmember(1), 2)), Some(&retraction_tuple(&pmember(1), &m)), "the retraction at the mark's home");
+    assert_eq!(links.readlink(&link_of(&pmember(1), 2)).map(|link| link.to_link()), Some(retraction_tuple(&pmember(1), &m)), "the retraction at the mark's home");
     assert!(!links.is_active(&m), "the mark is off the active view");
     assert_eq!(
         links.retractions_of(&m).collect::<Vec<_>>(),
@@ -1357,8 +1357,8 @@ fn a_publication_lands_its_copy_claim_retraction_and_read_with_in_one_commit() {
         "the record beside the tombstone is the shot's retraction, minted at the shot's position"
     );
     let rw = link_of(&set_s(), 1);
-    assert_eq!(links.readlink(&rw), Some(&Link::triple(enc([&pdoc()]), enc([&set_s()]), enc([read_with_type()]))), "the read-with in S");
-    assert_eq!(s.world().m5().link_runs(&set_s()).map(|run| run.to_run()).collect::<Vec<_>>(), vec![run(&rw, 1)], "seated in S");
+    assert_eq!(links.readlink(&rw).map(|link| link.to_link()), Some(Link::triple(enc([&pdoc()]), enc([&set_s()]), enc([read_with_type()]))), "the read-with in S");
+    assert_eq!(s.world().m5().link_ispans(&set_s()).map(|ispan| ispan.to_ispan()).collect::<Vec<_>>(), vec![ispan(&rw, 1)], "seated in S");
     let m3 = s.world().m3();
     for addr in [&copy, &link_of(&doc2(), 2), &link_of(&pmember(1), 2), &rw, &member] {
         assert_eq!(m3.minted_at(addr), Some(seq), "{addr} minted at the one commit");
@@ -1366,31 +1366,31 @@ fn a_publication_lands_its_copy_claim_retraction_and_read_with_in_one_commit() {
 }
 
 /// THE BASE'S WORDS ON ONE KERNEL (§5.1's key (iii) as E4 2.1 re-says it):
-/// `base_runs` answers the runs the shot's base arranges over its positions
+/// `base_ispans` answers the ispans the shot's base arranges over its positions
 /// `1 ..= extent` — `E.1`'s `pca(1..=3)`, cut where the extent stops inside
-/// the run — and none for the bare document or the birth shape. Set on the
+/// the ispan — and none for the bare document or the birth shape. Set on the
 /// deposits, (3) leaves them out of what a copy must cover: `L`, accepted at
 /// `E.2` with a copy over `pca(1..=2)` alone, is planned again over
 /// `pca(1..=3)` where no base word is read, and refused `superseded` where
 /// the words of `E.2`, which holds all three, are — by the composite as by
 /// the plan, nothing committed.
 #[test]
-fn the_bases_runs_are_its_positions_to_the_extent_and_three_leaves_them_out_of_the_cover() {
+fn the_bases_ispans_are_its_positions_to_the_extent_and_three_leaves_them_out_of_the_cover() {
     let k = kernel_over(deposits_world());
     let (l, _) = board(&k);
     let snap = k.snapshot();
-    let base_of = |base: Option<(&Address, u32)>| base_runs(snap.world(), &shot(base, vec![]));
-    assert_eq!(base_of(Some((&pmember(1), 3))), vec![run(&pca(1), 3)], "E.1's positions 1..3");
-    assert_eq!(base_of(Some((&pmember(1), 2))), vec![run(&pca(1), 2)], "cut where the extent stops");
+    let base_of = |base: Option<(&Address, u32)>| base_ispans(snap.world(), &shot(base, vec![]));
+    assert_eq!(base_of(Some((&pmember(1), 3))), vec![ispan(&pca(1), 3)], "E.1's positions 1..3");
+    assert_eq!(base_of(Some((&pmember(1), 2))), vec![ispan(&pca(1), 2)], "cut where the extent stops");
     assert!(base_of(Some((&pdoc(), 3))).is_empty(), "the bare document keys nothing");
     assert!(base_of(None).is_empty(), "nor the birth shape");
-    let offer = |width: u32, base_runs: Vec<Run>| PublishDeposits { links: vec![entry(NamedAddress::Member, ispans(&pca(1), width), addrs(&[&doc2()]), addrs(&[&citation()]), Some(l.clone()))], base_runs, ..PublishDeposits::default() };
+    let offer = |width: u32, base_ispans: Vec<Ispan>| PublishDeposits { links: vec![entry(NamedAddress::Member, iextents(&pca(1), width), addrs(&[&doc2()]), addrs(&[&citation()]), Some(l.clone()))], base_ispans, ..PublishDeposits::default() };
     let (e2, _) = publish(&k, &shot_off_head(&k, vec![]), &offer(2, vec![])).expect("E.2, the copy cut to pca(1..=2)");
     assert_eq!(e2, pmember(2));
     let the_shot = shot_off_head(&k, vec![]);
     let snap = k.snapshot();
-    let held = base_runs(snap.world(), &the_shot);
-    assert_eq!(held, vec![run(&pca(1), 3)], "E.2 holds all three");
+    let held = base_ispans(snap.world(), &the_shot);
+    assert_eq!(held, vec![ispan(&pca(1), 3)], "E.2 holds all three");
     let target = PublishTarget::Document(pdoc());
     assert!(plan_deposits(snap.world(), P1, &target, &the_shot, &offer(3, vec![])).is_ok(), "no base word read: the copy covers pca(1..=2) of pca(1..=3)");
     let superseded = PlanFault::Old { index: 0, cause: OldCause::Superseded };
@@ -1415,14 +1415,14 @@ fn a_homes_link_addresses_rise_in_the_plans_order_within_one_commit() {
         links: vec![
             entry(NamedAddress::Member, member_spans(1, 1), addrs(&[]), ty(1), None),
             entry(NamedAddress::Member, member_spans(2, 1), addrs(&[]), ty(2), None),
-            entry(NamedAddress::Address(set_s()), ispans(&pca(1), 3), addrs(&[]), ty(3), None),
+            entry(NamedAddress::Address(set_s()), iextents(&pca(1), 3), addrs(&[]), ty(3), None),
             entry(NamedAddress::Member, member_spans(3, 1), addrs(&[]), ty(4), None),
         ],
         retract: vec![],
         read_with: vec![set_s()],
         supersede: vec![],
         originals: vec![],
-        base_runs: vec![],
+        base_ispans: vec![],
     };
     let (member, _) = publish(&k, &the_shot, &deposits).expect("the commit");
     let s = k.snapshot();
@@ -1449,9 +1449,9 @@ fn a_minting_publication_mints_the_edition_and_homes_the_claim_in_it() {
     draft_holding(&k, "abc");
     let account = a(&[1, 0, 1]);
     let before = k.snapshot();
-    let the_shot = Shot { base: None, draft: Some(doc1()), also: vec![], keep_base: false, runs: vec![shot_run(&doc1(), &ca(1), 3)], stretches: Vec::new() };
+    let the_shot = Shot { base: None, draft: Some(doc1()), also: vec![], keep_base: false, ispans: vec![shot_ispan(&doc1(), &ca(1), 3)], stretches: Vec::new() };
     let target = PublishTarget::Mint { account: account.clone() };
-    let deposits = PublishDeposits { claim: true, links: vec![], retract: vec![], read_with: vec![set_s()], supersede: vec![], originals: vec![], base_runs: vec![] };
+    let deposits = PublishDeposits { claim: true, links: vec![], retract: vec![], read_with: vec![set_s()], supersede: vec![], originals: vec![], base_ispans: vec![] };
     let (member, seq) = writer(&k).publication(P1, &target, &the_shot, &[], &[], &deposits).expect("the mint");
     // The deposits world holds the account's first four documents, `S` the
     // fourth, so the mint is its fifth.
@@ -1467,26 +1467,26 @@ fn a_minting_publication_mints_the_edition_and_homes_the_claim_in_it() {
     assert_eq!(records_in_doc1(&k).len(), 1, "the record in the draft");
     let claim = link_of(&edition, 1);
     assert_eq!(
-        links.readlink(&claim),
-        Some(&Link::triple(enc([&edition]), enc([&doc1()]), enc([edition_type()]))),
+        links.readlink(&claim).map(|link| link.to_link()),
+        Some(Link::triple(enc([&edition]), enc([&doc1()]), enc([edition_type()]))),
         "the edition claim: from the edition, to the origin D, typed edition"
     );
-    assert_eq!(s.world().m5().link_runs(&edition).map(|run| run.to_run()).collect::<Vec<_>>(), vec![run(&claim, 1)], "seated in the edition");
+    assert_eq!(s.world().m5().link_ispans(&edition).map(|ispan| ispan.to_ispan()).collect::<Vec<_>>(), vec![ispan(&claim, 1)], "seated in the edition");
     assert_eq!(
-        links.readlink(&link_of(&set_s(), 1)),
-        Some(&Link::triple(enc([&edition]), enc([&set_s()]), enc([read_with_type()]))),
+        links.readlink(&link_of(&set_s(), 1)).map(|link| link.to_link()),
+        Some(Link::triple(enc([&edition]), enc([&set_s()]), enc([read_with_type()]))),
         "the read-with's from is the minted edition"
     );
     // Another's account: `not_owner` naming it, nothing minted.
     let theirs = PublishTarget::Mint { account: a(&[1, 0, 2]) };
     let before = k.current_seq();
     assert_eq!(
-        refused(writer(&k).publication(P1, &theirs, &Shot { base: None, draft: None, also: vec![], keep_base: false, runs: vec![], stretches: Vec::new() }, &[], &[], &PublishDeposits::default())),
+        refused(writer(&k).publication(P1, &theirs, &Shot { base: None, draft: None, also: vec![], keep_base: false, ispans: vec![], stretches: Vec::new() }, &[], &[], &PublishDeposits::default())),
         PublicationError::Publish(PublishError::NotOwner(a(&[1, 0, 2])))
     );
     assert_eq!(k.current_seq(), before);
     // A base at the mint form: no chain for it to lie in.
-    let based = Shot { base: Some(skep_arrangement::Base { member: pmember(1), extent: n(0) }), draft: None, also: vec![], keep_base: false, runs: vec![], stretches: Vec::new() };
+    let based = Shot { base: Some(skep_arrangement::Base { member: pmember(1), extent: n(0) }), draft: None, also: vec![], keep_base: false, ispans: vec![], stretches: Vec::new() };
     assert_eq!(
         refused(writer(&k).publication(P1, &target, &based, &[], &[], &PublishDeposits::default())),
         PublicationError::Publish(PublishError::BaseNotInChain)
@@ -1512,7 +1512,7 @@ fn a_first_version_into_an_empty_edition_carries_its_claim_homed_in_it() {
     let k = journaled_over(deposits_world());
     draft_holding(&k, "abc");
     let before = k.snapshot();
-    let the_shot = Shot { base: None, draft: Some(doc1()), also: vec![], keep_base: false, runs: vec![shot_run(&doc1(), &ca(1), 3)], stretches: Vec::new() };
+    let the_shot = Shot { base: None, draft: Some(doc1()), also: vec![], keep_base: false, ispans: vec![shot_ispan(&doc1(), &ca(1), 3)], stretches: Vec::new() };
     let claimed = PublishDeposits { claim: true, ..PublishDeposits::default() };
     let target = PublishTarget::Document(pdoc());
     // The plan homes the claim by the edition's address, first of that home.
@@ -1534,17 +1534,17 @@ fn a_first_version_into_an_empty_edition_carries_its_claim_homed_in_it() {
     assert_eq!(bytes_of(&k, &member), "abc");
     let claim = link_of(&pdoc(), 1);
     assert_eq!(
-        links.readlink(&claim),
-        Some(&Link::triple(enc([&pdoc()]), enc([&doc1()]), enc([edition_type()]))),
+        links.readlink(&claim).map(|link| link.to_link()),
+        Some(Link::triple(enc([&pdoc()]), enc([&doc1()]), enc([edition_type()]))),
         "the edition claim: from the edition, to the origin D, typed edition — the mint form's record"
     );
-    assert_eq!(s.world().m5().link_runs(&pdoc()).map(|run| run.to_run()).collect::<Vec<_>>(), vec![run(&claim, 1)], "seated in the edition");
+    assert_eq!(s.world().m5().link_ispans(&pdoc()).map(|ispan| ispan.to_ispan()).collect::<Vec<_>>(), vec![ispan(&claim, 1)], "seated in the edition");
     assert_eq!(m3.minted_at(&claim), Some(seq), "minted at the one commit");
     // A member stands: a second claiming publication is refused naming the
     // edition, off the member so the shot's own table passes — the plan
     // planning the row all the same, the composite refusing it.
     let before = k.current_seq();
-    let second = Shot { base: Some(skep_arrangement::Base { member: member.clone(), extent: n(3) }), draft: Some(doc1()), also: vec![], keep_base: false, runs: vec![], stretches: Vec::new() };
+    let second = Shot { base: Some(skep_arrangement::Base { member: member.clone(), extent: n(3) }), draft: Some(doc1()), also: vec![], keep_base: false, ispans: vec![], stretches: Vec::new() };
     let snap = k.snapshot();
     let plan = plan_deposits(snap.world(), P1, &target, &second, &claimed).expect("the plan plans the row; the composite refuses it");
     assert_eq!(plan.homes[0].home, NamedAddress::Address(pdoc()));
@@ -1573,12 +1573,12 @@ fn each_refused_entry_names_its_index_and_commits_nothing() {
     let (l, m) = board(&k);
     let w = writer(&k);
     // A second original, retracted; another's link in the sibling's document.
-    let l2 = w.makelink(P1, &doc2(), SlotArg::Spans(vec![run(&ca(2), 1).iextent()]), SlotArg::Addrs(vec![]), SlotArg::Addrs(vec![citation()])).expect("L2").0;
+    let l2 = w.makelink(P1, &doc2(), SlotArg::Spans(vec![ispan(&ca(2), 1).iextent()]), SlotArg::Addrs(vec![]), SlotArg::Addrs(vec![citation()])).expect("L2").0;
     w.nullify(P1, &doc2(), &l2).expect("L2 retracted");
     let theirs = w.makelink(P2, &sib_doc(), SlotArg::Addrs(vec![sib_doc()]), SlotArg::Addrs(vec![]), SlotArg::Addrs(vec![citation()])).expect("their link").0;
     let the_shot = shot_off_head(&k, vec![]);
-    let copy = |home: NamedAddress, old: Option<Address>| entry(home, ispans(&pca(1), 3), addrs(&[&doc2()]), addrs(&[&citation()]), old);
-    let links_only = |links: Vec<LinkEntry>| PublishDeposits { claim: false, links, retract: vec![], read_with: vec![], supersede: vec![], originals: vec![], base_runs: vec![] };
+    let copy = |home: NamedAddress, old: Option<Address>| entry(home, iextents(&pca(1), 3), addrs(&[&doc2()]), addrs(&[&citation()]), old);
+    let links_only = |links: Vec<LinkEntry>| PublishDeposits { claim: false, links, retract: vec![], read_with: vec![], supersede: vec![], originals: vec![], base_ispans: vec![] };
     assert_eq!(refused_plan(&k, &the_shot, links_only(vec![copy(NamedAddress::Address(doc2()), None)])), PlanFault::LinkHome { index: 0 }, "a private home");
     assert_eq!(refused_plan(&k, &the_shot, links_only(vec![copy(NamedAddress::Address(pmember(1)), None)])), PlanFault::LinkHome { index: 0 }, "a member");
     assert_eq!(refused_plan(&k, &the_shot, links_only(vec![copy(NamedAddress::Address(sib_doc()), None)])), PlanFault::NotOwner(sib_doc()), "another's");
@@ -1593,16 +1593,16 @@ fn each_refused_entry_names_its_index_and_commits_nothing() {
         "the second entry naming one old"
     );
     assert_eq!(
-        refused_plan(&k, &the_shot, links_only(vec![entry(NamedAddress::Member, ispans(&pca(1), 3), addrs(&[]), addrs(&[read_with_type()]), None)])),
+        refused_plan(&k, &the_shot, links_only(vec![entry(NamedAddress::Member, iextents(&pca(1), 3), addrs(&[]), addrs(&[read_with_type()]), None)])),
         PlanFault::ReadWithInLinks { index: 0 }
     );
     assert_eq!(
-        refused_plan(&k, &the_shot, links_only(vec![entry(NamedAddress::Member, ispans(&pca(1), 3), addrs(&[]), addrs(&[&a(&[1, 1, 0, 1, 0, 1, 0, 1, 5])]), None)])),
+        refused_plan(&k, &the_shot, links_only(vec![entry(NamedAddress::Member, iextents(&pca(1), 3), addrs(&[]), addrs(&[&a(&[1, 1, 0, 1, 0, 1, 0, 1, 5])]), None)])),
         PlanFault::RetractionClass { index: 0 },
         "the class fences as today"
     );
     assert_eq!(
-        refused_plan(&k, &the_shot, links_only(vec![entry(NamedAddress::Member, ispans(&pca(1), 3), addrs(&[]), addrs(&[]), None)])),
+        refused_plan(&k, &the_shot, links_only(vec![entry(NamedAddress::Member, iextents(&pca(1), 3), addrs(&[]), addrs(&[]), None)])),
         PlanFault::EmptyType { index: 0 }
     );
     assert_eq!(
@@ -1610,11 +1610,11 @@ fn each_refused_entry_names_its_index_and_commits_nothing() {
         PlanFault::MemberSpan { index: 0 },
         "past the member's placed positions"
     );
-    let retract_only = |retract: Vec<Address>| PublishDeposits { claim: false, links: vec![], retract, read_with: vec![], supersede: vec![], originals: vec![], base_runs: vec![] };
+    let retract_only = |retract: Vec<Address>| PublishDeposits { claim: false, links: vec![], retract, read_with: vec![], supersede: vec![], originals: vec![], base_ispans: vec![] };
     assert_eq!(refused_plan(&k, &the_shot, retract_only(vec![theirs.clone()])), PlanFault::Retract { index: 0, cause: RetractCause::NotOwner });
     assert_eq!(refused_plan(&k, &the_shot, retract_only(vec![l.clone()])), PlanFault::Retract { index: 0, cause: RetractCause::NotPublished });
     assert_eq!(refused_plan(&k, &the_shot, retract_only(vec![m.clone(), link_of(&pmember(1), 7)])), PlanFault::Retract { index: 1, cause: RetractCause::Absent });
-    let read_with_only = |read_with: Vec<Address>| PublishDeposits { claim: false, links: vec![], retract: vec![], read_with, supersede: vec![], originals: vec![], base_runs: vec![] };
+    let read_with_only = |read_with: Vec<Address>| PublishDeposits { claim: false, links: vec![], retract: vec![], read_with, supersede: vec![], originals: vec![], base_ispans: vec![] };
     assert_eq!(refused_plan(&k, &the_shot, read_with_only(vec![doc2()])), PlanFault::ReadWith { index: 0, cause: ReadWithCause::NotPublished });
     assert_eq!(refused_plan(&k, &the_shot, read_with_only(vec![set_s(), pmember(1)])), PlanFault::ReadWith { index: 1, cause: ReadWithCause::NotDocument });
     assert_eq!(refused_plan(&k, &the_shot, read_with_only(vec![sib_doc()])), PlanFault::ReadWith { index: 0, cause: ReadWithCause::NotOwner });
@@ -1622,11 +1622,11 @@ fn each_refused_entry_names_its_index_and_commits_nothing() {
     // The order: a links fault speaks ahead of a retract fault ahead of a
     // read-with fault.
     assert_eq!(
-        refused_plan(&k, &the_shot, PublishDeposits { claim: false, links: vec![copy(NamedAddress::Address(doc2()), None)], retract: vec![theirs.clone()], read_with: vec![doc2()], supersede: vec![], originals: vec![], base_runs: vec![] }),
+        refused_plan(&k, &the_shot, PublishDeposits { claim: false, links: vec![copy(NamedAddress::Address(doc2()), None)], retract: vec![theirs.clone()], read_with: vec![doc2()], supersede: vec![], originals: vec![], base_ispans: vec![] }),
         PlanFault::LinkHome { index: 0 }
     );
     assert_eq!(
-        refused_plan(&k, &the_shot, PublishDeposits { claim: false, links: vec![], retract: vec![theirs], read_with: vec![doc2()], supersede: vec![], originals: vec![], base_runs: vec![] }),
+        refused_plan(&k, &the_shot, PublishDeposits { claim: false, links: vec![], retract: vec![theirs], read_with: vec![doc2()], supersede: vec![], originals: vec![], base_ispans: vec![] }),
         PlanFault::Retract { index: 0, cause: RetractCause::NotOwner }
     );
     // THE SUPERSEDED OLD: once `L` is accepted — its copy in the member,
@@ -1640,16 +1640,16 @@ fn each_refused_entry_names_its_index_and_commits_nothing() {
         PlanFault::Old { index: 0, cause: OldCause::Superseded }
     );
     Vstream::new(&k).insert(P1, &doc1(), vp(1, 4), vec![Val::new([b'd'])], Deposit::Undeclared, AsOf::Typed(k.current_seq())).expect("d at ca(4)");
-    let the_shot = shot_off_head(&k, vec![shot_run(&doc1(), &ca(4), 1)]);
+    let the_shot = shot_off_head(&k, vec![shot_ispan(&doc1(), &ca(4), 1)]);
     let on_new_words = entry(NamedAddress::Member, member_spans(4, 1), addrs(&[&doc2()]), addrs(&[&citation()]), Some(l.clone()));
     publish(&k, &the_shot, &links_only(vec![on_new_words])).expect("an entry on fresh words is covered by nothing");
 }
 
-/// A cut run's rest lands beside its cut copy, its original offered again.
+/// A cut ispan's rest lands beside its cut copy, its original offered again.
 ///
-/// `B` runs over the draft's `a b c d`, and its copy in `E.2` is cut at a
+/// `B` ispans over the draft's `a b c d`, and its copy in `E.2` is cut at a
 /// selection leaving `d` out. A later shot holds `a b c` by reference and
-/// publishes `d` as new; its copy of `B` over the whole run is covered by
+/// publishes `d` as new; its copy of `B` over the whole ispan is covered by
 /// no standing copy, `d` being fresh (§5.1's key (iii), PUB-3.9), so it
 /// lands, stored as one I-span over the kept words and the fresh word, its
 /// claim beside the cut copy's and both active. On a shot leaving `d` out
@@ -1657,13 +1657,13 @@ fn each_refused_entry_names_its_index_and_commits_nothing() {
 /// no new word, and is refused `superseded`, the cut copy covering its kept
 /// words.
 #[test]
-fn the_rest_of_a_cut_run_lands_beside_its_cut_copy() {
+fn the_rest_of_a_cut_ispan_lands_beside_its_cut_copy() {
     let k = kernel_over(deposits_world());
     board(&k);
     Vstream::new(&k).insert(P1, &doc1(), vp(1, 4), vec![Val::new([b'd'])], Deposit::Undeclared, AsOf::Typed(k.current_seq())).expect("d at ca(4)");
     let b = writer(&k)
-        .makelink(P1, &doc2(), SlotArg::Spans(vec![run(&ca(1), 4).iextent()]), SlotArg::Addrs(vec![doc2()]), SlotArg::Addrs(vec![citation()]))
-        .expect("the original over the whole run")
+        .makelink(P1, &doc2(), SlotArg::Spans(vec![ispan(&ca(1), 4).iextent()]), SlotArg::Addrs(vec![doc2()]), SlotArg::Addrs(vec![citation()]))
+        .expect("the original over the whole ispan")
         .0;
     assert_eq!(b, link_of(&doc2(), 2));
     let copy = |from: EndArg, to: EndArg| entry(NamedAddress::Member, from, to, addrs(&[&citation()]), Some(b.clone()));
@@ -1671,25 +1671,25 @@ fn the_rest_of_a_cut_run_lands_beside_its_cut_copy() {
     let (cut, _) = publish(&k, &shot_off_head(&k, vec![]), &links_only(vec![copy(member_spans(1, 3), addrs(&[&doc2()]))])).expect("the copy cut at the selection");
     assert_eq!(cut, pmember(2));
     assert_eq!(
-        refused_plan(&k, &shot_off_head(&k, vec![]), links_only(vec![copy(member_spans(1, 3), ispans(&ca(4), 1))])),
+        refused_plan(&k, &shot_off_head(&k, vec![]), links_only(vec![copy(member_spans(1, 3), iextents(&ca(4), 1))])),
         PlanFault::Old { index: 0, cause: OldCause::Superseded },
         "an I-span on the draft's words is no new word: the kept words decide"
     );
-    let (member, _) = publish(&k, &shot_off_head(&k, vec![shot_run(&doc1(), &ca(4), 1)]), &links_only(vec![copy(member_spans(1, 4), addrs(&[&doc2()]))]))
-        .expect("the whole run, `d` new: no standing copy covers it");
+    let (member, _) = publish(&k, &shot_off_head(&k, vec![shot_ispan(&doc1(), &ca(4), 1)]), &links_only(vec![copy(member_spans(1, 4), addrs(&[&doc2()]))]))
+        .expect("the whole ispan, `d` new: no standing copy covers it");
     assert_eq!(member, pmember(3));
     assert_eq!(bytes_of(&k, &member), "abcd");
     let s = k.snapshot();
     let links = s.world().links();
     let remade = link_of(&member, 1);
     assert_eq!(
-        links.readlink(&remade),
-        Some(&Link::triple(Endset::from_spans([run(&pca(1), 4).iextent()]), enc([&doc2()]), enc([&citation()]))),
-        "the copy re-made over the whole run, the kept words and the fresh word"
+        links.readlink(&remade).map(|link| link.to_link()),
+        Some(Link::triple(Endset::from_spans([ispan(&pca(1), 4).iextent()]), enc([&doc2()]), enc([&citation()]))),
+        "the copy re-made over the whole ispan, the kept words and the fresh word"
     );
     let (first, second) = (link_of(&doc2(), 3), link_of(&doc2(), 4));
-    assert_eq!(links.readlink(&first), Some(&supersession_claim(&b, &link_of(&cut, 1))), "the cut copy's claim");
-    assert_eq!(links.readlink(&second), Some(&supersession_claim(&b, &remade)), "the re-made copy's claim beside it");
+    assert_eq!(links.readlink(&first).map(|link| link.to_link()), Some(supersession_claim(&b, &link_of(&cut, 1))), "the cut copy's claim");
+    assert_eq!(links.readlink(&second).map(|link| link.to_link()), Some(supersession_claim(&b, &remade)), "the re-made copy's claim beside it");
     assert!(links.is_active(&first) && links.is_active(&second), "both claims active");
     assert!(links.is_active(&link_of(&cut, 1)), "the cut copy stands");
 }
@@ -1709,9 +1709,9 @@ fn a_revision_of_an_accepted_original_is_refused_beside_new_words() {
     let links_only = |links: Vec<LinkEntry>| PublishDeposits { links, ..PublishDeposits::default() };
     publish(&k, &shot_off_head(&k, vec![]), &links_only(vec![copy(member_spans(1, 3), &l)])).expect("L accepted");
     Vstream::new(&k).insert(P1, &doc1(), vp(1, 4), vec![Val::new([b'd'])], Deposit::Undeclared, AsOf::Typed(k.current_seq())).expect("d at ca(4)");
-    let revised = Link::triple(Endset::from_spans([run(&ca(1), 4).iextent()]), enc([&doc2()]), enc([&citation()]));
+    let revised = Link::triple(Endset::from_spans([ispan(&ca(1), 4).iextent()]), enc([&doc2()]), enc([&citation()]));
     let r = writer(&k).editlink(P1, &l, revised, &doc2(), &doc2()).expect("R revises L").0.successor;
-    let rest = shot_off_head(&k, vec![shot_run(&doc1(), &ca(4), 1)]);
+    let rest = shot_off_head(&k, vec![shot_ispan(&doc1(), &ca(4), 1)]);
     assert_eq!(refused_plan(&k, &rest, links_only(vec![copy(member_spans(1, 4), &r)])), PlanFault::Old { index: 0, cause: OldCause::Superseded });
 }
 
@@ -1732,13 +1732,13 @@ fn an_original_reaching_the_published_words_through_a_whole_work_end_alone_is_re
     board(&k);
     let w = writer(&k);
     let whole = w
-        .makelink(P1, &doc2(), SlotArg::Addrs(vec![pdoc()]), SlotArg::Spans(vec![run(&ca(1), 3).iextent()]), SlotArg::Addrs(vec![citation()]))
+        .makelink(P1, &doc2(), SlotArg::Addrs(vec![pdoc()]), SlotArg::Spans(vec![ispan(&ca(1), 3).iextent()]), SlotArg::Addrs(vec![citation()]))
         .expect("the whole-work link in the notes")
         .0;
     assert_eq!(whole, link_of(&doc2(), 2));
     let the_shot = shot_off_head(&k, vec![]);
     let copy = |old: &Address| entry(NamedAddress::Member, member_spans(1, 3), addrs(&[&doc2()]), addrs(&[&citation()]), Some(old.clone()));
-    let links_only = |links: Vec<LinkEntry>| PublishDeposits { claim: false, links, retract: vec![], read_with: vec![], supersede: vec![], originals: vec![], base_runs: vec![] };
+    let links_only = |links: Vec<LinkEntry>| PublishDeposits { claim: false, links, retract: vec![], read_with: vec![], supersede: vec![], originals: vec![], base_ispans: vec![] };
     assert_eq!(
         refused_plan(&k, &the_shot, links_only(vec![copy(&whole)])),
         PlanFault::Old { index: 0, cause: OldCause::WholeWork },
@@ -1753,7 +1753,7 @@ fn an_original_reaching_the_published_words_through_a_whole_work_end_alone_is_re
     // A whole-work end beside a content end on the published words: the
     // original reaches the words through the content end, and is admitted.
     let on_words = w
-        .makelink(P1, &doc2(), SlotArg::Addrs(vec![pdoc()]), SlotArg::Spans(vec![run(&pca(1), 1).iextent()]), SlotArg::Addrs(vec![citation()]))
+        .makelink(P1, &doc2(), SlotArg::Addrs(vec![pdoc()]), SlotArg::Spans(vec![ispan(&pca(1), 1).iextent()]), SlotArg::Addrs(vec![citation()]))
         .expect("a link reaching the words by a content end too")
         .0;
     assert_eq!(on_words, link_of(&doc2(), 3));
@@ -1761,7 +1761,7 @@ fn an_original_reaching_the_published_words_through_a_whole_work_end_alone_is_re
     assert_eq!(member, pmember(2));
     let s = k.snapshot();
     let links = s.world().links();
-    assert_eq!(links.readlink(&link_of(&doc2(), 4)), Some(&supersession_claim(&on_words, &link_of(&member, 1))), "its claim in the notes");
+    assert_eq!(links.readlink(&link_of(&doc2(), 4)).map(|link| link.to_link()), Some(supersession_claim(&on_words, &link_of(&member, 1))), "its claim in the notes");
     assert!(links.is_active(&whole), "the whole-work link stands, untouched");
     assert_eq!(links.readlink(&link_of(&doc2(), 5)), None, "and no claim on it");
 }
@@ -1781,26 +1781,26 @@ fn a_retracted_target_and_a_standing_read_with_are_skipped_and_a_private_one_is_
     // A read-with in the PRIVATE notes alone: not counted.
     w.makelink(P1, &doc2(), SlotArg::Addrs(vec![pdoc()]), SlotArg::Addrs(vec![set_s()]), SlotArg::Addrs(vec![read_with_type().clone()])).expect("a private read-with");
     let the_shot = shot_off_head(&k, vec![]);
-    let deposits = PublishDeposits { claim: false, links: vec![], retract: vec![m.clone()], read_with: vec![set_s()], supersede: vec![], originals: vec![], base_runs: vec![] };
+    let deposits = PublishDeposits { claim: false, links: vec![], retract: vec![m.clone()], read_with: vec![set_s()], supersede: vec![], originals: vec![], base_ispans: vec![] };
     let (m2, _) = publish(&k, &the_shot, &deposits).expect("the rest lands");
     assert_eq!(m2, pmember(2));
     let s = k.snapshot();
     assert_eq!(s.world().m5().link_count(&pmember(1)), e1_links, "the skipped retraction stages nothing at the mark's home");
     assert_eq!(s.world().links().readlink(&link_of(&pmember(1), 3)), None);
     assert_eq!(
-        s.world().links().readlink(&link_of(&set_s(), 1)),
-        Some(&Link::triple(enc([&pdoc()]), enc([&set_s()]), enc([read_with_type()]))),
+        s.world().links().readlink(&link_of(&set_s(), 1)).map(|link| link.to_link()),
+        Some(Link::triple(enc([&pdoc()]), enc([&set_s()]), enc([read_with_type()]))),
         "the read-with written in S: the private one does not skip it"
     );
     // Now the public one stands: a third publication's read-with is skipped.
     let the_shot = shot_off_head(&k, vec![]);
-    let (m3, _) = publish(&k, &the_shot, &PublishDeposits { claim: false, links: vec![], retract: vec![], read_with: vec![set_s()], supersede: vec![], originals: vec![], base_runs: vec![] }).expect("the shot lands");
+    let (m3, _) = publish(&k, &the_shot, &PublishDeposits { claim: false, links: vec![], retract: vec![], read_with: vec![set_s()], supersede: vec![], originals: vec![], base_ispans: vec![] }).expect("the shot lands");
     assert_eq!(m3, pmember(3));
     assert_eq!(k.snapshot().world().links().readlink(&link_of(&set_s(), 2)), None, "the standing read-with skips the entry");
     // Retracted, the public read-with no longer stands, and the next is written.
     w.nullify(P1, &set_s(), &link_of(&set_s(), 1)).expect("retracted");
     let the_shot = shot_off_head(&k, vec![]);
-    publish(&k, &the_shot, &PublishDeposits { claim: false, links: vec![], retract: vec![], read_with: vec![set_s()], supersede: vec![], originals: vec![], base_runs: vec![] }).expect("the shot lands");
+    publish(&k, &the_shot, &PublishDeposits { claim: false, links: vec![], retract: vec![], read_with: vec![set_s()], supersede: vec![], originals: vec![], base_ispans: vec![] }).expect("the shot lands");
     assert_eq!(k.snapshot().world().links().readlink(&link_of(&set_s(), 3)).map(|l| l.type_slot().clone()), Some(enc([read_with_type()])));
 }
 
@@ -1811,7 +1811,7 @@ fn a_retracted_target_and_a_standing_read_with_are_skipped_and_a_private_one_is_
 /// THE PIN ACROSS COMMITS (the link-sets design §5.7, W7 (3); `state.rs`'s
 /// `next_link_address`): a home's link ordinals rise with commit position.
 /// Three commits deposit into `S` — two entries, then three, then one — and
-/// each commit's deposits are one contiguous run of `S`'s ordinals, every
+/// each commit's deposits are one contiguous ispan of `S`'s ordinals, every
 /// ordinal above the commit before it, `minted_at` equal within a commit and
 /// rising across them; so the middle commit's deposits are exactly the
 /// ordinals whose `minted_at` is its position, found by a binary search over
@@ -1821,12 +1821,12 @@ fn a_homes_link_ordinals_rise_with_commit_position_across_commits() {
     let k = kernel_over(deposits_world());
     board(&k);
     let ty = |n: u32| addrs(&[&a(&[1, 1, 0, 1, 0, 1, 0, 3, 23, n])]);
-    let into_s = |n: u32| entry(NamedAddress::Address(set_s()), ispans(&pca(1), 3), addrs(&[]), ty(n), None);
+    let into_s = |n: u32| entry(NamedAddress::Address(set_s()), iextents(&pca(1), 3), addrs(&[]), ty(n), None);
     let mut seqs = Vec::new();
     for (commit, count) in [2u32, 3, 1].into_iter().enumerate() {
         let the_shot = shot_off_head(&k, vec![]);
         let base = 10 * commit as u32;
-        let deposits = PublishDeposits { claim: false, links: (1..=count).map(|n| into_s(base + n)).collect(), retract: vec![], read_with: vec![], supersede: vec![], originals: vec![], base_runs: vec![] };
+        let deposits = PublishDeposits { claim: false, links: (1..=count).map(|n| into_s(base + n)).collect(), retract: vec![], read_with: vec![], supersede: vec![], originals: vec![], base_ispans: vec![] };
         let (_, seq) = publish(&k, &the_shot, &deposits).expect("the commit");
         seqs.push(seq);
     }
@@ -1834,9 +1834,9 @@ fn a_homes_link_ordinals_rise_with_commit_position_across_commits() {
     let s = k.snapshot();
     let (links, m3) = (s.world().links(), s.world().m3());
     // The ordinals, each at its commit: 1–2 the first's, 3–5 the second's, 6
-    // the third's — contiguous runs rising with position.
+    // the third's — contiguous ispans rising with position.
     let at = |ordinal: u32| m3.minted_at(&link_of(&set_s(), ordinal)).expect("a minted link");
-    assert_eq!([at(1), at(2)], [seqs[0], seqs[0]], "the first commit's run");
+    assert_eq!([at(1), at(2)], [seqs[0], seqs[0]], "the first commit's ispan");
     assert_eq!([at(3), at(4), at(5)], [seqs[1], seqs[1], seqs[1]], "the second's, above the first's");
     assert_eq!(at(6), seqs[2], "the third's, above the second's");
     assert_eq!(links.readlink(&link_of(&set_s(), 7)), None, "the frontier");
@@ -1870,22 +1870,22 @@ fn a_homes_link_ordinals_rise_with_commit_position_across_commits() {
 /// prices at admits), the `links` and `read_with` entries summed, the re-window's steps
 /// where a place is carried — the one place of one piece in doc1, a draft
 /// of one leaf, at M5's bound; none where no place is — the twin fence's
-/// stab per re-inserted run, placed or not, and the existence walk's lookup
-/// per run placed by reference, the head's carried run here — and the one
+/// stab per re-inserted ispan, placed or not, and the existence walk's lookup
+/// per ispan placed by reference, the head's carried ispan here — and the one
 /// comparison against `MAX_PUBLICATION_READS`:
 /// a request at the budget is inside it, one past it is over on whichever
 /// term, the system
 /// caller prices no homes, and a shot naming no draft re-windows nothing and
-/// re-inserts nothing. THE RUNS' TERMS decide at the edge: beside three
-/// homes' read-with entries that leave the budget room for a few runs, the
-/// shot's carried run, its windows and its two re-inserted runs stand at
-/// the budget, and one run more is past it, re-inserted or placed by
+/// re-inserts nothing. THE ISPANS' TERMS decide at the edge: beside three
+/// homes' read-with entries that leave the budget room for a few ispans, the
+/// shot's carried ispan, its windows and its two re-inserted ispans stand at
+/// the budget, and one ispan more is past it, re-inserted or placed by
 /// reference. AND THE
 /// STAGED BYTES (lane F4), priced
-/// from the table off the request — the shot, a by-reference run's
-/// placement, a draft-native run's placement and record, its values, the
+/// from the table off the request — the shot, a by-reference ispan's
+/// placement, a draft-native ispan's placement and record, its values, the
 /// copy at its own slots' spans (a member-position span at the fewer of its
-/// width and the runs, an address as its unit span) with its claim, the
+/// width and the ispans, an address as its unit span) with its claim, the
 /// retraction and the two read-withs, and where a place is carried the
 /// re-windowed draft's one record and the place's change in it — against
 /// `MAX_TXN_BYTES`, the same
@@ -1895,7 +1895,7 @@ fn a_homes_link_ordinals_rise_with_commit_position_across_commits() {
 fn the_price_of_a_publications_reads_is_its_five_terms_against_the_one_budget() {
     use skep_links::{
         price_publication_reads, stored_span_bytes, ReadPrice, CLAIM_BYTES, COPY_FIXED_BYTES, CORRESPONDENCE_RECORD_BYTES,
-        KEPT_PLACE_BYTES, MAX_PUBLICATION_READS, PLACED_RUN_BYTES, READ_WITH_BYTES, REINSERTED_UNIT_BYTES, RETRACTION_BYTES, REWINDOWED_DRAFT_BYTES,
+        KEPT_PLACE_BYTES, MAX_PUBLICATION_READS, PLACED_ISPAN_BYTES, READ_WITH_BYTES, REINSERTED_UNIT_BYTES, RETRACTION_BYTES, REWINDOWED_DRAFT_BYTES,
         SHOT_BYTES,
     };
 
@@ -1904,7 +1904,7 @@ fn the_price_of_a_publications_reads_is_its_five_terms_against_the_one_budget() 
     let s = k.snapshot();
     let world = s.world();
     let target = PublishTarget::Document(pdoc());
-    let the_shot = shot_off_head(&k, vec![shot_run(&doc1(), &ca(1), 3)]);
+    let the_shot = shot_off_head(&k, vec![shot_ispan(&doc1(), &ca(1), 3)]);
     let deposits = PublishDeposits {
         claim: false,
         links: vec![entry(NamedAddress::Member, member_spans(1, 3), addrs(&[&doc2()]), addrs(&[&citation()]), Some(l))],
@@ -1912,18 +1912,18 @@ fn the_price_of_a_publications_reads_is_its_five_terms_against_the_one_budget() 
         read_with: vec![set_s(), set_s()],
         supersede: vec![],
         originals: vec![],
-        base_runs: vec![],
+        base_ispans: vec![],
     };
     // No place: nothing is re-windowed, and the re-window's term is nothing.
     let unplaced = price_publication_reads(world, P1, &ALL_VISIBLE, &target, &the_shot, &[], &[], &deposits, &mut |_| {});
     assert_eq!(unplaced.rewindow, 0, "no place carried: the re-window places no piece");
-    assert_eq!(unplaced.fence, 1, "the draft-native run's fence stab, placed or not");
-    assert_eq!(unplaced.by_reference, 1, "the head's run, carried by reference: one lookup");
-    // A place beside the draft-native run: one place of one piece, in a
+    assert_eq!(unplaced.fence, 1, "the draft-native ispan's fence stab, placed or not");
+    assert_eq!(unplaced.by_reference, 1, "the head's ispan, carried by reference: one lookup");
+    // A place beside the draft-native ispan: one place of one piece, in a
     // draft of one leaf.
     let price = price_publication_reads(world, P1, &ALL_VISIBLE, &target, &the_shot, &places(2, &[(1, 1)]), &[], &deposits, &mut |_| {});
     // The bytes' term, from the table: the member-position `from` of width 3
-    // over a shot of two runs is at most two content spans of the edition's
+    // over a shot of two ispans is at most two content spans of the edition's
     // chain, each the widest one is written, since the commit mints what it
     // names; `to` and `ty` one unit span each.
     let content_span = spelled::widest_span();
@@ -1934,15 +1934,15 @@ fn the_price_of_a_publications_reads_is_its_five_terms_against_the_one_budget() 
     let based = skep_links::stored_tumbler_bytes(
         the_shot.base.as_ref().expect("a shot off the head").member.tumbler(),
     );
-    // The head's run rides by reference, as the request spells it; the
-    // draft's run is placed as the fresh identity, the table's figure, and
-    // recorded with a piece of the request's run as the record's `from`.
-    assert!(spelled::record(&run(&ca(1), 3)) < CORRESPONDENCE_RECORD_BYTES);
+    // The head's ispan rides by reference, as the request spells it; the
+    // draft's ispan is placed as the fresh identity, the table's figure, and
+    // recorded with a piece of the request's ispan as the record's `from`.
+    assert!(spelled::record(&ispan(&ca(1), 3)) < CORRESPONDENCE_RECORD_BYTES);
     let staged = SHOT_BYTES
         + based
         + rendering_draft
-        + spelled::placed(&run(&pca(1), 3))
-        + (PLACED_RUN_BYTES + spelled::record(&run(&ca(1), 3)))
+        + spelled::placed(&ispan(&pca(1), 3))
+        + (PLACED_ISPAN_BYTES + spelled::record(&ispan(&ca(1), 3)))
         + (REINSERTED_UNIT_BYTES + 3)
         + COPY_FIXED_BYTES
         + 2 * content_span
@@ -1957,12 +1957,12 @@ fn the_price_of_a_publications_reads_is_its_five_terms_against_the_one_budget() 
     assert_eq!(
         price,
         ReadPrice { homes: 3, entries: 3, rewindow: charged(1, 1, 1, 1), fence: 1, by_reference: 1, staged_bytes: staged + rewindowed, units: 1 },
-        "three link-holding homes under the account; one links entry and two read-withs; the one place of one piece in doc1, at M5's bound for a draft of one leaf; one re-inserted run; one run placed by reference; the staged bytes from the table with the draft's one record and its one kept place; the draft's three typed bytes one unit"
+        "three link-holding homes under the account; one links entry and two read-withs; the one place of one piece in doc1, at M5's bound for a draft of one leaf; one re-inserted ispan; one ispan placed by reference; the staged bytes from the table with the draft's one record and its one kept place; the draft's three typed bytes one unit"
     );
     assert_eq!(price.rewindow, 97, "one place in a draft of one leaf");
     assert_eq!(unplaced, ReadPrice { rewindow: 0, staged_bytes: staged, ..price }, "unplaced: no re-window term, no record of kept places staged");
     assert_eq!((staged, rewindowed), (1_933, 98), "the figures, at the shallow depth");
-    assert_eq!(price.total(), 3 * 3 + 97 + 1 + 1, "homes × entries + the re-window's steps + the fence's stabs + the runs placed by reference");
+    assert_eq!(price.total(), 3 * 3 + 97 + 1 + 1, "homes × entries + the re-window's steps + the fence's stabs + the ispans placed by reference");
     assert!(!price.over_budget());
     assert_eq!(ReadPrice::BUDGET, MAX_PUBLICATION_READS);
     assert_eq!(ReadPrice::BYTE_BUDGET, skep_kernel::MAX_TXN_BYTES);
@@ -1976,7 +1976,7 @@ fn the_price_of_a_publications_reads_is_its_five_terms_against_the_one_budget() 
     let stabbed = ReadPrice { rewindow: 0, fence: 1, ..past };
     assert!(stabbed.reads_over_budget(), "one fence stab past the budget is over");
     let looked_up = ReadPrice { rewindow: 0, by_reference: 1, ..past };
-    assert!(looked_up.reads_over_budget() && looked_up.total() == MAX_PUBLICATION_READS + 1, "one run placed by reference past the budget is over: the term is in the total");
+    assert!(looked_up.reads_over_budget() && looked_up.total() == MAX_PUBLICATION_READS + 1, "one ispan placed by reference past the budget is over: the term is in the total");
     let heavy = ReadPrice { homes: 0, entries: 0, rewindow: 0, fence: 0, by_reference: 0, staged_bytes: ReadPrice::BYTE_BUDGET + 1, units: 0 };
     assert!(heavy.over_budget() && heavy.bytes_over_budget() && !heavy.reads_over_budget(), "one byte past the transaction budget is over");
     let huge = ReadPrice { homes: usize::MAX, entries: 2, rewindow: usize::MAX, fence: 2, by_reference: 2, staged_bytes: 0, units: 0 };
@@ -1984,56 +1984,56 @@ fn the_price_of_a_publications_reads_is_its_five_terms_against_the_one_budget() 
     assert_eq!(price_publication_reads(world, Caller::System, &ALL_VISIBLE, &target, &the_shot, &[], &[], &deposits, &mut |_| {}).homes, 0, "no account, no homes");
     let draftless = Shot { draft: None, ..the_shot.clone() };
     let undrafted = price_publication_reads(world, P1, &ALL_VISIBLE, &target, &draftless, &places(2, &[(1, 1)]), &[], &deposits, &mut |_| {});
-    assert_eq!((undrafted.rewindow, undrafted.fence, undrafted.by_reference), (0, 0, 2), "no draft: nothing re-windowed, no run re-inserted, both runs placed by reference");
-    // The runs' terms at the edge: three homes' read-with entries that
-    // leave the budget room for three runs, and for the reads three homes
+    assert_eq!((undrafted.rewindow, undrafted.fence, undrafted.by_reference), (0, 0, 2), "no draft: nothing re-windowed, no ispan re-inserted, both ispans placed by reference");
+    // The ispans' terms at the edge: three homes' read-with entries that
+    // leave the budget room for three ispans, and for the reads three homes
     // cannot divide, which as many windows placed by reference fill.
     let entries = (MAX_PUBLICATION_READS - 3) / 3;
     let spare = MAX_PUBLICATION_READS - 3 * entries - 3;
-    assert!(spare < 3, "the premise: the budget is three homes' entries, three runs and {spare} windows");
+    assert!(spare < 3, "the premise: the budget is three homes' entries, three ispans and {spare} windows");
     let read_withs = PublishDeposits { read_with: vec![set_s(); entries], ..PublishDeposits::default() };
-    let priced = |fresh: Vec<ShotRun>| {
-        let windows = (0..spare as u32).map(|j| shot_run(&pdoc(), &pca(4 + 2 * j), 1));
+    let priced = |fresh: Vec<ShotIspan>| {
+        let windows = (0..spare as u32).map(|j| shot_ispan(&pdoc(), &pca(4 + 2 * j), 1));
         price_publication_reads(world, P1, &ALL_VISIBLE, &target, &shot_off_head(&k, fresh.into_iter().chain(windows).collect()), &[], &[], &read_withs, &mut |_| {})
     };
-    let two_runs = priced(vec![shot_run(&doc1(), &ca(1), 3), shot_run(&doc1(), &ca(2), 1)]);
-    assert_eq!((two_runs.homes * two_runs.entries, two_runs.rewindow, two_runs.fence, two_runs.by_reference), (MAX_PUBLICATION_READS - 3 - spare, 0, 2, 1 + spare));
-    assert!(!two_runs.reads_over_budget() && two_runs.total() == MAX_PUBLICATION_READS, "the carried run, the windows and two re-inserted runs: at the budget");
-    let over = priced(vec![shot_run(&doc1(), &ca(1), 3), shot_run(&doc1(), &ca(2), 1), shot_run(&doc1(), &ca(3), 1)]);
+    let two_ispans = priced(vec![shot_ispan(&doc1(), &ca(1), 3), shot_ispan(&doc1(), &ca(2), 1)]);
+    assert_eq!((two_ispans.homes * two_ispans.entries, two_ispans.rewindow, two_ispans.fence, two_ispans.by_reference), (MAX_PUBLICATION_READS - 3 - spare, 0, 2, 1 + spare));
+    assert!(!two_ispans.reads_over_budget() && two_ispans.total() == MAX_PUBLICATION_READS, "the carried ispan, the windows and two re-inserted ispans: at the budget");
+    let over = priced(vec![shot_ispan(&doc1(), &ca(1), 3), shot_ispan(&doc1(), &ca(2), 1), shot_ispan(&doc1(), &ca(3), 1)]);
     assert_eq!((over.rewindow, over.fence, over.by_reference, over.total()), (0, 3, 1 + spare, MAX_PUBLICATION_READS + 1));
-    assert!(over.reads_over_budget(), "a third re-inserted run, placed nowhere, is past the budget on the fence's stab");
-    // And one more run placed by reference is past it on its lookup.
-    let over = priced(vec![shot_run(&doc1(), &ca(1), 3), shot_run(&doc1(), &ca(2), 1), shot_run(&pdoc(), &pca(2), 1)]);
+    assert!(over.reads_over_budget(), "a third re-inserted ispan, placed nowhere, is past the budget on the fence's stab");
+    // And one more ispan placed by reference is past it on its lookup.
+    let over = priced(vec![shot_ispan(&doc1(), &ca(1), 3), shot_ispan(&doc1(), &ca(2), 1), shot_ispan(&pdoc(), &pca(2), 1)]);
     assert_eq!((over.fence, over.by_reference, over.total()), (2, 2 + spare, MAX_PUBLICATION_READS + 1));
-    assert!(over.reads_over_budget(), "one more run placed by reference is past the budget on its lookup");
+    assert!(over.reads_over_budget(), "one more ispan placed by reference is past the budget on its lookup");
     // So many read-withs stage inside one transaction, within a tenth of
     // its budget at the table's figure: the reads' budget is the bound a
     // request of read-withs meets first, and the bytes' stands beside it,
     // each judged against its own, for a request that stages more than it
     // reads.
     let read_with_bytes = entries as u64 * READ_WITH_BYTES;
-    assert!(two_runs.staged_bytes > read_with_bytes, "the read-withs' bytes are among the staged: {read_with_bytes}");
+    assert!(two_ispans.staged_bytes > read_with_bytes, "the read-withs' bytes are among the staged: {read_with_bytes}");
     assert!(read_with_bytes > ReadPrice::BYTE_BUDGET / 10 * 9 && read_with_bytes < ReadPrice::BYTE_BUDGET, "the read-withs' bytes: {read_with_bytes}");
-    assert!(!two_runs.bytes_over_budget() && !two_runs.over_budget(), "so many read-withs stage inside one transaction");
+    assert!(!two_ispans.bytes_over_budget() && !two_ispans.over_budget(), "so many read-withs stage inside one transaction");
 }
 
 /// THE STAGED BYTES' SHAPES (lane F4): what the bytes' term prices off the
 /// request alone, each against the formula — a kept place on a
-/// draft-native run (`KEPT_PLACE_BYTES` per piece, a run cut by another
-/// run's endpoints inside it priced per piece, and the re-windowed draft's
+/// draft-native ispan (`KEPT_PLACE_BYTES` per piece, an ispan cut by another
+/// ispan's endpoints inside it priced per piece, and the re-windowed draft's
 /// one record once, its address beside it); a kept place on a stray
-/// run (per record of the draft overlapping it, one here; one where none
+/// ispan (per record of the draft overlapping it, one here; one where none
 /// does, the arm refusing it); the mint form's two; a copy's `spans` form at
 /// its own spans; and the member-position form's amplification, which the
 /// product of caps hid: seven hundred `links` entries whose `from` names
-/// the member's 4096 positions, over a shot of 4096 runs, price past
+/// the member's 4096 positions, over a shot of 4096 ispans, price past
 /// `MAX_TXN_BYTES` from a request of a few hundred kilobytes, where one
 /// such entry is well inside it.
 #[test]
 fn the_staged_bytes_are_priced_per_piece_per_record_and_per_span_the_request_spells() {
     use skep_links::{
         price_staged_bytes, stored_span_bytes, ReadPrice, CLAIM_BYTES, COPY_FIXED_BYTES, CORRESPONDENCE_RECORD_BYTES, EDITION_CLAIM_BYTES,
-        EDITION_MINT_BYTES, KEPT_PLACE_BYTES, PLACED_RUN_BYTES, REINSERTED_UNIT_BYTES, REWINDOWED_DRAFT_BYTES, SHOT_BYTES,
+        EDITION_MINT_BYTES, KEPT_PLACE_BYTES, PLACED_ISPAN_BYTES, REINSERTED_UNIT_BYTES, REWINDOWED_DRAFT_BYTES, SHOT_BYTES,
     };
 
     let k = kernel_over(deposits_world());
@@ -2042,7 +2042,7 @@ fn the_staged_bytes_are_priced_per_piece_per_record_and_per_span_the_request_spe
     let world = s.world();
     let target = PublishTarget::Document(pdoc());
     let none = PublishDeposits::default();
-    let birth = |runs: Vec<ShotRun>| Shot { base: None, draft: Some(doc1()), also: vec![], keep_base: false, runs, stretches: Vec::new() };
+    let birth = |ispans: Vec<ShotIspan>| Shot { base: None, draft: Some(doc1()), also: vec![], keep_base: false, ispans, stretches: Vec::new() };
     // Every shot here names doc1 as its rendering draft, whose address the
     // placing record carries in its own slot.
     let drafted = SHOT_BYTES + skep_links::stored_tumbler_bytes(doc1().tumbler());
@@ -2051,15 +2051,15 @@ fn the_staged_bytes_are_priced_per_piece_per_record_and_per_span_the_request_spe
     let rewindowed = REWINDOWED_DRAFT_BYTES + skep_links::stored_tumbler_bytes(doc1().tumbler());
     // Draft-native: `a b c` whole and `b` inside it — the first cut at `b`'s
     // two endpoints into three pieces, the second one piece; both placed.
-    // Each piece is a placed run — the fresh identity, the table's figure —
-    // and a record, its `from` a piece of the request's own run.
-    let nested = birth(vec![shot_run(&doc1(), &ca(1), 3), shot_run(&doc1(), &ca(2), 1)]);
-    let pieces = 3 * (PLACED_RUN_BYTES + spelled::record(&run(&ca(1), 3))) + (PLACED_RUN_BYTES + spelled::record(&run(&ca(2), 1)));
-    assert_eq!(CORRESPONDENCE_RECORD_BYTES - spelled::record(&run(&ca(1), 3)), 8, "a record of a piece whose ordinal and width are each a byte");
+    // Each piece is a placed ispan — the fresh identity, the table's figure —
+    // and a record, its `from` a piece of the request's own ispan.
+    let nested = birth(vec![shot_ispan(&doc1(), &ca(1), 3), shot_ispan(&doc1(), &ca(2), 1)]);
+    let pieces = 3 * (PLACED_ISPAN_BYTES + spelled::record(&ispan(&ca(1), 3))) + (PLACED_ISPAN_BYTES + spelled::record(&ispan(&ca(2), 1)));
+    assert_eq!(CORRESPONDENCE_RECORD_BYTES - spelled::record(&ispan(&ca(1), 3)), 8, "a record of a piece whose ordinal and width are each a byte");
     assert_eq!(
         price_staged_bytes(world, &ALL_VISIBLE, &target, &nested, &[], &[], &none),
         drafted + pieces + (REINSERTED_UNIT_BYTES + 3),
-        "three pieces and one; the re-insert one unit — the three typed bytes, the second run's position minted by the first — and its bytes"
+        "three pieces and one; the re-insert one unit — the three typed bytes, the second ispan's position minted by the first — and its bytes"
     );
     assert_eq!(
         price_staged_bytes(world, &ALL_VISIBLE, &target, &nested, &places(2, &[(0, 1), (1, 2)]), &[], &none),
@@ -2068,18 +2068,18 @@ fn the_staged_bytes_are_priced_per_piece_per_record_and_per_span_the_request_spe
     );
     // Stray: the head's identity, which the board's one record names, with
     // a place — one record; identity no record names — priced as one piece,
-    // the arm refusing it. The run and its place's piece are the request's
+    // the arm refusing it. The ispan and its place's piece are the request's
     // own, at the bytes it spells them in.
-    let stray = birth(vec![shot_run(&pdoc(), &pca(1), 3)]);
-    let by_reference = |run: &Run| spelled::placed(run) + spelled::stray_place(run);
-    assert_eq!(price_staged_bytes(world, &ALL_VISIBLE, &target, &stray, &places(1, &[(0, 1)]), &[], &none), drafted + rewindowed + by_reference(&run(&pca(1), 3)));
-    let unrecorded = birth(vec![shot_run(&pdoc(), &pca(9), 1)]);
-    assert_eq!(price_staged_bytes(world, &ALL_VISIBLE, &target, &unrecorded, &places(1, &[(0, 1)]), &[], &none), drafted + rewindowed + by_reference(&run(&pca(9), 1)));
+    let stray = birth(vec![shot_ispan(&pdoc(), &pca(1), 3)]);
+    let by_reference = |ispan: &Ispan| spelled::placed(ispan) + spelled::stray_place(ispan);
+    assert_eq!(price_staged_bytes(world, &ALL_VISIBLE, &target, &stray, &places(1, &[(0, 1)]), &[], &none), drafted + rewindowed + by_reference(&ispan(&pca(1), 3)));
+    let unrecorded = birth(vec![shot_ispan(&pdoc(), &pca(9), 1)]);
+    assert_eq!(price_staged_bytes(world, &ALL_VISIBLE, &target, &unrecorded, &places(1, &[(0, 1)]), &[], &none), drafted + rewindowed + by_reference(&ispan(&pca(9), 1)));
     // The mint form's two, and a copy in the I-span form at its own spans.
     let mint = PublishTarget::Mint { account: a(&[1, 0, 1]) };
-    let spans = EndArg::Spans(vec![run(&pca(1), 2).iextent(), run(&pca(5), 1).iextent()]);
+    let spans = EndArg::Spans(vec![ispan(&pca(1), 2).iextent(), ispan(&pca(5), 1).iextent()]);
     let copy = PublishDeposits { claim: true, links: vec![entry(NamedAddress::Edition, spans.clone(), spans, addrs(&[&citation()]), None)], ..PublishDeposits::default() };
-    let span_bytes: u64 = [run(&pca(1), 2), run(&pca(5), 1)].iter().map(|r| stored_span_bytes(&r.iextent())).sum();
+    let span_bytes: u64 = [ispan(&pca(1), 2), ispan(&pca(5), 1)].iter().map(|r| stored_span_bytes(&r.iextent())).sum();
     assert_eq!(
         price_staged_bytes(world, &ALL_VISIBLE, &mint, &birth(vec![]), &[], &[], &copy),
         drafted + EDITION_MINT_BYTES + EDITION_CLAIM_BYTES + COPY_FIXED_BYTES + 2 * span_bytes + stored_span_bytes(&skep_address::subtree_of(citation().tumbler())),
@@ -2087,7 +2087,7 @@ fn the_staged_bytes_are_priced_per_piece_per_record_and_per_span_the_request_spe
     );
     // A shot naming no draft prices the fixed records alone, and one naming
     // a base beside them the base's address, at its own bytes.
-    let undrafted = Shot { base: None, draft: None, also: vec![], keep_base: false, runs: vec![], stretches: Vec::new() };
+    let undrafted = Shot { base: None, draft: None, also: vec![], keep_base: false, ispans: vec![], stretches: Vec::new() };
     assert_eq!(price_staged_bytes(world, &ALL_VISIBLE, &target, &undrafted, &[], &[], &none), SHOT_BYTES, "no draft named, no address priced");
     let head = trunk_head(world.m3(), &pdoc()).expect("a head");
     let based = Shot {
@@ -2105,14 +2105,14 @@ fn the_staged_bytes_are_priced_per_piece_per_record_and_per_span_the_request_spe
         links: (0..count).map(|_| entry(NamedAddress::Member, member_spans(1, 4096), addrs(&[]), addrs(&[&citation()]), None)).collect(),
         ..PublishDeposits::default()
     };
-    let many = birth((0..4096).map(|_| shot_run(&doc1(), &ca(1), 1)).collect());
+    let many = birth((0..4096).map(|_| shot_ispan(&doc1(), &ca(1), 1)).collect());
     // A position's span is the fresh identity's, which the commit mints:
     // priced at the widest a shallow content span is written.
     let one = price_staged_bytes(world, &ALL_VISIBLE, &target, &many, &[], &[], &wide(1));
     let seven_hundred = price_staged_bytes(world, &ALL_VISIBLE, &target, &many, &[], &[], &wide(700));
     let an_entry = COPY_FIXED_BYTES + 4096 * spelled::widest_span() + stored_span_bytes(&skep_address::subtree_of(citation().tumbler()));
     assert_eq!(seven_hundred - one, 699 * an_entry);
-    assert!(one < ReadPrice::BYTE_BUDGET, "one wide entry over the many-run shot is inside the budget: {one}");
+    assert!(one < ReadPrice::BYTE_BUDGET, "one wide entry over the many-ispan shot is inside the budget: {one}");
     assert!(seven_hundred > ReadPrice::BYTE_BUDGET, "seven hundred are past it: {seven_hundred} against {}", ReadPrice::BYTE_BUDGET);
     assert_eq!(ReadPrice::BYTE_BUDGET / an_entry, 628, "the entries of that shape one transaction's bytes hold");
 }
@@ -2137,7 +2137,7 @@ fn the_worst_case_table_is_the_bytes_the_kernel_prices_each_kind_at() {
     use skep_address::subtree_of;
     use skep_links::{
         stored_span_bytes, CLAIM_BYTES, COPY_BYTES, COPY_FIXED_BYTES, CORRESPONDENCE_RECORD_BYTES, EDITION_CLAIM_BYTES,
-        EDITION_MINT_BYTES, KEPT_PLACE_BYTES, MAX_SLOT_SPANS, PLACED_RUN_BYTES, READ_WITH_BYTES, REINSERTED_UNIT_BYTES,
+        EDITION_MINT_BYTES, KEPT_PLACE_BYTES, MAX_SLOT_SPANS, PLACED_ISPAN_BYTES, READ_WITH_BYTES, REINSERTED_UNIT_BYTES,
         RETRACTION_BYTES, REWINDOWED_DRAFT_BYTES, SHOT_BYTES, STRETCH_BYTES,
     };
 
@@ -2149,7 +2149,7 @@ fn the_worst_case_table_is_the_bytes_the_kernel_prices_each_kind_at() {
         records
             .transact(&[M3State::link_lock_key(&doc1())], |stg| {
                 for i in 0..count {
-                    let (from, to) = (run(&ca(100 + 10 * i), 3), run(&pca(100 + 10 * i), 3));
+                    let (from, to) = (ispan(&ca(100 + 10 * i), 3), ispan(&pca(100 + 10 * i), 3));
                     stage_correspondence(stg, &ALL_VISIBLE, P1, &doc1(), &from, &to)?;
                 }
                 Ok::<(), PublicationError>(())
@@ -2167,12 +2167,12 @@ fn the_worst_case_table_is_the_bytes_the_kernel_prices_each_kind_at() {
     // extent whole, so nothing is carried and the member holds `fresh` alone.
     let k = journaled_over(deposits_world());
     let (l, m) = board(&k);
-    let base_shot = |fresh: Vec<ShotRun>| {
+    let base_shot = |fresh: Vec<ShotIspan>| {
         let s = k.snapshot();
         let head = trunk_head(s.world().m3(), &pdoc()).expect("a head");
         let extent = s.world().m5().content_count(&head);
         let draft = (!fresh.is_empty()).then(doc1);
-        Shot { base: Some(skep_arrangement::Base { member: head, extent }), draft, also: vec![], keep_base: false, runs: fresh, stretches: Vec::new() }
+        Shot { base: Some(skep_arrangement::Base { member: head, extent }), draft, also: vec![], keep_base: false, ispans: fresh, stretches: Vec::new() }
     };
     let measure = |f: &dyn Fn()| {
         let before = k.journal_bytes();
@@ -2184,7 +2184,7 @@ fn the_worst_case_table_is_the_bytes_the_kernel_prices_each_kind_at() {
     };
     let into_e = PublishTarget::Document(pdoc());
     let none = PublishDeposits::default();
-    // A shot with fresh runs names doc1 as its rendering draft, whose address
+    // A shot with fresh ispans names doc1 as its rendering draft, whose address
     // the placing record carries in its own slot — taken off every figure
     // measured against a shot that names none, as the price takes it. Every
     // shot here names the head as its base, whose address the terms carry
@@ -2195,18 +2195,18 @@ fn the_worst_case_table_is_the_bytes_the_kernel_prices_each_kind_at() {
         trunk_head(k.snapshot().world().m3(), &pdoc()).expect("a head").tumbler(),
     );
     let shot_bytes = measure(&|| commit(&into_e, &base_shot(vec![]), &[], &none));
-    let window = measure(&|| commit(&into_e, &base_shot(vec![shot_run(&pdoc(), &pca(1), 3)]), &[], &none));
-    let placed_run = window - shot_bytes - drafted;
+    let window = measure(&|| commit(&into_e, &base_shot(vec![shot_ispan(&pdoc(), &pca(1), 3)]), &[], &none));
+    let placed_ispan = window - shot_bytes - drafted;
     // The copy at every slot's budget: `from` and `to` at `MAX_SLOT_SPANS`
     // content I-spans of the shallow depth, the type at as many unit spans.
     let full = LinkEntry {
         home: NamedAddress::Member,
-        from: EndArg::Spans((1..=MAX_SLOT_SPANS as u32).map(|i| run(&pca(i), 1).iextent()).collect()),
-        to: EndArg::Spans((1..=MAX_SLOT_SPANS as u32).map(|i| run(&pca(i), 1).iextent()).collect()),
+        from: EndArg::Spans((1..=MAX_SLOT_SPANS as u32).map(|i| ispan(&pca(i), 1).iextent()).collect()),
+        to: EndArg::Spans((1..=MAX_SLOT_SPANS as u32).map(|i| ispan(&pca(i), 1).iextent()).collect()),
         ty: EndArg::Addrs((1..=MAX_SLOT_SPANS as u32).map(|i| NamedAddress::Address(a(&[1, 1, 0, 1, 0, 1, 0, 3, 23, i]))).collect()),
         old: None,
     };
-    let with = |links: Vec<LinkEntry>, retract: Vec<Address>, read_with: Vec<Address>| PublishDeposits { claim: false, links, retract, read_with, supersede: vec![], originals: vec![], base_runs: vec![] };
+    let with = |links: Vec<LinkEntry>, retract: Vec<Address>, read_with: Vec<Address>| PublishDeposits { claim: false, links, retract, read_with, supersede: vec![], originals: vec![], base_ispans: vec![] };
     let copy = measure(&|| commit(&into_e, &base_shot(vec![]), &[], &with(vec![full.clone()], vec![], vec![]))) - shot_bytes;
     // THE SHOT AT AN EMPTY HEAD: the shots above left the head a member of
     // no positions, and a shot off it carries `base_extent` 0 where the
@@ -2223,19 +2223,19 @@ fn the_worst_case_table_is_the_bytes_the_kernel_prices_each_kind_at() {
     let bare = |from: EndArg, ty: &[&Address]| with(vec![entry(NamedAddress::Member, from, addrs(&[]), addrs(ty), None)], vec![], vec![]);
     let other_type = a(&[1, 1, 0, 1, 0, 1, 0, 3, 23, 1]);
     let empty_copy = measure(&|| commit(&into_e, &base_shot(vec![]), &[], &bare(EndArg::Spans(vec![]), &[&citation()]))) - shot_bytes_at_an_empty_head;
-    let one_content_span = measure(&|| commit(&into_e, &base_shot(vec![]), &[], &bare(ispans(&pca(1), 3), &[&citation()]))) - shot_bytes_at_an_empty_head;
+    let one_content_span = measure(&|| commit(&into_e, &base_shot(vec![]), &[], &bare(iextents(&pca(1), 3), &[&citation()]))) - shot_bytes_at_an_empty_head;
     let two_types = measure(&|| commit(&into_e, &base_shot(vec![]), &[], &bare(EndArg::Spans(vec![]), &[&citation(), &other_type]))) - shot_bytes_at_an_empty_head;
-    assert_eq!(one_content_span - empty_copy, stored_span_bytes(&run(&pca(1), 3).iextent()), "a content span's bytes, as the function prices them");
+    assert_eq!(one_content_span - empty_copy, stored_span_bytes(&ispan(&pca(1), 3).iextent()), "a content span's bytes, as the function prices them");
     assert_eq!(two_types - empty_copy, stored_span_bytes(&subtree_of(other_type.tumbler())), "a ten-component unit span's bytes");
     let copy_fixed = empty_copy - stored_span_bytes(&subtree_of(citation().tumbler()));
-    let small = |old: Option<Address>| entry(NamedAddress::Member, ispans(&pca(1), 3), addrs(&[&doc2()]), addrs(&[&citation()]), old);
+    let small = |old: Option<Address>| entry(NamedAddress::Member, iextents(&pca(1), 3), addrs(&[&doc2()]), addrs(&[&citation()]), old);
     let small_alone = measure(&|| commit(&into_e, &base_shot(vec![]), &[], &with(vec![small(None)], vec![], vec![])));
     let small_claimed = measure(&|| commit(&into_e, &base_shot(vec![]), &[], &with(vec![small(Some(l.clone()))], vec![], vec![])));
     let claim = small_claimed - small_alone;
     let retraction = measure(&|| commit(&into_e, &base_shot(vec![]), &[], &with(vec![], vec![m.clone()], vec![]))) - shot_bytes_at_an_empty_head;
     let read_with = measure(&|| commit(&into_e, &base_shot(vec![]), &[], &with(vec![], vec![], vec![set_s()]))) - shot_bytes_at_an_empty_head;
     // The re-insert: an atom at ca(4), a byte at ca(5), a byte at ca(6)
-    // re-windowed at its place — each shot placing its one fresh run, and
+    // re-windowed at its place — each shot placing its one fresh ispan, and
     // minting its one record. The atom's shot is made off the empty head
     // the shots above left, and is measured against the shot of that
     // shape; every shot after it is off a head holding a position, as the
@@ -2244,9 +2244,9 @@ fn the_worst_case_table_is_the_bytes_the_kernel_prices_each_kind_at() {
     vs.insert(P1, &doc1(), vp(1, 4), vec![Val::new([b'x', b'y'])], Deposit::Undeclared, AsOf::Typed(k.current_seq())).expect("an atom at ca(4)");
     vs.insert(P1, &doc1(), vp(1, 5), vec![Val::new([b'd'])], Deposit::Undeclared, AsOf::Typed(k.current_seq())).expect("d at ca(5)");
     vs.insert(P1, &doc1(), vp(1, 6), vec![Val::new([b'e'])], Deposit::Undeclared, AsOf::Typed(k.current_seq())).expect("e at ca(6)");
-    let atom = measure(&|| commit(&into_e, &base_shot(vec![shot_run(&doc1(), &ca(4), 1)]), &[], &none)) - shot_bytes_at_an_empty_head - drafted - placed_run - record;
-    let byte = measure(&|| commit(&into_e, &base_shot(vec![shot_run(&doc1(), &ca(5), 1)]), &[], &none)) - shot_bytes - drafted - placed_run - record;
-    let byte_placed = measure(&|| commit(&into_e, &base_shot(vec![shot_run(&doc1(), &ca(6), 1)]), &places(1, &[(0, 6)]), &none)) - shot_bytes - drafted - placed_run - record;
+    let atom = measure(&|| commit(&into_e, &base_shot(vec![shot_ispan(&doc1(), &ca(4), 1)]), &[], &none)) - shot_bytes_at_an_empty_head - drafted - placed_ispan - record;
+    let byte = measure(&|| commit(&into_e, &base_shot(vec![shot_ispan(&doc1(), &ca(5), 1)]), &[], &none)) - shot_bytes - drafted - placed_ispan - record;
+    let byte_placed = measure(&|| commit(&into_e, &base_shot(vec![shot_ispan(&doc1(), &ca(6), 1)]), &places(1, &[(0, 6)]), &none)) - shot_bytes - drafted - placed_ispan - record;
     assert_eq!(bytes_of(&k, &doc1()), "abcxyde", "doc1 reads as it did, its last byte re-windowed");
     // The re-window's one record, told apart into its two figures: what one
     // place costs is what a second place adds — two shots of one shape, two
@@ -2257,13 +2257,13 @@ fn the_worst_case_table_is_the_bytes_the_kernel_prices_each_kind_at() {
         vs.insert(P1, &doc1(), vp(1, at), vec![Val::new([byte])], Deposit::Undeclared, AsOf::Typed(k.current_seq())).expect("a byte more");
     }
     let apart = |first: u32, placed: bool| {
-        let fresh = vec![shot_run(&doc1(), &ca(first), 1), shot_run(&doc1(), &ca(first + 2), 1)];
+        let fresh = vec![shot_ispan(&doc1(), &ca(first), 1), shot_ispan(&doc1(), &ca(first + 2), 1)];
         let kept = if placed { places(2, &[(0, first), (1, first + 2)]) } else { vec![] };
         measure(&|| commit(&into_e, &base_shot(fresh.clone()), &kept, &none))
     };
-    let (two_runs, two_placed) = (apart(7, false), apart(11, true));
+    let (two_ispans, two_placed) = (apart(7, false), apart(11, true));
     let rewindowed_once = byte_placed - byte;
-    let kept_place = (two_placed - two_runs) - rewindowed_once;
+    let kept_place = (two_placed - two_ispans) - rewindowed_once;
     let rewindowed_draft = rewindowed_once - kept_place - drafted;
     assert_eq!(bytes_of(&k, &doc1()), "abcxydefghijkl", "doc1 reads as it did through both re-windows");
     // The unit's own bytes on top of its fixed part: four bytes typed
@@ -2272,16 +2272,16 @@ fn the_worst_case_table_is_the_bytes_the_kernel_prices_each_kind_at() {
     let typed = b"mnop".iter().map(|byte| Val::new([*byte])).collect();
     vs.insert(P1, &doc1(), vp(1, 14), typed, Deposit::Undeclared, AsOf::Typed(k.current_seq())).expect("four bytes at ca(14..=17)");
     vs.insert(P1, &doc1(), vp(1, 18), vec![Val::new(&b"vwxyz"[..])], Deposit::Undeclared, AsOf::Typed(k.current_seq())).expect("an atom at ca(18)");
-    let run_of_four = measure(&|| commit(&into_e, &base_shot(vec![shot_run(&doc1(), &ca(14), 4)]), &[], &none)) - shot_bytes - drafted - placed_run - record;
-    let atom_of_five = measure(&|| commit(&into_e, &base_shot(vec![shot_run(&doc1(), &ca(18), 1)]), &[], &none)) - shot_bytes - drafted - placed_run - record;
+    let run_of_four = measure(&|| commit(&into_e, &base_shot(vec![shot_ispan(&doc1(), &ca(14), 4)]), &[], &none)) - shot_bytes - drafted - placed_ispan - record;
+    let atom_of_five = measure(&|| commit(&into_e, &base_shot(vec![shot_ispan(&doc1(), &ca(18), 1)]), &[], &none)) - shot_bytes - drafted - placed_ispan - record;
     // The mint form: the edition's mint over a birth shot into `S`, the
     // claim over the mint form without one.
-    let birth = Shot { base: None, draft: None, also: vec![], keep_base: false, runs: vec![], stretches: Vec::new() };
+    let birth = Shot { base: None, draft: None, also: vec![], keep_base: false, ispans: vec![], stretches: Vec::new() };
     let birth_s = measure(&|| commit(&PublishTarget::Document(set_s()), &birth, &[], &none));
     let account = a(&[1, 0, 1]);
     let minted = measure(&|| commit(&PublishTarget::Mint { account: account.clone() }, &birth, &[], &none));
     let edition_mint = minted - birth_s;
-    let drafted_birth = Shot { base: None, draft: Some(doc1()), also: vec![], keep_base: false, runs: vec![], stretches: Vec::new() };
+    let drafted_birth = Shot { base: None, draft: Some(doc1()), also: vec![], keep_base: false, ispans: vec![], stretches: Vec::new() };
     let claimed_deposits = PublishDeposits { claim: true, ..PublishDeposits::default() };
     let claimed = measure(&|| commit(&PublishTarget::Mint { account: account.clone() }, &drafted_birth, &[], &claimed_deposits));
     let edition_claim = claimed - minted - drafted;
@@ -2309,7 +2309,7 @@ fn the_worst_case_table_is_the_bytes_the_kernel_prices_each_kind_at() {
     // one entry, its start, its width and its count of positions each a
     // byte here. The first shot leaves the head at three positions for the
     // two measured.
-    let window_shot = || base_shot(vec![shot_run(&pdoc(), &pca(1), 3)]);
+    let window_shot = || base_shot(vec![shot_ispan(&pdoc(), &pca(1), 3)]);
     commit(&into_e, &window_shot(), &[], &none);
     let whole_form = measure(&|| commit(&into_e, &window_shot(), &[], &none));
     let by_its_stretch = measure(&|| {
@@ -2324,7 +2324,7 @@ fn the_worst_case_table_is_the_bytes_the_kernel_prices_each_kind_at() {
     // The copy at every slot's cap is its fixed part and its spans, each at
     // its own bytes: an ordinal past 127 is two bytes of a span.
     let full_spans: u64 = (1..=MAX_SLOT_SPANS as u32)
-        .map(|i| 2 * stored_span_bytes(&run(&pca(i), 1).iextent()) + stored_span_bytes(&subtree_of(a(&[1, 1, 0, 1, 0, 1, 0, 3, 23, i]).tumbler())))
+        .map(|i| 2 * stored_span_bytes(&ispan(&pca(i), 1).iextent()) + stored_span_bytes(&subtree_of(a(&[1, 1, 0, 1, 0, 1, 0, 3, 23, i]).tumbler())))
         .sum();
     // Four bytes for each number a figure prices at five and this board
     // writes in one.
@@ -2347,18 +2347,18 @@ fn the_worst_case_table_is_the_bytes_the_kernel_prices_each_kind_at() {
         ("RETRACTION_BYTES", retraction + 7 * SHORT, RETRACTION_BYTES),
         // The link's ordinal, in its mint, its deposit and its seat.
         ("READ_WITH_BYTES", read_with + 3 * SHORT, READ_WITH_BYTES),
-        // The change's ordinal and its width; its run's ordinal and width.
+        // The change's ordinal and its width; its ispan's ordinal and width.
         ("KEPT_PLACE_BYTES", kept_place + 4 * SHORT, KEPT_PLACE_BYTES),
         // Its one record holds no number of its own.
         ("REWINDOWED_DRAFT_BYTES", rewindowed_draft, REWINDOWED_DRAFT_BYTES),
-        // The run's ordinal and its width.
-        ("PLACED_RUN_BYTES", placed_run + 2 * SHORT, PLACED_RUN_BYTES),
+        // The ispan's ordinal and its width.
+        ("PLACED_ISPAN_BYTES", placed_ispan + 2 * SHORT, PLACED_ISPAN_BYTES),
         // The stretch's start, its width and its count.
         ("STRETCH_BYTES", stretch + 3 * SHORT, STRETCH_BYTES),
         // The first address's ordinal, in the range mint and in the
         // stretch, and the range's count.
-        ("REINSERTED_UNIT_BYTES, a run of one byte past its byte", byte - 1 + 3 * SHORT, REINSERTED_UNIT_BYTES),
-        ("REINSERTED_UNIT_BYTES, a run of four bytes past its bytes", run_of_four - 4 + 3 * SHORT, REINSERTED_UNIT_BYTES),
+        ("REINSERTED_UNIT_BYTES, an ispan of one byte past its byte", byte - 1 + 3 * SHORT, REINSERTED_UNIT_BYTES),
+        ("REINSERTED_UNIT_BYTES, an ispan of four bytes past its bytes", run_of_four - 4 + 3 * SHORT, REINSERTED_UNIT_BYTES),
         // The member's ordinal, in its mint and in its placing record; the
         // terms' count and their base extent.
         ("SHOT_BYTES", shot_bytes - based + 4 * SHORT, SHOT_BYTES),
@@ -2380,7 +2380,7 @@ fn the_worst_case_table_is_the_bytes_the_kernel_prices_each_kind_at() {
     }
     // The copy at every slot's cap is under the table's figure for it, which
     // holds each span at the widest a shallow content span is written.
-    let widest_span = stored_span_bytes(&run(&pca(u32::MAX), u32::MAX).iextent());
+    let widest_span = stored_span_bytes(&ispan(&pca(u32::MAX), u32::MAX).iextent());
     assert_eq!(COPY_BYTES, COPY_FIXED_BYTES + 3 * MAX_SLOT_SPANS as u64 * widest_span, "the copy at its cap: its fixed part and every span at its widest");
     assert!(copy + 7 * SHORT < COPY_BYTES, "the copy at every slot's cap, measured: {copy}");
     // An atom is a unit priced at the same figure and its own length: as a
@@ -2406,26 +2406,26 @@ fn the_worst_case_table_is_the_bytes_the_kernel_prices_each_kind_at() {
         "the quoted figures, as this board writes them"
     );
     // A kept place's change is its ordinal and its width, five bytes each,
-    // and its run count, eight, around the one run it places, which is the
+    // and its ispan count, eight, around the one ispan it places, which is the
     // placement's own figure.
-    assert_eq!(KEPT_PLACE_BYTES - PLACED_RUN_BYTES, 18, "a change past its run");
+    assert_eq!(KEPT_PLACE_BYTES - PLACED_ISPAN_BYTES, 18, "a change past its ispan");
     assert_eq!(
         one_span_copy + 7 * SHORT,
-        COPY_FIXED_BYTES + stored_span_bytes(&run(&pca(1), 3).iextent()) + stored_span_bytes(&subtree_of(doc2().tumbler())) + stored_span_bytes(&subtree_of(citation().tumbler())),
+        COPY_FIXED_BYTES + stored_span_bytes(&ispan(&pca(1), 3).iextent()) + stored_span_bytes(&subtree_of(doc2().tumbler())) + stored_span_bytes(&subtree_of(citation().tumbler())),
         "the one-span copy is the fixed part and its three spans"
     );
 }
 
-/// A WINDOWS-ONLY SHOT IS PRICED A LOOKUP A RUN. A shot placing 1, 4,096
-/// and 65,536 runs by reference — windows onto a published document's
-/// words, no draft named — is priced `by_reference` its runs and nothing
+/// A WINDOWS-ONLY SHOT IS PRICED A LOOKUP An ISPAN. A shot placing 1, 4,096
+/// and 65,536 ispans by reference — windows onto a published document's
+/// words, no draft named — is priced `by_reference` its ispans and nothing
 /// else of the reads, where no term priced the lookups its existence walk
 /// makes; the figure is in the total, so 65,536 windows stand inside the
 /// reads' budget by themselves and, beside a list of entries that leaves
-/// room for fewer, are past it. A draft's own run among the windows is a
-/// fence stab and no lookup: the two figures count every run once.
+/// room for fewer, are past it. A draft's own ispan among the windows is a
+/// fence stab and no lookup: the two figures count every ispan once.
 #[test]
-fn a_shot_of_windows_is_priced_a_lookup_for_each_run_placed_by_reference() {
+fn a_shot_of_windows_is_priced_a_lookup_for_each_ispan_placed_by_reference() {
     use skep_links::{price_publication_reads, ReadPrice, MAX_PUBLICATION_READS};
     let k = kernel_over(deposits_world());
     board(&k);
@@ -2433,34 +2433,34 @@ fn a_shot_of_windows_is_priced_a_lookup_for_each_run_placed_by_reference() {
     let world = s.world();
     let into = PublishTarget::Document(pdoc());
     let none = PublishDeposits::default();
-    let windows = |count: u32| -> Vec<ShotRun> { (0..count).map(|j| shot_run(&pdoc(), &pca(1 + 2 * j), 1)).collect() };
-    let undrafted = |runs: Vec<ShotRun>| Shot { base: None, draft: None, also: vec![], keep_base: false, runs, stretches: Vec::new() };
+    let windows = |count: u32| -> Vec<ShotIspan> { (0..count).map(|j| shot_ispan(&pdoc(), &pca(1 + 2 * j), 1)).collect() };
+    let undrafted = |ispans: Vec<ShotIspan>| Shot { base: None, draft: None, also: vec![], keep_base: false, ispans, stretches: Vec::new() };
     for count in [1u32, 4_096, 65_536] {
         let price = price_publication_reads(world, P1, &ALL_VISIBLE, &into, &undrafted(windows(count)), &[], &[], &none, &mut |_| {});
-        assert_eq!((price.by_reference, price.fence, price.rewindow, price.entries), (count as usize, 0, 0, 0), "{count} windows: a lookup a run, and no other read");
+        assert_eq!((price.by_reference, price.fence, price.rewindow, price.entries), (count as usize, 0, 0, 0), "{count} windows: a lookup an ispan, and no other read");
         assert_eq!(price.total(), count as usize, "{count} windows: the lookups are the total");
         assert_eq!(price.total() - ReadPrice { by_reference: 0, ..price }.total(), count as usize, "the figure is in the total");
         assert!(!price.reads_over_budget(), "{count} windows: inside the reads' budget");
     }
-    // Beside entries that leave the budget room for fewer runs than one
+    // Beside entries that leave the budget room for fewer ispans than one
     // frame carries, the window after the last it has room for is past it:
     // three homes, as the price counts them.
     let homes = price_publication_reads(world, P1, &ALL_VISIBLE, &into, &undrafted(vec![]), &[], &[], &none, &mut |_| {}).homes;
     assert_eq!(homes, 3, "the premise: the board's three link-holding homes");
     let entries = (MAX_PUBLICATION_READS - 65_535).div_ceil(homes);
-    let room = u32::try_from(MAX_PUBLICATION_READS - homes * entries).expect("a run count");
-    assert!((65_533..=65_535).contains(&room), "the premise: the entries leave room for {room} runs, fewer than the 65,536 one frame carries");
+    let room = u32::try_from(MAX_PUBLICATION_READS - homes * entries).expect("an ispan count");
+    assert!((65_533..=65_535).contains(&room), "the premise: the entries leave room for {room} ispans, fewer than the 65,536 one frame carries");
     let beside = PublishDeposits { supersede: vec![pmember(1); entries], ..PublishDeposits::default() };
     let priced = |count: u32| price_publication_reads(world, P1, &ALL_VISIBLE, &into, &undrafted(windows(count)), &[], &[], &beside, &mut |_| {});
     let (at_budget, past) = (priced(room), priced(room + 1));
     assert!(!at_budget.reads_over_budget() && at_budget.total() == MAX_PUBLICATION_READS, "{room} windows beside the entries: the budget");
     assert!(past.reads_over_budget() && past.total() == MAX_PUBLICATION_READS + 1, "one window more: past it by its lookup");
-    assert!(homes * past.entries + past.rewindow + past.fence <= MAX_PUBLICATION_READS, "inside the budget without the runs placed by reference");
-    // A draft's own run among the windows: a fence stab, and no lookup.
+    assert!(homes * past.entries + past.rewindow + past.fence <= MAX_PUBLICATION_READS, "inside the budget without the ispans placed by reference");
+    // A draft's own ispan among the windows: a fence stab, and no lookup.
     let mut mixed = windows(4_096);
-    mixed.insert(7, shot_run(&doc1(), &ca(1), 3));
+    mixed.insert(7, shot_ispan(&doc1(), &ca(1), 3));
     let price = price_publication_reads(world, P1, &ALL_VISIBLE, &into, &shot(None, mixed), &[], &[], &none, &mut |_| {});
-    assert_eq!((price.fence, price.by_reference), (1, 4_096), "the draft's run is re-inserted; every other run is placed by reference");
+    assert_eq!((price.fence, price.by_reference), (1, 4_096), "the draft's ispan is re-inserted; every other ispan is placed by reference");
 }
 
 /// The owner's sub-accounts, each the first under the one above it, down to
@@ -2487,28 +2487,28 @@ fn world_with_a_draft_at(components: usize) -> (World, Address, Address) {
     (World { m3, ..world }, draft, edition)
 }
 
-/// A RUN IS PRICED AT THE DEPTH IT IS SPELLED AT, AND A DAUGHTER AT HER
+/// An ISPAN IS PRICED AT THE DEPTH IT IS SPELLED AT, AND A DAUGHTER AT HER
 /// LONGER ADDRESS. On a journaled kernel, over drafts whose content
 /// elements are 8, 64 and 256 components long — the last the longest
 /// address the codec admits — three publications into a document of the
-/// shallow end: WINDOWS, three runs of the draft's words placed by
-/// reference; THE DRAFT's OWN WORDS, one run re-inserted and re-windowed at
+/// shallow end: WINDOWS, three ispans of the draft's words placed by
+/// reference; THE DRAFT's OWN WORDS, one ispan re-inserted and re-windowed at
 /// its kept place, its correspondence record homed in the draft; and A
-/// STRAY PLACE, a run of words an earlier shot published under the deep
+/// STRAY PLACE, an ispan of words an earlier shot published under the deep
 /// account, re-windowed in the draft through that shot's record. Each is
 /// priced at or above what the kernel charges its commit; at eight
-/// components the price is the table's own figures, with each run of the
+/// components the price is the table's own figures, with each ispan of the
 /// request's own at the bytes the request spells it in; and the price
 /// stands as far above the charge at 64 and at 256 components as at eight —
-/// every byte the depth adds is priced, where a run priced at the table's
+/// every byte the depth adds is priced, where an ispan priced at the table's
 /// eighteen bytes journals some two hundred and sixty at 256 components.
 /// And A DAUGHTER: the same shot off a base the head has moved past mints
 /// its member one component deeper, an ordinal in its mint and in its
 /// placing record, and is priced those two at five bytes each.
 #[test]
-fn a_placed_run_is_priced_at_its_depth_and_a_daughter_at_her_longer_address() {
+fn a_placed_ispan_is_priced_at_its_depth_and_a_daughter_at_her_longer_address() {
     use skep_links::{
-        price_staged_bytes, stored_tumbler_bytes, CORRESPONDENCE_RECORD_BYTES, KEPT_PLACE_BYTES, PLACED_RUN_BYTES, REINSERTED_UNIT_BYTES, REWINDOWED_DRAFT_BYTES, SHOT_BYTES,
+        price_staged_bytes, stored_tumbler_bytes, CORRESPONDENCE_RECORD_BYTES, KEPT_PLACE_BYTES, PLACED_ISPAN_BYTES, REINSERTED_UNIT_BYTES, REWINDOWED_DRAFT_BYTES, SHOT_BYTES,
     };
     let into = PublishTarget::Document(pdoc());
     let none = PublishDeposits::default();
@@ -2520,10 +2520,10 @@ fn a_placed_run_is_priced_at_its_depth_and_a_daughter_at_her_longer_address() {
         writer(k).publication(P1, target, the_shot, kept, &[], &none).expect("the publication lands");
         (price, k.journal_bytes() - before)
     };
-    let birth = |draft: Option<&Address>, runs: Vec<ShotRun>| Shot { base: None, draft: draft.cloned(), also: vec![], keep_base: false, runs, stretches: Vec::new() };
+    let birth = |draft: Option<&Address>, ispans: Vec<ShotIspan>| Shot { base: None, draft: draft.cloned(), also: vec![], keep_base: false, ispans, stretches: Vec::new() };
     // The three shots at one depth, each over a world of its own: the price
-    // and the charge of each, and the run the third places by reference.
-    let at_depth = |components: usize| -> ([(u64, u64); 3], Run) {
+    // and the charge of each, and the ispan the third places by reference.
+    let at_depth = |components: usize| -> ([(u64, u64); 3], Ispan) {
         let (world, draft, edition) = world_with_a_draft_at(components);
         let word = |ordinal: u32| a(&[draft.tumbler().iter().map(|c| u32::try_from(c).expect("a small component")).collect::<Vec<u32>>().as_slice(), &[0, 1, ordinal]].concat());
         assert_eq!(word(1).tumbler().len(), components, "the premise: the draft's content elements");
@@ -2533,50 +2533,50 @@ fn a_placed_run_is_priced_at_its_depth_and_a_daughter_at_her_longer_address() {
             Vstream::new(&k).insert(P1, &draft, vp(1, 1), vals, Deposit::Undeclared, AsOf::Typed(k.current_seq())).expect("the draft's words");
             k
         };
-        // WINDOWS: three runs of the draft's words, no two touching.
+        // WINDOWS: three ispans of the draft's words, no two touching.
         let k = holding();
-        let windows = birth(None, vec![shot_run(&draft, &word(1), 2), shot_run(&draft, &word(4), 2), shot_run(&draft, &word(7), 1)]);
+        let windows = birth(None, vec![shot_ispan(&draft, &word(1), 2), shot_ispan(&draft, &word(4), 2), shot_ispan(&draft, &word(7), 1)]);
         let placed_by_reference = priced_and_charged(&k, &into, &windows, &[]);
         // THE DRAFT's OWN WORDS, re-windowed at their place.
         let k = holding();
-        let own = birth(Some(&draft), vec![shot_run(&draft, &word(1), 3)]);
+        let own = birth(Some(&draft), vec![shot_ispan(&draft, &word(1), 3)]);
         let re_inserted = priced_and_charged(&k, &into, &own, &places(1, &[(0, 1)]));
-        assert_eq!(runs_of(&k, &draft)[0].i_start().tumbler().len(), 8, "the draft's first words re-windowed onto the shallow document's identity");
+        assert_eq!(ispans_of(&k, &draft)[0].i_start().tumbler().len(), 8, "the draft's first words re-windowed onto the shallow document's identity");
         // A STRAY PLACE: the words first published under the deep account,
         // then placed by reference in the shallow document with their place
         // in the draft, which arranges its own words there still.
         let k = holding();
         let (member, _) = writer(&k).publication(P1, &PublishTarget::Document(edition.clone()), &own, &[], &[], &none).expect("the words published under the deep account");
-        let published = runs_of(&k, &member);
-        assert_eq!((published.len(), published[0].i_start().tumbler().len()), (1, components), "the premise: one run of published words, as deep as the draft's");
-        let stray = birth(Some(&draft), vec![shot_run(&edition, published[0].i_start(), 3)]);
+        let published = ispans_of(&k, &member);
+        assert_eq!((published.len(), published[0].i_start().tumbler().len()), (1, components), "the premise: one ispan of published words, as deep as the draft's");
+        let stray = birth(Some(&draft), vec![shot_ispan(&edition, published[0].i_start(), 3)]);
         let strayed = priced_and_charged(&k, &into, &stray, &places(1, &[(0, 1)]));
-        assert_eq!(runs_of(&k, &draft)[0], published[0], "the draft re-windowed onto the published words through the record");
+        assert_eq!(ispans_of(&k, &draft)[0], published[0], "the draft re-windowed onto the published words through the record");
         ([placed_by_reference, re_inserted, strayed], published[0].clone())
     };
     let [(shallow, published), (deeper, _), (deepest, _)] = [at_depth(8), at_depth(64), at_depth(256)];
-    // At the shallow end the price is the table's: a run placed by
+    // At the shallow end the price is the table's: an ispan placed by
     // reference and a stray place's piece at the bytes the request spells
-    // the run in, the draft's own words at the table's figures — placed as
-    // the fresh identity, and recorded with a piece of the request's run.
+    // the ispan in, the draft's own words at the table's figures — placed as
+    // the fresh identity, and recorded with a piece of the request's ispan.
     let draft_address = stored_tumbler_bytes(doc1().tumbler());
     assert_eq!(
         shallow.map(|(price, _)| price),
         [
-            SHOT_BYTES + spelled::placed(&run(&ca(1), 2)) + spelled::placed(&run(&ca(4), 2)) + spelled::placed(&run(&ca(7), 1)),
-            SHOT_BYTES + draft_address + PLACED_RUN_BYTES + spelled::record(&run(&ca(1), 3)) + (REINSERTED_UNIT_BYTES + 3) + REWINDOWED_DRAFT_BYTES + draft_address + KEPT_PLACE_BYTES,
+            SHOT_BYTES + spelled::placed(&ispan(&ca(1), 2)) + spelled::placed(&ispan(&ca(4), 2)) + spelled::placed(&ispan(&ca(7), 1)),
+            SHOT_BYTES + draft_address + PLACED_ISPAN_BYTES + spelled::record(&ispan(&ca(1), 3)) + (REINSERTED_UNIT_BYTES + 3) + REWINDOWED_DRAFT_BYTES + draft_address + KEPT_PLACE_BYTES,
             SHOT_BYTES + draft_address + spelled::placed(&published) + REWINDOWED_DRAFT_BYTES + draft_address + spelled::stray_place(&published),
         ],
         "eight components: the table's figures"
     );
-    assert!(spelled::placed(&published) < PLACED_RUN_BYTES && spelled::record(&run(&ca(1), 3)) < CORRESPONDENCE_RECORD_BYTES);
+    assert!(spelled::placed(&published) < PLACED_ISPAN_BYTES && spelled::record(&ispan(&ca(1), 3)) < CORRESPONDENCE_RECORD_BYTES);
     // The kernel's commit marker, which no figure of the table holds: a
-    // birth shot of no run is priced the shot's fixed part and charged the
+    // birth shot of no ispan is priced the shot's fixed part and charged the
     // marker beside it.
     let k = journaled_over(edition_world());
     let (bare_price, bare_charge) = priced_and_charged(&k, &into, &birth(None, vec![]), &[]);
     let marker = 109;
-    assert!(bare_price == SHOT_BYTES && bare_charge <= bare_price + marker, "a shot of no run: priced {bare_price}, charged {bare_charge}");
+    assert!(bare_price == SHOT_BYTES && bare_charge <= bare_price + marker, "a shot of no ispan: priced {bare_price}, charged {bare_charge}");
     for (kind, (at_eight, (at_64, at_256))) in ["windows", "the draft's own words", "a stray place"].into_iter().zip(shallow.into_iter().zip(deeper.into_iter().zip(deepest))) {
         for (components, (price, charged)) in [(8, at_eight), (64, at_64), (256, at_256)] {
             assert!(price + marker >= charged, "{kind} at {components} components: priced {price}, charged {charged} with its marker");
@@ -2594,15 +2594,15 @@ fn a_placed_run_is_priced_at_its_depth_and_a_daughter_at_her_longer_address() {
     let first = trunk_head(s.world().m3(), &pdoc()).expect("the first member");
     let extent = s.world().m5().content_count(&first);
     drop(s);
-    let off = |base: &Address, start: u32| Shot { base: Some(skep_arrangement::Base { member: base.clone(), extent: extent.clone() }), draft: None, also: vec![], keep_base: false, runs: vec![shot_run(&pdoc(), &pca(start), 1)], stretches: Vec::new() };
+    let off = |base: &Address, start: u32| Shot { base: Some(skep_arrangement::Base { member: base.clone(), extent: extent.clone() }), draft: None, also: vec![], keep_base: false, ispans: vec![shot_ispan(&pdoc(), &pca(start), 1)], stretches: Vec::new() };
     let (on_the_trunk_price, on_the_trunk_charge) = priced_and_charged(&k, &into, &off(&first, 1), &[]);
     let second = trunk_head(k.snapshot().world().m3(), &pdoc()).expect("the second member");
     assert_eq!((&first, &second), (&pmember(1), &pmember(2)), "the premise: the head moved to the second member");
     let daughter_shot = off(&first, 2);
     let (daughter_price, daughter_charge) = priced_and_charged(&k, &into, &daughter_shot, &[]);
     let daughter = a(&[1, 0, 1, 0, nth_doc(3), 1, 1]);
-    assert_eq!(runs_of(&k, &daughter), vec![run(&pca(2), 1)], "the premise: the shot landed as the first member's daughter");
-    assert_eq!(on_the_trunk_price, SHOT_BYTES + stored_tumbler_bytes(first.tumbler()) + spelled::placed(&run(&pca(1), 1)), "a member of the trunk: the table's figure, and its one run as spelled");
+    assert_eq!(ispans_of(&k, &daughter), vec![ispan(&pca(2), 1)], "the premise: the shot landed as the first member's daughter");
+    assert_eq!(on_the_trunk_price, SHOT_BYTES + stored_tumbler_bytes(first.tumbler()) + spelled::placed(&ispan(&pca(1), 1)), "a member of the trunk: the table's figure, and its one ispan as spelled");
     assert_eq!(
         (daughter_price - on_the_trunk_price, daughter_charge - on_the_trunk_charge),
         (2, 2),
@@ -2617,9 +2617,9 @@ fn a_placed_run_is_priced_at_its_depth_and_a_daughter_at_her_longer_address() {
 
 /// A MEMBER END TOO LARGE FOR A SLOT IS REFUSED AT ITS ENTRY, AND ONE AT
 /// THE BUDGET LANDS. A shot placing 4,098 windows, no two I-adjacent, so
-/// its member holds a run a window; two `links` entries, the second's
+/// its member holds an ispan a window; two `links` entries, the second's
 /// `from` the member's first 4,097 positions — one span that resolves to
-/// 4,097 I-spans once the member is minted, which the request's own run
+/// 4,097 I-spans once the member is minted, which the request's own ispan
 /// count cannot tell ahead of it: refused `slot_too_large` at that entry's
 /// index, nothing committed. The same request with the end one position
 /// narrower lands, its copy storing the 4,096 spans the end resolves to.
@@ -2630,11 +2630,11 @@ fn a_member_end_resolving_past_the_slot_budget_is_refused_at_its_entry_and_one_a
     board(&k);
     let most = MAX_SLOT_SPANS as u32;
     other_draft_holding(&k, &"w".repeat(2 * (most as usize + 2)));
-    let windows: Vec<ShotRun> = (0..most + 2).map(|j| shot_run(&doc2(), &ca2(1 + 2 * j), 1)).collect();
+    let windows: Vec<ShotIspan> = (0..most + 2).map(|j| shot_ispan(&doc2(), &ca2(1 + 2 * j), 1)).collect();
     let the_shot = Shot { draft: None, ..shot_off_head(&k, windows) };
     // The member's positions the head's carried words hold, ahead of the
     // first window.
-    let carried: u64 = the_shot.runs[..the_shot.runs.len() - (most as usize + 2)].iter().map(|carried| u64::from(width_of(&carried.run))).sum();
+    let carried: u64 = the_shot.ispans[..the_shot.ispans.len() - (most as usize + 2)].iter().map(|carried| u64::from(width_of(&carried.ispan))).sum();
     let small = entry(NamedAddress::Member, member_spans(carried + 1, 1), addrs(&[&doc2()]), addrs(&[&citation()]), None);
     let wide = |width: u32| entry(NamedAddress::Member, member_spans(carried + 1, u64::from(width)), addrs(&[&doc2()]), addrs(&[&citation()]), None);
     let with = |width: u32| PublishDeposits { links: vec![small.clone(), wide(width)], ..PublishDeposits::default() };
@@ -2643,7 +2643,7 @@ fn a_member_end_resolving_past_the_slot_budget_is_refused_at_its_entry_and_one_a
     let s = k.snapshot();
     let copy = s.world().links().readlink(&link_of(&member, 2)).expect("the second entry's copy");
     assert_eq!(copy.from_slot().len(), MAX_SLOT_SPANS, "the copy stores the end's 4,096 spans");
-    assert!(copy.from_slot().spans().eq((0..most).map(|j| run(&ca2(1 + 2 * j), 1).iextent()).collect::<Vec<_>>().iter()), "each the window's own position");
+    assert!(copy.from_slot().spans().eq((0..most).map(|j| ispan(&ca2(1 + 2 * j), 1).iextent()).collect::<Vec<_>>().iter()), "each the window's own position");
 }
 
 #[test]
@@ -2659,7 +2659,7 @@ fn the_plan_is_a_pure_function_of_the_world_and_the_request() {
         read_with: vec![set_s()],
         supersede: vec![],
         originals: vec![],
-        base_runs: vec![],
+        base_ispans: vec![],
     };
     let snap = k.snapshot();
     let target = PublishTarget::Document(pdoc());
@@ -2680,8 +2680,8 @@ fn the_plan_is_a_pure_function_of_the_world_and_the_request() {
 fn shot_off(k: &Kernel<World>, base: &Address) -> Shot {
     let s = k.snapshot();
     let m5 = s.world().m5();
-    let runs = m5.content_runs(base).map(|r| ShotRun { origin: pdoc(), run: r.to_run() }).collect();
-    Shot { base: Some(skep_arrangement::Base { member: base.clone(), extent: m5.content_count(base) }), draft: None, also: vec![], keep_base: false, runs, stretches: Vec::new() }
+    let ispans = m5.content_ispans(base).map(|r| ShotIspan { origin: pdoc(), ispan: r.to_ispan() }).collect();
+    Shot { base: Some(skep_arrangement::Base { member: base.clone(), extent: m5.content_count(base) }), draft: None, also: vec![], keep_base: false, ispans, stretches: Vec::new() }
 }
 
 /// THE PLAN AND THE SHOT AGREE WHERE THE MEMBER LANDS (skep #806): over a
@@ -2701,7 +2701,7 @@ fn a_shot_naming_a_daughter_lands_on_the_trunk_or_is_refused_as_head_moved() {
     let k = kernel_over(deposits_world());
     draft_holding(&k, "abc");
     let none = PublishDeposits::default();
-    assert_eq!(publish(&k, &shot(None, vec![shot_run(&doc1(), &ca(1), 3)]), &none).expect("E.1").0, pmember(1));
+    assert_eq!(publish(&k, &shot(None, vec![shot_ispan(&doc1(), &ca(1), 3)]), &none).expect("E.1").0, pmember(1));
     assert_eq!(publish(&k, &shot_off(&k, &pmember(1)), &none).expect("E.2").0, pmember(2));
     let e11 = publish(&k, &shot_off(&k, &pmember(1)), &none).expect("E.1.1").0;
     assert_eq!(e11, a(&[1, 0, 1, 0, nth_doc(3), 1, 1]), "off the member the trunk moved past: its daughter");
@@ -2742,7 +2742,7 @@ fn accepted(k: &Kernel<World>) -> (Address, Address, Address) {
     let (e2, _) = publish(k, &shot_off_head(k, vec![]), &PublishDeposits { links: vec![copy], ..PublishDeposits::default() }).expect("L accepted");
     assert_eq!(e2, pmember(2));
     let copy = link_of(&e2, 1);
-    assert_eq!(k.snapshot().world().links().readlink(&link_of(&doc2(), 2)), Some(&supersession_claim(&l, &copy)), "the premise: the accept's claim");
+    assert_eq!(k.snapshot().world().links().readlink(&link_of(&doc2(), 2)).map(|link| link.to_link()), Some(supersession_claim(&l, &copy)), "the premise: the accept's claim");
     (l, m, copy)
 }
 
@@ -2778,7 +2778,7 @@ fn a_take_off_naming_its_original_ends_it_in_the_one_commit() {
     assert!(!links.is_active(&copy), "the copy is off the active view");
     assert!(!links.is_active(&l), "and so is its original");
     let retraction = link_of(&doc2(), 3);
-    assert_eq!(links.readlink(&retraction), Some(&retraction_tuple(&doc2(), &l)), "the original's retraction tuple, the notes' next link");
+    assert_eq!(links.readlink(&retraction).map(|link| link.to_link()), Some(retraction_tuple(&doc2(), &l)), "the original's retraction tuple, the notes' next link");
     assert_eq!(links.retractions_of(&l).collect::<Vec<_>>(), vec![retraction.clone()]);
     assert_eq!(m3.minted_at(&retraction), Some(seq), "minted at the one commit");
     assert_eq!(links.readlink(&link_of(&doc2(), 4)), None, "and nothing past it");
@@ -2804,14 +2804,14 @@ fn a_cut_copys_rest_keeps_a_fresh_mark_written_ahead_of_the_originals_retraction
     Vstream::new(&k).insert(P1, &doc1(), vp(1, 4), vec![Val::new([b'd'])], Deposit::Undeclared, AsOf::Typed(k.current_seq())).expect("d at ca(4)");
     let ty = a(&[1, 1, 0, 1, 0, 1, 0, 3, 23, 2]);
     let b = writer(&k)
-        .makelink(P1, &doc2(), SlotArg::Spans(vec![run(&ca(1), 4).iextent()]), SlotArg::Addrs(vec![]), SlotArg::Addrs(vec![ty.clone()]))
-        .expect("the mark over the whole run")
+        .makelink(P1, &doc2(), SlotArg::Spans(vec![ispan(&ca(1), 4).iextent()]), SlotArg::Addrs(vec![]), SlotArg::Addrs(vec![ty.clone()]))
+        .expect("the mark over the whole ispan")
         .0;
     assert_eq!(b, link_of(&doc2(), 2));
     let copy_entry = entry(NamedAddress::Member, member_spans(1, 3), addrs(&[]), addrs(&[&ty]), Some(b.clone()));
     let (e2, _) = publish(&k, &shot_off_head(&k, vec![]), &PublishDeposits { links: vec![copy_entry], ..PublishDeposits::default() }).expect("the copy, cut at the selection");
     let copy = link_of(&e2, 1);
-    let rest = run(&ca(4), 1).iextent();
+    let rest = ispan(&ca(4), 1).iextent();
     let the_shot = shot_off_head(&k, vec![]);
     let deposits = PublishDeposits { retract: vec![copy.clone()], ..originals(vec![(b.clone(), vec![rest.clone()])]) };
     let target = PublishTarget::Document(pdoc());
@@ -2836,8 +2836,8 @@ fn a_cut_copys_rest_keeps_a_fresh_mark_written_ahead_of_the_originals_retraction
     let s = k.snapshot();
     let (links, m3, m5) = (s.world().links(), s.world().m3(), s.world().m5());
     let (mark, retraction) = (link_of(&doc2(), 4), link_of(&doc2(), 5));
-    assert_eq!(links.readlink(&mark), Some(&fresh), "the fresh mark first");
-    assert_eq!(links.readlink(&retraction), Some(&retraction_tuple(&doc2(), &b)), "then B's retraction");
+    assert_eq!(links.readlink(&mark).map(|link| link.to_link()), Some(fresh), "the fresh mark first");
+    assert_eq!(links.readlink(&retraction).map(|link| link.to_link()), Some(retraction_tuple(&doc2(), &b)), "then B's retraction");
     assert_eq!(links.readlink(&link_of(&doc2(), 6)), None);
     assert_eq!((m3.minted_at(&mark), m3.minted_at(&retraction)), (Some(seq), Some(seq)));
     assert_eq!(m5.link_count(&doc2()), &seated_before + n(1), "the mark is seated, the retraction not");
@@ -2879,7 +2879,7 @@ fn each_refused_original_names_its_entry_and_commits_nothing() {
         refused(OriginalCause::Absent, 0),
         "(4′) speaks ahead of (5)"
     );
-    let private_home = entry(NamedAddress::Address(doc2()), ispans(&pca(1), 3), addrs(&[]), addrs(&[&citation()]), None);
+    let private_home = entry(NamedAddress::Address(doc2()), iextents(&pca(1), 3), addrs(&[]), addrs(&[&citation()]), None);
     assert_eq!(
         refused_plan(&k, &the_shot, PublishDeposits { links: vec![private_home], ..with_mark(originals(vec![(link_of(&doc2(), 9), vec![])])) }),
         PlanFault::LinkHome { index: 0 },
@@ -2897,10 +2897,10 @@ fn each_refused_original_names_its_entry_and_commits_nothing() {
         refused(OriginalCause::NotContentSpan, 0),
         "a rest span at a document's address"
     );
-    let too_many: Vec<Span> = (0..=skep_links::MAX_SLOT_SPANS).map(|_| run(&ca(1), 1).iextent()).collect();
+    let too_many: Vec<Span> = (0..=skep_links::MAX_SLOT_SPANS).map(|_| ispan(&ca(1), 1).iextent()).collect();
     assert_eq!(refused_plan(&k, &the_shot, with_copy(originals(vec![(l.clone(), too_many)]))), refused(OriginalCause::TooLarge, 0));
     assert_eq!(
-        refused_plan(&k, &the_shot, with_copy(originals(vec![(l.clone(), vec![run(&ca(4), 1).iextent()])]))),
+        refused_plan(&k, &the_shot, with_copy(originals(vec![(l.clone(), vec![ispan(&ca(4), 1).iextent()])]))),
         refused(OriginalCause::RestOutside, 0),
         "a rest span outside L's words"
     );
@@ -2956,14 +2956,14 @@ fn records_in_doc2(k: &Kernel<World>) -> Vec<Link> {
     let s = k.snapshot();
     let links = s.world().links();
     (1u32..)
-        .map_while(|ordinal| links.readlink(&la2(ordinal)).cloned())
+        .map_while(|ordinal| links.readlink(&la2(ordinal)).map(|link| link.to_link()))
         .filter(|link| is_correspondence_class(link.type_slot()))
         .collect()
 }
 
 /// A family shot: doc1 the rendering draft, doc2 named `also`, off `base`.
-fn family(base: Option<(&Address, u32)>, runs: Vec<ShotRun>) -> Shot {
-    Shot { also: vec![doc2()], ..shot(base, runs) }
+fn family(base: Option<(&Address, u32)>, ispans: Vec<ShotIspan>) -> Shot {
+    Shot { also: vec![doc2()], ..shot(base, ispans) }
 }
 
 /// THE FAMILY's ONE COMMIT (B3-S11 P4; A-328): a shot from doc1 naming doc2
@@ -2981,19 +2981,19 @@ fn a_family_publication_homes_each_record_in_the_draft_whose_identity_it_was_in_
     draft_holding(&k, "abc");
     other_draft_holding(&k, "xy");
     let before = k.snapshot();
-    let the_shot = family(None, vec![shot_run(&doc1(), &ca(1), 3), shot_run(&doc2(), &ca2(1), 2), shot_run(&doc1(), &ca(2), 1)]);
+    let the_shot = family(None, vec![shot_ispan(&doc1(), &ca(1), 3), shot_ispan(&doc2(), &ca2(1), 2), shot_ispan(&doc1(), &ca(2), 1)]);
     let (member, seq) = writer(&k)
         .publication(P1, &PublishTarget::Document(pdoc()), &the_shot, &[], &[], &PublishDeposits::default())
         .expect("the family shot commits");
     assert_eq!(member, pmember(1));
     assert_eq!(k.boundaries_above(before.seq()).expect("boundaries"), vec![(seq, None)], "ONE commit: the member and two homes' records");
-    assert_eq!(records_in_doc1(&k), vec![record(&run(&ca(1), 3), &run(&pca(1), 3))], "doc1's record for its own identity; `b` named again is placed by reference and recorded once");
-    assert_eq!(records_in_doc2(&k), vec![record(&run(&ca2(1), 2), &run(&pca(4), 2))], "doc2's record homed in doc2");
+    assert_eq!(records_in_doc1(&k), vec![record(&ispan(&ca(1), 3), &ispan(&pca(1), 3))], "doc1's record for its own identity; `b` named again is placed by reference and recorded once");
+    assert_eq!(records_in_doc2(&k), vec![record(&ispan(&ca2(1), 2), &ispan(&pca(4), 2))], "doc2's record homed in doc2");
     let s = k.snapshot();
     let (m3, m5) = (s.world().m3(), s.world().m5());
     assert_eq!((m3.minted_at(&la(1)), m3.minted_at(&la2(1)), m3.minted_at(&member)), (Some(seq), Some(seq), Some(seq)), "the one commit's coordinate");
-    assert_eq!(m5.link_runs(&doc1()).map(|run| run.to_run()).collect::<Vec<_>>(), vec![run(&la(1), 1)]);
-    assert_eq!(m5.link_runs(&doc2()).map(|run| run.to_run()).collect::<Vec<_>>(), vec![run(&la2(1), 1)], "seated in doc2's own link subspace");
+    assert_eq!(m5.link_ispans(&doc1()).map(|ispan| ispan.to_ispan()).collect::<Vec<_>>(), vec![ispan(&la(1), 1)]);
+    assert_eq!(m5.link_ispans(&doc2()).map(|ispan| ispan.to_ispan()).collect::<Vec<_>>(), vec![ispan(&la2(1), 1)], "seated in doc2's own link subspace");
     assert_eq!(bytes_of(&k, &member), "abcxyb", "every occurrence the client placed");
     assert_eq!((bytes_of(&k, &doc1()), bytes_of(&k, &doc2())), ("abc".to_string(), "xy".to_string()), "both drafts untouched");
 }
@@ -3002,7 +3002,7 @@ fn a_family_publication_homes_each_record_in_the_draft_whose_identity_it_was_in_
 /// the family shot, doc1's later shot of `b` is refused at doc1's record,
 /// doc2's own later shot of `x` — doc2 the rendering draft now — at doc2's,
 /// and a family shot of doc1's naming doc2 among `also` with doc2's `y` at
-/// doc2's record, read for the run of its identity: each `AlreadyPublished`
+/// doc2's record, read for the ispan of its identity: each `AlreadyPublished`
 /// naming the member, nothing staged.
 #[test]
 fn the_twin_fence_reads_each_named_drafts_own_records() {
@@ -3012,19 +3012,19 @@ fn the_twin_fence_reads_each_named_drafts_own_records() {
     let w = writer(&k);
     let into = PublishTarget::Document(pdoc());
     let none = PublishDeposits::default();
-    let (m1, _) = w.publication(P1, &into, &family(None, vec![shot_run(&doc1(), &ca(1), 3), shot_run(&doc2(), &ca2(1), 2)]), &[], &[], &none).expect("E.1");
+    let (m1, _) = w.publication(P1, &into, &family(None, vec![shot_ispan(&doc1(), &ca(1), 3), shot_ispan(&doc2(), &ca2(1), 2)]), &[], &[], &none).expect("E.1");
     let before = k.snapshot();
     assert_eq!(
-        refused(w.publication(P1, &into, &shot(Some((&m1, 5)), vec![shot_run(&doc1(), &ca(2), 1)]), &[], &[], &none)),
+        refused(w.publication(P1, &into, &shot(Some((&m1, 5)), vec![shot_ispan(&doc1(), &ca(2), 1)]), &[], &[], &none)),
         PublicationError::AlreadyPublished { site: pmember(1) },
         "doc1's own later shot of `b`: doc1's record"
     );
-    let doc2_shot = Shot { base: Some(skep_arrangement::Base { member: m1.clone(), extent: n(5) }), draft: Some(doc2()), also: vec![], keep_base: false, runs: vec![shot_run(&doc2(), &ca2(1), 1)], stretches: Vec::new() };
+    let doc2_shot = Shot { base: Some(skep_arrangement::Base { member: m1.clone(), extent: n(5) }), draft: Some(doc2()), also: vec![], keep_base: false, ispans: vec![shot_ispan(&doc2(), &ca2(1), 1)], stretches: Vec::new() };
     assert_eq!(refused(w.publication(P1, &into, &doc2_shot, &[], &[], &none)), PublicationError::AlreadyPublished { site: pmember(1) }, "doc2's own later shot of `x`: doc2's record");
     assert_eq!(
-        refused(w.publication(P1, &into, &family(Some((&m1, 5)), vec![shot_run(&doc2(), &ca2(2), 1)]), &[], &[], &none)),
+        refused(w.publication(P1, &into, &family(Some((&m1, 5)), vec![shot_ispan(&doc2(), &ca2(2), 1)]), &[], &[], &none)),
         PublicationError::AlreadyPublished { site: pmember(1) },
-        "doc2's `y` from a family shot of doc1's: doc2's record, read for the run of its identity"
+        "doc2's `y` from a family shot of doc1's: doc2's record, read for the ispan of its identity"
     );
     assert_eq!(k.snapshot().seq(), before.seq(), "nothing committed");
     assert!(!k.snapshot().world().m3().is_registered_document(&pmember(2)), "no member minted");
@@ -3033,8 +3033,8 @@ fn the_twin_fence_reads_each_named_drafts_own_records() {
 
 /// EVERY NAMED DRAFT RE-WINDOWED (the link-sets design §5.7 (viii), the
 /// Nelson way; skep #739): the family shot carrying, in `places`, doc1's
-/// place for its own run AND for doc2's run — which doc1 holds by identity
-/// — and, in `also_places`, doc2's own place for its run re-windows BOTH
+/// place for its own ispan AND for doc2's ispan — which doc1 holds by identity
+/// — and, in `also_places`, doc2's own place for its ispan re-windows BOTH
 /// drafts in the ONE commit: doc1 arranges E's identity throughout, doc2
 /// arranges E's identity where its own words were, each draft's private
 /// copy arranged nowhere — one identity everywhere — doc2's record homed in
@@ -3042,7 +3042,7 @@ fn the_twin_fence_reads_each_named_drafts_own_records() {
 /// is read, and `x` is deleted so `z` stands elsewhere: the family shot
 /// naming the stale place for `z` in doc2's list is refused `KeptPlaceMoved`
 /// NAMING doc2, nothing committed — doc1's own re-window discarded with it
-/// — and a place in doc2's list beside a stray run no record the caller may
+/// — and a place in doc2's list beside a stray ispan no record the caller may
 /// read covers whole (doc1's record unreadable at a class that does not
 /// admit doc1) is refused `StrayPlaceUnrecorded` naming doc2; the same shot
 /// with doc2's place where `z` now stands commits, both drafts re-windowed
@@ -3054,26 +3054,26 @@ fn a_family_shot_re_windows_every_named_draft_at_its_own_places_in_one_commit_an
     other_draft_holding(&k, "xy");
     let vs = Vstream::new(&k);
     vs.copy(P1, &doc1(), vp(1, 4), &[spec(&doc2(), 1, 1, 2)], AsOf::Typed(k.current_seq())).expect("doc1 a b c x y, doc2's words by identity");
-    assert_eq!(runs_of(&k, &doc1()), vec![run(&ca(1), 3), run(&ca2(1), 2)]);
+    assert_eq!(ispans_of(&k, &doc1()), vec![ispan(&ca(1), 3), ispan(&ca2(1), 2)]);
     let w = writer(&k);
     let into = PublishTarget::Document(pdoc());
     let none = PublishDeposits::default();
     let before = k.snapshot();
-    // doc1's place beside each run (1 and 4); doc2's own place beside its
-    // run (1), in its `also_places` entry.
-    let the_family = family(None, vec![shot_run(&doc1(), &ca(1), 3), shot_run(&doc2(), &ca2(1), 2)]);
+    // doc1's place beside each ispan (1 and 4); doc2's own place beside its
+    // ispan (1), in its `also_places` entry.
+    let the_family = family(None, vec![shot_ispan(&doc1(), &ca(1), 3), shot_ispan(&doc2(), &ca2(1), 2)]);
     let doc2_at = |ordinal: u32| vec![AlsoPlaces { draft: doc2(), places: vec![None, Some(vp(1, ordinal))] }];
     let (m1, seq) = w.publication(P1, &into, &the_family, &places(2, &[(0, 1), (1, 4)]), &doc2_at(1), &none).expect("E.1, both drafts re-windowed");
     assert_eq!(m1, pmember(1));
     assert_eq!(k.boundaries_above(before.seq()).expect("boundaries"), vec![(seq, None)], "ONE commit");
     assert_eq!(bytes_of(&k, &m1), "abcxy");
     assert_eq!(bytes_of(&k, &doc1()), "abcxy", "doc1 reads the same bytes");
-    assert_eq!(runs_of(&k, &doc1()), vec![run(&pca(1), 5)], "doc1 arranges E's identity throughout — its own words and doc2's, one run");
+    assert_eq!(ispans_of(&k, &doc1()), vec![ispan(&pca(1), 5)], "doc1 arranges E's identity throughout — its own words and doc2's, one ispan");
     assert_eq!(bytes_of(&k, &doc2()), "xy", "doc2 reads the same bytes");
-    assert_eq!(runs_of(&k, &doc2()), vec![run(&pca(4), 2)], "doc2 re-windowed at its own place: E's identity where its words were");
-    assert!(footprint(&k, &doc1(), &run(&ca2(1), 2)).is_empty() && footprint(&k, &doc2(), &run(&ca2(1), 2)).is_empty(), "doc2's private copy arranged nowhere");
-    assert_eq!(records_in_doc1(&k), vec![record(&run(&ca(1), 3), &run(&pca(1), 3))]);
-    assert_eq!(records_in_doc2(&k), vec![record(&run(&ca2(1), 2), &run(&pca(4), 2))], "doc2's record homed in doc2");
+    assert_eq!(ispans_of(&k, &doc2()), vec![ispan(&pca(4), 2)], "doc2 re-windowed at its own place: E's identity where its words were");
+    assert!(footprint(&k, &doc1(), &ispan(&ca2(1), 2)).is_empty() && footprint(&k, &doc2(), &ispan(&ca2(1), 2)).is_empty(), "doc2's private copy arranged nowhere");
+    assert_eq!(records_in_doc1(&k), vec![record(&ispan(&ca(1), 3), &ispan(&pca(1), 3))]);
+    assert_eq!(records_in_doc2(&k), vec![record(&ispan(&ca2(1), 2), &ispan(&pca(4), 2))], "doc2's record homed in doc2");
     assert_eq!(k.snapshot().world().m3().next_content_address(&pdoc()), Some(pca(6)), "each identity minted once");
     // doc2 goes on with `z` at 3; its place is read; then `x` is deleted,
     // so `z` stands at 2. doc1 holds `z` by identity too, at 6.
@@ -3082,103 +3082,103 @@ fn a_family_shot_re_windows_every_named_draft_at_its_own_places_in_one_commit_an
     assert_eq!(bytes_of(&k, &doc2()), "yz");
     vs.copy(P1, &doc1(), vp(1, 6), &[spec(&doc2(), 1, 2, 1)], AsOf::Typed(k.current_seq())).expect("doc1 a b c x y z");
     let disturbed = k.snapshot();
-    let runs_before = (runs_of(&k, &doc1()), runs_of(&k, &doc2()));
+    let ispans_before = (ispans_of(&k, &doc1()), ispans_of(&k, &doc2()));
     let next = Shot {
         base: Some(skep_arrangement::Base { member: m1.clone(), extent: n(5) }),
         draft: Some(doc1()),
         also: vec![doc2()],
         keep_base: false,
-        runs: vec![shot_run(&pdoc(), &pca(1), 5), shot_run(&doc2(), &ca2(3), 1)],
+        ispans: vec![shot_ispan(&pdoc(), &pca(1), 5), shot_ispan(&doc2(), &ca2(3), 1)],
         stretches: Vec::new(),
     };
     let refusal = refused(w.publication(P1, &into, &next, &places(2, &[(1, 6)]), &doc2_at(3), &none));
     assert_eq!(refusal, PublicationError::KeptPlaceMoved { index: 1, draft: doc2() }, "doc2 no longer arranges `z` at 3: the refusal names doc2");
     assert_eq!(k.snapshot().seq(), disturbed.seq(), "nothing committed: doc1's own re-window at 6 discarded with it");
-    assert_eq!((runs_of(&k, &doc1()), runs_of(&k, &doc2())), runs_before, "both drafts unchanged");
+    assert_eq!((ispans_of(&k, &doc1()), ispans_of(&k, &doc2())), ispans_before, "both drafts unchanged");
     assert!(!k.snapshot().world().m3().is_registered_document(&pmember(2)), "no member");
     // A stray place in doc2's list: E's `a b c x y` by reference, covered by
     // doc1's record and doc2's together — at a class that does not admit
-    // doc1 the run is not covered whole by any readable record.
+    // doc1 the ispan is not covered whole by any readable record.
     let all_but_doc1: &Visibility<'_, World> = &|_: &World, d: &Address| *d != doc1();
     let strayed = vec![AlsoPlaces { draft: doc2(), places: vec![Some(vp(1, 1)), None] }];
     let refusal = refused(writer_at(&k, all_but_doc1).publication(P1, &into, &next, &[], &strayed, &none));
-    assert_eq!(refusal, PublicationError::StrayPlaceUnrecorded { index: 0, draft: doc2() }, "no readable record covers the run whole: the refusal names doc2");
+    assert_eq!(refusal, PublicationError::StrayPlaceUnrecorded { index: 0, draft: doc2() }, "no readable record covers the ispan whole: the refusal names doc2");
     assert_eq!(k.snapshot().seq(), disturbed.seq(), "nothing committed");
     // doc2's place where `z` now stands: E.2, both drafts re-windowed.
     let (m2, _) = w.publication(P1, &into, &next, &places(2, &[(1, 6)]), &doc2_at(2), &none).expect("E.2");
     assert_eq!(m2, pmember(2));
     assert_eq!((bytes_of(&k, &m2), bytes_of(&k, &doc1()), bytes_of(&k, &doc2())), ("abcxyz".to_string(), "abcxyz".to_string(), "yz".to_string()));
-    assert_eq!(runs_of(&k, &doc1()), vec![run(&pca(1), 6)], "doc1: E's identity throughout");
-    assert_eq!(runs_of(&k, &doc2()), vec![run(&pca(5), 2)], "doc2: E's identity for `y` and `z`, its own `z` arranged nowhere");
+    assert_eq!(ispans_of(&k, &doc1()), vec![ispan(&pca(1), 6)], "doc1: E's identity throughout");
+    assert_eq!(ispans_of(&k, &doc2()), vec![ispan(&pca(5), 2)], "doc2: E's identity for `y` and `z`, its own `z` arranged nowhere");
     assert_eq!(records_in_doc2(&k).len(), 2, "doc2's record for `z` beside its first");
 }
 
 /// THE PRICE of a family publication: the re-window's term is the SUM over
 /// every document a list places, each its own term — the rendering draft's
-/// run count and its one placed piece where `places` carries a place, each
+/// ispan count and its one placed piece where `places` carries a place, each
 /// `also` draft's where its `also_places` entry does, none where no list
-/// places anything — and the fence's one stab per re-inserted run counts
-/// the runs of every named draft's identity. THE STAGED BYTES
-/// price an `also` draft's run as any draft-native run's, its record beside
+/// places anything — and the fence's one stab per re-inserted ispan counts
+/// the ispans of every named draft's identity. THE STAGED BYTES
+/// price an `also` draft's ispan as any draft-native ispan's, its record beside
 /// it (the gap the survey found closed), a kept place PER LIST that
-/// places a run — the rendering draft's `places` and each `also` entry —
+/// places an ispan — the rendering draft's `places` and each `also` entry —
 /// and one record a draft a list re-windows.
 #[test]
 fn the_price_of_a_family_publication_sums_the_draft_term_over_every_draft_a_list_places() {
     use skep_links::{
-        price_publication_reads, price_staged_bytes, stored_tumbler_bytes, CORRESPONDENCE_RECORD_BYTES, KEPT_PLACE_BYTES, PLACED_RUN_BYTES, REINSERTED_UNIT_BYTES,
+        price_publication_reads, price_staged_bytes, stored_tumbler_bytes, CORRESPONDENCE_RECORD_BYTES, KEPT_PLACE_BYTES, PLACED_ISPAN_BYTES, REINSERTED_UNIT_BYTES,
         REWINDOWED_DRAFT_BYTES, SHOT_BYTES,
     };
     let k = kernel_over(edition_world());
     draft_holding(&k, "abc");
     other_draft_holding(&k, "xy");
-    // doc2 in two runs, so its count tells from doc1's.
+    // doc2 in two ispans, so its count tells from doc1's.
     Vstream::new(&k).insert(P1, &doc2(), vp(1, 1), vec![Val::new([b'w'])], Deposit::Undeclared, AsOf::Typed(k.current_seq())).expect("w ahead of x y");
     let s = k.snapshot();
     let world = s.world();
-    let (d1, d2) = (world.m5().content_run_count(&doc1()), world.m5().content_run_count(&doc2()));
+    let (d1, d2) = (world.m5().content_ispan_count(&doc1()), world.m5().content_ispan_count(&doc2()));
     assert_eq!((d1, d2), (1, 2), "the premise: two counts that tell apart");
     let into = PublishTarget::Document(pdoc());
     let none = PublishDeposits::default();
-    let with = family(None, vec![shot_run(&doc1(), &ca(1), 3), shot_run(&doc2(), &ca2(1), 2)]);
+    let with = family(None, vec![shot_ispan(&doc1(), &ca(1), 3), shot_ispan(&doc2(), &ca2(1), 2)]);
     let doc2_places = vec![AlsoPlaces { draft: doc2(), places: vec![None, Some(vp(1, 2))] }];
     let price = |places: &[Option<VPos>], also: &[AlsoPlaces]| price_publication_reads(world, P1, &ALL_VISIBLE, &into, &with, places, also, &none, &mut |_| {});
     let unplaced = price(&[], &[]);
     assert_eq!(unplaced.rewindow, 0, "no list places anything: nothing is re-windowed, no re-window term");
-    assert_eq!(unplaced.fence, 2, "one stab per re-inserted run, of whichever named draft");
+    assert_eq!(unplaced.fence, 2, "one stab per re-inserted ispan, of whichever named draft");
     let a_place = charged(1, 1, 1, 1);
     assert_eq!(price(&places(2, &[(0, 1)]), &[]).rewindow, a_place, "the rendering draft's one place of one piece where `places` carries a place");
-    assert_eq!(price(&[], &doc2_places).rewindow, a_place, "the `also` draft's one place of one piece where its entry carries a place: a draft of one leaf as doc1 is, whatever its runs");
+    assert_eq!(price(&[], &doc2_places).rewindow, a_place, "the `also` draft's one place of one piece where its entry carries a place: a draft of one leaf as doc1 is, whatever its ispans");
     assert_eq!(price(&places(2, &[(0, 1)]), &doc2_places).rewindow, 2 * a_place, "each draft its own term, summed");
-    assert_eq!((unplaced.by_reference, price(&places(2, &[(0, 1)]), &doc2_places).by_reference), (0, 0), "every run a named draft's: none placed by reference");
+    assert_eq!((unplaced.by_reference, price(&places(2, &[(0, 1)]), &doc2_places).by_reference), (0, 0), "every ispan a named draft's: none placed by reference");
     assert_eq!(price(&[], &[AlsoPlaces { draft: doc2(), places: vec![None, None] }]).rewindow, 0, "an entry with no place places nothing");
     let (homes, entries) = (unplaced.homes, unplaced.entries);
     assert_eq!((price(&places(2, &[(0, 1)]), &doc2_places).homes, price(&places(2, &[(0, 1)]), &doc2_places).entries), (homes, entries), "the other terms stand");
-    // The staged bytes: each named draft's run with its record, the two
-    // units re-inserted — each draft's typed bytes one run — with their five
-    // bytes, and a kept place per list that places a run —
-    // doc1's two (its own run and doc2's, which it holds by identity) and
+    // The staged bytes: each named draft's ispan with its record, the two
+    // units re-inserted — each draft's typed bytes one ispan — with their five
+    // bytes, and a kept place per list that places an ispan —
+    // doc1's two (its own ispan and doc2's, which it holds by identity) and
     // doc2's one.
     let drafted = SHOT_BYTES + stored_tumbler_bytes(doc1().tumbler());
-    let records = spelled::record(&run(&ca(1), 3)) + spelled::record(&run(&ca2(1), 2));
-    assert!(records < 2 * CORRESPONDENCE_RECORD_BYTES, "each record's `from` a piece of the request's own run");
-    let runs_and_records = 2 * PLACED_RUN_BYTES + records + (2 * REINSERTED_UNIT_BYTES + 5);
+    let records = spelled::record(&ispan(&ca(1), 3)) + spelled::record(&ispan(&ca2(1), 2));
+    assert!(records < 2 * CORRESPONDENCE_RECORD_BYTES, "each record's `from` a piece of the request's own ispan");
+    let ispans_and_records = 2 * PLACED_ISPAN_BYTES + records + (2 * REINSERTED_UNIT_BYTES + 5);
     assert_eq!(unplaced.units, 2, "a unit a draft: a run of typed bytes each");
-    assert_eq!(price_staged_bytes(world, &ALL_VISIBLE, &into, &with, &[], &[], &none), drafted + runs_and_records, "the `also` draft's run priced as any draft-native run's, its record beside it");
+    assert_eq!(price_staged_bytes(world, &ALL_VISIBLE, &into, &with, &[], &[], &none), drafted + ispans_and_records, "the `also` draft's ispan priced as any draft-native ispan's, its record beside it");
     let a_draft = REWINDOWED_DRAFT_BYTES + stored_tumbler_bytes(doc1().tumbler());
     assert_eq!(stored_tumbler_bytes(doc2().tumbler()), stored_tumbler_bytes(doc1().tumbler()), "the two drafts lie at one depth");
     assert_eq!(
         price_staged_bytes(world, &ALL_VISIBLE, &into, &with, &places(2, &[(0, 1), (1, 4)]), &doc2_places, &none),
-        drafted + runs_and_records + 3 * KEPT_PLACE_BYTES + 2 * a_draft,
-        "a kept place per list that places a run, and one record a draft re-windowed"
+        drafted + ispans_and_records + 3 * KEPT_PLACE_BYTES + 2 * a_draft,
+        "a kept place per list that places an ispan, and one record a draft re-windowed"
     );
-    assert_eq!(unplaced.staged_bytes, drafted + runs_and_records, "the price carries the same figure");
+    assert_eq!(unplaced.staged_bytes, drafted + ispans_and_records, "the price carries the same figure");
 }
 
 // ───────────────────────── the re-window's term ─────────────────────────
 
 /// doc1 fragmented by `count` inserts of one value at its first position —
-/// each value's identity above the last's, so no two runs merge.
+/// each value's identity above the last's, so no two ispans merge.
 fn fragment(k: &Kernel<World>, count: usize) {
     for _ in 0..count {
         Vstream::new(k)
@@ -3187,35 +3187,35 @@ fn fragment(k: &Kernel<World>, count: usize) {
     }
 }
 
-/// doc1's whole image as a birth shot, run for run, beside each run's place:
+/// doc1's whole image as a birth shot, ispan for ispan, beside each ispan's place:
 /// the V-ordinal doc1 arranges it at.
 fn whole_image(k: &Kernel<World>) -> (Shot, Vec<Option<VPos>>) {
     let mut at = 1u32;
     let mut places = Vec::new();
-    let mut runs = Vec::new();
-    for r in runs_of(k, &doc1()) {
+    let mut ispans = Vec::new();
+    for r in ispans_of(k, &doc1()) {
         places.push(Some(vp(1, at)));
         at += width_of(&r);
-        runs.push(shot_run(&doc1(), r.i_start(), width_of(&r)));
+        ispans.push(shot_ispan(&doc1(), r.i_start(), width_of(&r)));
     }
-    (shot(None, runs), places)
+    (shot(None, ispans), places)
 }
 
-/// THE RE-WINDOW's TERM FOLLOWS THE PLACES, never the draft's runs: per
+/// THE RE-WINDOW's TERM FOLLOWS THE PLACES, never the draft's ispans: per
 /// document the commit re-windows, M5's bound on what the commit reads at
-/// the places its lists carry. doc1 in 200 runs, published whole with
-/// every run placed at its own place — a first publication, each place
+/// the places its lists carry. doc1 in 200 ispans, published whole with
+/// every ispan placed at its own place — a first publication, each place
 /// opening where the one before it ends — is charged a descent a place, the
-/// commit that refuses, beside 200 fence stabs. At 300 runs, the whole
+/// commit that refuses, beside 200 fence stabs. At 300 ispans, the whole
 /// image with ONE place — a typed word — is charged the one place, as it is
-/// in a draft of 200 runs standing as tall; every run placed is charged a
-/// place a run and is admitted; and no place at all prices nothing for the
-/// re-window, the fence's stab per run standing either way.
+/// in a draft of 200 ispans standing as tall; every ispan placed is charged a
+/// place an ispan and is admitted; and no place at all prices nothing for the
+/// re-window, the fence's stab per ispan standing either way.
 #[test]
 fn the_re_window_is_priced_at_the_places_its_lists_carry_whatever_the_draft_holds() {
     use skep_links::price_publication_reads;
-    /// The levels doc1's list stands at, at 200 runs and at 300: built an
-    /// insert at a time, its leaves hold eight runs or nine.
+    /// The levels doc1's list stands at, at 200 ispans and at 300: built an
+    /// insert at a time, its leaves hold eight ispans or nine.
     const LEVELS: usize = 3;
 
     let k = kernel_over(edition_world());
@@ -3224,37 +3224,37 @@ fn the_re_window_is_priced_at_the_places_its_lists_carry_whatever_the_draft_hold
     fragment(&k, 200);
     let (first, every) = whole_image(&k);
     let s = k.snapshot();
-    assert_eq!(s.world().m5().content_run_count(&doc1()), 200, "the premise: two hundred runs");
+    assert_eq!(s.world().m5().content_ispan_count(&doc1()), 200, "the premise: two hundred ispans");
     let published = price_publication_reads(s.world(), P1, &ALL_VISIBLE, &into, &first, &every, &[], &none, &mut |_| {});
-    assert_eq!((published.rewindow, published.fence), (charged(LEVELS, 200, 200, 1), 200), "200 places that touch, a piece each; one stab per run");
-    assert!(!published.reads_over_budget(), "a first publication of 200 runs, placed run for run, is inside the budget");
+    assert_eq!((published.rewindow, published.fence), (charged(LEVELS, 200, 200, 1), 200), "200 places that touch, a piece each; one stab per ispan");
+    assert!(!published.reads_over_budget(), "a first publication of 200 ispans, placed ispan for ispan, is inside the budget");
     let word_in_200 = price_publication_reads(s.world(), P1, &ALL_VISIBLE, &into, &first, &places(200, &[(0, 1)]), &[], &none, &mut |_| {}).rewindow;
     fragment(&k, 100);
     let (whole, every) = whole_image(&k);
     let s = k.snapshot();
-    assert_eq!(s.world().m5().content_run_count(&doc1()), 300, "the premise: three hundred runs");
+    assert_eq!(s.world().m5().content_ispan_count(&doc1()), 300, "the premise: three hundred ispans");
     let price = |places: &[Option<VPos>]| price_publication_reads(s.world(), P1, &ALL_VISIBLE, &into, &whole, places, &[], &none, &mut |_| {});
     let word = price(&places(300, &[(0, 1)]));
-    assert_eq!((word.rewindow, word.fence), (charged(LEVELS, 1, 1, 1), 300), "one place, whatever the 300 runs; 300 fence stabs");
-    assert_eq!(word.rewindow, word_in_200, "the word is charged as it was among 200 runs: the two drafts stand as tall");
+    assert_eq!((word.rewindow, word.fence), (charged(LEVELS, 1, 1, 1), 300), "one place, whatever the 300 ispans; 300 fence stabs");
+    assert_eq!(word.rewindow, word_in_200, "the word is charged as it was among 200 ispans: the two drafts stand as tall");
     let all = price(&every);
-    assert_eq!(all.rewindow, charged(LEVELS, 300, 300, 1), "every run placed: a place a run, each opening where the one before it ends");
+    assert_eq!(all.rewindow, charged(LEVELS, 300, 300, 1), "every ispan placed: a place an ispan, each opening where the one before it ends");
     assert!(!all.reads_over_budget(), "admitted");
     let unplaced = price(&[]);
-    assert_eq!((unplaced.rewindow, unplaced.fence), (0, 300), "no place: an unplaced run adds nothing to the re-window's term");
+    assert_eq!((unplaced.rewindow, unplaced.fence), (0, 300), "no place: an unplaced ispan adds nothing to the re-window's term");
 }
 
-/// THE PIECES ARE COUNTED, THE CUTS ARE NOT: a run the pairing cuts into
+/// THE PIECES ARE COUNTED, THE CUTS ARE NOT: an ispan the pairing cuts into
 /// three pieces is priced as one place of three pieces — over doc1's one
-/// run `a b c`, the run re-supplied after `b` alone, so `b`'s endpoints cut
-/// it; a run placed strictly inside a run of the draft is one place of one
-/// piece, the two runs its ends cut adding nothing.
-/// THE ALTERNATING SHAPE: doc1's one run of 512 positions re-supplied as
-/// 512 one-position runs, every other one placed — each place splitting
-/// what is left of the run, 511 cuts in all — is priced 256 places that
+/// ispan `a b c`, the ispan re-supplied after `b` alone, so `b`'s endpoints cut
+/// it; an ispan placed strictly inside an ispan of the draft is one place of one
+/// piece, the two ispans its ends cut adding nothing.
+/// THE ALTERNATING SHAPE: doc1's one ispan of 512 positions re-supplied as
+/// 512 one-position ispans, every other one placed — each place splitting
+/// what is left of the ispan, 511 cuts in all — is priced 256 places that
 /// stand apart, a piece each, in a draft of one leaf, and lands.
 #[test]
-fn the_re_window_is_priced_per_piece_and_nothing_for_the_runs_its_places_cut() {
+fn the_re_window_is_priced_per_piece_and_nothing_for_the_ispans_its_places_cut() {
     use skep_links::price_publication_reads;
 
     let into = PublishTarget::Document(pdoc());
@@ -3262,37 +3262,37 @@ fn the_re_window_is_priced_per_piece_and_nothing_for_the_runs_its_places_cut() {
     let k = kernel_over(edition_world());
     draft_holding(&k, "abc");
     let s = k.snapshot();
-    let after_b = shot(None, vec![shot_run(&doc1(), &ca(2), 1), shot_run(&doc1(), &ca(1), 3)]);
+    let after_b = shot(None, vec![shot_ispan(&doc1(), &ca(2), 1), shot_ispan(&doc1(), &ca(1), 3)]);
     let cut = price_publication_reads(s.world(), P1, &ALL_VISIBLE, &into, &after_b, &places(2, &[(1, 1)]), &[], &none, &mut |_| {});
     assert_eq!((cut.rewindow, cut.fence), (charged(1, 1, 3, 1), 2), "one place of three pieces");
     let inside = price_publication_reads(s.world(), P1, &ALL_VISIBLE, &into, &after_b, &places(2, &[(0, 2)]), &[], &none, &mut |_| {});
     assert_eq!(inside.rewindow, charged(1, 1, 1, 1), "`b` placed inside `a b c`: one place of one piece, its two cuts uncounted");
     let k = kernel_over(edition_world());
     draft_holding(&k, &"x".repeat(512));
-    assert_eq!(runs_of(&k, &doc1()).len(), 1, "the premise: one run");
-    let runs: Vec<ShotRun> = (1..=512).map(|j| shot_run(&doc1(), &ca(j), 1)).collect();
+    assert_eq!(ispans_of(&k, &doc1()).len(), 1, "the premise: one ispan");
+    let ispans: Vec<ShotIspan> = (1..=512).map(|j| shot_ispan(&doc1(), &ca(j), 1)).collect();
     let placed: Vec<(usize, u32)> = (0..512).step_by(2).map(|index| (index, index as u32 + 1)).collect();
-    let (alternating, kept) = (shot(None, runs), places(512, &placed));
+    let (alternating, kept) = (shot(None, ispans), places(512, &placed));
     let wide = price_publication_reads(k.snapshot().world(), P1, &ALL_VISIBLE, &into, &alternating, &kept, &[], &none, &mut |_| {});
     assert_eq!((wide.rewindow, wide.fence), (charged(1, 256, 256, 256), 512), "256 places apart, a piece each, whatever they cut");
     assert!(!wide.reads_over_budget(), "inside the budget: {wide:?}");
     writer(&k).publication(P1, &into, &alternating, &kept, &[], &none).expect("the alternating shape lands");
     assert_eq!(bytes_of(&k, &doc1()), "x".repeat(512), "the draft reads as it did");
-    assert_eq!(runs_of(&k, &doc1()).len(), 512, "every other position the edition's, each its own run of the draft");
+    assert_eq!(ispans_of(&k, &doc1()).len(), 512, "every other position the edition's, each its own ispan of the draft");
 }
 
 /// THE FENCE AND THE LOCK SET, ONE PASS EACH: a family shot naming 64 owned
-/// drafts — doc1 rendering, 63 `also` — and 4,096 runs, every one of the
+/// drafts — doc1 rendering, 63 `also` — and 4,096 ispans, every one of the
 /// last draft's identity, whose last word an earlier shot published, is
 /// refused `AlreadyPublished` at that word, naming the member it was minted
-/// into: the fence read every run of the family, each in its own draft's
+/// into: the fence read every ispan of the family, each in its own draft's
 /// records, and nothing is committed. It answers inside the house's two
-/// seconds, the lock set and the fence each grouping the runs by draft in
-/// one pass over the request, where asking each draft for its runs would
-/// test the named drafts once per run per draft — 64 × 4,096 × 32 tests,
+/// seconds, the lock set and the fence each grouping the ispans by draft in
+/// one pass over the request, where asking each draft for its ispans would
+/// test the named drafts once per ispan per draft — 64 × 4,096 × 32 tests,
 /// twice.
 #[test]
-fn a_family_of_sixty_four_drafts_and_4096_runs_is_fenced_in_one_pass() {
+fn a_family_of_sixty_four_drafts_and_4096_ispans_is_fenced_in_one_pass() {
     use skep_arrangement::M5State;
     use skep_content::ContentStore;
     use skep_links::LinkState;
@@ -3307,29 +3307,29 @@ fn a_family_of_sixty_four_drafts_and_4096_runs_is_fenced_in_one_pass() {
     let w = writer(&k);
     let into = PublishTarget::Document(edition.clone());
     let none = PublishDeposits::default();
-    let lone = Shot { base: None, draft: Some(last.clone()), also: vec![], keep_base: false, runs: vec![shot_run(&last, &word(4096), 1)], stretches: Vec::new() };
+    let lone = Shot { base: None, draft: Some(last.clone()), also: vec![], keep_base: false, ispans: vec![shot_ispan(&last, &word(4096), 1)], stretches: Vec::new() };
     let (e1, _) = w.publication(P1, &into, &lone, &[], &[], &none).expect("the last word published");
     let family = Shot {
         base: Some(skep_arrangement::Base { member: e1.clone(), extent: n(1) }),
         draft: Some(doc(1)),
         also: (2..=64).map(doc).collect(),
         keep_base: false,
-        runs: (1..=4096).map(|j| shot_run(&last, &word(j), 1)).collect(),
+        ispans: (1..=4096).map(|j| shot_ispan(&last, &word(j), 1)).collect(),
         stretches: Vec::new(),
     };
     let before = k.current_seq();
     let started = std::time::Instant::now();
     let refusal = refused(w.publication(P1, &into, &family, &[], &[], &none));
     let elapsed = started.elapsed();
-    assert_eq!(refusal, PublicationError::AlreadyPublished { site: e1 }, "the fence met the published word at the last run");
+    assert_eq!(refusal, PublicationError::AlreadyPublished { site: e1 }, "the fence met the published word at the last ispan");
     assert_eq!(k.current_seq(), before, "nothing committed");
-    assert!(elapsed < std::time::Duration::from_secs(2), "the lock set and the fence over 64 drafts and 4,096 runs: {elapsed:?}");
+    assert!(elapsed < std::time::Duration::from_secs(2), "the lock set and the fence over 64 drafts and 4,096 ispans: {elapsed:?}");
 }
 
 // ───────────────────────── the re-window in one pass ─────────────────────────
 
 /// THE EARLIEST ENTRY ANSWERS. A first entry whose place the draft does not
-/// hold its run at answers `kept_place_moved` naming it, whatever stands
+/// hold its ispan at answers `kept_place_moved` naming it, whatever stands
 /// after it and wherever: a stray no record names, at a lower place; an
 /// entry whose place overlaps its own; and a second moved entry at a lower
 /// place, which a walk of the draft meets first. An entry that holds leaves
@@ -3342,10 +3342,10 @@ fn a_moved_first_entry_answers_ahead_of_whatever_stands_after_it() {
     let into = PublishTarget::Document(pdoc());
     let none = PublishDeposits::default();
     let before = k.current_seq();
-    let own = |start: u32| shot_run(&doc1(), &ca(start), 2);
+    let own = |start: u32| shot_ispan(&doc1(), &ca(start), 2);
     // doc1 holds `a b` at 1, `c d` at 3, `e f` at 5.
-    let cells: [(&str, ShotRun, u32, ShotRun, u32, usize); 4] = [
-        ("a stray no record names, at a lower place", own(1), 3, shot_run(&doc2(), &ca2(1), 2), 1, 0),
+    let cells: [(&str, ShotIspan, u32, ShotIspan, u32, usize); 4] = [
+        ("a stray no record names, at a lower place", own(1), 3, shot_ispan(&doc2(), &ca2(1), 2), 1, 0),
         ("an entry overlapping the first's place", own(1), 3, own(5), 4, 0),
         ("a second moved entry at a lower place", own(1), 5, own(5), 1, 0),
         ("a first entry that holds", own(1), 1, own(5), 3, 1),
@@ -3358,13 +3358,13 @@ fn a_moved_first_entry_answers_ahead_of_whatever_stands_after_it() {
             "{what}"
         );
         assert_eq!(k.current_seq(), before, "{what}: nothing committed");
-        assert_eq!(runs_of(&k, &doc1()), vec![run(&ca(1), 6)], "{what}: the draft unchanged");
+        assert_eq!(ispans_of(&k, &doc1()), vec![ispan(&ca(1), 6)], "{what}: the draft unchanged");
     }
 }
 
 /// The suite's world, its fold noting each content-arrangement record it is
 /// handed — a placement, a removal, an edit — with the document it names,
-/// so a test reads what a commit asked of a draft's run-list: a record
+/// so a test reads what a commit asked of a draft's ispan-list: a record
 /// folded at its push and again at the seal is noted twice.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Counted(World);
@@ -3427,67 +3427,67 @@ fn counted_kernel(world: World) -> Kernel<Counted> {
 
 static EVERY_DOCUMENT: fn(&Counted, &Address) -> bool = |_, _| true;
 
-/// A world whose doc2 holds `4 × runs` one-byte values as one run, and whose
-/// doc1 holds the first three of every four of them by identity: `runs`
-/// runs of doc2's words, three wide, no two I-adjacent.
-fn fragmented_family(runs: u32) -> World {
+/// A world whose doc2 holds `4 × ispans` one-byte values as one ispan, and whose
+/// doc1 holds the first three of every four of them by identity: `ispans`
+/// ispans of doc2's words, three wide, no two I-adjacent.
+fn fragmented_family(ispans: u32) -> World {
     let k = kernel_over(edition_world());
-    let vals: Vec<Val> = (0..4 * runs).map(|_| Val::new(*b"w")).collect();
+    let vals: Vec<Val> = (0..4 * ispans).map(|_| Val::new(*b"w")).collect();
     Vstream::new(&k).insert(P1, &doc2(), vp(1, 1), vals, Deposit::Undeclared, AsOf::Typed(k.current_seq())).expect("doc2's words");
-    let held: Vec<ShotRun> = (0..runs).map(|j| shot_run(&doc2(), &ca2(1 + 4 * j), 3)).collect();
+    let held: Vec<ShotIspan> = (0..ispans).map(|j| shot_ispan(&doc2(), &ca2(1 + 4 * j), 3)).collect();
     Vstream::new(&k).reinstate(P1, &doc1(), vp(1, 1), &held, AsOf::Typed(k.current_seq())).expect("doc1 holding doc2's words by identity");
     let world = k.snapshot().world().clone();
-    assert_eq!((world.m5.content_run_count(&doc1()), world.m5.content_run_count(&doc2())), (runs as usize, 1));
+    assert_eq!((world.m5.content_ispan_count(&doc1()), world.m5.content_ispan_count(&doc2())), (ispans as usize, 1));
     world
 }
 
-/// [`fragmented_family`] with doc1 TYPED IN ORDER: its `runs` runs placed one
+/// [`fragmented_family`] with doc1 TYPED IN ORDER: its `ispans` ispans placed one
 /// an edit, each after the last, where the family's are placed in a single
 /// change. A list built so keeps its leaves half full, and stands a level
 /// taller than one whose leaves are full.
-fn fragmented_family_typed_in_order(runs: u32) -> World {
+fn fragmented_family_typed_in_order(ispans: u32) -> World {
     let k = kernel_over(edition_world());
-    let vals: Vec<Val> = (0..4 * runs).map(|_| Val::new(*b"w")).collect();
+    let vals: Vec<Val> = (0..4 * ispans).map(|_| Val::new(*b"w")).collect();
     Vstream::new(&k).insert(P1, &doc2(), vp(1, 1), vals, Deposit::Undeclared, AsOf::Typed(k.current_seq())).expect("doc2's words");
-    for j in 0..runs {
-        let next = [shot_run(&doc2(), &ca2(1 + 4 * j), 3)];
-        Vstream::new(&k).reinstate(P1, &doc1(), vp(1, 3 * j + 1), &next, AsOf::Typed(k.current_seq())).expect("one run an edit, after the last");
+    for j in 0..ispans {
+        let next = [shot_ispan(&doc2(), &ca2(1 + 4 * j), 3)];
+        Vstream::new(&k).reinstate(P1, &doc1(), vp(1, 3 * j + 1), &next, AsOf::Typed(k.current_seq())).expect("one ispan an edit, after the last");
     }
     let world = k.snapshot().world().clone();
-    assert_eq!((world.m5.content_run_count(&doc1()), world.m5.content_run_count(&doc2())), (runs as usize, 1));
+    assert_eq!((world.m5.content_ispan_count(&doc1()), world.m5.content_ispan_count(&doc2())), (ispans as usize, 1));
     world
 }
 
-/// A family shot of `pieces` runs of doc2's words over [`fragmented_family`]
-/// — run `j` a part of doc1's run `j`: the whole of it, its middle position,
-/// which cuts the run at both ends, or its first position, which cuts it at
-/// one, in turn — beside each run's place in doc1 and its place in doc2.
+/// A family shot of `pieces` ispans of doc2's words over [`fragmented_family`]
+/// — ispan `j` a part of doc1's ispan `j`: the whole of it, its middle position,
+/// which cuts the ispan at both ends, or its first position, which cuts it at
+/// one, in turn — beside each ispan's place in doc1 and its place in doc2.
 fn parts_of_the_family(pieces: u32) -> (Shot, Vec<Option<VPos>>, Vec<AlsoPlaces>) {
     let part = |j: u32| match j % 3 {
         0 => (0, 3),
         1 => (1, 1),
         _ => (0, 1),
     };
-    let runs: Vec<ShotRun> = (0..pieces).map(|j| shot_run(&doc2(), &ca2(1 + 4 * j + part(j).0), part(j).1)).collect();
+    let ispans: Vec<ShotIspan> = (0..pieces).map(|j| shot_ispan(&doc2(), &ca2(1 + 4 * j + part(j).0), part(j).1)).collect();
     let in_doc1: Vec<Option<VPos>> = (0..pieces).map(|j| Some(vp(1, 3 * j + 1 + part(j).0))).collect();
     let in_doc2: Vec<Option<VPos>> = (0..pieces).map(|j| Some(vp(1, 4 * j + 1 + part(j).0))).collect();
-    (family(None, runs), in_doc1, vec![AlsoPlaces { draft: doc2(), places: in_doc2 }])
+    (family(None, ispans), in_doc1, vec![AlsoPlaces { draft: doc2(), places: in_doc2 }])
 }
 
 /// THE TERM IS EACH DRAFT's BOUND AT ITS PLACES, SUMMED. A draft of 4,167
-/// runs re-windowed at 1,613 places, a piece each, no two touching, places
-/// that cut a run at one end and at both among them, is priced at M5's
+/// ispans re-windowed at 1,613 places, a piece each, no two touching, places
+/// that cut an ispan at one end and at both among them, is priced at M5's
 /// bound for those places in a tree of four levels — 255,127 steps, where
-/// the walk of its runs and pieces, 5,780, was under what the commit takes
-/// — and a second draft re-windowed beside it, of one run, adds its own
+/// the walk of its ispans and pieces, 5,780, was under what the commit takes
+/// — and a second draft re-windowed beside it, of one ispan, adds its own
 /// bound at the same places. The publication is inside both budgets, and
 /// lands.
 #[test]
 fn the_re_windows_term_is_each_drafts_bound_at_its_places_summed() {
     use skep_links::price_publication_reads;
-    const RUNS: u32 = 4_167;
+    const ISPANS: u32 = 4_167;
     const PIECES: u32 = 1_613;
-    let k = kernel_over(fragmented_family(RUNS));
+    let k = kernel_over(fragmented_family(ISPANS));
     let (the_shot, in_doc1, in_doc2) = parts_of_the_family(PIECES);
     let into = PublishTarget::Document(pdoc());
     let none = PublishDeposits::default();
@@ -3504,23 +3504,23 @@ fn the_re_windows_term_is_each_drafts_bound_at_its_places_summed() {
     let counts_before = counts(&k);
     writer(&k).publication(P1, &into, &the_shot, &in_doc1, &in_doc2, &none).expect("the publication lands");
     assert_eq!(counts(&k), counts_before, "both drafts hold as many positions as they did");
-    let fresh = |r: &Run| skep_address::document_of(r.i_start()).is_some_and(|d| d == pdoc());
-    let placed: u32 = runs_of(&k, &doc1()).iter().filter(|r| fresh(r)).map(width_of).sum();
-    assert_eq!(placed, runs_of(&k, &doc2()).iter().filter(|r| fresh(r)).map(width_of).sum::<u32>(), "the same positions re-windowed in each draft");
+    let fresh = |r: &Ispan| skep_address::document_of(r.i_start()).is_some_and(|d| d == pdoc());
+    let placed: u32 = ispans_of(&k, &doc1()).iter().filter(|r| fresh(r)).map(width_of).sum();
+    assert_eq!(placed, ispans_of(&k, &doc2()).iter().filter(|r| fresh(r)).map(width_of).sum::<u32>(), "the same positions re-windowed in each draft");
     assert_eq!(placed, (0..PIECES).map(|j| if j % 3 == 0 { 3 } else { 1 }).sum::<u32>());
 }
 
-/// ONE RECORD A DRAFT. A publication re-windowing a draft of 4,167 runs at
+/// ONE RECORD A DRAFT. A publication re-windowing a draft of 4,167 ispans at
 /// 1, 16 and 1,613 pieces stages its kept places as one edit record of the
-/// draft — folded at its push and at the seal, so the draft's run-list is
+/// draft — folded at its push and at the seal, so the draft's ispan-list is
 /// rebuilt twice whatever the pieces number — and no placement and no
 /// removal: one record more than the same shot stages with no place. A
 /// second draft re-windowed beside it takes a record of its own, and two
 /// lists naming one document are one record of it.
 #[test]
 fn a_publications_kept_places_are_one_record_a_draft_whatever_the_pieces() {
-    const RUNS: u32 = 4_167;
-    let world = fragmented_family(RUNS);
+    const ISPANS: u32 = 4_167;
+    let world = fragmented_family(ISPANS);
     let into = PublishTarget::Document(pdoc());
     let none = PublishDeposits::default();
     let publish = |the_shot: &Shot, in_doc1: &[Option<VPos>], also: &[AlsoPlaces]| -> (u64, Vec<(&'static str, Address)>) {
@@ -3542,7 +3542,7 @@ fn a_publications_kept_places_are_one_record_a_draft_whatever_the_pieces() {
         assert_eq!((of(&log, "edit", &doc1()), of(&log, "edit", &doc2()), log.len()), (2, 2, 4), "{pieces} pieces: each draft's list rebuilt twice");
     }
     // Two lists naming one document — doc1 as the rendering draft and among
-    // `also`, its first list placing the even runs and its second the odd —
+    // `also`, its first list placing the even ispans and its second the odd —
     // re-window it once, by one record.
     let (the_shot, in_doc1, _) = parts_of_the_family(16);
     let named_twice = Shot { also: vec![doc2(), doc1()], ..the_shot.clone() };
@@ -3558,7 +3558,7 @@ fn a_publications_kept_places_are_one_record_a_draft_whatever_the_pieces() {
 }
 
 /// The check's steps of the commit's re-window of doc1, counted: the shot
-/// staged and then every placed run's pieces substituted at its place, as
+/// staged and then every placed ispan's pieces substituted at its place, as
 /// the publication stages them, the body counting its own steps — and the
 /// transaction refused, so nothing is committed.
 fn rewindow_check_steps(world: &World, the_shot: &Shot, in_doc1: &[Option<VPos>]) -> u64 {
@@ -3586,30 +3586,30 @@ fn rewindow_check_steps(world: &World, the_shot: &Shot, in_doc1: &[Option<VPos>]
     steps
 }
 
-/// A family shot placing every run of doc1 over [`fragmented_family`] whole,
-/// run for run, each at its own place: a first publication of a draft's
+/// A family shot placing every ispan of doc1 over [`fragmented_family`] whole,
+/// ispan for ispan, each at its own place: a first publication of a draft's
 /// words, every place opening where the one before it ends.
-fn run_for_run(runs: u32) -> (Shot, Vec<Option<VPos>>) {
-    let placed: Vec<ShotRun> = (0..runs).map(|j| shot_run(&doc2(), &ca2(1 + 4 * j), 3)).collect();
-    let in_doc1: Vec<Option<VPos>> = (0..runs).map(|j| Some(vp(1, 3 * j + 1))).collect();
+fn ispan_for_ispan(ispans: u32) -> (Shot, Vec<Option<VPos>>) {
+    let placed: Vec<ShotIspan> = (0..ispans).map(|j| shot_ispan(&doc2(), &ca2(1 + 4 * j), 3)).collect();
+    let in_doc1: Vec<Option<VPos>> = (0..ispans).map(|j| Some(vp(1, 3 * j + 1))).collect();
     (family(None, placed), in_doc1)
 }
 
 /// THE RE-WINDOW's TERM IS A BOUND ON WHAT THE COMMIT READS, WHEREVER ITS
-/// PLACES FALL. One placed run — a typed word — re-windowed in drafts of 1,
-/// 4,096 and 65,536 runs is charged what the commit may read at the place:
+/// PLACES FALL. One placed ispan — a typed word — re-windowed in drafts of 1,
+/// 4,096 and 65,536 ispans is charged what the commit may read at the place:
 /// 97 steps in the draft of one leaf, 189 and 201 in the long ones, twelve
-/// a level of the draft's tree and no step for a run; the longest lands.
-/// Over one place, sixteen and 1,613 places in 4,167 runs, and a place a
-/// run at 4,096 and at 21,845 runs — a first publication placed run for
-/// run — the term is M5's bound at the places, and the steps the commit's
+/// a level of the draft's tree and no step for an ispan; the longest lands.
+/// Over one place, sixteen and 1,613 places in 4,167 ispans, and a place an
+/// ispan at 4,096 and at 21,845 ispans — a first publication placed ispan for
+/// ispan — the term is M5's bound at the places, and the steps the commit's
 /// check counts are inside it. Beside each stands the term as it was, the
 /// lesser of the walk and the first bound: under the check's own steps in
-/// the draft of one run and wherever the places are many beside the runs.
+/// the draft of one ispan and wherever the places are many beside the ispans.
 /// THE BUDGET holds the publication it was sized for: a first publication
-/// placed run for run is admitted at 23,397 runs and refused at 23,398,
-/// in a draft of four levels; and in one typed in order, a run an edit,
-/// which stands five — the tallest a draft of the 21,845 runs the first
+/// placed ispan for ispan is admitted at 23,397 ispans and refused at 23,398,
+/// in a draft of four levels; and in one typed in order, an ispan an edit,
+/// which stands five — the tallest a draft of the 21,845 ispans the first
 /// budget held stands — those 21,845 are admitted still, and 21,948 the
 /// most.
 #[test]
@@ -3618,82 +3618,82 @@ fn the_re_window_is_priced_at_a_bound_on_what_the_commit_reads_at_its_places() {
     let into = PublishTarget::Document(pdoc());
     let none = PublishDeposits::default();
     // The term, the term as it was, and the steps the commit's check counts.
-    let priced = |runs: u32, levels: usize, the_shot: &Shot, in_doc1: &[Option<VPos>], apart: usize| -> (usize, usize, u64) {
-        let world = fragmented_family(runs);
+    let priced = |ispans: u32, levels: usize, the_shot: &Shot, in_doc1: &[Option<VPos>], apart: usize| -> (usize, usize, u64) {
+        let world = fragmented_family(ispans);
         let places = in_doc1.len();
         let k = kernel_over(world.clone());
         let s = k.snapshot();
         let price = price_publication_reads(s.world(), P1, &ALL_VISIBLE, &into, the_shot, in_doc1, &[], &none, &mut |_| {});
-        assert_eq!((price.fence, price.by_reference), (places, 0), "every run a named draft's own");
-        assert_eq!(price.rewindow, charged(levels, places, places, apart), "{runs} runs, {places} places: M5's bound at the places");
-        assert!(!price.over_budget(), "{runs} runs, {places} places: {price:?}");
-        if runs == 65_536 {
+        assert_eq!((price.fence, price.by_reference), (places, 0), "every ispan a named draft's own");
+        assert_eq!(price.rewindow, charged(levels, places, places, apart), "{ispans} ispans, {places} places: M5's bound at the places");
+        assert!(!price.over_budget(), "{ispans} ispans, {places} places: {price:?}");
+        if ispans == 65_536 {
             writer(&k).publication(P1, &into, the_shot, in_doc1, &[], &none).expect("the publication lands");
         }
-        (price.rewindow, charged_before(levels, runs as usize, places, places), rewindow_check_steps(&world, the_shot, in_doc1))
+        (price.rewindow, charged_before(levels, ispans as usize, places, places), rewindow_check_steps(&world, the_shot, in_doc1))
     };
-    let parts = |runs: u32, levels: usize, places: u32| {
+    let parts = |ispans: u32, levels: usize, places: u32| {
         let (the_shot, in_doc1, _) = parts_of_the_family(places);
-        priced(runs, levels, &the_shot, &in_doc1, places as usize)
+        priced(ispans, levels, &the_shot, &in_doc1, places as usize)
     };
-    let whole = |runs: u32, levels: usize| {
-        let (the_shot, in_doc1) = run_for_run(runs);
-        priced(runs, levels, &the_shot, &in_doc1, 1)
+    let whole = |ispans: u32, levels: usize| {
+        let (the_shot, in_doc1) = ispan_for_ispan(ispans);
+        priced(ispans, levels, &the_shot, &in_doc1, 1)
     };
     let word = [parts(1, 1, 1), parts(4_096, 3, 1), parts(65_536, 4, 1)];
     assert_eq!(word.map(|(term, before, _)| (term, before)), [(97, 2), (189, 431), (201, 457)], "one typed word: the term, and the term as it was");
-    assert_eq!(word[2].0 - word[1].0, 12, "sixteen times the runs: one level of the tree, twelve steps");
+    assert_eq!(word[2].0 - word[1].0, 12, "sixteen times the ispans: one level of the tree, twelve steps");
     for (term, _, check) in word {
         assert!(check <= term as u64, "the check's own steps, {check}, inside the term {term}");
     }
-    assert!(word[0].2 > word[0].1 as u64, "one run: the check counts {} steps, where the term was {}", word[0].2, word[0].1);
+    assert!(word[0].2 > word[0].1 as u64, "one ispan: the check counts {} steps, where the term was {}", word[0].2, word[0].1);
     // Sixteen places apart: both terms hold the check, and the bound is the
     // lesser now.
     let sixteen = parts(4_167, 4, 16);
     assert_eq!((sixteen.0, sixteen.1), (2_573, 4_162));
     assert!(sixteen.2 <= sixteen.0 as u64, "{sixteen:?}");
-    // Many places beside the runs: the bound holds the check, where the
+    // Many places beside the ispans: the bound holds the check, where the
     // term as it was — the walk — stood under the check alone.
     let many = [parts(4_167, 4, 1_613), whole(4_096, 3), whole(21_845, 4)];
     assert_eq!(many.map(|(term, before, _)| (term, before)), [(255_127, 5_780), (111_763, 8_192), (639_747, 43_690)], "the term, and the term as it was");
     for (term, before, check) in many {
         assert!(check <= term as u64 && check > before as u64, "the check's {check} steps: inside the term {term}, and past the {before} it was");
     }
-    // The budget: a first publication placed run for run, a descent of its
-    // draft's four levels, its pieces and its fence stab a run.
-    let first = |runs: u32| {
-        let (the_shot, in_doc1) = run_for_run(runs);
-        price_publication_reads(&fragmented_family(runs), P1, &ALL_VISIBLE, &into, &the_shot, &in_doc1, &[], &none, &mut |_| {})
+    // The budget: a first publication placed ispan for ispan, a descent of its
+    // draft's four levels, its pieces and its fence stab an ispan.
+    let first = |ispans: u32| {
+        let (the_shot, in_doc1) = ispan_for_ispan(ispans);
+        price_publication_reads(&fragmented_family(ispans), P1, &ALL_VISIBLE, &into, &the_shot, &in_doc1, &[], &none, &mut |_| {})
     };
     let (admitted, refused) = (first(23_397), first(23_398));
-    assert_eq!(admitted.total(), 23_397 * 30 + (2 * 23_397usize).div_ceil(7), "thirty steps and two sevenths a run: the descent and the pieces, and the fence's stab");
-    assert!(!admitted.reads_over_budget() && admitted.total() <= MAX_PUBLICATION_READS, "23,397 runs placed run for run: inside the budget, {admitted:?}");
-    assert!(refused.reads_over_budget() && !refused.bytes_over_budget(), "23,398 runs: past the reads' budget, {refused:?}");
-    // A level taller is two steps more a run. A draft of the 21,845 runs
+    assert_eq!(admitted.total(), 23_397 * 30 + (2 * 23_397usize).div_ceil(7), "thirty steps and two sevenths an ispan: the descent and the pieces, and the fence's stab");
+    assert!(!admitted.reads_over_budget() && admitted.total() <= MAX_PUBLICATION_READS, "23,397 ispans placed ispan for ispan: inside the budget, {admitted:?}");
+    assert!(refused.reads_over_budget() && !refused.bytes_over_budget(), "23,398 ispans: past the reads' budget, {refused:?}");
+    // A level taller is two steps more an ispan. A draft of the 21,845 ispans
     // the first budget held stands five levels at the most, and does where
-    // it is typed in order, a run an edit: the publication the budget was
+    // it is typed in order, an ispan an edit: the publication the budget was
     // sized for is admitted there still, the budget being the least
-    // multiple of a slot's spans that admits it, and holds 21,948 such runs.
-    let a_level_taller = |runs: usize| charged(5, runs, runs, 1) + runs;
+    // multiple of a slot's spans that admits it, and holds 21,948 such ispans.
+    let a_level_taller = |ispans: usize| charged(5, ispans, ispans, 1) + ispans;
     let typed = fragmented_family_typed_in_order(21_949);
-    let first_typed = |runs: u32| {
-        let (the_shot, in_doc1) = run_for_run(runs);
+    let first_typed = |ispans: u32| {
+        let (the_shot, in_doc1) = ispan_for_ispan(ispans);
         let price = price_publication_reads(&typed, P1, &ALL_VISIBLE, &into, &the_shot, &in_doc1, &[], &none, &mut |_| {});
-        assert_eq!(price.total(), a_level_taller(runs as usize), "{runs} runs of a draft typed in order: five levels, thirty-two steps and two sevenths a run");
+        assert_eq!(price.total(), a_level_taller(ispans as usize), "{ispans} ispans of a draft typed in order: five levels, thirty-two steps and two sevenths an ispan");
         price
     };
     let sized_for = first_typed(21_845);
-    assert!(!sized_for.reads_over_budget(), "the 21,845 runs the first budget held, typed in order: admitted still, {sized_for:?}");
+    assert!(!sized_for.reads_over_budget(), "the 21,845 ispans the first budget held, typed in order: admitted still, {sized_for:?}");
     assert!(sized_for.total() > MAX_PUBLICATION_READS - skep_links::MAX_SLOT_SPANS, "and one slot's spans fewer would refuse them");
-    assert!(!first_typed(21_948).reads_over_budget() && first_typed(21_949).reads_over_budget(), "at five levels: 21,948 runs, and 21,949 past it");
+    assert!(!first_typed(21_948).reads_over_budget() && first_typed(21_949).reads_over_budget(), "at five levels: 21,948 ispans, and 21,949 past it");
     assert_eq!(MAX_PUBLICATION_READS, 708_608);
 }
 
 /// THE RE-WINDOW's TERM READS NOTHING OF A DRAFT THE CLASS DOES NOT ADMIT.
-/// One word re-windowed in a draft of 65,536 runs: a caller whose class
+/// One word re-windowed in a draft of 65,536 ispans: a caller whose class
 /// admits the draft is charged its place, the tree's levels in it; one
 /// whose class does not is charged the piece alone, the figure it is
-/// charged where the draft holds one run.
+/// charged where the draft holds one ispan.
 #[test]
 fn the_re_windows_term_is_the_pieces_alone_for_a_draft_the_class_does_not_admit() {
     use skep_links::price_publication_reads;
@@ -3701,7 +3701,7 @@ fn the_re_windows_term_is_the_pieces_alone_for_a_draft_the_class_does_not_admit(
     let none = PublishDeposits::default();
     let all_but_doc1: &Visibility<'_, World> = &|_, doc| *doc != doc1();
     let (the_shot, in_doc1, _) = parts_of_the_family(1);
-    let term = |runs: u32, readable: &Visibility<'_, World>| price_publication_reads(&fragmented_family(runs), P1, readable, &into, &the_shot, &in_doc1, &[], &none, &mut |_| {}).rewindow;
+    let term = |ispans: u32, readable: &Visibility<'_, World>| price_publication_reads(&fragmented_family(ispans), P1, readable, &into, &the_shot, &in_doc1, &[], &none, &mut |_| {}).rewindow;
     assert_eq!((term(65_536, &ALL_VISIBLE), term(1, &ALL_VISIBLE)), (201, 97), "admitted: the place in a tree of four levels, and in one of one leaf");
     assert_eq!((term(65_536, all_but_doc1), term(1, all_but_doc1)), (1, 1), "not admitted: the one piece, whatever the draft holds");
 }
@@ -3713,11 +3713,11 @@ fn the_re_windows_term_is_the_pieces_alone_for_a_draft_the_class_does_not_admit(
 /// at its own list — the bytes the places add to the price are the bytes
 /// they add to the journal and four for each number of a place the table
 /// holds at five bytes and this board writes in one; and fewer are staged
-/// where a place holds several pieces, each piece past the first staging a
-/// run and priced a whole change.
+/// where a place holds several pieces, each piece past the first staging an
+/// ispan and priced a whole change.
 #[test]
 fn the_re_windows_share_of_the_price_is_at_or_above_what_it_stages() {
-    use skep_links::{price_staged_bytes, stored_tumbler_bytes, KEPT_PLACE_BYTES, PLACED_RUN_BYTES, REWINDOWED_DRAFT_BYTES};
+    use skep_links::{price_staged_bytes, stored_tumbler_bytes, KEPT_PLACE_BYTES, PLACED_ISPAN_BYTES, REWINDOWED_DRAFT_BYTES};
     let into = PublishTarget::Document(pdoc());
     let none = PublishDeposits::default();
     // What `kept` and `also` add to the price and to the journal of the
@@ -3740,18 +3740,18 @@ fn the_re_windows_share_of_the_price_is_at_or_above_what_it_stages() {
     };
     let a_draft = REWINDOWED_DRAFT_BYTES + stored_tumbler_bytes(doc1().tumbler());
     // A kept place as these boards write one: its change's ordinal and
-    // width and its run's ordinal and width each a byte, where the table
-    // holds each at five; and a run past a place's first, its two numbers.
+    // width and its ispan's ordinal and width each a byte, where the table
+    // holds each at five; and an ispan past a place's first, its two numbers.
     let as_written = KEPT_PLACE_BYTES - 4 * 4;
-    let a_run_as_written = PLACED_RUN_BYTES - 2 * 4;
+    let an_ispan_as_written = PLACED_ISPAN_BYTES - 2 * 4;
 
     // One place, one piece.
     let abc = after(&|k| draft_holding(k, "abc"));
-    assert_eq!(share(&abc, &shot(None, vec![shot_run(&doc1(), &ca(2), 1)]), &places(1, &[(0, 2)]), &[]), (a_draft + KEPT_PLACE_BYTES, a_draft + as_written));
+    assert_eq!(share(&abc, &shot(None, vec![shot_ispan(&doc1(), &ca(2), 1)]), &places(1, &[(0, 2)]), &[]), (a_draft + KEPT_PLACE_BYTES, a_draft + as_written));
 
     // Sixteen places, a piece each.
     let wide = after(&|k| draft_holding(k, &"x".repeat(32)));
-    let every_other: Vec<ShotRun> = (1..=32).map(|j| shot_run(&doc1(), &ca(j), 1)).collect();
+    let every_other: Vec<ShotIspan> = (1..=32).map(|j| shot_ispan(&doc1(), &ca(j), 1)).collect();
     let kept: Vec<(usize, u32)> = (0..32).step_by(2).map(|index| (index, index as u32 + 1)).collect();
     assert_eq!(share(&wide, &shot(None, every_other), &places(32, &kept), &[]), (a_draft + 16 * KEPT_PLACE_BYTES, a_draft + 16 * as_written));
 
@@ -3760,7 +3760,7 @@ fn the_re_windows_share_of_the_price_is_at_or_above_what_it_stages() {
         draft_holding(k, "abc");
         other_draft_holding(k, "xy");
     });
-    let both = family(None, vec![shot_run(&doc1(), &ca(1), 3), shot_run(&doc2(), &ca2(1), 2)]);
+    let both = family(None, vec![shot_ispan(&doc1(), &ca(1), 3), shot_ispan(&doc2(), &ca2(1), 2)]);
     let in_doc2 = vec![AlsoPlaces { draft: doc2(), places: vec![None, Some(vp(1, 1))] }];
     assert_eq!(share(&two, &both, &places(2, &[(0, 1)]), &in_doc2), (2 * (a_draft + KEPT_PLACE_BYTES), 2 * (a_draft + as_written)));
 
@@ -3769,18 +3769,18 @@ fn the_re_windows_share_of_the_price_is_at_or_above_what_it_stages() {
         stray_board(k);
     });
     let k = kernel_over(strayed.clone());
-    let mut heal = shot_off_head(&k, vec![shot_run(&pdoc(), &pca(1), 2)]);
+    let mut heal = shot_off_head(&k, vec![shot_ispan(&pdoc(), &pca(1), 2)]);
     heal.draft = Some(doc1());
-    // The stray's place is priced at a piece of the request's own run, its
-    // start at the last ordinal the run reaches, around the table's change.
-    assert_eq!(share(&strayed, &heal, &places(2, &[(1, 4)]), &[]), (a_draft + spelled::stray_place(&run(&pca(1), 2)), a_draft + as_written));
+    // The stray's place is priced at a piece of the request's own ispan, its
+    // start at the last ordinal the ispan reaches, around the table's change.
+    assert_eq!(share(&strayed, &heal, &places(2, &[(1, 4)]), &[]), (a_draft + spelled::stray_place(&ispan(&pca(1), 2)), a_draft + as_written));
 
     // One place of three pieces: `a b c` whole, cut at `b`'s two ends by the
-    // run that names `b` first. The record holds one change of three runs.
-    let cut = shot(None, vec![shot_run(&doc1(), &ca(2), 1), shot_run(&doc1(), &ca(1), 3)]);
+    // ispan that names `b` first. The record holds one change of three ispans.
+    let cut = shot(None, vec![shot_ispan(&doc1(), &ca(2), 1), shot_ispan(&doc1(), &ca(1), 3)]);
     let (priced, staged) = share(&abc, &cut, &places(2, &[(1, 1)]), &[]);
     assert_eq!(priced, a_draft + 3 * KEPT_PLACE_BYTES);
-    assert_eq!(staged, a_draft + as_written + 2 * a_run_as_written, "the place's one change, a run a piece");
+    assert_eq!(staged, a_draft + as_written + 2 * an_ispan_as_written, "the place's one change, an ispan a piece");
     assert!(priced >= staged);
 }
 
@@ -3806,16 +3806,16 @@ fn typed_at(k: &Kernel<World>, doc: &Address, at: u32, values: Vec<Val>) {
 /// three pieces; M5's count over the same snapshot answers the same three
 /// and their seven bytes; the staged bytes price each unit at the table's
 /// figure and its own bytes; and the commit stages three content entries,
-/// one a unit, the fresh run their six positions.
+/// one a unit, the fresh ispan their six positions.
 #[test]
 fn the_price_answers_the_units_the_count_counts_and_the_commit_stages() {
     use skep_arrangement::{ReinsertedUnits, UnitTally};
-    use skep_links::{price_publication_reads, stored_tumbler_bytes, CORRESPONDENCE_RECORD_BYTES, PLACED_RUN_BYTES, REINSERTED_UNIT_BYTES, SHOT_BYTES};
+    use skep_links::{price_publication_reads, stored_tumbler_bytes, CORRESPONDENCE_RECORD_BYTES, PLACED_ISPAN_BYTES, REINSERTED_UNIT_BYTES, SHOT_BYTES};
     let k = kernel_over(edition_world());
     let values: Vec<Val> = [&b"a"[..], b"b", b"c", b"XY", b"d", b"e"].into_iter().map(Val::new).collect();
     typed_at(&k, &doc1(), 1, values);
     let (into, none) = (PublishTarget::Document(pdoc()), PublishDeposits::default());
-    let the_shot = shot(None, vec![shot_run(&doc1(), &ca(1), 6)]);
+    let the_shot = shot(None, vec![shot_ispan(&doc1(), &ca(1), 6)]);
     assert_eq!(the_shot.reinserted_values(), n(6), "premise: six positions");
     let s = k.snapshot();
     let mut walked = 0u64;
@@ -3826,21 +3826,21 @@ fn the_price_answers_the_units_the_count_counts_and_the_commit_stages() {
     assert_eq!(counted.tally(), UnitTally { units: price.units, bytes: 7 }, "the price's figure is the count's");
     assert_eq!(
         price.staged_bytes,
-        SHOT_BYTES + stored_tumbler_bytes(doc1().tumbler()) + (PLACED_RUN_BYTES + spelled::record(&run(&ca(1), 6))) + 3 * REINSERTED_UNIT_BYTES + 7,
+        SHOT_BYTES + stored_tumbler_bytes(doc1().tumbler()) + (PLACED_ISPAN_BYTES + spelled::record(&ispan(&ca(1), 6))) + 3 * REINSERTED_UNIT_BYTES + 7,
         "each unit at the table's figure and its own bytes"
     );
-    assert!(spelled::record(&run(&ca(1), 6)) < CORRESPONDENCE_RECORD_BYTES, "the record's `from` a piece of the request's own run");
+    assert!(spelled::record(&ispan(&ca(1), 6)) < CORRESPONDENCE_RECORD_BYTES, "the record's `from` a piece of the request's own ispan");
     let stored = s.world().content().len();
     let (member, _) = writer(&k).publication(P1, &into, &the_shot, &[], &[], &none).expect("the publication lands");
     let after = k.snapshot();
     assert_eq!((after.world().content().len() - stored) as u64, price.units, "a stored entry a unit: the units priced are the units staged");
-    assert_eq!(runs_of(&k, &member), vec![run(&pca(1), 6)]);
+    assert_eq!(ispans_of(&k, &member), vec![ispan(&pca(1), 6)]);
 }
 
 /// A RE-INSERT IS PRICED AT OR ABOVE WHAT IT STAGES, whatever its units
 /// hold. doc1 holds a typed byte, fifty atoms of sixty-four bytes, and three
 /// runs of a thousand typed bytes with a two-byte atom between each. Against
-/// the shot of the one byte — one unit, one run, one record, the same shape —
+/// the shot of the one byte — one unit, one ispan, one record, the same shape —
 /// the shot of the fifty atoms adds to the price fifty units at the table's
 /// figure and their own sixty-four bytes each, and to the journal a little
 /// less; a thousand typed bytes, one unit as the byte is, add to both
@@ -3859,14 +3859,14 @@ fn a_reinsert_of_atoms_or_of_long_byte_runs_is_priced_at_or_above_what_it_stages
     let world = world_after(&|k| {
         typed_at(k, &doc1(), 1, vec![Val::new(*b"z")]);
         typed_at(k, &doc1(), 2, vec![Val::new([b'A'; 64]); 50]);
-        let run = || std::iter::repeat_n(Val::new(*b"r"), 1_000);
+        let ispan = || std::iter::repeat_n(Val::new(*b"r"), 1_000);
         let between = || [Val::new(&b"--"[..])];
-        typed_at(k, &doc1(), 52, run().chain(between()).chain(run()).chain(between()).chain(run()).collect());
+        typed_at(k, &doc1(), 52, ispan().chain(between()).chain(ispan()).chain(between()).chain(ispan()).collect());
     });
     // What the shot of doc1's `width` positions from `first` is priced at,
     // and what its one commit adds to the journal, each over `world`.
     let of = |first: u32, width: u32| -> (u64, u64) {
-        let the_shot = shot(None, vec![shot_run(&doc1(), &ca(first), width)]);
+        let the_shot = shot(None, vec![shot_ispan(&doc1(), &ca(first), width)]);
         let k = journaled_over(world.clone());
         let before = k.journal_bytes();
         writer(&k).publication(P1, &into, &the_shot, &[], &[], &none).expect("the publication lands");
@@ -3888,9 +3888,9 @@ fn a_reinsert_of_atoms_or_of_long_byte_runs_is_priced_at_or_above_what_it_stages
     let (in_one, in_two) = (4, 3);
     // The shot of the one byte writes thirteen such numbers, each in one:
     // the member's ordinal, twice, and its count of positions; the fresh
-    // run's ordinal and width; the record's ordinal, three times, and the
+    // ispan's ordinal and width; the record's ordinal, three times, and the
     // ordinal and the width of its `to`; and the unit's ordinal, twice,
-    // and its count. The record's `from` is the request's own run, priced
+    // and its count. The record's `from` is the request's own ispan, priced
     // as spelled. And a birth shot carries no base extent, which the shot's
     // figure holds: five bytes more.
     let the_byte = 13 * in_one + 5;
@@ -3902,18 +3902,18 @@ fn a_reinsert_of_atoms_or_of_long_byte_runs_is_priced_at_or_above_what_it_stages
     assert_eq!(priced_past_the_byte(2, 50), 50 * (REINSERTED_UNIT_BYTES + 64) - one_byte, "a unit an atom, each at its own length");
     assert_eq!(over(2, 50), the_byte + 49 * 3 * in_one, "over by twelve bytes a unit, never under");
     // One run of a thousand typed bytes, one unit as the byte is. The
-    // record's `from` is priced a piece of the request's run at the last
-    // ordinal the run reaches, 1,052, and at its width, each two bytes
+    // record's `from` is priced a piece of the request's ispan at the last
+    // ordinal the ispan reaches, 1,052, and at its width, each two bytes
     // where the byte's were one: two more in the price, and one over, the
-    // record being written at the run's own start, 52. And a thousand is
-    // written in two bytes four times — the shot's count, the fresh run's
+    // record being written at the ispan's own start, 52. And a thousand is
+    // written in two bytes four times — the shot's count, the fresh ispan's
     // width, the width of the record's `to`, the unit's count — each a
     // byte less over.
     assert_eq!(priced_past_the_byte(52, 1_000), REINSERTED_UNIT_BYTES + 1_000 - one_byte + 2, "one unit and its thousand bytes");
     assert_eq!(over(52, 1_000), the_byte + 1 - 4 * (in_one - in_two));
-    // The three runs around their two atoms: five units. Fourteen numbers
-    // are written in two bytes: the shot's count, the fresh run's width and
-    // the width of the record's `to`, each 3,002; the three runs' counts;
+    // The three ispans around their two atoms: five units. Fourteen numbers
+    // are written in two bytes: the shot's count, the fresh ispan's width and
+    // the width of the record's `to`, each 3,002; the three ispans' counts;
     // and the ordinals of the four units past the first, each in its mint
     // and its write.
     assert_eq!(priced_past_the_byte(52, 3_002), 5 * REINSERTED_UNIT_BYTES + 3_004 - one_byte + 2);
@@ -3931,7 +3931,7 @@ fn a_portion_of_single_byte_pieces_is_priced_at_one_unit_and_its_bytes() {
     use std::sync::Arc;
 
     use skep_content::stage_stretch;
-    use skep_links::{price_publication_reads, stored_tumbler_bytes, ReadPrice, CORRESPONDENCE_RECORD_BYTES, PLACED_RUN_BYTES, REINSERTED_UNIT_BYTES, SHOT_BYTES};
+    use skep_links::{price_publication_reads, stored_tumbler_bytes, ReadPrice, CORRESPONDENCE_RECORD_BYTES, PLACED_ISPAN_BYTES, REINSERTED_UNIT_BYTES, SHOT_BYTES};
     let positions = ReadPrice::POSITION_BUDGET as u32;
     let mut world = edition_world();
     for at in 1..=positions {
@@ -3940,16 +3940,16 @@ fn a_portion_of_single_byte_pieces_is_priced_at_one_unit_and_its_bytes() {
     }
     assert_eq!(world.content.len(), positions as usize, "premise: a stored piece a position");
     let (into, none) = (PublishTarget::Document(pdoc()), PublishDeposits::default());
-    let the_shot = shot(None, vec![shot_run(&doc1(), &ca(1), positions)]);
+    let the_shot = shot(None, vec![shot_ispan(&doc1(), &ca(1), positions)]);
     let mut walked = 0u64;
     let price = price_publication_reads(&world, P1, &ALL_VISIBLE, &into, &the_shot, &[], &[], &none, &mut |pieces| walked += pieces);
     assert_eq!((price.units, walked), (1, u64::from(positions)), "one unit, after one walk of every piece");
     assert_eq!(
         price.staged_bytes,
-        SHOT_BYTES + stored_tumbler_bytes(doc1().tumbler()) + (PLACED_RUN_BYTES + spelled::record(&run(&ca(1), positions))) + REINSERTED_UNIT_BYTES + u64::from(positions),
+        SHOT_BYTES + stored_tumbler_bytes(doc1().tumbler()) + (PLACED_ISPAN_BYTES + spelled::record(&ispan(&ca(1), positions))) + REINSERTED_UNIT_BYTES + u64::from(positions),
         "the unit's fixed figure and a byte a position"
     );
-    assert!(spelled::record(&run(&ca(1), positions)) < CORRESPONDENCE_RECORD_BYTES, "the record's `from` a piece of the request's run, three bytes its ordinal and its width");
+    assert!(spelled::record(&ispan(&ca(1), positions)) < CORRESPONDENCE_RECORD_BYTES, "the record's `from` a piece of the request's ispan, three bytes its ordinal and its width");
     assert!(!price.over_budget(), "inside both budgets: {price:?}");
     assert!(
         u64::from(positions) * (REINSERTED_UNIT_BYTES + 1) > 2 * ReadPrice::BYTE_BUDGET,
@@ -3968,22 +3968,22 @@ fn a_portion_of_single_byte_pieces_is_priced_at_one_unit_and_its_bytes() {
 /// ahead of the first position holding nothing: a missing value is no unit.
 #[test]
 fn a_shot_past_the_positions_is_priced_with_no_stored_piece_read() {
-    use skep_links::{price_publication_reads, stored_tumbler_bytes, ReadPrice, CORRESPONDENCE_RECORD_BYTES, PLACED_RUN_BYTES, REINSERTED_UNIT_BYTES, SHOT_BYTES};
+    use skep_links::{price_publication_reads, stored_tumbler_bytes, ReadPrice, CORRESPONDENCE_RECORD_BYTES, PLACED_ISPAN_BYTES, REINSERTED_UNIT_BYTES, SHOT_BYTES};
     let budget = ReadPrice::POSITION_BUDGET as u32;
     let world = world_after(&|k| {
         typed_at(k, &doc1(), 1, std::iter::once(Val::new(&b"XY"[..])).chain(std::iter::repeat_n(Val::new(*b"x"), budget as usize)).collect());
     });
     let (into, none) = (PublishTarget::Document(pdoc()), PublishDeposits::default());
     let priced = |width: u32| {
-        let the_shot = shot(None, vec![shot_run(&doc1(), &ca(1), width)]);
+        let the_shot = shot(None, vec![shot_ispan(&doc1(), &ca(1), width)]);
         let mut walked = 0u64;
         let price = price_publication_reads(&world, P1, &ALL_VISIBLE, &into, &the_shot, &[], &[], &none, &mut |pieces| walked += pieces);
         (price, walked)
     };
     // The shot's records past its re-insert: the record's `from` a piece of
-    // the request's own run, at the bytes its ordinal and its width take.
-    let fixed = |width: u32| SHOT_BYTES + stored_tumbler_bytes(doc1().tumbler()) + (PLACED_RUN_BYTES + spelled::record(&run(&ca(1), width)));
-    assert!(fixed(budget) < fixed(u32::MAX) && fixed(u32::MAX) == SHOT_BYTES + stored_tumbler_bytes(doc1().tumbler()) + PLACED_RUN_BYTES + CORRESPONDENCE_RECORD_BYTES);
+    // the request's own ispan, at the bytes its ordinal and its width take.
+    let fixed = |width: u32| SHOT_BYTES + stored_tumbler_bytes(doc1().tumbler()) + (PLACED_ISPAN_BYTES + spelled::record(&ispan(&ca(1), width)));
+    assert!(fixed(budget) < fixed(u32::MAX) && fixed(u32::MAX) == SHOT_BYTES + stored_tumbler_bytes(doc1().tumbler()) + PLACED_ISPAN_BYTES + CORRESPONDENCE_RECORD_BYTES);
     let (past, walked) = priced(budget + 1);
     assert_eq!((past.units, walked), (0, 0), "past the positions: nothing counted, no stored piece read");
     assert_eq!(past.staged_bytes, fixed(budget + 1), "and no re-insert priced: the store refuses the shot before it stages a record");
@@ -3992,13 +3992,13 @@ fn a_shot_past_the_positions_is_priced_with_no_stored_piece_read() {
     assert_eq!(at.staged_bytes, fixed(budget) + 2 * REINSERTED_UNIT_BYTES + 2 + u64::from(budget - 1));
     // A draft of two stored values, and a shot of three positions from them.
     let short = world_after(&|k| typed_at(k, &doc1(), 1, vec![Val::new(&b"XY"[..]), Val::new(*b"x")]));
-    let reaching = shot(None, vec![shot_run(&doc1(), &ca(1), 3)]);
+    let reaching = shot(None, vec![shot_ispan(&doc1(), &ca(1), 3)]);
     let price = price_publication_reads(&short, P1, &ALL_VISIBLE, &into, &reaching, &[], &[], &none, &mut |_| {});
     assert_eq!(price.units, 2, "the units ahead of the hole: the store refuses the shot `dangling_source`");
 }
 
 /// NO UNIT FROM A DRAFT THE CALLER CANNOT READ. doc1 holds the same three
-/// positions three ways — one typed run of three bytes, three atoms, and
+/// positions three ways — one typed ispan of three bytes, three atoms, and
 /// one byte with nothing after it — and a shot of its own re-inserts the
 /// three. At a class that reads doc1 the three worlds answer three prices:
 /// one unit and its bytes, three units and theirs, and the one unit ahead
@@ -4018,7 +4018,7 @@ fn a_named_draft_the_class_does_not_admit_is_counted_no_unit_and_read_no_piece()
         world_after(&|k| typed_at(k, &doc1(), 1, vec![Val::new(&b"AA"[..]), Val::new(&b"BBB"[..]), Val::new(&b"CCCC"[..])])),
         world_after(&|k| typed_at(k, &doc1(), 1, vec![Val::new(*b"a")])),
     ];
-    let the_shot = shot(None, vec![shot_run(&doc1(), &ca(1), 3)]);
+    let the_shot = shot(None, vec![shot_ispan(&doc1(), &ca(1), 3)]);
     let all_but_doc1: &Visibility<'_, World> = &|_: &World, d: &Address| *d != doc1();
     let priced = |world: &World, class: &Visibility<'_, World>| {
         let mut walked = 0u64;
@@ -4041,7 +4041,7 @@ fn a_named_draft_the_class_does_not_admit_is_counted_no_unit_and_read_no_piece()
         assert_eq!(price_staged_bytes(world, all_but_doc1, &into, &the_shot, &[], &[], &none), unread[0].0.staged_bytes, "the bytes' own price, the same");
     }
     // Two named drafts, one of them unread: nothing of either is counted.
-    let both = Shot { base: None, draft: Some(doc2()), also: vec![doc1()], keep_base: false, runs: vec![shot_run(&doc2(), &ca2(1), 1), shot_run(&doc1(), &ca(1), 3)], stretches: Vec::new() };
+    let both = Shot { base: None, draft: Some(doc2()), also: vec![doc1()], keep_base: false, ispans: vec![shot_ispan(&doc2(), &ca2(1), 1), shot_ispan(&doc1(), &ca(1), 3)], stretches: Vec::new() };
     let two = world_after(&|k| {
         typed_at(k, &doc1(), 1, vec![Val::new(&b"AA"[..]), Val::new(&b"BBB"[..]), Val::new(&b"CCCC"[..])]);
         typed_at(k, &doc2(), 1, vec![Val::new(&b"ZZ"[..])]);
@@ -4057,10 +4057,10 @@ fn a_named_draft_the_class_does_not_admit_is_counted_no_unit_and_read_no_piece()
 
 /// NO COUNT FROM A DRAFT THE CALLER CANNOT READ. F's words `x y z` stand
 /// published three ways: by M5's shot alone, no record naming them; by a
-/// publication of doc2's one run, ONE record homed in doc2; and by a
-/// publication of doc2's three positions as three runs, THREE records homed
+/// publication of doc2's one ispan, ONE record homed in doc2; and by a
+/// publication of doc2's three positions as three ispans, THREE records homed
 /// in doc2, tiling the same three words. Principal 2, who may not read
-/// doc2, prices a shot of its own that places a stray run of those words in
+/// doc2, prices a shot of its own that places a stray ispan of those words in
 /// its draft: at its class the three worlds answer ONE price, figure for
 /// figure — the stray is the one piece every placed stray is at least,
 /// whatever doc2 holds. The owner, who reads doc2, is priced with the
@@ -4072,7 +4072,7 @@ fn a_stray_place_is_priced_at_the_callers_class_and_counts_no_record_it_may_not_
     use skep_links::{price_publication_reads, KEPT_PLACE_BYTES};
     let into_f = PublishTarget::Document(fdoc());
     let none = PublishDeposits::default();
-    let from_doc2 = |runs: Vec<ShotRun>| Shot { base: None, draft: Some(doc2()), also: vec![], keep_base: false, runs, stretches: Vec::new() };
+    let from_doc2 = |ispans: Vec<ShotIspan>| Shot { base: None, draft: Some(doc2()), also: vec![], keep_base: false, ispans, stretches: Vec::new() };
     // F.1 holding `x y z`, by a shot that leaves `records` records in doc2.
     let published = |records: usize| -> World {
         let k = kernel_over(two_editions_world());
@@ -4080,25 +4080,25 @@ fn a_stray_place_is_priced_at_the_callers_class_and_counts_no_record_it_may_not_
         match records {
             0 => {
                 let readable = |_: &World, _: &Address| true;
-                Vstream::new(&k).publish(P1, &fdoc(), &from_doc2(vec![shot_run(&doc2(), &ca2(1), 3)]), &readable).expect("F.1, by the shot alone");
+                Vstream::new(&k).publish(P1, &fdoc(), &from_doc2(vec![shot_ispan(&doc2(), &ca2(1), 3)]), &readable).expect("F.1, by the shot alone");
             }
             1 => {
-                writer(&k).publication(P1, &into_f, &from_doc2(vec![shot_run(&doc2(), &ca2(1), 3)]), &[], &[], &none).expect("F.1, one record");
+                writer(&k).publication(P1, &into_f, &from_doc2(vec![shot_ispan(&doc2(), &ca2(1), 3)]), &[], &[], &none).expect("F.1, one record");
             }
             _ => {
-                let apart = vec![shot_run(&doc2(), &ca2(1), 1), shot_run(&doc2(), &ca2(3), 1), shot_run(&doc2(), &ca2(2), 1)];
+                let apart = vec![shot_ispan(&doc2(), &ca2(1), 1), shot_ispan(&doc2(), &ca2(3), 1), shot_ispan(&doc2(), &ca2(2), 1)];
                 writer(&k).publication(P1, &into_f, &from_doc2(apart), &[], &[], &none).expect("F.1, three records");
             }
         }
-        assert_eq!(runs_of(&k, &a(&[1, 0, 1, 0, nth_doc(4), 1])), vec![run(&fca(1), 3)], "premise: F.1 holds three positions of F's own identity");
+        assert_eq!(ispans_of(&k, &a(&[1, 0, 1, 0, nth_doc(4), 1])), vec![ispan(&fca(1), 3)], "premise: F.1 holds three positions of F's own identity");
         assert_eq!(records_in_doc2(&k).len(), records, "premise: the records homed in doc2");
         let world = k.snapshot().world().clone();
         world
     };
     let worlds = [published(0), published(1), published(3)];
-    // Principal 2's shot: a stray run of F's three words, placed in its own
+    // Principal 2's shot: a stray ispan of F's three words, placed in its own
     // document.
-    let stray = Shot { base: None, draft: Some(sib_doc()), also: vec![], keep_base: false, runs: vec![shot_run(&fdoc(), &fca(1), 3)], stretches: Vec::new() };
+    let stray = Shot { base: None, draft: Some(sib_doc()), also: vec![], keep_base: false, ispans: vec![shot_ispan(&fdoc(), &fca(1), 3)], stretches: Vec::new() };
     let into_theirs = PublishTarget::Document(sib_doc());
     let the_places = places(1, &[(0, 1)]);
     let all_but_doc2: &Visibility<'_, World> = &|_: &World, d: &Address| *d != doc2();
@@ -4106,20 +4106,20 @@ fn a_stray_place_is_priced_at_the_callers_class_and_counts_no_record_it_may_not_
     let unread: Vec<_> = worlds.iter().map(|world| priced(world, P2, all_but_doc2)).collect();
     assert_eq!(unread[1], unread[0], "one record in a draft the caller may not read moves no figure");
     assert_eq!(unread[2], unread[0], "nor do three");
-    assert_eq!(unread[0].rewindow, charged(1, 1, 1, 1), "the stray's one place of one piece, in a draft of no runs: a list of one level");
+    assert_eq!(unread[0].rewindow, charged(1, 1, 1, 1), "the stray's one place of one piece, in a draft of no ispans: a list of one level");
     // The owner's class reads doc2: its records are its pieces.
     let read: Vec<_> = worlds.iter().map(|world| priced(world, P2, &ALL_VISIBLE)).collect();
     assert_eq!(read.iter().map(|price| price.rewindow).collect::<Vec<_>>(), [charged(1, 1, 1, 1), charged(1, 1, 1, 1), charged(1, 1, 3, 1)], "a piece a record the caller may read, one at least");
-    assert_eq!(read.iter().map(|price| price.by_reference).collect::<Vec<_>>(), [1, 1, 1], "the stray run is placed by reference, whatever records name it");
-    assert_eq!(read[2].staged_bytes - read[0].staged_bytes, 2 * spelled::stray_place(&run(&fca(1), 3)), "and a kept place's change a piece, around a piece of the request's own run");
-    assert!(spelled::stray_place(&run(&fca(1), 3)) < KEPT_PLACE_BYTES);
+    assert_eq!(read.iter().map(|price| price.by_reference).collect::<Vec<_>>(), [1, 1, 1], "the stray ispan is placed by reference, whatever records name it");
+    assert_eq!(read[2].staged_bytes - read[0].staged_bytes, 2 * spelled::stray_place(&ispan(&fca(1), 3)), "and a kept place's change a piece, around a piece of the request's own ispan");
+    assert!(spelled::stray_place(&ispan(&fca(1), 3)) < KEPT_PLACE_BYTES);
     assert_eq!((read[0], read[1]), (unread[0], unread[1]), "where at most one record names the words the two classes are priced alike");
 }
 
-/// NOTHING OF A DRAFT THE CALLER CANNOT READ. doc1 holds one content run,
+/// NOTHING OF A DRAFT THE CALLER CANNOT READ. doc1 holds one content ispan,
 /// then seventeen — an insert at its first position each, no two merging,
 /// so its list stands one leaf and then two levels — and doc2 two. A shot
-/// naming doc1 as its draft places one run in it: a stray run of the
+/// naming doc1 as its draft places one ispan in it: a stray ispan of the
 /// edition's identity that no record names, one piece. At a class that
 /// reads doc1 the two worlds answer two prices, the re-window's steps
 /// eighty apart: the one place, at the height the draft's tree stands. At a
@@ -4132,27 +4132,27 @@ fn a_stray_place_is_priced_at_the_callers_class_and_counts_no_record_it_may_not_
 /// same shot, is still charged its own place. What the price leaves out is
 /// never walked: the store refuses the shot by the draft's ownership.
 #[test]
-fn a_re_windowed_draft_the_class_does_not_admit_is_counted_no_run() {
+fn a_re_windowed_draft_the_class_does_not_admit_is_counted_no_ispan() {
     use skep_links::price_publication_reads;
     let (into, none) = (PublishTarget::Document(sib_doc()), PublishDeposits::default());
-    // doc1 in `runs` runs, doc2 in two.
-    let holding = |runs: usize| {
+    // doc1 in `ispans` ispans, doc2 in two.
+    let holding = |ispans: usize| {
         world_after(&|k| {
-            fragment(k, runs);
+            fragment(k, ispans);
             other_draft_holding(k, "xy");
             Vstream::new(k).insert(P1, &doc2(), vp(1, 1), vec![Val::new(*b"w")], Deposit::Undeclared, AsOf::Typed(k.current_seq())).expect("w ahead of x y");
         })
     };
     let worlds = [holding(1), holding(17)];
-    for (world, runs) in worlds.iter().zip([1, 17]) {
-        assert_eq!((world.m5.content_run_count(&doc1()), world.m5.content_run_count(&doc2())), (runs, 2), "premise: the drafts' runs");
+    for (world, ispans) in worlds.iter().zip([1, 17]) {
+        assert_eq!((world.m5.content_ispan_count(&doc1()), world.m5.content_ispan_count(&doc2())), (ispans, 2), "premise: the drafts' ispans");
     }
-    // One stray run, placed at the first position of whichever draft a list
+    // One stray ispan, placed at the first position of whichever draft a list
     // names it in.
-    let stray = || vec![shot_run(&pdoc(), &pca(1), 1)];
-    let rendering = Shot { base: None, draft: Some(doc1()), also: vec![], keep_base: false, runs: stray(), stretches: Vec::new() };
-    let among_also = Shot { base: None, draft: Some(sib_doc()), also: vec![doc1()], keep_base: false, runs: stray(), stretches: Vec::new() };
-    let beside_doc2 = Shot { base: None, draft: Some(doc2()), also: vec![doc1()], keep_base: false, runs: stray(), stretches: Vec::new() };
+    let stray = || vec![shot_ispan(&pdoc(), &pca(1), 1)];
+    let rendering = Shot { base: None, draft: Some(doc1()), also: vec![], keep_base: false, ispans: stray(), stretches: Vec::new() };
+    let among_also = Shot { base: None, draft: Some(sib_doc()), also: vec![doc1()], keep_base: false, ispans: stray(), stretches: Vec::new() };
+    let beside_doc2 = Shot { base: None, draft: Some(doc2()), also: vec![doc1()], keep_base: false, ispans: stray(), stretches: Vec::new() };
     let one_place = places(1, &[(0, 1)]);
     let in_doc1 = [AlsoPlaces { draft: doc1(), places: vec![Some(vp(1, 1))] }];
     let all_but_doc1: &Visibility<'_, World> = &|_: &World, d: &Address| *d != doc1();
@@ -4164,20 +4164,20 @@ fn a_re_windowed_draft_the_class_does_not_admit_is_counted_no_run() {
     assert_eq!(a_place, [97, 177]);
     let read: Vec<_> = worlds.iter().map(|world| priced(world, P2, &ALL_VISIBLE, &rendering, &one_place, &[])).collect();
     assert_eq!(read.iter().map(|price| price.rewindow).collect::<Vec<_>>(), a_place, "the one place: in a list of one leaf, and of two levels");
-    assert_eq!(read[1].staged_bytes, read[0].staged_bytes, "premise: the bytes do not turn on the draft's runs");
+    assert_eq!(read[1].staged_bytes, read[0].staged_bytes, "premise: the bytes do not turn on the draft's ispans");
     // The class that does not: one answer, whatever the draft holds.
     for caller in [P2, Caller::System] {
         let unread: Vec<_> = worlds.iter().map(|world| priced(world, caller, all_but_doc1, &rendering, &one_place, &[])).collect();
-        assert_eq!(unread[1], unread[0], "{caller:?}: sixteen more runs in a draft the class does not admit move no figure");
-        assert_eq!((unread[0].rewindow, unread[0].staged_bytes), (1, read[0].staged_bytes), "{caller:?}: the one piece and no run, the bytes as any caller's");
+        assert_eq!(unread[1], unread[0], "{caller:?}: sixteen more ispans in a draft the class does not admit move no figure");
+        assert_eq!((unread[0].rewindow, unread[0].staged_bytes), (1, read[0].staged_bytes), "{caller:?}: the one piece and no ispan, the bytes as any caller's");
     }
     // The same draft named among `also`, re-windowed at its own list.
     let read: Vec<_> = worlds.iter().map(|world| priced(world, P2, &ALL_VISIBLE, &among_also, &[], &in_doc1).rewindow).collect();
     assert_eq!(read, a_place, "an `also` draft's one place, at its own tree's height");
     for caller in [P2, Caller::System] {
         let unread: Vec<_> = worlds.iter().map(|world| priced(world, caller, all_but_doc1, &among_also, &[], &in_doc1)).collect();
-        assert_eq!(unread[1], unread[0], "{caller:?}: nor do an `also` draft's runs");
-        assert_eq!(unread[0].rewindow, 1, "{caller:?}: its one piece and no run");
+        assert_eq!(unread[1], unread[0], "{caller:?}: nor do an `also` draft's ispans");
+        assert_eq!(unread[0].rewindow, 1, "{caller:?}: its one piece and no ispan");
     }
     // Draft by draft: doc2, which the class admits, re-windowed beside doc1.
     let beside: Vec<_> = worlds.iter().map(|world| priced(world, P2, all_but_doc1, &beside_doc2, &one_place, &in_doc1).rewindow).collect();
@@ -4213,7 +4213,7 @@ fn an_originals_stored_type_is_priced_only_where_the_class_admits_its_home() {
     use skep_address::subtree_of;
     use skep_links::{price_publication_reads, price_staged_bytes, stored_span_bytes, COPY_FIXED_BYTES, RETRACTION_BYTES};
     let into = PublishTarget::Document(sib_doc());
-    let the_shot = Shot { base: None, draft: None, also: vec![], keep_base: false, runs: vec![], stretches: Vec::new() };
+    let the_shot = Shot { base: None, draft: None, also: vec![], keep_base: false, ispans: vec![], stretches: Vec::new() };
     let old = link_of(&doc2(), 1);
     // doc2 holding at `old` a link over doc1's `a b c` typed `ty`, or no
     // link where `ty` is empty.
@@ -4222,7 +4222,7 @@ fn an_originals_stored_type_is_priced_only_where_the_class_admits_its_home() {
             draft_holding(k, "abc");
             if !ty.is_empty() {
                 let link = writer(k)
-                    .makelink(P1, &doc2(), SlotArg::Spans(vec![run(&ca(1), 3).iextent()]), SlotArg::Addrs(vec![]), SlotArg::Addrs(ty.clone()))
+                    .makelink(P1, &doc2(), SlotArg::Spans(vec![ispan(&ca(1), 3).iextent()]), SlotArg::Addrs(vec![]), SlotArg::Addrs(ty.clone()))
                     .expect("the original in the private draft")
                     .0;
                 assert_eq!(link, old, "premise: the draft's first link");
@@ -4242,7 +4242,7 @@ fn an_originals_stored_type_is_priced_only_where_the_class_admits_its_home() {
         assert_eq!(price.staged_bytes, alone, "the reads' price carries the bytes' own figure");
         alone
     };
-    let rest = run(&ca(3), 1).iextent();
+    let rest = ispan(&ca(3), 1).iextent();
     let rider = originals(vec![(old.clone(), vec![rest.clone()])]);
     // The rider past its type: the retraction, and the mark's fixed part
     // and rest span.
@@ -4360,7 +4360,7 @@ fn a_home_the_class_does_not_admit_is_counted_no_home() {
     }
 }
 
-/// A journaled board whose edition's first member arranges `count` runs,
+/// A journaled board whose edition's first member arranges `count` ispans,
 /// none I-adjacent to the next: windows onto doc2 at every second address,
 /// placed by a birth shot. doc2 holds `2 × count + 400` values, so 200 more
 /// windows past the member's stand apart from it and from one another.
@@ -4375,32 +4375,32 @@ fn fragmented_board(count: u32) -> (Journaled, Address) {
         draft: None,
         also: vec![],
         keep_base: false,
-        runs: (1..=count).map(|i| shot_run(&doc2(), &ca2(2 * i), 1)).collect(),
+        ispans: (1..=count).map(|i| shot_ispan(&doc2(), &ca2(2 * i), 1)).collect(),
         stretches: Vec::new(),
     };
     let (member, _) = publish(&k, &birth, &PublishDeposits::default()).expect("the birth shot");
-    assert_eq!(k.snapshot().world().m5().content_run_count(&member), count as usize);
+    assert_eq!(k.snapshot().world().m5().content_ispan_count(&member), count as usize);
     (k, member)
 }
 
 /// A SHOT'S JOURNAL FOLLOWS ITS CHANGE, NEVER THE FILE. A shot that names
-/// its change stages the runs of the change and the stretches that place
-/// them: a one-run change into a file of 1,000 runs and into one of 5,000
+/// its change stages the ispans of the change and the stretches that place
+/// them: a one-ispan change into a file of 1,000 ispans and into one of 5,000
 /// journals the SAME bytes, at one position of both, where the whole form
-/// of that change journals a run's bytes for every run of the file. Within
-/// one stretch each changed run adds a run's bytes and no more; each further
-/// stretch adds a stretch's entry beside its run. The figures are read off
+/// of that change journals an ispan's bytes for every ispan of the file. Within
+/// one stretch each changed ispan adds an ispan's bytes and no more; each further
+/// stretch adds a stretch's entry beside its ispan. The figures are read off
 /// the journal's growth across each commit, and the price bounds each.
 #[test]
 fn a_stretch_shots_journal_follows_its_change_and_never_the_file() {
     use skep_arrangement::ShotStretch;
-    use skep_links::{price_staged_bytes, stored_tumbler_bytes, PLACED_RUN_BYTES, SHOT_BYTES, STRETCH_BYTES};
+    use skep_links::{price_staged_bytes, stored_tumbler_bytes, PLACED_ISPAN_BYTES, SHOT_BYTES, STRETCH_BYTES};
 
     let none = PublishDeposits::default();
     let into_e = PublishTarget::Document(pdoc());
     // A fresh window the files do not hold, the `k`-th: past every address
     // the birth shot placed, and apart from the one before it.
-    let fresh = |count: u32, k: u32| shot_run(&doc2(), &ca2(2 * count + 2 * k), 1);
+    let fresh = |count: u32, k: u32| shot_ispan(&doc2(), &ca2(2 * count + 2 * k), 1);
     // The journal's growth across one publication off `base`, and the
     // member it mints.
     let journaled = |board: &Journaled, shot: &Shot| -> (u64, Address) {
@@ -4409,28 +4409,28 @@ fn a_stretch_shots_journal_follows_its_change_and_never_the_file() {
         (board.journal_bytes() - before, member)
     };
     // A shot off `base` at `extent` whose stretches each replace one
-    // position by `runs_each` fresh windows, the `j`-th stretch at position
+    // position by `ispans_each` fresh windows, the `j`-th stretch at position
     // `100 + 10 j`.
-    let places = |count: u32, base: &Address, stretches: u32, runs_each: u32| Shot {
+    let places = |count: u32, base: &Address, stretches: u32, ispans_each: u32| Shot {
         base: Some(skep_arrangement::Base { member: base.clone(), extent: n(count) }),
         draft: None,
         also: vec![],
         keep_base: false,
-        runs: (1..=stretches * runs_each).map(|k| fresh(count, k)).collect(),
+        ispans: (1..=stretches * ispans_each).map(|k| fresh(count, k)).collect(),
         stretches: (0..stretches)
-            .map(|j| ShotStretch { start: n(100 + 10 * j), width: n(1), count: runs_each as usize })
+            .map(|j| ShotStretch { start: n(100 + 10 * j), width: n(1), count: ispans_each as usize })
             .collect(),
     };
-    let mut one_run_change = Vec::new();
+    let mut one_ispan_change = Vec::new();
     let mut whole_form = Vec::new();
     for count in [1_000u32, 5_000] {
         let (board, first) = fragmented_board(count);
-        // The one-run change, by its stretch.
+        // The one-ispan change, by its stretch.
         let shot = places(count, &first, 1, 1);
         let world_before = board.snapshot();
         let priced = price_staged_bytes(world_before.world(), &ALL_VISIBLE, &into_e, &shot, &[], &[], &none);
         let (bytes, member) = journaled(&board, &shot);
-        assert_eq!(board.snapshot().world().m5().content_run_count(&member), count as usize);
+        assert_eq!(board.snapshot().world().m5().content_ispan_count(&member), count as usize);
         // The price is the records' and what the table holds wider than
         // the commit writes: four bytes for each of six numbers written in
         // one byte — the member's ordinal, twice, the shot's count, and the
@@ -4439,61 +4439,61 @@ fn a_stretch_shots_journal_follows_its_change_and_never_the_file() {
         assert_eq!(priced + 109 - bytes, 6 * 4 + 3, "{count}: the price is the records', its numbers at the table's widths");
         assert_eq!(
             priced,
-            SHOT_BYTES + stored_tumbler_bytes(first.tumbler()) + spelled::placed(&shot.runs[0].run) + STRETCH_BYTES,
-            "{count}: the shot's fixed part, its base's address, one run as the request spells it and one stretch"
+            SHOT_BYTES + stored_tumbler_bytes(first.tumbler()) + spelled::placed(&shot.ispans[0].ispan) + STRETCH_BYTES,
+            "{count}: the shot's fixed part, its base's address, one ispan as the request spells it and one stretch"
         );
-        assert!(spelled::placed(&shot.runs[0].run) < PLACED_RUN_BYTES);
-        one_run_change.push((bytes, priced));
-        // The same change with no stretch list: every run of the file.
+        assert!(spelled::placed(&shot.ispans[0].ispan) < PLACED_ISPAN_BYTES);
+        one_ispan_change.push((bytes, priced));
+        // The same change with no stretch list: every ispan of the file.
         let s = board.snapshot();
-        let mut runs: Vec<ShotRun> =
-            s.world().m5().content_runs(&first).map(|r| ShotRun { origin: doc2(), run: r.to_run() }).collect();
-        runs[99] = fresh(count, 1);
-        let whole = Shot { base: Some(skep_arrangement::Base { member: first.clone(), extent: n(count) }), draft: None, also: vec![], keep_base: false, runs, stretches: Vec::new() };
+        let mut ispans: Vec<ShotIspan> =
+            s.world().m5().content_ispans(&first).map(|r| ShotIspan { origin: doc2(), ispan: r.to_ispan() }).collect();
+        ispans[99] = fresh(count, 1);
+        let whole = Shot { base: Some(skep_arrangement::Base { member: first.clone(), extent: n(count) }), draft: None, also: vec![], keep_base: false, ispans, stretches: Vec::new() };
         let (whole_bytes, whole_member) = journaled(&board, &whole);
         assert_eq!(
-            board.snapshot().world().m5().content_runs(&whole_member).collect::<Vec<_>>(),
-            board.snapshot().world().m5().content_runs(&member).collect::<Vec<_>>(),
+            board.snapshot().world().m5().content_ispans(&whole_member).collect::<Vec<_>>(),
+            board.snapshot().world().m5().content_ispans(&member).collect::<Vec<_>>(),
             "{count}: the two forms mint one member"
         );
         whole_form.push(whole_bytes);
         if count == 5_000 {
-            // Within one stretch a changed run is a run's bytes; each
-            // further stretch is its entry beside its run. Every shot from
+            // Within one stretch a changed ispan is an ispan's bytes; each
+            // further stretch is its entry beside its ispan. Every shot from
             // here lands as a daughter of the first member, the trunk's
             // head having moved, so each is measured against a daughter:
             // its address is a component longer, in its mint and in its
             // placing record.
             let (one, _) = journaled(&board, &places(count, &first, 1, 1));
             assert_eq!(one - bytes, 2, "a daughter's address, one component longer — an ordinal's byte — twice");
-            // The bytes of the fresh windows past the first, each a run by
+            // The bytes of the fresh windows past the first, each an ispan by
             // reference as it is written.
-            let further_runs = |runs: u32| (2..=runs).map(|k| spelled::placed(&fresh(count, k).run)).sum::<u64>();
-            for runs in [10u32, 100] {
-                let (many, _) = journaled(&board, &places(count, &first, 1, runs));
-                assert_eq!(many - one, further_runs(runs), "{runs} runs in one stretch");
+            let further_ispans = |ispans: u32| (2..=ispans).map(|k| spelled::placed(&fresh(count, k).ispan)).sum::<u64>();
+            for ispans in [10u32, 100] {
+                let (many, _) = journaled(&board, &places(count, &first, 1, ispans));
+                assert_eq!(many - one, further_ispans(ispans), "{ispans} ispans in one stretch");
             }
             for stretches in [10u32, 100] {
                 let (many, _) = journaled(&board, &places(count, &first, stretches, 1));
                 // A stretch's entry as written: its start, and a width and a
                 // count of one, a byte each.
                 let further_entries: u64 = (1..stretches).map(|j| skep_address::written::natural_len(&n(100 + 10 * j)) + 2).sum();
-                assert_eq!(many - one, further_runs(stretches) + further_entries, "{stretches} stretches of one run each: a run and a stretch entry apiece");
+                assert_eq!(many - one, further_ispans(stretches) + further_entries, "{stretches} stretches of one ispan each: an ispan and a stretch entry apiece");
                 assert!(further_entries <= u64::from(stretches - 1) * STRETCH_BYTES, "each entry under the table's figure for one");
             }
         }
     }
-    let ((small, priced_small), (large, priced_large)) = (one_run_change[0], one_run_change[1]);
+    let ((small, priced_small), (large, priced_large)) = (one_ispan_change[0], one_ispan_change[1]);
     println!(
-        "a one-run change by its stretch: {small} B into 1,000 runs, {large} B into 5,000 (priced {priced_small}, {priced_large}); \
+        "a one-ispan change by its stretch: {small} B into 1,000 ispans, {large} B into 5,000 (priced {priced_small}, {priced_large}); \
          the same change in the whole form: {} B and {} B",
         whole_form[0], whole_form[1]
     );
-    assert_eq!(small, large, "the journal follows the change: not one byte for a run of the file");
+    assert_eq!(small, large, "the journal follows the change: not one byte for an ispan of the file");
     assert_eq!(priced_small, priced_large);
     assert_eq!(
         whole_form[1] - whole_form[0],
-        (1_001..=5_000u32).map(|i| spelled::placed(&run(&ca2(2 * i), 1))).sum::<u64>(),
-        "the whole form journals a run's bytes for every run of the file"
+        (1_001..=5_000u32).map(|i| spelled::placed(&ispan(&ca2(2 * i), 1))).sum::<u64>(),
+        "the whole form journals an ispan's bytes for every ispan of the file"
     );
 }

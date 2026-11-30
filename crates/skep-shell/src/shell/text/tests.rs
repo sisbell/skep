@@ -172,7 +172,7 @@ fn an_atom_takes_one_position_and_no_text_matches_across_it() {
 
 /// Every value that is no text takes the positions it says, and is a gap.
 ///
-/// A withheld run and a kind this adapter does not know each take their
+/// A withheld ispan and a kind this adapter does not know each take their
 /// `width`, and a link position one; a kind that carries no width it reads,
 /// an item of two members and a text item whose value is no text are not
 /// counted, and the edit is not made.
@@ -279,7 +279,7 @@ fn a_text_rearranged_reads_as_the_draft_will_once_the_cuts_land() {
     }
     let text = text_of(json!([{"content": "one\n"}, {"withheld": {"origin": "1.0.1.0.9", "width": "5"}}, {"content": "two\nthree\n"}, {"atom": "v"}, {"content": "four\n"}]));
     assert_eq!((text.positions(), text.find(b"three"), text.find(b"four")), (25, Found::Once(14), Found::Once(21)));
-    // Line 2, the withheld run and `two`, moved to the end: [5, 14, 26).
+    // Line 2, the withheld ispan and `two`, moved to the end: [5, 14, 26).
     let moved = text.rearranged(&[5, 14, 26]);
     assert_eq!((moved.positions(), read(&moved)), (25, "one\nthree\nfour\ntwo\n".to_string()));
     assert_eq!(
@@ -288,7 +288,7 @@ fn a_text_rearranged_reads_as_the_draft_will_once_the_cuts_land() {
         "the text before the cuts and the text brought to it are one stretch"
     );
     assert_eq!(moved.gaps.iter().map(|gap| (gap.ordinal, gap.kind.as_str())).collect::<Vec<_>>(), [(11, "atom"), (17, "withheld")], "each gap with its region, its positions kept");
-    assert_eq!(moved.find(b"four\ntwo"), Found::Across { ordinal: 17, kind: "withheld".into() }, "the withheld run stands before `two` still");
+    assert_eq!(moved.find(b"four\ntwo"), Found::Across { ordinal: 17, kind: "withheld".into() }, "the withheld ispan stands before `two` still");
     assert_eq!(moved.stretches.len(), 3, "no two stretches side by side: {:?}", moved.stretches);
     // A cut inside a value that is no text tells it in two parts.
     let parted = text.rearranged(&[1, 7, 10]);

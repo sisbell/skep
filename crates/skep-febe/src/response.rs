@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 
 use skep_address::{Address, Nat, SpanSet};
-use skep_arrangement::{Marker, Run, ShotTerms};
+use skep_arrangement::{Marker, Ispan, ShotTerms};
 use skep_content::Val;
 use skep_discovery::{Cursor, GoOn, LinkRow, OrphanReport, SupClaim, Window};
 use skep_kernel::Seq;
@@ -74,7 +74,7 @@ pub struct EditionClaim {
 /// One value rather than two fields, because the two are one fact: a document
 /// whose chain has no member has neither, and a document with one has both.
 /// `extent` is that member's birth content (PUB-3.19 as RES-276 reads it;
-/// R2-kickoff D2): the content it was minted with, the leading runs of its
+/// R2-kickoff D2): the content it was minted with, the leading ispans of its
 /// arrangement, which a deposit never grows. It is not the member's arranged
 /// content count — a birth version is the head until a second member exists,
 /// and a head's arrangement takes every declared deposit (PUB-2.66) — so it
@@ -224,7 +224,7 @@ pub enum Response {
     /// where it does not (PUB-2.14); the chain member `publish` appended
     /// (PUB-2.37); the account delegated (delegate); the node admitted
     /// (register_node); the I-address of the first value placed (insert, whose
-    /// values M5 places as one run from there); the first address minted by
+    /// values M5 places as one ispan from there); the first address minted by
     /// an edit that minted any, under either of its names, the values of
     /// every change minted in the request's order from there; the record
     /// (make_link, with or without its `replaces` link); the tuple (emit),
@@ -267,8 +267,8 @@ pub enum Response {
     /// They are M6's [`LineNumbers`], whose relations hold of `numbers` as
     /// that type states them: one answer for each listed position and each
     /// listed line, in request order, `None` in the place of a line that
-    /// names none; the line count; and beside each number the flag that a
-    /// run withheld from the caller lies at or before what it numbers
+    /// names none; the line count; and beside each number the flag that an
+    /// ispan withheld from the caller lies at or before what it numbers
     /// (PUB-6.41).
     LineNumbers { numbers: LineNumbers, as_of: Seq },
     /// origins/docs-containing/findlinks.
@@ -315,18 +315,18 @@ pub enum Response {
     /// RETRIEVEENDSETS pairs.
     Endsets { pairs: Vec<(usize, Endset)>, as_of: Seq },
     /// V→I image.
-    Runs { runs: Vec<Run>, as_of: Seq },
+    Ispans { ispans: Vec<Ispan>, as_of: Seq },
     /// One page of a V→I image, and where the rest begins.
     ///
-    /// It is the answer of an `image` whose region resolves more runs than
-    /// M8's run budget: `runs` the page's, every one whole, and `next` M8's
+    /// It is the answer of an `image` whose region resolves more ispans than
+    /// M8's ispan budget: `ispans` the page's, every one whole, and `next` M8's
     /// [`GoOn`] — the next page's first content ordinal, the arrangement the
     /// page was read from and that arrangement's `arranged_at` — which the
     /// continuation hands back whole. A shape of its own, never
-    /// [`Response::Runs`] with a member beside it: a reader that takes
-    /// `Runs` for the whole image cannot take a page for one. An image that
-    /// fits, and a paged image's last page, answer `Runs`.
-    ImagePage { runs: Vec<Run>, next: GoOn, as_of: Seq },
+    /// [`Response::Ispans`] with a member beside it: a reader that takes
+    /// `Ispans` for the whole image cannot take a page for one. An image that
+    /// fits, and a paged image's last page, answer `Ispans`.
+    ImagePage { ispans: Vec<Ispan>, next: GoOn, as_of: Seq },
     /// discoverable_from.
     Bool { val: bool, as_of: Seq },
     /// readlink (`None` = ⊥), with the link's age.
@@ -370,7 +370,7 @@ pub enum Response {
     /// has a member, absent for one with none; `terms` are the [`ShotTerms`]
     /// of the address named — the count the shot that minted that member
     /// placed, the base its request named, the base extent its copy took,
-    /// the stretches of that base its runs replaced (none for a shot that
+    /// the stretches of that base its ispans replaced (none for a shot that
     /// sent its whole arrangement) and the depth of the member's chain of
     /// bases — answered for a version member the shot minted, and absent
     /// otherwise: for the trunk document itself, and for a member an owned
@@ -510,7 +510,7 @@ pub enum Response {
     /// as the transport's refusal ahead of its lock computes it — the
     /// caller's link-holding homes, those the caller may read, the entries
     /// read per home, the
-    /// re-window's steps, the twin fence's stabs, the runs placed by
+    /// re-window's steps, the twin fence's stabs, the ispans placed by
     /// reference and the bytes the commit
     /// would stage — inside the budgets or past them: an answer, where the
     /// write past a budget is refused `publication_over_budget`; and the
@@ -606,7 +606,7 @@ impl Response {
             | Response::Homes { as_of, .. }
             | Response::Links { as_of, .. }
             | Response::Endsets { as_of, .. }
-            | Response::Runs { as_of, .. }
+            | Response::Ispans { as_of, .. }
             | Response::ImagePage { as_of, .. }
             | Response::Bool { as_of, .. }
             | Response::LinkValue { as_of, .. }
@@ -647,7 +647,7 @@ impl Response {
             | Response::Homes { as_of, .. }
             | Response::Links { as_of, .. }
             | Response::Endsets { as_of, .. }
-            | Response::Runs { as_of, .. }
+            | Response::Ispans { as_of, .. }
             | Response::ImagePage { as_of, .. }
             | Response::Bool { as_of, .. }
             | Response::LinkValue { as_of, .. }
@@ -727,7 +727,7 @@ impl Response {
             | Response::Homes { .. }
             | Response::Links { .. }
             | Response::Endsets { .. }
-            | Response::Runs { .. }
+            | Response::Ispans { .. }
             | Response::ImagePage { .. }
             | Response::Bool { .. }
             | Response::LinkValue { .. }

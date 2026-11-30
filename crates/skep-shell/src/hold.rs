@@ -29,7 +29,7 @@
 //! (§4b.1's `op` row) — the reissue's own `write_busy` and a third
 //! `durability` are the table's hold-class answers (§3c.4; skep #786); and
 //! anything else faced at the act, save a burst's hold-class answer or
-//! refused run, which is held, and a burst the board
+//! refused burst, which is held, and a burst the board
 //! refuses as typed against an older state of its document
 //! (`arrangement_moved`): shifted through the change by the page's anchors
 //! and sent again within the call where the span they bound holds the
@@ -110,12 +110,12 @@
 //! and its kind. A reissue-class answer there is reissued at the next probe;
 //! a line no landing of which is found [`HAND_OVER_DEADLINE`] after its
 //! first failed send, whatever the failure, is handed to the person, a
-//! refused run under `answers_lost` — whose drop, where a dial of it may
+//! refused burst under `answers_lost` — whose drop, where a dial of it may
 //! have landed, reads for its landing first and drops nothing the board is
 //! found to hold, nor anything where the read cannot tell
 //! ([`Holds::resolve`]; skep #866) — and one the board refuses at a resend
 //! under a code the table holds nowhere is handed over at once, a refused
-//! run under the board's token (§3c.4). The anchors a burst carries over
+//! burst under the board's token (§3c.4). The anchors a burst carries over
 //! the bridge (`held::Anchors`) ride with its line and never with its frame:
 //! the frame dialed is the wire's frame, as the attest is stripped at the
 //! hold and composed at every send, and a resend's `id` is set on the copy
@@ -159,7 +159,7 @@
 //! is let go, and enters what its rows name in that memory, saying no event.
 //!
 //! **The state that stays in front** (§4b.2; skep #974). While a document's
-//! first line awaits the person's act — a refused run's or a moved
+//! first line awaits the person's act — a refused burst's or a moved
 //! document's, no send having it out for its dials
 //! ([`PrincipalHold::first_awaiting_act`]) — every `held` event for the
 //! document says that line's state, as a person's act says what stands
@@ -452,7 +452,7 @@ pub enum Verdict {
 /// gave no answer to until a `/health` answers, no line's count runs, a
 /// count already running paused and kept, never reset
 /// (`BoardHold::answering_at`). At the deadline the next read that finds no
-/// landing of the line hands it to the person as a refused run,
+/// landing of the line hands it to the person as a refused burst,
 /// `answers_lost`, naming the last failure and the wall time since its first
 /// failed send, its `sent` kept and the lines behind it waiting with it
 /// (§3c.5); a read that finds its landing keeps it, so the hand-over never
@@ -529,7 +529,7 @@ pub const UNHOLDABLE_WRITES: [&str; 11] =
 ///
 /// §3c.4 says "on a draft under the session" — the kind test is the
 /// shell's; a write on a document that is no draft is the board's refusal,
-/// permanent, and so a refused run. The `op` row's table of the bursts a
+/// permanent, and so a refused burst. The `op` row's table of the bursts a
 /// follower may follow asks it too (`shell/follow.rs`).
 pub(crate) fn is_burst(frame: &Value) -> bool {
     frame["op"].as_str().is_some_and(|op| BURST_KINDS.contains(&op))
@@ -539,7 +539,7 @@ pub(crate) fn is_burst(frame: &Value) -> bool {
 ///
 /// Beside these, the shell's own `head_unreadable` holds a signed write
 /// whose signature could not be made, its own `session_died` a burst whose
-/// dial met the death signal, and a refused run's line carries the
+/// dial met the death signal, and a refused burst's line carries the
 /// board's own token, or the shell's `answers_lost` where it handed the
 /// person a line no landing of which was found at its deadline
 /// ([`HAND_OVER_DEADLINE`]), its verdict beside it. A line the board refused
@@ -548,7 +548,7 @@ pub(crate) fn is_burst(frame: &Value) -> bool {
 /// delete or a rearrange without its span, an anchor lost or at two places,
 /// the span between them cut or refilled, the read refused, or the line's
 /// deadline passed — carries `moved`, and the board's verdict beside it as a
-/// refused run's does; a line the shift moved and sent again keeps the cause
+/// refused burst's does; a line the shift moved and sent again keeps the cause
 /// it had.
 mod cause {
     pub const UNREACHABLE: &str = "unreachable";
@@ -1015,7 +1015,7 @@ enum Decision {
     /// burst is held `unreachable`, the board marked unanswered until the
     /// next probe's verdict; a write the hold never holds faces it.
     Unanswered { sent: bool },
-    /// A refused run: a `permanent` or `reorder` refusal.
+    /// A refused burst: a `permanent` or `reorder` refusal.
     ///
     /// Where the write is a burst, it is held with the board's token for its
     /// cause and its verdict beside it.
@@ -1158,7 +1158,7 @@ struct Elapsed {
 /// (`head_unreadable`), or a hold before any dial (`halted`, `stopped`,
 /// `behind`) — or unless the dial met the death signal (`session_died`),
 /// which is neither (§3c.4). Every other cause is the board's answer:
-/// `poisoned`, `durability`, `moved`, a refused run's token. The token is
+/// `poisoned`, `durability`, `moved`, a refused burst's token. The token is
 /// the cause. It reads a dial's own reason; a held line's reason keeps an
 /// earlier dial's `sent` through a resend that never left. A reason alone
 /// does not tell a second `write_busy`, held `unreachable` with `sent`
@@ -1271,7 +1271,7 @@ fn classify(outcome: DialOutcome<'_>, given: &Reissues) -> Decision {
             // A burst typed against an older state of its document's
             // arrangement (wire.md §Arrangement, the typed state): `permanent`,
             // the same frame never lands, so it is held as a moved document,
-            // never a refused run whose resend meets the same refusal — the
+            // never a refused burst whose resend meets the same refusal — the
             // person places the text against the document as it stands
             // (§3c.5).
             "arrangement_moved" => Decision::Moved,
@@ -1378,7 +1378,7 @@ pub struct DeathHeld {
 /// They are §4b.1's `resolve` row's, as the row's `act` spells them — read
 /// off the call's arguments by [`ResolveAct::named`] alone, so no act
 /// reaches the hold that the row does not spell. The send takes a refused
-/// run's line or a moved document's (P10); the drop takes any line, under
+/// burst's line or a moved document's (P10); the drop takes any line, under
 /// any session, and where a dial of a line it takes may have left this
 /// device, reads for that line's landing first or names the line in its
 /// answer ([`Holds::resolve`]). Neither takes a line a send has out for its
@@ -1388,7 +1388,7 @@ pub enum ResolveAct {
     /// `"drop"`: the line dropped, with the lines after it on its document.
     ///
     /// The lines after it are every later line of its document: a refused
-    /// run's `behind` lines, a moved document's later lines, the lines held
+    /// burst's `behind` lines, a moved document's later lines, the lines held
     /// behind a holding one. Under a session that may write, a line marked
     /// `sent` that is holding or was handed over as `answers_lost`, some dial
     /// of it possibly having left the device, is read for its landing first,
@@ -1426,14 +1426,14 @@ impl ResolveAct {
 pub enum Resolved {
     /// `"drop"`: the line `done … dropped`, with the lines after it.
     ///
-    /// The lines after it on its document — a refused run's `behind` lines,
+    /// The lines after it on its document — a refused burst's `behind` lines,
     /// a moved document's later lines, the lines held behind a holding one —
     /// are dropped with it.
     Dropped {
         /// The lines dropped whose words may stand on the board, in `k` order.
         ///
         /// Each may have landed ([`PrincipalHold::may_have_landed`]), and no
-        /// read of the drop's own ruled its landing out: a refused run's or
+        /// read of the drop's own ruled its landing out: a refused burst's or
         /// a moved document's line marked `sent`, the keyless session's
         /// discard of one, a `sent` line behind the one the drop read
         /// (§3c.4; skep #993). They are dropped all the same, and a landing
@@ -1618,7 +1618,7 @@ impl Burst {
 enum Dialed {
     /// The board's ack.
     Acked(Value),
-    /// A hold-class answer, a refused run, or a moved document's verdict.
+    /// A hold-class answer, a refused burst, or a moved document's verdict.
     ///
     /// It carries the line's reason for a burst, and the refusal the answer
     /// is, which a write the hold never holds faces.
@@ -1652,7 +1652,7 @@ enum Dialed {
 impl Dialed {
     /// Returns a refusal read through the table.
     ///
-    /// It is held for its cause, held as a refused run with the board's
+    /// It is held for its cause, held as a refused burst with the board's
     /// `token` and verdict, held as a moved document with the verdict,
     /// reissued, or faced — each beside the refusal the answer is.
     fn refused(decision: Decision, token: &str, verdict: Value, refusal: Refusal) -> Dialed {
@@ -1690,7 +1690,7 @@ impl Dialed {
     /// gave no answer to is none here: the next probe's verdict settles it
     /// (`Answering::Unanswered`).
     /// The token is the held cause, or the board's in the `code:detail`
-    /// convention, the token a refused run's line carries.
+    /// convention, the token a refused burst's line carries.
     ///
     /// **Precondition.** The dial was made, its attest composed: an attest
     /// that could not be composed answers a board's refusal of a read its
@@ -1837,7 +1837,7 @@ impl HeldState {
 /// It is in the words §4b.1's `resolve` row and §4b.2's `held` event share:
 /// `moved` (a moved document's, whatever refusal stands beside it — a line
 /// the board refused as typed against an older state keeps the verdict),
-/// `refused` (a refused run's), else `holding` — a line held
+/// `refused` (a refused burst's), else `holding` — a line held
 /// `head_unreadable` among them, whose refusal says why it waits, and a line
 /// held `session_died`, whose refusal is the death's and which awaits a
 /// session that may write, each awaiting no act of the person's (P10) save
@@ -1857,7 +1857,7 @@ fn line_state(reason: &Reason) -> HeldState {
 
 /// Returns whether a line held for `reason` waits for the person's act.
 ///
-/// It does for a refused run's, or a moved document's (§3c.4, §3c.5): no
+/// It does for a refused burst's, or a moved document's (§3c.4, §3c.5): no
 /// probe sends it, and `resolve` alone moves it.
 fn awaits_act(reason: &Reason) -> bool {
     matches!(line_state(reason), HeldState::Refused | HeldState::Moved)
@@ -2802,7 +2802,7 @@ impl PrincipalHold {
 
     /// Returns `doc`'s first line's ordinal where it awaits the person's act.
     ///
-    /// It is a refused run's line or a moved document's ([`awaits_act`]) that
+    /// It is a refused burst's line or a moved document's ([`awaits_act`]) that
     /// no send has out for its dials ([`PrincipalHold::dialing`]): a first
     /// dial's shift enters its line `moved`, tells no one of it while its call
     /// settles it, and no act of the person's takes it meanwhile
@@ -4244,7 +4244,7 @@ impl Holds {
     /// to stand since; any other frame — a write the hold
     /// never holds, or a read — is attested where an attest is owed, dialed
     /// and reissued within the call, its ack noted for the base, and every
-    /// other answer faced as the refusal it is: a refused run, a lost
+    /// other answer faced as the refusal it is: a refused burst, a lost
     /// answer, a second `write_busy` and a third `durability` among them
     /// (§3c.4: "a non-burst write that fails … is faced at its act"), save
     /// the death signal, answered [`AtDeath::NotABurst`] for the caller to
@@ -4324,7 +4324,7 @@ impl Holds {
     /// verdict, since until it comes the board may answer still (§4b.2's
     /// `held`: never `unreachable` while the board answers); else dialed within
     /// the call ([`Holds::dial_within_call`]): an ack carried and its `at`
-    /// noted; a hold-class answer or a refused run held and answered `held` — a
+    /// noted; a hold-class answer or a refused burst held and answered `held` — a
     /// second `write_busy` and a third `durability` among them (§3c.4's
     /// riders), the line's clock started where the dial was a failed send
     /// ([`held_failure`]); a dial the board gave no answer to held
@@ -4366,7 +4366,7 @@ impl Holds {
     ///
     /// **A burst held behind an act owed** (skep #974). Where the burst is
     /// held behind a line of its document that awaits the person's act — a
-    /// refused run's, or a moved document's — the `held` event says that
+    /// refused burst's, or a moved document's — the `held` event says that
     /// line's state, kept in front, its count counting the burst, while the
     /// `held` answer names the burst's own cause ([`Holds::say_entered`],
     /// [`Holds::say_after_shift`]). Where the document stands moved and no
@@ -4523,7 +4523,7 @@ impl Holds {
     /// it again, as far as the line's deadline lets it — the line born here
     /// with its clock started by `failed`, the first dial's failed send, the
     /// board's first refusal, and every failed send of a shifted dial noted
-    /// on it ([`HAND_OVER_DEADLINE`]); a hold-class answer or a refused run — a
+    /// on it ([`HAND_OVER_DEADLINE`]); a hold-class answer or a refused burst — a
     /// second `write_busy` among them — re-marks it, `sent` kept, and answers
     /// `held` under that cause; an answer a first dial faces drops the line,
     /// entered for the shift alone, and faces it; the death signal — at the
@@ -4554,7 +4554,7 @@ impl Holds {
     /// reclaimed names them `unknowable` ([`Hand::UNKNOWABLE`]), read again
     /// never (skep #989). Where a line ahead of this one on its document
     /// awaits the person's act, each face these ends tell — at the death, at
-    /// the board's silence, at a hold or a refused run, at the moved hold —
+    /// the board's silence, at a hold or a refused burst, at the moved hold —
     /// says that line's state instead, the moved hold owing the walk no hands
     /// ([`Holds::say_after_shift`]; skep #974, #1002).
     fn shift_at_first_dial(&self, session: &SessionEntry, burst: Burst, reason: Reason, refusal: Refusal, failed: Option<String>, base: u64) -> OpAnswer {
@@ -4876,7 +4876,7 @@ impl Holds {
     /// The line is born here, by every path: where `failed` names the failed
     /// send its dial was ([`held_failure`]) — the person's own first dial's,
     /// a lost answer, a `poisoned` or `durability` hold, a second
-    /// `write_busy`, a refused run or a move, shifted or not — its clock
+    /// `write_busy`, a refused burst or a move, shifted or not — its clock
     /// starts now ([`HAND_OVER_DEADLINE`]), and a hold before any dial, one
     /// no dial left by, or one at the death signal starts none.
     /// Nothing is said on the bus: the caller emits the `held` event, or none
@@ -5356,7 +5356,7 @@ impl Holds {
     /// that reads first, whose read is made outside it, and the read of the
     /// hands a drop's `held` event owes, made once the act is done (below).
     /// [`ResolveAct::Drop`] marks the line and every line held after it on
-    /// that document — a refused run's `behind` lines, a moved document's
+    /// that document — a refused burst's `behind` lines, a moved document's
     /// later lines, the lines held behind a holding one — `done … dropped`;
     /// [`ResolveAct::Send`] re-marks the
     /// document's waiting lines `behind`, each keeping its `sent`, its clock
@@ -5405,8 +5405,8 @@ impl Holds {
     /// typing the person takes back while it is held, or a write held for a
     /// head record the board may never repair, which would otherwise stand,
     /// and fill the queue, for good. It drops the line and every later line
-    /// of its document, as a refused run's drop does, though `client.md`'s
-    /// `resolve` row names that reach for a refused run and a moved document
+    /// of its document, as a refused burst's drop does, though `client.md`'s
+    /// `resolve` row names that reach for a refused burst and a moved document
     /// alone (a word owed to it): a later burst on the document was composed
     /// against the page's text with the dropped burst in it, and the board
     /// cannot see that — its typed state never moved for a burst that never
@@ -5462,14 +5462,14 @@ impl Holds {
     /// by its typed state; a holding one is sent by the probe as every
     /// holding line is, and its drop answers again once that send keeps the
     /// line or holds it moved, a moved line's drop reading nothing. A drop of
-    /// a line never sent, a refused run's or a moved document's other drops,
+    /// a line never sent, a refused burst's or a moved document's other drops,
     /// and the keyless session's discard, whose rows are never its own, make
     /// no read.
     ///
     /// **The lines a drop names** (§3c.4; skep #993). Every drop answers the
     /// lines it took that may have landed ([`PrincipalHold::may_have_landed`])
     /// and that no read of its own ruled out, in `k` order
-    /// ([`Resolved::Dropped`]): a refused run's or a moved document's line
+    /// ([`Resolved::Dropped`]): a refused burst's or a moved document's line
     /// marked `sent` — a resend whose read could not decide its landing, then
     /// refused — the keyless session's discard of a `sent` line, and a `sent`
     /// line behind the one a drop that read first found unlanded. The lines
@@ -5670,7 +5670,7 @@ impl Holds {
 
     /// Drops the line `from` and every line after it on that document.
     ///
-    /// The `"drop"` marks them — a refused run's `behind` lines, a moved
+    /// The `"drop"` marks them — a refused burst's `behind` lines, a moved
     /// document's later lines — `done … dropped`, as one run, its `done`s one
     /// copy with one sync however many lines it drops ([`Holds::done_lines`];
     /// skep #861), the file compacting where the queue empties. It answers
@@ -5731,7 +5731,7 @@ impl Holds {
     /// `send` (§4b.1), the verdict it stands on and the hands the session's
     /// memory holds for that verdict, named `again` where they were so
     /// (skep #989), never those an earlier move's face named (skep #973), a
-    /// refused run's face its first line's cause, the board's token, as the
+    /// refused burst's face its first line's cause, the board's token, as the
     /// refused face is first said (skep #974), and names `landed`, the line
     /// the act kept, where it kept one (skep #968). `emit_said` touches the
     /// bus alone, so it is safe under the board's lock.
@@ -6057,7 +6057,7 @@ impl Holds {
             },
             Err(Halt::Refused(r)) => {
                 let decision = classify(DialOutcome::Rejected { code: &r.code, disposition: r.body["disposition"].as_str().unwrap_or("") }, given);
-                // A refused run's line keeps the verdict, and the refusal the
+                // A refused burst's line keeps the verdict, and the refusal the
                 // body it was read from: two owners, one copy.
                 let (token, verdict) = (r.token(), r.body.clone());
                 Dialed::refused(decision, &token, verdict, Refusal::Board(r))
@@ -6072,7 +6072,7 @@ impl Holds {
 
     /// Re-marks one line of `principal`'s in place, its ordinal kept.
     ///
-    /// It serves a hold that recurs, a refused run, a moved re-facing and the
+    /// It serves a hold that recurs, a refused burst, a moved re-facing and the
     /// mark a resend writes before its dial; the queue takes the reason
     /// whatever the disk did. A copy the device refuses is owed, and the wait
     /// it begins is said at its edges ([`Holds::note_waiting`]); a copy the
@@ -6509,7 +6509,7 @@ fn store_halted(why: HaltWhy) -> Refusal {
 /// It is `resolve`'s check of the line (P10). No act takes a line a send has
 /// out for its dials ([`PrincipalHold::dialing`]; skep #983): its answer
 /// acts on the line. Else the drop takes every line, under any session —
-/// a refused run's, a moved document's, and a holding one, the person's
+/// a refused burst's, a moved document's, and a holding one, the person's
 /// discard of words the board may never have had (skep #726, #896, #983) —
 /// and the send a line awaiting the person's act alone.
 ///
@@ -6535,7 +6535,7 @@ fn resolvable(ph: &PrincipalHold, k: u64, act: ResolveAct) -> Result<HeldLine, R
 /// It does for the drop, under a session that may write, of a line that may
 /// have landed ([`PrincipalHold::may_have_landed`]) and is holding or was
 /// handed over as `answers_lost`: the board may hold its words (§3c.4,
-/// §3c.5; skep #866, #983). A refused run's or a moved document's other
+/// §3c.5; skep #866, #983). A refused burst's or a moved document's other
 /// drops are the face's own discard, at once; the keyless session's rows are
 /// never its own, so no read of its finds the line's landing, and its discard
 /// reads for none. Each of those names the lines it takes that may have
@@ -6642,7 +6642,7 @@ fn unrenumbered_cause(principal: u64, dir: &HeldDir, refused: &RenumberRefused) 
 /// Returns one held line as `held(session)` lists it (§4b.1).
 ///
 /// It holds the line's members save `id`, `anchors` beside a line whose
-/// burst carried them, `refusal` beside a refused run's or a moved line's,
+/// burst carried them, `refusal` beside a refused burst's or a moved line's,
 /// `sendable` beside a moved document's first moved line, where the shell
 /// knows what a `send` would do ([`PrincipalHold::sendable_of`]), the `hands`
 /// of `face` — its document's moved face — and `again` where they are named

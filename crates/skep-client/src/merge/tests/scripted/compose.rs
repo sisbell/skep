@@ -8,7 +8,7 @@
 //! addressed below it, a named base checked beside the recorded ones, a
 //! line the board cannot serve; a fork merged from the source the board
 //! serves, its own text a window, a staged fork over its recorded base, a
-//! fork's anchor; an image in parts rejoined, a sub-run value read mapped
+//! fork's anchor; an image in parts rejoined, a sub-ispan value read mapped
 //! to the side's V-ordinals, origins bare documents; a draft side read at
 //! a position, retrying `history_busy`, the record naming the position,
 //! its base read off the board, a draft staged from a daughter composing
@@ -99,10 +99,10 @@ fn compose_reads_in_the_records_order_and_writes_nothing() {
         [format!("{D}.2"), format!("{D}.1"), format!("{D}.1.1")],
         "the head, the base, the daughter"
     );
-    assert_eq!(m_runs(&merged), vec![run(D, 1, 4), run(D, 12, 4), run(D, 5, 3)], "the big cat");
-    assert_eq!(merged.composed.counts, RunCounts { a: 3, b: 1, m: 3 });
+    assert_eq!(m_ispans(&merged), vec![ispan(D, 1, 4), ispan(D, 12, 4), ispan(D, 5, 3)], "the big cat");
+    assert_eq!(merged.composed.counts, IspanCounts { a: 3, b: 1, m: 3 });
     assert_eq!(merged.families, vec![Family::Own, Family::Own, Family::Own]);
-    assert_eq!((merged.cap, merged.head_extent), (SHOT_RUN_CAP, 15));
+    assert_eq!((merged.cap, merged.head_extent), (SHOT_ISPAN_CAP, 15));
     assert_eq!(
         merged.key,
         RecordKey::new(
@@ -166,29 +166,29 @@ fn a_foreign_side_or_a_side_without_a_served_base_refuses_before_any_image() {
     // and one the merger may not read.
     let (unminted, of_z, hidden) = ("1.0.2.0.65", "1.0.2.0.66", "1.0.2.0.68");
     w.text(Z, 1, "hello");
-    w.doc(Z, true, ACCOUNT, vec![run(Z, 1, 5)]);
-    w.member(&format!("{Z}.1"), vec![run(Z, 1, 5)], None);
+    w.doc(Z, true, ACCOUNT, vec![ispan(Z, 1, 5)]);
+    w.member(&format!("{Z}.1"), vec![ispan(Z, 1, 5)], None);
     w.doc(unminted, false, "1.0.2", Vec::new());
-    w.fork(of_z, "1.0.2", &format!("{Z}.1"), vec![run(Z, 1, 5)]);
-    w.fork(hidden, "1.0.2", &format!("{D}.1"), vec![run(D, 1, 7)]);
+    w.fork(of_z, "1.0.2", &format!("{Z}.1"), vec![ispan(Z, 1, 5)]);
+    w.fork(hidden, "1.0.2", &format!("{D}.1"), vec![ispan(D, 1, 7)]);
     w.withheld.insert(hidden.to_string());
     // Three drafts of the merger's account: `S` staged from the base
     // `D.1` with "!!!" typed at its end; one never staged, so the board
     // records no base; one staged from `Z`'s member.
     let (unstaged, of_z_draft) = ("1.0.1.0.67", "1.0.1.0.68");
     w.text(S, 1, "!!!");
-    w.doc(S, false, ACCOUNT, vec![run(D, 1, 11), run(S, 1, 3)]);
+    w.doc(S, false, ACCOUNT, vec![ispan(D, 1, 11), ispan(S, 1, 3)]);
     w.staged(S, &format!("{D}.1"), 11);
-    w.doc(unstaged, false, ACCOUNT, vec![run(D, 1, 11)]);
-    w.doc(of_z_draft, false, ACCOUNT, vec![run(Z, 1, 5)]);
+    w.doc(unstaged, false, ACCOUNT, vec![ispan(D, 1, 11)]);
+    w.doc(of_z_draft, false, ACCOUNT, vec![ispan(Z, 1, 5)]);
     w.staged(of_z_draft, &format!("{Z}.1"), 5);
     // A second draft of the merger's staged from `D.1`, " sat" removed,
     // and the agent space's fork of `D.1` that did the same: a
     // sub-account's document, another account's.
     let (second, agents) = ("1.0.1.0.69", "1.0.1.1.0.70");
-    w.doc(second, false, ACCOUNT, vec![run(D, 1, 7)]);
+    w.doc(second, false, ACCOUNT, vec![ispan(D, 1, 7)]);
     w.staged(second, &format!("{D}.1"), 11);
-    w.fork(agents, "1.0.1.1", &format!("{D}.1"), vec![run(D, 1, 7)]);
+    w.fork(agents, "1.0.1.1", &format!("{D}.1"), vec![ispan(D, 1, 7)]);
     let (dialer, board, _) = open(w);
     let with =
         |sides: Vec<Side>, base: Option<Address>| Inputs { sides, base, ..race_inputs() };
@@ -244,7 +244,7 @@ fn a_foreign_side_or_a_side_without_a_served_base_refuses_before_any_image() {
     let merged =
         compose(&board, Some(&token()), &with(vec![draft(S)], None)).expect("composed");
     assert_eq!(merged.key.base, a(&format!("{D}.1")), "the base the board records for the draft");
-    assert_eq!(m_runs(&merged), vec![run(D, 1, 4), run(D, 12, 4), run(D, 5, 7), run(S, 1, 3)]);
+    assert_eq!(m_ispans(&merged), vec![ispan(D, 1, 4), ispan(D, 12, 4), ispan(D, 5, 7), ispan(S, 1, 3)]);
     assert_eq!(
         dialer.frames("doc_metadata")[1]["doc"],
         S,
@@ -278,7 +278,7 @@ fn a_foreign_side_or_a_side_without_a_served_base_refuses_before_any_image() {
     }
     let theirs = compose(&board, Some(&token()), &with(vec![fork(agents)], None))
         .expect("a sub-account's fork composes");
-    assert_eq!(m_runs(&theirs), vec![run(D, 1, 4), run(D, 12, 4), run(D, 5, 3)], "the big cat");
+    assert_eq!(m_ispans(&theirs), vec![ispan(D, 1, 4), ispan(D, 12, 4), ispan(D, 5, 3)], "the big cat");
     assert_eq!(theirs.key.base, a(&format!("{D}.1")), "the fork's served source");
     let said = Refusal::ForkOfOwner { fork: a(S) }.to_string();
     assert!(said.contains("not another account's fork") && said.contains("as the draft side"), "{said}");
@@ -362,8 +362,8 @@ fn a_version_begun_before_version_1_composes_over_the_documents_own_arrangement(
         "the base the board recorded"
     );
     assert_eq!(
-        m_runs(&merged),
-        vec![run(D, 1, 13), run(D, 20, 7)],
+        m_ispans(&merged),
+        vec![ispan(D, 1, 13), ispan(D, 20, 7)],
         "the fox jumps, then the cat: both kept"
     );
     assert_eq!(
@@ -371,7 +371,7 @@ fn a_version_begun_before_version_1_composes_over_the_documents_own_arrangement(
         vec![(GapKind::Order, false)],
         "both texts at the one spot"
     );
-    assert_eq!(merged.composed.counts, RunCounts { a: 1, b: 1, m: 2 });
+    assert_eq!(merged.composed.counts, IspanCounts { a: 1, b: 1, m: 2 });
 }
 
 /// THE DOCUMENT'S OWN TEXT LEADS a window onto a document addressed
@@ -392,8 +392,8 @@ fn the_documents_own_text_comes_before_a_window_addressed_below_it_over_any_base
     let unsettled = vec![(GapKind::Order, false, Placement::Order(vec![SideIx(0), SideIx(1)]))];
     let mut w = World::begun_before_version_1();
     w.text(DOC1, 1, "an owl");
-    w.doc(DOC1, true, ACCOUNT, vec![run(DOC1, 1, 6)]);
-    w.member(&format!("{D}.1.2"), vec![run(DOC1, 1, 6)], Some(0));
+    w.doc(DOC1, true, ACCOUNT, vec![ispan(DOC1, 1, 6)]);
+    w.member(&format!("{D}.1.2"), vec![ispan(DOC1, 1, 6)], Some(0));
     w.bare_based(&format!("{D}.1.2"));
     let (_dialer, board, _) = open(w);
     let merged =
@@ -401,8 +401,8 @@ fn the_documents_own_text_comes_before_a_window_addressed_below_it_over_any_base
             .expect("composed");
     assert_eq!(merged.key.base, a(D), "the document's own arrangement, empty");
     assert_eq!(
-        m_runs(&merged),
-        vec![run(D, 1, 13), run(DOC1, 1, 6)],
+        m_ispans(&merged),
+        vec![ispan(D, 1, 13), ispan(DOC1, 1, 6)],
         "the fox jumps, then an owl"
     );
     assert_eq!(merged.families, vec![Family::Own, Family::Window]);
@@ -411,20 +411,20 @@ fn the_documents_own_text_comes_before_a_window_addressed_below_it_over_any_base
     w.text(Z, 1, "hello");
     w.text(D, 1, " jumps");
     w.text(DOC1, 1, "an owl");
-    w.doc(Z, true, ACCOUNT, vec![run(Z, 1, 5)]);
-    w.doc(DOC1, true, ACCOUNT, vec![run(DOC1, 1, 6)]);
-    let head = vec![run(Z, 1, 5), run(D, 1, 6)];
+    w.doc(Z, true, ACCOUNT, vec![ispan(Z, 1, 5)]);
+    w.doc(DOC1, true, ACCOUNT, vec![ispan(DOC1, 1, 6)]);
+    let head = vec![ispan(Z, 1, 5), ispan(D, 1, 6)];
     w.doc(D, true, ACCOUNT, head.clone());
-    w.member(&format!("{D}.1"), vec![run(Z, 1, 5)], None);
+    w.member(&format!("{D}.1"), vec![ispan(Z, 1, 5)], None);
     w.member(&format!("{D}.2"), head, Some(5));
-    w.member(&format!("{D}.1.1"), vec![run(Z, 1, 5), run(DOC1, 1, 6)], Some(5));
+    w.member(&format!("{D}.1.1"), vec![ispan(Z, 1, 5), ispan(DOC1, 1, 6)], Some(5));
     w.trunk_head.insert(D.to_string(), format!("{D}.2"));
     let (_dialer, board, _) = open(w);
     let merged = compose(&board, Some(&token()), &race_inputs()).expect("composed");
     assert_eq!(merged.key.base, a(&format!("{D}.1")), "a member holding none of `D`'s text");
     assert_eq!(
-        m_runs(&merged),
-        vec![run(Z, 1, 5), run(D, 1, 6), run(DOC1, 1, 6)],
+        m_ispans(&merged),
+        vec![ispan(Z, 1, 5), ispan(D, 1, 6), ispan(DOC1, 1, 6)],
         "hello jumps, then an owl"
     );
     assert_eq!(order(&merged), unsettled, "both additions after the window");
@@ -448,13 +448,13 @@ fn every_side_whose_line_ends_at_the_document_composes_over_it() {
     w.text(D, 40, " now");
     w.text(staged_bare, 1, "the owl");
     w.text(fork_of_bare, 1, "a lynx");
-    w.member(&format!("{D}.1.1.1"), vec![run(D, 20, 7), run(D, 40, 4)], Some(7));
-    w.doc(published_from, false, ACCOUNT, vec![run(D, 20, 7)]);
+    w.member(&format!("{D}.1.1.1"), vec![ispan(D, 20, 7), ispan(D, 40, 4)], Some(7));
+    w.doc(published_from, false, ACCOUNT, vec![ispan(D, 20, 7)]);
     w.staged(published_from, &format!("{D}.1.1"), 7);
-    w.doc(staged_bare, false, ACCOUNT, vec![run(staged_bare, 1, 7)]);
+    w.doc(staged_bare, false, ACCOUNT, vec![ispan(staged_bare, 1, 7)]);
     w.staged(staged_bare, D, 0);
-    w.fork(fork_of_daughter, "1.0.2", &format!("{D}.1.1"), vec![run(D, 20, 7)]);
-    w.fork(fork_of_bare, "1.0.2", D, vec![run(fork_of_bare, 1, 6)]);
+    w.fork(fork_of_daughter, "1.0.2", &format!("{D}.1.1"), vec![ispan(D, 20, 7)]);
+    w.fork(fork_of_bare, "1.0.2", D, vec![ispan(fork_of_bare, 1, 6)]);
     let (dialer, board, _) = open(w);
     let sides = [
         Side::Member(a(&format!("{D}.1.1.1"))),
@@ -519,8 +519,8 @@ fn every_side_whose_line_ends_at_the_document_composes_over_it() {
             .expect("composed");
     assert_eq!(ordinary.key.base, a(&format!("{D}.2")), "recorded against its address parent");
     assert_eq!(
-        m_runs(&ordinary),
-        vec![run(D, 1, 7), run(D, 30, 5)],
+        m_ispans(&ordinary),
+        vec![ispan(D, 1, 7), ispan(D, 30, 5)],
         "the fox runs: the daughter's removal of \" jumps\" stands"
     );
 }
@@ -542,10 +542,10 @@ fn a_documents_own_arrangement_is_read_with_own_where_its_count_is_above_0() {
     let mut w = World::new();
     w.text(D, 1, "abcz");
     w.text(D, 5, "w");
-    w.doc(D, true, ACCOUNT, vec![run(D, 1, 3)]);
-    w.pre_chain.insert(D.to_string(), vec![run(D, 1, 4)]);
-    w.member(&format!("{D}.1"), vec![run(D, 1, 3)], None);
-    w.member(&format!("{D}.1.1"), vec![run(D, 1, 3), run(D, 5, 1), run(D, 4, 1)], Some(4));
+    w.doc(D, true, ACCOUNT, vec![ispan(D, 1, 3)]);
+    w.pre_chain.insert(D.to_string(), vec![ispan(D, 1, 4)]);
+    w.member(&format!("{D}.1"), vec![ispan(D, 1, 3)], None);
+    w.member(&format!("{D}.1.1"), vec![ispan(D, 1, 3), ispan(D, 5, 1), ispan(D, 4, 1)], Some(4));
     w.bare_based(&format!("{D}.1.1"));
     w.trunk_head.insert(D.to_string(), format!("{D}.1"));
     let (dialer, board, signer) = open(w);
@@ -566,7 +566,7 @@ fn a_documents_own_arrangement_is_read_with_own_where_its_count_is_above_0() {
         dialer.ops()
     );
     assert_eq!(merged.key.base, a(D));
-    assert_eq!(m_runs(&merged), vec![run(D, 1, 3), run(D, 5, 1)], "abcw");
+    assert_eq!(m_ispans(&merged), vec![ispan(D, 1, 3), ispan(D, 5, 1)], "abcw");
     assert_eq!(
         merged.composed.gaps.iter().map(|g| (g.kind, g.settled)).collect::<Vec<_>>(),
         vec![(GapKind::Anchor, true)],
@@ -601,9 +601,9 @@ fn a_documents_own_arrangement_is_read_with_own_where_its_count_is_above_0() {
 fn a_line_the_board_cannot_serve_refuses_before_any_image() {
     let mut w = World::begun_before_version_1();
     w.text(D, 40, " now");
-    w.member(&format!("{D}.1.1.1"), vec![run(D, 20, 7), run(D, 40, 4)], Some(7));
+    w.member(&format!("{D}.1.1.1"), vec![ispan(D, 20, 7), ispan(D, 40, 4)], Some(7));
     w.text(S, 1, "the owl");
-    w.doc(S, false, ACCOUNT, vec![run(S, 1, 7)]);
+    w.doc(S, false, ACCOUNT, vec![ispan(S, 1, 7)]);
     w.staged(S, D, 0);
     w.no_own_count = true;
     let (dialer, board, _) = open(w);
@@ -750,7 +750,7 @@ fn more_sides_than_one_byte_numbers_refuse_before_any_read() {
 #[test]
 fn case_j_a_fork_of_a_published_version_merges_from_the_source_the_board_serves() {
     let mut w = World::race();
-    w.fork(F, "1.0.2", &format!("{D}.1"), vec![run(D, 1, 7)]);
+    w.fork(F, "1.0.2", &format!("{D}.1"), vec![ispan(D, 1, 7)]);
     let (dialer, board, signer) = open(w);
     let inputs = Inputs { sides: vec![Side::Fork(a(F))], ..race_inputs() };
     let merged = compose(&board, Some(&token()), &inputs).expect("composed");
@@ -790,8 +790,8 @@ fn case_j_a_fork_of_a_published_version_merges_from_the_source_the_board_serves(
         [format!("{D}.2"), format!("{D}.1"), F.to_string()],
         "the head, the base the source names, the fork"
     );
-    assert_eq!(m_runs(&merged), vec![run(D, 1, 4), run(D, 12, 4), run(D, 5, 3)], "the big cat");
-    assert_eq!(merged.composed.counts, RunCounts { a: 3, b: 1, m: 3 });
+    assert_eq!(m_ispans(&merged), vec![ispan(D, 1, 4), ispan(D, 12, 4), ispan(D, 5, 3)], "the big cat");
+    assert_eq!(merged.composed.counts, IspanCounts { a: 3, b: 1, m: 3 });
     assert!(merged.composed.gaps.is_empty(), "{:?}", merged.composed.gaps);
     assert_eq!(merged.families, vec![Family::Own, Family::Own, Family::Own]);
     assert_eq!(merged.key.base, a(&format!("{D}.1")), "the base is the fork's source");
@@ -802,14 +802,14 @@ fn case_j_a_fork_of_a_published_version_merges_from_the_source_the_board_serves(
     );
     assert_eq!(merged.record.base, a(&format!("{D}.1")));
     assert_eq!(dialer.world().rows.len(), 4, "nothing written");
-    // LANDED as the shot: the fork's runs are all the document's own, so
+    // LANDED as the shot: the fork's ispans are all the document's own, so
     // nothing is windowed, and the member is the trunk's next.
     let session = sign_in(&board, &signer);
     let landed = land(&board, &merged, shot(&session, &signer)).expect("landed");
     let Landed::Member { address, record: link, .. } = &landed else { panic!("{landed:?}") };
     assert_eq!(address.to_string(), format!("{D}.3"));
     let member = dialer.world().docs.get(&format!("{D}.3")).unwrap().clone();
-    assert_eq!(member.runs, vec![run(D, 1, 4), run(D, 12, 4), run(D, 5, 3)]);
+    assert_eq!(member.ispans, vec![ispan(D, 1, 4), ispan(D, 12, 4), ispan(D, 5, 3)]);
     // The record names the fork's base — the served source — and
     // `verify` re-reads it off the board and recomputes M.
     let record = current(&board, Some(&token()), &a(K), &merged.key)
@@ -822,7 +822,7 @@ fn case_j_a_fork_of_a_published_version_merges_from_the_source_the_board_serves(
 
 /// Case (j) with the fork's OWN text: the fork typed "fat " where the
 /// head typed "big ", both at `D·4|D·5` — an `order` gap, unsettled, as
-/// between two members (§9 (b)) — and the fork's fresh run is a WINDOW
+/// between two members (§9 (b)) — and the fork's fresh ispan is a WINDOW
 /// onto the fork in M: the owner's shot keeps it by reference, and
 /// `show_origin` names the forker for those bytes.
 #[test]
@@ -830,13 +830,13 @@ fn a_forks_own_text_is_a_window_in_the_merge() {
     let mut w = World::race();
     let f2 = "1.0.2.0.70";
     w.text(f2, 1, "fat ");
-    w.fork(f2, "1.0.2", &format!("{D}.1"), vec![run(D, 1, 4), run(f2, 1, 4), run(D, 5, 7)]);
+    w.fork(f2, "1.0.2", &format!("{D}.1"), vec![ispan(D, 1, 4), ispan(f2, 1, 4), ispan(D, 5, 7)]);
     let (_dialer, board, _) = open(w);
     let inputs = Inputs { sides: vec![Side::Fork(a(f2))], ..race_inputs() };
     let merged = compose(&board, Some(&token()), &inputs).expect("composed");
     assert_eq!(
-        m_runs(&merged),
-        vec![run(D, 1, 4), run(D, 12, 4), run(f2, 1, 4), run(D, 5, 7)],
+        m_ispans(&merged),
+        vec![ispan(D, 1, 4), ispan(D, 12, 4), ispan(f2, 1, 4), ispan(D, 5, 7)],
         "the big fat cat sat"
     );
     assert_eq!(
@@ -868,18 +868,18 @@ fn a_staged_fork_composes_over_the_base_the_board_records_never_its_source() {
     let (v1, v2, v3) = (format!("{D}.1"), format!("{D}.2"), format!("{D}.3"));
     let mut w = World::race();
     w.text(y, 1, "!!!");
-    w.doc(y, false, "1.0.2", vec![run(D, 1, 11), run(y, 1, 3)]);
+    w.doc(y, false, "1.0.2", vec![ispan(D, 1, 11), ispan(y, 1, 3)]);
     w.staged(y, &v1, 11);
     // The landing into `Y` once `D.2` stood: its words M, its base moved
     // to the head at the landing's commit, its source kept.
     let landed = w.commit("set_arrangement", vec![y.to_string()]);
-    let theirs = vec![run(D, 1, 4), run(D, 12, 4), run(D, 5, 7), run(y, 1, 3)];
+    let theirs = vec![ispan(D, 1, 4), ispan(D, 12, 4), ispan(D, 5, 7), ispan(y, 1, 3)];
     let fork = w.docs.get_mut(y).unwrap();
-    fork.runs = theirs.clone();
+    fork.ispans = theirs.clone();
     fork.history.insert(landed, theirs);
     fork.staged.insert(landed, (v2.clone(), 15));
     // The head `D.3`, "big " dropped.
-    w.member(&v3, vec![run(D, 1, 11)], Some(15));
+    w.member(&v3, vec![ispan(D, 1, 11)], Some(15));
     w.trunk_head.insert(D.to_string(), v3.clone());
     let (dialer, board, signer) = open(w);
     let Answer::Document(meta) =
@@ -912,8 +912,8 @@ fn a_staged_fork_composes_over_the_base_the_board_records_never_its_source() {
     );
     assert_eq!(merged.record.base, a(&v2));
     assert_eq!(
-        m_runs(&merged),
-        vec![run(D, 1, 11), run(y, 1, 3)],
+        m_ispans(&merged),
+        vec![ispan(D, 1, 11), ispan(y, 1, 3)],
         "the cat sat!!!: the head's removal stands"
     );
     assert_eq!(
@@ -952,32 +952,32 @@ fn a_forks_anchor_is_its_recorded_base_else_its_source_each_in_the_documents_cha
     let (x1, x2, minted) = ("1.0.2.0.72", "1.0.2.0.73", "1.0.2.0.74");
     let (published, edition, of_z) = ("1.0.2.0.75", "1.0.2.0.76", "1.0.2.0.77");
     let mut w = World::race();
-    w.doc(x1, false, "1.0.2", vec![run(D, 1, 7)]);
+    w.doc(x1, false, "1.0.2", vec![ispan(D, 1, 7)]);
     w.staged(x1, &v1, 11);
-    w.doc(x2, false, "1.0.2", vec![run(D, 1, 7)]);
+    w.doc(x2, false, "1.0.2", vec![ispan(D, 1, 7)]);
     w.staged(x2, &v1, 11);
     w.docs.get_mut(x2).unwrap().source = Some(x1.to_string());
-    w.fork(minted, "1.0.2", &v1, vec![run(D, 1, 7)]);
+    w.fork(minted, "1.0.2", &v1, vec![ispan(D, 1, 7)]);
     // Staged from `D.1`, then published as an edition of its own, its
     // base moved at the shot to the edition's first member.
-    w.doc(published, false, "1.0.2", vec![run(D, 1, 7)]);
+    w.doc(published, false, "1.0.2", vec![ispan(D, 1, 7)]);
     w.staged(published, &v1, 11);
-    w.doc(edition, true, "1.0.2", vec![run(D, 1, 7)]);
-    w.member(&format!("{edition}.1"), vec![run(D, 1, 7)], None);
+    w.doc(edition, true, "1.0.2", vec![ispan(D, 1, 7)]);
+    w.member(&format!("{edition}.1"), vec![ispan(D, 1, 7)], None);
     let shot = w.position;
     w.docs.get_mut(published).unwrap().staged.insert(shot, (format!("{edition}.1"), 7));
     w.text(Z, 1, "hello");
-    w.doc(Z, true, ACCOUNT, vec![run(Z, 1, 5)]);
-    w.member(&format!("{Z}.1"), vec![run(Z, 1, 5)], None);
-    w.doc(of_z, false, "1.0.2", vec![run(Z, 1, 5)]);
+    w.doc(Z, true, ACCOUNT, vec![ispan(Z, 1, 5)]);
+    w.member(&format!("{Z}.1"), vec![ispan(Z, 1, 5)], None);
+    w.doc(of_z, false, "1.0.2", vec![ispan(Z, 1, 5)]);
     w.staged(of_z, &format!("{Z}.1"), 5);
     let (dialer, board, _) = open(w);
     let fork = |text: &str| Side::Fork(a(text));
-    let the_big_cat = vec![run(D, 1, 4), run(D, 12, 4), run(D, 5, 3)];
+    let the_big_cat = vec![ispan(D, 1, 4), ispan(D, 12, 4), ispan(D, 5, 3)];
     let merged = compose(&board, Some(&token()), &with_side(fork(x2)))
         .expect("the alternative composes");
     assert_eq!(merged.key.base, a(&v1), "the base the alternative inherited");
-    assert_eq!(m_runs(&merged), the_big_cat);
+    assert_eq!(m_ispans(&merged), the_big_cat);
     let metadata: Vec<String> = dialer
         .frames("doc_metadata")
         .iter()
@@ -992,7 +992,7 @@ fn a_forks_anchor_is_its_recorded_base_else_its_source_each_in_the_documents_cha
     let merged = compose(&board, Some(&token()), &with_side(fork(minted)))
         .expect("the version's fork composes");
     assert_eq!(merged.key.base, a(&v1), "a fork with no recorded base stands on its source");
-    assert_eq!(m_runs(&merged), the_big_cat);
+    assert_eq!(m_ispans(&merged), the_big_cat);
     for refused in [published, of_z] {
         dialer.clear();
         assert_eq!(
@@ -1008,13 +1008,13 @@ fn a_forks_anchor_is_its_recorded_base_else_its_source_each_in_the_documents_cha
     }
 }
 
-/// **`image` in pages.** A head of three runs on a board whose page is two is
+/// **`image` in pages.** A head of three ispans on a board whose page is two is
 /// answered its first two and where the rest begins, and read on from
 /// there with the go-on sent back whole — two frames, each answered, the
-/// second the rest of the span from the reach of the page's last run, no
-/// run cut and none joined — so `counts.a` is 3 and M is the same list.
+/// second the rest of the span from the reach of the page's last ispan, no
+/// ispan cut and none joined — so `counts.a` is 3 and M is the same list.
 #[test]
-fn an_image_past_the_boards_page_is_read_page_by_page_no_run_cut() {
+fn an_image_past_the_boards_page_is_read_page_by_page_no_ispan_cut() {
     let (dialer, board, _) = open(World::race());
     dialer.world().image_cap = 2;
     let merged = compose(&board, Some(&token()), &race_inputs()).expect("composed");
@@ -1024,50 +1024,50 @@ fn an_image_past_the_boards_page_is_read_page_by_page_no_run_cut() {
     assert!(frames[0].get("cur").is_none(), "a first page carries no go-on");
     assert_eq!(frames[1]["cur"]["at"], "9", "the continuation sends the go-on back: {}", frames[1]);
     assert_eq!(frames[1]["cur"]["surface"], format!("{D}.2"));
-    assert_eq!(merged.composed.counts, RunCounts { a: 3, b: 1, m: 3 });
-    assert_eq!(m_runs(&merged), vec![run(D, 1, 4), run(D, 12, 4), run(D, 5, 3)]);
+    assert_eq!(merged.composed.counts, IspanCounts { a: 3, b: 1, m: 3 });
+    assert_eq!(m_ispans(&merged), vec![ispan(D, 1, 4), ispan(D, 12, 4), ispan(D, 5, 3)]);
 }
 
 /// **The reader reads a long document whole**, a page a frame and no frame
-/// more: a draft of 5,000 runs is two `image` frames and one of 12,289
+/// more: a draft of 5,000 ispans is two `image` frames and one of 12,289
 /// four, each the rest of the span from where the page before it ended,
 /// none of a halved width — at the head, as of a position through
 /// `/op-at`, and of the draft's own arrangement, sent with `own` on every
-/// page; the image holds every run at its own ordinal, and its extent is
+/// page; the image holds every ispan at its own ordinal, and its extent is
 /// the extent read (the mutant that takes the first page for the image
-/// answers 4,096 runs under an extent of 5,000).
+/// answers 4,096 ispans under an extent of 5,000).
 #[test]
 fn the_reader_images_a_long_document_whole_a_page_a_frame() {
     for (count, pages) in [(5_000u64, 2u64), (12_289, 4)] {
-        let long: Vec<Run> = (1..=count).map(|k| run(D, 2 * k, 1)).collect();
+        let long: Vec<Ispan> = (1..=count).map(|k| ispan(D, 2 * k, 1)).collect();
         let mut world = World::new();
         world.doc(S, false, ACCOUNT, long.clone());
         let then = world.position;
-        world.change(S, vec![run(D, 1, 3)]);
+        world.change(S, vec![ispan(D, 1, 3)]);
         world.change(S, long.clone());
         let (dialer, board, _) = open(world);
         let token = token();
         let reader = Reader::new(&board, Some(&token), OnEnd::Rerun);
         let spans = |dialer: &Scripted| -> Vec<(u64, u64)> { dialer.frames("image").iter().map(|f| span(&f["region"][0])).collect() };
         let expected: Vec<(u64, u64)> = (0..pages).map(|page| (1 + page * 4_096, count - page * 4_096)).collect();
-        let whole = |extent: u64, runs: &[crate::board::IRun]| {
-            assert_eq!((extent, runs.len() as u64), (count, count));
-            assert!(runs.iter().enumerate().all(|(k, r)| (r.ordinal, r.first, r.width) == (k as u64 + 1, 2 * (k as u64 + 1), 1)), "every run at its own ordinal");
+        let whole = |extent: u64, ispans: &[crate::board::ImageIspan]| {
+            assert_eq!((extent, ispans.len() as u64), (count, count));
+            assert!(ispans.iter().enumerate().all(|(k, r)| (r.ordinal, r.first, r.width) == (k as u64 + 1, 2 * (k as u64 + 1), 1)), "every ispan at its own ordinal");
         };
         // At the head.
         let at_head = reader.imaged(&a(S), None).expect("imaged at the head");
-        whole(at_head.extent, &at_head.runs);
-        assert_eq!(spans(&dialer), expected, "{count} runs: ⌈R ÷ 4,096⌉ frames, each the rest of the span");
+        whole(at_head.extent, &at_head.ispans);
+        assert_eq!(spans(&dialer), expected, "{count} ispans: ⌈R ÷ 4,096⌉ frames, each the rest of the span");
         assert!(dialer.positions("image").is_empty() && dialer.frames("image")[1..].iter().all(|f| f["cur"]["surface"] == S));
         // As of a position: every page through `/op-at` there.
         dialer.clear();
         let past = reader.imaged(&a(S), Some(then)).expect("imaged at a position");
-        whole(past.extent, &past.runs);
+        whole(past.extent, &past.ispans);
         assert_eq!((spans(&dialer), dialer.positions("image")), (expected.clone(), vec![then; pages as usize]));
         // Its own arrangement: `own` on every page.
         dialer.clear();
         let own = reader.imaged_own(&a(S), None, count).expect("its own arrangement imaged");
-        whole(own.extent, &own.runs);
+        whole(own.extent, &own.ispans);
         assert!(dialer.frames("image").len() as u64 == pages && dialer.frames("image").iter().all(|f| f["own"] == true));
     }
 }
@@ -1079,51 +1079,51 @@ fn the_reader_images_a_long_document_whole_a_page_a_frame() {
 /// frames at a position counted, and none at the head after them.
 #[test]
 fn a_moved_draft_is_read_again_and_past_the_bound_at_one_position() {
-    let long: Vec<Run> = (1..=5_000u64).map(|k| run(D, 2 * k, 1)).collect();
+    let long: Vec<Ispan> = (1..=5_000u64).map(|k| ispan(D, 2 * k, 1)).collect();
     let mut world = World::new();
     world.doc(S, false, ACCOUNT, long);
     let (dialer, board, _) = open(world);
     let token = token();
     let reader = Reader::new(&board, Some(&token), OnEnd::Rerun);
     dialer.world().page_moved = 1;
-    assert_eq!(reader.imaged(&a(S), None).expect("read again").runs.len(), 5_000);
+    assert_eq!(reader.imaged(&a(S), None).expect("read again").ispans.len(), 5_000);
     assert_eq!(dialer.names().iter().filter(|n| *n == "image").count(), 4, "the first page and its refused continuation, then both pages again");
     assert!(dialer.positions("image").is_empty(), "one restart, at the head");
     dialer.clear();
     dialer.world().page_moved = PAGE_RESTARTS + 1;
     let head = dialer.world().position;
-    assert_eq!(reader.imaged(&a(S), None).expect("read at a position").runs.len(), 5_000);
+    assert_eq!(reader.imaged(&a(S), None).expect("read at a position").ispans.len(), 5_000);
     let at_head = dialer.ops().iter().filter(|o| *o == "image").count() as u32;
     assert_eq!(at_head, 2 * (PAGE_RESTARTS + 1), "the first reading and the bound's restarts, each refused at its second page");
     assert_eq!(dialer.positions("image"), [head, head], "then every page at the position the last first page stood at");
     assert_eq!(dialer.ops().iter().rev().take(2).filter(|o| *o == "at:image").count(), 2, "and nothing at the head after them");
 }
 
-/// A SUB-RUN value read is mapped to the side's own V-ordinals (the
+/// A SUB-ISPAN value read is mapped to the side's own V-ordinals (the
 /// fragment model): with the retype normalization on, the base bytes a
 /// side retyped are read through the other side's copy as the fragments
-/// of that side's runs — `D·5` at V 5 of one run, `D·6–7` at V 7 of the
+/// of that side's ispans — `D·5` at V 5 of one ispan, `D·6–7` at V 7 of the
 /// next — in ONE read of that member at the head, a spec a fragment, and
 /// the retyped bytes at the retyping side's V 5.
 #[test]
-fn a_sub_run_value_read_is_mapped_to_the_sides_v_ordinals() {
+fn a_sub_ispan_value_read_is_mapped_to_the_sides_v_ordinals() {
     let mut w = World::new();
     w.text(D, 1, "the cat sat");
     w.text(D, 12, "cat");
     w.text(D, 16, "-");
-    let head = vec![run(D, 1, 4), run(D, 12, 3), run(D, 8, 4)];
+    let head = vec![ispan(D, 1, 4), ispan(D, 12, 3), ispan(D, 8, 4)];
     w.doc(D, true, ACCOUNT, head.clone());
-    w.member(&format!("{D}.1"), vec![run(D, 1, 11)], None);
+    w.member(&format!("{D}.1"), vec![ispan(D, 1, 11)], None);
     w.member(&format!("{D}.2"), head, Some(11));
-    w.member(&format!("{D}.1.1"), vec![run(D, 1, 5), run(D, 16, 1), run(D, 6, 6)], Some(11));
+    w.member(&format!("{D}.1.1"), vec![ispan(D, 1, 5), ispan(D, 16, 1), ispan(D, 6, 6)], Some(11));
     w.trunk_head.insert(D.to_string(), format!("{D}.2"));
     let (dialer, board, _) = open(w);
     let inputs =
         Inputs { options: Options { retype: true, ..Options::default() }, ..race_inputs() };
     let merged = compose(&board, Some(&token()), &inputs).expect("composed");
     assert_eq!(
-        m_runs(&merged),
-        vec![run(D, 1, 5), run(D, 16, 1), run(D, 6, 6)],
+        m_ispans(&merged),
+        vec![ispan(D, 1, 5), ispan(D, 16, 1), ispan(D, 6, 6)],
         "the c-at sat: the base identity kept"
     );
     let reads: Vec<Vec<(String, u64, u64)>> = dialer
@@ -1156,7 +1156,7 @@ fn origins_are_bare_documents_so_anchors_resolve() {
     assert_eq!(origin_of("1.0.1.0.1"), None);
     let mut w = World::race();
     w.text(D, 16, "fat ");
-    w.member(&format!("{D}.1.2"), vec![run(D, 1, 4), run(D, 16, 4), run(D, 5, 7)], Some(11));
+    w.member(&format!("{D}.1.2"), vec![ispan(D, 1, 4), ispan(D, 16, 4), ispan(D, 5, 7)], Some(11));
     let (_, board, _) = open(w);
     let both = Inputs { sides: vec![Side::Member(a(&format!("{D}.1.2")))], ..race_inputs() };
     let merged = compose(&board, Some(&token()), &both).expect("composed");
@@ -1184,8 +1184,8 @@ fn origins_are_bare_documents_so_anchors_resolve() {
         merged.composed.ignored
     );
     assert_eq!(
-        m_runs(&merged),
-        vec![run(D, 1, 4), run(D, 16, 4), run(D, 12, 4), run(D, 5, 7)],
+        m_ispans(&merged),
+        vec![ispan(D, 1, 4), ispan(D, 16, 4), ispan(D, 12, 4), ispan(D, 5, 7)],
         "the fat big cat sat"
     );
     assert_eq!(merged.record.gaps[0].resolved_by, Some(ResolvedBy::Person));
@@ -1214,7 +1214,7 @@ fn a_draft_at_a_position_retries_history_busy_then_refuses() {
         ..race_inputs()
     };
     let merged = compose(&board, Some(session.token()), &inputs).expect("composed");
-    assert_eq!(m_runs(&merged), vec![run(D, 1, 4), run(Z, 1, 5), run(D, 5, 7), run(S, 1, 3)]);
+    assert_eq!(m_ispans(&merged), vec![ispan(D, 1, 4), ispan(Z, 1, 5), ispan(D, 5, 7), ispan(S, 1, 3)]);
     assert_eq!(
         merged.families,
         vec![Family::Own, Family::Window, Family::Own, Family::DraftNative]
@@ -1318,9 +1318,9 @@ fn a_draft_sides_record_names_the_position_read_and_verifies_as_of_it() {
     assert_eq!(base_as_of(None), Some(format!("{D}.1")), "the merge's shot kept the draft's base");
     // A publication of the draft itself, off the trunk's head, moves it:
     // committed as the board commits one it admitted.
-    let runs = [frames::shot_run(D, &format!("{D}.0.1.1"), 11), frames::shot_run(S, &format!("{S}.0.1.1"), 3)];
+    let ispans = [frames::shot_ispan(D, &format!("{D}.0.1.1"), 11), frames::shot_ispan(S, &format!("{S}.0.1.1"), 3)];
     let head = format!("{D}.3");
-    let own = frames::publication(&frames::PublishFrame { doc: Some(D), base: Some((&head, 18)), draft: Some(S), runs: &runs, ..frames::PublishFrame::default() });
+    let own = frames::publication(&frames::PublishFrame { doc: Some(D), base: Some((&head, 18)), draft: Some(S), ispans: &ispans, ..frames::PublishFrame::default() });
     let ack = dialer.world().apply(&own);
     assert_eq!(acked_addr(&ack), Some(format!("{D}.4").as_str()), "{ack}");
     assert_eq!(base_as_of(None), Some(format!("{D}.4")), "the base moved with the draft's own publication");
@@ -1351,7 +1351,7 @@ fn a_draft_sides_record_names_the_position_read_and_verifies_as_of_it() {
         Ok(Answer::Document(v)) => assert_eq!(v["resp"], "ack", "{v}"),
         other => panic!("{other:?}"),
     }
-    assert_eq!(dialer.world().docs.get(S).unwrap().runs, vec![run(D, 1, 11)]);
+    assert_eq!(dialer.world().docs.get(S).unwrap().ispans, vec![ispan(D, 1, 11)]);
     assert_eq!(verify(&board, Some(&token()), &record), Ok(Verdict::Equal));
     let mut headless = record.clone();
     let SideAt::Draft { position, .. } = &mut headless.sides[1] else {
@@ -1428,7 +1428,7 @@ fn a_draft_sides_base_is_read_off_the_board_and_a_named_one_must_agree() {
         [format!("{D}.2"), format!("{D}.1"), S.to_string()],
         "the head, the base the board records for the draft, the draft"
     );
-    assert_eq!(m_runs(&merged), vec![run(D, 1, 4), run(Z, 1, 5), run(D, 5, 7), run(S, 1, 3)]);
+    assert_eq!(m_ispans(&merged), vec![ispan(D, 1, 4), ispan(Z, 1, 5), ispan(D, 5, 7), ispan(S, 1, 3)]);
     assert_eq!(
         merged.families,
         vec![Family::Own, Family::Window, Family::Own, Family::DraftNative]
@@ -1447,7 +1447,7 @@ fn a_draft_sides_base_is_read_off_the_board_and_a_named_one_must_agree() {
     // refused by name, with the base the records derive, before any image.
     let named = |b: &str| Inputs { base: Some(a(b)), ..inputs.clone() };
     let agreed = compose(&board, Some(&token()), &named(&format!("{D}.1"))).expect("composed");
-    assert_eq!((agreed.key.base.clone(), m_runs(&agreed)), (merged.key.base.clone(), m_runs(&merged)));
+    assert_eq!((agreed.key.base.clone(), m_ispans(&agreed)), (merged.key.base.clone(), m_ispans(&merged)));
     dialer.clear();
     assert_eq!(
         compose(&board, Some(&token()), &named(&format!("{D}.2"))),
@@ -1479,7 +1479,7 @@ fn a_draft_staged_from_a_daughter_composes_over_the_daughters_base() {
     let mut w = World::race();
     let t = "1.0.1.0.67";
     w.text(t, 1, "!");
-    w.doc(t, false, ACCOUNT, vec![run(D, 1, 7), run(t, 1, 1)]);
+    w.doc(t, false, ACCOUNT, vec![ispan(D, 1, 7), ispan(t, 1, 1)]);
     w.staged(t, &format!("{D}.1.1"), 7);
     let (dialer, board, _) = open(w);
     let side = Side::Draft { at: a(t), position: None };
@@ -1491,8 +1491,8 @@ fn a_draft_staged_from_a_daughter_composes_over_the_daughters_base() {
         "the nearest common ancestor of the head and the recorded base"
     );
     assert_eq!(
-        m_runs(&merged),
-        vec![run(D, 1, 4), run(D, 12, 4), run(D, 5, 3), run(t, 1, 1)],
+        m_ispans(&merged),
+        vec![ispan(D, 1, 4), ispan(D, 12, 4), ispan(D, 5, 3), ispan(t, 1, 1)],
         "the big cat!"
     );
     assert_eq!(
@@ -1524,15 +1524,15 @@ fn a_draft_staged_from_a_daughter_composes_over_the_daughters_base() {
 }
 
 /// Composes `inputs` over `world()` twice — once untouched, the premise,
-/// and once with `doc` arranged as `runs` by another hand right after its
+/// and once with `doc` arranged as `ispans` by another hand right after its
 /// image was read — and answers what the second composition answered.
-fn edited_after_its_image(world: &dyn Fn() -> World, inputs: &Inputs, doc: &str, runs: Vec<Run>) -> Result<Merged, Refusal> {
+fn edited_after_its_image(world: &dyn Fn() -> World, inputs: &Inputs, doc: &str, ispans: Vec<Ispan>) -> Result<Merged, Refusal> {
     let (dialer, board, _) = open(world());
     compose(&board, Some(&token()), inputs).expect("the premise: it composes untouched");
     let image = dialer.served.lock().unwrap().iter().position(|(line, f)| line == "image" && f["d"] == doc).expect("its image");
     let mut w = world();
     // The frame after the image's, counted from 1.
-    w.interleave = Some((image + 2, doc.to_string(), runs));
+    w.interleave = Some((image + 2, doc.to_string(), ispans));
     let (dialer, board, _) = open(w);
     let answered = compose(&board, Some(&token()), inputs);
     assert!(dialer.world().interleave.is_none(), "{doc}: the edit landed mid-walk");
@@ -1544,7 +1544,7 @@ fn edited_after_its_image(world: &dyn Fn() -> World, inputs: &Inputs, doc: &str,
 fn world_with_v3() -> World {
     let mut w = World::window_and_draft();
     w.text(D, 20, "??");
-    w.member(&format!("{D}.3"), vec![run(D, 1, 4), run(Z, 1, 5), run(D, 5, 7), run(D, 20, 1)], Some(16));
+    w.member(&format!("{D}.3"), vec![ispan(D, 1, 4), ispan(Z, 1, 5), ispan(D, 5, 7), ispan(D, 20, 1)], Some(16));
     w.trunk_head.insert(D.to_string(), format!("{D}.3"));
     w
 }
@@ -1563,23 +1563,23 @@ fn world_with_v3() -> World {
 /// fencing the head and the named head alone over the trunk member's).
 #[test]
 fn a_side_that_changes_while_the_composition_reads_it_is_refused_naming_it() {
-    let refused = |world: &dyn Fn() -> World, inputs: &Inputs, doc: &str, runs: Vec<Run>| -> Refusal {
-        edited_after_its_image(world, inputs, doc, runs).expect_err("refused")
+    let refused = |world: &dyn Fn() -> World, inputs: &Inputs, doc: &str, ispans: Vec<Ispan>| -> Refusal {
+        edited_after_its_image(world, inputs, doc, ispans).expect_err("refused")
     };
     let p = World::window_and_draft().position;
     assert_eq!(
-        refused(&World::window_and_draft, &with_side(Side::Draft { at: a(S), position: None }), S, vec![run(D, 1, 11)]),
+        refused(&World::window_and_draft, &with_side(Side::Draft { at: a(S), position: None }), S, vec![ispan(D, 1, 11)]),
         Refusal::SideMoved { side: a(S), at: p, before: Some(p), after: Some(p + 1) },
         "the draft, its \"!!!\" deleted"
     );
     let with_fork = || {
         let mut w = World::race();
-        w.fork(F, "1.0.2", &format!("{D}.1"), vec![run(D, 1, 7)]);
+        w.fork(F, "1.0.2", &format!("{D}.1"), vec![ispan(D, 1, 7)]);
         w
     };
     let p = with_fork().position;
     assert_eq!(
-        refused(&with_fork, &with_side(Side::Fork(a(F))), F, vec![run(D, 1, 4)]),
+        refused(&with_fork, &with_side(Side::Fork(a(F))), F, vec![ispan(D, 1, 4)]),
         Refusal::SideMoved { side: a(F), at: p, before: None, after: Some(p + 1) },
         "the fork, never arranged since its mint, then edited"
     );
@@ -1589,7 +1589,7 @@ fn a_side_that_changes_while_the_composition_reads_it_is_refused_naming_it() {
         w
     };
     let p = World::race().position;
-    let deposited = vec![run(D, 1, 4), run(D, 12, 4), run(D, 5, 7), run(D, 16, 1)];
+    let deposited = vec![ispan(D, 1, 4), ispan(D, 12, 4), ispan(D, 5, 7), ispan(D, 16, 1)];
     assert_eq!(
         refused(&with_deposit_text, &race_inputs(), &format!("{D}.2"), deposited),
         Refusal::SideMoved { side: a(&format!("{D}.2")), at: p, before: None, after: Some(p + 1) },
@@ -1598,7 +1598,7 @@ fn a_side_that_changes_while_the_composition_reads_it_is_refused_naming_it() {
     let v3 = format!("{D}.3");
     let p = world_with_v3().position;
     let beside = Inputs { sides: vec![Side::Draft { at: a(S), position: None }, Side::Member(a(&v3))], ..race_inputs() };
-    let deposited = vec![run(D, 1, 4), run(Z, 1, 5), run(D, 5, 7), run(D, 20, 2)];
+    let deposited = vec![ispan(D, 1, 4), ispan(Z, 1, 5), ispan(D, 5, 7), ispan(D, 20, 2)];
     assert_eq!(
         refused(&world_with_v3, &beside, &v3, deposited),
         Refusal::SideMoved { side: a(&v3), at: p, before: None, after: Some(p + 1) },
@@ -1717,9 +1717,9 @@ fn a_board_serving_no_arranged_at_is_refused_at_the_first_fence_and_composes_not
 /// a one-byte word at each of g spots raise g `order` gaps, whose groups
 /// the dedup compares, and the composition reads their values in two
 /// `retrieve_v` reads — one through each side — at g = 2 and at g = 8, never
-/// one a run. The composition is the one the core makes reading each run as
+/// one an ispan. The composition is the one the core makes reading each ispan as
 /// it asks it: the matching words kept once, the gap settled by the rule,
-/// the others asked (the mutant reading one run at a time sends 2g reads).
+/// the others asked (the mutant reading one ispan at a time sends 2g reads).
 #[test]
 fn the_dedups_values_are_read_together_through_each_side() {
     for g in [2u64, 8] {
@@ -1739,13 +1739,13 @@ fn the_dedups_values_are_read_together_through_each_side() {
             w.text(D, theirs, other);
             bytes.insert(ours, word.as_bytes()[0]);
             bytes.insert(theirs, other.as_bytes()[0]);
-            head.extend([run(D, k, 1), run(D, ours, 1)]);
-            daughter.extend([run(D, k, 1), run(D, theirs, 1)]);
+            head.extend([ispan(D, k, 1), ispan(D, ours, 1)]);
+            daughter.extend([ispan(D, k, 1), ispan(D, theirs, 1)]);
         }
-        head.push(run(D, g + 1, 1));
-        daughter.push(run(D, g + 1, 1));
+        head.push(ispan(D, g + 1, 1));
+        daughter.push(ispan(D, g + 1, 1));
         w.doc(D, true, ACCOUNT, head.clone());
-        w.member(&format!("{D}.1"), vec![run(D, 1, g + 1)], None);
+        w.member(&format!("{D}.1"), vec![ispan(D, 1, g + 1)], None);
         w.member(&format!("{D}.2"), head.clone(), Some(g + 1));
         w.member(&format!("{D}.1.1"), daughter.clone(), Some(g + 1));
         w.trunk_head.insert(D.to_string(), format!("{D}.2"));
@@ -1757,10 +1757,10 @@ fn the_dedups_values_are_read_together_through_each_side() {
             "g = {g}: one read through each side: {:?}",
             dialer.ops()
         );
-        let values = |_: SideIx, r: &Run| Some((r.i_start..r.reach()).map(|p| vec![bytes[&p]]).collect::<Vec<Item>>());
+        let values = |_: SideIx, r: &Ispan| Some((r.i_start..r.reach()).map(|p| vec![bytes[&p]]).collect::<Vec<Item>>());
         let sides = [(SideIx(0), head), (SideIx(1), daughter)];
-        let one_at_a_time = compose_runs(&[run(D, 1, g + 1)], &a(D), &sides, None, &Options::default(), &values);
-        assert_eq!(merged.composed, one_at_a_time, "g = {g}: the composition read a run at a time");
+        let one_at_a_time = compose_ispans(&[ispan(D, 1, g + 1)], &a(D), &sides, None, &Options::default(), &values);
+        assert_eq!(merged.composed, one_at_a_time, "g = {g}: the composition read an ispan at a time");
         let kept_once: Vec<GapId> = (1..=g as u32).filter(|k| k % 2 == 0).map(GapId).collect();
         assert_eq!(merged.composed.values.applied, kept_once, "g = {g}: the matching words kept once");
         assert_eq!(
@@ -1781,11 +1781,11 @@ fn lined_world() -> World {
     w.text(D, 1, "one\ntwo reads the model. The\nthree\n");
     w.text(D, 36, "h1\nh2 The\n");
     w.text(D, 46, "Every\ns1 ");
-    let head = vec![run(D, 1, 29), run(D, 36, 10), run(D, 30, 6)];
+    let head = vec![ispan(D, 1, 29), ispan(D, 36, 10), ispan(D, 30, 6)];
     w.doc(D, true, ACCOUNT, head.clone());
-    w.member(&format!("{D}.1"), vec![run(D, 1, 35)], None);
+    w.member(&format!("{D}.1"), vec![ispan(D, 1, 35)], None);
     w.member(&format!("{D}.2"), head, Some(35));
-    w.member(&format!("{D}.1.1"), vec![run(D, 1, 25), run(D, 46, 9), run(D, 26, 10)], Some(35));
+    w.member(&format!("{D}.1.1"), vec![ispan(D, 1, 25), ispan(D, 46, 9), ispan(D, 26, 10)], Some(35));
     w.trunk_head.insert(D.to_string(), format!("{D}.2"));
     w
 }
@@ -1795,7 +1795,7 @@ fn lined_world() -> World {
 /// `line` gaps, unsettled, M as composed with no rule; the base text the
 /// rule reads — `D·25` and `D·26–29` — goes out in ONE `retrieve_v`
 /// through the head, with the dedup on and with it off, and the
-/// composition is the one the core makes reading each run as it asks it
+/// composition is the one the core makes reading each ispan as it asks it
 /// (the mutant that batches the reads only with the dedup on sends two
 /// with it off). A record of the merge landed at the defaults verifies
 /// Equal.
@@ -1803,10 +1803,10 @@ fn lined_world() -> World {
 fn a_line_edge_reads_the_base_text_in_one_read_through_the_head() {
     let (dialer, board, signer) = open(lined_world());
     let session = sign_in(&board, &signer);
-    let head = vec![run(D, 1, 29), run(D, 36, 10), run(D, 30, 6)];
-    let daughter = vec![run(D, 1, 25), run(D, 46, 9), run(D, 26, 10)];
+    let head = vec![ispan(D, 1, 29), ispan(D, 36, 10), ispan(D, 30, 6)];
+    let daughter = vec![ispan(D, 1, 25), ispan(D, 46, 9), ispan(D, 26, 10)];
     let bytes: Vec<u8> = b"one\ntwo reads the model. The\nthree\nh1\nh2 The\nEvery\ns1 ".to_vec();
-    let values = |_: SideIx, r: &Run| {
+    let values = |_: SideIx, r: &Ispan| {
         Some((r.i_start..r.reach()).map(|p| vec![bytes[p as usize - 1]]).collect::<Vec<Item>>())
     };
     for dedup in [true, false] {
@@ -1825,15 +1825,15 @@ fn a_line_edge_reads_the_base_text_in_one_read_through_the_head() {
             merged.composed.gaps.iter().map(|g| (g.kind, g.settled)).collect();
         assert_eq!(kinds, [(GapKind::Line, false), (GapKind::Line, false)], "dedup {dedup}");
         assert_eq!(
-            m_runs(&merged),
-            vec![run(D, 1, 25), run(D, 46, 9), run(D, 26, 4), run(D, 36, 10), run(D, 30, 6)],
+            m_ispans(&merged),
+            vec![ispan(D, 1, 25), ispan(D, 46, 9), ispan(D, 26, 4), ispan(D, 36, 10), ispan(D, 30, 6)],
             "dedup {dedup}: M at the defaults"
         );
         let sides = [(SideIx(0), head.clone()), (SideIx(1), daughter.clone())];
-        let one_at_a_time = compose_runs(&[run(D, 1, 35)], &a(D), &sides, None, &options, &values);
+        let one_at_a_time = compose_ispans(&[ispan(D, 1, 35)], &a(D), &sides, None, &options, &values);
         assert_eq!(
             merged.composed, one_at_a_time,
-            "dedup {dedup}: the composition read a run at a time"
+            "dedup {dedup}: the composition read an ispan at a time"
         );
     }
     let merged = compose(&board, Some(session.token()), &race_inputs()).expect("composed");
@@ -1853,7 +1853,7 @@ fn a_line_edge_reads_the_base_text_in_one_read_through_the_head() {
 /// head `D.2` adds "X" after `D·2` and the daughter `D.1.1` "Y" after
 /// `D·(N−3)`, two additions a document apart, inside two lines. The merge
 /// asks nothing, M is the two additions in their places, the composition
-/// is the one the core makes reading each run as it asks it, and the
+/// is the one the core makes reading each ispan as it asks it, and the
 /// positions read through the head sum to at most `LINE_READ` + 2, at
 /// `L` = 1,000 and at `L` = 10,000 (the mutant reading the whole text
 /// between them reads `N` − 4).
@@ -1866,10 +1866,10 @@ fn the_line_rule_reads_what_decides_it_whatever_the_documents_length() {
         w.text(D, 1, &base_text);
         w.text(D, n + 1, "X");
         w.text(D, n + 2, "Y");
-        let head = vec![run(D, 1, 2), run(D, n + 1, 1), run(D, 3, n - 2)];
-        let daughter = vec![run(D, 1, n - 3), run(D, n + 2, 1), run(D, n - 2, 3)];
+        let head = vec![ispan(D, 1, 2), ispan(D, n + 1, 1), ispan(D, 3, n - 2)];
+        let daughter = vec![ispan(D, 1, n - 3), ispan(D, n + 2, 1), ispan(D, n - 2, 3)];
         w.doc(D, true, ACCOUNT, head.clone());
-        w.member(&format!("{D}.1"), vec![run(D, 1, n)], None);
+        w.member(&format!("{D}.1"), vec![ispan(D, 1, n)], None);
         w.member(&format!("{D}.2"), head.clone(), Some(n));
         w.member(&format!("{D}.1.1"), daughter.clone(), Some(n));
         w.trunk_head.insert(D.to_string(), format!("{D}.2"));
@@ -1877,25 +1877,25 @@ fn the_line_rule_reads_what_decides_it_whatever_the_documents_length() {
         let merged = compose(&board, Some(&token()), &race_inputs()).expect("composed");
         assert!(merged.composed.gaps.is_empty(), "L = {l}: {:?}", merged.composed.gaps);
         assert_eq!(
-            m_runs(&merged),
+            m_ispans(&merged),
             vec![
-                run(D, 1, 2),
-                run(D, n + 1, 1),
-                run(D, 3, n - 5),
-                run(D, n + 2, 1),
-                run(D, n - 2, 3)
+                ispan(D, 1, 2),
+                ispan(D, n + 1, 1),
+                ispan(D, 3, n - 5),
+                ispan(D, n + 2, 1),
+                ispan(D, n - 2, 3)
             ],
             "L = {l}: M"
         );
         let mut bytes = base_text.into_bytes();
         bytes.extend(b"XY");
-        let values = |_: SideIx, r: &Run| {
+        let values = |_: SideIx, r: &Ispan| {
             Some((r.i_start..r.reach()).map(|p| vec![bytes[p as usize - 1]]).collect::<Vec<Item>>())
         };
         let sides = [(SideIx(0), head), (SideIx(1), daughter)];
         let one_at_a_time =
-            compose_runs(&[run(D, 1, n)], &a(D), &sides, None, &Options::default(), &values);
-        assert_eq!(merged.composed, one_at_a_time, "L = {l}: the composition read a run at a time");
+            compose_ispans(&[ispan(D, 1, n)], &a(D), &sides, None, &Options::default(), &values);
+        assert_eq!(merged.composed, one_at_a_time, "L = {l}: the composition read an ispan at a time");
         let through_head: u64 = dialer
             .frames("retrieve_v")
             .iter()
@@ -1933,17 +1933,17 @@ fn a_withheld_window_in_the_text_deciding_the_line_rule_is_refused_naming_the_pa
     w.text(D, 10, "X");
     w.text(D, 20, "Y");
     w.text(W, 1, "c\n");
-    w.doc(W, false, "1.0.2", vec![run(W, 1, 2)]);
-    let base = vec![run(D, 1, 2), run(W, 1, 2), run(D, 3, 3)];
-    let head = vec![run(D, 1, 1), run(D, 10, 1), run(D, 2, 1), run(W, 1, 2), run(D, 3, 3)];
+    w.doc(W, false, "1.0.2", vec![ispan(W, 1, 2)]);
+    let base = vec![ispan(D, 1, 2), ispan(W, 1, 2), ispan(D, 3, 3)];
+    let head = vec![ispan(D, 1, 1), ispan(D, 10, 1), ispan(D, 2, 1), ispan(W, 1, 2), ispan(D, 3, 3)];
     let m =
-        vec![run(D, 1, 1), run(D, 10, 1), run(D, 2, 1), run(W, 1, 2), run(D, 20, 1), run(D, 3, 3)];
+        vec![ispan(D, 1, 1), ispan(D, 10, 1), ispan(D, 2, 1), ispan(W, 1, 2), ispan(D, 20, 1), ispan(D, 3, 3)];
     w.doc(D, true, ACCOUNT, head.clone());
     w.member(&format!("{D}.1"), base, None);
     w.member(&format!("{D}.2"), head, Some(5));
     w.member(
         &format!("{D}.1.1"),
-        vec![run(D, 1, 2), run(W, 1, 2), run(D, 20, 1), run(D, 3, 3)],
+        vec![ispan(D, 1, 2), ispan(W, 1, 2), ispan(D, 20, 1), ispan(D, 3, 3)],
         Some(5),
     );
     w.member(&format!("{D}.3"), m.clone(), Some(6));
@@ -1953,7 +1953,7 @@ fn a_withheld_window_in_the_text_deciding_the_line_rule_is_refused_naming_the_pa
     let on = race_inputs();
     let retype = Inputs { options: Options { retype: true, ..Options::default() }, ..race_inputs() };
     let merged = compose(&board, Some(&token()), &off).expect("composed, W readable");
-    assert_eq!(m_runs(&merged), m, "the premise: M");
+    assert_eq!(m_ispans(&merged), m, "the premise: M");
     let kinds: Vec<(GapKind, bool)> =
         merged.composed.gaps.iter().map(|g| (g.kind, g.settled)).collect();
     assert_eq!(
@@ -1994,7 +1994,7 @@ fn a_withheld_window_in_the_text_deciding_the_line_rule_is_refused_naming_the_pa
 /// them, and the two ask nothing. With `W` withheld, the composition with
 /// the dedup off, on and with the retype answers what it answers with `W`
 /// readable — M and no gap — and the record of it verifies Equal (the
-/// mutant that reads each later run's first position refuses).
+/// mutant that reads each later ispan's first position refuses).
 #[test]
 fn a_withheld_window_past_the_text_deciding_the_line_rule_is_never_read() {
     const W: &str = "1.0.2.0.70";
@@ -2005,20 +2005,20 @@ fn a_withheld_window_past_the_text_deciding_the_line_rule_is_never_read() {
     w.text(D, m + 10, "X");
     w.text(D, m + 20, "Y");
     w.text(W, 1, "cc");
-    w.doc(W, false, "1.0.2", vec![run(W, 1, 2)]);
-    let base = vec![run(D, 1, m), run(W, 1, 2), run(D, m + 1, 3)];
+    w.doc(W, false, "1.0.2", vec![ispan(W, 1, 2)]);
+    let base = vec![ispan(D, 1, m), ispan(W, 1, 2), ispan(D, m + 1, 3)];
     let head =
-        vec![run(D, 1, 1), run(D, m + 10, 1), run(D, 2, m - 1), run(W, 1, 2), run(D, m + 1, 3)];
+        vec![ispan(D, 1, 1), ispan(D, m + 10, 1), ispan(D, 2, m - 1), ispan(W, 1, 2), ispan(D, m + 1, 3)];
     let daughter =
-        vec![run(D, 1, m), run(W, 1, 2), run(D, m + 1, 1), run(D, m + 20, 1), run(D, m + 2, 2)];
+        vec![ispan(D, 1, m), ispan(W, 1, 2), ispan(D, m + 1, 1), ispan(D, m + 20, 1), ispan(D, m + 2, 2)];
     let merged_list = vec![
-        run(D, 1, 1),
-        run(D, m + 10, 1),
-        run(D, 2, m - 1),
-        run(W, 1, 2),
-        run(D, m + 1, 1),
-        run(D, m + 20, 1),
-        run(D, m + 2, 2),
+        ispan(D, 1, 1),
+        ispan(D, m + 10, 1),
+        ispan(D, 2, m - 1),
+        ispan(W, 1, 2),
+        ispan(D, m + 1, 1),
+        ispan(D, m + 20, 1),
+        ispan(D, m + 2, 2),
     ];
     w.doc(D, true, ACCOUNT, head.clone());
     w.member(&format!("{D}.1"), base, None);
@@ -2035,7 +2035,7 @@ fn a_withheld_window_past_the_text_deciding_the_line_rule_is_never_read() {
         .iter()
         .map(|inputs| compose(&board, Some(&token()), inputs).expect("composed, W readable"))
         .collect();
-    assert_eq!(m_runs(&readable[0]), merged_list, "the premise: M");
+    assert_eq!(m_ispans(&readable[0]), merged_list, "the premise: M");
     assert!(
         readable[0].composed.gaps.is_empty(),
         "the premise: nothing asked: {:?}",
@@ -2069,13 +2069,13 @@ fn a_withheld_window_in_a_removals_pair_is_refused_naming_the_removals_place() {
     w.text(D, 1, "abde\n");
     w.text(D, 20, "Y");
     w.text(W, 1, "c\n");
-    w.doc(W, false, "1.0.2", vec![run(W, 1, 2)]);
-    let base = vec![run(D, 1, 2), run(W, 1, 2), run(D, 3, 3)];
-    let head = vec![run(D, 1, 1), run(W, 1, 2), run(D, 3, 3)];
+    w.doc(W, false, "1.0.2", vec![ispan(W, 1, 2)]);
+    let base = vec![ispan(D, 1, 2), ispan(W, 1, 2), ispan(D, 3, 3)];
+    let head = vec![ispan(D, 1, 1), ispan(W, 1, 2), ispan(D, 3, 3)];
     w.doc(D, true, ACCOUNT, head.clone());
     w.member(&format!("{D}.1"), base, None);
     w.member(&format!("{D}.2"), head, Some(5));
-    w.member(&format!("{D}.1.1"), vec![run(D, 1, 2), run(W, 1, 2), run(D, 20, 1), run(D, 3, 3)], Some(5));
+    w.member(&format!("{D}.1.1"), vec![ispan(D, 1, 2), ispan(W, 1, 2), ispan(D, 20, 1), ispan(D, 3, 3)], Some(5));
     w.trunk_head.insert(D.to_string(), format!("{D}.2"));
     let (dialer, board, _) = open(w);
     let off = Inputs { options: Options { dedup: false, ..Options::default() }, ..race_inputs() };
@@ -2110,11 +2110,11 @@ fn a_removal_at_a_lines_edge_is_asked_recorded_and_verified() {
     let mut w = World::new();
     w.text(D, 1, "one\ntwo reads the model. The\nthree\n");
     w.text(D, 36, "h1\nh2 The\n");
-    let head = vec![run(D, 1, 9), run(D, 15, 21)];
+    let head = vec![ispan(D, 1, 9), ispan(D, 15, 21)];
     w.doc(D, true, ACCOUNT, head.clone());
-    w.member(&format!("{D}.1"), vec![run(D, 1, 35)], None);
+    w.member(&format!("{D}.1"), vec![ispan(D, 1, 35)], None);
     w.member(&format!("{D}.2"), head.clone(), Some(35));
-    w.member(&format!("{D}.1.1"), vec![run(D, 1, 29), run(D, 36, 10), run(D, 30, 6)], Some(35));
+    w.member(&format!("{D}.1.1"), vec![ispan(D, 1, 29), ispan(D, 36, 10), ispan(D, 30, 6)], Some(35));
     w.member(&format!("{D}.3"), head.clone(), Some(30));
     w.trunk_head.insert(D.to_string(), format!("{D}.2"));
     let (_, board, _) = open(w);
@@ -2136,7 +2136,7 @@ fn a_removal_at_a_lines_edge_is_asked_recorded_and_verified() {
     };
     let merged = compose(&board, Some(&token()), &inputs).expect("composed");
     assert!(merged.composed.ignored.is_empty(), "the gap takes it: {:?}", merged.composed.ignored);
-    assert_eq!(m_runs(&merged), head, "the words left out, the removal standing");
+    assert_eq!(m_ispans(&merged), head, "the words left out, the removal standing");
     let mut record = Record::from_value(&merged.record.to_value()).expect("the record reads back");
     assert_eq!(record.gaps, merged.record.gaps, "read back, the removal named");
     assert_eq!(record.gaps[0].removed, removed);

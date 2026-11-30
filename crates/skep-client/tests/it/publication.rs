@@ -35,7 +35,7 @@ use skep_client::address::{document_of, parse_address};
 use skep_client::board::frames::{self, T_HELD_REMOVAL, T_READ_WITH};
 use skep_client::board::{acked_addr, Answer, Board, ChangesAnswer, ChangesQuery, Scope, Token, T_RETRACTION};
 use skep_client::ceremony::handshake::{handshake, Session, Site};
-use skep_client::publication::{self, build, count, enumerate, landed, panel, reread, send, AckVia, AlsoPlaces, Base, Built, Confirmed, Destination, Inputs, OriginAnswer, PartKey, Publisher, Refusal, RowKind, Run, Sent, Switches, Verdict};
+use skep_client::publication::{self, build, count, enumerate, landed, panel, reread, send, AckVia, AlsoPlaces, Base, Built, Confirmed, Destination, Inputs, OriginAnswer, PartKey, Publisher, Refusal, RowKind, Ispan, Sent, Switches, Verdict};
 use skep_client::sign::{sig_hex, Signer};
 use skep_identity::{entry_body_empty, entry_body_make_link, entry_body_publish, entry_frame, unit_span, ContentFreeOp, DocTerm, EntryBody, EntrySlot, LinkSlots, ShotSegmentPiece};
 use skep_signature::HybridSigner;
@@ -60,8 +60,8 @@ fn addr(text: &str) -> Address {
     parse_address(text).expect("an address")
 }
 
-fn run(doc: &str, s: u64, w: u64) -> Run {
-    Run::new(addr(doc), s, w)
+fn ispan(doc: &str, s: u64, w: u64) -> Ispan {
+    Ispan::new(addr(doc), s, w)
 }
 
 /// A content I-span of `doc`'s chain, `w` wide from ordinal `s`.
@@ -99,7 +99,7 @@ fn read(board: &Board, token: &Token, frame: &Value) -> Value {
 
 fn image(board: &Board, token: &Token, doc: &str, from: u64, width: u64) -> Vec<(String, u64)> {
     let v = read(board, token, &frames::image(doc, from, width));
-    v["runs"].as_array().unwrap().iter().map(|r| (r["i_start"].as_str().unwrap().to_string(), r["width"].as_str().unwrap().parse().unwrap())).collect()
+    v["ispans"].as_array().unwrap().iter().map(|r| (r["i_start"].as_str().unwrap().to_string(), r["width"].as_str().unwrap().parse().unwrap())).collect()
 }
 
 fn published_document(board: &Board, session: &Session<'_>, signer: &HybridSigner) -> String {
@@ -159,10 +159,10 @@ fn first_shot(board: &Board, session: &Session<'_>, signer: &HybridSigner, bare_
     insert_text(board, bare_token, &d, 1, text);
     let im = image(board, bare_token, &d, 1, text.len() as u64);
     assert_eq!(im.len(), 1);
-    let runs = [frames::shot_run(&d, &im[0].0, im[0].1)];
+    let ispans = [frames::shot_ispan(&d, &im[0].0, im[0].1)];
     let pieces: Vec<[u8; 1]> = text.bytes().map(|b| [b]).collect();
     let body = entry_body_publish(pieces.iter().map(|b| ShotSegmentPiece::Value(b)), None);
-    let mut frame = frames::publication(&frames::PublishFrame { doc: Some(doc), draft: Some(&d), runs: &runs, ..frames::PublishFrame::default() });
+    let mut frame = frames::publication(&frames::PublishFrame { doc: Some(doc), draft: Some(&d), ispans: &ispans, ..frames::PublishFrame::default() });
     frame["attest"] = attest(board, signer, &addr(doc), &body);
     acked_addr(&acked(session.op(&frame))).expect("the member").to_string()
 }
@@ -339,7 +339,7 @@ fn inputs(seeded: &Seeded) -> Inputs {
         base: Some((addr(&seeded.e1), 19)),
         draft: addr(&seeded.d),
         also: vec![],
-        selection: vec![run(&seeded.e, 1, 19), run(&seeded.d, 1, 10), run(&seeded.o, 1, 5)],
+        selection: vec![ispan(&seeded.e, 1, 19), ispan(&seeded.d, 1, 10), ispan(&seeded.o, 1, 5)],
         notes: vec![addr(&seeded.n)],
         readable_drafts: vec![addr(&seeded.d), addr(&seeded.n)],
         published: vec![addr(&seeded.e), addr(&seeded.s), addr(&seeded.s2)],
@@ -356,7 +356,7 @@ fn confirmed(seeded: &Seeded) -> Confirmed {
     switches.on.insert(addr(&seeded.n));
     switches.destinations.insert(addr(&seeded.n), Destination::Set(addr(&seeded.s2)));
     let mut answers = BTreeMap::new();
-    answers.insert(PartKey { run: 2, part: 0 }, OriginAnswer::KeepPrivate);
+    answers.insert(PartKey { ispan: 2, part: 0 }, OriginAnswer::KeepPrivate);
     Confirmed { switches, answers, left_out: BTreeSet::new() }
 }
 
@@ -438,12 +438,12 @@ fn the_composition_enumerates_as_the_daemon_filters_and_its_one_request_lands() 
     let jobs: Vec<String> = pn.formatting.job_list().iter().map(|r| r.mark.to_string()).collect();
     assert_eq!(jobs, vec![seeded.mpub.clone()]);
     assert_eq!(pn.read_with, BTreeMap::from([(addr(s), true), (addr(s2), false)]));
-    // The one window: the run onto `O`, the person's own unpublished origin,
+    // The one window: the ispan onto `O`, the person's own unpublished origin,
     // one part no record names (no record of a draft the person reads names
     // its words).
     assert_eq!(en.windows.len(), 1, "{:?}", en.windows);
     let window = &en.windows[0];
-    assert_eq!((window.run, window.origin.to_string(), window.owner.as_str(), window.i_start, window.width), (2, o.clone(), ACCOUNT, 1, 5));
+    assert_eq!((window.ispan, window.origin.to_string(), window.owner.as_str(), window.i_start, window.width), (2, o.clone(), ACCOUNT, 1, 5));
     assert_eq!(window.parts.iter().map(|part| (part.span.first, part.span.width, part.ordinal, part.named())).collect::<Vec<_>>(), vec![(1, 5, 30, false)]);
     let c = count(&pn, &confirmed(&seeded).switches, &inputs);
     assert_eq!((c.l, c.n, c.r, c.e, c.claim, c.read_with.clone()), (3, 2, 1, 0, false, vec![addr(s2)]));
@@ -462,8 +462,8 @@ fn the_composition_enumerates_as_the_daemon_filters_and_its_one_request_lands() 
     assert!(priced.reads > request.price.reads, "an entry over the homes a daughter: {priced:?} against {:?}", request.price);
     // The request names its CHANGE against version 1: the draft's new words
     // and the window, placed past the base's nineteen positions, which no
-    // run of the request repeats.
-    assert_eq!(request.runs, vec![run(d, 1, 10), run(o, 1, 5)]);
+    // ispan of the request repeats.
+    assert_eq!(request.ispans, vec![ispan(d, 1, 10), ispan(o, 1, 5)]);
     assert_eq!(request.stretches, vec![publication::Stretch { start: 20, width: 0, count: 2 }]);
     assert_eq!(request.places, vec![Some(20), None]);
     assert_eq!(request.retract, vec![addr(&seeded.mpub)]);
@@ -473,7 +473,7 @@ fn the_composition_enumerates_as_the_daemon_filters_and_its_one_request_lands() 
     let frame = request.frame(None);
     assert_eq!(frame["originals"], json!([{"old": seeded.orig_d}]), "the rider on the wire, no rest");
     assert_eq!(frame["stretches"], json!([{"start": "20", "width": "0", "count": "2"}]), "the stretch list on the wire");
-    assert_eq!(frame["links"][0]["to"], json!({"member": [{"ordinal": "2", "width": "3"}]}), "the bold's end in the member-position form, canonical — its ordinals counted over the request's own runs, the new words the first of them");
+    assert_eq!(frame["links"][0]["to"], json!({"member": [{"ordinal": "2", "width": "3"}]}), "the bold's end in the member-position form, canonical — its ordinals counted over the request's own ispans, the new words the first of them");
     assert_eq!(frame["links"][3]["home"].as_str(), Some(s2.as_str()));
     assert_eq!(frame["links"][3]["from"], json!({"spans": [{"start": format!("{e}.0.1.5"), "width": "5"}]}), "the note's kept-word end by reference, the width a natural");
 
@@ -523,7 +523,7 @@ fn the_composition_enumerates_as_the_daemon_filters_and_its_one_request_lands() 
     let rw1 = read(&board, &token, &frames::find_links_four(frames::Slot::Any, frames::Slot::Spans(&frames::unit_span(e).as_array().unwrap().clone()), frames::Slot::Spans(&frames::unit_span(s).as_array().unwrap().clone()), frames::Slot::Spans(&frames::unit_span(T_READ_WITH).as_array().unwrap().clone())));
     assert_eq!(rw1["addrs"].as_array().map(Vec::len), Some(1), "E read with S once, not twice: {rw1}");
     let records = read(&board, &token, &frames::find_links_four(frames::Slot::Spans(&frames::unit_span(d).as_array().unwrap().clone()), frames::Slot::Any, frames::Slot::Any, frames::Slot::Spans(&frames::unit_span(frames::T_CORRESPONDENCE).as_array().unwrap().clone())));
-    assert_eq!(records["addrs"].as_array().map(Vec::len), Some(1), "one record for the one minted run: {records}");
+    assert_eq!(records["addrs"].as_array().map(Vec::len), Some(1), "one record for the one minted ispan: {records}");
 
     // THE TWIN ON A RE-SEND under a fresh id: the fence refuses, the landed
     // test passes at the member it names, the refusal is the acknowledgment.
@@ -569,14 +569,14 @@ fn a_cut_copys_rest_keeps_a_fresh_mark_and_a_citations_original_stands() {
     acked(board.op(Some(&bare_token), &frames::assert_sup(n, &cite_n, &cpub, None, None)));
     let p = Publisher { board: &board, token: &token, account: ACCOUNT, signer: &device };
     let mut inputs = inputs(&seeded);
-    inputs.selection = vec![run(e, 1, 12), run(d, 1, 10), run(&seeded.o, 1, 5)];
+    inputs.selection = vec![ispan(e, 1, 12), ispan(d, 1, 10), ispan(&seeded.o, 1, 5)];
     let en = enumerate(&p, &inputs).expect("enumerated");
     assert!(!en.candidates.iter().any(|c| c.offered() && c.link.to_string() == heading), "the heading is folded under its copy on the selection's words: offered nowhere");
     let pn = panel(&p, &inputs, &en).expect("the panel");
     let jobs: Vec<String> = pn.formatting.job_list().iter().map(|r| r.mark.to_string()).collect();
     assert_eq!(jobs.len(), 3, "mpub, hpub and cpub: {jobs:?}");
     let original_of = |mark: &str| pn.formatting.removals.iter().find(|r| r.mark.to_string() == mark).unwrap().original.clone();
-    assert_eq!(original_of(&hpub).map(|o| (o.link.to_string(), o.rest)), Some((heading.clone(), vec![skep_client::publication::ISpan { chain: format!("{e}.0.1"), first: 15, width: 2 }])), "the heading's rest: the words its copy left out");
+    assert_eq!(original_of(&hpub).map(|o| (o.link.to_string(), o.rest)), Some((heading.clone(), vec![skep_client::publication::StoredIspan { chain: format!("{e}.0.1"), first: 15, width: 2 }])), "the heading's rest: the words its copy left out");
     assert_eq!(original_of(&cpub), None, "a citation's held removal composes no original");
     let rr = reread(&p, &inputs, &en, &pn).expect("re-read");
     let Built::Request(mut request) = build(&p, &inputs, &rr.enumeration, &rr.panel, &confirmed(&seeded)).expect("built") else { panic!("inert") };
@@ -678,7 +678,7 @@ fn a_second_publication_offers_nothing_the_first_accepted_on_the_words_it_re_min
     let typed = vec![(format!("{e}.0.1.1"), 29), (format!("{d}.0.1.11"), 1), (format!("{o}.0.1.1"), 5)];
     assert_eq!(image(&board, &bare_token, d, 1, 35), typed, "the premise: the member's words, the new one, the window");
     assert_eq!(publication::draft_base(&p, &addr(e), &addr(d)), Ok(publication::base::Base::Recorded { base: addr(&e2), copied: 34 }), "the board moved D's base to E.2");
-    let second = Inputs { base: Some((addr(&e2), 34)), selection: vec![run(e, 1, 29), run(d, 11, 1), run(o, 1, 5)], ..inputs(&seeded) };
+    let second = Inputs { base: Some((addr(&e2), 34)), selection: vec![ispan(e, 1, 29), ispan(d, 11, 1), ispan(o, 1, 5)], ..inputs(&seeded) };
     let en = enumerate(&p, &second).expect("enumerated");
     for link in [&seeded.mark_d, &seeded.heading_d, &seeded.cite_d] {
         let c = en.candidates.iter().find(|c| c.link.to_string() == *link).unwrap_or_else(|| panic!("{link} is a candidate"));
@@ -736,7 +736,7 @@ fn the_panel_and_the_board_agree_on_a_cut_copys_original_before_and_after_its_re
         if notes {
             switches.on.insert(addr(n));
         }
-        Confirmed { switches, answers: BTreeMap::from([(PartKey { run: 2, part: 0 }, OriginAnswer::KeepPrivate)]), left_out: BTreeSet::new() }
+        Confirmed { switches, answers: BTreeMap::from([(PartKey { ispan: 2, part: 0 }, OriginAnswer::KeepPrivate)]), left_out: BTreeSet::new() }
     };
     let publish = |inputs: &Inputs, confirmed: &Confirmed| -> String {
         let en = enumerate(&p, inputs).expect("enumerated");
@@ -754,12 +754,12 @@ fn the_panel_and_the_board_agree_on_a_cut_copys_original_before_and_after_its_re
     };
     // Version 2: the draft's 1..5 alone, the note into the member — its copy
     // cut to the new words 3..5.
-    let v2 = Inputs { selection: vec![run(e, 1, 19), run(d, 1, 5), run(o, 1, 5)], ..inputs(&seeded) };
+    let v2 = Inputs { selection: vec![ispan(e, 1, 19), ispan(d, 1, 5), ispan(o, 1, 5)], ..inputs(&seeded) };
     assert_eq!(publish(&v2, &answered(true)), format!("{e}.2"));
     // Version 3: the rest arrives as new words, and the note is offered
     // again; the person leaves it off.
     assert_eq!(image(&board, &bare_token, d, 1, 34), vec![(format!("{e}.0.1.1"), 24), (format!("{d}.0.1.6"), 5), (format!("{o}.0.1.1"), 5)], "the premise: 1..5 re-minted, 6..10 the draft's own");
-    let v3 = Inputs { base: Some(recorded()), selection: vec![run(e, 1, 24), run(d, 6, 5), run(o, 1, 5)], ..inputs(&seeded) };
+    let v3 = Inputs { base: Some(recorded()), selection: vec![ispan(e, 1, 24), ispan(d, 6, 5), ispan(o, 1, 5)], ..inputs(&seeded) };
     let en = enumerate(&p, &v3).expect("enumerated");
     let c = en.candidates.iter().find(|c| c.link.to_string() == cut_n).expect("the note is a candidate");
     let keys: Vec<(bool, bool, bool)> = c.successors.iter().map(|s| (s.published_home, s.covers, s.candidate)).collect();
@@ -768,7 +768,7 @@ fn the_panel_and_the_board_agree_on_a_cut_copys_original_before_and_after_its_re
     // Version 4: a word typed; the base holds every word of the note.
     insert_text(&board, &bare_token, d, 30, "!");
     assert_eq!(image(&board, &bare_token, d, 1, 35), vec![(format!("{e}.0.1.1"), 29), (format!("{d}.0.1.11"), 1), (format!("{o}.0.1.1"), 5)], "the premise");
-    let v4 = Inputs { base: Some(recorded()), selection: vec![run(e, 1, 29), run(d, 11, 1), run(o, 1, 5)], ..inputs(&seeded) };
+    let v4 = Inputs { base: Some(recorded()), selection: vec![ispan(e, 1, 29), ispan(d, 11, 1), ispan(o, 1, 5)], ..inputs(&seeded) };
     assert_eq!(v4.base, Some((addr(&format!("{e}.3")), 34)));
     let en = enumerate(&p, &v4).expect("enumerated");
     let c = en.candidates.iter().find(|c| c.link.to_string() == cut_n).expect("read through the draft's records");
@@ -778,7 +778,7 @@ fn the_panel_and_the_board_agree_on_a_cut_copys_original_before_and_after_its_re
     let Built::Request(mut request) = build(&p, &v4, &en, &pn, &answered(true)).expect("built") else { panic!("inert") };
     assert!(request.entries.iter().all(|entry| entry.old != Some(addr(&cut_n))), "{:?}", request.entries);
     let candidate = en.candidates.iter().position(|c| c.link.to_string() == cut_n).expect("a candidate");
-    let span = |doc: &str, first: u64, width: u64| publication::End::Spans(vec![publication::ISpan { chain: format!("{doc}.0.1"), first, width }]);
+    let span = |doc: &str, first: u64, width: u64| publication::End::Spans(vec![publication::StoredIspan { chain: format!("{doc}.0.1"), first, width }]);
     request.entries.push(publication::Entry { home: publication::EntryHome::Member, from: span(e, 22, 6), to: span(n, 1, 2), ty: publication::End::Addrs(vec![T_CITATION.to_string()]), old: Some(addr(&cut_n)), candidate });
     let before = board.health().unwrap().log_position();
     let sent = send(&p, &v4, &mut request).expect("sent");
@@ -796,7 +796,7 @@ fn the_panel_and_the_board_agree_on_a_cut_copys_original_before_and_after_its_re
 /// record naming them as `E`'s 20..29 (the link-sets design §5.1). The
 /// enumeration reads that record as a twin: the bold, the heading and the
 /// citation read through it onto the words their copies in `E.2` cover,
-/// and none is offered; the request re-composes the run by reference with
+/// and none is offered; the request re-composes the ispan by reference with
 /// its kept place, carries no entry, and the board takes it, landing `E.3`
 /// and re-windowing `D` onto `E`'s words.
 #[test]
@@ -824,7 +824,7 @@ fn a_draft_showing_its_published_words_as_its_own_again_offers_nothing_and_lands
     // An agent's raw reinstate of D's own words at V 30, then E's 20..29
     // deleted from in front of them.
     let as_of = crate::common::typed_at(&board, &bare_token, d);
-    acked(board.op(Some(&bare_token), &frames::reinstate(d, 30, &[frames::shot_run(d, &format!("{d}.0.1.1"), 10)], as_of, None)));
+    acked(board.op(Some(&bare_token), &frames::reinstate(d, 30, &[frames::shot_ispan(d, &format!("{d}.0.1.1"), 10)], as_of, None)));
     let as_of = crate::common::typed_at(&board, &bare_token, d);
     acked(board.op(Some(&bare_token), &json!({"op": "delete", "doc": d, "p": {"subspace": "1", "ordinal": "20"}, "width": "10", "as_of": as_of})));
     assert_eq!(image(&board, &bare_token, d, 1, 34), vec![(format!("{e}.0.1.1"), 19), (format!("{d}.0.1.1"), 10), (format!("{o}.0.1.1"), 5)], "the premise: D shows its own words again");
@@ -840,7 +840,7 @@ fn a_draft_showing_its_published_words_as_its_own_again_offers_nothing_and_lands
     let pn = panel(&p, &second, &en).expect("the panel");
     assert!(pn.formatting.marks.is_empty(), "no mark on the line");
     let Built::Request(mut request) = build(&p, &second, &en, &pn, &confirmed(&seeded)).expect("built") else { panic!("inert") };
-    assert_eq!(request.runs, vec![run(e, 20, 10)], "D's words by reference to E's — the one run of the change: the base holds the words before it and the window after it in place");
+    assert_eq!(request.ispans, vec![ispan(e, 20, 10)], "D's words by reference to E's — the one ispan of the change: the base holds the words before it and the window after it in place");
     assert_eq!(request.stretches, vec![publication::Stretch { start: 20, width: 10, count: 1 }], "over the base's own ten positions there");
     assert_eq!(request.places, vec![Some(20)], "with their kept place");
     assert!(request.entries.is_empty(), "{:?}", request.entries);
@@ -891,7 +891,7 @@ fn the_board_accepts_the_request_each_answer_composes() {
     assert_eq!(ack.member.to_string(), format!("{e}.2"));
     // O published at the mint form: its words the new edition's, its record
     // in O.
-    let origin = Inputs { doc: None, mint: Some(addr(ACCOUNT)), claim: false, base: None, draft: addr(o), also: vec![], selection: vec![run(o, 1, 5)], notes: vec![], readable_drafts: vec![addr(o)], published: vec![addr(e), addr(s), addr(s2)], supersede: vec![], merge_landing: false };
+    let origin = Inputs { doc: None, mint: Some(addr(ACCOUNT)), claim: false, base: None, draft: addr(o), also: vec![], selection: vec![ispan(o, 1, 5)], notes: vec![], readable_drafts: vec![addr(o)], published: vec![addr(e), addr(s), addr(s2)], supersede: vec![], merge_landing: false };
     let oe = enumerate(&p, &origin).expect("O enumerated");
     let opn = panel(&p, &origin, &oe).expect("O's panel");
     let Built::Request(mut request) = build(&p, &origin, &oe, &opn, &Confirmed::default()).expect("built") else { panic!("inert") };
@@ -905,20 +905,20 @@ fn the_board_accepts_the_request_each_answer_composes() {
             other => panic!("{other:?}"),
         };
         assert_eq!(image(&board, &bare_token, d, 1, 34), vec![(format!("{e}.0.1.1"), 29), (format!("{o}.0.1.1"), 5)], "the premise: the member's words and the window");
-        Inputs { base: Some(base), selection: vec![run(e, 1, 29), run(o, 1, 5)], readable_drafts: vec![addr(d), addr(n), addr(o)], ..inputs(&seeded) }
+        Inputs { base: Some(base), selection: vec![ispan(e, 1, 29), ispan(o, 1, 5)], readable_drafts: vec![addr(d), addr(n), addr(o)], ..inputs(&seeded) }
     };
-    let key = PartKey { run: 1, part: 0 };
+    let key = PartKey { ispan: 1, part: 0 };
     let answered = |answer: OriginAnswer| -> Confirmed { Confirmed { answers: BTreeMap::from([(key, answer)]), ..confirmed(&seeded) } };
     let third = version();
     let en = enumerate(&p, &third).expect("enumerated");
     let parts = &en.windows[0].parts;
-    assert_eq!((en.windows[0].run, parts.len(), parts[0].named()), (1, 1, true), "{parts:?}");
+    assert_eq!((en.windows[0].ispan, parts.len(), parts[0].named()), (1, 1, true), "{parts:?}");
     assert_eq!(parts[0].counterpart().and_then(|c| c.document()).as_deref(), Some(edition.as_str()), "O's words are the edition's now");
     let pn = panel(&p, &third, &en).expect("the panel");
     let Built::Inert(publication::Inert::Unanswered(owed)) = build(&p, &third, &en, &pn, &answered(OriginAnswer::KeepPrivate)).expect("built") else { panic!("no owed answer") };
     assert_eq!(owed.iter().map(|o| (o.part, o.named)).collect::<Vec<_>>(), vec![(key, true)], "no placeholder over published words");
     let Built::Request(mut left) = build(&p, &third, &en, &pn, &answered(OriginAnswer::Drop)).expect("built") else { panic!("inert") };
-    assert_eq!((left.runs.clone(), left.stretches.clone()), (vec![], vec![publication::Stretch { start: 30, width: 5, count: 0 }]), "the part left out: the base's five positions of it removed, and no run sent");
+    assert_eq!((left.ispans.clone(), left.stretches.clone()), (vec![], vec![publication::Stretch { start: 30, width: 5, count: 0 }]), "the part left out: the base's five positions of it removed, and no ispan sent");
     assert!(!names(&left, &note_o), "no entry on the words left out: {:?}", left.entries);
     let sent = send(&p, &third, &mut left).expect("sent");
     let Sent::Acknowledged(ack) = sent else { panic!("{sent:?}") };
@@ -934,7 +934,7 @@ fn the_board_accepts_the_request_each_answer_composes() {
     let Built::Request(mut request) = build(&p, &fourth, &en, &pn, &taken).expect("built") else { panic!("inert") };
     let entry = request.entries.iter().find(|entry| entry.old.as_ref().map(ToString::to_string).as_deref() == Some(note_o.as_str())).expect("the note's entry");
     assert!(matches!(&entry.from, publication::End::Spans(spans) if spans.iter().all(|span| span.chain == format!("{edition}.0.1"))), "on the edition's words: {:?}", entry.from);
-    assert_eq!(request.places, vec![Some(30)], "the window's kept place beside its counterpart, the one run of the change");
+    assert_eq!(request.places, vec![Some(30)], "the window's kept place beside its counterpart, the one ispan of the change");
     let sent = send(&p, &fourth, &mut request).expect("sent");
     let Sent::Acknowledged(ack) = sent else { panic!("{sent:?}") };
     assert_eq!(ack.member.to_string(), format!("{e}.4"));
@@ -967,11 +967,11 @@ fn a_far_end_original_is_offered_and_lands_at_the_shot_that_publishes_its_words(
     let p = Publisher { board: &board, token: &token, account: ACCOUNT, signer: &device };
     let claims = |link: &str| read(&board, &token, &frames::in_claims(link))["claims"].as_array().cloned().unwrap_or_default();
     let to_of = |claim: &Value| read(&board, &token, &frames::read_link(claim["new"].as_str().unwrap()))["link"]["slots"][1].clone();
-    // The draft's words left out: the window, now the second run, kept
+    // The draft's words left out: the window, now the second ispan, kept
     // private.
-    let first = Inputs { selection: vec![run(e, 1, 19), run(o, 1, 5)], ..inputs(&seeded) };
+    let first = Inputs { selection: vec![ispan(e, 1, 19), ispan(o, 1, 5)], ..inputs(&seeded) };
     let mut windowed = confirmed(&seeded);
-    windowed.answers = BTreeMap::from([(PartKey { run: 1, part: 0 }, OriginAnswer::KeepPrivate)]);
+    windowed.answers = BTreeMap::from([(PartKey { ispan: 1, part: 0 }, OriginAnswer::KeepPrivate)]);
     let en = enumerate(&p, &first).expect("enumerated");
     let pn = panel(&p, &first, &en).expect("the panel");
     let Built::Request(mut request) = build(&p, &first, &en, &pn, &windowed).expect("built") else { panic!("inert") };
@@ -991,7 +991,7 @@ fn a_far_end_original_is_offered_and_lands_at_the_shot_that_publishes_its_words(
     let pn = panel(&p, &second, &en).expect("the panel");
     let Built::Request(mut request) = build(&p, &second, &en, &pn, &confirmed(&seeded)).expect("built") else { panic!("inert") };
     let entry = request.entries.iter().find(|entry| en.candidates[entry.candidate].link.to_string() == note).expect("the note's entry");
-    assert_eq!(entry.to, publication::End::Member(vec![(3, 2)]), "the far end on the new words, counted over the request's own runs: the draft's words are the first of them");
+    assert_eq!(entry.to, publication::End::Member(vec![(3, 2)]), "the far end on the new words, counted over the request's own ispans: the draft's words are the first of them");
     let Sent::Acknowledged(ack) = send(&p, &second, &mut request).expect("sent") else { panic!("refused") };
     assert_eq!(ack.member.to_string(), format!("{e}.3"));
     let accepted = claims(&note);
@@ -1006,7 +1006,7 @@ fn a_far_end_original_is_offered_and_lands_at_the_shot_that_publishes_its_words(
 ///
 /// The far-end note of the test above is offered over the draft's new
 /// words 3..4, which are deleted after the panel. The re-read states the
-/// draft's run split and reads the note over what the draft still arranges
+/// draft's ispan split and reads the note over what the draft still arranges
 /// (PUB-3.108): its copy in `S2` covers the end it keeps, so it is
 /// superseded, and the request confirmed again carries no entry for it and
 /// lands, where its entry, the `to` the deleted words as stored, is refused
@@ -1029,9 +1029,9 @@ fn a_word_deleted_since_the_panel_drops_its_original_and_the_request_confirmed_a
     let p = Publisher { board: &board, token: &token, account: ACCOUNT, signer: &device };
     let claims = |link: &str| read(&board, &token, &frames::in_claims(link))["claims"].as_array().map_or(0, Vec::len);
     // The note accepted by a shot that leaves the draft's words out.
-    let first = Inputs { selection: vec![run(e, 1, 19), run(o, 1, 5)], ..inputs(&seeded) };
+    let first = Inputs { selection: vec![ispan(e, 1, 19), ispan(o, 1, 5)], ..inputs(&seeded) };
     let mut windowed = confirmed(&seeded);
-    windowed.answers = BTreeMap::from([(PartKey { run: 1, part: 0 }, OriginAnswer::KeepPrivate)]);
+    windowed.answers = BTreeMap::from([(PartKey { ispan: 1, part: 0 }, OriginAnswer::KeepPrivate)]);
     let en = enumerate(&p, &first).expect("enumerated");
     let pn = panel(&p, &first, &en).expect("the panel");
     let Built::Request(mut request) = build(&p, &first, &en, &pn, &windowed).expect("built") else { panic!("inert") };
@@ -1081,7 +1081,7 @@ fn a_moved_place_is_refused_with_its_entry_and_the_reread_restates_the_selection
     insert_text(&board, &bare_token, &d, 1, "xyz");
     let y = format!("{d}.0.1.2");
     let p = Publisher { board: &board, token: &token, account: ACCOUNT, signer: &device };
-    let inputs = Inputs { doc: Some(addr(&e)), mint: None, claim: false, base: Some((addr(&e1), 19)), draft: addr(&d), also: vec![], selection: vec![run(&d, 2, 2)], notes: vec![], readable_drafts: vec![addr(&d)], published: vec![addr(&e)], supersede: vec![], merge_landing: false };
+    let inputs = Inputs { doc: Some(addr(&e)), mint: None, claim: false, base: Some((addr(&e1), 19)), draft: addr(&d), also: vec![], selection: vec![ispan(&d, 2, 2)], notes: vec![], readable_drafts: vec![addr(&d)], published: vec![addr(&e)], supersede: vec![], merge_landing: false };
     let en = enumerate(&p, &inputs).unwrap();
     assert_eq!(en.placed, vec![publication::Placement::Whole { ordinal: 2 }]);
     let pn = panel(&p, &inputs, &en).unwrap();
@@ -1096,14 +1096,14 @@ fn a_moved_place_is_refused_with_its_entry_and_the_reread_restates_the_selection
     let race = race.expect("the race's key off the feed");
     assert_eq!(race.key.as_deref(), Some("bare"), "the move was the bare session's own write: {race:?}");
     // The re-read: "y z" now stands as two pieces around the moved "x" — a
-    // split run, re-stated, and sent as its pieces in the draft's order,
+    // split ispan, re-stated, and sent as its pieces in the draft's order,
     // each with its own kept place.
     let rr = reread(&p, &inputs, &en, &pn).unwrap();
     let r = rr.restatement.expect("the selection moved");
     assert_eq!(r.selection, vec![(0, publication::Placement::Split(vec![(1, 2, 1), (3, 3, 1)]))]);
     assert!(r.left.is_empty() && r.came.is_empty() && r.removals_undone.is_empty());
     let Built::Request(mut again) = build(&p, &inputs, &rr.enumeration, &rr.panel, &Confirmed::default()).unwrap() else { panic!("inert") };
-    assert_eq!(again.runs, vec![run(&d, 2, 1), run(&d, 3, 1)]);
+    assert_eq!(again.ispans, vec![ispan(&d, 2, 1), ispan(&d, 3, 1)]);
     assert_eq!(again.places, vec![Some(1), Some(3)]);
     assert_ne!(again.id, request.id, "a re-composed request takes a fresh id");
     let landed = send(&p, &inputs, &mut again).unwrap();
@@ -1114,7 +1114,7 @@ fn a_moved_place_is_refused_with_its_entry_and_the_reread_restates_the_selection
 
 /// COST (stated, not bounded): the enumeration and the panel over a
 /// selection with N links in the person's three homes — the draft's own
-/// set, the notes and a public set — p50 of 20 runs, the frame count
+/// set, the notes and a public set — p50 of 20 ispans, the frame count
 /// beside; N = 1,000 here, 10,000 under `SKEP_COST_LARGE=1`. Run in release
 /// for the figures the report states.
 #[test]
@@ -1149,7 +1149,7 @@ fn cost_of_the_enumeration_and_the_panel_over_many_links() {
         make_link(&board, &session, &bare_token, &device, &s, true, spec(&e1, at, 2, &e, at), End::Addrs(vec![]), T_CITATION);
     }
     let p = Publisher { board: &board, token: &token, account: ACCOUNT, signer: &device };
-    let inputs = Inputs { doc: Some(addr(&e)), mint: None, claim: false, base: Some((addr(&e1), 1000)), draft: addr(&d), also: vec![], selection: vec![run(&e, 1, 1000), run(&d, 1, 4)], notes: vec![addr(&n)], readable_drafts: vec![addr(&d), addr(&n)], published: vec![addr(&e), addr(&s)], supersede: vec![], merge_landing: false };
+    let inputs = Inputs { doc: Some(addr(&e)), mint: None, claim: false, base: Some((addr(&e1), 1000)), draft: addr(&d), also: vec![], selection: vec![ispan(&e, 1, 1000), ispan(&d, 1, 4)], notes: vec![addr(&n)], readable_drafts: vec![addr(&d), addr(&n)], published: vec![addr(&e), addr(&s)], supersede: vec![], merge_landing: false };
     let mut enumerate_ms = Vec::new();
     let mut panel_ms = Vec::new();
     let mut reread_ms = Vec::new();
@@ -1179,8 +1179,8 @@ fn cost_of_the_enumeration_and_the_panel_over_many_links() {
 /// alternative of `D`'s holding `E`'s words and `D`'s own ten by identity
 /// (two copies) and six words of its own, publishes with `also: [D]` — the
 /// panel lists no window for `D`'s words and counts its one inherited
-/// passage; the request carries `also`, `A`'s kept place for every run of
-/// a named draft's identity and `D`'s own place for its run in
+/// passage; the request carries `also`, `A`'s kept place for every ispan of
+/// a named draft's identity and `D`'s own place for its ispan in
 /// `also_places`, off `D`'s image; the acknowledgment names `E.2`,
 /// whose text is `A`'s whole; the records are read back in BOTH drafts,
 /// `D`'s for its ten words and `A`'s for its six, each `to` the member's
@@ -1211,29 +1211,29 @@ fn a_family_publication_re_mints_two_drafts_words_and_homes_a_record_in_each() {
     let inputs = Inputs {
         draft: addr(&a_draft),
         also: vec![addr(d)],
-        selection: vec![run(e, 1, 19), run(d, 1, 10), run(&a_draft, 1, 6)],
+        selection: vec![ispan(e, 1, 19), ispan(d, 1, 10), ispan(&a_draft, 1, 6)],
         readable_drafts: vec![addr(&a_draft), addr(d), addr(n)],
         ..inputs(&seeded)
     };
     let en = enumerate(&p, &inputs).expect("enumerated");
     let pn = panel(&p, &inputs, &en).expect("the panel");
-    assert_eq!(en.windows, vec![], "D's run is re-minted, not windowed");
+    assert_eq!(en.windows, vec![], "D's ispan is re-minted, not windowed");
     assert_eq!(pn.inherited, vec![publication::Inherited { draft: addr(d), passages: 1 }]);
     let Built::Request(mut request) = build(&p, &inputs, &en, &pn, &Confirmed::default()).expect("built") else { panic!("inert") };
     assert_eq!(request.also, vec![addr(d)]);
-    // The change against version 1: the two re-minted runs, placed past its
-    // nineteen positions; the base's own run stands and is not sent, so
-    // every list beside the runs holds two entries.
+    // The change against version 1: the two re-minted ispans, placed past its
+    // nineteen positions; the base's own ispan stands and is not sent, so
+    // every list beside the ispans holds two entries.
     assert_eq!(request.stretches, vec![publication::Stretch { start: 20, width: 0, count: 2 }]);
-    assert_eq!(request.places, vec![Some(20), Some(30)], "the rendering draft's kept place for every run of a named draft's identity: D's ten at 20, its own six at 30");
-    assert_eq!(request.also_places, vec![AlsoPlaces { draft: addr(d), places: vec![Some(20), None] }], "D's own place for its run, off D's image");
+    assert_eq!(request.places, vec![Some(20), Some(30)], "the rendering draft's kept place for every ispan of a named draft's identity: D's ten at 20, its own six at 30");
+    assert_eq!(request.also_places, vec![AlsoPlaces { draft: addr(d), places: vec![Some(20), None] }], "D's own place for its ispan, off D's image");
     assert!(request.price.admits(), "{:?}", request.price);
     let Sent::Acknowledged(ack) = send(&p, &inputs, &mut request).expect("sent") else { panic!("refused") };
     let e2 = format!("{e}.2");
     assert_eq!((ack.member.to_string(), ack.via), (e2.clone(), AckVia::Answer));
     let text = read(&board, &token, &frames::retrieve_v(&e2, 1, 35));
     assert_eq!(text["items"][0]["content"], format!("{P}{W} extra"), "A's whole text as E's own words");
-    assert_eq!(image(&board, &token, &e2, 1, 35), vec![(format!("{e}.0.1.1"), 35)], "fresh identity for every re-minted run, I-adjacent to E's own");
+    assert_eq!(image(&board, &token, &e2, 1, 35), vec![(format!("{e}.0.1.1"), 35)], "fresh identity for every re-minted ispan, I-adjacent to E's own");
     // The records, one in each draft.
     let unit = |a: &str| frames::unit_span(a).as_array().cloned().unwrap_or_default();
     let records = |home: &str| -> Vec<Vec<(String, String)>> {
@@ -1255,7 +1255,7 @@ fn a_family_publication_re_mints_two_drafts_words_and_homes_a_record_in_each() {
     let ChangesAnswer::Page(page) = page else { panic!("a page") };
     assert_eq!(page.changes[0]["docs"], json!([e2, a_draft, d]), "the member, the rendering draft, then the draft `also` named: {:?}", page.changes);
     assert_eq!(image(&board, &bare_token, d, 20, 10), vec![(format!("{e}.0.1.20"), 10)], "D re-windowed in the one commit at its own place: its ten words the member's identity, no counterpart left");
-    assert_eq!(image(&board, &bare_token, &a_draft, 1, 35), vec![(format!("{e}.0.1.1"), 35)], "A re-windowed whole, D's run among its own");
+    assert_eq!(image(&board, &bare_token, &a_draft, 1, 35), vec![(format!("{e}.0.1.1"), 35)], "A re-windowed whole, D's ispan among its own");
     sd.shutdown();
 }
 
@@ -1264,9 +1264,9 @@ fn a_family_publication_re_mints_two_drafts_words_and_homes_a_record_in_each() {
 /// about — the bare session's write — and the board refuses
 /// `kept_place_moved` naming the entry AND `D` (`site.addr`), the race's
 /// key read under `D`, the bare session's own; the re-read re-states
-/// nothing (`A` still arranges `D`'s run whole, and `D`'s move is no
+/// nothing (`A` still arranges `D`'s ispan whole, and `D`'s move is no
 /// difference of the rendering draft's); the request built over it carries
-/// `None` for `D`'s run in its list — `D` is sure of no place — and no
+/// `None` for `D`'s ispan in its list — `D` is sure of no place — and no
 /// `also_places` at all, and lands `E.2`: `A` re-windowed whole, `D` LEFT AS
 /// IT STANDS with its record homed in it, healed at its own next shot; the
 /// row names `D` after `A` for that record.
@@ -1289,7 +1289,7 @@ fn a_moved_also_draft_is_refused_naming_it_and_left_as_it_stands_once_its_place_
     copy(&board, &bare_token, &a_draft, 20, d, 20, 10);
     insert_text(&board, &bare_token, &a_draft, 30, " extra");
     let p = Publisher { board: &board, token: &token, account: ACCOUNT, signer: &device };
-    let inputs = Inputs { draft: addr(&a_draft), also: vec![addr(d)], selection: vec![run(e, 1, 19), run(d, 1, 10), run(&a_draft, 1, 6)], readable_drafts: vec![addr(&a_draft), addr(d), addr(n)], ..inputs(&seeded) };
+    let inputs = Inputs { draft: addr(&a_draft), also: vec![addr(d)], selection: vec![ispan(e, 1, 19), ispan(d, 1, 10), ispan(&a_draft, 1, 6)], readable_drafts: vec![addr(&a_draft), addr(d), addr(n)], ..inputs(&seeded) };
     let en = enumerate(&p, &inputs).expect("enumerated");
     let pn = panel(&p, &inputs, &en).expect("the panel");
     let Built::Request(mut request) = build(&p, &inputs, &en, &pn, &Confirmed::default()).expect("built") else { panic!("inert") };
@@ -1300,19 +1300,19 @@ fn a_moved_also_draft_is_refused_naming_it_and_left_as_it_stands_once_its_place_
     acked(board.op(Some(&bare_token), &json!({"op": "rearrange", "doc": d, "cuts": [{"subspace": "1", "ordinal": "20"}, {"subspace": "1", "ordinal": "25"}, {"subspace": "1", "ordinal": "30"}], "as_of": as_of})));
     let sent = send(&p, &inputs, &mut request).expect("sent");
     let Sent::Refused(Refusal::KeptPlaceMoved { index, draft, race }) = sent else { panic!("{sent:?}") };
-    assert_eq!((index, &draft), (0, &addr(d)), "the entry of D's run — the first run the request carries, the base's own standing unsent — and D named");
+    assert_eq!((index, &draft), (0, &addr(d)), "the entry of D's ispan — the first ispan the request carries, the base's own standing unsent — and D named");
     assert_eq!(race.expect("the race's key off the feed under D").key.as_deref(), Some("bare"), "read under D: the bare session's own write");
     assert_eq!(image(&board, &bare_token, &a_draft, 20, 10), vec![(format!("{d}.0.1.1"), 10)], "nothing committed: A as it was");
     let rr = reread(&p, &inputs, &en, &pn).expect("re-read");
     assert_eq!(rr.restatement, None, "A's placements stand; D's move is none of the rendering draft's");
     let Built::Request(mut again) = build(&p, &inputs, &rr.enumeration, &rr.panel, &Confirmed::default()).expect("built") else { panic!("inert") };
     assert_eq!(again.places, vec![Some(20), Some(30)]);
-    assert_eq!(again.also_places, vec![AlsoPlaces { draft: addr(d), places: vec![None; 2] }], "D no longer arranges its run whole: no place for it");
+    assert_eq!(again.also_places, vec![AlsoPlaces { draft: addr(d), places: vec![None; 2] }], "D no longer arranges its ispan whole: no place for it");
     assert!(again.frame(None).get("also_places").is_none(), "an all-None entry is not sent");
     let Sent::Acknowledged(ack) = send(&p, &inputs, &mut again).expect("sent") else { panic!("refused") };
     let e2 = format!("{e}.2");
     assert_eq!((ack.member.to_string(), ack.via), (e2.clone(), AckVia::Answer));
-    assert_eq!(image(&board, &token, &e2, 1, 35), vec![(format!("{e}.0.1.1"), 35)], "the member: fresh identity for every re-minted run");
+    assert_eq!(image(&board, &token, &e2, 1, 35), vec![(format!("{e}.0.1.1"), 35)], "the member: fresh identity for every re-minted ispan");
     assert_eq!(image(&board, &bare_token, &a_draft, 1, 35), vec![(format!("{e}.0.1.1"), 35)], "A re-windowed whole");
     assert_eq!(image(&board, &bare_token, d, 20, 10), vec![(format!("{d}.0.1.6"), 5), (format!("{d}.0.1.1"), 5)], "D left as it stands: its own words, swapped, a counterpart through its record");
     let page = board.changes(Some(&token), &ChangesQuery { since: ack.at - 1, under: Some(e), drafts: false, limit: Some(1) }).expect("the feed");
@@ -1359,7 +1359,7 @@ fn a_base_under_a_trunk_member_stands_behind_and_its_next_shot_lands_its_daughte
             .into_iter()
             .map(|(start, w)| {
                 let (origin, ordinal) = start.rsplit_once(".0.1.").expect("a content I-address");
-                run(origin, ordinal.parse().expect("an ordinal"), w)
+                ispan(origin, ordinal.parse().expect("an ordinal"), w)
             })
             .collect();
         let inputs = Inputs { doc: Some(addr(&x)), mint: None, claim: false, base: Some(base), draft: addr(draft), also: vec![], selection, notes: vec![], readable_drafts: vec![addr(draft)], published: vec![addr(&x)], supersede: vec![], merge_landing: false };
@@ -1388,7 +1388,7 @@ fn a_base_under_a_trunk_member_stands_behind_and_its_next_shot_lands_its_daughte
     session.close().expect("close");
 }
 
-/// The ground the nested-run suites arrange on: an edition `E` holding `P`
+/// The ground the nested-ispan suites arrange on: an edition `E` holding `P`
 /// at `E.1` and a staging draft arranging its words, then `W`, the draft's
 /// ten new words, at 20. Answers `E`, `E.1` and the draft.
 fn nesting_ground(board: &Board, session: &Session<'_>, signer: &HybridSigner, bare_token: &Token) -> (String, String, String) {
@@ -1401,7 +1401,7 @@ fn nesting_ground(board: &Board, session: &Session<'_>, signer: &HybridSigner, b
 }
 
 /// The inputs publishing `selection` from the draft `d` off `E.1`.
-fn nesting_inputs(e: &str, e1: &str, d: &str, selection: Vec<Run>) -> Inputs {
+fn nesting_inputs(e: &str, e1: &str, d: &str, selection: Vec<Ispan>) -> Inputs {
     Inputs { doc: Some(addr(e)), mint: None, claim: false, base: Some((addr(e1), 19)), draft: addr(d), also: vec![], selection, notes: vec![], readable_drafts: vec![addr(d)], published: vec![addr(e)], supersede: vec![], merge_landing: false }
 }
 
@@ -1434,19 +1434,19 @@ fn delete(board: &Board, token: &Token, doc: &str, at: u64, width: u64) {
     acked(board.op(Some(token), &json!({"op": "delete", "doc": doc, "p": {"subspace": "1", "ordinal": at.to_string()}, "width": width.to_string(), "as_of": as_of})));
 }
 
-/// Checks against the daemon that a held run nested in another takes a
+/// Checks against the daemon that a held ispan nested in another takes a
 /// place of its own and lands.
 ///
-/// In each cell the draft arranges `E`'s words, `W` and a held run nested
-/// in `W`, and the nested run takes the place the enclosing run leaves it,
+/// In each cell the draft arranges `E`'s words, `W` and a held ispan nested
+/// in `W`, and the nested ispan takes the place the enclosing ispan leaves it,
 /// whichever comes first in the selection: the board acknowledges, the
-/// member holds every run and the draft is re-windowed onto the member's
+/// member holds every ispan and the draft is re-windowed onto the member's
 /// identity at every place. The first cell's request, handed the nested
-/// run's whole place inside the enclosing run's, is refused
+/// ispan's whole place inside the enclosing ispan's, is refused
 /// `kept_place_moved` at that later entry, as `docs/wire.md` says of two
 /// overlapping places in one list.
 #[test]
-fn a_nested_held_run_takes_its_own_place_and_lands() {
+fn a_nested_held_ispan_takes_its_own_place_and_lands() {
     let dir = tempfile::tempdir().expect("tempdir");
     let sd = spawn(&dir.path().join("board"), true);
     let board = board(sd.port());
@@ -1464,9 +1464,9 @@ fn a_nested_held_run_takes_its_own_place_and_lands() {
     let (e, e1, d) = ground();
     copy(&board, &bare_token, &d, 30, &d, 24, 6);
     assert_eq!(image(&board, &bare_token, &d, 1, 35), vec![(format!("{e}.0.1.1"), 19), (format!("{d}.0.1.1"), 10), (format!("{d}.0.1.5"), 6)], "the premise");
-    let inputs = nesting_inputs(&e, &e1, &d, vec![run(&e, 1, 19), run(&d, 1, 10), run(&d, 5, 6)]);
+    let inputs = nesting_inputs(&e, &e1, &d, vec![ispan(&e, 1, 19), ispan(&d, 1, 10), ispan(&d, 5, 6)]);
     let mut request = confirmed_request(&p, &inputs);
-    assert_eq!(request.places, vec![Some(20), Some(30)], "the two runs of the change, the base's own nineteen standing unsent");
+    assert_eq!(request.places, vec![Some(20), Some(30)], "the two ispans of the change, the base's own nineteen standing unsent");
     let mut inside = request.clone();
     inside.places[1] = Some(24);
     inside.id = publication::fresh_id();
@@ -1475,65 +1475,65 @@ fn a_nested_held_run_takes_its_own_place_and_lands() {
     let ack = acknowledged(&p, &inputs, &mut request);
     assert_eq!(ack.member.to_string(), format!("{e}.2"));
     let words = vec![(format!("{e}.0.1.1"), 29), (format!("{e}.0.1.24"), 6)];
-    assert_eq!(image(&board, &token, &ack.member.to_string(), 1, 35), words, "the member holds both runs on the one fresh identity");
+    assert_eq!(image(&board, &token, &ack.member.to_string(), 1, 35), words, "the member holds both ispans on the one fresh identity");
     assert_eq!(image(&board, &bare_token, &d, 1, 35), words, "the draft re-windowed at both places");
     assert_eq!(text_of(&board, &token, &ack.member.to_string(), 35), format!("{P}{W}{}", &W[4..]));
 
-    // `D` 5..10 at 20, `D` 1..10 at 26, `D` 5..10 at 36: the enclosing run
+    // `D` 5..10 at 20, `D` 1..10 at 26, `D` 5..10 at 36: the enclosing ispan
     // between two copies, each copy clear of it.
     let (e, e1, d) = ground();
     copy(&board, &bare_token, &d, 20, &d, 24, 6);
     copy(&board, &bare_token, &d, 36, &d, 30, 6);
     assert_eq!(image(&board, &bare_token, &d, 1, 41), vec![(format!("{e}.0.1.1"), 19), (format!("{d}.0.1.5"), 6), (format!("{d}.0.1.1"), 10), (format!("{d}.0.1.5"), 6)], "the premise");
-    let inputs = nesting_inputs(&e, &e1, &d, vec![run(&e, 1, 19), run(&d, 5, 6), run(&d, 1, 10), run(&d, 5, 6)]);
+    let inputs = nesting_inputs(&e, &e1, &d, vec![ispan(&e, 1, 19), ispan(&d, 5, 6), ispan(&d, 1, 10), ispan(&d, 5, 6)]);
     let mut request = confirmed_request(&p, &inputs);
     assert_eq!(request.places, vec![Some(20), Some(26), Some(36)]);
     let ack = acknowledged(&p, &inputs, &mut request);
     assert_eq!(ack.member.to_string(), format!("{e}.2"));
     let words = vec![(format!("{e}.0.1.1"), 29), (format!("{e}.0.1.20"), 6), (format!("{e}.0.1.20"), 6)];
-    assert_eq!(image(&board, &token, &ack.member.to_string(), 1, 41), words, "the member holds all three runs");
+    assert_eq!(image(&board, &token, &ack.member.to_string(), 1, 41), words, "the member holds all three ispans");
     assert_eq!(image(&board, &bare_token, &d, 1, 41), words, "the draft re-windowed at every place");
     assert_eq!(text_of(&board, &token, &ack.member.to_string(), 41), format!("{P}{}{W}{}", &W[4..], &W[4..]));
 
-    // `D` 1..10 at 20, `D` 1..4 at 30: nested at the enclosing run's start.
+    // `D` 1..10 at 20, `D` 1..4 at 30: nested at the enclosing ispan's start.
     let (e, e1, d) = ground();
     copy(&board, &bare_token, &d, 30, &d, 20, 4);
-    let inputs = nesting_inputs(&e, &e1, &d, vec![run(&e, 1, 19), run(&d, 1, 10), run(&d, 1, 4)]);
+    let inputs = nesting_inputs(&e, &e1, &d, vec![ispan(&e, 1, 19), ispan(&d, 1, 10), ispan(&d, 1, 4)]);
     let mut request = confirmed_request(&p, &inputs);
     assert_eq!(request.places, vec![Some(20), Some(30)]);
     let ack = acknowledged(&p, &inputs, &mut request);
     assert_eq!(ack.member.to_string(), format!("{e}.2"));
     let words = vec![(format!("{e}.0.1.1"), 29), (format!("{e}.0.1.20"), 4)];
-    assert_eq!(image(&board, &token, &ack.member.to_string(), 1, 33), words, "the member holds both runs");
+    assert_eq!(image(&board, &token, &ack.member.to_string(), 1, 33), words, "the member holds both ispans");
     assert_eq!(image(&board, &bare_token, &d, 1, 33), words, "the draft re-windowed at both places");
     assert_eq!(text_of(&board, &token, &ack.member.to_string(), 33), format!("{P}{W}{}", &W[..4]));
 
-    // `D` 1..10 at 20, `D` 5..10 at 30, the nested run first in the selection.
+    // `D` 1..10 at 20, `D` 5..10 at 30, the nested ispan first in the selection.
     let (e, e1, d) = ground();
     copy(&board, &bare_token, &d, 30, &d, 24, 6);
-    let inputs = nesting_inputs(&e, &e1, &d, vec![run(&e, 1, 19), run(&d, 5, 6), run(&d, 1, 10)]);
+    let inputs = nesting_inputs(&e, &e1, &d, vec![ispan(&e, 1, 19), ispan(&d, 5, 6), ispan(&d, 1, 10)]);
     let mut request = confirmed_request(&p, &inputs);
-    assert_eq!(request.runs, vec![run(&d, 1, 10), run(&d, 5, 6)], "the draft's order, whichever comes first in the selection");
-    assert_eq!(request.places, vec![Some(20), Some(30)], "the nested run clear of the enclosing one");
+    assert_eq!(request.ispans, vec![ispan(&d, 1, 10), ispan(&d, 5, 6)], "the draft's order, whichever comes first in the selection");
+    assert_eq!(request.places, vec![Some(20), Some(30)], "the nested ispan clear of the enclosing one");
     let ack = acknowledged(&p, &inputs, &mut request);
     assert_eq!(ack.member.to_string(), format!("{e}.2"));
     let words = vec![(format!("{e}.0.1.1"), 29), (format!("{e}.0.1.24"), 6)];
-    assert_eq!(image(&board, &token, &ack.member.to_string(), 1, 35), words, "the member holds both runs");
+    assert_eq!(image(&board, &token, &ack.member.to_string(), 1, 35), words, "the member holds both ispans");
     assert_eq!(image(&board, &bare_token, &d, 1, 35), words, "the draft re-windowed at both places, reading as it did");
     assert_eq!(text_of(&board, &bare_token, &d, 35), format!("{P}{W}{}", &W[4..]));
     session.close().expect("close");
 }
 
-/// Checks against the daemon that a held run arranged at a second place
+/// Checks against the daemon that a held ispan arranged at a second place
 /// since the panel is re-stated and then lands at both.
 ///
 /// `W` is held once and copied after itself once the panel stands. The
 /// re-read re-states it at both places, and the request confirmed over the
 /// re-statement carries each with its own kept place: the board
-/// acknowledges, the member reads as the draft shows, the run on one fresh
+/// acknowledges, the member reads as the draft shows, the ispan on one fresh
 /// identity at both places, and the draft is re-windowed onto it at each.
 #[test]
-fn a_held_run_arranged_at_a_second_place_lands_at_both() {
+fn a_held_ispan_arranged_at_a_second_place_lands_at_both() {
     let dir = tempfile::tempdir().expect("tempdir");
     let sd = spawn(&dir.path().join("board"), true);
     let board = board(sd.port());
@@ -1546,11 +1546,11 @@ fn a_held_run_arranged_at_a_second_place_lands_at_both() {
     let bare_token = bare(&board, PRINCIPAL);
     let p = Publisher { board: &board, token: &token, account: ACCOUNT, signer: &device };
     let (e, e1, d) = nesting_ground(&board, &session, &device, &bare_token);
-    let inputs = nesting_inputs(&e, &e1, &d, vec![run(&e, 1, 19), run(&d, 1, 10)]);
+    let inputs = nesting_inputs(&e, &e1, &d, vec![ispan(&e, 1, 19), ispan(&d, 1, 10)]);
     let en = enumerate(&p, &inputs).expect("enumerated");
     let pn = panel(&p, &inputs, &en).expect("the panel");
     copy(&board, &bare_token, &d, 30, &d, 20, 10);
-    assert_eq!(image(&board, &bare_token, &d, 1, 39), vec![(format!("{e}.0.1.1"), 19), (format!("{d}.0.1.1"), 10), (format!("{d}.0.1.1"), 10)], "the premise: the run twice since the panel");
+    assert_eq!(image(&board, &bare_token, &d, 1, 39), vec![(format!("{e}.0.1.1"), 19), (format!("{d}.0.1.1"), 10), (format!("{d}.0.1.1"), 10)], "the premise: the ispan twice since the panel");
     let rr = reread(&p, &inputs, &en, &pn).expect("re-read");
     assert_eq!(rr.restatement.clone().expect("a difference").selection, vec![(1, publication::Placement::Places(vec![20, 30]))]);
     let settled = reread(&p, &inputs, &rr.enumeration, &rr.panel).expect("re-read");
@@ -1559,21 +1559,21 @@ fn a_held_run_arranged_at_a_second_place_lands_at_both() {
     assert_eq!(request.places, vec![Some(20), Some(30)]);
     let ack = acknowledged(&p, &inputs, &mut request);
     let words = vec![(format!("{e}.0.1.1"), 29), (format!("{e}.0.1.20"), 10)];
-    assert_eq!(image(&board, &token, &ack.member.to_string(), 1, 39), words, "the member holds the run at both places on one fresh identity");
+    assert_eq!(image(&board, &token, &ack.member.to_string(), 1, 39), words, "the member holds the ispan at both places on one fresh identity");
     assert_eq!(image(&board, &bare_token, &d, 1, 39), words, "the draft re-windowed at both places");
     assert_eq!(text_of(&board, &token, &ack.member.to_string(), 39), format!("{P}{W}{W}"));
     session.close().expect("close");
 }
 
-/// Checks against the daemon that a nested run with no place of its own
-/// lands, covered by the run enclosing it.
+/// Checks against the daemon that a nested ispan with no place of its own
+/// lands, covered by the ispan enclosing it.
 ///
-/// The draft arranges the nested run only inside the run enclosing it, so
+/// The draft arranges the nested ispan only inside the ispan enclosing it, so
 /// the request names no place for it. The board acknowledges, the member
-/// holds both runs and the draft is re-windowed at the one place, the
-/// enclosing run's re-window covering the nested run's words.
+/// holds both ispans and the draft is re-windowed at the one place, the
+/// enclosing ispan's re-window covering the nested ispan's words.
 #[test]
-fn a_nested_run_with_no_place_of_its_own_is_covered_by_the_run_enclosing_it() {
+fn a_nested_ispan_with_no_place_of_its_own_is_covered_by_the_ispan_enclosing_it() {
     let dir = tempfile::tempdir().expect("tempdir");
     let sd = spawn(&dir.path().join("board"), true);
     let board = board(sd.port());
@@ -1586,12 +1586,12 @@ fn a_nested_run_with_no_place_of_its_own_is_covered_by_the_run_enclosing_it() {
     let bare_token = bare(&board, PRINCIPAL);
     let p = Publisher { board: &board, token: &token, account: ACCOUNT, signer: &device };
     let (e, e1, d) = nesting_ground(&board, &session, &device, &bare_token);
-    let inputs = nesting_inputs(&e, &e1, &d, vec![run(&e, 1, 19), run(&d, 1, 10), run(&d, 5, 6)]);
+    let inputs = nesting_inputs(&e, &e1, &d, vec![ispan(&e, 1, 19), ispan(&d, 1, 10), ispan(&d, 5, 6)]);
     let mut request = confirmed_request(&p, &inputs);
-    assert_eq!(request.places, vec![Some(20), None], "the enclosing run keeps its place, the nested run takes none");
+    assert_eq!(request.places, vec![Some(20), None], "the enclosing ispan keeps its place, the nested ispan takes none");
     let ack = acknowledged(&p, &inputs, &mut request);
     assert_eq!(ack.member.to_string(), format!("{e}.2"));
-    assert_eq!(image(&board, &token, &ack.member.to_string(), 1, 35), vec![(format!("{e}.0.1.1"), 29), (format!("{e}.0.1.24"), 6)], "the member holds both runs");
+    assert_eq!(image(&board, &token, &ack.member.to_string(), 1, 35), vec![(format!("{e}.0.1.1"), 29), (format!("{e}.0.1.24"), 6)], "the member holds both ispans");
     assert_eq!(image(&board, &bare_token, &d, 1, 29), vec![(format!("{e}.0.1.1"), 29)], "the draft re-windowed at the one place");
     assert_eq!(text_of(&board, &token, &ack.member.to_string(), 35), format!("{P}{W}{}", &W[4..]));
     session.close().expect("close");
@@ -1602,11 +1602,11 @@ fn a_nested_run_with_no_place_of_its_own_is_covered_by_the_run_enclosing_it() {
 ///
 /// `A` renders the publication with `also: [D]`, arranging `D`'s ten words
 /// by identity at 20 and its 5..10 again at 30. Where `D` arranges them the
-/// same way, each draft's list places the nested run at 30; where `D`
+/// same way, each draft's list places the nested ispan at 30; where `D`
 /// arranges only the ten, `D`'s list names no place for it. The board
 /// acknowledges each and re-windows every named draft at its own places.
 #[test]
-fn an_also_drafts_nested_runs_take_their_own_places() {
+fn an_also_drafts_nested_ispans_take_their_own_places() {
     let dir = tempfile::tempdir().expect("tempdir");
     let sd = spawn(&dir.path().join("board"), true);
     let board = board(sd.port());
@@ -1618,7 +1618,7 @@ fn an_also_drafts_nested_runs_take_their_own_places() {
     let token = session.token().clone();
     let bare_token = bare(&board, PRINCIPAL);
     let p = Publisher { board: &board, token: &token, account: ACCOUNT, signer: &device };
-    for (what, nested_in_d, d_places, d_after) in [("D arranges the nested run too", true, vec![Some(20), Some(30)], 35), ("D arranges the ten alone", false, vec![Some(20), None], 29)] {
+    for (what, nested_in_d, d_places, d_after) in [("D arranges the nested ispan too", true, vec![Some(20), Some(30)], 35), ("D arranges the ten alone", false, vec![Some(20), None], 29)] {
         let (e, e1, d) = nesting_ground(&board, &session, &device, &bare_token);
         if nested_in_d {
             copy(&board, &bare_token, &d, 30, &d, 24, 6);
@@ -1628,7 +1628,7 @@ fn an_also_drafts_nested_runs_take_their_own_places() {
         copy(&board, &bare_token, &rendering, 20, &d, 20, 10);
         copy(&board, &bare_token, &rendering, 30, &d, 24, 6);
         assert_eq!(image(&board, &bare_token, &rendering, 1, 35), vec![(format!("{e}.0.1.1"), 19), (format!("{d}.0.1.1"), 10), (format!("{d}.0.1.5"), 6)], "{what}: the premise");
-        let held = vec![run(&e, 1, 19), run(&d, 1, 10), run(&d, 5, 6)];
+        let held = vec![ispan(&e, 1, 19), ispan(&d, 1, 10), ispan(&d, 5, 6)];
         let inputs = Inputs { draft: addr(&rendering), also: vec![addr(&d)], readable_drafts: vec![addr(&rendering), addr(&d)], ..nesting_inputs(&e, &e1, &d, held) };
         let mut request = confirmed_request(&p, &inputs);
         assert_eq!(request.places, vec![Some(20), Some(30)], "{what}: the rendering draft's list");
@@ -1644,16 +1644,16 @@ fn an_also_drafts_nested_runs_take_their_own_places() {
     session.close().expect("close");
 }
 
-/// Checks against the daemon that a piece of a split run takes no place
-/// inside another held run's.
+/// Checks against the daemon that a piece of a split ispan takes no place
+/// inside another held ispan's.
 ///
 /// The draft arranges `D` 1..10 at 20 and `D` 5..12 at 30, and `D`'s 11..12
-/// are deleted after the panel. The re-read states the run as its two
-/// pieces, one inside the enclosing run's place; the request places the
+/// are deleted after the panel. The re-read states the ispan as its two
+/// pieces, one inside the enclosing ispan's place; the request places the
 /// piece standing at a place of its own and names none for the other, and
 /// the board acknowledges it.
 #[test]
-fn a_split_run_takes_no_place_inside_another_held_runs() {
+fn a_split_ispan_takes_no_place_inside_another_held_ispans() {
     let dir = tempfile::tempdir().expect("tempdir");
     let sd = spawn(&dir.path().join("board"), true);
     let board = board(sd.port());
@@ -1673,18 +1673,18 @@ fn a_split_run_takes_no_place_inside_another_held_runs() {
     copy(&board, &bare_token, &d, 32, &d, 24, 8);
     delete(&board, &bare_token, &d, 30, 2);
     assert_eq!(image(&board, &bare_token, &d, 1, 37), vec![(format!("{e}.0.1.1"), 19), (format!("{d}.0.1.1"), 10), (format!("{d}.0.1.5"), 8)], "the premise");
-    let inputs = nesting_inputs(&e, &e1, &d, vec![run(&e, 1, 19), run(&d, 1, 10), run(&d, 5, 8)]);
+    let inputs = nesting_inputs(&e, &e1, &d, vec![ispan(&e, 1, 19), ispan(&d, 1, 10), ispan(&d, 5, 8)]);
     let en = enumerate(&p, &inputs).expect("enumerated");
     let pn = panel(&p, &inputs, &en).expect("the panel");
     delete(&board, &bare_token, &d, 36, 2);
     let rr = reread(&p, &inputs, &en, &pn).expect("re-read");
-    let restated = rr.restatement.expect("the run moved");
-    assert_eq!(restated.selection, vec![(2, publication::Placement::Split(vec![(24, 5, 6), (30, 5, 6)]))], "its two pieces, the first inside the enclosing run's place");
+    let restated = rr.restatement.expect("the ispan moved");
+    assert_eq!(restated.selection, vec![(2, publication::Placement::Split(vec![(24, 5, 6), (30, 5, 6)]))], "its two pieces, the first inside the enclosing ispan's place");
     let again = reread(&p, &inputs, &rr.enumeration, &rr.panel).expect("re-read");
     assert_eq!(again.restatement, None);
     let Built::Request(mut request) = build(&p, &inputs, &again.enumeration, &again.panel, &Confirmed::default()).expect("built") else { panic!("inert") };
-    assert_eq!(request.runs, vec![run(&d, 1, 10), run(&d, 5, 6), run(&d, 5, 6)]);
-    assert_eq!(request.places, vec![Some(20), None, Some(30)], "no place inside the enclosing run's");
+    assert_eq!(request.ispans, vec![ispan(&d, 1, 10), ispan(&d, 5, 6), ispan(&d, 5, 6)]);
+    assert_eq!(request.places, vec![Some(20), None, Some(30)], "no place inside the enclosing ispan's");
     let ack = acknowledged(&p, &inputs, &mut request);
     assert_eq!(ack.member.to_string(), format!("{e}.2"));
     assert_eq!(image(&board, &token, &ack.member.to_string(), 1, 41), vec![(format!("{e}.0.1.1"), 29), (format!("{e}.0.1.24"), 6), (format!("{e}.0.1.24"), 6)], "the member holds every piece");
@@ -1693,7 +1693,7 @@ fn a_split_run_takes_no_place_inside_another_held_runs() {
 }
 
 /// The words a long draft is cut from: `E`, a published edition whose first
-/// version holds one run of one-byte words, and the links standing on its
+/// version holds one ispan of one-byte words, and the links standing on its
 /// first word before any test link is made — the first shot's own record.
 struct Words {
     e: String,
@@ -1714,17 +1714,17 @@ fn links_at(board: &Board, token: &Token, doc: &str, region: &[(u64, u64)]) -> V
     read(board, token, &frames::find_links_v(doc, region))["addrs"].as_array().unwrap().iter().map(|a| a.as_str().unwrap().to_string()).collect()
 }
 
-/// A private draft of `runs` runs: `E`'s every second word from the first,
+/// A private draft of `ispans` ispans: `E`'s every second word from the first,
 /// by identity, no two I-adjacent — word `k` of the draft is `E`'s word
 /// `2k + 1`, at the draft's position `k + 1`. One write.
-fn long_draft(board: &Board, bare_token: &Token, e: &str, runs: u64) -> String {
-    long_draft_in(board, bare_token, ACCOUNT, e, runs)
+fn long_draft(board: &Board, bare_token: &Token, e: &str, ispans: u64) -> String {
+    long_draft_in(board, bare_token, ACCOUNT, e, ispans)
 }
 
 /// [`long_draft`] minted in `account` from `token`'s session.
-fn long_draft_in(board: &Board, bare_token: &Token, account: &str, e: &str, runs: u64) -> String {
+fn long_draft_in(board: &Board, bare_token: &Token, account: &str, e: &str, ispans: u64) -> String {
     let d = mint(board, bare_token, account, false);
-    let placed: Vec<Value> = (0..runs).map(|k| frames::shot_run(e, &format!("{e}.0.1.{}", 2 * k + 1), 1)).collect();
+    let placed: Vec<Value> = (0..ispans).map(|k| frames::shot_ispan(e, &format!("{e}.0.1.{}", 2 * k + 1), 1)).collect();
     let as_of = crate::common::typed_at(board, bare_token, &d);
     acked(board.op(Some(bare_token), &frames::set_arrangement(&d, &[frames::placed(1, 0, &placed)], as_of, None, None, None, None)));
     d
@@ -1743,7 +1743,7 @@ fn in_address_order(addrs: impl IntoIterator<Item = String>) -> Vec<String> {
     by_address.into_values().collect()
 }
 
-/// THE PARTS ARE THE ONE READ, at the daemon. Over a draft of 4,096 runs,
+/// THE PARTS ARE THE ONE READ, at the daemon. Over a draft of 4,096 ispans,
 /// which one `find_links_v` answers, the region read in parts under bounds
 /// that cut it many ways answers that one read's addresses, address for
 /// address: the person's links in a private and a public home and a link
@@ -1751,9 +1751,9 @@ fn in_address_order(addrs: impl IntoIterator<Item = String>) -> Vec<String> {
 /// second reader, a sub-account over a draft of its own on the same words:
 /// its parts answer its one read, and no link homed in its sibling's
 /// private draft, which it may not read, though they lie on its words. Over
-/// drafts of 4,097 and 65,536 runs, which one read is refused, the parts at
+/// drafts of 4,097 and 65,536 ispans, which one read is refused, the parts at
 /// the board's own bound answer the links the test made on the words each
-/// draft arranges, a link on its last run and one whose ends lie in its
+/// draft arranges, a link on its last ispan and one whose ends lie in its
 /// first and last parts among them; and so does a region of more than 4,096
 /// scattered spans deep in the longest.
 #[test]
@@ -1770,7 +1770,7 @@ fn a_region_read_in_parts_answers_the_one_reads_links_at_the_daemon() {
     let token = session.token().clone();
     let bare_token = bare(&board, PRINCIPAL);
     let p = Publisher { board: &board, token: &token, account: ACCOUNT, signer: &device };
-    let budget = RegionBound::BOARD.runs as u64;
+    let budget = RegionBound::BOARD.ispans as u64;
     let longest = 1u64 << 16;
     // The second reader, a sub-account, and its sibling: each reads the
     // account above it and nothing of the other's (wire.md §The read
@@ -1788,7 +1788,7 @@ fn a_region_read_in_parts_answers_the_one_reads_links_at_the_daemon() {
     let Words { e, e1, standing } = words(&board, &session, &device, &bare_token, 2 * longest as usize);
     let standing_for_sub = links_at(&board, &sub, &e1, &[(1, 1)]);
     // The links, each on words of `E` by their number among a draft's: a
-    // link on word `k` touches every draft of more than `k` runs. Four
+    // link on word `k` touches every draft of more than `k` ispans. Four
     // homes: the person's private notes, a public set, and a private draft
     // of each sub-account.
     let notes = mint(&board, &bare_token, ACCOUNT, false);
@@ -1837,25 +1837,25 @@ fn a_region_read_in_parts_answers_the_one_reads_links_at_the_daemon() {
     };
     let expected = |held: &dyn Fn(u64) -> bool| answered(&standing, &|_| true, held);
 
-    // 4,096 runs: one read answers, and the parts answer what it answers.
+    // 4,096 ispans: one read answers, and the parts answer what it answers.
     let d = long_draft(&board, &bare_token, &e, budget);
     let image = whole_image_of(&board, &token, &d, budget);
-    assert_eq!(image.runs().len() as u64, budget, "the premise: a run a word");
+    assert_eq!(image.ispans().len() as u64, budget, "the premise: an ispan a word");
     let whole = [(1u64, budget)];
     let one = links_at(&board, &token, &d, &whole);
     assert_eq!(one, expected(&|k| k < budget), "the one read: the links made on the draft's words, in address order");
     assert!(one.contains(&in_two_small_parts) && one.contains(&across_the_budget), "the premise: a link with both ends on the draft's words, and one with one end on them");
-    for bound in [RegionBound { runs: 64, spans: 4 }, RegionBound { runs: 1_000, spans: 1 }, RegionBound { runs: budget as usize - 1, spans: 8 }] {
-        let parts = region_parts(image.runs(), &whole, bound);
-        assert!(parts.len() > 1 && parts.len() == (budget as usize).div_ceil(bound.runs), "{bound:?}: {} parts", parts.len());
-        assert_eq!(region_links(&p, &addr(&d), image.runs(), &whole, bound).expect("read in parts"), one, "{bound:?}: the parts' joined answer is the one read's, address for address");
+    for bound in [RegionBound { ispans: 64, spans: 4 }, RegionBound { ispans: 1_000, spans: 1 }, RegionBound { ispans: budget as usize - 1, spans: 8 }] {
+        let parts = region_parts(image.ispans(), &whole, bound);
+        assert!(parts.len() > 1 && parts.len() == (budget as usize).div_ceil(bound.ispans), "{bound:?}: {} parts", parts.len());
+        assert_eq!(region_links(&p, &addr(&d), image.ispans(), &whole, bound).expect("read in parts"), one, "{bound:?}: the parts' joined answer is the one read's, address for address");
     }
     // A scattered region of it: every third word, in parts of a few spans.
     let third: Vec<(u64, u64)> = (0..budget).step_by(3).map(|k| (k + 1, 1)).collect();
     let one_third = links_at(&board, &token, &d, &third);
     assert_eq!(one_third, expected(&|k| k < budget && k % 3 == 0));
-    assert_eq!(region_links(&p, &addr(&d), image.runs(), &third, RegionBound { runs: 50, spans: 7 }).expect("read in parts"), one_third, "a region of many spans, in parts");
-    assert_eq!(region_links(&p, &addr(&d), image.runs(), &whole, RegionBound::BOARD).expect("one part"), one, "at the board's bound the region is one part");
+    assert_eq!(region_links(&p, &addr(&d), image.ispans(), &third, RegionBound { ispans: 50, spans: 7 }).expect("read in parts"), one_third, "a region of many spans, in parts");
+    assert_eq!(region_links(&p, &addr(&d), image.ispans(), &whole, RegionBound::BOARD).expect("one part"), one, "at the board's bound the region is one part");
 
     // The second reader, over a draft of its own on the same words: its
     // parts answer its one read, and nothing homed where it may not read.
@@ -1864,33 +1864,33 @@ fn a_region_read_in_parts_answers_the_one_reads_links_at_the_daemon() {
     let their_one = links_at(&board, &sub, &theirs, &whole);
     assert_eq!(their_one, answered(&standing_for_sub, &|home| home != Home::Sibling, &|k| k < budget), "the sub-account's one read: every link but its sibling's");
     assert!(made.iter().filter(|(_, _, home)| *home == Home::Sibling).all(|(a, ..)| one.contains(a) && !their_one.contains(a)) && their_one.len() + 3 == one.len(), "no link homed in the sibling's draft, which it may not read, though the first reader's read answers all three");
-    for bound in [RegionBound { runs: 64, spans: 4 }, RegionBound { runs: 2_999, spans: 2 }] {
-        assert_eq!(region_links(&sub_reader, &addr(&theirs), their_image.runs(), &whole, bound).expect("read in parts"), their_one, "{bound:?}: the second reader's parts answer its one read");
+    for bound in [RegionBound { ispans: 64, spans: 4 }, RegionBound { ispans: 2_999, spans: 2 }] {
+        assert_eq!(region_links(&sub_reader, &addr(&theirs), their_image.ispans(), &whole, bound).expect("read in parts"), their_one, "{bound:?}: the second reader's parts answer its one read");
     }
 
-    // 4,097 and 65,536 runs: one read is refused, and the parts answer.
-    for runs in [budget + 1, longest] {
-        let d = long_draft(&board, &bare_token, &e, runs);
-        let image = whole_image_of(&board, &token, &d, runs);
-        assert_eq!(image.runs().len() as u64, runs, "{runs} runs: the premise");
-        let whole = [(1u64, runs)];
+    // 4,097 and 65,536 ispans: one read is refused, and the parts answer.
+    for ispans in [budget + 1, longest] {
+        let d = long_draft(&board, &bare_token, &e, ispans);
+        let image = whole_image_of(&board, &token, &d, ispans);
+        assert_eq!(image.ispans().len() as u64, ispans, "{ispans} ispans: the premise");
+        let whole = [(1u64, ispans)];
         let Answer::Document(refused) = board.op(Some(&token), &frames::find_links_v(&d, &whole)).expect("the exchange") else { panic!("closed") };
-        assert_eq!((refused["resp"].as_str(), refused["code"].as_str(), refused["op"].as_str()), (Some("rejected"), Some("image_too_large"), Some("find_links_v")), "{runs} runs: one read of the whole draft is the board's refusal");
-        let parts = region_parts(image.runs(), &whole, RegionBound::BOARD);
-        assert_eq!(parts.len() as u64, runs.div_ceil(budget), "{runs} runs: a part a budget of runs");
-        let read = region_links(&p, &addr(&d), image.runs(), &whole, RegionBound::BOARD).expect("read in parts");
-        assert_eq!(read, expected(&|k| k < runs), "{runs} runs: every link made on the draft's words, each once, in address order");
-        assert_eq!(read.iter().filter(|a| **a == across_the_budget).count(), 1, "{runs} runs: a link with an end in each of two parts is answered once");
-        if runs == longest {
+        assert_eq!((refused["resp"].as_str(), refused["code"].as_str(), refused["op"].as_str()), (Some("rejected"), Some("image_too_large"), Some("find_links_v")), "{ispans} ispans: one read of the whole draft is the board's refusal");
+        let parts = region_parts(image.ispans(), &whole, RegionBound::BOARD);
+        assert_eq!(parts.len() as u64, ispans.div_ceil(budget), "{ispans} ispans: a part a budget of ispans");
+        let read = region_links(&p, &addr(&d), image.ispans(), &whole, RegionBound::BOARD).expect("read in parts");
+        assert_eq!(read, expected(&|k| k < ispans), "{ispans} ispans: every link made on the draft's words, each once, in address order");
+        assert_eq!(read.iter().filter(|a| **a == across_the_budget).count(), 1, "{ispans} ispans: a link with an end in each of two parts is answered once");
+        if ispans == longest {
             assert_eq!(read.iter().filter(|a| **a == first_and_last).count(), 1, "the link on the first part and the last");
             // More than 4,096 scattered spans deep in it: one word of every
-            // sixth run from the 20,000th on.
+            // sixth ispan from the 20,000th on.
             let deep: Vec<(u64, u64)> = (0..5_000u64).map(|j| (20_000 + 6 * j + 1, 1)).collect();
             let Answer::Document(refused) = board.op(Some(&token), &frames::find_links_v(&d, &deep)).expect("the exchange") else { panic!("closed") };
             assert_eq!((refused["resp"].as_str(), refused["code"].as_str()), (Some("rejected"), Some("malformed")), "5,000 spans in one frame are past the wire's list: {refused}");
-            let parts = region_parts(image.runs(), &deep, RegionBound::BOARD);
+            let parts = region_parts(image.ispans(), &deep, RegionBound::BOARD);
             assert_eq!(parts.iter().map(Vec::len).collect::<Vec<_>>(), [4_096, 904]);
-            let read = region_links(&p, &addr(&d), image.runs(), &deep, RegionBound::BOARD).expect("read in parts");
+            let read = region_links(&p, &addr(&d), image.ispans(), &deep, RegionBound::BOARD).expect("read in parts");
             assert_eq!(read, expected(&|k| k >= 20_000 && (k - 20_000) % 6 == 0 && k < 20_000 + 6 * 5_000), "the scattered region's links, the one on its last span among them");
             assert!(read.len() > standing.len() + 1, "the premise: links on the first part's words and on the second's");
         }

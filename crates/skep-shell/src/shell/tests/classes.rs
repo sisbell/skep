@@ -97,7 +97,7 @@ fn i6_a_window_whose_head_will_not_read_is_refused_while_another_holds_the_board
 ///
 /// A draft typed in two bursts; a burst at a far ordinal the draft has no
 /// room for is refused `out_of_bounds`, a permanent refusal, and held as a
-/// refused run — a line awaiting the person's act, which no probe sends and
+/// refused burst — a line awaiting the person's act, which no probe sends and
 /// the node, running, never drains. `history.restore` on the draft, typed at
 /// the page's state, the second burst's ack. The invariant (B3-S13's row
 /// rule; D6 BM-62, BM-67): the restore is refused while the line stands, its
@@ -118,10 +118,10 @@ fn i9_a_restore_is_refused_while_a_line_of_the_draft_stands_held() {
     let d = minted["addr"].as_str().expect("an ack_addr").to_string();
     let p1 = g.op(json!({"op": "insert", "doc": d, "at": {"subspace": "1", "ordinal": "1"}, "values": ["the cat"], "as_of": minted["at"]}))["at"].clone();
     let typed = g.op(json!({"op": "insert", "doc": d, "at": {"subspace": "1", "ordinal": "8"}, "values": [" sat"], "as_of": p1}))["at"].as_u64().expect("the page's state");
-    // The refused run: a burst past the draft's head, held awaiting the
+    // The refused burst: a burst past the draft's head, held awaiting the
     // person's act.
     let refused = g.op(json!({"op": "insert", "doc": d, "at": {"subspace": "1", "ordinal": "900000"}, "values": ["r"], "as_of": typed}));
-    assert!(refused["resp"] == "held" && refused["cause"].as_str().is_some_and(|cause| cause.starts_with("out_of_bounds")), "premise: a refused run stands on the draft: {refused}");
+    assert!(refused["resp"] == "held" && refused["cause"].as_str().is_some_and(|cause| cause.starts_with("out_of_bounds")), "premise: a refused burst stands on the draft: {refused}");
     let k = refused["held"].as_u64().unwrap();
     assert_eq!(g.call("probe", json!({})).unwrap()["daemon"], "running", "premise: the node runs, so no hold stands at the board");
     let before = g.position();
@@ -130,7 +130,7 @@ fn i9_a_restore_is_refused_while_a_line_of_the_draft_stands_held() {
     let standing = g.call("held", json!({"session": g.session})).unwrap();
     assert!(
         restore.is_err() && rows.is_empty(),
-        "I9: a whole-draft write never lands past the draft's standing held lines — line {k} of {d} stands held, a refused run awaiting the person's act, and the restore was let through past it: it answered {restore:?}, the draft's `set_arrangement` rows since {before}: {rows:?}; the lines standing: {standing}"
+        "I9: a whole-draft write never lands past the draft's standing held lines — line {k} of {d} stands held, a refused burst awaiting the person's act, and the restore was let through past it: it answered {restore:?}, the draft's `set_arrangement` rows since {before}: {rows:?}; the lines standing: {standing}"
     );
     g.shell.shutdown();
     sd.shutdown();

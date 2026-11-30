@@ -42,13 +42,13 @@ impl<W: RetrievalWorld> Query<'_, W> {
     /// refusal below.
     ///
     /// COST, IN THREE FACTORS OF WHICH ONE IS THE REQUEST'S. The work is
-    /// `|spans| + |coverage| + |candidates| · #runs(d) · |coverage|`: the
+    /// `|spans| + |coverage| + |candidates| · #ispans(d) · |coverage|`: the
     /// coverage is the union of the region images, one resolution per
-    /// span, a descent of the document's run-list and then the runs the span
+    /// span, a descent of the document's ispan-list and then the ispans the span
     /// yields, each a coverage span;
     /// the candidate scan runs that coverage against the whole of M5's R⁻¹
     /// index; and the filter is one `arranges_any` per candidate, each at
-    /// worst `#runs(d) · |coverage|` pair tests in the CANDIDATE's own
+    /// worst `#ispans(d) · |coverage|` pair tests in the CANDIDATE's own
     /// fragmentation — a factor the request never names and M6 never sees —
     /// and each holding nothing.
     ///
@@ -64,7 +64,7 @@ impl<W: RetrievalWorld> Query<'_, W> {
     /// drop containers, which is the hazard the operation names. A caller
     /// wanting more splits the request.
     ///
-    /// `|R|` and a candidate's `#runs(d)` are the WORLD's and no number here
+    /// `|R|` and a candidate's `#ispans(d)` are the WORLD's and no number here
     /// reaches them: they stay with request rate and concurrency, which are
     /// M10's as the request lifecycle's owner.
     pub fn find_docs_containing(&self, regions: &[RegionSpec]) -> Result<Vec<Address>, FindError> {
@@ -126,7 +126,7 @@ impl<W: RetrievalWorld> Query<'_, W> {
             spans_handed.admit(r.spans.len()).map_err(over)?;
         }
         // Phase 1: resolve to content I-coverage — the union of every region
-        // span's image, each resolved run lifted by `Run::iextent`, raw and
+        // span's image, each resolved ispan lifted by `Ispan::iextent`, raw and
         // possibly mixed-length: M5's `docs_ever_containing`/`arranges_any`
         // apply the level-class discipline INTERNALLY, so the raw union passes
         // straight through and M6 owns no level-class discipline anywhere.
@@ -141,9 +141,9 @@ impl<W: RetrievalWorld> Query<'_, W> {
         let mut coverage_produced = Count::against(MAX_FIND_COVERAGE_SPANS);
         for r in regions {
             for span in &r.spans {
-                for run in m5.iter_resolve(&r.doc, span) {
+                for ispan in m5.iter_resolve(&r.doc, span) {
                     coverage_produced.admit(1).map_err(over)?;
-                    coverage_spans.push(run.iextent());
+                    coverage_spans.push(ispan.iextent());
                 }
             }
         }

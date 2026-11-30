@@ -25,7 +25,7 @@
 //! through them (`skep-core`'s `auth/entry.rs`), the slots as stored — an
 //! address-form slot's unit spans, an I-span slot's spans as given, a V-spec
 //! slot's I-extents resolved through `image`, as `skep-dev seed`'s link is —
-//! and a `publish`'s copied runs by their values, read back through the
+//! and a `publish`'s copied ispans by their values, read back through the
 //! origin's arrangement under the session's own token, a window by its
 //! address. A frame the composer cannot make — a value it cannot read, a
 //! slot source it may not read, a term it cannot spell — halts naming what
@@ -34,7 +34,7 @@
 //! composer's but the session's end ([`Unattested::Died`]), which its caller
 //! runs. The wire's value forms, both ways, and its naturals are `wire`'s:
 //! the composer spells a frame's `values` and reads a delivery back through
-//! them, reads each natural a frame names — an I-span's width, a run's, a
+//! them, reads each natural a frame names — an I-span's width, an ispan's, a
 //! shot's `base_extent`, a member-position end's ordinals and widths — in
 //! either of the spellings the board's parse takes, a decimal string or a
 //! non-negative JSON integer, so `5` and `"5"` sign one body, and faces
@@ -49,7 +49,7 @@
 //! a slot's resolved spans ([`MAX_SLOT_SPANS`]), a shot's body
 //! ([`MAX_FRAME_BYTES`]) — each counted before the work it bounds, a shot's
 //! whole arithmetic before its first read. A shot's RE-INSERT is held to
-//! the board's two budgets too — the distinct positions its draft's runs
+//! the board's two budgets too — the distinct positions its draft's ispans
 //! name, and the units the store would stage them as — and of those the
 //! shell holds no number: the board states both, and counts the units,
 //! which only its stored values tell, in the answer to ONE read of the
@@ -158,20 +158,20 @@ impl CheckedKind {
 /// by the board's behaviour: a list at it parsed, one past it refused.
 pub const MAX_WIRE_LIST: usize = 4096;
 
-/// The most runs one frame may place: the codec's cap on a shot's `runs`.
+/// The most ispans one frame may place: the codec's cap on a shot's `ispans`.
 ///
 /// It is the store's number for what one request places, 65,536, which the
-/// board parses a shot's `runs` to — the whole arrangement of a first
-/// publication, or the runs of a change — where it parses every other list
+/// board parses a shot's `ispans` to — the whole arrangement of a first
+/// publication, or the ispans of a change — where it parses every other list
 /// to [`MAX_WIRE_LIST`]. A frame past it is refused at the board's parse as
 /// a longer list of any kind is, so the composer stops there first. Pinned
 /// equal to the store's by the suite.
-pub const MAX_WIRE_RUNS: usize = 1 << 16;
+pub const MAX_WIRE_ISPANS: usize = 1 << 16;
 
 /// The most spans one link slot may resolve to: M7's `MAX_SLOT_SPANS`.
 ///
 /// It is the per-slot budget the store charges a slot in whichever form,
-/// one span per run a V-spec resolves to, refused `slot_too_large`: a
+/// one span per ispan a V-spec resolves to, refused `slot_too_large`: a
 /// number the frame does not show, so the composer stops at the first span
 /// past it. Pinned equal to M7's by the suite.
 const MAX_SLOT_SPANS: usize = 4096;
@@ -301,7 +301,7 @@ impl OwnedDocTerm {
 /// An I-range as the composer counts it.
 ///
 /// It holds the I-addresses `prefix.first` up to, not including,
-/// `prefix.reach` — a run `image` answers, or one a shot copies in, its
+/// `prefix.reach` — an ispan `image` answers, or one a shot copies in, its
 /// `i_start` split at its last component ([`split_i`]) and its width added.
 /// Made by [`IRange::new`] alone, where the reach is spellable, so every
 /// walk of its positions stands on one bound, asked once.
@@ -356,9 +356,9 @@ fn distinct_positions(ranges: &mut [IRange<'_>]) -> u64 {
     count
 }
 
-/// One run of a shot as its body takes it, in the shot's V-order.
+/// One ispan of a shot as its body takes it, in the shot's V-order.
 ///
-/// It is a copied run, by the I-range whose values it brings in and its
+/// It is a copied ispan, by the I-range whose values it brings in and its
 /// origin, or a window onto another document's I-space.
 #[derive(Debug)]
 enum ShotPart<'f> {
@@ -368,7 +368,7 @@ enum ShotPart<'f> {
 
 /// The positions a shot copies in from one origin document, wanted.
 ///
-/// It holds the I-ranges of each I-address prefix the shot's runs name,
+/// It holds the I-ranges of each I-address prefix the shot's ispans name,
 /// gathered before any read, so the read that follows holds the values the
 /// shot names and never one per position the origin holds beside them. It
 /// is the read-back's first phase of three, each a type of its own so no
@@ -392,7 +392,7 @@ struct WantedIndex<'f>(HashMap<&'f str, Vec<WantedRange>>);
 /// One origin's read under way.
 ///
 /// It holds the wanted positions' index, a bit per wanted position marking
-/// it read — never a stored value per position a run's width claims, only
+/// it read — never a stored value per position an ispan's width claims, only
 /// one bit — and each read position's value kept once, as an offset and a
 /// length in `bytes`.
 #[derive(Debug)]
@@ -545,7 +545,7 @@ fn tumbler(text: &str) -> Option<Tumbler> {
     Tumbler::new(comps?).ok()
 }
 
-/// Returns a stored content extent from a run as `image` answers it.
+/// Returns a stored content extent from an ispan as `image` answers it.
 ///
 /// It is the start's own tumbler, and a width of zeros at every component
 /// but the last, which holds the count (`skep-dev seed`'s `extent_span`).
@@ -571,7 +571,7 @@ fn extent_span(i_start: &str, width: u64) -> Option<Span> {
 /// number, a string that is no decimal count — or where `start` is no
 /// tumbler or the pair no span, a zero width among them, which the board
 /// refuses `malformed`.
-fn ispan(s: &Value, what: &str) -> Result<Span, Halt> {
+fn iextent(s: &Value, what: &str) -> Result<Span, Halt> {
     let width = natural(&s["width"]).ok_or_else(|| fault(format!("the frame's `{what}` span's `width` is no natural"), s.to_string()))?;
     s["start"].as_str().and_then(|start| extent_span(start, width)).ok_or_else(|| fault(format!("the frame's `{what}` span does not parse"), s.to_string()))
 }
@@ -579,7 +579,7 @@ fn ispan(s: &Value, what: &str) -> Result<Span, Halt> {
 /// Splits an I-address at its last component.
 ///
 /// It answers the prefix, and the last component as a number — the
-/// coordinate a run's positions advance along.
+/// coordinate an ispan's positions advance along.
 fn split_i(i_addr: &str) -> Option<(&str, u64)> {
     let (prefix, last) = i_addr.rsplit_once('.')?;
     Some((prefix, last.parse().ok()?))
@@ -608,19 +608,19 @@ pub fn insert_terms(frame: &Value) -> Result<(Address, EntryBody), Halt> {
     Ok((addr(&trunk, "doc")?, entry_body_insert(declared.as_ref(), values.iter().map(AsRef::as_ref))))
 }
 
-/// Returns one run of an `image` answer as the I-range it maps.
+/// Returns one ispan of an `image` answer as the I-range it maps.
 ///
 /// Its `i_start` is split at its last component and its width added, the
 /// reach spellable.
 ///
 /// # Errors
 ///
-/// Returns a halt where the run is no I-extent: its `i_start` or its
+/// Returns a halt where the ispan is no I-extent: its `i_start` or its
 /// `width` unreadable, or its reach unspellable.
-fn image_run<'v>(run: &'v Value, origin: &str) -> Result<IRange<'v>, Halt> {
-    let bad = || fault(format!("a run `image` answered over {origin} is no I-extent"), run.to_string());
-    let (prefix, first) = run["i_start"].as_str().and_then(split_i).ok_or_else(bad)?;
-    let width: u64 = run["width"].as_str().and_then(|w| w.parse().ok()).ok_or_else(bad)?;
+fn image_ispan<'v>(ispan: &'v Value, origin: &str) -> Result<IRange<'v>, Halt> {
+    let bad = || fault(format!("an ispan `image` answered over {origin} is no I-extent"), ispan.to_string());
+    let (prefix, first) = ispan["i_start"].as_str().and_then(split_i).ok_or_else(bad)?;
+    let width: u64 = ispan["width"].as_str().and_then(|w| w.parse().ok()).ok_or_else(bad)?;
     IRange::new(prefix, first, width).ok_or_else(bad)
 }
 
@@ -736,9 +736,9 @@ impl Composer<'_> {
 
     /// Reads the image the `image` frame `frame` asks for, whole.
     ///
-    /// It is [`Composer::read`] for a region in more runs than one answer
+    /// It is [`Composer::read`] for a region in more ispans than one answer
     /// carries: the pages read in order as one state (`whole_image_read`),
-    /// the document a `runs` answer holding every run, so a body is never
+    /// the document an `ispans` answer holding every ispan, so a body is never
     /// composed over a first page.
     ///
     /// # Errors
@@ -768,7 +768,7 @@ impl Composer<'_> {
     ///
     /// They are the address form's unit spans; the I-span form's spans,
     /// `{"spans": [{"start", "width"}]}`, each `width` positions from its
-    /// content address `start` as a content extent ([`ispan`]), the width a
+    /// content address `start` as a content extent ([`iextent`]), the width a
     /// decimal string or a JSON integer alike — what a V-spec slot over the
     /// same positions stores, no read made for it; a V-spec list's I-extents
     /// resolved through `image` — bare, as `make_link`'s slots spell it, or
@@ -782,7 +782,7 @@ impl Composer<'_> {
     /// Returns a halt where the slot is of no form, its list passes
     /// [`MAX_WIRE_LIST`], an address, a V-spec's span or a span does not
     /// parse, an I-span's width is no natural, an element is of no known
-    /// form, `image` answers no runs or a run that is no content extent, or
+    /// form, `image` answers no ispans or an ispan that is no content extent, or
     /// the spans pass [`MAX_SLOT_SPANS`]; and whatever an `image` read
     /// refuses ([`Composer::read`]).
     fn slot(&self, slot: &Value, what: &str) -> Result<Vec<Span>, Unattested> {
@@ -790,11 +790,11 @@ impl Composer<'_> {
             check_wire_list(addrs, what)?;
             return addrs.iter().map(|a| Ok(unit_span(&addr(a.as_str().unwrap_or(""), what)?))).collect();
         }
-        if let Some(ispans) = slot["spans"].as_array() {
-            check_wire_list(ispans, what)?;
+        if let Some(iextents) = slot["spans"].as_array() {
+            check_wire_list(iextents, what)?;
             let mut spans = Vec::new();
-            for s in ispans {
-                push_span(&mut spans, ispan(s, what)?, what)?;
+            for s in iextents {
+                push_span(&mut spans, iextent(s, what)?, what)?;
             }
             return Ok(spans);
         }
@@ -809,11 +809,11 @@ impl Composer<'_> {
             if let Some(source) = item["source"].as_str() {
                 let (from, width) = v_spec(&item["span"]).ok_or_else(|| fault(format!("the frame's `{what}` V-spec is not a content span"), "a V-spec's span is `{\"start\": \"1.<ordinal>\", \"width\": \"0.<width>\"}`"))?;
                 let v = self.image(&frames::image(source, from, width))?;
-                let runs = v["runs"].as_array().ok_or_else(|| fault("`image` answered no runs", v.to_string()))?;
-                for r in runs {
+                let ispans = v["ispans"].as_array().ok_or_else(|| fault("`image` answered no ispans", v.to_string()))?;
+                for r in ispans {
                     let i_start = r["i_start"].as_str().unwrap_or("");
                     let w: u64 = r["width"].as_str().and_then(|w| w.parse().ok()).unwrap_or(0);
-                    let span = extent_span(i_start, w).ok_or_else(|| fault("a run `image` answered is no content extent", r.to_string()))?;
+                    let span = extent_span(i_start, w).ok_or_else(|| fault("an ispan `image` answered is no content extent", r.to_string()))?;
                     push_span(&mut spans, span, what)?;
                 }
             } else if let (Some(start), Some(width)) = (item["start"].as_str(), item["width"].as_str()) {
@@ -838,7 +838,7 @@ impl Composer<'_> {
     /// # Errors
     ///
     /// Returns a halt where the extent passes [`MAX_ANSWER_BYTES`] positions,
-    /// a run of the map is no I-extent, the map or the delivery disagrees
+    /// an ispan of the map is no I-extent, the map or the delivery disagrees
     /// with the extent, a position cannot be read back as values, or the
     /// kept values pass [`MAX_FRAME_BYTES`]; and whatever a read refuses
     /// ([`Composer::read`]).
@@ -860,10 +860,10 @@ impl Composer<'_> {
         }
         if extent > 0 {
             let image = self.image(&frames::image(origin, 1, extent))?;
-            let runs = image["runs"].as_array().map(Vec::as_slice).unwrap_or_default();
+            let ispans = image["ispans"].as_array().map(Vec::as_slice).unwrap_or_default();
             let mut mapped = 0u64;
-            for run in runs {
-                let width = image_run(run, origin)?.width();
+            for ispan in ispans {
+                let width = image_ispan(ispan, origin)?.width();
                 mapped = mapped.checked_add(width).filter(|m| *m <= extent).ok_or_else(|| disagree(origin, "maps more positions than its extent"))?;
             }
             if mapped != extent {
@@ -871,15 +871,15 @@ impl Composer<'_> {
             }
             let delivery = self.read(&frames::retrieve_v(origin, 1, extent))?;
             let mut positions = delivered_values(&delivery);
-            for run in runs {
-                let range = image_run(run, origin)?;
+            for ispan in ispans {
+                let range = image_ispan(ispan, origin)?;
                 for n in range.positions() {
                     match positions.next() {
                         Some(Ok(value)) => reading.keep(range.prefix, n, &value, spent)?,
                         Some(Err(item)) => {
                             return Err(fault(
                                 format!("a position of {origin} cannot be read back for the shot's body"),
-                                format!("the delivery holds an item the composer cannot spell as values — a withheld run, a reference, a hex that does not decode, or one it does not know: {item}"),
+                                format!("the delivery holds an item the composer cannot spell as values — a withheld ispan, a reference, a hex that does not decode, or one it does not know: {item}"),
                             )
                             .into())
                         }
@@ -897,32 +897,32 @@ impl Composer<'_> {
     /// Returns the `publish` body, under the board's frame budget.
     ///
     /// The budget is [`MAX_FRAME_BYTES`], the parity the daemon holds a
-    /// shot's body to. The body holds each run the shot names in V-order, a
-    /// run onto the shot document's own trunk or the staging draft copied by
+    /// shot's body to. The body holds each ispan the shot names in V-order, an
+    /// ispan onto the shot document's own trunk or the staging draft copied by
     /// its values, any other a window; then the base group; then, where the
     /// frame names `stretches`, the stretch row — each stretch closed where
-    /// its `count` of the runs ends, the open value stretch ended with it,
+    /// its `count` of the ispans ends, the open value stretch ended with it,
     /// as the board composes it (`PublishBody::stretch`). A frame naming no
     /// `stretches` spells no row: the whole form's body is unchanged.
     ///
     /// # Errors
     ///
-    /// The request's arithmetic comes first, every run classed and counted
-    /// before anything is read: the runs within [`MAX_WIRE_RUNS`] and the
+    /// The request's arithmetic comes first, every ispan classed and counted
+    /// before anything is read: the ispans within [`MAX_WIRE_ISPANS`] and the
     /// stretches within [`MAX_WIRE_LIST`], each stretch three naturals and
-    /// their counts the runs' — a halt where the list is no array of such
-    /// entries, is empty, or its counts do not sum to the runs; the
+    /// their counts the ispans' — a halt where the list is no array of such
+    /// entries, is empty, or its counts do not sum to the ispans; the
     /// positions placed within the body's eight-byte count, and the copied
     /// ones within what a body under the budget can carry — a halt past
-    /// each, and for a shot that names no `runs` or a run whose member,
-    /// count or I-address does not read, a run's count a natural in either
+    /// each, and for a shot that names no `ispans` or an ispan whose member,
+    /// count or I-address does not read, an ispan's count a natural in either
     /// of the wire's spellings ([`natural`]). Then `base` and `base_extent`
     /// are read, both or neither — a halt for a `base_extent` that is no
     /// natural, and for one of the two without the other. Then, where the
     /// shot re-inserts anything of its draft, THE BOARD's TWO RE-INSERT
     /// BUDGETS, asked of the board ([`Composer::reinsert_budgets`], the
     /// shot's first read): a halt where the distinct positions the draft's
-    /// runs name pass the positions budget the board states, and where the
+    /// ispans name pass the positions budget the board states, and where the
     /// units the board counts them as pass its units budget — each a shot
     /// the board refuses `too_many_values` — and whatever that read itself
     /// answers. Then each origin's values are read back
@@ -932,13 +932,13 @@ impl Composer<'_> {
     fn publish_body(&self, frame: &Value, trunk: &str) -> Result<EntryBody, Unattested> {
         let draft = frame["draft"].as_str();
         let draft_trunk = draft.and_then(trunk_text);
-        let runs = frame["runs"].as_array().ok_or_else(|| fault("the shot names no `runs`", "a `publish` frame carries its runs in V-order"))?;
-        if runs.len() > MAX_WIRE_RUNS {
-            return Err(fault(format!("the shot's `runs` lists {} runs, past the {MAX_WIRE_RUNS} one frame may place", runs.len()), "the board refuses a frame placing more `malformed`, unparsed").into());
+        let ispans = frame["ispans"].as_array().ok_or_else(|| fault("the shot names no `ispans`", "a `publish` frame carries its ispans in V-order"))?;
+        if ispans.len() > MAX_WIRE_ISPANS {
+            return Err(fault(format!("the shot's `ispans` lists {} ispans, past the {MAX_WIRE_ISPANS} one frame may place", ispans.len()), "the board refuses a frame placing more `malformed`, unparsed").into());
         }
         // The stretch list, where the frame names its change: each entry
-        // its start, its width and its count of the runs, the counts the
-        // runs' together. Absent and `null` alike are the whole form.
+        // its start, its width and its count of the ispans, the counts the
+        // ispans' together. Absent and `null` alike are the whole form.
         let stretches: Vec<(u64, u64, usize)> = match &frame["stretches"] {
             Value::Null => Vec::new(),
             Value::Array(list) => {
@@ -948,10 +948,10 @@ impl Composer<'_> {
                     .iter()
                     .map(|entry| Ok((term(entry, "start")?, term(entry, "width")?, usize::try_from(term(entry, "count")?).unwrap_or(usize::MAX))))
                     .collect::<Result<Vec<_>, Halt>>()?;
-                if listed.is_empty() || listed.iter().try_fold(0usize, |sum, stretch| sum.checked_add(stretch.2)) != Some(runs.len()) {
+                if listed.is_empty() || listed.iter().try_fold(0usize, |sum, stretch| sum.checked_add(stretch.2)) != Some(ispans.len()) {
                     return Err(fault(
-                        "the shot's `stretches` do not take its runs",
-                        format!("each stretch takes the next `count` entries of `runs`, and together every one: {} runs", runs.len()),
+                        "the shot's `stretches` do not take its ispans",
+                        format!("each stretch takes the next `count` entries of `ispans`, and together every one: {} ispans", ispans.len()),
                     )
                     .into());
                 }
@@ -961,23 +961,23 @@ impl Composer<'_> {
         };
         let (mut placed, mut copied) = (0u64, 0u64);
         // The draft-native ranges, for the distinct count the store holds
-        // to its budget: merged once every run is read.
+        // to its budget: merged once every ispan is read.
         let mut draft_ranges: Vec<IRange<'_>> = Vec::new();
-        let mut parts: Vec<ShotPart<'_>> = Vec::with_capacity(runs.len());
+        let mut parts: Vec<ShotPart<'_>> = Vec::with_capacity(ispans.len());
         let mut origins: HashMap<&str, usize> = HashMap::new();
         let mut wants: Vec<Wanted<'_>> = Vec::new();
-        for run in runs {
-            let origin = member(run, "origin")?;
-            let i_start = member(run, "i_start")?;
-            let width = natural(&run["width"]).and_then(NonZeroU64::new).ok_or_else(|| fault("a run's `width` is not a count of one or more", run.to_string()))?;
+        for ispan in ispans {
+            let origin = member(ispan, "origin")?;
+            let i_start = member(ispan, "i_start")?;
+            let width = natural(&ispan["width"]).and_then(NonZeroU64::new).ok_or_else(|| fault("an ispan's `width` is not a count of one or more", ispan.to_string()))?;
             placed = placed.checked_add(width.get()).ok_or_else(|| body_refused(PublishRefusal::Unspellable))?;
             let origin_trunk = trunk_text(origin);
             let draft_native = draft.is_some_and(|d| d == origin || draft_trunk.as_deref() == origin_trunk.as_deref());
             if origin_trunk.as_deref() == Some(trunk) || draft_native {
                 let range = split_i(i_start)
                     .and_then(|(prefix, first)| IRange::new(prefix, first, width.get()))
-                    .ok_or_else(|| fault("a copied run's `i_start` is no I-address its width can follow", run.to_string()))?;
-                // A sum of some of the runs `placed` sums, so it never
+                    .ok_or_else(|| fault("a copied ispan's `i_start` is no I-address its width can follow", ispan.to_string()))?;
+                // A sum of some of the ispans `placed` sums, so it never
                 // passes it.
                 copied += width.get();
                 if draft_native {
@@ -990,12 +990,12 @@ impl Composer<'_> {
                 wants[i].want(range);
                 parts.push(ShotPart::Copied { origin, range });
             } else {
-                parts.push(ShotPart::Window { start: addr(i_start, "runs[].i_start")?, width });
+                parts.push(ShotPart::Window { start: addr(i_start, "ispans[].i_start")?, width });
             }
         }
-        // The distinct positions the draft-native runs name, as the store
+        // The distinct positions the draft-native ispans name, as the store
         // counts them: the ranges of each prefix merged, each position once
-        // however many runs name it. Held, below, to the budget the board
+        // however many ispans name it. Held, below, to the budget the board
         // states for them.
         let reinserted = distinct_positions(&mut draft_ranges);
         if copied > MAX_COPIED_POSITIONS {
@@ -1049,7 +1049,7 @@ impl Composer<'_> {
                         let value = read_back.value(range.prefix, n).ok_or_else(|| {
                             fault(
                                 format!("the shot copies in {}.{n}, which {origin}'s arrangement does not hold", range.prefix),
-                                "a copied run's values are read back through its origin's own arrangement; a position outside it cannot be composed",
+                                "a copied ispan's values are read back through its origin's own arrangement; a position outside it cannot be composed",
                             )
                         })?;
                         body = body.push(value).map_err(body_refused)?;
@@ -1059,7 +1059,7 @@ impl Composer<'_> {
                 ShotPart::Window { start, width } => Ok(body.window(start, *width).map_err(body_refused)?),
             }
         };
-        // Stretch by stretch: each stretch's runs, then its close — the
+        // Stretch by stretch: each stretch's ispans, then its close — the
         // boundary no segment crosses. A frame naming no stretch closes none.
         let mut parts = parts.iter();
         for (start, width, count) in stretches {
@@ -1080,7 +1080,7 @@ impl Composer<'_> {
     ///
     /// The answer's `position_budget` and `unit_budget` are the two budgets
     /// the board's store refuses a shot `too_many_values` past, and `units`
-    /// its own count of what this shot's draft-native runs would be staged
+    /// its own count of what this shot's draft-native ispans would be staged
     /// as, read off the stored values the shell never sees whole. The
     /// shell keeps no copy of either number: a board that states others is
     /// the board this shot is composed for.
@@ -1506,7 +1506,7 @@ fn deposit_end(end: &Value, what: &str) -> Result<OwnedSlot, Halt> {
     }
     if let Some(spans) = end["spans"].as_array() {
         check_wire_list(spans, what)?;
-        let elements = spans.iter().map(|s| Ok(OwnedElement::Span(ispan(s, what)?))).collect::<Result<Vec<_>, Halt>>()?;
+        let elements = spans.iter().map(|s| Ok(OwnedElement::Span(iextent(s, what)?))).collect::<Result<Vec<_>, Halt>>()?;
         return Ok(OwnedSlot::Stored(elements));
     }
     if let Some(positions) = end["member"].as_array() {

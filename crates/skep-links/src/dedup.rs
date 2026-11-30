@@ -5,8 +5,8 @@
 
 use skep_kernel::{LockKey, Space};
 
-use crate::class::{coverage_class, CoverageClass};
-use crate::endset::Link;
+use crate::class::{classify, coverage_class, Classified, CoverageClass};
+use crate::endset::{Endset, Link};
 
 /// The idempotence identity `I0 = (cov(F), cov(G))` within a type class.
 ///
@@ -34,10 +34,25 @@ impl DedupKey {
     /// Panics if a slot of `value` holds a span that is not level-uniform:
     /// [`coverage_class`] classifies all three slots.
     pub(crate) fn of(value: &Link) -> DedupKey {
+        DedupKey::of_slots(value.from_slot(), value.to_slot(), value.type_slot())
+    }
+
+    /// Returns the I0 of a link value read slot by slot — [`DedupKey::of`]
+    /// for a link whose two ends are held in a form of the store's own.
+    ///
+    /// The hint fold states the identity through here: of a deposit's
+    /// record its slots are the record's endsets, and of a stored link the
+    /// ends as the store holds them. One class a slot either way, so the
+    /// key the fold indexes is the key [`DedupKey::of`] gives the value.
+    ///
+    /// # Panics
+    ///
+    /// Panics where [`DedupKey::of`] does.
+    pub(crate) fn of_slots(from: &impl Classified, to: &impl Classified, ty: &Endset) -> DedupKey {
         DedupKey {
-            ty: coverage_class(value.type_slot()),
-            from: coverage_class(value.from_slot()),
-            to: coverage_class(value.to_slot()),
+            ty: coverage_class(ty),
+            from: classify(from),
+            to: classify(to),
         }
     }
 

@@ -112,19 +112,19 @@ fn copy_frame(doc: &str, at: u64, specs: &[(&str, u64, u64)], as_of: u64) -> Str
     )
 }
 
-/// `reinstate` into `doc` at content ordinal `at`, each run `(origin,
+/// `reinstate` into `doc` at content ordinal `at`, each ispan `(origin,
 /// i_start, width)` — the write by identity, whose origins the door
 /// consults as it consults `copy`'s sources.
-fn reinstate_frame(doc: &str, at: u64, runs: &[(&str, &str, u64)], as_of: u64) -> String {
-    let runs: Vec<String> = runs
+fn reinstate_frame(doc: &str, at: u64, ispans: &[(&str, &str, u64)], as_of: u64) -> String {
+    let ispans: Vec<String> = ispans
         .iter()
         .map(|(origin, i_start, width)| {
             format!(r#"{{"origin":"{origin}","i_start":"{i_start}","width":"{width}"}}"#)
         })
         .collect();
     format!(
-        r#"{{"op":"reinstate","doc":"{doc}","at":{{"subspace":"1","ordinal":"{at}"}},"runs":[{}],"as_of":{as_of}}}"#,
-        runs.join(",")
+        r#"{{"op":"reinstate","doc":"{doc}","at":{{"subspace":"1","ordinal":"{at}"}},"ispans":[{}],"as_of":{as_of}}}"#,
+        ispans.join(",")
     )
 }
 
@@ -234,14 +234,14 @@ fn copy_from_a_private_source_is_withheld_to_the_non_entitled_and_lands_for_the_
     let b = stranger(port, 912);
     let c = stranger(port, 913);
 
-    let src_run: (&str, u64, u64) = (src.as_str(), 1, 2);
+    let src_ispan: (&str, u64, u64) = (src.as_str(), 1, 2);
     // OWNER, into a second draft of its own.
     let dst = create_doc(port, &owner, CLAIMANT_ACCOUNT);
-    expect_resp(&op(port, Some(&owner), &copy_frame(&dst, 1, &[src_run], head_position(port))), "ack");
+    expect_resp(&op(port, Some(&owner), &copy_frame(&dst, 1, &[src_ispan], head_position(port))), "ack");
     // SUBTREE: reads the owner's draft by containment, so the copy lands.
-    expect_resp(&op(port, Some(&sub.session), &copy_frame(&sub.draft, 1, &[src_run], head_position(port))), "ack");
+    expect_resp(&op(port, Some(&sub.session), &copy_frame(&sub.draft, 1, &[src_ispan], head_position(port))), "ack");
     // NON-ENTITLED: withheld, the source named, nothing placed.
-    assert_withheld(&op(port, Some(&c.session), &copy_frame(&c.draft, 1, &[src_run], head_position(port))), &src);
+    assert_withheld(&op(port, Some(&c.session), &copy_frame(&c.draft, 1, &[src_ispan], head_position(port))), &src);
     // Two specs, the SECOND unreadable: `site.addr` is the second.
     expect_resp(&insert_text(port, &c.session, &c.draft, 1, "own"), "ack_addr");
     assert_withheld(
@@ -258,25 +258,25 @@ fn copy_from_a_private_source_is_withheld_to_the_non_entitled_and_lands_for_the_
     // Slot 1 first: the same source into the OWNER's document is `not_owner`.
     assert_not_owner(&op(port, Some(&c.session), &copy_frame(&dst, 1, &[(src.as_str(), 1, 1)], head_position(port))), &dst);
     // GRANT-HOLDER: withheld before the grant, landing after it.
-    assert_withheld(&op(port, Some(&b.session), &copy_frame(&b.draft, 1, &[src_run], head_position(port))), &src);
+    assert_withheld(&op(port, Some(&b.session), &copy_frame(&b.draft, 1, &[src_ispan], head_position(port))), &src);
     deposit_grant(port, &signed, CLAIMANT_DOC1, &src, Some(&b.account));
-    expect_resp(&op(port, Some(&b.session), &copy_frame(&b.draft, 1, &[src_run], head_position(port))), "ack");
+    expect_resp(&op(port, Some(&b.session), &copy_frame(&b.draft, 1, &[src_ispan], head_position(port))), "ack");
     // GUEST: no session — refused at slot 0, ahead of every consult.
-    assert_eq!(code(&op(port, None, &copy_frame(&c.draft, 1, &[src_run], head_position(port)))), "unauthenticated");
+    assert_eq!(code(&op(port, None, &copy_frame(&c.draft, 1, &[src_ispan], head_position(port)))), "unauthenticated");
 
     sd.shutdown();
 }
 
 /// H1 cell 1 for THE WRITE BY IDENTITY (the replacement act's record, Q2 —
-/// the WIDE reach): `reinstate` of a run of a private draft's I-space ×
+/// the WIDE reach): `reinstate` of an ispan of a private draft's I-space ×
 /// class. The OWNER and the SUBTREE reader land; the NON-ENTITLED stranger
-/// is `withheld` naming the origin, and with two runs the SECOND — run
+/// is `withheld` naming the origin, and with two ispans the SECOND — ispan
 /// order (PUB-6.4); the GRANT-HOLDER is withheld until granted and lands
 /// after — and lands though the OWNER has by then DELETED the span from
 /// its draft, no arrangement holding those addresses any more: the act is
 /// by identity, and what it asks is that the holder may READ the origin.
 /// The GUEST is `unauthenticated` at slot 0. And slot 1 ahead of slot 6:
-/// the stranger re-placing that run INTO the owner's document is
+/// the stranger re-placing that ispan INTO the owner's document is
 /// `not_owner`, never told whether it may read there.
 #[test]
 fn reinstate_from_a_private_origin_is_withheld_to_the_non_entitled_and_lands_for_the_entitled() {
@@ -295,11 +295,11 @@ fn reinstate_from_a_private_origin_is_withheld_to_the_non_entitled_and_lands_for
     // OWNER, into a second draft of its own.
     let dst = create_doc(port, &owner, CLAIMANT_ACCOUNT);
     expect_resp(&op(port, Some(&owner), &reinstate_frame(&dst, 1, &[secret], head_position(port))), "ack");
-    // SUBTREE: reads the owner's draft by containment, so the run lands.
+    // SUBTREE: reads the owner's draft by containment, so the ispan lands.
     expect_resp(&op(port, Some(&sub.session), &reinstate_frame(&sub.draft, 1, &[secret], head_position(port))), "ack");
     // NON-ENTITLED: withheld, the origin named, nothing placed.
     assert_withheld(&op(port, Some(&c.session), &reinstate_frame(&c.draft, 1, &[secret], head_position(port))), &src);
-    // Two runs, the stranger's own first and the private origin second:
+    // Two ispans, the stranger's own first and the private origin second:
     // `site.addr` is the second.
     expect_resp(&insert_text(port, &c.session, &c.draft, 1, "own"), "ack_addr");
     let c_i1 = format!("{}.0.1.1", c.draft);
@@ -314,7 +314,7 @@ fn reinstate_from_a_private_origin_is_withheld_to_the_non_entitled_and_lands_for
     // …and the refusal placed nothing: the stranger's draft still holds "own".
     let v = op(port, Some(&c.session), &format!(r#"{{"op":"retrieve_doc_v_span_set","doc":"{}"}}"#, c.draft));
     assert_eq!(expect_resp(&v, "span_set")["set"][0]["width"].as_str(), Some("0.3"), "{v}");
-    // Slot 1 first: the same run into the OWNER's document is `not_owner`.
+    // Slot 1 first: the same ispan into the OWNER's document is `not_owner`.
     assert_not_owner(&op(port, Some(&c.session), &reinstate_frame(&dst, 1, &[secret], head_position(port))), &dst);
     // GRANT-HOLDER: withheld before the grant. The owner then DELETES the
     // span from its draft, and once granted the holder's reinstate of the
@@ -336,19 +336,19 @@ fn reinstate_from_a_private_origin_is_withheld_to_the_non_entitled_and_lands_for
 }
 
 /// THE WRITE BY IDENTITY's own refusals over the wire, each in its
-/// documented place and none disclosing more than the request said. A run
+/// documented place and none disclosing more than the request said. An ispan
 /// stated under the wrong origin, or started at a link element, is
-/// `bad_run` — address arithmetic, ahead of any probe, so a never-minted
-/// address under the wrong origin says `bad_run` and not that nothing is
+/// `bad_ispan` — address arithmetic, ahead of any probe, so a never-minted
+/// address under the wrong origin says `bad_ispan` and not that nothing is
 /// there; an unregistered origin is `source_not_registered`, `reorder`,
 /// never `withheld` (PUB-6.37, the predicate fail-open); an address no
-/// document minted is `dangling_source` — probed at EVERY address, so a
-/// run whose start is minted and whose end is not is refused the same;
-/// an empty run list is `empty_result`; the FIRST defective run in order
-/// decides; and every refusal commits nothing, while a run whose every
+/// document minted is `dangling_source` — probed at EVERY address, so an
+/// ispan whose start is minted and whose end is not is refused the same;
+/// an empty ispan list is `empty_result`; the FIRST defective ispan in order
+/// decides; and every refusal commits nothing, while an ispan whose every
 /// address holds a value lands.
 #[test]
-fn a_reinstate_run_is_bad_run_then_source_not_registered_then_dangling_source_at_every_address() {
+fn a_reinstate_ispan_is_bad_ispan_then_source_not_registered_then_dangling_source_at_every_address() {
     let dir = tempfile::tempdir().expect("tempdir");
     let sd = spawn(dir.path());
     let port = sd.port();
@@ -360,21 +360,21 @@ fn a_reinstate_run_is_bad_run_then_source_not_registered_then_dangling_source_at
     let link_el = format!("{src}.0.2.1");
     let never = format!("{CLAIMANT_ACCOUNT}.0.99");
     let never_el = format!("{never}.0.1.1");
-    let send = |runs: &[(&str, &str, u64)]| op(port, Some(&owner), &reinstate_frame(&dst, 1, runs, head_position(port)));
+    let send = |ispans: &[(&str, &str, u64)]| op(port, Some(&owner), &reinstate_frame(&dst, 1, ispans, head_position(port)));
     let before = head_position(port);
 
-    assert_permanent(&send(&[(dst.as_str(), &el1, 1)]), "bad_run");
-    assert_permanent(&send(&[(src.as_str(), &link_el, 1)]), "bad_run");
-    assert_permanent(&send(&[(dst.as_str(), &el9, 1)]), "bad_run");
+    assert_permanent(&send(&[(dst.as_str(), &el1, 1)]), "bad_ispan");
+    assert_permanent(&send(&[(src.as_str(), &link_el, 1)]), "bad_ispan");
+    assert_permanent(&send(&[(dst.as_str(), &el9, 1)]), "bad_ispan");
     let v = send(&[(never.as_str(), &never_el, 1)]);
     assert_eq!(code(&v), "source_not_registered", "never withheld: {v}");
     assert_eq!(v["disposition"].as_str(), Some("reorder"), "{v}");
     assert_permanent(&send(&[(src.as_str(), &el9, 1)]), "dangling_source");
     assert_permanent(&send(&[(src.as_str(), &el2, 3)]), "dangling_source");
     assert_permanent(&send(&[]), "empty_result");
-    // The first defective run decides: a sound run then a mis-stated one;
-    // a dangling run then a mis-stated one.
-    assert_permanent(&send(&[(src.as_str(), &el1, 1), (dst.as_str(), &el2, 1)]), "bad_run");
+    // The first defective ispan decides: a sound ispan then a mis-stated one;
+    // a dangling ispan then a mis-stated one.
+    assert_permanent(&send(&[(src.as_str(), &el1, 1), (dst.as_str(), &el2, 1)]), "bad_ispan");
     assert_permanent(&send(&[(src.as_str(), &el9, 1), (dst.as_str(), &el2, 1)]), "dangling_source");
     assert_eq!(head_position(port), before, "every refusal commits nothing");
     // …while width 2 from the same minted start lands: "bc".
@@ -535,8 +535,8 @@ fn edit_link_and_assert_sup_answer_absence_for_links_homed_in_a_private_document
 
 /// H1 cell 4, the SUBTREE axis — the cell the property suite surfaced (H4,
 /// `properties.rs`, whose chain world names an ancestor's link from a
-/// descendant and the reverse in every run): the link-address rule on writes
-/// runs the subtree clause BOTH WAYS (PUB-1.32 as amended, PUB RES-215), so a
+/// descendant and the reverse in every ispan): the link-address rule on writes
+/// ispans the subtree clause BOTH WAYS (PUB-1.32 as amended, PUB RES-215), so a
 /// SUB-ACCOUNT's `assert_sup` and `edit_link` over links homed in its
 /// ANCESTOR's draft land, and the ancestor's over links homed in the
 /// sub-account's draft land as well — a wholly descendant pair and a mixed
@@ -625,11 +625,11 @@ fn an_unregistered_source_answers_source_not_registered_never_withheld() {
 /// H1 cell 6 — the public-link-into-a-draft cell (PUB-6.14, PUB-6.15,
 /// PUB-6.22; PUB-1.13, PUB-1.14, PUB-1.55): the owner writes a link in a
 /// PUBLIC home whose `to` resolves into the owner's draft, and a published
-/// member of doc 1 windows the same runs. To a stranger and to the guest the
+/// member of doc 1 windows the same ispans. To a stranger and to the guest the
 /// link is read WHOLE, `follow_link` answers the endset VERBATIM naming the
 /// draft's own I-space, `retrieve_v` over the windowed region delivers the
 /// `withheld` item at its position, `image` on the public member returns the
-/// run whole, and `project`/`discoverable_from` on the READABLE home answer
+/// ispan whole, and `project`/`discoverable_from` on the READABLE home answer
 /// whole — while a link homed IN the draft stays absent to them by address
 /// (PUB-6.6, built in lane 3.3), and the draft itself withheld.
 #[test]
@@ -647,7 +647,7 @@ fn a_public_link_into_a_draft_is_visible_whole_and_the_draft_s_bytes_are_withhel
         port,
         Some(&signed),
         &format!(
-            r#"{{"op":"publish","doc":"{CLAIMANT_DOC1}","runs":[{{"origin":"{draft}","i_start":"{i_start}","width":"2"}}]}}"#
+            r#"{{"op":"publish","doc":"{CLAIMANT_DOC1}","ispans":[{{"origin":"{draft}","i_start":"{i_start}","width":"2"}}]}}"#
         ),
     ));
     // The PUBLIC link: homed in doc 1, its `to` RESOLVING into the draft —
@@ -687,9 +687,9 @@ fn a_public_link_into_a_draft_is_visible_whole_and_the_draft_s_bytes_are_withhel
             json!([{"withheld": {"origin": draft, "width": "2"}}]),
             "{v}"
         );
-        // image on the public member: the run WHOLE, its i_start in the draft's I-space.
+        // image on the public member: the ispan WHOLE, its i_start in the draft's I-space.
         let v = op(port, token, &format!(r#"{{"op":"image","d":"{member}","region":[{{"start":"1.1","width":"0.2"}}]}}"#));
-        assert_eq!(expect_resp(&v, "runs")["runs"], json!([{"i_start": i_start, "width": "2"}]), "{v}");
+        assert_eq!(expect_resp(&v, "ispans")["ispans"], json!([{"i_start": i_start, "width": "2"}]), "{v}");
         // project and discoverable_from on the READABLE home: answered whole.
         let v = op(port, token, &format!(r#"{{"op":"project","a":"{plink}","slot":2,"d":"{member}"}}"#));
         assert!(!expect_resp(&v, "span_set")["set"].as_array().expect("set").is_empty(), "{v}");

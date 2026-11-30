@@ -12,7 +12,7 @@
 //! account's word re-windowed onto its published word one word; a member's
 //! own word in C sent under the member's chain, told from the trunk's word
 //! of its ordinal where a baseless landing is judged taken back, and
-//! counted as a run of its own at the cap; nothing to undo after a
+//! counted as an ispan of its own at the cap; nothing to undo after a
 //! publication, or after a merge's shot, its words naming the merge's
 //! version; an inherited marker; a baseless landing undone by its feed row,
 //! and run again — another account's words sent mapped among them, and a
@@ -72,7 +72,7 @@ fn undo_after_a_landing_restores_c_and_the_old_base_and_clears_the_marker_in_one
     assert!(frame.get("head").is_none() && frame.get("merge").is_none(), "no head, no merge: {frame}");
     assert_eq!(frame["id"].as_str(), Some(format!("undo:{S}:{at}.arrangement").as_str()));
     let w = dialer.world();
-    assert_eq!(w.docs.get(S).unwrap().runs, draft_c(), "C again");
+    assert_eq!(w.docs.get(S).unwrap().ispans, draft_c(), "C again");
     assert_eq!(w.standing(S), (Some((format!("{D}.1"), 11)), None), "the base restored, the marker cleared");
     let row = w.rows.iter().rev().find(|r| r.op == "set_arrangement").expect("the undo's row");
     assert_eq!((row.at, &row.terms), (undone.position, &Some((Some(format!("{D}.1")), None))), "the write's `at`; its row names the base restored and no merge");
@@ -102,7 +102,7 @@ fn undo_after_another_hands_edit_is_refused_arrangement_moved_with_nothing_commi
     let (_, landed) = landed_in_s(&board, &session, &signer);
     let (at, _) = landing_of(&landed);
     // Another hand's edit after the landing: the "!!!" deleted.
-    let edited = vec![run(D, 1, 4), run(D, 12, 4), run(D, 5, 7)];
+    let edited = vec![ispan(D, 1, 4), ispan(D, 12, 4), ispan(D, 5, 7)];
     let edit_at = dialer.world().change(S, edited.clone());
     let (rows, standing) = {
         let w = dialer.world();
@@ -119,7 +119,7 @@ fn undo_after_another_hands_edit_is_refused_arrangement_moved_with_nothing_commi
     assert!(!detail.contains("undo the later changes first"), "no take-back lands an undo typed at the landing: {detail}");
     assert_eq!(dialer.frames("set_arrangement")[0]["as_of"].as_u64(), Some(at), "typed against the landing's position, never a fresh read");
     let w = dialer.world();
-    assert_eq!(w.docs.get(S).unwrap().runs, edited, "the other hand's edit stands: nothing wiped");
+    assert_eq!(w.docs.get(S).unwrap().ispans, edited, "the other hand's edit stands: nothing wiped");
     assert_eq!(w.rows.len(), rows, "nothing committed");
     assert_eq!(w.standing(S), standing, "the base and the marker as they stood");
     drop(w);
@@ -134,7 +134,7 @@ fn undo_after_another_hands_edit_is_refused_arrangement_moved_with_nothing_commi
 /// the undo is refused `arrangement_moved`, its words saying it can no
 /// longer land and never to undo the later changes first. Typed against
 /// the editor's own last acknowledgment, the taking-back's position `r`,
-/// it lands: one frame, `as_of` `r`, C as the runs, the old base, no head
+/// it lands: one frame, `as_of` `r`, C as the ispans, the old base, no head
 /// and no merge, the id naming the draft and `r`; the draft holds C, its
 /// base `D.1` at eleven, the marker cleared, and the replacing record is
 /// written under the same stem.
@@ -146,7 +146,7 @@ fn undo_typed_at_the_editors_own_last_ack_lands_after_its_later_edit_was_taken_b
     let (at, link) = landing_of(&landed);
     // The person's own edit after the landing — the "!!!" deleted — and
     // its taking back.
-    let edit = dialer.world().change(S, vec![run(D, 1, 4), run(D, 12, 4), run(D, 5, 7)]);
+    let edit = dialer.world().change(S, vec![ispan(D, 1, 4), ispan(D, 12, 4), ispan(D, 5, 7)]);
     let r = dialer.world().change(S, draft_m());
     assert!(at < edit && edit < r, "the premise: two commits past the landing");
     let err = undo(&board, merger(&session, &signer), &a(S), &a(K), None, None).expect_err("typed at the landing");
@@ -167,7 +167,7 @@ fn undo_typed_at_the_editors_own_last_ack_lands_after_its_later_edit_was_taken_b
     assert!(frame.get("head").is_none() && frame.get("merge").is_none(), "no head, no merge: {frame}");
     assert_eq!(frame["id"].as_str(), Some(format!("undo:{S}:{r}.arrangement").as_str()), "the id names the draft and the typed position");
     let w = dialer.world();
-    assert_eq!(w.docs.get(S).unwrap().runs, draft_c(), "C again");
+    assert_eq!(w.docs.get(S).unwrap().ispans, draft_c(), "C again");
     assert_eq!(w.standing(S), (Some((format!("{D}.1"), 11)), None), "the base restored, the marker cleared");
     drop(w);
     let atom = appended_record(&dialer);
@@ -192,7 +192,7 @@ fn undo_typed_at_an_own_ack_before_the_landing_is_typed_at_the_landing() {
     let frame = &dialer.frames("set_arrangement")[0];
     assert_eq!(frame["as_of"].as_u64(), Some(at), "the landing's position, the later: {frame}");
     assert_eq!(frame["id"].as_str(), Some(format!("undo:{S}:{at}.arrangement").as_str()));
-    assert_eq!(dialer.world().docs.get(S).unwrap().runs, draft_c(), "C again");
+    assert_eq!(dialer.world().docs.get(S).unwrap().ispans, draft_c(), "C again");
 }
 
 /// An undo typed at the landing for an earlier own ack advises a take-back.
@@ -211,7 +211,7 @@ fn undo_typed_at_an_own_ack_before_the_landing_advises_taking_a_later_change_bac
     let (_, landed) = landed_in_s(&board, &session, &signer);
     let (at, _) = landing_of(&landed);
     // Another hand's edit after the landing: the "!!!" deleted.
-    dialer.world().change(S, vec![run(D, 1, 4), run(D, 12, 4), run(D, 5, 7)]);
+    dialer.world().change(S, vec![ispan(D, 1, 4), ispan(D, 12, 4), ispan(D, 5, 7)]);
     dialer.clear();
     let err = undo(&board, merger(&session, &signer), &a(S), &a(K), Some(before), None).expect_err("another hand's edit since the landing");
     let Refusal::Halt(Halt::Refused(refused)) = &err else { panic!("{err:?}") };
@@ -223,7 +223,7 @@ fn undo_typed_at_an_own_ack_before_the_landing_advises_taking_a_later_change_bac
     // The editor takes the edit back: a write of its own past the landing.
     let r = dialer.world().change(S, draft_m());
     undo(&board, merger(&session, &signer), &a(S), &a(K), Some(r), None).expect("undone at the editor's own last ack");
-    assert_eq!(dialer.world().docs.get(S).unwrap().runs, draft_c(), "C again");
+    assert_eq!(dialer.world().docs.get(S).unwrap().ispans, draft_c(), "C again");
 }
 
 /// AN OWN ACK PAST THE HEAD: no acknowledgment names a position the
@@ -262,8 +262,8 @@ fn undo_typed_at_an_own_ack_is_refused_past_another_hands_change_naming_both_pos
     let session = sign_in(&board, &signer);
     let (_, landed) = landed_in_s(&board, &session, &signer);
     let (at, _) = landing_of(&landed);
-    let q = dialer.world().change(S, vec![run(D, 1, 4), run(D, 12, 4), run(D, 5, 7), run(S, 1, 2)]);
-    let theirs = vec![run(D, 1, 4), run(D, 12, 4), run(D, 5, 7)];
+    let q = dialer.world().change(S, vec![ispan(D, 1, 4), ispan(D, 12, 4), ispan(D, 5, 7), ispan(S, 1, 2)]);
+    let theirs = vec![ispan(D, 1, 4), ispan(D, 12, 4), ispan(D, 5, 7)];
     let t = dialer.world().change(S, theirs.clone());
     let (rows, standing) = {
         let w = dialer.world();
@@ -279,7 +279,7 @@ fn undo_typed_at_an_own_ack_is_refused_past_another_hands_change_naming_both_pos
     assert!(detail.contains(&format!("position {q}")) && detail.contains(&format!("changed at {t}")) && detail.contains(&format!("the merge landed at position {at}")), "{detail}");
     assert!(!detail.contains(&format!("the merge landed at position {q}")), "the editor's last write is never named the landing: {detail}");
     let w = dialer.world();
-    assert_eq!(w.docs.get(S).unwrap().runs, theirs, "the other hand's change stands: nothing wiped");
+    assert_eq!(w.docs.get(S).unwrap().ispans, theirs, "the other hand's change stands: nothing wiped");
     assert_eq!(w.rows.len(), rows, "nothing committed");
     assert_eq!(w.standing(S), standing, "the base and the marker as they stood");
     drop(w);
@@ -290,9 +290,9 @@ fn undo_typed_at_an_own_ack_is_refused_past_another_hands_change_naming_both_pos
 /// identity named by a correspondence record of the merger's — planted
 /// after the landing, `from` `S·1–3` and `to` the trunk's `D·19–21` they
 /// became — the undo reads the records of C's owned origins at the
-/// head, `D` then `S` in run order, the record once, and sends C mapped:
+/// head, `D` then `S` in ispan order, the record once, and sends C mapped:
 /// the base's text as read, then `D·19–21` where "!!!" stood. The draft
-/// holds the mapped runs, its base restored and the marker cleared.
+/// holds the mapped ispans, its base restored and the marker cleared.
 #[test]
 fn the_undo_sends_c_mapped_through_the_records_of_the_mergers_own_origins() {
     let (dialer, board, signer) = open(draft_landing_world());
@@ -309,14 +309,14 @@ fn the_undo_sends_c_mapped_through_the_records_of_the_mergers_own_origins() {
     assert_eq!(undone.restored, Some((a(&format!("{D}.1")), 11)));
     let correspondence = frames::unit_span(frames::T_CORRESPONDENCE);
     let homes: Vec<String> = dialer.frames("find_links_ftt").iter().filter(|f| f["q"]["ty"] == correspondence).filter_map(|f| f["q"]["home"][0]["start"].as_str().map(str::to_string)).collect();
-    assert_eq!(homes, [D, S], "one records' read per owned origin of C, in run order: {:?}", dialer.ops());
+    assert_eq!(homes, [D, S], "one records' read per owned origin of C, in ispan order: {:?}", dialer.ops());
     assert_eq!(dialer.frames("read_link").iter().filter(|f| f["a"] == record).count(), 1, "the record read once");
-    let sent = vec![run(D, 1, 11), run(D, 19, 3)];
+    let sent = vec![ispan(D, 1, 11), ispan(D, 19, 3)];
     let frame = &dialer.frames("set_arrangement")[0];
     assert_eq!(frame["changes"], whole_changes(width_of(&draft_m()), &sent), "C mapped: the base's text as read, the trunk's words where S's stood");
     assert_eq!((frame["as_of"].as_u64(), frame["base"].clone()), (Some(at), json!({"at": format!("{D}.1"), "extent": "11"})), "{frame}");
     let w = dialer.world();
-    assert_eq!(w.docs.get(S).unwrap().runs, sent, "the draft holds C mapped");
+    assert_eq!(w.docs.get(S).unwrap().ispans, sent, "the draft holds C mapped");
     assert_eq!(w.standing(S), (Some((format!("{D}.1"), 11)), None), "the base restored, the marker cleared");
 }
 
@@ -325,7 +325,7 @@ fn the_undo_sends_c_mapped_through_the_records_of_the_mergers_own_origins() {
 /// C holds the base's text and "abc", words of `THEIR_DRAFT`, a draft of
 /// the account `1.0.2` whose owner published them into `THEIR_EDITION`
 /// since, the record homed in the draft. The undo reads the records of C's
-/// origins at the head, `D` then the draft in run order, the draft's hit
+/// origins at the head, `D` then the draft in ispan order, the draft's hit
 /// read in the draft's own account, and sends C mapped: the edition's words
 /// where the draft's stood (the mutant that reads the merger's own origins
 /// alone queries `D` alone and sends the draft's words, which the draft
@@ -336,20 +336,20 @@ fn the_undo_sends_another_accounts_words_in_c_as_the_words_its_owner_published()
     let record = their_publication(&mut w);
     let (dialer, board, signer) = open(w);
     let session = sign_in(&board, &signer);
-    dialer.world().change(S, vec![run(D, 1, 11), run(THEIR_DRAFT, 1, 3)]);
+    dialer.world().change(S, vec![ispan(D, 1, 11), ispan(THEIR_DRAFT, 1, 3)]);
     let at = landed_by_hand(&board, &session, &dialer, &draft_m());
     dialer.clear();
     let undone = undo(&board, merger(&session, &signer), &a(S), &a(K), None, None).expect("undone");
     assert_eq!(undone.restored, Some((a(&format!("{D}.1")), 11)));
     let correspondence = frames::unit_span(frames::T_CORRESPONDENCE);
     let homes: Vec<String> = dialer.frames("find_links_ftt").iter().filter(|f| f["q"]["ty"] == correspondence).filter_map(|f| f["q"]["home"][0]["start"].as_str().map(str::to_string)).collect();
-    assert_eq!(homes, [D, THEIR_DRAFT], "one records' read per origin of C, in run order: {:?}", dialer.ops());
+    assert_eq!(homes, [D, THEIR_DRAFT], "one records' read per origin of C, in ispan order: {:?}", dialer.ops());
     assert_eq!(dialer.frames("read_link").iter().filter(|f| f["a"] == record).count(), 1, "the draft's record read once");
-    let sent = vec![run(D, 1, 11), run(THEIR_EDITION, 1, 3)];
+    let sent = vec![ispan(D, 1, 11), ispan(THEIR_EDITION, 1, 3)];
     let frame = &dialer.frames("set_arrangement")[0];
     assert_eq!(frame["changes"], whole_changes(width_of(&draft_m()), &sent), "C mapped: the edition's words where the draft's stood");
     assert_eq!(frame["as_of"].as_u64(), Some(at), "typed against the landing's position: {frame}");
-    assert_eq!(dialer.world().docs.get(S).unwrap().runs, sent, "the draft holds C mapped");
+    assert_eq!(dialer.world().docs.get(S).unwrap().ispans, sent, "the draft holds C mapped");
 }
 
 /// A word another account published is one word at the landing and the
@@ -373,36 +373,36 @@ fn an_undo_after_a_put_back_is_typed_at_it_where_another_accounts_words_were_re_
     let (dialer, board, signer) = open(w);
     let session = sign_in(&board, &signer);
     let m = merger(&session, &signer);
-    let at = landed_by_hand(&board, &session, &dialer, &[run(D, 1, 4), run(D, 12, 4), run(D, 5, 7), run(THEIR_DRAFT, 1, 3)]);
-    let rewindowed = vec![run(D, 1, 4), run(D, 12, 4), run(D, 5, 7), run(THEIR_EDITION, 1, 3)];
+    let at = landed_by_hand(&board, &session, &dialer, &[ispan(D, 1, 4), ispan(D, 12, 4), ispan(D, 5, 7), ispan(THEIR_DRAFT, 1, 3)]);
+    let rewindowed = vec![ispan(D, 1, 4), ispan(D, 12, 4), ispan(D, 5, 7), ispan(THEIR_EDITION, 1, 3)];
     dialer.world().change(S, rewindowed.clone());
     let withdrawn = withdraw(&board, m, &a(S), &a(K), None).expect("withdrawn");
     let back = unwithdraw(&board, m, &a(S), &a(K), withdrawn.position, None, None).expect("put back");
-    assert_eq!(dialer.world().docs.get(S).unwrap().runs, rewindowed, "the premise: the edition's words stand");
+    assert_eq!(dialer.world().docs.get(S).unwrap().ispans, rewindowed, "the premise: the edition's words stand");
     dialer.clear();
     undo(&board, m, &a(S), &a(K), None, None).expect("the undo lands");
     let sent = dialer.frames("set_arrangement");
     assert_eq!(sent.len(), 1, "one write: {:?}", dialer.ops());
     assert_eq!(sent[0]["as_of"].as_u64(), Some(back.position), "typed at the put-back, past the landing at {at}: {}", sent[0]);
     let w = dialer.world();
-    assert_eq!(w.docs.get(S).unwrap().runs, draft_c(), "C again");
+    assert_eq!(w.docs.get(S).unwrap().ispans, draft_c(), "C again");
     assert_eq!(w.standing(S), (Some((format!("{D}.1"), 11)), None), "the base restored, the marker cleared");
 }
 
-/// AN UNDO THAT PLACES 5,000 RUNS IS ONE WRITE. C, the draft before the
-/// landing, holds 5,000 runs — `S·1–3` and 4,999 of `S`'s positions apart —
+/// AN UNDO THAT PLACES 5,000 ISPANS IS ONE WRITE. C, the draft before the
+/// landing, holds 5,000 ispans — `S·1–3` and 4,999 of `S`'s positions apart —
 /// and the landing replaced them with the merged list's four. The undo puts
-/// C back in ONE `set_arrangement` frame, the runs of its changes together
+/// C back in ONE `set_arrangement` frame, the ispans of its changes together
 /// past what one wire list holds, in one row: the draft holds C again, the
 /// base restored and the marker cleared (the mutant that holds a write to
-/// 4,096 runs refuses it `OverCap`). A second undo, of nothing standing, is
+/// 4,096 ispans refuses it `OverCap`). A second undo, of nothing standing, is
 /// refused and writes nothing.
 #[test]
-fn an_undo_that_places_5_000_runs_lands_in_one_write() {
+fn an_undo_that_places_5_000_ispans_lands_in_one_write() {
     let (dialer, board, signer) = open(draft_landing_world());
     let session = sign_in(&board, &signer);
-    let mut c = vec![run(S, 1, 3)];
-    c.extend((0..4_999u64).map(|k| run(S, 5 + 2 * k, 1)));
+    let mut c = vec![ispan(S, 1, 3)];
+    c.extend((0..4_999u64).map(|k| ispan(S, 5 + 2 * k, 1)));
     dialer.world().text(S, 4, &"x".repeat(10_000));
     dialer.world().change(S, c.clone());
     // The landing by hand, over C.
@@ -411,22 +411,22 @@ fn an_undo_that_places_5_000_runs_lands_in_one_write() {
     let frame = frames::set_arrangement(S, &whole_of(&dialer, S, &draft_m()), typed, Some((&head, 15)), Some((&head, 15)), Some((&[], None)), None);
     let Answer::Document(ack) = board.op(Some(session.token()), &frame).expect("the landing by hand") else { panic!("closed") };
     assert_eq!(ack["resp"], "ack", "{ack}");
-    assert_eq!(dialer.world().docs.get(S).unwrap().runs, draft_m(), "the premise: the merged list landed over C");
+    assert_eq!(dialer.world().docs.get(S).unwrap().ispans, draft_m(), "the premise: the merged list landed over C");
     let rows = dialer.world().rows.iter().filter(|r| r.op == "set_arrangement").count();
     dialer.clear();
     undo(&board, merger(&session, &signer), &a(S), &a(K), None, None).expect("the undo lands");
     let sent = dialer.frames("set_arrangement");
     assert_eq!(sent.len(), 1, "one frame: {:?}", dialer.names());
-    let placed: usize = sent[0]["changes"].as_array().expect("changes").iter().map(|change| change["runs"].as_array().map_or(0, Vec::len)).sum();
-    assert!(placed > 4_096 && placed <= 5_000, "the runs of its changes together, past one wire list: {placed}");
+    let placed: usize = sent[0]["changes"].as_array().expect("changes").iter().map(|change| change["ispans"].as_array().map_or(0, Vec::len)).sum();
+    assert!(placed > 4_096 && placed <= 5_000, "the ispans of its changes together, past one wire list: {placed}");
     let w = dialer.world();
     assert_eq!(w.rows.iter().filter(|r| r.op == "set_arrangement").count(), rows + 1, "one row");
-    assert_eq!(w.docs.get(S).unwrap().runs, c, "C again, run for run");
+    assert_eq!(w.docs.get(S).unwrap().ispans, c, "C again, ispan for ispan");
     assert!(w.standing(S).1.is_none(), "the marker cleared");
 }
 
-/// A C MAPPED PAST THE CAP: C in `SHOT_RUN_CAP` runs, its first split in
-/// two by a record covering its head, maps to one run more than one
+/// A C MAPPED PAST THE CAP: C in `SHOT_ISPAN_CAP` ispans, its first split in
+/// two by a record covering its head, maps to one ispan more than one
 /// write may name — refused `OverCap` with the count, after the records'
 /// read and before any frame: nothing sent, nothing committed, the
 /// marker standing.
@@ -435,8 +435,8 @@ fn an_undo_whose_c_maps_past_the_cap_is_refused_over_cap_with_nothing_sent() {
     let (dialer, board, signer) = open(draft_landing_world());
     let session = sign_in(&board, &signer);
     // C: `S·1–3`, then the cap's worth less one of `S`'s positions apart.
-    let mut c = vec![run(S, 1, 3)];
-    c.extend((0..SHOT_RUN_CAP as u64 - 1).map(|k| run(S, 5 + 2 * k, 1)));
+    let mut c = vec![ispan(S, 1, 3)];
+    c.extend((0..SHOT_ISPAN_CAP as u64 - 1).map(|k| ispan(S, 5 + 2 * k, 1)));
     let record = {
         let mut w = dialer.world();
         w.change(S, c);
@@ -451,7 +451,7 @@ fn an_undo_whose_c_maps_past_the_cap_is_refused_over_cap_with_nothing_sent() {
     assert_eq!(ack["resp"], "ack", "{ack}");
     let rows = dialer.world().rows.len();
     dialer.clear();
-    assert_eq!(undo(&board, merger(&session, &signer), &a(S), &a(K), None, None), Err(Refusal::OverCap { runs: SHOT_RUN_CAP + 1, cap: SHOT_RUN_CAP }));
+    assert_eq!(undo(&board, merger(&session, &signer), &a(S), &a(K), None, None), Err(Refusal::OverCap { ispans: SHOT_ISPAN_CAP + 1, cap: SHOT_ISPAN_CAP }));
     assert!(dialer.frames("read_link").iter().any(|f| f["a"] == record), "the records read first: {:?}", dialer.names());
     assert!(dialer.frames("set_arrangement").is_empty() && dialer.frames("insert").is_empty() && dialer.frames("make_link").is_empty(), "nothing sent");
     assert_eq!(dialer.world().rows.len(), rows, "nothing committed");
@@ -463,7 +463,7 @@ fn an_undo_whose_c_maps_past_the_cap_is_refused_over_cap_with_nothing_sent() {
 /// A correspondence record the board serves names `S`'s own words in C as
 /// a published span whose last I-address passes the range of an ordinal.
 /// It is the board's fault, faced after the records' read and before any
-/// frame, never a sum made unchecked and sent as a run (SP-19): nothing
+/// frame, never a sum made unchecked and sent as an ispan (SP-19): nothing
 /// sent, nothing committed, the marker standing.
 #[test]
 fn an_undo_over_a_record_mapping_c_past_the_largest_ordinal_is_faced_with_nothing_sent() {
@@ -485,16 +485,16 @@ fn an_undo_over_a_record_mapping_c_past_the_largest_ordinal_is_faced_with_nothin
 /// A member's own word in C is sent under the member's chain (skep #1121).
 ///
 /// C holds the base's text and, at the adjoining ordinal, one word a
-/// deposit naming `D.2` minted under the member's chain, so the core's runs
-/// join the two as one run of `D`. The undo sends each run as itself — the
+/// deposit naming `D.2` minted under the member's chain, so the core's ispans
+/// join the two as one ispan of `D`. The undo sends each ispan as itself — the
 /// member's word at `D.2.0.1.12`, its `origin` the member — and the draft
 /// holds C again, never the trunk's word of that ordinal (the mutant that
-/// spells the write from the core's runs sends one run of `D`).
+/// spells the write from the core's ispans sends one ispan of `D`).
 #[test]
 fn the_undo_sends_a_members_own_word_under_the_members_chain() {
     let (dialer, board, signer) = open(draft_landing_world());
     let session = sign_in(&board, &signer);
-    let c = vec![run(D, 1, 11), run(&member(), 12, 1)];
+    let c = vec![ispan(D, 1, 11), ispan(&member(), 12, 1)];
     {
         let mut w = dialer.world();
         w.text(&member(), 12, "z");
@@ -505,13 +505,13 @@ fn the_undo_sends_a_members_own_word_under_the_members_chain() {
     let undone = undo(&board, merger(&session, &signer), &a(S), &a(K), None, None).expect("undone");
     assert_eq!(undone.restored, Some((a(&format!("{D}.1")), 11)), "the pair read before the landing");
     let query = &dialer.frames("find_links_ftt")[0]["q"];
-    assert_eq!(query["from"], json!([frames::i_span(&format!("{D}.0.1.1"), 12)]), "the premise: the core joins the member's word to the trunk's, one run of D");
+    assert_eq!(query["from"], json!([frames::i_span(&format!("{D}.0.1.1"), 12)]), "the premise: the core joins the member's word to the trunk's, one ispan of D");
     let sent = dialer.frames("set_arrangement");
     assert_eq!(sent.len(), 1, "one write: {:?}", dialer.ops());
     assert_eq!(sent[0]["as_of"].as_u64(), Some(at), "typed against the landing's position: {}", sent[0]);
-    let runs = [frames::shot_run(D, &format!("{D}.0.1.1"), 11), frames::shot_run(&member(), &format!("{}.0.1.12", member()), 1)];
-    assert_eq!(sent[0]["changes"], json!([frames::placed(1, width_of(&draft_m()), &runs)]), "each run on the chain that minted it, the member its word's origin");
-    assert_eq!(dialer.world().docs.get(S).unwrap().runs, c, "C again, the member's word its own");
+    let ispans = [frames::shot_ispan(D, &format!("{D}.0.1.1"), 11), frames::shot_ispan(&member(), &format!("{}.0.1.12", member()), 1)];
+    assert_eq!(sent[0]["changes"], json!([frames::placed(1, width_of(&draft_m()), &ispans)]), "each ispan on the chain that minted it, the member its word's origin");
+    assert_eq!(dialer.world().docs.get(S).unwrap().ispans, c, "C again, the member's word its own");
 }
 
 /// A trunk's word standing for a member's is no landing taken back.
@@ -519,15 +519,15 @@ fn the_undo_sends_a_members_own_word_under_the_members_chain() {
 /// Skep #1121, P4: C holds a word minted under `D.2`'s chain. After the
 /// landing of the baseless draft, a re-arrangement leaves the base's text
 /// and, in that word's place, the trunk's word of the same ordinal: the
-/// core's runs of the two states are one, their words are not. The undo,
+/// core's ispans of the two states are one, their words are not. The undo,
 /// typed at the caller's own last acknowledgment, the re-arrangement's, is
 /// not answered `NothingToUndo`: it lands C with the member's word (the
-/// mutant that compares the core's runs answers the merge already taken
+/// mutant that compares the core's ispans answers the merge already taken
 /// back and sends nothing).
 #[test]
 fn a_baseless_landing_is_not_taken_back_where_the_trunks_word_stands_for_a_members() {
     let plain = "1.0.1.0.67";
-    let c = vec![run(D, 1, 11), run(&member(), 12, 1)];
+    let c = vec![ispan(D, 1, 11), ispan(&member(), 12, 1)];
     let mut w = draft_landing_world();
     w.text(&member(), 12, "z");
     w.doc(plain, false, ACCOUNT, c.clone());
@@ -540,7 +540,7 @@ fn a_baseless_landing_is_not_taken_back_where_the_trunks_word_stands_for_a_membe
     let landing = frames::set_arrangement(plain, &whole_of(&dialer, plain, &draft_m()), typed, Some((&head, 15)), None, Some((&[S], None)), None);
     let at = dialer.world().apply(&landing)["at"].as_u64().expect("the landing's ack");
     // The re-arrangement: the trunk's twelfth word where the member's stood.
-    let rearranged = frames::set_arrangement(plain, &whole_of(&dialer, plain, &[run(D, 1, 12)]), at, None, None, None, None);
+    let rearranged = frames::set_arrangement(plain, &whole_of(&dialer, plain, &[ispan(D, 1, 12)]), at, None, None, None, None);
     let r = dialer.world().apply(&rearranged)["at"].as_u64().expect("the re-arrangement's ack");
     dialer.clear();
     let undone = undo(&board, merger(&session, &signer), &a(plain), &a(K), Some(r), None).expect("the landing taken back");
@@ -550,30 +550,30 @@ fn a_baseless_landing_is_not_taken_back_where_the_trunks_word_stands_for_a_membe
     assert_eq!(sent.len(), 1, "one write: {:?}", dialer.ops());
     assert_eq!(sent[0]["as_of"].as_u64(), Some(r), "typed against the caller's own last ack: {}", sent[0]);
     assert_eq!(sent[0]["changes"], whole_changes(12, &c), "C, the member's word under its own chain, over the twelve the draft holds");
-    assert_eq!(dialer.world().docs.get(plain).unwrap().runs, c, "C again");
+    assert_eq!(dialer.world().docs.get(plain).unwrap().ispans, c, "C again");
 }
 
-/// An undo is refused at the cap counted on the runs it would write.
+/// An undo is refused at the cap counted on the ispans it would write.
 ///
 /// C holds the trunk's words and a member's by turns at adjoining ordinals:
-/// one run more than a write may place as the board serves them, read in
-/// pages past its run budget, and one run of `D` as the core joins them. The
+/// one ispan more than a write may place as the board serves them, read in
+/// pages past its ispan budget, and one ispan of `D` as the core joins them. The
 /// undo answers `OverCap`
 /// with the written count after the records' read and before any frame:
 /// nothing sent, nothing committed, the marker standing (the mutant that
-/// counts the core's runs sends the frame).
+/// counts the core's ispans sends the frame).
 #[test]
-fn an_undo_is_refused_over_cap_on_the_runs_it_would_write_however_few_the_core_joins() {
+fn an_undo_is_refused_over_cap_on_the_ispans_it_would_write_however_few_the_core_joins() {
     let (dialer, board, signer) = open(draft_landing_world());
     let session = sign_in(&board, &signer);
     dialer.world().change(S, alternating());
     landed_by_hand(&board, &session, &dialer, &draft_m());
     let rows = dialer.world().rows.len();
     dialer.clear();
-    assert_eq!(undo(&board, merger(&session, &signer), &a(S), &a(K), None, None), Err(Refusal::OverCap { runs: SHOT_RUN_CAP + 1, cap: SHOT_RUN_CAP }));
-    assert_eq!(dialer.frames("image").len(), (SHOT_RUN_CAP + 1).div_ceil(1 << 12), "the premise: C read in pages past the board's run budget, 4,096 runs a page: {:?}", dialer.names());
+    assert_eq!(undo(&board, merger(&session, &signer), &a(S), &a(K), None, None), Err(Refusal::OverCap { ispans: SHOT_ISPAN_CAP + 1, cap: SHOT_ISPAN_CAP }));
+    assert_eq!(dialer.frames("image").len(), (SHOT_ISPAN_CAP + 1).div_ceil(1 << 12), "the premise: C read in pages past the board's ispan budget, 4,096 ispans a page: {:?}", dialer.names());
     let query = &dialer.frames("find_links_ftt")[0]["q"];
-    assert_eq!(query["from"], json!([frames::i_span(&format!("{D}.0.1.1"), SHOT_RUN_CAP as u64 + 1)]), "the premise: one run of D as the core joins them, the records read first");
+    assert_eq!(query["from"], json!([frames::i_span(&format!("{D}.0.1.1"), SHOT_ISPAN_CAP as u64 + 1)]), "the premise: one ispan of D as the core joins them, the records read first");
     assert!(dialer.frames("set_arrangement").is_empty() && dialer.frames("insert").is_empty() && dialer.frames("make_link").is_empty(), "nothing sent");
     assert_eq!(dialer.world().rows.len(), rows, "nothing committed");
     assert!(dialer.world().standing(S).1.is_some(), "the marker stands");
@@ -594,9 +594,9 @@ fn undo_after_a_publication_answers_nothing_to_undo_with_p4s_words_and_sends_not
     landed_in_s(&board, &session, &signer);
     // The merge published from the draft: the shot committed as the
     // board commits one it admitted.
-    let runs = shot_runs(&draft_m());
+    let ispans = shot_ispans(&draft_m());
     let head = format!("{D}.2");
-    let frame = frames::publication(&frames::PublishFrame { doc: Some(D), base: Some((&head, 15)), draft: Some(S), runs: &runs, ..frames::PublishFrame::default() });
+    let frame = frames::publication(&frames::PublishFrame { doc: Some(D), base: Some((&head, 15)), draft: Some(S), ispans: &ispans, ..frames::PublishFrame::default() });
     let ack = dialer.world().apply(&frame);
     assert_eq!(acked_addr(&ack), Some(format!("{D}.3").as_str()), "{ack}");
     assert_eq!(dialer.world().standing(S), (Some((format!("{D}.3"), 18)), None), "the premise: the base moved, the marker cleared");
@@ -623,9 +623,9 @@ fn undo_after_a_publication_answers_nothing_to_undo_with_p4s_words_and_sends_not
 fn undo_after_a_merge_shot_naming_the_draft_names_the_merges_version_not_the_base_it_kept() {
     let (dialer, board, signer) = open(draft_landing_world());
     let session = sign_in(&board, &signer);
-    let runs = shot_runs(&draft_m());
+    let ispans = shot_ispans(&draft_m());
     let head = format!("{D}.2");
-    let frame = frames::publication(&frames::PublishFrame { doc: Some(D), base: Some((&head, 15)), draft: Some(S), keep_base: true, runs: &runs, ..frames::PublishFrame::default() });
+    let frame = frames::publication(&frames::PublishFrame { doc: Some(D), base: Some((&head, 15)), draft: Some(S), keep_base: true, ispans: &ispans, ..frames::PublishFrame::default() });
     let ack = dialer.world().apply(&frame);
     assert_eq!(acked_addr(&ack), Some(format!("{D}.3").as_str()), "{ack}");
     assert_eq!(dialer.world().standing(S), (Some((format!("{D}.1"), 11)), None), "the premise: the base kept, no marker");
@@ -726,7 +726,7 @@ fn an_inherited_marker_withdrawn_and_put_back_still_answers_inherited() {
 fn undo_of_a_baseless_landing_goes_by_its_feed_row_with_no_base_sent() {
     let plain = "1.0.1.0.67";
     let mut w = draft_landing_world();
-    w.doc(plain, false, ACCOUNT, vec![run(D, 1, 11)]);
+    w.doc(plain, false, ACCOUNT, vec![ispan(D, 1, 11)]);
     let (dialer, board, signer) = open(w);
     let session = sign_in(&board, &signer);
     let merged = compose(&board, Some(session.token()), &draft_inputs()).expect("composed");
@@ -743,7 +743,7 @@ fn undo_of_a_baseless_landing_goes_by_its_feed_row_with_no_base_sent() {
     assert_eq!(dialer.world().standing(plain), (None, None), "the premise: nothing recorded");
     assert_eq!(
         dialer.frames("set_arrangement").last().map(|f| f["changes"].clone()),
-        Some(whole_changes(11, &m_runs(&merged))),
+        Some(whole_changes(11, &m_ispans(&merged))),
         "the landing into a draft the merge never read: one change over the eleven positions it held"
     );
     dialer.clear();
@@ -755,11 +755,11 @@ fn undo_of_a_baseless_landing_goes_by_its_feed_row_with_no_base_sent() {
     assert_eq!(dialer.positions("doc_metadata"), [before], "the pre-landing read at `at − 1`, the position before the landing's one record");
     let frame = &dialer.frames("set_arrangement")[0];
     assert_eq!(frame["as_of"].as_u64(), Some(at), "the row's at");
-    assert_eq!(frame["changes"], whole_changes(width_of(&m_runs(&merged)), &[run(D, 1, 11)]), "C, over every position the draft holds");
+    assert_eq!(frame["changes"], whole_changes(width_of(&m_ispans(&merged)), &[ispan(D, 1, 11)]), "C, over every position the draft holds");
     assert!(frame.get("base").is_none() && frame.get("head").is_none() && frame.get("merge").is_none(), "a baseless document is never sent a base: {frame}");
     assert_eq!(frame["id"].as_str(), Some(format!("undo:{plain}:{at}.arrangement").as_str()));
     let w = dialer.world();
-    assert_eq!(w.docs.get(plain).unwrap().runs, vec![run(D, 1, 11)]);
+    assert_eq!(w.docs.get(plain).unwrap().ispans, vec![ispan(D, 1, 11)]);
     assert_eq!(w.standing(plain), (None, None), "nothing recorded");
     assert_eq!(feed_row(&w), (undone.position, Some((None, None))), "the undo's row, both terms null");
     drop(w);
@@ -798,7 +798,7 @@ fn undo_of_a_baseless_landing_goes_by_its_feed_row_with_no_base_sent() {
 /// landing stays taken back, a restore bringing none back — in a fresh
 /// session and typed at the restore alike, nothing sent and M standing
 /// (the mutant that judges only the latest plain row lands C over it).
-/// (f) A record minted over C's own words between the two runs: the state
+/// (f) A record minted over C's own words between the two ispans: the state
 /// at the undo's row, mapped through it, is C mapped. (g) The undo's
 /// acknowledgment lost and its re-ask's: the undo reads its own row past
 /// the landing, the draft there C, answers that row's position and writes
@@ -807,13 +807,13 @@ fn undo_of_a_baseless_landing_goes_by_its_feed_row_with_no_base_sent() {
 #[test]
 fn a_baseless_undo_run_again_after_it_landed_is_nothing_to_undo() {
     let plain = "1.0.1.0.67";
-    let baseless = |c: Vec<Run>| {
+    let baseless = |c: Vec<Ispan>| {
         let mut w = draft_landing_world();
         w.text(plain, 1, "?!");
         w.doc(plain, false, ACCOUNT, c);
         w
     };
-    let c = vec![run(D, 1, 11)];
+    let c = vec![ispan(D, 1, 11)];
     let taken_back = || -> Result<Undone, Refusal> {
         Err(Refusal::NothingToUndo { draft: a(plain), why: NoUndo::TakenBack })
     };
@@ -857,7 +857,7 @@ fn a_baseless_undo_run_again_after_it_landed_is_nothing_to_undo() {
     assert!(wrote(&dialer).is_empty(), "(a): nothing sent: {:?}", dialer.ops());
     let w = dialer.world();
     assert_eq!(w.rows.len(), rows, "(a): nothing committed");
-    assert_eq!(w.docs.get(plain).unwrap().runs, c, "(a): C stands");
+    assert_eq!(w.docs.get(plain).unwrap().ispans, c, "(a): C stands");
     drop(w);
     let found = current(&board, Some(session.token()), &a(K), &merged.key)
         .expect("the lookup")
@@ -886,7 +886,7 @@ fn a_baseless_undo_run_again_after_it_landed_is_nothing_to_undo() {
         face.state.contains("the record of the undo is not written"),
         "(b): the premise: {face}"
     );
-    assert_eq!(dialer.world().docs.get(plain).unwrap().runs, c, "(b): the premise, C");
+    assert_eq!(dialer.world().docs.get(plain).unwrap().ispans, c, "(b): the premise, C");
     dialer.world().memo.clear();
     dialer.clear();
     assert_eq!(undo(&board, m, &a(plain), &a(K), None, None), taken_back(), "(b)");
@@ -921,14 +921,14 @@ fn a_baseless_undo_run_again_after_it_landed_is_nothing_to_undo() {
     land(&board, &merged, draft_landing(&session, &signer, Some(a(plain)))).expect("landed");
     undo(&board, m, &a(plain), &a(K), None, None).expect("undone");
     // "cat " deleted.
-    let edited = vec![run(D, 1, 4), run(D, 9, 3)];
+    let edited = vec![ispan(D, 1, 4), ispan(D, 9, 3)];
     let e = dialer.world().change(plain, edited.clone());
     let rows = dialer.world().rows.len();
     dialer.clear();
     assert_eq!(undo(&board, m, &a(plain), &a(K), Some(e), None), taken_back(), "(d)");
     assert!(wrote(&dialer).is_empty(), "(d): nothing sent: {:?}", dialer.ops());
     let w = dialer.world();
-    assert_eq!(w.docs.get(plain).unwrap().runs, edited, "(d): the edit stands");
+    assert_eq!(w.docs.get(plain).unwrap().ispans, edited, "(d): the edit stands");
     assert_eq!(w.rows.len(), rows, "(d): nothing committed");
     drop(w);
 
@@ -940,12 +940,12 @@ fn a_baseless_undo_run_again_after_it_landed_is_nothing_to_undo() {
     let merged = compose(&board, Some(session.token()), &draft_inputs()).expect("composed");
     land(&board, &merged, draft_landing(&session, &signer, Some(a(plain)))).expect("landed");
     undo(&board, m, &a(plain), &a(K), None, None).expect("undone");
-    let restored = m_runs(&merged);
+    let restored = m_ispans(&merged);
     let typed = dialer.world().position;
     let frame =
         frames::set_arrangement(plain, &whole_of(&dialer, plain, &restored), typed, None, None, None, None);
     let r = dialer.world().apply(&frame)["at"].as_u64().expect("(e): the restore's ack");
-    assert_eq!(dialer.world().docs.get(plain).unwrap().runs, restored, "(e): the premise, M");
+    assert_eq!(dialer.world().docs.get(plain).unwrap().ispans, restored, "(e): the premise, M");
     // A fresh session, as the command's run is: no memo of the undo's
     // write under its id; then typed at the restore, the editor's own.
     dialer.world().memo.clear();
@@ -956,18 +956,18 @@ fn a_baseless_undo_run_again_after_it_landed_is_nothing_to_undo() {
         assert!(wrote(&dialer).is_empty(), "(e): {own_ack:?}: nothing sent: {:?}", dialer.ops());
         let w = dialer.world();
         assert_eq!(w.rows.len(), rows, "(e): {own_ack:?}: nothing committed");
-        assert_eq!(w.docs.get(plain).unwrap().runs, restored, "(e): {own_ack:?}: M stands");
+        assert_eq!(w.docs.get(plain).unwrap().ispans, restored, "(e): {own_ack:?}: M stands");
     }
 
-    // (f) A record minted over C's own words between the two runs.
-    let mine = vec![run(D, 1, 11), run(plain, 1, 2)];
+    // (f) A record minted over C's own words between the two ispans.
+    let mine = vec![ispan(D, 1, 11), ispan(plain, 1, 2)];
     let (dialer, board, signer) = open(baseless(mine.clone()));
     let session = sign_in(&board, &signer);
     let m = merger(&session, &signer);
     let merged = compose(&board, Some(session.token()), &draft_inputs()).expect("composed");
     land(&board, &merged, draft_landing(&session, &signer, Some(a(plain)))).expect("landed");
     undo(&board, m, &a(plain), &a(K), None, None).expect("undone");
-    assert_eq!(dialer.world().docs.get(plain).unwrap().runs, mine, "(f): the premise, C");
+    assert_eq!(dialer.world().docs.get(plain).unwrap().ispans, mine, "(f): the premise, C");
     // The record: `from` the draft's "?!", `to` the trunk's `D·19–20`.
     let record = {
         let mut w = dialer.world();
@@ -1010,7 +1010,7 @@ fn a_baseless_undo_run_again_after_it_landed_is_nothing_to_undo() {
     let row = dialer.world().rows.iter().rev().find(|r| r.op == "set_arrangement").expect("(g): the undo's row").at;
     assert_eq!(undone.position, row, "(g): the position its row names");
     assert_eq!(dialer.frames("set_arrangement").len(), 2, "(g): the write and its re-ask, nothing more: {:?}", dialer.ops());
-    assert_eq!(dialer.world().docs.get(plain).unwrap().runs, c, "(g): C");
+    assert_eq!(dialer.world().docs.get(plain).unwrap().ispans, c, "(g): C");
     assert_eq!(appended_record(&dialer)["replaces"].as_str(), Some(link.to_string().as_str()), "(g): the undo's record written");
     dialer.clear();
     assert_eq!(undo(&board, m, &a(plain), &a(K), None, None), taken_back(), "(g)");
@@ -1043,21 +1043,21 @@ fn a_baseless_undo_that_sent_another_accounts_words_mapped_is_taken_back_when_ru
     let plain = "1.0.1.0.67";
     let mut w = draft_landing_world();
     their_publication(&mut w);
-    w.doc(plain, false, ACCOUNT, vec![run(D, 1, 11), run(THEIR_DRAFT, 1, 3)]);
+    w.doc(plain, false, ACCOUNT, vec![ispan(D, 1, 11), ispan(THEIR_DRAFT, 1, 3)]);
     let (dialer, board, signer) = open(w);
     let session = sign_in(&board, &signer);
     let m = merger(&session, &signer);
     baseless_landing(&dialer, plain);
     undo(&board, m, &a(plain), &a(K), None, None).expect("undone");
-    let mapped = vec![run(D, 1, 11), run(THEIR_EDITION, 1, 3)];
-    assert_eq!(dialer.world().docs.get(plain).unwrap().runs, mapped, "the premise: C sent mapped");
+    let mapped = vec![ispan(D, 1, 11), ispan(THEIR_EDITION, 1, 3)];
+    assert_eq!(dialer.world().docs.get(plain).unwrap().ispans, mapped, "the premise: C sent mapped");
     dialer.world().memo.clear();
     let rows = dialer.world().rows.len();
     dialer.clear();
     assert_eq!(undo(&board, m, &a(plain), &a(K), None, None), Err(Refusal::NothingToUndo { draft: a(plain), why: NoUndo::TakenBack }));
     assert!(dialer.frames("set_arrangement").is_empty() && dialer.frames("insert").is_empty(), "nothing sent: {:?}", dialer.ops());
     assert_eq!(dialer.world().rows.len(), rows, "nothing committed");
-    assert_eq!(dialer.world().docs.get(plain).unwrap().runs, mapped, "the draft as it stands");
+    assert_eq!(dialer.world().docs.get(plain).unwrap().ispans, mapped, "the draft as it stands");
 }
 
 /// A baseless landing's re-arrangement holding words a record maps onto C's
@@ -1078,12 +1078,12 @@ fn a_baseless_landing_is_taken_back_where_its_re_arrangement_holds_words_a_recor
     let mut w = draft_landing_world();
     w.text(D, 19, "!!!");
     let record = plant_record(&mut w, 1, 19, 3);
-    w.doc(plain, false, ACCOUNT, vec![run(D, 1, 11), run(D, 19, 3)]);
+    w.doc(plain, false, ACCOUNT, vec![ispan(D, 1, 11), ispan(D, 19, 3)]);
     let (dialer, board, signer) = open(w);
     let session = sign_in(&board, &signer);
     let before = dialer.world().position;
     let at = baseless_landing(&dialer, plain);
-    let stray = vec![run(D, 1, 11), run(S, 1, 3)];
+    let stray = vec![ispan(D, 1, 11), ispan(S, 1, 3)];
     let rearranged = frames::set_arrangement(plain, &whole_of(&dialer, plain, &stray), at, None, None, None, None);
     let r = dialer.world().apply(&rearranged)["at"].as_u64().expect("the re-arrangement's ack");
     let rows = dialer.world().rows.len();
@@ -1096,7 +1096,7 @@ fn a_baseless_landing_is_taken_back_where_its_re_arrangement_holds_words_a_recor
     assert!(dialer.frames("read_link").iter().any(|f| f["a"] == record), "S's record read over the re-arrangement's words: {:?}", dialer.ops());
     assert!(dialer.frames("set_arrangement").is_empty() && dialer.frames("insert").is_empty(), "nothing sent: {:?}", dialer.ops());
     assert_eq!(dialer.world().rows.len(), rows, "nothing committed");
-    assert_eq!(dialer.world().docs.get(plain).unwrap().runs, stray, "the re-arrangement stands");
+    assert_eq!(dialer.world().docs.get(plain).unwrap().ispans, stray, "the re-arrangement stands");
 }
 
 /// One merge landed twice in a baseless draft is undone a landing at a time.
@@ -1117,7 +1117,7 @@ fn a_baseless_landing_is_taken_back_where_its_re_arrangement_holds_words_a_recor
 #[test]
 fn one_merge_landed_twice_in_a_baseless_draft_is_undone_a_landing_at_a_time() {
     let p = "1.0.1.0.67";
-    let c = vec![run(D, 1, 11)];
+    let c = vec![ispan(D, 1, 11)];
     let mut w = draft_landing_world();
     w.doc(p, false, ACCOUNT, c.clone());
     let (dialer, board, signer) = open(w);
@@ -1147,7 +1147,7 @@ fn one_merge_landed_twice_in_a_baseless_draft_is_undone_a_landing_at_a_time() {
         "no record: {:?}",
         dialer.ops()
     );
-    assert_eq!(dialer.world().docs.get(p).unwrap().runs, m_runs(&merged), "P holds M, as the first landing left it");
+    assert_eq!(dialer.world().docs.get(p).unwrap().ispans, m_ispans(&merged), "P holds M, as the first landing left it");
     assert_eq!(
         standing_landing(&board, Some(session.token()), &a(K), &a(p), ACCOUNT)
             .expect("the lookup")
@@ -1164,7 +1164,7 @@ fn one_merge_landed_twice_in_a_baseless_draft_is_undone_a_landing_at_a_time() {
         "typed against the put-back"
     );
     assert_eq!(restored.marker, None);
-    assert_eq!(dialer.world().docs.get(p).unwrap().runs, c, "P as it stood before the merge");
+    assert_eq!(dialer.world().docs.get(p).unwrap().ispans, c, "P as it stood before the merge");
     assert_eq!(
         appended_record(&dialer)["replaces"].as_str(),
         Some(first.to_string().as_str()),
@@ -1195,9 +1195,9 @@ fn one_merge_landed_twice_in_a_baseless_draft_is_undone_a_landing_at_a_time() {
 #[test]
 fn an_undo_of_a_baseless_landing_with_no_record_replaces_no_other_merges() {
     let p = "1.0.1.0.67";
-    let c = vec![run(D, 1, 11)];
+    let c = vec![ispan(D, 1, 11)];
     let head = format!("{D}.2");
-    let theirs = vec![run(D, 1, 4), run(D, 12, 4), run(D, 5, 7)];
+    let theirs = vec![ispan(D, 1, 4), ispan(D, 12, 4), ispan(D, 5, 7)];
     // Another merge landed in P by hand: its row names other sides, and no
     // record is written. Answers the landing's position.
     let landed_over = |dialer: &Scripted| {
@@ -1227,7 +1227,7 @@ fn an_undo_of_a_baseless_landing_with_no_record_replaces_no_other_merges() {
         "nothing of a record: {:?}",
         dialer.ops()
     );
-    assert_eq!(dialer.world().docs.get(p).unwrap().runs, m_runs(&k), "P as K left it");
+    assert_eq!(dialer.world().docs.get(p).unwrap().ispans, m_ispans(&k), "P as K left it");
     let found = current(&board, Some(session.token()), &a(K), &k.key)
         .expect("the lookup")
         .expect("a record");
@@ -1243,7 +1243,7 @@ fn an_undo_of_a_baseless_landing_with_no_record_replaces_no_other_merges() {
         json!(undone.position),
         "typed against the first undo's write"
     );
-    assert_eq!(dialer.world().docs.get(p).unwrap().runs, c, "P as it stood before K");
+    assert_eq!(dialer.world().docs.get(p).unwrap().ispans, c, "P as it stood before K");
     assert_eq!(
         appended_record(&dialer)["replaces"].as_str(),
         Some(k_record.to_string().as_str()),
@@ -1270,7 +1270,7 @@ fn an_undo_of_a_baseless_landing_with_no_record_replaces_no_other_merges() {
         "nothing of a record: {:?}",
         dialer.ops()
     );
-    assert_eq!(dialer.world().docs.get(p).unwrap().runs, c, "P as K's take-back left it");
+    assert_eq!(dialer.world().docs.get(p).unwrap().ispans, c, "P as K's take-back left it");
     let found = current(&board, Some(session.token()), &a(K), &k.key)
         .expect("the lookup")
         .expect("a record");
@@ -1403,7 +1403,7 @@ fn an_undo_is_not_stopped_by_another_accounts_take_back_of_the_mergers_record() 
 /// Each cell names two images and the stretch between them — its first
 /// position, the positions removed and the positions placed — and the
 /// stretch made by hand on the first leaves the second, position for
-/// position: the same image and one cut into other runs differ nowhere; a
+/// position: the same image and one cut into other ispans differ nowhere; a
 /// member's word is never the trunk's of its ordinal; a word the two hold
 /// once and twice is shared once, the lead and the tail never overlapping
 /// (the mutant that lets them answers a stretch of fewer than no
@@ -1414,8 +1414,8 @@ fn an_undo_is_not_stopped_by_another_accounts_take_back_of_the_mergers_record() 
 fn the_changed_stretch_of_two_images_makes_one_the_other() {
     use crate::board::Image;
     use crate::merge::undo::{changed_stretch, Stretch};
-    let image = |runs: &[(&str, u64, u64)]| Image::tiled(runs.iter().map(|(prefix, first, width)| (prefix.to_string(), *first, *width))).expect("an image");
-    let positions = |image: &Image| -> Vec<(String, u64)> { image.runs().iter().flat_map(|r| (0..r.width).map(move |k| (r.prefix.clone(), r.first + k))).collect() };
+    let image = |ispans: &[(&str, u64, u64)]| Image::tiled(ispans.iter().map(|(prefix, first, width)| (prefix.to_string(), *first, *width))).expect("an image");
+    let positions = |image: &Image| -> Vec<(String, u64)> { image.ispans().iter().flat_map(|r| (0..r.width).map(move |k| (r.prefix.clone(), r.first + k))).collect() };
     let made = |standing: &Image, stretch: &Option<Stretch>| {
         let mut all = positions(standing);
         if let Some(Stretch { at, removed, placed }) = stretch {
@@ -1433,7 +1433,7 @@ fn the_changed_stretch_of_two_images_makes_one_the_other() {
     type Cell = (&'static str, Image, Image, Option<(u64, u64, u64)>);
     let cells: Vec<Cell> = vec![
         ("the same image", image(&c), image(&c), None),
-        ("one run cut in two", image(&[(d, 1, 11)]), image(&[(d, 1, 4), (d, 5, 7)]), None),
+        ("one ispan cut in two", image(&[(d, 1, 11)]), image(&[(d, 1, 4), (d, 5, 7)]), None),
         ("words placed in the middle", image(&c), image(&big), Some((5, 0, 4))),
         ("words removed from the middle", image(&big), image(&c), Some((5, 4, 0))),
         ("a member's word for the trunk's of its ordinal", image(&[(d, 1, 12)]), image(&[(d, 1, 11), (m, 12, 1)]), Some((12, 1, 1))),
@@ -1460,8 +1460,8 @@ fn the_changed_stretch_of_two_images_makes_one_the_other() {
     };
     for round in 0..2_000 {
         let generated = |next: &mut dyn FnMut(u64) -> u64| {
-            let runs = next(6);
-            let pieces: Vec<(String, u64, u64)> = (0..runs).map(|_| ((if next(2) == 0 { d } else { m }).to_string(), 1 + next(8), 1 + next(3))).collect();
+            let ispans = next(6);
+            let pieces: Vec<(String, u64, u64)> = (0..ispans).map(|_| ((if next(2) == 0 { d } else { m }).to_string(), 1 + next(8), 1 + next(3))).collect();
             Image::tiled(pieces).expect("an image")
         };
         let (standing, wanted) = (generated(&mut next), generated(&mut next));

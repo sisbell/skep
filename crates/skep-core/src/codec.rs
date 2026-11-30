@@ -60,13 +60,13 @@ use std::str::FromStr;
 use serde_json::{Map, Value};
 use skep_address::{validate, Address, Nat, Span, Tumbler};
 use skep_arrangement::{
-    trunk_of, Base, Change, Edit, Placed, Run, SetMerge, Shot, ShotRun, ShotStretch, StretchFault,
-    VPos, VSpec, MAX_PLACED_RUNS,
+    trunk_of, Base, Change, Edit, Placed, Ispan, SetMerge, Shot, ShotIspan, ShotStretch, StretchFault,
+    VPos, VSpec, MAX_PLACED_ISPANS,
 };
 use skep_content::Val;
 use skep_discovery::{FourSet, GoOn, SlotSpec};
 use skep_febe::{
-    Codec, Deposit, FaultSite, ISpan, Op, OpKind, ParseError, Rejection, ReqId, Request, Response,
+    Codec, Deposit, FaultSite, AskedIspan, Op, OpKind, ParseError, Rejection, ReqId, Request, Response,
     SlotArg, SuccessorSpec, MAX_REQ_ID_BYTES,
 };
 use skep_identity::SigAlgRow;
@@ -86,13 +86,13 @@ use marshal::{j_response, req_pairs};
 /// The most elements one wire array may carry, applied at [`p_list`].
 ///
 /// Every attacker-sized list on the request surface (span regions, spec and
-/// region lists, address lists, v-spec lists, `rearrange` cuts, the runs of
+/// region lists, address lists, v-spec lists, `rearrange` cuts, the ispans of
 /// `reinstate`, a `publish`'s stretch list, `retrieve_i`'s spans,
 /// `line_numbers`' positions and lines, `emit`'s type endset, and the query
 /// endsets of the ftt family) meets it there, at one door — save two:
 /// `insert`'s `values`, whose minted values [`MAX_INSERT_VALUES`] bounds
-/// instead, and the runs one frame places — a `publish`'s `runs` and the
-/// runs of a `set_arrangement`'s changes — which [`MAX_WIRE_RUNS`] bounds.
+/// instead, and the ispans one frame places — a `publish`'s `ispans` and the
+/// ispans of a `set_arrangement`'s changes — which [`MAX_WIRE_ISPANS`] bounds.
 ///
 /// Not a round number: it is M7's published per-slot budget
 /// ([`MAX_SLOT_SPANS`]), whose argument transfers verbatim. That argument
@@ -126,7 +126,7 @@ use marshal::{j_response, req_pairs};
 /// spans one for one. It does not price a list of V-specs — `copy`'s
 /// `specs`, `make_link`'s three slots and `edit_link`'s successor — whose
 /// elements resolve against stored arrangement state: one spec becomes as
-/// many spans as the source document has runs under it, so a list at this
+/// many spans as the source document has ispans under it, so a list at this
 /// cap expands by a factor this door cannot see and that grows with the
 /// source's edit history. M7's own
 /// [`RejectCode::SlotTooLarge`](skep_febe::RejectCode::SlotTooLarge) is the
@@ -135,34 +135,34 @@ use marshal::{j_response, req_pairs};
 /// if it is not, are M7's and M5's.
 const MAX_WIRE_LIST: usize = MAX_SLOT_SPANS;
 
-/// The most runs one frame may place.
+/// The most ispans one frame may place.
 ///
-/// It bounds a `publish`'s `runs` — the whole arrangement of a birth or of
-/// a shot that sends one, and the runs of a change — and the runs of all a
-/// `set_arrangement`'s changes together, applied at [`p_runs`] and at the
+/// It bounds a `publish`'s `ispans` — the whole arrangement of a birth or of
+/// a shot that sends one, and the ispans of a change — and the ispans of all a
+/// `set_arrangement`'s changes together, applied at [`p_ispans`] and at the
 /// edit's sum. A `publish`'s `places` and each `also_places` list ride it
-/// too, each no longer than `runs`.
+/// too, each no longer than `ispans`.
 ///
 /// It is the store's own number for what one request places,
-/// [`MAX_PLACED_RUNS`], and that constant's card is this one's argument:
-/// what a placed run costs is a run held live and about ten bytes of the
+/// [`MAX_PLACED_ISPANS`], and that constant's card is this one's argument:
+/// what a placed ispan costs is an ispan held live and about ten bytes of the
 /// transaction, which the store's budget already prices at this count, two
 /// orders inside M2's ceiling. [`MAX_WIRE_LIST`] argues another cost —
 /// a span of a slot or of a query, which multiplies the links it meets —
-/// and its own card says that reading it onto a list of runs is a use that
+/// and its own card says that reading it onto a list of ispans is a use that
 /// argument does not cover. Held to the list cap, a frame could place a
-/// sixteenth of what the store admits, and a document past 4,096 runs could
+/// sixteenth of what the store admits, and a document past 4,096 ispans could
 /// not be born, landed whole, undone or restored at all.
 ///
 /// The door's one exception beside `insert`'s `values`. The store still
-/// refuses `too_many_runs` past its own count of the runs as placed, which
-/// this bound cannot see — a draft-native run re-inserted in pieces is more
+/// refuses `too_many_ispans` past its own count of the ispans as placed, which
+/// this bound cannot see — a draft-native ispan re-inserted in pieces is more
 /// than one — so the two are the same number judged at two places: here on
-/// the request, before a run is parsed; there on the placement, as it
+/// the request, before an ispan is parsed; there on the placement, as it
 /// accumulates. The elements are counted before any is parsed, as at
 /// [`p_list`], and the request body's cap bounds the frame whatever it
 /// lists.
-const MAX_WIRE_RUNS: usize = MAX_PLACED_RUNS;
+const MAX_WIRE_ISPANS: usize = MAX_PLACED_ISPANS;
 
 /// The most values one `insert` frame may mint.
 ///
@@ -213,7 +213,7 @@ const MAX_INSERT_VALUES: usize = 1 << 18;
 /// walk in the frame's order, a run of single-byte values running on across
 /// the changes: text of N bytes over any number of changes stages one range
 /// mint and one stretch, about N + 120 bytes, and one record of the
-/// changes, which carries each change's position, its width and the one run
+/// changes, which carries each change's position, its width and the one ispan
 /// its bytes were minted as — about 25 bytes a change at the shallowest
 /// content address, so about a tenth of a megabyte at the list cap
 /// ([`MAX_WIRE_LIST`] changes). At the cap a frame of text therefore stages
@@ -232,7 +232,7 @@ const MAX_EDIT_VALUES: usize = MAX_INSERT_VALUES;
 /// The most decimal digits one decimal natural may carry on the wire.
 ///
 /// That is a tumbler component, and every natural field alike (a `width`, a
-/// V-position's `subspace` and `ordinal`, a shot run's `width`, a
+/// V-position's `subspace` and `ordinal`, a shot ispan's `width`, a
 /// `base_extent`): both doors, [`wire_tumbler`] and [`p_nat`], parse a
 /// decimal through [`p_nat_str`], which spends this.
 ///
@@ -364,8 +364,8 @@ impl JsonCodec {
     /// — carries no zero-byte `Val`, which `marshal::j_atom` renders as
     /// `{"atom": ""}` and `p_val_form` refuses by design (coarse granularity
     /// must be said, and a zero-byte atom says nothing), carries a
-    /// `publish`'s `places` either empty or `runs`' length with a place in
-    /// it, each place a content position beside a draft-native run (the
+    /// `publish`'s `places` either empty or `ispans`' length with a place in
+    /// it, each place a content position beside a draft-native ispan (the
     /// form [`Fields::places`] hands on), carries an `id`, if
     /// any, that is UTF-8, which a `ReqId` this codec parsed always is, and
     /// carries an `attest`, if any, only on an op of the checked set (the eleven
@@ -676,7 +676,7 @@ fn p_attest(v: &Value) -> PResult<Attestation> {
 /// because the envelope key `"id"` is the idempotency slot, and `publish`,
 /// whose `shot` rides flattened into the envelope — its base's member as
 /// `"base"` and its extent as `"base_extent"`, beside `"draft"` and
-/// `"runs"` — with its kept places beside them as `"places"`.
+/// `"ispans"` — with its kept places beside them as `"places"`.
 ///
 /// # Errors
 ///
@@ -739,14 +739,14 @@ fn parse_op(name: &str, fields: &mut Fields) -> Result<Op, Refusal> {
             specs: fields.vspecs("specs")?,
             as_of: fields.seq("as_of")?,
         },
-        // The write by identity (wire.md §Arrangement, `reinstate`): the runs
-        // in the shot's own form, through the one run parser, so no
-        // zero-width run and no start that is not a full element position
+        // The write by identity (wire.md §Arrangement, `reinstate`): the ispans
+        // in the shot's own form, through the one ispan parser, so no
+        // zero-width ispan and no start that is not a full element position
         // survives the trust boundary here either.
         "reinstate" => Op::Reinstate {
             doc: fields.addr("doc")?,
             at: fields.vpos("at")?,
-            runs: fields.shot_runs("runs")?,
+            ispans: fields.shot_ispans("ispans")?,
             as_of: fields.seq("as_of")?,
         },
         "rearrange" => Op::Rearrange {
@@ -758,10 +758,10 @@ fn parse_op(name: &str, fields: &mut Fields) -> Result<Op, Refusal> {
         // `set_arrangement`): one frame, a list of positional changes to
         // one draft, the typed state REQUIRED as on the five, and the
         // optional head pair. What the name decides here is what a change
-        // carries — `set_arrangement`'s place runs in `reinstate`'s form
+        // carries — `set_arrangement`'s place ispans in `reinstate`'s form
         // (the landing lane), `edit`'s mint values in `insert`'s; the other
         // name's member is an unknown field of the change, and so is the
-        // retired top-level `runs` of the frame — and whether the frame
+        // retired top-level `ispans` of the frame — and whether the frame
         // carries a landing's terms: the base pair and the merge's sides,
         // read against the head, are `set_arrangement`'s alone, and under
         // `edit` each is an unknown field `finish` refuses, so no `edit`
@@ -769,7 +769,7 @@ fn parse_op(name: &str, fields: &mut Fields) -> Result<Op, Refusal> {
         // `attest` is an unknown field `finish` refuses.
         "set_arrangement" => Op::SetArrangement {
             doc: fields.addr("doc")?,
-            arrangement: fields.edit(Placing::Runs)?,
+            arrangement: fields.edit(Placing::Ispans)?,
             as_of: fields.seq("as_of")?,
         },
         "edit" => Op::Edit {
@@ -830,7 +830,7 @@ fn parse_op(name: &str, fields: &mut Fields) -> Result<Op, Refusal> {
         // wire.md §Content & provenance reads) — an interim grammar: a span
         // is `{"start": <address>, "width": <nat>}`, its document derived,
         // never named; the frontier read names its `doc`.
-        "retrieve_i" => Op::RetrieveI { spans: fields.ispans("spans")? },
+        "retrieve_i" => Op::RetrieveI { spans: fields.asked_ispans("spans")? },
         "content_frontier" => Op::ContentFrontier { doc: fields.addr("doc")? },
         "retrieve_doc_v_span" => Op::RetrieveDocVSpan { doc: fields.addr("doc")? },
         "retrieve_doc_v_span_set" => Op::RetrieveDocVSpanSet { doc: fields.addr("doc")? },
@@ -1158,22 +1158,22 @@ impl Fields {
         self.field(k, |v| p_list(v, p_vspec))
     }
 
-    /// Takes a `reinstate`'s runs, in the shot's run form.
+    /// Takes a `reinstate`'s ispans, in the shot's ispan form.
     ///
     /// They are one list under the wire's list cap.
     ///
     /// # Errors
     ///
-    /// A [`PErr`] where the field is missing, or its list or a run in it is
-    /// refused ([`p_list`], [`p_shot_run`]).
-    fn shot_runs(&mut self, k: &'static str) -> PResult<Vec<ShotRun>> {
-        self.field(k, |v| p_list(v, p_shot_run))
+    /// A [`PErr`] where the field is missing, or its list or an ispan in it is
+    /// refused ([`p_list`], [`p_shot_ispan`]).
+    fn shot_ispans(&mut self, k: &'static str) -> PResult<Vec<ShotIspan>> {
+        self.field(k, |v| p_list(v, p_shot_ispan))
     }
 
     /// Takes an edit's members beside `doc` and `as_of` (wire.md
     /// §Arrangement, `edit` and `set_arrangement`): `changes`, then the
     /// optional `head` pair ([`p_extent_pair`]) and, where the changes
-    /// place runs — `set_arrangement`'s — the optional `base` pair and the
+    /// place ispans — `set_arrangement`'s — the optional `base` pair and the
     /// optional `merge` object, whose member `sides` is a list of addresses
     /// under the cap and whose optional member `at` is the position of a
     /// marker put back (skep #870); absent and explicit `null` read alike as
@@ -1188,15 +1188,15 @@ impl Fields {
     ///
     /// `changes` is one wire list under [`MAX_WIRE_LIST`], each element an
     /// object of `at`, `width` and the one member `placing` names — `values`
-    /// in `insert`'s write forms, or `runs` in the shot's run form — and
+    /// in `insert`'s write forms, or `ispans` in the shot's ispan form — and
     /// nothing else: `at` a V-position as `insert`'s is, `width` a natural.
     /// Three things are held here by arithmetic on the request, each ahead
     /// of the store: the values the frame mints over all its changes, to
     /// [`MAX_EDIT_VALUES`], each element's share asked before it is minted;
-    /// the runs it places over all its changes, to [`MAX_WIRE_RUNS`] — the
+    /// the ispans it places over all its changes, to [`MAX_WIRE_ISPANS`] — the
     /// store's number for what one call places, so a draft's whole
     /// arrangement rides one frame up to it — the
-    /// lists counted before any run is parsed; and the changes' order —
+    /// lists counted before any ispan is parsed; and the changes' order —
     /// each `at.ordinal` at or past `at.ordinal + width` of the change
     /// before it, so they are ascending and apart in the one state they are
     /// typed against. Whether a position is arranged is the store's to say.
@@ -1207,9 +1207,9 @@ impl Fields {
     /// cap; naming the change — its index in `changes` — where one is no
     /// object of its three members, where a member of it is refused, where
     /// its values pass the frame's cap, or where it begins below the reach
-    /// of the change before it; naming no entry where the frame's runs pass
+    /// of the change before it; naming no entry where the frame's ispans pass
     /// the cap, where a present `head` is refused, and under
-    /// [`Placing::Runs`] where a present `base` or `merge` is refused, where
+    /// [`Placing::Ispans`] where a present `base` or `merge` is refused, where
     /// `merge` stands without `head`, or where `merge.at` stands without
     /// `base`.
     fn edit(&mut self, placing: Placing) -> Result<Edit, Refusal> {
@@ -1224,18 +1224,18 @@ impl Fields {
             ))
             .into());
         }
-        // The runs the frame places, counted off the lists before one is
-        // parsed: each list rides the placed-runs cap, and so does their
+        // The ispans the frame places, counted off the lists before one is
+        // parsed: each list rides the placed-ispans cap, and so does their
         // sum.
-        if placing == Placing::Runs {
-            let runs: usize = entries
+        if placing == Placing::Ispans {
+            let ispans: usize = entries
                 .iter()
-                .filter_map(|change| change.get("runs").and_then(Value::as_array))
+                .filter_map(|change| change.get("ispans").and_then(Value::as_array))
                 .map(Vec::len)
                 .fold(0, usize::saturating_add);
-            if runs > MAX_WIRE_RUNS {
+            if ispans > MAX_WIRE_ISPANS {
                 return Err(PErr(format!(
-                    "field 'changes': the changes place {runs} runs, past the {MAX_WIRE_RUNS}-run cap on one frame"
+                    "field 'changes': the changes place {ispans} ispans, past the {MAX_WIRE_ISPANS}-ispan cap on one frame"
                 ))
                 .into());
             }
@@ -1264,7 +1264,7 @@ impl Fields {
         // carries.
         let (base, merge) = match placing {
             Placing::Values => (None, None),
-            Placing::Runs => {
+            Placing::Ispans => {
                 let base = self.extent_pair_opt("base")?;
                 let merge = match self.take_opt("merge") {
                     None => None,
@@ -1305,8 +1305,8 @@ impl Fields {
         self.field(k, |v| p_list(v, p_spec))
     }
 
-    fn ispans(&mut self, k: &'static str) -> PResult<Vec<ISpan>> {
-        self.field(k, |v| p_list(v, p_ispan))
+    fn asked_ispans(&mut self, k: &'static str) -> PResult<Vec<AskedIspan>> {
+        self.field(k, |v| p_list(v, p_asked_ispan))
     }
 
     fn regions(&mut self, k: &'static str) -> PResult<Vec<RegionSpec>> {
@@ -1462,19 +1462,19 @@ impl Fields {
     /// writes back; `keep_base` is a flag, the rendering draft's recorded
     /// base kept (skep #944), carried only beside a `draft` — absent, `null`
     /// and `false` alike are the draft's own publication, the form the
-    /// marshal writes back; `runs` is the client-rendered runs, each
-    /// run its origin, its start and its width, one list under
-    /// [`MAX_WIRE_RUNS`] — the whole arrangement, or with `stretches` the
-    /// runs of the change; `stretches` is optional, the stretches of the
-    /// base those runs replace: one wire list under [`MAX_WIRE_LIST`], each
+    /// marshal writes back; `ispans` is the client-rendered ispans, each
+    /// ispan its origin, its start and its width, one list under
+    /// [`MAX_WIRE_ISPANS`] — the whole arrangement, or with `stretches` the
+    /// ispans of the change; `stretches` is optional, the stretches of the
+    /// base those ispans replace: one wire list under [`MAX_WIRE_LIST`], each
     /// entry `{start, width, count}`, three naturals — `width` positions of
     /// the base from `start` on replaced by the next `count` entries of
-    /// `runs`. Absent and `null` alike are the whole form, the form the
+    /// `ispans`. Absent and `null` alike are the whole form, the form the
     /// marshal writes back for it; a list is held to the shot by request
     /// arithmetic before any read, the store's own rule
     /// (`Shot::stretch_fault`): it rides a base, its entries are ascending
     /// and apart, none starts past `base_extent + 1` or reaches past
-    /// `base_extent`, and their counts sum to `runs`' length. The empty
+    /// `base_extent`, and their counts sum to `ispans`' length. The empty
     /// list is refused: it names no stretch, and the whole form is spelled
     /// by leaving the member out.
     ///
@@ -1484,7 +1484,7 @@ impl Fields {
     /// `keep_base` is present and refused, where one of `base` and
     /// `base_extent` comes without the other, where `also` or a set
     /// `keep_base` is carried without `draft`, where
-    /// `runs` is missing or refused, or where `stretches` is no array, is
+    /// `ispans` is missing or refused, or where `stretches` is no array, is
     /// empty, is past the cap or rides no `base`; the two shapes of `also`
     /// judged entry by
     /// entry — an entry that is the `draft` itself, an entry repeating an
@@ -1560,7 +1560,7 @@ impl Fields {
             )
             .into());
         }
-        let runs = self.field("runs", p_runs)?;
+        let ispans = self.field("ispans", p_ispans)?;
         // The stretch list, where the shot names its change: one wire list,
         // each entry at its index, then the request's own arithmetic — the
         // store's rule, asked of the shot as parsed, so the door and the
@@ -1579,7 +1579,7 @@ impl Fields {
                 list
             }
         };
-        let shot = Shot { base, draft, also, keep_base, runs, stretches };
+        let shot = Shot { base, draft, also, keep_base, ispans, stretches };
         if let Some(fault) = shot.stretch_fault() {
             let at = |index: usize, why: &str| Refusal(format!("field 'stretches': [{index}]: {why}"), Some(index));
             return Err(match fault {
@@ -1600,8 +1600,8 @@ impl Fields {
                 StretchFault::CountMismatch { index } => at(
                     index,
                     &format!(
-                        "the entries' counts do not sum to the {} runs the request carries; each stretch takes the next 'count' entries of 'runs', and together every one",
-                        shot.runs.len()
+                        "the entries' counts do not sum to the {} ispans the request carries; each stretch takes the next 'count' entries of 'ispans', and together every one",
+                        shot.ispans.len()
                     ),
                 ),
             });
@@ -1611,29 +1611,29 @@ impl Fields {
 
     /// Takes the publish shot's kept places (the link-sets design §5.7).
     ///
-    /// `places` is a list parallel to `runs` by index — each entry a
-    /// V-position as `reinstate`'s `at` is spelled, the place the run held
+    /// `places` is a list parallel to `ispans` by index — each entry a
+    /// V-position as `reinstate`'s `at` is spelled, the place the ispan held
     /// in the staging draft when the client composed the request, or `null`
-    /// for a run with none. Absent, or every entry `null`, is today's shot
+    /// for an ispan with none. Absent, or every entry `null`, is today's shot
     /// and reads as the empty list; a shorter list is padded with `null` to
-    /// `runs`' length — so the value handed on is either empty or exactly as
-    /// long as `runs`, with a place in it, the form the marshal writes back.
+    /// `ispans`' length — so the value handed on is either empty or exactly as
+    /// long as `ispans`, with a place in it, the form the marshal writes back.
     /// Outside the signed preimage, as `draft` is: the composer reads the
-    /// shot alone, and this is read after it, against the runs it took.
+    /// shot alone, and this is read after it, against the ispans it took.
     ///
-    /// A place stands beside ANY run, in a request naming a `draft` — the
-    /// rendering draft's own position of that run: a run of THE RENDERING
+    /// A place stands beside ANY ispan, in a request naming a `draft` — the
+    /// rendering draft's own position of that ispan: an ispan of THE RENDERING
     /// DRAFT's own identity, whose stated `origin` projects to the request's
-    /// `draft`; a run of a draft `also` names, which the rendering draft
-    /// holds by identity and is re-windowed at as at any run of its own (the
+    /// `draft`; an ispan of a draft `also` names, which the rendering draft
+    /// holds by identity and is re-windowed at as at any ispan of its own (the
     /// `also` draft's own place for it rides `also_places`, §5.7 (viii));
-    /// and a run of any published document's identity — a STRAY run of the
-    /// document's own, its `origin` projecting to the trunk of `doc`, or a
-    /// run of another document's words — which the client re-composed by
+    /// and an ispan of any published document's identity — a STRAY ispan of the
+    /// document's own, its `origin` projecting to the trunk of `doc`, or an
+    /// ispan of another document's words — which the client re-composed by
     /// reference to a correspondence record's published words where the
     /// draft still arranges the record's draft words (the design's "AND THE
-    /// STRAY PLACES WITH THEM"; §5.5's counterpart first): whether such a
-    /// run re-windows is the commit's to decide, through the records the
+    /// STRAY PLACES WITH THEM"; §5.5's counterpart first): whether such an
+    /// ispan re-windows is the commit's to decide, through the records the
     /// caller may read, wherever homed, refusing `stray_place_unrecorded`
     /// where none covers it. One rule at both forms. A request naming no
     /// draft carries none, the re-window having no draft to window.
@@ -1642,7 +1642,7 @@ impl Fields {
     ///
     /// A [`Refusal`] where the member is no array; and, naming the entry in
     /// its `index` — the `malformed` rejection's `site.index` — where the
-    /// list is longer than `runs` (the first entry past them), where a
+    /// list is longer than `ispans` (the first entry past them), where a
     /// non-null entry is no V-position, lies outside the content subspace
     /// (a kept place is a content position), or stands in a request naming
     /// no draft.
@@ -1650,17 +1650,17 @@ impl Fields {
         let Some(v) = self.take_opt("places") else { return Ok(Vec::new()) };
         let arr =
             v.as_array().ok_or_else(|| PErr("field 'places': expected a JSON array".into()))?;
-        if arr.len() > shot.runs.len() {
+        if arr.len() > shot.ispans.len() {
             return Err(Refusal(
-                format!("field 'places': {} entries beside {} runs", arr.len(), shot.runs.len()),
-                Some(shot.runs.len()),
+                format!("field 'places': {} entries beside {} ispans", arr.len(), shot.ispans.len()),
+                Some(shot.ispans.len()),
             ));
         }
         let drafted = shot.draft.is_some();
         let at = |index: usize, fault: &str| {
             Refusal(format!("field 'places': [{index}]: {fault}"), Some(index))
         };
-        let mut out: Vec<Option<VPos>> = Vec::with_capacity(shot.runs.len());
+        let mut out: Vec<Option<VPos>> = Vec::with_capacity(shot.ispans.len());
         for (index, entry) in arr.iter().enumerate() {
             if entry.is_null() {
                 out.push(None);
@@ -1678,7 +1678,7 @@ impl Fields {
         if out.iter().all(Option::is_none) {
             return Ok(Vec::new());
         }
-        out.resize(shot.runs.len(), None);
+        out.resize(shot.ispans.len(), None);
         Ok(out)
     }
 
@@ -1689,24 +1689,24 @@ impl Fields {
     /// `also_places` is a list of entries, each `{"draft": ⟨address⟩,
     /// "places": [⟨V-position⟩ | null, …]}`: at most one entry per draft, its
     /// `draft` one the request's `also` names, its `places` parallel to
-    /// `runs` by index as the rendering draft's `places` is and no longer
-    /// than it, so it rides `runs`' own cap — a non-null entry the content V-position the run held IN
+    /// `ispans` by index as the rendering draft's `places` is and no longer
+    /// than it, so it rides `ispans`' own cap — a non-null entry the content V-position the ispan held IN
     /// THAT DRAFT when the client composed the request, read off that
-    /// draft's image, or `null` for a run that draft is not re-windowed at.
-    /// A place in draft A's list stands beside a run of A's own identity
-    /// (whose stated `origin` projects to A) or beside a run of no named
+    /// draft's image, or `null` for an ispan that draft is not re-windowed at.
+    /// A place in draft A's list stands beside an ispan of A's own identity
+    /// (whose stated `origin` projects to A) or beside an ispan of no named
     /// draft's identity — a stray, re-composed by reference to a record's
     /// published words, read through the records the caller may read; a
-    /// place beside a run of THE RENDERING DRAFT's or of ANOTHER `also`
+    /// place beside an ispan of THE RENDERING DRAFT's or of ANOTHER `also`
     /// draft's identity is refused, that draft alone being re-windowed at
-    /// its own run, by its own list. An entry whose list is all `null` is
-    /// dropped and a shorter list padded with `null` to `runs`' length, so
+    /// its own ispan, by its own list. An entry whose list is all `null` is
+    /// dropped and a shorter list padded with `null` to `ispans`' length, so
     /// what is handed on holds one entry per draft that is re-windowed, each
-    /// list exactly `runs`' length with a place in it, in the order given —
+    /// list exactly `ispans`' length with a place in it, in the order given —
     /// which the marshal writes back in `also`'s order. Absent, or every
     /// entry dropped, is a shot that re-windows no `also` draft and reads as
     /// the empty list. Outside the signed preimage, as `places` is. The
-    /// outer list is bounded by `also` and each inner list by `runs`, both
+    /// outer list is bounded by `also` and each inner list by `ispans`, both
     /// under the wire cap already, so no cap of its own.
     ///
     /// # Errors
@@ -1719,8 +1719,8 @@ impl Fields {
     /// address or not among `also`, or where it repeats an earlier entry's
     /// draft; and, naming the PLACE's position within the entry's list as
     /// [`Fields::places`] names its — where an entry's `places` is longer
-    /// than `runs` (the first place past them), or a place is no
-    /// V-position, lies outside the content subspace, or stands beside a run
+    /// than `ispans` (the first place past them), or a place is no
+    /// V-position, lies outside the content subspace, or stands beside an ispan
     /// of the rendering draft's or another `also` draft's identity.
     fn also_places(&mut self, shot: &Shot) -> Result<Vec<AlsoPlaces>, Refusal> {
         let Some(v) = self.take_opt("also_places") else { return Ok(Vec::new()) };
@@ -1738,7 +1738,7 @@ impl Fields {
             ));
         }
         // Every named draft as the document it projects to: a place in one
-        // draft's list beside a run of another named draft's identity is
+        // draft's list beside an ispan of another named draft's identity is
         // that other draft's to carry, in its own list.
         let named: Vec<Address> = shot.named_drafts().collect();
         let at = |k: usize, fault: &str| Refusal(format!("field 'also_places': [{k}]: {fault}"), Some(k));
@@ -1754,18 +1754,18 @@ impl Fields {
             }
             let list = need(m, "places").map_err(|e| at(k, &e.0))?;
             let list = list.as_array().ok_or_else(|| at(k, "places: expected a JSON array"))?;
-            if list.len() > shot.runs.len() {
+            if list.len() > shot.ispans.len() {
                 return Err(Refusal(
-                    format!("field 'also_places': [{k}]: places: {} entries beside {} runs", list.len(), shot.runs.len()),
-                    Some(shot.runs.len()),
+                    format!("field 'also_places': [{k}]: places: {} entries beside {} ispans", list.len(), shot.ispans.len()),
+                    Some(shot.ispans.len()),
                 ));
             }
             let this = trunk_of(&draft);
             let within = |index: usize, fault: &str| {
                 Refusal(format!("field 'also_places': [{k}]: places: [{index}]: {fault}"), Some(index))
             };
-            let mut places: Vec<Option<VPos>> = Vec::with_capacity(shot.runs.len());
-            for (index, (place, run)) in list.iter().zip(&shot.runs).enumerate() {
+            let mut places: Vec<Option<VPos>> = Vec::with_capacity(shot.ispans.len());
+            for (index, (place, ispan)) in list.iter().zip(&shot.ispans).enumerate() {
                 if place.is_null() {
                     places.push(None);
                     continue;
@@ -1774,11 +1774,11 @@ impl Fields {
                 if !place.is_content() {
                     return Err(within(index, "a kept place is a content position"));
                 }
-                let origin = trunk_of(&run.origin);
+                let origin = trunk_of(&ispan.origin);
                 if origin != this && named.contains(&origin) {
                     return Err(within(
                         index,
-                        "a kept place in a draft's own list belongs to a run of that draft's identity or to a run of a published document's words; a run of the rendering draft's or of another 'also' draft's identity is re-windowed in that draft alone, at the place its own list carries",
+                        "a kept place in a draft's own list belongs to an ispan of that draft's identity or to an ispan of a published document's words; an ispan of the rendering draft's or of another 'also' draft's identity is re-windowed in that draft alone, at the place its own list carries",
                     ));
                 }
                 places.push(Some(place));
@@ -1786,7 +1786,7 @@ impl Fields {
             if places.iter().all(Option::is_none) {
                 continue;
             }
-            places.resize(shot.runs.len(), None);
+            places.resize(shot.ispans.len(), None);
             out.push(AlsoPlaces { draft, places });
         }
         Ok(out)
@@ -1802,9 +1802,9 @@ impl Fields {
     ///
     /// They are what a `publish` carries and what a `publish_cost` prices,
     /// read by this one parser in one order: the places parallel to the
-    /// runs the shot just took, so they are read against them, and each
+    /// ispans the shot just took, so they are read against them, and each
     /// `also_places` entry's draft against the `also` list the shot took;
-    /// the deposits' member positions read against the same runs. The claim
+    /// the deposits' member positions read against the same ispans. The claim
     /// rides either form (skep #692) and names the rendering draft, so
     /// `draft` is required beside it at both.
     ///
@@ -1894,11 +1894,11 @@ impl Fields {
     /// `member` and `edition` are admitted where an address is expected
     /// inside an entry — a home, an element of an address-form end —
     /// `edition` at the mint form alone; the member-position end form is
-    /// read against the shot's runs ([`p_end`]) — over ONE image of them
+    /// read against the shot's ispans ([`p_end`]) — over ONE image of them
     /// for the whole frame, prepared at the first such end and read by
-    /// every one after it, so the runs are paid once a frame and never
+    /// every one after it, so the ispans are paid once a frame and never
     /// once an end. The board's own member, the
-    /// base's runs, is never read off the wire: it is left empty here, and a
+    /// base's ispans, is never read off the wire: it is left empty here, and a
     /// frame naming it meets the closed member set as any unknown field does.
     ///
     /// # Errors
@@ -1929,7 +1929,7 @@ impl Fields {
             None => Vec::new(),
             Some(v) => indexed_list(&v, "supersede", p_addr)?,
         };
-        Ok(PublishDeposits { claim, links, retract, read_with, supersede, originals, base_runs: Vec::new() })
+        Ok(PublishDeposits { claim, links, retract, read_with, supersede, originals, base_ispans: Vec::new() })
     }
 }
 
@@ -2046,10 +2046,10 @@ fn p_named(v: &Value, mints: bool) -> PResult<NamedAddress> {
 /// positions inside `[1, placed]`, 1-based, each a natural as `reinstate`'s
 /// `at` spells one — which must be CANONICAL: the lowest member positions
 /// holding each value, consecutive positions merged, as M7's own
-/// `member_end` spells them over the request's runs, so one signed row
+/// `member_end` spells them over the request's ispans, so one signed row
 /// stands against one request.
 ///
-/// `image` is the request's runs as M7 prepared them for the frame
+/// `image` is the request's ispans as M7 prepared them for the frame
 /// ([`PositionImage`]), and the form is JUDGED, never built: whether the
 /// spans are their own canonical row is a search a span
 /// ([`PositionImage::is_canonical`]), with no piece cut and no row spelled,
@@ -2066,7 +2066,7 @@ fn p_named(v: &Value, mints: bool) -> PResult<NamedAddress> {
 ///
 /// A [`PErr`] where `v` is a V-spec array or no object of exactly one of
 /// the three keys, where the list under it is refused, where a member span
-/// has a zero ordinal or width, lies outside the runs' positions, or
+/// has a zero ordinal or width, lies outside the ispans' positions, or
 /// passes `u64`, and where the member-position row is not its canonical
 /// spelling — the refusal naming the spelling the request owes, whole
 /// where one list could carry it and its first [`MAX_WIRE_LIST`] spans
@@ -2089,7 +2089,7 @@ fn p_end(v: &Value, mints: bool, image: &PositionImage) -> PResult<EndArg> {
         (None, None, Some(p)) => {
             let spans = p_list(p, p_member_span).map_err(|e| PErr(format!("member: {e}")))?;
             let no_span = || {
-                PErr("member: a span of the member's positions has a zero ordinal or width, or reaches past the positions the runs place".into())
+                PErr("member: a span of the member's positions has a zero ordinal or width, or reaches past the positions the ispans place".into())
             };
             if image.is_canonical(&spans).ok_or_else(no_span)? {
                 return Ok(EndArg::Member(spans));
@@ -2346,8 +2346,8 @@ fn p_addr(v: &Value) -> PResult<Address> {
 enum Placing {
     /// `edit`: each change mints `values`.
     Values,
-    /// `set_arrangement`: each change places `runs` by identity.
-    Runs,
+    /// `set_arrangement`: each change places `ispans` by identity.
+    Ispans,
 }
 
 /// Parses one change of an edit's frame (wire.md §Arrangement, `edit`).
@@ -2355,8 +2355,8 @@ enum Placing {
 /// It is an object of `at`, `width` and the member `placing` names, each
 /// required: `at` a V-position in `insert`'s form, `width` a natural, then
 /// `values` in `insert`'s write forms — held, with the `minted` values of
-/// the changes before it, to [`MAX_EDIT_VALUES`] — or `runs` in the shot's
-/// run form, one wire list. The other name's member is an unknown key here.
+/// the changes before it, to [`MAX_EDIT_VALUES`] — or `ispans` in the shot's
+/// ispan form, one wire list. The other name's member is an unknown key here.
 ///
 /// # Errors
 ///
@@ -2365,14 +2365,14 @@ enum Placing {
 fn p_change(v: &Value, placing: Placing, minted: usize) -> PResult<Change> {
     let member = match placing {
         Placing::Values => "values",
-        Placing::Runs => "runs",
+        Placing::Ispans => "ispans",
     };
     let m = p_obj(v, &["at", "width", member])?;
     let at = field(m, "at", p_vpos)?;
     let width = field(m, "width", p_nat)?;
     let placed = match placing {
         Placing::Values => Placed::Values(field(m, "values", |v| p_values_within(v, minted, &EDIT_VALUES))?),
-        Placing::Runs => Placed::Runs(field(m, "runs", p_runs)?),
+        Placing::Ispans => Placed::Ispans(field(m, "ispans", p_ispans)?),
     };
     Ok(Change { at, width, placed })
 }
@@ -2504,36 +2504,36 @@ fn p_vspec(v: &Value) -> PResult<VSpec> {
     Ok(VSpec { source: field(m, "source", p_addr)?, span: field(m, "span", p_span)? })
 }
 
-/// Parses the runs one frame places: *the* place [`MAX_WIRE_RUNS`] is
+/// Parses the ispans one frame places: *the* place [`MAX_WIRE_ISPANS`] is
 /// enforced on a list.
 ///
-/// A `publish`'s `runs` and each change's `runs` of a `set_arrangement`
-/// pass here, each run through [`p_shot_run`]. The elements are counted
+/// A `publish`'s `ispans` and each change's `ispans` of a `set_arrangement`
+/// pass here, each ispan through [`p_shot_ispan`]. The elements are counted
 /// before any is parsed, as [`p_list`] counts its own.
 ///
 /// # Errors
 ///
 /// A [`PErr`] where `v` is no array, where it holds more than
-/// [`MAX_WIRE_RUNS`] runs, or where a run is refused, the fault prefixed
-/// with the run's index.
-fn p_runs(v: &Value) -> PResult<Vec<ShotRun>> {
+/// [`MAX_WIRE_ISPANS`] ispans, or where an ispan is refused, the fault prefixed
+/// with the ispan's index.
+fn p_ispans(v: &Value) -> PResult<Vec<ShotIspan>> {
     let arr = v.as_array().ok_or_else(|| PErr("expected a JSON array".into()))?;
-    if arr.len() > MAX_WIRE_RUNS {
+    if arr.len() > MAX_WIRE_ISPANS {
         return Err(PErr(format!(
-            "array has {} runs, past the {MAX_WIRE_RUNS}-run cap on what one frame places",
+            "array has {} ispans, past the {MAX_WIRE_ISPANS}-ispan cap on what one frame places",
             arr.len()
         )));
     }
-    arr.iter().enumerate().map(|(i, x)| p_shot_run(x).map_err(|e| PErr(format!("[{i}]: {e}")))).collect()
+    arr.iter().enumerate().map(|(i, x)| p_shot_ispan(x).map_err(|e| PErr(format!("[{i}]: {e}")))).collect()
 }
 
 /// Parses one entry of a `publish`'s `stretches` (wire.md §Arrangement,
 /// `publish`): `{start, width, count}`, three naturals.
 ///
 /// `start` is the first position of the base the stretch replaces, `width`
-/// how many it replaces, `count` how many entries of `runs` replace them.
+/// how many it replaces, `count` how many entries of `ispans` replace them.
 /// A count no machine word holds is read as the largest one, which no list
-/// of runs reaches, so the request's arithmetic refuses it by name.
+/// of ispans reaches, so the request's arithmetic refuses it by name.
 ///
 /// # Errors
 ///
@@ -2565,26 +2565,26 @@ fn p_extent_pair(v: &Value) -> PResult<Base> {
     Ok(Base { member: field(m, "at", p_addr)?, extent: field(m, "extent", p_nat)? })
 }
 
-/// Parses one run of a publish shot (wire.md §Arrangement, `publish`).
+/// Parses one ispan of a publish shot (wire.md §Arrangement, `publish`).
 ///
-/// The run is the origin document, the run's start, and its width — through
-/// M5's own `Run::new`, so no zero-width run and no start that is not a full
+/// The ispan is the origin document, the ispan's start, and its width — through
+/// M5's own `Ispan::new`, so no zero-width ispan and no start that is not a full
 /// element position survives the trust boundary.
 ///
 /// # Errors
 ///
 /// A [`PErr`] where `v` is no object of `i_start`, `origin` and `width`
-/// alone, where one of the three is missing or refused, or where `Run::new`
-/// refuses the run, its message passed on whole.
-fn p_shot_run(v: &Value) -> PResult<ShotRun> {
+/// alone, where one of the three is missing or refused, or where `Ispan::new`
+/// refuses the ispan, its message passed on whole.
+fn p_shot_ispan(v: &Value) -> PResult<ShotIspan> {
     let m = p_obj(v, &["i_start", "origin", "width"])?;
     let origin = field(m, "origin", p_addr)?;
     let i_start = field(m, "i_start", p_addr)?;
     let width = field(m, "width", p_nat)?;
     // M5's verdict is a whole message already — the clause broken, under the
-    // run's own prefix ("run: …") — so the codec adds no frame of its own.
-    let run = Run::new(i_start, width).map_err(|e| PErr(e.to_string()))?;
-    Ok(ShotRun { origin, run })
+    // ispan's own prefix ("ispan: …") — so the codec adds no frame of its own.
+    let ispan = Ispan::new(i_start, width).map_err(|e| PErr(e.to_string()))?;
+    Ok(ShotIspan { origin, ispan })
 }
 
 /// Parses a `make_link` endset slot (wire v5; the I-span form, W6 (a)).
@@ -2625,8 +2625,8 @@ fn p_slotarg(v: &Value) -> PResult<SlotArg> {
 /// the store holds (wire.md §Links (writes), the I-span form).
 ///
 /// The list is one wire list ([`p_list`], the cap M7's slot budget); each
-/// element is [`p_ispan`]'s `{start, width}` turned into its span by
-/// [`ispan_extent`]. The shape the store demands of the span — a
+/// element is [`p_asked_ispan`]'s `{start, width}` turned into its span by
+/// [`asked_ispan_extent`]. The shape the store demands of the span — a
 /// content-subspace element start, the content clause — is M7's refusal
 /// (`not_content_subspace`, by slot and index), not this parse's, as the
 /// read by identity's shape is M10's: a span is well-formed here whatever
@@ -2637,12 +2637,12 @@ fn p_slotarg(v: &Value) -> PResult<SlotArg> {
 /// A [`PErr`] where `v` is no array, past the cap, or an element is refused
 /// — its index prefixed.
 fn p_ispan_slot(v: &Value) -> PResult<Vec<Span>> {
-    p_list(v, |v| ispan_extent(&p_ispan(v)?))
+    p_list(v, |v| asked_ispan_extent(&p_asked_ispan(v)?))
 }
 
 /// Returns the span an I-span names: `width` positions from `start`.
 ///
-/// It is the extent `Run::iextent` yields for the run of that start and
+/// It is the extent `Ispan::iextent` yields for the ispan of that start and
 /// width — the start's tumbler, and the ordinal displacement at the start's
 /// own length with `width` as its last component — built by arithmetic on
 /// the two fields and no address check: a start that is no content element
@@ -2656,7 +2656,7 @@ fn p_ispan_slot(v: &Value) -> PResult<Vec<Span>> {
 /// stored slot holds — M1's span constructor refuses the zero displacement
 /// — so the form refuses it where a zero-width V-span is refused, at the
 /// parse.
-fn ispan_extent(s: &ISpan) -> PResult<Span> {
+fn asked_ispan_extent(s: &AskedIspan) -> PResult<Span> {
     let start = s.start.tumbler().clone();
     let zeros = (1..start.len()).map(|_| Nat::from(0u32));
     let width = Tumbler::new(zeros.chain([s.width.clone()]))
@@ -2682,9 +2682,9 @@ fn p_spec(v: &Value) -> PResult<Spec> {
 ///
 /// A [`PErr`] where `v` is no object of `start` and `width` alone, or where
 /// either is missing or refused.
-fn p_ispan(v: &Value) -> PResult<ISpan> {
+fn p_asked_ispan(v: &Value) -> PResult<AskedIspan> {
     let m = p_obj(v, &["start", "width"])?;
-    Ok(ISpan { start: field(m, "start", p_addr)?, width: field(m, "width", p_nat)? })
+    Ok(AskedIspan { start: field(m, "start", p_addr)?, width: field(m, "width", p_nat)? })
 }
 
 fn p_region(v: &Value) -> PResult<RegionSpec> {

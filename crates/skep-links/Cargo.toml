@@ -8,6 +8,19 @@ license.workspace = true
 description = "M7 — Link & Relation Store: the authoritative append-only store of links and typed relations, the immutable type/shape registry, idempotent de-duplication, retraction/supersession, and the spanfilade discovery primitives"
 readme = "README.md"
 
+[features]
+# `test-hooks` compiles in the slice's test seam: the reads that lend a
+# suite the store's own parts — every copy of a link's address, the type
+# endsets and the axes the fold holds, each stored end's form, the private
+# types' sizes — and the door that takes a slice apart to be weighed, with
+# the span index's halves of each beneath them (`src/state.rs`,
+# `src/state/stored.rs`, `src/state/spanfilade.rs`). Each only looks: none
+# adds to a structure the fold keeps, and no library function calls one.
+# DEFAULT-OFF: this crate's tests turn it on through the self
+# dev-dependency below, so a build that compiles no test compiles none of
+# it.
+test-hooks = []
+
 [dependencies]
 # The design's mandated shapes (§Core data model): persistent im collections
 # for the authoritative links map and every recomputable hint; the serde
@@ -30,11 +43,16 @@ skep-kernel = { path = "../skep-kernel" }
 # M3 — mint_link + link_lock_key inside every emit composite; the
 # home-registration precondition reads.
 skep-namespace = { path = "../skep-namespace" }
-# M5 — resolve/Run::iextent for MAKELINK's V→I endset construction and
+# M5 — resolve/Ispan::iextent for MAKELINK's V→I endset construction and
 # stage_seat_link for the home seat (the M7→M5 edge with no return).
 skep-arrangement = { path = "../skep-arrangement" }
 
 [dev-dependencies]
+# This crate itself with `test-hooks` on, so its integration tests
+# (tests/it, outside this library's `cfg(test)`) compile against the
+# slice's test seam under a plain `cargo test` or workspace run, no flag
+# added. A build that compiles no test never reads this table.
+skep-links = { path = ".", features = ["test-hooks"] }
 # bincode is M2's actual wire format — the round-trip tests exercise the real
 # checkpoint encoding; skep-content lets the test world drive M5's INSERT so
 # MAKELINK has arranged content to resolve.

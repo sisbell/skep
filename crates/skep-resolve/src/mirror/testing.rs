@@ -317,11 +317,11 @@ impl ScriptedBoard {
                 let from = region["start"].as_str().and_then(|s| s.strip_prefix("1.")).and_then(|n| n.parse::<u64>().ok()).expect("a start");
                 let width = region["width"].as_str().and_then(|s| s.strip_prefix("0.")).and_then(|n| n.parse::<u64>().ok()).expect("a width");
                 let extent = self.extent_of(doc).unwrap_or(0);
-                let runs: Vec<Value> = (from..from + width)
+                let ispans: Vec<Value> = (from..from + width)
                     .filter(|n| *n >= 1 && *n <= extent)
                     .map(|n| json!({ "i_start": format!("{doc}.0.1.{n}"), "width": "1" }))
                     .collect();
-                json!({ "resp": "runs", "runs": runs })
+                json!({ "resp": "ispans", "ispans": ispans })
             }
             "key_set" => match &self.key_set {
                 KeySetArm::Refused => panic!("the board was asked key_set, a read this reader never makes: {frame}"),

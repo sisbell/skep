@@ -1,25 +1,26 @@
 use skep_address::subtree_of;
 use skep_identity::CredentialKind;
+use skep_links::Link;
 
 use skep_engine::types::t_enroll;
 
 use super::*;
 use crate::auth::policy::addr_of;
 
-/// The bytes a run placed by reference is priced at, in its shot's placing
+/// The bytes an ispan placed by reference is priced at, in its shot's placing
 /// record: its start and its width, as the request spells them.
-fn placed_by_reference(run: &skep_arrangement::Run) -> u64 {
-    skep_links::stored_tumbler_bytes(run.i_start().tumbler()) + skep_address::written::natural_len(run.width())
+fn placed_by_reference(ispan: &skep_arrangement::Ispan) -> u64 {
+    skep_links::stored_tumbler_bytes(ispan.i_start().tumbler()) + skep_address::written::natural_len(ispan.width())
 }
 
-/// The bytes a kept place on a piece of a stray run is priced at: the
-/// table's change around the piece, a run of the request's own whose start
-/// is priced at the last ordinal the run reaches.
-fn stray_place(run: &skep_arrangement::Run) -> u64 {
-    let reach = skep_address::shift(run.i_start().tumbler(), run.width());
-    skep_links::KEPT_PLACE_BYTES - skep_links::PLACED_RUN_BYTES
+/// The bytes a kept place on a piece of a stray ispan is priced at: the
+/// table's change around the piece, an ispan of the request's own whose start
+/// is priced at the last ordinal the ispan reaches.
+fn stray_place(ispan: &skep_arrangement::Ispan) -> u64 {
+    let reach = skep_address::shift(ispan.i_start().tumbler(), ispan.width());
+    skep_links::KEPT_PLACE_BYTES - skep_links::PLACED_ISPAN_BYTES
         + skep_links::stored_tumbler_bytes(&reach)
-        + skep_address::written::natural_len(run.width())
+        + skep_address::written::natural_len(ispan.width())
 }
 
 /// An in-memory engine built through M10 alone, its board unclaimed, with
@@ -113,7 +114,7 @@ impl TwoAccounts {
 
 /// The steps M5 charges a re-window of `entries` places holding `pieces`
 /// pieces, `apart` of them opening apart from the place before them, in a
-/// draft whose run-list stands `levels` levels tall (`substitution_steps`'
+/// draft whose ispan-list stands `levels` levels tall (`substitution_steps`'
 /// card): the greater of the commit that lands and of the one that
 /// refuses.
 fn charged(levels: usize, entries: usize, pieces: usize, apart: usize) -> usize {
@@ -131,13 +132,13 @@ fn charged(levels: usize, entries: usize, pieces: usize, apart: usize) -> usize 
 /// home term: the maker holds a link in each of 173 documents under its
 /// account, and a read-with list of the wire's 4,096 entries over them is
 /// the budget exactly, where the shot names no draft; one entry more is
-/// refused on it. The runs' terms stand beside it: the maker's draft
-/// fragmented into sixteen runs by sixteen inserts at its first position —
-/// each value's identity above the last's, so no run merges, and the list
-/// one leaf — and a shot of seventy-six stray runs over it, one carrying a
+/// refused on it. The ispans' terms stand beside it: the maker's draft
+/// fragmented into sixteen ispans by sixteen inserts at its first position —
+/// each value's identity above the last's, so no ispan merges, and the list
+/// one leaf — and a shot of seventy-six stray ispans over it, one carrying a
 /// kept place, prices the one place at M5's bound for a list of one leaf
-/// and each run a lookup; with a read-with list that brings the total to
-/// the budget it is admitted, and one run more in the draft, which stands
+/// and each ispan a lookup; with a read-with list that brings the total to
+/// the budget it is admitted, and one ispan more in the draft, which stands
 /// its tree a level taller, is eighty steps past it, refused with every
 /// term named; with NO place carried the same shot re-windows nothing. The
 /// other's account prices no homes of the maker's, and an op that is no
@@ -147,10 +148,10 @@ fn a_publications_reads_priced_past_the_budget_are_refused_ahead_of_the_lock() {
     use serde_json::json;
     use skep_address::Nat;
     use skep_arrangement::{HasM5, VPos};
-    use skep_febe::{EndArg, LinkEntry, MemberSpan, NamedAddress, PublishDeposits, PublishTarget, Run, Shot, ShotRun};
+    use skep_febe::{EndArg, LinkEntry, MemberSpan, NamedAddress, PublishDeposits, PublishTarget, Ispan, Shot, ShotIspan};
     use skep_kernel::MAX_TXN_BYTES;
     use skep_links::{
-        stored_tumbler_bytes, KEPT_PLACE_BYTES, MAX_PUBLICATION_READS, PLACED_RUN_BYTES, READ_WITH_BYTES, REWINDOWED_DRAFT_BYTES, SHOT_BYTES,
+        stored_tumbler_bytes, KEPT_PLACE_BYTES, MAX_PUBLICATION_READS, PLACED_ISPAN_BYTES, READ_WITH_BYTES, REWINDOWED_DRAFT_BYTES, SHOT_BYTES,
     };
 
     use crate::auth::policy::{publication_read_refusal, PublicationReadRefusal};
@@ -170,12 +171,12 @@ fn a_publications_reads_priced_past_the_budget_are_refused_ahead_of_the_lock() {
             exec(&board.febe, maker, json!({"op": "insert", "doc": board.draft, "at": {"subspace": "1", "ordinal": "1"}, "values": ["a"], "as_of": board.febe.log_position().0}));
         }
     };
-    let shot = |draft: Option<Address>, runs: usize| Shot {
+    let shot = |draft: Option<Address>, ispans: usize| Shot {
         base: None,
         draft,
         also: vec![],
         keep_base: false,
-        runs: vec![ShotRun { origin: home.clone(), run: Run::new(addr_of(&[1, 0, 1, 0, 1, 0, 1, 1]), Nat::from(1u32)).expect("a run") }; runs],
+        ispans: vec![ShotIspan { origin: home.clone(), ispan: Ispan::new(addr_of(&[1, 0, 1, 0, 1, 0, 1, 1]), Nat::from(1u32)).expect("an ispan") }; ispans],
         stretches: Vec::new(),
     };
     let publish_at = |shot: Shot, places: Vec<Option<VPos>>, read_with: usize| Op::Publish {
@@ -183,7 +184,7 @@ fn a_publications_reads_priced_past_the_budget_are_refused_ahead_of_the_lock() {
         shot,
         places,
         also_places: Vec::new(),
-        deposits: PublishDeposits { claim: false, links: Vec::new(), retract: Vec::new(), read_with: vec![home.clone(); read_with], supersede: Vec::new(), originals: Vec::new(), base_runs: Vec::new() },
+        deposits: PublishDeposits { claim: false, links: Vec::new(), retract: Vec::new(), read_with: vec![home.clone(); read_with], supersede: Vec::new(), originals: Vec::new(), base_ispans: Vec::new() },
     };
     // The homes: a link in the maker's home, in its draft, and in each of
     // 171 documents minted beside them.
@@ -220,13 +221,13 @@ fn a_publications_reads_priced_past_the_budget_are_refused_ahead_of_the_lock() {
         "173 homes times one entry past the list that is the budget"
     );
     assert_eq!(publication_read_refusal(snap.world(), &publish_at(shot(None, 0), Vec::new(), LIST), maker_id), None, "at the budget");
-    // The runs' terms beside it: seventy-six stray runs, each a lookup, the
+    // The ispans' terms beside it: seventy-six stray ispans, each a lookup, the
     // first carrying a kept place at the draft's first position — one place
     // of one piece. A read-with list one entry short of the wire's brings
-    // the total to the budget where the draft's sixteen runs are one leaf.
+    // the total to the budget where the draft's sixteen ispans are one leaf.
     fragment(16);
     let snap = board.engine.kernel().snapshot();
-    assert_eq!(snap.world().m5().content_run_count(&draft), 16, "sixteen inserts at the front: sixteen runs");
+    assert_eq!(snap.world().m5().content_ispan_count(&draft), 16, "sixteen inserts at the front: sixteen ispans");
     let placed = |read_with: usize| publish_at(shot(Some(draft.clone()), 76), vec![Some(VPos::content(Nat::from(1u32)))], read_with);
     let beside = LIST - 1;
     assert_eq!((charged(1, 1, 1, 1), charged(2, 1, 1, 1)), (97, 177), "one place: in a list of one leaf, and of two levels");
@@ -238,11 +239,11 @@ fn a_publications_reads_priced_past_the_budget_are_refused_ahead_of_the_lock() {
     // address in its slot, seventy-six by-reference placements, the
     // re-windowed draft's one record with the draft's address in it and the
     // stray place's change (no record covers it: one piece), and the
-    // read-withs — inside the transaction budget. The runs are the
+    // read-withs — inside the transaction budget. The ispans are the
     // request's own, each priced as the request spells it, under the
-    // table's figures for a run and a kept place at their widest.
-    let stray = Run::new(addr_of(&[1, 0, 1, 0, 1, 0, 1, 1]), Nat::from(1u32)).expect("a run");
-    assert!(placed_by_reference(&stray) < PLACED_RUN_BYTES && stray_place(&stray) < KEPT_PLACE_BYTES);
+    // table's figures for an ispan and a kept place at their widest.
+    let stray = Ispan::new(addr_of(&[1, 0, 1, 0, 1, 0, 1, 1]), Nat::from(1u32)).expect("an ispan");
+    assert!(placed_by_reference(&stray) < PLACED_ISPAN_BYTES && stray_place(&stray) < KEPT_PLACE_BYTES);
     let staged = SHOT_BYTES
         + stored_tumbler_bytes(draft.tumbler())
         + 76 * placed_by_reference(&stray)
@@ -263,17 +264,17 @@ fn a_publications_reads_priced_past_the_budget_are_refused_ahead_of_the_lock() {
             staged_bytes: staged,
             byte_budget: MAX_TXN_BYTES,
         }),
-        "a seventeenth run stands the draft's tree a level taller, eighty steps past the budget: every term named"
+        "a seventeenth ispan stands the draft's tree a level taller, eighty steps past the budget: every term named"
     );
     let unplaced = publish_at(shot(Some(draft.clone()), 76), Vec::new(), beside);
     assert_eq!(publication_read_refusal(snap.world(), &unplaced, maker_id), None, "no place carried: the re-window places nothing, and its term is nothing");
     let one_more = publish_at(shot(Some(draft.clone()), 76 + 97 + 1), Vec::new(), beside);
-    assert_eq!(publication_read_refusal(snap.world(), &one_more, maker_id).map(|refusal| (refusal.by_reference, refusal.total)), Some((174, MAX_PUBLICATION_READS + 1)), "and the runs alone, placed by reference, are past it one lookup over");
+    assert_eq!(publication_read_refusal(snap.world(), &one_more, maker_id).map(|refusal| (refusal.by_reference, refusal.total)), Some((174, MAX_PUBLICATION_READS + 1)), "and the ispans alone, placed by reference, are past it one lookup over");
     assert_eq!(publication_read_refusal(snap.world(), &over, board.other.0), None, "the other holds no link-holding home");
     assert_eq!(publication_read_refusal(snap.world(), &Op::Fork { published: None }, maker_id), None, "no publish, no price");
     // THE BYTES' TERM (lane F4): the staged bytes past the transaction budget
     // with the reads inside theirs — seven hundred `links` entries whose
-    // `from` names the member's 4096 positions over a 4096-run shot, each
+    // `from` names the member's 4096 positions over a 4096-ispan shot, each
     // resolving to up to 4096 stored spans — refused with the bytes named;
     // one such entry is inside both budgets.
     let wide = |count: usize| Op::Publish {
@@ -296,7 +297,7 @@ fn a_publications_reads_priced_past_the_budget_are_refused_ahead_of_the_lock() {
             read_with: Vec::new(),
             supersede: Vec::new(),
             originals: Vec::new(),
-            base_runs: Vec::new(),
+            base_ispans: Vec::new(),
         },
     };
     assert_eq!(publication_read_refusal(snap.world(), &wide(1), maker_id), None, "one wide entry is inside both budgets");
@@ -319,7 +320,7 @@ fn the_price_read_answers_the_figures_the_refusal_names_daughters_among_them() {
     use serde_json::json;
     use skep_address::Nat;
     use skep_arrangement::VPos;
-    use skep_febe::{PublishDeposits, PublishTarget, Request, Response, Run, Shot, ShotRun};
+    use skep_febe::{PublishDeposits, PublishTarget, Request, Response, Ispan, Shot, ShotIspan};
     use skep_links::{ReadPrice, CLAIM_BYTES, MAX_PUBLICATION_READS};
 
     use crate::auth::policy::publication_read_refusal;
@@ -330,11 +331,11 @@ fn the_price_read_answers_the_figures_the_refusal_names_daughters_among_them() {
     let home = crate::codec::wire_address(&board.home).expect("the home's address");
     exec(&board.febe, maker, json!({"op": "make_link", "home": board.home, "from": {"addrs": []}, "to": {"addrs": []}, "ty": {"addrs": ["1.1.0.1.0.1.0.3.13"]}}));
     exec(&board.febe, maker, json!({"op": "insert", "doc": board.draft, "at": {"subspace": "1", "ordinal": "1"}, "values": ["a"], "as_of": board.febe.log_position().0}));
-    // The draft's one run, placed, and `daughters` members superseded.
+    // The draft's one ispan, placed, and `daughters` members superseded.
     let members = |daughters: usize| {
         let first = crate::codec::wire_address(&format!("{}.0.1.1", board.draft)).expect("the draft's first content address");
-        let run = Run::new(first, Nat::from(1u32)).expect("a run");
-        let shot = Shot { base: None, draft: Some(draft.clone()), also: vec![], keep_base: false, runs: vec![ShotRun { origin: draft.clone(), run }], stretches: Vec::new() };
+        let ispan = Ispan::new(first, Nat::from(1u32)).expect("an ispan");
+        let shot = Shot { base: None, draft: Some(draft.clone()), also: vec![], keep_base: false, ispans: vec![ShotIspan { origin: draft.clone(), ispan }], stretches: Vec::new() };
         let deposits = PublishDeposits { supersede: vec![home.clone(); daughters], ..PublishDeposits::default() };
         (PublishTarget::Document(home.clone()), shot, vec![Some(VPos::content(Nat::from(1u32)))], deposits)
     };
@@ -351,7 +352,7 @@ fn the_price_read_answers_the_figures_the_refusal_names_daughters_among_them() {
         publication_read_refusal(snap.world(), &Op::Publish { target, shot, places, also_places: Vec::new(), deposits }, maker_id)
     };
     let over = MAX_PUBLICATION_READS;
-    let refusal = refused(over).expect("one home × the daughters, past the budget with the run's steps");
+    let refusal = refused(over).expect("one home × the daughters, past the budget with the ispan's steps");
     let (price, as_of) = priced(over);
     assert_eq!(
         (price.homes, price.entries, price.rewindow, price.fence, price.by_reference, price.staged_bytes),
@@ -360,7 +361,7 @@ fn the_price_read_answers_the_figures_the_refusal_names_daughters_among_them() {
     );
     assert_eq!(price.units, 1, "and the read's seventh, no term of the refusal: the draft's one typed byte, one unit");
     assert_eq!((price.total(), ReadPrice::BUDGET, ReadPrice::BYTE_BUDGET), (refusal.total, refusal.budget, refusal.byte_budget), "and its total and budgets");
-    assert_eq!((price.homes, price.entries, price.rewindow, price.fence, price.by_reference), (1, over, 97, 1, 0), "each daughter an entry over the one home; the draft's one place, in a list of one leaf; its fence stab; no run placed by reference");
+    assert_eq!((price.homes, price.entries, price.rewindow, price.fence, price.by_reference), (1, over, 97, 1, 0), "each daughter an entry over the one home; the draft's one place, in a list of one leaf; its fence stab; no ispan placed by reference");
     assert_eq!(as_of, board.febe.log_position().0, "read at the head, and nothing written");
     // Inside the budgets: no refusal, and the same read.
     assert_eq!(refused(2), None);
@@ -372,11 +373,11 @@ fn the_price_read_answers_the_figures_the_refusal_names_daughters_among_them() {
 /// THE REFUSAL's DETAIL COUNTS NO RECORD THE CALLER MAY NOT READ. The
 /// maker's home holds three published words three ways: by a shot that
 /// left no correspondence record, by a publication of the maker's private
-/// draft as one run — ONE record homed in that draft — and by a publication
-/// of its three positions as three runs — THREE records homed there, naming
+/// draft as one ispan — ONE record homed in that draft — and by a publication
+/// of its three positions as three ispans — THREE records homed there, naming
 /// the same three words. The other account, which may not read the maker's
 /// draft, sends a publication past the transaction budget that places a
-/// stray run of those words in a document of its own: the refusal ahead of
+/// stray ispan of those words in a document of its own: the refusal ahead of
 /// the lock names every term, and names the SAME terms on all three boards
 /// — the stray one piece, whatever the maker's draft holds. The maker,
 /// refused for the same request, is priced with the records it may read:
@@ -387,7 +388,7 @@ fn the_refusal_ahead_of_the_lock_prices_a_stray_place_at_the_callers_class() {
     use serde_json::json;
     use skep_address::Nat;
     use skep_arrangement::{Caller, VPos};
-    use skep_febe::{EndArg, LinkEntry, NamedAddress, PublishDeposits, PublishTarget, Run, Shot, ShotRun};
+    use skep_febe::{EndArg, LinkEntry, NamedAddress, PublishDeposits, PublishTarget, Ispan, Shot, ShotIspan};
     use skep_links::KEPT_PLACE_BYTES;
 
     use crate::auth::policy::publication_read_refusal;
@@ -399,11 +400,11 @@ fn the_refusal_ahead_of_the_lock_prices_a_stray_place_at_the_callers_class() {
         let (maker_id, maker) = board.maker;
         exec(&board.febe, maker, json!({"op": "insert", "doc": board.draft, "at": {"subspace": "1", "ordinal": "1"}, "values": ["abc"], "as_of": board.febe.log_position().0}));
         let (draft, home) = (crate::codec::wire_address(&board.draft).expect("the draft"), crate::codec::wire_address(&board.home).expect("the home"));
-        let word = |ordinal: u32, width: u32| ShotRun {
+        let word = |ordinal: u32, width: u32| ShotIspan {
             origin: draft.clone(),
-            run: Run::new(crate::codec::wire_address(&format!("{}.0.1.{ordinal}", board.draft)).expect("a content address"), Nat::from(width)).expect("a run"),
+            ispan: Ispan::new(crate::codec::wire_address(&format!("{}.0.1.{ordinal}", board.draft)).expect("a content address"), Nat::from(width)).expect("an ispan"),
         };
-        let shot = |runs: Vec<ShotRun>| Shot { base: None, draft: Some(draft.clone()), also: vec![], keep_base: false, runs, stretches: Vec::new() };
+        let shot = |ispans: Vec<ShotIspan>| Shot { base: None, draft: Some(draft.clone()), also: vec![], keep_base: false, ispans, stretches: Vec::new() };
         match records {
             // M5's shot alone: the words minted, no record written.
             0 => {
@@ -412,8 +413,8 @@ fn the_refusal_ahead_of_the_lock_prices_a_stray_place_at_the_callers_class() {
             }
             // The publication: a record a draft-native piece.
             1 | 3 => {
-                let runs = if records == 1 { vec![word(1, 3)] } else { vec![word(1, 1), word(3, 1), word(2, 1)] };
-                let op = Op::Publish { target: PublishTarget::Document(home.clone()), shot: shot(runs), places: Vec::new(), also_places: Vec::new(), deposits: PublishDeposits::default() };
+                let ispans = if records == 1 { vec![word(1, 3)] } else { vec![word(1, 1), word(3, 1), word(2, 1)] };
+                let op = Op::Publish { target: PublishTarget::Document(home.clone()), shot: shot(ispans), places: Vec::new(), also_places: Vec::new(), deposits: PublishDeposits::default() };
                 assert!(matches!(board.febe.execute(maker, skep_febe::Request::from(op)), skep_febe::Response::AckAddr { .. }), "the publication commits");
             }
             _ => unreachable!("three boards"),
@@ -421,18 +422,18 @@ fn the_refusal_ahead_of_the_lock_prices_a_stray_place_at_the_callers_class() {
         board
     };
     let boards = [published(0), published(1), published(3)];
-    // The request: a stray run of the home's three published words, placed
+    // The request: a stray ispan of the home's three published words, placed
     // at the first position of a document of the caller's, beside five
     // hundred `links` entries whose slots spell enough spans to pass the
     // transaction budget — so the refusal speaks, and names every term.
     let request = |board: &TwoAccounts, into: &str| {
         let (home, into) = (crate::codec::wire_address(&board.home).expect("the home"), crate::codec::wire_address(into).expect("the caller's document"));
-        let words = Run::new(crate::codec::wire_address(&format!("{}.0.1.1", board.home)).expect("the home's first word"), Nat::from(3u32)).expect("a run");
+        let words = Ispan::new(crate::codec::wire_address(&format!("{}.0.1.1", board.home)).expect("the home's first word"), Nat::from(3u32)).expect("an ispan");
         let spans: Vec<_> = (1..=4096u32).map(|k| skep_address::subtree_of(addr_of(&[1, 0, 1, 0, 1, 0, 1, k]).tumbler())).collect();
         let wide = LinkEntry { home: NamedAddress::Member, from: EndArg::Spans(spans.clone()), to: EndArg::Spans(spans), ty: EndArg::Addrs(vec![NamedAddress::Address(addr_of(&[1, 1, 0, 1, 0, 1, 0, 3, 13]))]), old: None };
         Op::Publish {
             target: PublishTarget::Document(into.clone()),
-            shot: Shot { base: None, draft: Some(into), also: vec![], keep_base: false, runs: vec![ShotRun { origin: home, run: words }], stretches: Vec::new() },
+            shot: Shot { base: None, draft: Some(into), also: vec![], keep_base: false, ispans: vec![ShotIspan { origin: home, ispan: words }], stretches: Vec::new() },
             places: vec![Some(VPos::content(Nat::from(1u32)))],
             also_places: Vec::new(),
             deposits: PublishDeposits { links: vec![wide; 500], ..PublishDeposits::default() },
@@ -447,20 +448,20 @@ fn the_refusal_ahead_of_the_lock_prices_a_stray_place_at_the_callers_class() {
     assert!(unread[0].bytes_over() && !unread[0].reads_over(), "premise: the bytes speak: {:?}", unread[0]);
     assert_eq!(unread[1], unread[0], "one record in a draft the caller may not read moves no term of the detail");
     assert_eq!(unread[2], unread[0], "nor do three");
-    assert_eq!((unread[0].rewindow, unread[0].by_reference), (charged(1, 1, 1, 1), 1), "the stray's one place of one piece, in a document of no runs, and its one lookup");
+    assert_eq!((unread[0].rewindow, unread[0].by_reference), (charged(1, 1, 1, 1), 1), "the stray's one place of one piece, in a document of no ispans, and its one lookup");
     // The maker, who reads its own draft, is priced with its records.
     let read: Vec<_> = boards.iter().map(|board| refused(board, board.maker.0, &board.other_home)).collect();
     assert_eq!(read.iter().map(|refusal| refusal.rewindow).collect::<Vec<_>>(), [charged(1, 1, 1, 1), charged(1, 1, 1, 1), charged(1, 1, 3, 1)], "a piece a record the caller may read");
     // Each piece's place is a change around a piece of the request's own
-    // run, the home's three words.
-    let words = Run::new(crate::codec::wire_address(&format!("{}.0.1.1", boards[2].home)).expect("the home's first word"), Nat::from(3u32)).expect("a run");
+    // ispan, the home's three words.
+    let words = Ispan::new(crate::codec::wire_address(&format!("{}.0.1.1", boards[2].home)).expect("the home's first word"), Nat::from(3u32)).expect("an ispan");
     assert_eq!(read[2].staged_bytes - read[1].staged_bytes, 2 * stray_place(&words), "and a kept place's change a piece");
     assert!(stray_place(&words) < KEPT_PLACE_BYTES);
 }
 
 /// THE REFUSAL's DETAIL COUNTS NO UNIT OF A DRAFT THE CALLER MAY NOT READ.
 /// The maker's private draft holds its first three positions three ways —
-/// one typed run of three bytes, three atoms, and one byte with nothing
+/// one typed ispan of three bytes, three atoms, and one byte with nothing
 /// after it. The other account, which may not read that draft, sends a
 /// publication past the transaction budget that NAMES it as its draft and
 /// re-inserts those three positions: the refusal is answered ahead of the
@@ -473,7 +474,7 @@ fn the_refusal_ahead_of_the_lock_counts_no_unit_of_a_draft_the_caller_may_not_re
     use skep_address::Nat;
     use skep_arrangement::{AsOf, Caller, Deposit, VPos};
     use skep_content::Val;
-    use skep_febe::{EndArg, LinkEntry, NamedAddress, PublishDeposits, PublishTarget, Run, Shot, ShotRun};
+    use skep_febe::{EndArg, LinkEntry, NamedAddress, PublishDeposits, PublishTarget, Ispan, Shot, ShotIspan};
     use skep_links::REINSERTED_UNIT_BYTES;
 
     use crate::auth::policy::publication_read_refusal;
@@ -497,12 +498,12 @@ fn the_refusal_ahead_of_the_lock_counts_no_unit_of_a_draft_the_caller_may_not_re
     // budget — so the refusal speaks, and its bytes are stated.
     let request = |board: &TwoAccounts, into: &str| {
         let (draft, into) = (crate::codec::wire_address(&board.draft).expect("the draft"), crate::codec::wire_address(into).expect("the caller's document"));
-        let words = Run::new(crate::codec::wire_address(&format!("{}.0.1.1", board.draft)).expect("the draft's first position"), Nat::from(3u32)).expect("a run");
+        let words = Ispan::new(crate::codec::wire_address(&format!("{}.0.1.1", board.draft)).expect("the draft's first position"), Nat::from(3u32)).expect("an ispan");
         let spans: Vec<_> = (1..=4096u32).map(|k| skep_address::subtree_of(addr_of(&[1, 0, 1, 0, 1, 0, 1, k]).tumbler())).collect();
         let wide = LinkEntry { home: NamedAddress::Member, from: EndArg::Spans(spans.clone()), to: EndArg::Spans(spans), ty: EndArg::Addrs(vec![NamedAddress::Address(addr_of(&[1, 1, 0, 1, 0, 1, 0, 3, 13]))]), old: None };
         Op::Publish {
             target: PublishTarget::Document(into),
-            shot: Shot { base: None, draft: Some(draft.clone()), also: vec![], keep_base: false, runs: vec![ShotRun { origin: draft, run: words }], stretches: Vec::new() },
+            shot: Shot { base: None, draft: Some(draft.clone()), also: vec![], keep_base: false, ispans: vec![ShotIspan { origin: draft, ispan: words }], stretches: Vec::new() },
             places: Vec::new(),
             also_places: Vec::new(),
             deposits: PublishDeposits { links: vec![wide; 500], ..PublishDeposits::default() },
@@ -524,55 +525,55 @@ fn the_refusal_ahead_of_the_lock_counts_no_unit_of_a_draft_the_caller_may_not_re
     assert_eq!(read[2].staged_bytes - unread[2].staged_bytes, REINSERTED_UNIT_BYTES + 1, "the one byte ahead of the hole");
 }
 
-/// THE REFUSAL's DETAIL COUNTS NO RUN OF A DRAFT THE CALLER MAY NOT READ.
-/// The maker's private draft holds one content run, then seventeen — an
+/// THE REFUSAL's DETAIL COUNTS NO ISPAN OF A DRAFT THE CALLER MAY NOT READ.
+/// The maker's private draft holds one content ispan, then seventeen — an
 /// insert at its first position each, so its list stands one leaf and then
 /// two levels. The other account, which may not read that draft and holds
 /// one link-holding home, sends a publication whose reads pass the budget
 /// on a read-with list, and NAMES the maker's draft — as its `draft`, or
-/// among `also` — with one stray run placed in it: the refusal is answered
+/// among `also` — with one stray ispan placed in it: the refusal is answered
 /// ahead of the lock, before the store has asked who owns the draft, and it
 /// names the SAME terms on both boards — the one placed piece and the
-/// run's one lookup, and nothing of the draft. The maker, refused for the
+/// ispan's one lookup, and nothing of the draft. The maker, refused for the
 /// same request, is priced the place at the height its draft's tree
 /// stands: eighty steps more on the second board.
 #[test]
-fn the_refusal_ahead_of_the_lock_counts_no_run_of_a_draft_the_caller_may_not_read() {
+fn the_refusal_ahead_of_the_lock_counts_no_ispan_of_a_draft_the_caller_may_not_read() {
     use serde_json::json;
     use skep_address::Nat;
     use skep_arrangement::{HasM5, VPos};
-    use skep_febe::{AlsoPlaces, PublishDeposits, PublishTarget, Run, Shot, ShotRun};
+    use skep_febe::{AlsoPlaces, PublishDeposits, PublishTarget, Ispan, Shot, ShotIspan};
     use skep_links::MAX_PUBLICATION_READS;
 
     use crate::auth::policy::publication_read_refusal;
 
     let wire = |text: &str| crate::codec::wire_address(text).expect("an address");
-    // The board whose maker's draft holds `runs` content runs, each account
+    // The board whose maker's draft holds `ispans` content ispans, each account
     // holding one link in its home.
-    let holding = |runs: usize| -> TwoAccounts {
+    let holding = |ispans: usize| -> TwoAccounts {
         let board = TwoAccounts::open();
         for (session, home) in [(board.maker.1, &board.home), (board.other.1, &board.other_home)] {
             exec(&board.febe, session, json!({"op": "make_link", "home": home, "from": {"addrs": []}, "to": {"addrs": []}, "ty": {"addrs": ["1.1.0.1.0.1.0.3.13"]}}));
         }
-        for _ in 0..runs {
+        for _ in 0..ispans {
             exec(&board.febe, board.maker.1, json!({"op": "insert", "doc": board.draft, "at": {"subspace": "1", "ordinal": "1"}, "values": ["a"], "as_of": board.febe.log_position().0}));
         }
-        assert_eq!(board.engine.kernel().snapshot().world().m5().content_run_count(&wire(&board.draft)), runs, "premise: an insert at the front, a run");
+        assert_eq!(board.engine.kernel().snapshot().world().m5().content_ispan_count(&wire(&board.draft)), ispans, "premise: an insert at the front, an ispan");
         board
     };
-    // The request: one stray run of the maker's home, placed at the first
+    // The request: one stray ispan of the maker's home, placed at the first
     // position of the maker's draft — the rendering draft, or an `also`
     // draft beside a document of the caller's — and a read-with list that
     // brings the caller's one home to the reads' budget, so the one placed
     // piece is past it and the refusal names every term.
     let request = |board: &TwoAccounts, among_also: bool| {
         let (draft, home, theirs) = (wire(&board.draft), wire(&board.home), wire(&board.other_home));
-        let stray = ShotRun { origin: home.clone(), run: Run::new(wire(&format!("{}.0.1.1", board.home)), Nat::from(1u32)).expect("a run") };
+        let stray = ShotIspan { origin: home.clone(), ispan: Ispan::new(wire(&format!("{}.0.1.1", board.home)), Nat::from(1u32)).expect("an ispan") };
         let place = Some(VPos::content(Nat::from(1u32)));
         let (shot, places, also_places) = if among_also {
-            (Shot { base: None, draft: Some(theirs.clone()), also: vec![draft.clone()], keep_base: false, runs: vec![stray], stretches: Vec::new() }, Vec::new(), vec![AlsoPlaces { draft, places: vec![place] }])
+            (Shot { base: None, draft: Some(theirs.clone()), also: vec![draft.clone()], keep_base: false, ispans: vec![stray], stretches: Vec::new() }, Vec::new(), vec![AlsoPlaces { draft, places: vec![place] }])
         } else {
-            (Shot { base: None, draft: Some(draft), also: vec![], keep_base: false, runs: vec![stray], stretches: Vec::new() }, vec![place], Vec::new())
+            (Shot { base: None, draft: Some(draft), also: vec![], keep_base: false, ispans: vec![stray], stretches: Vec::new() }, vec![place], Vec::new())
         };
         let deposits = PublishDeposits { read_with: vec![home; MAX_PUBLICATION_READS], ..PublishDeposits::default() };
         Op::Publish { target: PublishTarget::Document(theirs), shot, places, also_places, deposits }
@@ -586,7 +587,7 @@ fn the_refusal_ahead_of_the_lock_counts_no_run_of_a_draft_the_caller_may_not_rea
         // The other account: its terms do not move with the maker's draft.
         let unread: Vec<_> = boards.iter().map(|board| refused(board, board.other.0, among_also)).collect();
         assert!(unread[0].reads_over(), "premise: the reads speak: {:?}", unread[0]);
-        assert_eq!(unread[1], unread[0], "sixteen more runs in a draft the caller may not read move no term of the detail (among `also`: {among_also})");
+        assert_eq!(unread[1], unread[0], "sixteen more ispans in a draft the caller may not read move no term of the detail (among `also`: {among_also})");
         assert_eq!(
             (unread[0].homes, unread[0].rewindow, unread[0].by_reference, unread[0].total),
             (1, 1, 1, MAX_PUBLICATION_READS + 2),
@@ -615,7 +616,7 @@ fn the_refusal_ahead_of_the_lock_counts_no_run_of_a_draft_the_caller_may_not_rea
 fn the_refusal_ahead_of_the_lock_prices_no_stored_type_of_a_link_the_caller_may_not_read() {
     use serde_json::json;
     use skep_address::Nat;
-    use skep_febe::{EndArg, LinkEntry, MemberSpan, NamedAddress, OriginalEntry, PublishDeposits, PublishTarget, Run, Shot, ShotRun};
+    use skep_febe::{EndArg, LinkEntry, MemberSpan, NamedAddress, OriginalEntry, PublishDeposits, PublishTarget, Ispan, Shot, ShotIspan};
     use skep_links::stored_span_bytes;
 
     use crate::auth::policy::publication_read_refusal;
@@ -645,13 +646,13 @@ fn the_refusal_ahead_of_the_lock_prices_no_stored_type_of_a_link_the_caller_may_
         .collect();
     let (narrow, wide) = (stored[1].expect("a link of one type span"), stored[2].expect("a link of three"));
     assert!(stored[0].is_none() && wide == 3 * narrow, "premise: no link, one type span and three: {stored:?}");
-    // The request: 4,096 runs placed by reference and seven hundred
+    // The request: 4,096 ispans placed by reference and seven hundred
     // `links` entries whose `from` names the member's 4,096 positions — past
     // the transaction budget, so the refusal speaks and states its bytes —
     // and the rider naming the address with a rest.
     let request = |board: &TwoAccounts, old: &Address| {
         let (home, theirs) = (wire(&board.home), wire(&board.other_home));
-        let by_reference = ShotRun { origin: home.clone(), run: Run::new(wire(&format!("{}.0.1.1", board.home)), Nat::from(1u32)).expect("a run") };
+        let by_reference = ShotIspan { origin: home.clone(), ispan: Ispan::new(wire(&format!("{}.0.1.1", board.home)), Nat::from(1u32)).expect("an ispan") };
         let entry = LinkEntry {
             home: NamedAddress::Member,
             from: EndArg::Member(vec![MemberSpan { ordinal: 1, width: 4096 }]),
@@ -659,10 +660,10 @@ fn the_refusal_ahead_of_the_lock_prices_no_stored_type_of_a_link_the_caller_may_
             ty: EndArg::Addrs(vec![NamedAddress::Address(addr_of(&[1, 1, 0, 1, 0, 1, 0, 3, 13]))]),
             old: None,
         };
-        let rest = Run::new(wire(&format!("{}.0.1.1", board.draft)), Nat::from(1u32)).expect("a run").iextent();
+        let rest = Ispan::new(wire(&format!("{}.0.1.1", board.draft)), Nat::from(1u32)).expect("an ispan").iextent();
         Op::Publish {
             target: PublishTarget::Document(theirs),
-            shot: Shot { base: None, draft: None, also: vec![], keep_base: false, runs: vec![by_reference; 4096], stretches: Vec::new() },
+            shot: Shot { base: None, draft: None, also: vec![], keep_base: false, ispans: vec![by_reference; 4096], stretches: Vec::new() },
             places: Vec::new(),
             also_places: Vec::new(),
             deposits: PublishDeposits { links: vec![entry; 700], originals: vec![OriginalEntry { old: old.clone(), rest: vec![rest] }], ..PublishDeposits::default() },
@@ -725,13 +726,13 @@ fn the_refusal_ahead_of_the_lock_counts_no_home_the_caller_may_not_read() {
         }
         (board, drafts)
     };
-    // The request: the maker's published home named, no shot run, and a
+    // The request: the maker's published home named, no shot ispan, and a
     // read-with list one entry past the reads' budget — past it on one home.
     let request = |board: &TwoAccounts| {
         let home = wire(&board.home);
         Op::Publish {
             target: PublishTarget::Document(home.clone()),
-            shot: Shot { base: None, draft: None, also: vec![], keep_base: false, runs: vec![], stretches: Vec::new() },
+            shot: Shot { base: None, draft: None, also: vec![], keep_base: false, ispans: vec![], stretches: Vec::new() },
             places: Vec::new(),
             also_places: Vec::new(),
             deposits: PublishDeposits { read_with: vec![home; MAX_PUBLICATION_READS + 1], ..PublishDeposits::default() },
@@ -781,15 +782,15 @@ fn exec(febe: &skep_febe::OperationSurface<skep_engine::World>, sid: skep_febe::
 /// THE BASE AHEAD OF THE LOCK (§5.1's key (iii) as E4 2.1 re-says it): the
 /// maker's draft `abc` published as its home's first member, a publication
 /// off that member whose `links` entry names an original has the member's
-/// runs over its positions `1 ..= base_extent` set on its deposits — cut
-/// where the extent stops inside a run — and one naming no original, or
+/// ispans over its positions `1 ..= base_extent` set on its deposits — cut
+/// where the extent stops inside an ispan — and one naming no original, or
 /// standing off the bare document, carries none.
 #[test]
-fn a_publications_base_runs_are_set_ahead_of_the_lock_where_an_entry_names_an_original() {
+fn a_publications_base_ispans_are_set_ahead_of_the_lock_where_an_entry_names_an_original() {
     use serde_json::json;
     use skep_address::Nat;
     use skep_arrangement::{Base, HasM5};
-    use skep_febe::{EndArg, LinkEntry, NamedAddress, PublishDeposits, PublishTarget, Run, Shot};
+    use skep_febe::{EndArg, LinkEntry, NamedAddress, PublishDeposits, PublishTarget, Ispan, Shot};
 
     use crate::auth::policy::publication_base;
 
@@ -797,11 +798,11 @@ fn a_publications_base_runs_are_set_ahead_of_the_lock_where_an_entry_names_an_or
     let (_, maker) = board.maker;
     exec(&board.febe, maker, json!({"op": "insert", "doc": board.draft, "at": {"subspace": "1", "ordinal": "1"}, "values": ["abc"], "as_of": board.febe.log_position().0}));
     let draft_word = format!("{}.0.1.1", board.draft);
-    let member = exec(&board.febe, maker, json!({"op": "publish", "doc": board.home, "draft": board.draft, "runs": [{"origin": board.draft, "i_start": draft_word, "width": "3"}]}));
+    let member = exec(&board.febe, maker, json!({"op": "publish", "doc": board.home, "draft": board.draft, "ispans": [{"origin": board.draft, "i_start": draft_word, "width": "3"}]}));
     let home = crate::codec::wire_address(&board.home).expect("the home's address");
     let publish = |base: &Address, extent: u32, old: Option<Address>| Op::Publish {
         target: PublishTarget::Document(home.clone()),
-        shot: Shot { base: Some(Base { member: base.clone(), extent: Nat::from(extent) }), draft: None, also: Vec::new(), keep_base: false, runs: Vec::new(), stretches: Vec::new() },
+        shot: Shot { base: Some(Base { member: base.clone(), extent: Nat::from(extent) }), draft: None, also: Vec::new(), keep_base: false, ispans: Vec::new(), stretches: Vec::new() },
         places: Vec::new(),
         also_places: Vec::new(),
         deposits: PublishDeposits {
@@ -810,16 +811,16 @@ fn a_publications_base_runs_are_set_ahead_of_the_lock_where_an_entry_names_an_or
         },
     };
     let snap = board.engine.kernel().snapshot();
-    let based = |mut op: Op| -> Vec<Run> {
+    let based = |mut op: Op| -> Vec<Ispan> {
         publication_base(snap.world(), &mut op);
         let Op::Publish { deposits, .. } = op else { unreachable!("a publish") };
-        deposits.base_runs
+        deposits.base_ispans
     };
-    let runs: Vec<Run> = snap.world().m5().content_runs(&member).map(|run| run.to_run()).collect();
-    assert_eq!(runs.len(), 1, "the premise: the member's one run of three");
+    let ispans: Vec<Ispan> = snap.world().m5().content_ispans(&member).map(|ispan| ispan.to_ispan()).collect();
+    assert_eq!(ispans.len(), 1, "the premise: the member's one ispan of three");
     let original = Some(addr_of(&[1, 0, 1, 0, 64, 0, 2, 1]));
-    assert_eq!(based(publish(&member, 3, original.clone())), runs, "the member's positions 1..3");
-    assert_eq!(based(publish(&member, 2, original.clone())), vec![Run::new(runs[0].i_start().clone(), Nat::from(2u32)).expect("a run")], "cut where the extent stops");
+    assert_eq!(based(publish(&member, 3, original.clone())), ispans, "the member's positions 1..3");
+    assert_eq!(based(publish(&member, 2, original.clone())), vec![Ispan::new(ispans[0].i_start().clone(), Nat::from(2u32)).expect("an ispan")], "cut where the extent stops");
     assert!(based(publish(&member, 3, None)).is_empty(), "no entry names an original: no read");
     assert!(based(publish(&home, 3, original)).is_empty(), "the bare document keys nothing");
 }
@@ -945,9 +946,9 @@ fn a_correspondence_records_nullify_is_refused_to_its_owner_and_falls_through_fo
     // `LinkRec` being `#[non_exhaustive]`, no crate but M7 builds one by
     // literal.
     let draft_addr = crate::codec::wire_address(draft).expect("the draft's address");
-    let run = addr_of(&[1, 0, 1, 0, 65, 0, 1, 1]);
+    let ispan = addr_of(&[1, 0, 1, 0, 65, 0, 1, 1]);
     let member = addr_of(&[1, 0, 1, 0, 1, 1, 0, 1, 1]);
-    let value = Link::triple(enc([&run]), enc([&member]), enc([t_correspondence()]));
+    let value = Link::triple(enc([&ispan]), enc([&member]), enc([t_correspondence()]));
     let (record, _) = board
         .engine
         .kernel()
@@ -988,7 +989,7 @@ fn a_correspondence_records_nullify_is_refused_to_its_owner_and_falls_through_fo
     use skep_links::{OriginalEntry, PublishDeposits, PublishTarget};
     let publish = |retract: Vec<Address>, originals: Vec<Address>| Op::Publish {
         target: PublishTarget::Document(addr_of(&[1, 0, 1, 0, 1])),
-        shot: Shot { base: None, draft: None, also: vec![], keep_base: false, runs: vec![], stretches: Vec::new() },
+        shot: Shot { base: None, draft: None, also: vec![], keep_base: false, ispans: vec![], stretches: Vec::new() },
         places: vec![],
         also_places: vec![],
         deposits: PublishDeposits {
@@ -1490,7 +1491,7 @@ fn a_minting_publish_into_an_empty_account_is_refused_mint_home_first() {
     let lock = CredentialLock::new();
     let publish = |target: PublishTarget| Op::Publish {
         target,
-        shot: Shot { base: None, draft: None, also: vec![], keep_base: false, runs: vec![], stretches: Vec::new() },
+        shot: Shot { base: None, draft: None, also: vec![], keep_base: false, ispans: vec![], stretches: Vec::new() },
         places: vec![],
         also_places: vec![],
         deposits: PublishDeposits::default(),

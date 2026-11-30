@@ -1,10 +1,10 @@
-//! The join's oracle and the first difference of two run lists.
+//! The join's oracle and the first difference of two ispan lists.
 //!
 //! [`check_join`] holds the core's join against the board's `compare` (the
 //! merge record's §1.3 step 4); [`first_difference`] finds where a member's
-//! or a draft's runs leave the list a merge composed, a draft side's fresh
-//! runs matched by their width in the document's own I-space, and
-//! [`first_word_difference`] where a member's words at those runs leave the
+//! or a draft's ispans leave the list a merge composed, a draft side's fresh
+//! ispans matched by their width in the document's own I-space, and
+//! [`first_word_difference`] where a member's words at those ispans leave the
 //! draft side's own.
 
 use serde_json::Value;
@@ -12,7 +12,7 @@ use skep_address::Address;
 
 use crate::board::{answers, frames, Rejection};
 use crate::halt::Halt;
-use crate::merge::compose::Run;
+use crate::merge::compose::Ispan;
 
 use super::inputs::Family;
 use super::reader::{shape, Imaged, Reader};
@@ -21,16 +21,16 @@ use super::refusal::Refusal;
 
 /// Returns the first V-ordinal, counted from 1, at which two lists differ.
 ///
-/// The lists are the `actual` runs — a member's over its placed positions,
+/// The lists are the `actual` ispans — a member's over its placed positions,
 /// or a draft's whole — and the `expected` list the merge composed — `None`
 /// where they agree. A
-/// draft side's fresh runs are re-minted by the shot under `doc`'s own
-/// I-space, consecutively, so an expected `DraftNative` run matches any
+/// draft side's fresh ispans are re-minted by the shot under `doc`'s own
+/// I-space, consecutively, so an expected `DraftNative` ispan matches any
 /// stretch of `doc`'s positions of its width in its place, whatever their
 /// ordinals.
 pub(in crate::merge) fn first_difference(
-    expected: &[(Run, Family)],
-    actual: &[Run],
+    expected: &[(Ispan, Family)],
+    actual: &[Ispan],
     doc: &Address,
 ) -> Option<u64> {
     let mut cursor = 1u64;
@@ -63,12 +63,12 @@ pub(in crate::merge) fn first_difference(
 /// Returns the first V-ordinal, counted from 1, at which `member` holds
 /// other words than the draft side's words a shot re-mints there.
 ///
-/// `native` names each draft-native run of the list a merge composed: the
+/// `native` names each draft-native ispan of the list a merge composed: the
 /// V-ordinal of `member` it lands at, the side its words are read through
-/// and the run they are read as. [`first_difference`] matches such a run by
+/// and the ispan they are read as. [`first_difference`] matches such an ispan by
 /// its width alone, the shot giving the words new addresses, so the words
 /// decide: the member's at those ordinals ([`Reader::values_by_ordinal`])
-/// and the run's own through the side that holds them ([`values_of`]), both
+/// and the ispan's own through the side that holds them ([`values_of`]), both
 /// read at the head and compared position by position. Values confirm here
 /// what the addresses cannot; they never stand for identity (D6). `None`
 /// where every word agrees, and where `native` is empty, nothing read.
@@ -81,15 +81,15 @@ pub(in crate::merge) fn first_word_difference(
     doc: &Address,
     maps: &[Imaged],
     member: &Address,
-    native: &[(u64, Option<usize>, &Run)],
+    native: &[(u64, Option<usize>, &Ispan)],
 ) -> Result<Option<u64>, Refusal> {
     if native.is_empty() {
         return Ok(None);
     }
-    let spans: Vec<(u64, u64)> = native.iter().map(|(at, _, run)| (*at, run.width)).collect();
+    let spans: Vec<(u64, u64)> = native.iter().map(|(at, _, ispan)| (*at, ispan.width)).collect();
     let held = reader.values_by_ordinal(member, &spans)?;
-    let through: Vec<(Option<usize>, &Run)> =
-        native.iter().map(|(_, side, run)| (*side, *run)).collect();
+    let through: Vec<(Option<usize>, &Ispan)> =
+        native.iter().map(|(_, side, ispan)| (*side, *ispan)).collect();
     let own = values_of(reader, doc, maps, &through)?;
     for (((at, _, _), held), own) in native.iter().zip(held).zip(own) {
         let differs = held.iter().zip(&own).position(|(h, o)| h != o);
@@ -132,8 +132,8 @@ pub(in crate::merge) fn check_join(reader: &Reader<'_>, readings: &Readings) -> 
         let mut oracle: Vec<(u64, u64)> =
             pairs.iter().filter(|p| p.d2 == doc).map(|p| (p.u1, p.width)).collect();
         let mut join: Vec<(u64, u64)> = Vec::new();
-        for b in &base.runs {
-            for s in m.runs.iter().filter(|s| s.prefix == b.prefix) {
+        for b in &base.ispans {
+            for s in m.ispans.iter().filter(|s| s.prefix == b.prefix) {
                 let lo = b.first.max(s.first);
                 let hi = (b.first + b.width).min(s.first + s.width);
                 if lo < hi {

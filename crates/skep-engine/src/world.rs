@@ -263,25 +263,25 @@ impl fmt::Debug for World {
 /// level again: each member's shot terms gain the shot's stretch list and
 /// the depth of its chain of bases after the base, and the provenance
 /// relation is two maps where one stood — the spans appended, then the
-/// run-lists named for the documents a snapshot minted. The fifteenth
-/// leads the arrangement slice with a table of the nodes its run-lists are
+/// ispan-lists named for the documents a snapshot minted. The fifteenth
+/// leads the arrangement slice with a table of the nodes its ispan-lists are
 /// held as, each shared node once, and writes every list — a document's
 /// content and link lists, and each list the provenance relation names —
 /// as the id of its root in that table, where the fourteenth wrote each
-/// list as its runs. The sixteenth leads the arrangement slice with the
-/// origins its runs name — a run start's components but its ordinal, each
-/// origin once, in the order the fold first placed a run of each — ahead of
-/// the node table, and writes a run that fits two machine words as three:
+/// list as its ispans. The sixteenth leads the arrangement slice with the
+/// origins its ispans name — an ispan start's components but its ordinal, each
+/// origin once, in the order the fold first placed an ispan of each — ahead of
+/// the node table, and writes an ispan that fits two machine words as three:
 /// its origin's place among those origins, its first ordinal and its width
 /// — in a leaf of the node table and among the provenance relation's
-/// appended spans alike — where the fifteenth wrote each run and each span
-/// as its whole addresses; a run that does not fit two words is written
+/// appended spans alike — where the fifteenth wrote each ispan and each span
+/// as its whole addresses; an ispan that does not fit two words is written
 /// whole, as before. The seventeenth writes every number of no fixed width
 /// in M1's one spelling (`skep_address::written`): every tumbler a slice
 /// holds — each address, each span's two, each key, each origin of the
 /// arrangement slice's leading table — as its count of components and then
 /// each component, and every natural that stands outside one — a frontier's
-/// count, a run's width, an extent, a shot's terms, a marker's count — each
+/// count, an ispan's width, an extent, a shot's terms, a marker's count — each
 /// number seven bits a byte for as long as it needs, where the sixteenth
 /// wrote a tumbler as an eight-byte count of its components and each
 /// natural as an eight-byte count of 32-bit digits and its digits. The

@@ -58,7 +58,7 @@ fn compare_reports_address_equal_correspondences_with_per_block_feet() {
 
 #[test]
 fn compare_reports_the_full_width_of_each_overlap() {
-    // ASN-0122 X10: a correspondence carries the WIDTH of the shared run, and
+    // ASN-0122 X10: a correspondence carries the WIDTH of the shared ispan, and
     // the width is the NARROWER operand's — the half-open clip
     // `hi = min(p_reach, q_reach)`, exercised from each side in turn.
     let k = mem_kernel();
@@ -73,7 +73,7 @@ fn compare_reports_the_full_width_of_each_overlap() {
         }],
         AsOf::Typed(k.current_seq()),
     )
-    .expect("copy commits"); // doc2 = [ca1, ca2, ca3], one run
+    .expect("copy commits"); // doc2 = [ca1, ca2, ca3], one ispan
     let s = k.snapshot();
     let q = Query::new(&s);
     for (w1, w2, want) in [(3u32, 3u32, 3u32), (3, 2, 2), (2, 3, 2)] {
@@ -128,7 +128,7 @@ fn compare_presents_pairs_in_lexicographic_d1_u1_d2_u2_order() {
     // presentation, and the pairs differ in `d1` and in `u1` as well as in
     // the tail, so no proper prefix of the key reproduces the answer.
     let k = mem_kernel();
-    three_runs(&k);
+    three_ispans(&k);
     let s = k.snapshot();
     let q = Query::new(&s);
     let rep = ok_of(q.compare(
@@ -235,7 +235,7 @@ fn compare_clips_an_overrunning_window_to_its_documents_bound_prefix() {
     // arrangement — the accept-and-intersect RETRIEVEV's R6 makes, and the
     // opposite of SHOWORIGIN's reject-never-clip on the same span. A window
     // of ten over three positions is a window of two, and its pair's width
-    // is the run's, not the span's.
+    // is the ispan's, not the span's.
     let k = mem_kernel();
     let vs = insert3(&k);
     vs.copy(
@@ -390,7 +390,7 @@ fn compare_joins_blocks_of_different_address_lengths_without_pairing_across_them
         ],
         AsOf::Typed(k.current_seq()),
     )
-    .expect("mixed copy commits"); // doc2 = [ca1][vca1]: an 8-component run, then a 9-component one
+    .expect("mixed copy commits"); // doc2 = [ca1][vca1]: an 8-component ispan, then a 9-component one
     let s = k.snapshot();
     let q = Query::new(&s);
     // The fixture's premise: the two positions hold addresses of different
@@ -466,7 +466,7 @@ fn compare_lists_two_pairs_that_share_a_presentation_key_in_emission_order() {
         }],
         AsOf::Typed(k.current_seq()),
     )
-    .expect("copy commits"); // doc2 = [ca1, ca2, ca3], ONE run
+    .expect("copy commits"); // doc2 = [ca1, ca2, ca3], ONE ispan
     let s = k.snapshot();
     let q = Query::new(&s);
     let rep = ok_of(q.compare(
@@ -578,7 +578,7 @@ fn compare_reports_exactly_the_address_equal_position_pairs() {
     // hand-picked counts. The oracle is a per-position hash join computed
     // from M5 alone, so it shares no reasoning with the block join it checks.
     let k = mem_kernel();
-    three_runs(&k);
+    three_ispans(&k);
     let s = k.snapshot();
     let q = Query::new(&s);
     let oracle = |rho1: &[RegionSpec], rho2: &[RegionSpec]| {
@@ -630,7 +630,7 @@ fn compare_reports_exactly_the_address_equal_position_pairs() {
     // The whole small space: every window of doc2 (four positions, so a start
     // of 5 opens past the end) against every window of doc1 (three), on both
     // sides of the operand order and each against ITSELF — the cases no hand
-    // picks: a window opening mid-run with a run behind it, one that overruns
+    // picks: a window opening mid-ispan with an ispan behind it, one that overruns
     // and clips, one past the prefix that clips to nothing, and a document
     // against itself, where X8's diagonal is forced and, doc2 holding ca1
     // twice, is not the whole answer.

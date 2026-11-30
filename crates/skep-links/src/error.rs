@@ -55,7 +55,7 @@ pub enum MakeLinkError {
     ///
     /// The I-span form ([`crate::SlotArg::Spans`]) records content I-spans
     /// verbatim, so each span must be one by its own bytes: its start a
-    /// content-subspace element position and its width that run's ordinal
+    /// content-subspace element position and its width that ispan's ordinal
     /// displacement, `0…0.n` with `n ≥ 1` — `SlotArg::ill_formed_span`, the
     /// one spelling of the shape, by request arithmetic and no world read.
     /// `slot` is the slot in M7's numbering ([`crate::FROM`], [`crate::TO`],
@@ -117,7 +117,7 @@ pub enum MakeLinkError {
     ///
     /// That class ([`crate::correspondence_type`], `1.1.0.1.0.1.0.3.102.1`;
     /// the link-sets design §5.7, "the CLASS HAS ONE WRITER") is the publish
-    /// shot's own record — that a draft run's identity became the member's —
+    /// shot's own record — that a draft ispan's identity became the member's —
     /// whose one writer is the shot's record mint in the shot's own
     /// transaction, not yet built, so today nothing deposits the class at
     /// all. Its readers take a record's `from` and `to` as the exact
@@ -634,11 +634,11 @@ pub enum PlanFault {
 /// draft at the request's `places`, then each draft `also` names at its
 /// `also_places` entry, in `also`'s order — and within each the draft's
 /// gate first (`Reinstate` carrying `PublishedTarget` where the draft named
-/// is a published document), then the earliest `runs` entry carrying a kept
-/// place there that fails a check, in `runs`' order: for a stray run the
+/// is a published document), then the earliest `ispans` entry carrying a kept
+/// place there that fails a check, in `ispans`' order: for a stray ispan the
 /// read of the records the caller may read, wherever homed
 /// (`StrayPlaceUnrecorded`, naming the draft), then the check by identity
-/// (`KeptPlaceMoved`, naming the draft), then a placed run's own verdicts
+/// (`KeptPlaceMoved`, naming the draft), then a placed ispan's own verdicts
 /// (`Reinstate`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PublicationError {
@@ -648,8 +648,8 @@ pub enum PublicationError {
     /// The deposit plan's refusal: a `links`, `retract`, `originals`,
     /// `read_with` or `supersede` entry, the first fault in list order.
     Plan(PlanFault),
-    /// A draft-native run of the request overlaps a span a correspondence
-    /// record homed in the named draft whose identity the run is — the
+    /// A draft-native ispan of the request overlaps a span a correspondence
+    /// record homed in the named draft whose identity the ispan is — the
     /// rendering draft, or one `also` names — already names as its `from`: those words
     /// are published already, in the member `site` names — the record's
     /// `to`'s member. Permanent: the record stands for good.
@@ -669,18 +669,18 @@ pub enum PublicationError {
     /// A record's or a deposit's seat in its home's link subspace was
     /// refused.
     Seat(SeatError),
-    /// A re-windowed draft no longer arranges a run's identity at the kept
+    /// A re-windowed draft no longer arranges an ispan's identity at the kept
     /// place the request carries for it in that draft (the link-sets design
-    /// §5.7): since the client read the place the draft moved the run, split
+    /// §5.7): since the client read the place the draft moved the ispan, split
     /// it, deleted it, or arranges it elsewhere — or arranges its addresses
-    /// there in another order. `index` is the `runs` entry the place belongs
+    /// there in another order. `index` is the `ispans` entry the place belongs
     /// to; `draft` the draft whose re-window failed — the rendering draft,
     /// whose places are the request's `places`, or a draft `also` names,
     /// whose places are its `also_places` entry. Permanent: the same request
     /// can never land; the client re-reads that draft and composes its
     /// places afresh. Nothing is committed.
     KeptPlaceMoved {
-        /// The position in the request's `runs` of the entry whose place the
+        /// The position in the request's `ispans` of the entry whose place the
         /// draft no longer honours.
         index: usize,
         /// The re-windowed draft that no longer honours the place: the
@@ -688,22 +688,22 @@ pub enum PublicationError {
         /// to.
         draft: Address,
     },
-    /// A kept place stands beside a run of published identity no pairing
-    /// holds — a stray run of the document's own, or a run of another
+    /// A kept place stands beside an ispan of published identity no pairing
+    /// holds — a stray ispan of the document's own, or an ispan of another
     /// document's words, re-composed by reference to a correspondence
     /// record's published words (the link-sets design §5.7, THE STRAY
     /// PLACES; §5.5, the counterpart first) — and no correspondence record
-    /// the caller may read covers the run whole as its `to`, wherever homed:
+    /// the caller may read covers the ispan whole as its `to`, wherever homed:
     /// no record covers the span, the records covering it leave a gap, or
     /// the only record that would is homed in a draft the caller may not
-    /// read. `index` is the `runs` entry; `draft` the draft being re-windowed
+    /// read. `index` is the `ispans` entry; `draft` the draft being re-windowed
     /// at that place — the rendering draft, or a draft `also` names whose
     /// `also_places` entry carries it. Permanent: a record names fresh
     /// identity once, at the publication that minted it, so no later commit
     /// can cover the span; the client re-reads the records and re-composes
-    /// the run by them. Nothing is committed.
+    /// the ispan by them. Nothing is committed.
     StrayPlaceUnrecorded {
-        /// The position in the request's `runs` of the entry whose identity
+        /// The position in the request's `ispans` of the entry whose identity
         /// no record the caller may read names whole.
         index: usize,
         /// The re-windowed draft the place belongs to: the document the
@@ -711,11 +711,11 @@ pub enum PublicationError {
         draft: Address,
     },
     /// A draft's re-window was refused with a verdict `reinstate` names for
-    /// a run placed by identity: `PublishedTarget` where the draft named is
+    /// an ispan placed by identity: `PublishedTarget` where the draft named is
     /// a published document, answered ahead of every kept place's check;
     /// `NotContentSubspace` for a place outside the content subspace, which
     /// the wire's codec refuses first; the rest — the draft's registration
-    /// and owner, a placed run's shape, origin and stored value — are made
+    /// and owner, a placed ispan's shape, origin and stored value — are made
     /// unreachable by the shot's admission and its staging.
     Reinstate(ReinstateError),
 }
@@ -1015,7 +1015,7 @@ impl fmt::Display for PublicationError {
             PublicationError::Publish(_) => f.write_str("publication: the shot refused"),
             PublicationError::Plan(_) => f.write_str("publication: a deposit the request names is refused"),
             PublicationError::AlreadyPublished { .. } => f.write_str(
-                "publication: a draft-native run of the request is already published — a correspondence record homed in the draft names its words",
+                "publication: a draft-native ispan of the request is already published — a correspondence record homed in the draft names its words",
             ),
             PublicationError::HomeNotRegistered => {
                 f.write_str("publication: the draft a record is homed in is not a registered Document")
@@ -1027,11 +1027,11 @@ impl fmt::Display for PublicationError {
             PublicationError::Seat(e) => write!(f, "publication: a record's seat refused: {e}"),
             PublicationError::KeptPlaceMoved { index, draft } => write!(
                 f,
-                "publication: the draft {draft} no longer arranges run {index}'s identity at the kept place the request carries for it there"
+                "publication: the draft {draft} no longer arranges ispan {index}'s identity at the kept place the request carries for it there"
             ),
             PublicationError::StrayPlaceUnrecorded { index, draft } => write!(
                 f,
-                "publication: no correspondence record the caller may read names run {index}'s identity whole as its published words, so its kept place in the draft {draft} re-windows nothing"
+                "publication: no correspondence record the caller may read names ispan {index}'s identity whole as its published words, so its kept place in the draft {draft} re-windows nothing"
             ),
             PublicationError::Reinstate(e) => write!(f, "publication: the re-window's placement refused: {e}"),
         }

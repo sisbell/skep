@@ -2,7 +2,7 @@
 //! kernel prices each kind of record a publication stages at, one constant
 //! per entry kind; and the price of a request's staged bytes from it
 //! ([`price_staged_bytes`], the bytes' term of the pre-lock price), over THE
-//! PIECES each run is cut into ([`run_pieces`]), which the reads' price
+//! PIECES each ispan is cut into ([`ispan_pieces`]), which the reads' price
 //! prices the re-window's pieces by too.
 //!
 //! Every figure is the staged bytes AS THE KERNEL PRICES THEM: the journal
@@ -36,9 +36,9 @@
 //! ([`stored_tumbler_bytes`], [`stored_span_bytes`]: what M1 answers for
 //! its spelling, restated nowhere here), measured too, so a slot is priced
 //! at the spans the request spells and never at a depth or a magnitude it
-//! does not have. So is every record that carries A RUN OF THE REQUEST: a
-//! placed run, a kept place's run and a correspondence record are priced at
-//! the bytes of the addresses they carry — the request's own run where the
+//! does not have. So is every record that carries An ISPAN OF THE REQUEST: a
+//! placed ispan, a kept place's ispan and a correspondence record are priced at
+//! the bytes of the addresses they carry — the request's own ispan where the
 //! record holds it, the fresh identity's at the depth of the document
 //! published into, the link's at the depth of the draft it is homed in —
 //! and the shot's two fixed records at the bytes of the address its member
@@ -47,7 +47,7 @@
 //! request of shallow addresses whose own ordinals and widths take five
 //! bytes is priced exactly as the constant states. The codec admits
 //! addresses of 256 components and components of thousands of digits, where
-//! one placed run stores kilobytes: a figure held at the shallow end would
+//! one placed ispan stores kilobytes: a figure held at the shallow end would
 //! price it at eighteen bytes.
 //!
 //! What a panel prices from it (M6), and what [`price_staged_bytes`]
@@ -65,11 +65,11 @@
 //! and the original's stored type slot at their own bytes, the type read
 //! only where the caller's visibility class admits the original's home and
 //! priced as an absent link's where it does not — the re-window
-//! per piece at a kept place ([`KEPT_PLACE_BYTES`], a change of one run in
+//! per piece at a kept place ([`KEPT_PLACE_BYTES`], a change of one ispan in
 //! the draft's one record) and once for each draft it re-windows
 //! ([`REWINDOWED_DRAFT_BYTES`], that record past its changes, the draft's
 //! address at its own bytes beside it), the shot's own
-//! placement per run ([`PLACED_RUN_BYTES`]) and its re-insert per unit — an
+//! placement per ispan ([`PLACED_ISPAN_BYTES`]) and its re-insert per unit — an
 //! atom, or a whole run of single bytes ([`REINSERTED_UNIT_BYTES`], the
 //! unit's own bytes on top) — the shot's
 //! fixed records ([`SHOT_BYTES`]), at the mint form the edition's mint
@@ -78,7 +78,7 @@
 
 use skep_address::written::{natural_len, sequence_len};
 use skep_address::{document_of, link_subspace, ordinal, subtree_of, Address, Nat, Span, Tumbler};
-use skep_arrangement::{trunk_head, trunk_of, ReinsertWorld, Run, Shot, UnitTally, VPos};
+use skep_arrangement::{trunk_head, trunk_of, ReinsertWorld, Ispan, Shot, UnitTally, VPos};
 
 use super::plan::{EndArg, NamedAddress, PublishDeposits, PublishTarget};
 use super::{also_places_by_draft, rewindows, stray, AlsoPlaces, Rewindow};
@@ -96,7 +96,7 @@ use crate::LinkWorld;
 /// record and an `also` draft's. A record is priced at its own depth
 /// (`correspondence_bytes`): the link's own address three times over, in
 /// its mint, its deposit and its seat, the draft's once, in the seat, and
-/// its two spans, `from` at the bytes of the request's run and `to` at
+/// its two spans, `from` at the bytes of the request's ispan and `to` at
 /// those of the fresh identity.
 pub const CORRESPONDENCE_RECORD_BYTES: u64 = 296;
 
@@ -139,14 +139,14 @@ pub const READ_WITH_BYTES: u64 = 266;
 
 /// The bytes the re-window stages per piece at a kept place: one change of
 /// the draft's one record (`ContentEdit`) — its ordinal, the width it
-/// removes and its run count — placing one run, the published piece. A
-/// place of several pieces is one change of as many runs, so each piece
-/// past a place's first stages a run's bytes ([`PLACED_RUN_BYTES`]) and is
+/// removes and its ispan count — placing one ispan, the published piece. A
+/// place of several pieces is one change of as many ispans, so each piece
+/// past a place's first stages an ispan's bytes ([`PLACED_ISPAN_BYTES`]) and is
 /// priced at this figure all the same: an upper bound. The figure is the
-/// change — its ordinal and its width each under 2³², and its run count —
-/// around a run of the shallow end; a place is priced at the bytes
-/// of the run it puts in — the fresh identity at the depth of the document
-/// published into, or for a stray place the request's own run, the
+/// change — its ordinal and its width each under 2³², and its ispan count —
+/// around an ispan of the shallow end; a place is priced at the bytes
+/// of the ispan it puts in — the fresh identity at the depth of the document
+/// published into, or for a stray place the request's own ispan, the
 /// published words it names.
 pub const KEPT_PLACE_BYTES: u64 = 36;
 
@@ -156,18 +156,18 @@ pub const KEPT_PLACE_BYTES: u64 = 36;
 /// this figure, at [`stored_tumbler_bytes`] of it.
 pub const REWINDOWED_DRAFT_BYTES: u64 = 56;
 
-/// The bytes one run of the shot's placement adds to the shot's
-/// `ShotPlace` record: a run's start and width, at the shallow end — a
+/// The bytes one ispan of the shot's placement adds to the shot's
+/// `ShotPlace` record: an ispan's start and width, at the shallow end — a
 /// content element of eight components, its ordinal and the width each
-/// under 2³². The record holds the runs the shot placed and no run of its
-/// base, so a shot's bytes follow its change. A run is priced at its own
-/// bytes (`stored_run_bytes`): a run placed by reference at the start and
+/// under 2³². The record holds the ispans the shot placed and no ispan of its
+/// base, so a shot's bytes follow its change. An ispan is priced at its own
+/// bytes (`stored_ispan_bytes`): an ispan placed by reference at the start and
 /// the width the request spells — ten bytes where its ordinal and its width
 /// are under 128, kilobytes at the depth and the magnitudes the codec
 /// admits — and a draft's words at the bytes of the fresh identity they are
 /// placed as, under the document published into: this figure where that
 /// document has five components.
-pub const PLACED_RUN_BYTES: u64 = 18;
+pub const PLACED_ISPAN_BYTES: u64 = 18;
 
 /// The bytes one stretch of a shot's stretch list adds to its `ShotPlace`
 /// record: the stretch's start, its width and the positions placed in it,
@@ -188,11 +188,11 @@ pub const STRETCH_BYTES: u64 = 3 * WORD_BYTES;
 /// carrying a flag where a range's carries its count. So a unit holding `n`
 /// bytes is priced `this + n`: an upper bound, within a few bytes a unit,
 /// for every shot whose ordinals and counts are under 2³², and a megabyte
-/// of typed text in one run costs this once.
+/// of typed text in one ispan costs this once.
 pub const REINSERTED_UNIT_BYTES: u64 = 131;
 
 /// The bytes the shot stages whatever it places: the member's mint and the
-/// `ShotPlace` record holding no run, its terms carrying a count and a base
+/// `ShotPlace` record holding no ispan, its terms carrying a count and a base
 /// extent each under 2³², a base, a stretch list of no entry and the depth
 /// of the chain, and its rendering-draft slot empty; the base's own address
 /// is priced beside them, at [`stored_tumbler_bytes`] of it (skep #1111). A
@@ -284,39 +284,39 @@ const SHALLOW_LINK_BYTES: u64 = 13;
 /// `from` and its `to`.
 const SHALLOW_CONTENT_SPAN_BYTES: u64 = 26;
 
-/// Returns the bytes `run` stores in a record that carries it whole: its
+/// Returns the bytes `ispan` stores in a record that carries it whole: its
 /// start, a tumbler, and its width, a natural.
 ///
-/// [`PLACED_RUN_BYTES`] at the shallow end where its ordinal and its width
-/// each take five bytes; what a run placed by reference adds to the shot's
+/// [`PLACED_ISPAN_BYTES`] at the shallow end where its ordinal and its width
+/// each take five bytes; what an ispan placed by reference adds to the shot's
 /// placing record at the depth and the magnitudes the request spells it.
-fn stored_run_bytes(run: &Run) -> u64 {
-    stored_tumbler_bytes(run.i_start().tumbler()) + nat_bytes(run.width())
+fn stored_ispan_bytes(ispan: &Ispan) -> u64 {
+    stored_tumbler_bytes(ispan.i_start().tumbler()) + nat_bytes(ispan.width())
 }
 
-/// Returns the most bytes the start of a piece of `run` stores: the run's
-/// own start, its ordinal priced as the last the run reaches — a piece
-/// opens at or past the run's start and before its reach, and a greater
+/// Returns the most bytes the start of a piece of `ispan` stores: the ispan's
+/// own start, its ordinal priced as the last the ispan reaches — a piece
+/// opens at or past the ispan's start and before its reach, and a greater
 /// ordinal is written in no fewer bytes.
-fn piece_start_bytes(run: &Run) -> u64 {
-    let start = run.i_start().tumbler();
+fn piece_start_bytes(ispan: &Ispan) -> u64 {
+    let start = ispan.i_start().tumbler();
     let first = ordinal(start);
-    stored_tumbler_bytes(start) - nat_bytes(first) + nat_bytes(&(first + run.width()))
+    stored_tumbler_bytes(start) - nat_bytes(first) + nat_bytes(&(first + ispan.width()))
 }
 
-/// Returns the most bytes a piece of `run` stores as a run of its own: a
-/// start within the run and a width no greater than the run's.
-fn piece_run_bytes(run: &Run) -> u64 {
-    piece_start_bytes(run) + nat_bytes(run.width())
+/// Returns the most bytes a piece of `ispan` stores as an ispan of its own: a
+/// start within the ispan and a width no greater than the ispan's.
+fn piece_ispan_bytes(ispan: &Ispan) -> u64 {
+    piece_start_bytes(ispan) + nat_bytes(ispan.width())
 }
 
-/// Returns the most bytes a piece of `run` stores as an I-span: its start,
+/// Returns the most bytes a piece of `ispan` stores as an I-span: its start,
 /// and a width as deep as the start — a zero for every component but the
-/// last, then the count, no greater than the run's.
-fn piece_span_bytes(run: &Run) -> u64 {
-    let depth = run.i_start().tumbler().len();
+/// last, then the count, no greater than the ispan's.
+fn piece_span_bytes(ispan: &Ispan) -> u64 {
+    let depth = ispan.i_start().tumbler().len();
     let zero = Nat::default();
-    piece_start_bytes(run) + sequence_len(std::iter::repeat_n(&zero, depth - 1).chain([run.width()]))
+    piece_start_bytes(ispan) + sequence_len(std::iter::repeat_n(&zero, depth - 1).chain([ispan.width()]))
 }
 
 /// Returns the bytes the address of a link homed in `home` stores: the
@@ -327,89 +327,89 @@ fn link_bytes(home: &Tumbler) -> u64 {
     sequence_len(home.iter().chain(&tail))
 }
 
-/// Returns the bytes one correspondence record of a piece of `run`, a
-/// draft-native run, stages: [`CORRESPONDENCE_RECORD_BYTES`] at the depth
+/// Returns the bytes one correspondence record of a piece of `ispan`, a
+/// draft-native ispan, stages: [`CORRESPONDENCE_RECORD_BYTES`] at the depth
 /// the record lies at.
 ///
-/// The record's link is minted in the draft the run's identity is — the
-/// run's origin document — so the link's own address, three components
+/// The record's link is minted in the draft the ispan's identity is — the
+/// ispan's origin document — so the link's own address, three components
 /// past the draft's, stands in it three times, in its mint, its deposit and
 /// its seat (`link_bytes`), and the draft's once, as the seat's document.
 /// Its `from` is the piece's own I-span (`piece_span_bytes`) and its `to`
 /// the fresh span it became, `fresh_span` bytes. The table's figure with
 /// the shallow end's four addresses and two spans taken off, and these put
 /// on: equal to it for a draft of five components whose words' ordinals and
-/// widths take five bytes. A run whose start derives no document — which
+/// widths take five bytes. An ispan whose start derives no document — which
 /// the shot's admission refuses — is priced at the shallow draft's.
-fn correspondence_bytes(run: &Run, fresh_span: u64) -> u64 {
+fn correspondence_bytes(ispan: &Ispan, fresh_span: u64) -> u64 {
     const PAST_ITS_ADDRESSES: u64 =
         CORRESPONDENCE_RECORD_BYTES - 3 * SHALLOW_LINK_BYTES - SHALLOW_DOCUMENT_BYTES - 2 * SHALLOW_CONTENT_SPAN_BYTES;
-    let (link, draft) = document_of(run.i_start()).map_or((SHALLOW_LINK_BYTES, SHALLOW_DOCUMENT_BYTES), |home| {
+    let (link, draft) = document_of(ispan.i_start()).map_or((SHALLOW_LINK_BYTES, SHALLOW_DOCUMENT_BYTES), |home| {
         let draft = trunk_of(&home);
         (link_bytes(draft.tumbler()), stored_tumbler_bytes(draft.tumbler()))
     });
     PAST_ITS_ADDRESSES
         .saturating_add(link.saturating_mul(3))
         .saturating_add(draft)
-        .saturating_add(piece_span_bytes(run))
+        .saturating_add(piece_span_bytes(ispan))
         .saturating_add(fresh_span)
 }
 
-/// One run of a shot as the two prices read it (THE PIECES): the pieces the
+/// One ispan of a shot as the two prices read it (THE PIECES): the pieces the
 /// commit can cut it into, by the family it lies in.
 ///
-/// [`run_pieces`] answers it per run; [`price_staged_bytes`] prices each
+/// [`ispan_pieces`] answers it per ispan; [`price_staged_bytes`] prices each
 /// piece's records from it, and the reads' price
 /// (`price_publication_reads`) the re-window's splices, so the two read one
 /// bound off one stab.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum RunPieces {
-    /// A draft-native run, of any named draft's identity, cut into at most
+pub(super) enum IspanPieces {
+    /// A draft-native ispan, of any named draft's identity, cut into at most
     /// this many pieces: one more than the endpoints of other draft-native
-    /// runs lying strictly inside its extent, since the pairing cuts a run
-    /// only where an earlier run's minted piece begins or ends.
+    /// ispans lying strictly inside its extent, since the pairing cuts an ispan
+    /// only where an earlier ispan's minted piece begins or ends.
     Native(u64),
-    /// A run of no named draft's identity that some list places — a STRAY,
+    /// An ispan of no named draft's identity that some list places — a STRAY,
     /// re-windowed through the records: one piece per correspondence record
     /// overlapping it that the caller may read, wherever homed, at least
     /// one.
     Stray(u64),
-    /// A run of no named draft's identity that no list places: placed by
+    /// An ispan of no named draft's identity that no list places: placed by
     /// reference, cut nowhere and re-windowed nowhere.
     Unplaced,
 }
 
-impl RunPieces {
-    /// Returns the pieces a list that places the run re-windows; none for a
-    /// run no list places.
+impl IspanPieces {
+    /// Returns the pieces a list that places the ispan re-windows; none for an
+    /// ispan no list places.
     pub(super) fn pieces(self) -> u64 {
         match self {
-            RunPieces::Native(pieces) | RunPieces::Stray(pieces) => pieces,
-            RunPieces::Unplaced => 0,
+            IspanPieces::Native(pieces) | IspanPieces::Stray(pieces) => pieces,
+            IspanPieces::Unplaced => 0,
         }
     }
 }
 
-/// Returns, for each of a request's `runs` runs, how many lists carry a
+/// Returns, for each of a request's `ispans` ispans, how many lists carry a
 /// place at it: the rendering draft's `places` and each `also_places` entry
-/// — one re-window per list that places the run.
+/// — one re-window per list that places the ispan.
 ///
-/// Built once a request and read by every term that asks it — which runs a
-/// list places, for the pieces ([`run_pieces`]), and how many lists place
+/// Built once a request and read by every term that asks it — which ispans a
+/// list places, for the pieces ([`ispan_pieces`]), and how many lists place
 /// each, for the bytes (`staged_bytes`) — where asking the lists again for
-/// every run costs a step a run for every entry, whatever the entries
-/// carry. An entry of a list past the runs is nothing's and is not read.
+/// every ispan costs a step an ispan for every entry, whatever the entries
+/// carry. An entry of a list past the ispans is nothing's and is not read.
 ///
-/// `steps` is charged one for every run, one for every entry of
+/// `steps` is charged one for every ispan, one for every entry of
 /// `also_places` and one for every place of a list it reads: at most
-/// `runs + #entries + Σ min(#places of a list, runs)` over the rendering
+/// `ispans + #entries + Σ min(#places of a list, ispans)` over the rendering
 /// draft's list and each entry's, which is linear in what the request
 /// carries. Request arithmetic: no world is read.
-pub(super) fn placed_in(runs: usize, places: &[Option<VPos>], also_places: &[AlsoPlaces], steps: &mut impl FnMut(u64)) -> Vec<u64> {
-    steps(runs as u64 + also_places.len() as u64);
-    let mut placed = vec![0u64; runs];
+pub(super) fn placed_in(ispans: usize, places: &[Option<VPos>], also_places: &[AlsoPlaces], steps: &mut impl FnMut(u64)) -> Vec<u64> {
+    steps(ispans as u64 + also_places.len() as u64);
+    let mut placed = vec![0u64; ispans];
     for list in std::iter::once(places).chain(also_places.iter().map(|entry| entry.places.as_slice())) {
-        let read = &list[..list.len().min(runs)];
+        let read = &list[..list.len().min(ispans)];
         steps(read.len() as u64);
         for (count, place) in placed.iter_mut().zip(read) {
             *count = count.saturating_add(u64::from(place.is_some()));
@@ -418,16 +418,16 @@ pub(super) fn placed_in(runs: usize, places: &[Option<VPos>], also_places: &[Als
     placed
 }
 
-/// Returns each run of `shot`, in `runs`' order, as [`RunPieces`]: a
-/// draft-native run's pieces bounded off the request, a stray's counted by
+/// Returns each ispan of `shot`, in `ispans`' order, as [`IspanPieces`]: a
+/// draft-native ispan's pieces bounded off the request, a stray's counted by
 /// one stab at the caller's visibility class — `placed` answering whether
 /// any list carries a place at an index, off the one count of them
 /// ([`placed_in`]).
 ///
-/// A draft-native run is one whose origin is a named draft's
+/// A draft-native ispan is one whose origin is a named draft's
 /// ([`Shot::is_draft_native`] of its origin, the one test the commit's
-/// placement asks); its pieces are bounded by the draft-native runs'
-/// endpoints, sorted — `O(n log n)` in them. A run of any other origin that
+/// placement asks); its pieces are bounded by the draft-native ispans'
+/// endpoints, sorted — `O(n log n)` in them. An ispan of any other origin that
 /// a list places is a stray, re-windowed through the records: one stab of
 /// the TO slot by its span across every home, the correspondence records
 /// overlapping it wherever homed that `readable` admits the home of
@@ -435,37 +435,37 @@ pub(super) fn placed_in(runs: usize, places: &[Option<VPos>], also_places: &[Als
 /// own stray read makes), at least one. THE CLASS IS THE COMMIT's: a record
 /// homed in a document the caller may not read is one the commit will not
 /// read, so it is no piece — and counted, it would tell the caller how many
-/// records in drafts it cannot read name a published span. Every other run
-/// is [`RunPieces::Unplaced`], and is read no further.
-pub(super) fn run_pieces<W: LinkWorld>(
+/// records in drafts it cannot read name a published span. Every other ispan
+/// is [`IspanPieces::Unplaced`], and is read no further.
+pub(super) fn ispan_pieces<W: LinkWorld>(
     world: &W,
     readable: &Visibility<'_, W>,
     shot: &Shot,
     placed: impl Fn(usize) -> bool,
-) -> Vec<RunPieces> {
-    // The draft-native runs' endpoints, sorted: the pieces bound reads them.
-    let mut ends: Vec<Tumbler> = shot.reinserted_runs().flat_map(|run| [run.i_start().tumbler().clone(), run.reach()]).collect();
+) -> Vec<IspanPieces> {
+    // The draft-native ispans' endpoints, sorted: the pieces bound reads them.
+    let mut ends: Vec<Tumbler> = shot.reinserted_ispans().flat_map(|ispan| [ispan.i_start().tumbler().clone(), ispan.reach()]).collect();
     ends.sort();
-    let pieces_bound = |run: &Run| -> u64 {
-        let (start, reach) = (run.i_start().tumbler(), run.reach());
+    let pieces_bound = |ispan: &Ispan| -> u64 {
+        let (start, reach) = (ispan.i_start().tumbler(), ispan.reach());
         let first = ends.partition_point(|end| end <= start);
         let past = ends.partition_point(|end| *end < reach);
         1 + past.saturating_sub(first) as u64
     };
-    shot.runs
+    shot.ispans
         .iter()
         .enumerate()
         .map(|(index, entry)| {
-            let origin = document_of(entry.run.i_start()).map(|d| trunk_of(&d));
+            let origin = document_of(entry.ispan.i_start()).map(|d| trunk_of(&d));
             if origin.is_some_and(|origin| shot.is_draft_native(&origin)) {
-                RunPieces::Native(pieces_bound(&entry.run))
+                IspanPieces::Native(pieces_bound(&entry.ispan))
             } else if placed(index) {
                 // The stray stab, across every home and at the caller's
                 // visibility class: the records the commit may read, and
                 // none it may not.
-                RunPieces::Stray(stray::readable_record_count(world, readable, &entry.run).max(1))
+                IspanPieces::Stray(stray::readable_record_count(world, readable, &entry.ispan).max(1))
             } else {
-                RunPieces::Unplaced
+                IspanPieces::Unplaced
             }
         })
         .collect()
@@ -477,7 +477,7 @@ pub(super) fn run_pieces<W: LinkWorld>(
 /// unit, no byte, no stored piece read — where it does not admit one.
 ///
 /// THE CLASS, for the count's reads. The count walks the stored pieces of
-/// the named drafts' runs, and what it answers says how each draft's
+/// the named drafts' ispans, and what it answers says how each draft's
 /// content is held: how many atoms, how many bytes, where a position holds
 /// no value. A price is answered ahead of every other judgment of the
 /// request — a transport's refusal ahead of its lock states its bytes before
@@ -511,8 +511,8 @@ pub(super) fn reinsert_tally<W: ReinsertWorld>(
 /// original's home, and one read of the head of the chain published into,
 /// made only where that class admits the document.
 ///
-/// The terms, each at the table's figure, and those that carry a run of
-/// the request or the member's address at the bytes of that run or address:
+/// The terms, each at the table's figure, and those that carry an ispan of
+/// the request or the member's address at the bytes of that ispan or address:
 ///
 /// * the shot's fixed records ([`SHOT_BYTES`], the member's address in its
 ///   mint and in its placing record priced at the address the commit mints
@@ -521,9 +521,9 @@ pub(super) fn reinsert_tally<W: ReinsertWorld>(
 ///   shot names where it names one ([`stored_tumbler_bytes`] of its member,
 ///   in the terms' own slot), each stretch of that base the shot names
 ///   ([`STRETCH_BYTES`], the partition its placing record carries in place
-///   of the base's runs — so a shot that names its change is priced at the
-///   runs of the change, and one that sends its whole arrangement at every
-///   run of it), the address of the draft whose base the shot
+///   of the base's ispans — so a shot that names its change is priced at the
+///   ispans of the change, and one that sends its whole arrangement at every
+///   ispan of it), the address of the draft whose base the shot
 ///   moves where it moves one ([`stored_tumbler_bytes`] of
 ///   [`Shot::moves_base_of`], in the placing record's own slot), the
 ///   edition's mint at the mint form,
@@ -532,18 +532,18 @@ pub(super) fn reinsert_tally<W: ReinsertWorld>(
 ///   carries a place, each `also` draft where its `also_places` entry does
 ///   — [`REWINDOWED_DRAFT_BYTES`] and [`stored_tumbler_bytes`] of the
 ///   draft's address: its one record, past the places it holds;
-/// * per draft-native run — of any named draft, the rendering `draft`'s or
-///   an `also` draft's — its PIECES (`RunPieces::Native`) × (a placed run
+/// * per draft-native ispan — of any named draft, the rendering `draft`'s or
+///   an `also` draft's — its PIECES (`IspanPieces::Native`) × (a placed ispan
 ///   and a correspondence record), and × a kept place beside PER LIST THAT
 ///   PLACES IT — the rendering draft's `places`, and each `also_places`
 ///   entry whose list carries a place at the entry, every such list
-///   re-windowing its own draft at the run; a run overlapping no other is
-///   one piece. Each of the three at its own depth: the run placed and the
-///   run a kept place puts in are the fresh identity the words become, a
-///   run under the document published into ([`PLACED_RUN_BYTES`] and
+///   re-windowing its own draft at the ispan; an ispan overlapping no other is
+///   one piece. Each of the three at its own depth: the ispan placed and the
+///   ispan a kept place puts in are the fresh identity the words become, an
+///   ispan under the document published into ([`PLACED_ISPAN_BYTES`] and
 ///   [`KEPT_PLACE_BYTES`] where that document has five components); the
-///   record lies in the draft the run's identity is, the draft's address
-///   in it four times, its `from` the request's run and its `to` the fresh
+///   record lies in the draft the ispan's identity is, the draft's address
+///   in it four times, its `from` the request's ispan and its `to` the fresh
 ///   one (`correspondence_bytes`; [`CORRESPONDENCE_RECORD_BYTES`] where
 ///   draft and document both have five);
 /// * the re-insert, per UNIT the commit would stage
@@ -559,21 +559,21 @@ pub(super) fn reinsert_tally<W: ReinsertWorld>(
 ///   units'; the units ahead of a position holding no value; and no unit
 ///   where `readable` does not admit a draft the shot names
 ///   (`reinsert_tally`), no stored piece of any draft read;
-/// * per run of any other origin its own start and width as the request
-///   spells them (`stored_run_bytes`: ten bytes for a start of eight
+/// * per ispan of any other origin its own start and width as the request
+///   spells them (`stored_ispan_bytes`: ten bytes for a start of eight
 ///   components whose ordinal, like the width, is under 128, kilobytes at
 ///   the depth and the magnitudes the codec admits), and per list that
-///   places it — a STRAY run of published identity, the document's own or
+///   places it — a STRAY ispan of published identity, the document's own or
 ///   another document's, re-windowed through the records in each draft
 ///   whose list carries a place at it — its pieces, one per record
-///   overlapping it that the caller may read (`RunPieces::Stray`, one
-///   stab), × a kept place putting in a piece of that run
+///   overlapping it that the caller may read (`IspanPieces::Stray`, one
+///   stab), × a kept place putting in a piece of that ispan
 ///   ([`KEPT_PLACE_BYTES`] at the same eight components);
 /// * per `links` entry [`COPY_FIXED_BYTES`] + [`stored_span_bytes`] of
 ///   every span its three slots spell — an `addrs` element as its unit
 ///   span, a tag as a unit span at the member's depth, a `spans` element as
 ///   itself, and a member-position span as the fewer of its width, the
-///   request's runs and `MAX_SLOT_SPANS` content spans of the edition's
+///   request's ispans and `MAX_SLOT_SPANS` content spans of the edition's
 ///   chain — and [`CLAIM_BYTES`] where it names an original;
 /// * per `retract` entry [`RETRACTION_BYTES`], per `read_with` entry
 ///   [`READ_WITH_BYTES`], per `supersede` entry [`CLAIM_BYTES`] — the
@@ -590,14 +590,14 @@ pub(super) fn reinsert_tally<W: ReinsertWorld>(
 ///
 /// An upper bound: the twin fence refuses before anything is staged, the
 /// plan's skips (a retracted target, a standing read-with, a daughter
-/// already claimed, an original already retracted) stage less, a
-/// run named twice stages its identity once, a member-position end's
-/// pieces merge where the member's runs are I-adjacent, a place's pieces
+/// already claimed, an original already retracted) stage less, an
+/// ispan named twice stages its identity once, a member-position end's
+/// pieces merge where the member's ispans are I-adjacent, a place's pieces
 /// past its first share its one change, and a unit past a shot's first, or
 /// an atom, stages a few bytes under the unit's figure. A bound for every
-/// address of the request's runs, of its named drafts and of its base,
+/// address of the request's ispans, of its named drafts and of its base,
 /// whatever their depth, with each ordinal the commit mints priced under
-/// 2³². The figures that carry no run of the request stay at the depth
+/// 2³². The figures that carry no ispan of the request stay at the depth
 /// and the magnitudes they were measured at, each ordinal the commit mints
 /// under 2³² and every other component a byte: a unit's two records and the
 /// edition's mint and claim under a document of five components, a copy
@@ -607,11 +607,11 @@ pub(super) fn reinsert_tally<W: ReinsertWorld>(
 /// copy homed in it, or a tag naming it, carries its address, a document
 /// published into under a deeper account more for each fresh address, and
 /// a document or an account numbered 128 or more a byte more for each place
-/// such a figure carries its number. Request arithmetic — `run_pieces`'s,
+/// such a figure carries its number. Request arithmetic — `ispan_pieces`'s,
 /// and linear in the lists — plus the stray stabs, one `readlink` per rest
 /// whose original's home the class admits, the head of the chain published
 /// into where the class admits it, and the count's walk of the
-/// draft-native runs' stored pieces, at most
+/// draft-native ispans' stored pieces, at most
 /// M5's `MAX_REINSERTED_VALUES` of them and none past that budget;
 /// saturating, so an absurd request prices at `u64::MAX`.
 ///
@@ -628,8 +628,8 @@ pub fn price_staged_bytes<W: LinkWorld + ReinsertWorld>(
     also_places: &[AlsoPlaces],
     deposits: &PublishDeposits,
 ) -> u64 {
-    let placed = placed_in(shot.runs.len(), places, also_places, &mut |_| {});
-    let pieces = run_pieces(world, readable, shot, |index| placed[index] > 0);
+    let placed = placed_in(shot.ispans.len(), places, also_places, &mut |_| {});
+    let pieces = ispan_pieces(world, readable, shot, |index| placed[index] > 0);
     let by_draft = also_places_by_draft(also_places);
     let units = reinsert_tally(world, readable, shot, &mut |_| {});
     staged_bytes(world, readable, target, shot, deposits, &pieces, &placed, &rewindows(shot, places, &by_draft), units)
@@ -665,8 +665,8 @@ fn original_type_bytes<W: LinkWorld>(world: &W, readable: &Visibility<'_, W>, ol
         })
 }
 
-/// Returns [`price_staged_bytes`]'s figure over `pieces`, the shot's runs
-/// as [`run_pieces`] read them, `placed`, how many lists place each of them
+/// Returns [`price_staged_bytes`]'s figure over `pieces`, the shot's ispans
+/// as [`ispan_pieces`] read them, `placed`, how many lists place each of them
 /// ([`placed_in`]), `rewindows`, the documents the commit
 /// re-windows, and `units`, the re-insert as M5's count tallied it — the
 /// one body both prices share, so the reads' price stabs each stray once,
@@ -683,7 +683,7 @@ pub(super) fn staged_bytes<W: LinkWorld>(
     target: &PublishTarget,
     shot: &Shot,
     deposits: &PublishDeposits,
-    pieces: &[RunPieces],
+    pieces: &[IspanPieces],
     placed: &[u64],
     rewindows: &[Rewindow<'_>],
     units: UnitTally,
@@ -698,7 +698,7 @@ pub(super) fn staged_bytes<W: LinkWorld>(
     if let Some(rendering) = shot.moves_base_of() {
         bytes = bytes.saturating_add(stored_tumbler_bytes(rendering.tumbler()));
     }
-    // The partition a shot that names its change journals beside its runs.
+    // The partition a shot that names its change journals beside its ispans.
     bytes = bytes.saturating_add((shot.stretches.len() as u64).saturating_mul(STRETCH_BYTES));
     if target.mints() {
         bytes += EDITION_MINT_BYTES;
@@ -710,35 +710,35 @@ pub(super) fn staged_bytes<W: LinkWorld>(
     for (draft, _) in rewindows {
         bytes = bytes.saturating_add(REWINDOWED_DRAFT_BYTES).saturating_add(stored_tumbler_bytes(draft.tumbler()));
     }
-    // Per run its pieces' records, and a kept place's change per piece per
+    // Per ispan its pieces' records, and a kept place's change per piece per
     // list that places it: the rendering draft's, and each `also` draft's —
-    // every run at the bytes of the addresses it is journaled with. A
+    // every ispan at the bytes of the addresses it is journaled with. A
     // draft's words are placed, recorded and re-windowed as the fresh
-    // identity they become, under the document published into; a run
+    // identity they become, under the document published into; an ispan
     // placed by reference as the request spells it.
     let fresh = content_span_of(target);
     let content_span = stored_span_bytes(&fresh);
-    let fresh_run = stored_tumbler_bytes(fresh.start()).saturating_add(WORD_BYTES);
-    let change = KEPT_PLACE_BYTES - PLACED_RUN_BYTES;
-    for ((entry, cut), &placed) in shot.runs.iter().zip(pieces).zip(placed) {
-        let run = &entry.run;
+    let fresh_ispan = stored_tumbler_bytes(fresh.start()).saturating_add(WORD_BYTES);
+    let change = KEPT_PLACE_BYTES - PLACED_ISPAN_BYTES;
+    for ((entry, cut), &placed) in shot.ispans.iter().zip(pieces).zip(placed) {
+        let ispan = &entry.ispan;
         match *cut {
-            RunPieces::Native(cut) => {
-                bytes = bytes.saturating_add(cut.saturating_mul(fresh_run.saturating_add(correspondence_bytes(run, content_span))));
-                bytes = bytes.saturating_add(placed.saturating_mul(cut.saturating_mul(change.saturating_add(fresh_run))));
+            IspanPieces::Native(cut) => {
+                bytes = bytes.saturating_add(cut.saturating_mul(fresh_ispan.saturating_add(correspondence_bytes(ispan, content_span))));
+                bytes = bytes.saturating_add(placed.saturating_mul(cut.saturating_mul(change.saturating_add(fresh_ispan))));
             }
-            RunPieces::Stray(cut) => {
-                bytes = bytes.saturating_add(stored_run_bytes(run));
-                bytes = bytes.saturating_add(placed.saturating_mul(cut.saturating_mul(change.saturating_add(piece_run_bytes(run)))));
+            IspanPieces::Stray(cut) => {
+                bytes = bytes.saturating_add(stored_ispan_bytes(ispan));
+                bytes = bytes.saturating_add(placed.saturating_mul(cut.saturating_mul(change.saturating_add(piece_ispan_bytes(ispan)))));
             }
-            RunPieces::Unplaced => bytes = bytes.saturating_add(stored_run_bytes(run)),
+            IspanPieces::Unplaced => bytes = bytes.saturating_add(stored_ispan_bytes(ispan)),
         }
     }
     // The re-insert: each unit's two records, and its own bytes.
     bytes = bytes.saturating_add(units.units.saturating_mul(REINSERTED_UNIT_BYTES)).saturating_add(units.bytes);
     // The copies: their spans at the depth the request spells them at.
     let tag_span = stored_span_bytes(&subtree_of(&tag_depth_of(target)));
-    let runs = shot.runs.len() as u64;
+    let ispans = shot.ispans.len() as u64;
     let end_bytes = |end: &EndArg| -> u64 {
         match end {
             EndArg::Addrs(list) => list
@@ -751,7 +751,7 @@ pub(super) fn staged_bytes<W: LinkWorld>(
             EndArg::Spans(list) => list.iter().map(stored_span_bytes).fold(0u64, u64::saturating_add),
             EndArg::Member(list) => list
                 .iter()
-                .map(|span| span.width.min(runs).min(MAX_SLOT_SPANS as u64).saturating_mul(content_span))
+                .map(|span| span.width.min(ispans).min(MAX_SLOT_SPANS as u64).saturating_mul(content_span))
                 .fold(0u64, u64::saturating_add),
         }
     };
@@ -907,7 +907,7 @@ mod tests {
         assert_eq!(link_bytes(&t(&[1, 0, 1, 0, 65])), stored_tumbler_bytes(&t(&[1, 0, 1, 0, 65, 0, 2, WIDEST])));
         let shallow = Span::new(t(&[1, 0, 1, 0, 65, 0, 1, WIDEST]), t(&[0, 0, 0, 0, 0, 0, 0, WIDEST])).expect("a span");
         assert_eq!(stored_span_bytes(&shallow), SHALLOW_CONTENT_SPAN_BYTES);
-        assert_eq!(stored_tumbler_bytes(shallow.start()) + WORD_BYTES, PLACED_RUN_BYTES, "a run of the shallow end");
+        assert_eq!(stored_tumbler_bytes(shallow.start()) + WORD_BYTES, PLACED_ISPAN_BYTES, "an ispan of the shallow end");
         assert_eq!(stored_span_bytes(&subtree_of(&t(&[1, 1, 0, 1, 0, 1, 0, 3, 23, 1]))), SHALLOW_TYPE_SPAN_BYTES);
         assert_eq!(STRETCH_BYTES, 15);
     }
@@ -926,7 +926,7 @@ mod tests {
     }
 
     /// How many lists carry a place at `index`, as it was first spelled:
-    /// every entry of `also_places` asked again for the one run. `steps` is
+    /// every entry of `also_places` asked again for the one ispan. `steps` is
     /// charged one for the rendering list and one for each entry asked.
     fn placed_in_a_scan(places: &[Option<VPos>], also_places: &[AlsoPlaces], index: usize, steps: &mut impl FnMut(u64)) -> u64 {
         steps(1 + also_places.len() as u64);
@@ -935,17 +935,17 @@ mod tests {
         rendering.saturating_add(also)
     }
 
-    /// A request's two lists of places over `runs` runs: the rendering
-    /// draft's, a place at every sixteenth run, and `entries` entries of
-    /// `also_places`, each a short list with a place at its last run — or
-    /// none, every fifth — the first of them one entry past the runs.
-    fn lists(runs: usize, entries: usize) -> (Vec<Option<VPos>>, Vec<AlsoPlaces>) {
+    /// A request's two lists of places over `ispans` ispans: the rendering
+    /// draft's, a place at every sixteenth ispan, and `entries` entries of
+    /// `also_places`, each a short list with a place at its last ispan — or
+    /// none, every fifth — the first of them one entry past the ispans.
+    fn lists(ispans: usize, entries: usize) -> (Vec<Option<VPos>>, Vec<AlsoPlaces>) {
         let at = |ordinal: usize| VPos::content(Nat::from(ordinal as u64 + 1));
         let draft = skep_address::validate(Tumbler::new([1u32, 0, 1, 0, 70].map(Nat::from)).expect("nonempty")).expect("a document");
-        let places = (0..runs).map(|index| (index % 16 == 0).then(|| at(index))).collect();
+        let places = (0..ispans).map(|index| (index % 16 == 0).then(|| at(index))).collect();
         let also = (0..entries)
             .map(|j| {
-                let length = if j == 0 { runs + 1 } else { j % 8 + 1 };
+                let length = if j == 0 { ispans + 1 } else { j % 8 + 1 };
                 let places = (0..length).map(|index| (index + 1 == length && j % 5 != 0).then(|| at(index))).collect();
                 AlsoPlaces { draft: draft.clone(), places }
             })
@@ -954,30 +954,30 @@ mod tests {
     }
 
     /// THE LISTS' PLACES ARE COUNTED ONCE A REQUEST. How many lists place
-    /// each run is the first spelling's answer at every run — asked of
-    /// every run of a request of 4,096 runs and 256 entries, and of a run in
-    /// every seven of one of 65,536 runs and 4,096 entries — and is counted
-    /// in steps linear in what the request carries: within four steps a
-    /// run and an entry at the larger, where asking the entries again for
-    /// each run is a step a run for every entry, 268 million.
+    /// each ispan is the first spelling's answer at every ispan — asked of
+    /// every ispan of a request of 4,096 ispans and 256 entries, and of an ispan in
+    /// every seven of one of 65,536 ispans and 4,096 entries — and is counted
+    /// in steps linear in what the request carries: within four steps an
+    /// ispan and an entry at the larger, where asking the entries again for
+    /// each ispan is a step an ispan for every entry, 268 million.
     #[test]
-    fn the_lists_that_place_each_run_are_counted_once_a_request() {
-        for (runs, entries, every) in [(4_096usize, 256usize, 1usize), (1 << 16, 4_096, 7)] {
-            let (places, also) = lists(runs, entries);
+    fn the_lists_that_place_each_ispan_are_counted_once_a_request() {
+        for (ispans, entries, every) in [(4_096usize, 256usize, 1usize), (1 << 16, 4_096, 7)] {
+            let (places, also) = lists(ispans, entries);
             let mut counted = 0u64;
-            let placed = placed_in(runs, &places, &also, &mut |steps| counted += steps);
-            assert_eq!(placed.len(), runs, "a count a run, and none for an entry past the runs");
-            let carried: usize = also.iter().map(|entry| entry.places.len().min(runs)).sum();
-            assert_eq!(counted as usize, runs + entries + runs + carried, "{runs} runs, {entries} entries: a step a run, an entry and a place read");
-            assert!(counted as usize <= 4 * (runs + entries), "{runs} runs, {entries} entries: {counted} steps, past four a run and an entry");
+            let placed = placed_in(ispans, &places, &also, &mut |steps| counted += steps);
+            assert_eq!(placed.len(), ispans, "a count an ispan, and none for an entry past the ispans");
+            let carried: usize = also.iter().map(|entry| entry.places.len().min(ispans)).sum();
+            assert_eq!(counted as usize, ispans + entries + ispans + carried, "{ispans} ispans, {entries} entries: a step an ispan, an entry and a place read");
+            assert!(counted as usize <= 4 * (ispans + entries), "{ispans} ispans, {entries} entries: {counted} steps, past four an ispan and an entry");
             let mut scanned = 0u64;
-            for index in (0..runs).step_by(every) {
-                assert_eq!(placed[index], placed_in_a_scan(&places, &also, index, &mut |steps| scanned += steps), "{runs} runs, {entries} entries: run {index}");
+            for index in (0..ispans).step_by(every) {
+                assert_eq!(placed[index], placed_in_a_scan(&places, &also, index, &mut |steps| scanned += steps), "{ispans} ispans, {entries} entries: ispan {index}");
             }
-            let scan_of_all = (runs * (1 + entries)) as u64;
-            assert_eq!(scanned, scan_of_all.div_ceil(every as u64 * (1 + entries) as u64) * (1 + entries) as u64, "the first spelling: a step an entry for every run asked");
-            assert!(counted * 64 < scan_of_all, "{runs} runs, {entries} entries: {counted} steps where the scan of every run takes {scan_of_all}");
-            assert!(placed.iter().any(|count| *count > 1) && placed.contains(&0), "the shapes reach a run two lists place and a run none does");
+            let scan_of_all = (ispans * (1 + entries)) as u64;
+            assert_eq!(scanned, scan_of_all.div_ceil(every as u64 * (1 + entries) as u64) * (1 + entries) as u64, "the first spelling: a step an entry for every ispan asked");
+            assert!(counted * 64 < scan_of_all, "{ispans} ispans, {entries} entries: {counted} steps where the scan of every ispan takes {scan_of_all}");
+            assert!(placed.iter().any(|count| *count > 1) && placed.contains(&0), "the shapes reach an ispan two lists place and an ispan none does");
         }
     }
 }

@@ -1,15 +1,15 @@
 //! The publication's correspondence records, read and mapped through.
 //!
-//! [`owners_records`] reads every origin's records among a state's runs,
+//! [`owners_records`] reads every origin's records among a state's ispans,
 //! each in its owner's account, and [`records_of`] the records of the
 //! person's own origins alone, the twin fence's read. [`mapped_image`] maps
-//! an image through them at its own spelling, each run keyed by its
+//! an image through them at its own spelling, each ispan keyed by its
 //! I-address prefix: the words a publication made public come back as the
-//! published span they became on the trunk's chain, and a run minted under
+//! published span they became on the trunk's chain, and an ispan minted under
 //! a member's chain stays under that chain. It is the mapping of every
 //! write of a state the board held — the restore's (the `history` module)
 //! and the take-backs' (the `undo` module) — and of a comparison by
-//! identity, the diff's. [`mapped`] is the same walk over the core's runs,
+//! identity, the diff's. [`mapped`] is the same walk over the core's ispans,
 //! each origin the trunk, which no write sends.
 
 use std::collections::HashSet;
@@ -20,7 +20,7 @@ use skep_address::Address;
 use crate::address::parse_address;
 use crate::board::{answers, frames, Image};
 use crate::halt::Halt;
-use crate::merge::compose::Run;
+use crate::merge::compose::Ispan;
 use crate::publication::enumerate::MAX_WIRE_LIST;
 use crate::publication::{self, home_of_link, owned_by};
 
@@ -32,7 +32,7 @@ use super::refusal::Refusal;
 
 /// Reads the correspondence records of `account`'s own origins, at the head.
 ///
-/// The origins are those among `state`'s runs. It is the shot's read of its
+/// The origins are those among `state`'s ispans. It is the shot's read of its
 /// twins (the `windows` module), the twin fence's own: the fence reads the
 /// records of each draft the shot names, every one the merger's own, and
 /// those alone (wire.md §The publish shot and head-float). So
@@ -46,7 +46,7 @@ use super::refusal::Refusal;
 pub(crate) fn records_of(
     reader: &Reader<'_>,
     account: &str,
-    state: &[Run],
+    state: &[Ispan],
 ) -> Result<Vec<publication::Record>, Refusal> {
     records_held_to(reader, state, |origin| {
         owned_by(&origin.to_string(), account).then(|| account.to_string())
@@ -55,7 +55,7 @@ pub(crate) fn records_of(
 
 /// Reads every origin's correspondence records, each in its owner's account.
 ///
-/// The origins are those among `state`'s runs, and the reads are made at
+/// The origins are those among `state`'s ispans, and the reads are made at
 /// the head. It is the read every write of a state the board held maps the
 /// state through before it is sent — the restore's (the `history` module),
 /// the undo's and the withdrawal's undo's (the `undo` module) — and the read
@@ -78,7 +78,7 @@ pub(crate) fn records_of(
 /// [`records_held_to`]'s.
 pub(crate) fn owners_records(
     reader: &Reader<'_>,
-    state: &[Run],
+    state: &[Ispan],
 ) -> Result<Vec<publication::Record>, Refusal> {
     records_held_to(reader, state, account_of)
 }
@@ -86,10 +86,10 @@ pub(crate) fn owners_records(
 /// Reads each origin's correspondence records, held to `held_to`'s account.
 ///
 /// It is the one loop of [`records_of`] and [`owners_records`], over the
-/// origins among `state`'s runs, at the head. Each distinct origin is taken
-/// in run order, and `held_to` names the account its records are held to,
+/// origins among `state`'s ispans, at the head. Each distinct origin is taken
+/// in ispan order, and `held_to` names the account its records are held to,
 /// or none, which leaves it unread. One four-set read per chunk of each
-/// taken origin's spans, each span once however many runs of `state` hold
+/// taken origin's spans, each span once however many ispans of `state` hold
 /// it — `{home: [the origin], from: [the spans], ty: [the correspondence
 /// class]}`, the twin fence's own read — each hit judged off its address
 /// (the owned-home test: a hit homed in no document of that account's
@@ -104,15 +104,15 @@ pub(crate) fn owners_records(
 /// another shape faced, the reader's other errors.
 fn records_held_to(
     reader: &Reader<'_>,
-    state: &[Run],
+    state: &[Ispan],
     held_to: impl Fn(&Address) -> Option<String>,
 ) -> Result<Vec<publication::Record>, Refusal> {
     let subtype =
         frames::unit_span(frames::T_CORRESPONDENCE).as_array().cloned().unwrap_or_default();
     let mut distinct: Vec<&Address> = Vec::new();
-    for run in state {
-        if !distinct.contains(&&run.origin) {
-            distinct.push(&run.origin);
+    for ispan in state {
+        if !distinct.contains(&&ispan.origin) {
+            distinct.push(&ispan.origin);
         }
     }
     let mut records: Vec<publication::Record> = Vec::new();
@@ -159,19 +159,19 @@ fn records_held_to(
     Ok(records)
 }
 
-/// Returns `image` mapped through `records`, each run at its own spelling.
+/// Returns `image` mapped through `records`, each ispan at its own spelling.
 ///
 /// It is what a write of a state the board held sends, and what a
-/// comparison by identity across a publication compares. Each run is walked
-/// from its first I-address on its own chain, the run's prefix: the piece
+/// comparison by identity across a publication compares. Each ispan is walked
+/// from its first I-address on its own chain, the ispan's prefix: the piece
 /// the first record covering an I-address covers, up to that record's end
-/// or the run's, is mapped onto the span the record's `to` names at the same
+/// or the ispan's, is mapped onto the span the record's `to` names at the same
 /// offset; the piece no record covers, up to the next record's start on the
-/// chain or the run's end, is kept as read; consecutive pieces I-adjacent on
-/// one chain are merged; and the ordinals are tiled again from 1. A run
+/// chain or the ispan's end, is kept as read; consecutive pieces I-adjacent on
+/// one chain are merged; and the ordinals are tiled again from 1. An ispan
 /// minted under a member's chain is keyed by that chain, never its trunk's,
 /// so it is mapped, kept and compared as itself. An image no record touches
-/// comes back with the same identities at the same positions, a run a part
+/// comes back with the same identities at the same positions, an ispan a part
 /// boundary cut one run again.
 ///
 /// # Errors
@@ -186,14 +186,14 @@ pub fn mapped_image(image: &Image, records: &[publication::Record]) -> Result<Im
             "this is a board fault; nothing was compared or written",
         )
     };
-    let mut pieces: Vec<(String, u64, u64)> = Vec::with_capacity(image.runs().len());
-    for run in image.runs() {
+    let mut pieces: Vec<(String, u64, u64)> = Vec::with_capacity(image.ispans().len());
+    for ispan in image.ispans() {
         let mut into = 0u64;
-        while into < run.width {
-            // The run's I-addresses lie within `u64` (the image's invariant).
-            let (at, left) = (run.first + into, run.width - into);
+        while into < ispan.width {
+            // The ispan's I-addresses lie within `u64` (the image's invariant).
+            let (at, left) = (ispan.first + into, ispan.width - into);
             let covering = records.iter().find(|r| {
-                r.from.chain == run.prefix && r.from.first <= at && at - r.from.first < r.from.width
+                r.from.chain == ispan.prefix && r.from.first <= at && at - r.from.first < r.from.width
             });
             let (prefix, first, width) = match covering {
                 Some(record) => {
@@ -204,10 +204,10 @@ pub fn mapped_image(image: &Image, records: &[publication::Record]) -> Result<Im
                 None => {
                     let next = records
                         .iter()
-                        .filter(|r| r.from.chain == run.prefix && r.from.first > at)
+                        .filter(|r| r.from.chain == ispan.prefix && r.from.first > at)
                         .map(|r| r.from.first - at)
                         .min();
-                    (&run.prefix, at, next.map_or(left, |next| next.min(left)))
+                    (&ispan.prefix, at, next.map_or(left, |next| next.min(left)))
                 }
             };
             match pieces.last_mut() {
@@ -225,48 +225,48 @@ pub fn mapped_image(image: &Image, records: &[publication::Record]) -> Result<Im
     Image::tiled(pieces).ok_or_else(past_the_range)
 }
 
-/// Maps `state`, a state as the core's runs, through `records`.
+/// Maps `state`, a state as the core's ispans, through `records`.
 ///
-/// It is [`mapped_image`]'s walk over runs whose origin is the trunk, for
+/// It is [`mapped_image`]'s walk over ispans whose origin is the trunk, for
 /// drawing a state: a member's own words stand in it as the trunk's
-/// positions of the same ordinals, so no write sends it. Each run is walked
+/// positions of the same ordinals, so no write sends it. Each ispan is walked
 /// from its first ordinal; the piece a record covers — the first record
 /// covering the ordinal — is mapped by `Record::map` onto the published
 /// span it became, its origin the document the record's `to` lies in; the
 /// piece no record covers is kept as read; I-adjacent pieces of one origin
-/// are merged. The order is the state's. A run of an origin no record names
+/// are merged. The order is the state's. An ispan of an origin no record names
 /// passes through unchanged, as does a piece whose mapped span this client
 /// cannot spell.
-pub fn mapped(state: &[Run], records: &[publication::Record]) -> Vec<Run> {
-    let mut out: Vec<Run> = Vec::new();
-    let mut push = |run: Run| match out.last_mut() {
-        Some(last) if last.origin == run.origin && last.reach() == run.i_start => {
-            last.width += run.width
+pub fn mapped(state: &[Ispan], records: &[publication::Record]) -> Vec<Ispan> {
+    let mut out: Vec<Ispan> = Vec::new();
+    let mut push = |ispan: Ispan| match out.last_mut() {
+        Some(last) if last.origin == ispan.origin && last.reach() == ispan.i_start => {
+            last.width += ispan.width
         }
-        _ => out.push(run),
+        _ => out.push(ispan),
     };
-    for run in state {
-        let chain = format!("{}.0.1", run.origin);
-        let mut cursor = run.i_start;
-        while cursor < run.reach() {
+    for ispan in state {
+        let chain = format!("{}.0.1", ispan.origin);
+        let mut cursor = ispan.i_start;
+        while cursor < ispan.reach() {
             let covering =
                 records.iter().find(|r| r.from.overlap(&chain, cursor, cursor + 1).is_some());
             let end = match covering {
-                Some(r) => r.from.reach().min(run.reach()),
+                Some(r) => r.from.reach().min(ispan.reach()),
                 None => records
                     .iter()
                     .filter_map(|r| {
                         (r.from.chain == chain && r.from.first > cursor).then_some(r.from.first)
                     })
                     .min()
-                    .unwrap_or(run.reach())
-                    .min(run.reach()),
+                    .unwrap_or(ispan.reach())
+                    .min(ispan.reach()),
             };
             let width = end - cursor;
             let piece = covering
                 .and_then(|r| r.map(&chain, cursor, end))
-                .and_then(|to| Some(Run::new(parse_address(&to.document()?)?, to.first, width)))
-                .unwrap_or_else(|| Run::new(run.origin.clone(), cursor, width));
+                .and_then(|to| Some(Ispan::new(parse_address(&to.document()?)?, to.first, width)))
+                .unwrap_or_else(|| Ispan::new(ispan.origin.clone(), cursor, width));
             push(piece);
             cursor = end;
         }

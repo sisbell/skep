@@ -16,23 +16,23 @@
 //!   insert is not UTF-8;
 //! * the edition's mint — `create_new_document` with `published: true`, the
 //!   attest over `entry_body_empty(CreateNewDocument)`, `doc` the account;
-//! * the shot — `publish` naming the staging `draft`, so its runs are
+//! * the shot — `publish` naming the staging `draft`, so its ispans are
 //!   "re-inserted as fresh identity under `doc`'s own I-space" and a guest
 //!   reads them (the search suite's `published()` form — never the budgets
-//!   harness's `publish_windows`, whose runs stay windows a guest meets as
+//!   harness's `publish_windows`, whose ispans stay windows a guest meets as
 //!   `withheld`); its frame through skep-client's one request builder
 //!   (`frames::publication`, no deposit) and its body through the one body
 //!   builder (`entry_body_publication` over `entry_body_publish`'s shot,
 //!   which a request carrying no deposit spells byte for byte): one value
-//!   per byte for every run the commit copies in — the document's own
+//!   per byte for every ispan the commit copies in — the document's own
 //!   I-space placed by reference and the draft's re-inserted — a window for
-//!   a run onto any other document, signed by where it quotes from, and the
+//!   an ispan onto any other document, signed by where it quotes from, and the
 //!   base group where `base` and `base_extent` are named ("either both or
 //!   neither");
 //! * the attested `make_link` — the from-end a V-spec the tool resolves
 //!   through `image` "against the base the transaction will take" into the
 //!   I-extent spans the daemon stores (the daemon suite's `extent_span`:
-//!   the run's start, a width of zeros but the last component), the to-end
+//!   the ispan's start, a width of zeros but the last component), the to-end
 //!   and the type address-form, their unit spans; the body
 //!   `entry_body_make_link` over the three slot rows, the `replaces` row
 //!   empty; `doc` the home;
@@ -125,25 +125,25 @@ pub struct Retries {
     pub board_unavailable: u64,
 }
 
-/// One run of an arrangement as the wire carries it.
+/// One ispan of an arrangement as the wire carries it.
 ///
 /// It holds its origin — the document that minted its addresses — its
 /// first I-address and its width.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Run {
+pub struct Ispan {
     pub origin: String,
     pub i_start: String,
     pub width: u64,
 }
 
-/// One run placed in a shot, in V-order.
+/// One ispan placed in a shot, in V-order.
 ///
-/// It holds the run, and the bytes at its positions where the commit
-/// copies them in — the document's own run and the staging draft's — or
+/// It holds the ispan, and the bytes at its positions where the commit
+/// copies them in — the document's own ispan and the staging draft's — or
 /// none for a window onto another document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Placed {
-    pub run: Run,
+    pub ispan: Ispan,
     pub bytes: Option<Vec<u8>>,
 }
 
@@ -575,7 +575,7 @@ impl<'b> Writer<'b> {
     /// … on the rest; under `token` where one is given, else the session.
     /// It answers the next fresh ordinal. Each frame is typed against the
     /// writer's newest ack (`as_of`, wire.md §Arrangement; skep #442): the
-    /// mint's for a draft's first chunk, then the chunk before it — or, in a
+    /// mint's for a draft's first chunk, then the chunk before it — or, in an
     /// run that has acked nothing yet, the board's head read once.
     ///
     /// # Errors
@@ -631,8 +631,8 @@ impl<'b> Writer<'b> {
 
     /// Reads `image` over content ordinals of `doc`, whole.
     ///
-    /// The ordinals run `from ..`, `width` of them; it answers the V→I runs,
-    /// each with its origin. A region in more runs than one answer carries
+    /// The ordinals run `from ..`, `width` of them; it answers the V→I ispans,
+    /// each with its origin. A region in more ispans than one answer carries
     /// is read a page a frame, each counted among the reads, as one state
     /// (`skep_client`'s `paged_image`): a document written between two
     /// pages is read again from its first, and past the restart bound every
@@ -641,15 +641,15 @@ impl<'b> Writer<'b> {
     /// # Errors
     ///
     /// Returns the halt the read comes to — at a position, the board's
-    /// refusal of it among them — and one where the answer holds no runs
+    /// refusal of it among them — and one where the answer holds no ispans
     /// this tool can read.
-    pub fn image(&mut self, doc: &str, from: u64, width: u64) -> Result<Vec<Run>, Halt> {
+    pub fn image(&mut self, doc: &str, from: u64, width: u64) -> Result<Vec<Ispan>, Halt> {
         let v = paged_image(&frames::image(doc, from, width), |frame, at| self.page(frame, at))?;
         if let Some(r) = Rejection::of(&v) {
             return Err(r.refused(&v));
         }
-        let runs = v["runs"].as_array().ok_or_else(|| unexpected("image", &v))?;
-        runs.iter()
+        let ispans = v["ispans"].as_array().ok_or_else(|| unexpected("image", &v))?;
+        ispans.iter()
             .map(|r| {
                 let i_start =
                     r["i_start"].as_str().ok_or_else(|| unexpected("image", &v))?.to_string();
@@ -658,7 +658,7 @@ impl<'b> Writer<'b> {
                     .and_then(|w| w.parse().ok())
                     .ok_or_else(|| unexpected("image", &v))?;
                 let origin = origin_of(&i_start).ok_or_else(|| unexpected("image", &v))?;
-                Ok(Run { origin, i_start, width })
+                Ok(Ispan { origin, i_start, width })
             })
             .collect()
     }
@@ -666,7 +666,7 @@ impl<'b> Writer<'b> {
     /// Publishes the shot, the next member of `doc`'s chain.
     ///
     /// Its arrangement is `placed` in V-order, `draft` the staging draft
-    /// whose runs are re-inserted, `base` the member staged from with its
+    /// whose ispans are re-inserted, `base` the member staged from with its
     /// extent or none for the birth version — attested over the body the
     /// module doc states. It answers the member's address.
     ///
@@ -685,7 +685,7 @@ impl<'b> Writer<'b> {
     }
 
     /// Publishes the shot as [`Board::shot`] does, naming the stretches of
-    /// its base its runs replace.
+    /// its base its ispans replace.
     ///
     /// Each of `stretches` is `(start, width, count)`: `width` positions of
     /// the base from `start` on replaced by the next `count` entries of
@@ -712,7 +712,7 @@ impl<'b> Writer<'b> {
     ) -> Result<String, Halt> {
         let starts: Vec<Option<Address>> = placed
             .iter()
-            .map(|p| if p.bytes.is_none() { parse_address(&p.run.i_start) } else { None })
+            .map(|p| if p.bytes.is_none() { parse_address(&p.ispan.i_start) } else { None })
             .collect();
         // Where each stretch's entries end among `placed`: its piece closes
         // the segment there.
@@ -729,10 +729,10 @@ impl<'b> Writer<'b> {
                 (Some(bytes), _) => pieces
                     .extend(bytes.iter().map(|b| ShotSegmentPiece::Value(std::slice::from_ref(b)))),
                 (None, Some(start)) => {
-                    let width = NonZeroU64::new(p.run.width).ok_or_else(|| {
+                    let width = NonZeroU64::new(p.ispan.width).ok_or_else(|| {
                         Halt::face(
                             "a window of width 0",
-                            format!("the run at {} has no positions", p.run.i_start),
+                            format!("the ispan at {} has no positions", p.ispan.i_start),
                             "this is the tool's fault; nothing was written",
                         )
                     })?;
@@ -740,7 +740,7 @@ impl<'b> Writer<'b> {
                 }
                 (None, None) => {
                     return Err(Halt::face(
-                        format!("`{}` is not an address", p.run.i_start),
+                        format!("`{}` is not an address", p.ispan.i_start),
                         "a window's I-start could not be parsed",
                         "this is the tool's fault; nothing was written",
                     ))
@@ -755,14 +755,14 @@ impl<'b> Writer<'b> {
         // through — the shell's and the merge landing's: a request carrying
         // no deposit spells today's body and frame byte for byte.
         let body = entry_body_publication(entry_body_publish(pieces, shot_base), &[]);
-        let runs: Vec<Value> =
-            placed.iter().map(|p| frames::shot_run(&p.run.origin, &p.run.i_start, p.run.width)).collect();
+        let ispans: Vec<Value> =
+            placed.iter().map(|p| frames::shot_ispan(&p.ispan.origin, &p.ispan.i_start, p.ispan.width)).collect();
         let mut frame = frames::publication(&frames::PublishFrame {
             doc: Some(doc),
             draft: Some(draft),
             base,
             stretches,
-            runs: &runs,
+            ispans: &ispans,
             ..frames::PublishFrame::default()
         });
         frame["attest"] = self.attest(doc, &body)?;
@@ -781,7 +781,7 @@ impl<'b> Writer<'b> {
     /// # Errors
     ///
     /// Returns the halt `image`, the attest or the write comes to; a halt
-    /// where a run `image` answered is no content extent; one where `to` is
+    /// where an ispan `image` answered is no content extent; one where `to` is
     /// no address; and one where the write's ack names no address.
     pub fn link(
         &mut self,
@@ -790,15 +790,15 @@ impl<'b> Writer<'b> {
         to: &str,
         id: &str,
     ) -> Result<String, Halt> {
-        let runs = self.image(from.source, from.from, from.width)?;
-        let from_spans: Vec<Span> = runs
+        let ispans = self.image(from.source, from.from, from.width)?;
+        let from_spans: Vec<Span> = ispans
             .iter()
             .map(|r| extent_span(&r.i_start, r.width))
             .collect::<Option<_>>()
             .ok_or_else(|| {
                 Halt::face(
-                    "a run `image` answered is no content extent",
-                    clipped(&format!("{runs:?}")),
+                    "an ispan `image` answered is no content extent",
+                    clipped(&format!("{ispans:?}")),
                     "this is a board fault; nothing was written",
                 )
             })?;
@@ -947,9 +947,9 @@ fn tumbler(text: &str) -> Option<Tumbler> {
     Tumbler::new(comps?).ok()
 }
 
-/// Returns a stored content extent from a run as `image` answers it.
+/// Returns a stored content extent from an ispan as `image` answers it.
 ///
-/// The run is its I-start and its width in positions; the extent is the
+/// The ispan is its I-start and its width in positions; the extent is the
 /// start's own tumbler, and a width of zeros at every component but the
 /// last, which holds the count (the daemon suite's `extent_span`).
 fn extent_span(i_start: &str, width: u64) -> Option<Span> {

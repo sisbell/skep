@@ -15,7 +15,7 @@
 //! poisoned burst that lands at the restart and is kept, a burst that
 //! committed and then panicked — answered `500 internal_panic` — held and
 //! kept off the read, sent once, the signed session's own attested row kept
-//! by the resend, a refused run with its `behind` lines and `resolve`'s two
+//! by the resend, a refused burst with its `behind` lines and `resolve`'s two
 //! acts, the drop of a refused or moved line whose write landed unacked
 //! naming it in `may_have_landed` (skep #993), the drop of a handed-over
 //! line and the resend of a holding one each keeping a landing a later write
@@ -145,7 +145,7 @@ fn a_held_burst_is_resent_after_a_restart_and_kept() {
     let token = shell.sessions.get(&session2).unwrap().token.clone();
     let rows = changes_under(&shell.boards[0].board, &token, &draft, at);
     assert_eq!(rows.len(), 1, "the resent burst's row alone: {rows:?}");
-    let landed = json!([{"held": held["held"], "burst": "b-1", "at": rows[0]["at"], "addr": image["runs"][0]["i_start"]}]);
+    let landed = json!([{"held": held["held"], "burst": "b-1", "at": rows[0]["at"], "addr": image["ispans"][0]["i_start"]}]);
     assert_eq!(kept.data["landed"], landed, "the line kept, at its row's position and the I-address its word stands at: {}", kept.data);
     shell.shutdown();
     sd.shutdown();
@@ -366,8 +366,8 @@ fn a_poisoned_burst_lands_at_the_restart_and_is_kept() {
     // alone could keep it.
     assert!(rows[2]["key"].is_null() && rows[2]["op"].is_null() && rows[2]["docs"].is_null(), "the replayed commit's testimony is lost: {:?}", rows[2]);
     let image = shell.call("op", &json!({"session": session2, "frame": skep_client::board::frames::image(&draft, 2, 2)})).unwrap();
-    assert_eq!(image["runs"].as_array().map(Vec::len), Some(1), "the burst's two values one run of the draft's own I-space: {image}");
-    let landed = json!([{"held": held["held"], "at": rows[2]["at"], "addr": image["runs"][0]["i_start"]}]);
+    assert_eq!(image["ispans"].as_array().map(Vec::len), Some(1), "the burst's two values one ispan of the draft's own I-space: {image}");
+    let landed = json!([{"held": held["held"], "at": rows[2]["at"], "addr": image["ispans"][0]["i_start"]}]);
     assert_eq!(kept.data["landed"], landed, "the line kept, at the replayed row's position and the I-address its words stand at: {}", kept.data);
     shell.shutdown();
     sd.shutdown();
@@ -455,7 +455,7 @@ fn a_burst_typed_next_to_held_words_names_them_and_lands_at_them_once_the_node_r
     let acked = shell.call("op", &json!({"session": session, "frame": {"op": "insert", "doc": draft, "at": {"subspace": "1", "ordinal": "1"}, "values": ["a"], "as_of": minted["at"]}})).unwrap();
     let typed = acked["at"].as_u64().unwrap_or_else(|| panic!("the draft's `a` is acked: {acked}"));
     let image = shell.call("op", &json!({"session": session, "frame": skep_client::board::frames::image(&draft, 1, 1)})).unwrap();
-    let a = image["runs"][0]["i_start"].as_str().unwrap_or_else(|| panic!("the identity of `a`: {image}")).to_string();
+    let a = image["ispans"][0]["i_start"].as_str().unwrap_or_else(|| panic!("the identity of `a`: {image}")).to_string();
     shell.set_node_state(NodeState::Stopped);
     let insert = |ordinal: &str, values: &str, id: &str| json!({"op": "insert", "doc": draft, "at": {"subspace": "1", "ordinal": ordinal}, "values": [values], "as_of": typed, "id": id});
     let held = shell.call("op", &json!({"session": session, "frame": insert("2", "XYZ", "b-1"), "anchors": {"before": a, "after": null}})).unwrap();
@@ -644,74 +644,74 @@ fn a_signed_sessions_landed_burst_is_kept_by_the_resend() {
     sd.shutdown();
 }
 
-/// Checks that a refused run holds behind it and `resolve` acts on it.
+/// Checks that a refused burst holds behind it and `resolve` acts on it.
 ///
-/// A refused run — `out_of_bounds` (a `permanent` refusal) on a burst, two
+/// A refused burst — `out_of_bounds` (a `permanent` refusal) on a burst, two
 /// bursts behind it on the same document held `behind`, the `held` event
-/// `refused` at each, the run's state kept in front and its count counting
+/// `refused` at each, the burst's state kept in front and its count counting
 /// them (skep #974); a `send` on a holding line is `not_resolvable`, an unknown
 /// ordinal `no_such_held`; an act the row does not spell is refused
 /// `malformed_args` naming `act` — the argument checked before the line, at
-/// an ordinal of the run and at one of no line alike, the run standing whole
+/// an ordinal of the burst and at one of no line alike, the burst standing whole
 /// (the mutant that reads the act after the line answers the line's
-/// refusal); `resolve(send)` re-faces the run where the refusal recurs; the
-/// drop of the newest line behind the run, never sent, takes it alone at
-/// once (skep #983); and `resolve(drop)` drops the run and the behind line
+/// refusal); `resolve(send)` re-faces the burst where the refusal recurs; the
+/// drop of the newest line behind the burst, never sent, takes it alone at
+/// once (skep #983); and `resolve(drop)` drops the burst and the behind line
 /// left, answering `{}`: the resend committed nothing, so the shell knows the
-/// run's line, though marked `sent`, has not landed (skep #993).
+/// burst's line, though marked `sent`, has not landed (skep #993).
 #[test]
 fn a_refused_run_holds_behind_it_and_resolve_acts_on_it() {
     let dir = TempDir::new().unwrap();
     let sd = spawn(&dir.path().join("board"), true);
     let HeldGround { shell, seen, session, draft, at, .. } = held_ground(&dir, &sd);
     // A burst past the draft's head: `out_of_bounds`, a permanent refusal → a
-    // refused run (an insert at a far ordinal the draft has no room for).
+    // refused burst (an insert at a far ordinal the draft has no room for).
     let far = json!({"session": session, "frame": {"op": "insert", "doc": draft, "at": {"subspace": "1", "ordinal": "900000"}, "values": ["r"], "as_of": at}});
     let refused = shell.call("op", &far).unwrap();
-    assert_eq!(refused["resp"], "held", "a permanent refusal is a refused run: {refused}");
+    assert_eq!(refused["resp"], "held", "a permanent refusal is a refused burst: {refused}");
     let k = refused["held"].as_u64().unwrap();
     assert!(refused["cause"].as_str().unwrap().starts_with("out_of_bounds"), "{refused}");
     wait_for(&seen, |e| e.name == EventName::Held && e.data["doc"] == draft && e.data["state"] == "refused");
-    // Two more bursts on the document while the run stands → held `behind`.
+    // Two more bursts on the document while the burst stands → held `behind`.
     for v in ["s", "t"] {
         let behind = shell.call("op", &json!({"session": session, "frame": {"op": "insert", "doc": draft, "at": {"subspace": "1", "ordinal": "900001"}, "values": [v], "as_of": at}})).unwrap();
         assert_eq!(behind["cause"], "behind", "{behind}");
     }
     let in_front = wait_for(&seen, |e| e.name == EventName::Held && e.data["doc"] == draft && e.data["held"] == 3);
-    assert_eq!((in_front.data["state"].as_str(), &in_front.data["cause"]), (Some("refused"), &refused["cause"]), "the run's state stays in front: {}", in_front.data);
+    assert_eq!((in_front.data["state"].as_str(), &in_front.data["cause"]), (Some("refused"), &refused["cause"]), "the burst's state stays in front: {}", in_front.data);
     assert_eq!(shell.call("held", &json!({"session": session})).unwrap().as_array().unwrap().len(), 3);
     // A `send` on a holding line, and an unknown ordinal.
     let behind_k = shell.call("held", &json!({"session": session})).unwrap().as_array().unwrap().iter().find(|r| r["cause"] == "behind").unwrap()["held"].as_u64().unwrap();
     assert_eq!(shell.call("resolve", &json!({"session": session, "held": behind_k, "act": "send"})).unwrap_err().name(), "not_resolvable");
     assert_eq!(shell.call("resolve", &json!({"session": session, "held": 9999, "act": "drop"})).unwrap_err().name(), "no_such_held");
     // An act the row does not spell is the argument it is, refused before
-    // any line is asked; the run stands whole.
+    // any line is asked; the burst stands whole.
     for held in [k, 9999] {
         let refused = shell.call("resolve", &json!({"session": session, "held": held, "act": "dropp"})).unwrap_err().to_value();
         assert_eq!((refused["name"].as_str(), refused["what"].as_str()), (Some("malformed_args"), Some("act")), "held {held}: {refused}");
     }
     assert_eq!(shell.call("held", &json!({"session": session})).unwrap().as_array().unwrap().len(), 3, "an act of no name drops nothing");
-    // `send` re-faces the run where the refusal recurs.
+    // `send` re-faces the burst where the refusal recurs.
     let refused_count = || seen.lock().unwrap().iter().filter(|e| e.name == EventName::Held && e.data["state"] == "refused").count();
     let before_send = refused_count();
     shell.call("resolve", &json!({"session": session, "held": k, "act": "send"})).unwrap();
     let deadline = Instant::now() + Duration::from_secs(30);
     while refused_count() <= before_send {
-        assert!(Instant::now() < deadline, "the send did not re-face the refused run");
+        assert!(Instant::now() < deadline, "the send did not re-face the refused burst");
         thread::sleep(Duration::from_millis(20));
     }
-    assert_eq!(shell.call("held", &json!({"session": session})).unwrap().as_array().unwrap().len(), 3, "the refusal recurs, the run still stands");
-    // The newest line behind the run, holding and never sent, is dropped
+    assert_eq!(shell.call("held", &json!({"session": session})).unwrap().as_array().unwrap().len(), 3, "the refusal recurs, the burst still stands");
+    // The newest line behind the burst, holding and never sent, is dropped
     // alone, at once.
     let newest = shell.call("held", &json!({"session": session})).unwrap().as_array().unwrap().iter().rev().find(|r| r["cause"] == "behind").unwrap()["held"].as_u64().unwrap();
     assert_eq!(shell.call("resolve", &json!({"session": session, "held": newest, "act": "drop"})).unwrap(), json!({}));
-    assert_eq!(shell.call("held", &json!({"session": session})).unwrap().as_array().unwrap().len(), 2, "the newest line behind the run dropped alone");
-    // `drop` the run: both left go, named nowhere, since the board committed
-    // nothing of the run's resend, though its row says `sent`.
+    assert_eq!(shell.call("held", &json!({"session": session})).unwrap().as_array().unwrap().len(), 2, "the newest line behind the burst dropped alone");
+    // `drop` the burst: both left go, named nowhere, since the board committed
+    // nothing of the burst's resend, though its row says `sent`.
     let rows = shell.call("held", &json!({"session": session})).unwrap();
-    assert_eq!(rows[0]["sent"], true, "premise: the send marked the run's line `sent`: {rows}");
+    assert_eq!(rows[0]["sent"], true, "premise: the send marked the burst's line `sent`: {rows}");
     assert_eq!(shell.call("resolve", &json!({"session": session, "held": k, "act": "drop"})).unwrap(), json!({}));
-    assert!(shell.call("held", &json!({"session": session})).unwrap().as_array().unwrap().is_empty(), "the run and its behind line are dropped");
+    assert!(shell.call("held", &json!({"session": session})).unwrap().as_array().unwrap().is_empty(), "the burst and its behind line are dropped");
     shell.shutdown();
     sd.shutdown();
 }
@@ -720,7 +720,7 @@ fn a_refused_run_holds_behind_it_and_resolve_acts_on_it() {
 ///
 /// It is against the real board (§3c.4; skep #993). A write of the session's,
 /// signed and dialed past the shell's hold, lands on the draft unacked, and
-/// the same burst is held marked `sent` as a refused run, then, a second
+/// the same burst is held marked `sent` as a refused burst, then, a second
 /// write landed so, as a moved document: each `resolve(drop)` takes its line
 /// at once, writing nothing to the board, and answers
 /// `{may_have_landed: [k]}`, no line left held and the words standing on the
@@ -733,7 +733,7 @@ fn a_drop_of_a_refused_or_moved_line_that_landed_names_it() {
     let HeldGround { shell, session, draft, at, .. } = held_ground(&dir, &sd);
     let entry = shell.sessions.get(&session).unwrap();
     let (mut typed, mut text) = (at, String::from("a"));
-    for (cell, values, moved) in [("a refused run", "bc", false), ("a moved document", "de", true)] {
+    for (cell, values, moved) in [("a refused burst", "bc", false), ("a moved document", "de", true)] {
         let ordinal = (text.len() + 1).to_string();
         let frame = json!({"op": "insert", "doc": draft, "at": {"subspace": "1", "ordinal": ordinal}, "values": [values], "as_of": typed});
         let attested = entry.attest(&shell.store, &frame, || entry.signing_term()).unwrap();
@@ -874,7 +874,7 @@ fn a_resend_keeps_a_landing_whose_words_a_later_write_deleted() {
     let k = held["held"].as_u64().unwrap();
     shell.holds.probe(&board);
     let kept = wait_for(&seen, |e| e.name == EventName::Held && e.data["doc"] == draft && e.data["state"] == "kept");
-    assert_eq!(kept.data["landed"], json!([{"held": k, "at": landed_at, "addr": image["runs"][0]["i_start"]}]), "the line kept at the landing's position: {}", kept.data);
+    assert_eq!(kept.data["landed"], json!([{"held": k, "at": landed_at, "addr": image["ispans"][0]["i_start"]}]), "the line kept at the landing's position: {}", kept.data);
     assert!(shell.call("held", &json!({"session": session})).unwrap().as_array().unwrap().is_empty(), "no line stands");
     let read = shell.call("op", &json!({"session": session, "frame": skep_client::board::frames::retrieve_v(&draft, 1, 3)})).unwrap();
     assert_eq!(text_of(&read), "a", "the delete stands, the words landed once: {read}");
@@ -936,7 +936,7 @@ fn the_close_persists_the_held_line_and_the_relaunch_lists_it() {
 /// It is read off the board's own `image` as a page reads it.
 fn identity_of_a(ground: &HeldGround) -> String {
     let image = ground.shell.call("op", &json!({"session": ground.session, "frame": skep_client::board::frames::image(&ground.draft, 1, 1)})).unwrap();
-    image["runs"][0]["i_start"].as_str().unwrap_or_else(|| panic!("the identity of `a`: {image}")).to_string()
+    image["ispans"][0]["i_start"].as_str().unwrap_or_else(|| panic!("the identity of `a`: {image}")).to_string()
 }
 
 /// Returns the draft's text, read under a session opened for the reading.
@@ -1047,7 +1047,7 @@ fn a_close_sends_every_frame_whatever_the_one_before_it_answered() {
     let other = minted["addr"].as_str().unwrap().to_string();
     let second = json!({"subspace": "1", "ordinal": "2"});
     let frames = json!([
-        {"frame": {"op": "publish", "doc": draft, "draft": draft, "runs": []}},
+        {"frame": {"op": "publish", "doc": draft, "draft": draft, "ispans": []}},
         {"frame": {"op": "insert", "doc": draft, "at": second, "values": ["w"], "as_of": at}, "anchors": 7},
         {"frame": {"op": "insert", "doc": draft, "at": second, "values": ["x"], "as_of": at}},
         {"frame": {"op": "insert", "doc": other, "at": {"subspace": "1", "ordinal": "1"}, "values": ["y"], "as_of": minted["at"]}},
@@ -1490,7 +1490,7 @@ fn the_probe_keeps_its_cadence_while_the_board_keeps_committing() {
 /// Checks that a stale burst is held moved and nothing of it lands.
 ///
 /// It is skep #442's hold. The board's `arrangement_moved` — a `permanent`
-/// refusal — holds the burst as a moved document, never a refused run whose
+/// refusal — holds the burst as a moved document, never a refused burst whose
 /// resend meets the same refusal. Another write lands on the draft after the
 /// ground's insert; a burst typed against the ground's state, sent without
 /// anchors as an agent's is, is refused, answered `held` with cause `moved`,
@@ -1502,7 +1502,7 @@ fn the_probe_keeps_its_cadence_while_the_board_keeps_committing() {
 /// draft reads what the other write left, and no row stands above that write.
 /// The same text typed against the current state lands once the moved line is
 /// discarded (the mutant that lands the stale burst writes the text a position
-/// off; the one that holds it a refused run faces an act that can never
+/// off; the one that holds it a refused burst faces an act that can never
 /// succeed; the one that names no hand draws the moved face with none, and the
 /// one that lists none shows every later window the document moved by no one).
 #[test]
@@ -1522,7 +1522,7 @@ fn a_burst_typed_against_an_older_state_is_held_moved_and_nothing_lands() {
     let faced = wait_for(&seen, |e| e.name == EventName::Held && e.data["doc"] == draft && e.data["state"] == "moved");
     let SessionKind::Signed { fingerprint, .. } = shell.sessions.get(&session).unwrap().facts.kind.clone() else { panic!("a signed session holds a key") };
     assert_eq!(faced.data["hands"], json!([{"key": "own", "fingerprint": fingerprint.to_hex()}]), "the hand of the second insert, this store's own: {}", faced.data);
-    assert!(!seen.lock().unwrap().iter().any(|e| e.name == EventName::Held && e.data["state"] == "refused"), "never a refused run");
+    assert!(!seen.lock().unwrap().iter().any(|e| e.name == EventName::Held && e.data["state"] == "refused"), "never a refused burst");
     let rows = shell.call("held", &json!({"session": session})).unwrap();
     assert_eq!(rows.as_array().unwrap().len(), 1, "{rows}");
     assert_eq!(rows[0]["cause"], "moved", "{rows}");
@@ -1618,7 +1618,7 @@ fn a_stale_burst_carrying_its_anchors_is_shifted_through_another_writers_change_
     let sd = spawn(&dir.path().join("board"), true);
     let HeldGround { shell, seen, session, draft, at, .. } = held_ground(&dir, &sd);
     let image = shell.call("op", &json!({"session": session, "frame": skep_client::board::frames::image(&draft, 1, 1)})).unwrap();
-    let a = image["runs"][0]["i_start"].as_str().unwrap_or_else(|| panic!("the identity of `a`: {image}")).to_string();
+    let a = image["ispans"][0]["i_start"].as_str().unwrap_or_else(|| panic!("the identity of `a`: {image}")).to_string();
     let moved = shell.call("op", &json!({"session": session, "frame": {"op": "insert", "doc": draft, "at": {"subspace": "1", "ordinal": "1"}, "values": ["b"], "as_of": at}})).unwrap();
     let current = moved["at"].as_u64().unwrap_or_else(|| panic!("the other write is acked: {moved}"));
     let stale = json!({"op": "insert", "doc": draft, "at": {"subspace": "1", "ordinal": "2"}, "values": ["x"], "as_of": at});
@@ -1640,7 +1640,7 @@ fn a_stale_burst_carrying_its_anchors_is_shifted_through_another_writers_change_
 ///
 /// It lands once, and one whose span another writer refilled is held moved
 /// (skep #751). Each draft reads `abcd`, its anchors and its span read off the
-/// board's own `image` as a page reads them: `a` and `d`, and the run of `b`
+/// board's own `image` as a page reads them: `a` and `d`, and the ispan of `b`
 /// and `c`. Another write puts `X` before the text; a delete of `b` and `c`
 /// typed against the older state is refused `arrangement_moved` at its first
 /// dial, shifted within the call — the run of `b` and `c` standing between `a`
@@ -1672,7 +1672,7 @@ fn a_stale_delete_or_rearrange_is_shifted_by_its_spans_own_units_and_lands_once(
         let minted = op(json!({"op": "create_new_document", "account": "1.0.1"}), None);
         let draft = minted["addr"].as_str().unwrap().to_string();
         let written = at(&op(json!({"op": "insert", "doc": draft, "at": {"subspace": "1", "ordinal": "1"}, "values": ["abcd"], "as_of": minted["at"]}), None));
-        let image = |from: u64, width: u64| op(skep_client::board::frames::image(&draft, from, width), None)["runs"].clone();
+        let image = |from: u64, width: u64| op(skep_client::board::frames::image(&draft, from, width), None)["ispans"].clone();
         let unit = |v: u64| image(v, 1)[0]["i_start"].as_str().unwrap_or_else(|| panic!("the identity of position {v}")).to_string();
         let span: Vec<Value> = image(2, 2).as_array().unwrap().iter().map(|run| json!({"start": run["i_start"], "width": run["width"]})).collect();
         let anchors = json!({"before": unit(1), "after": unit(4), "span": span});
@@ -1704,7 +1704,7 @@ fn a_stale_delete_or_rearrange_is_shifted_by_its_spans_own_units_and_lands_once(
     sd.shutdown();
 }
 
-/// Checks that the shift reads a run placed twice at each place (skep #753).
+/// Checks that the shift reads an ispan placed twice at each place (skep #753).
 ///
 /// A second draft reads `z`, the unit another writer copies — one `copy`,
 /// its specs naming that unit twice — so the document arranges one
@@ -1713,12 +1713,12 @@ fn a_stale_delete_or_rearrange_is_shifted_by_its_spans_own_units_and_lands_once(
 /// its anchors, is typed against that state; the other writer copies `z`
 /// twice at the front, `zzabcd`; the stale insert is shifted within the call
 /// by both units and lands once, the draft reading `zzabcxd` (the mutant
-/// that images the doubled run once finds `c` a position early and lands
+/// that images the doubled ispan once finds `c` a position early and lands
 /// `zzabxcd`). A draft reads `zabcd`, its one `z` copied in before the
 /// anchors are read — `a` and `d`, with the run of `b` and `c`; the other
 /// writer copies `z` again between `b` and `c`, `zabzcd`; a delete of `b`
 /// and `c` typed against the older state is held moved and nothing of it
-/// lands (the mutant that images the doubled run once counts the span
+/// lands (the mutant that images the doubled ispan once counts the span
 /// whole, `b` and `c` again, and deletes `b` and the other writer's `z`).
 #[test]
 fn a_stale_burst_is_shifted_through_a_run_the_document_places_twice() {
@@ -1744,7 +1744,7 @@ fn a_stale_burst_is_shifted_through_a_run_the_document_places_twice() {
     };
     // The anchors a page sends, read off the board's own image: the unit at
     // position `v` of `draft`, and the span of `width` units from `from`.
-    let image = |draft: &str, from: u64, width: u64| op(skep_client::board::frames::image(draft, from, width), None)["runs"].clone();
+    let image = |draft: &str, from: u64, width: u64| op(skep_client::board::frames::image(draft, from, width), None)["ispans"].clone();
     let unit = |draft: &str, v: u64| image(draft, v, 1)[0]["i_start"].as_str().unwrap_or_else(|| panic!("the identity of position {v}")).to_string();
     let span = |draft: &str, from: u64, width: u64| -> Vec<Value> { image(draft, from, width).as_array().unwrap().iter().map(|run| json!({"start": run["i_start"], "width": run["width"]})).collect() };
     // The other writer's copy of `z` into `draft` at `v`, `times` over in one

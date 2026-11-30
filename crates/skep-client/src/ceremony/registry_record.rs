@@ -224,7 +224,7 @@ pub fn endpoint_history(board: &Board, token: Option<&Token>, home: &str) -> Res
         if image.is_none() {
             image = Some(imaged(board, token, &frames::image(home, 1, extent), during)?);
         }
-        let runs = image.as_ref().and_then(|image| answers::i_runs(image, extent));
+        let runs = image.as_ref().and_then(|image| answers::image_ispans(image, extent));
         let Some(ordinal) = runs.and_then(|runs| answers::ordinal_of(&runs, &from.start)) else { continue };
         let v = answered(board, token, &frames::retrieve_v(home, ordinal, 1), during)?;
         let Some(bytes) = answers::first_atom(&v) else { continue };
@@ -871,7 +871,7 @@ fn drained(board: &Board, token: Option<&Token>, page: impl Fn(Option<&str>) -> 
 pub struct Atoms<'b> {
     board: &'b Board,
     token: Option<&'b Token>,
-    maps: Vec<(String, u64, Vec<answers::IRun>)>,
+    maps: Vec<(String, u64, Vec<answers::ImageIspan>)>,
 }
 
 impl<'b> Atoms<'b> {
@@ -893,7 +893,7 @@ impl<'b> Atoms<'b> {
     /// [`Board::op`]'s errors.
     pub fn read(&mut self, home: &str, atom: &str) -> Result<Option<Vec<u8>>, Halt> {
         let during = "reading a record";
-        let held = |maps: &[(String, u64, Vec<answers::IRun>)]| maps.iter().find(|(h, ..)| h == home).and_then(|(_, _, runs)| answers::ordinal_of(runs, atom));
+        let held = |maps: &[(String, u64, Vec<answers::ImageIspan>)]| maps.iter().find(|(h, ..)| h == home).and_then(|(_, _, runs)| answers::ordinal_of(runs, atom));
         let ordinal = match held(&self.maps) {
             Some(ordinal) => ordinal,
             None => {
@@ -906,7 +906,7 @@ impl<'b> Atoms<'b> {
                     return Ok(None);
                 }
                 let image = imaged(self.board, self.token, &frames::image(home, 1, extent), during)?;
-                let Some(runs) = answers::i_runs(&image, extent) else { return Ok(None) };
+                let Some(runs) = answers::image_ispans(&image, extent) else { return Ok(None) };
                 self.maps.retain(|(h, ..)| h != home);
                 self.maps.push((home.to_string(), extent, runs));
                 let Some(ordinal) = held(&self.maps) else { return Ok(None) };
@@ -987,7 +987,7 @@ fn answered(board: &Board, token: Option<&Token>, frame: &Value, during: &str) -
 ///
 /// It is [`answered`] for a home in more runs than one answer carries: the
 /// pages read in order as one state ([`answers::whole_image_read`]), the
-/// document a `runs` answer holding every run.
+/// document an `ispans` answer holding every ispan.
 ///
 /// # Errors
 ///
@@ -1122,7 +1122,7 @@ mod tests {
                     ("read_link", a, _) if a == link(2) => fake::json(200, stored(2, frames::T_GRANT)),
                     ("read_link", a, _) if a == link(3) => fake::json(200, stored(3, &ty)),
                     ("read_link", a, _) if a == link(4) => fake::json(200, stored(4, &ty)),
-                    ("image", ..) => fake::json(200, json!({"as_of": 9, "resp": "runs", "runs": [{"i_start": format!("{HOME}.0.1.1"), "width": extent.to_string()}]})),
+                    ("image", ..) => fake::json(200, json!({"as_of": 9, "resp": "ispans", "ispans": [{"i_start": format!("{HOME}.0.1.1"), "width": extent.to_string()}]})),
                     ("retrieve_v", _, "1.1") => atom(r#"{"type":"endpoint","origins":["https://a.example"]}"#),
                     ("retrieve_v", _, "1.3") => atom(&format!(r#"{{"type":"endpoint","origins":["https://b.example","https://c.example"],"replaces":"{}"}}"#, link(1))),
                     ("retrieve_v", _, "1.4") => atom(r#"{"type": "endpoint", "origins": ["https://spaced.example"]}"#),
@@ -1151,7 +1151,7 @@ mod tests {
     #[test]
     fn a_long_homes_records_are_read_through_its_whole_image() {
         let home = std::sync::Arc::new(answers::paging::Paged::of(HOME, 5_000));
-        let atom = home.runs[4_499].0.clone();
+        let atom = home.ispans[4_499].0.clone();
         let link = format!("{HOME}.0.2.1");
         let record = r#"{"type":"endpoint","origins":["https://a.example"]}"#;
         let board = {

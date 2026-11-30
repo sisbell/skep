@@ -3,7 +3,7 @@
 //! the lazy resolution.
 
 use skep_address::{subtree_of, Address, Span, SpanSet};
-use skep_arrangement::{seat_link, Deposit, HasM5, Run, Shot, ShotStretch, VSpec};
+use skep_arrangement::{seat_link, Deposit, HasM5, Ispan, Shot, ShotStretch, VSpec};
 use skep_namespace::PrincipalId;
 
 use crate::common::*;
@@ -82,10 +82,10 @@ fn mixed_length_transclusion_flows_through_the_level_class_discipline() {
         let s = k.snapshot();
         let m5 = s.world().m5();
         assert_eq!(m5.content_count(&doc2()), n(4));
-        let runs: Vec<Run> = m5.content_runs(&doc2()).map(|run| run.to_run()).collect();
-        assert_eq!(runs.len(), 2); // cross-length runs never coalesce
-        assert_eq!(runs[0].i_start(), &pca(1));
-        assert_eq!(runs[1].i_start(), &vca(1));
+        let ispans: Vec<Ispan> = m5.content_ispans(&doc2()).map(|ispan| ispan.to_ispan()).collect();
+        assert_eq!(ispans.len(), 2); // cross-length ispans never coalesce
+        assert_eq!(ispans[0].i_start(), &pca(1));
+        assert_eq!(ispans[1].i_start(), &vca(1));
         // The resolution's lift is the RAW mixed-length cover.
         let cov: SpanSet = m5
             .iter_resolve(&doc2(), &vspan(1, 1, 4))
@@ -127,8 +127,8 @@ fn reads_fold_an_absent_document_to_empty_results() {
     let m5 = s.world().m5();
     assert!(m5.resolve(&doc2(), &vspan(1, 1, 1)).is_empty());
     assert_eq!(m5.point(&doc2(), &vp(1, 1)), None);
-    assert_eq!(m5.content_runs(&doc2()).len(), 0);
-    assert_eq!(m5.link_runs(&doc2()).len(), 0);
+    assert_eq!(m5.content_ispans(&doc2()).len(), 0);
+    assert_eq!(m5.link_ispans(&doc2()).len(), 0);
     assert_eq!(m5.content_count(&doc2()), n(0));
     assert_eq!(m5.link_count(&doc2()), n(0));
     assert!(m5.deletions(&doc2()).is_empty());
@@ -152,11 +152,11 @@ fn reads_fold_an_absent_document_to_empty_results() {
 #[test]
 fn the_lazy_resolution_yields_what_resolve_collects_and_a_prefix_when_stopped() {
     // §2: a consumer with a budget of its own — M6's COMPARE blocks and
-    // FINDDOCSCONTAINING coverage, M7's and M10's slot spans — pulls runs
+    // FINDDOCSCONTAINING coverage, M7's and M10's slot spans — pulls ispans
     // one at a time and stops at that budget: what it pulls is `resolve`'s
-    // answer, run for run, and what it holds on stopping is a prefix of it.
+    // answer, ispan for ispan, and what it holds on stopping is a prefix of it.
     // Asked from a foreign crate, which is where those budgets live, over
-    // both subspaces, a clamped opening, one run's interior, the seam of a
+    // both subspaces, a clamped opening, one ispan's interior, the seam of a
     // self-transclusion and the empty resolution past the arranged end.
     let k = mem_kernel();
     let vs = insert_abc(&k);
@@ -170,11 +170,11 @@ fn the_lazy_resolution_yields_what_resolve_collects_and_a_prefix_when_stopped() 
         }],
         now(&k),
     )
-    .expect("self-copy commits"); // [ca1..3][ca1..3]: two runs
+    .expect("self-copy commits"); // [ca1..3][ca1..3]: two ispans
     seat_link(&k, &doc1(), &a(&[1, 0, 1, 0, 1, 0, 2, 1])).expect("seat commits");
     let s = k.snapshot();
     let m5 = s.world().m5();
-    assert_eq!(m5.content_run_count(&doc1()), 2, "the premise: a seam to resolve across");
+    assert_eq!(m5.content_ispan_count(&doc1()), 2, "the premise: a seam to resolve across");
     for span in [
         vspan(1, 1, 6),
         vspan(1, 2, 4),
@@ -204,24 +204,24 @@ fn the_lazy_resolution_yields_what_resolve_collects_and_a_prefix_when_stopped() 
 fn a_shots_member_stores_no_span_and_the_provenance_reads_answer_off_its_arrangement() {
     // A member a shot minted keeps no span in R: what it ever contained is
     // what it arranges, since nothing takes a position out of it. So it is
-    // a candidate of every coverage its arrangement touches — by a run the
-    // shot placed, by a run it kept from its base, and by the deposit it
+    // a candidate of every coverage its arrangement touches — by an ispan the
+    // shot placed, by an ispan it kept from its base, and by the deposit it
     // took as the head — exactly where the spans its placements once
     // recorded made it one; it answers nothing deleted; and the count of
-    // what the reads walk for it is its own run count.
+    // what the reads walk for it is its own ispan count.
     let k = mem_kernel();
     let vs = deposit_abc(&k); // pdoc: a b c at pca(1..3), memberless
     vs.insert(P1, &doc2(), vp(1, 1), vec![val(b"w"), val(b"x")], Deposit::Undeclared, now(&k))
         .expect("doc2 holds w x");
     let doc2_ca = |ordinal: u32| a(&[1, 0, 1, 0, nth_doc(2), 0, 1, ordinal]);
     let readable = readable_by(PrincipalId(1));
-    // The birth: the edition's own a, c — two runs, b left out.
+    // The birth: the edition's own a, c — two ispans, b left out.
     let birth = Shot {
         base: None,
         draft: None,
         also: vec![],
         keep_base: false,
-        runs: vec![shot_run(&pdoc(), &pca(1), 1), shot_run(&pdoc(), &pca(3), 1)],
+        ispans: vec![shot_ispan(&pdoc(), &pca(1), 1), shot_ispan(&pdoc(), &pca(3), 1)],
         stretches: Vec::new(),
     };
     let (first, _) = vs.publish(P1, &pdoc(), &birth, &readable).expect("the birth shot");
@@ -231,7 +231,7 @@ fn a_shots_member_stores_no_span_and_the_provenance_reads_answer_off_its_arrange
         draft: None,
         also: vec![],
         keep_base: false,
-        runs: vec![shot_run(&doc2(), &doc2_ca(1), 1)],
+        ispans: vec![shot_ispan(&doc2(), &doc2_ca(1), 1)],
         stretches: vec![ShotStretch { start: n(2), width: n(0), count: 1 }],
     };
     let (second, _) = vs.publish(P1, &pdoc(), &second_shot, &readable).expect("the stretch shot");
@@ -239,19 +239,19 @@ fn a_shots_member_stores_no_span_and_the_provenance_reads_answer_off_its_arrange
     vs.insert(P1, &pdoc(), vp(1, 4), vec![val(b"z")], declared(), now(&k)).expect("a deposit into the head");
     let s = k.snapshot();
     let m5 = s.world().m5();
-    assert_eq!(content_runs_of(&s, &second), vec![
-        Run::new(pca(1), n(1)).expect("a run"),
-        Run::new(doc2_ca(1), n(1)).expect("a run"),
-        Run::new(pca(3), n(2)).expect("a run"),
+    assert_eq!(content_ispans_of(&s, &second), vec![
+        Ispan::new(pca(1), n(1)).expect("an ispan"),
+        Ispan::new(doc2_ca(1), n(1)).expect("an ispan"),
+        Ispan::new(pca(3), n(2)).expect("an ispan"),
     ]);
-    let covering = |addr: &Address| SpanSet::singleton(Run::new(addr.clone(), n(1)).expect("a run").iextent());
-    // A run both members hold, kept from the base by the second.
+    let covering = |addr: &Address| SpanSet::singleton(Ispan::new(addr.clone(), n(1)).expect("an ispan").iextent());
+    // An ispan both members hold, kept from the base by the second.
     assert_eq!(m5.docs_ever_containing(&covering(&pca(1))), vec![pdoc(), first.clone(), second.clone()]);
     // The window the stretch shot placed: doc2, whose own it is, and the
     // member that windows it — never the base.
     assert_eq!(m5.docs_ever_containing(&covering(&doc2_ca(1))), vec![doc2(), second.clone()]);
     // The deposit the head took, held by the head alone — and the edition's
-    // b, which no member ever arranged: adjacent to a run each holds, so
+    // b, which no member ever arranged: adjacent to an ispan each holds, so
     // each is a candidate of the coarse test, and none arranges it.
     assert_eq!(m5.docs_ever_containing(&covering(&pca(4))), vec![pdoc(), first.clone(), second.clone()]);
     assert!(m5.arranges_any(&second, &covering(&pca(4))) && !m5.arranges_any(&first, &covering(&pca(4))));
@@ -259,10 +259,10 @@ fn a_shots_member_stores_no_span_and_the_provenance_reads_answer_off_its_arrange
     for member in [&first, &second] {
         assert!(m5.deletions(member).is_empty(), "a member loses no position, so nothing of it is deleted");
     }
-    assert_eq!(m5.recorded_span_count(&first), 2, "the birth's two runs, read off its arrangement");
+    assert_eq!(m5.recorded_span_count(&first), 2, "the birth's two ispans, read off its arrangement");
     assert_eq!(
         m5.recorded_span_count(&second),
-        m5.content_run_count(&second) + 1,
+        m5.content_ispan_count(&second) + 1,
         "the head's arrangement, and the one span its deposit appended"
     );
 }

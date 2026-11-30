@@ -11,7 +11,7 @@
 //! the board ANSWERS, the shell holding no number for those, an origin
 //! past one delivery, an `image` that maps more than its extent — and, the
 //! positive control beside them, a shot's body composed from the values it
-//! copies in, run for run, as the signer's own builder spells it. And THE
+//! copies in, ispan for ispan, as the signer's own builder spells it. And THE
 //! COMPOSER's CONTRACT: a death signal at one of its reads the session's
 //! end, and a board's refusal of one its verdict verbatim, never the
 //! composer's own refusal; a frame past its precondition stopped loudly.
@@ -54,7 +54,7 @@ fn the_trunk_is_the_document_field_cut_to_its_first_component() {
 /// a V-spec's span reads as `(from, width)`; an I-address splits at its last
 /// component; the eleven kinds are the checked set, each named by its own
 /// spelling, a frame of them wanting the shell's attest where none rides it;
-/// and a run `image` answers is a content extent, its width zeros but at its
+/// and an ispan `image` answers is a content extent, its width zeros but at its
 /// last component.
 #[test]
 fn the_composer_reads_a_frame_as_the_wire_spells_it() {
@@ -79,7 +79,7 @@ fn the_composer_reads_a_frame_as_the_wire_spells_it() {
 /// AN I-RANGE is made where its reach is spellable and nowhere else: three
 /// positions from `prefix.1` walk 1, 2, 3, and a range whose reach passes
 /// `u64::MAX` is none — the one bound every walk of its positions stands on,
-/// whether the range came from an `image` run or a shot's copied run.
+/// whether the range came from an `image` ispan or a shot's copied ispan.
 #[test]
 fn an_i_range_is_made_where_its_reach_is_spellable() {
     let range = IRange::new("1.0.1.0.64.0.1", 1, 3).expect("a spellable range");
@@ -87,7 +87,7 @@ fn an_i_range_is_made_where_its_reach_is_spellable() {
     assert_eq!(IRange::new("1.0.1.0.64.0.1", u64::MAX - 2, 2).map(IRange::width), Some(2), "a reach at u64::MAX is spellable");
     assert!(IRange::new("1.0.1.0.64.0.1", u64::MAX, 1).is_none(), "a reach past it is none");
     let image = json!({"i_start": "1.0.1.0.64.0.1.18446744073709551615", "width": "1"});
-    assert!(image_run(&image, "1.0.1.0.64").unwrap_err().to_string().contains("is no I-extent"), "an `image` run whose reach passes it is refused");
+    assert!(image_ispan(&image, "1.0.1.0.64").unwrap_err().to_string().contains("is no I-extent"), "an `image` ispan whose reach passes it is refused");
 }
 
 /// THE BOARD's BUDGETS the board exports are the shell's: the frame cap the
@@ -151,9 +151,9 @@ struct Fake {
     origins: HashMap<&'static str, Stored>,
     extents: HashMap<&'static str, u64>,
     images: HashMap<&'static str, Value>,
-    /// Documents of this many one-position runs — position `k` at
+    /// Documents of this many one-position ispans — position `k` at
     /// `<doc>.0.1.<2k>`, none I-adjacent to the next — whose `image` the
-    /// fake answers as the board pages one: the runs that fit under
+    /// fake answers as the board pages one: the ispans that fit under
     /// `image_page` with the go-on, and the rest to its continuation.
     paged: HashMap<&'static str, u64>,
     /// The links a retraction tuple stands for: `find_links_ftt` over the
@@ -232,16 +232,16 @@ impl Dialer for Fake {
                     let (from, until) = (from as u64, (from as u64 + width as u64).min(count + 1));
                     assert!(frame["cur"].is_null() || frame["cur"]["at"] == from.to_string(), "a continuation begins where its go-on says: {frame}");
                     let page = (until - from).min(MAX_SLOT_SPANS as u64);
-                    let runs: Vec<Value> = (from..from + page).map(|k| json!({"i_start": format!("{doc}.0.1.{}", 2 * k), "width": "1"})).collect();
+                    let ispans: Vec<Value> = (from..from + page).map(|k| json!({"i_start": format!("{doc}.0.1.{}", 2 * k), "width": "1"})).collect();
                     return Ok(if from + page < until {
-                        ok(json!({"resp": "image_page", "as_of": 1, "ispans": runs, "next": {"at": (from + page).to_string(), "surface": doc, "arranged_at": null}}))
+                        ok(json!({"resp": "image_page", "as_of": 1, "ispans": ispans, "next": {"at": (from + page).to_string(), "surface": doc, "arranged_at": null}}))
                     } else {
-                        ok(json!({"resp": "runs", "as_of": 1, "runs": runs}))
+                        ok(json!({"resp": "ispans", "as_of": 1, "ispans": ispans}))
                     });
                 }
                 match (self.images.get(doc), self.origins.get(doc)) {
-                    (Some(runs), _) => ok(json!({"resp": "image", "runs": runs})),
-                    (None, Some(stored)) => ok(json!({"resp": "image", "runs": [{"i_start": format!("{}.{}", stored.prefix, stored.first + from as u64 - 1), "width": width.to_string()}]})),
+                    (Some(ispans), _) => ok(json!({"resp": "image", "ispans": ispans})),
+                    (None, Some(stored)) => ok(json!({"resp": "image", "ispans": [{"i_start": format!("{}.{}", stored.prefix, stored.first + from as u64 - 1), "width": width.to_string()}]})),
                     _ => unknown(),
                 }
             }
@@ -304,8 +304,8 @@ impl Ground {
     }
 }
 
-/// `n` runs of an `image` answer, each one position wide.
-fn image_runs(n: usize) -> Value {
+/// `n` ispans of an `image` answer, each one position wide.
+fn image_ispans(n: usize) -> Value {
     Value::Array((1..=n).map(|k| json!({"i_start": format!("1.0.1.0.1.0.1.{k}"), "width": "1"})).collect())
 }
 
@@ -324,8 +324,8 @@ fn vspec(source: &str) -> Value {
 #[test]
 fn a_slot_is_held_to_the_wire_list_and_its_span_budget() {
     let mut fake = Fake::default();
-    fake.images.insert("1.0.1.0.70", image_runs(MAX_SLOT_SPANS + 1));
-    fake.images.insert("1.0.1.0.71", image_runs(MAX_SLOT_SPANS));
+    fake.images.insert("1.0.1.0.70", image_ispans(MAX_SLOT_SPANS + 1));
+    fake.images.insert("1.0.1.0.71", image_ispans(MAX_SLOT_SPANS));
     let g = Ground::over(fake);
     let c = g.composer();
     let past = Value::Array(vec![vspec("1.0.1.0.71"); MAX_WIRE_LIST + 1]);
@@ -338,10 +338,10 @@ fn a_slot_is_held_to_the_wire_list_and_its_span_budget() {
     assert!(refused.to_string().contains("spans"), "{refused}");
     assert_eq!(g.fake.dialed(), ["image"], "refused at the first read past the budget");
     assert_eq!(c.slot(&json!([vspec("1.0.1.0.71")]), "from").unwrap().len(), MAX_SLOT_SPANS);
-    let ispans = |n: usize| json!({"spans": vec![json!({"start": "1.0.1.0.64.0.1.1", "width": "1"}); n]});
+    let iextents = |n: usize| json!({"spans": vec![json!({"start": "1.0.1.0.64.0.1.1", "width": "1"}); n]});
     g.fake.dialed.lock().unwrap().clear();
-    assert!(c.slot(&ispans(MAX_WIRE_LIST + 1), "to").is_err());
-    assert_eq!(c.slot(&ispans(MAX_WIRE_LIST), "to").unwrap().len(), MAX_WIRE_LIST, "an I-span list at the wire's is composed");
+    assert!(c.slot(&iextents(MAX_WIRE_LIST + 1), "to").is_err());
+    assert_eq!(c.slot(&iextents(MAX_WIRE_LIST), "to").unwrap().len(), MAX_WIRE_LIST, "an I-span list at the wire's is composed");
     assert!(g.fake.dialed().is_empty(), "an I-span slot reads nothing: {:?}", g.fake.dialed());
 }
 
@@ -383,30 +383,30 @@ fn a_link_slot_in_the_i_span_form_is_signed_as_stored() {
     assert!(g.fake.dialed().is_empty(), "the form reads nothing: {:?}", g.fake.dialed());
 }
 
-/// A run copied in from `origin` at `i_start`, `width` wide.
-fn run(origin: &str, i_start: &str, width: u64) -> Value {
+/// An ispan copied in from `origin` at `i_start`, `width` wide.
+fn ispan(origin: &str, i_start: &str, width: u64) -> Value {
     json!({"origin": origin, "i_start": i_start, "width": width.to_string()})
 }
 
-/// A SHOT is held to its ARITHMETIC before any read: runs past what one
+/// A SHOT is held to its ARITHMETIC before any read: ispans past what one
 /// frame may place — the store's number, which the composer's copy equals —
 /// a stretch list past the wire's list, one whose counts do not take the
-/// runs, an empty one and one that is no list of naturals, the copied
+/// ispans, an empty one and one that is no list of naturals, the copied
 /// positions past what a body under the budget can carry, and a count past
-/// `be64` (a window of width 2^64 − 1 and a run after it — a panic in the
+/// `be64` (a window of width 2^64 − 1 and an ispan after it — a panic in the
 /// signer's own builder) are each refused with nothing read, the board's
-/// price among the reads not made; runs past the wire's list and inside the
+/// price among the reads not made; ispans past the wire's list and inside the
 /// frame's cap are composed on; and a shot that copies in none of its
 /// draft's words asks no price at all.
 #[test]
 fn a_shot_is_held_to_its_arithmetic_before_any_read() {
-    assert_eq!((MAX_WIRE_RUNS, MAX_WIRE_LIST), (skep_arrangement::MAX_PLACED_RUNS, 4096), "the runs' cap is the store's number for what one request places");
+    assert_eq!((MAX_WIRE_ISPANS, MAX_WIRE_LIST), (skep_arrangement::MAX_PLACED_ISPANS, 4096), "the ispans' cap is the store's number for what one request places");
     let g = Ground::over(Fake::default());
     let c = g.composer();
-    let shot = |runs: Vec<Value>| json!({"op": "publish", "doc": "1.0.1.0.1", "draft": "1.0.1.0.64", "runs": runs});
-    let draft_run = |width: u64| run("1.0.1.0.64", "1.0.1.0.64.0.1.1", width);
+    let shot = |ispans: Vec<Value>| json!({"op": "publish", "doc": "1.0.1.0.1", "draft": "1.0.1.0.64", "ispans": ispans});
+    let draft_ispan = |width: u64| ispan("1.0.1.0.64", "1.0.1.0.64.0.1.1", width);
     let stretched = |stretches: Value| {
-        let mut frame = shot(vec![draft_run(1), draft_run(1)]);
+        let mut frame = shot(vec![draft_ispan(1), draft_ispan(1)]);
         frame["base"] = json!("1.0.1.0.1.1");
         frame["base_extent"] = json!("5");
         frame["stretches"] = stretches;
@@ -414,16 +414,16 @@ fn a_shot_is_held_to_its_arithmetic_before_any_read() {
     };
     let stretch = |start: u64, width: u64, count: u64| json!({"start": start.to_string(), "width": width.to_string(), "count": count.to_string()});
     let cells = [
-        ("runs past what one frame may place", shot(vec![draft_run(1); MAX_WIRE_RUNS + 1]), "one frame may place"),
+        ("runs past what one frame may place", shot(vec![draft_ispan(1); MAX_WIRE_ISPANS + 1]), "one frame may place"),
         ("stretches past the wire's list", stretched(Value::Array(vec![stretch(1, 0, 0); MAX_WIRE_LIST + 1])), "elements"),
-        ("stretches whose counts fall short of the runs", stretched(json!([stretch(2, 1, 1)])), "do not take its runs"),
-        ("stretches whose counts pass the runs", stretched(json!([stretch(2, 1, 1), stretch(4, 0, 2)])), "do not take its runs"),
-        ("an empty stretch list", stretched(json!([])), "do not take its runs"),
+        ("stretches whose counts fall short of the ispans", stretched(json!([stretch(2, 1, 1)])), "do not take its ispans"),
+        ("stretches whose counts pass the ispans", stretched(json!([stretch(2, 1, 1), stretch(4, 0, 2)])), "do not take its ispans"),
+        ("an empty stretch list", stretched(json!([])), "do not take its ispans"),
         ("a stretch that is no three naturals", stretched(json!([{"start": "2", "width": "1"}])), "is no natural"),
         ("stretches that are no list", stretched(json!("2")), "is no list"),
-        ("the copied positions past a body", shot(vec![run("1.0.1.0.1.1", "1.0.1.0.1.1.0.1.1", MAX_COPIED_POSITIONS + 1)]), "copies in"),
-        ("the draft's positions past a body", shot(vec![draft_run(MAX_COPIED_POSITIONS + 1)]), "copies in"),
-        ("a count past be64", shot(vec![run("1.0.9.0.1", "1.0.9.0.1.0.1.1", u64::MAX), run("1.0.9.0.1", "1.0.9.0.1.0.1.1", 1)]), "2^64"),
+        ("the copied positions past a body", shot(vec![ispan("1.0.1.0.1.1", "1.0.1.0.1.1.0.1.1", MAX_COPIED_POSITIONS + 1)]), "copies in"),
+        ("the draft's positions past a body", shot(vec![draft_ispan(MAX_COPIED_POSITIONS + 1)]), "copies in"),
+        ("a count past be64", shot(vec![ispan("1.0.9.0.1", "1.0.9.0.1.0.1.1", u64::MAX), ispan("1.0.9.0.1", "1.0.9.0.1.0.1.1", 1)]), "2^64"),
     ];
     for (cell, frame, says) in cells {
         let refused = c.publish_body(&frame, "1.0.1.0.1").unwrap_err();
@@ -432,7 +432,7 @@ fn a_shot_is_held_to_its_arithmetic_before_any_read() {
     }
     // The trunk's own words alone, by reference: nothing of the draft's is
     // re-inserted, so no price is asked — the first read is the values'.
-    let own = shot(vec![run("1.0.1.0.1", "1.0.1.0.1.0.1.1", 2)]);
+    let own = shot(vec![ispan("1.0.1.0.1", "1.0.1.0.1.0.1.1", 2)]);
     let _ = c.publish_body(&own, "1.0.1.0.1");
     assert_eq!(g.fake.dialed(), ["retrieve_doc_v_span_set"], "a shot re-inserting nothing asks no price");
 }
@@ -441,7 +441,7 @@ fn a_shot_is_held_to_its_arithmetic_before_any_read() {
 /// number of the shell's. A shot copying in its draft's words asks the
 /// board ONE `publish_cost` of its own members — no `id`, no `attest` —
 /// before it reads a value, and is held to that answer: its distinct draft
-/// positions (a run named twice counted once, two disjoint runs together)
+/// positions (an ispan named twice counted once, two disjoint ispans together)
 /// to the positions budget the board states, and the units the board counts
 /// them as to its units budget. A draft of 131,073 distinct positions — one
 /// past the positions budget as it once stood — in one unit is composed
@@ -455,12 +455,12 @@ fn a_shots_reinsert_is_held_to_the_budgets_the_board_answers() {
     let (units, positions) = (skep_arrangement::MAX_REINSERTED_UNITS as u64, skep_arrangement::MAX_REINSERTED_VALUES as u64);
     let g = Ground::over(Fake::default());
     let c = g.composer();
-    let shot = |runs: Vec<Value>| json!({"op": "publish", "doc": "1.0.1.0.1", "draft": "1.0.1.0.64", "id": "k-1", "runs": runs});
-    let draft_run = |first: u64, width: u64| run("1.0.1.0.64", &format!("1.0.1.0.64.0.1.{first}"), width);
-    // What the composer answers the shot of `runs`, and the ops it dialed.
-    let composed = |runs: Vec<Value>| {
+    let shot = |ispans: Vec<Value>| json!({"op": "publish", "doc": "1.0.1.0.1", "draft": "1.0.1.0.64", "id": "k-1", "ispans": ispans});
+    let draft_ispan = |first: u64, width: u64| ispan("1.0.1.0.64", &format!("1.0.1.0.64.0.1.{first}"), width);
+    // What the composer answers the shot of `ispans`, and the ops it dialed.
+    let composed = |ispans: Vec<Value>| {
         g.fake.dialed.lock().unwrap().clear();
-        let refused = c.publish_body(&shot(runs), "1.0.1.0.1").unwrap_err().to_string();
+        let refused = c.publish_body(&shot(ispans), "1.0.1.0.1").unwrap_err().to_string();
         (refused, g.fake.dialed())
     };
     let price_alone = vec!["publish_cost".to_string()];
@@ -468,40 +468,40 @@ fn a_shots_reinsert_is_held_to_the_budgets_the_board_answers() {
     // At the budgets a board of this build states: 131,073 positions in one
     // unit pass both, and the draft is read for its values (the fake holds
     // none, which is where this composition ends).
-    let (refused, dialed) = composed(vec![draft_run(1, (1 << 17) + 1)]);
+    let (refused, dialed) = composed(vec![draft_ispan(1, (1 << 17) + 1)]);
     assert!(!refused.contains("re-inserts"), "inside both budgets: {refused}");
     assert_eq!(dialed, read_on, "the price, then the values");
     // The positions budget is the answer's: at it, and one past it.
-    let (refused, dialed) = composed(vec![draft_run(1, positions)]);
+    let (refused, dialed) = composed(vec![draft_ispan(1, positions)]);
     assert!(!refused.contains("re-inserts"), "at the positions budget: {refused}");
     assert_eq!(dialed, read_on);
-    let (refused, dialed) = composed(vec![draft_run(1, positions), draft_run(positions + 1, 1)]);
+    let (refused, dialed) = composed(vec![draft_ispan(1, positions), draft_ispan(positions + 1, 1)]);
     assert!(refused.contains(&format!("re-inserts {} distinct values from its draft, past the board's {positions}", positions + 1)), "{refused}");
     assert_eq!(dialed, price_alone, "refused with the price its only read");
-    let (refused, _) = composed(vec![draft_run(1, positions), draft_run(1, 1)]);
-    assert!(!refused.contains("re-inserts"), "a run named twice is counted once: {refused}");
+    let (refused, _) = composed(vec![draft_ispan(1, positions), draft_ispan(1, 1)]);
+    assert!(!refused.contains("re-inserts"), "an ispan named twice is counted once: {refused}");
     // Another board, other budgets: the same shots, another verdict.
     g.fake.answer_price(Fake::priced(3, units, 10));
-    let (refused, dialed) = composed(vec![draft_run(1, 11)]);
+    let (refused, dialed) = composed(vec![draft_ispan(1, 11)]);
     assert!(refused.contains("re-inserts 11 distinct values from its draft, past the board's 10"), "{refused}");
     assert_eq!(dialed, price_alone);
-    let (refused, dialed) = composed(vec![draft_run(1, 10)]);
+    let (refused, dialed) = composed(vec![draft_ispan(1, 10)]);
     assert!(!refused.contains("re-inserts"), "{refused}");
     assert_eq!(dialed, read_on);
     // The units are the board's count, held to the board's budget.
     g.fake.answer_price(Fake::priced(units + 1, units, positions));
-    let (refused, dialed) = composed(vec![draft_run(1, units + 1)]);
+    let (refused, dialed) = composed(vec![draft_ispan(1, units + 1)]);
     assert!(refused.contains(&format!("as {} units, past the board's {units}", units + 1)), "{refused}");
     assert_eq!(dialed, price_alone);
     g.fake.answer_price(Fake::priced(5, 4, positions));
-    assert!(composed(vec![draft_run(1, 5)]).0.contains("as 5 units, past the board's 4"));
+    assert!(composed(vec![draft_ispan(1, 5)]).0.contains("as 5 units, past the board's 4"));
     // An answer that is no price, and a refusal of the read: the halt.
     g.fake.answer_price(json!({"resp": "publish_cost", "as_of": 1, "homes": 1}));
-    let (refused, dialed) = composed(vec![draft_run(1, 5)]);
+    let (refused, dialed) = composed(vec![draft_ispan(1, 5)]);
     assert!(refused.contains("is no price"), "{refused}");
     assert_eq!(dialed, price_alone);
     g.fake.answer_price(json!({"resp": "rejected", "op": "publish_cost", "code": "withheld", "disposition": "permanent", "site": {"addr": "1.0.1.0.64"}}));
-    let (refused, dialed) = composed(vec![draft_run(1, 5)]);
+    let (refused, dialed) = composed(vec![draft_ispan(1, 5)]);
     assert!(refused.contains("withheld"), "the board's own verdict: {refused}");
     assert_eq!(dialed, price_alone);
 }
@@ -538,12 +538,12 @@ fn a_read_back_is_held_to_its_extent_its_map_and_the_body_budget() {
 }
 
 /// **The composer reads a long image whole**, both of its reads. An origin of
-/// 5,000 runs is read back through its whole map, two `image` frames, and
+/// 5,000 ispans is read back through its whole map, two `image` frames, and
 /// the value at a position on the second page is the one kept (the mutant
 /// that takes the first page for the image maps fewer positions than the
-/// extent and composes no body). A V-spec slot over the same 5,000 runs is
+/// extent and composes no body). A V-spec slot over the same 5,000 ispans is
 /// resolved whole, two frames, and refused at the slot's span budget on the
-/// run past it — its own cap, counted over every run, never `image`
+/// ispan past it — its own cap, counted over every ispan, never `image`
 /// answering none.
 #[test]
 fn the_composer_reads_an_image_past_one_page_whole() {
@@ -562,13 +562,13 @@ fn the_composer_reads_an_image_past_one_page_whole() {
     g.fake.dialed.lock().unwrap().clear();
     let whole = json!([{"source": long, "span": {"start": "1.1", "width": "0.5000"}}]);
     let refused = c.slot(&whole, "from").unwrap_err();
-    assert!(refused.to_string().contains("slot resolves to more than 4096 spans"), "the slot's own budget, over every run: {refused}");
+    assert!(refused.to_string().contains("slot resolves to more than 4096 spans"), "the slot's own budget, over every ispan: {refused}");
     assert_eq!(g.fake.dialed(), ["image", "image"], "the source's image whole, two frames");
     let within = json!([{"source": long, "span": {"start": "1.4090", "width": "0.20"}}]);
     assert_eq!(c.slot(&within, "from").expect("a region across the page's edge").len(), 20);
 }
 
-/// THE SHOT's BODY, the positive control: runs copied in from the staging
+/// THE SHOT's BODY, the positive control: ispans copied in from the staging
 /// draft and from a member of the shot's own trunk — the draft's twice,
 /// overlapping — a window onto another document, and a base, composed from
 /// the values each origin's own arrangement holds, read once per origin,
@@ -579,11 +579,11 @@ fn a_shots_body_is_composed_from_the_values_it_copies_in() {
     let g = Ground::over(fake);
     let frame = json!({
         "op": "publish", "doc": "1.0.1.0.1", "draft": "1.0.1.0.64", "base": "1.0.1.0.1.1", "base_extent": "3",
-        "runs": [
-            run("1.0.1.0.64", "1.0.1.0.64.0.1.3", 2),
-            run("1.0.9.0.1", "1.0.9.0.1.0.1.5", 3),
-            run("1.0.1.0.1.1", "1.0.1.0.1.1.0.1.1", 2),
-            run("1.0.1.0.64", "1.0.1.0.64.0.1.1", 3),
+        "ispans": [
+            ispan("1.0.1.0.64", "1.0.1.0.64.0.1.3", 2),
+            ispan("1.0.9.0.1", "1.0.9.0.1.0.1.5", 3),
+            ispan("1.0.1.0.1.1", "1.0.1.0.1.1.0.1.1", 2),
+            ispan("1.0.1.0.64", "1.0.1.0.64.0.1.1", 3),
         ],
     });
     let body = g.composer().publish_body(&frame, "1.0.1.0.1").unwrap();
@@ -606,13 +606,13 @@ fn a_shots_body_is_composed_from_the_values_it_copies_in() {
 /// entry body's own builder from the same pieces with each stretch's end
 /// among them. The three spell the same bytes: each stretch's segments
 /// closed at its end, the two adjacent windows two segments, the stretch
-/// row behind the base group. The same runs sent with no `stretches` spell
+/// row behind the base group. The same ispans sent with no `stretches` spell
 /// another body, with no row — so a composer left spelling the whole form
 /// for a frame that names its stretches signs bytes the board does not
 /// compose, which it refuses `attestation_invalid`.
 #[test]
 fn a_shot_naming_its_stretches_is_one_body_from_the_request_the_frame_and_the_builder() {
-    use skep_client::publication::{Count, Piece, Price, Request, Run, Stretch};
+    use skep_client::publication::{Count, Piece, Price, Request, Ispan, Stretch};
     let g = Ground::over(Fake::default().text("1.0.1.0.64", "1.0.1.0.64.0.1", 1, "abcd"));
     let address = |text: &str| -> Address { parse_address(text).unwrap() };
     let (trunk, draft, other, member) = (address("1.0.1.0.1"), address("1.0.1.0.64"), address("1.0.9.0.1"), address("1.0.1.0.1.1"));
@@ -632,7 +632,7 @@ fn a_shot_naming_its_stretches_is_one_body_from_the_request_the_frame_and_the_bu
         draft: Some(draft.clone()),
         also: Vec::new(),
         keep_base: false,
-        runs: vec![Run::new(draft.clone(), 1, 2), Run::new(other.clone(), 5, 1), Run::new(other.clone(), 6, 2), Run::new(draft.clone(), 3, 2)],
+        ispans: vec![Ispan::new(draft.clone(), 1, 2), Ispan::new(other.clone(), 5, 1), Ispan::new(other.clone(), 6, 2), Ispan::new(draft.clone(), 3, 2)],
         places: vec![None; 4],
         also_places: Vec::new(),
         stray_records: vec![0; 4],
@@ -666,10 +666,10 @@ fn a_shot_naming_its_stretches_is_one_body_from_the_request_the_frame_and_the_bu
     assert_eq!(by_frame.as_bytes(), by_builder.as_bytes(), "and as the entry body's own builder spells the pieces");
     assert!(by_builder.as_bytes().windows(13).any(|w| w == [&[0u8, 0, 0, 9][..], &b"stretches"[..]].concat()), "the stretch row is in it");
     // Two windows, never one: the boundary between the second stretch and
-    // the third parts the two I-adjacent runs onto the other document.
+    // the third parts the two I-adjacent ispans onto the other document.
     let one_window = entry_body_publish([value(b"a"), value(b"b"), end(1, 0), wide(first, 3), end(2, 1), value(b"c"), value(b"d"), end(4, 0), end(5, 1)], base);
     assert_ne!(by_frame.as_bytes(), one_window.as_bytes(), "no window is one segment across two stretches");
-    // The same runs with no stretch named: another body, the whole form's —
+    // The same ispans with no stretch named: another body, the whole form's —
     // no row behind the base group, the body ending on it.
     let row = [&[0u8, 0, 0, 9][..], &b"stretches"[..]].concat();
     let mut whole = frame.clone();
@@ -681,7 +681,7 @@ fn a_shot_naming_its_stretches_is_one_body_from_the_request_the_frame_and_the_bu
 }
 
 /// A PUBLICATION's NATURALS read in either of the wire's spellings (wire.md
-/// §Value encodings): a shot whose runs' widths, whose `base_extent`, whose
+/// §Value encodings): a shot whose ispans' widths, whose `base_extent`, whose
 /// deposit's I-span width or whose member end's positions are JSON integers
 /// signs the body the same frame in decimal strings signs — each kind
 /// spelled apart in a cell of its own, so the mutant that reads any one of
@@ -694,26 +694,26 @@ fn a_publications_naturals_read_in_either_of_the_wire_spellings() {
     let c = g.composer();
     let decimal: fn(u64) -> Value = |n| Value::from(n.to_string());
     let integer: fn(u64) -> Value = Value::from;
-    // The positive control's shot less its last run, and a deposit of two
+    // The positive control's shot less its last ispan, and a deposit of two
     // copies: each kind of natural the frame names spelled by its own hand.
-    let frame = |widths: fn(u64) -> Value, extent: fn(u64) -> Value, ispan: fn(u64) -> Value, member: fn(u64) -> Value| {
+    let frame = |widths: fn(u64) -> Value, extent: fn(u64) -> Value, iextent: fn(u64) -> Value, member: fn(u64) -> Value| {
         let ty = json!({"addrs": ["1.1.0.1.0.1.0.3.13"]});
         json!({
             "op": "publish", "doc": "1.0.1.0.1", "draft": "1.0.1.0.64", "base": "1.0.1.0.1.1", "base_extent": extent(3),
-            "runs": [
+            "ispans": [
                 {"origin": "1.0.1.0.64", "i_start": "1.0.1.0.64.0.1.3", "width": widths(2)},
                 {"origin": "1.0.9.0.1", "i_start": "1.0.9.0.1.0.1.5", "width": widths(3)},
                 {"origin": "1.0.1.0.1.1", "i_start": "1.0.1.0.1.1.0.1.1", "width": widths(2)},
             ],
             "links": [
-                {"home": "1.0.1.0.66", "from": {"spans": [{"start": "1.0.1.0.66.0.1.1", "width": ispan(2)}]}, "to": {"addrs": []}, "ty": ty},
+                {"home": "1.0.1.0.66", "from": {"spans": [{"start": "1.0.1.0.66.0.1.1", "width": iextent(2)}]}, "to": {"addrs": []}, "ty": ty},
                 {"home": "member", "from": {"member": [{"ordinal": member(1), "width": member(2)}, {"ordinal": member(4), "width": member(1)}]}, "to": {"addrs": []}, "ty": ty},
             ],
         })
     };
     let (_, decimals) = c.doc_term_and_body(CheckedKind::Publish, &frame(decimal, decimal, decimal, decimal)).unwrap();
     for (cell, spelled) in [
-        ("the runs' widths", frame(integer, decimal, decimal, decimal)),
+        ("the ispans' widths", frame(integer, decimal, decimal, decimal)),
         ("the base's extent", frame(decimal, integer, decimal, decimal)),
         ("the I-span end's width", frame(decimal, decimal, integer, decimal)),
         ("the member end's positions", frame(decimal, decimal, decimal, integer)),
@@ -757,7 +757,7 @@ fn a_publications_deposit_rows_follow_the_signed_order_and_a_standing_retraction
     let ty = json!({"addrs": ["1.1.0.1.0.1.0.3.13"]});
     let frame = json!({
         "op": "publish", "doc": "1.0.1.0.1", "draft": "1.0.1.0.64",
-        "runs": [run("1.0.1.0.64", "1.0.1.0.64.0.1.1", 3)],
+        "ispans": [ispan("1.0.1.0.64", "1.0.1.0.64.0.1.1", 3)],
         "links": [
             {"home": "1.0.1.0.66", "from": {"spans": [{"start": "1.0.1.0.66.0.1.1", "width": "2"}]}, "to": {"addrs": []}, "ty": ty},
             {"home": "member", "from": {"member": [{"ordinal": "1", "width": "3"}]}, "to": {"addrs": ["member", "1.0.1.0.65"]}, "ty": ty, "old": "1.0.1.0.68.0.2.1"},
@@ -811,7 +811,7 @@ fn a_publications_deposit_rows_follow_the_signed_order_and_a_standing_retraction
     let reads = g.fake.dialed();
     assert_eq!(reads.iter().filter(|op| *op == "find_links_ftt").count(), 3, "two retract skips and one read-with skip read: {reads:?}");
     // The mint form: the account as the term, the claim's row in the edition.
-    let mint = json!({"op": "publish", "account": "1.0.1", "mint": true, "claim": true, "draft": "1.0.1.0.64", "runs": [run("1.0.1.0.64", "1.0.1.0.64.0.1.1", 3)], "read_with": ["1.0.1.0.65"]});
+    let mint = json!({"op": "publish", "account": "1.0.1", "mint": true, "claim": true, "draft": "1.0.1.0.64", "ispans": [ispan("1.0.1.0.64", "1.0.1.0.64.0.1.1", 3)], "read_with": ["1.0.1.0.65"]});
     let (term, body) = c.doc_term_and_body(CheckedKind::Publish, &mint).unwrap();
     assert_eq!(term.as_doc_term(), DocTerm::One(&a("1.0.1")));
     let (edition_ty, draft) = (unit_span(&a(T_EDITION)), unit_span(&a("1.0.1.0.64")));
@@ -837,7 +837,7 @@ fn a_publications_deposit_rows_follow_the_signed_order_and_a_standing_retraction
     // the claim row first in `doc`'s own group — homed by address, `from`
     // the edition's unit span, never the tag — ahead of the read-with homed
     // in a later address; nothing read of the edition's members.
-    let claimed = json!({"op": "publish", "doc": "1.0.1.0.1", "claim": true, "draft": "1.0.1.0.64", "runs": [run("1.0.1.0.64", "1.0.1.0.64.0.1.1", 3)], "read_with": ["1.0.1.0.65"]});
+    let claimed = json!({"op": "publish", "doc": "1.0.1.0.1", "claim": true, "draft": "1.0.1.0.64", "ispans": [ispan("1.0.1.0.64", "1.0.1.0.64.0.1.1", 3)], "read_with": ["1.0.1.0.65"]});
     let (term, body) = c.doc_term_and_body(CheckedKind::Publish, &claimed).unwrap();
     assert_eq!(term.as_doc_term(), DocTerm::One(&a("1.0.1.0.1")));
     let edition = unit_span(&a("1.0.1.0.1"));
@@ -882,7 +882,7 @@ fn a_publications_supersede_entries_spell_the_claims_group_and_an_own_claim_is_s
     let c = g.composer();
     let frame = json!({
         "op": "publish", "doc": "1.0.1.0.1", "draft": "1.0.1.0.64",
-        "runs": [run("1.0.1.0.64", "1.0.1.0.64.0.1.1", 3)],
+        "ispans": [ispan("1.0.1.0.64", "1.0.1.0.64.0.1.1", 3)],
         "read_with": ["1.0.1.0.65"],
         "supersede": ["1.0.1.0.1.1.1", "1.0.1.0.1.1.2", "1.0.1.0.1.1.3"],
     });
@@ -911,7 +911,7 @@ fn a_publications_supersede_entries_spell_the_claims_group_and_an_own_claim_is_s
     assert_eq!(reads.iter().filter(|op| *op == "in_claims").count(), 3, "one in_claims per daughter: {reads:?}");
     assert_eq!(reads.iter().filter(|op| *op == "effective_owner").count(), 2, "the two claims' homes: {reads:?}");
     // The mint form: no trunk stands, the group under the edition's tag.
-    let mint = json!({"op": "publish", "account": "1.0.1", "mint": true, "draft": "1.0.1.0.64", "runs": [run("1.0.1.0.64", "1.0.1.0.64.0.1.1", 3)], "supersede": ["1.0.1.0.1.1.1"]});
+    let mint = json!({"op": "publish", "account": "1.0.1", "mint": true, "draft": "1.0.1.0.64", "ispans": [ispan("1.0.1.0.64", "1.0.1.0.64.0.1.1", 3)], "supersede": ["1.0.1.0.1.1.1"]});
     let (term, body) = c.doc_term_and_body(CheckedKind::Publish, &mint).unwrap();
     assert_eq!(term.as_doc_term(), DocTerm::One(&a("1.0.1")));
     let rows = [DepositRow { home: DepositHome::Edition, kind: DepositKind::Supersede, ty: stored(vec![SlotElement::Span(&sup_ty)]), from: stored(vec![SlotElement::Span(&first)]), to: stored(vec![SlotElement::Member]) }];
@@ -934,7 +934,7 @@ fn a_member_position_end_is_asserted_canonical_before_the_signing() {
     let g = Ground::over(Fake::default().text("1.0.1.0.64", "1.0.1.0.64.0.1", 1, "abcdef"));
     let c = g.composer();
     let ty = json!({"addrs": ["1.1.0.1.0.1.0.3.13"]});
-    let frame = |member: Value| json!({"op": "publish", "doc": "1.0.1.0.1", "draft": "1.0.1.0.64", "runs": [run("1.0.1.0.64", "1.0.1.0.64.0.1.1", 6)], "links": [{"home": "member", "from": {"member": member}, "to": {"addrs": []}, "ty": ty}]});
+    let frame = |member: Value| json!({"op": "publish", "doc": "1.0.1.0.1", "draft": "1.0.1.0.64", "ispans": [ispan("1.0.1.0.64", "1.0.1.0.64.0.1.1", 6)], "links": [{"home": "member", "from": {"member": member}, "to": {"addrs": []}, "ty": ty}]});
     let span = |ordinal: &str, width: &str| json!({"ordinal": ordinal, "width": width});
     for (member, why) in [
         (json!([span("0", "2")]), "starts before the member's first position"),
@@ -974,7 +974,7 @@ fn a_death_signal_at_a_read_is_the_sessions_end() {
     let g = Ground::over(fake);
     let c = g.composer();
     assert!(matches!(c.slot(&json!([vspec("1.0.1.0.64")]), "from"), Err(Unattested::Died)));
-    let shot = json!({"op": "publish", "doc": "1.0.1.0.1", "draft": "1.0.1.0.64", "runs": [run("1.0.1.0.64", "1.0.1.0.64.0.1.1", 2)]});
+    let shot = json!({"op": "publish", "doc": "1.0.1.0.1", "draft": "1.0.1.0.64", "ispans": [ispan("1.0.1.0.64", "1.0.1.0.64.0.1.1", 2)]});
     assert!(matches!(c.publish_body(&shot, "1.0.1.0.1"), Err(Unattested::Died)));
     assert_eq!(g.fake.dialed(), ["image", "publish_cost"], "each stopped at its first read");
 }

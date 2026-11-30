@@ -168,7 +168,7 @@ pub enum MarkKind {
     },
     /// A `Gap` cut out of the text, at its width in positions.
     ///
-    /// It is an atom, a withheld run, an unknown item, or one invalid byte of
+    /// It is an atom, a withheld ispan, an unknown item, or one invalid byte of
     /// a `hex` stretch; its `len` in the text is zero.
     Gap {
         /// The positions the gap occupies inside the window.

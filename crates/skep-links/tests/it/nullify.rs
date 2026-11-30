@@ -48,7 +48,7 @@ fn nullify_tombstones_its_target_and_accepts_its_own_fresh_address() {
         assert!(links.type_slice(&pred_def_ty(), View::Audit).contains(&target));
         // The retraction is the tuple the published builder makes — the one
         // the daemon's entry-frame composer signs over.
-        assert_eq!(*links.readlink(&r1).expect("resident"), retraction_tuple(&doc1(), &target));
+        assert_eq!(links.readlink(&r1).expect("resident"), retraction_tuple(&doc1(), &target));
         // The record beside the tombstone: the one `[R]` record, and none
         // under a root never retracted — the retraction itself included.
         assert_eq!(retractions(links, &target), vec![r1.clone()]);

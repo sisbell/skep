@@ -1,5 +1,5 @@
 //! The paged image over the wire and through `/op-at` (wire.md §Link
-//! discovery reads, `image`; §Reading history): an `image` past the run
+//! discovery reads, `image`; §Reading history): an `image` past the ispan
 //! budget answers the page that fits under a `resp` of its own, the go-on
 //! beside it, and its continuation the rest; a draft's continuation is
 //! refused `page_moved` once the draft is written, and a published
@@ -16,7 +16,7 @@ use crate::common;
 use common::*;
 use serde_json::{json, Value};
 
-/// The board's run budget, `MAX_IMAGE_RUNS`: the most runs one page
+/// The board's ispan budget, `MAX_IMAGE_ISPANS`: the most ispans one page
 /// carries, restated here on purpose — a budget that moves is a visible
 /// event at this file, not a claim that quietly measures less.
 const PAGE: u64 = 4_096;
@@ -31,14 +31,14 @@ const KEPT_READ_IDLE_MS: u64 = 10_000;
 /// carries a read to the bound.
 const SHORT_OF_THE_IDLE_BOUND_MS: u64 = KEPT_READ_IDLE_MS / 2;
 
-/// A draft of the claimant's cut into `2 * pieces + 1` one-position runs
+/// A draft of the claimant's cut into `2 * pieces + 1` one-position ispans
 /// ([`fragmented_draft_in`]).
 fn fragmented_draft(port: u16, owner: &str, pieces: u64) -> (String, u64, u64) {
     fragmented_draft_in(port, owner, CLAIMANT_ACCOUNT, pieces)
 }
 
 /// A draft in `account`, written under `owner`, cut into `2 * pieces + 1`
-/// one-position runs: `pieces + 1` bytes of one run, then a byte placed
+/// one-position ispans: `pieces + 1` bytes of one ispan, then a byte placed
 /// before every position from the second, as many changes a call as the
 /// wire's list cap admits. Answers the draft, its extent, and the position
 /// its last cut landed at.
@@ -75,10 +75,9 @@ fn continued(doc: &str, from: u64, width: u64, next: &Value, own: bool) -> Strin
     frame.to_string()
 }
 
-/// One page's runs, whichever of the two shapes it answered under.
-fn page_runs(v: &Value) -> Vec<(String, u64)> {
-    let member = if v["resp"] == "image_page" { "ispans" } else { "runs" };
-    v[member]
+/// One page's ispans, whichever of the two `resp`s it answered under.
+fn page_ispans(v: &Value) -> Vec<(String, u64)> {
+    v["ispans"]
         .as_array()
         .unwrap_or_else(|| panic!("a page or an image: {v}"))
         .iter()
@@ -87,21 +86,21 @@ fn page_runs(v: &Value) -> Vec<(String, u64)> {
 }
 
 /// Reads `[1, 1 + extent)` of `doc` whole, page after page, at the head or
-/// through `/op-at` at `at`: the runs, and each page's document.
+/// through `/op-at` at `at`: the ispans, and each page's document.
 fn read_whole(port: u16, token: Option<&str>, at: Option<u64>, doc: &str, extent: u64) -> (Vec<(String, u64)>, Vec<Value>) {
     let send = |frame: &str| match at {
         None => op(port, token, frame),
         Some(at) => op_at_ok(port, token, at, frame),
     };
-    let (mut runs, mut pages) = (Vec::new(), Vec::new());
+    let (mut ispans, mut pages) = (Vec::new(), Vec::new());
     let mut page = send(&image_frame(doc, 1, extent));
     loop {
-        runs.extend(page_runs(&page));
+        ispans.extend(page_ispans(&page));
         let next = page["next"].clone();
         let short = page["resp"] == "image_page";
         pages.push(page);
         if !short {
-            return (runs, pages);
+            return (ispans, pages);
         }
         page = send(&continued(doc, 1, extent, &next, false));
     }
@@ -111,7 +110,7 @@ fn read_whole(port: u16, token: Option<&str>, at: Option<u64>, doc: &str, extent
 /// a first page of its own that fits: the whole image by reads no page
 /// continues, at the head or each through a reconstruction of its own.
 fn read_in_parts(port: u16, token: Option<&str>, at: Option<u64>, doc: &str, extent: u64) -> Vec<(String, u64)> {
-    let mut runs = Vec::new();
+    let mut ispans = Vec::new();
     let mut from = 1;
     while from <= extent {
         let width = PAGE.min(extent + 1 - from);
@@ -120,10 +119,10 @@ fn read_in_parts(port: u16, token: Option<&str>, at: Option<u64>, doc: &str, ext
             None => op(port, token, &frame),
             Some(at) => op_at_ok(port, token, at, &frame),
         };
-        runs.extend(runs_in(&part));
+        ispans.extend(ispans_in(&part));
         from += width;
     }
-    runs
+    ispans
 }
 
 /// How many reconstruction permits the pool hands out right now.
@@ -132,15 +131,16 @@ fn free_permits(sd: &skepd::Skepd) -> usize {
     held.len()
 }
 
-/// **An image past the run budget is answered in pages.** A draft of 5,001 runs
-/// answers its first 4,096 under `image_page`, its runs under `ispans` and
-/// never `runs`, with `next` naming the next ordinal, the draft and the
-/// position its last write landed at — the `arranged_at` its metadata
-/// serves; the continuation answers the other 905 under `runs` with no
-/// go-on; and the two pages are the draft's every run, in order. A region of
-/// 4,096 runs or fewer answers `runs` alone, as it did.
+/// **An image past the ispan budget is answered in pages.** A draft of 5,001 ispans
+/// answers its first 4,096 under the `resp` `image_page`, in the member
+/// `ispans` the whole image carries, with `next` naming the next ordinal,
+/// the draft and the position its last write landed at — the `arranged_at`
+/// its metadata serves; the continuation answers the other 905 under the
+/// `resp` `ispans` with no go-on; and the two pages are the draft's every
+/// ispan, in order. A region of 4,096 ispans or fewer answers the `resp`
+/// `ispans` alone, as it did.
 #[test]
-fn an_image_past_the_run_budget_is_answered_in_pages_over_the_wire() {
+fn an_image_past_the_ispan_budget_is_answered_in_pages_over_the_wire() {
     let dir = tempfile::tempdir().expect("tempdir");
     let sd = spawn(dir.path());
     let port = sd.port();
@@ -151,33 +151,33 @@ fn an_image_past_the_run_budget_is_answered_in_pages_over_the_wire() {
     let first = op(port, Some(&owner), &image_frame(&draft, 1, extent));
     let page = expect_resp(&first, "image_page");
     let keys: Vec<&str> = page.as_object().expect("an object").keys().map(String::as_str).collect();
-    assert_eq!(keys, ["as_of", "ispans", "next", "resp"], "no `runs` member for a reader of one to take: {page}");
+    assert_eq!(keys, ["as_of", "ispans", "next", "resp"], "a page is its `resp`, its `ispans` and its go-on, and nothing beside them: {page}");
     assert_eq!(page["ispans"].as_array().map(Vec::len), Some(PAGE as usize));
     assert_eq!(page["next"], json!({"arranged_at": cut_at, "at": (PAGE + 1).to_string(), "surface": draft}));
     assert_eq!(doc_metadata(port, Some(&owner), &draft)["arranged_at"], json!(cut_at));
     assert_eq!(page["as_of"].as_u64(), Some(head_position(port)));
 
     let second = op(port, Some(&owner), &continued(&draft, 1, extent, &page["next"], false));
-    let rest = expect_resp(&second, "runs");
+    let rest = expect_resp(&second, "ispans");
     assert!(rest.get("next").is_none(), "the last page names no rest: {rest}");
-    assert_eq!(runs_in(rest).len(), 905);
+    assert_eq!(ispans_in(rest).len(), 905);
 
-    // Every run of the draft: the original bytes one position apiece, a
+    // Every ispan of the draft: the original bytes one position apiece, a
     // minted byte between each two.
     let own = |ordinal: u64| (format!("{draft}.0.1.{ordinal}"), 1);
     let expected: Vec<(String, u64)> =
         (1..=extent).map(|position| if position % 2 == 1 { own(position.div_ceil(2)) } else { own(2_501 + position / 2) }).collect();
     let (read, pages) = read_whole(port, Some(&owner), None, &draft, extent);
     assert_eq!((read.len(), pages.len()), (5_001, 2));
-    assert_eq!(read, expected, "the pages are the whole image, run for run");
+    assert_eq!(read, expected, "the pages are the whole image, ispan for ispan");
     assert_eq!(read_in_parts(port, Some(&owner), None, &draft, extent), expected);
 
-    // Within the budget: `runs`, and nothing beside it.
+    // Within the budget: `ispans`, and nothing beside it.
     let fits = op(port, Some(&owner), &image_frame(&draft, 1, PAGE));
-    let fits = expect_resp(&fits, "runs");
+    let fits = expect_resp(&fits, "ispans");
     let keys: Vec<&str> = fits.as_object().expect("an object").keys().map(String::as_str).collect();
-    assert_eq!(keys, ["as_of", "resp", "runs"]);
-    assert_eq!(runs_in(fits).len(), PAGE as usize);
+    assert_eq!(keys, ["as_of", "ispans", "resp"]);
+    assert_eq!(ispans_in(fits).len(), PAGE as usize);
     sd.shutdown();
 }
 
@@ -200,7 +200,7 @@ fn a_drafts_continuation_is_refused_page_moved_once_the_draft_is_written() {
 
     // Another document's write moves the board, not the draft.
     draft_with(port, &owner, "elsewhere");
-    assert_eq!(runs_in(&op(port, Some(&owner), &continuation)).len(), 905);
+    assert_eq!(ispans_in(&op(port, Some(&owner), &continuation)).len(), 905);
 
     let elsewhere = json!({"arranged_at": next["arranged_at"], "at": next["at"], "surface": stranger.doc1});
     let refused = op(port, Some(&owner), &continued(&draft, 1, extent, &elsewhere, false));
@@ -218,13 +218,13 @@ fn a_drafts_continuation_is_refused_page_moved_once_the_draft_is_written() {
     );
     assert_eq!(head_position(port), before, "a read moves nothing");
     let (again, pages) = read_whole(port, Some(&owner), None, &draft, extent + 1);
-    assert_eq!((again.len(), pages.len()), (5_002, 2), "the byte at the front cut no run and joined none");
+    assert_eq!((again.len(), pages.len()), (5_002, 2), "the byte at the front cut no ispan and joined none");
     assert_eq!(text_of(port, Some(&owner), &draft, 1, 3), "Zab");
     sd.shutdown();
 }
 
 /// **A published document's page set is one member's.** A published document
-/// whose head holds 5,001 runs is read one page; a version then lands and a
+/// whose head holds 5,001 ispans is read one page; a version then lands and a
 /// deposit on the new head, so the document's readers float elsewhere; and
 /// the continuation is answered from the member the first page read — the
 /// page set that member's image, never the new head's. A continuation under
@@ -240,7 +240,7 @@ fn a_published_documents_continuation_is_answered_from_the_member_its_first_page
     // A sub-account's draft, which the claimant reads and does not own, so
     // its `version` of it mints a document of its own sharing the draft's
     // arrangement — published: the one way a published document comes to
-    // hold 5,001 runs, a shot placing at most the budget.
+    // hold 5,001 ispans, a shot placing at most the budget.
     let seat = seat_sub_account(port, &owner, 41);
     let (draft, extent, _) = fragmented_draft_in(port, &seat.session, &seat.account, 2_500);
     let published = acked_addr(&version_of(port, &signed, &draft, Some(true)));
@@ -265,22 +265,22 @@ fn a_published_documents_continuation_is_answered_from_the_member_its_first_page
     assert_eq!(content_extent(port, None, &published), extent + 1, "the readers float to the new head");
     assert_eq!(content_extent(port, None, &member), extent);
 
-    let rest = runs_in(&op(port, None, &continued(&published, 1, extent + 1, &next, false)));
-    let read: Vec<(String, u64)> = page_runs(&floated).into_iter().chain(rest).collect();
-    assert_eq!(read, own_image, "the first page's member, whole: the runs the draft held");
+    let rest = ispans_in(&op(port, None, &continued(&published, 1, extent + 1, &next, false)));
+    let read: Vec<(String, u64)> = page_ispans(&floated).into_iter().chain(rest).collect();
+    assert_eq!(read, own_image, "the first page's member, whole: the ispans the draft held");
     assert_eq!(read_whole(port, None, None, &published, extent + 1).0.len(), 5_002, "a read begun now is the new head's");
 
-    let rest = runs_in(&op(port, None, &continued(&member, 1, extent + 1, &named_next, false)));
+    let rest = ispans_in(&op(port, None, &continued(&member, 1, extent + 1, &named_next, false)));
     assert_eq!(rest.len(), 905, "a member's continuation, whatever has landed");
-    let rest = runs_in(&op(port, None, &continued(&published, 1, extent, &own_next, true)));
+    let rest = ispans_in(&op(port, None, &continued(&published, 1, extent, &own_next, true)));
     assert_eq!(rest, own_image[PAGE as usize..], "the document's own arrangement, frozen");
     sd.shutdown();
 }
 
-/// **A paged read at a position is one reconstruction.** A draft of 5,001 runs
+/// **A paged read at a position is one reconstruction.** A draft of 5,001 ispans
 /// is two pages and one of 12,289 four, each read whole through `/op-at` at
 /// one past position: every page stamped that position, the pages the
-/// position's image run for run — the image a read by parts takes, each
+/// position's image ispan for ispan — the image a read by parts takes, each
 /// part a reconstruction of its own — and the kernel loading one base for
 /// the whole read, where the parts load one apiece. After the last page the
 /// pool hands out both its permits.
@@ -314,8 +314,8 @@ fn a_paged_read_at_a_position_is_one_reconstruction() {
             "each part stands where the one read stood, once apiece"
         );
         assert_eq!(read.len() as u64, extent);
-        assert_eq!(read, parts, "the pages are the position's image, run for run");
-        assert_eq!(read, read_in_parts(port, Some(&owner), None, &draft, extent + 5)[1..], "which the draft still holds past the run written since");
+        assert_eq!(read, parts, "the pages are the position's image, ispan for ispan");
+        assert_eq!(read, read_in_parts(port, Some(&owner), None, &draft, extent + 5)[1..], "which the draft still holds past the ispan written since");
     }
     sd.shutdown();
 }
@@ -366,10 +366,10 @@ fn an_abandoned_paged_read_is_let_go_and_frees_its_permit() {
     // the read and returns the permit.
     let loaded = sd.daemon().bases_loaded();
     let rest = op_at_ok(port, Some(&owner), at, &continued(&draft, 1, extent, &next, false));
-    assert_eq!(page_runs(&rest), page_runs(&second), "the same second page");
+    assert_eq!(page_ispans(&rest), page_ispans(&second), "the same second page");
     assert_eq!((sd.daemon().bases_loaded() - loaded, free_permits(&sd)), (1, 1));
     let last = op_at_ok(port, Some(&owner), at, &continued(&draft, 1, extent, &rest["next"], false));
-    assert_eq!(runs_in(&last).len() as u64, extent - 2 * PAGE);
+    assert_eq!(ispans_in(&last).len() as u64, extent - 2 * PAGE);
     assert_eq!((sd.daemon().bases_loaded() - loaded, free_permits(&sd)), (1, 2));
     sd.shutdown();
 }
@@ -408,8 +408,8 @@ fn a_page_of_another_position_or_document_is_not_answered_from_a_kept_read() {
     let other_next = json!({"arranged_at": at, "at": next["at"], "surface": other});
     let loaded = sd.daemon().bases_loaded();
     let page = op_at_ok(port, Some(&owner), at, &continued(&other, 1, extent, &other_next, false));
-    assert_eq!(runs_in(&page).len(), 905);
-    assert!(runs_in(&page).iter().all(|(i_start, _)| i_start.starts_with(&format!("{other}.0.1."))), "the other document's runs");
+    assert_eq!(ispans_in(&page).len(), 905);
+    assert!(ispans_in(&page).iter().all(|(i_start, _)| i_start.starts_with(&format!("{other}.0.1."))), "the other document's ispans");
     assert_eq!(sd.daemon().bases_loaded() - loaded, 1);
 
     // The kept read stood through both, and answers its own continuation
@@ -417,7 +417,7 @@ fn a_page_of_another_position_or_document_is_not_answered_from_a_kept_read() {
     assert_eq!(free_permits(&sd), 1);
     let loaded = sd.daemon().bases_loaded();
     let rest = op_at_ok(port, Some(&owner), at, &continuation);
-    assert_eq!(runs_in(&rest).len(), 905);
+    assert_eq!(ispans_in(&rest).len(), 905);
     assert_eq!(rest["as_of"].as_u64(), Some(at));
     assert_eq!(sd.daemon().bases_loaded() - loaded, 0, "answered from the world its first page kept");
     assert_eq!(free_permits(&sd), 2, "its last page answered, the read is let go");
@@ -445,11 +445,11 @@ fn a_third_historical_reader_is_refused_while_two_paged_reads_are_kept() {
     let (status, busy) = op_at(port, Some(&owner), at, &third);
     assert_eq!((status, busy["error"].as_str()), (503, Some("history_busy")), "{busy}");
     let rest = op_at_ok(port, Some(&owner), other_at, &continued(&other, 1, extent, &second["next"], false));
-    assert_eq!(runs_in(&rest).len(), 905, "a kept read's continuation asks no permit");
+    assert_eq!(ispans_in(&rest).len(), 905, "a kept read's continuation asks no permit");
     assert_eq!(free_permits(&sd), 1);
     expect_resp(&op_at_ok(port, Some(&owner), at, &third), "span_set");
     let rest = op_at_ok(port, Some(&owner), at, &continued(&draft, 1, extent, &first["next"], false));
-    assert_eq!(runs_in(&rest).len(), 905);
+    assert_eq!(ispans_in(&rest).len(), 905);
     assert_eq!(free_permits(&sd), 2);
     sd.shutdown();
 }

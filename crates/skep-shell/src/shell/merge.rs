@@ -86,11 +86,11 @@
 //! fork as it stands, in the state the draft's landing composed it from —
 //! and each unsettled gap's state read off the draft as it stands, settled
 //! by the merger where the draft holds another of the gap's choices than
-//! its default — every run removed whole, a side's runs removed whole, or
-//! the sides' runs reordered whole — `placed` that choice (`edit_choice`);
-//! an edit that holds none of them — inside a run's words, a side's runs
+//! its default — every ispan removed whole, a side's ispans removed whole, or
+//! the sides' ispans reordered whole — `placed` that choice (`edit_choice`);
+//! an edit that holds none of them — inside an ispan's words, a side's ispans
 //! split or interleaved with another's — settles nothing, nor does any
-//! edit at a spine's `moves` gap, whose runs tell no side's order of the
+//! edit at a spine's `moves` gap, whose ispans tell no side's order of the
 //! spine from another's. The report carries that reading and the
 //! composition stands as composed, each gap read again off the words a
 //! landing publishes (**`merge.land`**). At a `moves` gap with spots — one
@@ -206,7 +206,7 @@
 //! document's own; at the fork side none, the fork's own words staying
 //! windows onto its origin, each part asked), confirmed by the family's one
 //! composition, signature and send (`Shell::confirm_standing`), under the
-//! answers the call names, each keyed `⟨run⟩.⟨part⟩` as the panel keys
+//! answers the call names, each keyed `⟨ispan⟩.⟨part⟩` as the panel keys
 //! them. A panel of the draft that mints an edition or publishes into
 //! another document is no landing's panel
 //! (`shell/publication.rs`, **The landing**): the row is refused
@@ -274,11 +274,11 @@
 //! (`checked_resolutions`) — a gap of the report the rules left unsettled,
 //! named once (never one they settled, `resolved_by` `rule`: an `anchor`
 //! gap, or an `order` gap kept once, whose placement is no merger's to
-//! record), a side among the gap's runs, an anchor the gap names, at a
+//! record), a side among the gap's ispans, an anchor the gap names, at a
 //! `moves` gap with spots only the side whose placement the composition
 //! took, since the draft holds the words where it holds them, and at a
 //! spine's `moves` gap — one with no spots, a side's reorder the spine did
-//! not take (R4 iii) — none, its runs the base material each side moved,
+//! not take (R4 iii) — none, its ispans the base material each side moved,
 //! which tell no side's order of the spine from another's — anything else
 //! refused `malformed_args`, nothing landed. A resolution changes no words,
 //! so it records only a choice the draft holds as it stands: past the
@@ -321,7 +321,7 @@
 //! answers name each such place in `deduped`, the library's
 //! `Record::deduped` of the composition — `merge.compose`'s report at every
 //! outcome and `merge.land`'s acknowledgment: the gap, the sides whose copy
-//! M holds, and every other side's runs, which stay in their side with any
+//! M holds, and every other side's ispans, which stay in their side with any
 //! link on them and are carried into no merge.
 //!
 //! **`merge.undo`** takes the standing composition's landing back out of
@@ -474,12 +474,12 @@ use skep_address::{validate, Address, Nat, Tumbler};
 use skep_client::address::{account_of, doc_1_of, document_of};
 use skep_client::board::{frames, merge_marker, ChangesAnswer, ChangesQuery, MergeMarker, Rejection};
 use skep_client::halt::Halt;
-use skep_client::merge::{self as lib, Family, Gap, GapId, GapKind, Misfit, NoUndo, Placement, ResolvedBy, Role, Run, SideAt, SideIx, SideState, WindowPart};
-use skep_client::publication::{Run as SelectionRun, Standing};
+use skep_client::merge::{self as lib, Family, Gap, GapId, GapKind, Misfit, NoUndo, Placement, ResolvedBy, Role, Ispan, SideAt, SideIx, SideState, WindowPart};
+use skep_client::publication::{Ispan as SelectionIspan, Standing};
 use skep_client::sheet::render_inert;
 
 use super::history::marker_json;
-use super::publication::{address_arg, answer_json, clipped, ispan_json, left_private_json, via_name, Confirmation, OpenArgs, Signed};
+use super::publication::{address_arg, answer_json, clipped, stored_ispan_json, left_private_json, via_name, Confirmation, OpenArgs, Signed};
 use super::{optional, Shell, Write, Writer};
 use crate::refusal::{Name, Refusal};
 use crate::sessions::SessionEntry;
@@ -1258,7 +1258,7 @@ impl Shell {
             R::NamedBaseDisagrees { named, served } => Refusal::shell(Name::BASE_UNKNOWN, json!({"reason": "base_disagrees", "named": s(&named), "served": s(&served)})),
             R::ForkBaseNamed { fork, base } => other("fork_base_named", json!({"fork": s(&fork), "base": s(&base)})),
             R::TwoDrafts => Refusal::shell(Name::TWO_DRAFTS, json!({})),
-            R::OverCap { runs, cap } => Refusal::shell(Name::OVER_CAP, json!({"n": runs, "cap": cap})),
+            R::OverCap { ispans, cap } => Refusal::shell(Name::OVER_CAP, json!({"n": ispans, "cap": cap})),
             R::NotOwner { draft } | R::UnownedDraft { draft } => Refusal::shell(Name::NOT_OWNER, json!({"addr": s(&draft)})),
             R::Published { doc } => Refusal::shell(Name::NOT_OWNER, json!({"addr": s(&doc), "published": true})),
             R::PublishedJournal { journal } => other("published_journal", json!({"journal": s(&journal)})),
@@ -1886,9 +1886,9 @@ impl Shell {
     ///
     /// The image read's (`whole_draft`); the composition's again, through
     /// `merge_refusal`, where a holder's placement was moved.
-    fn held_in(&self, session: &SessionEntry, mut merged: lib::Merged, doc: &Address) -> Result<(lib::Merged, Vec<SelectionRun>), Refusal> {
+    fn held_in(&self, session: &SessionEntry, mut merged: lib::Merged, doc: &Address) -> Result<(lib::Merged, Vec<SelectionIspan>), Refusal> {
         let image = self.whole_draft(session, doc)?;
-        let laid = MergedList::of(&merged.composed.runs);
+        let laid = MergedList::of(&merged.composed.ispans);
         let moved = holders_moved(&merged.record.gaps, &image, &laid, &self.surface().settler());
         if !moved.is_empty() {
             let mut inputs = merged.inputs.clone();
@@ -2036,7 +2036,7 @@ impl Shell {
     /// composition as it stood and the panel opened dropped; then the
     /// standing panel's keying's on the draft as it stands
     /// (`Shell::landing_panel`);
-    /// `malformed_args` naming `answers` where one is no `⟨run⟩.⟨part⟩` of a
+    /// `malformed_args` naming `answers` where one is no `⟨ispan⟩.⟨part⟩` of a
     /// part the panel holds or one the part does not admit; the words' reads
     /// of the window parts' refusal
     /// and acknowledgment; then `publication.confirm`'s from
@@ -2130,7 +2130,7 @@ impl Shell {
         };
         if let Some(words) = &words {
             let gaps = &composition.merged.record.gaps;
-            let laid = MergedList::of(&composition.merged.composed.runs);
+            let laid = MergedList::of(&composition.merged.composed.ispans);
             if !chosen.iter().all(|(ix, placed)| gaps.get(*ix).is_some_and(|gap| draft_holds(gap, placed, words.published(), &laid))) {
                 return Err(Refusal::malformed("resolutions"));
             }
@@ -2280,7 +2280,7 @@ impl Shell {
     /// `no_such_document`, `not_owner`, `nothing_to_undo` with its reason,
     /// `no_merge` naming the draft, `merge_refused` with `history_reclaimed`,
     /// `over_cap` where the state before the landing, mapped through the
-    /// records, is in more runs than one write may name, the board's
+    /// records, is in more ispans than one write may name, the board's
     /// `arrangement_moved` verbatim, a halt's face, and `session_died`.
     pub(super) fn merge_undo(&self, args: &Value) -> Result<Value, Refusal> {
         let session = self.session(&args["session"])?;
@@ -2353,7 +2353,7 @@ impl Shell {
     /// read at any; `store_unreadable`, `no_account`; the library's
     /// (`skep_client::merge::withdraw`): `unreadable`, `no_such_document`,
     /// `not_owner`, `no_merge` naming the draft, `over_cap` where the
-    /// draft's words are in more runs than one write may name, the board's
+    /// draft's words are in more ispans than one write may name, the board's
     /// `arrangement_moved` verbatim, a halt's face, and `session_died`.
     pub(super) fn merge_withdraw(&self, args: &Value) -> Result<Value, Refusal> {
         let draft = address_arg(&args["draft"]).ok_or_else(|| Refusal::malformed("draft"))?;
@@ -2454,16 +2454,16 @@ impl Shell {
 struct Words<'a> {
     /// The draft's whole image, which a gap with spots is read over
     /// (`spots_edited`).
-    whole: Cow<'a, [SelectionRun]>,
+    whole: Cow<'a, [SelectionIspan]>,
     /// The panel's selection cut from `whole` in the draft's order
     /// (`selected_image`), `None` where the shot publishes the whole draft.
-    selected: Option<Vec<SelectionRun>>,
+    selected: Option<Vec<SelectionIspan>>,
 }
 
 impl Words<'_> {
     /// Returns the words the shot publishes, which the choices and every
     /// other gap are read off (`draft_holds`, `settle_by_edit`).
-    fn published(&self) -> &[SelectionRun] {
+    fn published(&self) -> &[SelectionIspan] {
         self.selected.as_deref().unwrap_or(&self.whole)
     }
 }
@@ -2474,14 +2474,14 @@ impl Words<'_> {
 ///
 /// Each is `⟨gap id⟩: ⟨choice⟩` — `keep_both` (the gap's placement as
 /// composed, [`kept`]), `omit`, `{order: [sides]}` (each a side among the
-/// gap's runs, none twice), `{keep_only: side}`, `{after: anchor}` or
+/// gap's ispans, none twice), `{keep_only: side}`, `{after: anchor}` or
 /// `{before: anchor}` (the gap's own anchor) — naming each gap once, at a
 /// gap the rules left unsettled. A gap the rules settled, `resolved_by`
 /// `rule` — an `anchor` gap, or an `order` gap the value rule's dedup kept
 /// once — takes none: its placement is the rules', which the library's own
 /// composition never lets a resolution move, and a record naming a merger
 /// there would say the merger placed it. A spine's `moves` gap takes none
-/// either: its runs are the base material each side moved, so no reading of
+/// either: its ispans are the base material each side moved, so no reading of
 /// the draft can show which side's order of the spine it holds
 /// (`draft_holds`). At a `moves` gap with spots (CM-I33) the one choice is
 /// `{order: [side]}` or `{keep_only: side}` naming the side whose placement
@@ -2507,7 +2507,7 @@ pub(super) fn checked_resolutions(gaps: &[Gap], resolutions: &Map<String, Value>
         if gap.resolved_by == Some(ResolvedBy::Rule) || (gap.kind == GapKind::Moves && gap.spots.is_empty()) {
             return Err(malformed());
         }
-        let sides: Vec<u8> = gap.runs.iter().map(|(s, _)| s.0).collect();
+        let sides: Vec<u8> = gap.ispans.iter().map(|(s, _)| s.0).collect();
         let side_of = |v: &Value| v.as_u64().and_then(|n| u8::try_from(n).ok()).filter(|n| sides.contains(n)).map(SideIx);
         let anchor_of = |v: &Value, anchor: &Option<Address>| v.as_str().and_then(bounded_address).filter(|a| anchor.as_ref() == Some(a)).map(|_| ());
         let placed = match choice {
@@ -2551,12 +2551,12 @@ pub(super) fn checked_resolutions(gaps: &[Gap], resolutions: &Map<String, Value>
 /// words at the same place, which the record re-states as itself wherever
 /// the gap lies — at an end of M, over an empty spine — where an anchor's
 /// placement is re-stated by the anchor that stands, or not at all; a gap
-/// that holds no runs, a collision no side filled, places nothing,
+/// that holds no ispans, a collision no side filled, places nothing,
 /// `omitted`. Every other gap keeps the placement it was composed with.
 fn kept(gap: &Gap) -> Placement {
     let (Placement::After | Placement::Before) = gap.placed else { return gap.placed.clone() };
     let mut sides: Vec<SideIx> = Vec::new();
-    for (side, _) in &gap.runs {
+    for (side, _) in &gap.ispans {
         if !sides.contains(side) {
             sides.push(*side);
         }
@@ -2589,25 +2589,25 @@ fn settle_resolutions(merged: &mut lib::Merged, chosen: &BTreeMap<usize, Placeme
 /// it stands, read for a choice the merger names or an edit made.
 ///
 /// `m` is the merged list of the composition `gap` is one of. A gap with no
-/// spots is read off the image alone (`runs_hold`). At a `moves` gap with
-/// spots (CM-I33) the order of one holder holds where every run of that
+/// spots is read off the image alone (`ispans_hold`). At a `moves` gap with
+/// spots (CM-I33) the order of one holder holds where every ispan of that
 /// holder's stands, in that holder's order, and the words lie within its
 /// spot (`spot_holds`) — or, where `placed` is the gap's own placement,
 /// within the spot `m` lays them at (`MergedList::spot`), which a holder's
 /// own spot misses where the other side's move parts its anchors and the
 /// composition lays the words after the left one (R4 i) — and an omission
 /// never, the library leaving the words where a holder placed them.
-pub(super) fn draft_holds(gap: &Gap, placed: &Placement, image: &[SelectionRun], m: &MergedList) -> bool {
+pub(super) fn draft_holds(gap: &Gap, placed: &Placement, image: &[SelectionIspan], m: &MergedList) -> bool {
     if gap.spots.is_empty() {
-        return runs_hold(gap, placed, image);
+        return ispans_hold(gap, placed, image);
     }
     let Placement::Order(sides) = placed else { return false };
     let [side] = sides.as_slice() else { return false };
     let Some(spot) = gap.spots.iter().find(|s| s.side == *side) else { return false };
     let (mut words, mut prev): (Option<(u64, u64)>, Option<u64>) = (None, None);
-    for (_, run) in gap.runs.iter().filter(|(s, _)| s == side) {
-        let Some((first, last)) = held_ordinals(image, run) else { return false };
-        // The holder's runs come in its own order (`Gap::runs`).
+    for (_, ispan) in gap.ispans.iter().filter(|(s, _)| s == side) {
+        let Some((first, last)) = held_ordinals(image, ispan) else { return false };
+        // The holder's ispans come in its own order (`Gap::ispans`).
         if prev.is_some_and(|p| p >= first) {
             return false;
         }
@@ -2620,73 +2620,73 @@ pub(super) fn draft_holds(gap: &Gap, placed: &Placement, image: &[SelectionRun],
 
 /// Returns whether `image` holds `placed` at `gap`, a gap with no spots.
 ///
-/// It is `draft_holds`' reading off the runs alone. A run stands where the
+/// It is `draft_holds`' reading off the ispans alone. An ispan stands where the
 /// image holds any of its words, an edit inside them included, and is gone
-/// where it holds none; standing runs are ordered by their first ordinals
+/// where it holds none; standing ispans are ordered by their first ordinals
 /// (`first_ordinal`). The library lays a word two sides
 /// placed alike once, where the first side laid takes it, and lists it under
-/// each side that keeps it (`Gap::runs`): so each listed side's runs are read
-/// less the words a side listed before it lays (`Run::without`). An order of
-/// sides holds where every such run of a listed side stands, their first
-/// ordinals rising side by side in the listed order, each side's runs in the
-/// gap's order, and every run of a side left out is gone, save the words a
-/// listed side lays; an omission where every run of the gap is gone; a
-/// placement `after` or `before` the gap's own anchor, which lays the runs
-/// as the landing did, where every run stands, in the gap's order. At a
-/// spine's `moves` gap nothing holds: its runs are only the base material
+/// each side that keeps it (`Gap::ispans`): so each listed side's ispans are read
+/// less the words a side listed before it lays (`Ispan::without`). An order of
+/// sides holds where every such ispan of a listed side stands, their first
+/// ordinals rising side by side in the listed order, each side's ispans in the
+/// gap's order, and every ispan of a side left out is gone, save the words a
+/// listed side lays; an omission where every ispan of the gap is gone; a
+/// placement `after` or `before` the gap's own anchor, which lays the ispans
+/// as the landing did, where every ispan stands, in the gap's order. At a
+/// spine's `moves` gap nothing holds: its ispans are only the base material
 /// each side moved, and no reading of them off the draft tells one side's
 /// order of the spine from another's.
-fn runs_hold(gap: &Gap, placed: &Placement, image: &[SelectionRun]) -> bool {
+fn ispans_hold(gap: &Gap, placed: &Placement, image: &[SelectionIspan]) -> bool {
     if gap.kind == GapKind::Moves {
         return false;
     }
-    let gone = |run: &Run| first_ordinal(image, run).is_none();
-    // The runs taken in turn, each standing, their first ordinals rising.
-    let rising = |runs: Vec<&Run>| -> bool {
-        let firsts: Option<Vec<u64>> = runs.into_iter().map(|run| first_ordinal(image, run)).collect();
+    let gone = |ispan: &Ispan| first_ordinal(image, ispan).is_none();
+    // The ispans taken in turn, each standing, their first ordinals rising.
+    let rising = |ispans: Vec<&Ispan>| -> bool {
+        let firsts: Option<Vec<u64>> = ispans.into_iter().map(|ispan| first_ordinal(image, ispan)).collect();
         firsts.is_some_and(|firsts| firsts.windows(2).all(|w| w[0] < w[1]))
     };
     match placed {
-        Placement::Omitted => gap.runs.iter().all(|(_, run)| gone(run)),
-        Placement::After | Placement::Before => rising(gap.runs.iter().map(|(_, run)| run).collect()),
+        Placement::Omitted => gap.ispans.iter().all(|(_, ispan)| gone(ispan)),
+        Placement::After | Placement::Before => rising(gap.ispans.iter().map(|(_, ispan)| ispan).collect()),
         Placement::Order(sides) => {
-            // Each listed side's runs less the words a side before it lays:
-            // the library lays a word once (`Run::without`).
-            let (mut laid, mut listed): (Vec<&Run>, Vec<Run>) = (Vec::new(), Vec::new());
+            // Each listed side's ispans less the words a side before it lays:
+            // the library lays a word once (`Ispan::without`).
+            let (mut laid, mut listed): (Vec<&Ispan>, Vec<Ispan>) = (Vec::new(), Vec::new());
             for s in sides {
-                let own: Vec<&Run> = gap.runs.iter().filter(|(side, _)| side == s).map(|(_, run)| run).collect();
-                listed.extend(own.iter().flat_map(|run| run.without(laid.iter().copied())));
+                let own: Vec<&Ispan> = gap.ispans.iter().filter(|(side, _)| side == s).map(|(_, ispan)| ispan).collect();
+                listed.extend(own.iter().flat_map(|ispan| ispan.without(laid.iter().copied())));
                 laid.extend(own);
             }
-            let mut left_out = gap.runs.iter().filter(|(side, _)| !sides.contains(side)).flat_map(|(_, run)| run.without(laid.iter().copied()));
-            rising(listed.iter().collect()) && left_out.all(|run| gone(&run))
+            let mut left_out = gap.ispans.iter().filter(|(side, _)| !sides.contains(side)).flat_map(|(_, ispan)| ispan.without(laid.iter().copied()));
+            rising(listed.iter().collect()) && left_out.all(|ispan| gone(&ispan))
         }
     }
 }
 
-/// Returns the first ordinal at which `image` holds any of `run`'s words,
+/// Returns the first ordinal at which `image` holds any of `ispan`'s words,
 /// `None` where it holds none (`held_ordinals`).
 ///
-/// It is the one reading of a run, a choice's at the landing and an edit's
+/// It is the one reading of an ispan, a choice's at the landing and an edit's
 /// at the re-open and the landing alike (`draft_holds`, `edit_choice`): the
-/// run stands where this is some, an edit inside its words included, and
-/// the standing runs are ordered by it.
-fn first_ordinal(image: &[SelectionRun], run: &Run) -> Option<u64> {
-    held_ordinals(image, run).map(|(first, _)| first)
+/// ispan stands where this is some, an edit inside its words included, and
+/// the standing ispans are ordered by it.
+fn first_ordinal(image: &[SelectionIspan], ispan: &Ispan) -> Option<u64> {
+    held_ordinals(image, ispan).map(|(first, _)| first)
 }
 
 /// Returns the lowest and the highest ordinal at which `image` holds any
-/// position of `run`, `None` where it holds none of them.
+/// position of `ispan`, `None` where it holds none of them.
 ///
-/// The image's runs are laid from ordinal 1 in their order, so the first
-/// of the image's runs holding any of them gives the lowest, and the last
+/// The image's ispans are laid from ordinal 1 in their order, so the first
+/// of the image's ispans holding any of them gives the lowest, and the last
 /// the highest.
-fn held_ordinals(image: &[SelectionRun], run: &Run) -> Option<(u64, u64)> {
+fn held_ordinals(image: &[SelectionIspan], ispan: &Ispan) -> Option<(u64, u64)> {
     let mut at = 1u64;
     let mut held: Option<(u64, u64)> = None;
     for r in image {
-        if r.origin == run.origin {
-            let (lo, hi) = (r.i_start.max(run.i_start), r.reach().min(run.reach()));
+        if r.origin == ispan.origin {
+            let (lo, hi) = (r.i_start.max(ispan.i_start), r.reach().min(ispan.reach()));
             if lo < hi {
                 let (first, last) = (at.saturating_add(lo - r.i_start), at.saturating_add(hi - 1 - r.i_start));
                 held = Some(held.map_or((first, last), |(lowest, _)| (lowest, last)));
@@ -2700,8 +2700,8 @@ fn held_ordinals(image: &[SelectionRun], run: &Run) -> Option<(u64, u64)> {
 /// Returns the ordinal at which `image` first holds the content position
 /// of `origin` at the ordinal `i`, `None` where it holds it nowhere.
 ///
-/// The image's runs are laid from ordinal 1 in their order.
-fn ordinal_in(image: &[SelectionRun], origin: &Address, i: u64) -> Option<u64> {
+/// The image's ispans are laid from ordinal 1 in their order.
+fn ordinal_in(image: &[SelectionIspan], origin: &Address, i: u64) -> Option<u64> {
     let mut at = 1u64;
     for r in image {
         if r.origin == *origin && i >= r.i_start && i < r.reach() {
@@ -2715,7 +2715,7 @@ fn ordinal_in(image: &[SelectionRun], origin: &Address, i: u64) -> Option<u64> {
 /// Returns the ordinal at which `image` holds the position `anchor` names.
 ///
 /// `None` where it holds it nowhere, or `anchor` names no content position.
-fn anchored(image: &[SelectionRun], anchor: &Address) -> Option<u64> {
+fn anchored(image: &[SelectionIspan], anchor: &Address) -> Option<u64> {
     let doc = skep_address::document_of(anchor)?;
     let field = anchor.element_field()?;
     if field.len() != 2 || field[0] != skep_address::content_subspace() {
@@ -2733,7 +2733,7 @@ fn anchored(image: &[SelectionRun], anchor: &Address) -> Option<u64> {
 /// own, or the one the composition lays its words at (`MergedList::spot`)
 /// — for the words' holder (`moved_to`) and a holder's placement
 /// (`draft_holds`) alike.
-fn spot_holds(image: &[SelectionRun], spot: &lib::Spot, (first, last): (u64, u64)) -> bool {
+fn spot_holds(image: &[SelectionIspan], spot: &lib::Spot, (first, last): (u64, u64)) -> bool {
     let at = |anchor: &Address| anchored(image, anchor);
     spot.after.as_ref().and_then(at).is_none_or(|p| p < first) && spot.before.as_ref().and_then(at).is_none_or(|p| p > last)
 }
@@ -2748,12 +2748,12 @@ fn spot_holds(image: &[SelectionRun], spot: &lib::Spot, (first, last): (u64, u64
 /// (R4 i) — outside its own spot, and possibly inside another holder's.
 /// The draft holding the words where M lays them holds the composition's
 /// placement, whichever spot it reads as (`MergedList::spot`).
-pub(super) struct MergedList(Vec<SelectionRun>);
+pub(super) struct MergedList(Vec<SelectionIspan>);
 
 impl MergedList {
-    /// Returns the merged list a composition's `runs` lay.
-    pub(super) fn of(runs: &[lib::PlacedRun]) -> MergedList {
-        MergedList(runs.iter().map(|p| SelectionRun::new(p.run.origin.clone(), p.run.i_start, p.run.width)).collect())
+    /// Returns the merged list a composition's `ispans` lay.
+    pub(super) fn of(ispans: &[lib::PlacedIspan]) -> MergedList {
+        MergedList(ispans.iter().map(|p| SelectionIspan::new(p.ispan.origin.clone(), p.ispan.i_start, p.ispan.width)).collect())
     }
 
     /// Returns the spot M lays the words of `gap`'s placed holder at.
@@ -2773,8 +2773,8 @@ impl MergedList {
         let Placement::Order(placed) = &gap.placed else { return None };
         let [holder] = placed.as_slice() else { return None };
         let mut words: Option<(u64, u64)> = None;
-        for (_, run) in gap.runs.iter().filter(|(side, _)| side == holder) {
-            let (first, last) = held_ordinals(&self.0, run)?;
+        for (_, ispan) in gap.ispans.iter().filter(|(side, _)| side == holder) {
+            let (first, last) = held_ordinals(&self.0, ispan)?;
             words = Some(words.map_or((first, last), |(lo, hi)| (lo.min(first), hi.max(last))));
         }
         let (first, last) = words?;
@@ -2794,14 +2794,14 @@ impl MergedList {
 }
 
 /// Returns the words of `draft`'s image that `selection` holds, in the
-/// draft's order: each of its runs cut to the positions some run of the
+/// draft's order: each of its ispans cut to the positions some ispan of the
 /// selection holds by identity (the module doc, **`merge.land`**).
 ///
-/// It is what a shot of `selection` publishes from the draft, its runs
+/// It is what a shot of `selection` publishes from the draft, its ispans
 /// placed where the draft arranges them and laid in the draft's order,
 /// whatever order the selection names them in
 /// (`skep_client::publication::place_selection`).
-pub(super) fn selected_image(draft: &[SelectionRun], selection: &[SelectionRun]) -> Vec<SelectionRun> {
+pub(super) fn selected_image(draft: &[SelectionIspan], selection: &[SelectionIspan]) -> Vec<SelectionIspan> {
     let mut out = Vec::new();
     for r in draft {
         let mut held: Vec<(u64, u64)> = selection.iter().filter(|s| s.origin == r.origin).map(|s| (r.i_start.max(s.i_start), r.reach().min(s.reach()))).filter(|(lo, hi)| lo < hi).collect();
@@ -2813,7 +2813,7 @@ pub(super) fn selected_image(draft: &[SelectionRun], selection: &[SelectionRun])
                 _ => cut.push((lo, hi)),
             }
         }
-        out.extend(cut.into_iter().map(|(lo, hi)| SelectionRun::new(r.origin.clone(), lo, hi - lo)));
+        out.extend(cut.into_iter().map(|(lo, hi)| SelectionIspan::new(r.origin.clone(), lo, hi - lo)));
     }
     out
 }
@@ -2824,7 +2824,7 @@ pub(super) fn selected_image(draft: &[SelectionRun], selection: &[SelectionRun])
 /// `by` names (CM-I33; the module doc, THE RE-OPEN).
 ///
 /// `m` is the merged list of the composition `gaps` are.
-pub(super) fn holders_moved(gaps: &[Gap], image: &[SelectionRun], m: &MergedList, by: &ResolvedBy) -> Vec<lib::Resolution> {
+pub(super) fn holders_moved(gaps: &[Gap], image: &[SelectionIspan], m: &MergedList, by: &ResolvedBy) -> Vec<lib::Resolution> {
     gaps.iter()
         .filter(|g| !g.settled)
         .filter_map(|gap| moved_to(gap, image, m).map(|side| lib::Resolution { gap: gap.id, choice: lib::Choice::Order(vec![side]), by: by.clone() }))
@@ -2836,7 +2836,7 @@ pub(super) fn holders_moved(gaps: &[Gap], image: &[SelectionRun], m: &MergedList
 /// no holder's or at more than one other's, and at every other gap.
 ///
 /// The gap's words are one identity whoever holds them, so they are found
-/// by the default holder's runs, and they stand at a holder's spot where
+/// by the default holder's ispans, and they stand at a holder's spot where
 /// they lie whole after its `after` anchor and before its `before` in the
 /// image (`spot_holds`); words not whole there, gone or cut, stand at no
 /// spot. A spot is read by the anchors the draft still holds: one it no
@@ -2849,16 +2849,16 @@ pub(super) fn holders_moved(gaps: &[Gap], image: &[SelectionRun], m: &MergedList
 /// other holder's that holds them and the default's does not: a deleted
 /// neighbour leaves the default's spot open, and the words stand at the
 /// default.
-fn moved_to(gap: &Gap, image: &[SelectionRun], m: &MergedList) -> Option<SideIx> {
+fn moved_to(gap: &Gap, image: &[SelectionIspan], m: &MergedList) -> Option<SideIx> {
     if gap.spots.is_empty() {
         return None;
     }
     let Placement::Order(placed) = &gap.placed else { return None };
     let [default] = placed.as_slice() else { return None };
     let mut words: Option<(u64, u64)> = None;
-    for (_, run) in gap.runs.iter().filter(|(side, _)| side == default) {
-        let first = ordinal_in(image, &run.origin, run.i_start)?;
-        let last = ordinal_in(image, &run.origin, run.reach().saturating_sub(1))?;
+    for (_, ispan) in gap.ispans.iter().filter(|(side, _)| side == default) {
+        let first = ordinal_in(image, &ispan.origin, ispan.i_start)?;
+        let last = ordinal_in(image, &ispan.origin, ispan.reach().saturating_sub(1))?;
         words = Some(words.map_or((first, last), |(lo, hi)| (lo.min(first), hi.max(last))));
     }
     let words = words?;
@@ -2887,7 +2887,7 @@ fn moved_to(gap: &Gap, image: &[SelectionRun], m: &MergedList) -> Option<SideIx>
 /// as the draft holds it. A gap a choice names is read by that choice
 /// (`draft_holds`); words gone, or at no holder's spot, leave an unsettled
 /// gap at its default.
-pub(super) fn spots_edited(gaps: &[Gap], chosen: &BTreeMap<usize, Placement>, whole: &[SelectionRun], m: &MergedList) -> Option<GapId> {
+pub(super) fn spots_edited(gaps: &[Gap], chosen: &BTreeMap<usize, Placement>, whole: &[SelectionIspan], m: &MergedList) -> Option<GapId> {
     gaps.iter()
         .enumerate()
         .filter(|(ix, g)| !g.spots.is_empty() && !chosen.contains_key(ix))
@@ -2899,30 +2899,30 @@ pub(super) fn spots_edited(gaps: &[Gap], chosen: &BTreeMap<usize, Placement>, wh
 /// `None` where the default still holds or the image holds none of the
 /// gap's choices (the module doc, THE RE-OPEN).
 ///
-/// The candidates are read off the runs as a landing's choice is
-/// (`first_ordinal`): the omission where every run of the gap is gone, else
-/// the order of the sides with a run standing, each side placed by the
+/// The candidates are read off the ispans as a landing's choice is
+/// (`first_ordinal`): the omission where every ispan of the gap is gone, else
+/// the order of the sides with an ispan standing, each side placed by the
 /// lowest first ordinal among the words it alone lists — a word two sides
-/// placed alike is listed under each that keeps it (`Gap::runs`) — or among
-/// its runs where it lists none alone; then each side alone, which is the
+/// placed alike is listed under each that keeps it (`Gap::ispans`) — or among
+/// its ispans where it lists none alone; then each side alone, which is the
 /// reading where the sides list the same words in two orders. The first
-/// candidate the image holds is the gap's choice (`runs_hold`) — every run
-/// of a listed side standing, the listed sides' runs rising side after side,
-/// and every run of a side left out gone, save the words a listed side lays —
-/// so an edit that interleaves two sides' runs, reorders one side's own, or
-/// leaves some of a side's runs and not others holds none. At a gap of one
-/// side placed `after` or `before`, its runs standing in order hold the
+/// candidate the image holds is the gap's choice (`ispans_hold`) — every ispan
+/// of a listed side standing, the listed sides' ispans rising side after side,
+/// and every ispan of a side left out gone, save the words a listed side lays —
+/// so an edit that interleaves two sides' ispans, reorders one side's own, or
+/// leaves some of a side's ispans and not others holds none. At a gap of one
+/// side placed `after` or `before`, its ispans standing in order hold the
 /// default, so the one choice read there is the omission. A `moves` gap is
 /// read by none: one with spots by where its words stand (`moved_to`),
 /// which the re-open composes again, and a spine's by nothing the draft
-/// holds (`runs_hold`). The shell composes the head and one side, so a gap
+/// holds (`ispans_hold`). The shell composes the head and one side, so a gap
 /// holds two sides at most and at most three candidates are read.
-pub(super) fn edit_choice(gap: &Gap, image: &[SelectionRun]) -> Option<Placement> {
-    if gap.kind == GapKind::Moves || runs_hold(gap, &gap.placed, image) {
+pub(super) fn edit_choice(gap: &Gap, image: &[SelectionIspan]) -> Option<Placement> {
+    if gap.kind == GapKind::Moves || ispans_hold(gap, &gap.placed, image) {
         return None;
     }
     let mut sides: Vec<SideIx> = Vec::new();
-    for (side, _) in &gap.runs {
+    for (side, _) in &gap.ispans {
         if !sides.contains(side) {
             sides.push(*side);
         }
@@ -2930,16 +2930,16 @@ pub(super) fn edit_choice(gap: &Gap, image: &[SelectionRun]) -> Option<Placement
     // A side's lowest first ordinal, among the words it alone lists where it
     // lists any.
     let lowest = |s: SideIx| -> Option<u64> {
-        let others: Vec<&Run> = gap.runs.iter().filter(|(side, _)| *side != s).map(|(_, run)| run).collect();
-        let own: Vec<&Run> = gap.runs.iter().filter(|(side, _)| *side == s).map(|(_, run)| run).collect();
-        let alone: Vec<Run> = own.iter().flat_map(|run| run.without(others.iter().copied())).collect();
-        let read: Vec<&Run> = if alone.is_empty() { own } else { alone.iter().collect() };
-        read.into_iter().filter_map(|run| first_ordinal(image, run)).min()
+        let others: Vec<&Ispan> = gap.ispans.iter().filter(|(side, _)| *side != s).map(|(_, ispan)| ispan).collect();
+        let own: Vec<&Ispan> = gap.ispans.iter().filter(|(side, _)| *side == s).map(|(_, ispan)| ispan).collect();
+        let alone: Vec<Ispan> = own.iter().flat_map(|ispan| ispan.without(others.iter().copied())).collect();
+        let read: Vec<&Ispan> = if alone.is_empty() { own } else { alone.iter().collect() };
+        read.into_iter().filter_map(|ispan| first_ordinal(image, ispan)).min()
     };
     let mut standing: Vec<(SideIx, u64)> = sides.iter().filter_map(|&s| Some((s, lowest(s)?))).collect();
     standing.sort_by_key(|&(_, first)| first);
     let read = if standing.is_empty() { Placement::Omitted } else { Placement::Order(standing.into_iter().map(|(side, _)| side).collect()) };
-    std::iter::once(read).chain(sides.into_iter().map(|s| Placement::Order(vec![s]))).find(|candidate| runs_hold(gap, candidate, image))
+    std::iter::once(read).chain(sides.into_iter().map(|s| Placement::Order(vec![s]))).find(|candidate| ispans_hold(gap, candidate, image))
 }
 
 /// Settles each gap the rules left unsettled where `image` holds another
@@ -2952,7 +2952,7 @@ pub(super) fn edit_choice(gap: &Gap, image: &[SelectionRun]) -> Option<Placement
 /// `agent` (`settle_resolutions`). A gap whose default still holds, one the
 /// image holds none of the choices of, and a `moves` gap stand as
 /// composed, unsettled at the default.
-fn settle_by_edit(merged: &mut lib::Merged, image: &[SelectionRun], surface: Surface) {
+fn settle_by_edit(merged: &mut lib::Merged, image: &[SelectionIspan], surface: Surface) {
     let read: BTreeMap<usize, Placement> = merged.record.gaps.iter().enumerate().filter(|(_, g)| !g.settled).filter_map(|(ix, g)| Some((ix, edit_choice(g, image)?))).collect();
     settle_resolutions(merged, &read, surface);
 }
@@ -2964,16 +2964,16 @@ fn settle_by_edit(merged: &mut lib::Merged, image: &[SelectionRun], surface: Sur
 /// inert as a label is.
 fn window_part_json(p: &WindowPart) -> Value {
     json!({
-        "run": p.key.run,
+        "ispan": p.key.ispan,
         "part": p.key.part,
         "words": p.words.as_deref().map(render_inert),
         "after": p.after.as_deref().map(render_inert),
         "ordinal": p.ordinal,
         "origin": p.origin.to_string(),
         "owner": p.owner,
-        "span": ispan_json(&p.span),
+        "span": stored_ispan_json(&p.span),
         "record": p.record.as_ref().map(ToString::to_string),
-        "counterpart": p.counterpart.as_ref().map(ispan_json),
+        "counterpart": p.counterpart.as_ref().map(stored_ispan_json),
         "version": p.version.as_ref().map(ToString::to_string),
         "sides": p.sides.iter().map(ToString::to_string).collect::<Vec<_>>(),
         "admits": p.admits.iter().copied().map(answer_json).collect::<Vec<_>>(),
@@ -3038,7 +3038,7 @@ fn report_json(merged: &lib::Merged, form: &Form, outcome: &str, extra: Value) -
         "side": form.side().to_string(),
         "form": form.name(),
         "sides": merged.record.sides.iter().map(side_json).collect::<Vec<_>>(),
-        "runs": merged.composed.runs.iter().zip(&merged.families).map(|(p, f)| run_json(&p.run, p.side, *f)).collect::<Vec<_>>(),
+        "ispans": merged.composed.ispans.iter().zip(&merged.families).map(|(p, f)| ispan_json(&p.ispan, p.side, *f)).collect::<Vec<_>>(),
         "gaps": merged.record.gaps.iter().map(gap_json).collect::<Vec<_>>(),
         "counts": {"a": merged.composed.counts.a, "b": merged.composed.counts.b, "m": merged.composed.counts.m},
         "cap": merged.cap,
@@ -3076,13 +3076,13 @@ fn replaced_json(r: &lib::Replaced) -> Value {
     json!({"ordinal": r.ordinal, "width": r.width, "origin": r.origin.to_string(), "i_start": r.i_start})
 }
 
-fn run_json(run: &Run, side: Option<SideIx>, family: Family) -> Value {
+fn ispan_json(ispan: &Ispan, side: Option<SideIx>, family: Family) -> Value {
     let family = match family {
         Family::Own => "own",
         Family::Window => "window",
         Family::DraftNative => "draft_native",
     };
-    json!({"origin": run.origin.to_string(), "i_start": run.i_start, "width": run.width, "side": side.map(|s| s.0), "family": family})
+    json!({"origin": ispan.origin.to_string(), "i_start": ispan.i_start, "width": ispan.width, "side": side.map(|s| s.0), "family": family})
 }
 
 /// Returns one gap of the report (`shapes`' `MergeGap`).
@@ -3119,7 +3119,7 @@ pub(super) fn gap_json(g: &Gap) -> Value {
         "kind": kind,
         "after": g.after.as_ref().map(ToString::to_string),
         "before": g.before.as_ref().map(ToString::to_string),
-        "runs": g.runs.iter().map(gap_run_json).collect::<Vec<_>>(),
+        "ispans": g.ispans.iter().map(gap_ispan_json).collect::<Vec<_>>(),
         "placed": placed,
         "settled": g.settled,
         "resolved_by": resolved_by,
@@ -3133,17 +3133,17 @@ pub(super) fn gap_json(g: &Gap) -> Value {
     gap
 }
 
-/// Returns one run at a gap with its side (`shapes`' `GapRun`).
-fn gap_run_json((side, run): &(SideIx, Run)) -> Value {
-    json!({"side": side.0, "i_start": run.address_at(0).map(|a| a.to_string()), "width": run.width})
+/// Returns one ispan at a gap with its side (`shapes`' `GapIspan`).
+fn gap_ispan_json((side, ispan): &(SideIx, Ispan)) -> Value {
+    json!({"side": side.0, "i_start": ispan.address_at(0).map(|a| a.to_string()), "width": ispan.width})
 }
 
 /// Returns each place the merge kept once, as both answers carry it
 /// (`shapes`' `MergeDedup`; the module doc, **Kept once**).
 ///
-/// It is the record's `Record::deduped`, each place's dropped runs spelled
+/// It is the record's `Record::deduped`, each place's dropped ispans spelled
 /// as a gap's.
 fn deduped_json(record: &lib::Record) -> Value {
     let kept = |d: &lib::Deduped| d.kept.iter().map(|s| s.0).collect::<Vec<u8>>();
-    record.deduped().iter().map(|d| json!({"gap": d.gap.0, "kept": kept(d), "dropped": d.dropped.iter().map(gap_run_json).collect::<Vec<_>>()})).collect()
+    record.deduped().iter().map(|d| json!({"gap": d.gap.0, "kept": kept(d), "dropped": d.dropped.iter().map(gap_ispan_json).collect::<Vec<_>>()})).collect()
 }

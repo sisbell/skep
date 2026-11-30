@@ -17,7 +17,7 @@
 //! list whole, so `counts.m` is held to it before any frame; a shot sends
 //! what the merge changes in the head, so the merged list's count refuses
 //! nothing and the shot's own frame is judged where it is composed, by the
-//! runs it would carry. The
+//! ispans it would carry. The
 //! shot's window parts ([`Answers`]; the `windows` module's doc): every
 //! window of M answered through the publication family's one core before
 //! anything is read first, and a part with no answer, or an answer that
@@ -35,9 +35,9 @@
 //! (`Writer::holds`) —
 //! else one `publish` from the head BY ITS CHANGE: the answered list cut
 //! against the head's image (`Writer::form_of`), the frame carrying the
-//! stretches of the head the merge replaces and the runs that replace
+//! stretches of the head the merge replaces and the ispans that replace
 //! them, the whole list where the head stands one short of the bound on
-//! its chain of bases; its body every copied run's bytes the frame carries
+//! its chain of bases; its body every copied ispan's bytes the frame carries
 //! re-read through the side that holds them and every window signed by
 //! address, the records read again just before the send so a part a record
 //! names since its answer was given is refused again, nothing published
@@ -55,7 +55,7 @@
 //! entry, the document form — the merge's delta from a publication (the
 //! link-sets design §5.5: "the walk's base the `base` it holds"), so a shot
 //! naming no daughter signs today's body byte for byte through the one body
-//! builder. Beside the runs and outside the body (wire.md §Arrangement,
+//! builder. Beside the ispans and outside the body (wire.md §Arrangement,
 //! `publish`), a shot that renders a draft side carries the draft's own
 //! place of each of its words the shot re-mints or sends by reference and
 //! of each part answered by its counterpart that the draft arranges, the
@@ -108,7 +108,7 @@
 //! publish shot and head-float). A draft side's word a correspondence
 //! record names as published is sent by reference to the published words,
 //! with the draft's place beside it, never as new words: [`windows::step`]
-//! reads the records over M's draft-native runs and composes the list by
+//! reads the records over M's draft-native ispans and composes the list by
 //! them (the `windows` module's doc, the twins), so a board's
 //! `already_published` can only come of a publication of those words
 //! landing between that read and the send, nothing committed. The records
@@ -379,8 +379,8 @@ use skep_address::Address;
 
 use crate::board::{Board, Token};
 
-use super::compose::Run;
-use super::reads::{fence, runs_of, version_components, Merged, OnEnd, Reader, Refusal};
+use super::compose::Ispan;
+use super::reads::{fence, ispans_of, version_components, Merged, OnEnd, Reader, Refusal};
 use super::record::{PartAnswer, RecordLanding};
 
 use standing::walk;
@@ -655,7 +655,7 @@ pub fn resume(
 /// its states ignored, does (`WholeMerge::recording`), which is answered with
 /// nothing written (P4, P14).
 /// It never runs the shot landing's read-first: a member the person edited
-/// before publishing holds other runs than M, which [`land`] with
+/// before publishing holds other ispans than M, which [`land`] with
 /// [`Landing::Shot`] would read as no landing and shoot M again.
 ///
 /// # Errors
@@ -737,7 +737,7 @@ pub struct Replaced {
 /// changed neither between the two nor after `merged.as_of` — the state the
 /// draft landing's one write is typed against, so exactly what the write
 /// replaces. It answers each maximal stretch of that image whose content
-/// M's runs carry none of, in order (`replaced_stretches`). Words M
+/// M's ispans carry none of, in order (`replaced_stretches`). Words M
 /// carries at another place are not replaced, and an image M carries whole
 /// answers none. An embedder reads it before a landing over an earlier
 /// landing of the merge, to say what the landing takes out and that an undo
@@ -752,9 +752,9 @@ pub struct Replaced {
 /// `at` the composition's position — a landing typed against it would be
 /// refused `arrangement_moved`, and the way on is to compose again; a board
 /// serving no `arranged_at`, faced; the death signal under the token,
-/// [`Refusal::SessionEnded`]; an `image` run that is no content I-address,
+/// [`Refusal::SessionEnded`]; an `image` ispan that is no content I-address,
 /// a transport halt and the board's other refusals, [`Refusal::Halt`]. A
-/// draft in more runs than one `image` answers is read in pages, each
+/// draft in more ispans than one `image` answers is read in pages, each
 /// answered, and the fence stands over all of them: a draft written
 /// between two pages is refused there by the board, read again, and
 /// refused here as moved.
@@ -775,41 +775,41 @@ pub fn replaced(
     if before != after || after.is_some_and(|changed| changed > merged.as_of) {
         return Err(Refusal::SideMoved { side: into.clone(), at: merged.as_of, before, after });
     }
-    let held = runs_of(&image.runs)?;
-    let m: Vec<Run> = merged.composed.runs.iter().map(|p| p.run.clone()).collect();
+    let held = ispans_of(&image.ispans)?;
+    let m: Vec<Ispan> = merged.composed.ispans.iter().map(|p| p.ispan.clone()).collect();
     Ok(replaced_stretches(&held, &m, &mut |_| {}))
 }
 
 /// Returns each maximal stretch of `held` whose content `m` carries none of.
 ///
 /// The stretches are in order, each ordinal counted from 1 along `held`.
-/// `held` is a draft's runs in V order and `m` the merged list's: a
-/// position is carried where some run of `m` holds its I-address, wherever
-/// in `m`. Stretches that meet across a run boundary are one.
+/// `held` is a draft's ispans in V order and `m` the merged list's: a
+/// position is carried where some ispan of `m` holds its I-address, wherever
+/// in `m`. Stretches that meet across an ispan boundary are one.
 ///
 /// **Cost.** `m`'s I-extents are joined once into a union per origin
-/// ([`Carried`]), and each held run is answered by one search of its
+/// ([`Carried`]), and each held ispan is answered by one search of its
 /// origin's pieces and a walk of the pieces it meets:
 /// `O((|held| + |m|) log |m|)` and the stretches answered, whatever share of
-/// the runs one origin holds. `steps` is charged one for every run read,
+/// the ispans one origin holds. `steps` is charged one for every ispan read,
 /// every comparison of a sort or a search and every piece walked, so a test
 /// holds the walk to that bound by count; [`replaced`] hands in a closure
 /// that counts nothing.
 pub(super) fn replaced_stretches(
-    held: &[Run],
-    m: &[Run],
+    held: &[Ispan],
+    m: &[Ispan],
     steps: &mut impl FnMut(u64),
 ) -> Vec<Replaced> {
     let carried = Carried::of(m, steps);
     let mut out: Vec<Replaced> = Vec::new();
     let mut ordinal = 1u64;
-    for run in held {
+    for ispan in held {
         steps(1);
-        let mut cursor = run.i_start;
+        let mut cursor = ispan.i_start;
         let mut gaps: Vec<(u64, u64)> = Vec::new();
-        for &(lo, hi) in carried.reaching_past(run, steps) {
+        for &(lo, hi) in carried.reaching_past(ispan, steps) {
             steps(1);
-            if lo >= run.reach() {
+            if lo >= ispan.reach() {
                 break;
             }
             if lo > cursor {
@@ -817,50 +817,50 @@ pub(super) fn replaced_stretches(
             }
             cursor = cursor.max(hi);
         }
-        if cursor < run.reach() {
-            gaps.push((cursor, run.reach()));
+        if cursor < ispan.reach() {
+            gaps.push((cursor, ispan.reach()));
         }
         for (lo, hi) in gaps {
-            let at = ordinal + (lo - run.i_start);
+            let at = ordinal + (lo - ispan.i_start);
             match out.last_mut() {
                 Some(last) if last.ordinal + last.width == at => last.width += hi - lo,
                 _ => out.push(Replaced {
                     ordinal: at,
                     width: hi - lo,
-                    origin: run.origin.clone(),
+                    origin: ispan.origin.clone(),
                     i_start: lo,
                 }),
             }
         }
-        ordinal += run.width;
+        ordinal += ispan.width;
     }
     out
 }
 
-/// The union of a run list's I-extents, by origin.
+/// The union of an ispan list's I-extents, by origin.
 ///
-/// It holds every position some run of the list holds. Each origin's
-/// pieces are ranges of its ordinals, a start and a reach apiece: its runs'
+/// It holds every position some ispan of the list holds. Each origin's
+/// pieces are ranges of its ordinals, a start and a reach apiece: its ispans'
 /// extents, joined where they overlap or abut. So the pieces of one origin
 /// are disjoint, no two abut, and both their starts and their reaches
 /// ascend, which is what lets one search find the first piece reaching past
-/// an ordinal. It is the shape the store's source gate asks a base's runs in
-/// (`skep-arrangement`'s `RunUnion`), spelled over the merge's own run.
+/// an ordinal. It is the shape the store's source gate asks a base's ispans in
+/// (`skep-arrangement`'s `IspanUnion`), spelled over the merge's own ispan.
 struct Carried<'m>(HashMap<&'m Address, Vec<(u64, u64)>>);
 
 impl<'m> Carried<'m> {
     /// Returns the union of `m`'s I-extents.
     ///
-    /// One pass groups the runs' extents by origin, a run of no width
+    /// One pass groups the ispans' extents by origin, an ispan of no width
     /// holding none; each origin's are sorted by start and joined in one
     /// pass: `O(|m| log |m|)` comparisons. `steps` is charged one for every
-    /// run read, every comparison and every extent joined.
-    fn of(m: &'m [Run], steps: &mut impl FnMut(u64)) -> Carried<'m> {
+    /// ispan read, every comparison and every extent joined.
+    fn of(m: &'m [Ispan], steps: &mut impl FnMut(u64)) -> Carried<'m> {
         let mut by_origin: HashMap<&Address, Vec<(u64, u64)>> = HashMap::new();
-        for run in m {
+        for ispan in m {
             steps(1);
-            if run.i_start < run.reach() {
-                by_origin.entry(&run.origin).or_default().push((run.i_start, run.reach()));
+            if ispan.i_start < ispan.reach() {
+                by_origin.entry(&ispan.origin).or_default().push((ispan.i_start, ispan.reach()));
             }
         }
         for extents in by_origin.values_mut() {
@@ -887,16 +887,16 @@ impl<'m> Carried<'m> {
         Carried(by_origin)
     }
 
-    /// Returns `run`'s origin's pieces from the first reaching past its start.
+    /// Returns `ispan`'s origin's pieces from the first reaching past its start.
     ///
-    /// They come in order, and the pieces `run` meets are those at the
+    /// They come in order, and the pieces `ispan` meets are those at the
     /// answer's head that open before its reach. One search, the reaches
     /// ascending: `steps` is charged one for each piece it compares.
-    fn reaching_past(&self, run: &Run, steps: &mut impl FnMut(u64)) -> &[(u64, u64)] {
-        let Some(pieces) = self.0.get(&run.origin) else { return &[] };
+    fn reaching_past(&self, ispan: &Ispan, steps: &mut impl FnMut(u64)) -> &[(u64, u64)] {
+        let Some(pieces) = self.0.get(&ispan.origin) else { return &[] };
         let from = pieces.partition_point(|&(_, reach)| {
             steps(1);
-            reach <= run.i_start
+            reach <= ispan.i_start
         });
         &pieces[from..]
     }

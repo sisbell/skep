@@ -73,7 +73,7 @@ fn a_def_registers_evaluates_retracts_and_re_registers_afresh() {
         Err(EvalError::ArgArityMismatch)
     );
     // A tuple is no Γ_D value: its sort, `Tup`, matches no stored parameter.
-    let tuple = Tuple { addr: la(1), from: enc(&[ca(1)]), to: enc(&[ca(2)]) };
+    let tuple = Tuple { addr: la(1), from: enc(&[ca(1)]).into(), to: enc(&[ca(2)]).into() };
     assert_eq!(
         c.evaluate_def(&param_def, &[Value::Tuple(tuple)], View::Active, &s2),
         Err(EvalError::ArgSortMismatch)
@@ -117,8 +117,8 @@ fn retract_pred_returns_the_retraction_never_the_pdef_it_nullified() {
     assert!(links.is_nullified(&pdef), "the pdef is what was nullified");
     let r = links.readlink(&retraction).expect("the returned address is a resident link");
     assert_eq!(r.type_slot(), &retraction_ty());
-    assert_eq!(r.from_slot().single_denoted(), Some(doc1().tumbler()));
-    assert_eq!(r.to_slot().single_denoted(), Some(pdef.tumbler()));
+    assert_eq!(r.from_slot().single_denoted().as_ref(), Some(doc1().tumbler()));
+    assert_eq!(r.to_slot().single_denoted().as_ref(), Some(pdef.tumbler()));
 }
 
 /// `define_predicate` returns the `pdef` EMIT's commit `Seq` — the last of

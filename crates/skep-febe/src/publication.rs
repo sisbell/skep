@@ -115,7 +115,7 @@ pub(crate) fn require_registered_document(
 /// read for a document with no member, so the field is absent rather than
 /// zero.
 ///
-/// The extent is the content `D.1` was born with — the leading runs of its
+/// The extent is the content `D.1` was born with — the leading ispans of its
 /// arrangement at its mint — and not its arranged content count: while `D.1`
 /// is the head a declared deposit appends to its arrangement (PUB-2.66), and
 /// the count follows every one. R2-kickoff D2 freezes what is served, so no

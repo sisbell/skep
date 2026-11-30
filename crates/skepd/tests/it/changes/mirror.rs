@@ -93,8 +93,8 @@ fn the_feed_is_the_mirrors_whole_input() {
         // A signed `publish` presenting `attest` over doc 1's whole extent,
         // posted AS COMPOSED so the request's own member is in hand.
         let extent = content_extent(port, None, CLAIMANT_DOC1);
-        let runs = shot_runs(port, Some(&signed), CLAIMANT_DOC1, 1, extent);
-        let frame = publish_frame(CLAIMANT_DOC1, Some((CLAIMANT_DOC1, extent)), None, &runs);
+        let ispans = shot_ispans(port, Some(&signed), CLAIMANT_DOC1, 1, extent);
+        let frame = publish_frame(CLAIMANT_DOC1, Some((CLAIMANT_DOC1, extent)), None, &ispans);
         let sent: Value =
             serde_json::from_str(&attach_attest(port, &signed, &frame)).expect("a JSON frame");
         assert!(sent["attest"].is_object(), "the suite's signer signed the shot: {sent}");
@@ -155,7 +155,7 @@ fn the_feed_is_the_mirrors_whole_input() {
         assert_eq!(e["base_extent"], md["base_extent"], "the base extent, as the member read serves it: {e}");
         assert_eq!(e["base"], md["shot_base"], "the recorded base, as the member read serves it: {e}");
         assert!(e["base"].is_string(), "the shot named a base: {e}");
-        assert_eq!(e["placed"].as_str(), Some(extent.to_string().as_str()), "Σ width of the runs");
+        assert_eq!(e["placed"].as_str(), Some(extent.to_string().as_str()), "Σ width of the ispans");
         assert_eq!(e["base_extent"].as_str(), Some(extent.to_string().as_str()), "the extent the shot named");
 
         // The signed-session writes that presented none: the fingerprint.

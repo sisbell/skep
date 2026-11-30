@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use skep_address::{validate, Address, Nat, Span, SpanSet, Tumbler};
 use skep_arrangement::{
     as_ordinal_vspan, deposit_class_types, ordinal_vspan, AsOf, Base, Caller, Deposit, HasM5,
-    M5State, Run, ShotRun, VPos, Vstream,
+    M5State, Ispan, ShotIspan, VPos, Vstream,
 };
 use skep_content::{ContentStore, ContentStretch, ContentWrite, HasContent, Val};
 use skep_kernel::{
@@ -309,14 +309,14 @@ pub fn bytes_of(s: &Snapshot<World>, doc: &Address) -> Vec<Vec<u8>> {
         .collect()
 }
 
-/// `doc`'s content runs, V-ordered and owned, off one snapshot.
-pub fn content_runs_of(s: &Snapshot<World>, doc: &Address) -> Vec<Run> {
-    s.world().m5().content_runs(doc).map(|run| run.to_run()).collect()
+/// `doc`'s content ispans, V-ordered and owned, off one snapshot.
+pub fn content_ispans_of(s: &Snapshot<World>, doc: &Address) -> Vec<Ispan> {
+    s.world().m5().content_ispans(doc).map(|ispan| ispan.to_ispan()).collect()
 }
 
-/// One run's I-extent as a coverage: what `project` is asked about.
-pub fn coverage_of(run: &Run) -> SpanSet {
-    SpanSet::singleton(run.iextent())
+/// One ispan's I-extent as a coverage: what `project` is asked about.
+pub fn coverage_of(ispan: &Ispan) -> SpanSet {
+    SpanSet::singleton(ispan.iextent())
 }
 
 /// The V-position a one-span footprint opens at — a kept place as `project`
@@ -391,11 +391,11 @@ pub fn store_unminted(kernel: &Kernel<World>, addr: &Address, b: &[u8]) {
         .expect("nothing covers the address");
 }
 
-/// One run of a shot: `width` positions from `start`, windowing `origin`.
-pub fn shot_run(origin: &Address, start: &Address, width: u32) -> ShotRun {
-    ShotRun {
+/// One ispan of a shot: `width` positions from `start`, windowing `origin`.
+pub fn shot_ispan(origin: &Address, start: &Address, width: u32) -> ShotIspan {
+    ShotIspan {
         origin: origin.clone(),
-        run: Run::new(start.clone(), n(width)).expect("a content run"),
+        ispan: Ispan::new(start.clone(), n(width)).expect("a content ispan"),
     }
 }
 

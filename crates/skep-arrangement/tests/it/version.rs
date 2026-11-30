@@ -40,7 +40,7 @@ fn a_version_starts_with_its_mints_position_and_the_source_keeps_its_own() {
 fn owned_version_shares_the_map_and_diverges_copy_on_write() {
     // ASN-0123: mint_version on the (d_src, 1) chain; the fork carries the
     // same V→I map; later edits diverge the fork only (V3/V11); the fork's
-    // shared runs are R-recorded (J1★). The source is the PUBLISHED edition,
+    // shared ispans are R-recorded (J1★). The source is the PUBLISHED edition,
     // the one owned source `version` admits (PUB-2.9), and the fork is a
     // published member of its chain, so what diverges it is a DECLARED
     // deposit at its fresh position — the head's own exempt act (PUB-2.66).
@@ -55,10 +55,10 @@ fn owned_version_shares_the_map_and_diverges_copy_on_write() {
         let s = k.snapshot();
         let m5 = s.world().m5();
         assert_eq!(
-            m5.content_runs(&fork).collect::<Vec<_>>(),
-            m5.content_runs(&pdoc()).collect::<Vec<_>>()
+            m5.content_ispans(&fork).collect::<Vec<_>>(),
+            m5.content_ispans(&pdoc()).collect::<Vec<_>>()
         );
-        let first = m5.content_runs(&pdoc()).next().expect("pdoc arranges a run");
+        let first = m5.content_ispans(&pdoc()).next().expect("pdoc arranges an ispan");
         let cov = SpanSet::singleton(first.iextent());
         assert_eq!(m5.docs_ever_containing(&cov), vec![pdoc(), vdoc()]);
         // V2: the snapshot is of the CONTENT subspace. The source's seated
@@ -97,8 +97,8 @@ fn cross_owner_version_mints_under_the_forkers_account() {
     let s = k.snapshot();
     let m5 = s.world().m5();
     assert_eq!(
-        m5.content_runs(&fork).collect::<Vec<_>>(),
-        m5.content_runs(&doc1()).collect::<Vec<_>>()
+        m5.content_ispans(&fork).collect::<Vec<_>>(),
+        m5.content_ispans(&doc1()).collect::<Vec<_>>()
     );
     // The copy inherits the draft's private bit (PUB-8.17).
     assert!(!s.world().m3().published(&fork));
@@ -138,8 +138,8 @@ fn a_parent_accounts_principal_versions_its_sub_accounts_document_across_ownersh
     );
     assert!(!m3.published(&fork), "inheriting the private source's bit");
     assert_eq!(
-        s.world().m5().content_runs(&fork).collect::<Vec<_>>(),
-        s.world().m5().content_runs(&subdoc).collect::<Vec<_>>()
+        s.world().m5().content_ispans(&fork).collect::<Vec<_>>(),
+        s.world().m5().content_ispans(&subdoc).collect::<Vec<_>>()
     );
     // The sub-account's own principal is on the owned arm, and its private
     // draft is versionless, as any owner's is.
@@ -163,7 +163,7 @@ fn version_of_an_empty_source_has_a_zero_content_footprint() {
     let s = k.snapshot();
     assert!(s.world().m3().is_registered_document(&fork));
     assert_eq!(s.world().m5().content_count(&fork), n(0));
-    assert_eq!(s.world().m5().content_runs(&fork).len(), 0);
+    assert_eq!(s.world().m5().content_ispans(&fork).len(), 0);
 }
 
 #[test]
@@ -199,7 +199,7 @@ fn nothing_a_version_mints_carries_shot_terms() {
     // the first `placed` positions. Asked of all three things `version`
     // mints: a birth version of an EMPTY edition, a later member holding
     // content, and a cross-owner fork's fresh document. A `version` record
-    // carrying terms — as the snapshot's explicit-runs form (Open decision
+    // carrying terms — as the snapshot's explicit-ispans form (Open decision
     // #4) would, written in the shot record's shape — answers here.
     let k = mem_kernel();
     let vs = Vstream::new(&k);
@@ -254,8 +254,8 @@ fn a_fork_is_as_empty_as_the_reading_surface_it_snapshots_not_the_address_named(
         assert_eq!(m5.content_count(&pdoc()), n(0), "the address named arranges nothing");
         assert_eq!(m5.content_count(&member2), n(1), "the fork holds its surface's one position");
         assert_eq!(
-            m5.content_runs(&member2).collect::<Vec<_>>(),
-            m5.content_runs(&member1).collect::<Vec<_>>()
+            m5.content_ispans(&member2).collect::<Vec<_>>(),
+            m5.content_ispans(&member1).collect::<Vec<_>>()
         );
     }
     // The converse: content in the pre-chain arrangement, an empty head.
@@ -265,7 +265,7 @@ fn a_fork_is_as_empty_as_the_reading_surface_it_snapshots_not_the_address_named(
         .publish(
             P1,
             &pdoc(),
-            &Shot { base: None, draft: None, also: vec![], keep_base: false, runs: vec![], stretches: Vec::new() },
+            &Shot { base: None, draft: None, also: vec![], keep_base: false, ispans: vec![], stretches: Vec::new() },
             &readable_by(PrincipalId(1)),
         )
         .expect("an empty birth version");
@@ -415,12 +415,12 @@ fn the_cross_owner_arm_is_refused_by_neither_version_chain_rule() {
     assert!(!m3.is_registered_document(&vdoc()));
     let m5 = s.world().m5();
     assert_eq!(
-        m5.content_runs(&private_copy).collect::<Vec<_>>(),
-        m5.content_runs(&pdoc()).collect::<Vec<_>>()
+        m5.content_ispans(&private_copy).collect::<Vec<_>>(),
+        m5.content_ispans(&pdoc()).collect::<Vec<_>>()
     );
     assert_eq!(
-        m5.content_runs(&of_draft).collect::<Vec<_>>(),
-        m5.content_runs(&doc1()).collect::<Vec<_>>()
+        m5.content_ispans(&of_draft).collect::<Vec<_>>(),
+        m5.content_ispans(&doc1()).collect::<Vec<_>>()
     );
 }
 

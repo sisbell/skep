@@ -13,7 +13,7 @@
 //!   `from_` → `from` on make_link/emit, when the arguments carry no `from`
 //!   of their own), sent as `op(session, frame)`: attested where the
 //!   session's key attests the kind, held where the board cannot take a burst
-//!   or rejects one (the `held` answer comes back as data; a refused run's
+//!   or rejects one (the `held` answer comes back as data; a refused burst's
 //!   line, and the bursts behind it on its document, wait on the agent's
 //!   `resolve`), a `write_busy` reissued once and a `durability` twice within
 //!   the call, as the shell does. A publication crosses as the shell's

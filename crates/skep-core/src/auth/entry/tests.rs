@@ -227,7 +227,7 @@ fn a_well_known_creations_frame_names_the_slot_documents_own_address() {
 
 /// Checks that the publish body's grain is per value, whatever M4 holds.
 ///
-/// **The preimage pin.** The body composed over a run M4 holds as *one*
+/// **The preimage pin.** The body composed over an ispan M4 holds as *one*
 /// stretch is byte-equal to the body composed over the same bytes M4
 /// holds as one-byte values — one row per byte either way — and both
 /// equal the body the client composes from the values it inserted, one
@@ -240,7 +240,7 @@ fn a_well_known_creations_frame_names_the_slot_documents_own_address() {
 fn the_publish_body_spells_a_stretch_one_row_per_byte_as_it_spells_values() {
     use std::sync::Arc;
 
-    use skep_arrangement::{InsertError, Run, SegmentRun, Shot};
+    use skep_arrangement::{InsertError, Ispan, SegmentIspan, Shot};
     use skep_content::{stage_stretch, stage_write, Val};
     use skep_kernel::{CheckpointPolicy, Durability, KernelConfig, SaltSource};
     use skep_namespace::{head_document, M3State};
@@ -285,11 +285,11 @@ fn the_publish_body_spells_a_stretch_one_row_per_byte_as_it_spells_values() {
         })
         .expect("a range and its stretch commit");
     assert_eq!(first_of_values, first_of_stretch, "B2: one chain, one first address");
-    let run = Run::new(first_of_stretch, Nat::from(3u32)).expect("a three-position run");
-    let shot = Shot { base: None, draft: None, also: vec![], keep_base: false, runs: Vec::new(), stretches: Vec::new() };
+    let ispan = Ispan::new(first_of_stretch, Nat::from(3u32)).expect("a three-position ispan");
+    let shot = Shot { base: None, draft: None, also: vec![], keep_base: false, ispans: Vec::new(), stretches: Vec::new() };
     let body_of = |engine: &skep_engine::Engine| {
         let snap = engine.kernel().snapshot();
-        publish_body(snap.world(), &shot, &[SegmentRun::Value(run.clone())], &mut |_| {})
+        publish_body(snap.world(), &shot, &[SegmentIspan::Value(ispan.clone())], &mut |_| {})
             .expect("the body composes")
             .as_bytes()
             .to_vec()
@@ -311,14 +311,14 @@ fn the_publish_body_spells_a_stretch_one_row_per_byte_as_it_spells_values() {
         .expect("one row")
         .finish();
     assert_ne!(over_stretch, one_row.as_bytes().to_vec(), "a row per piece is another body");
-    // A run short of its stored bytes is still composed per value, and
+    // An ispan short of its stored bytes is still composed per value, and
     // one past them is the missing value.
     let snap = stretch.kernel().snapshot();
-    let short = Run::new(run.i_start().clone(), Nat::from(2u32)).expect("a two-position run");
-    assert!(publish_body(snap.world(), &shot, &[SegmentRun::Value(short)], &mut |_| {}).is_ok());
-    let long = Run::new(run.i_start().clone(), Nat::from(4u32)).expect("a four-position run");
+    let short = Ispan::new(ispan.i_start().clone(), Nat::from(2u32)).expect("a two-position ispan");
+    assert!(publish_body(snap.world(), &shot, &[SegmentIspan::Value(short)], &mut |_| {}).is_ok());
+    let long = Ispan::new(ispan.i_start().clone(), Nat::from(4u32)).expect("a four-position ispan");
     assert!(matches!(
-        publish_body(snap.world(), &shot, &[SegmentRun::Value(long)], &mut |_| {}),
+        publish_body(snap.world(), &shot, &[SegmentIspan::Value(long)], &mut |_| {}),
         Err(ComposeFault::MissingValue)
     ));
 }
@@ -404,9 +404,9 @@ fn draft_holding(engine: &skep_engine::Engine, values: Vec<skep_content::Val>) -
 /// from `first`: its body as the composer builds it, and the stored pieces
 /// the store's count read ahead of its rows.
 fn body_counting(engine: &skep_engine::Engine, draft: &Address, first: &Address, width: usize) -> (Result<EntryBody, ComposeFault>, u64) {
-    use skep_arrangement::{Run, ShotRun};
-    let run = Run::new(first.clone(), Nat::from(width)).expect("a run of one position or more");
-    let shot = Shot { base: None, draft: Some(draft.clone()), also: vec![], keep_base: false, runs: vec![ShotRun { origin: draft.clone(), run }], stretches: Vec::new() };
+    use skep_arrangement::{Ispan, ShotIspan};
+    let ispan = Ispan::new(first.clone(), Nat::from(width)).expect("an ispan of one position or more");
+    let shot = Shot { base: None, draft: Some(draft.clone()), also: vec![], keep_base: false, ispans: vec![ShotIspan { origin: draft.clone(), ispan }], stretches: Vec::new() };
     let snap = engine.kernel().snapshot();
     let mut walked = 0u64;
     let body = publish_body(snap.world(), &shot, &shot.address_form(&skep_namespace::head_document()), &mut |pieces| walked += pieces);

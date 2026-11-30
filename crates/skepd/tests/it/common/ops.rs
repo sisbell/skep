@@ -115,7 +115,7 @@ pub fn assert_withheld(v: &Value, doc: &str) {
     assert!(rej.get("detail").is_none(), "withheld carries no detail: {v}");
 }
 
-/// The delivery's withheld arm (PUB-8.10): one item per masked RUN.
+/// The delivery's withheld arm (PUB-8.10): one item per masked ISPAN.
 pub fn withheld_item(origin: &str, width: u64) -> Value {
     json!({"withheld": {"origin": origin, "width": width.to_string()}})
 }
@@ -336,45 +336,45 @@ pub fn delete_frame(doc: &str, at: u64, width: u64, as_of: impl Into<Option<u64>
     )
 }
 
-/// `reinstate` into `doc` at content ordinal `at`, each run `(origin,
+/// `reinstate` into `doc` at content ordinal `at`, each ispan `(origin,
 /// i_start, width)` — the write by identity (wire.md §Arrangement), whose
-/// runs take the form `publish`'s do — typed against the destination state
+/// ispans take the form `publish`'s do — typed against the destination state
 /// `as_of`.
-pub fn reinstate_frame(doc: &str, at: u64, runs: &[(&str, &str, u64)], as_of: impl Into<Option<u64>>) -> String {
-    let runs: Vec<String> =
-        runs.iter().map(|(origin, i_start, width)| run(origin, i_start, *width)).collect();
+pub fn reinstate_frame(doc: &str, at: u64, ispans: &[(&str, &str, u64)], as_of: impl Into<Option<u64>>) -> String {
+    let ispans: Vec<String> =
+        ispans.iter().map(|(origin, i_start, width)| ispan(origin, i_start, *width)).collect();
     format!(
-        r#"{{"op":"reinstate","doc":"{doc}","at":{{"subspace":"1","ordinal":"{at}"}},"runs":[{}]{}}}"#,
-        runs.join(","),
+        r#"{{"op":"reinstate","doc":"{doc}","at":{{"subspace":"1","ordinal":"{at}"}},"ispans":[{}]{}}}"#,
+        ispans.join(","),
         typed_member(as_of)
     )
 }
 
 /// `set_arrangement` of `doc` (wire.md §Arrangement; the landing lane, skep
 /// #764) as ONE change: the `width` content positions from ordinal 1
-/// replaced by `runs` — each `(origin, i_start, width)` — so with `width`
+/// replaced by `ispans` — each `(origin, i_start, width)` — so with `width`
 /// the draft's whole count ([`own_count`]) the frame sets its whole
-/// arrangement, and with 0 it places `runs` at the start; no change at all
-/// where `width` is 0 and `runs` is empty. Beside it the optional `head`
+/// arrangement, and with 0 it places `ispans` at the start; no change at all
+/// where `width` is 0 and `ispans` is empty. Beside it the optional `head`
 /// and `base` pairs `(member, extent)` and the optional `merge` sides,
 /// typed against the draft state `as_of`.
 pub fn set_arrangement_frame(
     doc: &str,
     width: u64,
-    runs: &[(&str, &str, u64)],
+    ispans: &[(&str, &str, u64)],
     head: Option<(&str, u64)>,
     base: Option<(&str, u64)>,
     merge: Option<&[&str]>,
     as_of: impl Into<Option<u64>>,
 ) -> String {
     let changes: Vec<(u64, u64, &[(&str, &str, u64)])> =
-        if width == 0 && runs.is_empty() { Vec::new() } else { vec![(1, width, runs)] };
+        if width == 0 && ispans.is_empty() { Vec::new() } else { vec![(1, width, ispans)] };
     changes_frame("set_arrangement", doc, &changes, head, base, merge, as_of)
 }
 
 /// A `set_arrangement` of `doc` in its changes form: each change `(at,
-/// width, runs)` removes `width` content positions from ordinal `at` and
-/// places `runs` there; the optional members as
+/// width, ispans)` removes `width` content positions from ordinal `at` and
+/// places `ispans` there; the optional members as
 /// [`set_arrangement_frame`]'s.
 pub fn changes_frame(
     op: &str,
@@ -387,9 +387,9 @@ pub fn changes_frame(
 ) -> String {
     let changes: Vec<String> = changes
         .iter()
-        .map(|(at, width, runs)| {
-            let runs: Vec<String> = runs.iter().map(|(origin, i_start, width)| run(origin, i_start, *width)).collect();
-            format!(r#"{{"at":{{"subspace":"1","ordinal":"{at}"}},"width":"{width}","runs":[{}]}}"#, runs.join(","))
+        .map(|(at, width, ispans)| {
+            let ispans: Vec<String> = ispans.iter().map(|(origin, i_start, width)| ispan(origin, i_start, *width)).collect();
+            format!(r#"{{"at":{{"subspace":"1","ordinal":"{at}"}},"width":"{width}","ispans":[{}]}}"#, ispans.join(","))
         })
         .collect();
     let pair = |name: &str, pair: Option<(&str, u64)>| {
@@ -476,28 +476,28 @@ pub fn stage_of(port: u16, session: &str, from: &str) -> String {
 
 // ── the publish shot ─────────────────────────────────────────────────────
 
-/// One run of a shot, as the client renders it.
-pub fn run(origin: &str, i_start: &str, width: u64) -> String {
+/// One ispan of a shot, as the client renders it.
+pub fn ispan(origin: &str, i_start: &str, width: u64) -> String {
     format!(r#"{{"origin":"{origin}","i_start":"{i_start}","width":"{width}"}}"#)
 }
 
 /// The shot: `base` with the extent the staged copy took (both or neither —
 /// neither is the birth version), the staging `draft` when there is one, and
-/// the runs.
-pub fn publish_frame(doc: &str, base: Option<(&str, u64)>, draft: Option<&str>, runs: &[String]) -> String {
+/// the ispans.
+pub fn publish_frame(doc: &str, base: Option<(&str, u64)>, draft: Option<&str>, ispans: &[String]) -> String {
     let base = base
         .map(|(m, extent)| format!(r#","base":"{m}","base_extent":"{extent}""#))
         .unwrap_or_default();
     let draft = draft.map(|d| format!(r#","draft":"{d}""#)).unwrap_or_default();
-    format!(r#"{{"op":"publish","doc":"{doc}"{base}{draft},"runs":[{}]}}"#, runs.join(","))
+    format!(r#"{{"op":"publish","doc":"{doc}"{base}{draft},"ispans":[{}]}}"#, ispans.join(","))
 }
 
 /// The shot that names its CHANGE against `base`: `stretches`, each
 /// `(start, width, count)` — `width` positions of the base from `start` on
-/// replaced by the next `count` entries of `runs` — beside the runs of the
+/// replaced by the next `count` entries of `ispans` — beside the ispans of the
 /// change, and `links` where the shot deposits any.
-pub fn publish_frame_by_stretches(doc: &str, base: (&str, u64), draft: Option<&str>, stretches: &[(u64, u64, usize)], runs: &[String]) -> String {
-    let mut frame: Value = serde_json::from_str(&publish_frame(doc, Some(base), draft, runs)).expect("a frame");
+pub fn publish_frame_by_stretches(doc: &str, base: (&str, u64), draft: Option<&str>, stretches: &[(u64, u64, usize)], ispans: &[String]) -> String {
+    let mut frame: Value = serde_json::from_str(&publish_frame(doc, Some(base), draft, ispans)).expect("a frame");
     frame["stretches"] = stretches.iter().map(|(start, width, count)| serde_json::json!({"start": start.to_string(), "width": width.to_string(), "count": count.to_string()})).collect();
     frame.to_string()
 }
@@ -509,9 +509,9 @@ pub fn shot(
     doc: &str,
     base: Option<(&str, u64)>,
     draft: Option<&str>,
-    runs: &[String],
+    ispans: &[String],
 ) -> String {
-    acked_addr(&op(port, Some(signed), &publish_frame(doc, base, draft, runs)))
+    acked_addr(&op(port, Some(signed), &publish_frame(doc, base, draft, ispans)))
 }
 
 /// The DOCUMENT that minted a content I-address: the prefix before its last
@@ -529,10 +529,10 @@ pub fn i_range(doc: &str, first: u64, width: u64) -> Vec<String> {
     (0..width).map(|k| format!("{doc}.0.1.{}", first + k)).collect()
 }
 
-/// Every I-address an image's runs cover, in order.
-pub fn expand_runs(runs: &[(String, u64)]) -> Vec<String> {
+/// Every I-address an image's ispans cover, in order.
+pub fn expand_ispans(ispans: &[(String, u64)]) -> Vec<String> {
     let mut out = Vec::new();
-    for (start, width) in runs {
+    for (start, width) in ispans {
         let (prefix, last) = start.rsplit_once('.').expect("a dotted address");
         let n: u64 = last.parse().expect("a decimal component");
         for k in 0..*width {
@@ -542,12 +542,12 @@ pub fn expand_runs(runs: &[(String, u64)]) -> Vec<String> {
     out
 }
 
-/// The runs a shot re-supplies for content ordinals `from ..` of `doc`, each
+/// The ispans a shot re-supplies for content ordinals `from ..` of `doc`, each
 /// its own origin — what a client renders from the head it stages off.
-pub fn shot_runs(port: u16, token: Option<&str>, doc: &str, from: u64, width: u64) -> Vec<String> {
-    image_runs(port, token, doc, from, width)
+pub fn shot_ispans(port: u16, token: Option<&str>, doc: &str, from: u64, width: u64) -> Vec<String> {
+    image_ispans(port, token, doc, from, width)
         .iter()
-        .map(|(i_start, w)| run(&origin_of(i_start), i_start, *w))
+        .map(|(i_start, w)| ispan(&origin_of(i_start), i_start, *w))
         .collect()
 }
 
@@ -643,11 +643,11 @@ pub fn content_extent(port: u16, token: Option<&str>, doc: &str) -> u64 {
         .unwrap_or(0)
 }
 
-/// The runs of a `runs` answer: `(i_start, width)`.
-pub fn runs_in(v: &Value) -> Vec<(String, u64)> {
-    expect_resp(v, "runs")["runs"]
+/// The ispans of an `ispans` answer: `(i_start, width)`.
+pub fn ispans_in(v: &Value) -> Vec<(String, u64)> {
+    expect_resp(v, "ispans")["ispans"]
         .as_array()
-        .expect("runs")
+        .expect("ispans")
         .iter()
         .map(|r| {
             (
@@ -659,8 +659,8 @@ pub fn runs_in(v: &Value) -> Vec<(String, u64)> {
 }
 
 /// The V→I image of content ordinals `from ..` of `doc`.
-pub fn image_runs(port: u16, token: Option<&str>, doc: &str, from: u64, width: u64) -> Vec<(String, u64)> {
-    runs_in(&op(port, token, &image_frame(doc, from, width)))
+pub fn image_ispans(port: u16, token: Option<&str>, doc: &str, from: u64, width: u64) -> Vec<(String, u64)> {
+    ispans_in(&op(port, token, &image_frame(doc, from, width)))
 }
 
 /// The origin documents of content ordinals `from ..` of `doc`.

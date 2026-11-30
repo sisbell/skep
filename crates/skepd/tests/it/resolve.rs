@@ -812,11 +812,11 @@ fn un_arrange_bindings(port: u16, console: &str, bindings: &[&str]) -> (String, 
         .collect();
     // The ceremony atom rides both shots: the second shot's signer reads
     // the values it places off the head the first shot leaves.
-    let ceremony = [run(CLAIMANT_DOC1, &format!("{CLAIMANT_DOC1}.0.1.1"), 1)];
+    let ceremony = [ispan(CLAIMANT_DOC1, &format!("{CLAIMANT_DOC1}.0.1.1"), 1)];
     let first: Vec<String> = ceremony
         .iter()
         .cloned()
-        .chain(binding_ordinals.iter().map(|n| run(CLAIMANT_DOC1, &format!("{CLAIMANT_DOC1}.0.1.{n}"), 1)))
+        .chain(binding_ordinals.iter().map(|n| ispan(CLAIMANT_DOC1, &format!("{CLAIMANT_DOC1}.0.1.{n}"), 1)))
         .collect();
     let v = op(port, Some(console), &publish_frame(CLAIMANT_DOC1, None, None, &first));
     assert_eq!(v["resp"].as_str(), Some("ack_addr"), "the first shot, {} runs: {v}", first.len());

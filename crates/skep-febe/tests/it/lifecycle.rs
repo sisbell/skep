@@ -14,7 +14,7 @@ use common::*;
 use skep_address::{elem_addr, ElemPos, SpanSet};
 use skep_discovery::{FourSet, SlotSpec};
 use skep_febe::{
-    Deposit, Disposition, Op, OpKind, RejectCode, Run, SessionId, ShotRun, SlotArg,
+    Deposit, Disposition, Op, OpKind, RejectCode, Ispan, SessionId, ShotIspan, SlotArg,
     SuccessorSpec, FROM,
 };
 use skep_links::{enc, View};
@@ -289,7 +289,7 @@ fn the_version_chain_refusals_surface_as_their_own_permanent_codes() {
                 Op::Copy { doc: edition.clone(), at: vp(1, 4), specs: vec![vspec(&draft, 1, 1)], as_of: head(&fx) },
             ),
         ),
-        // The write by identity is an in-place edit as `copy` is: a run of
+        // The write by identity is an in-place edit as `copy` is: an ispan of
         // the draft's own bytes, named by address, into the edition.
         (
             OpKind::Reinstate,
@@ -299,9 +299,9 @@ fn the_version_chain_refusals_surface_as_their_own_permanent_codes() {
                 Op::Reinstate {
                     doc: edition.clone(),
                     at: vp(1, 4),
-                    runs: vec![ShotRun {
+                    ispans: vec![ShotIspan {
                         origin: draft.clone(),
-                        run: Run::new(draft_start.clone(), nat(1)).expect("a content run"),
+                        ispan: Ispan::new(draft_start.clone(), nat(1)).expect("a content ispan"),
                     }],
                     as_of: head(&fx),
                 },
@@ -441,7 +441,7 @@ fn the_link_family_answers_end_to_end() {
 
     // Region family (foundation ∩ active).
     assert!(
-        !runs(ex(
+        !ispans(ex(
             &fx.febe,
             fx.user,
             Op::Image { d: d.clone(), region: region.clone(), own: false, cur: None }
@@ -945,9 +945,9 @@ fn a_stage_lands_private_where_version_refuses_and_doc_metadata_serves_its_base(
         draft: Some(of_member.clone()),
         also: vec![],
         keep_base: false,
-        runs: vec![skep_febe::ShotRun {
+        ispans: vec![skep_febe::ShotIspan {
             origin: edition.clone(),
-            run: skep_febe::Run::new(start.clone(), nat(3)).expect("a content run"),
+            ispan: skep_febe::Ispan::new(start.clone(), nat(3)).expect("a content ispan"),
         }],
         stretches: Vec::new(),
     };

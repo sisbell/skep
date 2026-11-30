@@ -10,7 +10,7 @@
 //! base recorded once a mint makes it; the landing's one commit — the
 //! arrangement set, the base moved, the marker stamped — and the tell of a
 //! moved head; a base absent moving nothing and a base without a merge
-//! clearing the marker; the empty draft and the empty `runs`; the fork
+//! clearing the marker; the empty draft and the empty `ispans`; the fork
 //! gate's two answers and the free-standing draft admitted with nothing
 //! moved, its head asked its registration alone — an extent past the
 //! count of another principal's draft admitted, a head no mint has made
@@ -34,12 +34,12 @@ use skep_namespace::HasM3;
 
 use super::*;
 use crate::error::EditError as E;
-use crate::ops::{AsOf, Change, Edit, Placed, Vstream, MAX_PLACED_RUNS};
+use crate::ops::{AsOf, Change, Edit, Placed, Vstream, MAX_PLACED_ISPANS};
 use crate::ownership::Caller;
-use crate::run::Run;
-use crate::shot::ShotRun;
+use crate::ispan::Ispan;
+use crate::shot::ShotIspan;
 use crate::state::{DraftBase, M5State, Marker};
-use crate::testutil::{a, ca, doc1, doc2, la, mem_kernel_of, n, nth_doc, pca, pdoc, rejected, run, seeded_m3, vca, vp};
+use crate::testutil::{a, ca, doc1, doc2, la, mem_kernel_of, n, nth_doc, pca, pdoc, rejected, ispan, seeded_m3, vca, vp};
 use crate::Deposit;
 use crate::HasM5;
 
@@ -62,7 +62,7 @@ pub(crate) enum Rec {
 }
 
 /// How many records this thread's worlds have folded, and how many of
-/// those rebuilt a content run-list.
+/// those rebuilt a content ispan-list.
 ///
 /// The fold counts itself, so a test reads what M2 asked of it: a record
 /// folded at its push and again at the seal counts twice. A thread's own,
@@ -109,7 +109,7 @@ impl From<M5Rec> for Rec {
 impl WorldState for LandWorld {
     type Record = Rec;
     fn apply(&self, at: Seq, r: &Rec) -> LandWorld {
-        // Every record folded, and each that rebuilds a content run-list:
+        // Every record folded, and each that rebuilds a content ispan-list:
         // the six records of M5's that touch one.
         let rebuilds = matches!(
             r,
@@ -167,8 +167,8 @@ pub(crate) fn seeded() -> Kernel<LandWorld> {
         content = content.apply_write(&cw);
     }
     let m5 = M5State::genesis()
-        .apply_m5(Seq(0), &M5Rec::ContentPlace { doc: pdoc(), at: n(1), runs: vec![run(&pca(1), 3)] })
-        .apply_m5(Seq(0), &M5Rec::ContentPlace { doc: doc1(), at: n(1), runs: vec![run(&ca(1), 2)] });
+        .apply_m5(Seq(0), &M5Rec::ContentPlace { doc: pdoc(), at: n(1), ispans: vec![ispan(&pca(1), 3)] })
+        .apply_m5(Seq(0), &M5Rec::ContentPlace { doc: doc1(), at: n(1), ispans: vec![ispan(&ca(1), 2)] });
     mem_kernel_of(LandWorld { m3: seeded_m3(), content, m5 })
 }
 
@@ -194,35 +194,35 @@ fn pair(member: &Address, extent: u32) -> Base {
     Base { member: member.clone(), extent: n(extent) }
 }
 
-/// A run of the edition's own words, `width` positions from `pca(start)`.
-fn of_edition(start: u32, width: u32) -> ShotRun {
-    ShotRun { origin: pdoc(), run: run(&pca(start), width) }
+/// An ispan of the edition's own words, `width` positions from `pca(start)`.
+fn of_edition(start: u32, width: u32) -> ShotIspan {
+    ShotIspan { origin: pdoc(), ispan: ispan(&pca(start), width) }
 }
 
 /// A draft's whole arrangement and a landing's three terms: what a request
 /// sets the draft to, said as the whole list.
 struct Whole {
-    runs: Vec<ShotRun>,
+    ispans: Vec<ShotIspan>,
     head: Option<Base>,
     base: Option<Base>,
     merge: Option<SetMerge>,
 }
 
 fn request(
-    runs: Vec<ShotRun>,
+    ispans: Vec<ShotIspan>,
     head: Option<Base>,
     base: Option<Base>,
     merge: Option<Vec<Address>>,
 ) -> Whole {
-    Whole { runs, head, base, merge: merge.map(|sides| SetMerge { sides, at: None }) }
+    Whole { ispans, head, base, merge: merge.map(|sides| SetMerge { sides, at: None }) }
 }
 
 /// A request putting back the marker of `sides` stamped at `at`.
-fn restore(runs: Vec<ShotRun>, head: Option<Base>, base: Option<Base>, sides: Vec<Address>, at: Seq) -> Whole {
-    Whole { runs, head, base, merge: Some(SetMerge { sides, at: Some(at) }) }
+fn restore(ispans: Vec<ShotIspan>, head: Option<Base>, base: Option<Base>, sides: Vec<Address>, at: Seq) -> Whole {
+    Whole { ispans, head, base, merge: Some(SetMerge { sides, at: Some(at) }) }
 }
 
-/// Sets `doc`'s whole arrangement to `whole`'s runs by one edit of one
+/// Sets `doc`'s whole arrangement to `whole`'s ispans by one edit of one
 /// change over `[1, n_C]`, `n_C` the count `doc` holds as the call is made;
 /// no change at all where the draft is empty and so is the list. Answers
 /// the commit position and the tell.
@@ -234,17 +234,17 @@ fn set(
     as_of: AsOf,
 ) -> Result<(Seq, Option<Address>), TxnError<E>> {
     let count = k.snapshot().world().m5().content_count(doc);
-    let changes = if count == n(0) && whole.runs.is_empty() {
+    let changes = if count == n(0) && whole.ispans.is_empty() {
         Vec::new()
     } else {
-        vec![Change { at: vp(1, 1), width: count, placed: Placed::Runs(whole.runs.clone()) }]
+        vec![Change { at: vp(1, 1), width: count, placed: Placed::Ispans(whole.ispans.clone()) }]
     };
     let request = Edit { changes, head: whole.head.clone(), base: whole.base.clone(), merge: whole.merge.clone() };
     Vstream::new(k).edit(caller, doc, request, as_of).map(|edited| (edited.at, edited.head_moved))
 }
 
-fn runs_of(k: &Kernel<LandWorld>, doc: &Address) -> Vec<Run> {
-    k.snapshot().world().m5().content_runs(doc).map(|run| run.to_run()).collect()
+fn ispans_of(k: &Kernel<LandWorld>, doc: &Address) -> Vec<Ispan> {
+    k.snapshot().world().m5().content_ispans(doc).map(|ispan| ispan.to_ispan()).collect()
 }
 
 fn base_of(k: &Kernel<LandWorld>, doc: &Address) -> Option<DraftBase> {
@@ -253,11 +253,11 @@ fn base_of(k: &Kernel<LandWorld>, doc: &Address) -> Option<DraftBase> {
 
 /// THE REFUSAL ORDER, each refusal writing nothing: the destination's own
 /// four, then the head's three, the fork gate, the base's four, then the
-/// runs — each pinned against the next by a request defective in both ways,
+/// ispans — each pinned against the next by a request defective in both ways,
 /// so a later verdict never speaks ahead of an earlier one, and a
 /// free-standing draft's head asked its registration alone, ahead of the
-/// base's four, so past it its runs speak whatever its extent; a defective
-/// run is refused past the staged removal with nothing of the transaction
+/// base's four, so past it its ispans speak whatever its extent; a defective
+/// ispan is refused past the staged removal with nothing of the transaction
 /// kept.
 #[test]
 fn the_refusals_come_in_the_stated_order_and_each_writes_nothing() {
@@ -270,35 +270,35 @@ fn the_refusals_come_in_the_stated_order_and_each_writes_nothing() {
     };
     let before = k.current_seq();
     let good = || vec![of_edition(2, 2)];
-    let bad_run = || vec![ShotRun { origin: doc1(), run: run(&pca(9), 1) }];
+    let bad_ispan = || vec![ShotIspan { origin: doc1(), ispan: ispan(&pca(9), 1) }];
     // A document no mint has made, and an address in the edition's chain
     // that no mint has made either.
     let ghost = a(&[1, 0, 1, 0, 71]);
     let unminted = a(&[1, 0, 1, 0, 65, 9]);
     let unchanged = |what: &str| {
         assert_eq!(k.current_seq(), before, "{what}: a refusal commits nothing");
-        assert_eq!(runs_of(&k, &draft), vec![run(&pca(1), 3)], "{what}: the draft's arrangement stands");
+        assert_eq!(ispans_of(&k, &draft), vec![ispan(&pca(1), 3)], "{what}: the draft's arrangement stands");
         assert_eq!(base_of(&k, &draft), Some(DraftBase { base: member.clone(), extent: n(3), source: member.clone(), merge: None, stamped: vec![] }), "{what}: the record stands");
-        assert_eq!(runs_of(&k, &doc1()), vec![run(&ca(1), 2)], "{what}: the plain draft stands");
-        assert_eq!(runs_of(&k, &fork), vec![run(&pca(1), 3)], "{what}: the fork stands");
+        assert_eq!(ispans_of(&k, &doc1()), vec![ispan(&ca(1), 2)], "{what}: the plain draft stands");
+        assert_eq!(ispans_of(&k, &fork), vec![ispan(&pca(1), 3)], "{what}: the fork stands");
     };
-    // Registration, then ω, then publication — with a bad run behind each.
+    // Registration, then ω, then publication — with a bad ispan behind each.
     assert!(matches!(
-        rejected(set(&k, P1, &a(&[1, 0, 1, 0, 71]), &request(bad_run(), None, None, None), now(&k))),
+        rejected(set(&k, P1, &a(&[1, 0, 1, 0, 71]), &request(bad_ispan(), None, None, None), now(&k))),
         E::DocNotRegistered
     ));
     assert!(matches!(
-        rejected(set(&k, P2, &draft, &request(bad_run(), None, None, None), now(&k))),
+        rejected(set(&k, P2, &draft, &request(bad_ispan(), None, None, None), now(&k))),
         E::NotOwner(d) if d == draft
     ));
     assert!(matches!(
-        rejected(set(&k, P1, &pdoc(), &request(bad_run(), None, None, None), now(&k))),
+        rejected(set(&k, P1, &pdoc(), &request(bad_ispan(), None, None, None), now(&k))),
         E::PublishedTarget
     ));
-    // The typed state, ahead of the head's checks and the runs: typed
+    // The typed state, ahead of the head's checks and the ispans: typed
     // against the state before the stage, with a head off the chain.
     assert!(matches!(
-        rejected(set(&k, P1, &draft, &request(bad_run(), Some(pair(&doc1(), 1)), None, None), AsOf::Typed(Seq(0)))),
+        rejected(set(&k, P1, &draft, &request(bad_ispan(), Some(pair(&doc1(), 1)), None, None), AsOf::Typed(Seq(0)))),
         E::ArrangementMoved { as_of: Seq(0), current } if current > Seq(0)
     ));
     unchanged("the destination's four");
@@ -307,105 +307,105 @@ fn the_refusals_come_in_the_stated_order_and_each_writes_nothing() {
     // its extent past the head's count, ahead of the fork gate and of a base
     // off the chain.
     assert!(matches!(
-        rejected(set(&k, P1, &draft, &request(bad_run(), Some(pair(&ghost, 99)), None, None), now(&k))),
+        rejected(set(&k, P1, &draft, &request(bad_ispan(), Some(pair(&ghost, 99)), None, None), now(&k))),
         E::SourceNotRegistered { .. }
     ));
     assert!(matches!(
-        rejected(set(&k, P1, &draft, &request(bad_run(), Some(pair(&doc1(), 99)), None, None), now(&k))),
+        rejected(set(&k, P1, &draft, &request(bad_ispan(), Some(pair(&doc1(), 99)), None, None), now(&k))),
         E::BaseNotInChain
     ));
     assert!(matches!(
-        rejected(set(&k, P1, &draft, &request(bad_run(), Some(pair(&member, 4)), Some(pair(&doc1(), 1)), None), now(&k))),
+        rejected(set(&k, P1, &draft, &request(bad_ispan(), Some(pair(&member, 4)), Some(pair(&doc1(), 1)), None), now(&k))),
         E::BaseExtentTooLarge
     ));
     // The fork gate: the fork's source is the member, the head the trunk —
     // in the chain, under its count, not the source — ahead of the base's
-    // and the runs' verdicts.
+    // and the ispans' verdicts.
     assert!(matches!(
-        rejected(set(&k, P2, &fork, &request(bad_run(), Some(pair(&pdoc(), 3)), Some(pair(&pdoc(), 3)), None), now(&k))),
+        rejected(set(&k, P2, &fork, &request(bad_ispan(), Some(pair(&pdoc(), 3)), Some(pair(&pdoc(), 3)), None), now(&k))),
         E::ForkBaseMoved(source) if source == member
     ));
     assert!(matches!(
-        rejected(set(&k, P2, &fork, &request(bad_run(), Some(pair(&pdoc(), 99)), None, None), now(&k))),
+        rejected(set(&k, P2, &fork, &request(bad_ispan(), Some(pair(&pdoc(), 99)), None, None), now(&k))),
         E::BaseExtentTooLarge
     ), "the extent ahead of the gate");
     // A head in the fork's chain that no mint has made: its registration
     // ahead of the gate, which would name the source.
     assert!(matches!(
-        rejected(set(&k, P2, &fork, &request(bad_run(), Some(pair(&unminted, 0)), None, None), now(&k))),
+        rejected(set(&k, P2, &fork, &request(bad_ispan(), Some(pair(&unminted, 0)), None, None), now(&k))),
         E::SourceNotRegistered { .. }
     ), "the registration ahead of the gate");
     // A free-standing draft's head: its registration asked alone — naming
-    // an address no mint has made, refused ahead of the runs, and naming no
+    // an address no mint has made, refused ahead of the ispans, and naming no
     // registered document beside a base to record, ahead of the base's
     // four — and, registered, its extent past the member's count unjudged,
-    // so the bad run is the verdict.
+    // so the bad ispan is the verdict.
     assert!(matches!(
-        rejected(set(&k, P1, &doc1(), &request(bad_run(), Some(pair(&unminted, 0)), None, None), now(&k))),
+        rejected(set(&k, P1, &doc1(), &request(bad_ispan(), Some(pair(&unminted, 0)), None, None), now(&k))),
         E::SourceNotRegistered { .. }
     ), "a free-standing draft's head asked its registration");
     assert!(matches!(
-        rejected(set(&k, P1, &doc1(), &request(bad_run(), Some(pair(&ghost, 99)), Some(pair(&member, 3)), None), now(&k))),
+        rejected(set(&k, P1, &doc1(), &request(bad_ispan(), Some(pair(&ghost, 99)), Some(pair(&member, 3)), None), now(&k))),
         E::SourceNotRegistered { .. }
     ), "the head's registration ahead of nothing to record");
     assert!(matches!(
-        rejected(set(&k, P1, &doc1(), &request(bad_run(), Some(pair(&member, 99)), None, None), now(&k))),
-        E::BadRun { .. }
+        rejected(set(&k, P1, &doc1(), &request(bad_ispan(), Some(pair(&member, 99)), None, None), now(&k))),
+        E::BadIspan { .. }
     ), "nothing of a free-standing draft's head judged past its registration");
     unchanged("the head's three");
     // The base to record: none recorded, ahead of its extent and of its
     // registration; naming no registered document, ahead of its chain, its
-    // extent and the runs; off the chain, ahead of its extent — `doc1` holds
+    // extent and the ispans; off the chain, ahead of its extent — `doc1` holds
     // two; its extent past its member's count, the head passing, ahead of
-    // the runs.
+    // the ispans.
     assert!(matches!(
-        rejected(set(&k, P1, &doc1(), &request(bad_run(), Some(pair(&member, 3)), Some(pair(&member, 99)), None), now(&k))),
+        rejected(set(&k, P1, &doc1(), &request(bad_ispan(), Some(pair(&member, 3)), Some(pair(&member, 99)), None), now(&k))),
         E::NoBaseToRecord
     ));
     assert!(matches!(
-        rejected(set(&k, P1, &doc1(), &request(bad_run(), None, Some(pair(&ghost, 99)), None), now(&k))),
+        rejected(set(&k, P1, &doc1(), &request(bad_ispan(), None, Some(pair(&ghost, 99)), None), now(&k))),
         E::NoBaseToRecord
     ), "nothing to record, ahead of the registration");
     assert!(matches!(
-        rejected(set(&k, P1, &draft, &request(bad_run(), None, Some(pair(&ghost, 99)), None), now(&k))),
+        rejected(set(&k, P1, &draft, &request(bad_ispan(), None, Some(pair(&ghost, 99)), None), now(&k))),
         E::SourceNotRegistered { .. }
     ));
     assert!(matches!(
-        rejected(set(&k, P1, &draft, &request(bad_run(), None, Some(pair(&unminted, 0)), None), now(&k))),
+        rejected(set(&k, P1, &draft, &request(bad_ispan(), None, Some(pair(&unminted, 0)), None), now(&k))),
         E::SourceNotRegistered { .. }
-    ), "a base in the chain that no mint has made, ahead of the runs");
+    ), "a base in the chain that no mint has made, ahead of the ispans");
     assert!(matches!(
-        rejected(set(&k, P1, &draft, &request(bad_run(), None, Some(pair(&doc1(), 99)), None), now(&k))),
+        rejected(set(&k, P1, &draft, &request(bad_ispan(), None, Some(pair(&doc1(), 99)), None), now(&k))),
         E::BaseNotInChain
     ));
     assert!(matches!(
-        rejected(set(&k, P1, &draft, &request(bad_run(), Some(pair(&member, 3)), Some(pair(&member, 4)), Some(vec![])), now(&k))),
+        rejected(set(&k, P1, &draft, &request(bad_ispan(), Some(pair(&member, 3)), Some(pair(&member, 4)), Some(vec![])), now(&k))),
         E::BaseExtentTooLarge
     ));
     unchanged("the base's four");
-    // The runs, as REINSTATE judges them — each refused past the removal
+    // The ispans, as REINSTATE judges them — each refused past the removal
     // the body staged first, the transaction discarded whole.
     assert!(matches!(
-        rejected(set(&k, P1, &draft, &request(bad_run(), None, None, None), now(&k))),
-        E::BadRun { .. }
+        rejected(set(&k, P1, &draft, &request(bad_ispan(), None, None, None), now(&k))),
+        E::BadIspan { .. }
     ));
     assert!(matches!(
-        rejected(set(&k, P1, &draft, &request(vec![ShotRun { origin: ghost.clone(), run: run(&a(&[1, 0, 1, 0, 71, 0, 1, 1]), 1) }], None, None, None), now(&k))),
+        rejected(set(&k, P1, &draft, &request(vec![ShotIspan { origin: ghost.clone(), ispan: ispan(&a(&[1, 0, 1, 0, 71, 0, 1, 1]), 1) }], None, None, None), now(&k))),
         E::SourceNotRegistered { .. }
     ));
     assert!(matches!(
         rejected(set(&k, P1, &draft, &request(vec![of_edition(3, 2)], None, None, None), now(&k))),
         E::DanglingSource { .. }
     ), "every address probed: the fourth holds nothing");
-    let same: Vec<ShotRun> = std::iter::repeat_with(|| of_edition(1, 1)).take(MAX_PLACED_RUNS + 1).collect();
+    let same: Vec<ShotIspan> = std::iter::repeat_with(|| of_edition(1, 1)).take(MAX_PLACED_ISPANS + 1).collect();
     assert!(matches!(
         rejected(set(&k, P1, &draft, &request(same, None, None, None), now(&k))),
-        E::TooManyRuns
+        E::TooManyIspans
     ));
-    unchanged("the runs' four");
+    unchanged("the ispans' four");
     // The control: the same draft takes a sound request.
     set(&k, P1, &draft, &request(good(), None, None, None), now(&k)).expect("a sound request lands");
-    assert_eq!(runs_of(&k, &draft), vec![run(&pca(2), 2)]);
+    assert_eq!(ispans_of(&k, &draft), vec![ispan(&pca(2), 2)]);
 }
 
 /// THE BASE IS JUDGED AS THE HEAD IS (the owner's ruling N4): a base to
@@ -480,7 +480,7 @@ fn a_head_or_base_naming_no_member_is_refused_and_one_minted_since_records() {
     }
     assert_eq!(k.current_seq(), before, "a refusal commits nothing");
     assert_eq!(base_of(&k, &draft), recorded, "the record stands");
-    assert_eq!(runs_of(&k, &draft), vec![run(&pca(1), 3)], "the arrangement stands");
+    assert_eq!(ispans_of(&k, &draft), vec![ispan(&pca(1), 3)], "the arrangement stands");
     // The trunk's next member minted: the same base frame records it.
     let (second, _) = vs.version(PrincipalId(1), &pdoc(), None).expect("the second member");
     assert_eq!(second, next);
@@ -517,7 +517,7 @@ fn a_landing_sets_the_arrangement_moves_the_base_marks_the_merge_and_tells_a_mov
     assert_eq!(head_moved, None, "the head used is the trunk's head");
     assert_eq!(at, k.current_seq(), "one commit, the ack's position");
     assert!(at > before);
-    assert_eq!(runs_of(&k, &draft), vec![run(&pca(2), 2)], "the whole arrangement, by identity");
+    assert_eq!(ispans_of(&k, &draft), vec![ispan(&pca(2), 2)], "the whole arrangement, by identity");
     // The three records — the removal, the placement, the base record —
     // fold at the one commit's position: the arranged-at entry and the
     // marker's position are the ack's.
@@ -570,7 +570,7 @@ fn a_base_absent_moves_nothing_and_a_base_without_a_merge_clears_the_marker() {
     assert!(marked.as_ref().is_some_and(|b| b.merge.as_ref().is_some_and(|m| m.at == landed_at)));
     // A plain re-arrangement: the arrangement moves, the record does not.
     set(&k, P1, &draft, &request(vec![of_edition(1, 1)], None, None, None), now(&k)).expect("a plain re-arrangement");
-    assert_eq!(runs_of(&k, &draft), vec![run(&pca(1), 1)]);
+    assert_eq!(ispans_of(&k, &draft), vec![ispan(&pca(1), 1)]);
     assert_eq!(base_of(&k, &draft), marked, "base and marker stand");
     // A head and a merge with no base: admitted, nothing recorded.
     set(&k, P1, &draft, &request(vec![of_edition(3, 1)], Some(pair(&member, 3)), None, Some(vec![])), now(&k)).expect("a head told, no base to record");
@@ -590,23 +590,23 @@ fn a_base_absent_moves_nothing_and_a_base_without_a_merge_clears_the_marker() {
         "the base as told, the marker cleared, its stamp kept"
     );
     assert_eq!(k.snapshot().world().m5().arranged_at(&draft), Some(undone_at));
-    assert_eq!(runs_of(&k, &draft), vec![run(&pca(1), 3)]);
+    assert_eq!(ispans_of(&k, &draft), vec![ispan(&pca(1), 3)]);
 }
 
-/// THE EMPTY COUNT AND THE EMPTY `runs`: a draft arranging nothing takes a
-/// placement with no removal staged; an empty `runs` sets an empty
+/// THE EMPTY COUNT AND THE EMPTY `ispans`: a draft arranging nothing takes a
+/// placement with no removal staged; an empty `ispans` sets an empty
 /// arrangement, admitted — the draft emptied, its typed state moved.
 #[test]
-fn an_empty_draft_takes_a_placement_and_an_empty_runs_empties_the_draft() {
+fn an_empty_draft_takes_a_placement_and_an_empty_ispans_empties_the_draft() {
     let k = seeded();
     assert_eq!(k.snapshot().world().m5().content_count(&doc2()), n(0));
     let (at, head_moved) = set(&k, P1, &doc2(), &request(vec![of_edition(1, 2)], None, None, None), now(&k)).expect("into the empty draft");
     assert_eq!(head_moved, None);
-    assert_eq!(runs_of(&k, &doc2()), vec![run(&pca(1), 2)]);
+    assert_eq!(ispans_of(&k, &doc2()), vec![ispan(&pca(1), 2)]);
     assert_eq!(k.snapshot().world().m5().arranged_at(&doc2()), Some(at));
     let (emptied_at, _) = set(&k, P1, &doc2(), &request(vec![], None, None, None), now(&k)).expect("the empty arrangement is admitted");
     assert_eq!(k.snapshot().world().m5().content_count(&doc2()), n(0));
-    assert!(runs_of(&k, &doc2()).is_empty());
+    assert!(ispans_of(&k, &doc2()).is_empty());
     assert_eq!(k.snapshot().world().m5().arranged_at(&doc2()), Some(emptied_at), "the removal moved the typed state");
     assert!(emptied_at > at);
     // Typed against the state before the emptying: refused, nothing wiped.
@@ -614,7 +614,7 @@ fn an_empty_draft_takes_a_placement_and_an_empty_runs_empties_the_draft() {
         rejected(set(&k, P1, &doc2(), &request(vec![of_edition(3, 1)], None, None, None), AsOf::Typed(at))),
         E::ArrangementMoved { as_of, current } if as_of == at && current == emptied_at
     ));
-    assert!(runs_of(&k, &doc2()).is_empty());
+    assert!(ispans_of(&k, &doc2()).is_empty());
 }
 
 /// THE FORK GATE'S TWO ANSWERS AND THE FREE-STANDING DRAFT (the owner's
@@ -639,7 +639,7 @@ fn a_fork_is_admitted_where_its_source_is_the_head_and_a_free_standing_draft_gai
     let (at, head_moved) = set(&k, P2, &fork, &request(vec![of_edition(3, 1)], Some(pair(&member, 3)), None, Some(vec![vca(1)])), now(&k))
         .expect("the source is the head: admitted");
     assert_eq!(head_moved, None);
-    assert_eq!(runs_of(&k, &fork), vec![run(&pca(3), 1)]);
+    assert_eq!(ispans_of(&k, &fork), vec![ispan(&pca(3), 1)]);
     assert_eq!(base_of(&k, &fork), None, "no base, no marker");
     assert_eq!(k.snapshot().world().m5().fork_source(&fork), Some(&member), "the source stands, true");
     assert_eq!(k.snapshot().world().m5().arranged_at(&fork), Some(at));
@@ -648,7 +648,7 @@ fn a_fork_is_admitted_where_its_source_is_the_head_and_a_free_standing_draft_gai
     let (_, head_moved) = set(&k, P1, &doc1(), &request(vec![of_edition(1, 1)], Some(pair(&member, 3)), None, Some(vec![])), now(&k))
         .expect("free-standing: admitted");
     assert_eq!(head_moved, None, "the head named is the trunk's");
-    assert_eq!(runs_of(&k, &doc1()), vec![run(&pca(1), 1)]);
+    assert_eq!(ispans_of(&k, &doc1()), vec![ispan(&pca(1), 1)]);
     assert_eq!(base_of(&k, &doc1()), None);
     // The stranger's private fork, holding one, named as the head at 99:
     // registered, and nothing else of it is read — its count would answer
@@ -656,7 +656,7 @@ fn a_fork_is_admitted_where_its_source_is_the_head_and_a_free_standing_draft_gai
     assert_eq!(k.snapshot().world().m5().content_count(&fork), n(1), "the fork holds one");
     set(&k, P1, &doc1(), &request(vec![of_edition(2, 2)], Some(pair(&fork, 99)), None, None), now(&k))
         .expect("free-standing: another's draft past its count, unread");
-    assert_eq!(runs_of(&k, &doc1()), vec![run(&pca(2), 2)]);
+    assert_eq!(ispans_of(&k, &doc1()), vec![ispan(&pca(2), 2)]);
     assert_eq!(base_of(&k, &doc1()), None);
     // A head naming no registered document is refused there by its
     // registration, nothing written: an address of the edition's chain no
@@ -670,7 +670,7 @@ fn a_fork_is_admitted_where_its_source_is_the_head_and_a_free_standing_draft_gai
         ), "{unminted:?}: free-standing, refused by its registration");
     }
     assert_eq!(k.current_seq(), before, "a refusal commits nothing");
-    assert_eq!(runs_of(&k, &doc1()), vec![run(&pca(2), 2)], "the arrangement stands");
+    assert_eq!(ispans_of(&k, &doc1()), vec![ispan(&pca(2), 2)], "the arrangement stands");
     assert_eq!(base_of(&k, &doc1()), None);
     // The tell, as on any draft: with the trunk's second member minted, a
     // head of the first is told the second, and a head of the second tells
@@ -683,20 +683,20 @@ fn a_fork_is_admitted_where_its_source_is_the_head_and_a_free_standing_draft_gai
     let (_, head_moved) = set(&k, P1, &doc1(), &request(vec![of_edition(1, 3)], Some(pair(&second, 3)), None, None), now(&k))
         .expect("free-standing: the trunk's head");
     assert_eq!(head_moved, None, "the head named is the trunk's");
-    assert_eq!(runs_of(&k, &doc1()), vec![run(&pca(1), 3)]);
+    assert_eq!(ispans_of(&k, &doc1()), vec![ispan(&pca(1), 3)]);
     assert_eq!(base_of(&k, &doc1()), None, "nothing recorded of either head");
     // An alternative of the plain draft: its source a draft, so no fork —
     // its head asked its registration alone, and nothing moves.
     let (alternative, _) = vs.stage(PrincipalId(1), &doc1()).expect("an alternative of the plain draft");
     assert_eq!(k.snapshot().world().m5().fork_source(&alternative), Some(&doc1()));
-    set(&k, P1, &alternative, &request(vec![ShotRun { origin: doc1(), run: run(&ca(2), 1) }], Some(pair(&member, 3)), None, None), now(&k))
+    set(&k, P1, &alternative, &request(vec![ShotIspan { origin: doc1(), ispan: ispan(&ca(2), 1) }], Some(pair(&member, 3)), None, None), now(&k))
         .expect("free-standing: admitted");
-    assert_eq!(runs_of(&k, &alternative), vec![run(&ca(2), 1)]);
+    assert_eq!(ispans_of(&k, &alternative), vec![ispan(&ca(2), 1)]);
     assert_eq!(base_of(&k, &alternative), None);
-    // A link-subspace start is a bad run here as everywhere.
+    // A link-subspace start is a bad ispan here as everywhere.
     assert!(matches!(
-        rejected(set(&k, P1, &alternative, &request(vec![ShotRun { origin: doc1(), run: run(&la(1), 1) }], None, None, None), now(&k))),
-        E::BadRun { .. }
+        rejected(set(&k, P1, &alternative, &request(vec![ShotIspan { origin: doc1(), ispan: ispan(&la(1), 1) }], None, None, None), now(&k))),
+        E::BadIspan { .. }
     ));
 }
 
@@ -741,7 +741,7 @@ fn a_merge_taken_out_is_put_back_as_the_landing_left_it_and_a_repeat_moves_nothi
     let (restored_at, head_moved) = set(&k, P1, &draft, &put_back, now(&k)).expect("the merge put back");
     assert_eq!(head_moved, None);
     assert_eq!(base_of(&k, &draft), landed, "the marker, its position and the stamps as the landing left them");
-    assert_eq!(runs_of(&k, &draft), vec![run(&pca(2), 2)], "the words as sent");
+    assert_eq!(ispans_of(&k, &draft), vec![ispan(&pca(2), 2)], "the words as sent");
     assert_eq!(k.snapshot().world().m5().arranged_at(&draft), Some(restored_at), "the typed state moves to the restore");
     set(&k, P1, &draft, &put_back, now(&k)).expect("put back again");
     assert_eq!(base_of(&k, &draft), landed, "a marker already standing is put back as itself");
@@ -756,8 +756,8 @@ fn a_merge_taken_out_is_put_back_as_the_landing_left_it_and_a_repeat_moves_nothi
 /// and a merge naming a position beside no base or no head. The refusal
 /// stands after the base's four — a free-standing draft's base answers
 /// `NoBaseToRecord`, a base past its count `BaseExtentTooLarge` — and
-/// ahead of the runs: an unstamped position beside a bad run answers it,
-/// a stamped one beside a bad run answers `BadRun`.
+/// ahead of the ispans: an unstamped position beside a bad ispan answers it,
+/// a stamped one beside a bad ispan answers `BadIspan`.
 #[test]
 fn a_position_naming_no_stamp_of_the_drafts_is_refused_in_its_place_and_writes_nothing() {
     let k = seeded();
@@ -771,8 +771,8 @@ fn a_position_naming_no_stamp_of_the_drafts_is_refused_in_its_place_and_writes_n
     let (other_at, _) = set(&k, P1, &other, &landing, now(&k)).expect("the other draft's landing");
     let (withdrawn_at, _) =
         set(&k, P1, &draft, &request(words(), None, Some(pair(&member, 3)), None), now(&k)).expect("the withdrawal");
-    let put_back = |runs: Vec<ShotRun>, sides: Vec<Address>, extent: u32, at: Seq| {
-        restore(runs, Some(pair(&member, extent)), Some(pair(&member, 3)), sides, at)
+    let put_back = |ispans: Vec<ShotIspan>, sides: Vec<Address>, extent: u32, at: Seq| {
+        restore(ispans, Some(pair(&member, extent)), Some(pair(&member, 3)), sides, at)
     };
     let before = k.current_seq();
     let recorded = base_of(&k, &draft);
@@ -787,31 +787,31 @@ fn a_position_naming_no_stamp_of_the_drafts_is_refused_in_its_place_and_writes_n
     ] {
         assert_eq!(rejected(set(&k, P1, &draft, &frame, now(&k))), E::MarkerNotRestorable, "{what}");
     }
-    // In its place: after the base's four, ahead of the runs'.
-    let bad_run = || vec![ShotRun { origin: doc1(), run: run(&pca(9), 1) }];
+    // In its place: after the base's four, ahead of the ispans'.
+    let bad_ispan = || vec![ShotIspan { origin: doc1(), ispan: ispan(&pca(9), 1) }];
     assert_eq!(
-        rejected(set(&k, P1, &doc1(), &put_back(bad_run(), vec![vca(1)], 3, landed_at), now(&k))),
+        rejected(set(&k, P1, &doc1(), &put_back(bad_ispan(), vec![vca(1)], 3, landed_at), now(&k))),
         E::NoBaseToRecord,
         "a free-standing draft records no base, ahead of the stamps"
     );
     assert_eq!(
-        rejected(set(&k, P1, &draft, &restore(bad_run(), Some(pair(&member, 3)), Some(pair(&member, 4)), vec![vca(1)], landed_at), now(&k))),
+        rejected(set(&k, P1, &draft, &restore(bad_ispan(), Some(pair(&member, 3)), Some(pair(&member, 4)), vec![vca(1)], landed_at), now(&k))),
         E::BaseExtentTooLarge,
         "the base's extent ahead of the stamps"
     );
     assert_eq!(
-        rejected(set(&k, P1, &draft, &put_back(bad_run(), vec![vca(1)], 3, withdrawn_at), now(&k))),
+        rejected(set(&k, P1, &draft, &put_back(bad_ispan(), vec![vca(1)], 3, withdrawn_at), now(&k))),
         E::MarkerNotRestorable,
-        "an unstamped position ahead of the runs"
+        "an unstamped position ahead of the ispans"
     );
     assert_eq!(
-        rejected(set(&k, P1, &draft, &put_back(bad_run(), vec![vca(1)], 3, landed_at), now(&k))),
-        E::BadRun { change: 0 },
-        "a stamped position, then the runs"
+        rejected(set(&k, P1, &draft, &put_back(bad_ispan(), vec![vca(1)], 3, landed_at), now(&k))),
+        E::BadIspan { change: 0 },
+        "a stamped position, then the ispans"
     );
     assert_eq!(k.current_seq(), before, "a refusal commits nothing");
     assert_eq!(base_of(&k, &draft), recorded, "the record stands");
-    assert_eq!(runs_of(&k, &draft), vec![run(&pca(2), 2)], "the arrangement stands");
+    assert_eq!(ispans_of(&k, &draft), vec![ispan(&pca(2), 2)], "the arrangement stands");
 }
 
 /// An earlier landing and an inherited marker are put back (skep #870).

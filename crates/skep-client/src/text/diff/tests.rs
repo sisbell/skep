@@ -61,24 +61,24 @@ impl Doc {
         self
     }
 
-    /// Returns the image's runs as the board spells them.
+    /// Returns the image's ispans as the board spells them.
     ///
-    /// A run is ended at every `every` positions at most.
-    fn runs(&self, every: usize) -> Value {
-        let mut runs: Vec<(usize, u64, u64)> = Vec::new();
+    /// An ispan is ended at every `every` positions at most.
+    fn ispans(&self, every: usize) -> Value {
+        let mut ispans: Vec<(usize, u64, u64)> = Vec::new();
         for (chain, ordinal, _) in &self.0 {
-            match runs.last_mut() {
+            match ispans.last_mut() {
                 Some((in_chain, first, width)) if in_chain == chain && *first + *width == *ordinal && (*width as usize) < every => *width += 1,
-                _ => runs.push((*chain, *ordinal, 1)),
+                _ => ispans.push((*chain, *ordinal, 1)),
             }
         }
-        let runs: Vec<Value> = runs.into_iter().map(|(chain, first, width)| json!({"i_start": format!("{}.{first}", CHAINS[chain]), "width": width.to_string()})).collect();
-        json!({"resp": "runs", "as_of": 9, "runs": runs})
+        let ispans: Vec<Value> = ispans.into_iter().map(|(chain, first, width)| json!({"i_start": format!("{}.{first}", CHAINS[chain]), "width": width.to_string()})).collect();
+        json!({"resp": "ispans", "as_of": 9, "ispans": ispans})
     }
 
-    /// Returns the text's image, its runs as long as they go on.
+    /// Returns the text's image, its ispans as long as they go on.
     fn image(&self) -> Image {
-        whole_image(&self.runs(usize::MAX)).expect("an image")
+        whole_image(&self.ispans(usize::MAX)).expect("an image")
     }
 
     /// Returns the text's line table.
@@ -154,17 +154,17 @@ const EIGHT: &str = "alpha one\nbravo two\ncharlie three\ndelta four\necho five\
 
 // ── identity ─────────────────────────────────────────────────────────────
 
-/// Pairs come of runs that overlap in one chain, wherever each is cut.
+/// Pairs come of ispans that overlap in one chain, wherever each is cut.
 ///
-/// A run of one image that overlaps two runs of the other is cut at their
-/// edges, and each overlap is a pair at its own offsets; runs of two chains
-/// that share ordinals share nothing; and a run one image places twice
+/// An ispan of one image that overlaps two ispans of the other is cut at their
+/// edges, and each overlap is a pair at its own offsets; ispans of two chains
+/// that share ordinals share nothing; and an ispan one image places twice
 /// pairs once in place, its second place standing again (the mutant that
 /// pairs by ordinals alone pairs the two chains).
 #[test]
-fn pairs_come_of_runs_that_overlap_in_one_chain() {
-    let before = whole_image(&json!({"resp": "runs", "runs": [{"i_start": format!("{}.1", CHAINS[0]), "width": "10"}, {"i_start": format!("{}.1", CHAINS[1]), "width": "4"}]})).expect("an image");
-    let now = whole_image(&json!({"resp": "runs", "runs": [
+fn pairs_come_of_ispans_that_overlap_in_one_chain() {
+    let before = whole_image(&json!({"resp": "ispans", "ispans": [{"i_start": format!("{}.1", CHAINS[0]), "width": "10"}, {"i_start": format!("{}.1", CHAINS[1]), "width": "4"}]})).expect("an image");
+    let now = whole_image(&json!({"resp": "ispans", "ispans": [
         {"i_start": format!("{}.3", CHAINS[0]), "width": "4"},
         {"i_start": format!("{}.50", CHAINS[0]), "width": "2"},
         {"i_start": format!("{}.7", CHAINS[0]), "width": "4"},
@@ -257,7 +257,7 @@ impl Seeded {
 /// and overlap nowhere; every pair holds the same addresses at both its
 /// places; the positions of each text are those the plan counts; the source
 /// map tells every byte of the text before; and the plan is the same however
-/// the board cuts the runs (the mutants that keep a set out of order, count
+/// the board cuts the ispans (the mutants that keep a set out of order, count
 /// a piece left over as moved, or join pairs by their place in a sort break
 /// a law).
 #[test]
@@ -313,9 +313,9 @@ fn the_staying_set_is_the_heaviest_that_keeps_its_order_and_the_laws_hold() {
         }
         assert_eq!(told, was, "case {case}: the source map tells before");
         assert_eq!(plan.unchanged(), was == is, "case {case}");
-        // The board's cut of the runs changes nothing.
-        let cut = Identity::of(&whole_image(&before.runs(1 + seeded.below(3))).expect("an image"), &whole_image(&now.runs(1 + seeded.below(3))).expect("an image")).expect("a plan");
-        assert_eq!(cut, plan, "case {case}: the same plan however the runs are cut");
+        // The board's cut of the ispans changes nothing.
+        let cut = Identity::of(&whole_image(&before.ispans(1 + seeded.below(3))).expect("an image"), &whole_image(&now.ispans(1 + seeded.below(3))).expect("an image")).expect("a plan");
+        assert_eq!(cut, plan, "case {case}: the same plan however the ispans are cut");
     }
 }
 
@@ -325,7 +325,7 @@ fn the_staying_set_is_the_heaviest_that_keeps_its_order_and_the_laws_hold() {
 /// and the diff is unchanged; one of the two copies deleted is gone by its
 /// width, its text told from the copy that stands, and nothing moved; a
 /// passage placed a second time stands again, a moved byte by the counts and
-/// a line placed twice by the notes; and a run half placed elsewhere stands
+/// a line placed twice by the notes; and an ispan half placed elsewhere stands
 /// again by that half (the mutant that counts every pair past the staying
 /// ones as moved answers moved bytes for a deletion and never unchanged).
 #[test]
@@ -361,11 +361,11 @@ fn a_passage_that_stands_twice_is_counted_where_it_stands() {
     let lines = plan(&once, &copied);
     assert_eq!((lines.counts, lines.notes), (LineCounts { added: 0, removed: 0, moved: 2 }, vec![Note::PlacedTwice { before: (2, 3), now: (6, 7) }]));
 
-    // The second half of a run placed elsewhere too: `charlie three` alone.
+    // The second half of an ispan placed elsewhere too: `charlie three` alone.
     let half = once.pick(&[1, 2, 3, 4, 3]);
     let halved = identity(&once.pick(&[1, 2, 3, 4]), &half);
     let line = ("charlie three\n".len()) as u64;
-    assert_eq!((halved.bytes(), halved.again().len()), (Bytes { new: 0, gone: 0, moved: line }, 1), "the half stands again, the run cut where it begins");
+    assert_eq!((halved.bytes(), halved.again().len()), (Bytes { new: 0, gone: 0, moved: line }, 1), "the half stands again, the ispan cut where it begins");
 }
 
 /// A plan past the bound is refused before any of it is built.
@@ -377,16 +377,16 @@ fn a_passage_that_stands_twice_is_counted_where_it_stands() {
 /// that builds first holds every pair before it refuses).
 #[test]
 fn a_plan_past_the_bound_is_refused_before_it_is_built() {
-    let placed = |times: usize| whole_image(&json!({"resp": "runs", "runs": vec![json!({"i_start": format!("{}.1", CHAINS[0]), "width": "8"}); times]})).expect("an image");
+    let placed = |times: usize| whole_image(&json!({"resp": "ispans", "ispans": vec![json!({"i_start": format!("{}.1", CHAINS[0]), "width": "8"}); times]})).expect("an image");
     assert_eq!(Identity::of(&placed(300), &placed(300)), Err(Unplanned { pairs: 90_000 }));
     assert!(90_000 > MAX_PAIRS as u64 && 250 * 250 <= MAX_PAIRS);
     let planned = Identity::of(&placed(250), &placed(250)).expect("within the bound");
     assert!(planned.unchanged(), "every place stays with its own");
-    // One long run against 4,096 single positions of it, placed 17 times:
+    // One long ispan against 4,096 single positions of it, placed 17 times:
     // each place is cut into 8,191 pieces.
     let singles: Vec<Value> = (0..4_096u64).map(|k| json!({"i_start": format!("{}.{}", CHAINS[0], 2 * k + 2), "width": "1"})).collect();
-    let cut = whole_image(&json!({"resp": "runs", "runs": singles})).expect("an image");
-    let long = whole_image(&json!({"resp": "runs", "runs": vec![json!({"i_start": format!("{}.1", CHAINS[0]), "width": "8192"}); 17]})).expect("an image");
+    let cut = whole_image(&json!({"resp": "ispans", "ispans": singles})).expect("an image");
+    let long = whole_image(&json!({"resp": "ispans", "ispans": vec![json!({"i_start": format!("{}.1", CHAINS[0]), "width": "8192"}); 17]})).expect("an image");
     assert_eq!(Identity::of(&long, &cut), Err(Unplanned { pairs: 17 * 8_192 }), "refused by the pieces of one image");
 }
 
@@ -649,20 +649,20 @@ fn two_changes_share_a_hunk_where_their_context_touches() {
 
 /// The widest images a board can answer are planned, and none panics.
 ///
-/// An image of one run as wide as the reader admits, against itself, stays
+/// An image of one ispan as wide as the reader admits, against itself, stays
 /// whole; against one a position shorter its last position is gone; and
-/// against a run of another chain all of each is gone and new (the mutant
+/// against an ispan of another chain all of each is gone and new (the mutant
 /// that adds a width past the range's end overflows).
 #[test]
 fn the_widest_images_are_planned() {
-    let run = |chain: usize, width: u64| whole_image(&json!({"resp": "runs", "runs": [{"i_start": format!("{}.1", CHAINS[chain]), "width": width.to_string()}]})).expect("an image");
+    let ispan = |chain: usize, width: u64| whole_image(&json!({"resp": "ispans", "ispans": [{"i_start": format!("{}.1", CHAINS[chain]), "width": width.to_string()}]})).expect("an image");
     let widest = u64::MAX - 1;
-    let same = Identity::of(&run(0, widest), &run(0, widest)).expect("a plan");
+    let same = Identity::of(&ispan(0, widest), &ispan(0, widest)).expect("a plan");
     assert!(same.unchanged());
     assert_eq!(same.sources(), [Stretch { before: 1, width: widest, source: Source::Now(1) }]);
-    let shorter = Identity::of(&run(0, widest), &run(0, widest - 1)).expect("a plan");
+    let shorter = Identity::of(&ispan(0, widest), &ispan(0, widest - 1)).expect("a plan");
     assert_eq!((shorter.bytes(), shorter.gone()), (Bytes { new: 0, gone: 1, moved: 0 }, &[Gone { before: widest, prefix: CHAINS[0].into(), first: widest, width: 1 }][..]));
-    let apart = Identity::of(&run(0, widest), &run(1, widest)).expect("a plan");
+    let apart = Identity::of(&ispan(0, widest), &ispan(1, widest)).expect("a plan");
     assert_eq!((apart.bytes(), apart.shared()), (Bytes { new: widest, gone: widest, moved: 0 }, 0));
     let line = |start| Line { start, len: 1, key: 0u8, closed: true, solid: 1 };
     let lines = apart.lines(&[line(1), line(widest)], &[line(1), line(widest)], 2);
@@ -677,7 +677,7 @@ fn nothing_changed_is_unchanged() {
     let plan_of = identity(&before, &before);
     assert!(plan_of.unchanged());
     assert_eq!((plan_of.bytes(), plan_of.shared()), (Bytes::default(), EIGHT.len() as u64));
-    assert_eq!(plan_of.stays(), [Pair { before: 1, now: 1, width: EIGHT.len() as u64 }], "one pair, however many runs");
+    assert_eq!(plan_of.stays(), [Pair { before: 1, now: 1, width: EIGHT.len() as u64 }], "one pair, however many ispans");
     let lines = plan(&before, &before);
     assert!(lines.hunks.is_empty() && lines.notes.is_empty() && lines.ops.len() == 8 && lines.counts == LineCounts::default());
     let empty = identity(&Doc::default(), &Doc::default());

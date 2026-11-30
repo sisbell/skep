@@ -458,7 +458,7 @@ fn a_fire_commits_byte_identically_to_a_world_with_no_drafts() {
                         .links()
                         .readlink(&effect)
                         .expect("the effect is resident")
-                        .clone();
+                        .to_link();
                     commits.push(bincode::serialize(&(effect, link)).expect("a deposit serializes"));
                 }
                 StepOutcome::Quiescent => break,

@@ -1,5 +1,5 @@
 //! §1 — content-region discovery: `image_on`'s gates, order, every placement
-//! answered, and budget — the runs a region resolves, however far along a
+//! answered, and budget — the ispans a region resolves, however far along a
 //! surface its spans reach, refused before the work it exists to refuse — and
 //! the six region reads that inherit them, with the document gate asked,
 //! where it is one rule, of every read that names a document; and the
@@ -13,11 +13,11 @@ use common::*;
 use im::OrdSet;
 use skep_address::{document_of, Address, Span};
 use skep_arrangement::AsOf;
-use skep_arrangement::{HasM5, Run, Vstream};
+use skep_arrangement::{HasM5, Ispan, Vstream};
 use skep_discovery::{
     content_vspan, count_v_by_home_on, count_v_on, find_links_v_history_on, findlinks_v_on,
     image_on, window_v_on, HomeCounts, LinkRow, LinkRows, OrphanError, OrphanReport, QueryError,
-    FROM, MAX_IMAGE_RUNS, TO, TYPE,
+    FROM, MAX_IMAGE_ISPANS, TO, TYPE,
 };
 use skep_kernel::Snapshot;
 use skep_links::{enc, Endset, HasLinks, LinkWriter, SlotArg, View, MAX_SLOT_SPANS};
@@ -265,71 +265,71 @@ fn image_resolves_and_clips() {
     // Ordinary V→I resolution.
     assert_eq!(
         reads.image(&doc1(), &[vspan(1, 1, 2)]),
-        Ok(vec![run(&ca(1), 2)])
+        Ok(vec![ispan(&ca(1), 2)])
     );
     // Overlapping INPUT spans yield partially-overlapping runs — the answer
     // is the region's positions in order, not an address-disjoint partition.
     assert_eq!(
         reads.image(&doc1(), &[vspan(1, 1, 2), vspan(1, 2, 2)]),
-        Ok(vec![run(&ca(1), 2), run(&ca(2), 2)])
+        Ok(vec![ispan(&ca(1), 2), ispan(&ca(2), 2)])
     );
     // Out-of-range tails are the arrangement intersection (W ∩ dom M(d)) …
-    assert_eq!(reads.image(&doc1(), &[vspan(1, 2, 99)]), Ok(vec![run(&ca(2), 2)]));
+    assert_eq!(reads.image(&doc1(), &[vspan(1, 2, 99)]), Ok(vec![ispan(&ca(2), 2)]));
     // … and so is a span opening below the first position: ordinal 0 names no
     // position, so a span opening there contributes from position 1 on, and
     // one naming 0 alone names nothing arranged.
     assert_eq!(
         reads.image(&doc1(), &[vspan(1, 0, 2)]),
-        Ok(vec![run(&ca(1), 1)])
+        Ok(vec![ispan(&ca(1), 1)])
     );
     assert_eq!(reads.image(&doc1(), &[vspan(1, 0, 1)]), Ok(vec![]));
 }
 
-/// §1 — the I-runs come back in REGION-SPAN order, and in V-order within each
+/// §1 — the ispans come back in REGION-SPAN order, and in V-order within each
 /// span. Two INSERTs at V-position 1 seat the later-minted addresses at the
-/// earlier V-positions, so V-order runs DESCENDING in address here: a sort or
+/// earlier V-positions, so V-order ispans DESCENDING in address here: a sort or
 /// an ordered-set dedup would reverse both expected values below, and a
 /// one-INSERT fixture — where region order, V-order and address order all
 /// coincide — cannot see the difference.
 #[test]
-fn image_returns_runs_in_region_span_order_then_v_order() {
+fn image_returns_ispans_in_region_span_order_then_v_order() {
     let k = kernel();
     seed_content(&k, &doc1(), 3); // V 1..3 → ca(1..3)
     seed_content(&k, &doc1(), 3); // inserted AT V 1: ca(4..6) take V 1..3, ca(1..3) shift to V 4..6
     let reads = Reads(&k);
 
-    // One span, two runs: V-order within the span.
+    // One span, two ispans: V-order within the span.
     assert_eq!(
         reads.image(&doc1(), &[vspan(1, 1, 6)]),
-        Ok(vec![run(&ca(4), 3), run(&ca(1), 3)])
+        Ok(vec![ispan(&ca(4), 3), ispan(&ca(1), 3)])
     );
-    // Two spans, one run each: the order the caller's region asked in.
+    // Two spans, one ispan each: the order the caller's region asked in.
     assert_eq!(
         reads.image(&doc1(), &[vspan(1, 1, 1), vspan(1, 4, 1)]),
-        Ok(vec![run(&ca(4), 1), run(&ca(1), 1)])
+        Ok(vec![ispan(&ca(4), 1), ispan(&ca(1), 1)])
     );
 }
 
 /// §1 — the image is the region's POSITIONS in order and never a set (skep
-/// #753): a run the surface places twice is answered at each place, and a
+/// #753): an ispan the surface places twice is answered at each place, and a
 /// span the region names twice is answered twice, so a reader walking the
-/// runs end to end — the shell's shift, the attest's read-back, the
+/// ispans end to end — the shell's shift, the attest's read-back, the
 /// conformance harness's V-ordinals — finds each position where the surface
 /// arranges it. doc2 is one COPY placing doc1's two positions twice over, so
-/// its surface holds one run at two places: the whole-document image is that
-/// run twice, and a region naming one span twice answers the span's run
-/// twice. Nested spans over one run are two runs, each clipped to its span —
+/// its surface holds one ispan at two places: the whole-document image is that
+/// ispan twice, and a region naming one span twice answers the span's ispan
+/// twice. Nested spans over one ispan are two ispans, each clipped to its span —
 /// `resolve` clips to the span asked for. AND NO LINK ANSWER MOVES on the
-/// repeat: the region family lifts the runs to its query as a set, and M7
-/// answers each `(link, slot)` pair once, so one link FROM the doubled run
+/// repeat: the region family lifts the ispans to its query as a set, and M7
+/// answers each `(link, slot)` pair once, so one link FROM the doubled ispan
 /// is answered once by every region read over doc2 — found, counted, counted
 /// by home, windowed, its endset one pair, its history one row — and the
 /// delete preview, which lifts both sides the same way, keeps it while
 /// either placement survives and reports it when neither does.
 #[test]
-fn image_answers_every_placement_of_a_run_the_surface_places_twice() {
+fn image_answers_every_placement_of_an_ispan_the_surface_places_twice() {
     let k = kernel();
-    seed_content(&k, &doc1(), 2); // V 1..2 → one run at ca(1)
+    seed_content(&k, &doc1(), 2); // V 1..2 → one ispan at ca(1)
     Vstream::new(&k)
         .copy(
             SYS,
@@ -340,13 +340,13 @@ fn image_answers_every_placement_of_a_run_the_surface_places_twice() {
         )
         .expect("copy succeeds");
     let store = LinkWriter::new(&k, &EVERYONE);
-    let from_the_run = link(&store, &doc1(), &[ca(1)], &[ca(9)]);
+    let from_the_ispan = link(&store, &doc1(), &[ca(1)], &[ca(9)]);
     let reads = Reads(&k);
-    let twice = run(&ca(1), 2);
+    let twice = ispan(&ca(1), 2);
     let whole = [vspan(1, 1, 4)];
 
-    // The surface holds the run at two places, and the image answers both.
-    assert_eq!(k.snapshot().world().m5().content_runs(&doc2()).len(), 2);
+    // The surface holds the ispan at two places, and the image answers both.
+    assert_eq!(k.snapshot().world().m5().content_ispans(&doc2()).len(), 2);
     assert_eq!(
         reads.image(&doc2(), &whole),
         Ok(vec![twice.clone(), twice.clone()]),
@@ -357,16 +357,16 @@ fn image_answers_every_placement_of_a_run_the_surface_places_twice() {
         reads.image(&doc1(), &[vspan(1, 1, 2), vspan(1, 1, 2)]),
         Ok(vec![twice.clone(), twice.clone()])
     );
-    // … and nested spans over one run are two runs, each clipped to its span.
+    // … and nested spans over one ispan are two ispans, each clipped to its span.
     assert_eq!(
         reads.image(&doc1(), &[vspan(1, 1, 1), vspan(1, 1, 2)]),
-        Ok(vec![run(&ca(1), 1), twice])
+        Ok(vec![ispan(&ca(1), 1), twice])
     );
 
     // No link answer moves on the repeat.
     assert_eq!(
         reads.findlinks_v(&doc2(), &whole),
-        Ok(vec![from_the_run.clone()]),
+        Ok(vec![from_the_ispan.clone()]),
         "findlinks_v"
     );
     assert_eq!(reads.count_v(&doc2(), &whole), Ok(1), "count_v");
@@ -381,7 +381,7 @@ fn image_answers_every_placement_of_a_run_the_surface_places_twice() {
         drain_window(1, 2, |cur| reads
             .window_v(&doc2(), &whole, cur, 1)
             .expect("window_v")),
-        vec![from_the_run.clone()],
+        vec![from_the_ispan.clone()],
         "window_v"
     );
     assert_eq!(
@@ -396,7 +396,7 @@ fn image_answers_every_placement_of_a_run_the_surface_places_twice() {
                 .expect("find_links_v_history")
         )
         .batch,
-        vec![from_the_run.clone()],
+        vec![from_the_ispan.clone()],
         "find_links_v_history"
     );
     // The preview: a delete of the first place leaves the second, and the
@@ -409,21 +409,21 @@ fn image_answers_every_placement_of_a_run_the_surface_places_twice() {
     assert_eq!(
         reads.delete_orphans(&doc2(), &vp(1, 1), &n(4)),
         Ok(OrphanReport {
-            orphaned: vec![from_the_run]
+            orphaned: vec![from_the_ispan]
         }),
         "neither placement survives"
     );
 }
 
-/// §1 — the query endset a read lifts from a document's runs and hands M7 is
+/// §1 — the query endset a read lifts from a document's ispans and hands M7 is
 /// MIXED-LENGTH wherever `d` transcludes content from a document at another
-/// depth: each run's I-extent starts at its origin's length, and nothing
+/// depth: each ispan's I-extent starts at its origin's length, and nothing
 /// partitions them. That is sound because the endset's one consumer is M7's
 /// `classify_spans` overlap, which is total across lengths; a level-gated step
 /// added to the lift — normalizing the query, keying a cache on
 /// `canonical_key` — would fault on this image and on no other fixture's,
 /// every other document here minting eight-component content. So each read
-/// that lifts the runs is asked over it: the region family's stab, the
+/// that lifts the ispans is asked over it: the region family's stab, the
 /// pointwise touch test, and the preview's two stabs.
 #[test]
 fn the_region_family_answers_over_an_image_that_mixes_address_lengths() {
@@ -450,9 +450,9 @@ fn the_region_family_answers_over_an_image_that_mixes_address_lengths() {
     let reads = Reads(&k);
     let region = [vspan(1, 1, 2)];
 
-    // The premise: one image, its runs starting at two lengths.
+    // The premise: one image, its ispans starting at two lengths.
     let image = reads.image(&doc1(), &region).expect("image");
-    assert_eq!(image, vec![run(&ca(1), 1), run(&deep_ca, 1)]);
+    assert_eq!(image, vec![ispan(&ca(1), 1), ispan(&deep_ca, 1)]);
     assert_eq!(
         image
             .iter()
@@ -471,8 +471,8 @@ fn the_region_family_answers_over_an_image_that_mixes_address_lengths() {
         Ok(vec![(FROM, enc(&[ca(1)])), (FROM, enc([&deep_ca]))])
     );
     assert_eq!(reads.addressably_discoverable_from(&far, &doc1()), Ok(true));
-    // The preview stabs the mix twice over: the deleted run is doc1's own, and
-    // the retained side holds the transcluded run beside doc1's link runs.
+    // The preview stabs the mix twice over: the deleted ispan is doc1's own, and
+    // the retained side holds the transcluded ispan beside doc1's link ispans.
     assert_eq!(
         reads.delete_orphans(&doc1(), &vp(1, 1), &n(1)),
         Ok(OrphanReport {
@@ -481,13 +481,13 @@ fn the_region_family_answers_over_an_image_that_mixes_address_lengths() {
     );
 }
 
-/// §1 — the run budget, at its boundary and on every entry point that
+/// §1 — the ispan budget, at its boundary and on every entry point that
 /// inherits `image_on`. The shape it prices is the region×image PRODUCT, not
 /// the region: each span here is well-formed, in-budget for the transport,
 /// and resolves to the document's whole arrangement, so a request the wire
-/// admits whole can still name work no wire cap bounds. Counted over runs
-/// RESOLVED, so four runs under 1024 spans is the budget exactly, and one
-/// single-run span more is one run past it — the value just above the limit,
+/// admits whole can still name work no wire cap bounds. Counted over ispans
+/// RESOLVED, so four ispans under 1024 spans is the budget exactly, and one
+/// single-ispan span more is one ispan past it — the value just above the limit,
 /// where a comparison off by one would still admit.
 ///
 /// Two things beside the boundary. The budget is refused THIRD, so an
@@ -495,28 +495,28 @@ fn the_region_family_answers_over_an_image_that_mixes_address_lengths() {
 /// gate: the whole region is judged before any span resolves. The constant is
 /// the number its doc gives it, which a symbolic boundary cannot see: the
 /// largest FLAT region the transport admits — one span per wire slot, each
-/// resolving to one run — is admitted unchanged over a document within the
-/// run budget, as this one is — and far along a document past the budget
+/// resolving to one ispan — is admitted unchanged over a document within the
+/// ispan budget, as this one is — and far along a document past the budget
 /// as at its front, which the test of a region's reach pins.
 #[test]
-fn the_region_family_refuses_an_image_past_the_run_budget() {
+fn the_region_family_refuses_an_image_past_the_ispan_budget() {
     let k = kernel();
     for _ in 0..4 {
-        seed_content(&k, &doc1(), 1); // four separate INSERTs ⇒ four runs
+        seed_content(&k, &doc1(), 1); // four separate INSERTs ⇒ four ispans
     }
     let reads = Reads(&k);
-    // Every span the same: the whole document, resolving to all four runs.
-    let at_budget: Vec<Span> = vec![vspan(1, 1, 4); MAX_IMAGE_RUNS / 4];
+    // Every span the same: the whole document, resolving to all four ispans.
+    let at_budget: Vec<Span> = vec![vspan(1, 1, 4); MAX_IMAGE_ISPANS / 4];
     let past: Vec<Span> = at_budget.iter().cloned().chain([vspan(1, 1, 1)]).collect();
     let past_then_malformed: Vec<Span> =
         past.iter().cloned().chain([vspan(2, 1, 1)]).collect();
     let flat: Vec<Span> = vec![vspan(1, 1, 1); MAX_SLOT_SPANS];
     assert_eq!(reads.image(&doc1(), &at_budget[..1]).map(|r| r.len()), Ok(4));
-    // At the budget the answer is every run resolved — the four runs once per
+    // At the budget the answer is every ispan resolved — the four ispans once per
     // span, `MAX` in all — which is what the budget counts.
     assert_eq!(
         reads.image(&doc1(), &at_budget).map(|r| r.len()),
-        Ok(MAX_IMAGE_RUNS)
+        Ok(MAX_IMAGE_ISPANS)
     );
 
     for (name, refusal) in &region_entry_points(reads) {
@@ -528,7 +528,7 @@ fn the_region_family_refuses_an_image_past_the_run_budget() {
         assert_eq!(
             refusal(&doc1(), &past),
             Some(QueryError::ImageTooLarge),
-            "{name}: one run past the budget is refused, not truncated"
+            "{name}: one ispan past the budget is refused, not truncated"
         );
         assert_eq!(
             refusal(&doc1(), &past_then_malformed),
@@ -543,67 +543,67 @@ fn the_region_family_refuses_an_image_past_the_run_budget() {
     }
 }
 
-/// §1 — the run budget counts the runs a region RESOLVES, pulled one at a
+/// §1 — the ispan budget counts the ispans a region RESOLVES, pulled one at a
 /// time from M5's lazy resolution, and never the positions its spans name.
-/// The surface is one wide run followed by `MAX` width-1 runs: a span from its
-/// first position naming `MAX + 1` positions resolves ONE run — answered, over
-/// a surface holding more runs than the budget — a span of `2 × MAX`
-/// positions resolves `MAX` runs and is answered at the budget exactly, and
+/// The surface is one wide ispan followed by `MAX` width-1 ispans: a span from its
+/// first position naming `MAX + 1` positions resolves ONE ispan — answered, over
+/// a surface holding more ispans than the budget — a span of `2 × MAX`
+/// positions resolves `MAX` ispans and is answered at the budget exactly, and
 /// one position more resolves `MAX + 1` and is refused, not truncated. The
-/// budget-exact span's answer is the wide run and then `MAX − 1` of width 1:
-/// every run resolved, answered.
+/// budget-exact span's answer is the wide ispan and then `MAX − 1` of width 1:
+/// every ispan resolved, answered.
 ///
 /// What no verdict shows is what M8 HOLDS while it counts — the budget and
-/// the run that trips it, never the span's whole image; the heap shows that,
+/// the ispan that trips it, never the span's whole image; the heap shows that,
 /// in the test after this one.
 #[test]
-fn image_counts_the_runs_a_span_resolves_not_the_positions_it_names() {
-    let max = MAX_IMAGE_RUNS as u32;
+fn image_counts_the_ispans_a_span_resolves_not_the_positions_it_names() {
+    let max = MAX_IMAGE_ISPANS as u32;
     let wide = max + 1;
     let k = kernel();
-    seed_content(&k, &doc1(), wide); // one run, `MAX + 1` positions
+    seed_content(&k, &doc1(), wide); // one ispan, `MAX + 1` positions
     let vstream = Vstream::new(&k);
-    // doc2: that whole run transcluded, then `MAX` width-1 runs behind it,
-    // none abutting the next — `MAX + 1` runs over `2 × MAX + 1` positions.
+    // doc2: that whole ispan transcluded, then `MAX` width-1 ispans behind it,
+    // none abutting the next — `MAX + 1` ispans over `2 × MAX + 1` positions.
     vstream.copy(SYS, &doc2(), vp(1, 1), &[spec(&doc1(), 1, 1, wide)], AsOf::Typed(k.current_seq()))
         .expect("copy succeeds");
     vstream.copy(
         SYS,
         &doc2(),
         vp(1, wide + 1),
-        &vec![spec(&doc1(), 1, 1, 1); MAX_IMAGE_RUNS],
+        &vec![spec(&doc1(), 1, 1, 1); MAX_IMAGE_ISPANS],
         AsOf::Typed(k.current_seq()),
     )
     .expect("copy succeeds");
     assert_eq!(
-        k.snapshot().world().m5().content_runs(&doc2()).len(),
-        MAX_IMAGE_RUNS + 1
+        k.snapshot().world().m5().content_ispans(&doc2()).len(),
+        MAX_IMAGE_ISPANS + 1
     );
     let reads = Reads(&k);
 
     assert_eq!(
         reads.image(&doc2(), &[vspan(1, 1, wide)]),
-        Ok(vec![run(&ca(1), wide)]),
-        "`MAX + 1` positions, one run resolved"
+        Ok(vec![ispan(&ca(1), wide)]),
+        "`MAX + 1` positions, one ispan resolved"
     );
     let at_budget = reads
         .image(&doc2(), &[vspan(1, 1, 2 * max)])
-        .expect("`MAX` runs resolved is the budget exactly");
+        .expect("`MAX` ispans resolved is the budget exactly");
     assert_eq!(
         at_budget.len(),
-        MAX_IMAGE_RUNS,
-        "`MAX` runs resolved, every one answered"
+        MAX_IMAGE_ISPANS,
+        "`MAX` ispans resolved, every one answered"
     );
-    assert_eq!(at_budget[0], run(&ca(1), wide), "the wide run first");
+    assert_eq!(at_budget[0], ispan(&ca(1), wide), "the wide ispan first");
     assert!(
-        at_budget[1..].iter().all(|r| *r == run(&ca(1), 1)),
+        at_budget[1..].iter().all(|r| *r == ispan(&ca(1), 1)),
         "then `MAX − 1` of width 1"
     );
     for (name, refusal) in &region_entry_points(reads) {
         assert_eq!(
             refusal(&doc2(), &[vspan(1, 1, wide)]),
             None,
-            "{name}: one run resolved is answered, whatever the span names"
+            "{name}: one ispan resolved is answered, whatever the span names"
         );
         assert_eq!(
             refusal(&doc2(), &[vspan(1, 1, 2 * max)]),
@@ -613,101 +613,101 @@ fn image_counts_the_runs_a_span_resolves_not_the_positions_it_names() {
         assert_eq!(
             refusal(&doc2(), &[vspan(1, 1, 2 * max + 1)]),
             Some(QueryError::ImageTooLarge),
-            "{name}: one run more is refused, not truncated"
+            "{name}: one ispan more is refused, not truncated"
         );
     }
 }
 
-/// §1 — the run budget is held AS THE RUNS ARE PULLED: "the run past the
+/// §1 — the ispan budget is held AS THE ISPANS ARE PULLED: "the ispan past the
 /// budget is refused as it is pulled, before the next is built, so what a
-/// request makes M8 hold is the budget and the one run that trips it — never
+/// request makes M8 hold is the budget and the one ispan that trips it — never
 /// a span's whole image, however fragmented the surface" (`image_on`), the
 /// promise the daemon runs `image` on with no scan permit ("so no region
 /// materializes a fragmented document whole"). No verdict shows it: a
-/// resolver that collected each span's runs and counted them afterwards
+/// resolver that collected each span's ispans and counted them afterwards
 /// refuses exactly these requests, holding the source's whole fragmentation
-/// live for each. The heap shows it. One span across doc2 at two run counts
-/// past the budget is refused at the same pulled run over both, so it costs
-/// the same heap bytes over both, and the `MAX − 1` runs `more` holds past
-/// that run are never built.
+/// live for each. The heap shows it. One span across doc2 at two ispan counts
+/// past the budget is refused at the same pulled ispan over both, so it costs
+/// the same heap bytes over both, and the `MAX − 1` ispans `more` holds past
+/// that ispan are never built.
 #[test]
-fn image_refuses_past_the_run_budget_without_resolving_the_rest_of_the_span() {
+fn image_refuses_past_the_ispan_budget_without_resolving_the_rest_of_the_span() {
     let k = kernel();
     seed_content(&k, &doc1(), 1);
-    let (fewer, more) = doc2_past_the_run_budget_at_two_run_counts(&k);
+    let (fewer, more) = doc2_past_the_ispan_budget_at_two_ispan_counts(&k);
     let d = doc2();
-    // Every position doc2 arranges in `more`: the RUN budget refuses over
+    // Every position doc2 arranges in `more`: the ISPAN budget refuses over
     // both.
-    let region = [vspan(1, 1, 2 * MAX_IMAGE_RUNS as u32)];
+    let region = [vspan(1, 1, 2 * MAX_IMAGE_ISPANS as u32)];
     let heap_of = |snap: &Snapshot<World>| -> u64 {
         let (answer, bytes) = settled_heap_bytes(|| image_on(snap, &d, &region));
         assert_eq!(
             answer,
             Err(QueryError::ImageTooLarge),
-            "refused at the run past the budget"
+            "refused at the ispan past the budget"
         );
         bytes
     };
     assert_eq!(
         heap_of(&more),
         heap_of(&fewer),
-        "no run past the one that trips the budget is built"
+        "no ispan past the one that trips the budget is built"
     );
 }
 
-/// §1 — a region is priced by the runs it RESOLVES and by nothing else: M5
-/// reaches a span by a descent of the surface's run-list, a node a level of
-/// its tree, so where along a surface a span reaches, and how many runs the
+/// §1 — a region is priced by the ispans it RESOLVES and by nothing else: M5
+/// reaches a span by a descent of the surface's ispan-list, a node a level of
+/// its tree, so where along a surface a span reaches, and how many ispans the
 /// surface holds left of it, cost a region nothing. A span past the end of
-/// a fragmented document resolves no run and reads none, and a region of
+/// a fragmented document resolves no ispan and reads none, and a region of
 /// such spans is answered, empty; a flat region at the very end of a
-/// surface one run past the budget — each span one run — is answered like
-/// one at its front; and the run budget alone refuses, at the run past it.
-/// Each over a document of `MAX + 1` runs, on every entry point, and the
+/// surface one ispan past the budget — each span one ispan — is answered like
+/// one at its front; and the ispan budget alone refuses, at the ispan past it.
+/// Each over a document of `MAX + 1` ispans, on every entry point, and the
 /// region gate still speaks first.
 ///
 /// Two further shapes. A span whose reach ordinal does not fit a `usize`
 /// resolves nothing and is answered so. And a region read of a published
 /// address resolves through the trunk head its readers answer from
-/// (HEAD-FLOAT, PUB-2.53): spans past the end of a head of `MAX + 1` runs
-/// are answered asked of the document as of the head itself, the runs of
+/// (HEAD-FLOAT, PUB-2.53): spans past the end of a head of `MAX + 1` ispans
+/// are answered asked of the document as of the head itself, the ispans of
 /// neither being read.
 #[test]
-fn a_region_is_answered_for_the_runs_it_resolves_however_far_its_spans_reach() {
+fn a_region_is_answered_for_the_ispans_it_resolves_however_far_its_spans_reach() {
     let k = kernel();
-    seed_content(&k, &doc1(), 1); // one run
-    // doc2 one run past the budget: one COPY placing doc1's position many
-    // times, each placement a width-1 run that abuts nothing.
-    let specs = vec![spec(&doc1(), 1, 1, 1); MAX_IMAGE_RUNS + 1];
+    seed_content(&k, &doc1(), 1); // one ispan
+    // doc2 one ispan past the budget: one COPY placing doc1's position many
+    // times, each placement a width-1 ispan that abuts nothing.
+    let specs = vec![spec(&doc1(), 1, 1, 1); MAX_IMAGE_ISPANS + 1];
     Vstream::new(&k)
         .copy(SYS, &doc2(), vp(1, 1), &specs, AsOf::Typed(k.current_seq()))
         .expect("copy succeeds");
     assert_eq!(
-        k.snapshot().world().m5().content_runs(&doc2()).len(),
-        MAX_IMAGE_RUNS + 1
+        k.snapshot().world().m5().content_ispans(&doc2()).len(),
+        MAX_IMAGE_ISPANS + 1
     );
     let reads = Reads(&k);
 
     // Every span one past doc2's arranged end, and past doc1's.
-    let past_end: Vec<Span> = vec![vspan(1, MAX_IMAGE_RUNS as u32 + 2, 1); MAX_IMAGE_RUNS];
+    let past_end: Vec<Span> = vec![vspan(1, MAX_IMAGE_ISPANS as u32 + 2, 1); MAX_IMAGE_ISPANS];
     let past_end_then_malformed: Vec<Span> =
         past_end.iter().cloned().chain([vspan(2, 1, 1)]).collect();
-    let flat: Vec<Span> = vec![vspan(1, 1, 1); MAX_IMAGE_RUNS];
+    let flat: Vec<Span> = vec![vspan(1, 1, 1); MAX_IMAGE_ISPANS];
     // A FLAT region at the end of the fragmented surface: every span names
-    // doc2's last position and resolves exactly one run — the budget's runs
-    // exactly — and one span more is one run past it.
-    let flat_at_end: Vec<Span> = vec![vspan(1, MAX_IMAGE_RUNS as u32 + 1, 1); MAX_IMAGE_RUNS];
-    let one_run_more: Vec<Span> = flat_at_end.iter().cloned().chain([vspan(1, 1, 1)]).collect();
+    // doc2's last position and resolves exactly one ispan — the budget's ispans
+    // exactly — and one span more is one ispan past it.
+    let flat_at_end: Vec<Span> = vec![vspan(1, MAX_IMAGE_ISPANS as u32 + 1, 1); MAX_IMAGE_ISPANS];
+    let one_ispan_more: Vec<Span> = flat_at_end.iter().cloned().chain([vspan(1, 1, 1)]).collect();
     // Spans whose reach ordinal is past `usize`, which resolve nothing.
-    let past_usize: Vec<Span> = vec![vspan_reaching_past_usize(1); MAX_IMAGE_RUNS];
-    assert_eq!(reads.image(&doc2(), &flat_at_end[..1]), Ok(vec![run(&ca(1), 1)]));
-    assert_eq!(reads.image(&doc2(), &past_end), Ok(vec![]), "spans past the end resolve no run");
+    let past_usize: Vec<Span> = vec![vspan_reaching_past_usize(1); MAX_IMAGE_ISPANS];
+    assert_eq!(reads.image(&doc2(), &flat_at_end[..1]), Ok(vec![ispan(&ca(1), 1)]));
+    assert_eq!(reads.image(&doc2(), &past_end), Ok(vec![]), "spans past the end resolve no ispan");
     assert_eq!(reads.image(&doc1(), &past_end), Ok(vec![]));
-    assert_eq!(reads.image(&doc2(), &past_usize), Ok(vec![]), "a reach past `usize` resolves no run either");
+    assert_eq!(reads.image(&doc2(), &past_usize), Ok(vec![]), "a reach past `usize` resolves no ispan either");
     assert_eq!(
-        reads.image(&doc2(), &flat_at_end).map(|runs| runs.len()),
-        Ok(MAX_IMAGE_RUNS),
-        "the budget's runs, each resolved at the surface's end"
+        reads.image(&doc2(), &flat_at_end).map(|ispans| ispans.len()),
+        Ok(MAX_IMAGE_ISPANS),
+        "the budget's ispans, each resolved at the surface's end"
     );
 
     for (name, refusal) in &region_entry_points(reads) {
@@ -721,21 +721,21 @@ fn a_region_is_answered_for_the_runs_it_resolves_however_far_its_spans_reach() {
             Some(QueryError::BadRegion),
             "{name}: the whole region is judged before any span resolves"
         );
-        assert_eq!(refusal(&doc1(), &past_end), None, "{name}: and over one run");
+        assert_eq!(refusal(&doc1(), &past_end), None, "{name}: and over one ispan");
         assert_eq!(
             refusal(&doc2(), &flat),
             None,
-            "{name}: a flat region at the front is inside the run budget"
+            "{name}: a flat region at the front is inside the ispan budget"
         );
         assert_eq!(
             refusal(&doc2(), &flat_at_end),
             None,
-            "{name}: a flat region at the end of a surface past the run budget is inside it too"
+            "{name}: a flat region at the end of a surface past the ispan budget is inside it too"
         );
         assert_eq!(
-            refusal(&doc2(), &one_run_more),
+            refusal(&doc2(), &one_ispan_more),
             Some(QueryError::ImageTooLarge),
-            "{name}: the run past the budget is what refuses"
+            "{name}: the ispan past the budget is what refuses"
         );
         assert_eq!(
             refusal(&doc2(), &past_usize),
@@ -745,14 +745,14 @@ fn a_region_is_answered_for_the_runs_it_resolves_however_far_its_spans_reach() {
     }
 
     // Asked of a published address, whose readers answer from its trunk
-    // head: pdoc's own arrangement holds one run and its head `MAX + 1`.
-    let k = fragmented_head_world(MAX_IMAGE_RUNS + 1);
+    // head: pdoc's own arrangement holds one ispan and its head `MAX + 1`.
+    let k = fragmented_head_world(MAX_IMAGE_ISPANS + 1);
     let snap = k.snapshot();
     assert_eq!(
-        snap.world().m5().content_runs(&phead()).len(),
-        MAX_IMAGE_RUNS + 1
+        snap.world().m5().content_ispans(&phead()).len(),
+        MAX_IMAGE_ISPANS + 1
     );
-    assert_eq!(snap.world().m5().content_runs(&pdoc()).len(), 1);
+    assert_eq!(snap.world().m5().content_ispans(&pdoc()).len(), 1);
     let reads = Reads(&k);
     for (name, refusal) in &region_entry_points(reads) {
         for d in [pdoc(), phead()] {
@@ -765,37 +765,37 @@ fn a_region_is_answered_for_the_runs_it_resolves_however_far_its_spans_reach() {
     }
 }
 
-/// §1 — a surface of WIDE runs, twice the run budget of them: half the
+/// §1 — a surface of WIDE ispans, twice the ispan budget of them: half the
 /// budget's spans and one more, each naming one position far along the
-/// surface and resolving one run, are inside the run budget and answered.
-/// The product of the spans' count and the runs left of them, past the
+/// surface and resolving one ispan, are inside the ispan budget and answered.
+/// The product of the spans' count and the ispans left of them, past the
 /// budget's square, prices nothing.
 #[test]
-fn a_region_far_along_a_surface_of_many_runs_is_inside_the_run_budget_it_resolves() {
-    const WIDTH: u32 = MAX_IMAGE_RUNS as u32 / 2;
-    let run_count = 2 * MAX_IMAGE_RUNS;
+fn a_region_far_along_a_surface_of_many_ispans_is_inside_the_ispan_budget_it_resolves() {
+    const WIDTH: u32 = MAX_IMAGE_ISPANS as u32 / 2;
+    let ispan_count = 2 * MAX_IMAGE_ISPANS;
     let k = kernel();
-    seed_content(&k, &doc1(), WIDTH); // one run, WIDTH positions wide
-    // doc2: `2 × MAX` runs of `WIDTH` positions each, none abutting the next.
-    let specs = vec![spec(&doc1(), 1, 1, WIDTH); run_count];
+    seed_content(&k, &doc1(), WIDTH); // one ispan, WIDTH positions wide
+    // doc2: `2 × MAX` ispans of `WIDTH` positions each, none abutting the next.
+    let specs = vec![spec(&doc1(), 1, 1, WIDTH); ispan_count];
     Vstream::new(&k)
         .copy(SYS, &doc2(), vp(1, 1), &specs, AsOf::Typed(k.current_seq()))
         .expect("copy succeeds");
     assert_eq!(
-        k.snapshot().world().m5().content_runs(&doc2()).len(),
-        run_count
+        k.snapshot().world().m5().content_ispans(&doc2()).len(),
+        ispan_count
     );
     let reads = Reads(&k);
 
-    // `MAX / 2 + 1` spans, each naming one position `2 × MAX` runs' worth of
-    // ordinals along: their count times the runs left of them is past the
-    // square of the budget, and each resolves one run.
-    let far: Vec<Span> = vec![vspan(1, run_count as u32 * WIDTH, 1); MAX_IMAGE_RUNS / 2 + 1];
-    assert!(far.len() * (run_count - 1) > MAX_IMAGE_RUNS * MAX_IMAGE_RUNS, "premise: the product is past the square");
+    // `MAX / 2 + 1` spans, each naming one position `2 × MAX` ispans' worth of
+    // ordinals along: their count times the ispans left of them is past the
+    // square of the budget, and each resolves one ispan.
+    let far: Vec<Span> = vec![vspan(1, ispan_count as u32 * WIDTH, 1); MAX_IMAGE_ISPANS / 2 + 1];
+    assert!(far.len() * (ispan_count - 1) > MAX_IMAGE_ISPANS * MAX_IMAGE_ISPANS, "premise: the product is past the square");
     assert_eq!(reads.image(&doc2(), &far[..1]).map(|r| r.len()), Ok(1));
     assert_eq!(reads.image(&doc2(), &far).map(|r| r.len()), Ok(far.len()));
     for (name, refusal) in &region_entry_points(reads) {
-        assert_eq!(refusal(&doc2(), &far), None, "{name}: answered, its runs inside the budget");
+        assert_eq!(refusal(&doc2(), &far), None, "{name}: answered, its ispans inside the budget");
     }
 }
 
@@ -990,7 +990,7 @@ fn the_region_read_answers_the_union_of_each_homes_per_slot_stabs_and_an_empty_h
     let snap = k.snapshot();
     let l = snap.world().links();
     let image = image_on(&snap, &doc1(), &region).expect("image");
-    let query = Endset::from_spans(image.iter().map(Run::iextent));
+    let query = Endset::from_spans(image.iter().map(Ispan::iextent));
     // The oracle: the old composition, home by home — three per-slot stabs
     // over the spans that named the home, their union, the unions
     // concatenated — and the homes it asked.

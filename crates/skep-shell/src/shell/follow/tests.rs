@@ -127,14 +127,14 @@ fn a_follower_waits_for_its_burst_in_flight_and_goes_at_its_ack() {
 ///
 /// It is an undo's delete of words of an insert in flight (D6 BM-34,
 /// BM-73): its `before` anchor a piece naming the insert's sixth position,
-/// its `after` an I-address and its `span` a run piece naming five positions
+/// its `after` an I-address and its `span` an ispan piece naming five positions
 /// from the seventh. Nothing is dialed while the insert is in flight; at its
 /// ack the delete is dialed once, its frame as sent and its anchors resolved
 /// against the first I-address the ack names — each piece that address
-/// advanced by its offset, the run's width kept — the I-address standing as
+/// advanced by its offset, the ispan's width kept — the I-address standing as
 /// given (the mutant that drops a delete follower's anchors dials it with
 /// none, so the board's refusal of it as typed against an older state holds
-/// it moved; the one that leaves a run piece unresolved dials anchors no
+/// it moved; the one that leaves an ispan piece unresolved dials anchors no
 /// reader takes).
 #[test]
 fn a_delete_follower_waits_for_its_insert_and_goes_at_its_ack_its_anchors_resolved() {
@@ -312,7 +312,7 @@ fn a_piece_resolves_by_its_offset_and_one_past_the_bursts_positions_is_refused()
 /// As a `make_link`'s pieces are, before the follower takes its turn and
 /// with nothing dialed: an anchor piece at the insert's positions, which
 /// names a unit past its words, is refused `malformed_args` naming
-/// `anchors.before`; a run piece past them names `anchors.span`; a piece
+/// `anchors.before`; an ispan piece past them names `anchors.span`; a piece
 /// after a `delete`, whose ack names no words, names its place; and pieces
 /// naming words of an insert on another document than the delete's name
 /// `frame.doc`. Pieces over the insert's last position are followed (the
@@ -330,12 +330,12 @@ fn a_delete_followers_pieces_that_name_no_words_of_its_burst_are_refused() {
     f.sent(SESSION, &elsewhere, || true).unwrap().settle(&Ok(json!({"resp": "ack_addr", "addr": "1.0.1.0.64.0.1.1", "at": 9})));
     let (dialed, dial) = recording();
     let undo = delete(1, 1);
-    let run = |burst: &str, offset: u64, width: u64| json!({"before": null, "after": null, "span": [{"burst": burst, "offset": offset, "width": width}]});
+    let ispan = |burst: &str, offset: u64, width: u64| json!({"before": null, "after": null, "span": [{"burst": burst, "offset": offset, "width": width}]});
     for (cell, after, anchors, what) in [
         ("an anchor at the insert's positions", "b-1", json!({"before": {"burst": "b-1", "offset": 3}, "after": null}), "anchors.before"),
-        ("a run past them", "b-1", run("b-1", 1, 3), "anchors.span"),
-        ("a piece after a delete", "b-2", run("b-2", 0, 1), "anchors.span"),
-        ("an insert on another document", "b-3", run("b-3", 0, 1), "frame.doc"),
+        ("an ispan past them", "b-1", ispan("b-1", 1, 3), "anchors.span"),
+        ("a piece after a delete", "b-2", ispan("b-2", 0, 1), "anchors.span"),
+        ("an insert on another document", "b-3", ispan("b-3", 0, 1), "frame.doc"),
     ] {
         let Followed::Answered(Err(r)) = f.follow(SESSION, delete_follower(after, &undo, anchors), undo.clone(), || true, dial.clone()) else { panic!("{cell}: refused") };
         assert_eq!((r.name(), r.to_value()["what"].as_str()), ("malformed_args", Some(what)), "{cell}");

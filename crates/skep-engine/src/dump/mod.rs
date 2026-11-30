@@ -31,11 +31,11 @@
 //! `[172, 2]`). The sections built from the stores' read surfaces render an
 //! address dotted. M5's slice is the one exception, and for the determinism
 //! above: its
-//! checkpoint form writes its run-lists as one table of the nodes they are
+//! checkpoint form writes its ispan-lists as one table of the nodes they are
 //! held as, and how a list's nodes are grouped follows the records it was
-//! folded from, not its run sequence — two equal slices reached two ways
-//! write two tables. So M5's entry is its run-sequence form
-//! (`M5State::as_run_sequences`): the same eight fields, every list its runs
+//! folded from, not its ispan sequence — two equal slices reached two ways
+//! write two tables. So M5's entry is its ispan-sequence form
+//! (`M5State::as_ispan_sequences`): the same eight fields, every list its ispans
 //! in V-order, a function of the slice's value.
 //!
 //! The four sections — two authoritative (`authoritative`, `publication`)
@@ -203,14 +203,14 @@ fn dump_visible(world: &World, readable: &dyn Fn(&Address) -> bool) -> WorldDump
 /// dump, so two worlds differing in it alone dump byte-equal.
 ///
 /// What each entry carries is that slice's checkpoint form and nothing else
-/// — for M5, its run-sequence form, the checkpoint form's fields with every
-/// run-list as its runs in V-order where the checkpoint writes a table of
+/// — for M5, its ispan-sequence form, the checkpoint form's fields with every
+/// ispan-list as its ispans in V-order where the checkpoint writes a table of
 /// nodes (the module doc says why):
 /// M3's four serde fields (the node registry, the principals, the
 /// per-namespace frontier counts and the publication map), M4's content map,
 /// M5's eight — its arrangements, each list the canonical
 /// maximally-merged decomposition maintained by M5's fold; its provenance R,
-/// its named lists run sequences too;
+/// its named lists ispan sequences too;
 /// its birth memo, each birth member's content count at its mint, frozen
 /// there and checkpointed because nothing else M5 holds can recompute it,
 /// which the per-class filter keeps whole; its shot terms, kept whole on the
@@ -236,7 +236,7 @@ fn authoritative_tree(world: &World) -> SerdeTree {
     SerdeTree::Map(vec![
         (key("namespace"), to_tree(&world.namespace)),
         (key("content"), to_tree(&world.content)),
-        (key("arrangement"), to_tree(&world.arrangement.as_run_sequences())),
+        (key("arrangement"), to_tree(&world.arrangement.as_ispan_sequences())),
         (key("links"), to_tree(&world.links)),
     ])
 }

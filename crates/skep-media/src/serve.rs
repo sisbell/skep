@@ -67,7 +67,7 @@ use std::io::{self, Read};
 use skep_address::{document_of, Address, Level, Nat};
 use skep_arrangement::M5Rec;
 use skep_content::{ContentStretch, ContentWrite, Val};
-use skep_febe::{FebeWorld, ISpan, Op, OperationSurface, Rejection, Request, Response, SessionId};
+use skep_febe::{FebeWorld, AskedIspan, Op, OperationSurface, Rejection, Request, Response, SessionId};
 use skep_links::LinkRec;
 use skep_namespace::M3Rec;
 use skep_util::json::hex_string;
@@ -266,7 +266,7 @@ where
 {
     let request = Request {
         id: None,
-        op: Op::RetrieveI { spans: vec![ISpan { start: i.clone(), width: Nat::from(1u32) }] },
+        op: Op::RetrieveI { spans: vec![AskedIspan { start: i.clone(), width: Nat::from(1u32) }] },
         attest: None,
     };
     match febe.execute(session, request) {

@@ -131,7 +131,7 @@ impl Fixed {
                     .filter(|atom| self.atoms.contains_key(atom))
                     .map(|atom| json!({ "i_start": atom, "width": "1" }))
                     .collect();
-                json!({ "resp": "runs", "runs": runs })
+                json!({ "resp": "ispans", "ispans": runs })
             }
             "retrieve_v" => {
                 let spec = &frame["specs"][0];
@@ -399,7 +399,7 @@ impl Transport for LongHome {
     }
 }
 
-/// **The head's whole image** of a home in more runs than one answer carries:
+/// **The head's whole image** of a home in more ispans than one answer carries:
 /// the append-only guess misses, the image is read whole — two frames, the
 /// second from the first's go-on — and the atom is read at its own V-ordinal,
 /// on the second page (the mutant that takes the first page for the image

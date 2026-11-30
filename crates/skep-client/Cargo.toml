@@ -55,7 +55,7 @@ test-hooks = ["acting"]
 search = ["acting", "dep:skep-search"]
 # `merge` — MERGING VERSIONS (the design's merge record, `_designs/CLIENT/
 # 2026-10-14-reconciling-versions-design.md` §7): the editor's act on a
-# daughter as a library — the pure core, `compose_runs` over three run lists
+# daughter as a library — the pure core, `compose_ispans` over three ispan lists
 # with the gap report and the counts; the reads over a board; the landing,
 # one `publish` with its signed body, the claim's read and the record in a
 # merge journal with its public link; the record's verification — the

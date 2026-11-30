@@ -101,8 +101,8 @@ fn o_record(first: u64, width: u64, at: u64) -> (LinkRow, FeedRow) {
 }
 
 /// `(doc, s, w)`.
-fn run(doc: &str, s: u64, w: u64) -> Run {
-    Run::new(a(doc), s, w)
+fn ispan(doc: &str, s: u64, w: u64) -> Ispan {
+    Ispan::new(a(doc), s, w)
 }
 
 fn i_addr(origin: &Address, ordinal: u64) -> String {
@@ -124,30 +124,30 @@ fn span(v: &Value) -> (u64, u64) {
     (from, width)
 }
 
-/// The runs clipped to V-positions `from .. from + width`, each with the
+/// The ispans clipped to V-positions `from .. from + width`, each with the
 /// V-ordinal it begins at.
-fn clip(runs: &[Run], from: u64, width: u64) -> Vec<(u64, Run)> {
+fn clip(ispans: &[Ispan], from: u64, width: u64) -> Vec<(u64, Ispan)> {
     let end = from + width;
     let mut out = Vec::new();
     let mut v = 1u64;
-    for r in runs {
+    for r in ispans {
         let (lo, hi) = (v.max(from), (v + r.width).min(end));
         if lo < hi {
-            out.push((lo, Run::new(r.origin.clone(), r.i_start + (lo - v), hi - lo)));
+            out.push((lo, Ispan::new(r.origin.clone(), r.i_start + (lo - v), hi - lo)));
         }
         v += r.width;
     }
     out
 }
 
-fn expand(runs: &[Run]) -> Vec<(Address, u64)> {
-    runs.iter()
+fn expand(ispans: &[Ispan]) -> Vec<(Address, u64)> {
+    ispans.iter()
         .flat_map(|r| (r.i_start..r.reach()).map(move |n| (r.origin.clone(), n)))
         .collect()
 }
 
-fn coalesce(positions: Vec<(Address, u64)>) -> Vec<Run> {
-    let mut out: Vec<Run> = Vec::new();
+fn coalesce(positions: Vec<(Address, u64)>) -> Vec<Ispan> {
+    let mut out: Vec<Ispan> = Vec::new();
     for (origin, n) in positions {
         if let Some(last) = out.last_mut() {
             if last.origin == origin && last.reach() == n {
@@ -155,7 +155,7 @@ fn coalesce(positions: Vec<(Address, u64)>) -> Vec<Run> {
                 continue;
             }
         }
-        out.push(Run::new(origin, n, 1));
+        out.push(Ispan::new(origin, n, 1));
     }
     out
 }
@@ -184,7 +184,7 @@ struct Marker {
 /// One document as the world holds it.
 #[derive(Debug, Clone, Default)]
 struct DocState {
-    runs: Vec<Run>,
+    ispans: Vec<Ispan>,
     published: bool,
     owner: String,
     placed: Option<u64>,
@@ -194,7 +194,7 @@ struct DocState {
     /// response envelope); `None` in the birth shape and where no shot
     /// minted the document.
     shot_base: Option<String>,
-    /// The stretches of that base the shot's runs replaced, each
+    /// The stretches of that base the shot's ispans replaced, each
     /// `(start, width, placed)` — its `doc_metadata` `stretches`; empty,
     /// served `null`, where the shot named its whole arrangement and
     /// where no shot minted the document.
@@ -229,7 +229,7 @@ struct DocState {
     /// §Arrangement, `merge`; skep #870).
     stamped: Vec<Marker>,
     /// The arrangement as of each position it changed at, for `/op-at`.
-    history: BTreeMap<u64, Vec<Run>>,
+    history: BTreeMap<u64, Vec<Ispan>>,
     /// The position of the commit that minted a member — a `publish`'s, or
     /// the row a cell plants it with — served as its `doc_metadata` `at`
     /// whatever the feed still holds (wire.md §The response envelope);
@@ -295,7 +295,7 @@ struct World {
     trunk_head: BTreeMap<String, String>,
     /// The per-session idempotency memo: an id's acknowledgment.
     memo: BTreeMap<String, Value>,
-    /// The most runs one `image` answer carries: a region of more answers a
+    /// The most ispans one `image` answer carries: a region of more answers a
     /// page of this many under `image_page`, and where the rest begins.
     image_cap: usize,
     /// How many continuations at the head are yet to be refused
@@ -332,8 +332,8 @@ struct World {
     inside_commits: BTreeSet<u64>,
     /// Another hand's edit landing in the middle of a walk: before the
     /// N-th frame the dialer serves is answered, the document's
-    /// arrangement becomes these runs, one commit.
-    interleave: Option<(usize, String, Vec<Run>)>,
+    /// arrangement becomes these ispans, one commit.
+    interleave: Option<(usize, String, Vec<Ispan>)>,
     /// A recorded base moved in the middle of a walk, the text not: before
     /// the N-th frame the dialer serves is answered, the document's
     /// recorded base becomes this member at its whole count, one commit —
@@ -365,7 +365,7 @@ struct World {
     /// Documents this reader may not read.
     ///
     /// A read naming one is refused `withheld`; a `retrieve_v` of a
-    /// readable document delivers each run whose origin is one as a
+    /// readable document delivers each ispan whose origin is one as a
     /// `withheld` item at its own position (wire.md §Value encodings),
     /// the one predicate asked of both (wire.md §The read predicate).
     withheld: BTreeSet<String>,
@@ -406,7 +406,7 @@ struct World {
     /// a cell plants one (PUB-2.66): what `image` and a `compare` region
     /// with `own` read of it, and its `own_count`. A trunk with a head
     /// and none planted holds none, as most published documents do.
-    pre_chain: BTreeMap<String, Vec<Run>>,
+    pre_chain: BTreeMap<String, Vec<Ispan>>,
     /// `doc_metadata` serves no `own_count`: an older board.
     no_own_count: bool,
     /// `doc_metadata` serves no `arranged_at`: an older board.
@@ -433,13 +433,13 @@ impl World {
         w
     }
 
-    fn doc(&mut self, text: &str, published: bool, owner: &str, runs: Vec<Run>) {
+    fn doc(&mut self, text: &str, published: bool, owner: &str, ispans: Vec<Ispan>) {
         let mut history = BTreeMap::new();
-        history.insert(0, runs.clone());
+        history.insert(0, ispans.clone());
         self.docs.insert(
             text.to_string(),
             DocState {
-                runs,
+                ispans,
                 published,
                 owner: owner.to_string(),
                 placed: None,
@@ -457,13 +457,13 @@ impl World {
         );
     }
 
-    /// Another hand's edit: `doc`'s arrangement becomes `runs`, one
+    /// Another hand's edit: `doc`'s arrangement becomes `ispans`, one
     /// commit at the next position.
-    fn change(&mut self, doc: &str, runs: Vec<Run>) -> u64 {
+    fn change(&mut self, doc: &str, ispans: Vec<Ispan>) -> u64 {
         let at = self.commit("delete", vec![doc.to_string()]);
         let d = self.docs.get_mut(doc).expect("a document of the world");
-        d.runs = runs.clone();
-        d.history.insert(at, runs);
+        d.ispans = ispans.clone();
+        d.history.insert(at, ispans);
         at
     }
 
@@ -491,7 +491,7 @@ impl World {
     /// bound on its chain of bases: its `doc_metadata` `chain_depth` is
     /// `WHOLE_FORM_EVERY − 1`, so the next shot a lander makes on it names
     /// its whole arrangement and carries no `stretches`. A cell whose
-    /// subject is the whole list as sent — its runs, its places, the words
+    /// subject is the whole list as sent — its ispans, its places, the words
     /// read for its body — lands on such a head; every other cell lands by
     /// the stretches of the head its merge replaces.
     fn whole_form_due(mut self) -> World {
@@ -508,8 +508,8 @@ impl World {
     /// none for `D.1` (the birth shape), `D.k−1` for a later trunk
     /// member `D.k`, the address parent for a daughter. It is its
     /// trunk's owner's, the merger's where the world holds no trunk.
-    fn member(&mut self, text: &str, runs: Vec<Run>, base_extent: Option<u64>) {
-        let placed = runs.iter().map(|r| r.width).sum();
+    fn member(&mut self, text: &str, ispans: Vec<Ispan>, base_extent: Option<u64>) {
+        let placed = ispans.iter().map(|r| r.width).sum();
         let trunk = crate::address::document_of(text).expect("a member's trunk");
         let versions: Vec<u64> =
             text[trunk.len() + 1..].split('.').map(|c| c.parse().unwrap()).collect();
@@ -519,7 +519,7 @@ impl World {
             _ => Some(text[..text.rfind('.').unwrap()].to_string()),
         };
         let owner = self.docs.get(&trunk).map_or_else(|| ACCOUNT.to_string(), |d| d.owner.clone());
-        self.doc(text, true, &owner, runs);
+        self.doc(text, true, &owner, ispans);
         let d = self.docs.get_mut(text).unwrap();
         d.placed = Some(placed);
         d.base_extent = base_extent;
@@ -548,9 +548,9 @@ impl World {
     /// A cross-owner FORK: a private document of `owner`'s account that a
     /// `version` minted off `source` — the member or bare document it
     /// was born sharing, its `doc_metadata` `source` — arranged as
-    /// `runs` since, with its `version` row on the feed.
-    fn fork(&mut self, text: &str, owner: &str, source: &str, runs: Vec<Run>) {
-        self.doc(text, false, owner, runs);
+    /// `ispans` since, with its `version` row on the feed.
+    fn fork(&mut self, text: &str, owner: &str, source: &str, ispans: Vec<Ispan>) {
+        self.doc(text, false, owner, ispans);
         self.docs.get_mut(text).unwrap().source = Some(source.to_string());
         self.position += 1;
         self.rows.push(FeedRow {
@@ -577,11 +577,11 @@ impl World {
         let mut w = World::new();
         w.text(D, 1, "the cat sat");
         w.text(D, 12, "big ");
-        let head = vec![run(D, 1, 4), run(D, 12, 4), run(D, 5, 7)];
+        let head = vec![ispan(D, 1, 4), ispan(D, 12, 4), ispan(D, 5, 7)];
         w.doc(D, true, ACCOUNT, head.clone());
-        w.member(&format!("{D}.1"), vec![run(D, 1, 11)], None);
+        w.member(&format!("{D}.1"), vec![ispan(D, 1, 11)], None);
         w.member(&format!("{D}.2"), head, Some(11));
-        w.member(&format!("{D}.1.1"), vec![run(D, 1, 7)], Some(11));
+        w.member(&format!("{D}.1.1"), vec![ispan(D, 1, 7)], Some(11));
         w.trunk_head.insert(D.to_string(), format!("{D}.2"));
         w
     }
@@ -595,13 +595,13 @@ impl World {
         w.text(D, 1, "the cat sat");
         w.text(O, 1, "hello");
         w.text(E, 1, "xxhello world");
-        w.doc(O, false, ACCOUNT, vec![run(O, 1, 5)]);
-        w.doc(E, true, ACCOUNT, vec![run(E, 1, 13)]);
-        let head = vec![run(D, 1, 4), run(O, 1, 5), run(D, 5, 7)];
+        w.doc(O, false, ACCOUNT, vec![ispan(O, 1, 5)]);
+        w.doc(E, true, ACCOUNT, vec![ispan(E, 1, 13)]);
+        let head = vec![ispan(D, 1, 4), ispan(O, 1, 5), ispan(D, 5, 7)];
         w.doc(D, true, ACCOUNT, head.clone());
-        w.member(&format!("{D}.1"), vec![run(D, 1, 11)], None);
+        w.member(&format!("{D}.1"), vec![ispan(D, 1, 11)], None);
         w.member(&format!("{D}.2"), head, Some(11));
-        w.member(&format!("{D}.1.1"), vec![run(D, 1, 7)], Some(11));
+        w.member(&format!("{D}.1.1"), vec![ispan(D, 1, 7)], Some(11));
         w.trunk_head.insert(D.to_string(), format!("{D}.2"));
         w
     }
@@ -626,17 +626,17 @@ impl World {
         w.text(D, 1, "the cat sat");
         w.text(Z, 1, "hello");
         w.text(S, 1, "!!!");
-        w.doc(Z, true, ACCOUNT, vec![run(Z, 1, 5)]);
-        let head = vec![run(D, 1, 4), run(Z, 1, 5), run(D, 5, 7)];
+        w.doc(Z, true, ACCOUNT, vec![ispan(Z, 1, 5)]);
+        let head = vec![ispan(D, 1, 4), ispan(Z, 1, 5), ispan(D, 5, 7)];
         w.doc(D, true, ACCOUNT, head.clone());
-        w.member(&format!("{D}.1"), vec![run(D, 1, 11)], None);
+        w.member(&format!("{D}.1"), vec![ispan(D, 1, 11)], None);
         w.member(&format!("{D}.2"), head, Some(11));
         w.trunk_head.insert(D.to_string(), format!("{D}.2"));
-        w.doc(S, false, ACCOUNT, vec![run(D, 1, 11), run(S, 1, 3)]);
+        w.doc(S, false, ACCOUNT, vec![ispan(D, 1, 11), ispan(S, 1, 3)]);
         w.staged(S, &format!("{D}.1"), 11);
         w.position += 1;
         let at = w.position;
-        w.docs.get_mut(S).unwrap().history.insert(at, vec![run(D, 1, 11), run(S, 1, 3)]);
+        w.docs.get_mut(S).unwrap().history.insert(at, vec![ispan(D, 1, 11), ispan(S, 1, 3)]);
         w
     }
 
@@ -652,22 +652,22 @@ impl World {
         let mut w = World::new();
         w.text(D, 1, "the fox jumps");
         w.text(D, 20, "the cat");
-        w.text(D, 30, " runs");
-        let head = vec![run(D, 1, 13)];
+        w.text(D, 30, " ispans");
+        let head = vec![ispan(D, 1, 13)];
         w.doc(D, true, ACCOUNT, head.clone());
-        w.member(&format!("{D}.1"), vec![run(D, 1, 7)], None);
+        w.member(&format!("{D}.1"), vec![ispan(D, 1, 7)], None);
         w.member(&format!("{D}.2"), head, Some(7));
-        w.member(&format!("{D}.1.1"), vec![run(D, 20, 7)], Some(0));
+        w.member(&format!("{D}.1.1"), vec![ispan(D, 20, 7)], Some(0));
         w.bare_based(&format!("{D}.1.1"));
-        w.member(&format!("{D}.2.1"), vec![run(D, 1, 7), run(D, 30, 5)], Some(13));
+        w.member(&format!("{D}.2.1"), vec![ispan(D, 1, 7), ispan(D, 30, 5)], Some(13));
         w.trunk_head.insert(D.to_string(), format!("{D}.2"));
         w
     }
 
-    fn arrangement(&self, doc: &str, at: Option<u64>) -> Option<Vec<Run>> {
+    fn arrangement(&self, doc: &str, at: Option<u64>) -> Option<Vec<Ispan>> {
         let d = self.docs.get(doc)?;
         Some(match at {
-            None => d.runs.clone(),
+            None => d.ispans.clone(),
             Some(at) => {
                 d.history.range(..=at).next_back().map(|(_, r)| r.clone()).unwrap_or_default()
             }
@@ -679,12 +679,12 @@ impl World {
     /// `compare` region carrying `own` read, and what `own_count`
     /// counts — a trunk's planted pre-chain arrangement, none for a
     /// trunk with a head and none planted, else the arrangement itself.
-    fn own_arrangement(&self, doc: &str, at: Option<u64>) -> Option<Vec<Run>> {
+    fn own_arrangement(&self, doc: &str, at: Option<u64>) -> Option<Vec<Ispan>> {
         if !self.docs.contains_key(doc) {
             return None;
         }
         match self.pre_chain.get(doc) {
-            Some(runs) => Some(runs.clone()),
+            Some(ispans) => Some(ispans.clone()),
             None if self.trunk_head.contains_key(doc) => Some(Vec::new()),
             None => self.arrangement(doc, at),
         }
@@ -705,18 +705,18 @@ impl World {
 
     /// How many positions `doc` holds as it stands.
     fn held(&self, doc: &str) -> u64 {
-        width_of(&self.docs[doc].runs)
+        width_of(&self.docs[doc].ispans)
     }
 
-    /// The changes that set `doc` to `runs` whole: one change over every
+    /// The changes that set `doc` to `ispans` whole: one change over every
     /// position the document holds as it stands, and none where it holds
-    /// nothing and `runs` is empty.
-    fn whole(&self, doc: &str, runs: &[Run]) -> Vec<Value> {
+    /// nothing and `ispans` is empty.
+    fn whole(&self, doc: &str, ispans: &[Ispan]) -> Vec<Value> {
         let held = self.held(doc);
-        if held == 0 && runs.is_empty() {
+        if held == 0 && ispans.is_empty() {
             return Vec::new();
         }
-        vec![frames::placed(1, held, &shot_runs(runs))]
+        vec![frames::placed(1, held, &shot_ispans(ispans))]
     }
 
     /// One commit of `records` records: the position advances by each,
@@ -732,25 +732,25 @@ impl World {
     }
 
     /// An `edit`'s commit as the feed shows it, answering its position:
-    /// `doc` arranged as `runs` by one commit of the three records a
+    /// `doc` arranged as `ispans` by one commit of the three records a
     /// minting edit stages, its row named `edit` and carrying the two
     /// terms a `set_arrangement` row carries, each `null` (wire.md §The
     /// change feed).
-    fn text_edit(&mut self, doc: &str, runs: Vec<Run>) -> u64 {
+    fn text_edit(&mut self, doc: &str, ispans: Vec<Ispan>) -> u64 {
         let at = self.commit_records("edit", vec![doc.to_string()], 3);
         self.rows.last_mut().expect("the commit's row").terms = Some((None, None));
         let d = self.docs.get_mut(doc).expect("a registered draft");
-        d.runs = runs.clone();
-        d.history.insert(at, runs);
+        d.ispans = ispans.clone();
+        d.history.insert(at, ispans);
         at
     }
 
-    /// The delivery items over clipped runs: adjacent bytes one
-    /// `content` item, an atom and a reference each its own, and a run
+    /// The delivery items over clipped ispans: adjacent bytes one
+    /// `content` item, an atom and a reference each its own, and an ispan
     /// whose origin this reader may not read one `withheld` item of its
     /// width at its own position, never coalesced with a neighbour
     /// (wire.md §Value encodings).
-    fn items(&self, clipped: &[(u64, Run)]) -> Vec<Value> {
+    fn items(&self, clipped: &[(u64, Ispan)]) -> Vec<Value> {
         fn flush(out: &mut Vec<Value>, text: &mut String) {
             if !text.is_empty() {
                 out.push(json!({"content": std::mem::take(text)}));
@@ -922,8 +922,8 @@ impl World {
                 if self.withheld.contains(doc) {
                     return Ok(masked(doc));
                 }
-                let Some(runs) = self.arrangement(doc, at) else { return Ok(rejected("doc_not_registered")) };
-                let extent: u64 = runs.iter().map(|r| r.width).sum();
+                let Some(ispans) = self.arrangement(doc, at) else { return Ok(rejected("doc_not_registered")) };
+                let extent: u64 = ispans.iter().map(|r| r.width).sum();
                 let set = if extent == 0 { json!([]) } else { json!([{"start": "1.1", "width": format!("0.{extent}")}]) };
                 Ok(reply(200, json!({"resp": "span_set", "as_of": position, "set": set})))
             }
@@ -940,11 +940,11 @@ impl World {
                     self.page_moved -= 1;
                     return Ok(reply(200, json!({"resp": "rejected", "code": "page_moved", "disposition": "permanent", "op": op, "site": {"addr": doc}})));
                 }
-                let runs = if frame["own"] == true { self.own_arrangement(doc, at) } else { self.arrangement(doc, at) };
-                let Some(runs) = runs else { return Ok(rejected("doc_not_registered")) };
-                let clipped = clip(&runs, from, width);
-                let served = |runs: &[(u64, Run)]| -> Vec<Value> { runs.iter().map(|(_, r)| json!({"i_start": i_addr(&r.origin, r.i_start), "width": r.width.to_string()})).collect() };
-                // Past the budget: the runs that fit, each whole, and the
+                let ispans = if frame["own"] == true { self.own_arrangement(doc, at) } else { self.arrangement(doc, at) };
+                let Some(ispans) = ispans else { return Ok(rejected("doc_not_registered")) };
+                let clipped = clip(&ispans, from, width);
+                let served = |ispans: &[(u64, Ispan)]| -> Vec<Value> { ispans.iter().map(|(_, r)| json!({"i_start": i_addr(&r.origin, r.i_start), "width": r.width.to_string()})).collect() };
+                // Past the budget: the ispans that fit, each whole, and the
                 // go-on — the reach of the last, the document, and the
                 // position its arrangement last changed at.
                 if clipped.len() > self.image_cap {
@@ -954,7 +954,7 @@ impl World {
                     let next = json!({"at": reach.to_string(), "surface": doc, "arranged_at": arranged_at});
                     return Ok(reply(200, json!({"resp": "image_page", "as_of": position, "ispans": served(page), "next": next})));
                 }
-                Ok(reply(200, json!({"resp": "runs", "as_of": position, "runs": served(&clipped)})))
+                Ok(reply(200, json!({"resp": "ispans", "as_of": position, "ispans": served(&clipped)})))
             }
             "retrieve_v" => {
                 let specs = frame["specs"].as_array().expect("`specs`, a list");
@@ -981,8 +981,8 @@ impl World {
                 let mut clipped = Vec::new();
                 for spec in specs {
                     let (from, width) = span(&spec["span"]);
-                    let Some(runs) = self.arrangement(spec["doc"].as_str().unwrap(), at) else { return Ok(rejected("doc_not_registered")) };
-                    clipped.extend(clip(&runs, from, width));
+                    let Some(ispans) = self.arrangement(spec["doc"].as_str().unwrap(), at) else { return Ok(rejected("doc_not_registered")) };
+                    clipped.extend(clip(&ispans, from, width));
                 }
                 let items = self.items(&clipped);
                 Ok(reply(200, json!({"resp": "delivery", "as_of": position, "items": items})))
@@ -1031,15 +1031,15 @@ impl World {
                 if let Some(doc) = regions.filter_map(|r| r["doc"].as_str()).find(|d| self.withheld.contains(*d)) {
                     return Ok(masked(doc));
                 }
-                let operand = |rho: &Value| -> Result<Vec<(String, Vec<(u64, Run)>)>, Response> {
+                let operand = |rho: &Value| -> Result<Vec<(String, Vec<(u64, Ispan)>)>, Response> {
                     let mut out = Vec::new();
                     let mut blocks = 0;
                     for region in rho.as_array().unwrap() {
                         let doc = region["doc"].as_str().unwrap();
                         let (from, width) = span(&region["spans"][0]);
-                        let runs = if region["own"] == true { self.own_arrangement(doc, at) } else { self.arrangement(doc, at) };
-                        let Some(runs) = runs else { return Err(rejected("doc_not_registered")) };
-                        let clipped = clip(&runs, from, width);
+                        let ispans = if region["own"] == true { self.own_arrangement(doc, at) } else { self.arrangement(doc, at) };
+                        let Some(ispans) = ispans else { return Err(rejected("doc_not_registered")) };
+                        let clipped = clip(&ispans, from, width);
                         blocks += clipped.len();
                         out.push((doc.to_string(), clipped));
                     }
@@ -1267,17 +1267,17 @@ impl World {
                 let n = self.fresh(&doc);
                 self.values.insert((doc.clone(), n), Val::Atom(atom));
                 let d = self.docs.get(&doc).expect("a registered draft");
-                let mut positions = expand(&d.runs);
+                let mut positions = expand(&d.ispans);
                 assert!(
                     ordinal >= 1 && ordinal as usize <= positions.len() + 1,
                     "out of bounds: {ordinal}"
                 );
                 positions.insert(ordinal as usize - 1, (a(&doc), n));
-                let runs = coalesce(positions);
+                let ispans = coalesce(positions);
                 let at = self.commit("insert", vec![doc.clone()]);
                 let d = self.docs.get_mut(&doc).unwrap();
-                d.runs = runs.clone();
-                d.history.insert(at, runs);
+                d.ispans = ispans.clone();
+                d.history.insert(at, ispans);
                 json!({"resp": "ack_addr", "addr": i_addr(&a(&doc), n), "at": at})
             }
             "make_link" => {
@@ -1314,9 +1314,9 @@ impl World {
                 let base = frame["base"].as_str().unwrap().to_string();
                 let base_extent: u64 = frame["base_extent"].as_str().unwrap().parse().unwrap();
                 let draft = frame["draft"].as_str().map(str::to_string);
-                // The positions each run of the request places, run by run.
-                let mut placed_by_run: Vec<Vec<(Address, u64)>> = Vec::new();
-                for r in frame["runs"].as_array().unwrap() {
+                // The positions each ispan of the request places, ispan by ispan.
+                let mut placed_by_ispan: Vec<Vec<(Address, u64)>> = Vec::new();
+                for r in frame["ispans"].as_array().unwrap() {
                     let mut positions = Vec::new();
                     let origin = r["origin"].as_str().unwrap().to_string();
                     let i_start: u64 = r["i_start"]
@@ -1342,12 +1342,12 @@ impl World {
                             positions.push((a(&origin), i_start + k));
                         }
                     }
-                    placed_by_run.push(positions);
+                    placed_by_ispan.push(positions);
                 }
-                let placed: u64 = placed_by_run.iter().map(|run| run.len() as u64).sum();
+                let placed: u64 = placed_by_ispan.iter().map(|ispan| ispan.len() as u64).sum();
                 // THE STRETCHES (wire.md §Arrangement, `publish`): the
                 // member is the base with each stretch of it replaced by
-                // the next `count` runs; with none, the runs are the
+                // the next `count` ispans; with none, the ispans are the
                 // member's whole arrangement.
                 let natural = |v: &Value| v.as_str().and_then(|text| text.parse::<u64>().ok()).expect("a natural");
                 let named: Vec<(u64, u64, usize)> = frame["stretches"]
@@ -1356,25 +1356,25 @@ impl World {
                     .unwrap_or_default();
                 let mut stretches: Vec<(u64, u64, u64)> = Vec::new();
                 let positions: Vec<(Address, u64)> = if named.is_empty() {
-                    placed_by_run.into_iter().flatten().collect()
+                    placed_by_ispan.into_iter().flatten().collect()
                 } else {
-                    assert_eq!(named.iter().map(|s| s.2).sum::<usize>(), placed_by_run.len(), "the stretches' counts take the request's runs");
+                    assert_eq!(named.iter().map(|s| s.2).sum::<usize>(), placed_by_ispan.len(), "the stretches' counts take the request's ispans");
                     let held: Vec<(Address, u64)> = self
                         .docs
                         .get(&base)
                         .expect("the base")
-                        .runs
+                        .ispans
                         .iter()
-                        .flat_map(|run| (0..run.width).map(move |k| (run.origin.clone(), run.i_start + k)))
+                        .flat_map(|ispan| (0..ispan.width).map(move |k| (ispan.origin.clone(), ispan.i_start + k)))
                         .collect();
                     let mut out = Vec::new();
-                    let mut runs = placed_by_run.into_iter();
+                    let mut ispans = placed_by_ispan.into_iter();
                     let mut cursor = 1u64;
                     for (start, width, count) in &named {
                         assert!(*start >= cursor && start + width <= base_extent + 1, "the stretches are ascending, apart and inside the base's extent");
                         out.extend_from_slice(&held[cursor as usize - 1..*start as usize - 1]);
                         let before = out.len();
-                        out.extend(runs.by_ref().take(*count).flatten());
+                        out.extend(ispans.by_ref().take(*count).flatten());
                         stretches.push((*start, *width, (out.len() - before) as u64));
                         cursor = start + width;
                     }
@@ -1382,8 +1382,8 @@ impl World {
                     out
                 };
                 let chain_depth = if named.is_empty() { 0 } else { self.docs.get(&base).map_or(0, |d| d.chain_depth) + 1 };
-                let runs = coalesce(positions);
-                let whole: u64 = runs.iter().map(|r| r.width).sum();
+                let ispans = coalesce(positions);
+                let whole: u64 = ispans.iter().map(|r| r.width).sum();
                 let head = self.trunk_head.get(&doc).cloned().expect("a chain");
                 // THE VALIDATION's (6), the merge bridge lane: a shot
                 // naming daughters lands on the trunk or not at all —
@@ -1410,7 +1410,7 @@ impl World {
                     let n: u64 = head.rsplit('.').next().unwrap().parse().unwrap();
                     format!("{doc}.{}", n + 1)
                 };
-                self.doc(&member, true, ACCOUNT, runs.clone());
+                self.doc(&member, true, ACCOUNT, ispans.clone());
                 let d = self.docs.get_mut(&member).unwrap();
                 d.placed = Some(placed);
                 d.base_extent = Some(base_extent);
@@ -1419,7 +1419,7 @@ impl World {
                 d.chain_depth = chain_depth;
                 if !member.strip_prefix(&format!("{doc}.")).unwrap().contains('.') {
                     self.trunk_head.insert(doc.clone(), member.clone());
-                    self.docs.get_mut(&doc).unwrap().runs = runs;
+                    self.docs.get_mut(&doc).unwrap().ispans = ispans;
                 }
                 // The row names the minted member first, then the
                 // rendering draft, then every other home the deposits
@@ -1480,15 +1480,15 @@ impl World {
                 };
                 let addr = format!("{ACCOUNT}.0.{}", self.next_doc);
                 self.next_doc += 1;
-                let extent: u64 = src.runs.iter().map(|r| r.width).sum();
-                self.doc(&addr, false, ACCOUNT, src.runs.clone());
+                let extent: u64 = src.ispans.iter().map(|r| r.width).sum();
+                self.doc(&addr, false, ACCOUNT, src.ispans.clone());
                 // ONE COMMIT of three records (the skepd suite's
                 // `an_alternative_inherits_the_marker_at_the_stages_position_and_the_shot_clears_it`),
                 // so the number below the ack's `at` lies inside it.
                 let at = self.commit_records("stage", vec![addr.clone()], 3);
                 let d = self.docs.get_mut(&addr).unwrap();
                 d.source = Some(from.clone());
-                d.history = BTreeMap::from([(at, src.runs.clone())]);
+                d.history = BTreeMap::from([(at, src.ispans.clone())]);
                 if src.published {
                     d.staged.insert(at, (from, extent));
                 } else {
@@ -1507,7 +1507,7 @@ impl World {
                 let doc = frame["doc"].as_str().unwrap().to_string();
                 let d = self.docs.get(&doc).expect("a registered draft");
                 assert!(!d.published, "`{op}` into a published document is `published_target`");
-                let mut positions = expand(&d.runs);
+                let mut positions = expand(&d.ispans);
                 if op == "delete" {
                     let p: usize = frame["p"]["ordinal"].as_str().unwrap().parse().unwrap();
                     let width: usize = frame["width"].as_str().unwrap().parse().unwrap();
@@ -1515,7 +1515,7 @@ impl World {
                 } else {
                     let at: usize = frame["at"]["ordinal"].as_str().unwrap().parse().unwrap();
                     let mut placed = Vec::new();
-                    for r in frame["runs"].as_array().unwrap() {
+                    for r in frame["ispans"].as_array().unwrap() {
                         let origin = a(r["origin"].as_str().unwrap());
                         let i_start: u64 = r["i_start"]
                             .as_str()
@@ -1534,14 +1534,14 @@ impl World {
                     );
                     positions.splice(at - 1..at - 1, placed);
                 }
-                let runs = coalesce(positions);
+                let ispans = coalesce(positions);
                 let at = self.commit(
                     if op == "delete" { "delete" } else { "reinstate" },
                     vec![doc.clone()],
                 );
                 let d = self.docs.get_mut(&doc).unwrap();
-                d.runs = runs.clone();
-                d.history.insert(at, runs);
+                d.ispans = ispans.clone();
+                d.history.insert(at, ispans);
                 json!({"resp": "ack", "at": at})
             }
             other => panic!("no write named {other}"),
@@ -1556,20 +1556,20 @@ impl World {
     /// every draft, then its chain and its extent where the draft has a
     /// chain — its recorded base's, else its fork source's; the fork
     /// gate; the base's `no_base_to_record`, then its registration, its
-    /// chain and its extent; then each run's origin registered and a
+    /// chain and its extent; then each ispan's origin registered and a
     /// value at every address it names, a `merge.at` naming no marker
     /// the board stamped on the draft refused `marker_not_restorable`
     /// after the base's checks and ahead of the changes'; then each
-    /// change's shape and its runs', the change named in the site. The
+    /// change's shape and its ispans', the change named in the site. The
     /// changes are made in one commit, the base re-recorded and
     /// the marker set — stamped at the commit, or put back with the
     /// position named — or cleared where a base is named, the row
     /// carrying the request's merge whatever the base, and `head_moved`
     /// rides the ack where the trunk has moved past the head named.
     ///
-    /// It judges no `bad_run` or `too_many_runs`: the landing spells
-    /// each run's start from its own origin and refuses a list past
-    /// `SHOT_RUN_CAP` before any frame. The door's answers — `malformed`,
+    /// It judges no `bad_ispan` or `too_many_ispans`: the landing spells
+    /// each ispan's start from its own origin and refuses a list past
+    /// `SHOT_ISPAN_CAP` before any frame. The door's answers — `malformed`,
     /// `withheld` — are no judgment of it either: a test that needs one
     /// plants it in `memo` under the frame's id.
     fn set_arrangement(&mut self, frame: &Value) -> Value {
@@ -1614,7 +1614,7 @@ impl World {
             if trunk(&p.0) != *chain && p.0 != *chain {
                 return Some("base_not_in_chain");
             }
-            let count: u64 = member.runs.iter().map(|r| r.width).sum();
+            let count: u64 = member.ispans.iter().map(|r| r.width).sum();
             (p.1 > count).then_some("base_extent_too_large")
         };
         if let Some(h) = &head {
@@ -1647,23 +1647,23 @@ impl World {
         }
         // The changes, in the coordinates of the draft as it stands: each
         // judged against the count and the reach of the one before it, then
-        // its runs — each origin registered, a value at every address — and
+        // its ispans — each origin registered, a value at every address — and
         // all of them made from the last down, so no change moves the
         // positions of one still to make. An empty list is admitted beside
         // a base or a merge alone.
-        let changes = frame["changes"].as_array().expect("`changes`, a list; a frame's top-level `runs` is no member of it");
-        assert!(frame.get("runs").is_none(), "a `set_arrangement` names its changes, never a whole run list: {frame}");
+        let changes = frame["changes"].as_array().expect("`changes`, a list; a frame's top-level `ispans` is no member of it");
+        assert!(frame.get("ispans").is_none(), "a `set_arrangement` names its changes, never a whole ispan list: {frame}");
         if changes.is_empty() && base.is_none() && frame["merge"].is_null() {
             return reject("empty_result", Value::Null);
         }
-        let mut positions: Vec<(Address, u64)> = d.runs.iter().flat_map(|r| (0..r.width).map(|k| (r.origin.clone(), r.i_start + k))).collect();
+        let mut positions: Vec<(Address, u64)> = d.ispans.iter().flat_map(|r| (0..r.width).map(|k| (r.origin.clone(), r.i_start + k))).collect();
         let count = positions.len() as u64;
         let (mut reach, mut made) = (0u64, Vec::new());
         for (k, change) in changes.iter().enumerate() {
             let named = json!({"index": k});
             let at: u64 = change["at"]["ordinal"].as_str().expect("a change's `at`").parse().unwrap();
             let width: u64 = change["width"].as_str().expect("a change's `width`, a decimal string").parse().unwrap();
-            let runs = change["runs"].as_array().expect("a change's `runs`, a list");
+            let ispans = change["ispans"].as_array().expect("a change's `ispans`, a list");
             if at < reach {
                 return reject("not_ascending", named);
             }
@@ -1671,7 +1671,7 @@ impl World {
                 if at == 0 || at > count + 1 {
                     return reject("out_of_bounds", named);
                 }
-                if runs.is_empty() {
+                if ispans.is_empty() {
                     return reject("empty_result", named);
                 }
             } else if at == 0 || at > count {
@@ -1681,14 +1681,14 @@ impl World {
             }
             reach = at + width;
             let mut placed = Vec::new();
-            for r in runs {
+            for r in ispans {
                 let origin = r["origin"].as_str().unwrap().to_string();
                 if !self.docs.contains_key(&origin) {
                     return reject("source_not_registered", named);
                 }
                 let i_start: u64 = r["i_start"].as_str().unwrap().rsplit('.').next().unwrap().parse().unwrap();
-                let run_width: u64 = r["width"].as_str().unwrap().parse().unwrap();
-                for k in 0..run_width {
+                let ispan_width: u64 = r["width"].as_str().unwrap().parse().unwrap();
+                for k in 0..ispan_width {
                     if !self.values.contains_key(&(origin.clone(), i_start + k)) {
                         return reject("dangling_source", named);
                     }
@@ -1704,15 +1704,15 @@ impl World {
         // The tell (R5): the trunk's current head where it is not the
         // one named.
         let head_moved = head.as_ref().and_then(|(h, _)| self.trunk_head.get(&trunk(h)).filter(|cur| **cur != *h).cloned());
-        let runs = coalesce(positions);
+        let ispans = coalesce(positions);
         // ONE COMMIT of one record — the changes' own — and a second where
         // a base is recorded, so there the number below the ack's `at` lies
         // inside it, and on a draft recording none it is the commit before.
         let recorded = base.as_ref().filter(|_| standing.is_some()).cloned();
         let at = self.commit_records("set_arrangement", vec![doc.clone()], if recorded.is_some() { 2 } else { 1 });
         let d = self.docs.get_mut(&doc).unwrap();
-        d.runs = runs.clone();
-        d.history.insert(at, runs);
+        d.ispans = ispans.clone();
+        d.history.insert(at, ispans);
         // The marker where a base is recorded — stamped at this commit,
         // or put back with the position named — and the row's term
         // whatever the base.
@@ -1876,13 +1876,13 @@ impl Dialer for Scripted {
         }
         // Another hand's edit lands before this frame is answered.
         if w.interleave.as_ref().is_some_and(|(n, _, _)| *n == served) {
-            let (_, doc, runs) = w.interleave.take().unwrap();
-            w.change(&doc, runs);
+            let (_, doc, ispans) = w.interleave.take().unwrap();
+            w.change(&doc, ispans);
         }
         // A recorded base moves before this frame is answered, the text not.
         if w.rebase.as_ref().is_some_and(|(n, _, _)| *n == served) {
             let (_, doc, base) = w.rebase.take().unwrap();
-            let extent = w.docs.get(&base).expect("a member of the world").runs.iter().map(|r| r.width).sum();
+            let extent = w.docs.get(&base).expect("a member of the world").ispans.iter().map(|r| r.width).sum();
             let at = w.commit("publish", vec![base.clone(), doc.clone()]);
             w.docs.get_mut(&doc).expect("a draft of the world").staged.insert(at, (base, extent));
         }
@@ -2025,8 +2025,8 @@ fn race_inputs() -> Inputs {
     }
 }
 
-fn m_runs(merged: &Merged) -> Vec<Run> {
-    merged.composed.runs.iter().map(|p| p.run.clone()).collect()
+fn m_ispans(merged: &Merged) -> Vec<Ispan> {
+    merged.composed.ispans.iter().map(|p| p.ispan.clone()).collect()
 }
 
 /// The merger's facts off the session it opened, with its hand.
@@ -2050,10 +2050,10 @@ fn landing_id(text: &str, frame: &str) -> String {
 fn draft_landing_world() -> World {
     let mut w = World::window_and_draft();
     w.text(D, 12, "big ");
-    let head = vec![run(D, 1, 4), run(D, 12, 4), run(D, 5, 7)];
+    let head = vec![ispan(D, 1, 4), ispan(D, 12, 4), ispan(D, 5, 7)];
     for doc in [D.to_string(), format!("{D}.2")] {
         let d = w.docs.get_mut(&doc).unwrap();
-        d.runs = head.clone();
+        d.ispans = head.clone();
         // The head as it stood from the start: every read is made at a
         // position, through the history.
         d.history = BTreeMap::from([(0, head.clone())]);
@@ -2071,8 +2071,8 @@ fn draft_inputs() -> Inputs {
 }
 
 /// M of the draft landing's world: "the big cat sat!!!".
-fn draft_m() -> Vec<Run> {
-    vec![run(D, 1, 4), run(D, 12, 4), run(D, 5, 7), run(S, 1, 3)]
+fn draft_m() -> Vec<Ispan> {
+    vec![ispan(D, 1, 4), ispan(D, 12, 4), ispan(D, 5, 7), ispan(S, 1, 3)]
 }
 
 /// A draft landing into `into`, or into a fresh draft where `None`.
@@ -2109,48 +2109,48 @@ fn landing_of(landed: &Landed) -> (u64, Address) {
 
 /// C, the draft landing's `S` before the landing: the base's text by
 /// identity and "!!!" after it.
-fn draft_c() -> Vec<Run> {
-    vec![run(D, 1, 11), run(S, 1, 3)]
+fn draft_c() -> Vec<Ispan> {
+    vec![ispan(D, 1, 11), ispan(S, 1, 3)]
 }
 
 /// Runs as a `set_arrangement` frame built by hand spells them.
-fn shot_runs(m: &[Run]) -> Vec<Value> {
-    m.iter().map(|r| frames::shot_run(&r.origin.to_string(), &i_addr(&r.origin, r.i_start), r.width)).collect()
+fn shot_ispans(m: &[Ispan]) -> Vec<Value> {
+    m.iter().map(|r| frames::shot_ispan(&r.origin.to_string(), &i_addr(&r.origin, r.i_start), r.width)).collect()
 }
 
-/// How many positions `runs` fill.
-fn width_of(runs: &[Run]) -> u64 {
-    runs.iter().map(|r| r.width).sum()
+/// How many positions `ispans` fill.
+fn width_of(ispans: &[Ispan]) -> u64 {
+    ispans.iter().map(|r| r.width).sum()
 }
 
 /// The changes of a write that replaces every position of a draft holding
 /// `held` of them by `wanted`: one change over them all, as an act that
 /// holds no read of the draft at its typed position sends it.
-fn whole_changes(held: u64, wanted: &[Run]) -> Value {
-    json!([frames::placed(1, held, &shot_runs(wanted))])
+fn whole_changes(held: u64, wanted: &[Ispan]) -> Value {
+    json!([frames::placed(1, held, &shot_ispans(wanted))])
 }
 
-/// The changes that set `doc` to `runs` whole on the dialer's board as it
+/// The changes that set `doc` to `ispans` whole on the dialer's board as it
 /// stands ([`World::whole`]), for a frame built by hand.
 ///
 /// It takes the board's lock: never call it in the arguments of a call on
 /// a held `dialer.world()`.
-fn whole_of(dialer: &Scripted, doc: &str, runs: &[Run]) -> Vec<Value> {
-    dialer.world().whole(doc, runs)
+fn whole_of(dialer: &Scripted, doc: &str, ispans: &[Ispan]) -> Vec<Value> {
+    dialer.world().whole(doc, ispans)
 }
 
-/// Lands `runs` in `S` by hand, as a draft landing's one write does.
+/// Lands `ispans` in `S` by hand, as a draft landing's one write does.
 ///
 /// The base is re-recorded on the head `D.2` at fifteen and the marker
 /// stamped, no side named and no record written: one change over every
 /// position `S` holds as the write is sent. Answers the write's position.
-fn landed_by_hand(board: &Board, session: &Session<'_>, dialer: &Scripted, runs: &[Run]) -> u64 {
+fn landed_by_hand(board: &Board, session: &Session<'_>, dialer: &Scripted, ispans: &[Ispan]) -> u64 {
     let head = format!("{D}.2");
     let (typed, held) = {
         let world = dialer.world();
-        (world.position, world.docs[S].runs.iter().map(|r| r.width).sum::<u64>())
+        (world.position, world.docs[S].ispans.iter().map(|r| r.width).sum::<u64>())
     };
-    let frame = frames::set_arrangement(S, &[frames::placed(1, held, &shot_runs(runs))], typed, Some((&head, 15)), Some((&head, 15)), Some((&[], None)), None);
+    let frame = frames::set_arrangement(S, &[frames::placed(1, held, &shot_ispans(ispans))], typed, Some((&head, 15)), Some((&head, 15)), Some((&[], None)), None);
     let Answer::Document(ack) = board.op(Some(session.token()), &frame).expect("the landing by hand") else { panic!("closed") };
     acked_at(&ack).unwrap_or_else(|| panic!("the landing by hand was refused: {ack}"))
 }
@@ -2159,21 +2159,21 @@ fn landed_by_hand(board: &Board, session: &Session<'_>, dialer: &Scripted, runs:
 ///
 /// A declared deposit naming it mints its words under the member's own
 /// chain (wire.md §The publish shot and head-float, the deposit cell;
-/// PUB-2.65), so a run whose origin it is stands in an `image` answer as
+/// PUB-2.65), so an ispan whose origin it is stands in an `image` answer as
 /// `D.2.0.1.k`, where the trunk's word of the same ordinal is `D.0.1.k`,
-/// and the core's runs name `D` for both.
+/// and the core's ispans name `D` for both.
 fn member() -> String {
     format!("{D}.2")
 }
 
-/// Returns a state in one run more than a write may name.
+/// Returns a state in one ispan more than a write may name.
 ///
 /// The trunk's word and the member's stand by turns at adjoining ordinals:
-/// each is a run of its own as the board serves and takes them, and the
-/// core's runs join them all as one run of `D`.
-fn alternating() -> Vec<Run> {
+/// each is an ispan of its own as the board serves and takes them, and the
+/// core's ispans join them all as one ispan of `D`.
+fn alternating() -> Vec<Ispan> {
     let member = member();
-    (1..=SHOT_RUN_CAP as u64 + 1).map(|p| run(if p % 2 == 1 { D } else { &member }, p, 1)).collect()
+    (1..=SHOT_ISPAN_CAP as u64 + 1).map(|p| ispan(if p % 2 == 1 { D } else { &member }, p, 1)).collect()
 }
 
 /// The record a take-back appended, read off the one `insert` served.
@@ -2207,9 +2207,9 @@ fn plant_record(w: &mut World, from: u64, to: u64, width: u64) -> String {
 /// record's link.
 fn their_publication(w: &mut World) -> String {
     w.text(THEIR_DRAFT, 1, "abc");
-    w.doc(THEIR_DRAFT, false, "1.0.2", vec![run(THEIR_DRAFT, 1, 3)]);
+    w.doc(THEIR_DRAFT, false, "1.0.2", vec![ispan(THEIR_DRAFT, 1, 3)]);
     w.text(THEIR_EDITION, 1, "abc");
-    w.doc(THEIR_EDITION, true, "1.0.2", vec![run(THEIR_EDITION, 1, 3)]);
+    w.doc(THEIR_EDITION, true, "1.0.2", vec![ispan(THEIR_EDITION, 1, 3)]);
     let addr = format!("{THEIR_DRAFT}.0.2.1");
     w.links.push(LinkRow {
         addr: addr.clone(),
@@ -2238,7 +2238,7 @@ fn file(w: &mut World, journal: &str, record: &Record, to: &[&str], at: Option<u
         owner,
         ..DocState::default()
     });
-    d.runs.push(run(journal, n, 1));
+    d.ispans.push(ispan(journal, n, 1));
     let k = w.links.iter().filter(|l| l.home == journal).count() + 1;
     let addr = format!("{journal}.0.2.{k}");
     w.links.push(LinkRow {

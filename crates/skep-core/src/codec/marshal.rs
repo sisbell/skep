@@ -9,11 +9,11 @@
 
 use serde_json::Value;
 use skep_address::{Address, Nat, Span, SpanSet, Tumbler};
-use skep_arrangement::{Base, Change, Marker, Placed, Run, ShotRun, VPos, VSpec};
+use skep_arrangement::{Base, Change, Marker, Placed, Ispan, ShotIspan, VPos, VSpec};
 use skep_content::Val;
 use skep_discovery::{FourSet, GoOn, LinkRow, SlotSpec, SupClaim, Window};
 use skep_febe::{
-    Deposit, Disposition, EditionClaim, FaultSite, IItem, ISpan, MintTime, Op, OpKind, RejectCode,
+    Deposit, Disposition, EditionClaim, FaultSite, IItem, AskedIspan, MintTime, Op, OpKind, RejectCode,
     Rejection, Response, SlotArg, SuccessorSpec, TimeSource, UniversalGrant,
 };
 use skep_identity::{KeySet, SigAlgRow};
@@ -286,12 +286,12 @@ pub(super) fn req_pairs(op: &Op) -> (&'static str, Vec<(&'static str, Value)>) {
                 ("as_of", j_seq(*as_of)),
             ],
         ),
-        Op::Reinstate { doc, at, runs, as_of } => (
+        Op::Reinstate { doc, at, ispans, as_of } => (
             op_name(OpKind::Reinstate),
             vec![
                 ("doc", j_addr(doc)),
                 ("at", j_vpos(at)),
-                ("runs", j_shot_runs(runs)),
+                ("ispans", j_shot_ispans(ispans)),
                 ("as_of", j_seq(*as_of)),
             ],
         ),
@@ -304,7 +304,7 @@ pub(super) fn req_pairs(op: &Op) -> (&'static str, Vec<(&'static str, Value)>) {
         // position ride only where present, so a frame without them
         // marshals to no member and `parse ∘ marshal` is a fixpoint; the
         // typed state always rides. Each change carries the member its own
-        // content names — `values` or `runs` — which is the one its frame's
+        // content names — `values` or `ispans` — which is the one its frame's
         // name admits wherever the request came off this codec's parse.
         Op::SetArrangement { doc, arrangement: edit, as_of } | Op::Edit { doc, edit, as_of } => {
             let mut pairs = vec![
@@ -336,7 +336,7 @@ pub(super) fn req_pairs(op: &Op) -> (&'static str, Vec<(&'static str, Value)>) {
         // Canonical: `base`/`base_extent` and `draft` ride only when present,
         // so an absent one marshals to no field and `parse ∘ marshal` is a
         // fixpoint — and so do the kept places: `places` rides only where
-        // one is present, the list `runs`' length with `null` at a run with
+        // one is present, the list `ispans`' length with `null` at an ispan with
         // none, the form the parse pads a shorter list to; `also_places`
         // only where some entry carries a place, those entries alone, in
         // `also`'s order, each list as `places` is — and so do the
@@ -358,7 +358,7 @@ pub(super) fn req_pairs(op: &Op) -> (&'static str, Vec<(&'static str, Value)>) {
             if deposits.claim {
                 pairs.push(("claim", Value::Bool(true)));
             }
-            pairs.push(("runs", j_shot_runs(&shot.runs)));
+            pairs.push(("ispans", j_shot_ispans(&shot.ispans)));
             if let Some(base) = &shot.base {
                 pairs.push(("base", j_addr(&base.member)));
                 pairs.push(("base_extent", j_nat(&base.extent)));
@@ -468,7 +468,7 @@ pub(super) fn req_pairs(op: &Op) -> (&'static str, Vec<(&'static str, Value)>) {
             (op_name(OpKind::FollowLink), vec![("a", j_addr(a)), ("slot", j_usize(*slot))])
         }
         Op::RetrieveV { specs } => (op_name(OpKind::RetrieveV), vec![("specs", j_specs(specs))]),
-        Op::RetrieveI { spans } => (op_name(OpKind::RetrieveI), vec![("spans", j_ispans(spans))]),
+        Op::RetrieveI { spans } => (op_name(OpKind::RetrieveI), vec![("spans", j_asked_ispans(spans))]),
         Op::ContentFrontier { doc } => {
             (op_name(OpKind::ContentFrontier), vec![("doc", j_addr(doc))])
         }
@@ -715,17 +715,17 @@ pub(super) fn j_response(r: &Response) -> Value {
         Response::Endsets { pairs: ps, as_of } => {
             ("endsets", vec![("pairs", j_endset_pairs(ps)), ("as_of", j_seq(*as_of))])
         }
-        Response::Runs { runs, as_of } => {
-            ("runs", vec![("runs", j_runs(runs)), ("as_of", j_seq(*as_of))])
+        Response::Ispans { ispans, as_of } => {
+            ("ispans", vec![("ispans", j_ispans(ispans)), ("as_of", j_seq(*as_of))])
         }
-        // An image cut short at the run budget (wire.md §The response
-        // envelope, `image_page`): a `resp` of its own and the runs under a
-        // member of their own, `ispans`, so a reader of `runs` meets no
-        // image at all and never a first page as the whole; `next` beside
+        // An image cut short at the ispan budget (wire.md §The response
+        // envelope, `image_page`): a `resp` of its own over the member the
+        // whole image carries, `ispans`, so a reader that takes the whole
+        // image by its `resp` never takes a first page for it; `next` beside
         // them, the go-on a continuation sends back whole.
-        Response::ImagePage { runs, next, as_of } => (
+        Response::ImagePage { ispans, next, as_of } => (
             "image_page",
-            vec![("ispans", j_runs(runs)), ("next", j_go_on(next)), ("as_of", j_seq(*as_of))],
+            vec![("ispans", j_ispans(ispans)), ("next", j_go_on(next)), ("as_of", j_seq(*as_of))],
         ),
         Response::Bool { val, as_of } => {
             ("bool", vec![("val", Value::Bool(*val)), ("as_of", j_seq(*as_of))])
@@ -1071,23 +1071,23 @@ fn j_vspecs(vs: &[VSpec]) -> Value {
     Value::Array(vs.iter().map(j_vspec).collect())
 }
 
-/// Renders a shot run: the origin, the run's start and its width.
+/// Renders a shot ispan: the origin, the ispan's start and its width.
 ///
-/// It is [`p_shot_run`](super::p_shot_run)'s inverse.
-fn j_shot_run(r: &ShotRun) -> Value {
+/// It is [`p_shot_ispan`](super::p_shot_ispan)'s inverse.
+fn j_shot_ispan(r: &ShotIspan) -> Value {
     obj(vec![
         ("origin", j_addr(&r.origin)),
-        ("i_start", j_addr(r.run.i_start())),
-        ("width", j_nat(r.run.width())),
+        ("i_start", j_addr(r.ispan.i_start())),
+        ("width", j_nat(r.ispan.width())),
     ])
 }
 
 /// Renders one change of an edit's frame: `at`, `width`, and `values` or
-/// `runs` by what it places (wire.md §Arrangement, `edit`).
+/// `ispans` by what it places (wire.md §Arrangement, `edit`).
 fn j_change(change: &Change) -> Value {
     let placed = match &change.placed {
         Placed::Values(values) => ("values", j_values(values)),
-        Placed::Runs(runs) => ("runs", j_shot_runs(runs)),
+        Placed::Ispans(ispans) => ("ispans", j_shot_ispans(ispans)),
     };
     obj(vec![("at", j_vpos(&change.at)), ("width", j_nat(&change.width)), placed])
 }
@@ -1110,8 +1110,8 @@ fn j_marker(m: &Marker) -> Value {
     ])
 }
 
-fn j_shot_runs(rs: &[ShotRun]) -> Value {
-    Value::Array(rs.iter().map(j_shot_run).collect())
+fn j_shot_ispans(rs: &[ShotIspan]) -> Value {
+    Value::Array(rs.iter().map(j_shot_ispan).collect())
 }
 
 /// Renders a slot argument, [`p_slotarg`](super::p_slotarg)'s inverse.
@@ -1221,13 +1221,13 @@ fn j_specs(ss: &[Spec]) -> Value {
 
 /// Renders an I-span: the span's start address and its width.
 ///
-/// It is [`p_ispan`](super::p_ispan)'s inverse.
-fn j_ispan(s: &ISpan) -> Value {
+/// It is [`p_asked_ispan`](super::p_asked_ispan)'s inverse.
+fn j_asked_ispan(s: &AskedIspan) -> Value {
     obj(vec![("start", j_addr(&s.start)), ("width", j_nat(&s.width))])
 }
 
-fn j_ispans(ss: &[ISpan]) -> Value {
-    Value::Array(ss.iter().map(j_ispan).collect())
+fn j_asked_ispans(ss: &[AskedIspan]) -> Value {
+    Value::Array(ss.iter().map(j_asked_ispan).collect())
 }
 
 fn j_region(r: &RegionSpec) -> Value {
@@ -1264,8 +1264,8 @@ fn j_compare_regions(rs: &[CompareRegion]) -> Value {
 /// run and renders as its own atom item, never coalesced with a neighbor; a
 /// delivery's byte-run item, M6's `Bytes` — a maximal run of single-byte
 /// positions read out of one stored stretch — feeds the pending run byte by
-/// byte, so the wire item is the same whether the store held the run as one
-/// entry or as one value per byte. Maximal runs are what make the rendering
+/// byte, so the wire item is the same whether the store held the ispan as one
+/// entry or as one value per byte. Maximal ispans are what make the rendering
 /// injective — two distinct position-value sequences never render alike —
 /// and what re-canonicalize the parse-side normalizations (element
 /// boundaries between adjacent per-byte forms, one-byte atoms), so
@@ -1301,7 +1301,7 @@ impl ValueItems {
 
     /// Adds a run of single-byte positions, one delivery item.
     ///
-    /// Every byte joins the pending run — the run a one-byte value joins — so
+    /// Every byte joins the pending ispan — the ispan a one-byte value joins — so
     /// the item rendered is the one a per-value delivery renders, and a run
     /// that meets a one-byte value at its edge coalesces with it.
     fn bytes(&mut self, run: &[u8]) {
@@ -1310,14 +1310,14 @@ impl ValueItems {
 
     /// Adds a rendered item that is not a content value.
     ///
-    /// It is a delivery `{"ref"}` or `{"withheld"}`, and it breaks the run,
-    /// since a run is consecutive by definition.
+    /// It is a delivery `{"ref"}` or `{"withheld"}`, and it breaks the ispan,
+    /// since an ispan is consecutive by definition.
     fn item(&mut self, v: Value) {
         self.flush();
         self.out.push(v);
     }
 
-    /// Emits the pending run, if any.
+    /// Emits the pending ispan, if any.
     ///
     /// The item is `utf8`'s form when the whole run decodes, else `{"hex"}`
     /// over its raw bytes.
@@ -1341,7 +1341,7 @@ impl ValueItems {
 /// Renders the canonical `values` encoding.
 ///
 /// It is [`p_values`](super::p_values)'s inverse, under [`ValueItems`]' rule
-/// with the bare-string run form.
+/// with the bare-string ispan form.
 fn j_values(vs: &[Val]) -> Value {
     let mut out = ValueItems::new(Value::String);
     for v in vs {
@@ -1457,7 +1457,7 @@ fn j_link_rows(rows: &[LinkRow]) -> Value {
 /// Renders a delivery's items.
 ///
 /// They follow [`ValueItems`]' rule with the `{"content"}` run form, plus
-/// link positions as `{"ref"}` and withheld runs as `{"withheld"}`. The item
+/// link positions as `{"ref"}` and withheld ispans as `{"withheld"}`. The item
 /// key names the granularity, so a client always knows which world it is
 /// looking at.
 fn j_items(items: &[DeliveryItem]) -> Value {
@@ -1467,7 +1467,7 @@ fn j_items(items: &[DeliveryItem]) -> Value {
             DeliveryItem::Content(v) => out.value(v),
             DeliveryItem::Bytes(run) => out.bytes(run),
             DeliveryItem::Ref(a) => out.item(obj(vec![("ref", j_addr(a))])),
-            // The withheld arm (PUB-6.41): one item per masked *run* at its
+            // The withheld arm (PUB-6.41): one item per masked *ispan* at its
             // own position, `{"withheld": {"origin", "width"}}` — `out.item`
             // breaks the pending run, so it is never coalesced with a
             // neighbour (PUB-6.58).
@@ -1525,12 +1525,12 @@ fn j_link(l: &Link) -> Value {
     obj(vec![("slots", Value::Array(slots))])
 }
 
-fn j_run(r: &Run) -> Value {
+fn j_ispan(r: &Ispan) -> Value {
     obj(vec![("i_start", j_addr(r.i_start())), ("width", j_nat(r.width()))])
 }
 
-fn j_runs(rs: &[Run]) -> Value {
-    Value::Array(rs.iter().map(j_run).collect())
+fn j_ispans(rs: &[Ispan]) -> Value {
+    Value::Array(rs.iter().map(j_ispan).collect())
 }
 
 fn j_corr(p: &CorrPair) -> Value {
@@ -1794,11 +1794,11 @@ fn code_name(c: RejectCode) -> &'static str {
         RejectCode::EmptySource => "empty_source",
         RejectCode::NotOrdinalVSpan => "not_ordinal_vspan",
         RejectCode::DanglingSource => "dangling_source",
-        RejectCode::TooManyRuns => "too_many_runs",
+        RejectCode::TooManyIspans => "too_many_ispans",
         // The publish shot's two re-insert budgets (M5's
         // `MAX_REINSERTED_VALUES`, its distinct positions, and
         // `MAX_REINSERTED_UNITS`, the atoms and whole byte-runs it stages),
-        // one code for both, beside the run budget it is not.
+        // one code for both, beside the ispan budget it is not.
         RejectCode::TooManyValues => "too_many_values",
         RejectCode::EmptyResult => "empty_result",
         RejectCode::NotArranged => "not_arranged",
@@ -1826,7 +1826,7 @@ fn code_name(c: RejectCode) -> &'static str {
         // the four beside it are the wire's own, tabled with their
         // dispositions in §The publish shot and head-float.
         RejectCode::Withheld => "withheld",
-        RejectCode::BadRun => "bad_run",
+        RejectCode::BadIspan => "bad_ispan",
         RejectCode::BaseNotInChain => "base_not_in_chain",
         RejectCode::BaseSuperseded => "base_superseded",
         RejectCode::BaseExtentTooLarge => "base_extent_too_large",
@@ -1907,7 +1907,7 @@ mod tests {
             .expect("an atom value form parses");
         assert_eq!(vs.len(), 4);
         assert_eq!(vs[3].as_bytes(), "hé".as_bytes());
-        // Canonical inverse: the run reassembles, the atom stays its own form.
+        // Canonical inverse: the ispan reassembles, the atom stays its own form.
         let canon = j_values(&vs);
         let expect: Value = serde_json::from_str(r#"["hé",{"atom":"hé"}]"#).unwrap();
         assert_eq!(canon, expect);

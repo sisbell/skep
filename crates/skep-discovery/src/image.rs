@@ -2,13 +2,13 @@
 //! REGION RESOLVER — the first phase of every region-family read, which
 //! chains it into M7's matcher (`findlinks ∘ image`). It resolves a region
 //! through `d`'s reading surface behind the document gate, the region gate
-//! and the run budget with its square, which price what the region asks of
+//! and the ispan budget with its square, which price what the region asks of
 //! M5; it names no link, stabs nothing and asks no reader, so it is the
 //! family's resolver and not a member.
 //!
 //! Beside it, [`image_page_on`], the image a reader asks for itself and no
 //! family's resolver: the same gates, the same square and the same count,
-//! but past the run budget it answers the page that fits and where the rest
+//! but past the ispan budget it answers the page that fits and where the rest
 //! begins, and it reads `d`'s own arrangement where asked, the one image
 //! that does not float. Its continuation is held to one state here
 //! (`continued_surface`), the one check every paged read's continuation
@@ -21,11 +21,11 @@
 use num_traits::One;
 use skep_address::{Address, Level, Nat, Span};
 use skep_arrangement::{
-    as_ordinal_vspan, ordinal_vspan, published_target, reading_surface, trunk_of, Run, VPos,
+    as_ordinal_vspan, ordinal_vspan, published_target, reading_surface, trunk_of, Ispan, VPos,
 };
 use skep_kernel::Snapshot;
 
-use crate::budget::MAX_IMAGE_RUNS;
+use crate::budget::MAX_IMAGE_ISPANS;
 use crate::types::{GoOn, ImagePage, QueryError};
 use crate::DiscoveryWorld;
 
@@ -75,8 +75,8 @@ fn check_region(region: &[Span]) -> Result<(), QueryError> {
 ///
 /// REFUSES, IN THIS ORDER: `DocNotRegistered` — the document-existence gate
 /// is the first act, M5 conflating registered-empty with unallocated — then
-/// the region gate (`BadRegion`), then the run budget (`ImageTooLarge`),
-/// held over the runs the region resolves, which comes third because it is
+/// the region gate (`BadRegion`), then the ispan budget (`ImageTooLarge`),
+/// held over the ispans the region resolves, which comes third because it is
 /// priced on what the region does to `d`'s reading surface, and so cannot be
 /// asked until both gates have admitted the request. A registered `d` whose
 /// reading
@@ -84,38 +84,38 @@ fn check_region(region: &[Span]) -> Result<(), QueryError> {
 /// published `d` that has a member answers from its trunk head, whatever its
 /// own arrangement holds.
 ///
-/// The result is EVERY RUN the region resolves, in region-span order and
+/// The result is EVERY ISPAN the region resolves, in region-span order and
 /// V-order within each span: the region's positions in order, never a set.
-/// A run the surface places twice is answered at each place, and a span the
-/// region names twice is answered twice, so a reader walking the runs end
+/// An ispan the surface places twice is answered at each place, and a span the
+/// region names twice is answered twice, so a reader walking the ispans end
 /// to end finds each position where the surface arranges it. The region
-/// family lifts the runs to its query as a set (`sets`' `extents`), a repeat
+/// family lifts the ispans to its query as a set (`sets`' `extents`), a repeat
 /// one span of it, so no link answer moves on one.
 ///
-/// Within one span the runs tile the positions it arranges, so their widths
+/// Within one span the ispans tile the positions it arranges, so their widths
 /// sum to that count; across spans they need not, since overlapping INPUT
-/// spans yield overlapping runs (not an address-disjoint partition —
-/// coalescing would need the run-level span algebra M8 deliberately avoids).
+/// spans yield overlapping ispans (not an address-disjoint partition —
+/// coalescing would need the ispan-level span algebra M8 deliberately avoids).
 ///
 /// What reaching a span costs is not priced: M5 reaches each span by a
-/// descent of the surface's content run-list — a node a level of its tree,
+/// descent of the surface's content ispan-list — a node a level of its tree,
 /// whatever the surface holds left of the span (M5 states it on
 /// `iter_resolve`'s card) — and a span opening past the arranged end reads
-/// no run, so the runs a region returns are what its resolution reads.
+/// no ispan, so the ispans a region returns are what its resolution reads.
 ///
-/// Refuses past [`MAX_IMAGE_RUNS`] with `ImageTooLarge`, counted over the
-/// runs the region RESOLVES — summed across its spans, each of them answered
+/// Refuses past [`MAX_IMAGE_ISPANS`] with `ImageTooLarge`, counted over the
+/// ispans the region RESOLVES — summed across its spans, each of them answered
 /// — as they are PULLED from M5's lazy `iter_resolve`, the form M5
-/// publishes for a consumer that carries a budget of its own. The run past the
+/// publishes for a consumer that carries a budget of its own. The ispan past the
 /// budget is refused as it is pulled, before the next is built, so what a
-/// request makes M8 hold is the budget and the one run that trips it — never
+/// request makes M8 hold is the budget and the one ispan that trips it — never
 /// a span's whole image, however fragmented the surface. A refusal, never a
 /// truncation: a truncated image drops links from every read-out composed on
 /// it, silently.
 ///
 /// So the accepted set is the image's: a region is answered when its spans
-/// resolve at most [`MAX_IMAGE_RUNS`] runs, whatever positions they name and
-/// however many runs the surface holds. A single position resolves one run
+/// resolve at most [`MAX_IMAGE_ISPANS`] ispans, whatever positions they name and
+/// however many ispans the surface holds. A single position resolves one ispan
 /// and is never refused, so a region
 /// past the budget can be asked in parts — the recourse [`QueryError`] states.
 ///
@@ -127,28 +127,28 @@ fn check_region(region: &[Span]) -> Result<(), QueryError> {
 /// on the address named, ahead of the float (PUB-6.37).
 ///
 /// [`image_page_on`] is the same resolution for a reader of the image
-/// itself: it answers a region past the run budget in pages where this
+/// itself: it answers a region past the ispan budget in pages where this
 /// refuses it, and reads `d`'s own arrangement where asked.
 pub fn image_on<W: DiscoveryWorld>(
     s: &Snapshot<W>,
     d: &Address,
     region: &[Span],
-) -> Result<Vec<Run>, QueryError> {
+) -> Result<Vec<Ispan>, QueryError> {
     let surface = |w: &W| Ok(reading_surface(w.m3(), d));
-    image_of(s.world(), d, region, surface, PastBudget::Refused).map(|image| image.runs)
+    image_of(s.world(), d, region, surface, PastBudget::Refused).map(|image| image.ispans)
 }
 
 /// Returns one page of the V→I image of `region`: what fits, and the go-on.
 ///
 /// It is [`image_on`]'s resolution for a reader of the image itself, never
-/// refused for the runs its region resolves. A region resolving at most
-/// [`MAX_IMAGE_RUNS`] runs is answered whole, as `image_on` answers it, and
-/// `next` is `None`. One resolving more answers its first `MAX_IMAGE_RUNS`
-/// runs, every one whole, and `next` names where the rest begins
-/// ([`GoOn`]): the V-ordinal the first run not answered sits at, the
+/// refused for the ispans its region resolves. A region resolving at most
+/// [`MAX_IMAGE_ISPANS`] ispans is answered whole, as `image_on` answers it, and
+/// `next` is `None`. One resolving more answers its first `MAX_IMAGE_ISPANS`
+/// ispans, every one whole, and `next` names where the rest begins
+/// ([`GoOn`]): the V-ordinal the first ispan not answered sits at, the
 /// arrangement the page was read from, and that arrangement's `arranged_at`.
-/// The run past the budget is pulled and counted as `image_on` pulls it, so
-/// the read holds the page and one run, never the region's whole image.
+/// The ispan past the budget is pulled and counted as `image_on` pulls it, so
+/// the read holds the page and one ispan, never the region's whole image.
 ///
 /// **The arrangement read.** With no `cur`: `d`'s reading surface, as
 /// `image_on` reads it (PUB-2.49, PUB-2.53), or with `own` the arrangement
@@ -179,8 +179,8 @@ pub fn image_on<W: DiscoveryWorld>(
 ///
 /// **Several spans.** They are answered in region order, as `image_on`
 /// answers them, and the page ends wherever the budget does: `next.at` is
-/// an ordinal of the span the first run not answered belongs to. A reader
-/// finds that span as it tells any several-span answer's runs apart, by
+/// an ordinal of the span the first ispan not answered belongs to. A reader
+/// finds that span as it tells any several-span answer's ispans apart, by
 /// their widths.
 ///
 /// The document gate runs on the address named, ahead of the float and of
@@ -201,7 +201,7 @@ pub fn image_on<W: DiscoveryWorld>(
 /// 4. For a continuation, [`QueryError::PageMoved`] where `cur.surface`
 ///    takes in-place edits and its `arranged_at` is not `cur.arranged_at`.
 ///
-/// It never answers [`QueryError::ImageTooLarge`]: the runs its region
+/// It never answers [`QueryError::ImageTooLarge`]: the ispans its region
 /// resolves past the budget end the page, and reaching a span costs a
 /// descent, which no budget prices.
 pub fn image_page_on<W: DiscoveryWorld>(
@@ -217,12 +217,12 @@ pub fn image_page_on<W: DiscoveryWorld>(
         None if own => Ok(d.clone()),
         None => Ok(reading_surface(w.m3(), d)),
     };
-    let Resolved { runs, surface, rest } = image_of(w, d, region, surface, PastBudget::Paged)?;
+    let Resolved { ispans, surface, rest } = image_of(w, d, region, surface, PastBudget::Paged)?;
     let next = rest.map(|at| {
         let arranged_at = w.m5().arranged_at(&surface);
         GoOn { at, surface, arranged_at }
     });
-    Ok(ImagePage { runs, next })
+    Ok(ImagePage { ispans, next })
 }
 
 /// Returns the arrangement the continuation `cur` of a read of `d` reads.
@@ -280,7 +280,7 @@ pub(crate) fn continued_surface<W: DiscoveryWorld>(
     Ok(cur.surface.clone())
 }
 
-/// What the runs a region resolves past the run budget do to its read.
+/// What the ispans a region resolves past the ispan budget do to its read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PastBudget {
     /// The read is refused `ImageTooLarge`: the region family's resolver.
@@ -291,13 +291,13 @@ enum PastBudget {
 
 /// A region's image over one arrangement, as far as the budget let it run.
 struct Resolved {
-    /// The runs, in region-span order and V-order within each span.
-    runs: Vec<Run>,
+    /// The ispans, in region-span order and V-order within each span.
+    ispans: Vec<Ispan>,
     /// The arrangement they were read from.
     surface: Address,
-    /// The V-ordinal the first run not answered sits at.
+    /// The V-ordinal the first ispan not answered sits at.
     ///
-    /// `Some` exactly where the region resolves a run past the budget and
+    /// `Some` exactly where the region resolves an ispan past the budget and
     /// the read is paged.
     rest: Option<Nat>,
 }
@@ -307,14 +307,14 @@ struct Resolved {
 /// It is the gates and the resolution every image runs: the document gate,
 /// then the region gate, then `surface` asked — after both gates, so it is
 /// asked of a registered document and a well-shaped region alone (PUB-6.37)
-/// — then the run budget over what that arrangement
-/// holds, `past` saying what a run past the budget does. One body, so the
+/// — then the ispan budget over what that arrangement
+/// holds, `past` saying what an ispan past the budget does. One body, so the
 /// images cannot come apart in what they refuse or in which order.
 ///
 /// # Errors
 ///
 /// [`QueryError::DocNotRegistered`], then [`QueryError::BadRegion`], then
-/// `surface`'s own refusal, then [`QueryError::ImageTooLarge`] for runs past
+/// `surface`'s own refusal, then [`QueryError::ImageTooLarge`] for ispans past
 /// the budget under [`PastBudget::Refused`].
 fn image_of<W: DiscoveryWorld>(
     w: &W,
@@ -328,28 +328,28 @@ fn image_of<W: DiscoveryWorld>(
     }
     check_region(region)?;
     let surface = surface(w)?;
-    let mut runs: Vec<Run> = Vec::new();
+    let mut ispans: Vec<Ispan> = Vec::new();
     for span in region {
-        // The V-ordinal the next run pulled sits at: M5 clips a span to the
-        // positions from 1, and the runs it yields tile them from there
-        // (D-SEQ★), so each run begins where the one before it ends.
+        // The V-ordinal the next ispan pulled sits at: M5 clips a span to the
+        // positions from 1, and the ispans it yields tile them from there
+        // (D-SEQ★), so each ispan begins where the one before it ends.
         let mut at = as_ordinal_vspan(span)
             .map_or_else(Nat::one, |v| std::cmp::max(v.ordinal.clone(), Nat::one()));
         // Pulled, and counted as it is pulled: M5's `iter_resolve` builds each
-        // run only when asked for it, so the run past the budget is met
-        // before the next exists, and M8 holds at most the budget and the run
-        // that trips it. Every run pulled before it is answered, so the
+        // ispan only when asked for it, so the ispan past the budget is met
+        // before the next exists, and M8 holds at most the budget and the ispan
+        // that trips it. Every ispan pulled before it is answered, so the
         // answer's length is the count.
         for r in w.m5().iter_resolve(&surface, span) {
-            if runs.len() == MAX_IMAGE_RUNS {
+            if ispans.len() == MAX_IMAGE_ISPANS {
                 return match past {
                     PastBudget::Refused => Err(QueryError::ImageTooLarge),
-                    PastBudget::Paged => Ok(Resolved { runs, surface, rest: Some(at) }),
+                    PastBudget::Paged => Ok(Resolved { ispans, surface, rest: Some(at) }),
                 };
             }
             at += r.width();
-            runs.push(r);
+            ispans.push(r);
         }
     }
-    Ok(Resolved { runs, surface, rest: None })
+    Ok(Resolved { ispans, surface, rest: None })
 }

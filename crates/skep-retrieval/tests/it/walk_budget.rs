@@ -1,10 +1,10 @@
 //! What reaching a span costs, across the operations that resolve spans:
-//! nothing a budget prices. M5 reaches a span by a descent of the run-list
-//! and reads from there the runs the span yields, so RETRIEVEV, COMPARE and
+//! nothing a budget prices. M5 reaches a span by a descent of the ispan-list
+//! and reads from there the ispans the span yields, so RETRIEVEV, COMPARE and
 //! FINDDOCSCONTAINING are refused for what they produce and for the spans
 //! they hand over, never for the fragmentation of the documents their spans
 //! name. Requests whose spans resolve to nothing over a document of 8192
-//! runs — in numbers whose product with those runs passes `2^24` — are
+//! ispans — in numbers whose product with those ispans passes `2^24` — are
 //! answered, whichever arrangement the operation answers from; a gate fault
 //! speaks ahead of every budget; and the walk budget, the line read's
 //! alone, is rendered by the line read's refusal and by no other. Each
@@ -24,22 +24,22 @@ use crate::common::*;
 const WALK_BUDGET: usize = MAX_COMPARE_OPERAND_BLOCKS * MAX_COMPARE_OPERAND_BLOCKS;
 
 #[test]
-fn spans_that_resolve_to_nothing_are_answered_whatever_runs_their_document_holds() {
+fn spans_that_resolve_to_nothing_are_answered_whatever_ispans_their_document_holds() {
     // Crate doc, *What M6 refuses for size*: a span that resolves to nothing
-    // reads no run and counts as one span handed over. Over doc2's 8192 runs,
+    // reads no ispan and counts as one span handed over. Over doc2's 8192 ispans,
     // more such spans than `2^24 / 8192` — a depth-incompatible one (R6's
     // silent degradation, X12's consulting-state success), a
     // foreign-subspace one, one opening past the arranged end, one whose
     // reach passes a machine word — are answered, empty, by each operation
     // whose gate admits them, in one region and one a region.
     let k = mem_kernel();
-    fragmented_doc2(&k); // doc2 = 8192 one-position runs, each ca1; doc1 = [a, b, c], one run
+    fragmented_doc2(&k); // doc2 = 8192 one-position ispans, each ca1; doc1 = [a, b, c], one ispan
     let s = k.snapshot();
     let q = Query::new(&s);
-    let run_count = s.world().m5().content_run_count(&doc2());
-    assert_eq!(run_count, 8192, "the premise: doc2 is 8192 runs");
-    let many = WALK_BUDGET / run_count + 1;
-    assert!(many * run_count > WALK_BUDGET && many <= MAX_COMPARE_OPERAND_BLOCKS, "premise: past 2^24 in runs, inside every span count");
+    let ispan_count = s.world().m5().content_ispan_count(&doc2());
+    assert_eq!(ispan_count, 8192, "the premise: doc2 is 8192 ispans");
+    let many = WALK_BUDGET / ispan_count + 1;
+    assert!(many * ispan_count > WALK_BUDGET && many <= MAX_COMPARE_OPERAND_BLOCKS, "premise: past 2^24 in ispans, inside every span count");
     let past_any_word = Span::new(
         Tumbler::new([n(1), Nat::from(usize::MAX)]).expect("a nonempty start"),
         t(&[0, 1]),
@@ -84,28 +84,28 @@ fn a_floating_operation_is_answered_over_a_fragmented_head_as_over_any_arrangeme
     // *Which arrangement an operation answers from*): RETRIEVEV and COMPARE
     // resolve a bare published address against its HEAD, FINDDOCSCONTAINING
     // and a COMPARE region flagged `own` against the address named. pdoc's
-    // own arrangement is one run and its head 8192: spans past the end of
+    // own arrangement is one ispan and its head 8192: spans past the end of
     // both, more of them than `2^24 / 8192`, are answered by all four,
     // whichever arrangement each reads.
     let k = mem_kernel();
-    fragmented_head(&k); // pdoc's own arrangement: one run; its head vdoc: 8192
+    fragmented_head(&k); // pdoc's own arrangement: one ispan; its head vdoc: 8192
     let s = k.snapshot();
     let q = Query::new(&s);
     let m5 = s.world().m5();
     assert_eq!(
-        m5.content_run_count(&pdoc()),
+        m5.content_ispan_count(&pdoc()),
         1,
-        "the premise: pdoc's own arrangement is one run"
+        "the premise: pdoc's own arrangement is one ispan"
     );
-    let run_count = m5.content_run_count(&vdoc());
-    assert_eq!(run_count, 8192, "the premise: pdoc's head is 8192 runs");
+    let ispan_count = m5.content_ispan_count(&vdoc());
+    assert_eq!(ispan_count, 8192, "the premise: pdoc's head is 8192 ispans");
     assert_eq!(
         ok_of(q.retrieve_v(&[spec(pdoc(), vspan(1, 4, 1))])),
         Delivery(vec![text(b"a")]),
         "the premise: named pdoc, RETRIEVEV reads the head's fourth position, \
          which pdoc's own arrangement lacks"
     );
-    let many = WALK_BUDGET / run_count + 1;
+    let many = WALK_BUDGET / ispan_count + 1;
     let past_end = || vspan(1, 8193, 1); // past the head's end, and pdoc's own
     assert_eq!(ok_of(q.retrieve_v(&vec![spec(pdoc(), past_end()); many])), Delivery::default());
     assert!(ok_of(q.compare(&[region_spec(pdoc(), vec![past_end(); many])], &[])).is_empty());
@@ -131,12 +131,12 @@ fn a_gate_fault_speaks_and_the_same_request_without_it_is_answered() {
     // spans resolving to nothing: no budget stood between the gate and the
     // answer.
     let k = mem_kernel();
-    fragmented_doc2(&k); // doc2 = 8192 one-position runs
+    fragmented_doc2(&k); // doc2 = 8192 one-position ispans
     let s = k.snapshot();
     let q = Query::new(&s);
-    let run_count = s.world().m5().content_run_count(&doc2());
-    assert_eq!(run_count, 8192, "the premise: doc2 is 8192 runs");
-    let many = WALK_BUDGET / run_count + 1;
+    let ispan_count = s.world().m5().content_ispan_count(&doc2());
+    assert_eq!(ispan_count, 8192, "the premise: doc2 is 8192 ispans");
+    let many = WALK_BUDGET / ispan_count + 1;
     let past_end = || vspan(1, 8193, 1);
     let mut specs = vec![spec(doc2(), past_end()); many];
     specs.push(spec(doc1(), not_ordinal_level_span()));
@@ -203,6 +203,6 @@ fn the_line_reads_refusal_alone_renders_the_walk_budget() {
         .to_string(),
         FindError::TooMuchCoverage.to_string(),
     ] {
-        assert!(!message.contains(&walk_budget) && !message.contains("run-list steps"), "{message} names a walk budget");
+        assert!(!message.contains(&walk_budget) && !message.contains("ispan-list steps"), "{message} names a walk budget");
     }
 }

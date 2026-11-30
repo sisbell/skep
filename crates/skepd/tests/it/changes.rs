@@ -912,12 +912,12 @@ fn the_affected_docs_convention_holds_for_every_write_kind() {
             serde_json::json!([doc_b]),
         ),
         (
-            // The write by identity: the DESTINATION, never a run's origin —
+            // The write by identity: the DESTINATION, never an ispan's origin —
             // here doc_a's first address, which the delete row above
             // un-arranged, placed by identity into doc_b.
             "reinstate",
             format!(
-                r#"{{"op":"reinstate","doc":"{doc_b}","at":{{"subspace":"1","ordinal":"1"}},"runs":[{{"origin":"{doc_a}","i_start":"{doc_a}.0.1.1","width":"1"}}]}}"#
+                r#"{{"op":"reinstate","doc":"{doc_b}","at":{{"subspace":"1","ordinal":"1"}},"ispans":[{{"origin":"{doc_a}","i_start":"{doc_a}.0.1.1","width":"1"}}]}}"#
             ),
             serde_json::json!([doc_b]),
         ),
@@ -929,8 +929,8 @@ fn the_affected_docs_convention_holds_for_every_write_kind() {
             serde_json::json!([doc_a]),
         ),
         (
-            // The whole arrangement set (skep #764): the draft, never a
-            // run's origin — doc_a's second address placed by identity as
+            // The whole arrangement set (skep #764): the draft, never an
+            // ispan's origin — doc_a's second address placed by identity as
             // doc_b's whole arrangement; the frame names neither term, so
             // the row's two are null.
             "set_arrangement",

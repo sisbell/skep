@@ -34,7 +34,7 @@ where
     /// and `β` have one width. Everything outside `[ord(c₀), ord(c_last))` is
     /// untouched, and the result is a permutation of the same positions — the
     /// same multiset of I-addresses, re-decomposed maximally, so an exchange
-    /// that rejoins two runs of one origin leaves fewer runs than it found:
+    /// that rejoins two ispans of one origin leaves fewer ispans than it found:
     /// `content_count` is unchanged, no I-address enters or leaves the
     /// arrangement, and `deletions` therefore reports exactly what it did
     /// before (RA1/RA6).
@@ -67,9 +67,9 @@ where
     /// (`rearrange_rejects_in_documented_order` pins it on an empty draft).
     /// Strict ascent already forces every region width ≥ 1, so no per-region
     /// emptiness check is reachable either. Last, `ListTooLong`, the list
-    /// cap: a cut inside a run leaves that run two, and the exchange would
+    /// cap: a cut inside an ispan leaves that ispan two, and the exchange would
     /// leave `doc`'s content list longer than
-    /// [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS) — read off the
+    /// [`MAX_LIST_ISPANS`](crate::MAX_LIST_ISPANS) — read off the
     /// transaction's working state once the exchange is staged; the refusal
     /// ends the transaction, which discards the record, so nothing is
     /// written. The kernel's own failures — `OverBudget`, `Unencodable`,
@@ -139,9 +139,9 @@ where
                     .into(),
                 );
                 // The list cap, on the list the exchange leaves: a cut
-                // inside a run leaves that run two.
-                if let Some(runs) = past_list_cap(stg.working().m5(), doc) {
-                    return Err(RearrangeError::ListTooLong { doc: doc.clone(), runs });
+                // inside an ispan leaves that ispan two.
+                if let Some(ispans) = past_list_cap(stg.working().m5(), doc) {
+                    return Err(RearrangeError::ListTooLong { doc: doc.clone(), ispans });
                 }
                 Ok(())
             })

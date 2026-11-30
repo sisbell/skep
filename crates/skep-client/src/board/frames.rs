@@ -328,7 +328,7 @@ pub const I_DELIVERY_ENVELOPE: usize = 64;
 ///
 /// wire.md §Content & provenance reads: the read by identity (AUTH-6.38 to
 /// AUTH-6.40) — the values at the I-addresses the spans name, each `(start,
-/// width)` a run of `width` content positions from the element address
+/// width)` an ispan of `width` content positions from the element address
 /// `start`, spelled as [`end_span`] spells one, in span order. The answer
 /// is one item a position ([`I_ITEM_ROOM`]), `null` where the document
 /// minted none; a span into a document the session may not read refuses the
@@ -369,7 +369,7 @@ pub fn region_of(spans: &[(u64, u64)]) -> Vec<Value> {
 /// is the publication composition's region read (the link-sets design
 /// §5.1's `find_links_v {d: D, region: ⟨the selection's V-spans, as one
 /// region array⟩}`). A board answers a frame whose spans resolve at most
-/// its run budget of runs and number at most the wire's list cap, so the
+/// its ispan budget of ispans and number at most the wire's list cap, so the
 /// composition hands this builder a whole region where it is within both
 /// and one part of it where it is not (`publication::region_parts`), a
 /// frame a part. It draws on the per-document pool.
@@ -601,7 +601,7 @@ pub fn insert_plain_atom(doc: &str, ordinal: u64, atom: &str, as_of: u64, id: Op
 /// sign-up page, a guest — each read the document's text (REG-4.131).
 /// `as_of` is the draft state the insert is typed against: the `as_of` of
 /// the read that found `ordinal`. The ack's address is the first value's
-/// I-address, the run's `i_start`.
+/// I-address, the ispan's `i_start`.
 pub fn insert_text(doc: &str, ordinal: u64, text: &str, as_of: u64, id: Option<&str>) -> Value {
     with_id(
         json!({
@@ -668,15 +668,15 @@ pub fn copy(doc: &str, at: u64, specs: &[(&str, u64, u64)], as_of: u64, id: Opti
     with_id(json!({"op": "copy", "doc": doc, "at": place(at), "specs": specs, "as_of": as_of}), id)
 }
 
-/// Builds `{"op":"reinstate","doc":…,"at":{…},"runs":[…],"as_of":…}`.
+/// Builds `{"op":"reinstate","doc":…,"at":{…},"ispans":[…],"as_of":…}`.
 ///
-/// It places `runs` by identity before content ordinal `at` of the draft
-/// `doc` (wire.md §Arrangement, `reinstate`), each as [`shot_run`] spells it
+/// It places `ispans` by identity before content ordinal `at` of the draft
+/// `doc` (wire.md §Arrangement, `reinstate`), each as [`shot_ispan`] spells it
 /// — another of the in-place edits — typed against the draft state `as_of`,
 /// as [`delete`]'s is.
-pub fn reinstate(doc: &str, at: u64, runs: &[Value], as_of: u64, id: Option<&str>) -> Value {
+pub fn reinstate(doc: &str, at: u64, ispans: &[Value], as_of: u64, id: Option<&str>) -> Value {
     with_id(
-        json!({"op": "reinstate", "doc": doc, "at": {"subspace": "1", "ordinal": at.to_string()}, "runs": runs, "as_of": as_of}),
+        json!({"op": "reinstate", "doc": doc, "at": {"subspace": "1", "ordinal": at.to_string()}, "ispans": ispans, "as_of": as_of}),
         id,
     )
 }
@@ -690,7 +690,7 @@ pub fn reinstate(doc: &str, at: u64, runs: &[Value], as_of: u64, id: Option<&str
 /// against the draft state `as_of`, which the board refuses
 /// `arrangement_moved` with nothing changed where the draft's arrangement
 /// has moved since. A frame names what it changes, never the draft's whole
-/// run list: the whole arrangement is one change over every position the
+/// ispan list: the whole arrangement is one change over every position the
 /// draft holds, and no change at all is admitted beside a `base` or a
 /// `merge`. The members: `head`, the version the merge was composed on
 /// with its content count AS READ at the compose, `{"at": …, "extent":
@@ -726,14 +726,14 @@ pub fn set_arrangement(doc: &str, changes: &[Value], as_of: u64, head: Option<(&
 }
 
 /// Builds one change of a [`set_arrangement`] frame: `{"at", "width",
-/// "runs"}`.
+/// "ispans"}`.
 ///
 /// It removes `width` content positions of the draft from ordinal `at` on
-/// and places `runs` there by identity, each as [`shot_run`] spells it: a
-/// removal alone where `runs` is empty, a placement before `at` alone
+/// and places `ispans` there by identity, each as [`shot_ispan`] spells it: a
+/// removal alone where `ispans` is empty, a placement before `at` alone
 /// where `width` is 0.
-pub fn placed(at: u64, width: u64, runs: &[Value]) -> Value {
-    json!({"at": place(at), "width": width.to_string(), "runs": runs})
+pub fn placed(at: u64, width: u64, ispans: &[Value]) -> Value {
+    json!({"at": place(at), "width": width.to_string(), "ispans": ispans})
 }
 
 /// Builds `{"op":"edit","doc":…,"changes":[…],"as_of":…}` (wire.md
@@ -760,18 +760,18 @@ pub fn minted(at: u64, width: u64, text: &str) -> Value {
     json!({"at": place(at), "width": width.to_string(), "values": values})
 }
 
-/// Builds one run of a `publish`, a `reinstate` or a `set_arrangement`
+/// Builds one ispan of a `publish`, a `reinstate` or a `set_arrangement`
 /// frame.
 ///
 /// It holds `origin`, `i_start`, `width` (wire.md §Arrangement, `publish`):
-/// `origin` the document that minted the run's addresses, `i_start` the
+/// `origin` the document that minted the ispan's addresses, `i_start` the
 /// first, `width` the count.
-pub fn shot_run(origin: &str, i_start: &str, width: u64) -> Value {
+pub fn shot_ispan(origin: &str, i_start: &str, width: u64) -> Value {
     json!({"origin": origin, "i_start": i_start, "width": width.to_string()})
 }
 
 /// Every member of a `publish` request (wire.md §Arrangement, `publish`;
-/// §The publish shot and head-float): `doc`, `draft`, `also`, `runs`,
+/// §The publish shot and head-float): `doc`, `draft`, `also`, `ispans`,
 /// `places`, `also_places`, `base`, `base_extent`, `account`, `mint`,
 /// `claim`, `links`, `retract`, `originals`, `read_with`, `supersede`.
 ///
@@ -784,7 +784,7 @@ pub fn shot_run(origin: &str, i_start: &str, width: u64) -> Value {
 /// (the board refuses `claim_refused` where one stands). A member left at
 /// its default is not spelled, so a frame carrying none of the optional
 /// members is the bare shot byte for byte — `{"op":"publish","doc":…,
-/// "runs":[…]}` with `base` and `base_extent` together where the shot is
+/// "ispans":[…]}` with `base` and `base_extent` together where the shot is
 /// staged from a member, `draft` where one is named, `also` where the
 /// family's other drafts are named beside it, `keep_base` where the shot
 /// keeps the draft's base, `attest` where the caller composed one and `id`
@@ -804,11 +804,11 @@ pub struct PublishFrame<'a> {
     pub claim: bool,
     /// The base member and `base_extent`, together or neither.
     pub base: Option<(&'a str, u64)>,
-    /// The stretches of the base the runs replace, each
+    /// The stretches of the base the ispans replace, each
     /// `(start, width, count)`: `width` positions of the base from `start`
-    /// on replaced by the next `count` entries of `runs` (wire.md
+    /// on replaced by the next `count` entries of `ispans` (wire.md
     /// §Arrangement, `publish`, `stretches`). Sent only where non-empty,
-    /// beside `base`: empty is the whole form, whose `runs` are the whole
+    /// beside `base`: empty is the whole form, whose `ispans` are the whole
     /// arrangement.
     pub stretches: &'a [(u64, u64, usize)],
     /// The rendering draft.
@@ -822,14 +822,14 @@ pub struct PublishFrame<'a> {
     /// It is the merge's shot from the head (wire.md §Arrangement,
     /// `publish`; skep #944); sent only where true, beside `draft`.
     pub keep_base: bool,
-    /// The runs in V-order, each as [`shot_run`] spells it.
-    pub runs: &'a [Value],
-    /// The kept places, parallel to `runs` — each a [`place`] or `null`;
+    /// The ispans in V-order, each as [`shot_ispan`] spells it.
+    pub ispans: &'a [Value],
+    /// The kept places, parallel to `ispans` — each a [`place`] or `null`;
     /// sent only where some entry is a place.
     pub places: &'a [Value],
     /// Each `also` draft's own kept places (wire.md §Arrangement, `publish`,
     /// `also_places`; skep #739), in `also`'s order — each entry's `places`
-    /// parallel to `runs` as `places` is; an entry carrying no place is left
+    /// parallel to `ispans` as `places` is; an entry carrying no place is left
     /// out, and the member is sent only where some entry remains.
     pub also_places: &'a [AlsoPlacesFrame<'a>],
     /// The `links` entries, each as [`link_entry`] spells it.
@@ -856,12 +856,12 @@ pub struct PublishFrame<'a> {
 }
 
 /// One `also_places` entry of a `publish` request: a draft `also` names and
-/// its own kept places, parallel to `runs` — each a [`place`] or `null`.
+/// its own kept places, parallel to `ispans` — each a [`place`] or `null`.
 #[derive(Debug, Clone, Default)]
 pub struct AlsoPlacesFrame<'a> {
     /// The draft `also` names.
     pub draft: &'a str,
-    /// Its kept places, parallel to `runs`.
+    /// Its kept places, parallel to `ispans`.
     pub places: &'a [Value],
 }
 
@@ -877,7 +877,7 @@ pub struct AlsoPlacesFrame<'a> {
 /// `supersede` only where non-empty, `mint`, `claim` and `keep_base` only
 /// where true.
 pub fn publication(p: &PublishFrame<'_>) -> Value {
-    let mut frame = with_id(json!({"op": "publish", "runs": p.runs}), p.id);
+    let mut frame = with_id(json!({"op": "publish", "ispans": p.ispans}), p.id);
     if let Some(doc) = p.doc {
         frame["doc"] = Value::String(doc.to_string());
     }
@@ -968,7 +968,7 @@ pub fn original_entry(old: &str, rest: &[Value]) -> Value {
 /// Builds one kept place: the content V-position at `ordinal`.
 ///
 /// wire.md §The publish shot and head-float, the kept places: "the V-place
-/// the run held in the draft when the client composed the request".
+/// the ispan held in the draft when the client composed the request".
 pub fn place(ordinal: u64) -> Value {
     json!({"subspace": "1", "ordinal": ordinal.to_string()})
 }
@@ -1008,7 +1008,7 @@ pub fn spans_end(spans: &[Value]) -> Value {
 /// The spelling must be canonical — the lowest member positions holding
 /// each value, consecutive positions merged (wire.md §Arrangement,
 /// `publish`) — which the publication composition computes from its own
-/// runs; this builder spells what it is handed.
+/// ispans; this builder spells what it is handed.
 pub fn member_end(spans: &[(u64, u64)]) -> Value {
     let rows: Vec<Value> = spans.iter().map(|&(ordinal, width)| json!({"ordinal": ordinal.to_string(), "width": width.to_string()})).collect();
     json!({"member": rows})

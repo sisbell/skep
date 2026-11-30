@@ -4,7 +4,7 @@
 use skep_address::{Address, Nat, Span};
 use skep_arrangement::{
     reading_surface, seat_link, Caller, Change, Deposit, DraftBase, Edit, HasM5, M5Rec, Marker,
-    Placed, Run, SetMerge, Shot, VSpec, Vstream,
+    Placed, Ispan, SetMerge, Shot, VSpec, Vstream,
 };
 use skep_kernel::Kernel;
 use skep_namespace::{HasM3, PrincipalId};
@@ -48,7 +48,7 @@ fn the_arrangement_survives_durable_recovery_by_checkpoint_and_replay() {
         // edition at three, the marker stamped at the landing's own commit.
         (staged, _) = vs.stage(PrincipalId(1), &pdoc()).expect("the staging draft");
         let merged = |at| Whole {
-            runs: vec![shot_run(&pdoc(), &pca(2), 2)],
+            ispans: vec![shot_ispan(&pdoc(), &pca(2), 2)],
             head: Some(base(&pdoc(), 3)),
             base: Some(base(&pdoc(), 3)),
             merge: Some(SetMerge { sides: vec![doc2()], at }),
@@ -59,7 +59,7 @@ fn the_arrangement_survives_durable_recovery_by_checkpoint_and_replay() {
         // cleared and its stamp kept — and put back at the landing's
         // position: a base record and a restore record, both replayed.
         let taken_out = Whole {
-            runs: vec![shot_run(&pdoc(), &pca(1), 3)],
+            ispans: vec![shot_ispan(&pdoc(), &pca(1), 3)],
             head: None,
             base: Some(base(&pdoc(), 3)),
             merge: None,
@@ -91,7 +91,7 @@ fn the_arrangement_survives_durable_recovery_by_checkpoint_and_replay() {
                     draft: Some(doc1()),
                     also: vec![],
                     keep_base: false,
-                    runs: vec![shot_run(&pdoc(), &pca(1), 4), shot_run(&doc1(), &ca(3), 1)],
+                    ispans: vec![shot_ispan(&pdoc(), &pca(1), 4), shot_ispan(&doc1(), &ca(3), 1)],
                     stretches: Vec::new(),
                 },
                 &readable,
@@ -183,26 +183,26 @@ fn the_arrangement_survives_durable_recovery_by_checkpoint_and_replay() {
         .expect("post-recovery insert commits");
 }
 
-/// How many documents' content [`place_far_and_wide`] places runs of.
+/// How many documents' content [`place_far_and_wide`] places ispans of.
 const FAR_DOCUMENTS: u32 = 48;
 
 /// Stages the record of a placement no body stages, at the end of doc2's
-/// content: 144 runs of the content of [`FAR_DOCUMENTS`] documents, in an
-/// order that is not their addresses', and after them a run 2^70 positions
+/// content: 144 ispans of the content of [`FAR_DOCUMENTS`] documents, in an
+/// order that is not their addresses', and after them an ispan 2^70 positions
 /// wide — wider than a machine word.
 ///
-/// No body places a run that wide, and no foreign crate builds an `M5Rec`,
+/// No body places an ispan that wide, and no foreign crate builds an `M5Rec`,
 /// so the record is decoded from its bytes as the journal decodes one: a
-/// placement's variant, then its document, its ordinal and its runs. The
-/// fold takes any record's runs. The board then holds many origins, first
+/// placement's variant, then its document, its ordinal and its ispans. The
+/// fold takes any record's ispans. The board then holds many origins, first
 /// placed in the order the record names them, a list whose last leaf holds
-/// a run no two words could, and a recorded span of that width.
+/// an ispan no two words could, and a recorded span of that width.
 pub(crate) fn place_far_and_wide(k: &Kernel<World>) {
     let far = |j: u32| a(&[1, 0, 1, 0, 2_000 + (j * 29) % FAR_DOCUMENTS, 0, 1, 1 + 5 * j]);
-    let mut runs: Vec<Run> = (0..144u32).map(|j| Run::new(far(j), n(2)).expect("a run")).collect();
-    runs.push(Run::new(a(&[1, 0, 1, 0, 3_000, 0, 1, 7]), Nat::from(1u8) << 70usize).expect("a run"));
+    let mut ispans: Vec<Ispan> = (0..144u32).map(|j| Ispan::new(far(j), n(2)).expect("an ispan")).collect();
+    ispans.push(Ispan::new(a(&[1, 0, 1, 0, 3_000, 0, 1, 7]), Nat::from(1u8) << 70usize).expect("an ispan"));
     let at = k.snapshot().world().m5().content_count(&doc2()) + n(1);
-    let bytes = bincode::serialize(&(0u32, doc2(), skep_address::written::Natural(&at), runs)).expect("the record's fields encode");
+    let bytes = bincode::serialize(&(0u32, doc2(), skep_address::written::Natural(&at), ispans)).expect("the record's fields encode");
     let record: M5Rec = bincode::deserialize(&bytes).expect("a placement's record decodes");
     k.transact(&[], |stg| {
         stg.push(record.into());
@@ -218,15 +218,15 @@ fn origins_held(k: &Kernel<World>) -> u64 {
     u64::from_le_bytes(bytes[..8].try_into().expect("eight bytes"))
 }
 
-/// The first part of a board's life: a draft fragmented into 2,000 runs,
-/// runs of many documents and one wider than a machine word placed after
+/// The first part of a board's life: a draft fragmented into 2,000 ispans,
+/// ispans of many documents and one wider than a machine word placed after
 /// them, two cross-owner forks of it a removal apart, and a pivot. Returns
 /// the later fork.
 fn fragment_and_fork(k: &Kernel<World>) -> Address {
     let vs = Vstream::new(k);
     vs.insert(P1, &doc1(), vp(1, 1), vec![val(b"a"), val(b"b"), val(b"c")], Deposit::Undeclared, now(k)).expect("insert commits");
     // Every third spec names doc1's `a`, `b` or `c` in turn, so no two
-    // neighbours are I-adjacent: 2,000 runs, a tree of several levels.
+    // neighbours are I-adjacent: 2,000 ispans, a tree of several levels.
     let specs: Vec<VSpec> = (0..2_000u32).map(|i| VSpec { source: doc1(), span: vspan(1, 3 - i % 3, 1) }).collect();
     vs.copy(P1, &doc2(), vp(1, 1), &specs, now(k)).expect("the copy commits");
     place_far_and_wide(k);
@@ -254,15 +254,15 @@ fn edit_on(k: &Kernel<World>, fork: &Address) {
 #[test]
 fn a_checkpoints_body_is_one_byte_string_after_an_open_and_after_a_replay() {
     // M2 names a checkpoint by the hash of its body. The slice writes its
-    // run-lists as the nodes they are held as and each run as a place in
+    // ispan-lists as the nodes they are held as and each ispan as a place in
     // its origins, so the hash holds only if a list's nodes, and the number
     // each origin goes by, are the same however the board reached them:
     // checkpointed, opened and checkpointed again with no record between;
     // opened and written on, against a board that folded the whole with no
     // checkpoint between; opened from a checkpoint with a tail of records
     // replayed over it; and replayed from genesis, against the board that
-    // folded live. The board holds many origins, a run wider than a
-    // machine word in a leaf of its own form, and that run's span.
+    // folded live. The board holds many origins, an ispan wider than a
+    // machine word in a leaf of its own form, and that ispan's span.
     let hash_at = |k: &Kernel<World>| {
         let at = k.checkpoint().expect("checkpoint");
         (at, k.checkpoint_header(at).expect("the checkpoint just written").body_hash)
@@ -272,9 +272,9 @@ fn a_checkpoints_body_is_one_byte_string_after_an_open_and_after_a_replay() {
     let (fork, first) = {
         let k = Kernel::<World>::open(cfg_fsync(dir.path()), genesis()).expect("open");
         let fork = fragment_and_fork(&k);
-        assert!(k.snapshot().world().m5().content_run_count(&doc2()) > 1_900, "the premise: a list of several levels");
+        assert!(k.snapshot().world().m5().content_ispan_count(&doc2()) > 1_900, "the premise: a list of several levels");
         assert!(origins_held(&k) > u64::from(FAR_DOCUMENTS), "the premise: many origins");
-        assert!(k.snapshot().world().m5().content_count(&doc2()) > Nat::from(u64::MAX), "the premise: a run wider than a machine word");
+        assert!(k.snapshot().world().m5().content_count(&doc2()) > Nat::from(u64::MAX), "the premise: an ispan wider than a machine word");
         (fork, hash_at(&k))
     };
     let whole = {

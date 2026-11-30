@@ -7,7 +7,7 @@
 //! that fit nothing refused, a part named since its answer refused again at
 //! the shot; another account's words asked naming their owner; the answered
 //! list found by the read-first, never answered none by a resume, verified,
-//! held to the cap and named in the shot's id; a run the draft holds at two
+//! held to the cap and named in the shot's id; an ispan the draft holds at two
 //! places sent at both, the list they cut held to the cap, a part answered
 //! by its counterpart at the draft's place; a passage's words returned as
 //! text for the embedder to render; and a window origin's records read once,
@@ -98,8 +98,8 @@ fn a_window_answer_publishes_the_counterpart_by_reference() {
     dialer.clear();
     let landed = land(&board, &merged, answered(&session, &signer, Answers { window: vec![a(&format!("{E}.2"))], ..Answers::default() })).expect("landed");
     let frame = &dialer.frames("publish")[0];
-    let runs: Vec<(String, String, String)> = frame["runs"].as_array().unwrap().iter().map(|r| (r["origin"].as_str().unwrap().into(), r["i_start"].as_str().unwrap().into(), r["width"].as_str().unwrap().into())).collect();
-    assert_eq!(runs, [(D.into(), format!("{D}.0.1.1"), "4".into()), (E.into(), format!("{E}.0.1.3"), "5".into()), (D.into(), format!("{D}.0.1.5"), "3".into())]);
+    let ispans: Vec<(String, String, String)> = frame["ispans"].as_array().unwrap().iter().map(|r| (r["origin"].as_str().unwrap().into(), r["i_start"].as_str().unwrap().into(), r["width"].as_str().unwrap().into())).collect();
+    assert_eq!(ispans, [(D.into(), format!("{D}.0.1.1"), "4".into()), (E.into(), format!("{E}.0.1.3"), "5".into()), (D.into(), format!("{D}.0.1.5"), "3".into())]);
     assert!(frame["places"].is_null(), "no place beside the part: {frame}");
     let Landed::Member { answers, record: record_link, .. } = &landed else { panic!("{landed:?}") };
     assert_eq!(answers.len(), 1, "{answers:?}");
@@ -122,9 +122,9 @@ fn a_leave_out_and_a_keep_private_compose_their_parts_and_nothing_else() {
     let merged = compose(&board, Some(session.token()), &race_inputs()).expect("composed");
     dialer.clear();
     let landed = land(&board, &merged, answered(&session, &signer, Answers { leave_out: vec![a(&format!("{E}.2"))], ..Answers::default() })).expect("landed");
-    let runs = dialer.frames("publish")[0]["runs"].clone();
-    assert_eq!(runs.as_array().unwrap().len(), 2, "the part left out: {runs}");
-    assert_eq!(dialer.world().docs.get(&format!("{D}.3")).unwrap().runs, vec![run(D, 1, 7)], "the member holds no window");
+    let ispans = dialer.frames("publish")[0]["ispans"].clone();
+    assert_eq!(ispans.as_array().unwrap().len(), 2, "the part left out: {ispans}");
+    assert_eq!(dialer.world().docs.get(&format!("{D}.3")).unwrap().ispans, vec![ispan(D, 1, 7)], "the member holds no window");
     let Landed::Member { answers, .. } = &landed else { panic!("{landed:?}") };
     assert_eq!(answers[0].answer, Some(OriginAnswer::Drop));
 
@@ -134,7 +134,7 @@ fn a_leave_out_and_a_keep_private_compose_their_parts_and_nothing_else() {
     dialer.clear();
     land(&board, &merged, answered(&session, &signer, Answers { keep_private: vec![a(O)], ..Answers::default() })).expect("landed");
     let frame = &dialer.frames("publish")[0];
-    assert_eq!(frame["runs"][1]["i_start"], format!("{O}.0.1.1"), "the window itself: {frame}");
+    assert_eq!(frame["ispans"][1]["i_start"], format!("{O}.0.1.1"), "the window itself: {frame}");
     assert!(frame["places"].is_null(), "a window with no place: {frame}");
     let atom = serde_json::from_str::<Value>(dialer.frames("insert")[0]["values"][0]["atom"].as_str().unwrap()).unwrap();
     assert_eq!(atom["answers"][0]["answer"], "keep_private", "{atom}");
@@ -150,11 +150,11 @@ fn a_counterpart_in_the_trunks_own_chain_is_signed_by_value_through_the_windows_
     let mut world = World::windowed();
     world.text(D, 20, "hello");
     world.text(S, 1, "!!!");
-    world.doc(S, false, ACCOUNT, vec![run(D, 1, 11), run(S, 1, 3)]);
+    world.doc(S, false, ACCOUNT, vec![ispan(D, 1, 11), ispan(S, 1, 3)]);
     world.staged(S, &format!("{D}.1"), 11);
     world.position += 1;
     let at = world.position;
-    world.docs.get_mut(S).unwrap().history.insert(at, vec![run(D, 1, 11), run(S, 1, 3)]);
+    world.docs.get_mut(S).unwrap().history.insert(at, vec![ispan(D, 1, 11), ispan(S, 1, 3)]);
     world.links.push(LinkRow { addr: format!("{O}.0.2.1"), home: O.to_string(), from: vec![format!("{O}.0.1.1")], to: vec![format!("{D}.0.1.20")], ty: crate::board::frames::T_CORRESPONDENCE.to_string(), width: 5, at: Some(40) });
     world.rows.push(FeedRow { at: 40, op: "publish", docs: vec![format!("{D}.1")], terms: None });
     let (dialer, board, signer) = open(world.whole_form_due());
@@ -164,7 +164,7 @@ fn a_counterpart_in_the_trunks_own_chain_is_signed_by_value_through_the_windows_
     dialer.clear();
     land(&board, &merged, answered(&session, &signer, Answers { window: vec![a(&format!("{D}.1"))], ..Answers::default() })).expect("landed");
     let frame = &dialer.frames("publish")[0];
-    assert_eq!(frame["runs"][1], json!({"origin": D, "i_start": format!("{D}.0.1.20"), "width": "5"}), "{frame}");
+    assert_eq!(frame["ispans"][1], json!({"origin": D, "i_start": format!("{D}.0.1.20"), "width": "5"}), "{frame}");
     // The values were read through the window's own span in the head.
     let reads: Vec<(String, u64, u64)> = dialer.frames("retrieve_v").iter().filter(|f| f["specs"][0]["doc"] != HEAD_MEMBER_1).map(|f| {
         let (from, width) = span(&f["specs"][0]["span"]);
@@ -250,7 +250,7 @@ fn another_accounts_words_are_asked_naming_their_owner_and_withheld_ones_with_no
     let fork_world = || {
         let mut w = World::race();
         w.text(f2, 1, "fat ");
-        w.fork(f2, "1.0.2", &format!("{D}.1"), vec![run(D, 1, 4), run(f2, 1, 4), run(D, 5, 7)]);
+        w.fork(f2, "1.0.2", &format!("{D}.1"), vec![ispan(D, 1, 4), ispan(f2, 1, 4), ispan(D, 5, 7)]);
         w
     };
     let (dialer, board, signer) = open(fork_world().whole_form_due());
@@ -265,7 +265,7 @@ fn another_accounts_words_are_asked_naming_their_owner_and_withheld_ones_with_no
     assert!(parts[0].sides.is_empty(), "no published version shows the fork's words");
     nothing_sent(&dialer);
     land(&board, &merged, answered(&session, &signer, Answers { keep_private: vec![a(f2)], ..Answers::default() })).expect("the placeholder, knowingly");
-    assert_eq!(dialer.frames("publish")[0]["runs"][2]["origin"], f2, "the fork's words as a window");
+    assert_eq!(dialer.frames("publish")[0]["ispans"][2]["origin"], f2, "the fork's words as a window");
 
     // A document this merger may not read: asked with no words and no
     // records read; M holds its words only as the head's window.
@@ -273,12 +273,12 @@ fn another_accounts_words_are_asked_naming_their_owner_and_withheld_ones_with_no
     let mut world = World::new();
     world.text(D, 1, "the cat sat");
     world.text(private, 1, "hidden");
-    world.doc(private, false, "1.0.2", vec![run(private, 1, 6)]);
-    let head = vec![run(D, 1, 4), run(private, 1, 6), run(D, 5, 7)];
+    world.doc(private, false, "1.0.2", vec![ispan(private, 1, 6)]);
+    let head = vec![ispan(D, 1, 4), ispan(private, 1, 6), ispan(D, 5, 7)];
     world.doc(D, true, ACCOUNT, head.clone());
-    world.member(&format!("{D}.1"), vec![run(D, 1, 11)], None);
+    world.member(&format!("{D}.1"), vec![ispan(D, 1, 11)], None);
     world.member(&format!("{D}.2"), head, Some(11));
-    world.member(&format!("{D}.1.1"), vec![run(D, 1, 7)], Some(11));
+    world.member(&format!("{D}.1.1"), vec![ispan(D, 1, 7)], Some(11));
     world.trunk_head.insert(D.to_string(), format!("{D}.2"));
     world.withheld.insert(private.to_string());
     let (dialer, board, signer) = open(world);
@@ -345,8 +345,8 @@ fn an_answered_shot_verifies_equal_and_differs_without_its_answers() {
     assert!(matches!(verify(&board, Some(session.token()), &bare), Ok(Verdict::Differs { .. })), "the answer is what makes it Equal");
 }
 
-/// The answered list past the run cap is refused with the count before
-/// any frame: answers can cut a run into more runs than M held.
+/// The answered list past the ispan cap is refused with the count before
+/// any frame: answers can cut an ispan into more ispans than M held.
 #[test]
 fn an_answered_list_past_the_cap_is_refused_with_its_count() {
     let mut world = World::windowed();
@@ -357,7 +357,7 @@ fn an_answered_list_past_the_cap_is_refused_with_its_count() {
     merged.cap = merged.composed.counts.m;
     dialer.clear();
     let err = land(&board, &merged, answered(&session, &signer, Answers { window: vec![a(&format!("{E}.2"))], keep_private: vec![a(O)], ..Answers::default() })).expect_err("over");
-    assert_eq!(err, Refusal::OverCap { runs: 4, cap: 3 });
+    assert_eq!(err, Refusal::OverCap { ispans: 4, cap: 3 });
     nothing_sent(&dialer);
 }
 
@@ -380,18 +380,18 @@ fn the_shots_id_names_its_answers_where_any_was_given() {
 /// The `X abc Y def` shape: the draft `S`, staged from the base `D.1`
 /// "abcdef", with `X` typed before "abc" and `Y` typed after it — `S·1`
 /// and `S·2`, I-adjacent — and the head `D.2` having removed "abc". M
-/// coalesces the two typed words into one run the draft holds at two
+/// coalesces the two typed words into one ispan the draft holds at two
 /// places.
 fn cut_by_the_draft_world() -> World {
     let mut w = World::new();
     w.text(D, 1, "abcdef");
     w.text(S, 1, "XY");
-    let head = vec![run(D, 4, 3)];
+    let head = vec![ispan(D, 4, 3)];
     w.doc(D, true, ACCOUNT, head.clone());
-    w.member(&format!("{D}.1"), vec![run(D, 1, 6)], None);
+    w.member(&format!("{D}.1"), vec![ispan(D, 1, 6)], None);
     w.member(&format!("{D}.2"), head, Some(6));
     w.trunk_head.insert(D.to_string(), format!("{D}.2"));
-    let draft = vec![run(S, 1, 1), run(D, 1, 3), run(S, 2, 1), run(D, 4, 3)];
+    let draft = vec![ispan(S, 1, 1), ispan(D, 1, 3), ispan(S, 2, 1), ispan(D, 4, 3)];
     w.doc(S, false, ACCOUNT, draft.clone());
     w.staged(S, &format!("{D}.1"), 6);
     w.position += 1;
@@ -400,25 +400,25 @@ fn cut_by_the_draft_world() -> World {
     w
 }
 
-/// One run of M the draft holds at two places goes out as two runs, each
+/// One ispan of M the draft holds at two places goes out as two ispans, each
 /// beside its own place: the board checks a place against the whole
 /// entry beside it (`kept_place_moved`), so one place beside the coalesced
-/// run would refuse a merge the draft has done nothing to.
+/// ispan would refuse a merge the draft has done nothing to.
 #[test]
-fn a_run_of_m_the_draft_holds_at_two_places_is_sent_as_two_at_their_places() {
+fn an_ispan_of_m_the_draft_holds_at_two_places_is_sent_as_two_at_their_places() {
     let (dialer, board, signer) = open(cut_by_the_draft_world().whole_form_due());
     let session = sign_in(&board, &signer);
     let merged = compose(&board, Some(session.token()), &draft_inputs()).expect("composed");
     assert_eq!(
-        m_runs(&merged),
-        vec![run(S, 1, 2), run(D, 4, 3)],
+        m_ispans(&merged),
+        vec![ispan(S, 1, 2), ispan(D, 4, 3)],
         "the premise: M coalesced the two typed words"
     );
     dialer.clear();
     land(&board, &merged, shot(&session, &signer)).expect("landed");
     let frame = &dialer.frames("publish")[0];
     assert_eq!(
-        frame["runs"],
+        frame["ispans"],
         json!([
             {"origin": S, "i_start": format!("{S}.0.1.1"), "width": "1"},
             {"origin": S, "i_start": format!("{S}.0.1.2"), "width": "1"},
@@ -434,7 +434,7 @@ fn a_run_of_m_the_draft_holds_at_two_places_is_sent_as_two_at_their_places() {
     assert_eq!(frame["draft"].as_str(), Some(S), "{frame}");
 }
 
-/// The list a draft's places cut is held to the shot's run cap too,
+/// The list a draft's places cut is held to the shot's ispan cap too,
 /// refused with its count before the head is read or anything sent.
 #[test]
 fn a_list_the_kept_places_cut_past_the_cap_is_refused_before_anything_is_sent() {
@@ -444,7 +444,7 @@ fn a_list_the_kept_places_cut_past_the_cap_is_refused_before_anything_is_sent() 
     merged.cap = merged.composed.counts.m;
     dialer.clear();
     let err = land(&board, &merged, shot(&session, &signer)).expect_err("over");
-    assert_eq!(err, Refusal::OverCap { runs: 3, cap: 2 });
+    assert_eq!(err, Refusal::OverCap { ispans: 3, cap: 2 });
     nothing_sent(&dialer);
     assert!(
         dialer.frames("retrieve_v").iter().all(|f| f["specs"][0]["doc"] != HEAD_MEMBER_1),
@@ -461,14 +461,14 @@ fn window_in_the_draft_world() -> World {
     w.text(O, 1, "hello");
     w.text(E, 1, "xxhello world");
     w.text(S, 1, "!!!");
-    w.doc(O, false, ACCOUNT, vec![run(O, 1, 5)]);
-    w.doc(E, true, ACCOUNT, vec![run(E, 1, 13)]);
-    let head = vec![run(D, 1, 11)];
+    w.doc(O, false, ACCOUNT, vec![ispan(O, 1, 5)]);
+    w.doc(E, true, ACCOUNT, vec![ispan(E, 1, 13)]);
+    let head = vec![ispan(D, 1, 11)];
     w.doc(D, true, ACCOUNT, head.clone());
     w.member(&format!("{D}.1"), head.clone(), None);
     w.member(&format!("{D}.2"), head, Some(11));
     w.trunk_head.insert(D.to_string(), format!("{D}.2"));
-    let draft = vec![run(D, 1, 4), run(O, 1, 5), run(D, 5, 7), run(S, 1, 3)];
+    let draft = vec![ispan(D, 1, 4), ispan(O, 1, 5), ispan(D, 5, 7), ispan(S, 1, 3)];
     w.doc(S, false, ACCOUNT, draft.clone());
     w.staged(S, &format!("{D}.1"), 11);
     w.position += 1;
@@ -501,7 +501,7 @@ fn a_part_answered_by_its_counterpart_takes_the_drafts_place_and_a_kept_private_
     .expect("landed");
     let frame = &dialer.frames("publish")[0];
     assert_eq!(
-        frame["runs"][1],
+        frame["ispans"][1],
         json!({"origin": E, "i_start": format!("{E}.0.1.3"), "width": "5"}),
         "the part by its counterpart: {frame}"
     );
@@ -522,7 +522,7 @@ fn a_part_answered_by_its_counterpart_takes_the_drafts_place_and_a_kept_private_
     )
     .expect("landed");
     let frame = &dialer.frames("publish")[0];
-    assert_eq!(frame["runs"][1]["i_start"], format!("{O}.0.1.1"), "the window itself: {frame}");
+    assert_eq!(frame["ispans"][1]["i_start"], format!("{O}.0.1.1"), "the window itself: {frame}");
     assert_eq!(
         frame["places"],
         json!([null, null, null, {"subspace": "1", "ordinal": "17"}]),
@@ -532,7 +532,7 @@ fn a_part_answered_by_its_counterpart_takes_the_drafts_place_and_a_kept_private_
 
 /// A word whose control characters could forge a line comes back as
 /// plain text; the program renders it (F9's data half, the CLI's
-/// `render_inert`) and a preceding unreadable run empties `after`.
+/// `render_inert`) and a preceding unreadable ispan empties `after`.
 #[test]
 fn a_passages_words_are_returned_as_text_for_the_embedder_to_render() {
     let mut world = World::windowed();
@@ -551,10 +551,10 @@ fn a_passages_words_are_returned_as_text_for_the_embedder_to_render() {
 /// reads the fork's records in one find homed in it at the step and one at
 /// the re-read before the send, and every part's first words in one
 /// `retrieve_i` through the fork, at p = 2 and at p = 6 alike — never a find
-/// a window run, nor a read a part. The parts answer each its own word, and
+/// a window ispan, nor a read a part. The parts answer each its own word, and
 /// the shot sends M as composed, each window kept private. Unanswered, the
 /// refusal names each part with its word and the merged text before it,
-/// read in one read through each holding side (the mutant reading a run's
+/// read in one read through each holding side (the mutant reading an ispan's
 /// records alone sends 2p finds; the one reading a part's words alone, p
 /// reads).
 #[test]
@@ -564,7 +564,7 @@ fn a_window_origins_records_are_read_once_and_its_parts_words_together() {
         let fork_world = || {
             let mut w = World::new();
             w.text(D, 1, "0123456789x");
-            let base = vec![run(D, 1, 11)];
+            let base = vec![ispan(D, 1, 11)];
             w.doc(D, true, ACCOUNT, base.clone());
             w.member(&format!("{D}.1"), base.clone(), None);
             w.member(&format!("{D}.2"), base, Some(11));
@@ -573,9 +573,9 @@ fn a_window_origins_records_are_read_once_and_its_parts_words_together() {
             w.text(f2, 1, &words);
             let mut fork = Vec::new();
             for k in 1..=p {
-                fork.extend([run(D, k, 1), run(f2, k, 1)]);
+                fork.extend([ispan(D, k, 1), ispan(f2, k, 1)]);
             }
-            fork.push(run(D, p + 1, 11 - p));
+            fork.push(ispan(D, p + 1, 11 - p));
             w.fork(f2, "1.0.2", &format!("{D}.1"), fork);
             w
         };
@@ -618,8 +618,8 @@ fn a_window_origins_records_are_read_once_and_its_parts_words_together() {
             "p = {p}: each part its own word"
         );
         assert_eq!(
-            dialer.frames("publish")[0]["runs"],
-            json!(shot_runs(&m_runs(&merged))),
+            dialer.frames("publish")[0]["ispans"],
+            json!(shot_ispans(&m_ispans(&merged))),
             "p = {p}: M as composed, each window kept private"
         );
         // Unanswered: each part's word and the merged text before it.

@@ -13,7 +13,7 @@ use std::error::Error;
 use std::fmt;
 
 use skep_address::{Address, Nat};
-use skep_arrangement::Run;
+use skep_arrangement::Ispan;
 use skep_kernel::Seq;
 
 /// Windowing cursor (ASN-0108 W2/W3): `None` = ⊥ (start); `Some(a)` = resume
@@ -80,9 +80,9 @@ pub struct Window {
 pub struct GoOn {
     /// The next page's first content ordinal.
     ///
-    /// It is the V-ordinal the first run not answered sits at. A page ends
-    /// at a run's reach, never inside one, so within one span it is the
-    /// reach of the last run answered.
+    /// It is the V-ordinal the first ispan not answered sits at. A page ends
+    /// at an ispan's reach, never inside one, so within one span it is the
+    /// reach of the last ispan answered.
     pub at: Nat,
     /// The arrangement the page was answered from.
     ///
@@ -99,14 +99,14 @@ pub struct GoOn {
 /// One page of an image ([`crate::image_page_on`]): a plain record.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ImagePage {
-    /// The page's runs, in the order the image answers them.
+    /// The page's ispans, in the order the image answers them.
     ///
-    /// Every one is whole, and there are at most [`crate::MAX_IMAGE_RUNS`].
-    pub runs: Vec<Run>,
+    /// Every one is whole, and there are at most [`crate::MAX_IMAGE_ISPANS`].
+    pub ispans: Vec<Ispan>,
     /// Where the rest begins, or `None` where the page ends the image.
     ///
     /// It is the one way a caller tells a short page from the whole: `Some`
-    /// exactly where the region resolves a run past the page's last.
+    /// exactly where the region resolves an ispan past the page's last.
     pub next: Option<GoOn>,
 }
 
@@ -254,10 +254,10 @@ pub struct OrphanReport {
 ///   inherits — splits: the budgets are per call, so the region can be asked
 ///   in parts, down to single positions, and the parts recomposed by UNION —
 ///   a count by counting the union, never by adding counts. A single
-///   position resolves one run and is never refused. The paged image
+///   position resolves one ispan and is never refused. The paged image
 ///   ([`crate::image_page_on`]) never raises it: the
-///   runs its region resolves past the budget it answers in pages;
-/// * a pointwise `ImageTooLarge` — a fact about `d`'s runs and `a`'s
+///   ispans its region resolves past the budget it answers in pages;
+/// * a pointwise `ImageTooLarge` — a fact about `d`'s ispans and `a`'s
 ///   coverage — and an `EndsetsTooLarge` over one position do not: those
 ///   questions cannot be answered through this surface at this state.
 ///
@@ -302,12 +302,12 @@ pub enum QueryError {
     /// will, a position only rising: the read that is answered is begun again
     /// from its first page.
     PageMoved,
-    /// The read would materialize or join more arrangement I-runs than
-    /// [`crate::MAX_IMAGE_RUNS`] admits, or exceed the product its own join is
+    /// The read would materialize or join more arrangement ispans than
+    /// [`crate::MAX_IMAGE_ISPANS`] admits, or exceed the product its own join is
     /// held to: the square for the touch test of a link's whole coverage, and
     /// [`crate::MAX_ANSWER_SPANS`] for the projection. Each of the three reads
-    /// that hold it counts the runs its own work multiplies, which the
-    /// constant states. The runs are the side of a join the request supplies;
+    /// that hold it counts the ispans its own work multiplies, which the
+    /// constant states. The ispans are the side of a join the request supplies;
     /// what they are joined against is the world's.
     ImageTooLarge,
     /// The RETRIEVEENDSETS answer would carry more spans than
@@ -331,7 +331,7 @@ impl fmt::Display for QueryError {
                 "query: the arrangement a continuation names has changed since its page was read"
             }
             QueryError::ImageTooLarge => {
-                "query: the arrangement runs the request would materialize, or the product of the join against them, are past this read's budget"
+                "query: the arrangement ispans the request would materialize, or the product of the join against them, are past this read's budget"
             }
             QueryError::EndsetsTooLarge => {
                 "query: the endsets touching the region are past the answer's span budget"
@@ -371,11 +371,11 @@ pub enum OrphanError {
     /// Out-of-range `(p, width)` — folds M5's `NotArranged` (start outside
     /// the arranged content) and `OutOfBounds` (range overrun).
     OutOfBounds,
-    /// The runs the preview's two stabs would join are past
-    /// [`crate::MAX_IMAGE_RUNS`] — the query surface's run budget
+    /// The ispans the preview's two stabs would join are past
+    /// [`crate::MAX_IMAGE_ISPANS`] — the query surface's ispan budget
     /// ([`QueryError::ImageTooLarge`]), held on the preview's own work and named
     /// as the query surface names it. [`crate::delete_orphans_on`] states which
-    /// runs it counts, and so which documents and ranges it refuses.
+    /// ispans it counts, and so which documents and ranges it refuses.
     ImageTooLarge,
 }
 
@@ -391,7 +391,7 @@ impl fmt::Display for OrphanError {
                 "delete-orphans: the range is outside the arranged content (p < 1 or p + width > n_C + 1)"
             }
             OrphanError::ImageTooLarge => {
-                "delete-orphans: the runs the preview would stab are past the run budget"
+                "delete-orphans: the ispans the preview would stab are past the ispan budget"
             }
         })
     }

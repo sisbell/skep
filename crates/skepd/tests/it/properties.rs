@@ -100,7 +100,7 @@ enum PlanOp {
     Delete { p: u8, d: u8, at: u16, w: u8 },
     Copy { p: u8, d: u8, at: u16, sd: u8, f: u16, w: u8 },
     /// The write by identity: a readable document's span, imaged position
-    /// by position and re-placed by its I-runs — a copy's effect on the
+    /// by position and re-placed by its ispans — a copy's effect on the
     /// shadow, the identity the wire's own.
     Reinstate { p: u8, d: u8, at: u16, sd: u8, f: u16, w: u8 },
     Rearrange { p: u8, d: u8, a: u16, b: u16, c: u16 },
@@ -341,7 +341,7 @@ fn dump_at(port: u16, at: u64) -> Option<Vec<u8>> {
 /// are drawn from [`readable_by`] — its own drafts, its ancestors' and its
 /// descendants', which in a chain is every pooled draft — so each source is
 /// readable to the writer at the write (PUB-6.23's consult at M10's door,
-/// lane 3.3c) and every run's origin is readable to the destination's owner
+/// lane 3.3c) and every ispan's origin is readable to the destination's owner
 /// on read-back, and the naive byte shadow stays exact with no withheld item
 /// (PUB-1.55); and the links a write VALIDATES BY ADDRESS —
 /// `assert_sup.old`/`new`, `edit_link.original` — are drawn from
@@ -494,14 +494,14 @@ fn fallback_insert(shadow: &mut Shadow, state: &mut RunState, pi: usize, op_inde
     shadow.docs[di].content.insert(0, ContentItem::Byte(b));
 }
 
-/// The I-run under each of content ordinals `from ..` of `doc`, as the
+/// The ispan under each of content ordinals `from ..` of `doc`, as the
 /// wire's `image` answers it to `token` — one position per read, since an
 /// image is a SET of I-spans and a position repeated by transclusion would
-/// collapse in one region's answer — each rendered as a `reinstate` run
+/// collapse in one region's answer — each rendered as a `reinstate` ispan
 /// stating the origin its start settles: the element address less its
 /// three-component suffix `.0.1.k`, which in this world (account-tier
 /// documents alone) is `document_of` by string arithmetic.
-fn image_runs(port: u16, token: &str, doc: &str, from: u64, width: u64) -> Vec<String> {
+fn image_ispans(port: u16, token: &str, doc: &str, from: u64, width: u64) -> Vec<String> {
     (from..from + width)
         .map(|ordinal| {
             let v = op(
@@ -511,9 +511,9 @@ fn image_runs(port: u16, token: &str, doc: &str, from: u64, width: u64) -> Vec<S
                     r#"{{"op":"image","d":"{doc}","region":[{{"start":"1.{ordinal}","width":"0.1"}}]}}"#
                 ),
             );
-            let runs = expect_resp(&v, "runs")["runs"].as_array().expect("runs").clone();
-            assert_eq!(runs.len(), 1, "one position, one run: {v}");
-            let i_start = runs[0]["i_start"].as_str().expect("i_start").to_string();
+            let ispans = expect_resp(&v, "ispans")["ispans"].as_array().expect("ispans").clone();
+            assert_eq!(ispans.len(), 1, "one position, one ispan: {v}");
+            let i_start = ispans[0]["i_start"].as_str().expect("i_start").to_string();
             let origin = i_start
                 .rsplitn(4, '.')
                 .last()
@@ -605,7 +605,7 @@ fn step(op_index: usize, planned: &PlanOp, shadow: &mut Shadow, state: &mut RunS
         PlanOp::Reinstate { p, d, at, sd, f, w: wd } => {
             // THE WRITE BY IDENTITY (wire.md §Arrangement, `reinstate`): a
             // readable document's span, imaged while its arrangement speaks
-            // for it — the page's undo entry — and placed by its I-runs into
+            // for it — the page's undo entry — and placed by its ispans into
             // the caller's own draft. Every origin is readable to the writer
             // (the subtree world, [`setup`]); every address is minted, being
             // arranged somewhere; so the write is valid by construction, the
@@ -624,7 +624,7 @@ fn step(op_index: usize, planned: &PlanOp, shadow: &mut Shadow, state: &mut RunS
             let width = 1 + (*wd as u64) % maxw;
             let dstlen = shadow.docs[di].content.len() as u64;
             let pos = 1 + (*at as u64) % (dstlen + 1);
-            let runs = image_runs(
+            let ispans = image_ispans(
                 state.port,
                 &shadow.principals[pi].token,
                 &shadow.docs[si].addr,
@@ -633,9 +633,9 @@ fn step(op_index: usize, planned: &PlanOp, shadow: &mut Shadow, state: &mut RunS
             );
             let id = state.next_id();
             let frame = format!(
-                r#"{{"op":"reinstate","id":"{id}","doc":"{}","at":{{"subspace":"1","ordinal":"{pos}"}},"runs":[{}],"as_of":{}}}"#,
+                r#"{{"op":"reinstate","id":"{id}","doc":"{}","at":{{"subspace":"1","ordinal":"{pos}"}},"ispans":[{}],"as_of":{}}}"#,
                 shadow.docs[di].addr,
-                runs.join(","),
+                ispans.join(","),
                 state.head
             );
             commit(shadow, state, pi, frame, op_index);

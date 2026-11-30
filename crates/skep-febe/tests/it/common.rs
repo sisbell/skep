@@ -13,13 +13,13 @@ use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use skep_address::{validate, Address, Nat, Span, SpanSet, Tumbler};
-use skep_arrangement::{deposit_class_types, HasM5, M5Rec, M5State, Run, VPos, VSpec};
+use skep_arrangement::{deposit_class_types, HasM5, M5Rec, M5State, Ispan, VPos, VSpec};
 use skep_content::{ContentStore, ContentStretch, ContentWrite, HasContent, Val};
 use skep_discovery::{OrphanReport, SupClaim, Window};
 use skep_febe::{
     Base, BirthVersion, Deposit, Disposition, EditionClaim, Op, OpKind, OperationSurface,
     PublishDeposits, PublishTarget, RejectCode, Rejection, ReqId, Request, Response, SessionId,
-    Shot, ShotRun, SlotArg, Stores, SuccessorSpec, UniversalGrant, UniversalIndexRow,
+    Shot, ShotIspan, SlotArg, Stores, SuccessorSpec, UniversalGrant, UniversalIndexRow,
 };
 use skep_kernel::{
     Attestation, BurnedSeqPolicy, CheckpointPolicy, Durability, Kernel, KernelConfig, Reclaim,
@@ -495,11 +495,11 @@ pub fn endsets(r: Response) -> Vec<(usize, Endset)> {
     }
 }
 
-pub fn runs(r: Response) -> Vec<Run> {
+pub fn ispans(r: Response) -> Vec<Ispan> {
     match r {
-        Response::Runs { runs, .. } => runs,
+        Response::Ispans { ispans, .. } => ispans,
         Response::Rejected(rej) => panic!("rejected: {rej:?}"),
-        other => panic!("expected Runs, got {other:?}"),
+        other => panic!("expected Ispans, got {other:?}"),
     }
 }
 
@@ -648,7 +648,7 @@ pub fn create_edition(fx: &Fixture) -> Address {
 }
 
 /// Insert three one-byte values at the head of `doc`'s content subspace;
-/// returns the placed run's start address and the commit `Seq`.
+/// returns the placed ispan's start address and the commit `Seq`.
 pub fn insert3(fx: &Fixture, doc: &Address) -> (Address, Seq) {
     ack_addr(ex(
         &fx.febe,
@@ -707,21 +707,21 @@ pub fn linked_doc(fx: &Fixture) -> (Address, Address) {
     (d, l)
 }
 
-/// A draft of `run_count` content runs of one position each, `run_count` a
+/// A draft of `ispan_count` content ispans of one position each, `ispan_count` a
 /// power of two from 2: three elements with the middle one deleted — `a` and
-/// `c`, at I-addresses no run joins — and then its whole extent copied onto
-/// its own tail until it holds `run_count` positions, each copy doubling the
-/// runs. Checked rather than trusted: the image is `run_count` one-position
-/// runs, `a`'s and `c`'s I-addresses alternating, so no two neighbouring
-/// positions are I-adjacent and every position is its own run, and the
+/// `c`, at I-addresses no ispan joins — and then its whole extent copied onto
+/// its own tail until it holds `ispan_count` positions, each copy doubling the
+/// ispans. Checked rather than trusted: the image is `ispan_count` one-position
+/// ispans, `a`'s and `c`'s I-addresses alternating, so no two neighbouring
+/// positions are I-adjacent and every position is its own ispan, and the
 /// delivery alternates their values.
-pub fn fragmented_doc(fx: &Fixture, run_count: u32) -> Address {
-    assert!(run_count >= 2 && run_count.is_power_of_two(), "a power of two from 2: {run_count}");
+pub fn fragmented_doc(fx: &Fixture, ispan_count: u32) -> Address {
+    assert!(ispan_count >= 2 && ispan_count.is_power_of_two(), "a power of two from 2: {ispan_count}");
     let d = create_doc(fx);
     insert3(fx, &d);
     ack(ex(&fx.febe, fx.user, Op::Delete { doc: d.clone(), p: vp(1, 2), width: nat(1), as_of: head(&fx) }));
     let mut extent = 2;
-    while extent < run_count {
+    while extent < ispan_count {
         ack(ex(
             &fx.febe,
             fx.user,
@@ -731,13 +731,13 @@ pub fn fragmented_doc(fx: &Fixture, run_count: u32) -> Address {
     }
     let whole = || vspan(1, 1, extent);
     let image =
-        runs(ex(&fx.febe, fx.user, Op::Image { d: d.clone(), region: vec![whole()], own: false, cur: None }));
-    assert_eq!(image.len(), run_count as usize, "every position its own run: {image:?}");
+        ispans(ex(&fx.febe, fx.user, Op::Image { d: d.clone(), region: vec![whole()], own: false, cur: None }));
+    assert_eq!(image.len(), ispan_count as usize, "every position its own ispan: {image:?}");
     assert!(
         image.iter().all(|r| *r.width() == nat(1))
             && image[0].i_start() != image[1].i_start()
             && image.iter().enumerate().all(|(i, r)| r.i_start() == image[i % 2].i_start()),
-        "a's and c's one-position runs, alternating: {image:?}"
+        "a's and c's one-position ispans, alternating: {image:?}"
     );
     let retrieve = Op::RetrieveV { specs: vec![Spec { doc: d.clone(), span: whole() }] };
     let (items, _) = delivery(ex(&fx.febe, fx.user, retrieve));
@@ -749,7 +749,7 @@ pub fn fragmented_doc(fx: &Fixture, run_count: u32) -> Address {
             other => panic!("every position is arranged content: {other:?}"),
         })
         .collect();
-    assert_eq!(text, b"ac".repeat(run_count as usize / 2), "the delivery alternates a and c");
+    assert_eq!(text, b"ac".repeat(ispan_count as usize / 2), "the delivery alternates a and c");
     d
 }
 
@@ -818,9 +818,9 @@ pub fn commit_every_write(
         draft: None,
         also: vec![],
         keep_base: false,
-        runs: vec![ShotRun {
+        ispans: vec![ShotIspan {
             origin: edition.clone(),
-            run: Run::new(edition_start, nat(3)).expect("a content run"),
+            ispan: Ispan::new(edition_start, nat(3)).expect("a content ispan"),
         }],
         stretches: Vec::new(),
     };

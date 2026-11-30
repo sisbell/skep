@@ -40,7 +40,7 @@ fn definition_links(engine: &Engine, def_address: &Address) -> Vec<Address> {
     };
     findlinks_ftt_on(&snap, &q, &|doc| world.readable_guest(doc))
         .into_iter()
-        .filter(|a| world.links().readlink(a).is_some_and(|l| *l.to_slot() == to))
+        .filter(|a| world.links().readlink(a).is_some_and(|l| l.to_slot() == to))
         .collect()
 }
 
@@ -169,7 +169,7 @@ fn a_fresh_board_names_every_type_once_to_a_guest() {
         let links = definition_links(&engine, &def.address);
         assert_eq!(links.len(), 1, "{}: exactly one definition link", def.address);
         let link = snap.world().links().readlink(&links[0]).expect("resident");
-        assert_eq!(*link.to_slot(), enc([&def.address]), "{}: the to in addrs form", def.address);
+        assert_eq!(link.to_slot(), enc([&def.address]), "{}: the to in addrs form", def.address);
         assert_eq!(*link.type_slot(), enc([defines_type()]), "{}: typed defines", def.address);
         assert!(lies_in(link.from_slot(), &ghost_home_document()), "{}: from in the registry", def.address);
         assert!(

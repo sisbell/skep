@@ -19,9 +19,9 @@ use skep_address::Address;
 use crate::address::parse_address;
 use crate::board::{acked_addr, acked_at, acked_head_moved, answers, frames, Image, Rejection};
 use crate::halt::{Halt, Refused};
-use crate::merge::compose::Run;
+use crate::merge::compose::Ispan;
 use crate::merge::landings::Landings;
-use crate::merge::reads::{content_prefix, first_difference, runs_of, stretches, Family, Merged, Refusal, Side};
+use crate::merge::reads::{content_prefix, first_difference, ispans_of, stretches, Family, Merged, Refusal, Side};
 use crate::merge::undo::{net_changes, whole_change};
 
 use super::faults::{memo_landing_gone, own_fault, own_fault_face, shape_face};
@@ -95,7 +95,7 @@ impl Writer<'_> {
     /// Lands M into the draft in one write, answering its position and the
     /// newer head where the board told one.
     ///
-    /// The one frame is `set_arrangement` (the `land` module's doc): M's runs,
+    /// The one frame is `set_arrangement` (the `land` module's doc): M's ispans,
     /// typed against `as_of` — the merge's one position for a draft named, the
     /// stage's position for a fresh one — with the head the merge composed on
     /// and its extent as read, the same pair as the base to record where the
@@ -147,17 +147,17 @@ impl Writer<'_> {
     /// or those reads' refusals, each as itself (SP-14);
     /// [`Refusal::ForkBaseMoved`], naming the fork's source the board names,
     /// and [`Refusal::BaseNotInChain`], the two refusals a person meets;
-    /// [`Refusal::WindowWithheld`] where a run names an origin the merger may
+    /// [`Refusal::WindowWithheld`] where an ispan names an origin the merger may
     /// not read, naming it as the board names it and beside it its words in
     /// M — a `withheld` or a `fork_base_moved` naming in `site.addr` no
     /// document this client parses is the board's refusal verbatim (SP-18);
     /// [`Refusal::NeedsSignedSession`];
-    /// [`Refusal::NoSuchDocument`] naming the draft; a run with no address
+    /// [`Refusal::NoSuchDocument`] naming the draft; an ispan with no address
     /// and the board's refusal of the frame's substance — the head and the
     /// extent the merge read and the base the draft records as it stands
     /// (`source_not_registered`, `no_base_to_record`,
-    /// `base_extent_too_large`), a run's origin (`source_not_registered`,
-    /// `bad_run`, `dangling_source`, `too_many_runs`), the draft's standing
+    /// `base_extent_too_large`), an ispan's origin (`source_not_registered`,
+    /// `bad_ispan`, `dangling_source`, `too_many_ispans`), the draft's standing
     /// (`published_target`, `not_owner`) — as the library's own faults; an
     /// answer of a shape this client does not know, faced; the death signal,
     /// [`Refusal::SessionEnded`]; a dial fault; the board's other refusals
@@ -175,7 +175,7 @@ impl Writer<'_> {
         if !shoot {
             return Ok(self.landing_found(merged, into, newest)?.map(|at| (at, None)));
         }
-        let target: Vec<Run> = merged.composed.runs.iter().map(|p| p.run.clone()).collect();
+        let target: Vec<Ispan> = merged.composed.ispans.iter().map(|p| p.ispan.clone()).collect();
         // The base to record: the head's pair, only where the board records
         // a base for the draft as it stands (N4) — a baseless draft and a
         // fork get none. The board judges the base at the commit after
@@ -194,7 +194,7 @@ impl Writer<'_> {
         let pair = Some((head_text.as_str(), merged.head_extent));
         let base = if meta.base.is_some() { pair } else { None };
         if let Some(r) = target.iter().find(|r| r.address_at(0).is_none()) {
-            return Err(own_fault_face("a run of M names no address", format!("{r:?}")));
+            return Err(own_fault_face("an ispan of M names no address", format!("{r:?}")));
         }
         // THE CHANGE (wire.md §Arrangement, `set_arrangement`): a frame
         // names what it changes. Where the draft is a side of the merge the
@@ -204,16 +204,16 @@ impl Writer<'_> {
         // Any other draft — a fresh one staged for the landing, a draft
         // named that is no side — the merge never read: every position it
         // holds is replaced by M, its own count as just read.
-        // M as an image, each run under its origin's own content chain, as
+        // M as an image, each ispan under its origin's own content chain, as
         // the landing spells it.
-        let tiled = |runs: &mut dyn Iterator<Item = (String, u64, u64)>, what: &str| {
-            Image::tiled(runs).ok_or_else(|| own_fault_face("a list of the landing's holds no image", what.to_string()))
+        let tiled = |ispans: &mut dyn Iterator<Item = (String, u64, u64)>, what: &str| {
+            Image::tiled(ispans).ok_or_else(|| own_fault_face("a list of the landing's holds no image", what.to_string()))
         };
         let wanted = tiled(&mut target.iter().map(|r| (content_prefix(&r.origin), r.i_start, r.width)), "M")?;
         let side = merged.inputs.sides.iter().position(|s| s.address() == into);
         let changes = match side.and_then(|k| merged.maps.get(k + 1)) {
             Some(read) => {
-                let standing = tiled(&mut read.runs.iter().map(|r| (r.prefix.clone(), r.first, r.width)), "the draft as the composition read it")?;
+                let standing = tiled(&mut read.ispans.iter().map(|r| (r.prefix.clone(), r.first, r.width)), "the draft as the composition read it")?;
                 net_changes(&standing, &wanted)?
             }
             None => whole_change(into, meta.own_count, &wanted)?,
@@ -249,7 +249,7 @@ impl Writer<'_> {
         };
         let site = r.site().addr.as_deref().and_then(parse_address);
         Err(match r.key() {
-            // The words refused: M's runs whose origin the board names.
+            // The words refused: M's ispans whose origin the board names.
             // Where it names no document this client parses, none is typed
             // in its place: the wire names one on every `withheld` (wire.md
             // §Rejections), and never the draft, whose own words the source
@@ -257,7 +257,7 @@ impl Writer<'_> {
             "withheld" => match site {
                 Some(origin) => {
                     let positions =
-                        stretches(target.iter().map(|run| (run.origin == origin, run.width)));
+                        stretches(target.iter().map(|ispan| (ispan.origin == origin, ispan.width)));
                     Refusal::WindowWithheld { origin, positions }
                 }
                 None => Refusal::Halt(r.refused(&v)),
@@ -297,16 +297,16 @@ impl Writer<'_> {
             // The head and its extent are the merge's own reads — a member
             // registered for good, whose count never falls (PUB-2.43) — the
             // base is sent only where the draft records one as it stands, a
-            // recorded base never cleared, and every run was composed from
+            // recorded base never cleared, and every ispan was composed from
             // the merge's images: a refusal of them is its own fault.
             "no_base_to_record"
             | "base_extent_too_large"
             | "source_not_registered"
             | "published_target"
             | "not_owner"
-            | "bad_run"
+            | "bad_ispan"
             | "dangling_source"
-            | "too_many_runs"
+            | "too_many_ispans"
             | "malformed" => own_fault("the draft landing", &r),
             _ => Refusal::Halt(r.refused(&v)),
         })
@@ -390,7 +390,7 @@ impl Writer<'_> {
     /// placed cannot be read back, and whether it is this composition's
     /// is the caller's to answer. The draft's `image` reads' other refusals,
     /// and the `doc_metadata` read's after a head image;
-    /// [`Refusal::HistoryBusy`] past the bounded retries; an `image` run that
+    /// [`Refusal::HistoryBusy`] past the bounded retries; an `image` ispan that
     /// is no content I-address.
     pub(super) fn holds_merge(
         &self,
@@ -399,10 +399,10 @@ impl Writer<'_> {
         at: u64,
         arranged_at: Option<u64>,
     ) -> Result<bool, Refusal> {
-        let target: Vec<(Run, Family)> =
-            merged.composed.runs.iter().map(|p| (p.run.clone(), Family::Own)).collect();
-        let holds = |runs: &[answers::IRun]| -> Result<bool, Refusal> {
-            let current = runs_of(runs)?;
+        let target: Vec<(Ispan, Family)> =
+            merged.composed.ispans.iter().map(|p| (p.ispan.clone(), Family::Own)).collect();
+        let holds = |ispans: &[answers::ImageIspan]| -> Result<bool, Refusal> {
+            let current = ispans_of(ispans)?;
             Ok(first_difference(&target, &current, &merged.inputs.doc).is_none())
         };
         let unchanged = if arranged_at == Some(at) {
@@ -413,16 +413,16 @@ impl Writer<'_> {
             None
         };
         match unchanged {
-            Some(imaged) => holds(&imaged.runs),
+            Some(imaged) => holds(&imaged.ispans),
             None => match self.reader.imaged(into, Some(at)) {
                 Err(reclaimed @ Refusal::HistoryReclaimed { .. }) => {
-                    if holds(&self.reader.imaged(into, None)?.runs)? {
+                    if holds(&self.reader.imaged(into, None)?.ispans)? {
                         Ok(true)
                     } else {
                         Err(reclaimed)
                     }
                 }
-                imaged => holds(&imaged?.runs),
+                imaged => holds(&imaged?.ispans),
             },
         }
     }
@@ -442,10 +442,10 @@ impl Writer<'_> {
     /// `withheld`, beside its words in M; each read's other refusals as
     /// themselves.
     pub(super) fn windows_readable(&self, merged: &Merged) -> Result<(), Refusal> {
-        let runs = &merged.composed.runs;
+        let ispans = &merged.composed.ispans;
         let mut read: Vec<&Address> = Vec::new();
-        for (placed, family) in runs.iter().zip(&merged.families) {
-            let origin = &placed.run.origin;
+        for (placed, family) in ispans.iter().zip(&merged.families) {
+            let origin = &placed.ispan.origin;
             if *family != Family::Window || read.contains(&origin) {
                 continue;
             }
@@ -453,7 +453,7 @@ impl Writer<'_> {
             match self.reader.metadata(origin, None) {
                 Ok(_) => {}
                 Err(Refusal::Unreadable(_)) => {
-                    let refused = runs.iter().map(|p| (p.run.origin == *origin, p.run.width));
+                    let refused = ispans.iter().map(|p| (p.ispan.origin == *origin, p.ispan.width));
                     let positions = stretches(refused);
                     return Err(Refusal::WindowWithheld {
                         origin: origin.clone(),

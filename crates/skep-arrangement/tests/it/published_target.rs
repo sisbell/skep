@@ -478,7 +478,7 @@ fn the_published_target_refusal_speaks_before_the_stale_edit_refusal() {
         CopyError::PublishedTarget
     ));
     assert!(matches!(
-        rejected(vs.reinstate(P1, &pdoc(), vp(1, 1), &[shot_run(&pdoc(), &pca(1), 1)], stale)),
+        rejected(vs.reinstate(P1, &pdoc(), vp(1, 1), &[shot_ispan(&pdoc(), &pca(1), 1)], stale)),
         ReinstateError::PublishedTarget
     ));
     assert!(matches!(rejected(vs.delete(P1, &pdoc(), vp(1, 1), n(1), stale)), DeleteError::PublishedTarget));
@@ -486,12 +486,12 @@ fn the_published_target_refusal_speaks_before_the_stale_edit_refusal() {
         rejected(vs.rearrange(P1, &pdoc(), &[vp(1, 1), vp(1, 2), vp(1, 3)], stale)),
         RearrangeError::PublishedTarget
     ));
-    // The edit, under either of its surfaces — values minted, runs placed
+    // The edit, under either of its surfaces — values minted, ispans placed
     // by identity — and with no change at all: refused before any record,
     // ahead of the typed state and of every shape. It has no deposit form.
     let before = k.current_seq();
     let minting = Placed::Values(vec![val(b"x")]);
-    let placing = Placed::Runs(vec![shot_run(&pdoc(), &pca(1), 1)]);
+    let placing = Placed::Ispans(vec![shot_ispan(&pdoc(), &pca(1), 1)]);
     for placed in [minting, placing] {
         let request = Edit { changes: vec![Change { at: vp(1, 99), width: n(9), placed }], head: None, base: None, merge: None };
         assert_eq!(rejected(vs.edit(P1, &pdoc(), request, stale)), EditError::PublishedTarget);

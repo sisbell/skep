@@ -342,7 +342,7 @@ fn a_replaces_link_nullify_is_refused_to_the_owner_and_masked_for_strangers() {
 /// The record's `nullify` is refused `nullify_audit_view`, permanent, to the
 /// draft's owner, bare and signed alike (a draft-homed record against a
 /// draft-homed target takes no publish gate): the records are read on the
-/// ACTIVE view, and a retraction would un-correspond a run the version
+/// ACTIVE view, and a retraction would un-correspond an ispan the version
 /// holds; a stranger answers `not_owner`, occupancy-blind — byte-identical
 /// to its answer for an EMPTY address of the draft's link subspace — and
 /// the guest `unauthenticated`; the record stands. The class is
@@ -379,7 +379,7 @@ fn the_correspondence_record_a_shot_minted_is_refused_retraction_to_its_owner_an
     expect_resp(&v, "ack_addr");
     let extent = next_content_ordinal(port, Some(&signed), CLAIMANT_DOC1) - 1;
     let shot = format!(
-        r#"{{"op":"publish","doc":"{CLAIMANT_DOC1}","base":"{CLAIMANT_DOC1}","base_extent":"{extent}","draft":"{draft}","runs":[{{"origin":"{draft}","i_start":"{draft}.0.1.1","width":"2"}}]}}"#
+        r#"{{"op":"publish","doc":"{CLAIMANT_DOC1}","base":"{CLAIMANT_DOC1}","base_extent":"{extent}","draft":"{draft}","ispans":[{{"origin":"{draft}","i_start":"{draft}.0.1.1","width":"2"}}]}}"#
     );
     let member = acked_addr(&op(port, Some(&signed), &shot));
     assert_eq!(member, format!("{CLAIMANT_DOC1}.1"), "doc 1's first member");
@@ -1002,16 +1002,16 @@ fn a_merged_versions_claim_over_its_daughter_is_refused_retraction() {
     // D3 shot off E.1 once the head had moved; then the merged version E.3
     // from D4, naming the daughter.
     let e = published_edition(port, &signed);
-    let text_run = |d: &str| run(d, &format!("{d}.0.1.1"), 3);
+    let text_ispan = |d: &str| ispan(d, &format!("{d}.0.1.1"), 3);
     let d1 = draft_with(port, &bare, "abc");
-    let e1 = shot(port, &signed, &e, None, Some(&d1), &[text_run(&d1)]);
+    let e1 = shot(port, &signed, &e, None, Some(&d1), &[text_ispan(&d1)]);
     let d2 = draft_with(port, &bare, "def");
-    let e2 = shot(port, &signed, &e, Some((&e1, 3)), Some(&d2), &[text_run(&d2)]);
+    let e2 = shot(port, &signed, &e, Some((&e1, 3)), Some(&d2), &[text_ispan(&d2)]);
     let d3 = draft_with(port, &bare, "ghi");
-    let e11 = shot(port, &signed, &e, Some((&e1, 3)), Some(&d3), &[text_run(&d3)]);
+    let e11 = shot(port, &signed, &e, Some((&e1, 3)), Some(&d3), &[text_ispan(&d3)]);
     assert_eq!((e1.as_str(), e2.as_str(), e11.as_str()), (format!("{e}.1").as_str(), format!("{e}.2").as_str(), format!("{e}.1.1").as_str()));
     let d4 = draft_with(port, &bare, "jkl");
-    let mut frame: Value = serde_json::from_str(&publish_frame(&e, Some((&e2, 3)), Some(&d4), &[text_run(&d4)])).expect("a frame");
+    let mut frame: Value = serde_json::from_str(&publish_frame(&e, Some((&e2, 3)), Some(&d4), &[text_ispan(&d4)])).expect("a frame");
     frame["supersede"] = serde_json::json!([e11]);
     let member = acked_addr(&op(port, Some(&signed), &frame.to_string()));
     assert_eq!(member, format!("{e}.3"));

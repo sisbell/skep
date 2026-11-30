@@ -375,7 +375,7 @@ fn a_present_argument_of_another_form_is_refused_never_read_as_absent() {
         ),
         ("op", json!({"session": "s-x", "frame": {"op": "insert", "doc": "1.0.1.0.1", "at": position, "values": ["x"], "as_of": 3}, "after": "b-1"}), "after"),
         ("op", json!({"session": "s-x", "frame": {"op": "copy", "doc": "1.0.1.0.1", "at": position, "specs": [], "as_of": 3}, "after": "b-1"}), "after"),
-        ("op", json!({"session": "s-x", "frame": {"op": "reinstate", "doc": "1.0.1.0.1", "at": position, "runs": [], "as_of": 3}, "after": "b-1"}), "after"),
+        ("op", json!({"session": "s-x", "frame": {"op": "reinstate", "doc": "1.0.1.0.1", "at": position, "ispans": [], "as_of": 3}, "after": "b-1"}), "after"),
         ("op", json!({"session": "s-x", "frame": {"op": "rearrange", "doc": "1.0.1.0.1", "cuts": [position, position], "as_of": 3}, "after": "b-1"}), "after"),
         ("op", json!({"session": "s-x", "frame": delete, "anchors": {"before": null, "after": null, "span": [piece.clone()]}}), "anchors"),
         // `changes`' two forms: `class` of another value or form, and `under`

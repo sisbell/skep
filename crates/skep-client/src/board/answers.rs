@@ -6,7 +6,7 @@
 //! link's age, [`LinkValue`], with the two tests of where a stored slot
 //! lies, [`LinkValue::to_at_or_under`] and [`LinkValue::typed_at_or_under`],
 //! and [`ToFilter`] over the first), a `delivery`'s first value, a
-//! `span_set`'s content extent and a `runs` answer's I-map, the count by
+//! `span_set`'s content extent and an `ispans` answer's I-map, the count by
 //! home's `homes`, the line read's `line_numbers` ([`line_numbers`]), the
 //! retracted-links read's `links` window, a windowed
 //! link read's `page` ([`link_page`]) and an `edition_claims`
@@ -19,7 +19,7 @@
 //! document the caller already
 //! holds: the dial stays the caller's — under its token or as a guest — and
 //! with it what the death signal means. One answer comes in several
-//! documents, an image past the board's run budget, and the module reads
+//! documents, an image past the board's ispan budget, and the module reads
 //! it whole through a dial its caller hands in ([`paged_image`], with
 //! [`whole_image_read`] over a [`Board`]'s own two): the pages followed,
 //! begun again where the board refuses a moved draft's, and past
@@ -278,7 +278,7 @@ pub fn link_value(v: &Value) -> Option<Option<LinkValue>> {
 /// seventh, `units`, is the shot's re-insert as the store would stage it,
 /// with the two budgets the store itself refuses a shot past
 /// (`too_many_values`): `unit_budget` for the units and `position_budget`
-/// for the distinct positions the draft-native runs name, which the board
+/// for the distinct positions the draft-native ispans name, which the board
 /// does not answer and a reader counts off its own request. They are read
 /// here and summed nowhere but in [`PublishCost::reads`], the one total the
 /// answer leaves to its reader; no budget is known to this library but by
@@ -291,10 +291,10 @@ pub struct PublishCost {
     pub entries: u64,
     /// The re-window's steps.
     pub rewindow: u64,
-    /// The twin fence's stabs, one per re-inserted run.
+    /// The twin fence's stabs, one per re-inserted ispan.
     pub fence: u64,
-    /// The runs placed by reference, one lookup of the shot's existence
-    /// walk each: every run the shot does not re-insert.
+    /// The ispans placed by reference, one lookup of the shot's existence
+    /// walk each: every ispan the shot does not re-insert.
     pub by_reference: u64,
     /// The bytes the commit would stage.
     pub staged_bytes: u64,
@@ -311,7 +311,7 @@ pub struct PublishCost {
     /// The budget the store holds the units to.
     pub unit_budget: u64,
     /// The budget the store holds the distinct positions a shot's
-    /// draft-native runs name to.
+    /// draft-native ispans name to.
     pub position_budget: u64,
 }
 
@@ -375,7 +375,7 @@ pub fn homes(v: &Value) -> Option<(Vec<HomeCount>, bool)> {
 
 /// One number of a `line_numbers` answer, with its flag.
 ///
-/// `masked` is true where a run the reader may not read lies at or before
+/// `masked` is true where an ispan the reader may not read lies at or before
 /// what `number` numbers — anywhere in the document, for the line count —
 /// and the board counted no line break of it (wire.md §Content & provenance
 /// reads): a flagged number is the reader's own count, never a name another
@@ -384,7 +384,7 @@ pub fn homes(v: &Value) -> Option<(Vec<HomeCount>, bool)> {
 pub struct Flagged {
     /// The number answered.
     pub number: u64,
-    /// Whether a withheld run lies at or before what `number` numbers.
+    /// Whether a withheld ispan lies at or before what `number` numbers.
     pub masked: bool,
 }
 
@@ -551,7 +551,7 @@ pub(crate) fn first_atom(v: &Value) -> Option<Vec<u8>> {
 /// One item of a `delivery`, as the wire types it (wire.md §Value encodings).
 ///
 /// It comes before the search index's own typing: a `content` item's bytes
-/// or a `hex` run's, an `atom`/`atom_hex` at one position, a `withheld` run
+/// or a `hex` run's, an `atom`/`atom_hex` at one position, a `withheld` ispan
 /// at its width with its origin, and an item kind this crate does not know,
 /// kept at the width it carries by the wire's forward rule.
 #[cfg_attr(not(feature = "search"), allow(dead_code))]
@@ -563,7 +563,7 @@ pub(crate) enum Delivered {
     Text(Vec<u8>),
     /// An `atom` or `atom_hex`: one position, a composite value.
     Atom,
-    /// A `withheld` run: `width` positions, the origin document's address.
+    /// A `withheld` ispan: `width` positions, the origin document's address.
     Withheld { origin: String, width: u64 },
     /// A kind this crate does not know, at the width it carries.
     ///
@@ -648,7 +648,7 @@ pub(crate) fn head_pair(v: &Value) -> Option<(u64, [u8; 32])> {
 
 /// One pair of a `compare` answer (wire.md §The response envelope).
 ///
-/// It is a shared run of `width` positions at content ordinal `u1` in `d1`
+/// It is a shared ispan of `width` positions at content ordinal `u1` in `d1`
 /// and `u2` in `d2` — the jump's landing rule reads these (`search.md`
 /// §3.4).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -657,11 +657,11 @@ pub struct Correspondence {
     pub d1: String,
     /// The second operand's document.
     pub d2: String,
-    /// The run's first content ordinal in `d1`.
+    /// The ispan's first content ordinal in `d1`.
     pub u1: u64,
-    /// The run's first content ordinal in `d2`.
+    /// The ispan's first content ordinal in `d2`.
     pub u2: u64,
-    /// The run's positions.
+    /// The ispan's positions.
     pub width: u64,
 }
 
@@ -700,7 +700,7 @@ pub(crate) fn compare_pairs(v: &Value) -> Option<Vec<Correspondence>> {
 /// one composite value at its position — the values a `publish` body
 /// spells, and the value rule compares, one item a position. `None` for a
 /// document that is no delivery, and for an item that is no value a caller
-/// can spell: a `withheld` run, whose origin [`withheld_origin`] answers, a
+/// can spell: a `withheld` ispan, whose origin [`withheld_origin`] answers, a
 /// `ref`, a hex that does not decode, a kind this crate does not know.
 #[cfg_attr(not(feature = "merge"), allow(dead_code))]
 pub(crate) fn delivery_values(v: &Value) -> Option<Vec<Vec<u8>>> {
@@ -793,10 +793,10 @@ pub(crate) fn delivery_atoms(v: &Value) -> Option<(u64, Vec<(u64, Vec<u8>)>)> {
 
 /// Returns the origin of a `delivery`'s first `withheld` item.
 ///
-/// The item is a run the reader may not read inside a document it may,
-/// masked at the run's own position (wire.md §Value encodings; §The read
-/// predicate: "a delivery masks per run"), and its origin is the document
-/// the run was minted under. `None` for a document that is no delivery, or
+/// The item is an ispan the reader may not read inside a document it may,
+/// masked at the ispan's own position (wire.md §Value encodings; §The read
+/// predicate: "a delivery masks per ispan"), and its origin is the document
+/// the ispan was minted under. `None` for a document that is no delivery, or
 /// one that holds no such item.
 #[cfg_attr(not(feature = "merge"), allow(dead_code))]
 pub(crate) fn withheld_origin(v: &Value) -> Option<&str> {
@@ -809,7 +809,7 @@ pub(crate) fn withheld_origin(v: &Value) -> Option<&str> {
 /// A `doc_metadata` answer's terms (wire.md §The response envelope).
 ///
 /// They are the publication bit, the owner account, the shot terms a
-/// member carries — `placed`, the positions the client's runs cover,
+/// member carries — `placed`, the positions the client's ispans cover,
 /// `base_extent`, and `shot_base`, the base the shot recorded (skep #1111)
 /// — `source`, the address a `version`- or `stage`-minted document was born
 /// sharing (the member or bare document its snapshot took), with
@@ -833,7 +833,7 @@ pub(crate) struct Metadata {
     /// daughter's address does not always name; `None` in the birth shape
     /// and where no shot minted the address.
     pub(crate) shot_base: Option<String>,
-    /// The stretches of that base the shot's runs replaced, each
+    /// The stretches of that base the shot's ispans replaced, each
     /// `(start, width, placed)`: `width` positions of the base from `start`
     /// on replaced by `placed` positions of the shot's own (wire.md §The
     /// response envelope, `doc_metadata`'s `stretches`). Empty where the
@@ -1091,19 +1091,19 @@ pub(crate) fn content_extent(v: &Value) -> u64 {
         .unwrap_or(0)
 }
 
-/// The most runs one `image` answer carries — M8's run budget.
+/// The most ispans one `image` answer carries — M8's ispan budget.
 ///
-/// The budget is `MAX_IMAGE_RUNS`: an image of more runs is answered a page
+/// The budget is `MAX_IMAGE_ISPANS`: an image of more ispans is answered a page
 /// of this many, under `image_page`, and where the rest begins
 /// (wire.md §The response envelope). It is the board's one number for the
-/// runs a region resolves, so it is also the most runs a region read's
+/// ispans a region resolves, so it is also the most ispans a region read's
 /// spans may resolve before the board refuses the read `image_too_large`
 /// (wire.md §Rejection codes): the publication cuts a region into parts by
 /// it (`publication::RegionBound::BOARD`). The number alone is mirrored
 /// here — the board's, stated in wire.md, and derived nowhere in this
 /// crate — as the delivery budget is beside the feed consumer; a whole
-/// image, read in pages, holds as many runs as its document does.
-pub(crate) const MAX_IMAGE_RUNS: usize = 1 << 12;
+/// image, read in pages, holds as many ispans as its document does.
+pub(crate) const MAX_IMAGE_ISPANS: usize = 1 << 12;
 
 /// How many times a paged read begins again at the head.
 ///
@@ -1115,7 +1115,7 @@ pub(crate) const MAX_IMAGE_RUNS: usize = 1 << 12;
 ///
 /// The form is a count because the two reads cost by different things. A
 /// restart re-reads the live image: 13 ms for the 16 pages of a draft of
-/// 65,536 runs, measured in process. The read at a position costs one
+/// 65,536 ispans, measured in process. The read at a position costs one
 /// reconstruction, by the position's distance above its base and not by the
 /// draft: 29 ms a commit above a base the board holds and 10.6 s a
 /// checkpoint cadence above it, measured the same way over a world of three
@@ -1130,99 +1130,99 @@ pub(crate) const MAX_IMAGE_RUNS: usize = 1 << 12;
 /// follows.
 pub const PAGE_RESTARTS: u32 = 3;
 
-/// One run of an `image` answer.
+/// One ispan of an `image` answer.
 ///
-/// It holds `width` content I-addresses from `first` — each the run's
+/// It holds `width` content I-addresses from `first` — each the ispan's
 /// `prefix` and one ordinal — arranged from V-ordinal `ordinal` on, in
 /// order.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct IRun {
+pub struct ImageIspan {
     /// The I-addresses' components before their last.
     pub prefix: String,
     /// The first I-address's last component.
     pub first: u64,
-    /// The I-addresses the run holds.
+    /// The I-addresses the ispan holds.
     pub width: u64,
-    /// The V-ordinal the run's first I-address is arranged at.
+    /// The V-ordinal the ispan's first I-address is arranged at.
     pub ordinal: u64,
 }
 
 /// Returns an `image` answer's I-map over content ordinals `1 ..= extent`.
 ///
-/// The map is the answer's runs in V order — AUTH-2.114's I→V inversion, the
+/// The map is the answer's ispans in V order — AUTH-2.114's I→V inversion, the
 /// deposit's read-back and the admitted read alike; [`ordinal_of`] answers
-/// an I-address's V-ordinal off it. `None` for a document that is no `runs`
-/// answer — a short page among them, `image_page`, which carries no `runs`
-/// and is never read as the image it begins — a run that does not parse, a
-/// run whose last I-address passes the range, or widths that arrange more
-/// positions than the extent asked: one unreadable run would shift every
+/// an I-address's V-ordinal off it. `None` for a document that is no `ispans`
+/// answer — a short page among them, `image_page`, which carries no `ispans`
+/// and is never read as the image it begins — an ispan that does not parse, an
+/// ispan whose last I-address passes the range, or widths that arrange more
+/// positions than the extent asked: one unreadable ispan would shift every
 /// ordinal after it onto another position's bytes, so the map is whole or
-/// absent, and its size is the runs' whatever widths the board names. It
-/// holds as many runs as the answer does: one the board gave whole, at
-/// most its run budget, or an image [`paged_image`] read in pages, as many
+/// absent, and its size is the ispans' whatever widths the board names. It
+/// holds as many ispans as the answer does: one the board gave whole, at
+/// most its ispan budget, or an image [`paged_image`] read in pages, as many
 /// as its document arranges. Both readers reach a record's bytes through
 /// the arrangement and never by identity (`retrieve_i`): an atom a later
 /// edit un-arranged must fail the read-back (AUTH-2.115).
-pub(crate) fn i_runs(v: &Value, extent: u64) -> Option<Vec<IRun>> {
-    if v["resp"].as_str() != Some("runs") {
+pub(crate) fn image_ispans(v: &Value, extent: u64) -> Option<Vec<ImageIspan>> {
+    if v["resp"].as_str() != Some("ispans") {
         return None;
     }
-    let runs = v["runs"].as_array()?;
+    let ispans = v["ispans"].as_array()?;
     let mut arranged: u64 = 0;
-    let mut out = Vec::with_capacity(runs.len());
-    for run in runs {
-        let (prefix, last) = run["i_start"].as_str()?.rsplit_once('.')?;
+    let mut out = Vec::with_capacity(ispans.len());
+    for ispan in ispans {
+        let (prefix, last) = ispan["i_start"].as_str()?.rsplit_once('.')?;
         let first = natural(last)?;
-        let width = natural(run["width"].as_str()?)?;
-        // The run's last I-address, `first + width - 1`, within the range.
+        let width = natural(ispan["width"].as_str()?)?;
+        // The ispan's last I-address, `first + width - 1`, within the range.
         first.checked_add(width.saturating_sub(1))?;
         let ordinal = arranged.checked_add(1)?;
         arranged = arranged.checked_add(width).filter(|a| *a <= extent)?;
-        out.push(IRun { prefix: prefix.to_string(), first, width, ordinal });
+        out.push(ImageIspan { prefix: prefix.to_string(), first, width, ordinal });
     }
     Some(out)
 }
 
-/// A document's whole image: every run it arranges, in V order.
+/// A document's whole image: every ispan it arranges, in V order.
 ///
 /// Its invariant, kept by `Image::tiled`, the one constructor of every image
 /// but the empty one — [`whole_image`] decodes a board's answer through it,
-/// and `history::mapped_image` maps an image through it: the runs tile the
-/// content positions from 1 with no gap — each run's `ordinal` one past the
+/// and `history::mapped_image` maps an image through it: the ispans tile the
+/// content positions from 1 with no gap — each ispan's `ordinal` one past the
 /// positions before it — none holds no address, the last I-address of each
 /// lies within `u64`, and the positions together are [`Image::extent`],
-/// below `u64::MAX`, so the position one past a run's last is a `u64` too.
+/// below `u64::MAX`, so the position one past an ispan's last is a `u64` too.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Image {
-    /// The runs, in V order.
-    runs: Vec<IRun>,
+    /// The ispans, in V order.
+    ispans: Vec<ImageIspan>,
     /// How many content positions they arrange.
     extent: u64,
 }
 
 impl Image {
-    /// Returns the image of `pieces`, in V order, each a run's I-address
+    /// Returns the image of `pieces`, in V order, each an ispan's I-address
     /// prefix, its first I-address's last component and its width.
     ///
-    /// Each run's `ordinal` is the image's own, one past the positions
+    /// Each ispan's `ordinal` is the image's own, one past the positions
     /// before it from 1, so no caller names one. `None` where a piece holds
     /// no address, where a piece's last I-address passes `u64`, or where the
     /// positions together reach `u64::MAX`: the type's invariant, held here.
     pub(crate) fn tiled(pieces: impl IntoIterator<Item = (String, u64, u64)>) -> Option<Image> {
-        let (mut runs, mut extent) = (Vec::new(), 0u64);
+        let (mut ispans, mut extent) = (Vec::new(), 0u64);
         for (prefix, first, width) in pieces {
             first.checked_add(width.checked_sub(1)?)?;
             // `extent` stays below `u64::MAX`, so the next ordinal is a `u64`.
             let ordinal = extent + 1;
             extent = extent.checked_add(width).filter(|extent| *extent < u64::MAX)?;
-            runs.push(IRun { prefix, first, width, ordinal });
+            ispans.push(ImageIspan { prefix, first, width, ordinal });
         }
-        Some(Image { runs, extent })
+        Some(Image { ispans, extent })
     }
 
-    /// Returns the runs, in V order.
-    pub fn runs(&self) -> &[IRun] {
-        &self.runs
+    /// Returns the ispans, in V order.
+    pub fn ispans(&self) -> &[ImageIspan] {
+        &self.ispans
     }
 
     /// Returns how many content positions the document arranges.
@@ -1235,17 +1235,17 @@ impl Image {
 ///
 /// The answer is of an `image` whose region reaches from the first content
 /// ordinal past every position the document arranges, which the board clips
-/// to the arrangement; its runs come in V order, a run the document places
-/// twice standing twice (wire.md §The response envelope, `runs`). `None` for
-/// a document that is no `runs` answer — a short page, `image_page`, among
-/// them — a run that does not parse, or runs whose I-addresses pass `u64`
+/// to the arrangement; its ispans come in V order, an ispan the document places
+/// twice standing twice (wire.md §The response envelope, `ispans`). `None` for
+/// a document that is no `ispans` answer — a short page, `image_page`, among
+/// them — an ispan that does not parse, or ispans whose I-addresses pass `u64`
 /// or whose positions reach `u64::MAX`: the image is whole or absent, never
-/// a part read as the whole (SP-14). An image past the board's run budget
+/// a part read as the whole (SP-14). An image past the board's ispan budget
 /// is read whole by [`paged_image`], whose answer this decodes.
 pub fn whole_image(v: &Value) -> Option<Image> {
-    let runs = i_runs(v, u64::MAX - 1)?;
+    let ispans = image_ispans(v, u64::MAX - 1)?;
     Image::tiled(
-        runs.into_iter().filter(|run| run.width > 0).map(|run| (run.prefix, run.first, run.width)),
+        ispans.into_iter().filter(|ispan| ispan.width > 0).map(|ispan| (ispan.prefix, ispan.first, ispan.width)),
     )
 }
 
@@ -1254,9 +1254,9 @@ pub fn whole_image(v: &Value) -> Option<Image> {
 pub enum Pass {
     /// The read's answer.
     ///
-    /// It is the image whole as one `runs` document — the board's own where
-    /// the image fit one answer, else the pages' runs in order under `runs`
-    /// with the first page's `as_of` — or, where a frame answered neither a
+    /// It is the image whole as one document of `resp` `ispans` — the board's
+    /// own where the image fit one answer, else the pages' ispans in order
+    /// under `ispans` with the first page's `as_of` — or, where a frame answered neither a
     /// page nor an image, that frame's document as the board gave it: a
     /// rejection, or a shape this client does not read. The caller reads
     /// it as it reads any `image` answer.
@@ -1276,14 +1276,15 @@ pub enum Pass {
 ///
 /// `send` dials one frame and answers its document. The first frame's
 /// answer is the read's where it is no short page. A short page —
-/// `image_page`, its runs under `ispans`, at most the run budget of them,
+/// `resp` `image_page`, at most the ispan budget of ispans under `ispans`,
 /// and `next` naming where the rest begins — is followed: the continuation
 /// ([`frames::image_continued`]) sends `next` back whole, until a frame
-/// answers the last page under `runs`. The pages' runs then stand in order
-/// in one `runs` document, each whole, no page having cut a run; its
+/// answers the last page, whose `resp` is `ispans`. The pages' ispans then
+/// stand in order in one document of `resp` `ispans`, each whole, no page
+/// having cut an ispan; its
 /// `as_of` is the first page's, the position the read began at.
 ///
-/// A page that is not the wire's — no run or more than the budget, a
+/// A page that is not the wire's — no ispan or more than the budget, a
 /// go-on naming no ordinal inside the span past where the page began, a
 /// first frame of more than one span — ends the pass with that page's
 /// document for its answer, which no reader takes for an image: a part is
@@ -1298,20 +1299,20 @@ pub fn image_pass<E>(first: &Value, mut send: impl FnMut(&Value) -> Result<Value
         return Ok(Pass::Answered(answer));
     }
     let as_of = answer["as_of"].as_u64();
-    let (mut frame, mut runs) = (first.clone(), Vec::new());
+    let (mut frame, mut ispans) = (first.clone(), Vec::new());
     loop {
-        let page = answer["ispans"].as_array().filter(|page| (1..=MAX_IMAGE_RUNS).contains(&page.len()));
+        let page = answer["ispans"].as_array().filter(|page| (1..=MAX_IMAGE_ISPANS).contains(&page.len()));
         let next = page.and_then(|_| frames::image_continued(&frame, &answer["next"]));
         let (Some(page), Some(next)) = (page, next) else { return Ok(Pass::Answered(answer)) };
-        runs.extend(page.iter().cloned());
+        ispans.extend(page.iter().cloned());
         frame = next;
         answer = send(&frame)?;
         match answer["resp"].as_str() {
             Some("image_page") => {}
-            Some("runs") => {
-                let Some(last) = answer["runs"].as_array() else { return Ok(Pass::Answered(answer)) };
-                runs.extend(last.iter().cloned());
-                return Ok(Pass::Answered(json!({"resp": "runs", "runs": runs, "as_of": as_of})));
+            Some("ispans") => {
+                let Some(last) = answer["ispans"].as_array() else { return Ok(Pass::Answered(answer)) };
+                ispans.extend(last.iter().cloned());
+                return Ok(Pass::Answered(json!({"resp": "ispans", "ispans": ispans, "as_of": as_of})));
             }
             _ if Rejection::of(&answer).is_some_and(|r| r.key() == "page_moved") => {
                 return Ok(Pass::Moved { refusal: answer, as_of });
@@ -1362,13 +1363,13 @@ pub fn in_one_state<E>(mut pass: impl FnMut(Option<u64>) -> Result<Pass, E>) -> 
 /// `first` is an `image` frame of one span ([`frames::image`],
 /// [`frames::image_own`]); `send(frame, at)` dials one frame, at the head
 /// where `at` is `None` and as of the position otherwise. An image within
-/// the board's run budget is one frame and its answer; one past it is
-/// ⌈runs ÷ 4,096⌉ frames, each answered ([`image_pass`]), begun again where
+/// the board's ispan budget is one frame and its answer; one past it is
+/// ⌈ispans ÷ 4,096⌉ frames, each answered ([`image_pass`]), begun again where
 /// the board refuses a moved draft's continuation and past
 /// [`PAGE_RESTARTS`] read at one position ([`in_one_state`]).
 ///
-/// The answer is the read's one document ([`Pass::Answered`]): a `runs`
-/// document holding the whole image, which `i_runs` and [`whole_image`]
+/// The answer is the read's one document ([`Pass::Answered`]): an `ispans`
+/// document holding the whole image, which `image_ispans` and [`whole_image`]
 /// decode, or the board's own where it answered no image.
 ///
 /// # Errors
@@ -1443,13 +1444,13 @@ pub(crate) fn at_document(answer: AtAnswer) -> Result<Option<Value>, Refused> {
     }
 }
 
-/// Returns the V-ordinal `atom` is arranged at among `runs`, in V order.
+/// Returns the V-ordinal `atom` is arranged at among `ispans`, in V order.
 ///
-/// The first run holding it answers; `None` where no run does.
-pub(crate) fn ordinal_of(runs: &[IRun], atom: &str) -> Option<u64> {
+/// The first ispan holding it answers; `None` where no ispan does.
+pub(crate) fn ordinal_of(ispans: &[ImageIspan], atom: &str) -> Option<u64> {
     let (prefix, last) = atom.rsplit_once('.')?;
     let n = natural(last)?;
-    runs.iter()
+    ispans.iter()
         .find(|r| r.prefix == prefix && r.first <= n && n - r.first < r.width)
         .and_then(|r| r.ordinal.checked_add(n - r.first))
 }
@@ -1465,7 +1466,7 @@ fn natural(text: &str) -> Option<u64> {
 
 /// A board's `image` answered in pages, for this crate's unit tests.
 ///
-/// One document's runs served as the wire serves them — the page that fits
+/// One document's ispans served as the wire serves them — the page that fits
 /// under `image_page` with its go-on, a continuation from the go-on's
 /// place, a moved draft's continuation refused — so a suite pins what a
 /// reader sends, page by page, with no daemon.
@@ -1476,19 +1477,19 @@ pub(crate) mod paging {
 
     use serde_json::{json, Value};
 
-    use super::MAX_IMAGE_RUNS;
+    use super::MAX_IMAGE_ISPANS;
 
     /// One `image` frame a [`Paged`] board served: the position it was read
     /// at, `None` the head; its span's first ordinal and width; and whether
     /// it carried a go-on.
     pub(crate) type Served = (Option<u64>, u64, u64, bool);
 
-    /// A document of many runs, read through `image`.
+    /// A document of many ispans, read through `image`.
     pub(crate) struct Paged {
         /// The document.
         pub(crate) doc: String,
-        /// Its runs in V order, each its first I-address and its width.
-        pub(crate) runs: Vec<(String, u64)>,
+        /// Its ispans in V order, each its first I-address and its width.
+        pub(crate) ispans: Vec<(String, u64)>,
         /// The position the next read at the head is answered at.
         head: AtomicU64,
         /// The continuations at the head yet to be refused `page_moved`.
@@ -1498,11 +1499,11 @@ pub(crate) mod paging {
     }
 
     impl Paged {
-        /// Returns `doc` holding `count` runs of one position each, none
+        /// Returns `doc` holding `count` ispans of one position each, none
         /// I-adjacent to the next, its head at position 100.
         pub(crate) fn of(doc: &str, count: u64) -> Paged {
-            let runs = (1..=count).map(|k| (format!("{doc}.0.1.{}", 2 * k), 1)).collect();
-            Paged { doc: doc.to_string(), runs, head: AtomicU64::new(100), moved: AtomicU32::new(0), served: Mutex::new(Vec::new()) }
+            let ispans = (1..=count).map(|k| (format!("{doc}.0.1.{}", 2 * k), 1)).collect();
+            Paged { doc: doc.to_string(), ispans, head: AtomicU64::new(100), moved: AtomicU32::new(0), served: Mutex::new(Vec::new()) }
         }
 
         /// Refuses the next `continuations` continuations at the head
@@ -1512,9 +1513,9 @@ pub(crate) mod paging {
             self
         }
 
-        /// Returns the runs as a `runs` answer's would be.
-        pub(crate) fn wire_runs(&self) -> Vec<Value> {
-            self.runs.iter().map(|(i_start, width)| json!({"i_start": i_start, "width": width.to_string()})).collect()
+        /// Returns the ispans as an `ispans` answer's would be.
+        pub(crate) fn wire_ispans(&self) -> Vec<Value> {
+            self.ispans.iter().map(|(i_start, width)| json!({"i_start": i_start, "width": width.to_string()})).collect()
         }
 
         /// Returns every `image` frame served so far, in order.
@@ -1540,25 +1541,25 @@ pub(crate) mod paging {
                 assert_eq!(frame["cur"]["at"], from.to_string(), "a continuation begins where its go-on says: {frame}");
                 assert_eq!(frame["cur"]["surface"], self.doc, "and sends the go-on back whole: {frame}");
             }
-            // The runs the span resolves: each run one V-position wide here
+            // The ispans the span resolves: each ispan one V-position wide here
             // or wider, clipped to the span's positions.
             let (mut v, mut resolved) = (1u64, Vec::new());
-            for (i_start, run_width) in &self.runs {
-                let (lo, hi) = (v.max(from), (v + run_width).min(from.saturating_add(width)));
+            for (i_start, ispan_width) in &self.ispans {
+                let (lo, hi) = (v.max(from), (v + ispan_width).min(from.saturating_add(width)));
                 if lo < hi {
                     let (prefix, first) = i_start.rsplit_once('.').expect("an I-address");
                     let first: u64 = first.parse().expect("an ordinal");
                     resolved.push((lo, hi - lo, json!({"i_start": format!("{prefix}.{}", first + (lo - v)), "width": (hi - lo).to_string()})));
                 }
-                v += run_width;
+                v += ispan_width;
             }
-            if resolved.len() <= MAX_IMAGE_RUNS {
-                let runs: Vec<Value> = resolved.into_iter().map(|(_, _, run)| run).collect();
-                return json!({"resp": "runs", "as_of": as_of, "runs": runs});
+            if resolved.len() <= MAX_IMAGE_ISPANS {
+                let ispans: Vec<Value> = resolved.into_iter().map(|(_, _, ispan)| ispan).collect();
+                return json!({"resp": "ispans", "as_of": as_of, "ispans": ispans});
             }
-            resolved.truncate(MAX_IMAGE_RUNS);
+            resolved.truncate(MAX_IMAGE_ISPANS);
             let reach = resolved.last().map_or(from, |(lo, w, _)| lo + w);
-            let page: Vec<Value> = resolved.into_iter().map(|(_, _, run)| run).collect();
+            let page: Vec<Value> = resolved.into_iter().map(|(_, _, ispan)| ispan).collect();
             json!({"resp": "image_page", "as_of": as_of, "ispans": page, "next": {"at": reach.to_string(), "surface": self.doc, "arranged_at": 7}})
         }
     }
@@ -1679,7 +1680,7 @@ mod tests {
     ///
     /// It is never a run of per-byte values, whatever it spells.
     #[test]
-    fn the_first_atom_is_a_composite_value_and_never_a_run() {
+    fn the_first_atom_is_a_composite_value_and_never_an_ispan() {
         assert_eq!(first_atom(&json!({"as_of":9,"items":[{"content":"hi"},{"atom":"chunk"}],"resp":"delivery"})), None, "a run is first");
         assert_eq!(first_atom(&json!({"as_of":9,"items":[{"atom":"chunk"}],"resp":"delivery"})).as_deref(), Some(&b"chunk"[..]));
         assert_eq!(first_atom(&json!({"as_of":9,"items":[{"atom_hex":"00ff"}],"resp":"delivery"})).as_deref(), Some(&[0x00, 0xff][..]));
@@ -1689,8 +1690,8 @@ mod tests {
 
     /// A delivery's atoms are its composite items at their offsets.
     ///
-    /// A run's bytes count one position each and are kept nowhere; a
-    /// `withheld` run or a `ref` spells no atom list, as it spells no values.
+    /// An ispan's bytes count one position each and are kept nowhere; a
+    /// `withheld` ispan or a `ref` spells no atom list, as it spells no values.
     #[test]
     fn a_deliverys_atoms_are_its_composite_items_at_their_offsets() {
         let items = json!({"as_of":9,"items":[{"content":"hi"},{"atom":"chunk"},{"hex":"00ff"},{"atom_hex":"01"}],"resp":"delivery"});
@@ -1718,49 +1719,49 @@ mod tests {
         assert_eq!(withheld_origin(&readable), None);
     }
 
-    /// The `runs` example maps its five I-positions to ordinals 1–5.
+    /// The `ispans` example maps its five I-positions to ordinals 1–5.
     ///
-    /// A second run continues the count; one run that does not parse leaves
+    /// A second ispan continues the count; one ispan that does not parse leaves
     /// no map, never a shifted one.
     #[test]
     fn the_i_map_is_whole_or_absent() {
-        let one = json!({"as_of":9,"resp":"runs","runs":[{"i_start":"1.0.1.0.1.0.1.1","width":"5"}]});
-        let runs = i_runs(&one, 5).expect("a whole map");
-        assert_eq!((ordinal_of(&runs, "1.0.1.0.1.0.1.1"), ordinal_of(&runs, "1.0.1.0.1.0.1.5")), (Some(1), Some(5)));
-        assert_eq!((ordinal_of(&runs, "1.0.1.0.1.0.1.6"), ordinal_of(&runs, "1.0.1.0.1.0.2.1")), (None, None));
-        let two = json!({"resp":"runs","runs":[{"i_start":"1.0.1.0.1.0.1.4","width":"1"},{"i_start":"1.0.1.0.1.0.1.9","width":"2"}]});
-        let runs = i_runs(&two, 3).expect("a whole map");
-        let ordinals: Vec<Option<u64>> = ["1.0.1.0.1.0.1.4", "1.0.1.0.1.0.1.9", "1.0.1.0.1.0.1.10", "1.0.1.0.1.0.1.5"].iter().map(|a| ordinal_of(&runs, a)).collect();
+        let one = json!({"as_of":9,"resp":"ispans","ispans":[{"i_start":"1.0.1.0.1.0.1.1","width":"5"}]});
+        let ispans = image_ispans(&one, 5).expect("a whole map");
+        assert_eq!((ordinal_of(&ispans, "1.0.1.0.1.0.1.1"), ordinal_of(&ispans, "1.0.1.0.1.0.1.5")), (Some(1), Some(5)));
+        assert_eq!((ordinal_of(&ispans, "1.0.1.0.1.0.1.6"), ordinal_of(&ispans, "1.0.1.0.1.0.2.1")), (None, None));
+        let two = json!({"resp":"ispans","ispans":[{"i_start":"1.0.1.0.1.0.1.4","width":"1"},{"i_start":"1.0.1.0.1.0.1.9","width":"2"}]});
+        let ispans = image_ispans(&two, 3).expect("a whole map");
+        let ordinals: Vec<Option<u64>> = ["1.0.1.0.1.0.1.4", "1.0.1.0.1.0.1.9", "1.0.1.0.1.0.1.10", "1.0.1.0.1.0.1.5"].iter().map(|a| ordinal_of(&ispans, a)).collect();
         assert_eq!(ordinals, [Some(1), Some(2), Some(3), None]);
-        let broken = json!({"resp":"runs","runs":[{"i_start":"1.0.1.0.1.0.1.1","width":"x"},{"i_start":"1.0.1.0.1.0.1.9","width":"1"}]});
-        assert_eq!(i_runs(&broken, 5), None);
-        assert_eq!(i_runs(&json!({"resp":"runs","runs":[]}), 5), Some(Vec::new()));
+        let broken = json!({"resp":"ispans","ispans":[{"i_start":"1.0.1.0.1.0.1.1","width":"x"},{"i_start":"1.0.1.0.1.0.1.9","width":"1"}]});
+        assert_eq!(image_ispans(&broken, 5), None);
+        assert_eq!(image_ispans(&json!({"resp":"ispans","ispans":[]}), 5), Some(Vec::new()));
     }
 
-    /// The map's size is its runs' and never the widths' a board names.
+    /// The map's size is its ispans' and never the widths' a board names.
     ///
-    /// A run past the extent asked, a run whose last I-address passes the
-    /// range, a short page and a refusal each answer no map, a run as wide
-    /// as the range answers its ordinal at once, and an image of more runs
+    /// An ispan past the extent asked, an ispan whose last I-address passes the
+    /// range, a short page and a refusal each answer no map, an ispan as wide
+    /// as the range answers its ordinal at once, and an image of more ispans
     /// than one answer carries, read in pages, answers every one.
     #[test]
-    fn the_i_map_is_bounded_by_its_runs_and_the_extent_asked() {
-        let wide = json!({"resp":"runs","runs":[{"i_start":"1.0.1.0.1.0.1.1","width":"18446744073709551615"}]});
-        assert_eq!(i_runs(&wide, 5), None, "a run past the extent asked");
-        let runs = i_runs(&wide, u64::MAX).expect("one run");
-        assert_eq!(runs.len(), 1);
-        assert_eq!(ordinal_of(&runs, "1.0.1.0.1.0.1.3"), Some(3));
-        let top = json!({"resp":"runs","runs":[{"i_start":"1.0.1.0.1.0.1.18446744073709551615","width":"2"}]});
-        assert_eq!(i_runs(&top, 5), None, "the run's last I-address past the range");
-        let many: Vec<Value> = (1..=MAX_IMAGE_RUNS as u64 + 1).map(|k| json!({"i_start": format!("1.0.1.0.1.0.1.{}", 2 * k), "width": "1"})).collect();
-        let whole = i_runs(&json!({"resp":"runs","runs":many.clone()}), u64::MAX).expect("a whole image, as its pages answered it");
-        assert_eq!((whole.len(), whole[MAX_IMAGE_RUNS].ordinal), (MAX_IMAGE_RUNS + 1, MAX_IMAGE_RUNS as u64 + 1), "past one answer's runs");
+    fn the_i_map_is_bounded_by_its_ispans_and_the_extent_asked() {
+        let wide = json!({"resp":"ispans","ispans":[{"i_start":"1.0.1.0.1.0.1.1","width":"18446744073709551615"}]});
+        assert_eq!(image_ispans(&wide, 5), None, "an ispan past the extent asked");
+        let ispans = image_ispans(&wide, u64::MAX).expect("one ispan");
+        assert_eq!(ispans.len(), 1);
+        assert_eq!(ordinal_of(&ispans, "1.0.1.0.1.0.1.3"), Some(3));
+        let top = json!({"resp":"ispans","ispans":[{"i_start":"1.0.1.0.1.0.1.18446744073709551615","width":"2"}]});
+        assert_eq!(image_ispans(&top, 5), None, "the ispan's last I-address past the range");
+        let many: Vec<Value> = (1..=MAX_IMAGE_ISPANS as u64 + 1).map(|k| json!({"i_start": format!("1.0.1.0.1.0.1.{}", 2 * k), "width": "1"})).collect();
+        let whole = image_ispans(&json!({"resp":"ispans","ispans":many.clone()}), u64::MAX).expect("a whole image, as its pages answered it");
+        assert_eq!((whole.len(), whole[MAX_IMAGE_ISPANS].ordinal), (MAX_IMAGE_ISPANS + 1, MAX_IMAGE_ISPANS as u64 + 1), "past one answer's ispans");
         let next = json!({"arranged_at": 7, "at": "4097", "surface": "1.0.1.0.1"});
-        let page = json!({"resp":"image_page","as_of":9,"ispans":many[..MAX_IMAGE_RUNS],"next":next});
-        assert_eq!(i_runs(&page, u64::MAX), None, "a short page is no image, never its first runs as the whole");
-        assert_eq!(i_runs(&json!({"code":"image_too_large","op":"image","resp":"rejected"}), 5), None);
-        let padded = json!({"resp":"runs","runs":[{"i_start":"1.0.1.0.1.0.1.01","width":"1"}]});
-        assert_eq!(i_runs(&padded, 5), None, "a component off its one spelling");
+        let page = json!({"resp":"image_page","as_of":9,"ispans":many[..MAX_IMAGE_ISPANS],"next":next});
+        assert_eq!(image_ispans(&page, u64::MAX), None, "a short page is no image, never its first ispans as the whole");
+        assert_eq!(image_ispans(&json!({"code":"image_too_large","op":"image","resp":"rejected"}), 5), None);
+        let padded = json!({"resp":"ispans","ispans":[{"i_start":"1.0.1.0.1.0.1.01","width":"1"}]});
+        assert_eq!(image_ispans(&padded, 5), None, "a component off its one spelling");
     }
 
     /// A link whose `to` and type slots hold the unit span at each address.

@@ -44,7 +44,7 @@
 //! `Differs`, `SideMoved` or `Unreadable`, never a verdict manufactured for
 //! a document it may not read (D14): the trunk, the head, the base, a side
 //! or the landed document withheld from the reader answers `Unreadable`
-//! naming it, as does the origin of a run a side windows whose values the
+//! naming it, as does the origin of an ispan a side windows whose values the
 //! value rule reads, or the line rule reads in the text that decides
 //! whether two sides' neighbouring changes meet at a line's edge whatever
 //! the switches — the composition's `LineTextWithheld` — masked as a
@@ -62,7 +62,7 @@
 //!
 //! **One schema**, kind `merge`: `type` fixed, `v` the schema's version,
 //! `rules` the rule set's, then `doc`, `base`, `sides` — a fork side and a
-//! draft side carrying `arranged`, its state — `landed`, `claims`, `runs`,
+//! draft side carrying `arranged`, its state — `landed`, `claims`, `ispans`,
 //! `retries`, `gaps`, `values`, `replaces` and `by` (§4, "Under D13"), with
 //! `answers` beside them only where a window part was answered
 //! (§1.5, THE SHOT's WINDOW PARTS) or the shot sent a draft side's words by
@@ -80,14 +80,14 @@ use serde_json::{json, Value};
 use skep_address::{Address, Nat};
 
 use crate::address::{document_of, parse_address};
-use crate::board::answers::{self, IRun, MergeMarker};
+use crate::board::answers::{self, ImageIspan, MergeMarker};
 use crate::board::{frames, Board, Token};
 use crate::halt::Halt;
 use crate::publication::{home_of_link, owned_by};
 
 use super::compose::{
-    Choice, Gap, GapId, GapKind, Options, Placement, Removed, Resolution, ResolvedBy, Run,
-    RunCounts, SideIx, Spot, ValueLog,
+    Choice, Gap, GapId, GapKind, Options, Placement, Removed, Resolution, ResolvedBy, Ispan,
+    IspanCounts, SideIx, Spot, ValueLog,
 };
 use super::landings;
 use super::reads::{self, last_component, origin_of, OnEnd, Reader, Refusal, Role, Side};
@@ -115,7 +115,7 @@ pub const SCHEMA_VERSION: u64 = 1;
 /// laying it once; the sides' reorders fold in the order listed, each
 /// applied where it composes with those applied before it and a `moves` gap
 /// where it does not, a choice at one such gap settling that gap alone, the
-/// last naming it standing; a move takes the placement of a run placed
+/// last naming it standing; a move takes the placement of an ispan placed
 /// twice nearest the gap's composed place, and moves no gap the rules
 /// settled; `KeepBoth` confirms a gap's placement as composed, never
 /// putting back a copy the dedup dropped; and a one-sided addition — R2's
@@ -558,16 +558,16 @@ impl RecordedAnswer {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PartAnswer {
     /// The part's words, on its origin.
-    pub from: Run,
+    pub from: Ispan,
     /// The answer given.
     pub answer: RecordedAnswer,
     /// The published words it was windowed from, where it was.
-    pub to: Option<Run>,
+    pub to: Option<Ispan>,
 }
 
 impl PartAnswer {
     fn to_value(&self) -> Value {
-        let spell = |run: &Run| json!({"i_start": run.address_at(0).map(|a| a.to_string()), "width": run.width.to_string()});
+        let spell = |ispan: &Ispan| json!({"i_start": ispan.address_at(0).map(|a| a.to_string()), "width": ispan.width.to_string()});
         let mut v = json!({"from": spell(&self.from), "answer": self.answer.as_str()});
         if let Some(to) = &self.to {
             v["to"] = spell(to);
@@ -576,19 +576,19 @@ impl PartAnswer {
     }
 
     fn from_value(v: &Value) -> Option<PartAnswer> {
-        let run = |m: &Value| {
+        let ispan = |m: &Value| {
             let i_start = m["i_start"].as_str()?;
             let origin = origin_of(i_start)?;
             let first = last_component(&parse_address(i_start)?)?;
             let width: u64 = m["width"].as_str()?.parse().ok()?;
-            Some(Run::new(origin, first, width))
+            Some(Ispan::new(origin, first, width))
         };
         let answer = RecordedAnswer::parse(v["answer"].as_str()?)?;
         let to = match v.get("to") {
             None | Some(Value::Null) => None,
-            Some(to) => Some(run(to)?),
+            Some(to) => Some(ispan(to)?),
         };
-        Some(PartAnswer { from: run(&v["from"])?, answer, to })
+        Some(PartAnswer { from: ispan(&v["from"])?, answer, to })
     }
 }
 
@@ -622,8 +622,8 @@ pub struct Record {
     /// per daughter it named (the `land` module's doc); none at a draft
     /// landing, and none where the shot named no daughter.
     pub claims: Vec<Address>,
-    /// The run counts, `{a, b, m}` (decision 17).
-    pub runs: RunCounts,
+    /// The ispan counts, `{a, b, m}` (decision 17).
+    pub ispans: IspanCounts,
     /// How many times the merger's publish landed as a daughter.
     ///
     /// Each time, it composed again (decision 17).
@@ -675,7 +675,7 @@ impl Record {
             "sides": self.sides.iter().map(SideAt::to_value).collect::<Vec<_>>(),
             "landed": landed,
             "claims": self.claims.iter().map(ToString::to_string).collect::<Vec<_>>(),
-            "runs": {"a": self.runs.a, "b": self.runs.b, "m": self.runs.m},
+            "ispans": {"a": self.ispans.a, "b": self.ispans.b, "m": self.ispans.m},
             "retries": self.retries,
             "gaps": self.gaps.iter().map(gap_to_value).collect::<Vec<_>>(),
             "values": {"dedup": self.values.dedup, "retype": self.values.retype, "applied": self.values.applied.iter().map(|g| g.0).collect::<Vec<_>>()},
@@ -687,7 +687,7 @@ impl Record {
                 .values
                 .retyped
                 .iter()
-                .map(|(side, run)| side_run_to_value(*side, run))
+                .map(|(side, ispan)| side_ispan_to_value(*side, ispan))
                 .collect();
         }
         if !self.answers.is_empty() {
@@ -728,10 +728,10 @@ impl Record {
         let claims =
             v["claims"].as_array().map_or(Some(Vec::new()), |c| c.iter().map(addr).collect())?;
         let count = |m: &Value| m.as_u64().map(|n| n as usize);
-        let runs = RunCounts {
-            a: count(&v["runs"]["a"])?,
-            b: count(&v["runs"]["b"])?,
-            m: count(&v["runs"]["m"])?,
+        let ispans = IspanCounts {
+            a: count(&v["ispans"]["a"])?,
+            b: count(&v["ispans"]["b"])?,
+            m: count(&v["ispans"]["m"])?,
         };
         let gaps = v["gaps"].as_array()?.iter().map(gap_from_value).collect::<Option<Vec<_>>>()?;
         let applied = v["values"]["applied"].as_array().map_or(Some(Vec::new()), |a| {
@@ -739,7 +739,7 @@ impl Record {
         })?;
         let retyped = v["values"]["retyped"]
             .as_array()
-            .map_or(Some(Vec::new()), |a| a.iter().map(side_run_from_value).collect())?;
+            .map_or(Some(Vec::new()), |a| a.iter().map(side_ispan_from_value).collect())?;
         let answers = v["answers"].as_array().map_or(Some(Vec::new()), |a| {
             a.iter().map(PartAnswer::from_value).collect()
         })?;
@@ -749,7 +749,7 @@ impl Record {
             sides,
             landed,
             claims,
-            runs,
+            ispans,
             retries: v["retries"].as_u64().unwrap_or(0) as u32,
             gaps,
             values: ValueLog {
@@ -790,7 +790,7 @@ impl Record {
     /// settled is re-stated as its place, then its placement (§1.4 step 7):
     /// the place is a move `After` the anchor M holds before the gap and one
     /// `Before` the anchor after it, each that stands, which name the place
-    /// together where a run the base places twice holds an anchor at two
+    /// together where an ispan the base places twice holds an anchor at two
     /// places (skep #763); the placement is the order or the omission its
     /// `placed` spells. At a gap of one group a move also places it by its
     /// anchor, so a gap placed `after` gives its `After` last and one placed
@@ -835,8 +835,8 @@ impl Record {
     ///
     /// They are the gaps `values.applied` names (§4, `values`; §5, case
     /// (g)), each read off the gap alone: `kept` its `placed` order and
-    /// `dropped` its runs of every other side, in the gap's order, less the
-    /// words a kept side lists too, which M holds ([`Run::without`]). A gap
+    /// `dropped` its ispans of every other side, in the gap's order, less the
+    /// words a kept side lists too, which M holds ([`Ispan::without`]). A gap
     /// is read only where the dedup's placement stands — an `order` gap
     /// placed by sides and settled by the rule, or left unsettled where the
     /// dedup kept two or more sides' copies of three or more — so an id
@@ -856,18 +856,18 @@ impl Record {
                     None => kept.len() >= 2,
                     Some(_) => false,
                 };
-                let held: Vec<&Run> = gap
-                    .runs
+                let held: Vec<&Ispan> = gap
+                    .ispans
                     .iter()
                     .filter(|(side, _)| kept.contains(side))
-                    .map(|(_, run)| run)
+                    .map(|(_, ispan)| ispan)
                     .collect();
-                let dropped: Vec<(SideIx, Run)> = gap
-                    .runs
+                let dropped: Vec<(SideIx, Ispan)> = gap
+                    .ispans
                     .iter()
                     .filter(|(side, _)| !kept.contains(side))
-                    .flat_map(|(side, run)| {
-                        run.without(held.iter().copied())
+                    .flat_map(|(side, ispan)| {
+                        ispan.without(held.iter().copied())
                             .into_iter()
                             .map(move |piece| (*side, piece))
                     })
@@ -884,7 +884,7 @@ impl Record {
 /// One place the value rule's dedup kept once (§5, case (g)).
 ///
 /// Two or more sides added the same bytes at one spot, an `order` gap: M
-/// holds the copy of each side `kept` names, and each run `dropped` names
+/// holds the copy of each side `kept` names, and each ispan `dropped` names
 /// stays in its side, with any link on it, carried into no merge.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Deduped {
@@ -892,9 +892,9 @@ pub struct Deduped {
     pub gap: GapId,
     /// The sides whose copy M holds, in M's order: the gap's `placed`.
     pub kept: Vec<SideIx>,
-    /// Every other side's runs at the gap, in the gap's order, less the
+    /// Every other side's ispans at the gap, in the gap's order, less the
     /// words a kept side lists too.
-    pub dropped: Vec<(SideIx, Run)>,
+    pub dropped: Vec<(SideIx, Ispan)>,
 }
 
 /// Returns one gap as the record spells it (§4, `gaps`).
@@ -926,13 +926,13 @@ fn gap_to_value(g: &Gap) -> Value {
         Some(ResolvedBy::Agent) => Value::from("agent"),
         Some(ResolvedBy::Answer(a)) => Value::from(format!("answer:{a}")),
     };
-    let runs: Vec<Value> = g.runs.iter().map(|(side, run)| side_run_to_value(*side, run)).collect();
+    let ispans: Vec<Value> = g.ispans.iter().map(|(side, ispan)| side_ispan_to_value(*side, ispan)).collect();
     let mut gap = json!({
         "id": g.id.0,
         "kind": kind,
         "after": g.after.as_ref().map(ToString::to_string),
         "before": g.before.as_ref().map(ToString::to_string),
-        "runs": runs,
+        "ispans": ispans,
         "placed": placed,
         "settled": g.settled,
         "resolved_by": resolved_by,
@@ -966,23 +966,23 @@ fn gap_to_value(g: &Gap) -> Value {
     gap
 }
 
-/// Returns a run with the side that placed it as the record spells one:
-/// `{side, i_start, width}`, a gap's runs and the retype's alike (§4).
-fn side_run_to_value(side: SideIx, run: &Run) -> Value {
-    json!({"side": side.0, "i_start": run.address_at(0).map(|a| a.to_string()), "width": run.width.to_string()})
+/// Returns an ispan with the side that placed it as the record spells one:
+/// `{side, i_start, width}`, a gap's ispans and the retype's alike (§4).
+fn side_ispan_to_value(side: SideIx, ispan: &Ispan) -> Value {
+    json!({"side": side.0, "i_start": ispan.address_at(0).map(|a| a.to_string()), "width": ispan.width.to_string()})
 }
 
-/// Returns the run and its side a `{side, i_start, width}` object spells,
+/// Returns the ispan and its side a `{side, i_start, width}` object spells,
 /// the origin by [`origin_of`]; `None` for one this build cannot read.
-fn side_run_from_value(v: &Value) -> Option<(SideIx, Run)> {
+fn side_ispan_from_value(v: &Value) -> Option<(SideIx, Ispan)> {
     let i_start = v["i_start"].as_str()?;
     let origin = origin_of(i_start)?;
     let first = last_component(&parse_address(i_start)?)?;
     let width: u64 = v["width"].as_str()?.parse().ok()?;
-    Some((side_ix(&v["side"])?, Run::new(origin, first, width)))
+    Some((side_ix(&v["side"])?, Ispan::new(origin, first, width)))
 }
 
-/// Returns the gap a JSON object spells, its runs' origins by [`origin_of`].
+/// Returns the gap a JSON object spells, its ispans' origins by [`origin_of`].
 ///
 /// A gap with no `spots` reads with none, as one written before a `moves`
 /// gap carried them does, and a gap with no `removed` reads with none, as
@@ -1015,7 +1015,7 @@ fn gap_from_value(v: &Value) -> Option<Gap> {
         Value::String(s) => Some(ResolvedBy::Answer(parse_address(s.strip_prefix("answer:")?)?)),
         _ => return None,
     };
-    let runs = v["runs"].as_array()?.iter().map(side_run_from_value).collect::<Option<Vec<_>>>()?;
+    let ispans = v["ispans"].as_array()?.iter().map(side_ispan_from_value).collect::<Option<Vec<_>>>()?;
     let anchor = |m: &Value| match m {
         Value::Null => Some(None),
         Value::String(s) => parse_address(s).map(Some),
@@ -1046,7 +1046,7 @@ fn gap_from_value(v: &Value) -> Option<Gap> {
         kind,
         after: anchor(&v["after"])?,
         before: anchor(&v["before"])?,
-        runs,
+        ispans,
         placed,
         settled: v["settled"].as_bool()?,
         resolved_by,
@@ -1648,7 +1648,7 @@ pub(super) struct NewestFirst<'r, 'a> {
     floor: Option<u64>,
     homes: Vec<HomeLinks>,
     /// Each journal read, with its image; `None` where it holds no record.
-    journals: Vec<(Address, Option<Vec<IRun>>)>,
+    journals: Vec<(Address, Option<Vec<ImageIspan>>)>,
     /// Records read and not yet taken, newest first.
     ready: VecDeque<Found>,
     /// How many links the next batch takes.
@@ -1773,7 +1773,7 @@ impl<'r, 'a> NewestFirst<'r, 'a> {
 /// As [`NewestFirst::next_found`]'s.
 fn bodies(
     reader: &Reader<'_>,
-    journals: &mut Vec<(Address, Option<Vec<IRun>>)>,
+    journals: &mut Vec<(Address, Option<Vec<ImageIspan>>)>,
     taken: Vec<Pointed>,
 ) -> Result<Vec<Found>, Refusal> {
     let mut by_journal: Vec<(Address, Vec<usize>)> = Vec::new();
@@ -1796,9 +1796,9 @@ fn bodies(
                 journals.len() - 1
             }
         };
-        let Some(runs) = &journals[at].1 else { continue };
+        let Some(ispans) = &journals[at].1 else { continue };
         let atoms: Vec<&str> = ks.iter().map(|&k| taken[k].atom.as_str()).collect();
-        for (k, value) in ks.iter().zip(atom_values(reader, &journal, runs, &atoms)?) {
+        for (k, value) in ks.iter().zip(atom_values(reader, &journal, ispans, &atoms)?) {
             bytes[*k] = value;
         }
     }
@@ -1822,7 +1822,7 @@ fn bodies(
 /// # Errors
 ///
 /// The extent's and the image's other refusals, each as itself.
-fn journal_image(reader: &Reader<'_>, journal: &Address) -> Result<Option<Vec<IRun>>, Refusal> {
+fn journal_image(reader: &Reader<'_>, journal: &Address) -> Result<Option<Vec<ImageIspan>>, Refusal> {
     let absent = |e: Refusal| match e {
         Refusal::Unreadable(_) | Refusal::NoSuchDocument(_) => Ok(None),
         e => Err(e),
@@ -1835,13 +1835,13 @@ fn journal_image(reader: &Reader<'_>, journal: &Address) -> Result<Option<Vec<IR
         return Ok(None);
     }
     match reader.image(journal, None, 1, extent) {
-        Ok(runs) => Ok(Some(runs)),
+        Ok(ispans) => Ok(Some(ispans)),
         Err(e) => absent(e),
     }
 }
 
 /// Returns the composite value at each of `atoms` in `journal`, whose image
-/// is `runs`, in their order: `None` for an atom the journal does not
+/// is `ispans`, in their order: `None` for an atom the journal does not
 /// arrange or whose value is no composite one.
 ///
 /// The values are read in one batch ([`Reader::values_by_ordinal`]), each
@@ -1856,10 +1856,10 @@ fn journal_image(reader: &Reader<'_>, journal: &Address) -> Result<Option<Vec<IR
 fn atom_values(
     reader: &Reader<'_>,
     journal: &Address,
-    runs: &[IRun],
+    ispans: &[ImageIspan],
     atoms: &[&str],
 ) -> Result<Vec<Option<Vec<u8>>>, Refusal> {
-    let ordinals: Vec<Option<u64>> = atoms.iter().map(|atom| answers::ordinal_of(runs, atom)).collect();
+    let ordinals: Vec<Option<u64>> = atoms.iter().map(|atom| answers::ordinal_of(ispans, atom)).collect();
     let spans: Vec<(u64, u64)> = ordinals.iter().flatten().map(|&ordinal| (ordinal, 1)).collect();
     match reader.values_by_ordinal(journal, &spans) {
         Ok(read) => {
@@ -1926,8 +1926,8 @@ pub enum Verdict {
     ///
     /// It is the trunk, the head, the base or a side, withheld at any read
     /// the recomputation makes, the join's `compare` included; the origin of
-    /// a run a side windows, met as a `withheld` item, or as the `withheld`
-    /// a read by identity answers, where the value rule reads the run's
+    /// an ispan a side windows, met as a `withheld` item, or as the `withheld`
+    /// a read by identity answers, where the value rule reads the ispan's
     /// values or the line rule reads it among the text that decides whether
     /// two sides' neighbouring changes meet at a line's edge, whatever the
     /// value switches — the composition's [`Refusal::LineTextWithheld`]; the
@@ -1958,7 +1958,7 @@ pub enum Verdict {
 /// its addresses match by width alone: the member's words there and the
 /// draft side's own are read at the head and compared position by position,
 /// the first that differs answering `Differs`; a draft
-/// is compared by identity, every run of M as the sides hold it, since the
+/// is compared by identity, every ispan of M as the sides hold it, since the
 /// one `set_arrangement` that landed it re-mints nothing. A draft side, and
 /// the base the board records for it, are read as of the position the
 /// record names for the side (wire.md §Reading history), so the testimony
@@ -1989,7 +1989,7 @@ pub enum Verdict {
 /// testimony; D14): the board's `withheld` at any of its reads, the join's
 /// `compare` included, answers [`Verdict::Unreadable`] naming the document
 /// the board refused, and so does a `withheld` item a value read meets —
-/// a run a side windows from a document the reader may not read, masked
+/// an ispan a side windows from a document the reader may not read, masked
 /// at its own position (wire.md §Value encodings), which the value rule
 /// reads or the line rule reads whatever the record's value switches (the
 /// composition's [`Refusal::LineTextWithheld`]) — naming the item's
@@ -2041,7 +2041,7 @@ pub enum Verdict {
 /// join the oracle disagrees with is this library's own fault, faced; a
 /// landed member with no `placed` term is faced; the landed document's
 /// reads' refusals but `withheld`, `doc_not_registered` and a reclaimed
-/// landing position, which answer [`Verdict::Unreadable`]; an `image` run
+/// landing position, which answer [`Verdict::Unreadable`]; an `image` ispan
 /// that is no content I-address. The death signal under the token at any
 /// read is [`Refusal::SessionEnded`], the verification made again on a new
 /// session.
@@ -2124,9 +2124,9 @@ pub fn verify(board: &Board, token: Option<&Token>, record: &Record) -> Result<V
     }
     // A member holds a draft side's text re-minted under the trunk, which
     // its family says, and each part as the merger's answer left it; a
-    // draft holds every run of M by identity.
+    // draft holds every ispan of M by identity.
     let by_identity = matches!(record.landed, Some(RecordLanding::Draft { .. }));
-    let answered = super::windows::applied(&readings.composed.runs, &readings.families, &record.doc, &record.answers);
+    let answered = super::windows::applied(&readings.composed.ispans, &readings.families, &record.doc, &record.answers);
     let (target, at, placed) = match landed {
         RecordLanding::Member { member, .. } => {
             let meta = match reader.metadata(member, None) {
@@ -2140,7 +2140,7 @@ pub fn verify(board: &Board, token: Option<&Token>, record: &Record) -> Result<V
             // A shot that named its stretches placed its change among the
             // head's positions: the member holds M over as many leading
             // positions as M is wide, and is read that far.
-            let leading = if meta.stretches.is_empty() { placed } else { answered.iter().map(|a| a.run.width).sum() };
+            let leading = if meta.stretches.is_empty() { placed } else { answered.iter().map(|a| a.ispan.width).sum() };
             (member.clone(), None, leading)
         }
         RecordLanding::Draft { draft, position } => {
@@ -2155,16 +2155,16 @@ pub fn verify(board: &Board, token: Option<&Token>, record: &Record) -> Result<V
         }
     };
     let image = match reader.image(&target, at, 1, placed) {
-        Ok(runs) => runs,
+        Ok(ispans) => ispans,
         Err(Refusal::Unreadable(_)) | Err(Refusal::NoSuchDocument(_)) => {
             return Ok(Verdict::Unreadable(target))
         }
         Err(e) => return at_record(e, at.map(|p| (&target, p))),
     };
-    let actual = reads::runs_of(&image)?;
-    let expected: Vec<(Run, reads::Family)> = answered
+    let actual = reads::ispans_of(&image)?;
+    let expected: Vec<(Ispan, reads::Family)> = answered
         .iter()
-        .map(|a| (a.run.clone(), if by_identity { reads::Family::Own } else { a.family }))
+        .map(|a| (a.ispan.clone(), if by_identity { reads::Family::Own } else { a.family }))
         .collect();
     if let Some(at) = reads::first_difference(&expected, &actual, &record.doc) {
         return Ok(Verdict::Differs { at });

@@ -62,7 +62,7 @@ fn an_attested_handle_fills_the_slot_of_its_own_transaction_alone() {
         draft: Some(doc1()),
         also: vec![],
         keep_base: false,
-        runs: vec![shot_run(&doc1(), &ca(1), 1), shot_run(&doc1(), &ca(3), 1)],
+        ispans: vec![shot_ispan(&doc1(), &ca(1), 1), shot_ispan(&doc1(), &ca(3), 1)],
         stretches: Vec::new(),
     };
     let readable = readable_by(PrincipalId(1));
@@ -118,7 +118,7 @@ fn an_attested_handle_fills_the_slot_of_its_own_transaction_alone() {
         draft: Some(doc1()),
         also: vec![],
         keep_base: false,
-        runs: vec![shot_run(&doc1(), &ca(1), 1), shot_run(&doc1(), &ca(3), 1)],
+        ispans: vec![shot_ispan(&doc1(), &ca(1), 1), shot_ispan(&doc1(), &ca(3), 1)],
         stretches: Vec::new(),
     };
     vs.publish(P1, &pdoc(), &shot, &readable_by(PrincipalId(1))).unwrap();

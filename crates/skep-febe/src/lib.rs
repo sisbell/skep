@@ -213,7 +213,7 @@ pub use codec::{Codec, ParseError};
 pub use lower::{lower_txn, Lower};
 pub use operation::{consult_read, OperationSurface, ReadPredicate};
 pub use reject::{Disposition, FaultSite, RejectCode, Rejection};
-pub use request::{ISpan, ISpanFault, Op, OpKind, ReqId, Request, SuccessorSpec, MAX_REQ_ID_BYTES};
+pub use request::{AskedIspan, AskedIspanFault, Op, OpKind, ReqId, Request, SuccessorSpec, MAX_REQ_ID_BYTES};
 pub use response::{
     BirthVersion, EditionClaim, IItem, MintTime, Response, TimeSource, UniversalGrant,
 };
@@ -247,11 +247,11 @@ pub use skep_address::{
     T4Error, Tumbler,
 };
 // M5, the publish shot's three request values included: `Op::Publish` is
-// unbuildable without them, and `Run::new`/`RunError` is the one constructor
-// of the runs a shot carries. `Deposit` is the two-state deposit declaration
+// unbuildable without them, and `Ispan::new`/`IspanError` is the one constructor
+// of the ispans a shot carries. `Deposit` is the two-state deposit declaration
 // `Op::Insert` carries, so an insert is unbuildable without it.
 pub use skep_arrangement::{
-    Base, Change, Deposit, Edit, Marker, Placed, Run, RunError, SetMerge, Shot, ShotRun, ShotTerms, VPos,
+    Base, Change, Deposit, Edit, Marker, Placed, Ispan, IspanError, SetMerge, Shot, ShotIspan, ShotTerms, VPos,
     VSpec,
 };
 pub use skep_content::Val; // M4

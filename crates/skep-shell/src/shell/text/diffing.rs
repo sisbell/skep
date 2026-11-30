@@ -28,7 +28,7 @@
 //! I-addresses where it arranged its own, and homes a correspondence record
 //! for each pair in the draft — so once the draft's last image is read,
 //! *both* images are mapped through the records the publications left,
-//! read once over the two at every origin among their runs, each in its
+//! read once over the two at every origin among their ispans, each in its
 //! owner's own account (`skep_client::history::records`, and
 //! `mapped_image`, the restore's mapping), and the pairs are those of the
 //! mapped images, on every path, `stat` too: words a publication re-minted
@@ -51,7 +51,7 @@
 //! room a position takes (`frames::I_ITEM_ROOM`). A read by identity
 //! refuses whole where one span lies in a document the session may not
 //! read: every gone span of that origin is then told as one withheld value
-//! of its width, as a text read tells a withheld run, and the read is made
+//! of its width, as a text read tells a withheld ispan, and the read is made
 //! again without them, once for each such origin. A position the board
 //! holds no value at is `unread`, never text (SP-14).
 //!
@@ -77,9 +77,9 @@
 //! **The cost** (SP-23). Three images and one read of the draft's text, as
 //! every text call makes, each made again where the draft moved; the
 //! records' read, one four-set read per distinct origin among the two
-//! images' runs for each `MAX_WIRE_LIST` spans of it and one `read_link` per
+//! images' ispans for each `MAX_WIRE_LIST` spans of it and one `read_link` per
 //! hit homed in a document of that origin's own account, and the mapping, a
-//! walk of each run against the records; one read by identity for each part
+//! walk of each ispan against the records; one read by identity for each part
 //! of the gone spans; and the plan's own cost over the two texts' lines. The
 //! call holds the draft's text and the text before, each within
 //! [`MAX_DRAFT_POSITIONS`].
@@ -148,7 +148,7 @@ impl<'a> Asked<'a> {
 
 /// Reads the whole image of `of`, and the position it was read at.
 ///
-/// The image is read in pages where `of` holds more runs than one answer
+/// The image is read in pages where `of` holds more ispans than one answer
 /// carries, each page a call of the `op` row, as one state
 /// (`paged_image`): a draft written between two pages is read again from
 /// its first, and past the restart bound every page is read as of the last

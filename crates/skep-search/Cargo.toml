@@ -10,7 +10,7 @@ readme = "README.md"
 
 [dependencies]
 # M1 — the address vocabulary: the bare document address every `UnitKey`
-# is, the member a unit was read at, a withheld run's origin — parsed to the
+# is, the member a unit was read at, a withheld ispan's origin — parsed to the
 # vocabulary's own types and never kept as strings (`search.md` §1.3).
 skep-address = { path = "../skep-address" }
 # UAX #29 word boundaries over each text item (`search.md` §2.3; sx-D1): the

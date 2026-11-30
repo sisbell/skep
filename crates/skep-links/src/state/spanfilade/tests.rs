@@ -19,6 +19,12 @@ fn home() -> Home {
     Arc::new(tumbler([1u32, 0, 1, 0, 1].map(Nat::from)))
 }
 
+/// Files the whole span `span` as the `at`-th span of `link`'s slot, homed
+/// at `home`, as the hint fold files a deposit's.
+fn file(index: &mut SlotIndex, home: &Home, link: &Arc<Tumbler>, at: usize, span: &Span) {
+    index.file(home, link, at, SpanView::from(span), &mut Vec::new());
+}
+
 /// Returns the walk a query of the one span `query` opens over `index`,
 /// through the directory alone: every directory range the span opens,
 /// merged as a read merges them.
@@ -93,7 +99,7 @@ fn a_sibling_run_is_found_at_exactly_the_points_it_contains() {
                 let run = Span::from_endpoints(on_axis(&[&first]), &on_axis(&[&end]))
                     .expect("x < y at one length");
                 let mut index = SlotIndex::default();
-                index.file(&home(), &link, 0, &run);
+                file(&mut index, &home(), &link, 0, &run);
                 for (point, at, beneath) in &probes {
                     let inside = first <= *point && *point < end;
                     assert_eq!(found(&index, at), inside, "[{first}, {end}) at {point}");
@@ -122,10 +128,10 @@ fn the_directory_names_a_home_once_however_many_ranges_reach_it() {
     let link = Arc::new(tumbler([Nat::from(9u32)]));
     let mut index = SlotIndex::default();
     let unit = |c: u32| subtree_of(&on_axis(&[&Nat::from(c)]));
-    index.file(&h1, &link, 0, &unit(3));
-    index.file(&h1, &link, 1, &unit(200));
-    index.file(&h1, &link, 2, &subtree_of(&on_axis(&[&Nat::from(5u32), &Nat::from(1u32)])));
-    index.file(&h2, &link, 0, &unit(70));
+    file(&mut index, &h1, &link, 0, &unit(3));
+    file(&mut index, &h1, &link, 1, &unit(200));
+    file(&mut index, &h1, &link, 2, &subtree_of(&on_axis(&[&Nat::from(5u32), &Nat::from(1u32)])));
+    file(&mut index, &h2, &link, 0, &unit(70));
     let whole = Span::from_endpoints(on_axis(&[&Nat::from(0u32)]), &on_axis(&[&Nat::from(300u32)]))
         .expect("a run");
     assert_eq!(
@@ -149,7 +155,7 @@ fn the_directory_names_a_home_once_however_many_ranges_reach_it() {
         subtree_of(&tumbler([1u32, 0, 2, c].map(Nat::from)))
     };
     let mut links = SlotIndex::default();
-    links.file(&h2, &link, 0, &on_link_axis(70));
+    file(&mut links, &h2, &link, 0, &on_link_axis(70));
     assert_eq!(candidates(&links, &on_link_axis(70)), vec![lift_home(&h2)]);
     assert!(candidates(&links, &on_link_axis(71)).is_empty());
 }
@@ -171,7 +177,7 @@ fn the_walk_names_each_span_at_the_parts_whose_ranges_reached_its_home() {
     // no node does — a width-1 run is filed at level 0, which the probe set
     // skips on the query start's own axis.
     let mut index = SlotIndex::default();
-    index.file(&home(), &link, 0, &unit(70));
+    file(&mut index, &home(), &link, 0, &unit(70));
     assert_eq!(parts(&index, &unit(71)), [Parts::STARTING]);
     assert!(!found(&index, &unit(71)), "named by the block, missed by the stab");
     // A run from 1 to 70, filed at level 7: its node names the home for 69,
@@ -179,7 +185,7 @@ fn the_walk_names_each_span_at_the_parts_whose_ranges_reached_its_home() {
     let run = Span::from_endpoints(on_axis(&[&Nat::from(1u32)]), &on_axis(&[&Nat::from(70u32)]))
         .expect("1 < 70 at one length");
     let mut index = SlotIndex::default();
-    index.file(&home(), &link, 0, &run);
+    file(&mut index, &home(), &link, 0, &run);
     assert_eq!(parts(&index, &unit(69)), [Parts::CONTAINING]);
     assert!(found(&index, &unit(69)), "the containing half finds it");
     let mut hits = 0;
@@ -187,7 +193,7 @@ fn the_walk_names_each_span_at_the_parts_whose_ranges_reached_its_home() {
     assert_eq!(hits, 0, "the starting half alone runs no containing probe");
     // Beside it a run at 69, in 69's own block: the home is named by both
     // ranges, at both halves.
-    index.file(&home(), &link, 1, &unit(69));
+    file(&mut index, &home(), &link, 1, &unit(69));
     assert_eq!(
         parts(&index, &unit(69)),
         [Parts::STARTING.with(Parts::CONTAINING)]
@@ -198,7 +204,7 @@ fn the_walk_names_each_span_at_the_parts_whose_ranges_reached_its_home() {
     let residue = Span::new(tumbler([1, 0, 1, 5].map(n)), tumbler([0, 0, 1, 3].map(n)))
         .expect("T12 admits it");
     let mut index = SlotIndex::default();
-    index.file(&home(), &link, 0, &residue);
+    file(&mut index, &home(), &link, 0, &residue);
     let at_start = subtree_of(&tumbler([1, 0, 1, 5].map(n)));
     assert_eq!(parts(&index, &at_start), [Parts::RESIDUE]);
     assert!(found(&index, &at_start), "the residue test finds it");
@@ -206,7 +212,7 @@ fn the_walk_names_each_span_at_the_parts_whose_ranges_reached_its_home() {
     // range names the home for the whole query and the block names it for
     // the span, so the span is asked at both, and the starting half finds
     // the run the residue test misses.
-    index.file(&home(), &link, 1, &unit(3));
+    file(&mut index, &home(), &link, 1, &unit(3));
     assert_eq!(
         parts(&index, &unit(3)),
         [Parts::RESIDUE.with(Parts::STARTING)]
@@ -217,16 +223,18 @@ fn the_walk_names_each_span_at_the_parts_whose_ranges_reached_its_home() {
 #[test]
 fn the_spans_the_write_paths_store_are_sibling_runs() {
     // `enc`'s unit-depth spans at every depth, a one-component one
-    // included, and an extent M5's `Run::iextent` builds.
+    // included, and an extent M5's `Ispan::iextent` builds.
     for comps in [&[1u32][..], &[1, 0, 1], &[1, 0, 1, 0, 1, 0, 2, 7]] {
         let t = tumbler(comps.iter().map(|&c| Nat::from(c)));
-        assert!(SiblingRun::of(&subtree_of(&t)).is_some(), "{t}");
+        assert!(sibling_run(&subtree_of(&t), &mut Vec::new()).is_some(), "{t}");
     }
     let extent =
         Span::from_endpoints(on_axis(&[&Nat::from(3u32)]), &on_axis(&[&Nat::from(9u32)]))
             .expect("an extent");
-    let run = SiblingRun::of(&extent).expect("an extent is a sibling run");
-    assert_eq!((run.first, run.end), (Nat::from(3u32), Nat::from(9u32)));
+    let mut axis = Vec::new();
+    let run = sibling_run(&extent, &mut axis).expect("an extent is a sibling run");
+    assert_eq!(run, (Nat::from(3u32), Nat::from(9u32)));
+    assert_eq!(axis, [1u32, 0, 1].map(Nat::from), "its axis is its start less its last component");
 }
 
 #[test]
@@ -240,11 +248,11 @@ fn a_span_that_is_no_sibling_run_is_tested_whole() {
         .expect("T12 admits it");
     let skew =
         Span::new(tumbler([5, 3].map(n)), tumbler([0, 2, 7].map(n))).expect("T12 admits it");
-    assert!(SiblingRun::of(&span).is_none());
-    assert!(SiblingRun::of(&skew).is_none());
+    assert!(sibling_run(&span, &mut Vec::new()).is_none());
+    assert!(sibling_run(&skew, &mut Vec::new()).is_none());
     let link = Arc::new(tumbler([n(9)]));
     let mut index = SlotIndex::default();
-    index.file(&home(), &link, 0, &span);
+    file(&mut index, &home(), &link, 0, &span);
     let at = |comps: &[u32]| {
         let probe = subtree_of(&tumbler(comps.iter().map(|&c| n(c))));
         assert_eq!(candidates(&index, &probe), vec![lift_home(&home())]);

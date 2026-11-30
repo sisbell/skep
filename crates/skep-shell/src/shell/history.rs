@@ -9,42 +9,42 @@
 //! **The read.** `history.past(session, {draft, at})` makes the reads alone
 //! (`skep_client::history::past`): the draft's state as of the position
 //! `at`, and at the head the correspondence records of every draft the
-//! state holds words of, each read in its owner's account, the state's runs
+//! state holds words of, each read in its owner's account, the state's ispans
 //! mapped through them so words published since — the person's, or those
 //! of another account's draft the state holds — come back as the published
 //! words they became. It is the page's read while the person rests on a
 //! past state, before "make this state current": what the state brings
 //! back, and the links the change would orphan, which the page reads over
-//! the runs the write would send (B3-S7's orphan line). It sends no write,
+//! the ispans the write would send (B3-S7's orphan line). It sends no write,
 //! so it asks no write door (SP-31 binds the rows that write), and it asks
 //! nothing of the session's account: a bare session reads it, a second
 //! window reads it, a hold standing at the board stops none of its reads,
 //! and nothing of the hold, the panels or the compositions is touched. Its
 //! answer is `{draft, at, as_of, state, sent, written, covered, marker}`:
-//! `state` the runs as read at `at` and `sent` the same positions mapped,
-//! both the core's runs, for drawing; `written` the mapped runs as a
-//! restore made now would send them (**The runs**); `covered` the positions
+//! `state` the ispans as read at `at` and `sent` the same positions mapped,
+//! both the core's ispans, for drawing; `written` the mapped ispans as a
+//! restore made now would send them (**The ispans**); `covered` the positions
 //! a record covers; `marker` as the restore answers it; and `as_of` the
 //! position the reads were made at, which is no typed state (**The typed
 //! state is the page's**). The restore reads again for itself, so nothing
 //! this answer carries reaches its write.
 //!
-//! **The runs.** A word's identity is its I-address on the chain that
+//! **The ispans.** A word's identity is its I-address on the chain that
 //! minted it, and a declared deposit naming a member of a published chain
 //! mints under that member's chain (wire.md §The publish shot and
 //! head-float, the deposit cell; PUB-2.65): `D.v.0.1.k` and the trunk's
-//! `D.0.1.k` are two words. The core's runs name each origin as the trunk,
+//! `D.0.1.k` are two words. The core's ispans name each origin as the trunk,
 //! a member's version component stripped (`skep_client::merge::origin_of`),
 //! so in `state` and `sent` a member's own word stands as the trunk's
-//! position of the same ordinal: runs to draw by, and no identity there.
+//! position of the same ordinal: ispans to draw by, and no identity there.
 //! `written` is the image the restore's one write sets (`Past::written`),
-//! each run's `origin` as the write's one speller spells it
-//! (`skep_client::history::written_runs`) — the document that minted the
-//! run, a member's version component kept — with its first ordinal on that
+//! each ispan's `origin` as the write's one speller spells it
+//! (`skep_client::history::written_ispans`) — the document that minted the
+//! ispan, a member's version component kept — with its first ordinal on that
 //! document's chain and its width. It alone of the three names every word
 //! by its identity, so the orphan line takes the links a restore keeps from
 //! it (skep #1122). The three cover the same positions in the same order,
-//! and not run for run: the core's runs join a member's run to a run of its
+//! and not ispan for ispan: the core's ispans join a member's ispan to an ispan of its
 //! trunk's that its ordinals follow, which `written` keeps apart.
 //!
 //! **The restore.** `history.restore(session, {draft, at, as_of})` makes
@@ -52,8 +52,8 @@
 //! arrangement by ONE `set_arrangement` naming no base and no merge
 //! (`skep_client::history::restore`): the draft's recorded base and its
 //! merge marker stand as they are. The reads and the mapping are the
-//! library's, never the page's, so no page sends as draft-native words a
-//! run a record names, which the board refuses `already_published`.
+//! library's, never the page's, so no page sends as draft-native words an
+//! ispan a record names, which the board refuses `already_published`.
 //!
 //! **The typed state is the page's.** The write is typed against `as_of`,
 //! the page's own state of the draft — the `as_of` its burst frames on the
@@ -63,7 +63,7 @@
 //! finds, under which a change the page never showed would be written
 //! over, nor the shell's own last acknowledgment on the draft
 //! (`Holds::last_arranged`), which knows nothing of a change the page has
-//! read since, of the library's writes, or of the shell's earlier runs. A
+//! read since, of the library's writes, or of the shell's earlier ispans. A
 //! draft whose arrangement changed past the page's state is refused
 //! `arrangement_moved`, the board's verdict — `site.as_of` the page's
 //! state, `site.current` the draft's — nothing changed; the page reads the
@@ -109,7 +109,7 @@
 //! **The refusals** of both rows cross as the merge family's
 //! (`Shell::merge_refusal`): at the reads, `not_owner` with `published` for
 //! a published document, `no_such_document`, `unreadable`, `over_cap` where
-//! the mapped state is in more runs than one write may name, `merge_refused`
+//! the mapped state is in more ispans than one write may name, `merge_refused`
 //! with `not_past` where `at` is at or past the draft's position, or with
 //! `history_reclaimed`, `not_a_position` or `history_busy`; at the
 //! restore's write, `not_owner` for another
@@ -124,7 +124,7 @@ use serde_json::{json, Value};
 use skep_client::board::{Image, MergeMarker};
 use skep_client::halt::Halt;
 use skep_client::history;
-use skep_client::merge::Run;
+use skep_client::merge::Ispan;
 
 use super::publication::address_arg;
 use super::{Shell, Write};
@@ -148,7 +148,7 @@ impl Shell {
     /// 2. `malformed_args` naming `session`, then `session_died` or
     ///    `session_ended` ([`Shell::session`]);
     /// 3. the reads', as [`Shell::history_restore`]'s step 4 names them;
-    /// 4. the reads made, a halt's face where a run the restore would send
+    /// 4. the reads made, a halt's face where an ispan the restore would send
     ///    is no content I-address, the board's fault (`written_json`);
     /// 5. `session_died` where a read met the death signal, and
     ///    `unreachable` where a dial failed.
@@ -162,8 +162,8 @@ impl Shell {
             "draft": past.draft.to_string(),
             "at": past.at,
             "as_of": past.as_of,
-            "state": runs_json(&past.state),
-            "sent": runs_json(&past.sent),
+            "state": ispans_json(&past.state),
+            "sent": ispans_json(&past.sent),
             "written": written,
             "covered": past.covered(),
             "marker": past.marker.as_ref().map(marker_json),
@@ -254,34 +254,34 @@ fn way_back(read_at: u64, typed: u64, position: u64) -> u64 {
     }
 }
 
-/// Returns the core's runs as the page reads them (`shapes`' `Run`).
+/// Returns the core's ispans as the page reads them (`shapes`' `Ispan`).
 ///
 /// They are `state` and `sent`, in their V order. Each `origin` is the
-/// trunk the run's words were minted under, so a member's own words stand
+/// trunk the ispan's words were minted under, so a member's own words stand
 /// as the trunk's positions of the same ordinals (the module doc, **The
-/// runs**).
-fn runs_json(runs: &[Run]) -> Value {
-    runs.iter().map(|run| json!({"origin": run.origin.to_string(), "i_start": run.i_start, "width": run.width})).collect()
+/// ispans**).
+fn ispans_json(ispans: &[Ispan]) -> Value {
+    ispans.iter().map(|ispan| json!({"origin": ispan.origin.to_string(), "i_start": ispan.i_start, "width": ispan.width})).collect()
 }
 
-/// Returns the runs a restore sends as the page reads them (`shapes`' `Run`).
+/// Returns the ispans a restore sends as the page reads them (`shapes`' `Ispan`).
 ///
-/// They are `written`'s runs in V order (the module doc, **The runs**).
+/// They are `written`'s ispans in V order (the module doc, **The ispans**).
 /// Each `origin` is the one the write names, taken from the write's own
-/// spelling of the run (`history::written_runs`) — the document that minted
+/// spelling of the ispan (`history::written_ispans`) — the document that minted
 /// it, a member's version component kept (PUB-2.65) — so the answer and the
-/// write name one address by one speller. `i_start` is the run's first
+/// write name one address by one speller. `i_start` is the ispan's first
 /// ordinal on that document's chain and `width` its positions, numbers as
-/// `Run` declares them: the write's own `i_start` is the whole I-address
+/// `Ispan` declares them: the write's own `i_start` is the whole I-address
 /// and its `width` a decimal string.
 ///
 /// # Errors
 ///
-/// A run that is no content I-address, the board's fault, faced: the fault
-/// the restore's write meets over the same image (`history::written_runs`).
+/// An ispan that is no content I-address, the board's fault, faced: the fault
+/// the restore's write meets over the same image (`history::written_ispans`).
 fn written_json(written: &Image) -> Result<Value, Halt> {
-    let spelled = history::written_runs(written)?;
-    Ok(written.runs().iter().zip(&spelled).map(|(run, wire)| json!({"origin": wire["origin"], "i_start": run.first, "width": run.width})).collect())
+    let spelled = history::written_ispans(written)?;
+    Ok(written.ispans().iter().zip(&spelled).map(|(ispan, wire)| json!({"origin": wire["origin"], "i_start": ispan.first, "width": ispan.width})).collect())
 }
 
 /// Returns a merge marker as the page reads it (`shapes`' `MergeMarker`).
@@ -297,26 +297,26 @@ mod tests {
 
     use super::*;
 
-    /// Returns the image of `runs`, in V order.
+    /// Returns the image of `ispans`, in V order.
     ///
-    /// Each is an `image` answer's run: its first I-address and its width.
-    fn image_of(runs: &[(&str, u64)]) -> Image {
-        let runs: Vec<Value> = runs.iter().map(|(i_start, width)| json!({"i_start": i_start, "width": width.to_string()})).collect();
-        whole_image(&json!({"resp": "runs", "runs": runs})).expect("an image")
+    /// Each is an `image` answer's ispan: its first I-address and its width.
+    fn image_of(ispans: &[(&str, u64)]) -> Image {
+        let ispans: Vec<Value> = ispans.iter().map(|(i_start, width)| json!({"i_start": i_start, "width": width.to_string()})).collect();
+        whole_image(&json!({"resp": "ispans", "ispans": ispans})).expect("an image")
     }
 
-    /// Checks that the written runs name each run's own document.
+    /// Checks that the written ispans name each ispan's own document.
     ///
-    /// A trunk's run, a member's run whose ordinals follow it, a daughter's
-    /// run and a draft's are answered in V order, each declared: `origin` the
-    /// document that minted the run, its version components kept, `i_start`
-    /// the run's first ordinal on that document's chain and `width` its
-    /// positions, as numbers — four runs, the member's apart from the
+    /// A trunk's ispan, a member's ispan whose ordinals follow it, a daughter's
+    /// ispan and a draft's are answered in V order, each declared: `origin` the
+    /// document that minted the ispan, its version components kept, `i_start`
+    /// the ispan's first ordinal on that document's chain and `width` its
+    /// positions, as numbers — four ispans, the member's apart from the
     /// trunk's (the mutants that strip an origin to its trunk, join the
-    /// member's run to the trunk's as the core's runs do, answer a run's
+    /// member's ispan to the trunk's as the core's ispans do, answer an ispan's
     /// V-ordinal as its `i_start`, or answer the write's own strings).
     #[test]
-    fn the_written_runs_name_each_runs_own_document_and_its_ordinal_there() {
+    fn the_written_ispans_name_each_ispans_own_document_and_its_ordinal_there() {
         let image = image_of(&[("1.0.1.0.64.0.1.5", 3), ("1.0.1.0.64.1.0.1.8", 4), ("1.0.1.0.64.1.1.0.1.2", 1), ("1.0.1.0.67.0.1.1", 2)]);
         let written = written_json(&image).unwrap_or_else(|halt| panic!("{halt:?}"));
         assert_eq!(
@@ -328,23 +328,23 @@ mod tests {
                 {"origin": "1.0.1.0.67", "i_start": 1, "width": 2},
             ])
         );
-        for run in written.as_array().expect("the runs") {
-            crate::shapes::assert_declared("Run", run);
+        for ispan in written.as_array().expect("the ispans") {
+            crate::shapes::assert_declared("Ispan", ispan);
         }
     }
 
-    /// Checks that a run the write could not send is faced.
+    /// Checks that an ispan the write could not send is faced.
     ///
-    /// An image holding a run in the link subspace, which is no content
-    /// I-address, is the board's fault: the face names the run, as the
-    /// restore's write over the same image would, and no run is answered
-    /// (the mutant that answers the runs it could spell hands the page a
+    /// An image holding an ispan in the link subspace, which is no content
+    /// I-address, is the board's fault: the face names the ispan, as the
+    /// restore's write over the same image would, and no ispan is answered
+    /// (the mutant that answers the ispans it could spell hands the page a
     /// state the restore refuses to write).
     #[test]
-    fn a_run_that_is_no_content_i_address_is_faced_and_no_run_answered() {
+    fn an_ispan_that_is_no_content_i_address_is_faced_and_no_ispan_answered() {
         let image = image_of(&[("1.0.1.0.64.0.1.1", 3), ("1.0.1.0.64.0.2.1", 1)]);
         let halt = written_json(&image).unwrap_err();
         let Halt::Halt(face) = &halt else { panic!("a halt's face: {halt:?}") };
-        assert!(face.cause.contains("1.0.1.0.64.0.2.1"), "the face names the run: {face:?}");
+        assert!(face.cause.contains("1.0.1.0.64.0.2.1"), "the face names the ispan: {face:?}");
     }
 }

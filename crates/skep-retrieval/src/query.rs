@@ -9,7 +9,7 @@
 //! Layout: this file is the handle — [`Query`] over one borrowed
 //! [`Snapshot`], and [`RetrievalWorld`], the bound every observation reads
 //! under — and the two projections more than one operation asks:
-//! [`run_origin`] (RETRIEVEV's masked form, the line read's, SHOWORIGIN) and
+//! [`ispan_origin`] (RETRIEVEV's masked form, the line read's, SHOWORIGIN) and
 //! [`sorted_addr_set`] (SHOWORIGIN, SHOWDELETIONS). Each operation is a
 //! child module holding its own `impl` block and the helpers no other
 //! operation uses — save the two that open M4, which share one module and
@@ -20,7 +20,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use skep_address::{document_of, Address};
-use skep_arrangement::{HasM5, Run};
+use skep_arrangement::{HasM5, Ispan};
 use skep_kernel::{Seq, Snapshot, WorldState};
 use skep_namespace::HasM3;
 
@@ -109,14 +109,14 @@ impl<W: RetrievalWorld> Clone for Query<'_, W> {
 }
 impl<W: RetrievalWorld> Copy for Query<'_, W> {}
 
-/// The ORIGIN of a run — the document that allocated its I-start, which by
+/// The ORIGIN of an ispan — the document that allocated its I-start, which by
 /// block uniformity (ASN-0077 O2) is the origin of every position in it, so
-/// one projection answers for the whole run. Asked of M1's `document_of`; the
+/// one projection answers for the whole ispan. Asked of M1's `document_of`; the
 /// `expect` is the one place M6 states that an element-level I-address has a
-/// Document prefix. A link run's origin is its home document (CL-OWN), with
+/// Document prefix. A link ispan's origin is its home document (CL-OWN), with
 /// no special case.
-fn run_origin(run: &Run) -> Address {
-    document_of(run.i_start()).expect("an element-level I-address has a Document prefix")
+fn ispan_origin(ispan: &Ispan) -> Address {
+    document_of(ispan.i_start()).expect("an element-level I-address has a Document prefix")
 }
 
 /// A stream of addresses as the deduplicated, T1-SORTED set it denotes. Both
@@ -142,7 +142,7 @@ fn run_origin(run: &Run) -> Address {
 ///
 /// BUILT AS THE STREAM ARRIVES. SHOWDELETIONS hands this the address at every
 /// content position of a document, so an address placed at `N` positions
-/// arrives `N` times; and a document's extent is virtual — M5 caps the runs a
+/// arrives `N` times; and a document's extent is virtual — M5 caps the ispans a
 /// placing request stores and no position count — so the stream can be `N·W`
 /// items for a set of `W`. Each item is inserted as it arrives and a
 /// duplicate is dropped on arrival, so what is held live is the set and the

@@ -9,7 +9,7 @@
 //! `resolve(drop)` that kept its line (skep #866) and of
 //! `set_node_state(Running)`, because `Cmd::Tick` is
 //! driven by committed writes and a poisoned, halted, stopped or
-//! unreachable board commits nothing. Each probe first runs the store's
+//! unreachable board commits nothing. Each probe first ispans the store's
 //! retry (`Holds::retry_store`, §3c.1, §3c.3; skep #813, #821, #857, #859,
 //! #873): the board's locks this shell does not hold are tried again, each
 //! principal's queue is brought to the store as it stands — its file read
@@ -63,7 +63,7 @@
 //! words. The probe runs while the board is silent or a request pends its
 //! verdict, a line standing or none. A shift whose live read the board gives
 //! no answer to is not tried: its verdict is kept
-//! (`PrincipalHold::shift_owed`), and the line's next send runs the shift
+//! (`PrincipalHold::shift_owed`), and the line's next send ispans the shift
 //! from it, no stale frame dialed first; a moved face whose hands' read goes
 //! unanswered, or is answered with no page, is said with them not read
 //! (`Hand::UNREAD`), and the walk reads them again, a step, as it meets the
@@ -99,7 +99,7 @@
 //! no landing of it found, or none confirmed, send from the head, or, the
 //! head's first failed send standing [`HAND_OVER_DEADLINE`] of the board's
 //! answering past, whatever the failure, hand it to the person as a refused
-//! run (`answers_lost`), naming the last failure and the wall time since it,
+//! burst (`answers_lost`), naming the last failure and the wall time since it,
 //! dialed never again until the person sends it; (ii)
 //! the in-flight burst landed, the head `done kept` and its
 //! position the document's base, as an ack's is (§3c.2). An insert's landing
@@ -132,7 +132,7 @@
 //! change). Such a line is *shifted* where it can be, by identity
 //! (skep #442, #751), in [`Holds::shift_and_send`] — the one function the first
 //! dial takes too: the page's anchors — the I-addresses on either side of the
-//! span the burst edits and, for a delete or a rearrange, the I-runs of the
+//! span the burst edits and, for a delete or a rearrange, the ispans of the
 //! units the span holds, kept with the line — are found in the document's
 //! current image by one live read, and where each anchor stands at one place
 //! with the span's own units between them, every position the burst names moves
@@ -156,7 +156,7 @@
 //! reclaimed — leaves the span's own units between its anchors in another
 //! order, so its resend, refused by the board, is held moved and never applied
 //! twice. The read judges no move, and no line is shifted before it: the shift
-//! lives in the send, which runs for a line the read let go alone. The lines
+//! lives in the send, which ispans for a line the read let go alone. The lines
 //! of the documents the reads let go go out in `k` order across the
 //! documents (§3c.5's order, "which keeps each document's order"), each
 //! document read as the walk reaches it, so a `copy` held between two bursts
@@ -165,7 +165,7 @@
 //! out through the hold's one reader of a write's answer, as a first dial does,
 //! every failed send of it noted on its clock and its "sent again" said once
 //! per change of the failure; one the board refuses under a code the table
-//! holds nowhere is handed to the person at once, a refused run under the
+//! holds nowhere is handed to the person at once, a refused burst under the
 //! board's token, since it cannot resolve (§3c.4). Each line the walk keeps,
 //! at its ack or found landed by the read, is named on its document's `held`
 //! event — its ordinal, its frame's `id`, the position the board took it at,
@@ -178,7 +178,7 @@
 //! kept whose words a later line's anchors name places them there
 //! (skep #969). An address read that decides nothing decides nothing of
 //! such a line either, and keeps any other line with no address; one that
-//! names no single run of the words keeps the line with the naming lines'
+//! names no single ispan of the words keeps the line with the naming lines'
 //! anchors dropped.
 //! A resend marks its line as one that may have landed before it dials, synced,
 //! and the line stays so through every resend short of its ack and through a
@@ -228,7 +228,7 @@ use super::{
     awaits_act, cause, line_state, millis, minted_by, unanswered, AttestedWhereOwed, BoardHold, BoardSlot, CutSend, Dialed, Hand, HandsFace, HandsRead, HeldState, Holds, Judged, KeptAt,
     KeptShift, LandedLine, LineOut, MovedFace, Tested, Turn, Verdict, Written, HAND_OVER_DEADLINE, TURN_STEPS,
 };
-use crate::held::{i_address, Anchor, Anchors, HeldLine, Reason, SpanRun};
+use crate::held::{i_address, Anchor, Anchors, HeldLine, Reason, SpanIspan};
 use crate::refusal::{Name, Refusal};
 use crate::sessions::{board_head, SessionEntry};
 use crate::wire::{delivered_values, natural, values_of};
@@ -238,10 +238,10 @@ use crate::wire::{delivered_values, natural, values_of};
 ///
 /// The board clips an `image` region to the arrangement (M5's resolution
 /// clips silently, and a natural rides the wire unbounded), so one read over
-/// this window answers the document's whole content image — its runs in
-/// V-order, a run the document places twice answered at each place
+/// this window answers the document's whole content image — its ispans in
+/// V-order, an ispan the document places twice answered at each place
 /// ([`Image`]) — whatever its extent, and the anchors are found wherever
-/// they now stand; a document past the board's run budget is answered a
+/// they now stand; a document past the board's ispan budget is answered a
 /// page at a time, and the read follows the pages to the last
 /// ([`read_image`]).
 const IMAGE_WINDOW: u64 = u64::MAX;
@@ -262,7 +262,7 @@ pub(super) enum Unshiftable {
     PastTheDeadline { elapsed_ms: u64 },
     /// The image read answered no image.
     ///
-    /// It was refused, an answer no read takes, or runs that are no
+    /// It was refused, an answer no read takes, or ispans that are no
     /// I-extents.
     ///
     /// A read the board gave no answer to is none of these: the shift is not
@@ -468,8 +468,8 @@ impl EditedSpan {
     }
 }
 
-/// A list of I-runs: each its I-prefix, its first position and its width.
-type RunList<'a> = Vec<(&'a str, u64, u64)>;
+/// A list of ispans: each its I-prefix, its first position and its width.
+type IspanList<'a> = Vec<(&'a str, u64, u64)>;
 
 /// Returns a content V-position's ordinal: `{subspace: 1, ordinal}`.
 ///
@@ -480,47 +480,47 @@ fn ordinal(position: &Value) -> Option<u64> {
 
 /// A document's content image as the shift reads it.
 ///
-/// It is the runs one `image` read answered, in V-order from the first
-/// position: the board's run decomposition (M5's runs tile the content prefix
-/// contiguously), a run the document places twice answered at each place, so
+/// It is the ispans one `image` read answered, in V-order from the first
+/// position: the board's ispan decomposition (M5's ispans tile the content prefix
+/// contiguously), an ispan the document places twice answered at each place, so
 /// every position stands here where the document arranges it. Made by
-/// [`Image::of`] alone, which admits each run only where its every position
-/// is within a `u64`, and the runs only where their positions end within one
+/// [`Image::of`] alone, which admits each ispan only where its every position
+/// is within a `u64`, and the ispans only where their positions end within one
 /// at `past_end`, so no sum the shift makes over them passes a `u64`.
 #[derive(Debug)]
 struct Image<'a> {
-    /// The runs, each its I-prefix, its first position and its width.
-    runs: RunList<'a>,
-    /// The V-position past the last run's: the image's extent plus one.
+    /// The ispans, each its I-prefix, its first position and its width.
+    ispans: IspanList<'a>,
+    /// The V-position past the last ispan's: the image's extent plus one.
     past_end: u64,
 }
 
 impl<'a> Image<'a> {
     /// Returns the image an `image` read answered.
     ///
-    /// An answer naming no runs, a run that is no I-extent — its start no
+    /// An answer naming no ispans, an ispan that is no I-extent — its start no
     /// I-address, its width none of 1 or more, or its positions past a
-    /// `u64` — or runs whose positions pass every position, is no image.
+    /// `u64` — or ispans whose positions pass every position, is no image.
     fn of(image: &'a Value) -> Result<Image<'a>, Unshiftable> {
-        let answered = image["runs"].as_array().ok_or_else(|| Unshiftable::Unread("the image read answered no runs".into()))?;
-        let runs = answered
+        let answered = image["ispans"].as_array().ok_or_else(|| Unshiftable::Unread("the image read answered no ispans".into()))?;
+        let ispans = answered
             .iter()
-            .map(|run| {
-                let (prefix, first) = run["i_start"].as_str().and_then(i_address)?;
-                let width = natural(&run["width"]).filter(|w| *w >= 1)?;
+            .map(|ispan| {
+                let (prefix, first) = ispan["i_start"].as_str().and_then(i_address)?;
+                let width = natural(&ispan["width"]).filter(|w| *w >= 1)?;
                 first.checked_add(width - 1)?;
                 Some((prefix, first, width))
             })
             .collect::<Option<Vec<_>>>()
-            .ok_or_else(|| Unshiftable::Unread("a run the image read answered is no I-extent".into()))?;
-        let past_end = runs.iter().try_fold(1u64, |v, (_, _, width)| v.checked_add(*width)).ok_or_else(|| Unshiftable::Unread("the image's runs pass every position".into()))?;
-        Ok(Image { runs, past_end })
+            .ok_or_else(|| Unshiftable::Unread("an ispan the image read answered is no I-extent".into()))?;
+        let past_end = ispans.iter().try_fold(1u64, |v, (_, _, width)| v.checked_add(*width)).ok_or_else(|| Unshiftable::Unread("the image's ispans pass every position".into()))?;
+        Ok(Image { ispans, past_end })
     }
 
     /// Returns the V-position `anchor` stands at, the `which` anchor.
     ///
-    /// It is found in a run of the anchor's prefix holding its position, at
-    /// the V-position the run gives it — in every run, so an anchor found
+    /// It is found in an ispan of the anchor's prefix holding its position, at
+    /// the V-position the ispan gives it — in every ispan, so an anchor found
     /// at two places is refused, as one found nowhere is lost. A piece of a
     /// held insert's words names no unit an image holds, and places nothing.
     fn position_of(&self, anchor: &Anchor, which: &'static str) -> Result<u64, Unshiftable> {
@@ -528,8 +528,8 @@ impl<'a> Image<'a> {
         let (prefix, n) = i_address(anchor).ok_or_else(|| Unshiftable::Malformed(format!("the {which} anchor is no I-address")))?;
         let mut found = None;
         let mut v = 1u64;
-        for &(run_prefix, first, width) in &self.runs {
-            if run_prefix == prefix && n >= first && n - first < width {
+        for &(ispan_prefix, first, width) in &self.ispans {
+            if ispan_prefix == prefix && n >= first && n - first < width {
                 if found.is_some() {
                     return Err(Unshiftable::AnchorTwice(which));
                 }
@@ -540,34 +540,34 @@ impl<'a> Image<'a> {
         found.ok_or(Unshiftable::AnchorLost(which))
     }
 
-    /// Returns the runs the image arranges at `width` positions from `from`.
+    /// Returns the ispans the image arranges at `width` positions from `from`.
     ///
-    /// They are its runs clipped to those positions, and joined
+    /// They are its ispans clipped to those positions, and joined
     /// ([`joined`]).
-    fn runs_at(&self, from: u64, width: u64) -> RunList<'a> {
+    fn ispans_at(&self, from: u64, width: u64) -> IspanList<'a> {
         let to = from.saturating_add(width);
         let mut v = 1u64;
         let mut cut = Vec::new();
-        for &(prefix, first, run_width) in &self.runs {
-            let (lo, hi) = (v.max(from), (v + run_width).min(to));
+        for &(prefix, first, ispan_width) in &self.ispans {
+            let (lo, hi) = (v.max(from), (v + ispan_width).min(to));
             if lo < hi {
                 cut.push((prefix, first + (lo - v), hi - lo));
             }
-            v += run_width;
+            v += ispan_width;
         }
         joined(cut)
     }
 }
 
-/// Returns `runs` with each run that continues the one before joined to it.
+/// Returns `ispans` with each ispan that continues the one before joined to it.
 ///
-/// A run continues the one before where its prefix is the same and its
+/// An ispan continues the one before where its prefix is the same and its
 /// first position the one past the other's last. The joined list is the one
-/// spelling two run lists compare in, however the board split a list's runs
+/// spelling two ispan lists compare in, however the board split a list's ispans
 /// when each was read.
-fn joined<'a>(runs: impl IntoIterator<Item = (&'a str, u64, u64)>) -> RunList<'a> {
-    let mut out: RunList<'a> = Vec::new();
-    for (prefix, first, width) in runs {
+fn joined<'a>(ispans: impl IntoIterator<Item = (&'a str, u64, u64)>) -> IspanList<'a> {
+    let mut out: IspanList<'a> = Vec::new();
+    for (prefix, first, width) in ispans {
         match out.last_mut() {
             Some(last) if last.0 == prefix && last.1.checked_add(last.2) == Some(first) => last.2 = last.2.saturating_add(width),
             _ => out.push((prefix, first, width)),
@@ -585,8 +585,8 @@ fn joined<'a>(runs: impl IntoIterator<Item = (&'a str, u64, u64)>) -> RunList<'a
 /// or a rearrange's `span` as many as the frame's span holds, and none for
 /// an insert, a copy or a reinstate, which place at a point. Then the search
 /// ([`Image::position_of`]): each anchor's I-address is found in `image`'s
-/// runs — a run of the anchor's prefix holding its position — at the
-/// V-position the run gives it; an anchor found nowhere is lost, and one
+/// ispans — an ispan of the anchor's prefix holding its position — at the
+/// V-position the ispan gives it; an anchor found nowhere is lost, and one
 /// found at two places — a document arranging its I-address twice, as a
 /// passage quoted twice does — gives the span no one place to stand. Then
 /// the wholeness test, by identity: the positions between the two anchors
@@ -594,9 +594,9 @@ fn joined<'a>(runs: impl IntoIterator<Item = (&'a str, u64, u64)>) -> RunList<'a
 /// document's start, `after`'s for the extent plus one where it reached the
 /// end — are as many as lay between them when the burst was typed
 /// ([`EditedSpan`]), and their units are the span's own, in its order: the
-/// image's runs clipped to them and the span's runs, each list joined
-/// ([`joined`]), equal run for run, however the board split either read's
-/// runs. A placement's span holds nothing, so its anchors stand adjacent
+/// image's ispans clipped to them and the span's ispans, each list joined
+/// ([`joined`]), equal ispan for ispan, however the board split either read's
+/// ispans. A placement's span holds nothing, so its anchors stand adjacent
 /// still; a delete's or a rearrange's span another write cut, filled,
 /// emptied and filled again with as many other units, or rearranged, is not
 /// whole; and the shift is not made. The displacement is one for every
@@ -620,7 +620,7 @@ fn shifted_frame(frame: &Value, anchors: &Anchors, image: &Value, as_of: u64) ->
     if between != were {
         return Err(Unshiftable::SpanCut { between, were });
     }
-    if image.runs_at(before + 1, between) != named {
+    if image.ispans_at(before + 1, between) != named {
         return Err(Unshiftable::SpanRefilled);
     }
     let displacement = i128::from(before) + 1 - i128::from(span.first);
@@ -637,12 +637,12 @@ fn shifting_anchors(line: &HeldLine) -> Result<&Anchors, Unshiftable> {
     line.anchors.as_ref().filter(|anchors| !anchors.names_pieces()).ok_or(Unshiftable::NoAnchors)
 }
 
-/// Returns the span `frame` edits and the runs `anchors` name of it.
+/// Returns the span `frame` edits and the ispans `anchors` name of it.
 ///
 /// They are the checks of the frame and the anchors alone
 /// ([`shifted_frame`]'s first): no image could make a shift exact where one
 /// of them refuses.
-fn named_span<'a>(frame: &Value, anchors: &'a Anchors) -> Result<(EditedSpan, RunList<'a>), Unshiftable> {
+fn named_span<'a>(frame: &Value, anchors: &'a Anchors) -> Result<(EditedSpan, IspanList<'a>), Unshiftable> {
     let span = EditedSpan::of(frame).ok_or_else(|| Unshiftable::Malformed("the frame names no content positions the anchors could bound".into()))?;
     if anchors.before.is_none() != (span.first == 1) {
         return Err(Unshiftable::Malformed("the anchors do not bound the span the frame names: a span at the document's start alone has no unit before it".into()));
@@ -651,11 +651,11 @@ fn named_span<'a>(frame: &Value, anchors: &'a Anchors) -> Result<(EditedSpan, Ru
         (None, None) => Vec::new(),
         (None, Some(_)) => return Err(Unshiftable::Malformed("the anchors name a span of units, and the frame places at a point".into())),
         (Some(_), None) => return Err(Unshiftable::NoSpan),
-        (Some(units), Some(runs)) => {
-            if runs.iter().try_fold(0u64, |n, run| n.checked_add(run.extent().2)) != Some(units) {
+        (Some(units), Some(ispans)) => {
+            if ispans.iter().try_fold(0u64, |n, ispan| n.checked_add(ispan.extent().2)) != Some(units) {
                 return Err(Unshiftable::Malformed(format!("the anchors' span names other than the {units} units the frame's span holds")));
             }
-            joined(runs.iter().map(SpanRun::extent))
+            joined(ispans.iter().map(SpanIspan::extent))
         }
     };
     Ok((span, named))
@@ -665,7 +665,7 @@ fn named_span<'a>(frame: &Value, anchors: &'a Anchors) -> Result<(EditedSpan, Ru
 ///
 /// It is the read over the whole content window ([`IMAGE_WINDOW`]) under the
 /// session, made outside every lock as every dial is: one frame where the
-/// document's runs are within the board's run budget, else a page a frame,
+/// document's ispans are within the board's ispan budget, else a page a frame,
 /// the pages one state's (`whole_image_read`) — a document written between
 /// two pages is read again from its first, and past the restart bound as of
 /// the last first page's position. The image answered is whole, its
@@ -1610,9 +1610,9 @@ impl Holds {
     /// ([`insert_site`]), as wide as its values — through `/op-at` at `as_of`,
     /// the position the site read confirmed its values at, so a write since
     /// names no other unit there (wire.md §Reading history). The address is
-    /// taken where the answer is one run of that width in the document's own
+    /// taken where the answer is one ispan of that width in the document's own
     /// content I-space, which an insert mints into; any other answer — a
-    /// refusal, a reclaimed position, other runs — names none (`Ok(None)`),
+    /// refusal, a reclaimed position, other ispans — names none (`Ok(None)`),
     /// and a site read that named no position, or a head with no site, names
     /// none with no image read. It is made for every landing the read finds of
     /// an insert whose site read named its position, whether or not a line's
@@ -1633,9 +1633,9 @@ impl Holds {
         match session.board.op_at(Some(&session.token), as_of, &frames::image(doc, from, width)) {
             Ok(AtAnswer::Document(v)) if Rejection::of(&v).is_none() => {
                 let own = format!("{doc}.0.1");
-                let runs = v["runs"].as_array().map(Vec::as_slice).unwrap_or_default();
-                let minted = match runs {
-                    [run] if natural(&run["width"]) == Some(width) => run["i_start"].as_str().filter(|i| i_address(i).is_some_and(|(prefix, _)| prefix == own)),
+                let ispans = v["ispans"].as_array().map(Vec::as_slice).unwrap_or_default();
+                let minted = match ispans {
+                    [ispan] if natural(&ispan["width"]) == Some(width) => ispan["i_start"].as_str().filter(|i| i_address(i).is_some_and(|(prefix, _)| prefix == own)),
                     _ => None,
                 };
                 Ok(minted.map(str::to_owned))
@@ -1758,14 +1758,14 @@ impl Holds {
     /// ([`Holds::mark_moved`]) — the one route to that face — the board's
     /// verdict kept on the line and the hands whose rows moved it named,
     /// `again` where the board refused it again with no row since the
-    /// person's `send` (skep #989); a hold-class answer or a refused run
+    /// person's `send` (skep #989); a hold-class answer or a refused burst
     /// re-marked and faced, the line keeping its `sent` — a resend that
     /// never left, or one the board refused, says nothing of an earlier
     /// dial's write (§3c.2); a reissue-class answer
     /// counted against the line and reissued at the next probe, so its second
     /// `write_busy` and its third `durability` hold it, as hold-class answers
     /// of the table's; any other code of the board's the table holds nowhere
-    /// handed to the person at once, a refused run under the board's token with
+    /// handed to the person at once, a refused burst under the board's token with
     /// its verdict verbatim and its `sent` kept, through the door a `permanent`
     /// refusal takes, since it cannot resolve (§3c.4; skep #720); a refusal of
     /// the shell's own — a request refused before any connection, or an attest
@@ -1992,7 +1992,7 @@ impl Holds {
                     let reason = Reason { sent: reason.sent || sent, ..reason };
                     self.with_principal(board_reference, principal, |ph| self.remark_line(principal, ph, line.k, reason));
                     // A failure the line stands through for the next probe is
-                    // said once per change; a refused run's face is its
+                    // said once per change; a refused burst's face is its
                     // `held` event, and a dial that never left is the
                     // board's outage, no failure of the line.
                     if failed == Some(true) && state == HeldState::Holding {
@@ -2013,7 +2013,7 @@ impl Holds {
                 }
                 // The board's own verdict under a code the table holds
                 // nowhere: it cannot resolve, so the line is the person's at
-                // once (§3c.4; skep #720) — a refused run under the board's
+                // once (§3c.4; skep #720) — a refused burst under the board's
                 // token with its verdict verbatim, its `sent` kept, through
                 // the door a `permanent` refusal takes, the lines behind it
                 // waiting with it. A refusal of the board's that reached no
@@ -2172,11 +2172,11 @@ impl Holds {
     /// Its first failed send stands `elapsed` past in wall time, the line's
     /// [`HAND_OVER_DEADLINE`] of the board's answering run or more, and the
     /// read found no landing: the line is re-marked a refused
-    /// run under the shell's `answers_lost`, its refusal naming `last`, the
+    /// burst under the shell's `answers_lost`, its refusal naming `last`, the
     /// last failure's token, and `elapsed_ms`, its `sent` kept — so the
     /// person's `send` reads before it dials, and a landing the read finds
     /// then is kept (§3c.5) — and the lines behind it wait with it, as behind
-    /// any refused run, until `resolve` sends or drops it, the drop of a line
+    /// any refused burst, until `resolve` sends or drops it, the drop of a line
     /// that may have landed read for its landing first (`Holds::resolve`;
     /// skep #866, #983).
     /// It is said once in the shell's own window, and on the `held` event as
@@ -2233,7 +2233,7 @@ impl Holds {
     /// **No line ahead of the judged one is marked** (skep #1002). The resend
     /// judges its document's first standing line, and so marks every line of
     /// the document; a first dial's line can stand behind another call's,
-    /// entered while the dial was out — a refused run, a moved line, a holding
+    /// entered while the dial was out — a refused burst, a moved line, a holding
     /// one — which keeps the state and the verdict it had, and is said in front
     /// wherever it awaits the person's act ([`Holds::say_after_shift`]). With
     /// no line judged, every line of the document is marked.

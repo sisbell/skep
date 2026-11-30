@@ -115,7 +115,7 @@ fn samples() -> Vec<(&'static str, Value)> {
         ("Hand", json!({"key": "other", "fingerprint": "ab", "label": "phone"})),
         ("Resolve", json!({"session": "s-0", "held": 1, "act": "drop"})),
         ("AnotherWindowEvent", json!({"board": "b-0", "another_window": true})),
-        ("Run", json!({"origin": "1.0.1.0.67", "i_start": 1, "width": 10})),
+        ("Ispan", json!({"origin": "1.0.1.0.67", "i_start": 1, "width": 10})),
         ("PublicationStanding", json!({"base": "1.0.1.0.64.1", "standing": "behind", "head": "1.0.1.0.64.3", "left_behind": ["1.0.1.0.71"]})),
         (
             "PublicationPanel",
@@ -132,34 +132,34 @@ fn samples() -> Vec<(&'static str, Value)> {
         ("Count", json!({"l": 3, "n": 2, "r": 1, "e": 0, "claim": false, "read_with": ["1.0.1.0.66"], "supersede": ["1.0.1.0.64.1.1"]})),
         ("Price", json!({"lists": [3, 1, 4, 1, 1, 0], "body": 120, "values": 10, "units": 2, "reads": 20, "bytes": 5000, "over": [{"term": "lists", "by": 1}]})),
         ("PriceOver", json!({"term": "links", "by": 4})),
-        ("Window", json!({"run": 2, "origin": "1.0.1.0.69", "owner": "1.0.1", "i_start": 1, "width": 5, "parts": [{"part": 0, "from": {"chain": "1.0.1.0.69.0.1", "first": 1, "width": 4}, "ordinal": 30, "admits": ["counterpart", "drop"], "record": "1.0.1.0.69.0.2.1", "to": {"chain": "1.0.1.0.64.0.1", "first": 16, "width": 4}}]})),
-        ("PartCounts", json!({"run": 2, "part": 0, "marks": 1, "links": 1, "kept_marks": 0})),
+        ("Window", json!({"ispan": 2, "origin": "1.0.1.0.69", "owner": "1.0.1", "i_start": 1, "width": 5, "parts": [{"part": 0, "from": {"chain": "1.0.1.0.69.0.1", "first": 1, "width": 4}, "ordinal": 30, "admits": ["counterpart", "drop"], "record": "1.0.1.0.69.0.2.1", "to": {"chain": "1.0.1.0.64.0.1", "first": 16, "width": 4}}]})),
+        ("PartCounts", json!({"ispan": 2, "part": 0, "marks": 1, "links": 1, "kept_marks": 0})),
         ("Part", json!({"part": 1, "from": {"chain": "1.0.1.0.69.0.1", "first": 5, "width": 1}, "ordinal": 34, "admits": ["publish_first", "drop", "keep_private"]})),
         ("Inherited", json!({"draft": "1.0.1.0.71", "passages": 2})),
         ("MergeRecords", json!({"draft": "1.0.1.0.73", "n": 2})),
-        ("ISpan", json!({"chain": "1.0.1.0.69.0.1", "first": 1, "width": 4})),
+        ("StoredIspan", json!({"chain": "1.0.1.0.69.0.1", "first": 1, "width": 4})),
         ("Hold", json!({"since": 1_761_696_000_000u64})),
         ("Switches", json!({"on": ["1.0.1.0.68"], "destinations": {"1.0.1.0.68": {"set": "1.0.1.0.66"}}})),
         ("Acknowledged", json!({"outcome": "acknowledged", "member": "1.0.1.0.64.2", "edition": null, "claim": false, "supersede": ["1.0.1.0.64.1.1"], "at": 412, "via": "answer"})),
-        ("Restated", json!({"outcome": "restated", "left": [], "superseded": [], "came": ["1.0.1.0.68.0.2.3"], "removals_undone": [], "removals_came": [], "selection": [{"run": 1, "placement": {"split": [[1, 2, 1], [3, 3, 1]]}}], "parts": [{"run": 2, "part": 0, "record": "1.0.1.0.69.0.2.1"}], "left_out": [{"entry": 3, "original": "1.0.1.0.68.0.2.1", "cause": "superseded"}], "race": {"at": 999, "key": "bare", "signed": false}, "base": "1.0.1.0.64.3", "standing": "behind", "head": "1.0.1.0.64.5", "marker": {"sides": ["1.0.1.0.64.1.1"], "head": "1.0.1.0.64.2", "head_copied": "13", "at": 412}})),
+        ("Restated", json!({"outcome": "restated", "left": [], "superseded": [], "came": ["1.0.1.0.68.0.2.3"], "removals_undone": [], "removals_came": [], "selection": [{"ispan": 1, "placement": {"split": [[1, 2, 1], [3, 3, 1]]}}], "parts": [{"ispan": 2, "part": 0, "record": "1.0.1.0.69.0.2.1"}], "left_out": [{"entry": 3, "original": "1.0.1.0.68.0.2.1", "cause": "superseded"}], "race": {"at": 999, "key": "bare", "signed": false}, "base": "1.0.1.0.64.3", "standing": "behind", "head": "1.0.1.0.64.5", "marker": {"sides": ["1.0.1.0.64.1.1"], "head": "1.0.1.0.64.2", "head_copied": "13", "at": 412}})),
         ("RaceKey", json!({"at": 999, "key": "bare", "signed": false})),
         ("PublicationRefused", json!({"outcome": "refused", "arm": "claim_refused", "edition": "1.0.1.0.64"})),
         ("PublicationEvent", json!({"board": "b-0", "session": "s-0", "draft": "1.0.1.0.67", "state": "acknowledged", "member": "1.0.1.0.64.2", "edition": null, "at": 412})),
         (
             "MergeReport",
-            json!({"outcome": "landed", "doc": "1.0.1.0.64", "head": "1.0.1.0.64.1", "base": "1.0.1.0.64.1", "side": "1.0.2.0.69", "form": "fork", "sides": [{"at": "1.0.1.0.64.1", "role": "head", "position": null}, {"at": "1.0.2.0.69", "role": "fork", "position": null, "arranged": 11}], "runs": [{"origin": "1.0.1.0.64", "i_start": 1, "width": 19, "side": null, "family": "own"}], "gaps": [], "counts": {"a": 1, "b": 1, "m": 1}, "cap": 4096, "over_cap": false, "record": {"type": "merge"}, "as_of": 12, "deduped": [], "into": "1.0.1.0.67", "position": 13, "fresh": false, "head_moved": null, "record_link": "1.0.1.0.1.0.2.3", "member": "1.0.1.0.64.2", "claims": [], "replaced": [{"ordinal": 20, "width": 3, "origin": "1.0.1.0.67", "i_start": 1}]}),
+            json!({"outcome": "landed", "doc": "1.0.1.0.64", "head": "1.0.1.0.64.1", "base": "1.0.1.0.64.1", "side": "1.0.2.0.69", "form": "fork", "sides": [{"at": "1.0.1.0.64.1", "role": "head", "position": null}, {"at": "1.0.2.0.69", "role": "fork", "position": null, "arranged": 11}], "ispans": [{"origin": "1.0.1.0.64", "i_start": 1, "width": 19, "side": null, "family": "own"}], "gaps": [], "counts": {"a": 1, "b": 1, "m": 1}, "cap": 4096, "over_cap": false, "record": {"type": "merge"}, "as_of": 12, "deduped": [], "into": "1.0.1.0.67", "position": 13, "fresh": false, "head_moved": null, "record_link": "1.0.1.0.1.0.2.3", "member": "1.0.1.0.64.2", "claims": [], "replaced": [{"ordinal": 20, "width": 3, "origin": "1.0.1.0.67", "i_start": 1}]}),
         ),
         ("MergeSide", json!({"at": "1.0.1.0.67", "role": "draft", "position": 12, "arranged": null})),
         ("ReplacedStretch", json!({"ordinal": 20, "width": 3, "origin": "1.0.1.0.67", "i_start": 1})),
-        ("MergeRun", json!({"origin": "1.0.1.0.64", "i_start": 1, "width": 19, "side": 1, "family": "draft_native"})),
-        ("MergeGap", json!({"id": 1, "kind": "order", "after": "1.0.1.0.64.0.1.4", "before": null, "runs": [{"side": 1, "i_start": "1.0.1.0.64.0.1.20", "width": 6}], "placed": [0, 1], "settled": false, "resolved_by": null})),
-        ("GapRun", json!({"side": 1, "i_start": "1.0.1.0.64.0.1.20", "width": 6})),
+        ("MergeIspan", json!({"origin": "1.0.1.0.64", "i_start": 1, "width": 19, "side": 1, "family": "draft_native"})),
+        ("MergeGap", json!({"id": 1, "kind": "order", "after": "1.0.1.0.64.0.1.4", "before": null, "ispans": [{"side": 1, "i_start": "1.0.1.0.64.0.1.20", "width": 6}], "placed": [0, 1], "settled": false, "resolved_by": null})),
+        ("GapIspan", json!({"side": 1, "i_start": "1.0.1.0.64.0.1.20", "width": 6})),
         ("GapSpot", json!({"side": 1, "after": "1.0.1.0.64.0.1.8", "before": null})),
         ("GapRemoved", json!({"side": 0, "after": "1.0.1.0.64.0.1.9", "before": "1.0.1.0.64.0.1.15"})),
         ("MergeDedup", json!({"gap": 2, "kept": [0], "dropped": [{"side": 1, "i_start": "1.0.1.0.64.0.1.20", "width": 6}]})),
-        ("RunCounts", json!({"a": 1, "b": 2, "m": 3})),
+        ("IspanCounts", json!({"a": 1, "b": 2, "m": 3})),
         ("MergeLanded", json!({"outcome": "landed", "member": "1.0.1.0.64.2", "at": 412, "via": "answer", "claim": false, "supersede": ["1.0.1.0.64.1.1"], "daughter": false, "record": "1.0.1.0.1.0.2.3", "claims": ["1.0.1.0.64.0.2.1"], "retries": 0, "answers": [], "left_private": [{"set": "1.0.1.0.68", "links": 2}], "defaults": [], "deduped": []})),
-        ("WindowPart", json!({"run": 2, "part": 0, "words": "the words", "after": "and", "ordinal": 9, "origin": "1.0.1.0.69", "owner": null, "span": {"chain": "1.0.1.0.69.0.1", "first": 1, "width": 9}, "record": null, "counterpart": null, "version": null, "sides": ["1.0.1.0.64.1"], "admits": ["publish_first", "drop", "keep_private"], "answer": null, "named_since": false})),
+        ("WindowPart", json!({"ispan": 2, "part": 0, "words": "the words", "after": "and", "ordinal": 9, "origin": "1.0.1.0.69", "owner": null, "span": {"chain": "1.0.1.0.69.0.1", "first": 1, "width": 9}, "record": null, "counterpart": null, "version": null, "sides": ["1.0.1.0.64.1"], "admits": ["publish_first", "drop", "keep_private"], "answer": null, "named_since": false})),
         ("WindowMisfit", json!({"flag": "window", "key": "1.0.1.0.64.1", "published_in": []})),
         ("WindowPartsOwedRefusal", json!({"kind": "shell", "name": "window_parts_owed", "parts": [], "answers": [], "misfits": [], "left_private": [], "defaults": []})),
         ("LeftPrivate", json!({"set": "1.0.1.0.68", "links": 2})),
@@ -279,7 +279,7 @@ fn the_file_names_every_shape_call_and_event() {
         "  close(args: { session: string; after?: string[]; frames?: CloseFrame[] }): Promise<Outcome<Empty | CloseSent>>;\n",
         "export interface CloseFrame {\n  frame: unknown;\n  anchors?: Anchors | FollowerAnchors;\n  after?: string;\n}\n",
         "export interface FollowerAnchors {\n  before: string | AnchorPiece | null;\n  after: string | AnchorPiece | null;\n  span?: ({ start: string; width: string } | BurstPiece)[];\n}\n",
-        "  'publication.open'(args: { session: string; draft: string; also?: string[]; doc?: string; mint?: string; claim?: boolean; selection?: Run[]; notes?: string[]; readable_drafts?: string[]; published?: string[] }): Promise<Outcome<PublicationPanel>>;\n",
+        "  'publication.open'(args: { session: string; draft: string; also?: string[]; doc?: string; mint?: string; claim?: boolean; selection?: Ispan[]; notes?: string[]; readable_drafts?: string[]; published?: string[] }): Promise<Outcome<PublicationPanel>>;\n",
         "  'publication.count'(args: { session: string; switches?: Switches; answers?: Record<string, OriginAnswer> }): Promise<Outcome<{ count: Count; price: Price; rows: PublicationRow[]; formatting: Formatting; windows: Window[]; parts: PartCounts[]; edition_links: number; p3_stands: boolean }>>;\n",
         "  'publication.confirm'(args: { session: string; switches?: Switches; answers?: Record<string, OriginAnswer> }): Promise<Outcome<Acknowledged | Restated | PublicationRefused>>;\n",
         "  'publication.cancel'(args: { session: string }): Promise<Outcome<Empty>>;\n",
@@ -290,7 +290,7 @@ fn the_file_names_every_shape_call_and_event() {
         "  'merge.undo'(args: { session: string } | { session: string; draft: string; withdrawal: number }): Promise<Outcome<Undone>>;\n",
         "  'merge.withdraw'(args: { session: string; draft: string }): Promise<Outcome<Withdrawn>>;\n",
         "  'history.past'(args: { session: string; draft: string; at: number }): Promise<Outcome<Past>>;\n",
-        "export interface Past {\n  draft: string;\n  at: number;\n  as_of: number;\n  state: Run[];\n  sent: Run[];\n  written: Run[];\n  covered: number;\n  marker: MergeMarker | null;\n}\n",
+        "export interface Past {\n  draft: string;\n  at: number;\n  as_of: number;\n  state: Ispan[];\n  sent: Ispan[];\n  written: Ispan[];\n  covered: number;\n  marker: MergeMarker | null;\n}\n",
         "  'history.restore'(args: { session: string; draft: string; at: number; as_of: number }): Promise<Outcome<Restored>>;\n",
         "  marker: MergeMarker | null;\n",
         "  head_copied: string | null;\n",
@@ -372,7 +372,7 @@ fn the_file_names_every_shape_call_and_event() {
     assert!(landed.contains(&format!("fewer than {} characters that are no whitespace", skep_client::text::MIN_KEPT_BETWEEN)), "the declared threshold is the finder's: {landed}");
     for said in [
         format!("the {} lines either side of it", crate::ROWS_CONTEXT_LINES),
-        format!("a run of more than {} `+` rows its first {}", crate::ROWS_MAX_RUN, crate::ROWS_RUN_HEAD),
+        format!("an ispan of more than {} `+` rows its first {}", crate::ROWS_MAX_RUN, crate::ROWS_RUN_HEAD),
         format!("and its last {}", crate::ROWS_RUN_TAIL),
         format!("cut past {} characters", crate::ROWS_MAX_LINE_CHARS),
         format!("past {} bytes", crate::ROWS_MAX_BYTES),
@@ -387,23 +387,23 @@ fn the_file_names_every_shape_call_and_event() {
 ///
 /// The page builds its orphan count from the past state's declaration
 /// (B3-S7; skep #1122): its sentence takes the links a restore keeps from
-/// `written`, the runs a restore made now would send, and from no other
-/// list; `sent` is declared as the core's runs, never as what the write
-/// sends; and `Run` names the two lists of `Past` whose runs name no
+/// `written`, the ispans a restore made now would send, and from no other
+/// list; `sent` is declared as the core's ispans, never as what the write
+/// sends; and `Ispan` names the two lists of `Past` whose ispans name no
 /// identity where a member's own words stand (the declaration that sends
 /// the page to `sent` counts a link on a member's word orphaned, which the
 /// restore keeps, and a link on the trunk's word of the same ordinal kept,
 /// which the restore drops).
 #[test]
-fn the_past_states_declaration_reads_the_kept_links_off_the_written_runs() {
+fn the_past_states_declaration_reads_the_kept_links_off_the_written_ispans() {
     let past = shape("Past").expect("the past state's answer is declared").doc;
     assert!(past.contains("less the links whose ends `written` keeps"), "the orphan line reads over `written`: {past}");
     assert_eq!(past.matches("whose ends `").count(), 1, "and over no other list: {past}");
-    assert!(past.contains("`written` the runs a restore made now would send"), "`written` is what the write sends: {past}");
+    assert!(past.contains("`written` the ispans a restore made now would send"), "`written` is what the write sends: {past}");
     assert_eq!(past.matches("a restore made now would send").count(), 1, "and no other list is: {past}");
-    assert!(past.contains("for drawing and never what the write sends"), "`sent` is the core's runs: {past}");
-    let run = shape("Run").expect("a run is declared").doc;
-    assert!(run.contains("in `Past`'s `state` and `sent`") && run.contains("no identity of theirs"), "the lists whose runs name no identity are named: {run}");
+    assert!(past.contains("for drawing and never what the write sends"), "`sent` is the core's ispans: {past}");
+    let ispan = shape("Ispan").expect("an ispan is declared").doc;
+    assert!(ispan.contains("in `Past`'s `state` and `sent`") && ispan.contains("no identity of theirs"), "the lists whose ispans name no identity are named: {ispan}");
 }
 
 /// Supplements that mount nothing: a session registered for its reason alone.

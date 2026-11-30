@@ -21,7 +21,7 @@
 //! half of the public API a foreign crate could not add for itself: the
 //! standard traits the public values carry. The seals a foreign crate meets
 //! cannot be witnessed by code that compiles; the `compile_fail` pairs on
-//! `Run` and `M5Rec` pin them, and the gate runs them as doctests.
+//! `Ispan` and `M5Rec` pin them, and the gate runs them as doctests.
 
 mod common;
 

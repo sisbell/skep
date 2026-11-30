@@ -278,7 +278,7 @@ pub fn spec(source: &Address, subspace: u32, ordinal: u32, count: u32) -> VSpec 
 }
 
 /// The I-extent `[ca(lo), ca(hi))` — doc1's content elements `lo..hi` as one
-/// level-uniform span, the shape M5's `Run::iextent` yields and a `Resolve`
+/// level-uniform span, the shape M5's `Ispan::iextent` yields and a `Resolve`
 /// slot stores verbatim. Half-open: `iext(1, 3)` covers `ca(1)` and `ca(2)`.
 pub fn iext(lo: u32, hi: u32) -> Span {
     Span::from_endpoints(ca(lo).tumbler().clone(), ca(hi).tumbler())
@@ -579,15 +579,15 @@ pub fn seed_content(k: &Kernel<World>, doc: &Address, count: u32) {
         .expect("test content INSERT succeeds");
 }
 
-/// Seed `doc` with `runs` content elements arranged as `runs` SEPARATE
-/// I-runs: one INSERT of one value at V-position 1 each time, so every new
+/// Seed `doc` with `ispans` content elements arranged as `ispans` SEPARATE
+/// ispans: one INSERT of one value at V-position 1 each time, so every new
 /// element takes a fresh I-address ahead of everything already there and the
 /// V-order descends through I-space. No two neighbours are I-contiguous, so
 /// `resolve` coalesces nothing and one spec over the whole document yields
-/// one run per element — the expansion `seed_content`'s single wide INSERT
-/// (one run, whatever its width) cannot produce.
-pub fn fragment_content(k: &Kernel<World>, doc: &Address, runs: u32) {
-    for i in 0..runs {
+/// one ispan per element — the expansion `seed_content`'s single wide INSERT
+/// (one ispan, whatever its width) cannot produce.
+pub fn fragment_content(k: &Kernel<World>, doc: &Address, ispans: u32) {
+    for i in 0..ispans {
         skep_arrangement::Vstream::new(k)
             .insert(
                 Caller::System,
@@ -602,8 +602,8 @@ pub fn fragment_content(k: &Kernel<World>, doc: &Address, runs: u32) {
 }
 
 /// COPY `src`'s first `width` V-positions to the front of `dst`, `times`
-/// over. A copy carries the source's run decomposition with it, so `dst`
-/// ends holding `times × runs(src)` runs for `times` transactions — the
+/// over. A copy carries the source's ispan decomposition with it, so `dst`
+/// ends holding `times × ispans(src)` ispans for `times` transactions — the
 /// multiplicative half of the amplification a `Resolve` slot inherits.
 pub fn copy_prefix(k: &Kernel<World>, src: &Address, width: u32, dst: &Address, times: u32) {
     for _ in 0..times {

@@ -22,11 +22,15 @@
 //! by those counts — the blocks a link's slots and an endset's spans ask
 //! for, the bytes a link is written as, what a clone and a deposit ask, one
 //! allocation for a link's address and one stored copy for a type endset —
-//! `measure` the same figures printed for a board of each shape, every cell
-//! of it ignored and run by name, and `tidy` the module map `src/lib.rs`
-//! declares — that every file of this tree and of `src/` is declared, each
-//! module naming only the modules above it, and that `emit_core` alone mints
-//! a link.
+//! `places` the form the map holds a link's two ends in, held to the links
+//! deposited — every read against the whole links' own answers, each stored
+//! end's places against the span index's axes, built and opened, and the
+//! bytes a store writes against the whole links' — `measure` the same
+//! figures printed for a board of each shape, every cell of it ignored and
+//! run by name, and `tidy` the module map `src/lib.rs` declares — that
+//! every file of this tree and of `src/` is declared, each module naming
+//! only the modules above it, that `emit_core` alone mints a link, and that
+//! the slice's test seam compiles only under its feature.
 
 mod common;
 mod heap;
@@ -42,6 +46,7 @@ mod makelink;
 mod measure;
 mod nullify;
 mod ownership;
+mod places;
 mod publication;
 mod reads;
 mod recovery;

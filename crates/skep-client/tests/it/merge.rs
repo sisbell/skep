@@ -26,7 +26,7 @@
 //! (skep #761);
 //! THE KEPT PLACES (skep #938): the draft re-windowed onto the words the
 //! shot published and landed again over one composition with nothing
-//! written; a run of M the draft holds at two places sent as two, the
+//! written; an ispan of M the draft holds at two places sent as two, the
 //! draft re-windowed at both; and a draft changed after the composition
 //! refused `kept_place_moved` whole, the merge composed again landing.
 //! The twins (skep #939): a draft whose words a shot left standing, its
@@ -78,8 +78,8 @@
 //! admitted, then answered from the memo with nothing committed.
 //! And THE HEAP A COMPOSITION TAKES (skep #1173, #1174), counted on the
 //! test's thread by the binary's counting allocator (`heap`): the line
-//! rule's reads kept only as where their breaks fall, over `compose_runs`
-//! and against the board, where the line runs it first reads span parts
+//! rule's reads kept only as where their breaks fall, over `compose_ispans`
+//! and against the board, where the line ispans it first reads span parts
 //! and where it reads on past one.
 
 use serde_json::{json, Value};
@@ -92,8 +92,8 @@ use skep_client::board::{
 use skep_client::ceremony::handshake::{handshake, Session, Site};
 use skep_client::halt::Halt;
 use skep_client::merge::{
-    compose, compose_runs, current, head_of, land, landed_draft, record_published, replaced, resume, undo, unwithdraw, verify, withdraw, Answers, GapKind, Inputs, Landed, Landing, Merger, NoUndo, Options, Record,
-    RecordLanding, Refusal, Replaced, Role, Run, RunCounts, Side, SideAt, SideIx, SideState, SupersedeCause, Verdict,
+    compose, compose_ispans, current, head_of, land, landed_draft, record_published, replaced, resume, undo, unwithdraw, verify, withdraw, Answers, GapKind, Inputs, Landed, Landing, Merger, NoUndo, Options, Record,
+    RecordLanding, Refusal, Replaced, Role, Ispan, IspanCounts, Side, SideAt, SideIx, SideState, SupersedeCause, Verdict,
 };
 use skep_client::publication;
 use skep_client::sign::{sig_hex, signer_from_seed, Signer};
@@ -174,13 +174,13 @@ fn read_at(board: &Board, token: Option<&Token>, at: u64, frame: &Value) -> Valu
     v
 }
 
-/// `image` over content ordinals `1 ..= width` of `doc`: the runs as
+/// `image` over content ordinals `1 ..= width` of `doc`: the ispans as
 /// `(i_start, width)`.
 pub(crate) fn image(board: &Board, token: &Token, doc: &Address, width: u64) -> Vec<(String, u64)> {
     let v = read(board, Some(token), &frames::image(&doc.to_string(), 1, width));
-    v["runs"]
+    v["ispans"]
         .as_array()
-        .expect("runs")
+        .expect("ispans")
         .iter()
         .map(|r| {
             (
@@ -206,7 +206,7 @@ pub(crate) fn published_document(board: &Board, session: &Session<'_>, signer: &
     addr(acked_addr(&acked(session.op(&frame))).expect("a minted address"))
 }
 
-/// One run of a shot as the test stages it: the document's own positions by
+/// One ispan of a shot as the test stages it: the document's own positions by
 /// reference, or a staging draft's fresh text.
 pub(crate) enum Staged<'a> {
     /// `width` positions of `doc`'s own I-space from ordinal `from`, whose
@@ -222,13 +222,13 @@ pub(crate) enum Staged<'a> {
     /// of a shot name one draft.
     Draft { draft: &'a Address, from: u64, text: &'a str },
     /// The draft `draft` named as the rendering draft, placing none of its
-    /// own identity: a publication of the draft itself whose runs the other
+    /// own identity: a publication of the draft itself whose ispans the other
     /// entries give, its recorded base moving to the member.
     Names { draft: &'a Address },
 }
 
-/// THE SHOT by hand, as the daemon's own suite composes it: `runs` in V-order,
-/// each own run by reference and each fresh run through a staging draft, the
+/// THE SHOT by hand, as the daemon's own suite composes it: `ispans` in V-order,
+/// each own ispan by reference and each fresh ispan through a staging draft, the
 /// body the copied values one per position with the base group, attested;
 /// the member minted.
 pub(crate) fn shot(
@@ -241,14 +241,14 @@ pub(crate) fn shot(
     staged: &[Staged<'_>],
 ) -> Address {
     let account = addr(ACCOUNT);
-    let mut runs = Vec::new();
+    let mut ispans = Vec::new();
     let mut values: Vec<u8> = Vec::new();
     let mut windows: Vec<(usize, Address, u64)> = Vec::new();
     let mut draft: Option<Address> = None;
     for s in staged {
         match s {
             Staged::Own { from, text } => {
-                runs.push(frames::shot_run(
+                ispans.push(frames::shot_ispan(
                     &doc.to_string(),
                     &format!("{doc}.0.1.{from}"),
                     text.len() as u64,
@@ -259,19 +259,19 @@ pub(crate) fn shot(
                 let d = addr(&mint(board, bare_token, ACCOUNT, false));
                 insert_text(board, bare_token, &d.to_string(), 1, text);
                 let image = image(board, bare_token, &d, text.len() as u64);
-                assert_eq!(image.len(), 1, "one burst at one caret is one run: {image:?}");
-                runs.push(frames::shot_run(&d.to_string(), &image[0].0, image[0].1));
+                assert_eq!(image.len(), 1, "one burst at one caret is one ispan: {image:?}");
+                ispans.push(frames::shot_ispan(&d.to_string(), &image[0].0, image[0].1));
                 values.extend_from_slice(text.as_bytes());
                 assert!(draft.is_none(), "one staging draft a shot");
                 draft = Some(d);
             }
             Staged::Window { origin, from, width } => {
                 let start = format!("{origin}.0.1.{from}");
-                runs.push(frames::shot_run(&origin.to_string(), &start, *width));
+                ispans.push(frames::shot_ispan(&origin.to_string(), &start, *width));
                 windows.push((values.len(), addr(&start), *width));
             }
             Staged::Draft { draft: named, from, text } => {
-                runs.push(frames::shot_run(&named.to_string(), &format!("{named}.0.1.{from}"), text.len() as u64));
+                ispans.push(frames::shot_ispan(&named.to_string(), &format!("{named}.0.1.{from}"), text.len() as u64));
                 values.extend_from_slice(text.as_bytes());
                 assert!(draft.is_none() || draft.as_ref() == Some(*named), "one staging draft a shot");
                 draft = Some((*named).clone());
@@ -300,20 +300,20 @@ pub(crate) fn shot(
         doc: Some(&doc_text),
         base: base_text.as_ref().map(|(m, e)| (m.as_str(), *e)),
         draft: draft_text.as_deref(),
-        runs: &runs,
+        ispans: &ispans,
         ..frames::PublishFrame::default()
     });
     frame["attest"] = attest(board, signer, &account, doc, &body);
     addr(acked_addr(&acked(session.op(&frame))).expect("the member's address"))
 }
 
-/// A ONE-WORD MERGE LANDS INTO A DOCUMENT OF 5,000 RUNS, against the daemon.
+/// A ONE-WORD MERGE LANDS INTO A DOCUMENT OF 5,000 ISPANS, against the daemon.
 /// The document's own words stand at every second address: its first
-/// version holds 5,000 runs — a birth past one wire list — its head the same
+/// version holds 5,000 ispans — a birth past one wire list — its head the same
 /// with a word more at the end, sent whole with its base, and a daughter of
 /// the first version one word in the middle. The merge of the head and the
-/// daughter is 5,002 runs. `land` sends ONE `publish` that names its
-/// change — one run, one stretch — and the board mints the trunk's next
+/// daughter is 5,002 ispans. `land` sends ONE `publish` that names its
+/// change — one ispan, one stretch — and the board mints the trunk's next
 /// member from the head: 5,002 positions, the daughter's word where the
 /// merge places it, the member's terms the stretch in positions and a depth
 /// of 1; the journal grows by the change, not the document; and the record
@@ -321,7 +321,7 @@ pub(crate) fn shot(
 /// composition's position, a reconstruction a page, and is the scripted
 /// suite's to hold at this size.)
 #[test]
-fn a_one_word_merge_lands_into_a_document_of_5_000_runs_as_one_shot_of_its_change() {
+fn a_one_word_merge_lands_into_a_document_of_5_000_ispans_as_one_shot_of_its_change() {
     let rig = Rig::new();
     let session = rig.session();
     let token = session.token().clone();
@@ -365,11 +365,11 @@ fn a_one_word_merge_lands_into_a_document_of_5_000_runs_as_one_shot_of_its_chang
     assert_eq!((meta["placed"].as_str(), meta["shot_base"].as_str(), meta["base_extent"].as_str(), meta["chain_depth"].as_u64()), (Some("1"), Some(head.to_string().as_str()), Some("5001"), Some(1)), "{meta}");
     assert_eq!(meta["own_count"].as_str(), Some("5002"), "the member holds the merged list");
     let near = read(&rig.board, Some(&token), &frames::image(&member.to_string(), 2_499, 3));
-    let held: Vec<(String, u64)> = near["runs"].as_array().expect("runs").iter().map(|r| (r["i_start"].as_str().unwrap().to_string(), r["width"].as_str().unwrap().parse().unwrap())).collect();
+    let held: Vec<(String, u64)> = near["ispans"].as_array().expect("ispans").iter().map(|r| (r["i_start"].as_str().unwrap().to_string(), r["width"].as_str().unwrap().parse().unwrap())).collect();
     assert_eq!(held, vec![(format!("{d}.0.1.4998"), 1), (format!("{d}.0.1.1"), 1), (format!("{d}.0.1.5000"), 1)], "the daughter's word where the merge places it");
     let journaled = journal_bytes() - journaled_before;
-    println!("a one-word merge shot into {count} runs journaled {journaled} B with its claim and record");
-    assert!(journaled < 64 * 1024, "the landing's journal follows its change, never a run's bytes for each of the document's: {journaled}");
+    println!("a one-word merge shot into {count} ispans journaled {journaled} B with its claim and record");
+    assert!(journaled < 64 * 1024, "the landing's journal follows its change, never an ispan's bytes for each of the document's: {journaled}");
     let record = current(&rig.board, Some(&token), &kind, &merged.key).expect("the lookup").expect("the record");
     assert_eq!(record.landed, Some(skep_client::merge::RecordLanding::Member { member: member.clone(), position: landed_position(&landed) }), "the record names the member the shot minted");
     let _ = link;
@@ -383,9 +383,9 @@ fn landed_position(landed: &Landed) -> u64 {
     }
 }
 
-/// The runs of the race shape over `d`: `(d, s, w)`.
-fn rd(d: &Address, s: u64, w: u64) -> Run {
-    Run::new(d.clone(), s, w)
+/// The ispans of the race shape over `d`: `(d, s, w)`.
+fn rd(d: &Address, s: u64, w: u64) -> Ispan {
+    Ispan::new(d.clone(), s, w)
 }
 
 /// ONE WHOLE MERGE: the race shape of the record's §9 — the base "the cat
@@ -420,7 +420,7 @@ fn one_whole_merge_lands_on_the_trunk_with_its_record() {
     assert_eq!(
         image(&board, &token, &base, 11),
         vec![(format!("{d}.0.1.1"), 11)],
-        "one run of the document's own chain"
+        "one ispan of the document's own chain"
     );
     let head = shot(
         &board,
@@ -476,11 +476,11 @@ fn one_whole_merge_lands_on_the_trunk_with_its_record() {
     };
     let merged = compose(&board, Some(&token), &inputs).expect("composed");
     assert_eq!(
-        merged.composed.runs.iter().map(|p| p.run.clone()).collect::<Vec<_>>(),
+        merged.composed.ispans.iter().map(|p| p.ispan.clone()).collect::<Vec<_>>(),
         vec![rd(&d, 1, 4), rd(&d, 12, 4), rd(&d, 5, 3)],
         "the big cat"
     );
-    assert_eq!(merged.composed.counts, RunCounts { a: 3, b: 1, m: 3 });
+    assert_eq!(merged.composed.counts, IspanCounts { a: 3, b: 1, m: 3 });
     assert!(merged.composed.gaps.is_empty(), "{:?}", merged.composed.gaps);
     assert_eq!(merged.key.base, base);
     assert_eq!(merged.head_extent, 15);
@@ -506,7 +506,7 @@ fn one_whole_merge_lands_on_the_trunk_with_its_record() {
     );
     assert!(position > before);
     // The shot named its change against the head — the head's last four
-    // positions removed, no run placed — so `placed` counts none, the
+    // positions removed, no ispan placed — so `placed` counts none, the
     // stretch list the board serves says where the change lies, the member
     // stands one deep in its chain of bases, and its arrangement is M.
     let meta = read(&board, Some(&token), &frames::doc_metadata(&member.to_string()));
@@ -587,8 +587,8 @@ fn one_whole_merge_lands_on_the_trunk_with_its_record() {
         "the record's type agrees with the link's class"
     );
     assert_eq!(
-        (record.runs, record.retries, record.replaces.clone()),
-        (RunCounts { a: 3, b: 1, m: 3 }, 0, None)
+        (record.ispans, record.retries, record.replaces.clone()),
+        (IspanCounts { a: 3, b: 1, m: 3 }, 0, None)
     );
     assert_eq!(record.key(), merged.key);
     // Its testimony recomputed.
@@ -718,13 +718,13 @@ fn a_cross_account_fork_of_a_published_version_merges_from_its_served_source() {
     };
     let merged = compose(&board, Some(&token), &inputs).expect("composed");
     assert_eq!(
-        merged.composed.runs.iter().map(|p| p.run.clone()).collect::<Vec<_>>(),
+        merged.composed.ispans.iter().map(|p| p.ispan.clone()).collect::<Vec<_>>(),
         vec![rd(&d, 1, 4), rd(&d, 12, 4), rd(&d, 5, 3)],
         "the big cat"
     );
     assert_eq!(merged.key.base, base, "the fork's served source is the base");
     assert!(merged.composed.gaps.is_empty(), "{:?}", merged.composed.gaps);
-    assert_eq!(merged.composed.counts, RunCounts { a: 3, b: 1, m: 3 });
+    assert_eq!(merged.composed.counts, IspanCounts { a: 3, b: 1, m: 3 });
     assert_eq!(
         merged.record.sides.iter().map(|s| s.role()).collect::<Vec<_>>(),
         [Role::Head, Role::Fork]
@@ -986,12 +986,12 @@ fn a_draft_side_merges_from_the_base_the_board_records() {
     };
     let merged = compose(&board, Some(&token), &inputs).expect("composed");
     assert_eq!(
-        merged.composed.runs.iter().map(|p| p.run.clone()).collect::<Vec<_>>(),
-        vec![rd(&d, 1, 4), rd(&d, 12, 4), rd(&d, 5, 7), Run::new(draft.clone(), 1, 3)],
+        merged.composed.ispans.iter().map(|p| p.ispan.clone()).collect::<Vec<_>>(),
+        vec![rd(&d, 1, 4), rd(&d, 12, 4), rd(&d, 5, 7), Ispan::new(draft.clone(), 1, 3)],
         "the big cat sat!!!"
     );
     assert_eq!(merged.key.base, base, "the base the board records for the draft, never named");
-    assert_eq!(merged.composed.counts, RunCounts { a: 3, b: 2, m: 4 });
+    assert_eq!(merged.composed.counts, IspanCounts { a: 3, b: 2, m: 4 });
     assert!(merged.composed.gaps.is_empty(), "{:?}", merged.composed.gaps);
     assert_eq!(
         merged.record.sides.iter().map(|s| s.role()).collect::<Vec<_>>(),
@@ -1034,7 +1034,7 @@ fn a_draft_side_merges_from_the_base_the_board_records() {
     );
     // THE KEPT PLACES (wire.md §The publish shot and head-float): the commit
     // re-windowed the draft onto the words it published — the draft holds
-    // the member's fresh run by identity where it held its own — and the
+    // the member's fresh ispan by identity where it held its own — and the
     // draft holds no word it did not hold before.
     assert_eq!(
         image(&board, &token, &draft, 14),
@@ -1185,9 +1185,9 @@ fn a_draft_side_merges_from_the_base_the_board_records() {
     session.close().expect("close");
 }
 
-/// M's runs as `image` spells them, `(i_start, width)`.
-pub(crate) fn as_image(runs: &[Run]) -> Vec<(String, u64)> {
-    runs.iter().map(|r| (format!("{}.0.1.{}", r.origin, r.i_start), r.width)).collect()
+/// M's ispans as `image` spells them, `(i_start, width)`.
+pub(crate) fn as_image(ispans: &[Ispan]) -> Vec<(String, u64)> {
+    ispans.iter().map(|r| (format!("{}.0.1.{}", r.origin, r.i_start), r.width)).collect()
 }
 
 /// Returns `landed` as a call that finds it standing answers it.
@@ -1284,15 +1284,15 @@ impl DraftShot {
     }
 }
 
-/// ONE RUN OF M THE DRAFT HOLDS AT TWO PLACES (the kept places, wire.md §The
+/// ONE ISPAN OF M THE DRAFT HOLDS AT TWO PLACES (the kept places, wire.md §The
 /// publish shot and head-float): the draft typed `X` before "abc" and `Y`
 /// after it, the head removed "abc", so M coalesces the two typed words into
-/// one run — the premise — and the shot sends them as two runs, each at its
+/// one ispan — the premise — and the shot sends them as two ispans, each at its
 /// own place. The shot lands, the member holding M and the draft re-windowed
-/// at both places; a single place beside the coalesced run would have been
+/// at both places; a single place beside the coalesced ispan would have been
 /// refused `kept_place_moved`, which the shot composed right cannot meet.
 #[test]
-fn a_run_the_draft_holds_at_two_places_lands_and_re_windows_the_draft_at_both() {
+fn an_ispan_the_draft_holds_at_two_places_lands_and_re_windows_the_draft_at_both() {
     let dir = tempfile::tempdir().expect("tempdir");
     let w = draft_shot(dir.path(), "abcdef", &[Staged::Own { from: 4, text: "def" }]);
     insert_text(&w.board, &w.bare_token, &w.draft.to_string(), 1, "X");
@@ -1310,8 +1310,8 @@ fn a_run_the_draft_holds_at_two_places_lands_and_re_windows_the_draft_at_both() 
     );
     let merged = compose(&w.board, Some(&w.bare_token), &w.inputs()).expect("composed");
     assert_eq!(
-        merged.composed.runs[0].run,
-        Run::new(w.draft.clone(), 1, 2),
+        merged.composed.ispans[0].ispan,
+        Ispan::new(w.draft.clone(), 1, 2),
         "the premise: M coalesced them"
     );
     let landed = w.land(&merged).expect("landed");
@@ -1393,12 +1393,12 @@ fn words_published_into_another_edition_land_by_reference_and_are_found_from_a_n
     let renderer = addr(&mint(&rig.board, &rig.bare, ACCOUNT, false));
     insert_text(&rig.board, &rig.bare, &renderer.to_string(), 1, "abc");
     let (e_s, r_s, s_s) = (e.to_string(), renderer.to_string(), draft.to_string());
-    let runs = [frames::shot_run(&r_s, &format!("{renderer}.0.1.1"), 3), frames::shot_run(&s_s, &format!("{draft}.0.1.1"), 3)];
+    let ispans = [frames::shot_ispan(&r_s, &format!("{renderer}.0.1.1"), 3), frames::shot_ispan(&s_s, &format!("{draft}.0.1.1"), 3)];
     let places = [frames::place(1), Value::Null];
     let also = [s_s.as_str()];
     let values: Vec<[u8; 1]> = b"abc!!!".iter().map(|b| [*b]).collect();
     let body = entry_body_publish(values.iter().map(|b| ShotSegmentPiece::Value(b)), None);
-    let mut frame = frames::publication(&frames::PublishFrame { doc: Some(&e_s), draft: Some(&r_s), also: &also, runs: &runs, places: &places, ..frames::PublishFrame::default() });
+    let mut frame = frames::publication(&frames::PublishFrame { doc: Some(&e_s), draft: Some(&r_s), also: &also, ispans: &ispans, places: &places, ..frames::PublishFrame::default() });
     frame["attest"] = attest(&rig.board, &rig.device, &addr(ACCOUNT), &e, &body);
     let e1 = addr(acked_addr(&acked(session.op(&frame))).expect("the member"));
     assert_eq!(e1.to_string(), format!("{e}.1"));
@@ -1560,7 +1560,7 @@ fn a_draft_landing_is_one_write_refused_whole_where_the_draft_changed_and_tells_
 
     // COMPOSED AGAIN and landed: one write.
     let merged = compose(&board, Some(&token), &inputs).expect("composed again");
-    let m = merged.composed.runs.iter().map(|p| p.run.clone()).collect::<Vec<_>>();
+    let m = merged.composed.ispans.iter().map(|p| p.ispan.clone()).collect::<Vec<_>>();
     assert_eq!(m.len(), 5, "?the big cat sat!!!: {m:?}");
     let landed = land(&board, &merged, into(&draft)).expect("landed");
     let Landed::Draft { into: landed_in, position: at, record: link, head_moved, staged } = landed.clone() else { panic!("{landed:?}") };
@@ -1644,7 +1644,7 @@ fn a_draft_landing_is_one_write_refused_whole_where_the_draft_changed_and_tells_
     let Landed::Draft { into: fresh, position: at_fresh, head_moved, staged, .. } = landed_fresh.clone() else { panic!("{landed_fresh:?}") };
     assert!(fresh != t && fresh != draft, "a fresh draft: {fresh}");
     assert_eq!((head_moved, staged), (None, true), "staged by this call");
-    let m = merged_fresh.composed.runs.iter().map(|p| p.run.clone()).collect::<Vec<_>>();
+    let m = merged_fresh.composed.ispans.iter().map(|p| p.ispan.clone()).collect::<Vec<_>>();
     let extent: u64 = m.iter().map(|r| r.width).sum();
     assert_eq!(image(&board, &token, &fresh, extent), as_image(&m), "the fresh draft holds M");
     let meta = read(&board, Some(&token), &frames::doc_metadata(&fresh.to_string()));
@@ -1774,9 +1774,9 @@ pub(crate) fn merger<'s>(rig: &'s Rig, session: &'s Session<'_>) -> Merger<'s> {
     Merger { token: session.token(), account: session.account(), signer: &rig.device }
 }
 
-/// M's runs off a composition.
-pub(crate) fn m_of(merged: &skep_client::merge::Merged) -> Vec<Run> {
-    merged.composed.runs.iter().map(|p| p.run.clone()).collect()
+/// M's ispans off a composition.
+pub(crate) fn m_of(merged: &skep_client::merge::Merged) -> Vec<Ispan> {
+    merged.composed.ispans.iter().map(|p| p.ispan.clone()).collect()
 }
 
 /// A formatting type a mark takes: `3.23.2` strong.
@@ -1828,8 +1828,8 @@ fn a_window_onto_the_mergers_own_draft_is_refused_and_lands_keep_private() {
     let Landed::Member { address: member, answers, .. } = &landed else { panic!("{landed:?}") };
     assert_eq!(member.to_string(), format!("{d}.3"));
     assert_eq!(answers.len(), 1, "{answers:?}");
-    let member_runs = image(&rig.board, &token, member, 16);
-    assert!(member_runs.iter().any(|(start, _)| start == &format!("{o}.0.1.1")), "the placeholder stands as a window: {member_runs:?}");
+    let member_ispans = image(&rig.board, &token, member, 16);
+    assert!(member_ispans.iter().any(|(start, _)| start == &format!("{o}.0.1.1")), "the placeholder stands as a window: {member_ispans:?}");
     let record = current(&rig.board, Some(&token), &merged.inputs.kind, &merged.key).expect("the lookup").expect("a record");
     assert_eq!(record.answers.len(), 1, "the answer kept: {record:?}");
     assert_eq!(verify(&rig.board, Some(&token), &record), Ok(Verdict::Equal), "the member, as answered");
@@ -1863,15 +1863,15 @@ fn a_window_a_record_names_is_refused_naming_its_pair_and_lands_on_its_counterpa
     assert_eq!(rig.position(), before, "nothing written");
     let landed = land(&rig.board, &merged, Landing::Shot { merger: merger(&rig, &session), draft: None, answers: Answers { window: vec![e1], ..Answers::default() }, journal: None }).expect("landed");
     let Landed::Member { address: member, .. } = &landed else { panic!("{landed:?}") };
-    let member_runs = image(&rig.board, &token, member, 16);
-    assert!(member_runs.iter().any(|(start, _)| start.starts_with(&format!("{e}.0.1."))), "the published words by reference: {member_runs:?}");
+    let member_ispans = image(&rig.board, &token, member, 16);
+    assert!(member_ispans.iter().any(|(start, _)| start.starts_with(&format!("{e}.0.1."))), "the published words by reference: {member_ispans:?}");
     let record = current(&rig.board, Some(&token), &merged.inputs.kind, &merged.key).expect("the lookup").expect("a record");
     assert_eq!(verify(&rig.board, Some(&token), &record), Ok(Verdict::Equal), "the member, as answered");
     session.close().expect("closed");
 }
 
 /// THE SHOT WITH A KEPT PLACE: `d`'s whole text, `text` at its first
-/// positions, published as `e`'s own words with the place the run holds in
+/// positions, published as `e`'s own words with the place the ispan holds in
 /// `d` beside it, so the commit re-windows `d` through the record it homes
 /// there (wire.md §The publish shot and head-float, the kept places).
 pub(crate) fn publish_with_place(rig: &Rig, session: &Session<'_>, e: &Address, d: &Address, text: &str) -> Address {
@@ -1882,11 +1882,11 @@ pub(crate) fn publish_with_place(rig: &Rig, session: &Session<'_>, e: &Address, 
 /// another account's publication of a draft of its own.
 pub(crate) fn publish_with_place_as(board: &Board, session: &Session<'_>, signer: &HybridSigner, account: &Address, e: &Address, d: &Address, text: &str) -> Address {
     let (e_s, d_s) = (e.to_string(), d.to_string());
-    let runs = [frames::shot_run(&d_s, &format!("{d}.0.1.1"), text.len() as u64)];
+    let ispans = [frames::shot_ispan(&d_s, &format!("{d}.0.1.1"), text.len() as u64)];
     let places = [frames::place(1)];
     let pieces: Vec<[u8; 1]> = text.bytes().map(|b| [b]).collect();
     let body = entry_body_publish(pieces.iter().map(|b| ShotSegmentPiece::Value(b)), None);
-    let mut frame = frames::publication(&frames::PublishFrame { doc: Some(&e_s), draft: Some(&d_s), runs: &runs, places: &places, ..frames::PublishFrame::default() });
+    let mut frame = frames::publication(&frames::PublishFrame { doc: Some(&e_s), draft: Some(&d_s), ispans: &ispans, places: &places, ..frames::PublishFrame::default() });
     frame["attest"] = attest(board, signer, account, e, &body);
     addr(acked_addr(&acked(session.op(&frame))).expect("the member"))
 }
@@ -2108,7 +2108,7 @@ fn a_withdrawal_is_taken_back_and_the_undo_after_it_takes_the_landing_back() {
 /// from `e.1`, and a merge is landed in it by hand, its words unchanged,
 /// its base re-recorded on `e.1` and the marker stamped. The withdrawal,
 /// the withdrawal's undo and the undo each set the draft's words in one
-/// write: after each the image is the stage's runs and the bytes are the
+/// write: after each the image is the stage's ispans and the bytes are the
 /// deposit's.
 #[test]
 fn the_take_backs_write_a_members_own_words_back_as_themselves() {
@@ -2128,15 +2128,15 @@ fn the_take_backs_write_a_members_own_words_back_as_themselves() {
     let s = addr(acked_addr(&acked(rig.board.op(Some(&rig.bare), &frames::stage(&e1_s, None)))).expect("the staged draft"));
     let s_s = s.to_string();
     let staged = rig.metadata(&token, &s);
-    // The landing by hand: the stage's runs, each origin the document that
+    // The landing by hand: the stage's ispans, each origin the document that
     // minted it, in one change over the four positions the stage holds.
-    let runs = [frames::shot_run(&e_s, &theirs[0].0, 3), frames::shot_run(&e1_s, &theirs[1].0, 1)];
-    let landing = frames::set_arrangement(&s_s, &[frames::placed(1, 4, &runs)], typed_at(&rig.board, &token, &s_s), Some((&e1_s, 4)), Some((&e1_s, 4)), Some((&[], None)), None);
+    let ispans = [frames::shot_ispan(&e_s, &theirs[0].0, 3), frames::shot_ispan(&e1_s, &theirs[1].0, 1)];
+    let landing = frames::set_arrangement(&s_s, &[frames::placed(1, 4, &ispans)], typed_at(&rig.board, &token, &s_s), Some((&e1_s, 4)), Some((&e1_s, 4)), Some((&[], None)), None);
     let at = acked_at(&acked(rig.board.op(Some(&rig.bare), &landing))).expect("the landing's position");
     let marker = rig.metadata(&token, &s)["merge"].clone();
     assert_eq!(marker["at"].as_u64(), Some(at), "the premise: the landing's marker: {marker}");
     let held = |after: &str| {
-        assert_eq!(image(&rig.board, &token, &s, 4), theirs, "after {after}: the stage's runs, the deposit under the member's chain");
+        assert_eq!(image(&rig.board, &token, &s, 4), theirs, "after {after}: the stage's ispans, the deposit under the member's chain");
         assert_eq!(text_of(&rig, &token, &s, 4), "abcz", "after {after}: the deposit's bytes, never the trunk's first");
     };
     held("the landing");
@@ -2456,7 +2456,7 @@ fn a_landing_into_a_free_standing_draft_is_admitted_with_nothing_recorded_and_un
     let AtAnswer::Document(then) = rig.board.op_at(Some(&token), at - 1, &frames::image(&plain.to_string(), 1, 5)).expect("the read at a position") else {
         panic!("at − 1 answered no document")
     };
-    assert_eq!(then["runs"].as_array().map(Vec::len), Some(c.len()), "the draft as it stood before the landing: {then}");
+    assert_eq!(then["ispans"].as_array().map(Vec::len), Some(c.len()), "the draft as it stood before the landing: {then}");
     // The landing's row: the request's merge beside no base.
     let rows = rig.rows_under(&token, &plain);
     let row = rows.iter().rev().find(|r| r["op"] == "set_arrangement").expect("the landing's row");
@@ -2665,7 +2665,7 @@ fn the_record_call_after_a_publication_through_the_publication_library_writes_it
     insert_text(&rig.board, &rig.bare, &draft.to_string(), 12, "!");
     let image_now = image(&rig.board, &token, &draft, 12);
     assert_eq!(image_now[..3], as_image(&m)[..], "the draft holds M then the edit: {image_now:?}");
-    let selection: Vec<publication::Run> = image_now.iter().map(|(start, width)| publication::Run::new(addr(&document_of(start).expect("a document")), start.rsplit('.').next().unwrap().parse().unwrap(), *width)).collect();
+    let selection: Vec<publication::Ispan> = image_now.iter().map(|(start, width)| publication::Ispan::new(addr(&document_of(start).expect("a document")), start.rsplit('.').next().unwrap().parse().unwrap(), *width)).collect();
     // THE PUBLICATION through the library, the daughter in `supersede`.
     let p = publication::Publisher { board: &rig.board, token: &token, account: session.account(), signer: &rig.device };
     let pub_inputs = publication::Inputs {
@@ -2856,7 +2856,7 @@ fn a_documents_own_arrangement_is_read_with_own_and_merged_over() {
     let trunk = read(&board, Some(&token), &frames::doc_metadata(&y.to_string()));
     assert_eq!(trunk["own_count"].as_str(), Some("4"), "{trunk}");
     let own = read(&board, Some(&token), &frames::image_own(&y.to_string(), 1, 4));
-    assert_eq!(own["runs"], json!([{"i_start": format!("{y}.0.1.1"), "width": "4"}]), "the arrangement before version 1, never floated: {own}");
+    assert_eq!(own["ispans"], json!([{"i_start": format!("{y}.0.1.1"), "width": "4"}]), "the arrangement before version 1, never floated: {own}");
     let compared = read(&board, Some(&token), &frames::compare(&[frames::region_own(&y.to_string(), 1, 4)], &[frames::region(&y11.to_string(), 1, 5)]));
     assert_eq!(compared["resp"], "compare", "a region carrying `own` is answered: {compared}");
     let kind = addr(&mint(&board, &bare_token, ACCOUNT, false));
@@ -2933,10 +2933,10 @@ fn the_line_rule_keeps_no_byte_it_reads() {
             (SideIx(0), vec![rd(&d, w + 1, 1), rd(&d, 1, w)]),
             (SideIx(1), vec![rd(&d, 1, w), rd(&d, w + 2, 1)]),
         ];
-        let values = |_: SideIx, r: &Run| Some(vec![b"a".to_vec(); r.width as usize]);
+        let values = |_: SideIx, r: &Ispan| Some(vec![b"a".to_vec(); r.width as usize]);
         let options = Options::default();
         let (composed, heap) =
-            heap::measured(|| compose_runs(&base, &d, &sides, None, &options, &values));
+            heap::measured(|| compose_ispans(&base, &d, &sides, None, &options, &values));
         let kinds: Vec<(GapKind, bool)> =
             composed.gaps.iter().map(|g| (g.kind, g.settled)).collect();
         assert_eq!(kinds, [(GapKind::Line, false), (GapKind::Line, false)], "W = {w}");
@@ -3003,7 +3003,7 @@ fn adding(rig: &Rig, session: &Session<'_>, d: &Address, text: &str, on: (&Addre
 /// reading on past its first 4,096 positions in parts that double, the
 /// largest about half the text, each part's delivery and items held only
 /// while it is read — where the mutants keeping each part's items, or the
-/// items of the line runs the first reads answer, hold some 35 at 2¹⁶ and
+/// items of the line ispans the first reads answer, hold some 35 at 2¹⁶ and
 /// some 32 at 2¹⁴. Over a base of 2¹⁹ positions in 128 stretches of 4,096,
 /// the head adding a word at every other stretch's start and the daughter
 /// at the others', the 127 pairs' first reads — four parts' worth — are
@@ -3011,7 +3011,7 @@ fn adding(rig: &Rig, session: &Session<'_>, d: &Address, text: &str, on: (&Addre
 /// composition holds under 18 bytes a position at once, where the mutant
 /// reading every part at once holds some 31. And one pair over that whole
 /// base, read on past a part, holds under 18 too, where the mutant reading
-/// a run whole holds some 25.
+/// an ispan whole holds some 25.
 #[test]
 fn a_composition_holds_no_byte_its_line_rule_reads() {
     let rig = Rig::new();

@@ -1,12 +1,12 @@
-//! The pure core of the merge — the merge record's §7 `compose_runs`.
+//! The pure core of the merge — the merge record's §7 `compose_ispans`.
 //!
-//! A base and its sides come in as run lists, as `image` delivers them,
+//! A base and its sides come in as ispan lists, as `image` delivers them,
 //! with the document the merge lands on; the merged list, the gap report
-//! and the run counts go out; every value read is made through a closure
+//! and the ispan counts go out; every value read is made through a closure
 //! the caller supplies, so a test needs no board. `compose_asking` takes the
-//! line rule's reads through a closure of their own, told beside each run
+//! line rule's reads through a closure of their own, told beside each ispan
 //! which pair of changes it decides (`LinePair`), so a caller whose read is
-//! refused can say which; that closure answers only where a run's line
+//! refused can say which; that closure answers only where an ispan's line
 //! breaks fall (`LineRead`), so no byte the line rule reads outlives its
 //! read.
 //! The record's §1.4 states the composition in seven steps, and the seven
@@ -28,10 +28,10 @@
 //! (`lone_removals`), each a change the other side did not also make, a
 //! word kept once counted as each holder's that placed it (`Placers`) —
 //! which `line_edges` decides inside `gaps`, whatever the switches, off as
-//! much of the base text between them as the answer needs, never a run of
+//! much of the base text between them as the answer needs, never an ispan of
 //! it past that (skep #1173, #1174, #1176); §5's value rule reads bytes at a
 //! shared gap (the dedup) and, switched on, before the walk (the retype),
-//! logging each run either takes out of M.
+//! logging each ispan either takes out of M.
 //! Beside the core stand the two other pure functions §7 names: [`base_of`],
 //! the nearest common ancestor of two members by §1.2's address forms —
 //! the record on the trunk, where every member was minted against the one
@@ -40,11 +40,11 @@
 //! that turns a draft's list into a target — a preview; the draft landing
 //! sends one `set_arrangement`.
 //!
-//! The vocabulary is the record's. A run is `(origin, i_start, width)`. The
+//! The vocabulary is the record's. An ispan is `(origin, i_start, width)`. The
 //! base is the state every side descends from: a member, or the document's
 //! own arrangement from before its first version. The spine is the surviving
-//! base material in the order M keeps it. A side's run is fresh when its
-//! positions are not the base's. A stretch is a side's maximal run of fresh
+//! base material in the order M keeps it. A side's ispan is fresh when its
+//! positions are not the base's. A stretch is a side's maximal ispan of fresh
 //! material at one place, with its two anchors: the base positions
 //! immediately before and after it in that side's own sequence, the ends of
 //! the document standing in where there is none. A spot is the pair of
@@ -56,14 +56,14 @@
 //! base positions both keep.
 //!
 //! The lists are never expanded to positions. The walk is made over the
-//! fragments of the lists' common refinement — every run cut at every
-//! other run's edges, so a fragment lies wholly inside or wholly outside each
-//! list — and a fragment stands for its positions in every rule below. A
-//! run a list places twice is two placements, each its own position in
+//! fragments of the lists' common refinement — every ispan cut at every
+//! other ispan's edges, so a fragment lies wholly inside or wholly outside each
+//! list — and a fragment stands for its positions in every rule below. An
+//! ispan a list places twice is two placements, each its own position in
 //! every rule (skep #763): the second placement of a fragment is a fragment
 //! of its own, the same across the lists, so a copy every list holds is
 //! shared material and a copy one list adds is its addition. The cost is in
-//! runs, not in width.
+//! ispans, not in width.
 //!
 //! Nothing here dials, reads or writes. The one crate this file links is
 //! `skep-address`, for the address form the anchors are reported in.
@@ -75,7 +75,7 @@ use skep_address::{content_subspace, elem_addr, validate, Address, ElemPos, Leve
 
 // ── the public types ──────────────────────────────────────────────────────
 
-/// A run as a side's `image` delivers it (merge record, vocabulary).
+/// An ispan as a side's `image` delivers it (merge record, vocabulary).
 ///
 /// `width` content positions of the document `origin`, the first at ordinal
 /// `i_start`: the position `origin·0·1·i_start` and the `width − 1` after
@@ -84,30 +84,30 @@ use skep_address::{content_subspace, elem_addr, validate, Address, ElemPos, Leve
 /// is the other document. The crate's `image` answer carries a prefix string
 /// and a V-ordinal instead; the merge's reads convert it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Run {
+pub struct Ispan {
     /// The document whose chain minted the positions.
     pub origin: Address,
     /// The first position's ordinal in the origin's content subspace.
     pub i_start: u64,
-    /// How many positions the run holds; a run of width 0 is malformed.
+    /// How many positions the ispan holds; an ispan of width 0 is malformed.
     pub width: u64,
 }
 
-impl Run {
-    /// Returns a run over `width` positions of `origin` from `i_start`.
-    pub fn new(origin: Address, i_start: u64, width: u64) -> Run {
-        Run { origin, i_start, width }
+impl Ispan {
+    /// Returns an ispan over `width` positions of `origin` from `i_start`.
+    pub fn new(origin: Address, i_start: u64, width: u64) -> Ispan {
+        Ispan { origin, i_start, width }
     }
 
-    /// Returns the ordinal one past the run's last position, its exclusive end.
+    /// Returns the ordinal one past the ispan's last position, its exclusive end.
     ///
-    /// It is the daemon's own notion of a run's reach, which two runs are
+    /// It is the daemon's own notion of an ispan's reach, which two ispans are
     /// I-adjacent at. It saturates at the top of the range rather than wrap.
     pub fn reach(&self) -> u64 {
         self.i_start.saturating_add(self.width)
     }
 
-    /// Returns the address of the run's position at offset `k`.
+    /// Returns the address of the ispan's position at offset `k`.
     ///
     /// `None` for `k` at or past the width, for an origin that is no
     /// document address, and for an ordinal past the range or one the
@@ -119,15 +119,15 @@ impl Run {
         element_address(&self.origin, self.i_start.checked_add(k)?)
     }
 
-    /// Returns the stretches of the run's positions no run of `others` holds.
+    /// Returns the stretches of the ispan's positions no ispan of `others` holds.
     ///
-    /// They come in the run's order, each as a run of the same origin: the
-    /// run whole where nothing of `others` overlaps it, nothing where
-    /// `others` cover it, and a run of another origin holds none of it. A
+    /// They come in the ispan's order, each as an ispan of the same origin: the
+    /// ispan whole where nothing of `others` overlaps it, nothing where
+    /// `others` cover it, and an ispan of another origin holds none of it. A
     /// gap lists a word two sides placed alike under each side that keeps it
-    /// (`Gap::runs`), and M lays it once: this reads a side's runs less
+    /// (`Gap::ispans`), and M lays it once: this reads a side's ispans less
     /// those another side already lays.
-    pub fn without<'a>(&self, others: impl IntoIterator<Item = &'a Run>) -> Vec<Run> {
+    pub fn without<'a>(&self, others: impl IntoIterator<Item = &'a Ispan>) -> Vec<Ispan> {
         let mut covered: Vec<(u64, u64)> = others
             .into_iter()
             .filter(|o| o.origin == self.origin)
@@ -139,20 +139,20 @@ impl Run {
         let mut cursor = self.i_start;
         for (lo, hi) in covered {
             if lo > cursor {
-                out.push(Run::new(self.origin.clone(), cursor, lo - cursor));
+                out.push(Ispan::new(self.origin.clone(), cursor, lo - cursor));
             }
             cursor = cursor.max(hi);
         }
         if cursor < self.reach() {
-            out.push(Run::new(self.origin.clone(), cursor, self.reach() - cursor));
+            out.push(Ispan::new(self.origin.clone(), cursor, self.reach() - cursor));
         }
         out
     }
 }
 
-/// The index of a side among the sides given to [`compose_runs`].
+/// The index of a side among the sides given to [`compose_ispans`].
 ///
-/// The record's `side` in a gap's runs: `0` the first side listed, which is
+/// The record's `side` in a gap's ispans: `0` the first side listed, which is
 /// the head in every shape the record draws.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SideIx(pub u8);
@@ -170,10 +170,10 @@ pub struct SideIx(pub u8);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct GapId(pub u32);
 
-/// One delivery item of a run's value, as `retrieve_v` delivers it.
+/// One delivery item of an ispan's value, as `retrieve_v` delivers it.
 ///
 /// It is the bytes of one position, or of one atom. The crate holds no
-/// public delivery-item type of its own, so the item is its bytes; two runs
+/// public delivery-item type of its own, so the item is its bytes; two ispans
 /// are equal under the value rule when their items are.
 pub type Item = Vec<u8>;
 
@@ -232,22 +232,22 @@ pub enum Choice {
     Order(Vec<SideIx>),
     /// The gap's material placed after this surviving base position.
     ///
-    /// It lands at the first place after the position where some list's run
+    /// It lands at the first place after the position where some list's ispan
     /// starts or ends — right after it where one does. Where the base places
-    /// the position's run twice (skep #763) the address names each
+    /// the position's ispan twice (skep #763) the address names each
     /// placement: the gap goes to the place every move naming it names,
     /// else the last move's, the nearest its composed place among them.
     After(Address),
     /// The gap's material placed before this surviving base position.
     ///
     /// It lands at the last place at or before the position where some
-    /// list's run starts or ends — right before it where one does. Where the
-    /// base places the position's run twice, as `After`.
+    /// list's ispan starts or ends — right before it where one does. Where the
+    /// base places the position's ispan twice, as `After`.
     Before(Address),
     /// Only this side's material placed; the other sides' is left out.
     ///
     /// Every word the side placed at the gap is its material, a word another
-    /// side placed alike among them (`Gap::runs`). At a `moves` gap with
+    /// side placed alike among them (`Gap::ispans`). At a `moves` gap with
     /// spots, as `Order` of this one side.
     KeepOnly(SideIx),
     /// Every group placed as composed, confirmed.
@@ -286,7 +286,7 @@ pub enum GapKind {
     ///
     /// The default is the commit order. Words several sides placed alike
     /// there make one where the sides order them otherwise, or each set words
-    /// of their own beside them (`compose_runs`).
+    /// of their own beside them (`compose_ispans`).
     Order,
     /// An addition beside a removal, one of its anchors surviving (R2).
     ///
@@ -388,15 +388,15 @@ pub struct Gap {
     ///
     /// `None` at the end of M, and at a `moves` gap.
     pub before: Option<Address>,
-    /// The contested runs with the side each came from, in the default order.
+    /// The contested ispans with the side each came from, in the default order.
     ///
-    /// Each side's runs come in its own order. A word several sides placed
+    /// Each side's ispans come in its own order. A word several sides placed
     /// alike at the gap is listed under each side that keeps it there, and M
-    /// lays it once, where the first side laid takes it ([`Run::without`]).
+    /// lays it once, where the first side laid takes it ([`Ispan::without`]).
     /// At a `moves` gap, the material each side moved; at one with spots,
-    /// each holding side's runs of the one identity, in the side's order.
-    pub runs: Vec<(SideIx, Run)>,
-    /// How the runs were laid in M.
+    /// each holding side's ispans of the one identity, in the side's order.
+    pub ispans: Vec<(SideIx, Ispan)>,
+    /// How the ispans were laid in M.
     pub placed: Placement,
     /// Whether the placement asks no choice.
     pub settled: bool,
@@ -447,32 +447,32 @@ pub struct Removed {
     pub before: Option<Address>,
 }
 
-/// One run of M with the side that placed it (merge record §1.5, `Merged`).
+/// One ispan of M with the side that placed it (merge record §1.5, `Merged`).
 ///
 /// The record's `family` member — own, window or draft-native — needs the
-/// reads to tell a window from an own run, so the merge's reads add it.
+/// reads to tell a window from an own ispan, so the merge's reads add it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PlacedRun {
-    /// The run, coalesced as the member will hold it.
-    pub run: Run,
-    /// The side whose fresh material begins the run.
+pub struct PlacedIspan {
+    /// The ispan, coalesced as the member will hold it.
+    pub ispan: Ispan,
+    /// The side whose fresh material begins the ispan.
     ///
-    /// `None` for a run that begins with the base's material. A run two
-    /// sides' adjacent fresh runs coalesced into carries the first's.
+    /// `None` for an ispan that begins with the base's material. An ispan two
+    /// sides' adjacent fresh ispans coalesced into carries the first's.
     pub side: Option<SideIx>,
 }
 
-/// The run counts the record keeps (merge record §8, decision 17).
+/// The ispan counts the record keeps (merge record §8, decision 17).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RunCounts {
-    /// The first side's runs as given.
+pub struct IspanCounts {
+    /// The first side's ispans as given.
     pub a: usize,
-    /// The other sides' runs as given, together.
+    /// The other sides' ispans as given, together.
     ///
     /// The record keeps two numbers, and every side after the first is an
     /// alternative.
     pub b: usize,
-    /// M's runs, coalesced.
+    /// M's ispans, coalesced.
     ///
     /// It is the count the shot carries and the cap is checked against.
     pub m: usize,
@@ -487,23 +487,23 @@ pub struct ValueLog {
     pub retype: bool,
     /// The gaps where the dedup dropped a side's copy.
     pub applied: Vec<GapId>,
-    /// Each fresh run the retype normalization took out of M, with the side
+    /// Each fresh ispan the retype normalization took out of M, with the side
     /// that placed it (§5, case (f)).
     ///
     /// Its bytes equal the base material the side removed in its place, so M
     /// holds that material by the base's identity instead, and any link on
-    /// the run stays in its side. Empty with the retype off.
-    pub retyped: Vec<(SideIx, Run)>,
+    /// the ispan stays in its side. Empty with the retype off.
+    pub retyped: Vec<(SideIx, Ispan)>,
 }
 
-/// What [`compose_runs`] returns.
+/// What [`compose_ispans`] returns.
 ///
 /// It holds M, the gap report, the counts, the value log, and the
 /// resolutions it could not apply.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Composed {
     /// The merged list, coalesced by I-adjacency as the member will hold it.
-    pub runs: Vec<PlacedRun>,
+    pub ispans: Vec<PlacedIspan>,
     /// Every gap by number ([`GapId`]): the `moves` gaps, then the others.
     ///
     /// The `moves` gaps with spots come before the spine's, and the others
@@ -516,8 +516,8 @@ pub struct Composed {
     /// at one spot in one order, one side's words there an in-order part of
     /// another's.
     pub gaps: Vec<Gap>,
-    /// The run counts.
-    pub counts: RunCounts,
+    /// The ispan counts.
+    pub counts: IspanCounts,
     /// The value rule's log.
     pub values: ValueLog,
     /// The resolutions not applied.
@@ -547,15 +547,15 @@ pub enum InPlaceOp {
         /// How many positions.
         width: u64,
     },
-    /// Places `runs` by identity before position `at` of the draft.
+    /// Places `ispans` by identity before position `at` of the draft.
     ///
     /// The position is the draft's as it stands when the op is applied; `at`
     /// one past the content appends.
     Reinstate {
-        /// The position the first placed run takes.
+        /// The position the first placed ispan takes.
         at: u64,
-        /// The runs placed, in order.
-        runs: Vec<Run>,
+        /// The ispans placed, in order.
+        ispans: Vec<Ispan>,
     },
 }
 
@@ -563,17 +563,17 @@ pub enum InPlaceOp {
 
 /// Composes the sides over the base: M, the gap report and the counts.
 ///
-/// `base` is the base's run list — a member's, or the document's own
+/// `base` is the base's ispan list — a member's, or the document's own
 /// arrangement from before its first version, empty on most documents — and
 /// each side its own, every list as `image` delivers it, the sides in
 /// commit order. `doc` is the trunk the merge lands on, the bare document
-/// named as the origin of every run of its own text (`origin_of`). The
+/// named as the origin of every ispan of its own text (`origin_of`). The
 /// document's chain is that text and every origin the base holds, whatever
 /// the base holds — an empty base included — and the order rule puts a
-/// group whose first run is in the chain before every group whose first run
+/// group whose first ispan is in the chain before every group whose first ispan
 /// is not: a window onto a document the base holds nothing of, a draft's
 /// fresh text, a fork's (merge record §2 R1; skep #1115); groups whose first
-/// runs are one are ordered by their next. `spine_hint` names
+/// ispans are one are ordered by their next. `spine_hint` names
 /// the side whose order the spine takes where the sides disagree about the
 /// order of the surviving base material; `None` computes it — the base's
 /// order, or the one side's that reordered, or the reorders of two or more
@@ -581,7 +581,7 @@ pub enum InPlaceOp {
 /// before it where they touch different material, and each that does not a
 /// `moves` gap, its reorder not applied, so one overlapping pair voids
 /// neither the other sides' reorders nor its earlier side's. `values`
-/// answers a side's run with its items: the value rule compares them, and
+/// answers a side's ispan with its items: the value rule compares them, and
 /// the line rule reads through the first side listed as much of the
 /// surviving base text between two sides' neighbouring changes — two
 /// additions, or an addition and a removal one side alone made with no
@@ -590,9 +590,9 @@ pub enum InPlaceOp {
 /// byte and its first 4,096 positions, read on from them only where a
 /// longer line leaves the answer open, and of the removals beside one
 /// addition the nearest first, a farther one weighed only where the nearer
-/// one's reads showed no break that parts it from the addition, a run whose
+/// one's reads showed no break that parts it from the addition, an ispan whose
 /// every position an earlier read answered not asked again — whatever the
-/// value rule's switches; a run asked may be a part of a run the side
+/// value rule's switches; an ispan asked may be a part of an ispan the side
 /// holds; `None` leaves the rule that asked unfired there. The line rule
 /// keeps no item it reads: each answer is taken down to where its line
 /// breaks fall as it arrives (`LineRead`). The composition writes nothing
@@ -626,7 +626,7 @@ pub enum InPlaceOp {
 /// with spots moves the words to its spot, which can raise a gap there or
 /// leave none at the default spot; every other gap that stands keeps the
 /// number it has at the default, the first gap of the walk at the defaults
-/// with its kind, its place in the spine and the same runs besides the
+/// with its kind, its place in the spine and the same ispans besides the
 /// moved words; a gap the moved words make is numbered after that walk's
 /// last, and one they unmake — a `line` gap whose partner they were among
 /// them — leaves its number unused, a choice naming it standing in
@@ -638,39 +638,39 @@ pub enum InPlaceOp {
 /// the default order gave it (skep #1155): a `moves` gap the number of the
 /// one between the same two sides, else the one holding the same side's
 /// reorder, and every other gap the number of the gap with its kind and the
-/// same runs — a collision no side filled, of the one over the same base
+/// same ispans — a collision no side filled, of the one over the same base
 /// positions — never by its place, which the order moves. A gap that walk
 /// did not have is numbered after its last, so a resolution naming one the
 /// chosen order removes stands in `ignored`, and every resolution in one
 /// list names the report's numbers. Under a `spine_hint` that resolution is
 /// not applied and stands in `ignored`.
 ///
-/// **Precondition.** Every run has a width above 0. A release build skips a
-/// run of width 0 and composes the rest. A list that places one run twice
+/// **Precondition.** Every ispan has a width above 0. A release build skips an
+/// ispan of width 0 and composes the rest. A list that places one ispan twice
 /// is admitted: each placement is its own position (skep #763), so both
 /// placements survive where every side keeps them and a side that removes
 /// one removes that one alone.
 ///
 /// # Panics
 ///
-/// Panics in a debug build on a run of width 0.
-pub fn compose_runs(
-    base: &[Run],
+/// Panics in a debug build on an ispan of width 0.
+pub fn compose_ispans(
+    base: &[Ispan],
     doc: &Address,
-    sides: &[(SideIx, Vec<Run>)],
+    sides: &[(SideIx, Vec<Ispan>)],
     spine_hint: Option<SideIx>,
     options: &Options,
-    values: &dyn Fn(SideIx, &Run) -> Option<Vec<Item>>,
+    values: &dyn Fn(SideIx, &Ispan) -> Option<Vec<Item>>,
 ) -> Composed {
-    let lines = |side: SideIx, run: &Run, _: &LinePair| {
-        values(side, run).map(|items| LineRead::of(&items, run.width))
+    let lines = |side: SideIx, ispan: &Ispan, _: &LinePair| {
+        values(side, ispan).map(|items| LineRead::of(&items, ispan.width))
     };
     compose_asking(base, doc, sides, spine_hint, options, values, &lines)
 }
 
 /// The pair of changes a line read decides, named by its two anchors.
 ///
-/// [`compose_asking`]'s line closure is told it beside each run, so its
+/// [`compose_asking`]'s line closure is told it beside each ispan, so its
 /// caller can say which pair a read it could not answer was for: two sides'
 /// neighbouring changes — two additions, or an addition and a removal one
 /// side alone made — whose meeting at a line's edge the read decides, named
@@ -688,7 +688,7 @@ pub(in crate::merge) struct LinePair {
     pub(in crate::merge) before: Option<Address>,
 }
 
-/// What a line read answered: where the run's line breaks fall.
+/// What a line read answered: where the ispan's line breaks fall.
 ///
 /// The line rule looks at nothing in an item but whether it is the byte
 /// `\n`, and at nothing in an answer but whether it holds one item a
@@ -696,16 +696,16 @@ pub(in crate::merge) struct LinePair {
 /// item outlives its read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::merge) enum LineRead {
-    /// One item a position: the offsets into the run, from 0, of the items
+    /// One item a position: the offsets into the ispan, from 0, of the items
     /// that are the byte `\n`, rising.
     Breaks(Vec<u64>),
-    /// Another count of items than the run's positions, which decides
+    /// Another count of items than the ispan's positions, which decides
     /// nothing.
     Unfit,
 }
 
 impl LineRead {
-    /// Returns what `items`, a read of a run of `width` positions, tells the
+    /// Returns what `items`, a read of an ispan of `width` positions, tells the
     /// line rule.
     pub(in crate::merge) fn of(items: &[Item], width: u64) -> LineRead {
         if items.len() as u64 != width {
@@ -716,35 +716,35 @@ impl LineRead {
     }
 }
 
-/// What answers a side's run with its items, for the value rule.
+/// What answers a side's ispan with its items, for the value rule.
 ///
 /// It is [`compose_asking`]'s `values`: `None` leaves the rule unfired
 /// there.
-pub(in crate::merge) type AskedValues<'a> = dyn Fn(SideIx, &Run) -> Option<Vec<Item>> + 'a;
+pub(in crate::merge) type AskedValues<'a> = dyn Fn(SideIx, &Ispan) -> Option<Vec<Item>> + 'a;
 
-/// What answers a side's run with where its line breaks fall, for the line
+/// What answers a side's ispan with where its line breaks fall, for the line
 /// rule, told the pair of changes the read decides.
 ///
 /// It is [`compose_asking`]'s `lines`: `None` leaves the rule unfired
 /// there.
 pub(in crate::merge) type AskedLines<'a> =
-    dyn Fn(SideIx, &Run, &LinePair) -> Option<LineRead> + 'a;
+    dyn Fn(SideIx, &Ispan, &LinePair) -> Option<LineRead> + 'a;
 
-/// Composes as [`compose_runs`] does, the line rule reading through a
+/// Composes as [`compose_ispans`] does, the line rule reading through a
 /// closure of its own.
 ///
-/// `values` answers the value rule's reads with a run's items, and `lines`
-/// the line rule's with where a run's line breaks fall ([`LineRead`]), told
-/// the pair of changes the read decides ([`LinePair`]); [`compose_runs`] is
+/// `values` answers the value rule's reads with an ispan's items, and `lines`
+/// the line rule's with where an ispan's line breaks fall ([`LineRead`]), told
+/// the pair of changes the read decides ([`LinePair`]); [`compose_ispans`] is
 /// this with a `lines` that takes `values`' items down to their breaks.
 ///
 /// # Panics
 ///
-/// Panics in a debug build on a run of width 0, as [`compose_runs`] does.
+/// Panics in a debug build on an ispan of width 0, as [`compose_ispans`] does.
 pub(in crate::merge) fn compose_asking(
-    base: &[Run],
+    base: &[Ispan],
     doc: &Address,
-    sides: &[(SideIx, Vec<Run>)],
+    sides: &[(SideIx, Vec<Ispan>)],
     spine_hint: Option<SideIx>,
     options: &Options,
     values: &AskedValues<'_>,
@@ -801,8 +801,8 @@ struct Walking<'a> {
     values: &'a AskedValues<'a>,
     /// The line rule's reads, each told the pair it decides.
     lines: &'a AskedLines<'a>,
-    /// The runs the retype normalization took out of M (`undo_retypes`).
-    retyped: &'a [(SideIx, Run)],
+    /// The ispans the retype normalization took out of M (`undo_retypes`).
+    retyped: &'a [(SideIx, Ispan)],
 }
 
 /// Runs the seven steps over the normalized sequences under one spine order.
@@ -852,9 +852,9 @@ fn walk(walking: &Walking<'_>, order: SpineOrder<'_>) -> (Composed, Numbering) {
         // base text as this one's does, so a `line` gap there that still
         // stands here keeps its number, and one the moved words partnered
         // stands here no more, its number left unused; the dedup changes no
-        // kind, run or place, so that walk's dedup reads no value.
+        // kind, ispan or place, so that walk's dedup reads no value.
         let at_defaults = layout.place(defaults);
-        let none = |_: SideIx, _: &Run| -> Option<Vec<Item>> { None };
+        let none = |_: SideIx, _: &Ispan| -> Option<Vec<Item>> { None };
         let (at_defaults, _) = gaps(
             r,
             chain,
@@ -870,15 +870,15 @@ fn walk(walking: &Walking<'_>, order: SpineOrder<'_>) -> (Composed, Numbering) {
         number_as(&mut entries, &mut applied, &at_defaults, &claimed.moved(), first);
     }
     let ignored = resolve(r, &mut entries, &mut moves, &claimed.claims, &options.resolutions, &in_base, &spine_pos);
-    let runs = splice(r, &entries, &spine);
+    let ispans = splice(r, &entries, &spine);
     let gaps = report(r, &entries, &moves, &claimed.claims, &spine);
-    let counts = RunCounts {
-        a: r.side_runs.first().copied().unwrap_or(0),
-        b: r.side_runs.iter().skip(1).sum(),
-        m: runs.len(),
+    let counts = IspanCounts {
+        a: r.side_ispans.first().copied().unwrap_or(0),
+        b: r.side_ispans.iter().skip(1).sum(),
+        m: ispans.len(),
     };
     let composed = Composed {
-        runs,
+        ispans,
         gaps,
         counts,
         values: ValueLog {
@@ -947,14 +947,14 @@ struct Refinement {
     sides: Vec<Vec<usize>>,
     /// Each side's index as the caller named it.
     side_ix: Vec<SideIx>,
-    /// Each side's run count as given.
-    side_runs: Vec<usize>,
+    /// Each side's ispan count as given.
+    side_ispans: Vec<usize>,
 }
 
 impl Refinement {
     /// Returns the refinement of the base and the sides.
     ///
-    /// Every run is cut at every other run's edges, each list then a
+    /// Every ispan is cut at every other ispan's edges, each list then a
     /// sequence of fragment ids. A position a list places twice is two
     /// placements (skep #763): the `k`-th placement of a fragment in one
     /// list is the fragment's `k`-th copy, a fragment id of its own with the
@@ -965,26 +965,26 @@ impl Refinement {
     ///
     /// # Panics
     ///
-    /// Panics in a debug build on a run of width 0.
-    fn of(base: &[Run], sides: &[(SideIx, Vec<Run>)]) -> Refinement {
+    /// Panics in a debug build on an ispan of width 0.
+    fn of(base: &[Ispan], sides: &[(SideIx, Vec<Ispan>)]) -> Refinement {
         let mut origins: Vec<Address> = Vec::new();
         let mut points: Vec<Vec<u64>> = Vec::new();
-        let all = base.iter().chain(sides.iter().flat_map(|(_, runs)| runs.iter()));
-        for run in all {
-            debug_assert!(run.width > 0, "a run of width 0 is malformed: {run:?}");
-            if run.width == 0 {
+        let all = base.iter().chain(sides.iter().flat_map(|(_, ispans)| ispans.iter()));
+        for ispan in all {
+            debug_assert!(ispan.width > 0, "an ispan of width 0 is malformed: {ispan:?}");
+            if ispan.width == 0 {
                 continue;
             }
-            let o = match origins.iter().position(|x| *x == run.origin) {
+            let o = match origins.iter().position(|x| *x == ispan.origin) {
                 Some(o) => o,
                 None => {
-                    origins.push(run.origin.clone());
+                    origins.push(ispan.origin.clone());
                     points.push(Vec::new());
                     origins.len() - 1
                 }
             };
-            points[o].push(run.i_start);
-            points[o].push(run.reach());
+            points[o].push(ispan.i_start);
+            points[o].push(ispan.reach());
         }
         let mut frags = Vec::new();
         let mut first = Vec::with_capacity(points.len());
@@ -999,12 +999,12 @@ impl Refinement {
         // The copies: `(fragment, k)` → the id of its `k`-th repeat, shared
         // by every list, minted as a list first places the fragment again.
         let mut copies: HashMap<(usize, usize), usize> = HashMap::new();
-        let mut sequence = |runs: &[Run]| -> Vec<usize> {
+        let mut sequence = |ispans: &[Ispan]| -> Vec<usize> {
             let mut placed: HashMap<usize, usize> = HashMap::new();
             let mut out = Vec::new();
-            for run in runs.iter().filter(|run| run.width > 0) {
-                let Some(o) = origins.iter().position(|x| *x == run.origin) else { continue };
-                let (Ok(i), Ok(j)) = (points[o].binary_search(&run.i_start), points[o].binary_search(&run.reach()))
+            for ispan in ispans.iter().filter(|ispan| ispan.width > 0) {
+                let Some(o) = origins.iter().position(|x| *x == ispan.origin) else { continue };
+                let (Ok(i), Ok(j)) = (points[o].binary_search(&ispan.i_start), points[o].binary_search(&ispan.reach()))
                 else {
                     continue;
                 };
@@ -1025,12 +1025,12 @@ impl Refinement {
             out
         };
         let base_seq = sequence(base);
-        let side_seqs: Vec<Vec<usize>> = sides.iter().map(|(_, runs)| sequence(runs)).collect();
+        let side_seqs: Vec<Vec<usize>> = sides.iter().map(|(_, ispans)| sequence(ispans)).collect();
         Refinement {
             base: base_seq,
             sides: side_seqs,
             side_ix: sides.iter().map(|(ix, _)| *ix).collect(),
-            side_runs: sides.iter().map(|(_, runs)| runs.len()).collect(),
+            side_ispans: sides.iter().map(|(_, ispans)| ispans.len()).collect(),
             origins,
             frags,
         }
@@ -1062,12 +1062,12 @@ impl Refinement {
         out
     }
 
-    /// Returns the fragments as runs.
+    /// Returns the fragments as ispans.
     ///
     /// I-adjacent fragments of one origin are widened into one: the daemon's
     /// own accumulator, never coalescing on value.
-    fn coalesce(&self, frags: impl IntoIterator<Item = usize>) -> Vec<Run> {
-        let mut out: Vec<Run> = Vec::new();
+    fn coalesce(&self, frags: impl IntoIterator<Item = usize>) -> Vec<Ispan> {
+        let mut out: Vec<Ispan> = Vec::new();
         for f in frags {
             let frag = self.frags[f];
             if let Some(last) = out.last_mut() {
@@ -1078,7 +1078,7 @@ impl Refinement {
                     }
                 }
             }
-            out.push(Run::new(self.origins[frag.origin].clone(), frag.start, frag.width));
+            out.push(Ispan::new(self.origins[frag.origin].clone(), frag.start, frag.width));
         }
         out
     }
@@ -1095,34 +1095,34 @@ impl Refinement {
         element_address(&self.origins[frag.origin], frag.start.checked_add(frag.width)?.checked_sub(1)?)
     }
 
-    /// Returns a fragment's last position, as a run of width 1.
-    fn last_position(&self, f: usize) -> Run {
+    /// Returns a fragment's last position, as an ispan of width 1.
+    fn last_position(&self, f: usize) -> Ispan {
         let frag = self.frags[f];
-        Run::new(self.origins[frag.origin].clone(), frag.start + (frag.width - 1), 1)
+        Ispan::new(self.origins[frag.origin].clone(), frag.start + (frag.width - 1), 1)
     }
 
     /// Returns the items of a side's fragments, read through the closure.
     ///
-    /// They are read as the runs the side holds them in; `None` where any
+    /// They are read as the ispans the side holds them in; `None` where any
     /// read answers none.
     fn bytes(
         &self,
         side: usize,
         frags: impl IntoIterator<Item = usize>,
-        values: &dyn Fn(SideIx, &Run) -> Option<Vec<Item>>,
+        values: &dyn Fn(SideIx, &Ispan) -> Option<Vec<Item>>,
     ) -> Option<Vec<Item>> {
         let mut out = Vec::new();
-        for run in self.coalesce(frags) {
-            out.extend(values(self.side_ix[side], &run)?);
+        for ispan in self.coalesce(frags) {
+            out.extend(values(self.side_ix[side], &ispan)?);
         }
         Some(out)
     }
 
     /// Returns each base fragment holding `addr`, by its index in the base.
     ///
-    /// A run the base places twice holds `addr` once per placement (skep
+    /// An ispan the base places twice holds `addr` once per placement (skep
     /// #763), so there may be more than one; none for an address no base
-    /// run holds.
+    /// ispan holds.
     fn locate(&self, addr: &Address, in_base: &[Option<usize>]) -> Vec<usize> {
         let held = || -> Option<(usize, u64)> {
             let doc = skep_address::document_of(addr)?;
@@ -1183,14 +1183,14 @@ fn element_address(origin: &Address, ordinal: u64) -> Option<Address> {
 /// A side's stretch standing in place of base material the side removed
 /// whole, whose bytes equal that material's, is replaced by the material's
 /// own fragments, so the base's identity is kept. The removed bytes are
-/// read from another side that still holds them — a base run's value is
-/// never read. Returned is each stretch so replaced, as runs with its side,
+/// read from another side that still holds them — a base ispan's value is
+/// never read. Returned is each stretch so replaced, as ispans with its side,
 /// in side order: the value log's `retyped`.
 fn undo_retypes(
     r: &Refinement,
     seqs: &mut [Vec<usize>],
-    values: &dyn Fn(SideIx, &Run) -> Option<Vec<Item>>,
-) -> Vec<(SideIx, Run)> {
+    values: &dyn Fn(SideIx, &Ispan) -> Option<Vec<Item>>,
+) -> Vec<(SideIx, Ispan)> {
     let in_base = r.in_base();
     let mut retyped = Vec::new();
     for s in 0..seqs.len() {
@@ -1208,7 +1208,7 @@ fn undo_retypes(
             let fresh = r.bytes(s, st.frags.iter().copied(), values);
             if removed.is_some() && removed == fresh {
                 retyped.extend(
-                    r.coalesce(st.frags.iter().copied()).into_iter().map(|run| (r.side_ix[s], run)),
+                    r.coalesce(st.frags.iter().copied()).into_iter().map(|ispan| (r.side_ix[s], ispan)),
                 );
                 replacements.push((st.at, st.frags.len(), (lo..hi).map(|bi| r.base[bi]).collect()));
             }
@@ -1511,7 +1511,7 @@ impl Kept {
     /// stretch's anchors. So the copy is kept where it breaks no holder's
     /// own order: placed at another stretch's place, a holder's words beside
     /// it would come out on the wrong side of it, and its words placed
-    /// between the two places too (§2 R1, a side's runs in its own order);
+    /// between the two places too (§2 R1, a side's ispans in its own order);
     /// and a holder that orders the spot's shared words it holds with the
     /// keeper otherwise than the keeper, in one stretch or across several, is
     /// broken wherever the keeper's stretch is laid (`crosses`). Each
@@ -1614,7 +1614,7 @@ impl Kept {
                     let s = stretch_of(t);
                     let own = &stretches[s];
                     let own_key = stretch_key(own.x, own.y);
-                    // The fragment's place in its stretch, which is the run
+                    // The fragment's place in its stretch, which is the ispan
                     // of its side's sequence from `own.at`.
                     let at = presence[t][share.frag].expect("a holder holds its fragment") - own.at;
                     let (before, after) = unheld(s, k)
@@ -1752,7 +1752,7 @@ struct Moves {
     id: GapId,
     winner: usize,
     loser: usize,
-    runs: Vec<(SideIx, Run)>,
+    ispans: Vec<(SideIx, Ispan)>,
     settled: bool,
     resolved_by: Option<ResolvedBy>,
 }
@@ -1805,13 +1805,13 @@ fn spine_of(
         .into_iter()
         .enumerate()
         .map(|(k, (winner, loser))| {
-            let mut runs = moved_runs(r, &surv, winner, &orders[winner]);
-            runs.extend(moved_runs(r, &surv, loser, &orders[loser]));
+            let mut ispans = moved_ispans(r, &surv, winner, &orders[winner]);
+            ispans.extend(moved_ispans(r, &surv, loser, &orders[loser]));
             Moves {
                 id: GapId(first + k as u32),
                 winner,
                 loser,
-                runs,
+                ispans,
                 settled: false,
                 resolved_by: None,
             }
@@ -1876,15 +1876,15 @@ fn fold(
     (spine, lost)
 }
 
-/// Returns the base material a side moved, as runs with the side.
+/// Returns the base material a side moved, as ispans with the side.
 ///
 /// It is the survivors outside the longest part of the side's order that
 /// keeps the base's.
-fn moved_runs(r: &Refinement, surv: &[usize], side: usize, order: &[usize]) -> Vec<(SideIx, Run)> {
+fn moved_ispans(r: &Refinement, surv: &[usize], side: usize, order: &[usize]) -> Vec<(SideIx, Ispan)> {
     let moved = moved_set(surv, order);
     let mut bis: Vec<usize> = moved.into_iter().collect();
     bis.sort_unstable();
-    r.coalesce(bis.into_iter().map(|bi| r.base[bi])).into_iter().map(|run| (r.side_ix[side], run)).collect()
+    r.coalesce(bis.into_iter().map(|bi| r.base[bi])).into_iter().map(|ispan| (r.side_ix[side], ispan)).collect()
 }
 
 /// Returns the base indices a side's order moved.
@@ -2315,9 +2315,9 @@ struct LoneRemoval {
 /// Returns the stretches of the base one side alone removed and set no
 /// words of its own in place of, in M's order (skep #1176).
 ///
-/// Each is a maximal run of base indices `removed_by` marks removed by one
+/// Each is a maximal ispan of base indices `removed_by` marks removed by one
 /// side and by no other. One the side set words in place of — a stretch of
-/// its own whose anchors stand either side of the run — is no lone
+/// its own whose anchors stand either side of the ispan — is no lone
 /// removal: the line rule weighs those words, an addition, instead.
 fn lone_removals(
     r: &Refinement,
@@ -2489,11 +2489,11 @@ fn gaps(
     line_edges(r, spine, &mut entries, lone, laid.given_up, lines);
     // The order rule: a spot two sides added at is an `order` gap where it
     // would otherwise be no gap or an `anchor`, the groups by the commit of
-    // their first run — inside the document's chain the address order, a
-    // group whose first run lies outside it last. The chain is the
+    // their first ispan — inside the document's chain the address order, a
+    // group whose first ispan lies outside it last. The chain is the
     // document's own text and every origin the base holds, so over an empty
     // base the document's text still comes before a window onto a document
-    // addressed below it (skep #1115). Two groups whose first runs are one —
+    // addressed below it (skep #1115). Two groups whose first ispans are one —
     // a word both sides placed alike, kept by each (`Kept::of`) — are
     // ordered by the commit of their next.
     let commit = |f: &usize| {
@@ -2609,14 +2609,14 @@ pub(super) const LINE_READ: u64 = 4096;
 /// break that ends it, a line's worth or two, however many removals share
 /// one addition (skep #1176).
 ///
-/// Which runs a pair's first reads ask is the entries' and the removals'
+/// Which ispans a pair's first reads ask is the entries' and the removals'
 /// alone, never the values', save a walk's past its nearest removal: every
 /// pair is found on the kinds `placement` gave, the marks made once every
 /// pair is weighed, and every first read of a pair asked before any is
 /// weighed, or answered from the ranges kept. A pair reads on past
 /// them, and a walk goes on past its pair, only where they answered one
-/// item a position and left it undecided, so a reader answering no run, or
-/// every run with no items, marks no gap and is asked no further read.
+/// item a position and left it undecided, so a reader answering no ispan, or
+/// every ispan with no items, marks no gap and is asked no further read.
 fn line_edges(
     r: &Refinement,
     spine: &[usize],
@@ -2775,16 +2775,16 @@ fn meet_between(r: &Refinement, spine: &[usize], first: usize, second: usize, li
         after: anchors_at(r, spine, first).0,
         before: anchors_at(r, spine, second).1,
     };
-    let read = |side: SideIx, run: &Run| lines.read(side, run, &pair);
+    let read = |side: SideIx, ispan: &Ispan| lines.read(side, ispan, &pair);
     meet_at_a_line_edge(r.side_ix[0], before, &text, &read)
 }
 
 /// The line rule's reads of the base text, each kept as the range it read
 /// and the line breaks in it (`line_edges`; skep #1176).
 ///
-/// A run wholly inside the ranges kept for its origin is answered from them
+/// An ispan wholly inside the ranges kept for its origin is answered from them
 /// and asked nothing; any other is asked whole, as the pair spells it, so
-/// the runs asked are among those the rule asks keeping nothing, never a run
+/// the ispans asked are among those the rule asks keeping nothing, never an ispan
 /// cut otherwise, and a read answering anything but one item a position
 /// keeps nothing. The rule reads through the first side listed alone, and an
 /// item at an I-address is the same at every read, so a range kept answers
@@ -2803,16 +2803,16 @@ impl<'a> LineReads<'a> {
         LineReads { lines, kept: RefCell::new(HashMap::new()) }
     }
 
-    /// Returns where `run`'s line breaks fall, from the ranges kept or read
+    /// Returns where `ispan`'s line breaks fall, from the ranges kept or read
     /// now as `pair` tells; `None` where the read answers none.
-    fn read(&self, side: SideIx, run: &Run, pair: &LinePair) -> Option<LineRead> {
-        let kept = self.kept.borrow().get(&run.origin).and_then(|at| at.breaks_over(run));
+    fn read(&self, side: SideIx, ispan: &Ispan, pair: &LinePair) -> Option<LineRead> {
+        let kept = self.kept.borrow().get(&ispan.origin).and_then(|at| at.breaks_over(ispan));
         if let Some(breaks) = kept {
             return Some(LineRead::Breaks(breaks));
         }
-        let read = (self.lines)(side, run, pair)?;
+        let read = (self.lines)(side, ispan, pair)?;
         if let LineRead::Breaks(breaks) = &read {
-            self.kept.borrow_mut().entry(run.origin.clone()).or_default().keep(run, breaks);
+            self.kept.borrow_mut().entry(ispan.origin.clone()).or_default().keep(ispan, breaks);
         }
         Some(read)
     }
@@ -2830,27 +2830,27 @@ struct ReadRanges {
 }
 
 impl ReadRanges {
-    /// Returns where `run`'s line breaks fall, as offsets into it from 0,
+    /// Returns where `ispan`'s line breaks fall, as offsets into it from 0,
     /// where every position of it was read; `None` where one was not.
-    fn breaks_over(&self, run: &Run) -> Option<Vec<u64>> {
-        let below = self.ranges.partition_point(|&(first, _)| first <= run.i_start);
+    fn breaks_over(&self, ispan: &Ispan) -> Option<Vec<u64>> {
+        let below = self.ranges.partition_point(|&(first, _)| first <= ispan.i_start);
         let (_, reach) = *self.ranges.get(below.checked_sub(1)?)?;
-        let breaks = self.breaks.range(run.i_start..run.reach());
-        (reach >= run.reach()).then(|| breaks.map(|at| at - run.i_start).collect())
+        let breaks = self.breaks.range(ispan.i_start..ispan.reach());
+        (reach >= ispan.reach()).then(|| breaks.map(|at| at - ispan.i_start).collect())
     }
 
-    /// Keeps `run`'s positions as read, its line breaks at the offsets
+    /// Keeps `ispan`'s positions as read, its line breaks at the offsets
     /// `breaks`, from 0.
-    fn keep(&mut self, run: &Run, breaks: &[u64]) {
-        // The ranges touching or overlapping the run's, which every range
+    fn keep(&mut self, ispan: &Ispan, breaks: &[u64]) {
+        // The ranges touching or overlapping the ispan's, which every range
         // before `lo` ends short of and every range from `hi` starts past.
-        let lo = self.ranges.partition_point(|&(_, reach)| reach < run.i_start);
-        let hi = self.ranges.partition_point(|&(first, _)| first <= run.reach());
+        let lo = self.ranges.partition_point(|&(_, reach)| reach < ispan.i_start);
+        let hi = self.ranges.partition_point(|&(first, _)| first <= ispan.reach());
         let joined = self.ranges[lo..hi]
             .iter()
-            .fold((run.i_start, run.reach()), |(a, b), &(first, reach)| (a.min(first), b.max(reach)));
+            .fold((ispan.i_start, ispan.reach()), |(a, b), &(first, reach)| (a.min(first), b.max(reach)));
         self.ranges.splice(lo..hi, [joined]);
-        self.breaks.extend(breaks.iter().map(|at| run.i_start + at));
+        self.breaks.extend(breaks.iter().map(|at| ispan.i_start + at));
     }
 }
 
@@ -2876,7 +2876,7 @@ struct Edge {
 ///
 /// The two are additions, or an addition and a lone removal, which stands
 /// where its bytes were. `text` is the base text M lays between them, as
-/// runs, and `before` the base position just before the first, none at the
+/// ispans, and `before` the base position just before the first, none at the
 /// document's start; `lines` reads where their line breaks fall through
 /// `head`. The answer is decided by three facts: whether the first stands
 /// at a line's start —
@@ -2888,36 +2888,36 @@ struct Edge {
 /// where those leave the answer open, the text is read on from them, each
 /// read twice as long as the one before, until a break or the last byte.
 /// So every position read is one the answer turns on, the same for every
-/// reader, and a run of the text past them is never read (skep #1174). A
+/// reader, and an ispan of the text past them is never read (skep #1174). A
 /// read answering anything but one item a position, or none, decides
 /// nothing: they do not meet, and the reads show nothing.
 fn meet_at_a_line_edge(
     head: SideIx,
-    before: Option<Run>,
-    text: &[Run],
-    lines: &dyn Fn(SideIx, &Run) -> Option<LineRead>,
+    before: Option<Ispan>,
+    text: &[Ispan],
+    lines: &dyn Fn(SideIx, &Ispan) -> Option<LineRead>,
 ) -> Edge {
-    // Every run asked, stopping at a read that answers none; whether they
-    // hold a line break, or none where a run answers another count of items
+    // Every ispan asked, stopping at a read that answers none; whether they
+    // hold a line break, or none where an ispan answers another count of items
     // than its width.
-    let read = |runs: &[Run]| -> Option<bool> {
+    let read = |ispans: &[Ispan]| -> Option<bool> {
         let (mut fits, mut broken) = (true, false);
-        for run in runs {
-            match lines(head, run)? {
+        for ispan in ispans {
+            match lines(head, ispan)? {
                 LineRead::Breaks(at) => broken |= !at.is_empty(),
                 LineRead::Unfit => fits = false,
             }
         }
         fits.then_some(broken)
     };
-    let width = text.iter().map(|run| run.width).fold(0, u64::saturating_add);
+    let width = text.iter().map(|ispan| ispan.width).fold(0, u64::saturating_add);
     let Some(last) = width.checked_sub(1) else { return Edge::default() };
     let opening = last.min(LINE_READ);
     // The first reads, in the text's order, every one asked before any is
     // weighed; `before` and the last byte are one position each.
-    let start = before.map(|run| read(&[run]));
-    let opened = read(&runs_over(text, 0, opening));
-    let ending = read(&runs_over(text, last, width));
+    let start = before.map(|ispan| read(&[ispan]));
+    let opened = read(&ispans_over(text, 0, opening));
+    let ending = read(&ispans_over(text, last, width));
     let start = match start {
         None => true,
         Some(Some(broken)) => broken,
@@ -2934,7 +2934,7 @@ fn meet_at_a_line_edge(
     while read_to < last {
         asked = asked.saturating_mul(2);
         let to = read_to.saturating_add(asked).min(last);
-        match read(&runs_over(text, read_to, to)) {
+        match read(&ispans_over(text, read_to, to)) {
             Some(false) => read_to = to,
             Some(true) => return Edge { broken: true, ..shown },
             None => return Edge::default(),
@@ -2943,16 +2943,16 @@ fn meet_at_a_line_edge(
     Edge { meets: true, ..shown }
 }
 
-/// Returns the runs holding positions `from..to` of `text`, counted from 0.
-fn runs_over(text: &[Run], from: u64, to: u64) -> Vec<Run> {
+/// Returns the ispans holding positions `from..to` of `text`, counted from 0.
+fn ispans_over(text: &[Ispan], from: u64, to: u64) -> Vec<Ispan> {
     let mut out = Vec::new();
     let mut at = 0u64;
-    for run in text {
-        let (lo, hi) = (from.max(at), to.min(at.saturating_add(run.width)));
+    for ispan in text {
+        let (lo, hi) = (from.max(at), to.min(at.saturating_add(ispan.width)));
         if lo < hi {
-            out.push(Run::new(run.origin.clone(), run.i_start + (lo - at), hi - lo));
+            out.push(Ispan::new(ispan.origin.clone(), ispan.i_start + (lo - at), hi - lo));
         }
-        at = at.saturating_add(run.width);
+        at = at.saturating_add(ispan.width);
     }
     out
 }
@@ -2979,7 +2979,7 @@ struct AtDefault {
 /// names, and every other part of the two walks is the same. So a gap takes
 /// the number of the first gap of `defaults` not yet taken with its kind,
 /// its place in the spine and the same groups once the moved words are taken
-/// out of both — a gap whose only runs are the moved words, which stand at
+/// out of both — a gap whose only ispans are the moved words, which stand at
 /// one spot in the one walk and at another in the other, matching none, save
 /// a collision, which its region names — and every other gap is numbered
 /// after the last of `defaults`, which were numbered from `first`, in M's
@@ -3119,7 +3119,7 @@ impl Numbering {
 /// every other choice there is not applied. A gap the rules settled takes
 /// no choice, so a move there moves nothing. At any other gap, every
 /// `After` and `Before` naming it moves it together: an address names a
-/// position of each placement of a run the base places twice (skep #763),
+/// position of each placement of an ispan the base places twice (skep #763),
 /// so each names the places beside each surviving placement, and the gap
 /// goes to the one every move names, else the one the last move names —
 /// of those, the nearest its composed place, the earlier on a tie. A move
@@ -3245,10 +3245,10 @@ fn resolve(
 /// M is the spine with every gap's material spliced in — at one spine gap
 /// the spots in the base's order of their anchors, at one spot the groups
 /// as placed — then coalesced by I-adjacency with the daemon's own rule, so
-/// `runs(M)` is what the member will hold. A fragment two groups list, a
+/// `ispans(M)` is what the member will hold. A fragment two groups list, a
 /// word two sides placed alike (`Kept::of`), is laid once, where the first
 /// group laid takes it.
-fn splice(r: &Refinement, entries: &[Entry], spine: &[usize]) -> Vec<PlacedRun> {
+fn splice(r: &Refinement, entries: &[Entry], spine: &[usize]) -> Vec<PlacedIspan> {
     let mut by_home: Vec<Vec<usize>> = vec![Vec::new(); spine.len() + 1];
     for (i, e) in entries.iter().enumerate() {
         by_home[e.home.min(spine.len())].push(i);
@@ -3281,19 +3281,19 @@ fn splice(r: &Refinement, entries: &[Entry], spine: &[usize]) -> Vec<PlacedRun> 
             laid.push((r.base[spine[g]], None));
         }
     }
-    let mut out: Vec<PlacedRun> = Vec::new();
+    let mut out: Vec<PlacedIspan> = Vec::new();
     for (f, side) in laid {
         let frag = r.frags[f];
         if let Some(last) = out.last_mut() {
-            if last.run.origin == r.origins[frag.origin] && last.run.reach() == frag.start {
-                if let Some(width) = last.run.width.checked_add(frag.width) {
-                    last.run.width = width;
+            if last.ispan.origin == r.origins[frag.origin] && last.ispan.reach() == frag.start {
+                if let Some(width) = last.ispan.width.checked_add(frag.width) {
+                    last.ispan.width = width;
                     continue;
                 }
             }
         }
-        out.push(PlacedRun {
-            run: Run::new(r.origins[frag.origin].clone(), frag.start, frag.width),
+        out.push(PlacedIspan {
+            ispan: Ispan::new(r.origins[frag.origin].clone(), frag.start, frag.width),
             side: side.map(|s| r.side_ix[s]),
         });
     }
@@ -3304,7 +3304,7 @@ fn splice(r: &Refinement, entries: &[Entry], spine: &[usize]) -> Vec<PlacedRun> 
 
 /// Returns step 7's report (merge record §1.4).
 ///
-/// It lists every gap with its kind, its anchors as M holds them, the runs
+/// It lists every gap with its kind, its anchors as M holds them, the ispans
 /// contested with their sides, whether it is settled and by whom — by
 /// number, the `moves` gaps first, those with spots naming each holder's,
 /// then the others in the order of their default places in M, a `line` gap
@@ -3318,10 +3318,10 @@ fn report(r: &Refinement, entries: &[Entry], moves: &[Moves], claims: &[Claim], 
             kind: GapKind::Moves,
             after: None,
             before: None,
-            runs: c
+            ispans: c
                 .holders
                 .iter()
-                .flat_map(|h| r.coalesce(h.frags.iter().copied()).into_iter().map(move |run| (r.side_ix[h.side], run)))
+                .flat_map(|h| r.coalesce(h.frags.iter().copied()).into_iter().map(move |ispan| (r.side_ix[h.side], ispan)))
                 .collect(),
             placed: Placement::Order(vec![r.side_ix[c.holders[c.chosen].side]]),
             settled: c.settled,
@@ -3343,7 +3343,7 @@ fn report(r: &Refinement, entries: &[Entry], moves: &[Moves], claims: &[Claim], 
         kind: GapKind::Moves,
         after: None,
         before: None,
-        runs: m.runs.clone(),
+        ispans: m.ispans.clone(),
         placed: Placement::Order(vec![r.side_ix[m.winner]]),
         settled: m.settled,
         resolved_by: m.resolved_by.clone(),
@@ -3358,10 +3358,10 @@ fn report(r: &Refinement, entries: &[Entry], moves: &[Moves], claims: &[Claim], 
             kind,
             after,
             before,
-            runs: entry
+            ispans: entry
                 .groups
                 .iter()
-                .flat_map(|g| r.coalesce(g.frags.iter().copied()).into_iter().map(move |run| (r.side_ix[g.side], run)))
+                .flat_map(|g| r.coalesce(g.frags.iter().copied()).into_iter().map(move |ispan| (r.side_ix[g.side], ispan)))
                 .collect(),
             placed: entry.placed.clone(),
             settled: entry.settled,
@@ -3471,20 +3471,20 @@ fn ancestry(mut versions: Vec<Nat>) -> Vec<Vec<Nat>> {
 /// last-to-first so each position holds when the one before it has been
 /// applied; then every stretch of `target` not kept is one `reinstate`,
 /// first-to-last, at the position it takes once the ones before it are
-/// applied. A run that moved is deleted before it is placed again. It is a
+/// applied. An ispan that moved is deleted before it is placed again. It is a
 /// PREVIEW of the change, a pure function the suite's `apply` reads back:
 /// the draft landing sends none of its ops — it sets the draft's whole
 /// arrangement in one `set_arrangement` (merge record §1.5 as the landing
 /// lane ruled it), so no edit is one commit on the draft.
 ///
-/// **Precondition.** As [`compose_runs`]'s: no run of width 0. A draft or a
-/// target that places one run twice is admitted, each placement its own
+/// **Precondition.** As [`compose_ispans`]'s: no ispan of width 0. A draft or a
+/// target that places one ispan twice is admitted, each placement its own
 /// position (skep #763).
 ///
 /// # Panics
 ///
-/// Panics in a debug build on a run of width 0, as [`compose_runs`] does.
-pub fn script(current: &[Run], target: &[Run]) -> Vec<InPlaceOp> {
+/// Panics in a debug build on an ispan of width 0, as [`compose_ispans`] does.
+pub fn script(current: &[Ispan], target: &[Ispan]) -> Vec<InPlaceOp> {
     let r = Refinement::of(current, &[(SideIx(0), target.to_vec())]);
     let (cur, tgt) = (&r.base, &r.sides[0]);
     let in_target = r.presence(tgt);
@@ -3521,7 +3521,7 @@ pub fn script(current: &[Run], target: &[Run]) -> Vec<InPlaceOp> {
             at = at.saturating_add(width(tgt[j]));
             j += 1;
         }
-        ops.push(InPlaceOp::Reinstate { at: start, runs: r.coalesce(frags) });
+        ops.push(InPlaceOp::Reinstate { at: start, ispans: r.coalesce(frags) });
     }
     ops
 }

@@ -11,7 +11,7 @@
 
 use skep_address::Address;
 use skep_arrangement::{
-    AsOf, Base, Change, Deposit, Edit, EditError, HasM5, Placed, SetMerge, ShotRun, Vstream,
+    AsOf, Base, Change, Deposit, Edit, EditError, HasM5, Placed, SetMerge, ShotIspan, Vstream,
 };
 use skep_kernel::{Kernel, Seq, TxnError};
 use skep_namespace::PrincipalId;
@@ -22,13 +22,13 @@ use crate::common::*;
 /// A draft's whole arrangement and a landing's three terms.
 #[derive(Clone)]
 pub struct Whole {
-    pub runs: Vec<ShotRun>,
+    pub ispans: Vec<ShotIspan>,
     pub head: Option<Base>,
     pub base: Option<Base>,
     pub merge: Option<SetMerge>,
 }
 
-/// Sets `doc`'s whole arrangement to `whole.runs` by one edit of one change
+/// Sets `doc`'s whole arrangement to `whole.ispans` by one edit of one change
 /// over `[1, n_C]`, `n_C` the count the draft holds as the call is made, and
 /// of no change where the draft is empty and so is the list. Answers the
 /// commit position and the trunk's head where the head named is not it.
@@ -40,10 +40,10 @@ pub fn set_whole(
     as_of: AsOf,
 ) -> Result<(Seq, Option<Address>), TxnError<EditError>> {
     let count = k.snapshot().world().m5().content_count(doc);
-    let changes = if count == n(0) && whole.runs.is_empty() {
+    let changes = if count == n(0) && whole.ispans.is_empty() {
         Vec::new()
     } else {
-        vec![Change { at: vp(1, 1), width: count, placed: Placed::Runs(whole.runs.clone()) }]
+        vec![Change { at: vp(1, 1), width: count, placed: Placed::Ispans(whole.ispans.clone()) }]
     };
     let request = Edit { changes, head: whole.head.clone(), base: whole.base.clone(), merge: whole.merge.clone() };
     Vstream::new(k).edit(caller, doc, request, as_of).map(|edited| (edited.at, edited.head_moved))
@@ -85,13 +85,13 @@ fn a_call_of_several_changes_lands_whole_or_not_at_all() {
     );
     assert_eq!(edited.minted, Some(ca(4)), "the first address minted, past the three the draft held");
     assert_eq!(
-        content_runs_of(&snap, &doc1()),
+        content_ispans_of(&snap, &doc1()),
         vec![
-            skep_arrangement::Run::new(ca(4), n(1)).unwrap(),
-            skep_arrangement::Run::new(ca(1), n(1)).unwrap(),
-            skep_arrangement::Run::new(ca(5), n(1)).unwrap(),
-            skep_arrangement::Run::new(ca(3), n(1)).unwrap(),
-            skep_arrangement::Run::new(ca(6), n(1)).unwrap(),
+            skep_arrangement::Ispan::new(ca(4), n(1)).unwrap(),
+            skep_arrangement::Ispan::new(ca(1), n(1)).unwrap(),
+            skep_arrangement::Ispan::new(ca(5), n(1)).unwrap(),
+            skep_arrangement::Ispan::new(ca(3), n(1)).unwrap(),
+            skep_arrangement::Ispan::new(ca(6), n(1)).unwrap(),
         ],
         "X, Y and Z minted in the request's order"
     );
@@ -99,14 +99,14 @@ fn a_call_of_several_changes_lands_whole_or_not_at_all() {
     assert!(!snap.world().m5().deletions(&doc1()).is_empty());
     // A call typed before that commit is refused, nothing written.
     assert!(matches!(
-        rejected(vs.edit(P1, &doc1(), plain(vec![change(1, 1, Placed::Runs(vec![]))]), AsOf::Typed(before))),
+        rejected(vs.edit(P1, &doc1(), plain(vec![change(1, 1, Placed::Ispans(vec![]))]), AsOf::Typed(before))),
         EditError::ArrangementMoved { as_of, current } if as_of == before && current == edited.at
     ));
 }
 
 /// The same arrangement, reached two ways, is one state: a change that
 /// names only the stretch that differs, and one change over the draft's
-/// whole content placing every run. The list, what R answers, the base, the
+/// whole content placing every ispan. The list, what R answers, the base, the
 /// marker and the position each agree.
 #[test]
 fn a_change_naming_what_differs_leaves_the_state_one_change_over_the_whole_leaves() {
@@ -127,27 +127,27 @@ fn a_change_naming_what_differs_leaves_the_state_one_change_over_the_whole_leave
     // The merged text: a x y c — the draft's `b` replaced by the side's two.
     let (whole, member, draft) = world();
     let (head, base_, merge) = terms(&member);
-    let merged = vec![shot_run(&pdoc(), &pca(1), 1), shot_run(&doc1(), &ca(1), 2), shot_run(&pdoc(), &pca(3), 1)];
-    let (whole_at, _) = set_whole(&whole, P1, &draft, &Whole { runs: merged, head, base: base_, merge }, now(&whole)).expect("the whole list");
+    let merged = vec![shot_ispan(&pdoc(), &pca(1), 1), shot_ispan(&doc1(), &ca(1), 2), shot_ispan(&pdoc(), &pca(3), 1)];
+    let (whole_at, _) = set_whole(&whole, P1, &draft, &Whole { ispans: merged, head, base: base_, merge }, now(&whole)).expect("the whole list");
     let (net, member, draft_net) = world();
     assert_eq!(draft_net, draft, "the two worlds are built alike");
     let (head, base_, merge) = terms(&member);
-    let one = Edit { changes: vec![change(2, 1, Placed::Runs(vec![shot_run(&doc1(), &ca(1), 2)]))], head, base: base_, merge };
+    let one = Edit { changes: vec![change(2, 1, Placed::Ispans(vec![shot_ispan(&doc1(), &ca(1), 2)]))], head, base: base_, merge };
     let edited = Vstream::new(&net).edit(P1, &draft, one, now(&net)).expect("the stretch that differs");
     assert_eq!(edited.at, whole_at, "the same position in each world");
     let (a, b) = (whole.snapshot(), net.snapshot());
     let (a5, b5) = (a.world().m5(), b.world().m5());
-    assert!(a5.content_runs(&draft).eq(b5.content_runs(&draft)), "one list");
+    assert!(a5.content_ispans(&draft).eq(b5.content_ispans(&draft)), "one list");
     assert_eq!(a5.draft_base(&draft), b5.draft_base(&draft), "one base and one marker");
     assert_eq!(a5.arranged_at(&draft), b5.arranged_at(&draft));
     assert_eq!(a5.deletions(&draft), b5.deletions(&draft), "what R answers of the draft");
     for placed in [pca(1), pca(2), pca(3), ca(1), ca(2)] {
-        let coverage = coverage_of(&skep_arrangement::Run::new(placed, n(1)).unwrap());
+        let coverage = coverage_of(&skep_arrangement::Ispan::new(placed, n(1)).unwrap());
         assert_eq!(a5.docs_ever_containing(&coverage), b5.docs_ever_containing(&coverage));
         assert!(b5.docs_ever_containing(&coverage).contains(&draft));
     }
-    // The whole list re-placed every run and appended a span for each; the
-    // change appended the one run it placed.
+    // The whole list re-placed every ispan and appended a span for each; the
+    // change appended the one ispan it placed.
     assert!(a5.recorded_span_count(&draft) > b5.recorded_span_count(&draft));
 }
 
@@ -162,8 +162,8 @@ fn the_edits_record_survives_a_journal_replay() {
         let vs = deposit_abc(&k);
         let (member, _) = vs.version(PrincipalId(1), &pdoc(), None).expect("the first member");
         let (draft, _) = vs.stage(PrincipalId(1), &member).expect("the staging draft");
-        vs.edit(P1, &draft, plain(vec![change(1, 0, text("pq")), change(2, 1, text("r")), change(4, 0, Placed::Runs(vec![shot_run(&pdoc(), &pca(1), 1)]))]), now(&k))
-            .expect("values and runs");
+        vs.edit(P1, &draft, plain(vec![change(1, 0, text("pq")), change(2, 1, text("r")), change(4, 0, Placed::Ispans(vec![shot_ispan(&pdoc(), &pca(1), 1)]))]), now(&k))
+            .expect("values and ispans");
         let head = base(&member, 3);
         let landing = Edit { changes: vec![], head: Some(head.clone()), base: Some(head), merge: Some(SetMerge { sides: vec![], at: None }) };
         vs.edit(P1, &draft, landing, now(&k)).expect("a landing of no change");

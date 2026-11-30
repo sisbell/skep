@@ -237,7 +237,7 @@ pub struct RaceKey {
 /// act on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OwnFault {
-    /// `stray_place_unrecorded` at the `runs` entry, in the draft named.
+    /// `stray_place_unrecorded` at the `ispans` entry, in the draft named.
     StrayPlace {
         /// The entry.
         index: u64,
@@ -261,10 +261,10 @@ pub enum OwnFault {
     ///
     /// `too_many_values` is among them, and is this arm whatever the
     /// request's price said: it is no race. The board refuses it for the
-    /// distinct positions the draft-native runs name, which are the
+    /// distinct positions the draft-native ispans name, which are the
     /// request's own arithmetic, or for the units they are staged as, which
     /// are counted off stored values — and a stored value never changes, so
-    /// the runs of a request built from the draft's image, each position
+    /// the ispans of a request built from the draft's image, each position
     /// holding its value, come to the same figures at the price and at the
     /// send. After a price that admitted the request it means the frame
     /// sent was not the frame priced, or the board's budgets changed
@@ -301,13 +301,13 @@ pub enum Refusal {
     Twin {
         /// The member the words are published in.
         member: Address,
-        /// What the member lacks of this request, where it holds the runs.
+        /// What the member lacks of this request, where it holds the ispans.
         missing: Option<Missing>,
     },
     /// `kept_place_moved`: a draft the commit re-windows moved the entry's
     /// words since its place was read — the caller re-reads and re-states.
     KeptPlaceMoved {
-        /// The `runs` entry.
+        /// The `ispans` entry.
         index: u64,
         /// The draft that no longer honours the place — the rendering
         /// draft, or one `also` names, each re-windowed in the one commit
@@ -445,7 +445,7 @@ pub enum Sent {
 /// `base_superseded` aside, its own arm ([`Refusal::BaseSuperseded`]);
 /// `too_many_values` for either of its causes, the positions or the units,
 /// which no race can raise ([`OwnFault::Shot`]).
-const SHOT_CODES: [&str; 8] = ["base_not_in_chain", "base_extent_too_large", "bad_run", "dangling_source", "source_not_registered", "too_many_runs", "too_many_values", "private_source_versionless"];
+const SHOT_CODES: [&str; 8] = ["base_not_in_chain", "base_extent_too_large", "bad_ispan", "dangling_source", "source_not_registered", "too_many_ispans", "too_many_values", "private_source_versionless"];
 
 /// The seven deposit tokens: the six lists' and the rider's — `old_refused`
 /// among them where its cause is no lineage's ([`LineageCause`]).
@@ -620,10 +620,10 @@ fn named_draft(site: &Site, inputs: &Inputs) -> Address {
 }
 
 /// A lost answer: the board read first, through the landed test from the
-/// base the request's shape names — the records where any run is a named
+/// base the request's shape names — the records where any ispan is a named
 /// draft's, the rendering draft's or an `also` draft's.
 fn lost(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, request: &Request) -> Result<Sent, Fault> {
-    let base = if request.runs.iter().any(|r| Some(&r.origin) == request.draft.as_ref() || request.also.contains(&r.origin)) {
+    let base = if request.ispans.iter().any(|r| Some(&r.origin) == request.draft.as_ref() || request.also.contains(&r.origin)) {
         Base::Records
     } else if request.mint.is_some() {
         Base::EditionClaims

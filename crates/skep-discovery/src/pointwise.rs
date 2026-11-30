@@ -22,7 +22,7 @@
 //! So the pair answers about the arrangement a reader of `d` sees, and
 //! `addressably_discoverable_from` agrees with the region family about which
 //! links reach `d` — a link `findlinks_v` finds through `d` is one it calls
-//! reachable — because both touch by M7's overlap with the runs' I-extents;
+//! reachable — because both touch by M7's overlap with the ispans' I-extents;
 //! `project` asks membership, and the crate header states the one shape where
 //! that parts them. The document gate runs on the address named, ahead of the
 //! float (PUB-6.37).
@@ -37,30 +37,32 @@
 //! level-gate-free order relation, total on cross-length spans, categorically
 //! distinct from the level-gated set algebra M8 avoids.
 
+use std::borrow::Cow;
+
 use skep_address::{Address, Span, SpanSet, Tumbler};
 use skep_arrangement::reading_surface;
 use skep_kernel::Snapshot;
-use skep_links::Endset;
+use skep_links::{EndView, SpanView};
 
-use crate::budget::{MAX_ANSWER_SPANS, MAX_IMAGE_RUNS, MAX_JOIN_STEPS};
+use crate::budget::{MAX_ANSWER_SPANS, MAX_IMAGE_ISPANS, MAX_JOIN_STEPS};
 use crate::home::home_readable;
 use crate::types::QueryError;
 use crate::DiscoveryWorld;
 
-/// May a join of `span_count` coverage spans against `run_count` arrangement
-/// runs go ahead? The pair's one budget rule, held at both reads: the runs at
-/// [`MAX_IMAGE_RUNS`], since they are read whole and joined before any test
-/// answers, and the product — one per (run, coverage span) pair — at
-/// `max_product`, since the coverage side is the link's and a run count does
+/// May a join of `span_count` coverage spans against `ispan_count` arrangement
+/// ispans go ahead? The pair's one budget rule, held at both reads: the ispans at
+/// [`MAX_IMAGE_ISPANS`], since they are read whole and joined before any test
+/// answers, and the product — one per (ispan, coverage span) pair — at
+/// `max_product`, since the coverage side is the link's and an ispan count does
 /// not reach it.
 ///
 /// The two reads pass different caps: [`addressably_discoverable_from_on`]
 /// the square, [`MAX_JOIN_STEPS`], and [`project_on`] the answer budget,
-/// [`MAX_ANSWER_SPANS`]. [`MAX_IMAGE_RUNS`] states why the square holds the
+/// [`MAX_ANSWER_SPANS`]. [`MAX_IMAGE_ISPANS`] states why the square holds the
 /// touch test, and [`MAX_ANSWER_SPANS`] why the answer budget holds the
 /// projection.
-fn join_within_budget(span_count: usize, run_count: usize, max_product: usize) -> bool {
-    run_count <= MAX_IMAGE_RUNS && span_count.saturating_mul(run_count) <= max_product
+fn join_within_budget(span_count: usize, ispan_count: usize, max_product: usize) -> bool {
+    ispan_count <= MAX_IMAGE_ISPANS && span_count.saturating_mul(ispan_count) <= max_product
 }
 
 /// I→V projection of link `a`'s `slot` into the CONTENT subspace of the
@@ -87,7 +89,7 @@ fn join_within_budget(span_count: usize, run_count: usize, max_product: usize) -
 /// BY MEMBERSHIP, as ASN-0098's `project` is: a position answers when the
 /// coverage CONTAINS the address arranged there, which is what the
 /// biconditional above rests on. [`addressably_discoverable_from_on`] and the
-/// region family touch by M7's overlap with each run's I-extent instead, which
+/// region family touch by M7's overlap with each ispan's I-extent instead, which
 /// reaches one shape this does not — a coverage strictly beneath an arranged
 /// address, projected ∅ here in every slot — and the crate header states it.
 ///
@@ -124,14 +126,14 @@ fn join_within_budget(span_count: usize, run_count: usize, max_product: usize) -
 /// positions, cross-checkable via M5's `point`) and `SpanSet::is_empty`,
 /// which is total where the level-gated set comparisons can fault.
 ///
-/// COST, IN TWO FACTORS: M5 states the work as `#runs(d) × |coverage|` and
+/// COST, IN TWO FACTORS: M5 states the work as `#ispans(d) × |coverage|` and
 /// leaves admission control to its caller, which is this function, and both
-/// are held here (`ImageTooLarge`): the reading surface's CONTENT runs — the
-/// runs M5's `project` joins against, so the factor priced is the factor
-/// multiplied — at [`crate::MAX_IMAGE_RUNS`], which sets that count beside
+/// are held here (`ImageTooLarge`): the reading surface's CONTENT ispans — the
+/// ispans M5's `project` joins against, so the factor priced is the factor
+/// multiplied — at [`crate::MAX_IMAGE_ISPANS`], which sets that count beside
 /// the others it holds; and their product with the slot's spans at
 /// [`crate::MAX_ANSWER_SPANS`], which states why the answer's budget and not
-/// the run budget's square holds this join. So a large-slot projection into
+/// the ispan budget's square holds this join. So a large-slot projection into
 /// a heavily fragmented document is refused, and a pointwise refusal has no
 /// split axis ([`crate::QueryError`]).
 pub fn project_on<W: DiscoveryWorld>(
@@ -153,10 +155,10 @@ pub fn project_on<W: DiscoveryWorld>(
         .followlink(a, slot)
         .map_err(|_| QueryError::NotALink)?; // Err(Invalid) ⇒ NotALink (a ∉ dom(L) OR slot OOB)
     let surface = reading_surface(w.m3(), d); // head-float, on the registered `d`
-    // CONTENT runs, the ones M5's `project` joins against, off M5's own
-    // `#runs`, so no run is touched to be counted.
-    let run_count = w.m5().content_run_count(&surface);
-    if !join_within_budget(coverage.len(), run_count, MAX_ANSWER_SPANS) {
+    // CONTENT ispans, the ones M5's `project` joins against, off M5's own
+    // `#ispans`, so no ispan is touched to be counted.
+    let ispan_count = w.m5().content_ispan_count(&surface);
+    if !join_within_budget(coverage.len(), ispan_count, MAX_ANSWER_SPANS) {
         return Err(QueryError::ImageTooLarge);
     }
     Ok(w.m5().project(&surface, &coverage)) // I→V, content subspace, level-class-safe inside M5
@@ -166,21 +168,31 @@ pub fn project_on<W: DiscoveryWorld>(
 /// and its reach, derived ONCE — M1's derived `(start, reach)` form, which M1
 /// keeps crate-private. M1's `classify_spans` derives both operands' bounds
 /// afresh on every call, a copy of each start and an addition for each reach,
-/// so a join run through it allocates four tumblers per (coverage span, run)
+/// so a join run through it allocates four tumblers per (coverage span, ispan)
 /// PAIR. Derived once per span instead — as M6's COMPARE stores each block's
 /// reach, for the same reason — a test compares borrowed tumblers and builds
 /// nothing, which is the step [`MAX_JOIN_STEPS`] is argued at. Named for the
 /// span's bounds rather than M1's `Endpoints`, since an endpoint in this crate
 /// is a supersession claim's (`lineage`'s `Endpoint`).
 struct SpanBounds<'s> {
-    start: &'s Tumbler,
+    start: Cow<'s, Tumbler>,
     reach: Tumbler,
 }
 
 impl<'s> SpanBounds<'s> {
     fn of(span: &'s Span) -> SpanBounds<'s> {
         SpanBounds {
-            start: span.start(),
+            start: Cow::Borrowed(span.start()),
+            reach: span.reach(),
+        }
+    }
+
+    /// The bounds of a span of a stored link's end, lent as a view: its
+    /// start and its reach each taken once, owned — the store holds such a
+    /// span as an axis and two numbers, and has no tumbler to lend.
+    fn viewed(span: SpanView<'_>) -> SpanBounds<'static> {
+        SpanBounds {
+            start: Cow::Owned(span.start()),
             reach: span.reach(),
         }
     }
@@ -193,28 +205,28 @@ impl<'s> SpanBounds<'s> {
     /// at most two tumbler comparisons, the first deciding every pair whose
     /// first span lies wholly past the second. Pure tumbler order, total on
     /// cross-length operands as `classify_spans` is, so a link-address span
-    /// against a content run compares without fault. M7 keeps its own
+    /// against a content ispan compares without fault. M7 keeps its own
     /// statement of the relation private, so this is a second one and the two
     /// change together: `tests/it/pointwise.rs` holds discoverability to the
     /// region family's stab on every relation `classify_spans` draws, and the
     /// test below holds this to M1's classification on every pair of a
     /// mixed-length grid.
     fn overlaps(&self, other: &SpanBounds<'_>) -> bool {
-        self.start < &other.reach && other.start < &self.reach
+        *self.start < other.reach && *other.start < self.reach
     }
 }
 
 /// `coverage(e) ∩ ⋃ extents ≠ ∅` — pointwise, by [`SpanBounds::overlaps`].
 /// Vacuously false over an empty extent list.
 ///
-/// `extent_bounds` are the bounds of the document's runs' I-extents, derived
-/// by the caller: this is asked once per slot of a link, and a run's extent
-/// depends on the run alone, so the derivation belongs where the runs are
+/// `extent_bounds` are the bounds of the document's ispans' I-extents, derived
+/// by the caller: this is asked once per slot of a link, and an ispan's extent
+/// depends on the ispan alone, so the derivation belongs where the ispans are
 /// read. Each span of `e` derives its own bounds once, ahead of every extent
 /// it is tested against.
-fn touches(e: &Endset, extent_bounds: &[SpanBounds<'_>]) -> bool {
+fn touches(e: EndView<'_>, extent_bounds: &[SpanBounds<'_>]) -> bool {
     e.spans().any(|span| {
-        let span = SpanBounds::of(span);
+        let span = SpanBounds::viewed(span);
         extent_bounds.iter().any(|extent| span.overlaps(extent))
     })
 }
@@ -227,20 +239,20 @@ fn touches(e: &Endset, extent_bounds: &[SpanBounds<'_>]) -> bool {
 /// reachable link is discoverable and not addressable, so it answers
 /// `Ok(false)`. Bare LP12, which predates retraction, has no read of its own
 /// here, and it is NOT M7's `followlink` composed with M5's `project`: that
-/// composition reads `d`'s content runs alone, so it calls unreachable a link
+/// composition reads `d`'s content ispans alone, so it calls unreachable a link
 /// whose only witness in `d` is a link address `d` seats — which LP12 calls
 /// reachable ([`project_on`] states the restriction).
 ///
 /// Tests LP12's characterisation directly per link —
 /// `∃ i : coverage(Σ.L(a).eᵢ) ∩ ran(M(reading_surface(d))) ≠ ∅` over BOTH
-/// subspaces (`content_runs` + `link_runs`) — conjoined with `is_active(a)`,
+/// subspaces (`content_ispans` + `link_ispans`) — conjoined with `is_active(a)`,
 /// and reads the intersection as the region family's touch: M7's overlap with
-/// each run's I-extent. That is wider than LP12 on the one shape the crate
+/// each ispan's I-extent. That is wider than LP12 on the one shape the crate
 /// header states — a coverage strictly beneath an arranged address, which an
 /// extent covers and `ran(M(·))` does not hold — and there this answers
 /// `Ok(true)` where [`project_on`], which asks membership, projects ∅. Each
-/// span's bounds are derived once, `Σᵢ|eᵢ| + |runs|` reaches, and then at
-/// most `Σᵢ|eᵢ| × |runs|` tests of at most two tumbler comparisons apiece,
+/// span's bounds are derived once, `Σᵢ|eᵢ| + |ispans|` reaches, and then at
+/// most `Σᵢ|eᵢ| × |ispans|` tests of at most two tumbler comparisons apiece,
 /// building nothing. The test iterates the link's full arity, so it carries
 /// no arity-3 caveat.
 ///
@@ -269,7 +281,7 @@ fn touches(e: &Endset, extent_bounds: &[SpanBounds<'_>]) -> bool {
 /// `ImageTooLarge`. A retracted `a` — resident, so admitted, in a home the
 /// reader may read — answers `Ok(false)` between `NotALink` and the budget,
 /// and never reaches the budget: the addressable half is settled before any
-/// run of `d` is read. Every argument about `d` is settled before any
+/// ispan of `d` is read. Every argument about `d` is settled before any
 /// argument about `a`, so an unregistered `d` with a non-link `a` names the
 /// document fault. Given the document gate passes and `a` is admitted,
 /// `Err(NotALink)` iff `a ∉ dom(L)` (aligned with `project`'s non-link
@@ -279,16 +291,16 @@ fn touches(e: &Endset, extent_bounds: &[SpanBounds<'_>]) -> bool {
 /// `Ok(false)` — nothing is reachable — and never `DocNotRegistered`, which
 /// is the distinction the document gate exists to draw.
 ///
-/// `Err(ImageTooLarge)` when the join is past budget: the runs of
+/// `Err(ImageTooLarge)` when the join is past budget: the ispans of
 /// `ran(M(reading_surface(d)))` are lifted into an I-extent apiece and every
 /// one of them is tested against every span of every slot. Two factors are
 /// held, both BEFORE the lift, so an over-budget `d` costs the count and not
-/// the span set: the run count — `#content_runs + #link_runs` of the reading
+/// the span set: the ispan count — `#content_ispans + #link_ispans` of the reading
 /// surface, because LP12 ranges over both subspaces and every extent is
-/// tested — at [`crate::MAX_IMAGE_RUNS`], and its product with the link's
+/// tested — at [`crate::MAX_IMAGE_ISPANS`], and its product with the link's
 /// WHOLE coverage, `Σᵢ|eᵢ|`, at that constant's square.
-/// [`crate::MAX_IMAGE_RUNS`] states why the square holds this join, and sets
-/// the run count beside the others it holds.
+/// [`crate::MAX_IMAGE_ISPANS`] states why the square holds this join, and sets
+/// the ispan count beside the others it holds.
 pub fn addressably_discoverable_from_on<W: DiscoveryWorld>(
     s: &Snapshot<W>,
     a: &Address,
@@ -307,19 +319,19 @@ pub fn addressably_discoverable_from_on<W: DiscoveryWorld>(
         return Ok(false); // the ADDRESSABLE half (Conflicts #8)
     }
     let surface = reading_surface(w.m3(), d); // head-float, on the registered `d`
-    let span_count = link.slots().map(Endset::len).sum::<usize>(); // Σᵢ|eᵢ|, the side the link supplies
-    // Both counts off M5's own `#runs`, so the budget is asked before a run is
+    let span_count = link.slots().map(|e| e.len()).sum::<usize>(); // Σᵢ|eᵢ|, the side the link supplies
+    // Both counts off M5's own `#ispans`, so the budget is asked before an ispan is
     // read.
-    let run_count = w.m5().content_run_count(&surface) + w.m5().link_run_count(&surface);
-    if !join_within_budget(span_count, run_count, MAX_JOIN_STEPS) {
+    let ispan_count = w.m5().content_ispan_count(&surface) + w.m5().link_ispan_count(&surface);
+    if !join_within_budget(span_count, ispan_count, MAX_JOIN_STEPS) {
         return Err(QueryError::ImageTooLarge);
     }
     // LP12's characterisation tested directly, per link — never the F-FULL
     // whole-document-stab membership route.
     let extents: Vec<Span> = w
         .m5()
-        .content_runs(&surface)
-        .chain(w.m5().link_runs(&surface))
+        .content_ispans(&surface)
+        .chain(w.m5().link_ispans(&surface))
         .map(|r| r.iextent())
         .collect(); // ran(M(reading_surface(d))) as I-extents, BOTH subspaces (LP12)
     let extent_bounds: Vec<SpanBounds<'_>> = extents.iter().map(SpanBounds::of).collect();
@@ -346,7 +358,7 @@ mod tests {
 
     /// The restated overlap answers as M1's classification does on every pair
     /// of a grid that mixes lengths — a node's subtree, an account's, a
-    /// document's, a trailing-zero carrier's, content runs of eight components
+    /// document's, a trailing-zero carrier's, content ispans of eight components
     /// and of nine, a link address, the zero sentinel's span — and meets all
     /// five relations in both orders of their operands, so each of the two
     /// comparisons `overlaps` makes is asked on both sides of its boundary: a

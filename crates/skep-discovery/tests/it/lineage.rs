@@ -483,7 +483,7 @@ fn lineage_skips_a_supersession_claim_with_an_undefined_endpoint() {
     // A third whose F DENOTES one address — `e1`, the start of its one
     // unit-depth span — beside a span that is not unit-depth, so it is not
     // the schema's canonical form and its `old` is undefined.
-    let mixed = Endset::from_spans([subtree_of(fixture.e1.tumbler()), run(&ca(1), 3).iextent()]);
+    let mixed = Endset::from_spans([subtree_of(fixture.e1.tumbler()), ispan(&ca(1), 3).iextent()]);
     assert_eq!(
         mixed.addrs().collect::<Vec<_>>(),
         vec![fixture.e1.tumbler()],

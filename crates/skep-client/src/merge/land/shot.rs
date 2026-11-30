@@ -16,12 +16,12 @@ use skep_identity::{BoardTerm, EntryBody};
 use crate::address::parse_address;
 use crate::board::{acked_addr, acked_at, answers, frames, Rejection};
 use crate::halt::{Halt, Refused};
-use crate::merge::compose::Run;
+use crate::merge::compose::Ispan;
 use crate::merge::reads::{
-    comps, first_difference, is_trunk_member, runs_of, stretches, values_of, Family, Merged,
+    comps, first_difference, is_trunk_member, ispans_of, stretches, values_of, Family, Merged,
     Refusal, Side,
 };
-use crate::merge::windows::{self, AnsweredRun, ShotParts};
+use crate::merge::windows::{self, AnsweredIspan, ShotParts};
 use crate::publication::request::{cut_against, Cut};
 use crate::publication::{self, own_claim_names, owned_by, Piece, Stretch, SupersedeCause, MAX_WIRE_LIST, WHOLE_FORM_EVERY};
 
@@ -39,7 +39,7 @@ impl Writer<'_> {
     /// doc, the twin fence), nothing is committed: the records are read again
     /// and `shot` recomposed ([`windows::retwin`]), a member found holding the
     /// list it now states is answered as the landing, and else the shot is sent
-    /// once more, its new runs signed afresh under its own id — a refusal
+    /// once more, its new ispans signed afresh under its own id — a refusal
     /// leaves the id unmemoized (wire.md §Correlation and idempotency).
     ///
     /// # Errors
@@ -90,7 +90,7 @@ impl Writer<'_> {
         let Some(r) = Rejection::of(&v) else { return Err(shape_face("publish", &v).into()) };
         let site = r.site().addr.as_deref().and_then(parse_address);
         Err(match r.key() {
-            // The words refused: the runs of the list the shot placed whose
+            // The words refused: the ispans of the list the shot placed whose
             // origin the board names, but those the head carries, which
             // the source gate never consults (PUB-6.24). Where it names no
             // document this client parses, none is typed in its place: the
@@ -99,9 +99,9 @@ impl Writer<'_> {
             // answer rides verbatim (SP-18).
             "withheld" => match site {
                 Some(origin) => {
-                    let head = merged.maps.first().map_or(&[][..], |head| head.runs.as_slice());
-                    let positions = stretches(shot.runs.iter().map(|placed| {
-                        (placed.run.origin == origin && !windows::carried(head, &placed.run), placed.run.width)
+                    let head = merged.maps.first().map_or(&[][..], |head| head.ispans.as_slice());
+                    let positions = stretches(shot.ispans.iter().map(|placed| {
+                        (placed.ispan.origin == origin && !windows::carried(head, &placed.ispan), placed.ispan.width)
                     }));
                     Refusal::WindowWithheld { origin, positions }
                 }
@@ -150,11 +150,11 @@ impl Writer<'_> {
             "base_superseded"
             | "base_not_in_chain"
             | "base_extent_too_large"
-            | "bad_run"
+            | "bad_ispan"
             | "dangling_source"
             | "source_not_registered"
             | "not_owner"
-            | "too_many_runs"
+            | "too_many_ispans"
             | "too_many_values"
             | "private_source_versionless"
             | "stray_place_unrecorded"
@@ -179,9 +179,9 @@ impl Writer<'_> {
     /// Composes the shot and sends it, answering the board's document.
     ///
     /// The frame and its body go through the publication's request builder
-    /// with the daughters as its one deposit list — every copied run's values
+    /// with the daughters as its one deposit list — every copied ispan's values
     /// re-read at the head through the side that holds them, each holder's
-    /// runs in as few reads as the budgets allow, every window by address, the
+    /// ispans in as few reads as the budgets allow, every window by address, the
     /// base group the head and its extent as read, `supersede` the `Member`
     /// sides with the skip read first ([`Writer::daughters`]) — and, where the
     /// shot renders a draft side, the list cut where that draft cuts it with
@@ -198,7 +198,7 @@ impl Writer<'_> {
     /// **Sent by its places against the head.** The list is cut against the
     /// head's image, which the composition read ([`Writer::form_of`]): the
     /// frame carries the stretches of the head the merge replaces and the
-    /// runs that replace them, and no run the head holds where the merged
+    /// ispans that replace them, and no ispan the head holds where the merged
     /// list does — so the values read, the body signed and the frame sent
     /// follow the change, and a file of any length lands where its change
     /// fits one write. The whole list is sent, with the head as its base,
@@ -208,7 +208,7 @@ impl Writer<'_> {
     /// # Errors
     ///
     /// The head's `doc_metadata` read's refusal, where its depth is read;
-    /// [`Refusal::OverCap`] over the runs the frame would carry — the
+    /// [`Refusal::OverCap`] over the ispans the frame would carry — the
     /// change's, or the whole list's where the whole is sent — the list the
     /// kept places cut, nothing sent;
     /// [`Refusal::BodyOverBudget`] where the copied positions alone pass
@@ -220,7 +220,7 @@ impl Writer<'_> {
     /// [`Refusal::WindowPartsOwed`] naming a part a record names since its
     /// answer was given; the value reads' refusals;
     /// [`Refusal::BodyOverBudget`] where the composed body passes the budget,
-    /// nothing sent; the attest's fault; a run with no address and a window
+    /// nothing sent; the attest's fault; an ispan with no address and a window
     /// of width 0, as the library's own faults; the death signal,
     /// [`Refusal::SessionEnded`]; a dial fault after the one re-ask.
     fn send_shot(
@@ -235,8 +235,8 @@ impl Writer<'_> {
         // renders, its image the one the composition read — at the head
         // inside its fences, or as of the draft's named position.
         let rendered = draft.filter(|d| merged.inputs.sides.iter().any(|s| matches!(s, Side::Draft { at, .. } if at == *d)));
-        let image = rendered.and_then(|d| merged.maps.iter().find(|m| m.doc == *d)).map(|m| m.runs.as_slice());
-        let sent = windows::kept_places(&shot.runs, image);
+        let image = rendered.and_then(|d| merged.maps.iter().find(|m| m.doc == *d)).map(|m| m.ispans.as_slice());
+        let sent = windows::kept_places(&shot.ispans, image);
         // The form: the change against the head, or the whole list. What
         // one write sends is held to the cap, never the merged list's count.
         let form = self.form_of(merged, &sent)?;
@@ -245,18 +245,18 @@ impl Writer<'_> {
             None => (sent, Vec::new()),
         };
         if sent.len() > merged.cap {
-            return Err(Refusal::OverCap { runs: sent.len(), cap: merged.cap });
+            return Err(Refusal::OverCap { ispans: sent.len(), cap: merged.cap });
         }
         // Every copied word costs the body its four-byte length at least,
         // after the eight-byte count of positions: a list past the budget so
         // counted is refused before any value is read.
         let copied =
-            |placed: &AnsweredRun| matches!(placed.family, Family::Own | Family::DraftNative);
+            |placed: &AnsweredIspan| matches!(placed.family, Family::Own | Family::DraftNative);
         let least = sent
             .iter()
             .filter(|(placed, _)| copied(placed))
             .fold(8u64, |least, (placed, _)| {
-                least.saturating_add(placed.run.width.saturating_mul(4))
+                least.saturating_add(placed.ispan.width.saturating_mul(4))
             });
         if least > SHOT_BODY_BUDGET as u64 {
             return Err(Refusal::BodyOverBudget {
@@ -268,43 +268,43 @@ impl Writer<'_> {
         let supersede = self.daughters(merged)?;
         // A shot that supersedes nothing and places the head's own list
         // would mint a version identical to the head.
-        if supersede.is_empty() && head_holds(merged, &shot.runs)? {
+        if supersede.is_empty() && head_holds(merged, &shot.ispans)? {
             return Err(Refusal::HeadHolds { head: head.clone() });
         }
-        // Every copied run's values, read at the head through the side that
-        // holds it, each holder's runs in as few reads as the budgets allow.
-        let through: Vec<(Option<usize>, &Run)> = sent
+        // Every copied ispan's values, read at the head through the side that
+        // holds it, each holder's ispans in as few reads as the budgets allow.
+        let through: Vec<(Option<usize>, &Ispan)> = sent
             .iter()
             .filter(|(placed, _)| copied(placed))
             .map(|(placed, _)| (placed.side.map(|s| s.0 as usize), &placed.through))
             .collect();
         let mut values = values_of(&self.reader, doc, &merged.maps, &through)?.into_iter();
-        let mut runs = Vec::with_capacity(sent.len());
+        let mut ispans = Vec::with_capacity(sent.len());
         let mut pieces = Vec::with_capacity(sent.len());
         let mut places = Vec::with_capacity(sent.len());
         for (placed, place) in &sent {
             places.push(*place);
-            let run = &placed.run;
-            let i_start = run
+            let ispan = &placed.ispan;
+            let i_start = ispan
                 .address_at(0)
-                .ok_or_else(|| own_fault_face("a run of M names no address", format!("{run:?}")))?;
-            runs.push(publication::Run::new(run.origin.clone(), run.i_start, run.width));
+                .ok_or_else(|| own_fault_face("an ispan of M names no address", format!("{ispan:?}")))?;
+            ispans.push(publication::Ispan::new(ispan.origin.clone(), ispan.i_start, ispan.width));
             match placed.family {
                 Family::Window => {
-                    if run.width == 0 {
-                        return Err(own_fault_face("a window of width 0", format!("{run:?}")));
+                    if ispan.width == 0 {
+                        return Err(own_fault_face("a window of width 0", format!("{ispan:?}")));
                     }
-                    pieces.push(Piece::Window { start: i_start, width: run.width });
+                    pieces.push(Piece::Window { start: i_start, width: ispan.width });
                 }
                 Family::Own | Family::DraftNative => {
-                    let items = values.next().ok_or_else(|| own_fault_face("a copied run's values were not read", format!("{run:?}")))?;
+                    let items = values.next().ok_or_else(|| own_fault_face("a copied ispan's values were not read", format!("{ispan:?}")))?;
                     pieces.push(Piece::Values(items));
                 }
             }
         }
         // THE REQUEST BUILDER, with the daughters alone: the merge's delta
         // from a publication is no other deposit and no `also_places`.
-        let n = runs.len();
+        let n = ispans.len();
         let request = publication::Request {
             doc: Some(doc.clone()),
             mint: None,
@@ -317,7 +317,7 @@ impl Writer<'_> {
             // the other sides' words, so the draft's recorded base stands
             // (skep #944) wherever a draft rides.
             keep_base: draft.is_some(),
-            runs,
+            ispans,
             places,
             also_places: Vec::new(),
             stray_records: vec![0; n],
@@ -356,11 +356,11 @@ impl Writer<'_> {
 
     /// Returns the cut of `sent`, the list a shot would send whole, against
     /// the head — the stretches of the head the merge replaces and which
-    /// runs replace them — or `None` where the shot sends the whole list.
+    /// ispans replace them — or `None` where the shot sends the whole list.
     ///
     /// The head's image is the composition's own, read at the head's extent
     /// ([`Merged::head_extent`]), so the cut reads nothing of the board
-    /// (`cut_against`). A run rides the shot, whatever the head holds, where
+    /// (`cut_against`). An ispan rides the shot, whatever the head holds, where
     /// the commit re-mints it — a draft side's words — and where it carries
     /// a kept place: its index is the place's. The whole list is sent where
     /// the head stands one short of the chain's bound, its depth read off
@@ -371,19 +371,19 @@ impl Writer<'_> {
     /// # Errors
     ///
     /// The head's `doc_metadata` read's refusal.
-    fn form_of(&self, merged: &Merged, sent: &[(AnsweredRun, Option<u64>)]) -> Result<Option<Cut>, Refusal> {
+    fn form_of(&self, merged: &Merged, sent: &[(AnsweredIspan, Option<u64>)]) -> Result<Option<Cut>, Refusal> {
         let Some(head) = merged.maps.first() else { return Ok(None) };
         let depth = self.reader.metadata(&merged.inputs.head, None)?.chain_depth.unwrap_or(0);
         if depth.saturating_add(1) >= WHOLE_FORM_EVERY {
             return Ok(None);
         }
-        let runs: Vec<publication::Run> = sent
+        let ispans: Vec<publication::Ispan> = sent
             .iter()
-            .map(|(placed, _)| publication::Run::new(placed.run.origin.clone(), placed.run.i_start, placed.run.width))
+            .map(|(placed, _)| publication::Ispan::new(placed.ispan.origin.clone(), placed.ispan.i_start, placed.ispan.width))
             .collect();
         let rides = |index: usize| sent[index].0.family == Family::DraftNative || sent[index].1.is_some();
-        let cut = cut_against(&head.runs, merged.head_extent, &runs, &rides);
-        let whole = cut.stretches == [Stretch { start: 1, width: merged.head_extent, count: runs.len() }];
+        let cut = cut_against(&head.ispans, merged.head_extent, &ispans, &rides);
+        let whole = cut.stretches == [Stretch { start: 1, width: merged.head_extent, count: ispans.len() }];
         Ok((!whole && cut.stretches.len() <= MAX_WIRE_LIST).then_some(cut))
     }
 
@@ -503,30 +503,30 @@ impl Writer<'_> {
     }
 }
 
-/// Returns whether the head, as the composition imaged it, holds `runs`.
+/// Returns whether the head, as the composition imaged it, holds `ispans`.
 ///
-/// It does where no run re-mints a draft side's words and the head's image
-/// is the list itself, run for run by identity, nothing beside it: a shot of
-/// `runs` from the head would mint the head's own list again.
+/// It does where no ispan re-mints a draft side's words and the head's image
+/// is the list itself, ispan for ispan by identity, nothing beside it: a shot of
+/// `ispans` from the head would mint the head's own list again.
 ///
 /// # Errors
 ///
-/// A run of the head's image that is no content I-address, the board's
+/// An ispan of the head's image that is no content I-address, the board's
 /// fault, faced.
-fn head_holds(merged: &Merged, runs: &[AnsweredRun]) -> Result<bool, Refusal> {
+fn head_holds(merged: &Merged, ispans: &[AnsweredIspan]) -> Result<bool, Refusal> {
     let Some(head) = merged.maps.first() else {
         return Ok(false);
     };
-    if runs
+    if ispans
         .iter()
         .any(|placed| placed.family == Family::DraftNative)
     {
         return Ok(false);
     }
-    let held = runs_of(&head.runs)?;
-    let placed: Vec<(Run, Family)> = runs
+    let held = ispans_of(&head.ispans)?;
+    let placed: Vec<(Ispan, Family)> = ispans
         .iter()
-        .map(|placed| (placed.run.clone(), Family::Own))
+        .map(|placed| (placed.ispan.clone(), Family::Own))
         .collect();
     Ok(first_difference(&placed, &held, &merged.inputs.doc).is_none())
 }

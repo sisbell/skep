@@ -1,6 +1,6 @@
 //! EDIT over the wire: a list of positional changes to one draft in one
 //! commit, under the two names the board takes it by — `edit`, whose
-//! changes mint, and `set_arrangement`, whose changes place runs by
+//! changes mint, and `set_arrangement`, whose changes place ispans by
 //! identity. What this file pins end to end against the real daemon: a
 //! call of several changes is one position and one feed row, named as its
 //! frame was, and one refused change leaves nothing of it, the refusal
@@ -13,9 +13,9 @@
 //! the feed then shows under the session's key; a landing's base and
 //! merge refused on an `edit` frame and carried by `set_arrangement`
 //! alone; a `set_arrangement` of one changed stretch landing in a draft of
-//! 5,000 runs, whose image the board serves in pages; a write that would
-//! leave a draft's run list past the most a list may hold refused
-//! `too_many_runs`, the refusal naming the draft and the count, nothing
+//! 5,000 ispans, whose image the board serves in pages; a write that would
+//! leave a draft's ispan list past the most a list may hold refused
+//! `too_many_ispans`, the refusal naming the draft and the count, nothing
 //! written, and a write that leaves the list at that number landing; and
 //! the media door and the cell index — a cell no lease binds refused
 //! through `edit`, and a bound cell minted through it kept by a pruner
@@ -79,7 +79,7 @@ fn an_edit_of_several_changes_is_one_commit_and_one_row_or_nothing() {
     // bytes of the changes before it.
     let ordinal = |addr: &str| addr.rsplit('.').next().and_then(|n| n.parse::<u64>().ok()).expect("an ordinal");
     let stem = first.rsplit_once('.').expect("an address").0.to_string();
-    let image = image_runs(port, Some(&owner), &draft, 1, 8);
+    let image = image_ispans(port, Some(&owner), &draft, 1, 8);
     let minted: Vec<(u64, u64)> = image.iter().filter(|(start, _)| ordinal(start) >= ordinal(&first) && start.starts_with(&stem)).map(|(start, w)| (ordinal(start) - ordinal(&first), *w)).collect();
     assert_eq!(minted, vec![(0, 1), (1, 2), (3, 1)], "X, YY and Z from the ack's address on: {image:?}");
     let rows = changes_since(port, &owner, before);
@@ -151,8 +151,8 @@ fn the_board_refuses_an_edit_in_one_order_and_types_every_edit_against_its_commi
     assert_eq!(head_position(port), typed, "every refusal commits nothing");
     // A call lands; each of the six edits typed before it is then refused.
     let landed = acked_at(&op(port, Some(&owner), &edit_frame(&draft, &[(1, 1, "A")], typed)));
-    let run = image_runs(port, Some(&owner), &draft, 2, 1).into_iter().next().expect("a run");
-    let by_identity = [(origin_of(&run.0), run.0.clone(), 1u64)];
+    let ispan = image_ispans(port, Some(&owner), &draft, 2, 1).into_iter().next().expect("an ispan");
+    let by_identity = [(origin_of(&ispan.0), ispan.0.clone(), 1u64)];
     let by_identity: Vec<(&str, &str, u64)> = by_identity.iter().map(|(o, s, w)| (o.as_str(), s.as_str(), *w)).collect();
     for frame in [
         edit_frame(&draft, &[(1, 1, "B")], typed),
@@ -198,11 +198,11 @@ fn the_parse_refuses_a_misordered_an_overlong_an_attested_and_a_whole_form_frame
     let attested = |frame: String| format!(r#"{},"attest":{{"alg":"ed25519","sig":"00"}}}}"#, &frame[..frame.len() - 1]);
     malformed(&attested(edit_frame(&draft, &[(1, 0, "x")], before)));
     malformed(&attested(set_arrangement_frame(&draft, 0, &[], Some((&draft, 0)), None, None, before)));
-    let run = image_runs(port, Some(&owner), &draft, 1, 6).into_iter().next().expect("the draft's run");
-    let whole = format!(r#"{{"op":"set_arrangement","doc":"{draft}","runs":[{}],"as_of":{before}}}"#, common::run(&origin_of(&run.0), &run.0, run.1));
+    let ispan = image_ispans(port, Some(&owner), &draft, 1, 6).into_iter().next().expect("the draft's ispan");
+    let whole = format!(r#"{{"op":"set_arrangement","doc":"{draft}","ispans":[{}],"as_of":{before}}}"#, common::ispan(&origin_of(&ispan.0), &ispan.0, ispan.1));
     malformed(&whole);
     // A change of the other name's member is no change of this frame's.
-    malformed(&format!(r#"{{"op":"edit","doc":"{draft}","changes":[{{"at":{{"subspace":"1","ordinal":"1"}},"width":"0","runs":[]}}],"as_of":{before}}}"#));
+    malformed(&format!(r#"{{"op":"edit","doc":"{draft}","changes":[{{"at":{{"subspace":"1","ordinal":"1"}},"width":"0","ispans":[]}}],"as_of":{before}}}"#));
     assert_eq!(head_position(port), before, "nothing written");
     // Two changes that touch: the second begins where the first's removal ends.
     expect_resp(&op(port, Some(&owner), &edit_frame(&draft, &[(2, 2, "X"), (4, 0, "Y")], before)), "ack_addr");
@@ -306,7 +306,7 @@ fn the_feed_names_a_call_by_its_frame_and_a_landing_is_set_arrangements_alone() 
     assert_eq!(doc_metadata(port, Some(&owner), &draft)["merge"]["at"].as_u64(), Some(landed), "the marker as the first landing left it");
     // A second landing, under the one name a landing has, placing the
     // draft's own first byte at its end and naming the head it read.
-    let first = image_runs(port, Some(&owner), &draft, 1, 1).into_iter().next().expect("the first run");
+    let first = image_ispans(port, Some(&owner), &draft, 1, 1).into_iter().next().expect("the first ispan");
     let placed = [(origin_of(&first.0), first.0.clone(), 1u64)];
     let placed: Vec<(&str, &str, u64)> = placed.iter().map(|(o, s, w)| (o.as_str(), s.as_str(), *w)).collect();
     let ack = op(port, Some(&owner), &changes_frame("set_arrangement", &draft, &[(4, 0, &placed)], Some((&v1, 3)), Some((&v1, 3)), Some(&[&side]), None));
@@ -335,30 +335,30 @@ fn the_feed_names_a_call_by_its_frame_and_a_landing_is_set_arrangements_alone() 
     sd.shutdown();
 }
 
-/// A DRAFT PAST THE IMAGE'S RUN BUDGET TAKES A WRITE. One call of 2,500
-/// placements cuts a draft's one run into 5,000; the board then serves its
+/// A DRAFT PAST THE IMAGE'S ISPAN BUDGET TAKES A WRITE. One call of 2,500
+/// placements cuts a draft's one ispan into 5,000; the board then serves its
 /// image a page at a time, and a `set_arrangement` of one changed stretch —
-/// one change naming two positions, placing one run by identity — lands
-/// reading none of it, every other run of the draft standing; so does an
+/// one change naming two positions, placing one ispan by identity — lands
+/// reading none of it, every other ispan of the draft standing; so does an
 /// `edit` there.
 #[test]
-fn a_draft_of_five_thousand_runs_takes_a_change_of_one_stretch() {
+fn a_draft_of_five_thousand_ispans_takes_a_change_of_one_stretch() {
     let dir = tempfile::tempdir().expect("tempdir");
     let sd = spawn(dir.path());
     let port = sd.port();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let draft = draft_with(port, &owner, &"a".repeat(2_501));
-    // A byte placed before each of positions 2 to 2,501: the one run of
+    // A byte placed before each of positions 2 to 2,501: the one ispan of
     // 2,501 cut into 2,501 pieces, 2,500 minted bytes between them.
     let cuts: Vec<(u64, u64, &str)> = (2..=2_501).map(|at| (at, 0, "b")).collect();
     expect_resp(&op(port, Some(&owner), &edit_frame(&draft, &cuts, None)), "ack_addr");
     assert_eq!(content_extent(port, Some(&owner), &draft), 5_001);
     let whole = op(port, Some(&owner), &image_frame(&draft, 1, 5_001));
-    assert_eq!(expect_resp(&whole, "image_page")["ispans"].as_array().map(Vec::len), Some(4_096), "5,001 runs, the first page of them");
+    assert_eq!(expect_resp(&whole, "image_page")["ispans"].as_array().map(Vec::len), Some(4_096), "5,001 ispans, the first page of them");
     assert_eq!(text_of(port, Some(&owner), &draft, 1, 7), "abababa");
     // One stretch: positions 3 and 4 (`a`, `b`) replaced by the draft's own
     // first byte, placed by identity.
-    let first = image_runs(port, Some(&owner), &draft, 1, 1).into_iter().next().expect("the first run");
+    let first = image_ispans(port, Some(&owner), &draft, 1, 1).into_iter().next().expect("the first ispan");
     let placed = [(origin_of(&first.0), first.0.clone(), 1u64)];
     let placed: Vec<(&str, &str, u64)> = placed.iter().map(|(o, s, w)| (o.as_str(), s.as_str(), *w)).collect();
     let before = head_position(port);
@@ -374,11 +374,11 @@ fn a_draft_of_five_thousand_runs_takes_a_change_of_one_stretch() {
     sd.shutdown();
 }
 
-/// A draft of the claimant's whose every position is its own run: `pieces +
-/// 1` bytes of one run, then a byte placed before every position from the
+/// A draft of the claimant's whose every position is its own ispan: `pieces +
+/// 1` bytes of one ispan, then a byte placed before every position from the
 /// second, as many changes a call as the wire's list cap admits — `2 *
-/// pieces + 1` runs, each one position wide, so the draft's extent is its
-/// run count.
+/// pieces + 1` ispans, each one position wide, so the draft's extent is its
+/// ispan count.
 fn cut_draft(port: u16, owner: &str, pieces: u64) -> String {
     const CHANGES_A_CALL: u64 = 4_096;
     let draft = draft_with(port, owner, &"a".repeat(pieces as usize + 1));
@@ -396,35 +396,35 @@ fn cut_draft(port: u16, owner: &str, pieces: u64) -> String {
     draft
 }
 
-/// A RUN LIST IS HELD TO ITS CAP, AND THE REFUSAL SAYS WHICH LIST AND BY HOW
-/// MUCH. A draft is cut to one run short of the most a run list may hold
-/// (`MAX_LIST_RUNS`). A call that would leave its list one run past the cap
-/// is refused `too_many_runs`, permanent, the site the draft and the detail
+/// An ISPAN LIST IS HELD TO ITS CAP, AND THE REFUSAL SAYS WHICH LIST AND BY HOW
+/// MUCH. A draft is cut to one ispan short of the most an ispan list may hold
+/// (`MAX_LIST_ISPANS`). A call that would leave its list one ispan past the cap
+/// is refused `too_many_ispans`, permanent, the site the draft and the detail
 /// the count the write would leave beside the cap; nothing of it is
 /// written — the head, the feed and the draft's extent as they stood. The
 /// same call placing one byte fewer leaves the list at the cap exactly, and
-/// lands. At the cap every write that would add a run is refused the same
+/// lands. At the cap every write that would add an ispan is refused the same
 /// way — an `edit`, an `insert`, a `copy`, a `reinstate`, a
 /// `set_arrangement` — none drawing a position, and a write that adds none
 /// lands: an `edit` replacing one position, and a `delete`, after which the
 /// insert the cap refused lands.
 #[test]
-fn a_write_that_would_leave_a_run_list_past_its_cap_is_refused_and_one_at_the_cap_lands() {
-    let cap = skep_arrangement::MAX_LIST_RUNS as u64;
+fn a_write_that_would_leave_an_ispan_list_past_its_cap_is_refused_and_one_at_the_cap_lands() {
+    let cap = skep_arrangement::MAX_LIST_ISPANS as u64;
     let dir = tempfile::tempdir().expect("tempdir");
     let sd = spawn(dir.path());
     let port = sd.port();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let source = draft_with(port, &owner, "z");
     let draft = cut_draft(port, &owner, cap / 2 - 1);
-    assert_eq!(content_extent(port, Some(&owner), &draft), cap - 1, "one run a position, one short of the cap");
+    assert_eq!(content_extent(port, Some(&owner), &draft), cap - 1, "one ispan a position, one short of the cap");
     // The refusal a write past the cap answers: the code, the document
     // whose list it is, and the count the write would have left.
-    let refused_at = |v: &Value, runs: u64| {
+    let refused_at = |v: &Value, ispans: u64| {
         let rej = expect_resp(v, "rejected");
-        assert_eq!((rej["code"].as_str(), rej["disposition"].as_str()), (Some("too_many_runs"), Some("permanent")), "{v}");
+        assert_eq!((rej["code"].as_str(), rej["disposition"].as_str()), (Some("too_many_ispans"), Some("permanent")), "{v}");
         assert_eq!(rej["site"], json!({ "addr": draft }), "the document whose list it is: {v}");
-        let detail = format!("the write would leave the document's run list {runs} runs long, past the cap of {cap} runs on one list");
+        let detail = format!("the write would leave the document's ispan list {ispans} ispans long, past the cap of {cap} ispans on one list");
         assert_eq!(rej["detail"].as_str(), Some(detail.as_str()), "{v}");
     };
     // And what it leaves: no position drawn, no row, the draft as it stood.
@@ -433,17 +433,17 @@ fn a_write_that_would_leave_a_run_list_past_its_cap_is_refused_and_one_at_the_ca
         assert!(changes_since(port, &owner, before).is_empty(), "and no row");
         assert_eq!(content_extent(port, Some(&owner), &draft), extent, "and the draft is as it stood");
     };
-    // One short of the cap: two bytes at two places would leave one run
+    // One short of the cap: two bytes at two places would leave one ispan
     // past it, and the first of them alone leaves the list at the cap.
     let before = head_position(port);
     refused_at(&op(port, Some(&owner), &edit_frame(&draft, &[(1, 0, "c"), (3, 0, "c")], None)), cap + 1);
     nothing_written(before, cap - 1);
     expect_resp(&op(port, Some(&owner), &edit_frame(&draft, &[(1, 0, "c")], None)), "ack_addr");
     assert_eq!(content_extent(port, Some(&owner), &draft), cap, "the list at the cap exactly");
-    // At the cap, each write that would add a run. The runs placed by
-    // identity are the draft's own last byte, which continues no run at the
+    // At the cap, each write that would add an ispan. The ispans placed by
+    // identity are the draft's own last byte, which continues no ispan at the
     // draft's head.
-    let last = image_runs(port, Some(&owner), &draft, cap, 1).into_iter().next().expect("the last run");
+    let last = image_ispans(port, Some(&owner), &draft, cap, 1).into_iter().next().expect("the last ispan");
     let placed = [(origin_of(&last.0), last.0.clone(), 1u64)];
     let placed: Vec<(&str, &str, u64)> = placed.iter().map(|(o, s, w)| (o.as_str(), s.as_str(), *w)).collect();
     let before = head_position(port);
@@ -460,11 +460,11 @@ fn a_write_that_would_leave_a_run_list_past_its_cap_is_refused_and_one_at_the_ca
         refused_at(&v, cap + 1);
         nothing_written(before, cap);
     }
-    // A write that adds no run lands at the cap: one position replaced.
+    // A write that adds no ispan lands at the cap: one position replaced.
     expect_resp(&op(port, Some(&owner), &edit_frame(&draft, &[(1, 1, "e")], None)), "ack_addr");
     assert_eq!(content_extent(port, Some(&owner), &draft), cap);
     assert_eq!(text_of(port, Some(&owner), &draft, 1, 3), "eab");
-    // And one run removed makes room for the insert the cap refused.
+    // And one ispan removed makes room for the insert the cap refused.
     expect_resp(&op(port, Some(&owner), &delete_frame(&draft, 1, 1, None)), "ack");
     expect_resp(&op(port, Some(&owner), &insert_frame(&draft, 1, "d", false, None)), "ack_addr");
     assert_eq!(content_extent(port, Some(&owner), &draft), cap);

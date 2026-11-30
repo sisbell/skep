@@ -27,7 +27,7 @@
 //! `H`'s trunk chain — `base` = `H`'s current trunk head with its extent set
 //! to that member's full content count (so nothing is carried and each member
 //! holds exactly its own record; 0 at the first head, written while `H` is
-//! memberless), `draft` = the staging draft, `runs` = the new atom's one run.
+//! memberless), `draft` = the staging draft, `ispans` = the new atom's one ispan.
 //! The shot's source consult runs at
 //! `visible_to(Caller::Principal(SYSTEM_PRINCIPAL))`, never System's — the
 //! system principal owns `H` and the draft, so it never withholds.
@@ -198,7 +198,7 @@ use parking_lot::Mutex;
 use serde_json::Value;
 use skep_address::{Address, Nat};
 use skep_arrangement::{
-    birth_version, trunk_head, AsOf, Base, Caller, Deposit, HasM5, Run, Shot, ShotRun, VPos,
+    birth_version, trunk_head, AsOf, Base, Caller, Deposit, HasM5, Ispan, Shot, ShotIspan, VPos,
 };
 use skep_content::{HasContent, Val};
 use skep_engine::{EngineStores, World};
@@ -941,17 +941,17 @@ impl HeadWriter {
             let extent = world.m5().content_count(&member);
             (member, extent)
         };
-        let run = match Run::new(atom_start, Nat::from(1u32)) {
-            Ok(run) => run,
+        let ispan = match Ispan::new(atom_start, Nat::from(1u32)) {
+            Ok(ispan) => ispan,
             Err(e) => {
                 // Unreachable — the insert answered a content element start —
                 // but a silent arm is what I11 (c) forbids, so it is named:
-                // the shot's own `bad_run`, with the error's own words
-                // (`RunError`'s `Display`, never its `Debug`) as its detail,
+                // the shot's own `bad_ispan`, with the error's own words
+                // (`IspanError`'s `Display`, never its `Debug`) as its detail,
                 // as row 38 names a refusal — the head's position, the
                 // publish it could not build, once per cause, and cleared by
                 // the head that next lands.
-                self.say_the_refusal_once(position, op_name(OpKind::Publish), &malformed_run(&e));
+                self.say_the_refusal_once(position, op_name(OpKind::Publish), &malformed_ispan(&e));
                 return false;
             }
         };
@@ -960,7 +960,7 @@ impl HeadWriter {
             draft: Some(draft.clone()),
             also: Vec::new(),
             keep_base: false,
-            runs: vec![ShotRun { origin: draft, run }],
+            ispans: vec![ShotIspan { origin: draft, ispan }],
             stretches: Vec::new(),
         };
         self.commit_publish(wp, serial, h, shot, &refused).is_some()
@@ -1144,8 +1144,8 @@ impl HeadWriter {
     /// record's insert or the shot's publish, as the wire names it — and
     /// `refusal` the rejection, rendered as the wire renders one,
     /// `{code}: {detail}` ([`render_cause`]), or, where the
-    /// shot's run would not build, `bad_run` with that error's own words
-    /// ([`malformed_run`]). Compared under the state lock with the last one
+    /// shot's run would not build, `bad_ispan` with that error's own words
+    /// ([`malformed_ispan`]). Compared under the state lock with the last one
     /// said: the same commit and cause is not said again; another is said
     /// with `position`, the one the head would have named, and remembered.
     /// Every attempt is counted, said or not, and the first refused position
@@ -1199,15 +1199,15 @@ impl HeadWriter {
 }
 
 /// Returns the refusal a shot whose run would not build is said as: the
-/// shot's own `bad_run`, the run error's words as its detail.
+/// shot's own `bad_ispan`, the run error's words as its detail.
 ///
 /// It is the one arm of a producer's write the driver never reaches —
 /// the insert answered a content element start — named rather than silent
 /// (I11 (c)) and rendered as every other refusal is, so the line and the
 /// condition carry a code the wire spells and the error's `Display`, never
 /// its `Debug`. The three producers share it.
-pub(super) fn malformed_run(e: &skep_arrangement::RunError) -> Rejection {
-    let mut refusal = Rejection::classified(OpKind::Publish, RejectCode::BadRun, None);
+pub(super) fn malformed_ispan(e: &skep_arrangement::IspanError) -> Rejection {
+    let mut refusal = Rejection::classified(OpKind::Publish, RejectCode::BadIspan, None);
     refusal.detail = Some(format!("its run is malformed: {e}"));
     refusal
 }
@@ -1259,8 +1259,8 @@ fn wire_code(refusal: &Rejection) -> String {
 /// commit the refusal met — the record's `insert` or the shot's `publish`,
 /// the last a refusal that leaves the insert's atom an orphan in the draft
 /// — and the cause as [`render_cause`] renders it, or, where the shot's run
-/// would not build, `bad_run` with that error's own words
-/// ([`malformed_run`]): `head writer: the head at position {p} was refused
+/// would not build, `bad_ispan` with that error's own words
+/// ([`malformed_ispan`]): `head writer: the head at position {p} was refused
 /// at its {op} ({cause}); no head written this cycle`.
 ///
 /// Where no head stands yet, the line adds what that costs: `; no head

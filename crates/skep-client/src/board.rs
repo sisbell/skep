@@ -73,7 +73,7 @@ mod tests;
 
 pub use answers::{
     edition_claims as edition_claim_rows, history, homes, image_pass, in_one_state, line_numbers, link_page, link_value, merge_marker, paged_image, publish_cost, whole_image, whole_image_read,
-    EditionClaim, Flagged, History, HistoryRow, HomeCount, IRun, Image, LineNumbers, LinkPage, LinkSpan, LinkValue, MergeMarker, Pass, PublishCost, ToFilter, PAGE_RESTARTS,
+    EditionClaim, Flagged, History, HistoryRow, HomeCount, ImageIspan, Image, LineNumbers, LinkPage, LinkSpan, LinkValue, MergeMarker, Pass, PublishCost, ToFilter, PAGE_RESTARTS,
 };
 
 /// The enroll credential type address, the first of the three.
@@ -615,7 +615,7 @@ impl fmt::Debug for Board {
 ///
 /// `addr` names a document or a member — `withheld`'s origin, `not_owner`'s
 /// `doc`, draft or account, `already_published`'s member; `index` an entry
-/// in a list — a `runs` entry at `kept_place_moved` and
+/// in a list — an `ispans` entry at `kept_place_moved` and
 /// `stray_place_unrecorded`, a deposit's entry in its own list at the six
 /// deposit tokens; `fault` a code's own sub-token where one rides. Empty
 /// where the code carries no site.

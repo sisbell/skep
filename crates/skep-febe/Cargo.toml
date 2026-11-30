@@ -40,7 +40,7 @@ skep-namespace = { path = "../skep-namespace" }
 skep-content = { path = "../skep-content" }
 # M5 — the six arrangement/versioning writes via the Vstream driver, each
 # built carrying the request's attestation; `iter_resolve` +
-# `content_run_count` + `Run::iextent` behind `as_ordinal_vspan` assemble
+# `content_ispan_count` + `Ispan::iextent` behind `as_ordinal_vspan` assemble
 # editlink's successor (§4); `trunk_of`/`published_target`/`birth_version`,
 # `birth_extent`/`shot_terms` and `Caller` for the door and the publication
 # reads, and `reading_surface` for the one doc-metadata member that floats,

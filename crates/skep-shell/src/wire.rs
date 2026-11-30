@@ -213,7 +213,7 @@ pub fn values_of(values: &Value) -> Result<Vec<Cow<'_, [u8]>>, ValuesFault> {
 /// `hex` item one value per byte (adjacent text arrives as one item), an
 /// `atom` and an `atom_hex` one composite value — borrowed from the delivery
 /// where it spells them, owned where a hex is decoded. An item no value
-/// spells — a withheld run, a reference, a `hex` that does not decode, one
+/// spells — a withheld ispan, a reference, a `hex` that does not decode, one
 /// this shell does not know — is answered in its place as the item itself,
 /// and nothing after it.
 ///
@@ -306,7 +306,7 @@ mod tests {
     /// Checks that a delivery reads back as the values its frame spelled.
     ///
     /// Adjacent text arrives as one item and is one value per byte, as the
-    /// frame's string was; a withheld run, or a `hex` that does not decode,
+    /// frame's string was; a withheld ispan, or a `hex` that does not decode,
     /// is no value and is answered as the item that stopped the read.
     #[test]
     fn a_delivery_reads_back_as_the_values_its_frame_spelled() {

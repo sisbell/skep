@@ -6,7 +6,7 @@
 //! holds more — and handed to this crate typed, as the shell parsed it: a
 //! sequence of [`Item`]s, each an [`Item::Text`] — one `content` item's
 //! bytes, or a `hex` run's — or an [`Item::Gap`] for every item that is not
-//! text (an atom, a withheld run, a kind the shell does not know), at its
+//! text (an atom, a withheld ispan, a kind the shell does not know), at its
 //! width. The parts are joined in order into one [`Unit`]: adjacent text
 //! items become one, so a character split at a part's edge is rejoined and
 //! never a `hex` run, and the tokenizer runs over the joined text, so no
@@ -27,7 +27,7 @@
 //!
 //! What a unit does not hold (§2.2): un-arranged values, links (subspace 2
 //! never appears in a content delivery), an atom's interior bytes, a media
-//! cell's bytes, a withheld run's text. A unit's live bytes
+//! cell's bytes, a withheld ispan's text. A unit's live bytes
 //! ([`Unit::bytes`]) are its bytes of text — what the ceiling counts (§7.4)
 //! and what `Prepared` carries to `merge` (§1.4).
 
@@ -122,7 +122,7 @@ pub enum GapKind {
     /// the `Gap` mark the snippet carries (§6) holds only the positions the
     /// run occupies inside the window, never the origin.
     Withheld {
-        /// The run's origin document, as the wire names it.
+        /// The ispan's origin document, as the wire names it.
         origin: Address,
     },
     /// An item kind the shell does not know, kept at its place.
@@ -154,7 +154,7 @@ pub enum Item {
         start: u64,
         /// The positions it occupies.
         ///
-        /// They are one for an atom, the run's count for a withheld run,
+        /// They are one for an atom, the ispan's count for a withheld ispan,
         /// whatever width an unknown kind carries.
         width: u64,
         /// What it is.

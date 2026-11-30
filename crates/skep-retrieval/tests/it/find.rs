@@ -95,7 +95,7 @@ fn find_docs_containing_unions_every_span_of_a_region() {
     // alone would silently under-resolve and drop containers, which is the
     // hazard the operation names.
     let k = mem_kernel();
-    three_runs(&k);
+    three_ispans(&k);
     let s = k.snapshot();
     let q = Query::new(&s);
     // Span 0 covers doc2's OWN content (doc2 alone holds it); span 1 covers
@@ -123,14 +123,14 @@ fn find_docs_containing_answers_exactly_the_documents_holding_a_covered_address_
     // `point` alone, so it shares nothing with the coverage M6 builds, R, its
     // reverse index or the present-tense filter.
     //
-    // The world is chosen so that a container can hold a run's SECOND
+    // The world is chosen so that a container can hold an ispan's SECOND
     // address and not its first: doc1 drops ca1 and keeps ca2, so it
-    // contains doc2's run [ca1, ca2] through ca2 alone — the container a
-    // coverage cut short of a run's whole extent would drop — and R, which
+    // contains doc2's ispan [ca1, ca2] through ca2 alone — the container a
+    // coverage cut short of an ispan's whole extent would drop — and R, which
     // never shrinks, still names doc1 for ca1, so doc2's ca1 windows meet a
     // ghost the present-tense filter must drop.
     let k = mem_kernel();
-    let vs = three_runs(&k); // doc1 = [ca1, ca2, ca3]; doc2 = [doc2_ca1][ca1, ca2][ca1]
+    let vs = three_ispans(&k); // doc1 = [ca1, ca2, ca3]; doc2 = [doc2_ca1][ca1, ca2][ca1]
     vs.delete(P1, &doc1(), vp(1, 1), n(1), AsOf::Typed(k.current_seq()))
         .expect("delete commits"); // doc1 = [ca2, ca3]
     let s = k.snapshot();
@@ -151,7 +151,7 @@ fn find_docs_containing_answers_exactly_the_documents_holding_a_covered_address_
     assert!(
         m5.docs_ever_containing(
             &m5.iter_resolve(&doc2(), &vspan(1, 2, 1))
-                .map(|run| run.iextent())
+                .map(|ispan| ispan.iextent())
                 .collect::<SpanSet>()
         )
         .contains(&doc1()),
@@ -192,7 +192,7 @@ fn find_docs_containing_filtered_drops_a_container_at_its_identity() {
     // one. M6 decides nothing about who may read: it applies the predicate it
     // is handed, per container.
     let k = mem_kernel();
-    three_runs(&k);
+    three_ispans(&k);
     let s = k.snapshot();
     let q = Query::new(&s);
     let request = || vec![region_spec(doc2(), vec![vspan(1, 2, 1)])]; // ca1: held by both
@@ -226,7 +226,7 @@ fn find_docs_containing_filtered_consults_its_predicate_of_every_candidate_ahead
     // the whole request. A ghost is therefore consulted and then dropped; a
     // filter that paid `arranges_any` first would never ask about it.
     let k = mem_kernel();
-    let vs = three_runs(&k); // doc2 = [x][ca1, ca2][ca1]; doc1 = [ca1, ca2, ca3]
+    let vs = three_ispans(&k); // doc2 = [x][ca1, ca2][ca1]; doc1 = [ca1, ca2, ca3]
     vs.delete(P1, &doc1(), vp(1, 1), n(3), AsOf::Typed(k.current_seq()))
         .expect("delete commits"); // doc1 holds nothing now: a GHOST for ca1
     let s = k.snapshot();
@@ -319,7 +319,7 @@ fn find_docs_containing_refuses_a_request_past_its_budget() {
     // refusal is WHOLE: a truncated coverage would drop containers, which is
     // exactly FD-COMPLETE's hazard.
     let k = mem_kernel();
-    insert3(&k); // doc1 is ONE run, so one span ⇒ one coverage span
+    insert3(&k); // doc1 is ONE ispan, so one span ⇒ one coverage span
     let s = k.snapshot();
     let q = Query::new(&s);
     let request = |count: usize| vec![region_spec(doc1(), vec![vspan(1, 1, 1); count])];
@@ -340,16 +340,16 @@ fn find_docs_containing_refuses_a_request_past_its_budget() {
 fn find_docs_containing_refuses_a_request_whose_coverage_outnumbers_the_budget_though_its_spans_do_not(
 ) {
     // The budget's own card: beyond M10's per-array wire cap it refuses "the
-    // multi-run expansion, where one span over a fragmented document resolves
+    // multi-ispan expansion, where one span over a fragmented document resolves
     // to many coverage spans from a single span on the wire", and the COVERAGE
-    // count is what refuses it. doc2 resolves to THREE runs, so the two
+    // count is what refuses it. doc2 resolves to THREE ispans, so the two
     // requests below are `MAX/3` and `MAX/3 + 1` SPANS — both under the
     // budget's own span count and under any wire cap — and `MAX - (MAX mod 3)`
     // and three more COVERAGE spans, which is the only unit that explains one
     // being answered and the other refused. (The span count's own boundary is
     // pinned by the test that follows.)
     let k = mem_kernel();
-    three_runs(&k); // doc2 = [doc2_ca1][ca1, ca2][ca1] — three runs
+    three_ispans(&k); // doc2 = [doc2_ca1][ca1, ca2][ca1] — three ispans
     let s = k.snapshot();
     let q = Query::new(&s);
     let request = |count: usize| vec![region_spec(doc2(), vec![vspan(1, 1, 4); count])];
@@ -393,7 +393,7 @@ fn find_docs_containing_refuses_a_request_whose_spans_outnumber_the_budget_thoug
     let s = k.snapshot();
     let q = Query::new(&s);
     let past_end = || vspan(1, 1000, 1);
-    // The premise: a past-end span resolves to no run, so to NO coverage, so
+    // The premise: a past-end span resolves to no ispan, so to NO coverage, so
     // the coverage count never moves and only the span count can explain a
     // refusal below.
     assert!(
@@ -455,26 +455,26 @@ fn find_docs_containing_refuses_a_request_whose_spans_outnumber_the_budget_thoug
 #[test]
 fn find_docs_containing_answers_a_request_of_spans_past_the_end_of_a_fragmented_document() {
     // What reaching a span costs is no budget's: M5 reaches a span by a
-    // descent of the run list, so a span opening past the end of a fragmented
-    // document reads no run and covers nothing — and with no coverage the
-    // candidate scan is free. Over doc2's 8192 runs one span more than
+    // descent of the ispan list, so a span opening past the end of a fragmented
+    // document reads no ispan and covers nothing — and with no coverage the
+    // candidate scan is free. Over doc2's 8192 ispans one span more than
     // `MAX_COMPARE_OPERAND_BLOCKS² / 8192` such spans, a product past the
     // budget's square, is inside the coverage budget's span count and is
     // answered with no document.
     let k = mem_kernel();
-    fragmented_doc2(&k); // doc2 = 8192 one-position runs, every one ca1
+    fragmented_doc2(&k); // doc2 = 8192 one-position ispans, every one ca1
     let s = k.snapshot();
     let q = Query::new(&s);
-    let run_count = s.world().m5().content_run_count(&doc2());
-    assert_eq!(run_count, 8192, "the premise: doc2 is 8192 runs");
-    let many = MAX_COMPARE_OPERAND_BLOCKS * MAX_COMPARE_OPERAND_BLOCKS / run_count + 1;
+    let ispan_count = s.world().m5().content_ispan_count(&doc2());
+    assert_eq!(ispan_count, 8192, "the premise: doc2 is 8192 ispans");
+    let many = MAX_COMPARE_OPERAND_BLOCKS * MAX_COMPARE_OPERAND_BLOCKS / ispan_count + 1;
     assert_eq!(
         ok_of(q.find_docs_containing(&[region_spec(doc2(), vec![vspan(1, 8193, 1); many])])),
         Vec::<Address>::new()
     );
     // Spans that do resolve are answered wherever along doc2 they reach —
     // kept to a few, since the candidate scan behind them runs the
-    // coverage against all of R, which holds a span for every run this
+    // coverage against all of R, which holds a span for every ispan this
     // fixture placed.
     for at in [1u32, 8192] {
         assert_eq!(

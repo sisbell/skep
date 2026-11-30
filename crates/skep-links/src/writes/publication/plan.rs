@@ -65,8 +65,8 @@
 //! request, so the body the composer signs against and the deposits the
 //! composite stages agree by construction; `tests/it/publication.rs` pins
 //! the purity. The one read the plan takes from outside that world is the
-//! request's own [`PublishDeposits::base_runs`] — the words version ⟨k⟩
-//! holds, read by the daemon ahead of the lock ([`base_runs`]) and carried
+//! request's own [`PublishDeposits::base_ispans`] — the words version ⟨k⟩
+//! holds, read by the daemon ahead of the lock ([`base_ispans`]) and carried
 //! on the request to both planners, a published member's positions being
 //! the same on every snapshot — so (3) applies the panel filter's rule
 //! against the request's own base and the in-lock read price gains no
@@ -78,7 +78,7 @@ use skep_address::{
     content_subspace, document_of, is_prefix, subtree_of, validate, Address, Level, Nat, Span,
     SpanSet, Tumbler,
 };
-use skep_arrangement::{ordinal_vspan, trunk_head, trunk_of, Caller, HasM5, MintedRun, Pairing, Run, Shot, VPos};
+use skep_arrangement::{ordinal_vspan, trunk_head, trunk_of, Caller, HasM5, MintedIspan, Pairing, Ispan, Shot, VPos};
 use skep_namespace::M3State;
 use std::sync::{LazyLock, OnceLock};
 
@@ -89,7 +89,7 @@ use crate::class::coverage_class;
 use crate::endset::{enc, Endset, Link};
 use crate::registry::{registry, ShippedType};
 use crate::error::{OldCause, OriginalCause, PlanFault, ReadWithCause, RetractCause, SupersedeCause};
-use crate::state::{LinkState, View, FROM, TO, TYPE};
+use crate::state::{LinkState, LinkView, SpanView, View, FROM, TO, TYPE};
 use crate::LinkWorld;
 
 // ───────────────────────────── the members ─────────────────────────────
@@ -144,8 +144,8 @@ impl PublishTarget {
     /// Returns the frame's `doc` term: the document's trunk, or the account.
     ///
     /// It is the address the shot's address form classes runs against too —
-    /// at the mint form no run is the edition's own, the edition having no
-    /// I-space before the commit, so an account there classes every run of
+    /// at the mint form no ispan is the edition's own, the edition having no
+    /// I-space before the commit, so an account there classes every ispan of
     /// another document as a window, as the commit will keep it.
     pub fn term(&self) -> Address {
         match self {
@@ -272,9 +272,9 @@ pub struct OriginalEntry {
 /// member of it, so a request carrying the rider alone is not empty and is
 /// planned.
 ///
-/// `base_runs` is THE BOARD'S OWN MEMBER, never the wire's: the runs
+/// `base_ispans` is THE BOARD'S OWN MEMBER, never the wire's: the ispans
 /// VERSION ⟨k⟩ — the member the shot's base names — arranges over its
-/// positions `1 ..= extent` ([`base_runs`]), which THE VALIDATION's (3)
+/// positions `1 ..= extent` ([`base_ispans`]), which THE VALIDATION's (3)
 /// leaves out of what a successor must cover (§5.1's key (iii); E4 2.1).
 /// The daemon reads them off the snapshot it prices the request on, ahead
 /// of the serialization lock, and sets them here, so the composer and the
@@ -298,15 +298,15 @@ pub struct PublishDeposits {
     /// The originals the commit ends, one entry each — the private rider;
     /// absent and empty alike on the wire.
     pub originals: Vec<OriginalEntry>,
-    /// The runs version ⟨k⟩ arranges over its positions `1 ..= extent`, in
-    /// V-order — the daemon's read ahead of the lock ([`base_runs`]), no
+    /// The ispans version ⟨k⟩ arranges over its positions `1 ..= extent`, in
+    /// V-order — the daemon's read ahead of the lock ([`base_ispans`]), no
     /// member of the wire's; empty where none was read.
-    pub base_runs: Vec<Run>,
+    pub base_ispans: Vec<Ispan>,
 }
 
 impl PublishDeposits {
     /// Returns whether the request carries no deposit and no rider: no
-    /// claim, none of the four lists, no original. The base's runs are no
+    /// claim, none of the four lists, no original. The base's ispans are no
     /// deposit: they key (3)'s check of a `links` entry, and carry nothing.
     pub fn is_empty(&self) -> bool {
         !self.claim
@@ -318,7 +318,7 @@ impl PublishDeposits {
     }
 }
 
-/// Returns the runs VERSION ⟨k⟩ arranges — the member `shot`'s base names —
+/// Returns the ispans VERSION ⟨k⟩ arranges — the member `shot`'s base names —
 /// over its positions `1 ..= extent`, in V-order: the words it holds, its
 /// own and its windows onto other documents alike, which THE VALIDATION's
 /// (3) leaves out of what a successor must cover (§5.1's key (iii); E4 2.1).
@@ -326,18 +326,18 @@ impl PublishDeposits {
 /// A published member's positions `1 ..= extent` never change — its content
 /// grows only by exempt deposits past them (PUB-2.43) — so the daemon reads
 /// them off the snapshot it prices the request on, ahead of the
-/// serialization lock, and the runs read there are the runs the commit's
+/// serialization lock, and the ispans read there are the ispans the commit's
 /// base arranges. Empty where the shot has no base, or its base is no
 /// version member: the bare document keys no save (E4 1.1). A base the
 /// world does not hold reads empty, and the shot's own admission refuses
 /// it.
 ///
-/// The runs are M5's own resolution of the member's content positions
+/// The ispans are M5's own resolution of the member's content positions
 /// `1 ..= extent` ([`M5State::resolve`](skep_arrangement::M5State::resolve)):
-/// the runs the range covers, owned, the one the extent ends inside clipped
+/// the ispans the range covers, owned, the one the extent ends inside clipped
 /// there by the arrangement's own clip. An extent of no position names no
 /// span and reads empty.
-pub fn base_runs<W: HasM5>(world: &W, shot: &Shot) -> Vec<Run> {
+pub fn base_ispans<W: HasM5>(world: &W, shot: &Shot) -> Vec<Ispan> {
     let Some(base) = &shot.base else { return Vec::new() };
     if trunk_of(&base.member) == base.member {
         return Vec::new();
@@ -347,14 +347,14 @@ pub fn base_runs<W: HasM5>(world: &W, shot: &Shot) -> Vec<Run> {
 }
 
 /// The words VERSION ⟨k⟩ holds, as THE VALIDATION's (3) subtracts them: the
-/// base's runs as I-spans, merged per level class into disjoint spans in
+/// base's ispans as I-spans, merged per level class into disjoint spans in
 /// address order.
 struct BaseWords(BTreeMap<usize, Vec<Span>>);
 
 impl BaseWords {
-    /// Returns the words `runs` hold: each run's I-extent, its class merged.
-    fn of(runs: &[Run]) -> BaseWords {
-        let all: SpanSet = runs.iter().map(Run::iextent).collect();
+    /// Returns the words `ispans` hold: each ispan's I-extent, its class merged.
+    fn of(ispans: &[Ispan]) -> BaseWords {
+        let all: SpanSet = ispans.iter().map(Ispan::iextent).collect();
         let classes = all.by_level_class().into_iter().filter_map(|(len, class)| Some((len, class.normalize().ok()?.iter().cloned().collect())));
         BaseWords(classes.collect())
     }
@@ -587,7 +587,7 @@ impl DepositPlan {
 ///    caller's naming a public successor homed in a published document of
 ///    the caller's whose ends cover every published content span of this
 ///    entry that VERSION ⟨k⟩ — the member the shot's base names — does not
-///    hold ([`PublishDeposits::base_runs`]; every span held, none is left
+///    hold ([`PublishDeposits::base_ispans`]; every span held, none is left
 ///    to cover and the claim supersedes it: E4 2.1's save fires only at a
 ///    version that brings in words its copy does not reach), an entry with
 ///    a member-position end on the shot's own new words never so
@@ -682,7 +682,7 @@ pub fn plan_deposits<W: LinkWorld + HasM5>(
         homes.entry(edition).or_default().push(PlannedDeposit::EditionClaim { origin });
     }
     let image = PositionImage::of(request_image(shot));
-    let base_words = BaseWords::of(&deposits.base_runs);
+    let base_words = BaseWords::of(&deposits.base_ispans);
     let mut originals: BTreeSet<&Address> = BTreeSet::new();
     // (3) each link.
     for (index, entry) in deposits.links.iter().enumerate() {
@@ -715,7 +715,7 @@ pub fn plan_deposits<W: LinkWorld + HasM5>(
                 }
                 let spans = published_spans(&from, &to, &image, shot);
                 let new_words = holds_new_words(&from, &to, &image, shot);
-                let home = check_old(world, caller, old, image.runs(), &spans, new_words, &base_words)
+                let home = check_old(world, caller, old, image.ispans(), &spans, new_words, &base_words)
                     .map_err(|cause| PlanFault::Old { index, cause })?;
                 Some(PlannedClaim { old: old.clone(), home })
             }
@@ -842,7 +842,7 @@ pub fn plan_deposits<W: LinkWorld + HasM5>(
 /// daemon's class cell refuses it ahead of the store, so this is the plan's
 /// own backstop; `RestOutside` for a span within no content span of the
 /// original's two ends.
-fn rest_mark(original: &Link, rest: &[Span]) -> Result<Option<Link>, OriginalCause> {
+fn rest_mark(original: LinkView<'_>, rest: &[Span]) -> Result<Option<Link>, OriginalCause> {
     if rest.is_empty() {
         return Ok(None);
     }
@@ -877,10 +877,12 @@ fn rest_mark(original: &Link, rest: &[Span]) -> Result<Option<Link>, OriginalCau
     Ok(Some(Link::triple(Endset::from_spans(from), Endset::from_spans(to), ty.clone())))
 }
 
-/// Returns whether the content span `s` lies within the content span `end`:
-/// one depth, and `s`'s positions among `end`'s.
-fn lies_within(s: &Span, end: &Span) -> bool {
-    end.start().len() == s.start().len() && *end.start() <= *s.start() && s.reach() <= end.reach()
+/// Returns whether the content span `s` lies within the content span `end`,
+/// a span of a stored link's end: one depth, and `s`'s positions among
+/// `end`'s. The stored span is compared where it stands, its start and its
+/// reach each against a tumbler of `s`.
+fn lies_within(s: &Span, end: SpanView<'_>) -> bool {
+    end.start_len() == s.start().len() && end.cmp_start(s.start()).is_le() && end.cmp_reach(&s.reach()).is_ge()
 }
 
 /// Returns whether an ACTIVE claim homed in one of `homes` — the caller's
@@ -895,11 +897,11 @@ fn claimed_onto_a_mark(links: &LinkState, homes: &[Address], old: &Address, mark
     let probe = subtree_of(old.tumbler());
     homes.iter().any(|home| {
         links.stab_typed_in(sup, home, FROM, [&probe], View::Active).iter().any(|claim| {
-            claim.from.single_denoted() == Some(old.tumbler())
+            claim.from.single_denoted().as_ref() == Some(old.tumbler())
                 && claim
                     .to
                     .single_denoted()
-                    .and_then(|t| validate(t.clone()).ok())
+                    .and_then(|t| validate(t).ok())
                     .is_some_and(|new| marks.contains(&new))
         })
     })
@@ -943,7 +945,7 @@ fn claimed_by_own(links: &LinkState, homes: &[Address], daughter: &Address) -> b
         links
             .stab_typed_in(sup, home, FROM, [&probe], View::Active)
             .iter()
-            .any(|claim| claim.from.single_denoted() == Some(daughter.tumbler()))
+            .any(|claim| claim.from.single_denoted().as_ref() == Some(daughter.tumbler()))
     })
 }
 
@@ -968,7 +970,7 @@ pub fn supersession_claim_in(links: &LinkState, home: &Address, old: &Address, n
         .match_links_in(home, (FROM, [&from_span]), &[(TO, &to), (TYPE, sup)], View::Active)
         .into_iter()
         .filter_map(|hit| links.readlink(&hit))
-        .any(|link| *link.from_slot() == from && *link.to_slot() == to && *link.type_slot() == *sup)
+        .any(|link| link.from_slot() == from && link.to_slot() == to && *link.type_slot() == *sup)
 }
 
 /// Returns a `links` entry's type slot as the store will hold it, under the
@@ -1137,12 +1139,12 @@ fn is_unit_depth(s: &Span) -> bool {
 /// Checks a `links` entry's `old` by the panel filter's rule (PUB-3.9).
 ///
 /// THE VALIDATION's (3), read at the commit's position. Answers `old`'s
-/// home, the claim's. `image` is the shot's runs as the request states them
+/// home, the claim's. `image` is the shot's ispans as the request states them
 /// ([`request_image`]), the words the publication publishes; `spans` are
 /// the entry's published content spans ([`published_spans`]); `new_words`
 /// is whether a member-position end lies on the shot's own new words
 /// ([`holds_new_words`]); `base` the words version ⟨k⟩ holds
-/// ([`PublishDeposits::base_runs`]). A claim naming `old` supersedes it
+/// ([`PublishDeposits::base_ispans`]). A claim naming `old` supersedes it
 /// only where `new_words` is false, no successor covering fresh words, and
 /// then by covering every span of `spans` the base does not hold (§5.1's
 /// key (iii), the panel filter's rule as E4 2.1 re-says it); where `old` is
@@ -1153,7 +1155,7 @@ fn check_old<W: LinkWorld + HasM5>(
     world: &W,
     caller: Caller,
     old: &Address,
-    image: &[Run],
+    image: &[Ispan],
     spans: &[Span],
     new_words: bool,
     base: &BaseWords,
@@ -1194,34 +1196,53 @@ fn check_old<W: LinkWorld + HasM5>(
 /// through a whole-work end alone — THE STORED-ENDSET TEST at the door (the
 /// link-sets design §5.1): some end is a unit-depth span at a document's
 /// address or an ancestor's, no content position, whose start is a prefix
-/// of a run of `image`, and no content span of either end shares a position
-/// with a run. Such a link is the corner's, which no panel offers. A link
+/// of an ispan of `image`, and no content span of either end shares a position
+/// with an ispan. Such a link is the corner's, which no panel offers. A link
 /// whose ends reach the words through nothing at all is not this test's.
-fn reaches_by_whole_work_end_alone(link: &Link, image: &[Run]) -> bool {
-    let ends: Vec<&Span> = link.from_slot().spans().chain(link.to_slot().spans()).collect();
-    let runs: Vec<Span> = image.iter().map(Run::iextent).collect();
+fn reaches_by_whole_work_end_alone(link: LinkView<'_>, image: &[Ispan]) -> bool {
+    // Each end span of the link with its start, built once, and whether it
+    // is a content span.
+    let ends: Vec<(SpanView<'_>, Tumbler, bool)> = link
+        .from_slot()
+        .spans()
+        .chain(link.to_slot().spans())
+        .map(|end| {
+            let start = end.start();
+            let content = is_content_start(&start);
+            (end, start, content)
+        })
+        .collect();
+    // Each ispan of the image as its I-extent's two bounds, derived once.
+    let ispans: Vec<(Tumbler, Tumbler)> = image
+        .iter()
+        .map(|ispan| {
+            let extent = ispan.iextent();
+            (extent.start().clone(), extent.reach())
+        })
+        .collect();
     let by_content = ends
         .iter()
-        .filter(|e| is_content_span(e))
-        .any(|e| runs.iter().any(|r| share_a_position(e, r)));
+        .filter(|(_, _, content)| *content)
+        .any(|(end, _, _)| ispans.iter().any(|(start, reach)| share_a_position(*end, start, reach)));
     if by_content {
         return false;
     }
     ends.iter()
-        .filter(|e| !is_content_span(e) && is_unit_depth(e))
-        .any(|e| runs.iter().any(|r| is_prefix(e.start(), r.start())))
+        .filter(|(end, start, content)| !content && *end == subtree_of(start))
+        .any(|(_, start, _)| ispans.iter().any(|(ispan_start, _)| is_prefix(start, ispan_start)))
 }
 
-/// Returns whether `s` starts at a content position: an address in the
-/// content subspace, whatever the width.
-fn is_content_span(s: &Span) -> bool {
-    validate(s.start().clone()).is_ok_and(|a| a.subspace() == Some(&content_subspace()))
+/// Returns whether `start` is a content position: an address in the
+/// content subspace.
+fn is_content_start(start: &Tumbler) -> bool {
+    validate(start.clone()).is_ok_and(|a| a.subspace() == Some(&content_subspace()))
 }
 
-/// Returns whether two content spans of one chain share a position: the
-/// same depth, and the half-open ranges intersecting.
-fn share_a_position(a: &Span, b: &Span) -> bool {
-    a.start().len() == b.start().len() && *a.start() < b.reach() && *b.start() < a.reach()
+/// Returns whether the content span `a`, a span of a stored link's end,
+/// shares a position with the content span `[start, reach)` of one chain:
+/// the same depth, and the half-open ranges intersecting.
+fn share_a_position(a: SpanView<'_>, start: &Tumbler, reach: &Tumbler) -> bool {
+    a.start_len() == start.len() && a.cmp_start(reach).is_lt() && a.cmp_reach(start).is_gt()
 }
 
 /// Returns the homes under the caller's account holding links, the caller's
@@ -1286,10 +1307,10 @@ fn superseded_by_own_claim(
     let probe = subtree_of(y.tumbler());
     for home in homes {
         for claim in links.stab_typed_in(sup, home, FROM, [&probe], View::Active) {
-            if claim.from.single_denoted() != Some(y.tumbler()) {
+            if claim.from.single_denoted().as_ref() != Some(y.tumbler()) {
                 continue;
             }
-            let Some(new) = claim.to.single_denoted().and_then(|t| validate(t.clone()).ok()) else {
+            let Some(new) = claim.to.single_denoted().and_then(|t| validate(t).ok()) else {
                 continue;
             };
             let Some(new_home) = document_of(&new) else { continue };
@@ -1313,10 +1334,10 @@ fn originals_of(links: &LinkState, homes: &[Address], y: &Address) -> Vec<Addres
     let mut out = Vec::new();
     for home in homes {
         for claim in links.stab_typed_in(sup, home, TO, [&probe], View::Active) {
-            if claim.to.single_denoted() != Some(y.tumbler()) {
+            if claim.to.single_denoted().as_ref() != Some(y.tumbler()) {
                 continue;
             }
-            if let Some(old) = claim.from.single_denoted().and_then(|t| validate(t.clone()).ok()) {
+            if let Some(old) = claim.from.single_denoted().and_then(|t| validate(t).ok()) {
                 out.push(old);
             }
         }
@@ -1326,13 +1347,9 @@ fn originals_of(links: &LinkState, homes: &[Address], y: &Address) -> Vec<Addres
 
 /// Returns whether every span of `spans` lies within some content span of
 /// `link`'s `from` or `to`.
-fn covers_all(link: &Link, spans: &[Span]) -> bool {
-    let ends: Vec<&Span> = link.from_slot().spans().chain(link.to_slot().spans()).collect();
-    spans.iter().all(|s| {
-        ends.iter().any(|e| {
-            e.start().len() == s.start().len() && *e.start() <= *s.start() && s.reach() <= e.reach()
-        })
-    })
+fn covers_all(link: LinkView<'_>, spans: &[Span]) -> bool {
+    let ends: Vec<SpanView<'_>> = link.from_slot().spans().chain(link.to_slot().spans()).collect();
+    spans.iter().all(|s| ends.iter().any(|end| lies_within(s, *end)))
 }
 
 /// Checks a `retract` entry (THE VALIDATION's (4)); answers the target's
@@ -1410,70 +1427,70 @@ pub fn read_with_in(links: &LinkState, home: &Address, edition: &Address, set: &
         .match_links_in(home, (FROM, [&from_span]), &[(TO, &to), (TYPE, &rw)], View::Active)
         .into_iter()
         .filter_map(|hit| links.readlink(&hit))
-        .any(|link| *link.from_slot() == from && *link.to_slot() == to && names_read_with(link.type_slot()))
+        .any(|link| link.from_slot() == from && link.to_slot() == to && names_read_with(link.type_slot()))
 }
 
 // ──────────────────── the member-position end's one function ────────────────────
 
 /// Returns the positions `[1, placed]` a member-position end counts, as
-/// the request's runs hold them: each run in `runs`' order, a draft-native
-/// run by its draft addresses — the identity keys the commit mints fresh
+/// the request's ispans hold them: each ispan in `ispans`' order, a draft-native
+/// ispan by its draft addresses — the identity keys the commit mints fresh
 /// identity for, one per draft identity, so two positions hold one key here
 /// exactly where they hold one fresh address in the member.
 ///
-/// THE ORDINALS COUNT THE SHOT'S OWN RUNS, under either form of the shot.
-/// For a shot naming no stretch list `runs` is the member's whole
+/// THE ORDINALS COUNT THE SHOT'S OWN ISPANS, under either form of the shot.
+/// For a shot naming no stretch list `ispans` is the member's whole
 /// arrangement, so the positions are the member's own leading ones. For a
-/// shot naming `stretches` `runs` holds the change alone, and position `k`
+/// shot naming `stretches` `ispans` holds the change alone, and position `k`
 /// is the `k`-th position of the change — which stands in the member at
 /// its stretches' images (`ShotTerms::images`), not at ordinal `k`: an end
 /// on words the change does not carry is spelled by its I-spans.
 ///
 /// The image a signer composes a member-position end over before the
 /// commit, and the one the plan canonicalizes it against.
-pub fn request_image(shot: &Shot) -> Vec<Run> {
-    shot.runs.iter().map(|r| r.run.clone()).collect()
+pub fn request_image(shot: &Shot) -> Vec<Ispan> {
+    shot.ispans.iter().map(|r| r.ispan.clone()).collect()
 }
 
 /// Returns the positions `[1, placed]` a member-position end counts, as
-/// the minted member holds them: each run in `runs`' order, a draft-native
-/// run replaced by the fresh runs the pairing placed for it, in placement
+/// the minted member holds them: each ispan in `ispans`' order, a draft-native
+/// ispan replaced by the fresh ispans the pairing placed for it, in placement
 /// order.
 ///
 /// The image the composite resolves a member-position end through, once
 /// [`stage_publish`](skep_arrangement::stage_publish) has minted the member.
-/// The ordinals count the shot's own runs ([`request_image`]): a verifier
+/// The ordinals count the shot's own ispans ([`request_image`]): a verifier
 /// holding a member whose shot named no stretch list reads the same off
 /// `image(member, [1..placed])`, and one holding a member whose shot named
 /// `stretches` reads it off the member at the stretches' images, image
 /// after image — the same I-spans either way, the fresh identity being
 /// minted alike under both forms.
-pub fn member_image(shot: &Shot, pairing: &Pairing) -> Vec<Run> {
-    let mut out = Vec::with_capacity(shot.runs.len());
-    for (index, stated) in shot.runs.iter().enumerate() {
-        // A named draft's run — the rendering draft's or an `also` draft's —
-        // is replaced by the fresh runs the pairing placed for it.
-        let native = document_of(stated.run.i_start())
+pub fn member_image(shot: &Shot, pairing: &Pairing) -> Vec<Ispan> {
+    let mut out = Vec::with_capacity(shot.ispans.len());
+    for (index, stated) in shot.ispans.iter().enumerate() {
+        // A named draft's ispan — the rendering draft's or an `also` draft's —
+        // is replaced by the fresh ispans the pairing placed for it.
+        let native = document_of(stated.ispan.i_start())
             .map(|d| trunk_of(&d))
             .is_some_and(|d| shot.is_draft_native(&d));
         if native {
             out.extend(pieces_at(pairing, index).iter().map(|p| p.to.clone()));
         } else {
-            out.push(stated.run.clone());
+            out.push(stated.ispan.clone());
         }
     }
     out
 }
 
-/// Returns the pairing's pieces of the `runs` entry at `index`, in I-order.
+/// Returns the pairing's pieces of the `ispans` entry at `index`, in I-order.
 ///
 /// They are the consecutive entries [`Pairing`]'s contract keeps for one
-/// index, the pairing lying in `runs`' order, so its indices ascend: found
-/// by two binary searches, `O(log m)` over `m` pieces, where a scan per run
+/// index, the pairing lying in `ispans`' order, so its indices ascend: found
+/// by two binary searches, `O(log m)` over `m` pieces, where a scan per ispan
 /// would pay the whole pairing for each. Empty for an entry the shot placed
-/// no piece of — a run of no named draft's identity. The one lookup the
+/// no piece of — an ispan of no named draft's identity. The one lookup the
 /// member's image and the re-window make.
-pub(super) fn pieces_at(pairing: &[MintedRun], index: usize) -> &[MintedRun] {
+pub(super) fn pieces_at(pairing: &[MintedIspan], index: usize) -> &[MintedIspan] {
     let first = pairing.partition_point(|piece| piece.index < index);
     let past = pairing.partition_point(|piece| piece.index <= index);
     &pairing[first..past.max(first)]
@@ -1494,7 +1511,7 @@ pub struct MemberEnd {
 /// Builds a member-position end over `image`: the stored endset and the
 /// canonical request row, by ONE function (the design's W3 (a)).
 ///
-/// Each span of `spans` resolves to the I-spans the image's runs hold at
+/// Each span of `spans` resolves to the I-spans the image's ispans hold at
 /// its positions, in order, consecutive I-adjacent pieces merged — the
 /// stored endset — and the canonical row is [`canonical_member_spans`] of
 /// that endset: for each stored span, in order, the LOWEST member positions
@@ -1508,10 +1525,10 @@ pub struct MemberEnd {
 /// width passes `u64`.
 ///
 /// It is [`PositionImage::end`] over an image prepared for this one call:
-/// the call pays the preparation, a step a run times the logarithm of the
-/// runs, whatever `spans` asks. A caller reading more than one end over one
+/// the call pays the preparation, a step an ispan times the logarithm of the
+/// ispans, whatever `spans` asks. A caller reading more than one end over one
 /// image prepares it once ([`PositionImage::of`]) and asks each end of it.
-pub fn member_end(image: &[Run], spans: &[MemberSpan]) -> Option<MemberEnd> {
+pub fn member_end(image: &[Ispan], spans: &[MemberSpan]) -> Option<MemberEnd> {
     PositionImage::of(image.to_vec()).end(spans)
 }
 
@@ -1526,15 +1543,15 @@ pub fn member_end(image: &[Run], spans: &[MemberSpan]) -> Option<MemberEnd> {
 ///
 /// It is [`PositionImage::canonical_spans`] over an image prepared for this
 /// one call, as [`member_end`] is [`PositionImage::end`].
-pub fn canonical_member_spans(image: &[Run], stored: &Endset) -> Option<Vec<MemberSpan>> {
+pub fn canonical_member_spans(image: &[Ispan], stored: &Endset) -> Option<Vec<MemberSpan>> {
     PositionImage::of(image.to_vec()).canonical_spans(stored)
 }
 
 /// An image prepared for the member-position ends read over it: the
-/// positions `[1, placed]` its runs hold ([`request_image`] before the
+/// positions `[1, placed]` its ispans hold ([`request_image`] before the
 /// mint, [`member_image`] after it), with the lowest position holding each
 /// value marked ONCE, so that every end over the image is answered by
-/// search and never by a walk of the runs.
+/// search and never by a walk of the ispans.
 ///
 /// One image serves every end of a request: the codec prepares the
 /// request's once a frame, the plan once a call, the commit the member's
@@ -1554,18 +1571,18 @@ pub fn canonical_member_spans(image: &[Run], stored: &Endset) -> Option<Vec<Memb
 /// spelling owed. Each answers `None` exactly where [`member_end`] does: a
 /// span of zero ordinal or width, a span past `[1, placed]`, a span whose
 /// reach passes `u64`, and — whatever the spans, an empty list included —
-/// an image holding a run whose ordinal or width passes `u64` or whose
+/// an image holding an ispan whose ordinal or width passes `u64` or whose
 /// positions do.
 ///
-/// **What it costs**, in STEPS: one for each run read, each comparison a
+/// **What it costs**, in STEPS: one for each ispan read, each comparison a
 /// sort makes, each probe a search makes, each row, point, mark, unit or
 /// span a pass looks at, and two for each piece cut — the unit the check's
 /// first spelling is counted in by this module's tests, a row looked at or
-/// built, or a cut made. With `n` the image's runs and
+/// built, or a cut made. With `n` the image's ispans and
 /// `L = ⌈log₂(n + 2)⌉`:
 ///
 /// * the preparation, once an image: at most `8 · (n + 1) · L` steps — a
-///   pass over the runs, a sort of the stretches of runs lying on one
+///   pass over the ispans, a sort of the stretches of ispans lying on one
 ///   chain, one sort of the rows' `2n` end points, and four passes over
 ///   those points and the rows;
 /// * [`PositionImage::is_canonical`], of `s` spans: at most
@@ -1587,14 +1604,14 @@ pub fn canonical_member_spans(image: &[Run], stored: &Endset) -> Option<Vec<Memb
 ///
 /// So the codec, which asks [`PositionImage::is_canonical`] of every end
 /// and [`PositionImage::canonical_row`] of the one it refuses, pays the
-/// runs once a frame and the spans of its ends, and nothing for the pieces
+/// ispans once a frame and the spans of its ends, and nothing for the pieces
 /// an end resolves to or the length of its canonical row — it parses ahead
 /// of every budget, so nothing else bounds it. The commit resolves each end
 /// only as far as one span past a slot's budget
 /// ([`PositionImage::stored_up_to`], through [`resolve_end`]), which is as
 /// far as it must read to refuse an end too large for a slot: an end the
 /// price charged at one slot's spans costs it no more than that to build,
-/// though a span can resolve to as many pieces as the image has runs. The
+/// though a span can resolve to as many pieces as the image has ispans. The
 /// plan asks [`PositionImage::stored`] whole, of the two ends of a `links`
 /// entry that names an original: it judges the original by every span the
 /// entry publishes, so it pays those pieces, twice an end.
@@ -1606,22 +1623,22 @@ pub fn canonical_member_spans(image: &[Run], stored: &Endset) -> Option<Vec<Memb
 #[derive(Debug)]
 pub struct PositionImage {
     /// The image, as its maker built it.
-    runs: Vec<Run>,
+    ispans: Vec<Ispan>,
     /// The image prepared, at the first end that asks: `None` where it
     /// holds no member-position end at all.
     rows: OnceLock<Option<Rows>>,
 }
 
 impl PositionImage {
-    /// Takes `runs` as an image a member-position end is read over. Nothing
+    /// Takes `ispans` as an image a member-position end is read over. Nothing
     /// is prepared until an end asks.
-    pub fn of(runs: Vec<Run>) -> PositionImage {
-        PositionImage { runs, rows: OnceLock::new() }
+    pub fn of(ispans: Vec<Ispan>) -> PositionImage {
+        PositionImage { ispans, rows: OnceLock::new() }
     }
 
-    /// Returns the image's runs, as given.
-    pub fn runs(&self) -> &[Run] {
-        &self.runs
+    /// Returns the image's ispans, as given.
+    pub fn ispans(&self) -> &[Ispan] {
+        &self.ispans
     }
 
     /// Builds a member-position end over this image: [`member_end`]'s
@@ -1646,7 +1663,7 @@ impl PositionImage {
     /// The pieces are cut in order and a piece once followed by another is
     /// never widened, so the first `most` of them are the whole answer's
     /// first `most`, and the read stops at the row that would cut the next:
-    /// an end resolving to as many pieces as the image has runs costs its
+    /// an end resolving to as many pieces as the image has ispans costs its
     /// first `most` and no more. What a caller holding an end to a budget
     /// asks, with the budget and one: an answer of more spans than the
     /// budget is past it, whatever the end would have come to.
@@ -1675,7 +1692,7 @@ impl PositionImage {
     ///
     /// The row is read off the positions and never off the pieces: a
     /// stretch of positions whose values' lowest positions lie one distance
-    /// back — however many runs it crosses — spells one span, and the read
+    /// back — however many ispans it crosses — spells one span, and the read
     /// stops where a span past `most` would begin. So a row far longer than
     /// any request could send costs its first `most` spans and no more.
     pub fn canonical_row(&self, spans: &[MemberSpan], most: usize) -> Option<(Vec<MemberSpan>, bool)> {
@@ -1693,7 +1710,7 @@ impl PositionImage {
     /// where it holds no member-position end. `steps` is charged the
     /// preparation by the call that makes it, and nothing by a later one.
     fn rows(&self, steps: &mut impl FnMut(u64)) -> Option<&Rows> {
-        self.rows.get_or_init(|| Rows::of(&self.runs, steps)).as_ref()
+        self.rows.get_or_init(|| Rows::of(&self.ispans, steps)).as_ref()
     }
 
     /// [`PositionImage::end`], charging `steps` (the card's unit).
@@ -1748,7 +1765,7 @@ impl PositionImage {
         let mut pieces = Vec::with_capacity(stored.len());
         for span in stored.spans() {
             let (chain, first, width) = Piece::read(span)?;
-            // A chain the image holds no run of is an address in no row.
+            // A chain the image holds no ispan of is an address in no row.
             let at = rows.chains.partition_point(|held| {
                 steps(1);
                 *held < chain
@@ -1766,16 +1783,16 @@ impl PositionImage {
 /// ([`PositionImage`]'s card states what each part costs to build).
 #[derive(Debug)]
 struct Rows {
-    /// The content chains the runs lie on, each once, ascending; a row, a
+    /// The content chains the ispans lie on, each once, ascending; a row, a
     /// mark and a piece name theirs by its index here.
     chains: Vec<Vec<Nat>>,
-    /// The runs in position order, a run that continues the one before it
+    /// The ispans in position order, an ispan that continues the one before it
     /// — the next address of its chain, at the next position — folded into
     /// it, so no row continues the row before it.
     rows: Vec<Row>,
-    /// The positions the runs place: the image is `[1, placed]`.
+    /// The positions the ispans place: the image is `[1, placed]`.
     placed: u64,
-    /// The lowest position holding each address some run holds: per chain,
+    /// The lowest position holding each address some ispan holds: per chain,
     /// in address order, each mark a stretch of addresses whose lowest
     /// positions are consecutive, no mark running on from the one before it
     /// at the next position.
@@ -1789,7 +1806,7 @@ struct Rows {
     units: Vec<Unit>,
 }
 
-/// One run of an image, or several each continuing the one before it: its
+/// One ispan of an image, or several each continuing the one before it: its
 /// content chain (every component but the ordinal), its first ordinal, its
 /// width, and the member position its first address holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1801,7 +1818,7 @@ struct Row {
 }
 
 impl Row {
-    /// Returns the address past the row's last, which a run reaching the
+    /// Returns the address past the row's last, which an ispan reaching the
     /// top of `u64` carries past it.
     fn reach(&self) -> u128 {
         u128::from(self.first) + u128::from(self.width)
@@ -1937,7 +1954,7 @@ fn untaken_from(next: &mut [usize], mut k: usize, steps: &mut impl FnMut(u64)) -
 
 impl Rows {
     /// Prepares `image`: its rows, its positions tiling from 1, and the
-    /// lowest position holding each address. `None` where a run's ordinal
+    /// lowest position holding each address. `None` where an ispan's ordinal
     /// or width passes `u64`, or the positions do.
     ///
     /// The lowest positions are found without comparing two rows: the
@@ -1947,17 +1964,17 @@ impl Rows {
     /// addresses that no row before it took — the taken ones skipped by a
     /// link past them, so an interval is visited once however many rows
     /// hold it — and a row stands lowest exactly on the intervals it took.
-    fn of(image: &[Run], steps: &mut impl FnMut(u64)) -> Option<Rows> {
-        // The rows, each naming its chain by the stretch of runs it lies
+    fn of(image: &[Ispan], steps: &mut impl FnMut(u64)) -> Option<Rows> {
+        // The rows, each naming its chain by the stretch of ispans it lies
         // in, and the positions.
         let mut rows: Vec<Row> = Vec::new();
         let mut stretches: Vec<&Tumbler> = Vec::new();
         let mut position: u64 = 1;
-        for run in image {
+        for ispan in image {
             steps(1);
-            let at = run.i_start().tumbler();
+            let at = ispan.i_start().tumbler();
             let first = u64::try_from(at.iter().next_back()?).ok()?;
-            let width = u64::try_from(run.width()).ok()?;
+            let width = u64::try_from(ispan.width()).ok()?;
             let same = stretches.last().is_some_and(|last| chain_of(last).eq(chain_of(at)));
             if !same {
                 stretches.push(at);
@@ -2258,13 +2275,13 @@ impl Rows {
 /// back as its first `MAX_SLOT_SPANS + 1` spans — past the budget still, so
 /// the commit refuses it as it refuses any slot too large, and no span past
 /// those is built: a span of positions can resolve to as many pieces as the
-/// image has runs, sixteen times a slot's budget at the runs one shot may
+/// image has ispans, sixteen times a slot's budget at the ispans one shot may
 /// place, and the commit reads only far enough to know the end is too
 /// large. The other two forms the plan has held to the budget already.
 ///
 /// `image` is the member's image ([`member_image`]) as the commit prepared
 /// it, once for every end it resolves: an end costs a search a span and its
-/// pieces up to that count, never the image's runs again.
+/// pieces up to that count, never the image's ispans again.
 ///
 /// `None` where the member-position end does not resolve, which the plan's
 /// own check over the request's image rules out for every end it holds.

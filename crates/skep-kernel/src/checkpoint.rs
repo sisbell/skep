@@ -55,7 +55,7 @@ use crate::{Seam, Seq, Step};
 // once, and writes a run that fits two machine words as its origin's place
 // among them and the two words, in its node table and among its recorded
 // spans, where it wrote each as its whole addresses — the body moves again,
-// and the journal's records, which carry whole runs, do not; and every
+// and the journal's records, which carry whole ispans, do not; and every
 // tumbler and every natural a slice or a record holds is written in the one
 // spelling M1 defines (`skep_address::written`), seven bits a byte and a
 // tumbler its count of components then each, where each was a count of

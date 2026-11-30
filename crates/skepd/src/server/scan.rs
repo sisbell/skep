@@ -501,7 +501,7 @@ impl ClassScans {
 /// **The region reads** draw on the per-document pool and not on this one
 /// ([`region_document`]): `find_links_v`, `count_v`, `window_v`,
 /// `retrieve_endsets` — one `homes_touching` over the image's extents at the
-/// three v1 slots, at up to [`skep_discovery::MAX_IMAGE_RUNS`] query spans,
+/// three v1 slots, at up to [`skep_discovery::MAX_IMAGE_ISPANS`] query spans,
 /// a predicate test per candidate home and one `stab_in_slots` per admitted
 /// home, over the spans and the parts of the stab that named it, the window
 /// no further than the home that fills its `n` — `count_v_by_home` — the
@@ -517,7 +517,7 @@ impl ClassScans {
 /// further than the home that fills its `n`, and per row answered one lookup
 /// of M7's retractions hint and two `minted_at` lookups of M3's position
 /// map, no home named for them — and `delete_orphans` — the
-/// same over the deleted and the retained runs, six pairs in one walk and
+/// same over the deleted and the retained ispans, six pairs in one walk and
 /// two `stab_in_slots` per admitted home, one a side, and no owner gate, so
 /// every asker reaches it on any registered document. Each costs
 /// the homes touching one document's spans and their readable links: a
@@ -551,9 +551,9 @@ impl ClassScans {
 ///   against the edition class, the constraint with the fewest homes
 ///   driving: the claims on the target, which its depositors choose;
 /// * `image`, `project` and `discoverable_from` walk no link store — their
-///   work is a walk of one document's run-list, or a join of one link's
-///   coverage against that document's runs, each held by M8 to a number its
-///   cost statement records: the square of [`skep_discovery::MAX_IMAGE_RUNS`]
+///   work is a walk of one document's ispan-list, or a join of one link's
+///   coverage against that document's ispans, each held by M8 to a number its
+///   cost statement records: the square of [`skep_discovery::MAX_IMAGE_ISPANS`]
 ///   for the walk and for the boolean touch test, and
 ///   [`skep_discovery::MAX_ANSWER_SPANS`] for the projection; `read_link`
 ///   and `follow_link` are lookups; the M6 family (`retrieve_v`, `compare`,

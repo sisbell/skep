@@ -68,11 +68,11 @@ impl fmt::Debug for Op {
                 .field("specs", specs)
                 .field("as_of", as_of)
                 .finish(),
-            Op::Reinstate { doc, at, runs, as_of } => f
+            Op::Reinstate { doc, at, ispans, as_of } => f
                 .debug_struct("Reinstate")
                 .field("doc", doc)
                 .field("at", at)
-                .field("runs", runs)
+                .field("ispans", ispans)
                 .field("as_of", as_of)
                 .finish(),
             Op::Rearrange { doc, cuts, as_of } => f

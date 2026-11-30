@@ -19,7 +19,7 @@
 //! [ASN-0117], COPY [ASN-0118], REINSTATE [the write by identity, the
 //! replacement act's record], REARRANGE [ASN-0119/0084], EDIT [a list of
 //! positional changes to one draft in one commit, each minting values or
-//! placing runs by identity — the write a text edit and a merge's landing
+//! placing ispans by identity — the write a text edit and a merge's landing
 //! are both sent as], CREATENEWVERSION [ASN-0123], STAGE [the staging act,
 //! B3-S10], and the publish shot [PUB-2.33]), a
 //! semantics-blind link-seating step for M7 (CL-OWN/CL-UNIQ), forward V→I
@@ -49,7 +49,7 @@
 //! every member it mints, an empty placement included, and an owned
 //! version's snapshot — the shot terms are journaled in the shot's own
 //! record, the fork sources and the counts their copies took are noted off
-//! the snapshot's `source` and the run-list it shares, and the draft bases
+//! the snapshot's `source` and the ispan-list it shares, and the draft bases
 //! are journaled in the staging record and the landing's — its base record
 //! or its restore record — and moved by the shot's record naming its draft;
 //! all five are carried by the checkpoint, never rebuilt, and [`M5State`]
@@ -65,7 +65,7 @@
 //! spell: each `.expect` here guards an internal invariant and states its
 //! proof beside it, every read is total, [`M5State::apply_m5`] answers a
 //! record outside its input class without panicking, and the decode doors
-//! refuse (`Run`, R, a place, an origin) or repair (the run-list) a
+//! refuse (`Ispan`, R, a place, an origin) or repair (the ispan-list) a
 //! malformed value rather than admit one a later read would panic on. No collection the slice decodes
 //! reserves room for the count its bytes declare (`decode.rs`, M2's
 //! hostile-input obligation on `WorldState`): a checkpoint body counting more
@@ -138,8 +138,8 @@
 //! staged from — the trunk's next member when the base is still the head,
 //! the base's daughter when it is not (PUB-2.37, PUB-2.39, decided at
 //! commit) — born published, in one commit, from client-supplied I-address
-//! runs ([`Shot`], PUB-8.1) and never from any draft's arrangement. The
-//! document's own runs stay by reference, the named drafts' — the rendering
+//! ispans ([`Shot`], PUB-8.1) and never from any draft's arrangement. The
+//! document's own ispans stay by reference, the named drafts' — the rendering
 //! `draft`'s and the family's other drafts' `also` names — are re-inserted
 //! as fresh identity under the document's own I-space (each draft lying
 //! outside the chain, as [`Shot`] requires; the caller owning each, the
@@ -148,13 +148,13 @@
 //! base's post-render deposits are carried after them (PUB-2.42, PUB-2.45).
 //! The shot's body is a staging function, [`stage_publish`], under the one
 //! bound [`PublishWorld`], returning the member and the pairing of each
-//! placed draft piece with the fresh run it stands as, the named draft its
-//! identity was and its `runs` entry ([`Pairing`]) — so a composite in the
+//! placed draft piece with the fresh ispan it stands as, the named draft its
+//! identity was and its `ispans` entry ([`Pairing`]) — so a composite in the
 //! link store stages the shot, its correspondence records in each named
 //! draft and each named draft's re-window at its kept places under one
 //! transaction: the re-window is [`stage_substitute`], the identity-checked
 //! substitution, which checks every kept place of a draft on one cursor of
-//! its run-list and stages them as one record. The
+//! its ispan-list and stages them as one record. The
 //! birth version is minted by the same composite in either of two shapes:
 //! the birth shape, the base absent (PUB-2.34), with no tail to carry; or the
 //! memberless document named as its own base, carrying the deposits it took
@@ -224,21 +224,21 @@
 // one entry at a time, reserving nothing from the count a checkpoint body
 // declares.
 mod decode;
-// The `Run`: one placed I-extent, its position arithmetic, its one Span
+// The `Ispan`: one placed I-extent, its position arithmetic, its one Span
 // lift, its constructor and decode door.
-mod run;
-// The union of a run set's I-extents, merged within each content chain in
-// tumbler order, so that whether it holds every address of a run is one
+mod ispan;
+// The union of an ispan set's I-extents, merged within each content chain in
+// tumbler order, so that whether it holds every address of an ispan is one
 // search.
-mod run_union;
-// The implicit-position run-list, held as a counted tree its versions
-// share, each run a place in the slice's origins or, past a machine word,
+mod ispan_union;
+// The implicit-position ispan-list, held as a counted tree its versions
+// share, each ispan a place in the slice's origins or, past a machine word,
 // whole: splice, contract, reorder, the splice of several changes, the
 // check of several places by identity, the merge condition and its one
 // accumulator, the mapping blocks, the lazy walks and the view they lend,
 // the origins the places name, and the node table a checkpoint writes the
 // lists as.
-mod run_list;
+mod ispan_list;
 // R, the append-only provenance relation, each recorded span a place in
 // the same origins, and its decode door.
 mod provenance;
@@ -254,7 +254,7 @@ mod state;
 // The reads on the slice: resolve, point, project, deletions, the counts,
 // the fork source, and the admission predicates the ops ask.
 mod reads;
-// The publish shot: its request values, the runs and values it re-inserts,
+// The publish shot: its request values, the ispans and values it re-inserts,
 // and its address form, both sides.
 mod shot;
 // The deposit declaration and the deposit class's types.
@@ -269,7 +269,7 @@ mod seat;
 // `Vstream` and what its operations share; one file per operation beneath.
 mod ops;
 
-// The unit tests' fixtures: addresses, runs, V-spans, the seeded M3 slice,
+// The unit tests' fixtures: addresses, ispans, V-spans, the seeded M3 slice,
 // the in-memory kernel and the typed-refusal unwrap.
 #[cfg(test)]
 pub(crate) mod testutil;
@@ -284,17 +284,17 @@ pub use error::{
 };
 pub use ops::{
     head_lock_key, mint_admission, shot_admission, stage_delete_at, stage_publish,
-    stage_reinstate_at, stage_substitute, AsOf, Change, Edit, Edited, MintedRun, Pairing, Placed,
+    stage_reinstate_at, stage_substitute, AsOf, Change, Edit, Edited, MintedIspan, Pairing, Placed,
     PublishWorld, ReinsertWorld, ReinsertedUnits, Replacement, SetMerge, Substitution, UnitParts,
-    UnitTally, Vstream, MAX_PLACED_RUNS, MAX_REINSERTED_UNITS, MAX_REINSERTED_VALUES,
+    UnitTally, Vstream, MAX_PLACED_ISPANS, MAX_REINSERTED_UNITS, MAX_REINSERTED_VALUES,
 };
 pub use ownership::Caller;
-pub use run::{Run, RunError};
-pub use run_list::{RunView, Runs, Splice, MAX_LIST_RUNS};
+pub use ispan::{Ispan, IspanError};
+pub use ispan_list::{IspanView, Ispans, Splice, MAX_LIST_ISPANS};
 #[cfg(feature = "test-hooks")]
 pub use seat::seat_link;
 pub use seat::stage_seat_link;
-pub use shot::{Base, SegmentRun, Shot, ShotRun, ShotStretch, StretchFault};
+pub use shot::{Base, SegmentIspan, Shot, ShotIspan, ShotStretch, StretchFault};
 pub use state::{DraftBase, M5Rec, M5State, Marker, Merge, ShotTerms, Stretch};
 pub use vspace::{as_ordinal_vspan, is_ordinal_vspan, ordinal_vspan, OrdinalVSpan, VPos, VSpec};
 

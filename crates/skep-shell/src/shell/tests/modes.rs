@@ -167,7 +167,7 @@ fn the_bare_mode_claims_opens_reads_and_hands_the_page_nothing() {
     // form refuses it, as it refuses every `WRITE_KINDS` member — undialed,
     // which a listener that counts its connections holds
     // (`the_guest_form_refuses_every_write_kind_of_the_wire_without_a_dial`).
-    let reinstate = shell.call("op", &json!({"guest": true, "board": board, "frame": {"op": "reinstate", "doc": draft, "at": {"subspace": "1", "ordinal": "1"}, "runs": [{"origin": draft, "i_start": format!("{draft}.0.1.1"), "width": "1"}], "as_of": before}})).unwrap_err();
+    let reinstate = shell.call("op", &json!({"guest": true, "board": board, "frame": {"op": "reinstate", "doc": draft, "at": {"subspace": "1", "ordinal": "1"}, "ispans": [{"origin": draft, "i_start": format!("{draft}.0.1.1"), "width": "1"}], "as_of": before}})).unwrap_err();
     assert_eq!(reinstate.name(), "write_in_guest_form");
     assert_eq!(position(&shell.call("health", &json!({"board": board})).unwrap()), before, "the refused reinstate committed nothing");
     // History past the head: the board's own `beyond_head` under its own
@@ -309,7 +309,7 @@ fn the_signed_mode_composes_the_attest_a_publish_class_write_needs() {
     let staged = signed.call("op", &json!({"session": session, "frame": {"op": "stage", "from": doc}})).unwrap();
     let draft = staged["addr"].as_str().unwrap().to_string();
     signed.call("op", &json!({"session": session, "frame": {"op": "insert", "doc": draft, "at": {"subspace": "1", "ordinal": "1"}, "values": ["abc"], "as_of": staged["at"]}})).unwrap();
-    let through_op = signed.call("op", &json!({"session": session, "frame": {"op": "publish", "doc": doc, "draft": draft, "runs": []}})).unwrap_err();
+    let through_op = signed.call("op", &json!({"session": session, "frame": {"op": "publish", "doc": doc, "draft": draft, "ispans": []}})).unwrap_err();
     assert_eq!(through_op.name(), "publish_is_a_call", "{through_op}");
     signed
         .call("publication.open", &json!({"session": session, "draft": draft, "doc": doc, "readable_drafts": [draft], "published": [doc]}))
@@ -393,7 +393,7 @@ fn every_kind_with_an_entry_frame_is_judged_and_acked_under_the_signed_session()
     let talk = || lines.lock().unwrap().join("\n");
     let write = |frame: Value| -> Value { signed.call("op", &json!({"session": signed_session, "frame": frame})).unwrap_or_else(|r| panic!("{r}\n{}", talk())) };
     let addr = |v: Value| v["addr"].as_str().unwrap_or_else(|| panic!("no addr: {v}")).to_string();
-    let first_run = |doc: &str, width: u64| write(skep_client::board::frames::image(doc, 1, width))["runs"][0].clone();
+    let first_ispan = |doc: &str, width: u64| write(skep_client::board::frames::image(doc, 1, width))["ispans"][0].clone();
     // A shot crosses the shell as `publication.confirm`, never as an `op`
     // frame (§4b.1): the composer's publish arm is reached here through the
     // session's own attest and the hold's one path, so its body is still
@@ -413,22 +413,22 @@ fn every_kind_with_an_entry_frame_is_judged_and_acked_under_the_signed_session()
         let minted = write(json!({"op": "create_new_document", "account": "1.0.1"}));
         let draft = addr(minted.clone());
         write(json!({"op": "insert", "doc": draft, "at": {"subspace": "1", "ordinal": "1"}, "values": [text], "as_of": minted["at"]}));
-        let run = first_run(&draft, text.len() as u64);
-        let member = addr(shot(json!({"op": "publish", "doc": doc, "draft": draft, "runs": [{"origin": draft, "i_start": run["i_start"], "width": run["width"]}]})));
+        let ispan = first_ispan(&draft, text.len() as u64);
+        let member = addr(shot(json!({"op": "publish", "doc": doc, "draft": draft, "ispans": [{"origin": draft, "i_start": ispan["i_start"], "width": ispan["width"]}]})));
         (doc, draft, member)
     };
     let (doc, draft, member) = edition("abc");
     let (other, _, other_member) = edition("xy");
-    let (member_run, other_run) = (first_run(&member, 3), first_run(&other_member, 2));
+    let (member_ispan, other_ispan) = (first_ispan(&member, 3), first_ispan(&other_member, 2));
     let citation = "1.1.0.1.0.1.0.3.13";
     let link_to = |to: &String| addr(write(json!({"op": "make_link", "home": doc, "from": {"addrs": [member]}, "to": {"addrs": [to]}, "ty": {"addrs": [citation]}})));
     let [edited, retracted, old, new, resolved, respanned, respanned_by_integers] = [&draft, &doc, &other, &other_member, &member, &draft, &draft].map(link_to);
     let vspec = |start: &str| json!({"source": member, "span": {"start": start, "width": "0.1"}});
-    let ispans = |run: &Value, width: Value| json!({"spans": [{"start": run["i_start"], "width": width}]});
+    let iextents = |ispan: &Value, width: Value| json!({"spans": [{"start": ispan["i_start"], "width": width}]});
     // The shot with a base group and a window segment: judged under the bare
     // session as every kind is, and acked through the composer's publish
     // arm — `op` refuses the frame as a call before any dial.
-    let with_base = json!({"op": "publish", "doc": doc, "base": member, "base_extent": "3", "runs": [{"origin": doc, "i_start": member_run["i_start"], "width": "3"}, {"origin": other_member, "i_start": other_run["i_start"], "width": "2"}]});
+    let with_base = json!({"op": "publish", "doc": doc, "base": member, "base_extent": "3", "ispans": [{"origin": doc, "i_start": member_ispan["i_start"], "width": "3"}, {"origin": other_member, "i_start": other_ispan["i_start"], "width": "2"}]});
     bare_write("a shot with a base and a window", &with_base);
     assert_eq!(signed.call("op", &json!({"session": signed_session, "frame": with_base})).unwrap_err().name(), "publish_is_a_call");
     let acked = shot(with_base);
@@ -437,14 +437,14 @@ fn every_kind_with_an_entry_frame_is_judged_and_acked_under_the_signed_session()
     // position 1 replaced by a window, positions 4 and 5 by another. The
     // composer closes a segment at each stretch and spells the stretch row
     // after the base group, as the daemon's does; one that spelled the
-    // frame's runs as a whole arrangement is refused
+    // frame's ispans as a whole arrangement is refused
     // `attestation_invalid:signature`. The member it mints serves the list
     // in its own terms, one landing deep.
     let second = addr(acked);
     let by_stretches = json!({
         "op": "publish", "doc": doc, "base": second, "base_extent": "5",
         "stretches": [{"start": "1", "width": "1", "count": "1"}, {"start": "4", "width": "2", "count": "1"}],
-        "runs": [{"origin": other_member, "i_start": other_run["i_start"], "width": "1"}, {"origin": doc, "i_start": member_run["i_start"], "width": "3"}],
+        "ispans": [{"origin": other_member, "i_start": other_ispan["i_start"], "width": "1"}, {"origin": doc, "i_start": member_ispan["i_start"], "width": "3"}],
     });
     bare_write("a shot naming its stretches", &by_stretches);
     assert_eq!(signed.call("op", &json!({"session": signed_session, "frame": by_stretches})).unwrap_err().name(), "publish_is_a_call");
@@ -472,15 +472,15 @@ fn every_kind_with_an_entry_frame_is_judged_and_acked_under_the_signed_session()
         ),
         // Ends in the I-span form: each slot row the spans as given, a width
         // a decimal string or a JSON integer alike.
-        ("make_link, its ends I-spans", json!({"op": "make_link", "home": doc, "from": ispans(&member_run, json!("2")), "to": {"addrs": [draft]}, "ty": {"addrs": [citation]}})),
+        ("make_link, its ends I-spans", json!({"op": "make_link", "home": doc, "from": iextents(&member_ispan, json!("2")), "to": {"addrs": [draft]}, "ty": {"addrs": [citation]}})),
         (
             "edit_link, its successor's ends I-spans",
-            json!({"op": "edit_link", "original": respanned, "d_s": doc, "d_a": other, "successor": {"from": ispans(&member_run, json!("1")), "to": ispans(&other_run, json!("2")), "ty": {"addrs": [citation]}}}),
+            json!({"op": "edit_link", "original": respanned, "d_s": doc, "d_a": other, "successor": {"from": iextents(&member_ispan, json!("1")), "to": iextents(&other_ispan, json!("2")), "ty": {"addrs": [citation]}}}),
         ),
-        ("make_link, its ends I-spans of integer width", json!({"op": "make_link", "home": doc, "from": ispans(&member_run, json!(3)), "to": {"addrs": [draft]}, "ty": {"addrs": [citation]}})),
+        ("make_link, its ends I-spans of integer width", json!({"op": "make_link", "home": doc, "from": iextents(&member_ispan, json!(3)), "to": {"addrs": [draft]}, "ty": {"addrs": [citation]}})),
         (
             "edit_link, its successor's ends I-spans of integer width",
-            json!({"op": "edit_link", "original": respanned_by_integers, "d_s": doc, "d_a": other, "successor": {"from": ispans(&member_run, json!(2)), "to": ispans(&other_run, json!(1)), "ty": {"addrs": [citation]}}}),
+            json!({"op": "edit_link", "original": respanned_by_integers, "d_s": doc, "d_a": other, "successor": {"from": iextents(&member_ispan, json!(2)), "to": iextents(&other_ispan, json!(1)), "ty": {"addrs": [citation]}}}),
         ),
         // A typed relation of the PredDef class: Unary, so `to` is empty.
         ("emit", json!({"op": "emit", "home": doc, "ty": [{"start": "1.1.0.1.0.1.0.1.1", "width": "0.0.0.0.0.0.0.0.1"}], "from": member, "to": []})),

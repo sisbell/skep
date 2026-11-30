@@ -5,7 +5,7 @@
 //! the lifecycle gates on (§1).
 
 use skep_address::{document_of, Address, Level, Nat, Span, Tumbler};
-use skep_arrangement::{trunk_of, Deposit, Edit, Shot, ShotRun, VPos, VSpec};
+use skep_arrangement::{trunk_of, Deposit, Edit, Shot, ShotIspan, VPos, VSpec};
 use skep_content::Val;
 use skep_discovery::{Cursor, FourSet, GoOn};
 use skep_kernel::{Attestation, Seq};
@@ -124,7 +124,7 @@ pub const MAX_REQ_ID_BYTES: usize = 256;
 /// Its args are in M1/M5/M7/M8 types, in the namespace's, the content
 /// store's and the retrieval queries' (`PrincipalId`, `Val`, `Spec`,
 /// `RegionSpec`, `CompareRegion`), and in this crate's own [`SuccessorSpec`]
-/// and [`ISpan`];
+/// and [`AskedIspan`];
 /// the principal comes from the session, never the wire.
 ///
 /// A value, because [`OperationSurface::execute`] consumes one: a transport
@@ -291,21 +291,21 @@ pub enum Op {
     Copy { doc: Address, at: VPos, specs: Vec<VSpec>, as_of: Seq },
     /// REINSTATE, the write by identity (the replacement act's record).
     ///
-    /// `runs` are content I-runs the client names beside the document each
-    /// states minted it — the publish shot's run form — placed into `doc` at
-    /// `at` by identity, whether or not any arrangement holds them now, so a
-    /// run a `delete` un-arranged comes back at its own addresses and every
+    /// `ispans` are content ispans the client names beside the document each
+    /// states minted it — the publish shot's ispan form — placed into `doc` at
+    /// `at` by identity, whether or not any arrangement holds them now, so an
+    /// ispan a `delete` un-arranged comes back at its own addresses and every
     /// link on them returns; `retrieve_i`'s twin as `copy` is `retrieve_v`'s.
     /// A draft's write, owner-gated on `doc`.
     ///
-    /// **The reach is wide.** A run's origin may be any document the session
+    /// **The reach is wide.** An ispan's origin may be any document the session
     /// principal may read, consulted at the write door per distinct origin in
-    /// run order ([`Op::source_arguments`]), the destination's own I-space
+    /// ispan order ([`Op::source_arguments`]), the destination's own I-space
     /// excepted, as the shot's gate excepts it. M5's gates are the shot's on a
-    /// client-named run — every address probed — and M10 hands the runs
+    /// client-named ispan — every address probed — and M10 hands the ispans
     /// through verbatim. `as_of` is the destination's typed state, as on
     /// [`Op::Insert`]; the origins are not judged for it.
-    Reinstate { doc: Address, at: VPos, runs: Vec<ShotRun>, as_of: Seq },
+    Reinstate { doc: Address, at: VPos, ispans: Vec<ShotIspan>, as_of: Seq },
     /// REARRANGE (pivot/swap).
     ///
     /// `as_of` is the typed state, as on [`Op::Insert`].
@@ -317,7 +317,7 @@ pub enum Op {
     /// It is one operation with [`Op::Edit`], M5's `edit`, and `arrangement`
     /// is the same request value ([`Edit`]), carried verbatim: a list of
     /// positional changes to the draft, typed against one state of it, each
-    /// placing runs by identity in [`Op::Reinstate`]'s run form where the
+    /// placing ispans by identity in [`Op::Reinstate`]'s ispan form where the
     /// frame came off the wire; the head the merge was composed on at the
     /// extent read, where the write is a merge's landing; the base to
     /// record, where the draft's recorded base is to move; and the merge's
@@ -333,7 +333,7 @@ pub enum Op {
     /// by. A draft's write, owner-gated on `doc`, and never publish-class:
     /// no `attest` rides it, the codec refusing the member as on `stage`.
     ///
-    /// **The reach is wide**, as `reinstate`'s: a run's origin may be any
+    /// **The reach is wide**, as `reinstate`'s: an ispan's origin may be any
     /// document the session principal may read, consulted at the write
     /// door per distinct origin in the changes' order
     /// ([`Op::source_arguments`]), the destination's own I-space excepted.
@@ -388,52 +388,52 @@ pub enum Op {
     /// PUBLISH, the shot (PUB-2.33, PUB-8.1).
     ///
     /// It appends the next member of `doc`'s chain, born published, in one
-    /// commit, from the client-supplied runs of `shot` — the member's whole
+    /// commit, from the client-supplied ispans of `shot` — the member's whole
     /// arrangement, or, where the shot names its stretch list
-    /// (`Shot::stretches`), the runs of its change, the member then its
+    /// (`Shot::stretches`), the ispans of its change, the member then its
     /// base with those stretches replaced; M10 hands either form through as
     /// the codec parsed it. M5's composite
     /// decides the destination at commit (the trunk's next member, or the
-    /// base's daughter — PUB-2.39), places the runs by their origin
+    /// base's daughter — PUB-2.39), places the ispans by their origin
     /// (PUB-2.40) and runs the source gate (PUB-6.23) under the session's
     /// visibility class, which M10 lends it for this one write — the value
     /// the five link writes lend M7; M10 hands the shot through verbatim and
     /// names no policy of its own.
     ///
     /// **The kept places** (the link-sets design §5.7). `places` is parallel
-    /// to `shot.runs` by index: for a run of any named draft's identity —
+    /// to `shot.ispans` by index: for an ispan of any named draft's identity —
     /// the rendering draft's own, or an `also` draft's, which the rendering
     /// draft holds by identity — the V-position it held in the RENDERING
     /// draft when the client composed the request, read off that draft's
-    /// image — or, for a STRAY run, one of published identity the client
+    /// image — or, for a STRAY ispan, one of published identity the client
     /// re-composed by reference to a correspondence record's published words
     /// where the draft still arranges the record's draft words, the place
     /// those words hold — or `None`; empty where the request carries none,
     /// which is today's shot, writing nothing of the draft. `also_places`
     /// carries, per draft `also` names, THAT draft's own kept places
-    /// ([`AlsoPlaces`]: the draft and a list parallel to `runs` the same
-    /// way, a place beside a run of that draft's identity or beside a stray
-    /// run), one entry per draft that is re-windowed; empty where none is.
+    /// ([`AlsoPlaces`]: the draft and a list parallel to `ispans` the same
+    /// way, a place beside an ispan of that draft's identity or beside a stray
+    /// ispan), one entry per draft that is re-windowed; empty where none is.
     /// The composite re-windows every named draft at its own places in the
     /// shot's one commit — the rendering draft at `places`, then each
     /// `also` draft at its entry, in `also`'s order — checking that each
-    /// draft still arranges each such run's draft words at its place there
+    /// draft still arranges each such ispan's draft words at its place there
     /// and replacing them by the published identity, refusing the whole
     /// publication where it does not (`KeptPlaceMoved`, `site.index` the
     /// entry and `site.addr` the draft) or where no record the caller may
-    /// read, wherever homed, names a stray run's identity whole
+    /// read, wherever homed, names a stray ispan's identity whole
     /// (`StrayPlaceUnrecorded`, the same site). Both lists ride BESIDE the
     /// shot and not in it: the shot is the member's arrangement, what the
     /// entry signature is composed over, and a place is a fact about a
     /// draft, outside the signed preimage as `draft` and `also` are — so the
     /// composer reads `shot` and `doc` alone, and every builder of a `Shot`
-    /// stands. The wire's codec holds each list to `runs`' length and each
-    /// place to the content subspace, padded with `None` to `runs`' length
+    /// stands. The wire's codec holds each list to `ispans`' length and each
+    /// place to the content subspace, padded with `None` to `ispans`' length
     /// where any place is present; it admits a place in `places` beside any
-    /// run in a request naming a `draft`, and a place in an `also` draft's
-    /// list beside a run of that draft's identity or of no named draft's,
+    /// ispan in a request naming a `draft`, and a place in an `also` draft's
+    /// list beside an ispan of that draft's identity or of no named draft's,
     /// refusing one beside the rendering draft's or another `also` draft's
-    /// run; M10 hands both through verbatim.
+    /// ispan; M10 hands both through verbatim.
     ///
     /// **The target and the deposits** (the link-sets design §5.7; lane
     /// S3). `target` is where the publication lands: a published document
@@ -537,7 +537,7 @@ pub enum Op {
     /// RETRIEVEV (ASN-0115).
     ///
     /// Each spec's named `doc` is consulted, so an unreadable one answers
-    /// `Withheld`; but a run whose origin the caller may not read comes back
+    /// `Withheld`; but an ispan whose origin the caller may not read comes back
     /// as the withheld `DeliveryItem` at its own position (PUB-6.41) —
     /// neither dropped from the delivery nor raised as a rejection — so
     /// positions are preserved and a caller handles that arm.
@@ -551,7 +551,7 @@ pub enum Op {
     ///
     /// It answers the values at I-addresses (the media record's "the read by
     /// identity"; the register M-I2 (a), (h)), one item per position of each
-    /// [`ISpan`] in span order, as M4 holds them — `None` where the position
+    /// [`AskedIspan`] in span order, as M4 holds them — `None` where the position
     /// was never minted, and `None` at a link position too, M4 holding
     /// content-subspace elements alone. Its reach is every value the document
     /// minted, arranged or not, under no floor: `value_at` is keyed by
@@ -576,7 +576,7 @@ pub enum Op {
     /// to `skep_retrieval::MAX_DELIVERY_ITEMS` as RETRIEVEV's is and refused
     /// whole past it (`TooManyItems`), before the first address is expanded.
     /// The grammar is interim; AUTH's docket pins the final.
-    RetrieveI { spans: Vec<ISpan> },
+    RetrieveI { spans: Vec<AskedIspan> },
     /// The content-frontier read (AUTH-6.38): `doc`'s content mint frontier.
     ///
     /// It is the next unminted content ordinal — a draft's mint count plus
@@ -603,12 +603,12 @@ pub enum Op {
     /// line that names none is answered as none, never refused.
     ///
     /// `doc` is the doc-argument (PUB-6.1): unreadable ⟹ `withheld` before
-    /// dispatch. A run whose origin the caller may not read is neither
+    /// dispatch. An ispan whose origin the caller may not read is neither
     /// dropped nor raised as a rejection: it counts no line break, and each
     /// number it lies at or before carries the masked flag (PUB-6.41), so a
     /// number is the caller's own count and never a name two readers share.
     ///
-    /// **Size.** One walk of the document's content runs, whatever the two
+    /// **Size.** One walk of the document's content ispans, whatever the two
     /// lists hold, held to M6's walk budget and refused whole past it
     /// (`TooManyItems`). The lists' own length is the transport's to cap.
     LineNumbers { doc: Address, positions: Vec<VPos>, lines: Vec<Nat> },
@@ -640,8 +640,8 @@ pub enum Op {
     /// and everywhere else the same answer the unset flag gives. `d` is the
     /// doc-argument either way, so whoever may read `d` reads both.
     ///
-    /// **In pages.** A region resolving more runs than M8's run budget is
-    /// answered the runs that fit and where the rest begins
+    /// **In pages.** A region resolving more ispans than M8's ispan budget is
+    /// answered the ispans that fit and where the rest begins
     /// ([`Response::ImagePage`](crate::Response::ImagePage)), never refused
     /// for them. `cur` is the continuation: the go-on of the page before,
     /// whole, with `region` the rest of the region from where it names. The
@@ -734,7 +734,7 @@ pub enum Op {
     /// terms, its fork source (below) and its own content count, never
     /// floated: for a bare published document whose chain has a member, the
     /// count of the arrangement it held before its first version (PUB-2.66).
-    /// That count is a sum over the address's content runs, the one part of
+    /// That count is a sum over the address's content ispans, the one part of
     /// this answer whose cost grows with the document's fragmentation — what
     /// the span-set read pays for its content extent. Beside them it answers
     /// the position the arrangement a reader of the address named reads last
@@ -859,7 +859,7 @@ pub enum Op {
     ///
     /// **The documents consulted.** The named drafts — the rendering
     /// `draft`, then each `also` draft, in the request's order — are
-    /// doc-arguments ([`Op::doc_arguments`]): the price states the run
+    /// doc-arguments ([`Op::doc_arguments`]): the price states the ispan
     /// count of each one a list re-windows, so an unreadable one answers
     /// `withheld`. The home of each `originals` entry is a derived one
     /// ([`Op::derived_doc_arguments`]): the price reads that original's
@@ -955,23 +955,23 @@ pub struct SuccessorSpec {
 /// `start` is an I-address, and the positions are I-positions — element
 /// positions of one document, which the op's shape holds to no subspace; in
 /// the content subspace they are the positions a document's mint issues in
-/// order, so a span over them is the chain's own run. A value, with [`Op`]'s
+/// order, so a span over them is the chain's own ispan. A value, with [`Op`]'s
 /// derives and for its reason; `Hash` because its two fields carry one, so a
 /// caller may key a cache by the span it asked.
 ///
 /// Its document is derived, never named: `document_of(start)` (PUB-6.38),
 /// which [`Op::derived_doc_arguments`] computes and the consult walks. A
 /// start that is no element position derives none, and the op's shape
-/// refuses it ([`ISpanFault::NoElementPosition`]) ahead of any consult.
+/// refuses it ([`AskedIspanFault::NoElementPosition`]) ahead of any consult.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct ISpan {
+pub struct AskedIspan {
     /// The first I-address of the span — an element position.
     pub start: Address,
     /// How many consecutive positions from it, at least one.
     pub width: Nat,
 }
 
-/// How an [`ISpan`] fails the op's shape.
+/// How an [`AskedIspan`] fails the op's shape.
 ///
 /// These are the two faults [`Op::derived_doc_arguments`] refuses, by
 /// address arithmetic on the span's own fields and before any consult. Named
@@ -980,7 +980,7 @@ pub struct ISpan {
 /// to `EmptyWidth`, each naming the span's index as its site, as a malformed
 /// RETRIEVEV spec names its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum ISpanFault {
+pub enum AskedIspanFault {
     /// The start names no element position, so no document derives from it.
     ///
     /// It is a node's, an account's or a document's own address.
@@ -1337,7 +1337,7 @@ impl Op {
             Op::ContentFrontier { doc } => vec![doc],
             // The price read names its drafts — the rendering draft, then
             // each `also` draft, in the request's order — and its answer
-            // states the run count of each one a list re-windows, so each
+            // states the ispan count of each one a list re-windows, so each
             // is consulted by the same rule.
             Op::PublishCost { shot, .. } => shot.draft.iter().chain(&shot.also).collect(),
             // No named document to withhold (see above); written out rather
@@ -1405,29 +1405,29 @@ impl Op {
     /// # Errors
     ///
     /// The shape refusal rides the derivation, by the span's index: a span of
-    /// zero width spans nothing ([`ISpanFault::EmptyWidth`]), and one whose
+    /// zero width spans nothing ([`AskedIspanFault::EmptyWidth`]), and one whose
     /// start names no element position — a node's, an account's or a
     /// document's own address — derives nothing
-    /// ([`ISpanFault::NoElementPosition`]). The first such span answers, its
+    /// ([`AskedIspanFault::NoElementPosition`]). The first such span answers, its
     /// width judged ahead of its start. Either is refused here, *before* any
     /// document is consulted and before any store is asked, so the list is
     /// bounded by the span count the parser caps and a prober learns nothing a
     /// span's shape did not already say.
     ///
     /// [`consult_read`]: crate::consult_read
-    pub fn derived_doc_arguments(&self) -> Result<Vec<Address>, (usize, ISpanFault)> {
+    pub fn derived_doc_arguments(&self) -> Result<Vec<Address>, (usize, AskedIspanFault)> {
         match self {
             Op::RetrieveI { spans } => spans
                 .iter()
                 .enumerate()
                 .map(|(index, span)| {
                     if span.width == Nat::from(0u32) {
-                        return Err((index, ISpanFault::EmptyWidth));
+                        return Err((index, AskedIspanFault::EmptyWidth));
                     }
                     if span.start.level() != Level::Element {
-                        return Err((index, ISpanFault::NoElementPosition));
+                        return Err((index, AskedIspanFault::NoElementPosition));
                     }
-                    document_of(&span.start).ok_or((index, ISpanFault::NoElementPosition))
+                    document_of(&span.start).ok_or((index, AskedIspanFault::NoElementPosition))
                 })
                 .collect(),
             // The price reads each original's stored type where its entry
@@ -1500,8 +1500,8 @@ impl Op {
     /// writes (PUB-6.23, PUB-6.24, PUB-6.4), so the first unreadable one is
     /// the `site.addr` the write door's `Withheld` rejection carries. `copy`
     /// names each `specs[].source` by index; `reinstate` each distinct
-    /// `runs[].origin` in run order, and `set_arrangement` and `edit` each
-    /// distinct origin of the runs their changes place, in the changes'
+    /// `ispans[].origin` in ispan order, and `set_arrangement` and `edit` each
+    /// distinct origin of the ispans their changes place, in the changes'
     /// order, the destination's own I-space excepted (the shot's rule: the document's
     /// own needs no consult — address arithmetic on the stated origin,
     /// PUB-2.15); `version` its `d_src`; `stage` its `from`, the surface it
@@ -1533,7 +1533,7 @@ impl Op {
         fn push_resolve_sources<'a>(slot: &'a SlotArg, out: &mut Vec<&'a Address>) {
             out.extend(slot.specs().iter().map(|s| &s.source));
         }
-        /// Returns the distinct origins the runs state, in run order, as
+        /// Returns the distinct origins the ispans state, in ispan order, as
         /// the client states them — the address a `withheld` names — the
         /// destination's own I-space excepted: a stated origin projecting
         /// to `doc`'s trunk (PUB-2.15) is the writer's own, which the
@@ -1541,11 +1541,11 @@ impl Op {
         /// identity share.
         fn distinct_origins<'a>(
             doc: &Address,
-            runs: impl IntoIterator<Item = &'a ShotRun>,
+            ispans: impl IntoIterator<Item = &'a ShotIspan>,
         ) -> Vec<&'a Address> {
             let own = trunk_of(doc);
             let mut out: Vec<&Address> = Vec::new();
-            for ShotRun { origin, .. } in runs {
+            for ShotIspan { origin, .. } in ispans {
                 if trunk_of(origin) != own && !out.contains(&origin) {
                     out.push(origin);
                 }
@@ -1554,8 +1554,8 @@ impl Op {
         }
         match self {
             Op::Copy { specs, .. } => specs.iter().map(|s| &s.source).collect(),
-            Op::Reinstate { doc, runs, .. } => distinct_origins(doc, runs),
-            // The runs an edit places by identity are REINSTATE's, consulted
+            Op::Reinstate { doc, ispans, .. } => distinct_origins(doc, ispans),
+            // The ispans an edit places by identity are REINSTATE's, consulted
             // as REINSTATE's are, over every change in the changes' order —
             // under either of the edit's two names, whose request is one
             // type: a change that mints names no source. The head, the base
@@ -1567,7 +1567,7 @@ impl Op {
             // its registration alone, a document's existence being visible
             // (PUB-1.14).
             Op::SetArrangement { doc, arrangement: edit, .. } | Op::Edit { doc, edit, .. } => {
-                distinct_origins(doc, edit.runs())
+                distinct_origins(doc, edit.ispans())
             }
             Op::Version { d_src, .. } => vec![d_src],
             Op::Stage { from } => vec![from],

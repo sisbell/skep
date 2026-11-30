@@ -1,6 +1,6 @@
 use skep_arrangement::Caller;
 use skep_kernel::WorldState;
-use skep_links::{Endset, SlotArg};
+use skep_links::{EndView, Link, SlotArg};
 use skep_namespace::PrincipalId;
 
 use crate::testkit::{
@@ -212,9 +212,9 @@ fn a_rebuilt_grant_fold_equals_the_live_one_after_every_deposit_of_a_generated_h
             current.sort();
             let slots_of = |a: &Address| {
                 let link = world.links.readlink(a).expect("an earlier record is resident");
-                let names = |e: &Endset| -> Vec<Address> {
+                let names = |e: EndView<'_>| -> Vec<Address> {
                     e.addrs()
-                        .map(|t| validate(t.clone()).expect("a slot names T4-valid addresses"))
+                        .map(|t| validate(t).expect("a slot names T4-valid addresses"))
                         .collect()
                 };
                 (names(link.from_slot()), names(link.to_slot()))
@@ -414,12 +414,12 @@ fn the_pair_is_the_replaces_link_at_the_record_s_next_address_and_no_other() {
     ];
     for (what, addr, link) in refused {
         let mut grants = live.clone();
-        grants.take_pair(&addr, &link);
+        grants.take_pair(&addr, LinkView::from(&link));
         assert!(!grants.is_operative(&bare), "a replaces link {what} honored the record");
         assert_eq!(grants.populations, live.populations, "{what}: the key's population moved");
     }
     let mut grants = live.clone();
-    grants.take_pair(&next, &pair(&bare, &[&revocation]));
+    grants.take_pair(&next, LinkView::from(&pair(&bare, &[&revocation])));
     assert_eq!(
         grants.operative_records.get(&bare).and_then(|g| g.replaces.as_ref()),
         Some(&revocation),
@@ -439,8 +439,8 @@ fn the_pair_is_the_replaces_link_at_the_record_s_next_address_and_no_other() {
 /// and its pair's, over the fold as it stood before them — which reads one
 /// key's latest member and so should not grow with N; and, beside the fold,
 /// the whole live commit of the first and the last re-share with the issuer
-/// doc 1's count of link-subspace RUNS — which stays ONE now the pair link
-/// is seated beside its record (it was one run per re-share while the link
+/// doc 1's count of link-subspace ISPANS — which stays ONE now the pair link
+/// is seated beside its record (it was one ispan per re-share while the link
 /// was born unseated, and the commit grew with it).
 /// Printed and asserted on nothing but the population's size and the
 /// verdicts — no threshold: the numbers are the report's.
@@ -472,9 +472,9 @@ fn the_measurement_n_re_shares_of_one_key() {
         assert_eq!(population, 2 * n + 1, "every grant honored and every revocation, kept");
         assert_eq!(world.grants.operative_records.len(), 1, "one standing grant for the one key");
         let median = |f: &dyn Fn() -> Duration| {
-            let mut runs: Vec<Duration> = (0..5).map(|_| f()).collect();
-            runs.sort();
-            runs[2]
+            let mut ispans: Vec<Duration> = (0..5).map(|_| f()).collect();
+            ispans.sort();
+            ispans[2]
         };
         let seed_time = median(&|| {
             let started = Instant::now();
@@ -506,12 +506,12 @@ fn the_measurement_n_re_shares_of_one_key() {
             assert!(next.is_operative(&current), "the fold's step honors the last re-share");
             took
         });
-        let runs = world.arrangement.link_runs(&home).count();
+        let ispans = world.arrangement.link_ispans(&home).count();
         eprintln!(
             "REPLAY-FIX MEASUREMENT N={n}: key population {population} records ({} grant-class \
              links, {n} replaces links); seed {seed_time:?}; whole derived rebuild \
              {rebuild_time:?}; fold step for the last re-share {fold_time:?}; live re-share \
-             commit first {first_commit:?}, last {last_commit:?}; doc 1 link-subspace runs {runs}",
+             commit first {first_commit:?}, last {last_commit:?}; doc 1 link-subspace ispans {ispans}",
             2 * n + 1,
         );
     }

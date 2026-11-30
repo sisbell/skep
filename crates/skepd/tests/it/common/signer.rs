@@ -9,7 +9,7 @@
 //! V-spec slot RESOLVED through the wire's own `image` read over its source
 //! before signing (the read that answers a V-span's I-extents; see
 //! [`resolve_specs`]); an `edit_link`'s pair of homes and its original's
-//! unit span; a `publish`'s body in the ADDRESS FORM (l6-A4): the runs the
+//! unit span; a `publish`'s body in the ADDRESS FORM (l6-A4): the ispans the
 //! commit copies in by their values, read back over the wire from their
 //! origins, its windows by address, and its base — signed by the seed's
 //! hybrid key and attached as the frame's top-level `attest`.
@@ -142,8 +142,8 @@ fn parse_span(v: &Value) -> Option<Span> {
     Span::new(start, width).ok()
 }
 
-/// A stored content extent from a run as `image` answers it — its I-start and
-/// its width in positions — the span a run's `iextent` spells: the start's
+/// A stored content extent from an ispan as `image` answers it — its I-start and
+/// its width in positions — the span an ispan's `iextent` spells: the start's
 /// own tumbler, and a width of zeros at every component but the last, which
 /// holds the count.
 fn extent_span(i_start: &str, width: u64) -> Option<Span> {
@@ -189,7 +189,7 @@ fn write_form_values(v: &Value, out: &mut Vec<Vec<u8>>) -> Option<()> {
 
 /// One delivery item's values, by the read side's rule: `{"content"}` and
 /// `{"hex"}` one value per byte, `{"atom"}`/`{"atom_hex"}` one; a `ref` or a
-/// withheld run is no content the signer can hold.
+/// withheld ispan is no content the signer can hold.
 fn delivery_item_values(v: &Value, out: &mut Vec<Vec<u8>>) -> Option<()> {
     let m = v.as_object()?;
     if let Some(s) = m.get("content").and_then(Value::as_str) {
@@ -214,8 +214,8 @@ fn unhex(h: &str) -> Option<Vec<u8>> {
 
 /// THE SIGNER'S RESOLVE — a V-spec slot's spans AS THE STORE WILL HOLD THEM,
 /// read through the wire's own `image` answer over each spec's source: the
-/// I-runs the region maps onto, each run's I-start and width spelled as the
-/// run's extent, in the order the specs are given — the row the daemon
+/// ispans the region maps onto, each ispan's I-start and width spelled as the
+/// ispan's extent, in the order the specs are given — the row the daemon
 /// composes from M7's own resolution of the same specs over the base the
 /// transaction opens on. `None` where a source cannot be read (a withheld
 /// draft, an unregistered document): the signer composes no slot it cannot
@@ -224,7 +224,7 @@ fn unhex(h: &str) -> Option<Vec<u8>> {
 ///
 /// Two spellings a frontend cannot reach through `image` are stated and not
 /// hidden: `image` answers a PUBLISHED source's head (head-float) where the
-/// store resolves a slot against the address named, and it answers a run
+/// store resolves a slot against the address named, and it answers an ispan
 /// placed twice by transclusion ONCE where the store keeps both; a spec over
 /// either resolves to a row the daemon refuses `signature`. Every V-spec
 /// slot the suites sign names a draft's own positions, where the two agree.
@@ -237,10 +237,10 @@ pub fn resolve_specs(port: u16, token: &str, specs: &[(Address, Span)]) -> Optio
             "region": [{"start": span.start().to_string(), "width": span.width().to_string()}],
         });
         let v = op_as_written(port, Some(token), &frame.to_string());
-        if v["resp"].as_str() != Some("runs") {
+        if v["resp"].as_str() != Some("ispans") {
             return None;
         }
-        for (i_start, width) in runs_in(&v) {
+        for (i_start, width) in ispans_in(&v) {
             spans.push(extent_span(&i_start, width)?);
         }
     }
@@ -283,7 +283,7 @@ fn signer_slot(port: u16, token: &str, v: &Value) -> Option<Vec<Span>> {
 /// One segment of a `publish` body as the signer composes it (the address
 /// form, l6-A4), owned: a copied position's value, a window's start and
 /// width, or — for a frame naming `stretches` — the end of one stretch, its
-/// start and width, behind the segments of the runs it takes.
+/// start and width, behind the segments of the ispans it takes.
 pub enum SignerSegment {
     Value(Vec<u8>),
     Window(Address, u64),
@@ -327,15 +327,15 @@ fn origin_values(port: u16, token: &str, origin: &str) -> Option<HashMap<String,
     let mut map = HashMap::new();
     if extent > 0 {
         let image = op_as_written(port, Some(token), &image_frame(origin, 1, extent));
-        if image["resp"].as_str() != Some("runs") {
+        if image["resp"].as_str() != Some("ispans") {
             return None;
         }
-        // Each run's values are read by its own I-span, never zipped against
-        // the V-ordered delivery of the whole: a run the document holds twice
-        // (a stray run re-windowed beside the place S2 put it, a member
+        // Each ispan's values are read by its own I-span, never zipped against
+        // the V-ordered delivery of the whole: an ispan the document holds twice
+        // (a stray ispan re-windowed beside the place S2 put it, a member
         // placing one identity twice) is answered at each place, and enters
         // the map once per address either way.
-        for (start, width) in runs_in(&image) {
+        for (start, width) in ispans_in(&image) {
             let frame = format!(r#"{{"op":"retrieve_i","spans":[{{"start":"{start}","width":"{width}"}}]}}"#);
             let delivery = op_as_written(port, Some(token), &frame);
             if delivery["resp"].as_str() != Some("i_delivery") {
@@ -355,14 +355,14 @@ fn origin_values(port: u16, token: &str, origin: &str) -> Option<HashMap<String,
     Some(map)
 }
 
-/// THE ADDRESS FORM of a `publish` frame's runs, as the commit will place
+/// THE ADDRESS FORM of a `publish` frame's ispans, as the commit will place
 /// them (l6-A4; M5's `Shot::address_form`, restated over the wire's own
-/// spellings): a run of the shot document's own I-space, or of the staging
+/// spellings): an ispan of the shot document's own I-space, or of the staging
 /// draft's, is COPIED IN — its values in V-order, read back over the wire
 /// from the document that MINTED the addresses (the I-address's own, as an
 /// honest client that placed them knows it, never the stated `origin`, which
 /// the store judges) or taken from `supplied`, in V-order, where the caller
-/// holds them; any other run is a WINDOW by its address and width, two
+/// holds them; any other ispan is a WINDOW by its address and width, two
 /// I-adjacent windows in a row merged into one as the placement merges them.
 /// `None` where a copied origin cannot be read.
 pub fn publish_segments(
@@ -372,11 +372,11 @@ pub fn publish_segments(
     supplied: Option<&[&[u8]]>,
 ) -> Option<Vec<SignerSegment>> {
     // The frame's term: the trunk at the document form; the parent account
-    // at the mint form, which no run's origin is, so every run of another
+    // at the mint form, which no ispan's origin is, so every ispan of another
     // document is a window there, as the commit keeps it.
     let trunk = publish_term(frame)?;
     // The named drafts: the rendering `draft` and each draft `also` names —
-    // a run of any of them is copied in, as M5's family rule places it.
+    // an ispan of any of them is copied in, as M5's family rule places it.
     let draft = frame.get("draft").and_then(Value::as_str).map(trunk_of_str);
     let also: Vec<String> = frame
         .get("also")
@@ -386,8 +386,8 @@ pub fn publish_segments(
     let mut per_origin: HashMap<String, HashMap<String, Vec<u8>>> = HashMap::new();
     let mut supplied = supplied.map(|values| values.iter());
     let mut out: Vec<SignerSegment> = Vec::new();
-    // The stretches the frame names, each with the run it ends before: its
-    // end is pushed behind its runs' segments, and no window is joined
+    // The stretches the frame names, each with the ispan it ends before: its
+    // end is pushed behind its ispans' segments, and no window is joined
     // across it — the piece before a later window is then the stretch's
     // end, never a window.
     let number = |v: &Value| v.as_str().and_then(|text| text.parse::<u64>().ok());
@@ -398,12 +398,12 @@ pub fn publish_segments(
         ends.push((reach, number(&stretch["start"])?, number(&stretch["width"])?));
     }
     let mut ends = ends.into_iter().peekable();
-    for (index, run) in frame["runs"].as_array()?.iter().enumerate() {
+    for (index, ispan) in frame["ispans"].as_array()?.iter().enumerate() {
         while let Some((_, start, width)) = ends.next_if(|(reach, _, _)| *reach <= index) {
             out.push(SignerSegment::Stretch(start, width));
         }
-        let i_start = run["i_start"].as_str()?;
-        let width: u64 = run["width"].as_str()?.parse().ok()?;
+        let i_start = ispan["i_start"].as_str()?;
+        let width: u64 = ispan["width"].as_str()?.parse().ok()?;
         if !i_start.contains(".0.1.") {
             return None;
         }
@@ -411,7 +411,7 @@ pub fn publish_segments(
         let origin_doc = trunk_of_str(&origin);
         let copied = origin_doc == trunk || draft.as_deref() == Some(origin_doc.as_str()) || also.contains(&origin_doc);
         if copied {
-            let addrs = expand_runs(&[(i_start.to_string(), width)]);
+            let addrs = expand_ispans(&[(i_start.to_string(), width)]);
             match supplied.as_mut() {
                 Some(values) => {
                     for _ in addrs {
@@ -771,7 +771,7 @@ pub fn op_unskipped(port: u16, token: &str, frame: &str) -> Value {
     let account_addr = parse_addr(&account).expect("the daemon's own account prefix is an address");
     let alg = SigAlgRow::of_tag(FIXTURE_TAG).expect("tag 1").token;
     let doc = parse_addr(&publish_term(&v).expect("doc, or account with mint")).expect("a document address");
-    let segments = publish_segments(port, token, &v, None).expect("the frame's runs read back");
+    let segments = publish_segments(port, token, &v, None).expect("the frame's ispans read back");
     let base = base_of(&v).expect("a member and a count, or no base");
     let base = base.as_ref().map(|(member, extent)| ShotBase { member, extent: *extent });
     let shot = entry_body_publish(segments.iter().map(SignerSegment::as_shot), base);
@@ -1083,13 +1083,13 @@ pub fn values_of(port: u16, token: Option<&str>, doc: &str, from: u64, width: u6
     out
 }
 
-/// [`op`] for a `publish` whose COPIED runs' VALUES the caller supplies — the
+/// [`op`] for a `publish` whose COPIED ispans' VALUES the caller supplies — the
 /// bytes it places, in V-order — signed over the body those values, the
 /// frame's windows by address and its base extent make: for a shot whose
 /// values the caller knows without reading them back over the wire, and for
 /// the cells showing that a signature over values the caller may NOT read
 /// decides nothing — a window is signed by address and never read, and a
-/// copied run the daemon cannot read composes no body, so whatever is
+/// copied ispan the daemon cannot read composes no body, so whatever is
 /// attached, the store's own refusal answers, or the check's value-blind
 /// `attestation_invalid:withheld`.
 pub fn op_with_publish_values(port: u16, token: &str, frame: &str, values: &[&[u8]]) -> Value {
@@ -1104,7 +1104,7 @@ pub fn op_with_publish_values(port: u16, token: &str, frame: &str, values: &[&[u
     let alg = SigAlgRow::of_tag(FIXTURE_TAG).expect("tag 1").token;
     let doc = parse_addr(&publish_term(&v).expect("doc, or account with mint")).expect("a document address");
     let segments = publish_segments(port, token, &v, Some(values))
-        .expect("the frame's runs are content runs and the values supplied cover the copied ones");
+        .expect("the frame's ispans are content ispans and the values supplied cover the copied ones");
     let base = base_of(&v).expect("a member and a count, or no base");
     let base = base.as_ref().map(|(member, extent)| ShotBase { member, extent: *extent });
     let shot = entry_body_publish(segments.iter().map(SignerSegment::as_shot), base);

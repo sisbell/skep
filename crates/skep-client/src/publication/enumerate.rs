@@ -3,41 +3,41 @@
 //! It is the link-sets design's §5.1. The reads, in order, each a step the
 //! door counts: (1) `image` — ONE
 //! `retrieve_doc_v_span_set` and ONE `image` of the draft whole, read in
-//! parts past the run budget and never refused, inverted locally over the
-//! held selection: each held run placed at a V-ordinal the draft arranges
-//! it at, widest run first and no two held runs at overlapping places
-//! ([`place_selection`]; a run absent or split is a fault at the first
-//! enumeration and, like a run standing whole at a second place since the
+//! parts past the ispan budget and never refused, inverted locally over the
+//! held selection: each held ispan placed at a V-ordinal the draft arranges
+//! it at, widest ispan first and no two held ispans at overlapping places
+//! ([`place_selection`]; an ispan absent or split is a fault at the first
+//! enumeration and, like an ispan standing whole at a second place since the
 //! panel's reads, a DIFFERENCE at the re-read, `request`'s — **The second
-//! places**, below), the placed runs' V-spans, less (2)'s merge records,
+//! places**, below), the placed ispans' V-spans, less (2)'s merge records,
 //! the selection's REGION —
 //! and, per draft `also`
 //! names, one `retrieve_doc_v_span_set` and one `image` of THAT draft whole,
 //! in `also`'s order, held for the kept places the request sends in its
 //! own list (`also_places`, skep #739: every named draft re-windowed in the
-//! one commit), read again at the re-read and never diffed there — a run
+//! one commit), read again at the re-read and never diffed there — an ispan
 //! an `also` draft no longer arranges whole takes no place in its list, and
 //! the board's fence meets it at that draft's own next shot; (2)
-//! `merge_records` — the atoms of each held run of a named draft, the
+//! `merge_records` — the atoms of each held ispan of a named draft, the
 //! rendering draft's or one `also` names, read through the rendering draft
-//! at the run's place, a run's bytes counted and kept nowhere: each
+//! at the ispan's place, an ispan's bytes counted and kept nowhere: each
 //! position whose atom is a MERGE RECORD ([`is_merge_record`]) is left out
-//! of every run a publication carries ([`Enumeration::pieces`]), so at the
+//! of every ispan a publication carries ([`Enumeration::pieces`]), so at the
 //! re-read a word the draft no longer arranges counts nowhere (PUB-3.108)
-//! — no publication places a merge record's atom as a run or sends a kept
+//! — no publication places a merge record's atom as an ispan or sends a kept
 //! place for one, so a journal's records are never re-minted or re-windowed
 //! (the merge record's decision 7) — and a selection whose arranged
 //! positions are merge records alone is refused [`Fault::OnlyMergeRecords`];
-//! a window's run and the trunk's own are read for none, neither being
+//! a window's ispan and the trunk's own are read for none, neither being
 //! re-minted; (3) `windows` — THE WINDOWS (B3-S11 P2 (i); the link-sets
-//! design §5.7): each held run onto a document neither a named draft nor
+//! design §5.7): each held ispan onto a document neither a named draft nor
 //! the trunk is read for its state, one `doc_metadata` per origin, and kept
 //! where unpublished and the person's own exactly — or, at a merge, where
-//! another account's ([`Inputs::merge_landing`]; a run onto another's
+//! another account's ([`Inputs::merge_landing`]; an ispan onto another's
 //! document stays a window by address, unasked, at every other publication)
 //! — the origin's ONE four-set over the record class homed in it, `from`
-//! the run, every record kept in the origin's own account (§5.5), and none
-//! read where the origin answers `withheld`; each piece of the run the
+//! the ispan, every record kept in the origin's own account (§5.5), and none
+//! read where the origin answers `withheld`; each piece of the ispan the
 //! draft arranges is cut into PARTS at the records' edges by the shared
 //! core ([`parts`]) — a stretch one record names as published, or a
 //! stretch none names — each part admitting its own answers
@@ -53,7 +53,7 @@
 //! re-composes it by reference onto the published words the record's `to`
 //! names (`landed`'s cut), and those words join the words any answer can
 //! publish; (5) `find_links_v` — the links on the region, read as ONE
-//! region array where a board answers that — the region within the runs
+//! region array where a board answers that — the region within the ispans
 //! one region read resolves and the spans one frame carries — and else in
 //! PARTS the draft's image cuts it into ([`region_parts`]), one
 //! `find_links_v` a part, one after another, their answers joined into the
@@ -108,7 +108,7 @@
 //! original's ends lie (W17); (11) `base` — VERSION ⟨k⟩ (**The base**,
 //! below): where the request's `base` names a version member, one
 //! `doc_metadata` of it for its position and one `image` of it over its
-//! positions `1 ..= base_extent`, in parts past the run budget — the read
+//! positions `1 ..= base_extent`, in parts past the ispan budget — the read
 //! the request's inert check makes, kept on the enumeration
 //! ([`Enumeration::base`]) so the re-read and the build image it never
 //! again. The candidates are grouped BY HOME in the order their homes
@@ -116,7 +116,7 @@
 //!
 //! **The composition** ([`Enumeration::composed`]), from those reads and no
 //! other. The answers at the windows' parts decide THE SELECTION AS
-//! PUBLISHED ([`Enumeration::selection`]): the named drafts' runs and the
+//! PUBLISHED ([`Enumeration::selection`]): the named drafts' ispans and the
 //! trunk's as the draft places them, cut around their merge records, a
 //! named draft's stray stretch as the published words its twin names; a
 //! part answered by its counterpart as the published words its record
@@ -134,7 +134,7 @@
 //! successor standing before the shot covers none of them, whatever its
 //! ends name (PUB-3.9). So a copy an earlier selection cut leaves its
 //! original offered at the version that brings in words of it the copy
-//! does not reach, to be re-made over the whole run (W4), and at no later
+//! does not reach, to be re-made over the whole ispan (W4), and at no later
 //! one while those words stay in the base (E4 2.1's save); the original of
 //! an end that lay wholly on left-out words, its copy holding the draft's
 //! own addresses, is offered at the publication that publishes those words
@@ -163,14 +163,14 @@
 //! no answer, and every later step composes from the composition it is
 //! handed.
 //!
-//! **The walk through the records.** A link on a record's `from` run "is a
-//! candidate as a link on its `to` run is" (§5.1), so a candidate's ends
+//! **The walk through the records.** A link on a record's `from` ispan "is a
+//! candidate as a link on its `to` ispan is" (§5.1), so a candidate's ends
 //! are read as the request spells them. Every end of a candidate the
 //! read-through reached, and a span on a named draft's own words of any
 //! candidate, is walked through the counterpart records the enumeration
 //! holds, the twins among them: the record covering the first position not
 //! yet read maps the piece, up to the end of its `from`, onto the published
-//! words of its `to`, and a piece no record covers runs as stored up to the
+//! words of its `to`, and a piece no record covers ispans as stored up to the
 //! next record's first position. Every position of a window part answered
 //! by its counterpart is mapped through that part's own record, whoever's
 //! link the end is. Every other span is read as stored. Key (iii), the panel's
@@ -178,31 +178,31 @@
 //! `RecordWalk`, so a candidate is judged on the words its entry sends.
 //!
 //! **The second places** (PUB-3.108; the link-sets design §5.7, sweep 6
-//! W10). The selection holds no place, and a held run takes one at the
+//! W10). The selection holds no place, and a held ispan takes one at the
 //! first enumeration: a place the draft arranged it at when the panel was
 //! read, and the person did not pick, stays out of the version. A second
-//! place since — the run standing whole at more places than the panel's
+//! place since — the ispan standing whole at more places than the panel's
 //! image shows — is a difference at the re-read, and the re-statement
-//! showing it is what lets it join the request: the run's last held copy
-//! then takes every whole place no held run's place overlaps
+//! showing it is what lets it join the request: the ispan's last held copy
+//! then takes every whole place no held ispan's place overlaps
 //! ([`Placement::Places`], `place_again`), a count because any edit
-//! shifts every ordinal and identity says what, never where. A run already
+//! shifts every ordinal and identity says what, never where. An ispan already
 //! carried so is placed the same way at each later re-read, so a place
-//! gone or moved is re-stated too. A part of the run copied elsewhere is
+//! gone or moved is re-stated too. A part of the ispan copied elsewhere is
 //! none of its places. A held panel's re-open re-reads without a
-//! re-statement ([`enumerate_again`]), so no new place joins there, and a
-//! run the panel carries at several takes no more than it had.
+//! re-statement ([`enumerate_again`]), so no new place joins there, and an
+//! ispan the panel carries at several takes no more than it had.
 //!
 //! **The base.** VERSION ⟨k⟩ is the member the request's `base` names, the
 //! draft's recorded base (A-350), and THE WORDS IT HOLDS are what it
-//! arranges itself — every run its image answers over its positions
+//! arranges itself — every ispan its image answers over its positions
 //! `1 ..= base_extent`, its own words and its windows onto other documents
 //! alike ([`BaseImage`]) — compared in the identity this publication
 //! publishes them in: a candidate's positions are the walk's, so a span on
 //! the draft's earlier words is compared as the published words its record
 //! names, a part taken by its counterpart as the counterpart's, a part kept
 //! private as its origin's own words and a part left out not at all (the
-//! counterpart-first decision §1). A run this shot places by reference is
+//! counterpart-first decision §1). An ispan this shot places by reference is
 //! held only where the base arranged it: a window's words are held from the
 //! version after the one that first windows them, and a placeholder's
 //! passage while the hole stands but not at the version that fills it.
@@ -232,13 +232,13 @@ use serde_json::Value;
 use skep_address::Address;
 
 use crate::address::{account_of, parse_address};
-use crate::board::answers::{self, IRun, LinkValue};
+use crate::board::answers::{self, ImageIspan, LinkValue};
 use crate::board::frames::{self, Slot, REGISTRY_DOCUMENT, T_CONCERNS, T_CORRESPONDENCE, T_EDITION, T_FIXES, T_FOUND_WHILE, T_GRANT, T_HELD_REMOVAL, T_MARKS, T_REPLACES};
 use crate::board::{T_CLAIM, T_ENROLL, T_RETIRE, T_RETRACTION, T_SUPERSEDES};
 
 use super::landed::{recompose, twin_records};
 use super::parts::{self, compose_part, origin_state, parts_of, window_records, Answer, OriginState, Part, PartComposition, PartKey, Window};
-use super::{home_of_link, owned_by, trunk_of, Door, Fault, ISpan, Inputs, Publisher, Run};
+use super::{home_of_link, owned_by, trunk_of, Door, Fault, StoredIspan, Inputs, Publisher, Ispan};
 
 /// The most elements one wire array may carry — the codec's `MAX_WIRE_LIST`,
 /// 4,096, which every list of a request and every four-set slot is held to
@@ -247,13 +247,13 @@ use super::{home_of_link, owned_by, trunk_of, Door, Fault, ISpan, Inputs, Publis
 /// priced by it; `price` pins it to the board's.
 pub const MAX_WIRE_LIST: usize = 4096;
 
-/// The most runs one frame may place — the codec's own cap on a shot's
-/// `runs`, the store's number for what one request places, 65,536: a
-/// request's `runs`, and its `places` beside them, are parsed to it where
+/// The most ispans one frame may place — the codec's own cap on a shot's
+/// `ispans`, the store's number for what one request places, 65,536: a
+/// request's `ispans`, and its `places` beside them, are parsed to it where
 /// every other list is parsed to [`MAX_WIRE_LIST`]. A frame past it does
 /// not parse, so the board cannot be asked: the copy is held equal to the
 /// store's by the publication suite.
-pub const MAX_WIRE_RUNS: usize = 1 << 16;
+pub const MAX_WIRE_ISPANS: usize = 1 << 16;
 
 /// The journal designation, `3.22` (the registry's vocabulary): a record, never
 /// a candidate.
@@ -322,22 +322,22 @@ fn formatting_shape(value: &LinkValue, inline_marks: bool) -> bool {
     named == 1
 }
 
-/// Where a held run stands in the draft's image.
+/// Where a held ispan stands in the draft's image.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Placement {
     /// Arranged whole at one place: its V-ordinal, which overlaps no other
-    /// held run's place unless every place the run stands whole at does
+    /// held ispan's place unless every place the ispan stands whole at does
     /// (`place_selection`).
     Whole {
-        /// The V-ordinal of the run's first position.
+        /// The V-ordinal of the ispan's first position.
         ordinal: u64,
     },
     /// Carried whole at more than one place: each V-ordinal, ascending, none
-    /// overlapping another held run's place.
+    /// overlapping another held ispan's place.
     ///
-    /// The re-read's answer alone, for a run standing at more places than
+    /// The re-read's answer alone, for an ispan standing at more places than
     /// the panel's reads found (the module's doc, **The second places**),
-    /// and the request carries the run once per place.
+    /// and the request carries the ispan once per place.
     Places(Vec<u64>),
     /// Arranged in pieces: each piece's V-ordinal, first I-ordinal and
     /// width, in the draft's order.
@@ -347,12 +347,12 @@ pub enum Placement {
 }
 
 impl Placement {
-    /// Returns the V-ordinal of the occurrence of the run holding position
+    /// Returns the V-ordinal of the occurrence of the ispan holding position
     /// `at`: the placement's own ordinal at or before it.
     ///
     /// The request and the selection as published are ordered by occurrence,
-    /// so a run cut into pieces or parts keeps them together and a run
-    /// nested in another's place comes after it, while a run the draft moved
+    /// so an ispan cut into pieces or parts keeps them together and an ispan
+    /// nested in another's place comes after it, while an ispan the draft moved
     /// or arranged at a second place stands where the draft now shows it.
     pub(crate) fn occurrence_at(&self, at: u64) -> u64 {
         match self {
@@ -375,9 +375,9 @@ pub struct Record {
     /// The draft it is homed in.
     pub home: Address,
     /// The draft-native span.
-    pub from: ISpan,
+    pub from: StoredIspan,
     /// The published span it became.
-    pub to: ISpan,
+    pub to: StoredIspan,
     /// The position of the commit that minted it — the publication's.
     pub at: Option<u64>,
 }
@@ -397,24 +397,24 @@ impl Record {
         if !owned_by(home, account) || !value.typed_exactly(T_CORRESPONDENCE) {
             return None;
         }
-        let from = value.from.first().and_then(ISpan::of)?;
-        let to = value.to.first().and_then(ISpan::of)?;
+        let from = value.from.first().and_then(StoredIspan::of)?;
+        let to = value.to.first().and_then(StoredIspan::of)?;
         Some(Record { link: parse_address(link)?, home: parse_address(home)?, from, to, at: value.at })
     }
 
     /// Maps `[first, reach)` on the record's `from` chain onto the `to` span
     /// at the same offset, where the record covers it.
-    pub fn map(&self, chain: &str, first: u64, reach: u64) -> Option<ISpan> {
+    pub fn map(&self, chain: &str, first: u64, reach: u64) -> Option<StoredIspan> {
         let (lo, hi) = self.from.overlap(chain, first, reach)?;
-        Some(ISpan { chain: self.to.chain.clone(), first: self.to.first + (lo - self.from.first), width: hi - lo })
+        Some(StoredIspan { chain: self.to.chain.clone(), first: self.to.first + (lo - self.from.first), width: hi - lo })
     }
 
     /// Maps `[first, reach)` on the record's `to` chain back onto the `from`
     /// span at the same offset, where the record covers it — [`Record::map`]
     /// inverted: the draft words a published span stands for.
-    pub fn unmap(&self, chain: &str, first: u64, reach: u64) -> Option<ISpan> {
+    pub fn unmap(&self, chain: &str, first: u64, reach: u64) -> Option<StoredIspan> {
         let (lo, hi) = self.to.overlap(chain, first, reach)?;
-        Some(ISpan { chain: self.from.chain.clone(), first: self.from.first + (lo - self.to.first), width: hi - lo })
+        Some(StoredIspan { chain: self.from.chain.clone(), first: self.from.first + (lo - self.to.first), width: hi - lo })
     }
 }
 
@@ -465,7 +465,7 @@ pub struct Successor {
     /// `new`'s content ends as stored, read once: what key (iii) holds the
     /// candidate's published positions to at every composition. Empty where
     /// `new` is absent.
-    pub ends: Vec<ISpan>,
+    pub ends: Vec<StoredIspan>,
     /// (iii) Whether `new` covers the candidate's words this shot publishes
     /// and version ⟨k⟩ did not hold.
     ///
@@ -551,8 +551,8 @@ impl Candidate {
     ///
     /// The filter, the panel and the request read them through the records
     /// (`RecordWalk`).
-    pub fn end_spans(&self) -> Vec<ISpan> {
-        self.value.from.iter().chain(&self.value.to).filter_map(ISpan::of).collect()
+    pub fn end_spans(&self) -> Vec<StoredIspan> {
+        self.value.from.iter().chain(&self.value.to).filter_map(StoredIspan::of).collect()
     }
 }
 
@@ -560,7 +560,7 @@ impl Candidate {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct EndPiece {
     /// The positions: on the record's `to` where `mapped`, else as stored.
-    pub(crate) span: ISpan,
+    pub(crate) span: StoredIspan,
     /// Whether a record mapped the piece onto the published words it became.
     pub(crate) mapped: bool,
 }
@@ -572,7 +572,7 @@ pub(crate) struct EndPiece {
 /// whatever its chain, and a span of any candidate on a named draft's own
 /// words. A taken span is read from its first position: the record covering
 /// the position maps the piece up to the end of the record's `from` onto
-/// its `to`, and a piece no record covers runs as stored up to the next
+/// its `to`, and a piece no record covers ispans as stored up to the next
 /// record's first position. Every span of any candidate is mapped through
 /// the record of a window part answered by its counterpart, over that
 /// part's words. Every other span is read as stored. The filter's key
@@ -583,7 +583,7 @@ pub(crate) struct RecordWalk<'r> {
     named_chains: Vec<String>,
     /// The parts answered by their counterpart: each part's words and the
     /// record that maps them.
-    counterparts: Vec<(ISpan, Record)>,
+    counterparts: Vec<(StoredIspan, Record)>,
 }
 
 impl<'r> RecordWalk<'r> {
@@ -608,12 +608,12 @@ impl<'r> RecordWalk<'r> {
     /// Returns `span`, an end of a candidate reached `via`, as the pieces the
     /// publication reads it in: the walk's, in order, or the span itself
     /// where the walk does not take it.
-    pub(crate) fn pieces(&self, span: &ISpan, via: &Via) -> Vec<EndPiece> {
+    pub(crate) fn pieces(&self, span: &StoredIspan, via: &Via) -> Vec<EndPiece> {
         let walked = matches!(via, Via::ReadThrough(_)) || self.is_named_chain(&span.chain);
         // The stretches that map, each with its record: a counterpart part's
         // words first, then — where the walk takes the span — every record's
         // `from`.
-        let maps: Vec<(&ISpan, &Record)> = self
+        let maps: Vec<(&StoredIspan, &Record)> = self
             .counterparts
             .iter()
             .map(|(words, record)| (words, record))
@@ -633,7 +633,7 @@ impl<'r> RecordWalk<'r> {
             };
             out.push(match covering.and_then(|(_, r)| r.map(&span.chain, cursor, end)) {
                 Some(to) => EndPiece { span: to, mapped: true },
-                None => EndPiece { span: ISpan { chain: span.chain.clone(), first: cursor, width: end - cursor }, mapped: false },
+                None => EndPiece { span: StoredIspan { chain: span.chain.clone(), first: cursor, width: end - cursor }, mapped: false },
             });
             cursor = end;
         }
@@ -642,7 +642,7 @@ impl<'r> RecordWalk<'r> {
 
     /// Returns `candidate`'s ends as the publication reads them: `from`
     /// then `to`, each content span's pieces in order.
-    pub(crate) fn spans(&self, candidate: &Candidate) -> Vec<ISpan> {
+    pub(crate) fn spans(&self, candidate: &Candidate) -> Vec<StoredIspan> {
         candidate.end_spans().iter().flat_map(|s| self.pieces(s, &candidate.via)).map(|p| p.span).collect()
     }
 }
@@ -655,7 +655,7 @@ pub struct AlsoImage {
     /// Its content extent.
     pub extent: u64,
     /// Its image, whole, in V-order.
-    pub image: Vec<IRun>,
+    pub image: Vec<ImageIspan>,
 }
 
 /// VERSION ⟨k⟩ imaged: the member the request's `base` names, read once
@@ -671,7 +671,7 @@ pub struct BaseImage {
     pub at: Option<u64>,
     /// Its image over positions `1 ..= extent`, in V-order: its own words
     /// and its windows onto other documents alike.
-    pub image: Vec<IRun>,
+    pub image: Vec<ImageIspan>,
 }
 
 impl BaseImage {
@@ -681,10 +681,10 @@ impl BaseImage {
         self.member == base.0 && self.extent == base.1
     }
 
-    /// Returns the words the base holds: each run of its image, as an
+    /// Returns the words the base holds: each ispan of its image, as an
     /// I-span.
-    fn held(&self) -> Vec<ISpan> {
-        self.image.iter().map(|r| ISpan { chain: r.prefix.clone(), first: r.first, width: r.width }).collect()
+    fn held(&self) -> Vec<StoredIspan> {
+        self.image.iter().map(|r| StoredIspan { chain: r.prefix.clone(), first: r.first, width: r.width }).collect()
     }
 
     /// Returns whether a link minted at `at` came before the base — the
@@ -710,7 +710,7 @@ pub struct Enumeration {
     /// The draft's content extent.
     pub extent: u64,
     /// The draft's image, whole, in V-order.
-    pub image: Vec<IRun>,
+    pub image: Vec<ImageIspan>,
     /// Each draft `also` names, in `also`'s order, with its extent and its
     /// image — the places its own list carries are read off it.
     pub also: Vec<AlsoImage>,
@@ -719,10 +719,10 @@ pub struct Enumeration {
     /// re-read; `None` at the bare document, the birth shape and the mint
     /// form, where nothing folds and no save is keyed.
     pub base: Option<BaseImage>,
-    /// Where each held run stands, parallel to the selection.
+    /// Where each held ispan stands, parallel to the selection.
     pub placed: Vec<Placement>,
-    /// The positions of each held run whose atom is a merge record,
-    /// parallel to the selection: I-ordinals, ascending, none for a run of
+    /// The positions of each held ispan whose atom is a merge record,
+    /// parallel to the selection: I-ordinals, ascending, none for an ispan of
     /// no named draft.
     pub merge_atoms: Vec<Vec<u64>>,
     /// The windows, in the selection's order, each in its parts: the
@@ -741,23 +741,23 @@ pub struct Enumeration {
     /// The originals the composition leaves out of the offer: each one the
     /// board refused by its lineage at an earlier send.
     pub left_out: BTreeSet<Address>,
-    /// The selection as published: the runs a publication carries under
+    /// The selection as published: the ispans a publication carries under
     /// the answers, in the draft's order.
     ///
     /// They are the named drafts' and the trunk's pieces as the draft places
-    /// them, each cut around its run's merge records' positions, a named
+    /// them, each cut around its ispan's merge records' positions, a named
     /// draft's stretch a twin names as the published words the twin pre-check
     /// re-composes it onto, and each window part as its answer composes it —
     /// its counterpart, or its own words behind a placeholder; a part left
-    /// out or not yet answered holds nothing — the runs every later step
+    /// out or not yet answered holds nothing — the ispans every later step
     /// tests and composes from, so no publication carries a merge record, no
     /// offer is judged on words the request sends by reference as their own,
     /// and at the re-read a word the draft no longer arranges counts nowhere
     /// (PUB-3.108).
-    pub selection: Vec<Run>,
+    pub selection: Vec<Ispan>,
     /// THE WORDS A READER RECEIVES: the selection less every part kept behind
     /// a placeholder — what a formatting mark is judged on.
-    pub received: Vec<Run>,
+    pub received: Vec<Ispan>,
     /// The selection's V-spans in the draft, merged where adjacent, its
     /// merge records' positions left out — every window's whole among them,
     /// as the region read reads it.
@@ -778,44 +778,44 @@ pub struct Enumeration {
 }
 
 impl Enumeration {
-    /// Returns the pieces of `run`, the `i`-th held run, a publication
+    /// Returns the pieces of `ispan`, the `i`-th held ispan, a publication
     /// carries, each with the V-ordinal the rendering draft arranges it at.
     ///
-    /// They are the run's placement — whole at one place or at several, in
+    /// They are the ispan's placement — whole at one place or at several, in
     /// pieces, or none — cut around its merge records' positions, which no
     /// publication carries.
-    pub fn pieces(&self, i: usize, run: &Run) -> Vec<(Run, u64)> {
+    pub fn pieces(&self, i: usize, ispan: &Ispan) -> Vec<(Ispan, u64)> {
         let atoms = self.merge_atoms.get(i).map_or(&[][..], Vec::as_slice);
-        self.placed.get(i).map_or_else(Vec::new, |placement| carried(run, placement, atoms))
+        self.placed.get(i).map_or_else(Vec::new, |placement| carried(ispan, placement, atoms))
     }
 
-    /// Returns THE WORDS ANY ANSWER CAN PUBLISH: every held run's carried
+    /// Returns THE WORDS ANY ANSWER CAN PUBLISH: every held ispan's carried
     /// pieces — each window's whole among them — then the published words
     /// every twin names for them, then every named part's counterpart.
     ///
     /// It is the union the enumeration's reads are made over, so every
     /// composition is decided from them.
-    pub fn publishable(&self, inputs: &Inputs) -> Vec<Run> {
-        let pieces: Vec<Run> = inputs.selection.iter().enumerate().flat_map(|(i, run)| self.pieces(i, run)).map(|(piece, _)| piece).collect();
+    pub fn publishable(&self, inputs: &Inputs) -> Vec<Ispan> {
+        let pieces: Vec<Ispan> = inputs.selection.iter().enumerate().flat_map(|(i, ispan)| self.pieces(i, ispan)).map(|(piece, _)| piece).collect();
         let stray = stray_words(inputs, &pieces, &self.twins);
         publishable_of(pieces, &stray, &self.windows)
     }
 
-    /// Returns the runs this publication re-inserts as fresh identity.
+    /// Returns the ispans this publication re-inserts as fresh identity.
     ///
     /// Each comes with the V-ordinal the rendering draft arranges it at. They
     /// are every named draft's carried pieces, each cut by the twins as the
     /// twin pre-check cuts it (`landed`'s `recompose`), less the stretches a
     /// twin names, which go by reference onto the published words (§5.1, the
     /// stray words). They depend on no answer: an answer composes a window's
-    /// words, and a run of a named draft is never a window.
-    pub(crate) fn reinserted(&self, inputs: &Inputs) -> Vec<(Run, u64)> {
+    /// words, and an ispan of a named draft is never a window.
+    pub(crate) fn reinserted(&self, inputs: &Inputs) -> Vec<(Ispan, u64)> {
         inputs
             .selection
             .iter()
             .enumerate()
-            .filter(|(_, run)| inputs.is_named_draft(&run.origin))
-            .flat_map(|(i, run)| self.pieces(i, run))
+            .filter(|(_, ispan)| inputs.is_named_draft(&ispan.origin))
+            .flat_map(|(i, ispan)| self.pieces(i, ispan))
             .flat_map(|(piece, ordinal)| recompose(&piece, &self.twins).into_iter().filter(|(.., by_reference)| !by_reference).map(move |(stretch, offset, _)| (stretch, ordinal + offset)))
             .collect()
     }
@@ -828,19 +828,19 @@ impl Enumeration {
 
     /// Returns the parts answered by their counterpart: each part's words
     /// and its record, the walk's mappings.
-    pub(crate) fn counterpart_parts(&self) -> Vec<(ISpan, Record)> {
+    pub(crate) fn counterpart_parts(&self) -> Vec<(StoredIspan, Record)> {
         self.answered_parts().filter(|(_, answer)| *answer == Some(Answer::Counterpart)).filter_map(|(part, _)| Some((part.span.clone(), part.record.clone()?))).collect()
     }
 
     /// Returns the words kept behind a placeholder: every part answered
     /// keep-private.
-    pub(crate) fn placeholder_words(&self) -> Vec<ISpan> {
+    pub(crate) fn placeholder_words(&self) -> Vec<StoredIspan> {
         self.answered_parts().filter(|(_, answer)| *answer == Some(Answer::KeepPrivate)).map(|(part, _)| part.span.clone()).collect()
     }
 
     /// Returns the words no answer publishes: every part left out, answered
     /// publish-first or awaiting its answer.
-    pub(crate) fn held_back_words(&self) -> Vec<ISpan> {
+    pub(crate) fn held_back_words(&self) -> Vec<StoredIspan> {
         self.answered_parts().filter(|(_, answer)| !matches!(answer, Some(Answer::Counterpart | Answer::KeepPrivate))).map(|(part, _)| part.span.clone()).collect()
     }
 
@@ -849,9 +849,9 @@ impl Enumeration {
         self.windows.iter().flat_map(move |w| w.parts.iter().enumerate().map(move |(k, part)| (part, self.answer_at(w, k))))
     }
 
-    /// Returns the runs `c` is judged against: the words a reader receives
+    /// Returns the ispans `c` is judged against: the words a reader receives
     /// for a formatting mark, the selection as published otherwise.
-    pub(crate) fn judged(&self, c: &Candidate) -> &[Run] {
+    pub(crate) fn judged(&self, c: &Candidate) -> &[Ispan] {
         if is_formatting(&c.value) {
             &self.received
         } else {
@@ -864,7 +864,7 @@ impl Enumeration {
     /// alone: nothing is read.
     ///
     /// The selection as published and the words a reader receives are
-    /// composed from the held runs and the answers; each candidate's
+    /// composed from the held ispans and the answers; each candidate's
     /// stored-endset test, its successors' key (iii) and the fold's test are
     /// decided over them through the walk, against the words the base holds
     /// ([`Enumeration::base`]), a formatting mark on the words a reader
@@ -874,7 +874,7 @@ impl Enumeration {
         let mut e = self.clone();
         e.answers = answers.clone();
         e.left_out = left_out.clone();
-        let (selection, received) = e.composed_runs(inputs);
+        let (selection, received) = e.composed_ispans(inputs);
         e.selection = selection.clone();
         e.received = received.clone();
         let records = e.records.clone();
@@ -882,7 +882,7 @@ impl Enumeration {
         let base = e.base.clone();
         let held = base.as_ref().map(BaseImage::held).unwrap_or_default();
         for c in &mut e.candidates {
-            let against: &[Run] = if is_formatting(&c.value) { &received } else { &selection };
+            let against: &[Ispan] = if is_formatting(&c.value) { &received } else { &selection };
             let on = selected_ranges(&walk.spans(c), against);
             // Key (iii) reads the candidate's ends through the walk, as the
             // request spells them, and the successor's ends as stored. A
@@ -906,21 +906,21 @@ impl Enumeration {
     }
 
     /// Returns the selection as published and the words a reader receives,
-    /// as the answers compose the held runs, in the draft's order, occurrence
-    /// by occurrence: a run the draft moved since the panel's reads, or
+    /// as the answers compose the held ispans, in the draft's order, occurrence
+    /// by occurrence: an ispan the draft moved since the panel's reads, or
     /// carries at a second place, stands where the draft now shows it, as
     /// the request sends it.
     ///
     /// A named draft's carried piece is cut by the twins as the twin
     /// pre-check cuts it (`landed`'s `recompose`), each stretch a twin names
     /// the published words the request sends in its place.
-    fn composed_runs(&self, inputs: &Inputs) -> (Vec<Run>, Vec<Run>) {
-        let mut placed: Vec<(u64, Run, bool)> = Vec::new();
-        for (i, run) in inputs.selection.iter().enumerate() {
+    fn composed_ispans(&self, inputs: &Inputs) -> (Vec<Ispan>, Vec<Ispan>) {
+        let mut placed: Vec<(u64, Ispan, bool)> = Vec::new();
+        for (i, ispan) in inputs.selection.iter().enumerate() {
             let occurrence = |at: u64| self.placed.get(i).map_or(at, |placement| placement.occurrence_at(at));
-            let Some(window) = self.windows.iter().find(|w| w.run == i) else {
-                let named = inputs.is_named_draft(&run.origin);
-                for (piece, ordinal) in self.pieces(i, run) {
+            let Some(window) = self.windows.iter().find(|w| w.ispan == i) else {
+                let named = inputs.is_named_draft(&ispan.origin);
+                for (piece, ordinal) in self.pieces(i, ispan) {
                     let at = occurrence(ordinal);
                     if named {
                         placed.extend(recompose(&piece, &self.twins).into_iter().map(|(sent, ..)| (at, sent, true)));
@@ -940,8 +940,8 @@ impl Enumeration {
             }
         }
         placed.sort_by_key(|(at, ..)| *at);
-        let received = placed.iter().filter(|(.., reader)| *reader).map(|(_, run, _)| run.clone()).collect();
-        (placed.into_iter().map(|(_, run, _)| run).collect(), received)
+        let received = placed.iter().filter(|(.., reader)| *reader).map(|(_, ispan, _)| ispan.clone()).collect();
+        (placed.into_iter().map(|(_, ispan, _)| ispan).collect(), received)
     }
 
     /// Returns each part of `now` — a later read of the same selection's
@@ -972,32 +972,32 @@ impl Enumeration {
     }
 }
 
-/// Returns `pieces`, the carried pieces of every held run, then `stray`,
+/// Returns `pieces`, the carried pieces of every held ispan, then `stray`,
 /// the published words the twins name for them, then every named part's
 /// counterpart among `windows`: the words any answer can publish.
-fn publishable_of(mut pieces: Vec<Run>, stray: &[Run], windows: &[Window]) -> Vec<Run> {
+fn publishable_of(mut pieces: Vec<Ispan>, stray: &[Ispan], windows: &[Window]) -> Vec<Ispan> {
     pieces.extend(stray.iter().cloned());
-    pieces.extend(windows.iter().flat_map(|w| &w.parts).filter_map(|p| p.counterpart()?.run()));
+    pieces.extend(windows.iter().flat_map(|w| &w.parts).filter_map(|p| p.counterpart()?.ispan()));
     pieces
 }
 
-/// Returns THE STRAY WORDS of `pieces`, carried pieces of the held runs:
+/// Returns THE STRAY WORDS of `pieces`, carried pieces of the held ispans:
 /// the published words `twins` name for a named draft's piece, each
 /// stretch the twin pre-check re-composes by reference, in order.
-fn stray_words(inputs: &Inputs, pieces: &[Run], twins: &[Record]) -> Vec<Run> {
+fn stray_words(inputs: &Inputs, pieces: &[Ispan], twins: &[Record]) -> Vec<Ispan> {
     pieces.iter().filter(|piece| inputs.is_named_draft(&piece.origin)).flat_map(|piece| recompose(piece, twins)).filter_map(|(sent, _, by_reference)| by_reference.then_some(sent)).collect()
 }
 
-/// Returns the indices of `runs` widest first, runs of one width in their
-/// order: the order held runs take their kept places in, so a run takes
-/// its place before any run it encloses.
-pub(super) fn widest_first(runs: &[Run]) -> Vec<usize> {
-    let mut order: Vec<usize> = (0..runs.len()).collect();
-    order.sort_by_key(|&k| std::cmp::Reverse(runs[k].width));
+/// Returns the indices of `ispans` widest first, ispans of one width in their
+/// order: the order held ispans take their kept places in, so an ispan takes
+/// its place before any ispan it encloses.
+pub(super) fn widest_first(ispans: &[Ispan]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..ispans.len()).collect();
+    order.sort_by_key(|&k| std::cmp::Reverse(ispans[k].width));
     order
 }
 
-/// The kept places held runs have taken in one draft: V-spans, keyed by
+/// The kept places held ispans have taken in one draft: V-spans, keyed by
 /// their first ordinal, no two of which overlap.
 #[derive(Debug, Default)]
 pub(super) struct TakenPlaces(BTreeMap<u64, u64>);
@@ -1016,44 +1016,44 @@ impl TakenPlaces {
     }
 }
 
-/// One chain's runs in an image, by first ordinal: an interval index.
+/// One chain's ispans in an image, by first ordinal: an interval index.
 ///
-/// A run holds some position of a span exactly where it opens before the
-/// span's reach and reaches past its start. The runs opening before a reach
-/// are a prefix of `runs`, one search away. Of that prefix, the runs
+/// An ispan holds some position of a span exactly where it opens before the
+/// span's reach and reaches past its start. The ispans opening before a reach
+/// are a prefix of `ispans`, one search away. Of that prefix, the ispans
 /// reaching past a start are found from the last back: `reached` says
 /// whether one is left, and `furthest` finds it, passing over each block of
-/// runs that all end at or before the start without reading them. So a run
+/// ispans that all end at or before the start without reading them. So an ispan
 /// enclosing many others is found from any of them without a read of the
-/// runs between.
-struct ChainRuns {
-    /// Each run as its first ordinal, its reach and its index in the image,
+/// ispans between.
+struct ChainIspans {
+    /// Each ispan as its first ordinal, its reach and its index in the image,
     /// sorted by the three in that order.
-    runs: Vec<(u64, u64, usize)>,
-    /// The furthest reach of `runs[..= i]`, for each `i`: the running
+    ispans: Vec<(u64, u64, usize)>,
+    /// The furthest reach of `ispans[..= i]`, for each `i`: the running
     /// maximum.
     reached: Vec<u64>,
-    /// The furthest reach of each block of `runs`, as a tree: the run at `i`
+    /// The furthest reach of each block of `ispans`, as a tree: the ispan at `i`
     /// is node `furthest.len() / 2 + i`, and node `n` holds the further of
-    /// nodes `2n` and `2n + 1`. A node no run stands under holds zero, and
-    /// more leaves than runs keep every prefix's end under the root.
+    /// nodes `2n` and `2n + 1`. A node no ispan stands under holds zero, and
+    /// more leaves than ispans keep every prefix's end under the root.
     furthest: Vec<u64>,
 }
 
-impl ChainRuns {
-    /// Returns the index of `runs`, one chain's runs in any order.
+impl ChainIspans {
+    /// Returns the index of `ispans`, one chain's ispans in any order.
     ///
-    /// One sort and two passes: `O(n log n)` comparisons for `n` runs.
-    /// `steps` is charged one for every comparison, run and node.
-    fn of(mut runs: Vec<(u64, u64, usize)>, steps: &mut impl FnMut(u64)) -> ChainRuns {
-        runs.sort_unstable_by(|a, b| {
+    /// One sort and two passes: `O(n log n)` comparisons for `n` ispans.
+    /// `steps` is charged one for every comparison, ispan and node.
+    fn of(mut ispans: Vec<(u64, u64, usize)>, steps: &mut impl FnMut(u64)) -> ChainIspans {
+        ispans.sort_unstable_by(|a, b| {
             steps(1);
             a.cmp(b)
         });
-        let leaves = (runs.len() + 1).next_power_of_two();
-        let mut reached: Vec<u64> = Vec::with_capacity(runs.len());
+        let leaves = (ispans.len() + 1).next_power_of_two();
+        let mut reached: Vec<u64> = Vec::with_capacity(ispans.len());
         let mut furthest = vec![0; 2 * leaves];
-        for (i, &(_, reach, _)) in runs.iter().enumerate() {
+        for (i, &(_, reach, _)) in ispans.iter().enumerate() {
             steps(1);
             reached.push(reach.max(reached.last().copied().unwrap_or(0)));
             furthest[leaves + i] = reach;
@@ -1062,26 +1062,26 @@ impl ChainRuns {
             steps(1);
             furthest[node] = furthest[2 * node].max(furthest[2 * node + 1]);
         }
-        ChainRuns { runs, reached, furthest }
+        ChainIspans { ispans, reached, furthest }
     }
 
-    /// Returns the image indices of the runs meeting `[start, reach)`.
+    /// Returns the image indices of the ispans meeting `[start, reach)`.
     ///
-    /// A run meets the span where it holds some position of it, and the
-    /// runs come last by first ordinal first.
+    /// An ispan meets the span where it holds some position of it, and the
+    /// ispans come last by first ordinal first.
     ///
-    /// One search for the prefix, `O(log n)` of `n` runs; then each run
-    /// answered costs `O(1 + log d)` nodes, `d` the runs passed over since
-    /// the one answered before it. So `k` runs standing together in `runs`,
-    /// as a disjoint chain's do, cost `O(log n + k)`, and a run enclosing
+    /// One search for the prefix, `O(log n)` of `n` ispans; then each ispan
+    /// answered costs `O(1 + log d)` nodes, `d` the ispans passed over since
+    /// the one answered before it. So `k` ispans standing together in `ispans`,
+    /// as a disjoint chain's do, cost `O(log n + k)`, and an ispan enclosing
     /// them from further back `O(log n)` more. `steps` is charged one for
-    /// every run and node read.
+    /// every ispan and node read.
     fn meeting(&self, start: u64, reach: u64, steps: &mut impl FnMut(u64)) -> Vec<usize> {
         let mut met = Vec::new();
         if start >= reach {
             return met;
         }
-        let mut end = self.runs.partition_point(|&(first, _, _)| {
+        let mut end = self.ispans.partition_point(|&(first, _, _)| {
             steps(1);
             first < reach
         });
@@ -1091,17 +1091,17 @@ impl ChainRuns {
                 break;
             }
             let Some(at) = self.last_reaching(end, start, steps) else { break };
-            met.push(self.runs[at].2);
+            met.push(self.ispans[at].2);
             end = at;
         }
         met
     }
 
-    /// Returns the last of `runs[..end]` reaching past `start`, if any.
+    /// Returns the last of `ispans[..end]` reaching past `start`, if any.
     ///
     /// It climbs from `end`, reading at each level the block that ends
-    /// where the climb stands, nearest first, until one holds such a run,
-    /// then descends to the last run under it reaching so far.
+    /// where the climb stands, nearest first, until one holds such an ispan,
+    /// then descends to the last ispan under it reaching so far.
     fn last_reaching(&self, end: usize, start: u64, steps: &mut impl FnMut(u64)) -> Option<usize> {
         let leaves = self.furthest.len() / 2;
         let mut node = leaves + end;
@@ -1123,89 +1123,89 @@ impl ChainRuns {
     }
 }
 
-/// Where one image arranges the runs of a selection, answered by search.
+/// Where one image arranges the ispans of a selection, answered by search.
 ///
-/// It holds the image's runs on each chain the selection names, a
-/// [`ChainRuns`] apiece, so a held run's places cost a search of its chain
+/// It holds the image's ispans on each chain the selection names, a
+/// [`ChainIspans`] apiece, so a held ispan's places cost a search of its chain
 /// and not a read of the image. A chain's spelling is formatted once, for
-/// the first held run of its origin.
+/// the first held ispan of its origin.
 struct ByChain<'a> {
     /// The image.
-    image: &'a [IRun],
+    image: &'a [ImageIspan],
     /// The selection.
-    selection: &'a [Run],
-    /// The place in `chains` of each held run's chain, parallel to the
+    selection: &'a [Ispan],
+    /// The place in `chains` of each held ispan's chain, parallel to the
     /// selection.
     chain_of: Vec<usize>,
     /// The chains the selection names.
-    chains: Vec<ChainRuns>,
+    chains: Vec<ChainIspans>,
 }
 
 impl<'a> ByChain<'a> {
-    /// Returns the index of `image` for the runs of `selection`.
+    /// Returns the index of `image` for the ispans of `selection`.
     ///
     /// One pass of the selection names the chains, one of the image sorts
-    /// its runs onto them, a run of no width onto none, and each chain is
-    /// indexed: `O(n + m log m)` for `n` held runs and `m` image runs.
-    /// `steps` is charged one for every run read and every step of
-    /// [`ChainRuns::of`].
-    fn of(image: &'a [IRun], selection: &'a [Run], steps: &mut impl FnMut(u64)) -> ByChain<'a> {
+    /// its ispans onto them, an ispan of no width onto none, and each chain is
+    /// indexed: `O(n + m log m)` for `n` held ispans and `m` image ispans.
+    /// `steps` is charged one for every ispan read and every step of
+    /// [`ChainIspans::of`].
+    fn of(image: &'a [ImageIspan], selection: &'a [Ispan], steps: &mut impl FnMut(u64)) -> ByChain<'a> {
         let mut origins: HashMap<&Address, usize> = HashMap::new();
         let mut named: HashMap<String, usize> = HashMap::new();
         let mut chain_of = Vec::with_capacity(selection.len());
-        for run in selection {
+        for ispan in selection {
             steps(1);
-            chain_of.push(match origins.entry(&run.origin) {
+            chain_of.push(match origins.entry(&ispan.origin) {
                 Entry::Occupied(known) => *known.get(),
                 Entry::Vacant(origin) => {
                     let next = named.len();
-                    *origin.insert(*named.entry(run.chain()).or_insert(next))
+                    *origin.insert(*named.entry(ispan.chain()).or_insert(next))
                 }
             });
         }
-        let mut runs: Vec<Vec<(u64, u64, usize)>> = vec![Vec::new(); named.len()];
+        let mut ispans: Vec<Vec<(u64, u64, usize)>> = vec![Vec::new(); named.len()];
         for (at, r) in image.iter().enumerate() {
             steps(1);
             if let Some(&chain) = named.get(&r.prefix) {
                 let reach = r.first + r.width;
                 if r.first < reach {
-                    runs[chain].push((r.first, reach, at));
+                    ispans[chain].push((r.first, reach, at));
                 }
             }
         }
-        let chains = runs.into_iter().map(|runs| ChainRuns::of(runs, steps)).collect();
+        let chains = ispans.into_iter().map(|ispans| ChainIspans::of(ispans, steps)).collect();
         ByChain { image, selection, chain_of, chains }
     }
 
-    /// Returns where the image arranges the selection's run at `k`.
+    /// Returns where the image arranges the selection's ispan at `k`.
     ///
-    /// It answers each piece of the run as its V-ordinal, first I-ordinal
-    /// and width, and the V-ordinals the run stands whole at, both in
+    /// It answers each piece of the ispan as its V-ordinal, first I-ordinal
+    /// and width, and the V-ordinals the ispan stands whole at, both in
     /// V-order: the image's order.
     ///
-    /// One search of the run's chain ([`ChainRuns::meeting`]), and the runs
+    /// One search of the ispan's chain ([`ChainIspans::meeting`]), and the ispans
     /// it answers sorted back into the image's order. `steps` is charged
     /// one for every step of the search, every comparison of the sort and
-    /// every run answered.
+    /// every ispan answered.
     ///
     /// # Panics
     ///
     /// Where `k` is no index of the selection.
     fn arranged(&self, k: usize, steps: &mut impl FnMut(u64)) -> (Vec<(u64, u64, u64)>, Vec<u64>) {
-        let run = &self.selection[k];
+        let ispan = &self.selection[k];
         let mut pieces: Vec<(u64, u64, u64)> = Vec::new();
         let mut wholes: Vec<u64> = Vec::new();
-        let mut met = self.chains[self.chain_of[k]].meeting(run.i_start, run.reach(), steps);
+        let mut met = self.chains[self.chain_of[k]].meeting(ispan.i_start, ispan.reach(), steps);
         met.sort_unstable_by(|a, b| {
             steps(1);
             a.cmp(b)
         });
         for r in met.into_iter().map(|at| &self.image[at]) {
             steps(1);
-            let (lo, hi) = (run.i_start.max(r.first), run.reach().min(r.first + r.width));
+            let (lo, hi) = (ispan.i_start.max(r.first), ispan.reach().min(r.first + r.width));
             if lo < hi {
                 pieces.push((r.ordinal + (lo - r.first), lo, hi - lo));
-                if lo == run.i_start && hi == run.reach() {
+                if lo == ispan.i_start && hi == ispan.reach() {
                     wholes.push(r.ordinal + (lo - r.first));
                 }
             }
@@ -1214,19 +1214,19 @@ impl<'a> ByChain<'a> {
     }
 }
 
-/// Returns which copy of its run each held run is.
+/// Returns which copy of its ispan each held ispan is.
 ///
-/// For the held run at each index it answers how many copies of the run
+/// For the held ispan at each index it answers how many copies of the ispan
 /// the selection holds before it, and whether it holds one after. Both are
-/// read off one map from a run to the indices it is held at, ascending: the
-/// count is the index's rank in its run's list, and a later copy is held
+/// read off one map from an ispan to the indices it is held at, ascending: the
+/// count is the index's rank in its ispan's list, and a later copy is held
 /// where the index is not that list's last. Two passes, `steps` charged one
-/// for each run in each.
-fn copies_of(selection: &[Run], steps: &mut impl FnMut(u64)) -> Vec<(usize, bool)> {
-    let mut held: HashMap<&Run, Vec<usize>> = HashMap::new();
-    for (k, run) in selection.iter().enumerate() {
+/// for each ispan in each.
+fn copies_of(selection: &[Ispan], steps: &mut impl FnMut(u64)) -> Vec<(usize, bool)> {
+    let mut held: HashMap<&Ispan, Vec<usize>> = HashMap::new();
+    for (k, ispan) in selection.iter().enumerate() {
         steps(1);
-        held.entry(run).or_default().push(k);
+        held.entry(ispan).or_default().push(k);
     }
     let mut copies = vec![(0, false); selection.len()];
     for at in held.values() {
@@ -1238,49 +1238,49 @@ fn copies_of(selection: &[Run], steps: &mut impl FnMut(u64)) -> Vec<(usize, bool
     copies
 }
 
-/// Places the held runs in the image: each whole at one V-ordinal, in
+/// Places the held ispans in the image: each whole at one V-ordinal, in
 /// pieces, or absent.
 ///
-/// No two held runs take overlapping places (PUB-3.9 step 5, the re-window
-/// checked by identity): the board re-windows a list's places in the runs'
+/// No two held ispans take overlapping places (PUB-3.9 step 5, the re-window
+/// checked by identity): the board re-windows a list's places in the ispans'
 /// order over what the entries before left, so a place inside one already
-/// re-windowed is refused `kept_place_moved`. The runs take their places
-/// widest first, runs of one width in the selection's order, each the
-/// first place in V-order it stands whole at that overlaps none taken: a
-/// run enclosing another takes its place whichever comes first in the
-/// selection, and a run the selection holds TWICE — a request may name a
-/// run twice (the design's M7 (b)) — takes the draft's occurrences in
+/// re-windowed is refused `kept_place_moved`. The ispans take their places
+/// widest first, ispans of one width in the selection's order, each the
+/// first place in V-order it stands whole at that overlaps none taken: an
+/// ispan enclosing another takes its place whichever comes first in the
+/// selection, and an ispan the selection holds TWICE — a request may name an
+/// ispan twice (the design's M7 (b)) — takes the draft's occurrences in
 /// V-order, the k-th held copy the k-th place.
 ///
-/// Where every place a run stands whole at overlaps one taken, the run
+/// Where every place an ispan stands whole at overlaps one taken, the ispan
 /// answers the place its occurrence names — the k-th held copy whole at the
 /// k-th, in pieces past the last — and `disjoint_places` gives that place
-/// up where the request is composed, the run enclosing it covering its
+/// up where the request is composed, the ispan enclosing it covering its
 /// words.
 ///
-/// A run takes one place here, whatever else of it the draft arranges: the
+/// An ispan takes one place here, whatever else of it the draft arranges: the
 /// first enumeration's answer, and the one an `also` draft's list takes
-/// its occurrences by. A place the run gains since the panel's reads is the
+/// its occurrences by. A place the ispan gains since the panel's reads is the
 /// re-read's to take (the module's doc, **The second places**).
-pub fn place_selection(image: &[IRun], selection: &[Run]) -> Vec<Placement> {
-    place_runs(image, selection, |_, _, _| 1, &mut |_| {})
+pub fn place_selection(image: &[ImageIspan], selection: &[Ispan]) -> Vec<Placement> {
+    place_ispans(image, selection, |_, _, _| 1, &mut |_| {})
 }
 
-/// Places the held runs as a later read does, over `first`, the enumeration
+/// Places the held ispans as a later read does, over `first`, the enumeration
 /// the panel was read over (the module's doc, **The second places**).
 ///
-/// `grows` is the re-read's: a run standing whole at more places than
+/// `grows` is the re-read's: an ispan standing whole at more places than
 /// `first`'s image shows, and any `first` carries at several, takes every
-/// whole place it stands at. Without it, at a held panel's re-open, a run
+/// whole place it stands at. Without it, at a held panel's re-open, an ispan
 /// `first` carries at several takes as many as `first` carried, and any
-/// other run the one [`place_selection`] gives it.
+/// other ispan the one [`place_selection`] gives it.
 ///
 /// `first`'s image is indexed as the draft's is ([`ByChain`]), once, at the
-/// first run asked of it, and each run's places in it are one search.
-/// `steps` is charged as [`place_runs`] charges it, for both images.
-pub(super) fn place_again(image: &[IRun], selection: &[Run], first: &Enumeration, grows: bool, steps: &mut impl FnMut(u64)) -> Vec<Placement> {
+/// first ispan asked of it, and each ispan's places in it are one search.
+/// `steps` is charged as [`place_ispans`] charges it, for both images.
+pub(super) fn place_again(image: &[ImageIspan], selection: &[Ispan], first: &Enumeration, grows: bool, steps: &mut impl FnMut(u64)) -> Vec<Placement> {
     let shown = OnceCell::new();
-    place_runs(
+    place_ispans(
         image,
         selection,
         |k, standing, steps| match first.placed.get(k) {
@@ -1293,44 +1293,44 @@ pub(super) fn place_again(image: &[IRun], selection: &[Run], first: &Enumeration
     )
 }
 
-/// Places each held run as [`place_selection`] does, then lets a run take
+/// Places each held ispan as [`place_selection`] does, then lets an ispan take
 /// further whole places.
 ///
-/// `most` answers how many places the run at an index may stand at, given
+/// `most` answers how many places the ispan at an index may stand at, given
 /// how many it stands whole at now, charging what it reads to the `steps`
-/// handed it. Only a run's last held copy takes more, so the k-th copy keeps
+/// handed it. Only an ispan's last held copy takes more, so the k-th copy keeps
 /// the k-th place, each in V-order through the same [`TakenPlaces`], so none
-/// lies inside a place a held run took.
+/// lies inside a place a held ispan took.
 ///
 /// **Cost.** The image is indexed once by chain ([`ByChain`]) and each held
-/// run's places are one search of its chain, in each pass; which copy of
-/// its run a held run is, and whether a later one is held, are read off one
-/// map of the selection ([`copies_of`]). So `n` held runs over an image of
+/// ispan's places are one search of its chain, in each pass; which copy of
+/// its ispan a held ispan is, and whether a later one is held, are read off one
+/// map of the selection ([`copies_of`]). So `n` held ispans over an image of
 /// `m` cost `O((n + m) log (n + m))`, and `O(log m)` at most for each image
-/// run a search answers, whatever share of either one chain holds. A run
+/// ispan a search answers, whatever share of either one chain holds. An ispan
 /// held `h` times is searched for `h` times, each copy answered every place
-/// the run stands at. `steps` is charged one for every run read, every
+/// the ispan stands at. `steps` is charged one for every ispan read, every
 /// comparison of a sort or a search and every node of an index, so a test
 /// holds the walk to that bound by count; [`place_selection`] hands in a
 /// closure that counts nothing.
-pub(super) fn place_runs<S: FnMut(u64)>(image: &[IRun], selection: &[Run], most: impl Fn(usize, usize, &mut S) -> usize, steps: &mut S) -> Vec<Placement> {
+pub(super) fn place_ispans<S: FnMut(u64)>(image: &[ImageIspan], selection: &[Ispan], most: impl Fn(usize, usize, &mut S) -> usize, steps: &mut S) -> Vec<Placement> {
     let by_chain = ByChain::of(image, selection, steps);
     let copies = copies_of(selection, steps);
     let mut taken = TakenPlaces::default();
     let mut out = vec![Placement::Absent; selection.len()];
     let order = widest_first(selection);
     for &k in &order {
-        let run = &selection[k];
+        let ispan = &selection[k];
         let (pieces, wholes) = by_chain.arranged(k, steps);
         let (occurrence, _) = copies[k];
-        out[k] = match wholes.iter().copied().find(|&at| taken.take(at, run.width)).or_else(|| wholes.get(occurrence).copied()) {
+        out[k] = match wholes.iter().copied().find(|&at| taken.take(at, ispan.width)).or_else(|| wholes.get(occurrence).copied()) {
             Some(ordinal) => Placement::Whole { ordinal },
             None if pieces.is_empty() => Placement::Absent,
             None => Placement::Split(pieces),
         };
     }
     for &k in &order {
-        let run = &selection[k];
+        let ispan = &selection[k];
         let Placement::Whole { ordinal } = out[k] else { continue };
         let (_, later) = copies[k];
         if later {
@@ -1343,7 +1343,7 @@ pub(super) fn place_runs<S: FnMut(u64)>(image: &[IRun], selection: &[Run], most:
             if places.len() >= limit {
                 break;
             }
-            if taken.take(at, run.width) {
+            if taken.take(at, ispan.width) {
                 places.push(at);
             }
         }
@@ -1355,31 +1355,31 @@ pub(super) fn place_runs<S: FnMut(u64)>(image: &[IRun], selection: &[Run], most:
     out
 }
 
-/// Returns `places`, one draft's kept places parallel to `runs`, with no
+/// Returns `places`, one draft's kept places parallel to `ispans`, with no
 /// two overlapping (PUB-3.9, the re-window checked by identity).
 ///
-/// The runs keep their places in the order `place_selection` takes them,
+/// The ispans keep their places in the order `place_selection` takes them,
 /// widest first, and a place overlapping one already kept becomes `None`.
-/// The draft stands as it is at that run: the words the kept place holds
-/// are re-windowed by the run that kept it, and any of a partial overlap's
+/// The draft stands as it is at that ispan: the words the kept place holds
+/// are re-windowed by the ispan that kept it, and any of a partial overlap's
 /// words outside it stay the draft's own until its next shot.
-pub(crate) fn disjoint_places(runs: &[Run], places: &[Option<u64>]) -> Vec<Option<u64>> {
+pub(crate) fn disjoint_places(ispans: &[Ispan], places: &[Option<u64>]) -> Vec<Option<u64>> {
     let mut taken = TakenPlaces::default();
     let mut kept = vec![None; places.len()];
-    for k in widest_first(runs) {
-        kept[k] = places[k].filter(|&at| taken.take(at, runs[k].width));
+    for k in widest_first(ispans) {
+        kept[k] = places[k].filter(|&at| taken.take(at, ispans[k].width));
     }
     kept
 }
 
 /// Returns the V-spans the placements cover, sorted and merged where
 /// adjacent.
-pub fn region_of(placed: &[Placement], selection: &[Run]) -> Vec<(u64, u64)> {
+pub fn region_of(placed: &[Placement], selection: &[Ispan]) -> Vec<(u64, u64)> {
     let mut spans: Vec<(u64, u64)> = Vec::new();
-    for (p, run) in placed.iter().zip(selection) {
+    for (p, ispan) in placed.iter().zip(selection) {
         match p {
-            Placement::Whole { ordinal } => spans.push((*ordinal, run.width)),
-            Placement::Places(ordinals) => spans.extend(ordinals.iter().map(|o| (*o, run.width))),
+            Placement::Whole { ordinal } => spans.push((*ordinal, ispan.width)),
+            Placement::Places(ordinals) => spans.extend(ordinals.iter().map(|o| (*o, ispan.width))),
             Placement::Split(pieces) => spans.extend(pieces.iter().map(|(o, _, w)| (*o, *w))),
             Placement::Absent => {}
         }
@@ -1402,55 +1402,55 @@ pub(crate) fn merged(mut spans: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
 
 /// What one part of a region read may hold.
 ///
-/// A part is one `find_links_v` frame: `runs` bounds the runs its spans
+/// A part is one `find_links_v` frame: `ispans` bounds the ispans its spans
 /// resolve, as the board counts them, and `spans` the spans its `region`
 /// array carries. Each is held on its own: neither is read off the other.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RegionBound {
-    /// The most runs a part's spans may resolve.
-    pub runs: usize,
+    /// The most ispans a part's spans may resolve.
+    pub ispans: usize,
     /// The most spans a part's frame may carry.
     pub spans: usize,
 }
 
 impl RegionBound {
-    /// The bound a board answers under: its run budget and the wire's cap.
+    /// The bound a board answers under: its ispan budget and the wire's cap.
     ///
-    /// The runs are the board's own number for a region read, `2^12`
+    /// The ispans are the board's own number for a region read, `2^12`
     /// (wire.md §Rejection codes, `image_too_large`), held here as the
-    /// client's one copy of it (`board::answers`' `MAX_IMAGE_RUNS`) and
+    /// client's one copy of it (`board::answers`' `MAX_IMAGE_ISPANS`) and
     /// never derived again; the spans are [`MAX_WIRE_LIST`].
-    pub const BOARD: RegionBound = RegionBound { runs: answers::MAX_IMAGE_RUNS, spans: MAX_WIRE_LIST };
+    pub const BOARD: RegionBound = RegionBound { ispans: answers::MAX_IMAGE_ISPANS, spans: MAX_WIRE_LIST };
 }
 
 /// Cuts `region`, V-spans of a draft, into the parts a board answers.
 ///
-/// `image` is the draft's image as the caller holds it — every run with
+/// `image` is the draft's image as the caller holds it — every ispan with
 /// the V-ordinal it stands at, in V-order — and `region` the spans to read,
 /// ascending and apart, as `merged` leaves them. Each part is the spans of
 /// one `find_links_v` frame.
 ///
 /// **The count is the board's.** A region read is refused once its spans
-/// resolve more runs than the board's budget, counted over the runs of the
-/// draft each span reaches, a run cut by a span's end counting one and a
-/// run two spans reach counting twice (wire.md §Rejection codes,
-/// `image_too_large`). The image holds those runs, so the count is made
-/// here: one for each run a span reaches. A span the image holds no run of
+/// resolve more ispans than the board's budget, counted over the ispans of the
+/// draft each span reaches, an ispan cut by a span's end counting one and an
+/// ispan two spans reach counting twice (wire.md §Rejection codes,
+/// `image_too_large`). The image holds those ispans, so the count is made
+/// here: one for each ispan a span reaches. A span the image holds no ispan of
 /// counts none and is carried all the same.
 ///
 /// **The cut.** The spans are taken in order and a part is filled until the
-/// next run would pass `bound.runs` or the next span `bound.spans`. A span
-/// is cut only where a run of the image ends, so a part resolves the runs
+/// next ispan would pass `bound.ispans` or the next span `bound.spans`. A span
+/// is cut only where an ispan of the image ends, so a part resolves the ispans
 /// it was counted, each whole or as the span cuts it. The parts cover the
 /// region exactly: every position of every span lies in one part, and no
 /// part holds a position outside it. A span of no position is in no part,
 /// and a bound of zero is read as one.
 ///
-/// **How many.** At most `⌈r ÷ bound.runs⌉ + ⌈s ÷ bound.spans⌉ − 1` parts
-/// for a region of `s` spans resolving `r` runs, one or more of each: a
-/// part is closed with its runs at the bound, or with its spans at the
+/// **How many.** At most `⌈r ÷ bound.ispans⌉ + ⌈s ÷ bound.spans⌉ − 1` parts
+/// for a region of `s` spans resolving `r` ispans, one or more of each: a
+/// part is closed with its ispans at the bound, or with its spans at the
 /// bound where the next span opens. A whole draft, one span, is
-/// `⌈r ÷ bound.runs⌉` parts.
+/// `⌈r ÷ bound.ispans⌉` parts.
 ///
 /// **Why the parts' answers are the one read's.** A link is answered where
 /// one of its ends holds an address the region's positions resolve to
@@ -1461,32 +1461,32 @@ impl RegionBound {
 /// answered by both, and kept once where the answers are joined (`joined`).
 ///
 /// It reads no board. Its cost is a search of the image for each span and
-/// a step for each run the region reaches.
-pub fn region_parts(image: &[IRun], region: &[(u64, u64)], bound: RegionBound) -> Vec<Vec<(u64, u64)>> {
-    let (most_runs, most_spans) = (bound.runs.max(1), bound.spans.max(1));
+/// a step for each ispan the region reaches.
+pub fn region_parts(image: &[ImageIspan], region: &[(u64, u64)], bound: RegionBound) -> Vec<Vec<(u64, u64)>> {
+    let (most_ispans, most_spans) = (bound.ispans.max(1), bound.spans.max(1));
     let mut parts: Vec<Vec<(u64, u64)>> = Vec::new();
     let mut part: Vec<(u64, u64)> = Vec::new();
-    // The runs the part being filled resolves so far.
+    // The ispans the part being filled resolves so far.
     let mut resolved = 0usize;
     for &(from, width) in region {
         let reach = from.saturating_add(width);
         if reach == from {
             continue;
         }
-        let first = image.partition_point(|run| run.ordinal.saturating_add(run.width) <= from);
-        let mut held = image[first..].iter().take_while(|run| run.ordinal < reach).filter(|run| run.width > 0).peekable();
+        let first = image.partition_point(|ispan| ispan.ordinal.saturating_add(ispan.width) <= from);
+        let mut held = image[first..].iter().take_while(|ispan| ispan.ordinal < reach).filter(|ispan| ispan.width > 0).peekable();
         let each = usize::from(held.peek().is_some());
         // Where the stretch of this span in the part being filled began,
         // and the first position of the span no part holds yet.
         let (mut began, mut at) = (None, from);
         loop {
-            // A piece ends where its run does; the last piece of the span,
-            // and a span the image holds no run of, at the span's end.
+            // A piece ends where its ispan does; the last piece of the span,
+            // and a span the image holds no ispan of, at the span's end.
             let end = match (held.next(), held.peek()) {
-                (Some(run), Some(_)) => run.ordinal.saturating_add(run.width).clamp(at, reach),
+                (Some(ispan), Some(_)) => ispan.ordinal.saturating_add(ispan.width).clamp(at, reach),
                 (Some(_), None) | (None, _) => reach,
             };
-            let room = resolved + each <= most_runs && (began.is_some() || part.len() < most_spans);
+            let room = resolved + each <= most_ispans && (began.is_some() || part.len() < most_spans);
             if !room {
                 if let Some(began) = began.take().filter(|began| at > *began) {
                     part.push((began, at - began));
@@ -1556,33 +1556,33 @@ pub(crate) fn joined(answers: Vec<Vec<String>>) -> Vec<String> {
 /// # Errors
 ///
 /// The reads' faults, as [`enumerate`]'s.
-pub fn region_links(p: &Publisher<'_>, draft: &Address, image: &[IRun], region: &[(u64, u64)], bound: RegionBound) -> Result<Vec<String>, Fault> {
+pub fn region_links(p: &Publisher<'_>, draft: &Address, image: &[ImageIspan], region: &[(u64, u64)], bound: RegionBound) -> Result<Vec<String>, Fault> {
     let door = Door::new(p.board, p.token);
     door.step("find_links_v");
     door.region_addrs(&draft.to_string(), image, region, bound)
 }
 
-/// Returns `run` cut around `atoms`, the I-ordinals of its positions whose
+/// Returns `ispan` cut around `atoms`, the I-ordinals of its positions whose
 /// atom is a merge record, ascending: the pieces between them, in order.
-fn cut(run: &Run, atoms: &[u64]) -> Vec<Run> {
+fn cut(ispan: &Ispan, atoms: &[u64]) -> Vec<Ispan> {
     let mut out = Vec::new();
-    let mut from = run.i_start;
-    for &n in atoms.iter().filter(|&&n| run.i_start <= n && n < run.reach()) {
-        out.extend(run.piece(from, n));
+    let mut from = ispan.i_start;
+    for &n in atoms.iter().filter(|&&n| ispan.i_start <= n && n < ispan.reach()) {
+        out.extend(ispan.piece(from, n));
         from = n + 1;
     }
-    out.extend(run.piece(from, run.reach()));
+    out.extend(ispan.piece(from, ispan.reach()));
     out
 }
 
-/// Returns the pieces of `run`, placed by `placement`, a publication
+/// Returns the pieces of `ispan`, placed by `placement`, a publication
 /// carries, each with its V-ordinal: every piece of the placement cut
-/// around `atoms`, the run's merge records' positions.
-fn carried(run: &Run, placement: &Placement, atoms: &[u64]) -> Vec<(Run, u64)> {
-    let placed: Vec<(Run, u64)> = match placement {
-        Placement::Whole { ordinal } => vec![(run.clone(), *ordinal)],
-        Placement::Places(ordinals) => ordinals.iter().map(|ordinal| (run.clone(), *ordinal)).collect(),
-        Placement::Split(parts) => parts.iter().map(|(o, first, width)| (Run::new(run.origin.clone(), *first, *width), *o)).collect(),
+/// around `atoms`, the ispan's merge records' positions.
+fn carried(ispan: &Ispan, placement: &Placement, atoms: &[u64]) -> Vec<(Ispan, u64)> {
+    let placed: Vec<(Ispan, u64)> = match placement {
+        Placement::Whole { ordinal } => vec![(ispan.clone(), *ordinal)],
+        Placement::Places(ordinals) => ordinals.iter().map(|ordinal| (ispan.clone(), *ordinal)).collect(),
+        Placement::Split(parts) => parts.iter().map(|(o, first, width)| (Ispan::new(ispan.origin.clone(), *first, *width), *o)).collect(),
         Placement::Absent => Vec::new(),
     };
     let mut out = Vec::new();
@@ -1595,19 +1595,19 @@ fn carried(run: &Run, placement: &Placement, atoms: &[u64]) -> Vec<(Run, u64)> {
     out
 }
 
-/// Returns the positions of each held run whose atom is a merge record (the
+/// Returns the positions of each held ispan whose atom is a merge record (the
 /// module's doc, step 2).
 ///
-/// They are read off the atoms of every run of a named draft, through the
-/// rendering draft `d` at the places `placed` gives — none for a run of no
+/// They are read off the atoms of every ispan of a named draft, through the
+/// rendering draft `d` at the places `placed` gives — none for an ispan of no
 /// named draft, whose words are not re-minted, nor for one the draft does
 /// not arrange.
 fn merge_atoms_of(door: &Door<'_>, d: &str, inputs: &Inputs, placed: &[Placement]) -> Result<Vec<Vec<u64>>, Fault> {
     let mut out = Vec::with_capacity(inputs.selection.len());
-    for (run, placement) in inputs.selection.iter().zip(placed) {
+    for (ispan, placement) in inputs.selection.iter().zip(placed) {
         let mut atoms = Vec::new();
-        if inputs.is_named_draft(&run.origin) {
-            for (piece, ordinal) in carried(run, placement, &[]) {
+        if inputs.is_named_draft(&ispan.origin) {
+            for (piece, ordinal) in carried(ispan, placement, &[]) {
                 for (at, bytes) in door.atoms(d, ordinal, piece.width)? {
                     if is_merge_record(&bytes) {
                         atoms.push(piece.i_start + (at - ordinal));
@@ -1640,10 +1640,10 @@ pub fn windows(p: &Publisher<'_>, inputs: &Inputs) -> Result<Vec<Window>, Fault>
     windows_with(&door, p, inputs, &place_selection(&image, &inputs.selection))
 }
 
-/// Reads the windows through `door`, over the held runs as `placed` places
+/// Reads the windows through `door`, over the held ispans as `placed` places
 /// them.
 ///
-/// A run is a window where its origin is neither a named draft — the
+/// An ispan is a window where its origin is neither a named draft — the
 /// rendering draft, or one `also` names, whose words are re-minted — nor the
 /// trunk, where the draft arranges some of it, and where its origin is
 /// unpublished ([`origin_state`]): the person's own exactly, or at a merge
@@ -1661,11 +1661,11 @@ pub(crate) fn windows_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, 
     door.step("windows");
     let trunk = inputs.doc.as_ref();
     let mut out = Vec::new();
-    for (i, run) in inputs.selection.iter().enumerate() {
-        if inputs.is_named_draft(&run.origin) || trunk == Some(&run.origin) {
+    for (i, ispan) in inputs.selection.iter().enumerate() {
+        if inputs.is_named_draft(&ispan.origin) || trunk == Some(&ispan.origin) {
             continue;
         }
-        let origin = run.origin.to_string();
+        let origin = ispan.origin.to_string();
         let foreign = !owned_by(&origin, p.account);
         if foreign && !inputs.merge_landing {
             continue;
@@ -1673,17 +1673,17 @@ pub(crate) fn windows_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, 
         let state = origin_state(door, &origin)?;
         match state {
             OriginState::Published => continue,
-            OriginState::Withheld if !foreign => return Err(Fault::Unreadable(run.origin.clone())),
+            OriginState::Withheld if !foreign => return Err(Fault::Unreadable(ispan.origin.clone())),
             OriginState::Private | OriginState::Withheld => {}
         }
-        let pieces = placed.get(i).map_or_else(Vec::new, |placement| carried(run, placement, &[]));
+        let pieces = placed.get(i).map_or_else(Vec::new, |placement| carried(ispan, placement, &[]));
         if pieces.is_empty() {
             continue;
         }
         let owner = account_of(&origin).unwrap_or_default();
-        let records = if state == OriginState::Private { window_records(door, &owner, run)? } else { Vec::new() };
+        let records = if state == OriginState::Private { window_records(door, &owner, ispan)? } else { Vec::new() };
         let parts = pieces.iter().flat_map(|(piece, ordinal)| parts_of(piece, *ordinal, &records, foreign)).collect();
-        out.push(Window { run: i, origin: run.origin.clone(), owner, i_start: run.i_start, width: run.width, parts });
+        out.push(Window { ispan: i, origin: ispan.origin.clone(), owner, i_start: ispan.i_start, width: ispan.width, parts });
     }
     Ok(out)
 }
@@ -1724,13 +1724,13 @@ pub fn is_record_class(value: &LinkValue) -> bool {
 
 /// Returns whether `value`'s stored endset touches `selection` through a
 /// content span — THE STORED-ENDSET TEST.
-pub fn touches(value: &LinkValue, selection: &[Run]) -> bool {
-    value.from.iter().chain(&value.to).filter_map(ISpan::of).any(|s| s.touches(selection))
+pub fn touches(value: &LinkValue, selection: &[Ispan]) -> bool {
+    value.from.iter().chain(&value.to).filter_map(StoredIspan::of).any(|s| s.touches(selection))
 }
 
 /// Returns the positions of `spans` that lie in `selection`, as
 /// `(chain, lo, hi)` ranges.
-pub(crate) fn selected_ranges(spans: &[ISpan], selection: &[Run]) -> Vec<(String, u64, u64)> {
+pub(crate) fn selected_ranges(spans: &[StoredIspan], selection: &[Ispan]) -> Vec<(String, u64, u64)> {
     let mut out = Vec::new();
     for s in spans {
         for r in selection {
@@ -1745,23 +1745,23 @@ pub(crate) fn selected_ranges(spans: &[ISpan], selection: &[Run]) -> Vec<(String
 /// Returns the positions of `ranges` that `held` does not hold, as
 /// `(chain, lo, hi)` ranges: the published positions version ⟨k⟩ did not
 /// arrange (key (iii); the fold's test (ii)).
-fn unheld_ranges(ranges: &[(String, u64, u64)], held: &[ISpan]) -> Vec<(String, u64, u64)> {
+fn unheld_ranges(ranges: &[(String, u64, u64)], held: &[StoredIspan]) -> Vec<(String, u64, u64)> {
     ranges
         .iter()
-        .flat_map(|(chain, lo, hi)| ISpan { chain: chain.clone(), first: *lo, width: hi - lo }.less(held))
+        .flat_map(|(chain, lo, hi)| StoredIspan { chain: chain.clone(), first: *lo, width: hi - lo }.less(held))
         .map(|s| (s.chain.clone(), s.first, s.reach()))
         .collect()
 }
 
 /// Returns whether `cover` holds every position of `ranges` — vacuously
 /// where `ranges` is empty.
-fn covered(ranges: &[(String, u64, u64)], cover: &[ISpan]) -> bool {
-    ranges.iter().all(|(chain, lo, hi)| ISpan { chain: chain.clone(), first: *lo, width: hi - lo }.less(cover).is_empty())
+fn covered(ranges: &[(String, u64, u64)], cover: &[StoredIspan]) -> bool {
+    ranges.iter().all(|(chain, lo, hi)| StoredIspan { chain: chain.clone(), first: *lo, width: hi - lo }.less(cover).is_empty())
 }
 
-/// Returns the runs' I-spans as four-set slot elements.
-fn run_spans(runs: &[Run]) -> Vec<Value> {
-    runs.iter().map(|r| frames::i_span(&r.i_start_text(), r.width)).collect()
+/// Returns the ispans' I-spans as four-set slot elements.
+fn ispan_spans(ispans: &[Ispan]) -> Vec<Value> {
+    ispans.iter().map(|r| frames::i_span(&r.i_start_text(), r.width)).collect()
 }
 
 /// Makes the enumeration's reads under a door of its own, and answers their
@@ -1770,7 +1770,7 @@ fn run_spans(runs: &[Run]) -> Vec<Value> {
 /// # Errors
 ///
 /// In this order: the images' faults; [`Fault::SelectionNotArranged`] where
-/// a held run is not arranged whole at one place — the first enumeration's
+/// a held ispan is not arranged whole at one place — the first enumeration's
 /// answer, the re-read's a difference; the atoms' reads' faults; then
 /// [`Fault::OnlyMergeRecords`] where every position of the selection holds
 /// a merge record, nothing further read — the re-read's answer too, over
@@ -1788,7 +1788,7 @@ pub fn enumerate(p: &Publisher<'_>, inputs: &Inputs) -> Result<Enumeration, Faul
 /// held panel's re-open, and answers their composition under no answer.
 ///
 /// [`enumerate`] with one exception (the module's doc, **The second
-/// places**): a run `first` carries at several places stays carried at as
+/// places**): an ispan `first` carries at several places stays carried at as
 /// many. A place since then waits for the re-read's re-statement.
 ///
 /// # Errors
@@ -1802,10 +1802,10 @@ pub fn enumerate_again(p: &Publisher<'_>, inputs: &Inputs, first: &Enumeration) 
 /// Makes the enumeration's reads through `door`, and answers their
 /// composition under no answer.
 ///
-/// `strict` refuses a held run not arranged whole; the re-read passes
+/// `strict` refuses a held ispan not arranged whole; the re-read passes
 /// `false` and reads the placements as differences. `first` is an earlier
-/// read of this publication: a run it carries at several places is carried
-/// so again and, at the re-read, a run standing at more places than its
+/// read of this publication: an ispan it carries at several places is carried
+/// so again and, at the re-read, an ispan standing at more places than its
 /// image shows joins them (the module's doc, **The second places**); and
 /// its version ⟨k⟩, where that is the image of the request's `base`, is
 /// kept and the base read never again — a published member's positions
@@ -1834,13 +1834,13 @@ pub(crate) fn enumerate_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs
         }
     }
 
-    // The pieces a publication can carry and their region: each held run as
+    // The pieces a publication can carry and their region: each held ispan as
     // the draft places it, cut around its merge records — at the re-read,
     // what the draft still arranges of it (PUB-3.108; the link-sets design
     // §5.7).
     door.step("merge_records");
     let merge_atoms = merge_atoms_of(door, &d, inputs, &placed)?;
-    let pieces: Vec<(Run, u64)> = inputs.selection.iter().zip(&placed).zip(&merge_atoms).flat_map(|((run, placement), atoms)| carried(run, placement, atoms)).collect();
+    let pieces: Vec<(Ispan, u64)> = inputs.selection.iter().zip(&placed).zip(&merge_atoms).flat_map(|((ispan, placement), atoms)| carried(ispan, placement, atoms)).collect();
     if pieces.is_empty() && merge_atoms.iter().any(|atoms| !atoms.is_empty()) {
         return Err(Fault::OnlyMergeRecords { draft: inputs.draft.clone() });
     }
@@ -1853,10 +1853,10 @@ pub(crate) fn enumerate_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs
     // hold, read as the twin pre-check reads them, and the stray words they
     // name — published words the request sends in the pieces' place.
     door.step("twins");
-    let carried_runs: Vec<Run> = pieces.into_iter().map(|(piece, _)| piece).collect();
-    let twins = twin_records(door, p, inputs, &carried_runs)?;
-    let stray = stray_words(inputs, &carried_runs, &twins);
-    let publishable = publishable_of(carried_runs, &stray, &windows);
+    let carried_ispans: Vec<Ispan> = pieces.into_iter().map(|(piece, _)| piece).collect();
+    let twins = twin_records(door, p, inputs, &carried_ispans)?;
+    let stray = stray_words(inputs, &carried_ispans, &twins);
+    let publishable = publishable_of(carried_ispans, &stray, &windows);
 
     door.step("find_links_v");
     let addrs = door.region_addrs(&d, &image, &region, RegionBound::BOARD)?;
@@ -1910,7 +1910,7 @@ pub(crate) fn enumerate_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs
     // at the part reads nothing and a link made on published words the
     // draft shows as its own again is read as it was while it showed them.
     door.step("counterparts");
-    let published_words: Vec<Value> = windows.iter().flat_map(|w| &w.parts).filter_map(Part::counterpart).map(|s| s.wire()).chain(run_spans(&stray)).collect();
+    let published_words: Vec<Value> = windows.iter().flat_map(|w| &w.parts).filter_map(Part::counterpart).map(|s| s.wire()).chain(ispan_spans(&stray)).collect();
     for chunk in published_words.chunks(MAX_WIRE_LIST) {
         let mut hits = door.addrs(&d, &frames::find_links_four(Slot::Any, Slot::Spans(chunk), Slot::Any, Slot::Any))?;
         hits.extend(door.addrs(&d, &frames::find_links_four(Slot::Any, Slot::Any, Slot::Spans(chunk), Slot::Any))?);
@@ -1925,7 +1925,7 @@ pub(crate) fn enumerate_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs
     door.step("records");
     let mut records: Vec<Record> = twins.clone();
     let mut record_seen: BTreeSet<String> = twins.iter().map(|r| r.link.to_string()).collect();
-    let spans = run_spans(&publishable);
+    let spans = ispan_spans(&publishable);
     let subtype = frames::unit_span(T_CORRESPONDENCE);
     let subtype_spans = subtype.as_array().cloned().unwrap_or_default();
     for chunk in spans.chunks(MAX_WIRE_LIST) {
@@ -1963,7 +1963,7 @@ pub(crate) fn enumerate_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs
                 continue;
             }
             let Some(value) = door.link(&hit)? else { continue };
-            let ends: Vec<ISpan> = value.from.iter().chain(&value.to).filter_map(ISpan::of).collect();
+            let ends: Vec<StoredIspan> = value.from.iter().chain(&value.to).filter_map(StoredIspan::of).collect();
             let mapped: Vec<Address> = records.iter().filter(|r| ends.iter().any(|e| e.overlap(&r.from.chain, r.from.first, r.from.reach()).is_some())).map(|r| r.link.clone()).collect();
             if mapped.is_empty() {
                 continue;
@@ -1985,7 +1985,7 @@ pub(crate) fn enumerate_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs
             let (Some(claim), Some(new)) = (parse_address(&row.claim), parse_address(&row.new)) else { continue };
             let published_home = home_of_link(&row.new).is_some_and(|h| inputs.is_published_home(h));
             let ends = match door.link(&row.new)? {
-                Some(value) => value.from.iter().chain(&value.to).filter_map(ISpan::of).collect(),
+                Some(value) => value.from.iter().chain(&value.to).filter_map(StoredIspan::of).collect(),
                 None => Vec::new(),
             };
             let candidate = held.contains(&new);

@@ -48,8 +48,8 @@ fn a_producer_refusal_reads_its_code_and_detail_off_the_rendered_cause() {
     let full = refusal("durability: the volume is full (No space left on device (os error 28))");
     assert_eq!(full.code(), "durability");
     assert_eq!(full.detail(), Some("the volume is full (No space left on device (os error 28))"));
-    let nested = refusal("bad_run: its run is malformed: the width is zero");
-    assert_eq!((nested.code(), nested.detail()), ("bad_run", Some("its run is malformed: the width is zero")));
+    let nested = refusal("bad_ispan: its ispan is malformed: the width is zero");
+    assert_eq!((nested.code(), nested.detail()), ("bad_ispan", Some("its ispan is malformed: the width is zero")));
     let memo = RefusalMemo { act: "make_link", cause: "poisoned".to_string(), position: 7, attempts: 1 };
     assert_eq!(
         memo.condition("registry"),
@@ -71,20 +71,20 @@ fn reads_are_exactly_the_ops_with_no_change_feed_entry() {
 
 /// THE PUBLISH ROW's DRAFTS (the Nelson way, B3-S10; wire.md §The change
 /// feed): the rendering draft ALWAYS, first, whether or not the commit
-/// writes it — a run of its identity re-inserted, a kept place sent (a stray
+/// writes it — an ispan of its identity re-inserted, a kept place sent (a stray
 /// re-window's among them), or nothing written in it — then each `also`
-/// draft where a run of its identity is re-inserted, in the request's order;
+/// draft where an ispan of its identity is re-inserted, in the request's order;
 /// none where the request names no draft; request arithmetic off the shot.
 #[test]
 fn a_publish_rows_drafts_lead_with_the_rendering_draft_then_the_also_drafts_written() {
     use skep_address::Nat;
-    use skep_febe::{PublishDeposits, PublishTarget, Run, Shot, ShotRun, VPos};
+    use skep_febe::{PublishDeposits, PublishTarget, Ispan, Shot, ShotIspan, VPos};
 
     let addr = |text: &str| crate::codec::wire_address(text).expect("a test address");
     let (edition, d, a1, b) = (addr("1.0.1.0.1"), addr("1.0.1.0.67"), addr("1.0.1.0.68"), addr("1.0.1.0.69"));
-    let run_of = |doc: &str, k: u32| ShotRun {
+    let ispan_of = |doc: &str, k: u32| ShotIspan {
         origin: addr(doc),
-        run: Run::new(addr(&format!("{doc}.0.1.{k}")), Nat::from(1u32)).expect("a run"),
+        ispan: Ispan::new(addr(&format!("{doc}.0.1.{k}")), Nat::from(1u32)).expect("an ispan"),
     };
     let drafts_of = |shot: Shot, places: Vec<Option<VPos>>| {
         let op = Op::Publish {
@@ -99,26 +99,26 @@ fn a_publish_rows_drafts_lead_with_the_rendering_draft_then_the_also_drafts_writ
             _ => panic!("a publication's row"),
         }
     };
-    // D's and A's runs re-inserted: both named, in the request's order; B,
-    // with no run of its identity, not.
+    // D's and A's ispans re-inserted: both named, in the request's order; B,
+    // with no ispan of its identity, not.
     assert_eq!(
         drafts_of(
-            Shot { base: None, draft: Some(d.clone()), also: vec![a1.clone(), b.clone()], keep_base: false, runs: vec![run_of("1.0.1.0.67", 1), run_of("1.0.1.0.68", 1)], stretches: Vec::new() },
+            Shot { base: None, draft: Some(d.clone()), also: vec![a1.clone(), b.clone()], keep_base: false, ispans: vec![ispan_of("1.0.1.0.67", 1), ispan_of("1.0.1.0.68", 1)], stretches: Vec::new() },
             vec![]
         ),
         vec![d.clone(), a1.clone()]
     );
-    // A's run alone: the rendering draft first all the same, though nothing
+    // A's ispan alone: the rendering draft first all the same, though nothing
     // is written in it, then A — never A where the rendering draft stands.
     assert_eq!(
-        drafts_of(Shot { base: None, draft: Some(d.clone()), also: vec![a1.clone()], keep_base: false, runs: vec![run_of("1.0.1.0.68", 1)], stretches: Vec::new() }, vec![]),
+        drafts_of(Shot { base: None, draft: Some(d.clone()), also: vec![a1.clone()], keep_base: false, ispans: vec![ispan_of("1.0.1.0.68", 1)], stretches: Vec::new() }, vec![]),
         vec![d.clone(), a1.clone()]
     );
-    // A kept place beside a trunk run — a stray re-window — names the
+    // A kept place beside a trunk ispan — a stray re-window — names the
     // rendering draft, and never an `also` draft.
     assert_eq!(
         drafts_of(
-            Shot { base: None, draft: Some(d.clone()), also: vec![a1.clone()], keep_base: false, runs: vec![run_of("1.0.1.0.1", 1)], stretches: Vec::new() },
+            Shot { base: None, draft: Some(d.clone()), also: vec![a1.clone()], keep_base: false, ispans: vec![ispan_of("1.0.1.0.1", 1)], stretches: Vec::new() },
             vec![Some(VPos::content(Nat::from(1u32)))]
         ),
         vec![d.clone()]
@@ -127,37 +127,37 @@ fn a_publish_rows_drafts_lead_with_the_rendering_draft_then_the_also_drafts_writ
     // reference, no kept place, as a publication that only removes words
     // sends — names the rendering draft alone.
     assert_eq!(
-        drafts_of(Shot { base: None, draft: Some(d.clone()), also: vec![a1.clone()], keep_base: false, runs: vec![run_of("1.0.1.0.1", 1)], stretches: Vec::new() }, vec![]),
+        drafts_of(Shot { base: None, draft: Some(d.clone()), also: vec![a1.clone()], keep_base: false, ispans: vec![ispan_of("1.0.1.0.1", 1)], stretches: Vec::new() }, vec![]),
         vec![d.clone()]
     );
     // No draft named: none.
-    assert!(drafts_of(Shot { base: None, draft: None, also: vec![], keep_base: false, runs: vec![run_of("1.0.1.0.1", 1)], stretches: Vec::new() }, vec![]).is_empty());
+    assert!(drafts_of(Shot { base: None, draft: None, also: vec![], keep_base: false, ispans: vec![ispan_of("1.0.1.0.1", 1)], stretches: Vec::new() }, vec![]).is_empty());
 }
 
 /// A publication's row names an `also` draft the commit RE-WINDOWS though
-/// no run of its identity is re-inserted — its `also_places` entry carrying
+/// no ispan of its identity is re-inserted — its `also_places` entry carrying
 /// a place — AFTER the rendering draft, in the request's order (H5: the
 /// recorded row and the bare row's witness, a draft whose arrangement the
 /// commit moved, agree); an entry whose list carries no place names
 /// nothing, an entry for a draft `also` does not name names nothing, and
 /// the rendering draft stands first whether or not either list places it.
 #[test]
-fn a_publish_row_names_an_also_draft_re_windowed_without_a_run_of_its_own_after_the_rendering_draft() {
+fn a_publish_row_names_an_also_draft_re_windowed_without_an_ispan_of_its_own_after_the_rendering_draft() {
     use skep_address::Nat;
-    use skep_febe::{AlsoPlaces, PublishDeposits, PublishTarget, Run, Shot, ShotRun, VPos};
+    use skep_febe::{AlsoPlaces, PublishDeposits, PublishTarget, Ispan, Shot, ShotIspan, VPos};
 
     let addr = |text: &str| crate::codec::wire_address(text).expect("a test address");
     let (edition, d, a1, b) = (addr("1.0.1.0.1"), addr("1.0.1.0.67"), addr("1.0.1.0.68"), addr("1.0.1.0.69"));
-    let trunk_run = ShotRun {
+    let trunk_ispan = ShotIspan {
         origin: edition.clone(),
-        run: Run::new(addr("1.0.1.0.1.0.1.1"), Nat::from(1u32)).expect("a run"),
+        ispan: Ispan::new(addr("1.0.1.0.1.0.1.1"), Nat::from(1u32)).expect("an ispan"),
     };
     let place = Some(VPos::content(Nat::from(1u32)));
     let drafts_of = |also_places: Vec<AlsoPlaces>| {
         let op = Op::Publish {
             target: PublishTarget::Document(edition.clone()),
-            // The trunk's own run by reference: no draft's identity re-inserted.
-            shot: Shot { base: None, draft: Some(d.clone()), also: vec![a1.clone(), b.clone()], keep_base: false, runs: vec![trunk_run.clone()], stretches: Vec::new() },
+            // The trunk's own ispan by reference: no draft's identity re-inserted.
+            shot: Shot { base: None, draft: Some(d.clone()), also: vec![a1.clone(), b.clone()], keep_base: false, ispans: vec![trunk_ispan.clone()], stretches: Vec::new() },
             places: vec![],
             also_places,
             deposits: PublishDeposits::default(),
@@ -230,7 +230,7 @@ fn each_write_states_which_addresses_may_hold_a_cell() {
     let copy =
         Op::Copy { doc: doc.clone(), at: VPos::content(Nat::from(1u32)), specs: Vec::new(), as_of: Seq(7) };
     let reinstate =
-        Op::Reinstate { doc: doc.clone(), at: VPos::content(Nat::from(1u32)), runs: Vec::new(), as_of: Seq(7) };
+        Op::Reinstate { doc: doc.clone(), at: VPos::content(Nat::from(1u32)), ispans: Vec::new(), as_of: Seq(7) };
     let version = Op::Version { d_src: doc.clone(), published: None };
     let stage = Op::Stage { from: doc.clone() };
     for op in [copy, reinstate, version, stage] {
@@ -259,7 +259,7 @@ fn each_write_states_which_addresses_may_hold_a_cell() {
     }
     let publish = Op::Publish {
         target: PublishTarget::Document(doc),
-        shot: Shot { base: None, draft: None, also: vec![], keep_base: false, runs: Vec::new(), stretches: Vec::new() },
+        shot: Shot { base: None, draft: None, also: vec![], keep_base: false, ispans: Vec::new(), stretches: Vec::new() },
         places: Vec::new(),
         also_places: Vec::new(),
         deposits: PublishDeposits::default(),
@@ -275,22 +275,22 @@ fn each_write_states_which_addresses_may_hold_a_cell() {
 }
 
 /// The write by identity's row (the replacement act's record): `op`
-/// `reinstate`, `docs` its DESTINATION — never a run's origin, which the
+/// `reinstate`, `docs` its DESTINATION — never an ispan's origin, which the
 /// row would otherwise disclose to a reader the origin is withheld from —
 /// no term, no cell.
 #[test]
-fn a_reinstate_row_names_its_destination_and_never_a_runs_origin() {
+fn a_reinstate_row_names_its_destination_and_never_an_ispans_origin() {
     use skep_address::Nat;
-    use skep_febe::{Run, ShotRun, VPos};
+    use skep_febe::{Ispan, ShotIspan, VPos};
 
     let addr = |s: &str| crate::codec::wire_address(s).expect("a test address");
     let (doc, origin) = (addr("1.0.1.0.1"), addr("1.0.1.0.64"));
     let op = Op::Reinstate {
         doc: doc.clone(),
         at: VPos::content(Nat::from(1u32)),
-        runs: vec![ShotRun {
+        ispans: vec![ShotIspan {
             origin: origin.clone(),
-            run: Run::new(addr("1.0.1.0.64.0.1.1"), Nat::from(1u32)).expect("a content run"),
+            ispan: Ispan::new(addr("1.0.1.0.64.0.1.1"), Nat::from(1u32)).expect("a content ispan"),
         }],
         as_of: Seq(7),
     };
@@ -339,7 +339,7 @@ fn each_write_states_the_terms_its_row_carries() {
     assert!(matches!(terms(make_link), RowTerms::MakeLink));
     let publish = Op::Publish {
         target: PublishTarget::Document(doc.clone()),
-        shot: Shot { base: None, draft: None, also: vec![], keep_base: false, runs: Vec::new(), stretches: Vec::new() },
+        shot: Shot { base: None, draft: None, also: vec![], keep_base: false, ispans: Vec::new(), stretches: Vec::new() },
         places: Vec::new(),
         also_places: Vec::new(),
         deposits: PublishDeposits::default(),
@@ -384,7 +384,7 @@ fn each_write_states_the_terms_its_row_carries() {
 }
 
 /// The landing's row (the landing lane; skep #764): `op` `set_arrangement`,
-/// `docs` the draft alone — never a run's origin, as `reinstate`'s row — no
+/// `docs` the draft alone — never an ispan's origin, as `reinstate`'s row — no
 /// cell, and its two terms off the request: `base` the base named, `merge`
 /// the sides and the head named beside them, each `None` where the frame
 /// named none — a merge named beside no base a term all the same, the row
@@ -394,7 +394,7 @@ fn each_write_states_the_terms_its_row_carries() {
 #[test]
 fn a_set_arrangement_row_names_its_draft_and_carries_the_base_and_merge_it_named() {
     use skep_address::Nat;
-    use skep_febe::{Base, Change, Edit, Placed, Run, SetMerge, ShotRun, VPos};
+    use skep_febe::{Base, Change, Edit, Placed, Ispan, SetMerge, ShotIspan, VPos};
 
     let addr = |s: &str| crate::codec::wire_address(s).expect("a test address");
     let (draft, origin, head) = (addr("1.0.1.0.67"), addr("1.0.1.0.64"), addr("1.0.1.0.1.2"));
@@ -403,9 +403,9 @@ fn a_set_arrangement_row_names_its_draft_and_carries_the_base_and_merge_it_named
         changes: vec![Change {
             at: at(1),
             width: Nat::from(2u32),
-            placed: Placed::Runs(vec![ShotRun {
+            placed: Placed::Ispans(vec![ShotIspan {
                 origin: origin.clone(),
-                run: Run::new(addr("1.0.1.0.64.0.1.1"), Nat::from(1u32)).expect("a content run"),
+                ispan: Ispan::new(addr("1.0.1.0.64.0.1.1"), Nat::from(1u32)).expect("a content ispan"),
             }]),
         }],
         head: head_.map(|h| Base { member: h.clone(), extent: Nat::from(3u32) }),
@@ -720,7 +720,7 @@ fn the_head_retry_doubles_to_its_cap_and_answers_once_past_its_deadline_behind_a
 /// The catch's consequence (row 41) carries the panic caught — the site its
 /// hook noted, and the literal — and what the walk left: the region, the
 /// bare positions the index lost, or both. The OS's refusal of the thread
-/// carries the cause and what runs instead.
+/// carries the cause and what ispans instead.
 #[test]
 fn the_feed_walks_catch_and_refusal_lines_render_the_ruled_words() {
     let region = FeedPending { region: Some((24, 30)), unsorted: None };
@@ -1952,7 +1952,7 @@ fn commits_logs_landing_refusal_leaves_the_region_to_the_next_opens_walk() {
     assert!(guest.is_empty(), "the journal's classification masks every draft: {guest:?}");
 }
 
-/// Checks that a walk whose thread the OS refuses runs at the open.
+/// Checks that a walk whose thread the OS refuses ispans at the open.
 ///
 /// The walk's thread is spawned fallibly, as the daemon's other threads
 /// are: where the OS refuses it the region is walked inline before the open
@@ -2445,7 +2445,7 @@ fn a_supersession_claims_row_reads_alike_after_a_restart_and_below_the_window() 
 fn a_baseless_landings_row_reads_alike_after_a_restart_and_below_the_window() {
     use skep_address::Nat;
     use skep_arrangement::Caller;
-    use skep_febe::{Base, Change, Deposit, Edit, Placed, Run, SetMerge, ShotRun, VPos};
+    use skep_febe::{Base, Change, Deposit, Edit, Placed, Ispan, SetMerge, ShotIspan, VPos};
     use skep_namespace::SYSTEM_PRINCIPAL;
 
     let dir = tempfile::tempdir().expect("tempdir");
@@ -2482,9 +2482,9 @@ fn a_baseless_landings_row_reads_alike_after_a_restart_and_below_the_window() {
         changes: vec![Change {
             at: VPos::content(Nat::from(1u32)),
             width: Nat::from(1u32),
-            placed: Placed::Runs(vec![ShotRun {
+            placed: Placed::Ispans(vec![ShotIspan {
                 origin: draft.clone(),
-                run: Run::new(typed, Nat::from(1u32)).expect("a content run"),
+                ispan: Ispan::new(typed, Nat::from(1u32)).expect("a content ispan"),
             }]),
         }],
         head: Some(Base { member: head.clone(), extent: Nat::from(0u32) }),
@@ -2920,14 +2920,14 @@ fn the_walk_loads_one_base_per_boundary_it_proves() {
 ///
 /// Where `feed-index.log` is lost, the walk thread classifies every bare
 /// position from the journal behind the listener (PUB-6.45), the open
-/// paying no reconstruction. A run of them is what a walk's landing writes,
+/// paying no reconstruction. An ispan of them is what a walk's landing writes,
 /// and the world at one is the world below the next, so the sort carries it
-/// forward as the region's walk does: the run costs one reconstruction a
+/// forward as the region's walk does: the ispan costs one reconstruction a
 /// position and one below its first, and the head's world is the open's
 /// snapshot. Over eight draft mints with `commits.log` torn back to the
 /// second, the walk lands six bare positions; with the index lost, the
 /// reopen loads the floor probe's base alone and returns at once with the
-/// six pending; the sort then loads six for the run — the seven the region's
+/// six pending; the sort then loads six for the ispan — the seven the region's
 /// walk loads for the same six, less the landing's probe — classifies each
 /// position as the walk did, and says the six it will pay ahead of paying
 /// them and the six it paid once done, the landing's probe one more base.
@@ -2970,7 +2970,7 @@ fn a_lost_feed_index_reconstructs_each_bare_position_once() {
     assert_eq!(
         engine.kernel().bases_loaded() - before,
         1 + 6,
-        "the open's probe; the world below the run and one a bare position but the head — the \
+        "the open's probe; the world below the ispan and one a bare position but the head — the \
          landing probes no floor, the feed's files being kept whole"
     );
     assert_eq!(index(), walked, "each position classified as the walk classified it");

@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use skep_address::Nat;
-use skep_arrangement::{AsOf, Deposit, Run, ShotRun, VPos, MAX_REINSERTED_UNITS, MAX_REINSERTED_VALUES};
+use skep_arrangement::{AsOf, Deposit, Ispan, ShotIspan, VPos, MAX_REINSERTED_UNITS, MAX_REINSERTED_VALUES};
 use skep_febe::{PublishDeposits, PublishTarget};
 use skep_blobs::HashFunction;
 use skep_kernel::{CheckpointPolicy, Durability, KernelConfig, SaltSource, Seq};
@@ -156,9 +156,9 @@ fn the_insert_arms_and_the_owners_shot_over_the_genesis_world() {
             draft: draft.clone(),
             also: vec![],
             keep_base: false,
-            runs: vec![ShotRun {
+            ispans: vec![ShotIspan {
                 origin: draft.clone().unwrap_or_else(|| h.clone()),
-                run: Run::new(cell_at.clone(), Nat::from(1u32)).expect("one position"),
+                ispan: Ispan::new(cell_at.clone(), Nat::from(1u32)).expect("one position"),
             }],
             stretches: Vec::new(),
         },
@@ -170,8 +170,8 @@ fn the_insert_arms_and_the_owners_shot_over_the_genesis_world() {
         door(shot(Some(draft.clone())), SYSTEM_PRINCIPAL),
         Some(MediaRefusal::UnboundCell)
     );
-    // The same runs with no draft named: the store's `bad_run` stands
-    // (the run's origin is not `H`), and this door answers nothing.
+    // The same runs with no draft named: the store's `bad_ispan` stands
+    // (the ispan's origin is not `H`), and this door answers nothing.
     assert_eq!(door(shot(None), SYSTEM_PRINCIPAL), None);
     assert_eq!(engine.kernel().current_seq(), snap.seq(), "the door commits nothing");
     for (refusal, token) in [
@@ -219,9 +219,9 @@ fn the_insert_arms_and_the_owners_shot_over_the_genesis_world() {
             draft: Some(draft2.clone()),
             also: vec![],
             keep_base: false,
-            runs: vec![ShotRun {
+            ispans: vec![ShotIspan {
                 origin: draft2.clone(),
-                run: Run::new(real_at.clone(), Nat::from(1u32)).expect("one position"),
+                ispan: Ispan::new(real_at.clone(), Nat::from(1u32)).expect("one position"),
             }],
             stretches: Vec::new(),
         },
@@ -330,9 +330,9 @@ fn an_edits_values_take_the_inserts_arms_whichever_change_holds_them() {
     assert_eq!(door(edit(&h, b"prose".to_vec()), SYSTEM_PRINCIPAL), None, "prose into it: the store's own refusal stands");
     assert_eq!(door(edit(&draft, canonical()), BOOTSTRAP_PRINCIPAL), None, "not the owner: the store's");
     // The operation's other name, placing runs: nothing minted, no arm.
-    let run = ShotRun { origin: h.clone(), run: Run::new(skep_engine::types::t_grant().clone(), Nat::from(1u32)).expect("one position") };
+    let ispan = ShotIspan { origin: h.clone(), ispan: Ispan::new(skep_engine::types::t_grant().clone(), Nat::from(1u32)).expect("one position") };
     let placing = Edit {
-        changes: vec![Change { at: VPos::content(Nat::from(1u32)), width: Nat::from(0u32), placed: Placed::Runs(vec![run]) }],
+        changes: vec![Change { at: VPos::content(Nat::from(1u32)), width: Nat::from(0u32), placed: Placed::Ispans(vec![ispan]) }],
         head: None,
         base: None,
         merge: None,
@@ -409,7 +409,7 @@ fn a_shot_past_either_reinsert_budget_meets_no_arm_and_past_the_positions_reads_
             draft: Some(draft.clone()),
             also: vec![],
             keep_base: false,
-            runs: vec![ShotRun { origin: draft.clone(), run: Run::new(first.clone(), Nat::from(width)).expect("one position or more") }],
+            ispans: vec![ShotIspan { origin: draft.clone(), ispan: Ispan::new(first.clone(), Nat::from(width)).expect("one position or more") }],
             stretches: Vec::new(),
         };
         let mut walked = 0u64;
@@ -432,7 +432,7 @@ fn a_shot_past_either_reinsert_budget_meets_no_arm_and_past_the_positions_reads_
         draft: Some(short.clone()),
         also: vec![],
         keep_base: false,
-        runs: vec![ShotRun { origin: short.clone(), run: Run::new(first_short, Nat::from(3u32)).expect("three positions") }],
+        ispans: vec![ShotIspan { origin: short.clone(), ispan: Ispan::new(first_short, Nat::from(3u32)).expect("three positions") }],
         stretches: Vec::new(),
     };
     assert_eq!(publish_arm(snap.world(), &PublishTarget::Document(h), &shot, SYSTEM_PRINCIPAL, &gate, &mut |_| {}), None);

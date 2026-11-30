@@ -419,8 +419,8 @@ impl Rig {
             own: false,
             cur: None,
         }) {
-            Response::Runs { runs, .. } if !runs.is_empty() => {
-                Some(Endset::from_spans(runs.iter().map(skep_arrangement::Run::iextent)))
+            Response::Ispans { ispans, .. } if !ispans.is_empty() => {
+                Some(Endset::from_spans(ispans.iter().map(skep_arrangement::Ispan::iextent)))
             }
             _ => None,
         }

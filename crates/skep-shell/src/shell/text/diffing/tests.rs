@@ -59,15 +59,15 @@ impl Doc {
 
     /// Returns the text's `image` answer.
     fn image(&self) -> Value {
-        let mut runs: Vec<(&str, u64, u64)> = Vec::new();
+        let mut ispans: Vec<(&str, u64, u64)> = Vec::new();
         for (origin, ordinal, _) in &self.0 {
-            match runs.last_mut() {
+            match ispans.last_mut() {
                 Some((of, first, width)) if of == origin && *first + *width == *ordinal => *width += 1,
-                _ => runs.push((origin, *ordinal, 1)),
+                _ => ispans.push((origin, *ordinal, 1)),
             }
         }
-        let runs: Vec<Value> = runs.into_iter().map(|(origin, first, width)| json!({"i_start": format!("{origin}.0.1.{first}"), "width": width.to_string()})).collect();
-        json!({"resp": "runs", "as_of": AT, "runs": runs})
+        let ispans: Vec<Value> = ispans.into_iter().map(|(origin, first, width)| json!({"i_start": format!("{origin}.0.1.{first}"), "width": width.to_string()})).collect();
+        json!({"resp": "ispans", "as_of": AT, "ispans": ispans})
     }
 
     /// Returns the text's bytes from the position `from`, `width` of them.
@@ -501,13 +501,13 @@ fn a_gone_stretch_wider_than_one_part_is_read_in_two_and_drawn_whole() {
 fn the_texts_a_diff_tells_whole_are_held_to_the_cap_and_its_pairs_to_the_plans_bound() {
     let wide = Doc(vec![(SINCE, 1, b'x')]);
     let mut board = Board::of(&wide, &Doc::typed(DOC, 1, "one\n"));
-    // An image of one run wider than the cap, spelled as the board would.
+    // An image of one ispan wider than the cap, spelled as the board would.
     struct Wide<'b>(&'b Board);
     impl Calls for Wide<'_> {
         fn op(&self, frame: Value) -> Result<Value, Refusal> {
             if frame["op"] == "image" && frame["d"] == SINCE {
                 self.0.sent.borrow_mut().push(frame);
-                return Ok(json!({"resp": "runs", "as_of": AT, "runs": [{"i_start": format!("{SINCE}.0.1.1"), "width": (MAX_DRAFT_POSITIONS + 1).to_string()}]}));
+                return Ok(json!({"resp": "ispans", "as_of": AT, "ispans": [{"i_start": format!("{SINCE}.0.1.1"), "width": (MAX_DRAFT_POSITIONS + 1).to_string()}]}));
             }
             self.0.op(frame)
         }
@@ -665,14 +665,14 @@ fn the_two_images_are_mapped_once_after_the_drafts_last_image_and_planned_as_map
     assert_eq!((refused.name(), board.ops().len()), ("unreadable", 5), "nothing read by identity");
 }
 
-/// A document of `runs` one-position runs, none I-adjacent to the next,
+/// A document of `ispans` one-position ispans, none I-adjacent to the next,
 /// read through the `op` row as the board pages it: the page that fits and
 /// the go-on, a continuation from the go-on's place, the next `moved`
 /// continuations at the head refused `page_moved` as the row answers a
 /// rejection, and a frame in the row's `/op-at` form answered at its
 /// position. Every frame is kept.
 struct Long {
-    runs: u64,
+    ispans: u64,
     moved: Cell<u32>,
     sent: RefCell<Vec<Value>>,
 }
@@ -691,14 +691,14 @@ impl Calls for Long {
             return Err(Refusal::Board(Refused { status: 200, code: "page_moved".into(), detail: None, op: Some("image".into()), body }));
         }
         let from = last(&frame["region"][0]["start"]);
-        let until = from.saturating_add(last(&frame["region"][0]["width"])).min(self.runs + 1);
+        let until = from.saturating_add(last(&frame["region"][0]["width"])).min(self.ispans + 1);
         let page = (until - from).min(4_096);
-        let runs: Vec<Value> = (from..from + page).map(|k| json!({"i_start": format!("{DOC}.0.1.{}", 2 * k), "width": "1"})).collect();
+        let ispans: Vec<Value> = (from..from + page).map(|k| json!({"i_start": format!("{DOC}.0.1.{}", 2 * k), "width": "1"})).collect();
         let as_of = at.unwrap_or(AT + self.sent.borrow().len() as u64);
         Ok(if from + page < until {
-            json!({"resp": "image_page", "as_of": as_of, "ispans": runs, "next": {"at": (from + page).to_string(), "surface": DOC, "arranged_at": 7}})
+            json!({"resp": "image_page", "as_of": as_of, "ispans": ispans, "next": {"at": (from + page).to_string(), "surface": DOC, "arranged_at": 7}})
         } else {
-            json!({"resp": "runs", "as_of": as_of, "runs": runs})
+            json!({"resp": "ispans", "as_of": as_of, "ispans": ispans})
         })
     }
     fn held(&self) -> Result<Value, Refusal> {
@@ -715,9 +715,9 @@ impl Calls for Long {
     }
 }
 
-/// The diff's image of a document in more runs than one answer carries is
-/// read whole, a page a call of the row: 5,000 runs in two frames, every
-/// run at its own position, the position answered the first page's (the
+/// The diff's image of a document in more ispans than one answer carries is
+/// read whole, a page a call of the row: 5,000 ispans in two frames, every
+/// ispan at its own position, the position answered the first page's (the
 /// mutant that takes the first page for the image answers `unread`). A
 /// draft written between two pages is read again from its first; one that
 /// moves at every reading the bound allows is read once more in the row's
@@ -725,10 +725,10 @@ impl Calls for Long {
 #[test]
 fn a_long_documents_image_is_read_whole_in_pages_and_again_where_it_moved() {
     let read = |moved: u32| {
-        let board = Long { runs: 5_000, moved: Cell::new(moved), sent: RefCell::new(Vec::new()) };
+        let board = Long { ispans: 5_000, moved: Cell::new(moved), sent: RefCell::new(Vec::new()) };
         let (image, as_of) = image(&board, DOC, DOC).expect("the row answered").unwrap_or_else(|answer| panic!("an image: {}", answer.value));
-        assert_eq!((image.runs().len(), image.extent()), (5_000, 5_000));
-        assert!(image.runs().iter().enumerate().all(|(k, run)| (run.ordinal, run.first) == (k as u64 + 1, 2 * (k as u64 + 1))), "every run at its own position");
+        assert_eq!((image.ispans().len(), image.extent()), (5_000, 5_000));
+        assert!(image.ispans().iter().enumerate().all(|(k, ispan)| (ispan.ordinal, ispan.first) == (k as u64 + 1, 2 * (k as u64 + 1))), "every ispan at its own position");
         (board.sent.into_inner(), as_of)
     };
     let (sent, as_of) = read(0);

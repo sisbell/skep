@@ -2,7 +2,7 @@
 //! its guards in their documented order.
 
 use skep_address::{Address, Span, SpanSet};
-use skep_arrangement::{AsOf, CopyError, HasM5, Run, VSpec};
+use skep_arrangement::{AsOf, CopyError, HasM5, Ispan, VSpec};
 use skep_content::HasContent;
 use skep_kernel::Seq;
 
@@ -72,19 +72,19 @@ fn copy_transcludes_by_reference_and_records_provenance() {
     assert_eq!(s.world().content().len(), stored_before); // nothing minted/written
     let m5 = s.world().m5();
     assert_eq!(m5.content_count(&doc2()), n(2));
-    let runs: Vec<Run> = m5.content_runs(&doc2()).map(|run| run.to_run()).collect();
-    assert_eq!(runs.len(), 1);
-    assert_eq!(runs[0].i_start(), &ca(1)); // doc1's address, carried verbatim (S7)
+    let ispans: Vec<Ispan> = m5.content_ispans(&doc2()).map(|ispan| ispan.to_ispan()).collect();
+    assert_eq!(ispans.len(), 1);
+    assert_eq!(ispans[0].i_start(), &ca(1)); // doc1's address, carried verbatim (S7)
     assert_eq!(read_v(&s, &doc2(), 2), b"b".to_vec());
     // Both the origin and the transcluder are R-candidates for the region.
-    let cov = SpanSet::singleton(runs[0].iextent());
+    let cov = SpanSet::singleton(ispans[0].iextent());
     assert_eq!(m5.docs_ever_containing(&cov), vec![doc1(), doc2()]);
 }
 
 #[test]
 fn self_copy_resolves_against_the_pre_edit_arrangement_preserving_multiplicity() {
     // §5: resolution precedes staging, so a self-copy sees the pre-edit
-    // state; the duplicate placement survives as a second run (S5/V2-style
+    // state; the duplicate placement survives as a second ispan (S5/V2-style
     // multiplicity, no cross-placement coalesce of the same origin twice).
     let k = mem_kernel();
     let vs = insert_abc(&k);
@@ -102,7 +102,7 @@ fn self_copy_resolves_against_the_pre_edit_arrangement_preserving_multiplicity()
     let s = k.snapshot();
     let m5 = s.world().m5();
     assert_eq!(m5.content_count(&doc1()), n(6));
-    assert_eq!(m5.content_runs(&doc1()).len(), 2); // [ca1..3][ca1..3] — no value merge (S4)
+    assert_eq!(m5.content_ispans(&doc1()).len(), 2); // [ca1..3][ca1..3] — no value merge (S4)
     assert_eq!(read_v(&s, &doc1(), 1), b"a".to_vec());
     assert_eq!(read_v(&s, &doc1(), 4), b"a".to_vec());
 }
@@ -242,6 +242,6 @@ fn copy_rejects_each_documented_guard() {
     // arrangement and content store are seeded APART, which no engine
     // reaches — every address this one arranges was written by INSERT in the
     // same composite, and `M5Rec` cannot be built in a foreign crate.
-    // `TooManyRuns` needs a spec list past `MAX_PLACED_RUNS`, which is a
+    // `TooManyIspans` needs a spec list past `MAX_PLACED_ISPANS`, which is a
     // claim about the accumulator rather than about this assembly.
 }

@@ -5,9 +5,9 @@ use super::*;
 /// One window part, its words and pair as a test names them.
 fn part(version: Option<&str>, named_since: bool) -> WindowPart {
     let span =
-        skep_client::publication::ISpan { chain: "1.0.1.0.69.0.1".to_string(), first: 1, width: 5 };
+        skep_client::publication::StoredIspan { chain: "1.0.1.0.69.0.1".to_string(), first: 1, width: 5 };
     WindowPart {
-        key: skep_client::publication::PartKey { run: 1, part: 0 },
+        key: skep_client::publication::PartKey { ispan: 1, part: 0 },
         words: Some("quote".to_string()),
         after: Some("the cat".to_string()),
         ordinal: 8,
@@ -57,7 +57,7 @@ fn gap_at(kind: GapKind, after: Option<Address>, placed: Placement, spots: Vec<S
         kind,
         after,
         before: None,
-        runs: vec![(SideIx(0), skep_client::merge::Run::new(a("1.0.1.0.1"), 20, 3))],
+        ispans: vec![(SideIx(0), skep_client::merge::Ispan::new(a("1.0.1.0.1"), 20, 3))],
         placed,
         settled: false,
         resolved_by: None,
@@ -179,7 +179,7 @@ fn a_line_gap_beside_a_removal_names_the_words_removed_and_that_they_stand() {
         before: before.map(a),
     };
     let line = |removed: Vec<Removed>| Gap {
-        runs: vec![(SideIx(1), skep_client::merge::Run::new(a("1.0.1.0.1"), 20, 3))],
+        ispans: vec![(SideIx(1), skep_client::merge::Ispan::new(a("1.0.1.0.1"), 20, 3))],
         removed,
         ..gap_at(GapKind::Line, Some(a("1.0.1.0.1.0.1.8")), Placement::After, Vec::new())
     };
@@ -333,14 +333,14 @@ fn a_daughters_way_on_names_the_daughter_to_merge_next() {
     }
 }
 
-/// A run `--retype` took out of the merge is said (§5, case (f)): the side,
-/// the run's place and width, that the merge holds the base's words, and
+/// An ispan `--retype` took out of the merge is said (§5, case (f)): the side,
+/// the ispan's place and width, that the merge holds the base's words, and
 /// where the side's copy and any link on it stay; a record whose retype
 /// took nothing out says nothing (the mutant that leaves the retype
 /// unsaid).
 #[test]
-fn a_retyped_run_names_the_side_whose_copy_stays() {
-    use skep_client::merge::{Role, Run, RunCounts, SideAt, ValueLog};
+fn a_retyped_ispan_names_the_side_whose_copy_stays() {
+    use skep_client::merge::{Role, Ispan, IspanCounts, SideAt, ValueLog};
     let doc = a("1.0.1.0.1");
     let mut record = Record {
         doc: doc.clone(),
@@ -351,14 +351,14 @@ fn a_retyped_run_names_the_side_whose_copy_stays() {
         ],
         landed: None,
         claims: Vec::new(),
-        runs: RunCounts { a: 3, b: 3, m: 3 },
+        ispans: IspanCounts { a: 3, b: 3, m: 3 },
         retries: 0,
         gaps: Vec::new(),
         values: ValueLog {
             dedup: true,
             retype: true,
             applied: Vec::new(),
-            retyped: vec![(SideIx(1), Run::new(doc.clone(), 15, 3))],
+            retyped: vec![(SideIx(1), Ispan::new(doc.clone(), 15, 3))],
         },
         answers: Vec::new(),
         replaces: None,
@@ -499,20 +499,20 @@ fn the_help_says_what_into_replaces_and_which_side_is_refused() {
     );
 }
 
-/// A gap that holds no runs — a collision no side filled — at an end of
+/// A gap that holds no ispans — a collision no side filled — at an end of
 /// M is spelled by its other anchor, the same place, and with no anchor
 /// at all as `omit`: every default is a choice `--resolve` takes back
 /// (the mutant that keeps the order of the gap's sides spells `order:`,
 /// which the grammar refuses).
 #[test]
-fn a_default_of_a_gap_holding_no_runs_is_a_choice_the_command_takes_back() {
+fn a_default_of_a_gap_holding_no_ispans_is_a_choice_the_command_takes_back() {
     let a = |s: &str| parse_address(s).expect("an address");
     let gap = |after: Option<Address>, before: Option<Address>| Gap {
         id: GapId(1),
         kind: GapKind::Collision,
         after,
         before,
-        runs: Vec::new(),
+        ispans: Vec::new(),
         placed: Placement::After,
         settled: false,
         resolved_by: None,
@@ -538,13 +538,13 @@ fn a_default_of_a_gap_holding_no_runs_is_a_choice_the_command_takes_back() {
 
 /// A place the merge kept once is said and reported (§5, case (g)): the
 /// gap, the head whose copy M holds, and the side's address, where its
-/// copy and any link on it stay; `deduped` spells the dropped run as the
+/// copy and any link on it stay; `deduped` spells the dropped ispan as the
 /// record spells a gap's; a record whose dedup kept nothing once says
 /// and reports nothing (the mutants that name the wrong side or leave
 /// the place unsaid).
 #[test]
 fn a_place_kept_once_names_the_copy_kept_and_where_the_other_stays() {
-    use skep_client::merge::{Role, Run, RunCounts, SideAt, ValueLog};
+    use skep_client::merge::{Role, Ispan, IspanCounts, SideAt, ValueLog};
     let a = |s: &str| parse_address(s).expect("an address");
     let doc = a("1.0.1.0.1");
     let gap = Gap {
@@ -552,9 +552,9 @@ fn a_place_kept_once_names_the_copy_kept_and_where_the_other_stays() {
         kind: GapKind::Order,
         after: Some(a("1.0.1.0.1.0.1.7")),
         before: None,
-        runs: vec![
-            (SideIx(0), Run::new(doc.clone(), 8, 6)),
-            (SideIx(1), Run::new(doc.clone(), 17, 6)),
+        ispans: vec![
+            (SideIx(0), Ispan::new(doc.clone(), 8, 6)),
+            (SideIx(1), Ispan::new(doc.clone(), 17, 6)),
         ],
         placed: Placement::Order(vec![SideIx(0)]),
         settled: true,
@@ -571,7 +571,7 @@ fn a_place_kept_once_names_the_copy_kept_and_where_the_other_stays() {
         ],
         landed: None,
         claims: Vec::new(),
-        runs: RunCounts { a: 2, b: 3, m: 3 },
+        ispans: IspanCounts { a: 2, b: 3, m: 3 },
         retries: 0,
         gaps: vec![gap],
         values: ValueLog {

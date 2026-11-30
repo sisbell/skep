@@ -9,7 +9,7 @@
 //! a document seeded with a base version, a head and a daughter as the
 //! library's own daemon walk seeds them, the merge composed and printed as
 //! one JSON document with nothing else on stdout, then `--publish` landing
-//! the next version whose image is the report's runs and whose record is
+//! the next version whose image is the report's ispans and whose record is
 //! found from the daughter, the same `--publish` again landing nothing
 //! twice with the prior named, and with no `--head` refused `head_holds`,
 //! the feed's head already holding the list, a gap both sides added at reported
@@ -157,12 +157,12 @@ pub(crate) fn report(r: &Run) -> Value {
     serde_json::from_str(&r.out).unwrap_or_else(|e| panic!("stdout is one JSON document: {e}\n{}", r.out))
 }
 
-/// The report's `runs` as `(i_start, width)`, the spelling `image` answers.
-fn runs_of(report: &Value) -> Vec<(String, String)> {
-    report["runs"].as_array().expect("runs").iter().map(|r| (r["i_start"].as_str().unwrap().to_string(), r["width"].as_str().unwrap().to_string())).collect()
+/// The report's `ispans` as `(i_start, width)`, the spelling `image` answers.
+fn ispans_of(report: &Value) -> Vec<(String, String)> {
+    report["ispans"].as_array().expect("ispans").iter().map(|r| (r["i_start"].as_str().unwrap().to_string(), r["width"].as_str().unwrap().to_string())).collect()
 }
 
-/// One run of a shot as the test stages it: the document's own positions by
+/// One ispan of a shot as the test stages it: the document's own positions by
 /// reference, or a staging draft's fresh text.
 enum Staged<'a> {
     /// `text.len()` positions of the document's own I-space from ordinal
@@ -253,7 +253,7 @@ impl Rig {
     /// width)`.
     pub(crate) fn image(&self, token: &Token, doc: &Address, width: u64) -> Vec<(String, String)> {
         let v = self.read(token, &frames::image(&doc.to_string(), 1, width));
-        v["runs"].as_array().expect("runs").iter().map(|r| (r["i_start"].as_str().unwrap().to_string(), r["width"].as_str().unwrap().to_string())).collect()
+        v["ispans"].as_array().expect("ispans").iter().map(|r| (r["i_start"].as_str().unwrap().to_string(), r["width"].as_str().unwrap().to_string())).collect()
     }
 
     /// A private draft minted into the account from the bare session.
@@ -400,27 +400,27 @@ impl Rig {
     }
 
     /// THE SHOT by hand, as the library's daemon walk composes it: `staged`
-    /// in V-order, each own run by reference and each fresh run through a
+    /// in V-order, each own ispan by reference and each fresh ispan through a
     /// staging draft, the body the values one per position with the base
     /// group, attested; the member minted.
     fn shot(&self, session: &Session<'_>, doc: &Address, base: Option<(&Address, u64)>, staged: &[Staged<'_>]) -> Address {
-        let mut runs = Vec::new();
+        let mut ispans = Vec::new();
         let mut values: Vec<u8> = Vec::new();
         let mut draft: Option<Address> = None;
         let mut windows: Vec<(usize, Address, u64)> = Vec::new();
         for stage in staged {
             match stage {
                 Staged::Own { from, text } => {
-                    runs.push(frames::shot_run(&doc.to_string(), &format!("{doc}.0.1.{from}"), text.len() as u64));
+                    ispans.push(frames::shot_ispan(&doc.to_string(), &format!("{doc}.0.1.{from}"), text.len() as u64));
                     values.extend_from_slice(text.as_bytes());
                 }
                 Staged::Window { origin, from, width } => {
                     let start = format!("{origin}.0.1.{from}");
-                    runs.push(frames::shot_run(&origin.to_string(), &start, *width));
+                    ispans.push(frames::shot_ispan(&origin.to_string(), &start, *width));
                     windows.push((values.len(), addr(&start), *width));
                 }
                 Staged::Draft { draft: named, from, text } => {
-                    runs.push(frames::shot_run(&named.to_string(), &format!("{named}.0.1.{from}"), text.len() as u64));
+                    ispans.push(frames::shot_ispan(&named.to_string(), &format!("{named}.0.1.{from}"), text.len() as u64));
                     values.extend_from_slice(text.as_bytes());
                     assert!(draft.is_none(), "one staging draft a shot");
                     draft = Some((*named).clone());
@@ -431,8 +431,8 @@ impl Rig {
                     let insert = json!({"op": "insert", "doc": d.to_string(), "at": {"subspace": "1", "ordinal": "1"}, "values": [text], "as_of": as_of});
                     acked_at(&Rig::acked(self.board.op(Some(&self.bare), &insert))).expect("the insert's position");
                     let image = self.image(&self.bare, &d, text.len() as u64);
-                    assert_eq!(image.len(), 1, "one burst at one caret is one run: {image:?}");
-                    runs.push(frames::shot_run(&d.to_string(), &image[0].0, image[0].1.parse().unwrap()));
+                    assert_eq!(image.len(), 1, "one burst at one caret is one ispan: {image:?}");
+                    ispans.push(frames::shot_ispan(&d.to_string(), &image[0].0, image[0].1.parse().unwrap()));
                     values.extend_from_slice(text.as_bytes());
                     assert!(draft.is_none(), "one staging draft a shot");
                     draft = Some(d);
@@ -452,7 +452,7 @@ impl Rig {
         let base_text = base.map(|(m, e)| (m.to_string(), e));
         let draft_text = draft.as_ref().map(ToString::to_string);
         let doc_text = doc.to_string();
-        let mut frame = frames::publication(&frames::PublishFrame { doc: Some(&doc_text), base: base_text.as_ref().map(|(m, e)| (m.as_str(), *e)), draft: draft_text.as_deref(), runs: &runs, ..frames::PublishFrame::default() });
+        let mut frame = frames::publication(&frames::PublishFrame { doc: Some(&doc_text), base: base_text.as_ref().map(|(m, e)| (m.as_str(), *e)), draft: draft_text.as_deref(), ispans: &ispans, ..frames::PublishFrame::default() });
         frame["attest"] = self.attest(doc, &body);
         addr(acked_addr(&Rig::acked(session.op(&frame))).expect("the member's address"))
     }
@@ -472,11 +472,11 @@ impl Rig {
     /// there — the record `--window` answers.
     fn publish_draft(&self, session: &Session<'_>, e: &Address, o: &Address, text: &str) -> Address {
         let (e_s, o_s) = (e.to_string(), o.to_string());
-        let runs = [frames::shot_run(&o_s, &format!("{o}.0.1.1"), text.len() as u64)];
+        let ispans = [frames::shot_ispan(&o_s, &format!("{o}.0.1.1"), text.len() as u64)];
         let places = [frames::place(1)];
         let pieces: Vec<[u8; 1]> = text.bytes().map(|b| [b]).collect();
         let body = entry_body_publish(pieces.iter().map(|b| ShotSegmentPiece::Value(b)), None);
-        let mut frame = frames::publication(&frames::PublishFrame { doc: Some(&e_s), draft: Some(&o_s), runs: &runs, places: &places, ..frames::PublishFrame::default() });
+        let mut frame = frames::publication(&frames::PublishFrame { doc: Some(&e_s), draft: Some(&o_s), ispans: &ispans, places: &places, ..frames::PublishFrame::default() });
         frame["attest"] = self.attest(e, &body);
         addr(acked_addr(&Rig::acked(session.op(&frame))).expect("the member's address"))
     }
@@ -633,9 +633,9 @@ fn the_whole_walk_composes_prints_publishes_once_and_resolves_a_gap_as_the_agent
     assert_eq!(v["doc"].as_str(), Some(d_s.as_str()));
     assert_eq!(v["head"].as_str(), Some(head_s.as_str()), "the head off the feed walk");
     assert_eq!(v["base"].as_str(), Some(base.to_string().as_str()), "the base derived from the bases the board recorded");
-    assert_eq!(runs_of(&v), vec![(format!("{d}.0.1.1"), "4".into()), (format!("{d}.0.1.12"), "4".into()), (format!("{d}.0.1.5"), "3".into())], "the big cat");
-    assert_eq!(v["runs"][1]["side"], json!(0), "the head's fresh run carries its side");
-    assert_eq!(v["runs"][1]["family"], json!("own"));
+    assert_eq!(ispans_of(&v), vec![(format!("{d}.0.1.1"), "4".into()), (format!("{d}.0.1.12"), "4".into()), (format!("{d}.0.1.5"), "3".into())], "the big cat");
+    assert_eq!(v["ispans"][1]["side"], json!(0), "the head's fresh ispan carries its side");
+    assert_eq!(v["ispans"][1]["family"], json!("own"));
     assert_eq!(v["gaps"], json!([]), "different material on each side: no gap");
     assert_eq!(v["deduped"], json!([]), "nothing added alike: nothing kept once");
     assert_eq!(v["counts"], json!({"a": 3, "b": 1, "m": 3}));
@@ -646,10 +646,10 @@ fn the_whole_walk_composes_prints_publishes_once_and_resolves_a_gap_as_the_agent
     assert_eq!(v["sides"], json!([{"at": head_s, "role": "head"}, {"at": daughter_s, "role": "alternative"}]));
     assert_eq!(position(), before, "composing writes nothing");
     assert!(r.err.contains(&format!("merging the alternative {daughter} with {head}, the head of {d}, at {}", rig.origin)), "the entry line: {}", r.err);
-    assert!(r.err.contains(&format!("composed over the base {base}: 3 runs from the head's 3 and the side's 1, 0 gaps")), "{}", r.err);
+    assert!(r.err.contains(&format!("composed over the base {base}: 3 ispans from the head's 3 and the side's 1, 0 gaps")), "{}", r.err);
     assert!(!r.err.contains("need a choice") && !r.err.contains("needs a choice"), "{}", r.err);
 
-    // PUBLISH: the next version, whose image is the report's runs; the
+    // PUBLISH: the next version, whose image is the report's ispans; the
     // record found from the daughter by the link of the kind.
     let r = rig.merge(&["--doc", &d_s, "--alternative", &daughter_s, "--kind", &kind_s, "--publish"]);
     let v = report(&r);
@@ -663,7 +663,7 @@ fn the_whole_walk_composes_prints_publishes_once_and_resolves_a_gap_as_the_agent
     assert!(r.err.contains(&format!("the claim marking the side superseded by it: {}", claims[0].as_str().expect("the claim's address"))), "the claim named by its address: {}", r.err);
     let link = v["landed"]["record"].as_str().expect("the record's link").to_string();
     assert!(v["landed"]["position"].as_u64().is_some_and(|p| p > before), "{}", v["landed"]);
-    assert_eq!(rig.image(&token, &addr(&member), 11), runs_of(&v), "the member's image over its placed positions is M");
+    assert_eq!(rig.image(&token, &addr(&member), 11), ispans_of(&v), "the member's image over its placed positions is M");
     let found = rig.read(&token, &frames::find_links_ftt(&kind_s, &daughter_s));
     assert_eq!(found["addrs"], json!([link]), "the record is found FROM the daughter by the kind");
     assert!(r.err.contains(&format!("published {member} at position")), "{}", r.err);
@@ -718,7 +718,7 @@ fn the_whole_walk_composes_prints_publishes_once_and_resolves_a_gap_as_the_agent
     assert!(v["landed"]["record"].as_str().is_some());
     assert_eq!(v["landed"]["fresh"], json!(false));
     assert_eq!(v["landed"]["head_moved"].as_str(), Some(member.as_str()), "composed on {head}, the trunk's head is the merge: told: {}", v["landed"]);
-    assert_eq!(rig.image(&token, &into, 11), runs_of(&v), "the draft holds M");
+    assert_eq!(rig.image(&token, &into, 11), ispans_of(&v), "the draft holds M");
     let meta = rig.read(&token, &frames::doc_metadata(&into.to_string()));
     assert!(meta["base"].is_null() && meta["merge"].is_null(), "a baseless draft: no base, no marker: {meta}");
     assert!(r.err.contains(&format!("landed in the draft {into} at position")), "{}", r.err);
@@ -737,7 +737,7 @@ fn the_whole_walk_composes_prints_publishes_once_and_resolves_a_gap_as_the_agent
     let (d2_s, daughter2_s) = (d2.to_string(), daughter2.to_string());
     let r = rig.merge(&["--doc", &d2_s, "--alternative", &daughter2_s, "--kind", &kind_s]);
     let v = report(&r);
-    assert_eq!(runs_of(&v), vec![(format!("{d2}.0.1.1"), "4".into()), (format!("{d2}.0.1.12"), "8".into()), (format!("{d2}.0.1.5"), "7".into())], "the big fat cat sat: the two fresh runs coalesce");
+    assert_eq!(ispans_of(&v), vec![(format!("{d2}.0.1.1"), "4".into()), (format!("{d2}.0.1.12"), "8".into()), (format!("{d2}.0.1.5"), "7".into())], "the big fat cat sat: the two fresh ispans coalesce");
     let gaps = v["gaps"].as_array().expect("gaps");
     assert_eq!(gaps.len(), 1, "{gaps:?}");
     let gap = &gaps[0];
@@ -746,7 +746,7 @@ fn the_whole_walk_composes_prints_publishes_once_and_resolves_a_gap_as_the_agent
     assert_eq!(gap["placed"], json!([0, 1]), "the commit order, the head's group first");
     assert_eq!(gap["default"].as_str(), Some("order:0,1"), "the default in --resolve's spelling");
     assert_eq!((gap["after"].as_str(), gap["before"].as_str()), (Some(format!("{d2}.0.1.4").as_str()), Some(format!("{d2}.0.1.5").as_str())));
-    assert_eq!(gap["runs"].as_array().map(Vec::len), Some(2));
+    assert_eq!(gap["ispans"].as_array().map(Vec::len), Some(2));
     assert!(r.err.contains(&format!("1 place needs a choice: gap 1 (order) after {d2}.0.1.4, default order:0,1")), "the gap named where it stands: {}", r.err);
     assert!(r.err.contains("--resolve <gap>=<choice>"), "{}", r.err);
 
@@ -755,7 +755,7 @@ fn the_whole_walk_composes_prints_publishes_once_and_resolves_a_gap_as_the_agent
     let r = rig.merge(&["--doc", &d2_s, "--alternative", &daughter2_s, "--kind", &kind_s, "--resolve", "1=order:1,0", "--publish"]);
     let v = report(&r);
     let expected = vec![(format!("{d2}.0.1.1"), "4".into()), (format!("{d2}.0.1.16"), "4".into()), (format!("{d2}.0.1.12"), "4".into()), (format!("{d2}.0.1.5"), "7".into())];
-    assert_eq!(runs_of(&v), expected, "the fat big cat sat");
+    assert_eq!(ispans_of(&v), expected, "the fat big cat sat");
     assert_eq!(v["counts"], json!({"a": 3, "b": 3, "m": 4}));
     let gap = &v["gaps"][0];
     assert_eq!((gap["placed"].clone(), gap["settled"].as_bool(), gap["resolved_by"].as_str()), (json!([1, 0]), Some(true), Some("agent")));
@@ -785,7 +785,7 @@ fn the_whole_walk_composes_prints_publishes_once_and_resolves_a_gap_as_the_agent
     let daughter3 = rig.shot(&session, &d3, Some((&base3, 11)), &big);
     let r = rig.merge(&["--doc", &d3.to_string(), "--alternative", &daughter3.to_string(), "--kind", &kind_s]);
     let v = report(&r);
-    assert_eq!(runs_of(&v), vec![(format!("{d3}.0.1.1"), "4".into()), (format!("{d3}.0.1.12"), "4".into()), (format!("{d3}.0.1.5"), "7".into())], "the big cat sat: the words once");
+    assert_eq!(ispans_of(&v), vec![(format!("{d3}.0.1.1"), "4".into()), (format!("{d3}.0.1.12"), "4".into()), (format!("{d3}.0.1.5"), "7".into())], "the big cat sat: the words once");
     assert_eq!((v["gaps"][0]["settled"].as_bool(), v["gaps"][0]["resolved_by"].as_str()), (Some(true), Some("rule")), "{}", v["gaps"]);
     assert_eq!(v["deduped"], json!([{"gap": 1, "kept": [0], "dropped": [{"side": 1, "i_start": format!("{d3}.0.1.16"), "width": "4"}]}]));
     let kept = "gap 1: matching words were added on both sides — kept once, as the head has them;";
@@ -806,7 +806,7 @@ fn the_whole_walk_composes_prints_publishes_once_and_resolves_a_gap_as_the_agent
     let at = v["landed"]["position"].as_u64().expect("the write's position");
     assert_eq!(v["landed"]["head_moved"].as_str(), Some(member2_s.as_str()), "the newer version told: {}", v["landed"]);
     assert!(v["landed"]["record"].as_str().is_some());
-    assert_eq!(rig.image(&token, &fresh, 19), runs_of(&v), "the fresh draft holds M");
+    assert_eq!(rig.image(&token, &fresh, 19), ispans_of(&v), "the fresh draft holds M");
     let meta = rig.read(&token, &frames::doc_metadata(&fresh.to_string()));
     assert_eq!((meta["base"].as_str(), meta["base_copied"].as_str(), meta["source"].as_str()), (Some(head2_s.as_str()), Some("15"), Some(head2_s.as_str())), "staged from the head, the base re-recorded on it: {meta}");
     assert_eq!(meta["merge"], json!({"at": at, "head": head2_s, "head_copied": "15", "sides": [daughter2_s]}), "the merge recorded: {meta}");
@@ -837,7 +837,7 @@ fn the_whole_walk_composes_prints_publishes_once_and_resolves_a_gap_as_the_agent
     assert_ne!(resolved, fresh, "a draft of its own: {}", v["landed"]);
     assert_eq!(v["landed"]["fresh"], json!(true), "{}", v["landed"]);
     assert!(position() > before, "staged and landed");
-    assert_eq!(runs_of(&v), expected, "the fat big cat sat");
+    assert_eq!(ispans_of(&v), expected, "the fat big cat sat");
     assert_eq!(rig.image(&token, &resolved, 19), expected, "the new draft holds the resolved order");
     let defaults: Vec<(String, String)> = vec![(format!("{d2}.0.1.1"), "4".into()), (format!("{d2}.0.1.12"), "8".into()), (format!("{d2}.0.1.5"), "7".into())];
     assert_eq!(rig.image(&token, &fresh, 19), defaults, "the draft above keeps the default order");
@@ -886,7 +886,7 @@ fn every_choice_beside_a_spines_order_lands_at_the_gap_the_report_numbered() {
     let numbered: Vec<(Option<u64>, Option<&str>)> = v["gaps"].as_array().expect("gaps").iter().map(|g| (g["id"].as_u64(), g["kind"].as_str())).collect();
     assert_eq!(numbered, vec![(Some(1), Some("moves")), (Some(2), Some("order")), (Some(3), Some("collision"))], "{}", v["gaps"]);
     // The list: the daughter's order chosen at gap 1 and gap 2 omitted,
-    // published in the one run.
+    // published in the one ispan.
     let r = rig.merge(&["--doc", &d_s, "--alternative", &daughter_s, "--kind", &kind, "--resolve", "1=order:1", "--resolve", "2=omit", "--publish"]);
     let v = report(&r);
     let gap = &v["gaps"][1];
@@ -894,7 +894,7 @@ fn every_choice_beside_a_spines_order_lands_at_the_gap_the_report_numbered() {
     assert_eq!(v["ignored"], json!([]));
     assert!(!r.err.contains("not applied"), "{}", r.err);
     let abecd = vec![(format!("{d}.0.1.1"), "2".into()), (format!("{d}.0.1.5"), "1".into()), (format!("{d}.0.1.3"), "2".into())];
-    assert_eq!(runs_of(&v), abecd, "ABECD: the daughter's order, neither word");
+    assert_eq!(ispans_of(&v), abecd, "ABECD: the daughter's order, neither word");
     let member = addr(v["landed"]["member"].as_str().expect("the member"));
     assert_eq!(rig.image(&token, &member, 5), abecd, "the member holds ABECD");
     session.close().expect("close");
@@ -952,9 +952,9 @@ fn a_moved_head_is_refused_with_the_head_to_run_again_on_and_never_retried() {
     assert_eq!(v["record"]["retries"], json!(1), "the contention number, kept in the record");
     assert_eq!(v["landed"]["claims"].as_array().map(Vec::len), Some(1), "{}", v["landed"]);
     assert_eq!(rig.read(&token, &frames::in_claims(&daughter_s))["claims"][0]["new"].as_str(), Some(format!("{d}.4").as_str()), "the daughter superseded by the merge");
-    assert_eq!(runs_of(&v), vec![(format!("{d}.0.1.1"), "4".into()), (format!("{d}.0.1.16"), "4".into()), (format!("{d}.0.1.12"), "4".into()), (format!("{d}.0.1.5"), "3".into())], "the new big cat");
+    assert_eq!(ispans_of(&v), vec![(format!("{d}.0.1.1"), "4".into()), (format!("{d}.0.1.16"), "4".into()), (format!("{d}.0.1.12"), "4".into()), (format!("{d}.0.1.5"), "3".into())], "the new big cat");
     assert_eq!(v["gaps"], json!([]), "the head's two words between surviving anchors that stand together: no gap");
-    assert_eq!(rig.image(&token, &addr(&format!("{d}.4")), 15), runs_of(&v));
+    assert_eq!(rig.image(&token, &addr(&format!("{d}.4")), 15), ispans_of(&v));
     assert_eq!(rig.publishes_under(&token, &d), publishes + 1);
 
     // A MOVED HEAD UNDER A RESOLVED MERGE (§1.4 step 7): the head "big " and
@@ -1069,7 +1069,7 @@ fn a_draft_side_landed_as_a_daughter_names_the_daughter_to_merge_next() {
 /// either talk line, word `head_holds` in the library's `resume`, or say a
 /// version found as published fail it).
 #[test]
-fn a_stopped_landing_names_this_commands_way_on_and_the_run_that_takes_it_on_says_what_it_found() {
+fn a_stopped_landing_names_this_commands_way_on_and_the_ispan_that_takes_it_on_says_what_it_found() {
     let dir = tempfile::tempdir().unwrap();
     let rig = Rig::new(dir.path());
     let session = rig.session();
@@ -1242,13 +1242,13 @@ fn a_fork_of_a_published_version_is_merged_from_its_served_source() {
     let v = report(&r);
     assert_eq!(v["head"].as_str(), Some(head_s.as_str()), "the head off the feed walk");
     assert_eq!(v["base"].as_str(), Some(base.to_string().as_str()), "the fork's served source");
-    assert_eq!(runs_of(&v), vec![(format!("{d}.0.1.1"), "4".into()), (format!("{d}.0.1.12"), "4".into()), (format!("{d}.0.1.5"), "3".into())], "the big cat");
+    assert_eq!(ispans_of(&v), vec![(format!("{d}.0.1.1"), "4".into()), (format!("{d}.0.1.12"), "4".into()), (format!("{d}.0.1.5"), "3".into())], "the big cat");
     assert_eq!(v["sides"], json!([{"at": head_s, "role": "head"}, {"at": fork_s, "role": "fork", "arranged": deleted_at}]), "the fork with its state, the forker's delete");
     assert_eq!(v["gaps"], json!([]));
     assert!(v["landed"].is_null(), "{v}");
     assert_eq!(rig.board.health().unwrap().log_position(), before, "composing writes nothing");
     assert!(r.err.contains(&format!("merging the fork {fork} with {head}, the head of {d}")), "{}", r.err);
-    assert!(r.err.contains(&format!("composed over the base {base}: 3 runs from the head's 3 and the side's 1, 0 gaps")), "{}", r.err);
+    assert!(r.err.contains(&format!("composed over the base {base}: 3 ispans from the head's 3 and the side's 1, 0 gaps")), "{}", r.err);
 
     // PUBLISHED: the trunk's next member holds M; the record is found FROM
     // the fork by the kind.
@@ -1256,7 +1256,7 @@ fn a_fork_of_a_published_version_is_merged_from_its_served_source() {
     let v = report(&r);
     let member = v["landed"]["member"].as_str().expect("the member").to_string();
     assert_eq!(member, format!("{d}.3"), "the trunk's next member");
-    assert_eq!(rig.image(&token, &addr(&member), 11), runs_of(&v), "the member's image over its placed positions is M");
+    assert_eq!(rig.image(&token, &addr(&member), 11), ispans_of(&v), "the member's image over its placed positions is M");
     let link = v["landed"]["record"].as_str().expect("the record's link").to_string();
     assert_eq!(rig.read(&token, &frames::find_links_ftt(&kind, &fork_s))["addrs"], json!([link]), "the record is found FROM the fork");
     assert!(r.err.contains(&format!("published {member} at position")), "{}", r.err);
@@ -1276,7 +1276,7 @@ fn a_fork_of_a_published_version_is_merged_from_its_served_source() {
     let r = rig.merge(&["--doc", &d2.to_string(), "--fork", &bare_fork.to_string(), "--kind", &kind]);
     let v = report(&r);
     assert_eq!((v["base"].as_str(), v["head"].as_str()), (Some(d2.to_string().as_str()), Some(base2.to_string().as_str())), "the document itself, the head off the feed: {v}");
-    assert_eq!(runs_of(&v), rig.image(&token, &base2, 11), "the head's words, the fork adding none");
+    assert_eq!(ispans_of(&v), rig.image(&token, &base2, 11), "the head's words, the fork adding none");
     assert_eq!(v["gaps"], json!([]));
     assert!(r.err.contains(&format!("merging the fork {bare_fork} with {base2}, the head of {d2}")), "the entry line, the head off the feed: {}", r.err);
     assert!(r.err.contains(&format!("composed over the base {d2}: ")), "{}", r.err);
@@ -1331,7 +1331,7 @@ impl Edited {
         assert_eq!(e.first["landed"]["fresh"], json!(into.is_none()), "{}", e.first);
         assert!(e.first["landed"].get("replaced").is_none(), "a first landing replaces nothing: {}", e.first);
         e.l = e.first["landed"]["draft"].as_str().expect("L").to_string();
-        assert_eq!(rig.image(&token, &addr(&e.l), 11), runs_of(&e.first), "L holds the big cat");
+        assert_eq!(rig.image(&token, &addr(&e.l), 11), ispans_of(&e.first), "L holds the big cat");
         let at = rig.board.health().unwrap().log_position();
         Rig::acked(rig.board.op(Some(&rig.bare), &json!({"op": "insert", "doc": e.l, "at": {"subspace": "1", "ordinal": "1"}, "values": ["zz "], "as_of": at})));
         let typed = acked_at(&deleted).expect("the forker's last ack");
@@ -1390,7 +1390,7 @@ fn a_fork_edited_since_its_landing_lands_over_the_draft_naming_what_it_replaced(
 
     // `--new` again: landed over L, naming the person's insertion.
     let v = e.replaced(&e.merge(&rig, &["--new"]));
-    assert_eq!(rig.image(&token, &addr(&e.l), 15), runs_of(&v), "L holds the new M: the big cat now");
+    assert_eq!(rig.image(&token, &addr(&e.l), 15), ispans_of(&v), "L holds the new M: the big cat now");
     assert_ne!(v["record"]["sides"][1]["arranged"], e.first["record"]["sides"][1]["arranged"], "the fork's state moved: {v}");
 
     // `--undo L` puts the insertion back.
@@ -1464,7 +1464,7 @@ fn a_landing_into_a_draft_names_what_it_replaces_after_the_merge_landed_elsewher
     assert!(elsewhere["landed"].get("replaced").is_none(), "no landing stood in L2: {elsewhere}");
 
     let v = e.replaced(&e.merge(&rig, &["--into", &e.l]));
-    assert_eq!(rig.image(&token, &addr(&e.l), 15), runs_of(&v), "L holds the new M: the big cat now");
+    assert_eq!(rig.image(&token, &addr(&e.l), 15), ispans_of(&v), "L holds the new M: the big cat now");
     let undone = report(&rig.merge(&["--undo", &e.l, "--kind", &e.kind]));
     assert_eq!(undone["draft"].as_str(), Some(e.l.as_str()), "{undone}");
     assert_eq!(rig.image(&token, &addr(&e.l), 14), e.held, "L as it stood before the landing, \"zz \" and all");
@@ -1498,7 +1498,7 @@ fn a_landing_into_a_draft_names_what_it_replaces_after_a_landing_elsewhere_was_t
     assert_eq!(undone["draft"].as_str(), Some(l2.as_str()), "the premise: L2's landing taken back: {undone}");
 
     let v = e.replaced(&e.merge(&rig, &["--into", &e.l]));
-    assert_eq!(rig.image(&token, &addr(&e.l), 15), runs_of(&v), "L holds the new M: the big cat now");
+    assert_eq!(rig.image(&token, &addr(&e.l), 15), ispans_of(&v), "L holds the new M: the big cat now");
     report(&rig.merge(&["--undo", &e.l, "--kind", &e.kind]));
     assert_eq!(rig.image(&token, &addr(&e.l), 14), e.held, "L as it stood before the landing, \"zz \" and all");
     session.close().expect("close");
@@ -1528,7 +1528,7 @@ fn a_landing_into_a_draft_with_no_recorded_base_names_what_it_replaces() {
     report(&e.merge(&rig, &["--into", &a2]));
 
     let v = e.replaced(&e.merge(&rig, &["--into", &e.l]));
-    assert_eq!(rig.image(&token, &addr(&e.l), 15), runs_of(&v), "A holds the new M: the big cat now");
+    assert_eq!(rig.image(&token, &addr(&e.l), 15), ispans_of(&v), "A holds the new M: the big cat now");
     report(&rig.merge(&["--undo", &e.l, "--kind", &e.kind]));
     assert_eq!(rig.image(&token, &addr(&e.l), 14), e.held, "A as it stood before the landing, \"zz \" and all");
     session.close().expect("close");
@@ -1561,14 +1561,14 @@ fn a_landing_restored_in_a_draft_with_no_recorded_base_still_stands() {
     let restored = skep(&restore, &[], None);
     assert_eq!(restored.code, 0, "the restore: {restored:?}");
     let held = rig.image(&token, &addr(&e.l), 11);
-    assert_eq!(held, runs_of(&e.first), "the premise: A as the landing left it, the big cat");
+    assert_eq!(held, ispans_of(&e.first), "the premise: A as the landing left it, the big cat");
 
     let r = e.merge(&rig, &["--into", &e.l]);
     let v = report(&r);
     assert_eq!((v["landed"]["draft"].as_str(), v["landed"]["fresh"].clone()), (Some(e.l.as_str()), json!(false)), "landed in A: {v}");
     assert_eq!(v["landed"]["replaced"], json!([]), "the merge carries all A held: {v}");
     assert!(r.err.contains(&format!("this landing replaced nothing of {}", e.l)), "{}", r.err);
-    assert_eq!(rig.image(&token, &addr(&e.l), 15), runs_of(&v), "A holds the new M: the big cat now");
+    assert_eq!(rig.image(&token, &addr(&e.l), 15), ispans_of(&v), "A holds the new M: the big cat now");
     let undone = report(&rig.merge(&["--undo", &e.l, "--kind", &e.kind]));
     assert_eq!(undone["draft"].as_str(), Some(e.l.as_str()), "{undone}");
     assert_eq!(rig.image(&token, &addr(&e.l), 11), held, "A as restored");
@@ -1603,7 +1603,7 @@ fn a_withdrawal_of_a_draft_with_no_recorded_base_names_the_undo_that_takes_its_l
     let (d_s, f_s, daughter_s) = (d.to_string(), f.to_string(), daughter.to_string());
     let position = || rig.board.health().unwrap().log_position();
     let v = report(&rig.merge(&["--doc", &d_s, "--alternative", &daughter_s, "--kind", &kind_s, "--into", &f_s]));
-    assert_eq!(rig.image(&token, &f, 11), runs_of(&v), "the premise: F holds M");
+    assert_eq!(rig.image(&token, &f, 11), ispans_of(&v), "the premise: F holds M");
     let meta = rig.read(&token, &frames::doc_metadata(&f_s));
     assert!(meta["base"].is_null() && meta["merge"].is_null(), "the premise: no base, no marker: {meta}");
     let before = position();
@@ -1652,7 +1652,7 @@ fn an_undo_in_a_draft_with_no_recorded_base_names_the_landing_standing_again() {
     let (d_s, f_s, daughter_s) = (d.to_string(), f.to_string(), daughter.to_string());
     let land = || report(&rig.merge(&["--doc", &d_s, "--alternative", &daughter_s, "--kind", &kind_s, "--into", &f_s]));
     let v = land();
-    let m = runs_of(&v);
+    let m = ispans_of(&v);
     assert_eq!(rig.image(&token, &f, 11), m, "the premise: F holds M");
     let meta = rig.read(&token, &frames::doc_metadata(&f_s));
     assert!(meta["base"].is_null() && meta["merge"].is_null(), "the premise: no base, no marker: {meta}");
@@ -1715,10 +1715,10 @@ fn a_fork_its_owner_staged_is_merged_from_the_base_the_board_records() {
     // The forker's landing: `D.2`'s words by identity, in one change over
     // every position the staged fork holds, `D.2` its head and the base to
     // record.
-    let runs: Vec<Value> = rig.image(&token, &head, 15).iter().map(|(i, w)| frames::shot_run(&d_s, i, w.parse().unwrap())).collect();
+    let ispans: Vec<Value> = rig.image(&token, &head, 15).iter().map(|(i, w)| frames::shot_ispan(&d_s, i, w.parse().unwrap())).collect();
     let held: u64 = rig.read(&token, &frames::doc_metadata(&s_s))["own_count"].as_str().and_then(|count| count.parse().ok()).expect("the staged fork's count");
     let as_of = rig.board.health().unwrap().log_position();
-    Rig::acked(rig.board.op(Some(&forker), &frames::set_arrangement(&s_s, &[frames::placed(1, held, &runs)], as_of, Some((&head_s, 15)), Some((&head_s, 15)), None, None)));
+    Rig::acked(rig.board.op(Some(&forker), &frames::set_arrangement(&s_s, &[frames::placed(1, held, &ispans)], as_of, Some((&head_s, 15)), Some((&head_s, 15)), None, None)));
     let meta = rig.read(&token, &frames::doc_metadata(&s_s));
     assert_eq!(
         (meta["base"].as_str(), meta["source"].as_str()),
@@ -1731,7 +1731,7 @@ fn a_fork_its_owner_staged_is_merged_from_the_base_the_board_records() {
     let r = rig.merge(&["--doc", &d_s, "--fork", &s_s, "--kind", &kind]);
     let v = report(&r);
     assert_eq!((v["base"].as_str(), v["head"].as_str()), (Some(head_s.as_str()), Some(third.to_string().as_str())), "composed over D.2, where S now stands: {v}");
-    assert_eq!(runs_of(&v), rig.image(&token, &third, 11), "D.3's words: the head's removal of \"big \" stands");
+    assert_eq!(ispans_of(&v), rig.image(&token, &third, 11), "D.3's words: the head's removal of \"big \" stands");
     assert_eq!(rig.board.health().unwrap().log_position(), before, "composing writes nothing");
     session.close().expect("close");
 }
@@ -1783,7 +1783,7 @@ fn the_owners_own_draft_given_as_a_fork_is_refused_and_composes_as_a_draft() {
 /// base version `D.1`, "!!!" typed at its end; the command composes it with
 /// the head over the base the board records for the draft — nothing named,
 /// the talk naming the draft alone — and prints "the big cat sat!!!" with
-/// the draft's fresh run as its own family, nothing written. `--base` naming
+/// the draft's fresh ispan as its own family, nothing written. `--base` naming
 /// the recorded base is taken, and said in the talk; `--base` naming the
 /// head is refused by name, exit 1, nothing on stdout, nothing written.
 #[test]
@@ -1810,8 +1810,8 @@ fn a_draft_is_merged_over_the_base_the_board_records_and_a_disagreeing_base_is_r
     let v = report(&r);
     assert_eq!(v["head"].as_str(), Some(head_s.as_str()), "the head off the feed walk");
     assert_eq!(v["base"].as_str(), Some(base_s.as_str()), "the base the board records for the draft, never named");
-    assert_eq!(runs_of(&v), expected, "the big cat sat!!!");
-    assert_eq!((v["runs"][3]["family"].clone(), v["runs"][3]["side"].clone()), (json!("draft"), json!(1)), "the draft's fresh run, its own family");
+    assert_eq!(ispans_of(&v), expected, "the big cat sat!!!");
+    assert_eq!((v["ispans"][3]["family"].clone(), v["ispans"][3]["side"].clone()), (json!("draft"), json!(1)), "the draft's fresh ispan, its own family");
     assert_eq!(v["sides"][1]["role"], json!("draft"));
     assert_eq!(v["sides"][1]["at"]["draft"], json!(staged_s), "{}", v["sides"]);
     assert_eq!(v["sides"][1]["at"]["position"], json!(before), "the position the draft was read at, carried in the record's side (skep #453): {}", v["sides"]);
@@ -1821,13 +1821,13 @@ fn a_draft_is_merged_over_the_base_the_board_records_and_a_disagreeing_base_is_r
     assert_eq!(rig.board.health().unwrap().log_position(), before, "composing writes nothing");
     assert!(r.err.contains(&format!("merging the draft {staged} with {head}, the head of {d}, at {}", rig.origin)), "the entry line names the draft alone: {}", r.err);
     assert!(!r.err.contains("staged from"), "no base named, none claimed: {}", r.err);
-    assert!(r.err.contains(&format!("composed over the base {base}: 4 runs from the head's 3 and the side's 2, 0 gaps")), "{}", r.err);
+    assert!(r.err.contains(&format!("composed over the base {base}: 4 ispans from the head's 3 and the side's 2, 0 gaps")), "{}", r.err);
 
     // --BASE naming the recorded base is taken, and the talk says it.
     let r = rig.merge(&["--doc", &d_s, "--draft", &staged_s, "--base", &base_s, "--kind", &kind]);
     let v = report(&r);
     assert_eq!(v["base"].as_str(), Some(base_s.as_str()));
-    assert_eq!(runs_of(&v), expected);
+    assert_eq!(ispans_of(&v), expected);
     assert!(r.err.contains(&format!("merging the draft {staged} (staged from {base}) with {head}")), "{}", r.err);
 
     // --BASE naming the head is refused by name: exit 1, nothing on stdout,
@@ -2041,9 +2041,9 @@ fn a_window_part_a_record_names_is_refused_naming_its_pair_and_windowed_from_its
     let v = report(&r);
     let member = v["landed"]["member"].as_str().expect("the member").to_string();
     assert!(r.err.contains(&format!("windowed from {e1_s}: “quote” — the same words, now in this version too")), "{}", r.err);
-    let runs = rig.image(&token, &addr(&member), 16);
-    assert!(runs.iter().any(|(start, _)| start.starts_with(&format!("{e_s}.0.1."))), "the published words by reference: {runs:?}");
-    assert!(!runs.iter().any(|(start, _)| start.starts_with(&format!("{o_s}."))), "no placeholder over published words: {runs:?}");
+    let ispans = rig.image(&token, &addr(&member), 16);
+    assert!(ispans.iter().any(|(start, _)| start.starts_with(&format!("{e_s}.0.1."))), "the published words by reference: {ispans:?}");
+    assert!(!ispans.iter().any(|(start, _)| start.starts_with(&format!("{o_s}."))), "no placeholder over published words: {ispans:?}");
     session.close().expect("close");
 }
 
@@ -2077,8 +2077,8 @@ fn another_accounts_words_are_asked_naming_their_owner_and_a_published_origin_is
     let r = rig.merge(&["--doc", &d_s, "--fork", &fork_s, "--kind", &kind, "--publish", "--keep-private", &fork_s]);
     let v = report(&r);
     let member = v["landed"]["member"].as_str().expect("the member").to_string();
-    let runs = rig.image(&token, &addr(&member), 18);
-    assert!(runs.iter().any(|(start, _)| start.starts_with(&format!("{fork_s}.0.1."))), "the placeholder, knowingly: {runs:?}");
+    let ispans = rig.image(&token, &addr(&member), 18);
+    assert!(ispans.iter().any(|(start, _)| start.starts_with(&format!("{fork_s}.0.1."))), "the placeholder, knowingly: {ispans:?}");
     let _ = head;
 
     // A window onto a published document is not asked about.
@@ -2135,7 +2135,7 @@ fn the_two_take_backs_walk_on_the_real_daemon() {
     assert_eq!(c, vec![(format!("{d}.0.1.1"), "11".into()), (format!("{s}.0.1.1"), "3".into())], "C");
     let r = rig.merge(&["--doc", &d_s, "--draft", &s_s, "--into", &s_s, "--kind", &kind_s]);
     let v = report(&r);
-    let m = runs_of(&v);
+    let m = ispans_of(&v);
     let at = v["landed"]["position"].as_u64().expect("the landing's position");
     let link = v["landed"]["record"].as_str().expect("the record's link").to_string();
     assert_eq!(rig.image(&token, &s, 18), m, "the premise: S holds M");
@@ -2169,7 +2169,7 @@ fn the_two_take_backs_walk_on_the_real_daemon() {
     let c_t = rig.image(&token, &t, 14);
     let r = rig.merge(&["--doc", &d_s, "--draft", &t_s, "--into", &t_s, "--kind", &kind_s]);
     let v = report(&r);
-    let m_t = runs_of(&v);
+    let m_t = ispans_of(&v);
     let at_t = v["landed"]["position"].as_u64().expect("the landing's position");
     let link_t = v["landed"]["record"].as_str().expect("the record's link").to_string();
     let r = rig.merge(&["--withdraw", &t_s, "--kind", &kind_s]);
@@ -2379,7 +2379,7 @@ fn a_take_back_recorded_in_an_older_journal_leaves_the_key_open() {
     assert_eq!(v["landed"]["fresh"], json!(true), "{}", v["landed"]);
     let landed_in = v["landed"]["draft"].as_str().expect("the draft");
     assert_ne!(landed_in, f, "a draft of its own: {}", v["landed"]);
-    assert_eq!(rig.image(&token, &addr(landed_in), 11), runs_of(&v), "the fresh draft holds M");
+    assert_eq!(rig.image(&token, &addr(landed_in), 11), ispans_of(&v), "the fresh draft holds M");
     assert_eq!(rig.image(&token, &addr(&f), 15), f_words, "F as the undo put it");
     session.close().expect("close");
 }
@@ -2407,7 +2407,7 @@ fn a_landing_found_standing_for_another_accounts_prior_is_reported_with_nothing_
     let v = report(&rig.merge(&new));
     assert_eq!(v["landed"]["fresh"], json!(true), "the premise: the claimant staged F_A: {}", v["landed"]);
     let owners = v["landed"]["draft"].as_str().expect("F_A").to_string();
-    // The forker's first run: the claimant's record the prior, its own
+    // The forker's first ispan: the claimant's record the prior, its own
     // landing staged.
     let forker_store = dir.path().join("forker-store");
     let key = rig.keyed_forker(&forker_store);
@@ -2449,7 +2449,7 @@ fn a_landing_found_standing_for_another_accounts_prior_is_reported_with_nothing_
 /// `--publish` naming no journal lands the next version with its record,
 /// and naming `X` again answers that landing, nothing written.
 #[test]
-fn a_strangers_document_is_refused_with_what_the_run_did_and_as_the_journal_before_any_write() {
+fn a_strangers_document_is_refused_with_what_the_ispan_did_and_as_the_journal_before_any_write() {
     let dir = tempfile::tempdir().unwrap();
     let rig = Rig::new(dir.path());
     let session = rig.session();
@@ -2605,8 +2605,8 @@ fn a_removal_inside_a_line_beside_an_addition_after_its_break_asks_naming_the_re
     assert_eq!(gap["default"].as_str(), Some(format!("after:{}", at(8)).as_str()), "{gap}");
     assert_eq!(gap["removed"], removed, "the removal named: {gap}");
     assert_eq!(v["record"]["gaps"][0]["removed"], removed, "the record names it: {}", v["record"]);
-    let words = gap["runs"][0]["i_start"].as_str().expect("the daughter's words").to_string();
-    assert_eq!(runs_of(&v), vec![(at(1), "4".into()), (at(7), "2".into()), (words, "4".into()), (at(9), "4".into())], "the t, then big sat");
+    let words = gap["ispans"][0]["i_start"].as_str().expect("the daughter's words").to_string();
+    assert_eq!(ispans_of(&v), vec![(at(1), "4".into()), (at(7), "2".into()), (words, "4".into()), (at(9), "4".into())], "the t, then big sat");
     assert_eq!(position(), before, "composing writes nothing");
     let named = format!(
         "1 place needs a choice: gap 1 (line) after {}, beside the words side 0 removed between {} and {}, default after:{} — the removal stands whatever is chosen",
@@ -2638,7 +2638,7 @@ fn a_removal_inside_a_line_beside_an_addition_after_its_break_asks_naming_the_re
     let member = addr(v["landed"]["member"].as_str().expect("the member"));
     assert_eq!(member.to_string(), format!("{d}.3"), "the trunk's next member");
     let expected = vec![(at(1), "4".into()), (at(7), "6".into())];
-    assert_eq!(runs_of(&v), expected, "the t, then sat");
+    assert_eq!(ispans_of(&v), expected, "the t, then sat");
     assert_eq!(rig.image(&token, &member, 10), expected, "the member holds the removal and not the words");
     let gap = &v["gaps"][0];
     assert_eq!((gap["placed"].as_str(), gap["resolved_by"].as_str(), &gap["removed"]), (Some("omitted"), Some("agent"), &removed), "{gap}");

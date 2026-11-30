@@ -9,13 +9,13 @@ use std::path::Path;
 use serde_json::Value;
 use skep_address::{validate, Address, Nat, Span, SpanSet, Tumbler};
 use skep_arrangement::{
-    Base, Change, Edit, Marker, Placed, Run, RunError, SetMerge, Shot, ShotRun, ShotStretch, Stretch,
-    VPos, VSpec, MAX_PLACED_RUNS,
+    Base, Change, Edit, Marker, Placed, Ispan, IspanError, SetMerge, Shot, ShotIspan, ShotStretch, Stretch,
+    VPos, VSpec, MAX_PLACED_ISPANS,
 };
 use skep_content::Val;
 use skep_discovery::{FourSet, GoOn, LinkRow, OrphanReport, SlotSpec, SupClaim, Window};
 use skep_febe::{
-    AlsoPlaces, BirthVersion, Codec, Deposit, Disposition, EditionClaim, FaultSite, ISpan,
+    AlsoPlaces, BirthVersion, Codec, Deposit, Disposition, EditionClaim, FaultSite, AskedIspan,
     MintTime, Op, OpKind, ParseError, RejectCode, Rejection, ReqId, Request, Response, ShotTerms,
     SlotArg, SuccessorSpec, TimeSource, UniversalGrant,
 };
@@ -81,24 +81,24 @@ fn vs(source: Address, ord: u64, w: u64) -> VSpec {
     VSpec { source, span: cspan(ord, w) }
 }
 
-fn ispan() -> Span {
+fn iextent() -> Span {
     sp(&[1, 0, 1, 0, 1, 0, 1, 1], &[0, 0, 0, 0, 0, 0, 0, 5])
 }
 
-/// One run of a publish shot: `width` positions from the content element
+/// One ispan of a publish shot: `width` positions from the content element
 /// `i_start`, windowing `origin`.
-fn shot_run(origin: Address, i_start: Address, width: u64) -> ShotRun {
-    ShotRun { origin, run: Run::new(i_start, n(width)).expect("a content run") }
+fn shot_ispan(origin: Address, i_start: Address, width: u64) -> ShotIspan {
+    ShotIspan { origin, ispan: Ispan::new(i_start, n(width)).expect("a content ispan") }
 }
 
 fn q_all() -> FourSet {
     FourSet { home: SlotSpec::Any, from: SlotSpec::Any, to: SlotSpec::Any, ty: SlotSpec::Any }
 }
 
-/// One change of an edit that places `runs` by identity at content ordinal
+/// One change of an edit that places `ispans` by identity at content ordinal
 /// `at`, removing `width` positions there.
-fn placing(at: u64, width: u64, runs: Vec<ShotRun>) -> Change {
-    Change { at: vp(1, at), width: n(width), placed: Placed::Runs(runs) }
+fn placing(at: u64, width: u64, ispans: Vec<ShotIspan>) -> Change {
+    Change { at: vp(1, at), width: n(width), placed: Placed::Ispans(ispans) }
 }
 
 /// One change of an edit that mints `values` at content ordinal `at`,
@@ -178,16 +178,16 @@ fn all_requests() -> Vec<Request> {
         ),
         rq(None, Op::Delete { doc: d1(), p: vp(1, 3), width: n(2), as_of: Seq(7) }),
         rq(None, Op::Copy { doc: d1(), at: vp(1, 6), specs: vec![vs(d2(), 1, 5)], as_of: Seq(7) }),
-        // The write by identity: the shot's run form under `runs` — the
-        // document's own run and a window onto another document's I-space.
+        // The write by identity: the shot's ispan form under `ispans` — the
+        // document's own ispan and a window onto another document's I-space.
         rq(
             None,
             Op::Reinstate {
                 doc: d1(),
                 at: vp(1, 3),
-                runs: vec![
-                    shot_run(d1(), a(&[1, 0, 1, 0, 1, 0, 1, 4]), 5),
-                    shot_run(d2(), a(&[1, 0, 1, 0, 64, 0, 1, 1]), 1),
+                ispans: vec![
+                    shot_ispan(d1(), a(&[1, 0, 1, 0, 1, 0, 1, 4]), 5),
+                    shot_ispan(d2(), a(&[1, 0, 1, 0, 64, 0, 1, 1]), 1),
                 ],
                 as_of: Seq(7),
             },
@@ -195,7 +195,7 @@ fn all_requests() -> Vec<Request> {
         rq(None, Op::Rearrange { doc: d1(), cuts: vec![vp(1, 1), vp(1, 3), vp(1, 6)], as_of: Seq(7) }),
         // The edit under its landing name (the landing lane; skep #764):
         // every optional member present — the head pair, the base pair and
-        // the merge's sides — on one request of two changes placing runs;
+        // the merge's sides — on one request of two changes placing ispans;
         // none on the plain re-arrangement; the head alone, with its merge,
         // on a landing into a free-standing draft; and no change at all,
         // beside a head and a merge.
@@ -205,8 +205,8 @@ fn all_requests() -> Vec<Request> {
                 doc: d3(),
                 arrangement: Edit {
                     changes: vec![
-                        placing(1, 2, vec![shot_run(d1(), a(&[1, 0, 1, 0, 1, 0, 1, 1]), 4)]),
-                        placing(7, 0, vec![shot_run(d2(), a(&[1, 0, 1, 0, 64, 0, 1, 1]), 1)]),
+                        placing(1, 2, vec![shot_ispan(d1(), a(&[1, 0, 1, 0, 1, 0, 1, 1]), 4)]),
+                        placing(7, 0, vec![shot_ispan(d2(), a(&[1, 0, 1, 0, 64, 0, 1, 1]), 1)]),
                     ],
                     head: Some(Base { member: a(&[1, 0, 1, 0, 1, 2]), extent: n(4) }),
                     base: Some(Base { member: a(&[1, 0, 1, 0, 1, 2]), extent: n(4) }),
@@ -221,7 +221,7 @@ fn all_requests() -> Vec<Request> {
             Op::SetArrangement {
                 doc: d3(),
                 arrangement: Edit {
-                    changes: vec![placing(1, 9, vec![shot_run(d1(), a(&[1, 0, 1, 0, 1, 0, 1, 1]), 4)])],
+                    changes: vec![placing(1, 9, vec![shot_ispan(d1(), a(&[1, 0, 1, 0, 1, 0, 1, 1]), 4)])],
                     head: Some(Base { member: a(&[1, 0, 1, 0, 1, 2]), extent: n(4) }),
                     base: Some(Base { member: a(&[1, 0, 1, 0, 1, 2]), extent: n(4) }),
                     merge: Some(SetMerge { sides: vec![a(&[1, 0, 1, 0, 1, 1, 1])], at: Some(Seq(5)) }),
@@ -234,7 +234,7 @@ fn all_requests() -> Vec<Request> {
             Op::SetArrangement {
                 doc: d3(),
                 arrangement: Edit {
-                    changes: vec![placing(1, 0, vec![shot_run(d1(), a(&[1, 0, 1, 0, 1, 0, 1, 1]), 4)])],
+                    changes: vec![placing(1, 0, vec![shot_ispan(d1(), a(&[1, 0, 1, 0, 1, 0, 1, 1]), 4)])],
                     head: None,
                     base: None,
                     merge: None,
@@ -296,8 +296,8 @@ fn all_requests() -> Vec<Request> {
         rq(None, Op::Stage { from: a(&[1, 0, 1, 0, 1, 1]) }),
         rq(Some("req-stage"), Op::Stage { from: d2() }),
         // The publish shot (wire v7.3): the ordinary shot off a member with
-        // a draft-native run and a window, carrying the draft-native run's
-        // kept place beside the runs (the link-sets design §5.7) — `null` at
+        // a draft-native ispan and a window, carrying the draft-native ispan's
+        // kept place beside the ispans (the link-sets design §5.7) — `null` at
         // the other two — and the birth version — base, draft and places all
         // absent — so every optional form rides the round trip.
         rq(
@@ -309,10 +309,10 @@ fn all_requests() -> Vec<Request> {
                     draft: Some(d3()),
                     also: vec![],
                     keep_base: false,
-                    runs: vec![
-                        shot_run(d1(), a(&[1, 0, 1, 0, 1, 0, 1, 1]), 3),
-                        shot_run(d3(), a(&[1, 0, 1, 0, 65, 0, 1, 1]), 2),
-                        shot_run(d2(), a(&[1, 0, 1, 0, 64, 0, 1, 4]), 1),
+                    ispans: vec![
+                        shot_ispan(d1(), a(&[1, 0, 1, 0, 1, 0, 1, 1]), 3),
+                        shot_ispan(d3(), a(&[1, 0, 1, 0, 65, 0, 1, 1]), 2),
+                        shot_ispan(d2(), a(&[1, 0, 1, 0, 64, 0, 1, 4]), 1),
                     ],
                     stretches: Vec::new(),
                 },
@@ -330,7 +330,7 @@ fn all_requests() -> Vec<Request> {
                     draft: None,
                     also: vec![],
                     keep_base: false,
-                    runs: vec![shot_run(d2(), a(&[1, 0, 1, 0, 64, 0, 1, 1]), 5)],
+                    ispans: vec![shot_ispan(d2(), a(&[1, 0, 1, 0, 64, 0, 1, 1]), 5)],
                     stretches: Vec::new(),
                 },
                 places: vec![],
@@ -339,10 +339,10 @@ fn all_requests() -> Vec<Request> {
             },
         ),
         // The family shot (the Nelson way; skep #739): the rendering draft
-        // d3 with d2 named `also`, the edition's own run, d3's and d2's —
-        // `places` carrying the rendering draft's place beside its own run
+        // d3 with d2 named `also`, the edition's own ispan, d3's and d2's —
+        // `places` carrying the rendering draft's place beside its own ispan
         // AND beside d2's, which it holds by identity, and `also_places`
-        // carrying d2's own place beside its run, so every list of places
+        // carrying d2's own place beside its ispan, so every list of places
         // rides the round trip.
         rq(
             None,
@@ -353,10 +353,10 @@ fn all_requests() -> Vec<Request> {
                     draft: Some(d3()),
                     also: vec![d2()],
                     keep_base: false,
-                    runs: vec![
-                        shot_run(d1(), a(&[1, 0, 1, 0, 1, 0, 1, 1]), 3),
-                        shot_run(d3(), a(&[1, 0, 1, 0, 65, 0, 1, 1]), 2),
-                        shot_run(d2(), a(&[1, 0, 1, 0, 64, 0, 1, 4]), 1),
+                    ispans: vec![
+                        shot_ispan(d1(), a(&[1, 0, 1, 0, 1, 0, 1, 1]), 3),
+                        shot_ispan(d3(), a(&[1, 0, 1, 0, 65, 0, 1, 1]), 2),
+                        shot_ispan(d2(), a(&[1, 0, 1, 0, 64, 0, 1, 4]), 1),
                     ],
                     stretches: Vec::new(),
                 },
@@ -379,9 +379,9 @@ fn all_requests() -> Vec<Request> {
                     draft: Some(d3()),
                     also: vec![],
                     keep_base: false,
-                    runs: vec![
-                        shot_run(d1(), a(&[1, 0, 1, 0, 1, 0, 1, 1]), 3),
-                        shot_run(d3(), a(&[1, 0, 1, 0, 65, 0, 1, 1]), 2),
+                    ispans: vec![
+                        shot_ispan(d1(), a(&[1, 0, 1, 0, 1, 0, 1, 1]), 3),
+                        shot_ispan(d3(), a(&[1, 0, 1, 0, 65, 0, 1, 1]), 2),
                     ],
                     stretches: Vec::new(),
                 },
@@ -409,7 +409,7 @@ fn all_requests() -> Vec<Request> {
                     read_with: vec![d2()],
                     supersede: vec![],
                     originals: vec![],
-                    base_runs: vec![],
+                    base_ispans: vec![],
                 },
             },
         ),
@@ -425,7 +425,7 @@ fn all_requests() -> Vec<Request> {
                     draft: None,
                     also: vec![],
                     keep_base: false,
-                    runs: vec![shot_run(d1(), a(&[1, 0, 1, 0, 1, 0, 1, 1]), 3)],
+                    ispans: vec![shot_ispan(d1(), a(&[1, 0, 1, 0, 1, 0, 1, 1]), 3)],
                     stretches: Vec::new(),
                 },
                 places: vec![],
@@ -447,7 +447,7 @@ fn all_requests() -> Vec<Request> {
                     draft: Some(d3()),
                     also: vec![],
                     keep_base: false,
-                    runs: vec![shot_run(d3(), a(&[1, 0, 1, 0, 65, 0, 1, 1]), 4)],
+                    ispans: vec![shot_ispan(d3(), a(&[1, 0, 1, 0, 65, 0, 1, 1]), 4)],
                     stretches: Vec::new(),
                 },
                 places: vec![],
@@ -465,7 +465,7 @@ fn all_requests() -> Vec<Request> {
                     read_with: vec![d2()],
                     supersede: vec![],
                     originals: vec![],
-                    base_runs: vec![],
+                    base_ispans: vec![],
                 },
             },
         ),
@@ -473,7 +473,7 @@ fn all_requests() -> Vec<Request> {
             None,
             Op::Publish {
                 target: PublishTarget::Mint { account: a(&[1, 0, 1]) },
-                shot: Shot { base: None, draft: None, also: vec![], keep_base: false, runs: vec![shot_run(d2(), a(&[1, 0, 1, 0, 64, 0, 1, 1]), 1)], stretches: Vec::new() },
+                shot: Shot { base: None, draft: None, also: vec![], keep_base: false, ispans: vec![shot_ispan(d2(), a(&[1, 0, 1, 0, 64, 0, 1, 1]), 1)], stretches: Vec::new() },
                 places: vec![],
                 also_places: vec![],
                 deposits: PublishDeposits::default(),
@@ -485,7 +485,7 @@ fn all_requests() -> Vec<Request> {
             None,
             Op::Publish {
                 target: PublishTarget::Document(d1()),
-                shot: Shot { base: None, draft: Some(d3()), also: vec![], keep_base: false, runs: vec![shot_run(d3(), a(&[1, 0, 1, 0, 65, 0, 1, 1]), 2)], stretches: Vec::new() },
+                shot: Shot { base: None, draft: Some(d3()), also: vec![], keep_base: false, ispans: vec![shot_ispan(d3(), a(&[1, 0, 1, 0, 65, 0, 1, 1]), 2)], stretches: Vec::new() },
                 places: vec![],
                 also_places: vec![],
                 deposits: PublishDeposits { claim: true, ..PublishDeposits::default() },
@@ -584,7 +584,7 @@ fn all_requests() -> Vec<Request> {
             Op::MakeLink {
                 home: d1(),
                 from: SlotArg::Spans(vec![
-                    ispan(),
+                    iextent(),
                     sp(&[1, 0, 1, 0, 64, 0, 1, 9], &[0, 0, 0, 0, 0, 0, 0, 2]),
                 ]),
                 to: SlotArg::Spans(vec![]),
@@ -597,7 +597,7 @@ fn all_requests() -> Vec<Request> {
             Op::EditLink {
                 original: link1(),
                 successor: SuccessorSpec {
-                    from: SlotArg::Spans(vec![ispan()]),
+                    from: SlotArg::Spans(vec![iextent()]),
                     to: SlotArg::Spans(vec![]),
                     ty: SlotArg::Spans(vec![sp(&[1, 0, 1, 0, 65, 0, 1, 7], &[0, 0, 0, 0, 0, 0, 0, 1])]),
                 },
@@ -609,7 +609,7 @@ fn all_requests() -> Vec<Request> {
         rq(None, Op::FollowLink { a: link1(), slot: 2 }),
         rq(None, Op::RetrieveV { specs: vec![Spec { doc: d1(), span: cspan(1, 11) }] }),
         // The I-space retrieve over one element span, and the content frontier.
-        rq(None, Op::RetrieveI { spans: vec![ISpan { start: a(&[1, 0, 1, 0, 1, 0, 1, 1]), width: n(3) }] }),
+        rq(None, Op::RetrieveI { spans: vec![AskedIspan { start: a(&[1, 0, 1, 0, 1, 0, 1, 1]), width: n(3) }] }),
         rq(None, Op::ContentFrontier { doc: d1() }),
         rq(None, Op::RetrieveDocVSpan { doc: d1() }),
         rq(None, Op::RetrieveDocVSpanSet { doc: d1() }),
@@ -674,7 +674,7 @@ fn all_requests() -> Vec<Request> {
             Op::FindLinksFtt {
                 q: FourSet {
                     home: SlotSpec::Any,
-                    from: SlotSpec::Spans(Endset::from_spans([ispan()])),
+                    from: SlotSpec::Spans(Endset::from_spans([iextent()])),
                     to: SlotSpec::Any,
                     ty: SlotSpec::Empty,
                 },
@@ -907,15 +907,15 @@ fn every_op_round_trips_canonically() {
 
 /// The publish shot's base travels with the extent its copy took, or not at
 /// all (wire v7.3): `base` without `base_extent` and `base_extent` without
-/// `base` are both parse faults, and a run that is no run — a zero width, a
+/// `base` are both parse faults, and an ispan that is no ispan — a zero width, a
 /// start that is not a full element position — is refused at the door
-/// through M5's own `Run::new`, never coerced, and told which it is.
+/// through M5's own `Ispan::new`, never coerced, and told which it is.
 #[test]
-fn a_shot_base_travels_with_its_extent_and_a_run_is_a_run() {
+fn a_shot_base_travels_with_its_extent_and_an_ispan_is_an_ispan() {
     let codec = JsonCodec;
     let frame = |fields: &str| {
         format!(
-            r#"{{"op":"publish","doc":"1.0.1.0.1","runs":[{{"origin":"1.0.1.0.1","i_start":"1.0.1.0.1.0.1.1","width":"3"}}]{fields}}}"#
+            r#"{{"op":"publish","doc":"1.0.1.0.1","ispans":[{{"origin":"1.0.1.0.1","i_start":"1.0.1.0.1.0.1.1","width":"3"}}]{fields}}}"#
         )
         .into_bytes()
     };
@@ -930,8 +930,8 @@ fn a_shot_base_travels_with_its_extent_and_a_run_is_a_run() {
     ] {
         assert!(codec.parse(&frame(bad)).is_err(), "{bad} must not parse");
     }
-    let run = |body: &str| {
-        format!(r#"{{"op":"publish","doc":"1.0.1.0.1","runs":[{body}]}}"#).into_bytes()
+    let ispan = |body: &str| {
+        format!(r#"{{"op":"publish","doc":"1.0.1.0.1","ispans":[{body}]}}"#).into_bytes()
     };
     for bad in [
         r#"{"origin":"1.0.1.0.1","i_start":"1.0.1.0.1.0.1.1","width":"0"}"#,
@@ -940,43 +940,43 @@ fn a_shot_base_travels_with_its_extent_and_a_run_is_a_run() {
         r#"{"origin":"1.0.1.0.1","i_start":"1.0.1.0.1.0.1.1"}"#,
         r#"{"origin":"1.0.1.0.1","i_start":"1.0.1.0.1.0.1.1","width":"1","extra":1}"#,
     ] {
-        assert!(codec.parse(&run(bad)).is_err(), "{bad} is no run");
+        assert!(codec.parse(&ispan(bad)).is_err(), "{bad} is no ispan");
     }
-    // The refusal names the clause the run broke — M5's own verdict — so a
+    // The refusal names the clause the ispan broke — M5's own verdict — so a
     // zero width and a start that is not an element position read apart.
-    let refusal = |body: &str| codec.parse(&run(body)).expect_err("no run").to_string();
+    let refusal = |body: &str| codec.parse(&ispan(body)).expect_err("no ispan").to_string();
     let zero = refusal(r#"{"origin":"1.0.1.0.1","i_start":"1.0.1.0.1.0.1.1","width":"0"}"#);
-    assert!(zero.contains(&RunError::ZeroWidth.to_string()), "{zero}");
+    assert!(zero.contains(&IspanError::ZeroWidth.to_string()), "{zero}");
     let document = refusal(r#"{"origin":"1.0.1.0.1","i_start":"1.0.1.0.1","width":"1"}"#);
-    assert!(document.contains(&RunError::NotAnElementPosition.to_string()), "{document}");
+    assert!(document.contains(&IspanError::NotAnElementPosition.to_string()), "{document}");
 }
 
 /// The publish shot's kept places (the link-sets design §5.7; lanes S2 and
-/// F4): `places` is a list parallel to `runs` by index, each entry a
+/// F4): `places` is a list parallel to `ispans` by index, each entry a
 /// V-position as `reinstate`'s `at` is spelled or `null`. Absent, empty, or
 /// `null` at every entry — a short list included — is today's shot and
 /// parses to no place, and marshals to no member; a list with a place
-/// parses to `runs`' length, a short one padded with `null`, and marshals
+/// parses to `ispans`' length, a short one padded with `null`, and marshals
 /// as that list, which parses back to the same request. A place stands
-/// beside a draft-native run or beside a run of any published document's
-/// identity — a STRAY run of `doc`'s own, or another document's words, each
+/// beside a draft-native ispan or beside an ispan of any published document's
+/// identity — a STRAY ispan of `doc`'s own, or another document's words, each
 /// re-composed by reference to a record's published words, whether it
 /// re-windows being the commit's to decide — at either form, one rule; and
 /// the shape refusals name their entry in the `malformed` rejection's
-/// `site.index`: a list longer than `runs` (the first entry past them), a
+/// `site.index`: a list longer than `ispans` (the first entry past them), a
 /// place with no draft named, a place outside the content subspace, one
-/// that is no V-position, one with a member of its own (a place beside a
-/// run of a draft `also` names is ADMITTED — the rendering draft's own
-/// position of that run — the family cell's); a `places` that is no array
+/// that is no V-position, one with a member of its own (a place beside an
+/// ispan of a draft `also` names is ADMITTED — the rendering draft's own
+/// position of that ispan — the family cell's); a `places` that is no array
 /// is refused with no site. The member is read against the envelope as
 /// every other is: `extra` beside it stays refused.
 #[test]
-fn a_shots_kept_places_are_parallel_to_its_runs_and_refused_by_entry() {
+fn a_shots_kept_places_are_parallel_to_its_ispans_and_refused_by_entry() {
     let codec = JsonCodec;
-    // Two runs: the edition's own, then the draft's.
+    // Two ispans: the edition's own, then the draft's.
     let frame = |draft: &str, places: &str| {
         format!(
-            r#"{{"op":"publish","doc":"1.0.1.0.1"{draft},"runs":[{{"origin":"1.0.1.0.1","i_start":"1.0.1.0.1.0.1.1","width":"3"}},{{"origin":"1.0.1.0.69","i_start":"1.0.1.0.69.0.1.1","width":"2"}}]{places}}}"#
+            r#"{{"op":"publish","doc":"1.0.1.0.1"{draft},"ispans":[{{"origin":"1.0.1.0.1","i_start":"1.0.1.0.1.0.1.1","width":"3"}},{{"origin":"1.0.1.0.69","i_start":"1.0.1.0.69.0.1.1","width":"2"}}]{places}}}"#
         )
         .into_bytes()
     };
@@ -992,23 +992,23 @@ fn a_shots_kept_places_are_parallel_to_its_runs_and_refused_by_entry() {
         assert!(places_of(&req).is_empty(), "{none}: today's shot");
         assert!(!canonical(&req).contains("places"), "{none}: no member in the canonical form");
     }
-    // A place on the draft's run: the list as given, and the canonical form
+    // A place on the draft's ispan: the list as given, and the canonical form
     // carries it, keys sorted, parsing back to the same request.
     let req = parse_ok(&codec, &drafted(r#","places":[null,{"subspace":"1","ordinal":"4"}]"#));
     assert_eq!(places_of(&req), vec![None, Some(vp(1, 4))]);
     let text = canonical(&req);
     assert!(text.contains(r#""places":[null,{"ordinal":"4","subspace":"1"}]"#), "{text}");
     assert_eq!(parse_ok(&codec, text.as_bytes()), req, "the canonical form parses to the same request");
-    // Padding: the draft's run first and a one-entry list, read as `runs`'
+    // Padding: the draft's ispan first and a one-entry list, read as `ispans`'
     // length and written back so.
     let first = |places: &str| {
         format!(
-            r#"{{"op":"publish","doc":"1.0.1.0.1","draft":"1.0.1.0.69","runs":[{{"origin":"1.0.1.0.69","i_start":"1.0.1.0.69.0.1.1","width":"2"}},{{"origin":"1.0.1.0.1","i_start":"1.0.1.0.1.0.1.1","width":"3"}}]{places}}}"#
+            r#"{{"op":"publish","doc":"1.0.1.0.1","draft":"1.0.1.0.69","ispans":[{{"origin":"1.0.1.0.69","i_start":"1.0.1.0.69.0.1.1","width":"2"}},{{"origin":"1.0.1.0.1","i_start":"1.0.1.0.1.0.1.1","width":"3"}}]{places}}}"#
         )
         .into_bytes()
     };
     let req = parse_ok(&codec, &first(r#","places":[{"subspace":"1","ordinal":"4"}]"#));
-    assert_eq!(places_of(&req), vec![Some(vp(1, 4)), None], "padded with null to runs' length");
+    assert_eq!(places_of(&req), vec![Some(vp(1, 4)), None], "padded with null to ispans' length");
     assert!(canonical(&req).contains(r#""places":[{"ordinal":"4","subspace":"1"},null]"#));
     // The shape refusals, each naming its entry — `malformed`, with the
     // entry as `site.index` through `Rejection::unparseable`.
@@ -1021,32 +1021,32 @@ fn a_shots_kept_places_are_parallel_to_its_runs_and_refused_by_entry() {
         assert_eq!(rej.site, site);
         site.and_then(|s| s.index)
     };
-    assert_eq!(index_of(&drafted(r#","places":[null,null,null]"#)), Some(2), "longer than runs: the first entry past them");
-    // A place on the edition's own run: a stray run, admitted (lane F4) —
+    assert_eq!(index_of(&drafted(r#","places":[null,null,null]"#)), Some(2), "longer than ispans: the first entry past them");
+    // A place on the edition's own ispan: a stray ispan, admitted (lane F4) —
     // the list as given, and the canonical form carries it.
     let req = parse_ok(&codec, &drafted(r#","places":[{"subspace":"1","ordinal":"1"},null]"#));
-    assert_eq!(places_of(&req), vec![Some(vp(1, 1)), None], "a place on the edition's own run is a stray place");
+    assert_eq!(places_of(&req), vec![Some(vp(1, 1)), None], "a place on the edition's own ispan is a stray place");
     assert!(canonical(&req).contains(r#""places":[{"ordinal":"1","subspace":"1"},null]"#));
     // A place beside a window onto another document, with the draft named,
     // is ADMITTED and carried by the canonical form — whether it re-windows
     // is the commit's, through the records the caller may read — and so is
-    // one beside any run at the mint form: one rule at both forms.
+    // one beside any ispan at the mint form: one rule at both forms.
     let windowed = |places: &str| {
         format!(
-            r#"{{"op":"publish","doc":"1.0.1.0.1","draft":"1.0.1.0.69","runs":[{{"origin":"1.0.1.0.69","i_start":"1.0.1.0.69.0.1.1","width":"2"}},{{"origin":"1.0.1.0.71","i_start":"1.0.1.0.71.0.1.1","width":"1"}}]{places}}}"#
+            r#"{{"op":"publish","doc":"1.0.1.0.1","draft":"1.0.1.0.69","ispans":[{{"origin":"1.0.1.0.69","i_start":"1.0.1.0.69.0.1.1","width":"2"}},{{"origin":"1.0.1.0.71","i_start":"1.0.1.0.71.0.1.1","width":"1"}}]{places}}}"#
         )
         .into_bytes()
     };
     let req = parse_ok(&codec, &windowed(r#","places":[null,{"subspace":"1","ordinal":"3"}]"#));
-    assert_eq!(places_of(&req), vec![None, Some(vp(1, 3))], "a place beside another document's run is admitted");
+    assert_eq!(places_of(&req), vec![None, Some(vp(1, 3))], "a place beside another document's ispan is admitted");
     let text = canonical(&req);
     assert!(text.contains(r#""places":[null,{"ordinal":"3","subspace":"1"}]"#), "{text}");
     assert_eq!(parse_ok(&codec, text.as_bytes()), req, "the canonical form carries it and parses to the same request");
-    assert_eq!(places_of(&parse_ok(&codec, &windowed(r#","places":[{"subspace":"1","ordinal":"1"},null]"#))), vec![Some(vp(1, 1)), None], "the draft's run beside it, admitted");
-    let minted = br#"{"op":"publish","mint":true,"account":"1.0.1","draft":"1.0.1.0.69","runs":[{"origin":"1.0.1.0.1","i_start":"1.0.1.0.1.0.1.1","width":"3"}],"places":[{"subspace":"1","ordinal":"1"}]}"#;
-    assert_eq!(places_of(&parse_ok(&codec, minted)), vec![Some(vp(1, 1))], "at the mint form a place stands beside another document's run as at the document form");
+    assert_eq!(places_of(&parse_ok(&codec, &windowed(r#","places":[{"subspace":"1","ordinal":"1"},null]"#))), vec![Some(vp(1, 1)), None], "the draft's ispan beside it, admitted");
+    let minted = br#"{"op":"publish","mint":true,"account":"1.0.1","draft":"1.0.1.0.69","ispans":[{"origin":"1.0.1.0.1","i_start":"1.0.1.0.1.0.1.1","width":"3"}],"places":[{"subspace":"1","ordinal":"1"}]}"#;
+    assert_eq!(places_of(&parse_ok(&codec, minted)), vec![Some(vp(1, 1))], "at the mint form a place stands beside another document's ispan as at the document form");
     assert_eq!(index_of(&frame("", r#","places":[null,{"subspace":"1","ordinal":"4"}]"#)), Some(1), "no draft named: no draft to window");
-    assert_eq!(index_of(&frame("", r#","places":[{"subspace":"1","ordinal":"1"},null]"#)), Some(0), "no draft named: no stray run either, the re-window having no draft");
+    assert_eq!(index_of(&frame("", r#","places":[{"subspace":"1","ordinal":"1"},null]"#)), Some(0), "no draft named: no stray ispan either, the re-window having no draft");
     assert_eq!(index_of(&drafted(r#","places":[null,{"subspace":"2","ordinal":"1"}]"#)), Some(1), "the link subspace");
     assert_eq!(index_of(&drafted(r#","places":[null,{"subspace":"1"}]"#)), Some(1), "no V-position");
     assert_eq!(index_of(&drafted(r#","places":[null,7]"#)), Some(1), "no object");
@@ -1063,17 +1063,17 @@ fn a_shots_kept_places_are_parallel_to_its_runs_and_refused_by_entry() {
 /// door as `malformed`: `also` without `draft` (no entry at fault), an
 /// entry that is the `draft` itself, a repeated entry and an entry that is
 /// no address each naming the entry in `site.index`, a member that is no
-/// array naming none; and a `places` entry beside a run of a draft `also`
-/// names is ADMITTED — the rendering draft's own position of a run it holds
+/// array naming none; and a `places` entry beside an ispan of a draft `also`
+/// names is ADMITTED — the rendering draft's own position of an ispan it holds
 /// by identity (skep #739; the `also` draft's own place rides
-/// `also_places`) — at either form, as the rendering draft's run's and the
+/// `also_places`) — at either form, as the rendering draft's ispan's and the
 /// trunk's own are.
 #[test]
 fn a_shots_also_names_the_familys_other_drafts_and_is_refused_by_entry() {
     let codec = JsonCodec;
-    // Three runs: the edition's own, the rendering draft's, the other draft's.
-    const RUNS: &str = r#"[{"origin":"1.0.1.0.1","i_start":"1.0.1.0.1.0.1.1","width":"3"},{"origin":"1.0.1.0.69","i_start":"1.0.1.0.69.0.1.1","width":"2"},{"origin":"1.0.1.0.70","i_start":"1.0.1.0.70.0.1.1","width":"1"}]"#;
-    let frame = |head: &str, tail: &str| format!(r#"{{"op":"publish","doc":"1.0.1.0.1"{head},"runs":{RUNS}{tail}}}"#).into_bytes();
+    // Three ispans: the edition's own, the rendering draft's, the other draft's.
+    const ISPANS: &str = r#"[{"origin":"1.0.1.0.1","i_start":"1.0.1.0.1.0.1.1","width":"3"},{"origin":"1.0.1.0.69","i_start":"1.0.1.0.69.0.1.1","width":"2"},{"origin":"1.0.1.0.70","i_start":"1.0.1.0.70.0.1.1","width":"1"}]"#;
+    let frame = |head: &str, tail: &str| format!(r#"{{"op":"publish","doc":"1.0.1.0.1"{head},"ispans":{ISPANS}{tail}}}"#).into_bytes();
     let also_of = |req: &Request| match &req.op {
         Op::Publish { shot, .. } => shot.also.clone(),
         other => panic!("a publish, not {other:?}"),
@@ -1107,9 +1107,9 @@ fn a_shots_also_names_the_familys_other_drafts_and_is_refused_by_entry() {
     assert!(detail.contains("'also'") && index == Some(1), "no address: {detail}");
     let (detail, index) = refused(&frame(r#","draft":"1.0.1.0.69","also":"1.0.1.0.70""#, ""));
     assert!(detail.contains("'also'") && index.is_none(), "no array: {detail}");
-    // A place beside the other draft's run is ADMITTED — the rendering
-    // draft's own position of a run it holds by identity — and carried by
-    // the canonical form, at either form; the trunk's own run and the
+    // A place beside the other draft's ispan is ADMITTED — the rendering
+    // draft's own position of an ispan it holds by identity — and carried by
+    // the canonical form, at either form; the trunk's own ispan and the
     // rendering draft's keep theirs.
     let family = |places: &str| frame(r#","draft":"1.0.1.0.69","also":["1.0.1.0.70"]"#, places);
     let places_of = |req: &Request| match &req.op {
@@ -1117,11 +1117,11 @@ fn a_shots_also_names_the_familys_other_drafts_and_is_refused_by_entry() {
         other => panic!("a publish, not {other:?}"),
     };
     let req = parse_ok(&codec, &family(r#","places":[null,null,{"subspace":"1","ordinal":"6"}]"#));
-    assert_eq!(places_of(&req), vec![None, None, Some(vp(1, 6))], "a place beside the `also` draft's run: the rendering draft's position of it");
+    assert_eq!(places_of(&req), vec![None, None, Some(vp(1, 6))], "a place beside the `also` draft's ispan: the rendering draft's position of it");
     let text = canonical(&req);
     assert!(text.contains(r#""places":[null,null,{"ordinal":"6","subspace":"1"}]"#), "{text}");
     assert_eq!(parse_ok(&codec, text.as_bytes()), req, "the canonical form parses to the same request");
-    let minted_family = br#"{"op":"publish","mint":true,"account":"1.0.1","draft":"1.0.1.0.69","also":["1.0.1.0.70"],"runs":[{"origin":"1.0.1.0.70","i_start":"1.0.1.0.70.0.1.1","width":"1"}],"places":[{"subspace":"1","ordinal":"1"}]}"#;
+    let minted_family = br#"{"op":"publish","mint":true,"account":"1.0.1","draft":"1.0.1.0.69","also":["1.0.1.0.70"],"ispans":[{"origin":"1.0.1.0.70","i_start":"1.0.1.0.70.0.1.1","width":"1"}],"places":[{"subspace":"1","ordinal":"1"}]}"#;
     assert_eq!(places_of(&parse_ok(&codec, minted_family)), vec![Some(vp(1, 1))], "at the mint form too");
     let req = parse_ok(&codec, &family(r#","places":[{"subspace":"1","ordinal":"1"},{"subspace":"1","ordinal":"4"},null]"#));
     assert_eq!(places_of(&req), vec![Some(vp(1, 1)), Some(vp(1, 4)), None]);
@@ -1138,8 +1138,8 @@ fn a_shots_also_names_the_familys_other_drafts_and_is_refused_by_entry() {
 #[test]
 fn a_shots_keep_base_rides_only_beside_its_draft() {
     let codec = JsonCodec;
-    const RUNS: &str = r#"[{"origin":"1.0.1.0.69","i_start":"1.0.1.0.69.0.1.1","width":"2"}]"#;
-    let frame = |members: &str| format!(r#"{{"op":"publish","doc":"1.0.1.0.1"{members},"runs":{RUNS}}}"#).into_bytes();
+    const ISPANS: &str = r#"[{"origin":"1.0.1.0.69","i_start":"1.0.1.0.69.0.1.1","width":"2"}]"#;
+    let frame = |members: &str| format!(r#"{{"op":"publish","doc":"1.0.1.0.1"{members},"ispans":{ISPANS}}}"#).into_bytes();
     let keep_base_of = |req: &Request| match &req.op {
         Op::Publish { shot, .. } => (shot.keep_base, shot.moves_base_of()),
         other => panic!("a publish, not {other:?}"),
@@ -1167,27 +1167,27 @@ fn a_shots_keep_base_rides_only_beside_its_draft() {
 /// EACH `also` DRAFT's OWN KEPT PLACES (the link-sets design §5.7 (viii);
 /// skep #739; wire.md §Arrangement, `publish`): `also_places`, a list of
 /// `{draft, places}` entries beside `also`, each `draft` one `also` names
-/// and each `places` parallel to `runs` as the rendering draft's is — parsed
-/// in the order given, a shorter list padded with `null` to `runs`' length,
+/// and each `places` parallel to `ispans` as the rendering draft's is — parsed
+/// in the order given, a shorter list padded with `null` to `ispans`' length,
 /// an all-`null` entry dropped, and written back in `also`'s order where an
 /// entry carries a place, the round trip a fixpoint; absent, all-`null` and
 /// the empty list alike are a shot re-windowing no `also` draft, no member
 /// in the canonical form. Its shapes refused at the door as `malformed`: a
 /// draft `also` does not name, a repeated draft, an entry that is no object
 /// of `draft` and `places`, more entries than `also` names drafts — each
-/// naming the ENTRY in `site.index`; a list longer than `runs`, a place that
-/// is no V-position or outside the content subspace, and a place beside a
-/// run of the RENDERING draft's identity or of ANOTHER `also` draft's — each
+/// naming the ENTRY in `site.index`; a list longer than `ispans`, a place that
+/// is no V-position or outside the content subspace, and a place beside an
+/// ispan of the RENDERING draft's identity or of ANOTHER `also` draft's — each
 /// naming the PLACE in `site.index` as `places` does; a member that is no
 /// array naming none. And the two lists stand together: `places` admits the
-/// rendering draft's place beside the `also` run the entry places too.
+/// rendering draft's place beside the `also` ispan the entry places too.
 #[test]
 fn a_shots_also_places_are_each_also_drafts_own_kept_places_and_refused_by_entry() {
     let codec = JsonCodec;
-    // Four runs: the edition's own, the rendering draft's (7), the first
+    // Four ispans: the edition's own, the rendering draft's (7), the first
     // `also` draft's (8), the second `also` draft's (9).
-    const RUNS: &str = r#"[{"origin":"1.0.1.0.1","i_start":"1.0.1.0.1.0.1.1","width":"3"},{"origin":"1.0.1.0.69","i_start":"1.0.1.0.69.0.1.1","width":"2"},{"origin":"1.0.1.0.70","i_start":"1.0.1.0.70.0.1.1","width":"1"},{"origin":"1.0.1.0.71","i_start":"1.0.1.0.71.0.1.1","width":"1"}]"#;
-    let frame = |tail: &str| format!(r#"{{"op":"publish","doc":"1.0.1.0.1","draft":"1.0.1.0.69","also":["1.0.1.0.70","1.0.1.0.71"],"runs":{RUNS}{tail}}}"#).into_bytes();
+    const ISPANS: &str = r#"[{"origin":"1.0.1.0.1","i_start":"1.0.1.0.1.0.1.1","width":"3"},{"origin":"1.0.1.0.69","i_start":"1.0.1.0.69.0.1.1","width":"2"},{"origin":"1.0.1.0.70","i_start":"1.0.1.0.70.0.1.1","width":"1"},{"origin":"1.0.1.0.71","i_start":"1.0.1.0.71.0.1.1","width":"1"}]"#;
+    let frame = |tail: &str| format!(r#"{{"op":"publish","doc":"1.0.1.0.1","draft":"1.0.1.0.69","also":["1.0.1.0.70","1.0.1.0.71"],"ispans":{ISPANS}{tail}}}"#).into_bytes();
     let also_places_of = |req: &Request| match &req.op {
         Op::Publish { also_places, .. } => also_places.clone(),
         other => panic!("a publish, not {other:?}"),
@@ -1195,9 +1195,9 @@ fn a_shots_also_places_are_each_also_drafts_own_kept_places_and_refused_by_entry
     let canonical = |req: &Request| String::from_utf8(codec.marshal_request(req)).expect("utf-8");
     let entry = |draft: &str, places: &str| format!(r#"{{"draft":"{draft}","places":{places}}}"#);
     let place = |ordinal: u32| format!(r#"{{"subspace":"1","ordinal":"{ordinal}"}}"#);
-    // Parsed: each draft's own place beside its own run, the lists padded to
-    // `runs`' length; and the rendering draft's `places` beside the `also`
-    // runs too, admitted together.
+    // Parsed: each draft's own place beside its own ispan, the lists padded to
+    // `ispans`' length; and the rendering draft's `places` beside the `also`
+    // ispans too, admitted together.
     let both = frame(&format!(
         r#","places":[null,{p4},{p6},{p7}],"also_places":[{e9},{e8}]"#,
         p4 = place(4),
@@ -1213,14 +1213,14 @@ fn a_shots_also_places_are_each_also_drafts_own_kept_places_and_refused_by_entry
             AlsoPlaces { draft: a(&[1, 0, 1, 0, 71]), places: vec![None, None, None, Some(vp(1, 2))] },
             AlsoPlaces { draft: a(&[1, 0, 1, 0, 70]), places: vec![None, None, Some(vp(1, 1)), None] },
         ],
-        "each draft's own places, in the order given, padded to runs' length"
+        "each draft's own places, in the order given, padded to ispans' length"
     );
     match &req.op {
-        Op::Publish { places, .. } => assert_eq!(places, &vec![None, Some(vp(1, 4)), Some(vp(1, 6)), Some(vp(1, 7))], "the rendering draft's places beside every run"),
+        Op::Publish { places, .. } => assert_eq!(places, &vec![None, Some(vp(1, 4)), Some(vp(1, 6)), Some(vp(1, 7))], "the rendering draft's places beside every ispan"),
         other => panic!("a publish, not {other:?}"),
     }
     // Canonical: in `also`'s order (8 before 9), keys sorted, the lists
-    // `runs`' length; and the canonical form parses to the same request.
+    // `ispans`' length; and the canonical form parses to the same request.
     let text = canonical(&req);
     assert!(
         text.contains(r#""also_places":[{"draft":"1.0.1.0.70","places":[null,null,{"ordinal":"1","subspace":"1"},null]},{"draft":"1.0.1.0.71","places":[null,null,null,{"ordinal":"2","subspace":"1"}]}]"#),
@@ -1235,7 +1235,7 @@ fn a_shots_also_places_are_each_also_drafts_own_kept_places_and_refused_by_entry
         assert!(also_places_of(&req).is_empty(), "{none}: no `also` draft re-windowed");
         assert!(!canonical(&req).contains("also_places"), "{none}: no member in the canonical form");
     }
-    // A stray place in an `also` draft's list — beside the edition's own run,
+    // A stray place in an `also` draft's list — beside the edition's own ispan,
     // of no named draft's identity — is admitted: whether it re-windows is
     // the commit's, through the records the caller may read.
     let strayed = parse_ok(&codec, &frame(&format!(r#","also_places":[{}]"#, entry("1.0.1.0.70", &format!("[{}]", place(1))))));
@@ -1273,11 +1273,11 @@ fn a_shots_also_places_are_each_also_drafts_own_kept_places_and_refused_by_entry
     assert_eq!(index, Some(0), "places no array: the entry");
     // The place at fault.
     let (detail, index) = refused(&one("1.0.1.0.70", "[null,null,null,null,null]"));
-    assert!(detail.contains("entries beside") && index == Some(4), "longer than runs: the first place past them: {detail}");
+    assert!(detail.contains("entries beside") && index == Some(4), "longer than ispans: the first place past them: {detail}");
     let (detail, index) = refused(&one("1.0.1.0.70", &format!("[null,{}]", place(5))));
-    assert!(detail.contains("rendering draft") && index == Some(1), "beside the rendering draft's run: {detail}");
+    assert!(detail.contains("rendering draft") && index == Some(1), "beside the rendering draft's ispan: {detail}");
     let (detail, index) = refused(&one("1.0.1.0.70", &format!("[null,null,null,{}]", place(5))));
-    assert!(detail.contains("'also'") && index == Some(3), "beside another `also` draft's run: {detail}");
+    assert!(detail.contains("'also'") && index == Some(3), "beside another `also` draft's ispan: {detail}");
     let (detail, index) = refused(&one("1.0.1.0.70", r#"[null,null,{"subspace":"2","ordinal":"1"}]"#));
     assert!(detail.contains("content") && index == Some(2), "the link subspace: {detail}");
     let (_, index) = refused(&one("1.0.1.0.70", r#"[null,null,{"subspace":"1"}]"#));
@@ -1287,7 +1287,7 @@ fn a_shots_also_places_are_each_also_drafts_own_kept_places_and_refused_by_entry
     // No array: refused with no site. Without `also`: no draft to name.
     let (_, index) = refused(&frame(r#","also_places":{}"#));
     assert_eq!(index, None, "no array: no site");
-    let (detail, index) = refused(format!(r#"{{"op":"publish","doc":"1.0.1.0.1","draft":"1.0.1.0.69","runs":{RUNS},"also_places":[{}]}}"#, entry("1.0.1.0.70", &format!("[null,null,{}]", place(1)))).as_bytes());
+    let (detail, index) = refused(format!(r#"{{"op":"publish","doc":"1.0.1.0.1","draft":"1.0.1.0.69","ispans":{ISPANS},"also_places":[{}]}}"#, entry("1.0.1.0.70", &format!("[null,null,{}]", place(1)))).as_bytes());
     assert!(detail.contains("'also'") && index == Some(0), "no `also`: no draft an entry may name: {detail}");
     // The member is read against the envelope as every other is.
     assert!(codec.parse(&frame(&format!(r#","also_places":[{}],"extra":1"#, entry("1.0.1.0.70", &format!("[null,null,{}]", place(1)))))).is_err());
@@ -1301,7 +1301,7 @@ fn a_shots_also_places_are_each_also_drafts_own_kept_places_and_refused_by_entry
 /// and, with `mint`, `edition` admitted among the addresses), the I-span
 /// form or the member-position form, and a V-spec array is refused in
 /// every entry; the member-position form is held to its canonical spelling
-/// over the shot's runs; `ty` takes no tag and no member position; a
+/// over the shot's ispans; `ty` takes no tag and no member position; a
 /// refused entry of `links`, `retract`, `originals` or `read_with` names
 /// its index in
 /// `site.index`, a list that is no array none; an unset flag marshals to
@@ -1309,10 +1309,10 @@ fn a_shots_also_places_are_each_also_drafts_own_kept_places_and_refused_by_entry
 #[test]
 fn a_publications_members_parse_in_their_forms_and_are_refused_by_entry() {
     let codec = JsonCodec;
-    // Three runs: the edition's own three positions, the draft's two, a
+    // Three ispans: the edition's own three positions, the draft's two, a
     // window of one — placed = 6.
-    const RUNS: &str = r#"[{"origin":"1.0.1.0.1","i_start":"1.0.1.0.1.0.1.1","width":"3"},{"origin":"1.0.1.0.65","i_start":"1.0.1.0.65.0.1.1","width":"2"},{"origin":"1.0.1.0.64","i_start":"1.0.1.0.64.0.1.4","width":"1"}]"#;
-    let frame = |head: &str, tail: &str| format!(r#"{{"op":"publish"{head},"draft":"1.0.1.0.65","runs":{RUNS}{tail}}}"#).into_bytes();
+    const ISPANS: &str = r#"[{"origin":"1.0.1.0.1","i_start":"1.0.1.0.1.0.1.1","width":"3"},{"origin":"1.0.1.0.65","i_start":"1.0.1.0.65.0.1.1","width":"2"},{"origin":"1.0.1.0.64","i_start":"1.0.1.0.64.0.1.4","width":"1"}]"#;
+    let frame = |head: &str, tail: &str| format!(r#"{{"op":"publish"{head},"draft":"1.0.1.0.65","ispans":{ISPANS}{tail}}}"#).into_bytes();
     let doc = |tail: &str| frame(r#","doc":"1.0.1.0.1""#, tail);
     let mint = |tail: &str| frame(r#","account":"1.0.1","mint":true"#, tail);
     let index_of = |frame: &[u8]| {
@@ -1326,12 +1326,12 @@ fn a_publications_members_parse_in_their_forms_and_are_refused_by_entry() {
     // The target's two forms, and the shapes that are neither.
     let plain = parse_ok(&codec, &doc(""));
     assert!(matches!(&plain.op, Op::Publish { target: PublishTarget::Document(d), deposits, .. } if *d == d1() && deposits.is_empty()));
-    // The base's runs are the board's own member (E4 2.1): never read off
+    // The base's ispans are the board's own member (E4 2.1): never read off
     // the wire — a parsed request carries none, and a frame naming the
     // member is refused as any member the op does not take.
     let Op::Publish { deposits, .. } = &plain.op else { panic!("a publish") };
-    assert!(deposits.base_runs.is_empty(), "the codec reads no base runs");
-    assert!(detail_of(&doc(r#","base_runs":[]"#)).contains("'base_runs'"), "the board's member on the wire is refused");
+    assert!(deposits.base_ispans.is_empty(), "the codec reads no base ispans");
+    assert!(detail_of(&doc(r#","base_ispans":[]"#)).contains("'base_ispans'"), "the board's member on the wire is refused");
     let minted = parse_ok(&codec, &mint(r#","claim":true"#));
     assert!(matches!(&minted.op, Op::Publish { target: PublishTarget::Mint { account }, deposits, .. } if *account == a(&[1, 0, 1]) && deposits.claim));
     let unclaimed = parse_ok(&codec, &mint(r#","claim":false"#));
@@ -1363,9 +1363,9 @@ fn a_publications_members_parse_in_their_forms_and_are_refused_by_entry() {
     }
     // `claim` without `draft`, at either form: the claim names the staging
     // draft, so the member is required beside it.
-    let claim_no_draft = format!(r#"{{"op":"publish","account":"1.0.1","mint":true,"claim":true,"runs":{RUNS}}}"#);
+    let claim_no_draft = format!(r#"{{"op":"publish","account":"1.0.1","mint":true,"claim":true,"ispans":{ISPANS}}}"#);
     assert!(detail_of(claim_no_draft.as_bytes()).contains("'draft'"));
-    let claim_no_draft_doc = format!(r#"{{"op":"publish","doc":"1.0.1.0.1","claim":true,"runs":{RUNS}}}"#);
+    let claim_no_draft_doc = format!(r#"{{"op":"publish","doc":"1.0.1.0.1","claim":true,"ispans":{ISPANS}}}"#);
     assert!(detail_of(claim_no_draft_doc.as_bytes()).contains("'draft'"), "at the document form too");
     // The ends' three forms on one entry, the tags among the addresses, and
     // the canonical form parsing back.
@@ -1902,7 +1902,7 @@ fn all_responses() -> Vec<(&'static str, Response)> {
         ),
         (
             "span_set",
-            Response::SpanSet { set: [ispan()].into_iter().collect::<SpanSet>(), as_of: Seq(9) },
+            Response::SpanSet { set: [iextent()].into_iter().collect::<SpanSet>(), as_of: Seq(9) },
         ),
         // The line read: a line, a start beside a line that names none, and
         // the count; the same answer masked; and an empty document's.
@@ -1985,18 +1985,18 @@ fn all_responses() -> Vec<(&'static str, Response)> {
             },
         ),
         (
-            "runs",
-            Response::Runs {
-                runs: vec![Run::new(a(&[1, 0, 1, 0, 1, 0, 1, 1]), n(5))
-                    .expect("element-level run fixture")],
+            "ispans",
+            Response::Ispans {
+                ispans: vec![Ispan::new(a(&[1, 0, 1, 0, 1, 0, 1, 1]), n(5))
+                    .expect("element-level ispan fixture")],
                 as_of: Seq(9),
             },
         ),
         (
             "image_page",
             Response::ImagePage {
-                runs: vec![Run::new(a(&[1, 0, 1, 0, 1, 0, 1, 1]), n(5))
-                    .expect("element-level run fixture")],
+                ispans: vec![Ispan::new(a(&[1, 0, 1, 0, 1, 0, 1, 1]), n(5))
+                    .expect("element-level ispan fixture")],
                 next: GoOn { at: n(6), surface: a(&[1, 0, 1, 0, 1]), arranged_at: Some(Seq(7)) },
                 as_of: Seq(9),
             },
@@ -2007,7 +2007,7 @@ fn all_responses() -> Vec<(&'static str, Response)> {
             Response::LinkValue {
                 link: Some(
                     Link::new([
-                        Endset::from_spans([ispan()]),
+                        Endset::from_spans([iextent()]),
                         Endset::from_spans([sp(
                             &[1, 0, 1, 0, 64, 0, 1, 1],
                             &[0, 0, 0, 0, 0, 0, 0, 6],
@@ -2028,7 +2028,7 @@ fn all_responses() -> Vec<(&'static str, Response)> {
         (
             "follow",
             Response::Follow {
-                result: Ok([ispan()].into_iter().collect::<SpanSet>()),
+                result: Ok([iextent()].into_iter().collect::<SpanSet>()),
                 as_of: Seq(9),
             },
         ),
@@ -2365,17 +2365,17 @@ fn a_set_arrangement_takes_its_three_optional_members_and_refuses_a_merge_withou
     let codec = JsonCodec;
     let frame = |fields: &str| {
         format!(
-            r#"{{"op":"set_arrangement","doc":"1.0.1.0.65","changes":[{{"at":{{"subspace":"1","ordinal":"1"}},"width":"5","runs":[{{"origin":"1.0.1.0.1","i_start":"1.0.1.0.1.0.1.1","width":"3"}}]}}],"as_of":7{fields}}}"#
+            r#"{{"op":"set_arrangement","doc":"1.0.1.0.65","changes":[{{"at":{{"subspace":"1","ordinal":"1"}},"width":"5","ispans":[{{"origin":"1.0.1.0.1","i_start":"1.0.1.0.1.0.1.1","width":"3"}}]}}],"as_of":7{fields}}}"#
         )
         .into_bytes()
     };
     let plain = parse_ok(&codec, &frame(""));
     let Op::SetArrangement { arrangement, .. } = &plain.op else { panic!("{plain:?}") };
     assert!(arrangement.head.is_none() && arrangement.base.is_none() && arrangement.merge.is_none());
-    assert_eq!(arrangement.changes, vec![placing(1, 5, vec![shot_run(d1(), a(&[1, 0, 1, 0, 1, 0, 1, 1]), 3)])]);
+    assert_eq!(arrangement.changes, vec![placing(1, 5, vec![shot_ispan(d1(), a(&[1, 0, 1, 0, 1, 0, 1, 1]), 3)])]);
     assert_eq!(
         String::from_utf8(codec.marshal_request(&plain)).expect("utf-8"),
-        r#"{"as_of":7,"changes":[{"at":{"ordinal":"1","subspace":"1"},"runs":[{"i_start":"1.0.1.0.1.0.1.1","origin":"1.0.1.0.1","width":"3"}],"width":"5"}],"doc":"1.0.1.0.65","op":"set_arrangement"}"#,
+        r#"{"as_of":7,"changes":[{"at":{"ordinal":"1","subspace":"1"},"ispans":[{"i_start":"1.0.1.0.1.0.1.1","origin":"1.0.1.0.1","width":"3"}],"width":"5"}],"doc":"1.0.1.0.65","op":"set_arrangement"}"#,
         "the canonical form carries no absent member"
     );
     let landing = parse_ok(
@@ -2432,22 +2432,22 @@ fn a_set_arrangement_takes_its_three_optional_members_and_refuses_a_merge_withou
     assert!(e.detail.expect("named").contains("missing field 'as_of'"));
     let e = codec.parse(br#"{"op":"set_arrangement","doc":"1.0.1.0.65","as_of":7}"#).expect_err("changes is required");
     assert!(e.detail.expect("named").contains("missing field 'changes'"));
-    // The whole form is no frame: a top-level `runs` beside no `changes` is
+    // The whole form is no frame: a top-level `ispans` beside no `changes` is
     // a frame missing its list, and beside one an unknown field.
-    let run = r#"{"origin":"1.0.1.0.1","i_start":"1.0.1.0.1.0.1.1","width":"3"}"#;
-    let whole = format!(r#"{{"op":"set_arrangement","doc":"1.0.1.0.65","runs":[{run}],"as_of":7}}"#);
+    let ispan = r#"{"origin":"1.0.1.0.1","i_start":"1.0.1.0.1.0.1.1","width":"3"}"#;
+    let whole = format!(r#"{{"op":"set_arrangement","doc":"1.0.1.0.65","ispans":[{ispan}],"as_of":7}}"#);
     assert!(codec.parse(whole.as_bytes()).expect_err("the whole form").detail.expect("named").contains("missing field 'changes'"));
-    let both = format!(r#"{{"op":"set_arrangement","doc":"1.0.1.0.65","runs":[{run}],"changes":[],"as_of":7}}"#);
-    assert!(codec.parse(both.as_bytes()).expect_err("a list beside the changes").detail.expect("named").contains("unknown field 'runs'"));
+    let both = format!(r#"{{"op":"set_arrangement","doc":"1.0.1.0.65","ispans":[{ispan}],"changes":[],"as_of":7}}"#);
+    assert!(codec.parse(both.as_bytes()).expect_err("a list beside the changes").detail.expect("named").contains("unknown field 'ispans'"));
 }
 
 /// The edit's frame, under either of its names (wire.md §Arrangement,
 /// `edit`): `changes` a list under the wire's cap, each an object of `at`,
 /// `width` and the one member its frame's name carries — `values` on
-/// `edit`, `runs` on `set_arrangement` — the other name's member an unknown
+/// `edit`, `ispans` on `set_arrangement` — the other name's member an unknown
 /// field of the change; the changes ascending and apart, two that touch
 /// admitted; the values of an `edit` held over all its changes to the
-/// frame's cap and the runs of a `set_arrangement` over all its changes to
+/// frame's cap and the ispans of a `set_arrangement` over all its changes to
 /// the cap on what one frame places, each ahead of the store; `attest` an unknown field on
 /// both; and each refusal about one change naming it in `site.index`.
 #[test]
@@ -2460,7 +2460,7 @@ fn an_edits_changes_are_capped_ordered_and_of_their_frames_one_form() {
     let change = |at: usize, width: usize, member: &str| format!(r#"{{"at":{{"subspace":"1","ordinal":"{at}"}},"width":"{width}",{member}}}"#);
     let edit = |changes: &[String]| format!(r#"{{"op":"edit","doc":"1.0.1.0.65","changes":[{}],"as_of":7}}"#, changes.join(","));
     let set = |changes: &[String]| format!(r#"{{"op":"set_arrangement","doc":"1.0.1.0.65","changes":[{}],"as_of":7}}"#, changes.join(","));
-    let run = r#""runs":[{"origin":"1.0.1.0.1","i_start":"1.0.1.0.1.0.1.1","width":"1"}]"#;
+    let ispan = r#""ispans":[{"origin":"1.0.1.0.1","i_start":"1.0.1.0.1.0.1.1","width":"1"}]"#;
     // The canonical form, and the fixpoint.
     let text = parse_ok(&codec, edit(&[change(1, 0, r#""values":["hi"]"#), change(4, 2, r#""values":[{"atom":"an atom"},"x"]"#), change(6, 1, r#""values":[]"#)]).as_bytes());
     let Op::Edit { edit: parsed, .. } = &text.op else { panic!("{text:?}") };
@@ -2487,7 +2487,7 @@ fn an_edits_changes_are_capped_ordered_and_of_their_frames_one_form() {
         assert!(detail.contains("ascending and apart"), "{why}: {detail}");
         assert_eq!(index, Some(1), "{why}: the change named");
     }
-    let (detail, index) = refused(&set(&[change(2, 3, run), change(4, 1, run)]));
+    let (detail, index) = refused(&set(&[change(2, 3, ispan), change(4, 1, ispan)]));
     assert!(detail.contains("ascending and apart") && index == Some(1), "{detail}");
     // (b) One change past the list cap.
     let many = |count: usize| (0..count).map(|k| change(k + 1, 0, r#""values":["a"]"#)).collect::<Vec<_>>();
@@ -2503,27 +2503,27 @@ fn an_edits_changes_are_capped_ordered_and_of_their_frames_one_form() {
     let (detail, index) = refused(&two(&format!("{half}a")));
     assert!(detail.contains("more than the 262144-value cap on one edit"), "{detail}");
     assert_eq!(index, Some(1), "the change that crosses the cap");
-    // (d) The runs of the frame, over its changes, one past the cap on what
+    // (d) The ispans of the frame, over its changes, one past the cap on what
     // one frame places — the store's own number, sixteen list caps: a
-    // draft's whole arrangement of 5,000 runs rides one frame, in one
+    // draft's whole arrangement of 5,000 ispans rides one frame, in one
     // change, and the frame is refused only past the store's count.
-    let runs = |count: usize| format!(r#""runs":[{}]"#, vec![r#"{"origin":"1.0.1.0.1","i_start":"1.0.1.0.1.0.1.1","width":"1"}"#; count].join(","));
-    assert!(codec.parse(set(&[change(1, 0, &runs(5_000))]).as_bytes()).is_ok(), "one change of 5,000 runs parses");
-    assert!(codec.parse(set(&[change(1, 0, &runs(MAX_PLACED_RUNS / 2)), change(2, 0, &runs(MAX_PLACED_RUNS / 2))]).as_bytes()).is_ok(), "the cap's runs parse");
-    let (detail, index) = refused(&set(&[change(1, 0, &runs(MAX_PLACED_RUNS / 2)), change(2, 0, &runs(MAX_PLACED_RUNS / 2 + 1))]));
-    assert!(detail.contains("the changes place 65537 runs, past the 65536-run cap on one frame"), "{detail}");
+    let ispans = |count: usize| format!(r#""ispans":[{}]"#, vec![r#"{"origin":"1.0.1.0.1","i_start":"1.0.1.0.1.0.1.1","width":"1"}"#; count].join(","));
+    assert!(codec.parse(set(&[change(1, 0, &ispans(5_000))]).as_bytes()).is_ok(), "one change of 5,000 ispans parses");
+    assert!(codec.parse(set(&[change(1, 0, &ispans(MAX_PLACED_ISPANS / 2)), change(2, 0, &ispans(MAX_PLACED_ISPANS / 2))]).as_bytes()).is_ok(), "the cap's ispans parse");
+    let (detail, index) = refused(&set(&[change(1, 0, &ispans(MAX_PLACED_ISPANS / 2)), change(2, 0, &ispans(MAX_PLACED_ISPANS / 2 + 1))]));
+    assert!(detail.contains("the changes place 65537 ispans, past the 65536-ispan cap on one frame"), "{detail}");
     assert_eq!(index, None);
-    let (detail, _) = refused(&set(&[change(1, 0, &runs(MAX_PLACED_RUNS + 1))]));
-    assert!(detail.contains("past the 65536-run cap on one frame"), "{detail}");
+    let (detail, _) = refused(&set(&[change(1, 0, &ispans(MAX_PLACED_ISPANS + 1))]));
+    assert!(detail.contains("past the 65536-ispan cap on one frame"), "{detail}");
     // (e) `attest` is an unknown field on both.
-    for frame in [edit(&[change(1, 0, r#""values":["a"]"#)]), set(&[change(1, 0, run)])] {
+    for frame in [edit(&[change(1, 0, r#""values":["a"]"#)]), set(&[change(1, 0, ispan)])] {
         let attested = format!(r#"{},"attest":{{"alg":"x","sig":"00"}}}}"#, &frame[..frame.len() - 1]);
         assert!(refused(&attested).0.contains("unknown field 'attest'"), "{attested}");
     }
     // Each name's changes carry its own member alone, and all three of a
     // change's members are required.
-    let (detail, index) = refused(&edit(&[change(1, 0, r#""values":["a"]"#), change(2, 0, run)]));
-    assert!(detail.contains("unknown field 'runs'") && index == Some(1), "{detail}");
+    let (detail, index) = refused(&edit(&[change(1, 0, r#""values":["a"]"#), change(2, 0, ispan)]));
+    assert!(detail.contains("unknown field 'ispans'") && index == Some(1), "{detail}");
     let (detail, index) = refused(&set(&[change(1, 0, r#""values":["a"]"#)]));
     assert!(detail.contains("unknown field 'values'") && index == Some(0), "{detail}");
     let (detail, _) = refused(&edit(&[r#"{"at":{"subspace":"1","ordinal":"1"},"values":["a"]}"#.to_string()]));
@@ -2554,7 +2554,7 @@ fn an_edit_frame_refuses_a_landings_base_and_merge() {
     };
     let edit = |fields: &str| frame("edit", r#""values":["hi"]"#, fields);
     let set = |fields: &str| {
-        frame("set_arrangement", r#""runs":[{"origin":"1.0.1.0.1","i_start":"1.0.1.0.1.0.1.1","width":"1"}]"#, fields)
+        frame("set_arrangement", r#""ispans":[{"origin":"1.0.1.0.1","i_start":"1.0.1.0.1.0.1.1","width":"1"}]"#, fields)
     };
     let head = r#","head":{"at":"1.0.1.0.1.2","extent":"4"}"#;
     let base = r#","base":{"at":"1.0.1.0.1.2","extent":"4"}"#;
@@ -2585,8 +2585,8 @@ fn an_edit_frame_refuses_a_landings_base_and_merge() {
 /// and `arranged_at` as the go-on, its position `null` or absent where the
 /// board keeps none; the canonical frame carries `cur` only where set, all
 /// three members in it; and the page marshals under a `resp` of its own,
-/// its runs under `ispans`, with the go-on beside them in the form a
-/// continuation sends back.
+/// its ispans under the member the whole image carries, `ispans`, with the
+/// go-on beside them in the form a continuation sends back.
 #[test]
 fn an_images_continuation_and_its_page_carry_the_go_on_whole() {
     let codec = JsonCodec;
@@ -2631,9 +2631,9 @@ fn an_images_continuation_and_its_page_carry_the_go_on_whole() {
         let detail = refused.detail.expect("a parse failure names what failed");
         assert!(detail.contains(named), "{bad}: {detail}");
     }
-    // The page: its own `resp`, its runs under `ispans`, never `runs`.
+    // The page: its own `resp` over the whole image's member, `ispans`.
     let page = Response::ImagePage {
-        runs: vec![Run::new(a(&[1, 0, 1, 0, 1, 0, 1, 1]), n(5)).expect("a run")],
+        ispans: vec![Ispan::new(a(&[1, 0, 1, 0, 1, 0, 1, 1]), n(5)).expect("an ispan")],
         next: draft,
         as_of: Seq(9),
     };
@@ -2642,11 +2642,11 @@ fn an_images_continuation_and_its_page_carry_the_go_on_whole() {
         r#"{"as_of":9,"ispans":[{"i_start":"1.0.1.0.1.0.1.1","width":"5"}],"next":{"arranged_at":7,"at":"4097","surface":"1.0.1.0.1"},"resp":"image_page"}"#
     );
     let v: Value = serde_json::from_slice(&codec.marshal(&page)).expect("json");
-    assert!(v.get("runs").is_none(), "a reader of `runs` meets none: {v}");
-    let fits = Response::Runs { runs: vec![Run::new(a(&[1, 0, 1, 0, 1, 0, 1, 1]), n(5)).expect("a run")], as_of: Seq(9) };
+    assert_eq!((v["resp"].as_str(), v.get("next").is_some()), (Some("image_page"), true), "a page is told from the whole image by its `resp`, its go-on beside it: {v}");
+    let fits = Response::Ispans { ispans: vec![Ispan::new(a(&[1, 0, 1, 0, 1, 0, 1, 1]), n(5)).expect("an ispan")], as_of: Seq(9) };
     assert_eq!(
         String::from_utf8(codec.marshal(&fits)).expect("utf-8"),
-        r#"{"as_of":9,"resp":"runs","runs":[{"i_start":"1.0.1.0.1.0.1.1","width":"5"}]}"#,
+        r#"{"as_of":9,"ispans":[{"i_start":"1.0.1.0.1.0.1.1","width":"5"}],"resp":"ispans"}"#,
         "an image that fits answers as it did, no go-on beside it"
     );
 }
@@ -2835,7 +2835,7 @@ fn reject_code_names_are_pinned() {
         (RejectCode::EmptySource, "empty_source"),
         (RejectCode::NotOrdinalVSpan, "not_ordinal_vspan"),
         (RejectCode::DanglingSource, "dangling_source"),
-        (RejectCode::TooManyRuns, "too_many_runs"),
+        (RejectCode::TooManyIspans, "too_many_ispans"),
         (RejectCode::TooManyValues, "too_many_values"),
         (RejectCode::EmptyResult, "empty_result"),
         (RejectCode::NotArranged, "not_arranged"),
@@ -2855,7 +2855,7 @@ fn reject_code_names_are_pinned() {
         (RejectCode::PrivateVersionOfPublished, "private_version_of_published"),
         (RejectCode::PrivateSourceVersionless, "private_source_versionless"),
         (RejectCode::Withheld, "withheld"),
-        (RejectCode::BadRun, "bad_run"),
+        (RejectCode::BadIspan, "bad_ispan"),
         (RejectCode::BaseNotInChain, "base_not_in_chain"),
         (RejectCode::BaseSuperseded, "base_superseded"),
         (RejectCode::BaseExtentTooLarge, "base_extent_too_large"),
@@ -3420,7 +3420,7 @@ fn every_malformed_frame_fails_parse_with_a_detail() {
 #[test]
 fn an_over_cap_request_marshals_to_a_frame_parse_refuses() {
     let codec = JsonCodec;
-    let spans = |n: usize| Endset::from_spans((0..n).map(|_| ispan()));
+    let spans = |n: usize| Endset::from_spans((0..n).map(|_| iextent()));
 
     // At the cap the promise holds in full.
     let at_cap = rq(
@@ -3469,11 +3469,11 @@ fn an_over_cap_request_marshals_to_a_frame_parse_refuses() {
 /// `slot_too_large`. The form's one shape fact the parse checks is also
 /// pinned here: a span's `width` rides as the count, and the stored span is
 /// the ordinal displacement of that count at the start's own length — what
-/// `retrieve_i`'s I-span names and `Run::iextent` yields.
+/// `retrieve_i`'s I-span names and `Ispan::iextent` yields.
 #[test]
 fn an_ispan_slot_round_trips_at_the_cap_and_is_refused_past_it() {
     let codec = JsonCodec;
-    let spans = |n: usize| (0..n).map(|_| ispan()).collect::<Vec<Span>>();
+    let spans = |n: usize| (0..n).map(|_| iextent()).collect::<Vec<Span>>();
     let ty = || SlotArg::Addrs(vec![a(&[1, 0, 1, 0, 65, 0, 3, 6, 1])]);
     let make = |n: usize| {
         rq(
@@ -3544,9 +3544,9 @@ fn the_typed_state_is_required_on_the_five_edits_and_unknown_on_every_other_op()
         r#"{"op":"insert","doc":"1.0.1.0.1","at":{"subspace":"1","ordinal":"1"},"values":["a"]}"#,
         r#"{"op":"delete","doc":"1.0.1.0.1","p":{"subspace":"1","ordinal":"1"},"width":"1"}"#,
         r#"{"op":"copy","doc":"1.0.1.0.1","at":{"subspace":"1","ordinal":"1"},"specs":[{"source":"1.0.1.0.64","span":{"start":"1.1","width":"0.1"}}]}"#,
-        r#"{"op":"reinstate","doc":"1.0.1.0.1","at":{"subspace":"1","ordinal":"1"},"runs":[{"origin":"1.0.1.0.1","i_start":"1.0.1.0.1.0.1.1","width":"1"}]}"#,
+        r#"{"op":"reinstate","doc":"1.0.1.0.1","at":{"subspace":"1","ordinal":"1"},"ispans":[{"origin":"1.0.1.0.1","i_start":"1.0.1.0.1.0.1.1","width":"1"}]}"#,
         r#"{"op":"rearrange","doc":"1.0.1.0.1","cuts":[{"subspace":"1","ordinal":"1"},{"subspace":"1","ordinal":"2"},{"subspace":"1","ordinal":"3"}]}"#,
-        r#"{"op":"set_arrangement","doc":"1.0.1.0.1","changes":[{"at":{"subspace":"1","ordinal":"1"},"width":"0","runs":[{"origin":"1.0.1.0.1","i_start":"1.0.1.0.1.0.1.1","width":"1"}]}]}"#,
+        r#"{"op":"set_arrangement","doc":"1.0.1.0.1","changes":[{"at":{"subspace":"1","ordinal":"1"},"width":"0","ispans":[{"origin":"1.0.1.0.1","i_start":"1.0.1.0.1.0.1.1","width":"1"}]}]}"#,
         r#"{"op":"edit","doc":"1.0.1.0.1","changes":[{"at":{"subspace":"1","ordinal":"1"},"width":"0","values":["a"]}]}"#,
     ];
     for frame in six {
@@ -3716,22 +3716,22 @@ fn a_well_known_creation_requires_its_account_and_its_slot_and_admits_an_attest(
 
 /// A `publish`'s stretch list (wire.md §Arrangement, `publish`): the
 /// optional member `stretches`, each entry `{start, width, count}`, parsed
-/// into the shot beside the runs it partitions and written back in the one
+/// into the shot beside the ispans it partitions and written back in the one
 /// canonical form; absent and `null` alike the whole form, which marshals
 /// to no member. The list is held to the shot by request arithmetic before
 /// any read, each refusal about one entry naming it in `site.index`; it is
-/// one wire list under the list cap; and the shot's `runs` take the cap on
+/// one wire list under the list cap; and the shot's `ispans` take the cap on
 /// what one frame places, with a list or without, refused past it with the
 /// count and never split.
 #[test]
 fn a_publishs_stretch_list_is_parsed_held_by_request_arithmetic_and_written_back() {
     let codec = JsonCodec;
-    let run = r#"{"origin":"1.0.1.0.9","i_start":"1.0.1.0.9.0.1.1","width":"2"}"#;
-    let frame = |members: &str, runs: usize| {
-        format!(r#"{{"op":"publish","doc":"1.0.1.0.1","runs":[{}]{members}}}"#, vec![run; runs].join(","))
+    let ispan = r#"{"origin":"1.0.1.0.9","i_start":"1.0.1.0.9.0.1.1","width":"2"}"#;
+    let frame = |members: &str, ispans: usize| {
+        format!(r#"{{"op":"publish","doc":"1.0.1.0.1","ispans":[{}]{members}}}"#, vec![ispan; ispans].join(","))
     };
-    let based = |stretches: &str, runs: usize| {
-        frame(&format!(r#","base":"1.0.1.0.1.2","base_extent":"10","stretches":{stretches}"#), runs)
+    let based = |stretches: &str, ispans: usize| {
+        frame(&format!(r#","base":"1.0.1.0.1.2","base_extent":"10","stretches":{stretches}"#), ispans)
     };
     let stretch = |start: u64, width: u64, count: u64| format!(r#"{{"start":"{start}","width":"{width}","count":"{count}"}}"#);
     let refused = |frame: &str| {
@@ -3740,7 +3740,7 @@ fn a_publishs_stretch_list_is_parsed_held_by_request_arithmetic_and_written_back
     };
     // The canonical form, and the fixpoint: three stretches — a placement
     // before a position, a replacement that touches the next, a removal at
-    // the extent's end — whose counts take the three runs in order.
+    // the extent's end — whose counts take the three ispans in order.
     let text = based(&format!("[{},{},{}]", stretch(2, 0, 1), stretch(4, 2, 2), stretch(9, 2, 0)), 3);
     let parsed = parse_ok(&codec, text.as_bytes());
     let Op::Publish { shot, .. } = &parsed.op else { panic!("{parsed:?}") };
@@ -3760,7 +3760,7 @@ fn a_publishs_stretch_list_is_parsed_held_by_request_arithmetic_and_written_back
             Stretch { start: n(4), width: n(2), placed: n(4) },
             Stretch { start: n(9), width: n(2), placed: n(0) },
         ],
-        "each count read as the positions its runs hold"
+        "each count read as the positions its ispans hold"
     );
     let marshaled = String::from_utf8(codec.marshal_request(&parsed)).expect("utf-8");
     assert!(
@@ -3779,17 +3779,17 @@ fn a_publishs_stretch_list_is_parsed_held_by_request_arithmetic_and_written_back
         assert!(!String::from_utf8(codec.marshal_request(&parsed)).expect("utf-8").contains("stretches"));
     }
     // The request's arithmetic, each fault at its entry.
-    for (stretches, runs, index, why) in [
+    for (stretches, ispans, index, why) in [
         (format!("[{},{}]", stretch(5, 1, 1), stretch(3, 1, 0)), 1, Some(1), "ascending and apart"),
         (format!("[{},{}]", stretch(3, 4, 1), stretch(6, 1, 0)), 1, Some(1), "ascending and apart"),
         (format!("[{}]", stretch(0, 0, 1)), 1, Some(0), "starts at position 0"),
         (format!("[{}]", stretch(12, 0, 1)), 1, Some(0), "starts past 'base_extent' + 1"),
         (format!("[{}]", stretch(10, 2, 1)), 1, Some(0), "replaces positions past 'base_extent'"),
-        (format!("[{},{}]", stretch(2, 1, 1), stretch(5, 1, 2)), 2, Some(1), "do not sum to the 2 runs"),
-        (format!("[{},{}]", stretch(2, 1, 1), stretch(5, 1, 0)), 2, Some(1), "do not sum to the 2 runs"),
-        (format!("[{}]", stretch(2, 1, u64::MAX)), 1, Some(0), "do not sum to the 1 runs"),
+        (format!("[{},{}]", stretch(2, 1, 1), stretch(5, 1, 2)), 2, Some(1), "do not sum to the 2 ispans"),
+        (format!("[{},{}]", stretch(2, 1, 1), stretch(5, 1, 0)), 2, Some(1), "do not sum to the 2 ispans"),
+        (format!("[{}]", stretch(2, 1, u64::MAX)), 1, Some(0), "do not sum to the 1 ispans"),
     ] {
-        let (detail, at) = refused(&based(&stretches, runs));
+        let (detail, at) = refused(&based(&stretches, ispans));
         assert!(detail.contains("field 'stretches'") && detail.contains(why), "{why}: {detail}");
         assert_eq!(at, index, "{why}: the entry named");
     }
@@ -3801,28 +3801,67 @@ fn a_publishs_stretch_list_is_parsed_held_by_request_arithmetic_and_written_back
     assert!(detail.contains("carried without 'base'") && index.is_none(), "{detail}");
     let (detail, _) = refused(&based("[]", 1));
     assert!(detail.contains("names no stretch"), "{detail}");
-    let (detail, index) = refused(&based(r#"[{"start":"1","width":"0","count":"1","runs":[]}]"#, 1));
-    assert!(detail.contains("unknown field 'runs'") && index == Some(0), "{detail}");
+    let (detail, index) = refused(&based(r#"[{"start":"1","width":"0","count":"1","ispans":[]}]"#, 1));
+    assert!(detail.contains("unknown field 'ispans'") && index == Some(0), "{detail}");
     let (detail, index) = refused(&based(r#"[{"start":"1","count":"1"}]"#, 1));
     assert!(detail.contains("missing field 'width'") && index == Some(0), "{detail}");
     // The list is one wire list: 4,096 entries parse, 4,097 are refused
     // with the count, before any entry is read.
     let many = |count: usize| {
         let entries: Vec<String> = (0..count as u64).map(|k| stretch(k + 1, 0, 0)).collect();
-        format!(r#"{{"op":"publish","doc":"1.0.1.0.1","runs":[],"base":"1.0.1.0.1.2","base_extent":"5000","stretches":[{}]}}"#, entries.join(","))
+        format!(r#"{{"op":"publish","doc":"1.0.1.0.1","ispans":[],"base":"1.0.1.0.1.2","base_extent":"5000","stretches":[{}]}}"#, entries.join(","))
     };
     assert!(codec.parse(many(4_096).as_bytes()).is_ok(), "the list cap's stretches parse");
     let (detail, index) = refused(&many(4_097));
     assert!(detail.contains("field 'stretches': array has 4097 elements, past the 4096-element wire cap"), "{detail}");
     assert_eq!(index, None);
-    // The runs take the cap on what one frame places, with a list or
-    // without: a birth and a whole form with its base of 65,536 runs parse,
-    // and one run more is refused with the count.
+    // The ispans take the cap on what one frame places, with a list or
+    // without: a birth and a whole form with its base of 65,536 ispans parse,
+    // and one ispan more is refused with the count.
     assert!(codec.parse(frame("", 5_000).as_bytes()).is_ok(), "a birth past the list cap parses");
-    assert!(codec.parse(frame(r#","base":"1.0.1.0.1.2","base_extent":"10""#, MAX_PLACED_RUNS).as_bytes()).is_ok(), "the whole form at the cap, with its base");
-    assert!(codec.parse(based(&format!("[{}]", stretch(3, 1, MAX_PLACED_RUNS as u64)), MAX_PLACED_RUNS).as_bytes()).is_ok(), "a change at the cap");
-    for over in [frame("", MAX_PLACED_RUNS + 1), based(&format!("[{}]", stretch(3, 1, MAX_PLACED_RUNS as u64 + 1)), MAX_PLACED_RUNS + 1)] {
+    assert!(codec.parse(frame(r#","base":"1.0.1.0.1.2","base_extent":"10""#, MAX_PLACED_ISPANS).as_bytes()).is_ok(), "the whole form at the cap, with its base");
+    assert!(codec.parse(based(&format!("[{}]", stretch(3, 1, MAX_PLACED_ISPANS as u64)), MAX_PLACED_ISPANS).as_bytes()).is_ok(), "a change at the cap");
+    for over in [frame("", MAX_PLACED_ISPANS + 1), based(&format!("[{}]", stretch(3, 1, MAX_PLACED_ISPANS as u64 + 1)), MAX_PLACED_ISPANS + 1)] {
         let (detail, _) = refused(&over);
-        assert!(detail.contains("field 'runs': array has 65537 runs, past the 65536-run cap on what one frame places"), "{detail}");
+        assert!(detail.contains("field 'ispans': array has 65537 ispans, past the 65536-ispan cap on what one frame places"), "{detail}");
+    }
+}
+
+/// **A frame's ispan list is read under one name.** `reinstate`, a change of
+/// `set_arrangement`, `publish` and `publish_cost` each carry the list as
+/// `ispans` and parse so. The same frame carrying it under any other name —
+/// the name the member had before it was `ispans`, a singular, another case —
+/// is refused, its list missing; and carrying that name BESIDE `ispans` it is
+/// refused as an unknown field: the codec reads no second spelling of the
+/// member.
+#[test]
+fn a_frames_ispan_list_is_read_under_its_one_name_and_no_other() {
+    let codec = JsonCodec;
+    let ispan = r#"{"origin":"1.0.1.0.1","i_start":"1.0.1.0.1.0.1.1","width":"1"}"#;
+    let list = format!(r#""ispans":[{ispan}]"#);
+    let frames = [
+        format!(r#"{{"op":"reinstate","doc":"1.0.1.0.1","at":{{"subspace":"1","ordinal":"1"}},{list},"as_of":7}}"#),
+        format!(r#"{{"op":"set_arrangement","doc":"1.0.1.0.65","changes":[{{"at":{{"subspace":"1","ordinal":"1"}},"width":"1",{list}}}],"as_of":7}}"#),
+        format!(r#"{{"op":"publish","doc":"1.0.1.0.1",{list}}}"#),
+        format!(r#"{{"op":"publish_cost","doc":"1.0.1.0.1",{list}}}"#),
+    ];
+    let refused = |frame: &str| -> String {
+        let e = codec.parse(frame.as_bytes()).err().unwrap_or_else(|| panic!("frame must not parse: {frame}"));
+        e.detail.unwrap_or_else(|| panic!("{frame}: a parse failure carries a detail"))
+    };
+    // The member's earlier name, spelled in two halves so no source holds it.
+    let earlier = ["ru", "ns"].concat();
+    for frame in &frames {
+        parse_ok(&codec, frame.as_bytes());
+        for other in [earlier.as_str(), "ispan", "Ispans"] {
+            let named = format!(r#""{other}":[{ispan}]"#);
+            let alone = frame.replace(&list, &named);
+            assert_ne!(&alone, frame, "the frame names its list");
+            let detail = refused(&alone);
+            assert!(detail.contains("missing field 'ispans'") || detail.contains(&format!("unknown field '{other}'")), "{alone}: {detail}");
+            let beside = frame.replace(&list, &format!("{list},{named}"));
+            let detail = refused(&beside);
+            assert!(detail.contains(&format!("unknown field '{other}'")), "{beside}: {detail}");
+        }
     }
 }

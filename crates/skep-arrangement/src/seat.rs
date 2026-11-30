@@ -11,8 +11,8 @@ use skep_kernel::{Kernel, Seq, TxnError, WorldState};
 use skep_namespace::M3State;
 
 use crate::error::SeatError;
-use crate::run::Run;
-use crate::run_list::past_cap;
+use crate::ispan::Ispan;
+use crate::ispan_list::past_cap;
 use crate::state::{M5Rec, M5State};
 #[cfg(feature = "test-hooks")]
 use crate::HasM5;
@@ -23,7 +23,7 @@ use crate::HasM5;
 /// ASN-0047 CL-OWN/CL-UNIQ/J-LV). Semantics-blind about link values: whether
 /// `link ∈ dom(L)` is M7's, and M5 never reads M7 (no back-edge). Its shape
 /// is M5's, because the [`LinkSeat`](M5Rec::LinkSeat) fold seats this very
-/// address as a [`Run`] start — so this is where the run
+/// address as an [`Ispan`] start — so this is where the ispan
 /// invariant is established for the link path, by the first of the door's
 /// checks, which the errors section below lists in order.
 ///
@@ -63,11 +63,11 @@ use crate::HasM5;
 /// The door checks, in order:
 ///
 /// * `NotLinkAddress` — `link` is a full element position
-///   `doc·0·s_L·ordinal`: the element-field shape the placed run requires,
+///   `doc·0·s_L·ordinal`: the element-field shape the placed ispan requires,
 ///   and the link subspace for where it belongs. Element level alone would
 ///   not do — a subspace base `doc·0·s_L` is element-level, and its
 ///   `subspace()` answers `s_L`, so it would pass a bare subspace test, and
-///   the step would return a record meant to seat it as a "width-1" run
+///   the step would return a record meant to seat it as a "width-1" ispan
 ///   whose I-extent covers every link address of the document. The
 ///   `LinkSeat` fold's own door refuses that start, so the seat would be
 ///   reported and never made.
@@ -75,27 +75,27 @@ use crate::HasM5;
 ///   Shape first is what makes this question meaningful: `document_of` is
 ///   reflexive on a Document address, so a document seated in itself would
 ///   otherwise pass CL-OWN, and the step would return a record meant to seat
-///   it as a width-1 run whose I-extent covers the document's entire subtree
-///   — a run after which CL-UNIQ would report every later link of that
+///   it as a width-1 ispan whose I-extent covers the document's entire subtree
+///   — an ispan after which CL-UNIQ would report every later link of that
 ///   document as already seated. The `LinkSeat` fold's own door refuses that
 ///   start, so the seat would be reported and never made.
 /// * `AlreadySeated` — CL-UNIQ, which the arrangement answers for itself (a
-///   link interior to a coalesced link run counts as seated).
+///   link interior to a coalesced link ispan counts as seated).
 /// * `ListTooLong` — the list cap: the seat would leave `doc`'s link list
-///   longer than [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS). The count is
-///   the seat's own arithmetic, taken ahead of the record: the list's run
+///   longer than [`MAX_LIST_ISPANS`](crate::MAX_LIST_ISPANS). The count is
+///   the seat's own arithmetic, taken ahead of the record: the list's ispan
 ///   count as it stands, and one more where the link does not continue the
-///   list's last run. Links minted in a home one after another and each
-///   seated stand as one run; a run ends where a link that is not seated —
+///   list's last ispan. Links minted in a home one after another and each
+///   seated stand as one ispan; an ispan ends where a link that is not seated —
 ///   a retraction, a supersession claim, an emitted tuple, each minted in
 ///   the home's link subspace and placed in no arrangement — was minted
 ///   between two that are. So the cap is met only by a home whose seated
 ///   links such mints have parted that many times, and it then takes no
-///   further seat that would open a run.
+///   further seat that would open an ispan.
 ///
 /// The shape check refuses nothing M3's `mint_link` produces.
 pub fn stage_seat_link(m5: &M5State, doc: &Address, link: &Address) -> Result<M5Rec, SeatError> {
-    if !Run::admits_start(link) || link.subspace() != Some(&link_subspace()) {
+    if !Ispan::admits_start(link) || link.subspace() != Some(&link_subspace()) {
         return Err(SeatError::NotLinkAddress);
     }
     if document_of(link).as_ref() != Some(doc) {
@@ -105,10 +105,10 @@ pub fn stage_seat_link(m5: &M5State, doc: &Address, link: &Address) -> Result<M5
         return Err(SeatError::AlreadySeated);
     }
     // The list cap, on the seat's own arithmetic: the fold appends the
-    // link after the list's last run, joining it where the two are
-    // I-adjacent and standing as a run of its own where they are not.
-    if let Some(runs) = past_cap(m5.link_list(doc).run_count_appending(&m5.origins, link)) {
-        return Err(SeatError::ListTooLong { doc: doc.clone(), runs });
+    // link after the list's last ispan, joining it where the two are
+    // I-adjacent and standing as an ispan of its own where they are not.
+    if let Some(ispans) = past_cap(m5.link_list(doc).ispan_count_appending(&m5.origins, link)) {
+        return Err(SeatError::ListTooLong { doc: doc.clone(), ispans });
     }
     Ok(M5Rec::LinkSeat {
         doc: doc.clone(),
@@ -169,7 +169,7 @@ mod tests {
 
     #[test]
     fn stage_rejects_a_non_link_address_before_it_asks_whose_home_it_is() {
-        // §8: the seated address becomes a Run start, so its shape is
+        // §8: the seated address becomes an Ispan start, so its shape is
         // checked first — and the inputs that make the order matter are the
         // ones whose origin is the document, three of those below.
         let s = M5State::genesis();
@@ -196,7 +196,7 @@ mod tests {
         // doc1's link subspace base — the case a bare subspace test admits.
         // It is element-level and its `subspace()` is s_L, so CL-OWN and a
         // subspace comparison both pass it; what it is not is a position.
-        // Seated, its last component would be the subspace id, so the run's
+        // Seated, its last component would be the subspace id, so the ispan's
         // ordinal arithmetic would advance s_L → s_L + 1 (M1's TA7a) and its
         // I-extent would run from doc1's link base to the next subspace,
         // covering every link address doc1 can ever hold — after which
@@ -219,7 +219,7 @@ mod tests {
     #[test]
     fn stage_rejects_a_foreign_home_and_a_reseat_and_admits_a_fresh_home_link() {
         // CL-OWN: origin(link) must be doc; CL-UNIQ: not already seated —
-        // including a link interior to a coalesced link run.
+        // including a link interior to a coalesced link ispan.
         let s = M5State::genesis();
         assert!(matches!(
             stage_seat_link(&s, &doc2(), &la(1)),
@@ -236,7 +236,7 @@ mod tests {
             Err(e) => panic!("second seat must be admitted, got {e:?}"),
         };
         let s = s.apply_m5(Seq(1), &second);
-        // la(1) and la(2) coalesced into one width-2 run; both re-seats are
+        // la(1) and la(2) coalesced into one width-2 ispan; both re-seats are
         // caught by I-extent membership.
         assert_eq!(s.link_count(&doc1()), n(2));
         assert!(matches!(

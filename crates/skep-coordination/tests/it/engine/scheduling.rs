@@ -118,7 +118,7 @@ fn a_fire_binds_the_store_s_element_not_the_caller_s() {
             action: marker_action(),
         })
         .expect("register");
-    let forged = Arg::Tuple(Tuple { addr: l1.clone(), from: enc(&[ca(9)]), to: enc(&[ca(9)]) });
+    let forged = Arg::Tuple(Tuple { addr: l1.clone(), from: enc(&[ca(9)]).into(), to: enc(&[ca(9)]).into() });
     assert!(
         matches!(
             c.fire(&Occurrence { rule: id, arg: forged }).expect("fire"),

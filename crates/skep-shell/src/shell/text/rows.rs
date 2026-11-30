@@ -12,7 +12,7 @@
 //!
 //! **The pieces** ([`Pieces`]). As `text.edit`'s plan splices the text pair
 //! by pair, it splices the pieces in step: each run of the text's positions
-//! is either a run the draft held when it was read, by its position then, or
+//! is either an ispan the draft held when it was read, by its position then, or
 //! bytes the call inserted. The bytes a pair's minimal changes leave
 //! standing keep their pieces — an earlier pair's insert stays one — and
 //! every byte a change removes of the draft as read is kept by its position,
@@ -25,7 +25,7 @@
 //!
 //! **The lines** ([`Lines`]). Lines are counted as `line_numbers` counts them
 //! (wire.md §Content & provenance reads): a line break is the byte 0x0A; a
-//! value that is no text — an atom, a withheld run — holds none; line 1
+//! value that is no text — an atom, a withheld ispan — holds none; line 1
 //! starts at position 1 and line N one position past line break N − 1; and a
 //! text that ends in a line break has no empty last line. `text.move` finds
 //! its cuts by the same count: the positions its lines start at.
@@ -57,7 +57,7 @@
 //! no text is `{…}`. The rows stop before the first that would take them
 //! past [`ROWS_MAX_BYTES`], a last row `(N more changed lines not shown)`
 //! counting the `+` and `-` rows left. `masked` is set beside them where a
-//! withheld run stands on or before a line they show: its line breaks are
+//! withheld ispan stands on or before a line they show: its line breaks are
 //! counted nowhere, so every number past it is the caller's own view.
 //!
 //! **The moved rows** ([`moved`]). The lines `text.move` moved are `+` rows
@@ -699,7 +699,7 @@ struct Shown {
     gone: Vec<Gone>,
     /// How many lines the text holds.
     lines: u64,
-    /// The line the first withheld run stands on, where one stands.
+    /// The line the first withheld ispan stands on, where one stands.
     withheld: Option<u64>,
 }
 
@@ -794,7 +794,7 @@ impl Shown {
         specs
     }
 
-    /// Returns the rows, drawn from `text`, and whether a withheld run
+    /// Returns the rows, drawn from `text`, and whether a withheld ispan
     /// stands on or before a line they show.
     fn drawn(&self, text: &Text) -> Rows {
         let total = self.changed.iter().map(|run| run.end() - run.start() + 1).sum::<u64>() + self.gone.len() as u64;
@@ -995,12 +995,12 @@ impl Drawing {
     }
 }
 
-/// The rows of a call that landed, and whether a withheld run numbers them.
+/// The rows of a call that landed, and whether a withheld ispan numbers them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Rows {
     /// The rows, in the text's order.
     pub(super) lines: Vec<String>,
-    /// Whether a withheld run stands on or before a line they show.
+    /// Whether a withheld ispan stands on or before a line they show.
     pub(super) masked: bool,
 }
 
@@ -1084,7 +1084,7 @@ pub(super) fn line_table(text: &Text, now: bool) -> Vec<Line<Key<'_>>> {
 pub(super) struct DiffRows {
     /// The rows, hunk by hunk.
     pub(super) rows: Vec<String>,
-    /// Whether a withheld run stands on or before a line they show.
+    /// Whether a withheld ispan stands on or before a line they show.
     pub(super) masked: bool,
     /// The hunk to ask next, from 1, where the rows stopped before the last.
     pub(super) next_hunk: Option<u64>,

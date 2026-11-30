@@ -523,7 +523,7 @@ fn an_empty_payload_label_is_refused_and_never_committed() {
     let mut person = Scripted::new(vec![Script::Label(String::new()), Script::LabelDefault, Script::LabelDefault, Script::Confirm(true)]);
     let done = hire(&rig.board(), &rig.owner, &mut person, &options(&agent.payload, &rig.custody(2))).unwrap_or_else(|h| panic!("{h}\n{}", person.transcript.join("\n")));
     assert!(person.said("[AUTH-1.24]: that name is refused at the box"), "{}", person.transcript.join("\n"));
-    assert_eq!(done.facts.account, FIRST, "and the refused run's prefix is the one resumed");
+    assert_eq!(done.facts.account, FIRST, "and the refused burst's prefix is the one resumed");
     assert!(done.anchors.iter().all(|a| !a.label.as_str().is_empty()));
 }
 
@@ -559,7 +559,7 @@ fn a_mistyped_group_refuses_before_the_genesis_and_the_re_run_resumes_the_same_p
     assert_eq!(set.enrolled.len(), 3);
     let (_, live) = anchor_file(&rig.custody(2), "a");
     let (_, dead) = anchor_file(&rig.custody(1), "a");
-    assert!(set.enrolled(&live.fingerprint).is_some() && set.enrolled(&dead.fingerprint).is_none(), "the fresh pair is enrolled, the refused run's is not");
+    assert!(set.enrolled(&live.fingerprint).is_some() && set.enrolled(&dead.fingerprint).is_none(), "the fresh pair is enrolled, the refused burst's is not");
 }
 
 /// FENCE 13, the two kills around the `delegate` (AUTH-5.19; AUTH-5.20). A

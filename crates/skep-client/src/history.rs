@@ -23,7 +23,7 @@
 //!   head instead; an empty state is admitted, and sets an empty
 //!   arrangement. Then THE RECORDS, at the head and never at `at`, since a
 //!   record minted after the state must be seen: for each distinct origin
-//!   among the state's runs, in run order — a draft of the person's and
+//!   among the state's ispans, in ispan order — a draft of the person's and
 //!   another account's draft the state holds words of alike — one four-set
 //!   read per chunk of that origin's spans, `{home: [the origin], from: [the
 //!   spans], ty: [the correspondence class]}`, each hit judged off its
@@ -36,14 +36,14 @@
 //!   MAPPING ([`mapped_image`], the mapping of images below): the state's
 //!   image mapped at its own spelling, the words a record covers coming back
 //!   as the published span they became on the trunk's chain, the rest kept
-//!   as read, a run minted under a member's chain kept under that chain —
-//!   the runs the write sends, [`Past::written`]; [`Past::sent`] is the same
-//!   runs as the core's, each origin the trunk its words were minted under,
-//!   for drawing. A state in more runs than one write may name, counted on
-//!   the runs the write sends, is [`Refusal::OverCap`], nothing sent.
+//!   as read, an ispan minted under a member's chain kept under that chain —
+//!   the ispans the write sends, [`Past::written`]; [`Past::sent`] is the same
+//!   ispans as the core's, each origin the trunk its words were minted under,
+//!   for drawing. A state in more ispans than one write may name, counted on
+//!   the ispans the write sends, is [`Refusal::OverCap`], nothing sent.
 //! * [`restore`] — THE ONE WRITE: `set_arrangement` of [`Past::written`],
 //!   one change over every position the draft holds as the first read
-//!   counted them ([`Past::held`]) — the restore reads the draft's runs at
+//!   counted them ([`Past::held`]) — the restore reads the draft's ispans at
 //!   `at` alone, so it holds no stretch that differs to name —
 //!   `as_of` the first read's position, no `head`, no `base`, no `merge`, so
 //!   the board moves nothing of the draft's record — the base and the merge
@@ -56,7 +56,7 @@
 //!   and a restore after the restore landed is a write of its own. No head
 //!   record is read first: the frame has no entry frame and signs nothing,
 //!   so SP-14's pre-check does not apply. Nothing of a merge record is
-//!   written or replaced. Each run is as [`written_runs`] spells it, the
+//!   written or replaced. Each ispan is as [`written_ispans`] spells it, the
 //!   take-backs' spelling: its own first I-address, and its `origin` the
 //!   document that minted it, a member's version component kept (wire.md
 //!   §Arrangement, `publish`).
@@ -66,31 +66,31 @@
 //!   from the draft, no longer shares the draft's identity; the diff maps
 //!   both images through one read of the records, made after both are read.
 //!   [`records`] is THE RECORDS' read above over every image handed it at
-//!   once, at every distinct origin among their runs — the person's, and
+//!   once, at every distinct origin among their ispans — the person's, and
 //!   another account's draft a mark or a copy holds words of — each hit held
 //!   to the account that owns the origin: only that account's own
 //!   publication re-mints the draft's words, and it homes their records in
-//!   the draft (the merge's `owners_records`). The runs are the distinct
-//!   runs of all the images, as the merge's reads take them — exact for
-//!   every run a record can name, records being homed only in private
+//!   the draft (the merge's `owners_records`). The ispans are the distinct
+//!   ispans of all the images, as the merge's reads take them — exact for
+//!   every ispan a record can name, records being homed only in private
 //!   drafts, whose chains carry no member's component — and each record is
 //!   read once however many images name its span. An origin the reader may
 //!   not read yields no record, the board answering no link homed where it
 //!   may not read, and its words are compared as read. [`mapped_image`] is
 //!   the merge reads' mapping of one image at its own spelling, the one the
-//!   restore's write and the take-backs' are mapped by: each run is keyed by
-//!   its I-address prefix, so a run minted under a member's chain is
+//!   restore's write and the take-backs' are mapped by: each ispan is keyed by
+//!   its I-address prefix, so an ispan minted under a member's chain is
 //!   compared as itself, the piece a record covers becomes the span the
 //!   record's `to` names at the same offset, every sum checked (SP-19), and
 //!   the ordinals are tiled again from 1, the extent unchanged. Their cost
 //!   (SP-23), the restore's records and the diff's alike: one four-set read
 //!   per distinct origin for each `MAX_WIRE_LIST` of its spans, one
 //!   `read_link` per hit homed in a document of that origin's own account,
-//!   then a walk of each run against the records.
+//!   then a walk of each ispan against the records.
 //!
-//! **Why the mapping.** The board's twin fence refuses a draft-native run a
+//! **Why the mapping.** The board's twin fence refuses a draft-native ispan a
 //! record already names `already_published` (wire.md §The publish shot and
-//! head-float), and the publication composition re-composes such a run by
+//! head-float), and the publication composition re-composes such an ispan by
 //! reference before any send: a restore that sent the old identity would
 //! leave the draft holding words the board no longer lets it publish as its
 //! own, and the design's rule is that the restored words come back as they
@@ -125,12 +125,12 @@ use crate::board::answers::MergeMarker;
 use crate::board::{frames, Answer, Board, Image, Token};
 use crate::halt::Halt;
 use crate::merge::shared::{
-    judge, owners_records, runs_of, session_ended, whole_change, Act, OnEnd, Reader,
+    judge, owners_records, ispans_of, session_ended, whole_change, Act, OnEnd, Reader,
 };
-use crate::merge::{Refusal, Run, SHOT_RUN_CAP};
+use crate::merge::{Refusal, Ispan, SHOT_ISPAN_CAP};
 use crate::publication::Record;
 
-pub use crate::merge::shared::{mapped, mapped_image, written_runs};
+pub use crate::merge::shared::{mapped, mapped_image, written_ispans};
 
 /// A draft's past state, read and mapped, before the write.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -144,18 +144,18 @@ pub struct Past {
     /// its own last acknowledgment sets it there before the write.
     pub as_of: u64,
     /// The arrangement as read at `at`, in V order.
-    pub state: Vec<Run>,
-    /// [`Past::written`] as the core's runs, for drawing.
+    pub state: Vec<Ispan>,
+    /// [`Past::written`] as the core's ispans, for drawing.
     ///
-    /// Each run's origin is the trunk its words were minted under, and
-    /// I-adjacent runs of one origin are one run, so a member's own words
+    /// Each ispan's origin is the trunk its words were minted under, and
+    /// I-adjacent ispans of one origin are one ispan, so a member's own words
     /// stand here as the trunk's positions of the same ordinals: never what
     /// the write sends.
-    pub sent: Vec<Run>,
+    pub sent: Vec<Ispan>,
     /// The state's image mapped through the records at its own spelling, in
     /// V order: what the write sends.
     ///
-    /// Each run lies on the chain that minted it — a deposit naming a member
+    /// Each ispan lies on the chain that minted it — a deposit naming a member
     /// on the member's — and the words a record covers on the trunk's chain
     /// the record's `to` names ([`mapped_image`]).
     pub written: Image,
@@ -213,13 +213,13 @@ pub struct Restored {
 ///   before any read at a position;
 /// - the state's reads' at `at`: [`Refusal::HistoryReclaimed`],
 ///   [`Refusal::NotAPosition`], [`Refusal::NoSuchDocument`] for a draft that
-///   did not exist then, [`Refusal::HistoryBusy`] past the retries; a run
+///   did not exist then, [`Refusal::HistoryBusy`] past the retries; an ispan
 ///   that is no content I-address, or an image that reaches the largest
 ///   ordinal, the board's fault, faced;
 /// - the records' reads' refusals at the head;
 /// - a record mapping the state past the largest ordinal, the board's
 ///   fault, faced (SP-19);
-/// - [`Refusal::OverCap`] where the written runs are more than one write
+/// - [`Refusal::OverCap`] where the written ispans are more than one write
 ///   may name;
 /// - the death signal under the token at any read,
 ///   [`Refusal::SessionEnded`], its face saying to run this again; the
@@ -241,42 +241,42 @@ pub fn past(board: &Board, token: &Token, draft: &Address, at: u64) -> Result<Pa
         return Err(Refusal::NotPast { draft: draft.clone(), at, current: as_of });
     }
     let imaged = reader.imaged(draft, Some(at))?;
-    let state = runs_of(&imaged.runs)?;
+    let state = ispans_of(&imaged.ispans)?;
     let read = imaged.into_image()?;
     let records = owners_records(&reader, &state)?;
     // Every sum of a record's numbers is made here, checked (SP-19): the
-    // core's runs below are the mapped image's, never mapped again.
+    // core's ispans below are the mapped image's, never mapped again.
     let written = mapped_image(&read, &records)?;
-    if written.runs().len() > SHOT_RUN_CAP {
-        return Err(Refusal::OverCap { runs: written.runs().len(), cap: SHOT_RUN_CAP });
+    if written.ispans().len() > SHOT_ISPAN_CAP {
+        return Err(Refusal::OverCap { ispans: written.ispans().len(), cap: SHOT_ISPAN_CAP });
     }
-    let sent = runs_of(written.runs())?;
+    let sent = ispans_of(written.ispans())?;
     Ok(Past { draft: draft.clone(), at, as_of, state, sent, written, records, marker: meta.merge, held: meta.own_count })
 }
 
 /// Makes `past`'s state current: the one write under `token`.
 ///
-/// The write sets [`Past::written`], each run as [`written_runs`] spells
+/// The write sets [`Past::written`], each ispan as [`written_ispans`] spells
 /// it: one change over every position the draft holds
-/// ([`Past::held`]) — the restore reads the draft's runs at `at` alone, so
+/// ([`Past::held`]) — the restore reads the draft's ispans at `at` alone, so
 /// it names no stretch that differs and replaces the draft's whole content.
 ///
 /// # Errors
 ///
-/// A run of [`Past::written`] that is no content I-address, the board's
-/// fault, faced with nothing sent ([`written_runs`]); a board that served
+/// An ispan of [`Past::written`] that is no content I-address, the board's
+/// fault, faced with nothing sent ([`written_ispans`]); a board that served
 /// the draft no count of its own, faced with nothing sent; then
 /// `arrangement_moved` as the board's verdict, [`Refusal::Halt`] with
 /// `Refused` saying the draft changed since it was read and nothing was
 /// changed, and asking a read of the draft and a restore typed at that
 /// read, since a `past` whose `as_of` its caller set meets the same
 /// refusal sent again; [`Refusal::NotOwner`]; [`Refusal::Published`];
-/// [`Refusal::WindowWithheld`] naming an origin a run windows that the
+/// [`Refusal::WindowWithheld`] naming an origin an ispan windows that the
 /// person may not read, as the board names it, and its words' positions in
 /// [`Past::written`], the past state as [`past`] answered it — a `withheld`
 /// naming in `site.addr` no document this client parses is the board's
 /// refusal verbatim (SP-18); [`Refusal::NeedsSignedSession`];
-/// [`Refusal::NoSuchDocument`]; the refusals of the runs as this library's
+/// [`Refusal::NoSuchDocument`]; the refusals of the ispans as this library's
 /// own fault, since it sends what the board itself held; the board's other
 /// refusals verbatim; the death signal under the token,
 /// [`Refusal::SessionEnded`], nothing restored and its face saying to run
@@ -284,10 +284,10 @@ pub fn past(board: &Board, token: &Token, draft: &Address, at: u64) -> Result<Pa
 /// the embedder reads first on a re-run.
 pub fn restore(board: &Board, token: &Token, past: &Past) -> Result<Restored, Refusal> {
     let Past { draft, at, as_of, written, held, .. } = past;
-    // The runs are spelled first, so a run that is no content I-address is
+    // The ispans are spelled first, so an ispan that is no content I-address is
     // faced as itself; then the one change over every position the draft
-    // holds, the restore holding no read of the draft's runs as they stand.
-    written_runs(written)?;
+    // holds, the restore holding no read of the draft's ispans as they stand.
+    written_ispans(written)?;
     let changes = whole_change(draft, *held, written)?;
     let frame = frames::set_arrangement(
         &draft.to_string(),
@@ -306,42 +306,42 @@ pub fn restore(board: &Board, token: &Token, past: &Past) -> Result<Restored, Re
     Ok(Restored { draft: draft.clone(), at: *at, position })
 }
 
-/// Reads the correspondence records of every origin among `images`' runs.
+/// Reads the correspondence records of every origin among `images`' ispans.
 ///
 /// Each origin's records are held to its owner's own account, read at the
 /// head under `token`. It is the module doc's THE RECORDS AND THE MAPPING
-/// OF IMAGES: the distinct runs of every image handed it at once, in order,
+/// OF IMAGES: the distinct ispans of every image handed it at once, in order,
 /// each record read once however many images name its span. A caller
 /// comparing two images reads both first and hands both here, so a
 /// publication landing between its reads leaves neither image unmapped.
 ///
 /// # Errors
 ///
-/// A run whose I-address is no content I-address, the board's fault, faced;
+/// An ispan whose I-address is no content I-address, the board's fault, faced;
 /// the records' reads' refusals — [`Refusal::Unreadable`] for an origin the
 /// board answers `withheld`, [`Refusal::NoSuchDocument`] for one it answers
 /// `doc_not_registered`, an answer of another shape faced; the death signal
 /// under the token at any read, [`Refusal::SessionEnded`], its face saying
 /// to run this again; the dialer's halts.
 pub fn records(board: &Board, token: &Token, images: &[&Image]) -> Result<Vec<Record>, Refusal> {
-    let (mut seen, mut runs) = (HashSet::new(), Vec::new());
+    let (mut seen, mut ispans) = (HashSet::new(), Vec::new());
     for image in images {
-        for run in runs_of(image.runs())? {
-            if seen.insert(run.clone()) {
-                runs.push(run);
+        for ispan in ispans_of(image.ispans())? {
+            if seen.insert(ispan.clone()) {
+                ispans.push(ispan);
             }
         }
     }
-    owners_records(&Reader::new(board, Some(token), OnEnd::Rerun), &runs)
+    owners_records(&Reader::new(board, Some(token), OnEnd::Rerun), &ispans)
 }
 
 /// Returns how many positions of `state` the records cover.
-pub fn covered(state: &[Run], records: &[Record]) -> u64 {
+pub fn covered(state: &[Ispan], records: &[Record]) -> u64 {
     state
         .iter()
-        .map(|run| {
-            let chain = format!("{}.0.1", run.origin);
-            records.iter().filter_map(|r| r.from.overlap(&chain, run.i_start, run.reach())).map(|(lo, hi)| hi - lo).sum::<u64>()
+        .map(|ispan| {
+            let chain = format!("{}.0.1", ispan.origin);
+            records.iter().filter_map(|r| r.from.overlap(&chain, ispan.i_start, ispan.reach())).map(|(lo, hi)| hi - lo).sum::<u64>()
         })
         .sum()
 }

@@ -865,8 +865,8 @@ pub(super) fn retract_refused(kind: OpKind, r: RetractClassRefusal) -> Reply {
 /// its figures as its `detail`, in fixed sentences: for the reads,
 /// `{total} in-lock reads priced over the budget of {budget}: {homes}
 /// link-holding homes × {entries} links, originals, read-with and supersede
-/// entries + {rewindow} re-window steps + {fence} re-inserted runs +
-/// {by_reference} runs placed by reference`; for the
+/// entries + {rewindow} re-window steps + {fence} re-inserted ispans +
+/// {by_reference} ispans placed by reference`; for the
 /// staged bytes, `{staged_bytes} bytes would be staged against the
 /// transaction budget of {byte_budget}`; both where both are passed, joined
 /// by `; `; and
@@ -879,8 +879,8 @@ pub(super) fn publication_over_budget(kind: OpKind, price: &PublicationReadRefus
     if price.reads_over() {
         bounds.push(format!(
             "{} in-lock reads priced over the budget of {}: {} link-holding homes × {} links, \
-             originals, read-with and supersede entries + {} re-window steps + {} re-inserted runs \
-             + {} runs placed by reference",
+             originals, read-with and supersede entries + {} re-window steps + {} re-inserted ispans \
+             + {} ispans placed by reference",
             price.total, price.budget, price.homes, price.entries, price.rewindow, price.fence, price.by_reference
         ));
     }

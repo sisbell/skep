@@ -151,21 +151,21 @@ where
     ///
     /// **Cost, and who owns it.** One request names one address, and the
     /// record it stages names two; what the fold then does is share the
-    /// surface's run-list (O(1), structural) and NAME that same list in R as
+    /// surface's ispan-list (O(1), structural) and NAME that same list in R as
     /// what the new document contained at its mint — a second handle on the
     /// one vector, no span built — so the fold, and every replay of the
-    /// record ([`M5Rec::VersionSnapshot`]), costs nothing a run, whatever
+    /// record ([`M5Rec::VersionSnapshot`]), costs nothing an ispan, whatever
     /// the surface holds. What the snapshot commands is paid later and by the
-    /// run of the surface, `#runs(reading_surface(source))`: the named list
+    /// ispan of the surface, `#ispans(reading_surface(source))`: the named list
     /// is kept as it stood for as long as the new document is, however it
     /// and its source move afterwards, so once either rebuilds its own list
     /// the named one holds the vector alone; a checkpoint writes a named
     /// list whole, beside the arrangement it was shared from; and the
-    /// provenance reads walk it, a run a span
+    /// provenance reads walk it, an ispan a span
     /// ([`recorded_span_count`](crate::M5State::recorded_span_count) counts
     /// it). That count is set by the surface's fragmentation and not by the
     /// request, and is itself grown by editing — a self-COPY of a draft
-    /// doubles it, within `MAX_PLACED_RUNS` per request.
+    /// doubles it, within `MAX_PLACED_ISPANS` per request.
     ///
     /// M5 caps none of it, and no cap upstream reaches it: M2's
     /// `MAX_TXN_BYTES` prices the staged record, which is two addresses;
@@ -176,9 +176,9 @@ where
     /// `enabled(VERSION)` rather than shape a request. Admission control for
     /// a route carrying this op is therefore the caller's, and a route that
     /// carries it owes the number:
-    /// [`content_run_count`](crate::M5State::content_run_count) of the
+    /// [`content_ispan_count`](crate::M5State::content_ispan_count) of the
     /// source's [`reading_surface`], which the arrangement answers without
-    /// reading a run.
+    /// reading an ispan.
     ///
     /// **The attested arm** (signed ops): the transaction commits under the
     /// handle's attestation where it carries one — a `version` landing in the

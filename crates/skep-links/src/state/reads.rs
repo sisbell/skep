@@ -27,10 +27,11 @@ use skep_address::{
     Tumbler,
 };
 
-use super::spanfilade::{overlaps, Home, Parts, Stream, Touch, Touching};
+use super::spanfilade::{Home, Parts, Stream, Touch, Touching};
+use super::stored::{HeldEnd, LinkView, Stored};
 use super::{lift, LinkKey, LinkState, TYPE};
 use crate::class::{coverage_class, CoverageClass};
-use crate::endset::{Endset, Link};
+use crate::endset::Endset;
 use crate::error::{Invalid, NotBh4};
 use crate::registry::{registry, Behavior, ShippedType};
 
@@ -60,15 +61,23 @@ impl Default for View {
     }
 }
 
-/// One observed typed-relation tuple — endsets are M7's readable [`Endset`].
+/// One observed typed-relation tuple: its address and its two ends.
+///
+/// The ends are the stored link's own, carried by value ([`HeldEnd`]): a
+/// tuple shares each end's block with the store, so a read that answers
+/// many tuples copies two pointers a tuple and builds no span. An end reads
+/// as an endset reads — its spans, what it covers, the addresses it
+/// denotes — and gives the endset itself where a caller keeps one
+/// ([`HeldEnd::to_endset`]). Two tuples are equal where their addresses are
+/// and their ends hold the same spans in the same order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tuple {
     /// The tuple's own address.
     pub addr: Address,
-    /// Its `FROM` endset, as stored.
-    pub from: Endset,
-    /// Its `TO` endset, as stored.
-    pub to: Endset,
+    /// Its `FROM` end, as stored.
+    pub from: HeldEnd,
+    /// Its `TO` end, as stored.
+    pub to: HeldEnd,
 }
 
 /// ASN-0086's pattern pair for [`LinkState::observe`].
@@ -117,15 +126,25 @@ pub struct CurrentMember {
 /// Returns whether `link`'s coverage at `slot` overlaps `query`.
 ///
 /// It is the spanfilade's relation asked of one link — some span of the
-/// query [`overlaps`] some span of the slot — and an absent slot matches
-/// nothing. [`LinkState::match_links`] narrows by it after its first
-/// constraint. The index [`LinkState::stab`] answers from holds every span
-/// under the same `overlaps`, and `tests/it/spanfilade.rs` holds the two to
-/// agree over every slot, view and query of a world holding every span shape,
-/// so the AND cannot answer differently from its own conjuncts.
-fn slot_overlaps(link: &Link, slot: usize, query: &Endset) -> bool {
-    link.slot(slot)
-        .is_some_and(|endset| query.spans().any(|q| endset.spans().any(|s| overlaps(q, s))))
+/// query overlaps some span of the slot, each starting before the other
+/// reaches (`spanfilade.rs`'s `overlaps`, which comes to that) — and an
+/// absent slot matches nothing. [`LinkState::match_links`] narrows by it
+/// after its first constraint. The index [`LinkState::stab`] answers from
+/// holds every span under the same relation, and `tests/it/spanfilade.rs`
+/// holds the two to agree over every slot, view and query of a world holding
+/// every span shape, so the AND cannot answer differently from its own
+/// conjuncts.
+///
+/// A query span's reach is derived once, ahead of the slot's spans, and a
+/// stored span held as a place is compared by its axis and its two numbers,
+/// so the test builds one tumbler a query span and none a pair.
+fn slot_overlaps(link: &Stored, slot: usize, query: &Endset) -> bool {
+    link.view().slot(slot).is_some_and(|end| {
+        query.spans().any(|q| {
+            let reach = q.reach();
+            end.spans().any(|s| s.overlaps(q.start(), &reach))
+        })
+    })
 }
 
 /// Lifts a denoted address from `Tumbler` to `Address`.
@@ -144,7 +163,7 @@ fn slot_overlaps(link: &Link, slot: usize, query: &Endset) -> bool {
 /// two grounds. A tumbler read back out of a stored slot rests on the slot's
 /// construction: every slot a deposit path builds comes from
 /// [`enc`](crate::enc), whose spans start at an `Address`'s tumbler, or from
-/// M5's `Run::iextent`, whose start is the run's `i_start` `Address`; an
+/// M5's `Ispan::iextent`, whose start is the ispan's `i_start` `Address`; an
 /// `editlink` successor's slots are its caller's to build, and M10 builds
 /// them the same way. A tumbler the walk family hands back may instead be
 /// the caller's own argument — `chain` seeds its path with it, `tip` reports
@@ -260,13 +279,17 @@ impl LinkState {
     /// The persistent map is already the positive cache (immutability ⇒ never
     /// stale).
     ///
-    /// Borrows out of the snapshot, `get`-shaped, so a caller that only tests
-    /// residence or reads one slot pays nothing and a caller that keeps the
-    /// value clones at its own site. `link_at` is the crate-internal
-    /// infallible twin, for an address that came off an index key rather than
-    /// from a caller.
-    pub fn readlink(&self, a: &Address) -> Option<&Link> {
-        self.links.get(a.tumbler())
+    /// Answers a view of the stored link, borrowed out of the snapshot and
+    /// `get`-shaped: the map holds a link's two ends as places, so there is
+    /// no whole `Link` to lend, and the view answers what one answers. A
+    /// caller that only tests residence, reads the type slot or compares a
+    /// slot pays nothing; one that asks an end for an address or a span is
+    /// built that tumbler; and a caller that keeps the value asks for the
+    /// link whole at its own site ([`LinkView::to_link`]). `link_at` is the
+    /// crate-internal infallible twin, for an address that came off an index
+    /// key rather than from a caller.
+    pub fn readlink(&self, a: &Address) -> Option<LinkView<'_>> {
+        self.links.get(a.tumbler()).map(Stored::view)
     }
 
     /// FOLLOWLINK (ASN-0114): returns the recorded slot's coverage.
@@ -281,8 +304,8 @@ impl LinkState {
     /// `Err(Invalid)` = ⊥ (link or slot absent).
     pub fn followlink(&self, a: &Address, slot: usize) -> Result<SpanSet, Invalid> {
         let link = self.links.get(a.tumbler()).ok_or(Invalid)?;
-        let endset = link.slot(slot).ok_or(Invalid)?;
-        Ok(endset.to_spanset())
+        let end = link.view().slot(slot).ok_or(Invalid)?;
+        Ok(end.to_spanset())
     }
 
     // ─────────────── §F — typed reads & the PL surface ────────────────
@@ -308,13 +331,13 @@ impl LinkState {
         let class = coverage_class(ty);
         let mut out = Vec::new();
         for (t, link) in self.typed_links(&class, view) {
-            let f_ok = pattern.from.iter().all(|probe| link.from_slot().covers(probe));
-            let g_ok = pattern.to.iter().all(|probe| link.to_slot().covers(probe));
+            let f_ok = pattern.from.iter().all(|probe| link.from().covers(probe));
+            let g_ok = pattern.to.iter().all(|probe| link.to().covers(probe));
             if f_ok && g_ok {
                 out.push(Tuple {
                     addr: lift(t),
-                    from: link.from_slot().clone(),
-                    to: link.to_slot().clone(),
+                    from: link.from().clone(),
+                    to: link.to().clone(),
                 });
             }
         }
@@ -337,7 +360,7 @@ impl LinkState {
     pub fn is_k(&self, ty: &Endset, probe: &Tumbler) -> bool {
         let class = coverage_class(ty);
         self.typed_links(&class, View::Active)
-            .any(|(_, link)| link.from_slot().covers(probe))
+            .any(|(_, link)| link.from().covers(probe))
     }
 
     /// Returns the denoted member set of the `view` typed slice.
@@ -358,7 +381,7 @@ impl LinkState {
         let class = coverage_class(ty);
         let members: OrdSet<Tumbler> = self
             .typed_links(&class, view)
-            .flat_map(|(_, link)| link.from_slot().addrs().cloned())
+            .flat_map(|(_, link)| link.from().addrs())
             .collect();
         self.subtract_filtered(&class, view, members)
     }
@@ -381,8 +404,8 @@ impl LinkState {
         let class = coverage_class(ty);
         let targets: OrdSet<Tumbler> = self
             .typed_links(&class, view)
-            .filter(|(_, link)| link.from_slot().covers(x.tumbler()))
-            .flat_map(|(_, link)| link.to_slot().addrs().cloned())
+            .filter(|(_, link)| link.from().covers(x.tumbler()))
+            .flat_map(|(_, link)| link.to().addrs())
             .collect();
         self.subtract_filtered(&class, view, targets)
     }
@@ -453,7 +476,7 @@ impl LinkState {
     /// registry's population is the compiled shipped table and `Retired` is
     /// its one `ReadFilter` (§B).
     pub fn is_filtered(&self, probe: &Tumbler) -> bool {
-        under_any(self.retired_roots(), probe)
+        self.retired_roots().any(|root| is_prefix(&root, probe))
     }
 
     /// Returns the operative successors of `x` — BH2's forward step (§5).
@@ -557,8 +580,8 @@ impl LinkState {
         let class = coverage_class(ty);
         let sources: OrdSet<Tumbler> = self
             .typed_links(&class, View::Active)
-            .filter(|(_, link)| link.to_slot().covers(target.tumbler()))
-            .flat_map(|(_, link)| link.from_slot().addrs().cloned())
+            .filter(|(_, link)| link.to().covers(target.tumbler()))
+            .flat_map(|(_, link)| link.from().addrs())
             .collect();
         sources.into_iter().map(lift_denoted).collect()
     }
@@ -1479,8 +1502,8 @@ impl LinkState {
                 let link = self.link_at(t);
                 Tuple {
                     addr: lift(t),
-                    from: link.from_slot().clone(),
-                    to: link.to_slot().clone(),
+                    from: link.from().clone(),
+                    to: link.to().clone(),
                 }
             })
             .collect()
@@ -1579,7 +1602,7 @@ impl LinkState {
         &'a self,
         class: &CoverageClass,
         view: View,
-    ) -> impl Iterator<Item = (&'a Tumbler, &'a Link)> + 'a {
+    ) -> impl Iterator<Item = (&'a Tumbler, &'a Stored)> + 'a {
         self.type_slice_class(class, view)
             .map(move |t| (t, self.link_at(t)))
     }
@@ -1595,10 +1618,10 @@ impl LinkState {
     /// covers it; collectable, so a read that filters many probes derives the
     /// domain once instead of re-walking the slice — and re-deriving each
     /// root's span — per result element.
-    fn retired_roots(&self) -> impl Iterator<Item = &Tumbler> + '_ {
+    fn retired_roots(&self) -> impl Iterator<Item = Tumbler> + '_ {
         let retired_class = registry().shipped_class(ShippedType::Retired);
         self.typed_links(retired_class, View::Active)
-            .flat_map(|(_, link)| link.from_slot().addrs())
+            .flat_map(|(_, link)| link.from().addrs())
     }
 
     /// Applies the result-side BH1 rewrite, whole, to a denoted result set.
@@ -1622,14 +1645,14 @@ impl LinkState {
     ) -> Vec<Address> {
         let subtract =
             view == View::Default && *class != *registry().shipped_class(ShippedType::Retired);
-        let roots: Vec<&Tumbler> = if subtract {
+        let roots: Vec<Tumbler> = if subtract {
             self.retired_roots().collect()
         } else {
             Vec::new()
         };
         denoted
             .into_iter()
-            .filter(|t| !(subtract && under_any(roots.iter().copied(), t)))
+            .filter(|t| !(subtract && under_any(&roots, t)))
             .map(lift_denoted)
             .collect()
     }
@@ -1713,8 +1736,8 @@ impl LinkState {
             vertices.into_iter().map(|t| (t, Vec::new())).collect();
         let sup_class = registry().shipped_class(ShippedType::Supersedes);
         for (claim, link) in self.typed_links(sup_class, View::Active) {
-            for g in link.to_slot().addrs() {
-                if let Ok(i) = out.binary_search_by(|(t, _)| t.cmp(g)) {
+            for g in link.to().addrs() {
+                if let Ok(i) = out.binary_search_by(|(t, _)| t.cmp(&g)) {
                     out[i].1.push(lift(claim));
                 }
             }
@@ -1757,19 +1780,15 @@ impl LinkState {
     /// directly: "exactly one" is a property of the set, not of the iteration
     /// order.
     fn target_of_class(&self, class: &CoverageClass, source: &Address) -> Option<Address> {
-        let mut survivor: Option<&Link> = None;
+        let mut survivor: Option<&Stored> = None;
         for (_, link) in self.typed_links(class, View::Active) {
-            if link.from_slot().addrs().any(|f| f == source.tumbler()) {
+            if link.from().addrs().any(|f| f == *source.tumbler()) {
                 if survivor.is_some() {
                     return None; // several active type-ty matches ⇒ ⊥
                 }
                 survivor = Some(link);
             }
         }
-        survivor?
-            .to_slot()
-            .single_denoted()
-            .cloned()
-            .map(lift_denoted)
+        survivor?.to().single_denoted().map(lift_denoted)
     }
 }

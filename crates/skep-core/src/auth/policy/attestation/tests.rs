@@ -129,7 +129,7 @@ fn a_board_with_no_h1_answers_board_unavailable_except_where_the_check_stands_as
 /// its own): with no base the admission passes the shot through its gate,
 /// so `false` — and with a base outside `H`'s chain the store refuses
 /// `base_not_in_chain` ahead of the gate, so `true`. An op that is no
-/// shot names no run origin at all and is answered `false`, the side the
+/// shot names no ispan origin at all and is answered `false`, the side the
 /// check refuses on.
 #[test]
 fn the_check_answers_the_store_s_own_admission_of_the_shot() {
@@ -148,7 +148,7 @@ fn the_check_answers_the_store_s_own_admission_of_the_shot() {
     let h = head_document();
     let into_h = |base: Option<Base>| Op::Publish {
         target: PublishTarget::Document(h.clone()),
-        shot: Shot { base, draft: None, also: vec![], keep_base: false, runs: Vec::new(), stretches: Vec::new() },
+        shot: Shot { base, draft: None, also: vec![], keep_base: false, ispans: Vec::new(), stretches: Vec::new() },
         places: Vec::new(),
         also_places: Vec::new(),
         deposits: PublishDeposits::default(),
@@ -252,11 +252,11 @@ fn the_sessions_own_key_is_the_first_candidate() {
 /// Checks that the kept places lie outside the signed preimage.
 ///
 /// Two requests differing in `also_places` alone — one carrying an `also`
-/// draft's place for a run, one carrying none — compose the same entry
+/// draft's place for an ispan, one carrying none — compose the same entry
 /// frame, byte for byte, as two differing in `places` alone do, as one
 /// carrying both lists does against one carrying neither, and as a shot
 /// keeping its draft's base does against one moving it: the body spells
-/// the shot's runs by value and address and names no draft and no place
+/// the shot's ispans by value and address and names no draft and no place
 /// (the design record §2.5; the link-sets design §5.7), so a signature made
 /// over the frame without either list verifies the frame with them, and the
 /// signed entry's bytes are unchanged for every request this lane admits.
@@ -277,11 +277,11 @@ fn a_shot_with_also_places_composes_the_same_entry_frame_as_the_same_shot_withou
     let snap = engine.kernel().snapshot();
     let world = snap.world();
     // The system account's staging draft and a sibling: the frame reads
-    // neither, so neither need hold a run of the shot.
+    // neither, so neither need hold an ispan of the shot.
     let (draft, other) = (addr_of(&[1, 1, 0, 1, 0, 3]), addr_of(&[1, 1, 0, 1, 0, 4]));
     let publish = |places: Vec<Option<VPos>>, also_places: Vec<AlsoPlaces>| Op::Publish {
         target: PublishTarget::Document(head_document()),
-        shot: Shot { base: None, draft: Some(draft.clone()), also: vec![other.clone()], keep_base: false, runs: Vec::new(), stretches: Vec::new() },
+        shot: Shot { base: None, draft: Some(draft.clone()), also: vec![other.clone()], keep_base: false, ispans: Vec::new(), stretches: Vec::new() },
         places,
         also_places,
         deposits: PublishDeposits::default(),

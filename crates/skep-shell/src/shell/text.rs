@@ -75,7 +75,7 @@
 //! maximal run of per-byte values is a *stretch* of text, its bytes as the
 //! board holds them (a run that is not UTF-8 arrives as hex and is text all
 //! the same, so a part boundary that cut a character costs nothing), and
-//! every other value — an atom, a withheld run, a kind this shell does not
+//! every other value — an atom, a withheld ispan, a kind this shell does not
 //! know, each with its width — is a *gap*: it takes positions and is no
 //! text. A text byte's content ordinal is its stretch's first ordinal plus
 //! its offset in the stretch, so a gap before it moves it by the gap's
@@ -183,7 +183,7 @@ pub const MAX_NEW_BYTES: usize = MAX_EDIT_VALUES;
 /// The window of a read or a copy over a document's whole content.
 ///
 /// The board clips a region to the arrangement, so one read over it answers
-/// every run the document arranges, whatever its extent.
+/// every ispan the document arranges, whatever its extent.
 const WHOLE_CONTENT: u64 = u64::MAX;
 
 /// The calls an edit makes, each under the session the edit stands under.
@@ -450,7 +450,7 @@ struct Gap {
 /// [`Text::push`] and `Tiles::copy`, the two ways one is built, and
 /// by [`Text::splice`], the one way it changes: the stretches tile `bytes`
 /// in order, none empty, and no two are adjacent in position — a part
-/// boundary that split one run leaves one stretch.
+/// boundary that split one ispan leaves one stretch.
 #[derive(Debug, Default)]
 struct Text {
     /// The bytes of every per-byte value, in arrangement order.
@@ -503,7 +503,7 @@ impl Text {
     ///
     /// A `content` or `hex` item is per-byte text and joins the stretch
     /// before it where no gap lies between; an `atom`, an `atom_hex` and a
-    /// `ref` are one position, a `withheld` run and a kind this shell does
+    /// `ref` are one position, a `withheld` ispan and a kind this shell does
     /// not know the `width` they carry (wire.md §Value encodings: a client
     /// counts positions past a kind it does not render).
     ///
@@ -625,13 +625,13 @@ impl Text {
 
     /// Returns the text as a `rearrange` about `cuts` leaves the draft.
     ///
-    /// Each region runs from its cut up to the next: three cuts exchange the
+    /// Each region ispans from its cut up to the next: three cuts exchange the
     /// two regions between them, and four the two outer regions around the
     /// middle one, which stays between them (wire.md §Arrangement); every
     /// position outside the cuts stands where it stood. Each byte and each
     /// value that is no text goes with its region, a value a cut falls
     /// inside told in two parts, and the text is built a region at a time as
-    /// a read builds one, so two runs of text a move brings side by side are
+    /// a read builds one, so two ispans of text a move brings side by side are
     /// one stretch.
     ///
     /// **Precondition.** `cuts` are three or four positions, strictly
@@ -653,7 +653,7 @@ impl Text {
     }
 }
 
-/// One run of a text's positions: a stretch of text, or a value that is none.
+/// One ispan of a text's positions: a stretch of text, or a value that is none.
 #[derive(Debug, Clone, Copy)]
 enum Tile<'t> {
     /// A stretch of text.
@@ -662,19 +662,19 @@ enum Tile<'t> {
     Gap(&'t Gap),
 }
 
-/// A text's positions as runs in order, to tell stretches of it again.
+/// A text's positions as ispans in order, to tell stretches of it again.
 ///
-/// Each run stands from its first position up to the next one's: a value
-/// that is no text takes the positions up to the run after it.
+/// Each ispan stands from its first position up to the next one's: a value
+/// that is no text takes the positions up to the ispan after it.
 struct Tiles<'t> {
     /// The text.
     text: &'t Text,
-    /// The runs, each with its first position, ascending.
+    /// The ispans, each with its first position, ascending.
     tiles: Vec<(u64, Tile<'t>)>,
 }
 
 impl<'t> Tiles<'t> {
-    /// Returns the runs of `text`, in position order.
+    /// Returns the ispans of `text`, in position order.
     fn of(text: &'t Text) -> Tiles<'t> {
         let mut tiles: Vec<(u64, Tile<'t>)> = text.stretches.iter().map(|stretch| (stretch.ordinal, Tile::Stretch(stretch))).chain(text.gaps.iter().map(|gap| (gap.ordinal, Tile::Gap(gap)))).collect();
         tiles.sort_unstable_by_key(|(ordinal, _)| *ordinal);
@@ -685,7 +685,7 @@ impl<'t> Tiles<'t> {
     ///
     /// Each byte and each value that is no text goes as it stands, a value
     /// an edge falls inside told by the positions inside the edges, and
-    /// `onto` is built as a read builds a text, so two runs of text set side
+    /// `onto` is built as a read builds a text, so two ispans of text set side
     /// by side are one stretch. Positions the text does not hold are none.
     fn copy(&self, from: u64, to: u64, onto: &mut Text) {
         let end = self.text.positions.saturating_add(1);
@@ -831,7 +831,7 @@ fn write(calls: &impl Calls, frame: Value) -> Result<Wrote, Refusal> {
 
 /// Settles a held line of the call's own, so none is left to stop the draft.
 ///
-/// The board's verdict is read off the line first (`held`): a refused run
+/// The board's verdict is read off the line first (`held`): a refused ispan
 /// and a moved document each carry one. Then the line is dropped, and with
 /// it every line held after it on the draft (`resolve`'s drop). A drop
 /// answered `kept` found the write landed; any refusal of the drop but one
@@ -1327,7 +1327,7 @@ impl Shell {
     /// under when the mapping runs ([`Under`]), so a diff whose earlier read
     /// was made again under the restart arm's re-open reads the records under
     /// the re-open too. The records are read once over both images, at the
-    /// head, at every origin among their runs, each held to the origin's own
+    /// head, at every origin among their ispans, each held to the origin's own
     /// account — so the words of another account's draft pair across that
     /// account's publication as the person's own do across theirs
     /// (`skep_client::history::records`) — and each image is mapped through

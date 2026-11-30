@@ -200,7 +200,7 @@ fn a_multi_byte_character_at_the_snippets_bound_is_never_split() {
     assert_eq!(SNIPPET_BOUND, 240);
 }
 
-/// §6, §8.3: a `Gap` inside the window — a withheld run — is cut out of the
+/// §6, §8.3: a `Gap` inside the window — a withheld ispan — is cut out of the
 /// text and carried as a gap mark at its offset with its width, never
 /// rendered as text; an invalid byte of a `hex` stretch the same.
 #[test]

@@ -288,7 +288,7 @@ fn read_back(board: &Board, token: Option<&Token>, home: &str, atom: &str, expec
         return Ok(false);
     }
     let image = answered(answers::whole_image_read(board, token, &frames::image(home, 1, extent))?)?;
-    let Some(ordinal) = answers::i_runs(&image, extent).and_then(|runs| answers::ordinal_of(&runs, atom)) else { return Ok(false) };
+    let Some(ordinal) = answers::image_ispans(&image, extent).and_then(|runs| answers::ordinal_of(&runs, atom)) else { return Ok(false) };
     let v = answered(board.op(token, &frames::retrieve_v(home, ordinal, 1))?)?;
     Ok(answers::first_atom(&v).as_deref() == Some(expected.as_bytes()))
 }
@@ -657,7 +657,7 @@ mod tests {
 
     /// Returns a board answering the read-back's reads.
     ///
-    /// It answers the span set at `extent`, the `image` with `runs`,
+    /// It answers the span set at `extent`, the `image` with `ispans`,
     /// `retrieve_v` by the span start asked at — save the death signal at
     /// the read `closed_at` names.
     fn reading(extent: u64, runs: Value, bytes_at: fn(&str) -> &'static str, closed_at: Option<&'static str>) -> Arc<Fake> {
@@ -669,7 +669,7 @@ mod tests {
             }
             match op {
                 "retrieve_doc_v_span_set" => fake::json(200, span_set(extent)),
-                "image" => fake::json(200, json!({"as_of": 9, "resp": "runs", "runs": runs.clone()})),
+                "image" => fake::json(200, json!({"as_of": 9, "resp": "ispans", "ispans": runs.clone()})),
                 "retrieve_v" => fake::json(200, delivery(bytes_at(f["specs"][0]["span"]["start"].as_str().unwrap_or("")))),
                 other => panic!("the read-back sends no `{other}`"),
             }
@@ -739,7 +739,7 @@ mod tests {
     #[test]
     fn a_read_back_reads_a_long_home_whole_in_pages() {
         let home = Arc::new(answers::paging::Paged::of(HOME, 5_000));
-        let atom = home.runs[4_499].0.clone();
+        let atom = home.ispans[4_499].0.clone();
         let serving = home.clone();
         let fake = Fake::new(move |req| {
             let f = fake::frame(req);
@@ -779,7 +779,7 @@ mod tests {
         let fake = Fake::new(|req| match fake::frame(req)["op"].as_str() {
             Some("retrieve_doc_v_span_set") => fake::json(200, span_set(4)),
             Some("insert") => fake::json(200, json!({"addr": ATOM, "at": 10, "resp": "ack_addr"})),
-            Some("image") => fake::json(200, json!({"as_of": 10, "resp": "runs", "runs": [{"i_start": "1.0.1.0.1.0.1.1", "width": "4"}]})),
+            Some("image") => fake::json(200, json!({"as_of": 10, "resp": "ispans", "ispans": [{"i_start": "1.0.1.0.1.0.1.1", "width": "4"}]})),
             Some("retrieve_v") => fake::json(200, delivery("XXX")),
             other => panic!("the deposit sends no {other:?} here"),
         });

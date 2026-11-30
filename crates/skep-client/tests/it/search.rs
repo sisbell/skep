@@ -101,7 +101,7 @@ impl Fixture {
     /// A PUBLISHED EDITION holding `text` (wire.md §Arrangement, `publish`;
     /// §The publish shot; signed ops): a published document minted from the
     /// claimant's signed session with its attest, the text written per-byte
-    /// into a STAGING DRAFT, and the shot naming that `draft`, so its runs
+    /// into a STAGING DRAFT, and the shot naming that `draft`, so its ispans
     /// are "re-inserted as fresh identity under `doc`'s own I-space" — guest
     /// readable, where a window onto the draft would be withheld — the shot
     /// attested over its entry frame, the body's pieces the copied values one
@@ -114,14 +114,14 @@ impl Fixture {
         let doc = parse_address(acked_addr(&document(signed.op(&frame))).expect("a minted address")).expect("an address");
         let token = self.bare();
         let draft = self.draft(&token, CLAIMANT, text);
-        let runs = image_runs(&self.board, &token, &draft, 1, text.len() as u64);
+        let ispans = image_ispans(&self.board, &token, &draft, 1, text.len() as u64);
         let bytes: Vec<[u8; 1]> = text.bytes().map(|b| [b]).collect();
         let body = entry_body_publish(bytes.iter().map(|b| ShotSegmentPiece::Value(b)), None::<ShotBase<'_>>);
         let mut frame = json!({
             "op": "publish",
             "doc": doc.to_string(),
             "draft": draft.to_string(),
-            "runs": runs.iter().map(|(start, width)| {
+            "ispans": ispans.iter().map(|(start, width)| {
                 let start = start.to_string();
                 json!({"origin": origin_of(&start), "i_start": start, "width": width.to_string()})
             }).collect::<Vec<_>>(),
@@ -165,14 +165,14 @@ fn document(answer: Result<Answer, skep_client::Halt>) -> Value {
     }
 }
 
-/// `image` over content ordinals `from ..` of `doc`: the V→I runs as
+/// `image` over content ordinals `from ..` of `doc`: the V→I ispans as
 /// `(i_start, width)`.
-fn image_runs(board: &Board, token: &Token, doc: &Address, from: u64, width: u64) -> Vec<(Address, u64)> {
+fn image_ispans(board: &Board, token: &Token, doc: &Address, from: u64, width: u64) -> Vec<(Address, u64)> {
     let Answer::Document(v) = board.op(Some(token), &frames::image(&doc.to_string(), from, width)).expect("image") else { panic!("closed") };
-    assert_eq!(v["resp"].as_str(), Some("runs"), "{v}");
-    v["runs"]
+    assert_eq!(v["resp"].as_str(), Some("ispans"), "{v}");
+    v["ispans"]
         .as_array()
-        .expect("runs")
+        .expect("ispans")
         .iter()
         .map(|r| (parse_address(r["i_start"].as_str().expect("i_start")).expect("an address"), r["width"].as_str().expect("width").parse().expect("a count")))
         .collect()

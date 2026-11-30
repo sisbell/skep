@@ -224,7 +224,7 @@ fn a_block_is_found_again_on_either_side_of_the_longest() {
 /// one run however much they share (the mutants that never match, match
 /// past the bound, or bound at one less answer otherwise).
 #[test]
-fn two_sequences_are_matched_at_the_bound_and_one_run_past_it() {
+fn two_sequences_are_matched_at_the_bound_and_one_ispan_past_it() {
     assert_eq!(MAX_MATCH_PRODUCT, 1_000_000);
     let long: Vec<u32> = (0..10_000).collect();
     assert_eq!(100 * long.len(), MAX_MATCH_PRODUCT);

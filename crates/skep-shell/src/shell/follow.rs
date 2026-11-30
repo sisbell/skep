@@ -27,7 +27,7 @@
 //! or a `delete` alone. A PIECE names words of that burst's own, in
 //! positions as the board seats them — a byte of a text, one an atom:
 //! `{"burst", "offset", "width"}`, beside the spans of a `make_link`'s
-//! `from` or `to` in the I-span form or beside the runs of a delete's
+//! `from` or `to` in the I-span form or beside the ispans of a delete's
 //! anchors' `span`, names `width` positions from its `offset`, and a
 //! delete's `before` or `after` anchor in the piece form `{"burst",
 //! "offset"}` (skep #969) names the one at its `offset`. The follower waits
@@ -171,8 +171,8 @@ enum Place {
     Slot(Slot, usize),
     /// At a delete's `before` or `after` anchor.
     Edge(Edge),
-    /// Among the runs of a delete's anchors' `span`, at the index given.
-    Run(usize),
+    /// Among the ispans of a delete's anchors' `span`, at the index given.
+    Ispan(usize),
 }
 
 impl Place {
@@ -182,13 +182,13 @@ impl Place {
             Place::Slot(slot, _) => slot.what(),
             Place::Edge(Edge::Before) => "anchors.before",
             Place::Edge(Edge::After) => "anchors.after",
-            Place::Run(_) => "anchors.span",
+            Place::Ispan(_) => "anchors.span",
         }
     }
 
     /// Returns whether the piece stands among a delete's anchors.
     fn in_anchors(self) -> bool {
-        matches!(self, Place::Edge(_) | Place::Run(_))
+        matches!(self, Place::Edge(_) | Place::Ispan(_))
     }
 }
 
@@ -277,7 +277,7 @@ impl Follower {
                     ("make_link", "to") => Some(Slot::To),
                     _ => None,
                 };
-                match (slot, ispans(value)) {
+                match (slot, iextents(value)) {
                     (Some(slot), Some(spans)) => {
                         for (index, span) in spans.iter().enumerate() {
                             if span.get("burst").is_some() {
@@ -316,19 +316,19 @@ impl Follower {
 
 /// Returns the pieces of a delete follower's anchors, read in its form.
 ///
-/// The form is the anchors' own (`held::Anchors::of`), save that a run of
+/// The form is the anchors' own (`held::Anchors::of`), save that an ispan of
 /// the `span` may be a piece `{burst, offset, width}` of a `make_link`'s
-/// form, and that every piece — a run's, or an anchor's piece `{burst,
+/// form, and that every piece — an ispan's, or an anchor's piece `{burst,
 /// offset}` (skep #969) — names words of the burst `after` names. The
 /// anchors as given are held to [`MAX_ANCHOR_BYTES`], and the rest of them,
-/// the run pieces left out, are read by `Anchors::of`, the one reader of
+/// the ispan pieces left out, are read by `Anchors::of`, the one reader of
 /// their form (SP-18). The pieces are answered in the anchors' order:
-/// `before`'s, `after`'s, then the span's runs'.
+/// `before`'s, `after`'s, then the span's ispans'.
 ///
 /// # Errors
 ///
 /// In this order, each `malformed_args`: naming `anchors` where the anchors
-/// as given pass [`MAX_ANCHOR_BYTES`], a run piece is not of its form, or
+/// as given pass [`MAX_ANCHOR_BYTES`], an ispan piece is not of its form, or
 /// the rest are not of the anchors' form; then naming `anchors.before`,
 /// `anchors.after` or `anchors.span` at the first piece in that order whose
 /// `burst` is not `after`.
@@ -337,19 +337,19 @@ fn delete_anchors(v: &Value, after: &str) -> Result<Vec<Piece>, Refusal> {
     if json_len(v) > MAX_ANCHOR_BYTES {
         return Err(malformed());
     }
-    let mut runs = Vec::new();
+    let mut ispans = Vec::new();
     let mut rest = v.clone();
     if let (Some(span), Some(members)) = (v.get("span").and_then(Value::as_array), rest.as_object_mut()) {
         let mut addressed = Vec::new();
-        for (index, run) in span.iter().enumerate() {
-            if run.get("burst").is_none() {
-                addressed.push(run.clone());
+        for (index, ispan) in span.iter().enumerate() {
+            if ispan.get("burst").is_none() {
+                addressed.push(ispan.clone());
                 continue;
             }
-            let (burst, offset, width) = piece_of(run).ok_or_else(malformed)?;
-            runs.push((burst, Piece { place: Place::Run(index), offset, width }));
+            let (burst, offset, width) = piece_of(ispan).ok_or_else(malformed)?;
+            ispans.push((burst, Piece { place: Place::Ispan(index), offset, width }));
         }
-        if !runs.is_empty() && addressed.is_empty() {
+        if !ispans.is_empty() && addressed.is_empty() {
             members.remove("span");
         } else {
             members.insert("span".to_string(), Value::Array(addressed));
@@ -365,7 +365,7 @@ fn delete_anchors(v: &Value, after: &str) -> Result<Vec<Piece>, Refusal> {
             pieces.push(Piece { place: Place::Edge(edge), offset: piece.offset(), width: 1 });
         }
     }
-    for (burst, piece) in runs {
+    for (burst, piece) in ispans {
         if burst != after {
             return Err(Refusal::malformed(piece.place.what()));
         }
@@ -378,7 +378,7 @@ fn delete_anchors(v: &Value, after: &str) -> Result<Vec<Piece>, Refusal> {
 ///
 /// It answers none where the slot is of another form, or where a member
 /// beside its list holds a piece, which stands nowhere a piece may.
-fn ispans(slot: &Value) -> Option<&Vec<Value>> {
+fn iextents(slot: &Value) -> Option<&Vec<Value>> {
     let members = slot.as_object()?;
     let spans = members.get("spans")?.as_array()?;
     members.iter().all(|(member, value)| member == "spans" || !holds_piece(value)).then_some(spans)
@@ -448,7 +448,7 @@ impl Minted {
     ///
     /// It is `width` positions from the minted address advanced by
     /// `offset`, in the wire's I-span form (wire.md §Links (writes)), the
-    /// form an anchors' `span` run takes too.
+    /// form an anchors' `span` ispan takes too.
     fn span(&self, piece: Piece) -> Option<Value> {
         Some(json!({"start": self.at(piece.offset)?, "width": piece.width.to_string()}))
     }
@@ -1101,7 +1101,7 @@ fn unnamed(pieces: &[Piece], kept: &Kept, doc: Option<&str>) -> Option<&'static 
 /// Returns a follower's frame and anchors, each piece resolved against
 /// `minted`.
 ///
-/// A piece among a link's spans or a delete's span runs becomes the I-span
+/// A piece among a link's spans or a delete's span ispans becomes the I-span
 /// it names, and one at a delete's anchor the I-address; the anchors are
 /// then read by `Anchors::of`, the one reader of their form. It answers the
 /// frame and the anchors as they stand where they hold no piece; none where
@@ -1115,7 +1115,7 @@ fn resolved(mut frame: Value, mut anchors: Option<Value>, pieces: &[Piece], mint
         let (spot, resolved) = match piece.place {
             Place::Slot(slot, index) => (frame.get_mut(slot.name())?.get_mut("spans")?.get_mut(index)?, minted.span(*piece)?),
             Place::Edge(edge) => (anchors.as_mut()?.get_mut(edge.name())?, Value::from(minted.at(piece.offset)?)),
-            Place::Run(index) => (anchors.as_mut()?.get_mut("span")?.get_mut(index)?, minted.span(*piece)?),
+            Place::Ispan(index) => (anchors.as_mut()?.get_mut("span")?.get_mut(index)?, minted.span(*piece)?),
         };
         *spot = resolved;
     }

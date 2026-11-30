@@ -168,7 +168,7 @@ fn the_value_surface_is_hashable_and_keys_by_representation() {
 
 /// Every type M8's own signatures name is reachable under `skep_discovery`:
 /// the descriptor slot's `Endset` and `enc`, the canonical address-set
-/// encoding that builds one, the lineage pair's `View`, the runs `image_on`
+/// encoding that builds one, the lineage pair's `View`, the ispans `image_on`
 /// answers with, and the `VPos` the region constructor and the delete preview
 /// are asked at. So a caller that depends on this crate can build M8's
 /// requests and name its answers without also naming the store each type came
@@ -214,13 +214,13 @@ fn m8s_request_and_answer_types_are_reachable_through_this_crate() {
     assert_eq!(found[0].claim, claim);
 
     // The V-position both the region constructor and the preview are asked at,
-    // and the runs the image answers with.
+    // and the ispans the image answers with.
     let at = m8::VPos {
         subspace: n(1),
         ordinal: n(1),
     };
     let region = [m8::content_vspan(&at, &n(1)).expect("s_C, count ≥ 1")];
-    let image: Vec<m8::Run> = m8::image_on(&snap, &doc1(), &region).expect("image");
+    let image: Vec<m8::Ispan> = m8::image_on(&snap, &doc1(), &region).expect("image");
     assert_eq!(image.len(), 1);
     assert_eq!(image[0].i_start(), &ca(1));
     let pairs: Vec<(usize, m8::Endset)> =
@@ -267,7 +267,7 @@ fn every_refusal_is_matchable_without_a_catch_all() {
             QueryError::NotALink => "link",
             QueryError::BadRegion => "region",
             QueryError::PageMoved => "moved",
-            QueryError::ImageTooLarge => "runs",
+            QueryError::ImageTooLarge => "ispans",
             QueryError::EndsetsTooLarge => "spans",
         }
     }
@@ -277,7 +277,7 @@ fn every_refusal_is_matchable_without_a_catch_all() {
             OrphanError::NotContentSubspace => "subspace",
             OrphanError::EmptyWidth => "width",
             OrphanError::OutOfBounds => "bounds",
-            OrphanError::ImageTooLarge => "runs",
+            OrphanError::ImageTooLarge => "ispans",
         }
     }
     assert_eq!(query_word(QueryError::BadRegion), "region");

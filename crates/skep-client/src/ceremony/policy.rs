@@ -411,13 +411,13 @@ pub fn set_policy(board: &Board, session: &Session<'_>, signer: &dyn Signer, tex
     };
     let pieces = text.iter().map(|byte| ShotSegmentPiece::Value(std::slice::from_ref(byte)));
     let body = entry_body_publication(entry_body_publish(pieces, signed_base), &[]);
-    let runs = [frames::shot_run(&draft, &first, text.len() as u64)];
+    let ispans = [frames::shot_ispan(&draft, &first, text.len() as u64)];
     let publish_id = id("publish");
     let frame = frames::publication(&frames::PublishFrame {
         doc: Some(&document),
         draft: Some(&draft),
         base: shot_base.as_ref().map(|(member, extent)| (member.as_str(), *extent)),
-        runs: &runs,
+        ispans: &ispans,
         attest: Some(attest_member(term, &own, DocTerm::One(&trunk), &body, signer)),
         id: Some(&publish_id),
         ..frames::PublishFrame::default()

@@ -13,7 +13,7 @@ use skep_kernel::{
 };
 use skep_namespace::{M3Rec, M3State, PrincipalId, FIRST_ORDINARY_DOCUMENT};
 
-use crate::run::Run;
+use crate::ispan::Ispan;
 use crate::vspace::{ordinal_vspan, VPos};
 
 pub(crate) fn t(comps: &[u32]) -> Tumbler {
@@ -117,7 +117,7 @@ pub(crate) fn vca(ordinal: u32) -> Address {
     a(&[1, 0, 1, 0, 1, 1, 0, 1, ordinal])
 }
 
-/// Returns a `Run` built through its own door, `Run::new`.
+/// Returns an `Ispan` built through its own door, `Ispan::new`.
 ///
 /// A test builds runs as a foreign producer must, so the standing invariants
 /// — a start that is a full element position `doc·0·subspace·ordinal`, a
@@ -126,9 +126,9 @@ pub(crate) fn vca(ordinal: u32) -> Address {
 /// # Panics
 ///
 /// Panics where `start` is not a full element position or `width` is zero.
-pub(crate) fn run(start: &Address, width: u32) -> Run {
-    Run::new(start.clone(), n(width))
-        .expect("a test run starts at a full element position, width ≥ 1")
+pub(crate) fn ispan(start: &Address, width: u32) -> Ispan {
+    Ispan::new(start.clone(), n(width))
+        .expect("a test ispan starts at a full element position, width ≥ 1")
 }
 
 /// Returns an ordinal-level depth-2 V-span of `count` positions.

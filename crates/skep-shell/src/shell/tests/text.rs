@@ -17,7 +17,7 @@
 //! `text.edit`, against the daemon: two pairs landed in one call and one
 //! commit, the text an old text spans between two changes at the
 //! I-addresses it had and the answer's rows on the lines the board's
-//! `line_numbers` numbers; a draft in more runs than an image answers
+//! `line_numbers` numbers; a draft in more ispans than an image answers
 //! edited all the same, no image asked; the call's one frame refused, the
 //! draft then exactly as it stood; another writer's change landed between
 //! the call's read and its write, the call refused whole; both calls and a
@@ -80,9 +80,9 @@ fn text_of(shell: &Shell, session: &str, draft: &str) -> String {
 fn addresses(shell: &Shell, session: &str, draft: &str) -> Vec<String> {
     let image = shell.call("op", &json!({"session": session, "frame": skep_client::board::frames::image(draft, 1, u64::MAX)})).unwrap();
     let mut addresses = Vec::new();
-    for run in image["runs"].as_array().unwrap_or_else(|| panic!("the draft's image: {image}")) {
-        let width = run["width"].as_str().and_then(|w| w.parse::<u64>().ok()).or_else(|| run["width"].as_u64()).unwrap_or_else(|| panic!("a run's width: {run}"));
-        let (prefix, first) = run["i_start"].as_str().and_then(|i| i.rsplit_once('.')).unwrap_or_else(|| panic!("a run's I-address: {run}"));
+    for ispan in image["ispans"].as_array().unwrap_or_else(|| panic!("the draft's image: {image}")) {
+        let width = ispan["width"].as_str().and_then(|w| w.parse::<u64>().ok()).or_else(|| ispan["width"].as_u64()).unwrap_or_else(|| panic!("an ispan's width: {ispan}"));
+        let (prefix, first) = ispan["i_start"].as_str().and_then(|i| i.rsplit_once('.')).unwrap_or_else(|| panic!("an ispan's I-address: {ispan}"));
         let first: u64 = first.parse().unwrap();
         addresses.extend((0..width).map(|k| format!("{prefix}.{}", first + k)));
     }
@@ -460,31 +460,31 @@ fn a_pair_over_an_earlier_pairs_new_text_is_minted_at_the_board_as_what_stands()
     sd.shutdown();
 }
 
-/// Checks that a draft in more runs than an image answers is edited all the
+/// Checks that a draft in more ispans than an image answers is edited all the
 /// same, the board asked no image.
 ///
-/// A draft of 5,001 runs — a text with a byte of another stretch placed
+/// A draft of 5,001 ispans — a text with a byte of another stretch placed
 /// after every other byte of its middle — answers a read of its whole image
-/// one page of it, the budget's runs, and where the rest begins. `text.edit`
+/// one page of it, the budget's ispans, and where the rest begins. `text.edit`
 /// of two pairs, at its head and at its
 /// tail, lands: `edited`, both words changed, by ONE `edit` frame after the
 /// draft's metadata, its extent and its text — no `image` among the frames
 /// the call sent (the mutant that reads the draft's image before it writes
 /// answers `too_large`, the draft untouched).
 #[test]
-fn a_draft_in_more_runs_than_an_image_answers_is_edited_and_no_image_is_asked() {
+fn a_draft_in_more_ispans_than_an_image_answers_is_edited_and_no_image_is_asked() {
     let dir = TempDir::new().unwrap();
     let sd = spawn(&dir.path().join("board"), true);
     let g = ground(&dir, &sd);
     let pairs = 2_500u64;
     let draft = draft_holding(&g.shell, &g.session, &format!("HEAD{}TAIL", "xy".repeat(pairs as usize)));
     // One frame places a byte between each `x` and its `y`: each stands
-    // apart from the bytes minted beside it, a run of its own.
+    // apart from the bytes minted beside it, an ispan of its own.
     let read_at = position(&g.shell, &g.session, &draft);
     let between: Vec<Value> = (0..pairs).map(|k| skep_client::board::frames::minted(4 + 2 * k + 2, 0, ".")).collect();
     g.shell.call("op", &json!({"session": g.session, "frame": skep_client::board::frames::edit(&draft, &between, read_at, None)})).unwrap_or_else(|r| panic!("{r}"));
     let image = g.shell.call("op", &json!({"session": g.session, "frame": skep_client::board::frames::image(&draft, 1, u64::MAX)})).unwrap_or_else(|r| panic!("{r}"));
-    assert_eq!((image["resp"].as_str(), image["ispans"].as_array().map(Vec::len)), (Some("image_page"), Some(4_096)), "the premise: more runs than one image answer carries");
+    assert_eq!((image["resp"].as_str(), image["ispans"].as_array().map(Vec::len)), (Some("image_page"), Some(4_096)), "the premise: more ispans than one image answer carries");
     let rows = Watched::over(&g.shell, |_: &Value, _: &str| None);
     let args = json!({"doc": draft, "edits": [{"old": "HEAD", "new": "head"}, {"old": "TAIL", "new": "tail"}]});
     let answer = edit_through(&rows, &g.session, &args).unwrap_or_else(|r| panic!("{r}"));
@@ -976,7 +976,7 @@ fn a_mark_holds_its_drafts_identity_and_an_edit_and_a_move_are_told_by_the_diff_
     let stored = g.op(skep_client::board::frames::read_link(&link));
     let image = g.op(skep_client::board::frames::image(&mark, 1, u64::MAX));
     let spans: Vec<Value> =
-        image["runs"].as_array().expect("runs").iter().map(|run| skep_client::board::frames::i_span(run["i_start"].as_str().unwrap(), run["width"].as_str().unwrap().parse().unwrap())).collect();
+        image["ispans"].as_array().expect("ispans").iter().map(|ispan| skep_client::board::frames::i_span(ispan["i_start"].as_str().unwrap(), ispan["width"].as_str().unwrap().parse().unwrap())).collect();
     assert_eq!(stored["link"]["slots"][0], json!(spans), "the stored `from` is the mark's image as I-spans");
     assert_eq!(stored["link"]["slots"][1], skep_client::board::frames::unit_span(&draft), "`to` the draft, by address");
     assert_eq!(stored["link"]["slots"][2], skep_client::board::frames::unit_span("1.1.0.1.0.1.0.3.25"), "typed `marks`");

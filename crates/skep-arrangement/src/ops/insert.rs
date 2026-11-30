@@ -14,7 +14,7 @@ use crate::chain::{deposit_surface, published_target};
 use crate::deposit::{deposit_class_types, Deposit};
 use crate::error::InsertError;
 use crate::ownership::{gate_write, Caller};
-use crate::run::Run;
+use crate::ispan::Ispan;
 use crate::state::M5Rec;
 use crate::vspace::VPos;
 use crate::HasM5;
@@ -28,11 +28,11 @@ where
     ///
     /// It mints n fresh content addresses (M3), writes their bytes (M4) — a
     /// maximal run of single-byte values as one range mint and one stretch, an
-    /// atom as its own mint and write — splices the run at `at` (content
+    /// atom as its own mint and write — splices the ispan at `at` (content
     /// subspace) and records provenance, in one M2 composite under
     /// `M3State::content_lock_key(doc)` and, for a declared deposit, the
     /// chain's head key (`head_lock_key`: the trunk's `version_lock_key`).
-    /// Returns the inserted run's start address (the predicate-def identity
+    /// Returns the inserted ispan's start address (the predicate-def identity
     /// for M9) and the commit `Seq`.
     ///
     /// **The published target, and the deposit that clears it** (PUB-2.11,
@@ -113,7 +113,7 @@ where
     /// own card which three writers pass it.
     ///
     /// **Cost, and who owns it.** This op admits any `values` length: there is
-    /// no analogue of COPY's [`MAX_PLACED_RUNS`](crate::MAX_PLACED_RUNS) here,
+    /// no analogue of COPY's [`MAX_PLACED_ISPANS`](crate::MAX_PLACED_ISPANS) here,
     /// and none is owed, because the size of an INSERT is the size of the
     /// request that carries it rather than a source document's fragmentation
     /// multiplied by a spec count. What the values cost is `2 × (maximal
@@ -128,7 +128,7 @@ where
     /// and a route that carries this op without one owes the number.
     ///
     /// J0/J1★ by construction: mint + write + place + provenance ride one
-    /// transaction, each run through `allocate_stretch_for_placement` and
+    /// transaction, each ispan through `allocate_stretch_for_placement` and
     /// each atom through `allocate_for_placement` — J0's two steps, shared
     /// with the shot's re-insert, whose own docs state why the placement they
     /// accumulate is never widened over addresses nobody allocated. **The
@@ -140,7 +140,7 @@ where
     /// form), so one code path stores every per-byte value one way, a run of
     /// one included. INSERT's runs and atoms are minted one after another
     /// under the held content key, so they are I-adjacent and INSERT places
-    /// exactly one run, whose start is the first address minted.
+    /// exactly one ispan, whose start is the first address minted.
     ///
     /// # Errors
     ///
@@ -153,10 +153,10 @@ where
     /// `at.ordinal` as a placement boundary — Valid(First)InsertionPosition,
     /// so ordinal = 1 when n_C = 0). Then, per maximal run of single-byte
     /// values or atom in the order given, `Mint` (the content mint, a range
-    /// for a run) → `Content` (the byte write, a stretch for a run), with the
+    /// for an ispan) → `Content` (the byte write, a stretch for an ispan), with the
     /// first to fail deciding. Last, `ListTooLong`: the placement would
     /// leave the content list it lands in longer than
-    /// [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS) — the list cap, read
+    /// [`MAX_LIST_ISPANS`](crate::MAX_LIST_ISPANS) — the list cap, read
     /// off the transaction's working state once the placement is staged,
     /// so the count is the one the fold made; the refusal ends the
     /// transaction, which discards the mints, the writes and the placement
@@ -172,7 +172,7 @@ where
     /// `Content(AlreadyStored)`, and a stretch's `Content(Overlap)`, cannot
     /// occur in production at all — M3 mints fresh and M5 writes once, which
     /// is the argument `stage_write` and `stage_stretch` make for keeping the
-    /// guard; and `Content(EmptyStretch)` never arrives, since no empty run is
+    /// guard; and `Content(EmptyStretch)` never arrives, since no empty ispan is
     /// flushed. All are defensive, as the shot's and VERSION's mints are.
     pub fn insert(
         &self,
@@ -256,29 +256,29 @@ where
             }
             // The coalescing walk (the op's doc), which the edit shares: a
             // one-byte value joins the pending run; an atom flushes the run
-            // as one stretch, then stages its own pair; the run left at the
+            // as one stretch, then stages its own pair; the ispan left at the
             // end flushes too.
-            let mut runs: Vec<Run> = Vec::new();
-            allocate_values_for_placement::<_, InsertError>(stg, doc, values, &mut runs)?;
+            let mut ispans: Vec<Ispan> = Vec::new();
+            allocate_values_for_placement::<_, InsertError>(stg, doc, values, &mut ispans)?;
             // The placement's start is the first address minted: the
-            // accumulator only ever widens a run rightwards or opens a new
-            // one after it, so the first run's start is the first mint.
-            let start = runs
+            // accumulator only ever widens an ispan rightwards or opens a new
+            // one after it, so the first ispan's start is the first mint.
+            let start = ispans
                 .first()
-                .expect("EmptyContent guard ⇒ at least one value ⇒ at least one run")
+                .expect("EmptyContent guard ⇒ at least one value ⇒ at least one ispan")
                 .i_start()
                 .clone();
             stg.push(
                 M5Rec::ContentPlace {
                     doc: surface.clone(),
                     at: at.ordinal,
-                    runs,
+                    ispans,
                 }
                 .into(),
             );
             // The list cap, on the list the placement leaves.
-            if let Some(runs) = past_list_cap(stg.working().m5(), &surface) {
-                return Err(InsertError::ListTooLong { doc: surface, runs });
+            if let Some(ispans) = past_list_cap(stg.working().m5(), &surface) {
+                return Err(InsertError::ListTooLong { doc: surface, ispans });
             }
             Ok(start)
         })

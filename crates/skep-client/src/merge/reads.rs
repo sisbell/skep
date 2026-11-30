@@ -1,17 +1,17 @@
 //! The merge's reads — the merge record's §1.3 in its order.
 //!
 //! Beside them stands what they build: [`compose`], which reads the head,
-//! the base and every side as run lists, composes them through the core and
-//! writes nothing; the conversion of an `image` answer's runs to the core's,
+//! the base and every side as ispan lists, composes them through the core and
+//! writes nothing; the conversion of an `image` answer's ispans to the core's,
 //! each origin the bare document ([`origin_of`]); [`head_of`], the
 //! feed-walk fallback for a bare document's head member; the read of the
-//! correspondence records of every origin among a past state's runs, each
+//! correspondence records of every origin among a past state's ispans, each
 //! in its owner's own account, which a comparison by identity maps both its
 //! texts through too (`history::records`), and [`mapped_image`], a state's
 //! image mapped through them at its own spelling — what the restore and the
 //! take-backs send, so words a publication made public since come back as
 //! the published words they became and a member's own words as themselves
-//! — with [`mapped`], the same mapping over the core's runs; the read of
+//! — with [`mapped`], the same mapping over the core's ispans; the read of
 //! the person's own origins' records alone, the twin fence's; and
 //! [`Refusal`], every refusal a read or a landing can meet.
 //!
@@ -23,13 +23,13 @@
 //! over the lists; the values where the value rule has work, and as much of
 //! the base text between two sides' neighbouring changes — two additions,
 //! or an addition and a removal one side alone made — as the line rule
-//! needs — the same positions for every reader, no run of it past them —
+//! needs — the same positions for every reader, no ispan of it past them —
 //! whatever the switches (skep #1173, #1174, #1176), read through the side
 //! that holds them; and the prior
 //! records for the key, so a standing record is known before anything is
 //! written (§3, idempotence).
-//! Every `image` past the run budget is read in pages, each answered — the
-//! board's page and its go-on followed, no run cut and none re-joined — and
+//! Every `image` past the ispan budget is read in pages, each answered — the
+//! board's page and its go-on followed, no ispan cut and none re-joined — and
 //! the pages are one state's: at the head a continuation the board refuses
 //! because the draft changed begins the read again, a bounded number of
 //! times, and then the pages are read at one position. Every value read
@@ -125,10 +125,10 @@
 //! before the document's first version where the board serves no
 //! `own_count`, its base an arrangement this board does not count
 //! ([`Refusal::BareSource`]); a side the reader may not read refuses at its
-//! own read. A run a readable side windows from a document the reader may
+//! own read. An ispan a readable side windows from a document the reader may
 //! not read is answered whole by `image` and `compare`; a member's value
 //! read masks it at its own position (`retrieve_v`; wire.md §The read
-//! predicate, "a delivery masks per run") and a read by identity of a
+//! predicate, "a delivery masks per ispan") and a read by identity of a
 //! draft's or a fork's words refuses it whole (`retrieve_i`), each naming
 //! that document, so it refuses where a value is read: where the value rule
 //! compares it, [`Refusal::Unreadable`], and where it stands in the text
@@ -181,7 +181,7 @@ mod readings;
 mod refusal;
 
 pub use addresses::origin_of;
-pub(crate) use addresses::runs_of;
+pub(crate) use addresses::ispans_of;
 pub(super) use addresses::{
     comps, content_prefix, daughter_of, is_trunk_member, last_component, next_trunk_member,
     version_components,
@@ -195,10 +195,10 @@ pub(super) use readings::{check_shape, fence, read_shape, values_for, values_of,
 pub(super) use refusal::stretches;
 pub use refusal::{NoUndo, Refusal};
 
-/// The most runs one write may place.
+/// The most ispans one write may place.
 ///
 /// It is the board's own number for what one request places, 65,536: a
-/// `publish`'s `runs` and the runs of a `set_arrangement`'s changes are each
+/// `publish`'s `ispans` and the ispans of a `set_arrangement`'s changes are each
 /// parsed to it, and the store refuses a placement past it. It binds what
 /// ONE WRITE SENDS, never the length of a file: a shot sends what the merge
 /// changes in the head, so a merged list of any length lands where its
@@ -208,7 +208,7 @@ pub use refusal::{NoUndo, Refusal};
 /// frame, and never split across writes (decision 13): two writes of one
 /// act are two commits, and a death between them leaves a state neither
 /// the act nor its undo names.
-pub const SHOT_RUN_CAP: usize = 1 << 16;
+pub const SHOT_ISPAN_CAP: usize = 1 << 16;
 
 /// The most sides one merge composes besides the head.
 ///
@@ -239,7 +239,7 @@ pub(super) const MAX_DELIVERY_ITEMS: u64 = 1 << 17;
 /// it. One a commit above its base ran 14 ms and one sixteen above it
 /// 170 ms, measured in process, which these waits outlast. A paged read of
 /// a long draft holds its permit from its first page to its last — one
-/// reconstruction, 8 to 11 s for a draft of 65,536 runs a checkpoint
+/// reconstruction, 8 to 11 s for a draft of 65,536 ispans a checkpoint
 /// cadence above its base — and a third reader behind two such waited one
 /// whole read of another, 24 s. No wait a call should make inside itself
 /// covers that, and polling a door that never queues only meets it again:
@@ -264,8 +264,8 @@ const HISTORY_BUSY_RETRIES: u32 = 4;
 /// and as the record's draft side position, so a verifier reads the draft
 /// and its recorded base as this composition did (§4: "for a draft read at
 /// N") and the landing types its write against it. The result carries M
-/// with each run's family, the gap report, the counts (`counts.m`, which a
-/// landing into a draft holds to [`SHOT_RUN_CAP`] and a shot does not —
+/// with each ispan's family, the gap report, the counts (`counts.m`, which a
+/// landing into a draft holds to [`SHOT_ISPAN_CAP`] and a shot does not —
 /// carried, not refused here), the record the landing
 /// would write, and the standing record for the key where one is current.
 ///
@@ -330,7 +330,7 @@ pub fn compose(board: &Board, token: Option<&Token>, inputs: &Inputs) -> Result<
         sides,
         landed: None,
         claims: Vec::new(),
-        runs: composed.counts,
+        ispans: composed.counts,
         retries: inputs.options.retries,
         gaps: composed.gaps.clone(),
         values: composed.values.clone(),
@@ -358,7 +358,7 @@ pub fn compose(board: &Board, token: Option<&Token>, inputs: &Inputs) -> Result<
         composed,
         families,
         key,
-        cap: SHOT_RUN_CAP,
+        cap: SHOT_ISPAN_CAP,
         record,
         // P explicitly — never the reader's highest `as_of`, which the
         // closing fences and the prior records' reads at the head raised.

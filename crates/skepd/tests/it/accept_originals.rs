@@ -129,13 +129,13 @@ struct Chain {
     e2: String,
 }
 
-/// P's one I-run under `E`'s own content chain — what every arrangement that
+/// P's one ispan under `E`'s own content chain — what every arrangement that
 /// holds P images, and what a V-spec over P resolves to.
-fn p_run(e: &str) -> (String, u64) {
+fn p_ispan(e: &str) -> (String, u64) {
     (format!("{e}.0.1.1"), P_LEN)
 }
 
-/// An I-span as a stored slot spells it: the run's start, the count in the
+/// An I-span as a stored slot spells it: the ispan's start, the count in the
 /// width's last component.
 fn i_slot(start: &str, width: u64) -> Value {
     let zeros = start.split('.').count() - 1;
@@ -151,14 +151,14 @@ fn citation(home: &str, from: &str, to: &str) -> String {
 fn chain(port: u16, signed: &str) -> Chain {
     let e = edition_with(port, signed, P);
     assert_eq!(e, nth_document(CLAIMANT_ACCOUNT, 2), "the claimant's second document");
-    let e1 = shot(port, signed, &e, Some((&e, P_LEN)), None, &shot_runs(port, None, &e, 1, P_LEN));
+    let e1 = shot(port, signed, &e, Some((&e, P_LEN)), None, &shot_ispans(port, None, &e, 1, P_LEN));
     assert_eq!(e1, format!("{e}.1"));
-    let e2 = shot(port, signed, &e, Some((&e1, P_LEN)), None, &shot_runs(port, None, &e1, 1, P_LEN));
+    let e2 = shot(port, signed, &e, Some((&e1, P_LEN)), None, &shot_ispans(port, None, &e1, 1, P_LEN));
     assert_eq!(e2, format!("{e}.2"));
     // P's bytes are ONE identity at E.1, at E.2 and at the bare E, which
     // floats to E.2 (PUB-2.49).
     for d in [e1.as_str(), e2.as_str(), e.as_str()] {
-        assert_eq!(image_runs(port, None, d, 1, P_LEN), vec![p_run(&e)], "P at {d}");
+        assert_eq!(image_ispans(port, None, d, 1, P_LEN), vec![p_ispan(&e)], "P at {d}");
         assert_eq!(text_of(port, None, d, 1, P_LEN), P, "P's text at {d}");
     }
     Chain { e, e1, e2 }
@@ -185,7 +185,7 @@ fn notes_and_original(port: u16, bare: &str, c: &Chain) -> Notes {
     assert_eq!(l, format!("{n}.0.2.1"), "the original, N's first link");
     assert_eq!(
         read_link(port, Some(bare), &l)["slots"],
-        json!([i_slot(&p_run(&c.e).0, P_LEN), i_slot(&format!("{n}.0.1.1"), Z_LEN), i_slot(T_CITATION, 1)]),
+        json!([i_slot(&p_ispan(&c.e).0, P_LEN), i_slot(&format!("{n}.0.1.1"), Z_LEN), i_slot(T_CITATION, 1)]),
         "the original's slots as stored: P's and Z's I-spans, the type"
     );
     let w = acked_addr(&op(port, Some(bare), &citation(&n, &addrs_slot(&[&c.e]), &vspec(&n, 1, Z_LEN))));
@@ -201,10 +201,10 @@ fn notes_and_original(port: u16, bare: &str, c: &Chain) -> Notes {
 /// A shot staged off `E.1` once `E.2` exists: `E.1`'s daughter `E.1.1`, in
 /// the nested form (PUB-2.55), holding P by reference.
 fn daughter(port: u16, signed: &str, c: &Chain) -> String {
-    let runs = shot_runs(port, None, &c.e1, 1, P_LEN);
-    let d = shot(port, signed, &c.e, Some((&c.e1, P_LEN)), None, &runs);
+    let ispans = shot_ispans(port, None, &c.e1, 1, P_LEN);
+    let d = shot(port, signed, &c.e, Some((&c.e1, P_LEN)), None, &ispans);
     assert_eq!(d, format!("{}.1", c.e1));
-    assert_eq!(image_runs(port, None, &d, 1, P_LEN), vec![p_run(&c.e)]);
+    assert_eq!(image_ispans(port, None, &d, 1, P_LEN), vec![p_ispan(&c.e)]);
     d
 }
 
@@ -241,8 +241,8 @@ fn home_of(link: &str) -> String {
     link[..idx].to_string()
 }
 
-/// A stored slot's spans as `(start, count)` runs.
-fn slot_runs(slot: &Value) -> Vec<(String, u64)> {
+/// A stored slot's spans as `(start, count)` ispans.
+fn slot_ispans(slot: &Value) -> Vec<(String, u64)> {
     slot.as_array()
         .expect("a slot")
         .iter()
@@ -255,9 +255,9 @@ fn slot_runs(slot: &Value) -> Vec<(String, u64)> {
         .collect()
 }
 
-/// Every address `runs` cover.
-fn addresses(runs: &[(String, u64)]) -> BTreeSet<String> {
-    expand_runs(runs).into_iter().collect()
+/// Every address `ispans` cover.
+fn addresses(ispans: &[(String, u64)]) -> BTreeSet<String> {
+    expand_ispans(ispans).into_iter().collect()
 }
 
 /// The claims whose `old` is `y`, under `view`, as `token`: the rows whole.
@@ -290,7 +290,7 @@ struct Successor {
     /// (ii) `new` is arrangement-reachable and active from the DRAFT being
     /// published — `d: D`, G1's re-key: read where nothing floats.
     active: bool,
-    /// (iii) `new`'s FROM covers the candidate's I-runs on the selection.
+    /// (iii) `new`'s FROM covers the candidate's ispans on the selection.
     covers: bool,
 }
 
@@ -320,7 +320,7 @@ struct Candidate {
 /// destination, whose bare address floats to its trunk head) and its FROM
 /// slot.
 fn candidates(port: u16, token: Option<&str>, doc: &str, from: u64, width: u64) -> Vec<Candidate> {
-    let selection = addresses(&image_runs(port, token, doc, from, width));
+    let selection = addresses(&image_ispans(port, token, doc, from, width));
     let mut out = Vec::new();
     for link in find_links_v(port, token, doc, from, width) {
         let (owner, published) = owner_and_state(port, token, &home_of(&link));
@@ -335,13 +335,13 @@ fn candidates(port: u16, token: Option<&str>, doc: &str, from: u64, width: u64) 
         if slots[2][0]["start"].as_str() == Some(T_CORRESPONDENCE) {
             continue;
         }
-        let mut ends = addresses(&slot_runs(&slots[0]));
-        ends.extend(addresses(&slot_runs(&slots[1])));
+        let mut ends = addresses(&slot_ispans(&slots[0]));
+        ends.extend(addresses(&slot_ispans(&slots[1])));
         let on_selection: BTreeSet<String> = ends.intersection(&selection).cloned().collect();
         // THE STORED-ENDSET TEST (the link-sets design §5.1): a candidate
         // only where a stored end touches the selection through a span
         // below a document's address — a content span, or a unit span at a
-        // content position. `expand_runs` expands a stored span from its
+        // content position. `expand_ispans` expands a stored span from its
         // start's last component, so a content span's addresses are content
         // positions, and a whole-work end's — a unit subtree span at a
         // document's address or an ancestor's — is that address alone,
@@ -361,7 +361,7 @@ fn candidates(port: u16, token: Option<&str>, doc: &str, from: u64, width: u64) 
                 assert_eq!(row["new"].as_str(), Some(new.as_str()), "the row's new is the claim's TO: {row}");
                 let (new_owner, new_published) = owner_and_state(port, token, &home_of(&new));
                 let active = discoverable_from(port, token, &new, doc);
-                let from_end = addresses(&slot_runs(&read_link(port, token, &new)["slots"][0]));
+                let from_end = addresses(&slot_ispans(&read_link(port, token, &new)["slots"][0]));
                 Successor {
                     claim,
                     new,
@@ -437,7 +437,7 @@ fn the_accepted_original_stands_beside_its_copy_superseded_and_unretracted() {
     assert_eq!(a.claim, format!("{n}.0.2.3"), "the claim, N's next link past W");
     assert_eq!(
         a.copy_link["slots"],
-        json!([i_slot(&p_run(e).0, P_LEN), i_slot(&format!("{n}.0.1.1"), Z_LEN), i_slot(T_CITATION, 1)]),
+        json!([i_slot(&p_ispan(e).0, P_LEN), i_slot(&format!("{n}.0.1.1"), Z_LEN), i_slot(T_CITATION, 1)]),
         "the copy's slots: P's and Z's I-spans, the type"
     );
 
@@ -584,8 +584,8 @@ fn retracting_the_copy_leaves_its_claim_active_and_offers_the_original_again() {
 /// new words are never covered — and `M` is still a candidate; the
 /// ceremony's re-window of `D` onto `E.3`'s spans (design §5.7's 5c) is what
 /// takes it off the list, `M` standing on no position of the re-windowed
-/// text. Then W is deleted and its draft-native I-runs reinstated, so `D`
-/// arranges them again: `M` is offered ((iii) fails: `M′`'s runs are `E.3`'s
+/// text. Then W is deleted and its draft-native ispans reinstated, so `D`
+/// arranges them again: `M` is offered ((iii) fails: `M′`'s ispans are `E.3`'s
 /// fresh identity, not W's); a second shot → `E.4`; the accept again → `M″`
 /// and a second claim on the one original, admitted (the key is `(old,
 /// new)`); `in_claims {y: M}` answers both; the re-window onto `E.4` takes
@@ -608,18 +608,18 @@ fn a_put_back_passage_offers_its_original_again_and_takes_a_second_claim() {
 
     // Shot 3 off E.2: P by reference, W from the staging draft as fresh
     // identity under E's own content chain.
-    let mut runs = shot_runs(port, None, e2, 1, P_LEN);
-    runs.push(run(&d, &w_native.0, W_LEN));
-    let e3 = shot(port, &signed, e, Some((e2, P_LEN)), Some(&d), &runs);
+    let mut ispans = shot_ispans(port, None, e2, 1, P_LEN);
+    ispans.push(ispan(&d, &w_native.0, W_LEN));
+    let e3 = shot(port, &signed, e, Some((e2, P_LEN)), Some(&d), &ispans);
     assert_eq!(e3, format!("{e}.3"));
     let w_fresh_3 = (format!("{e}.0.1.{}", P_LEN + 1), W_LEN);
-    assert_eq!(image_runs(port, None, &e3, P_LEN + 1, W_LEN), vec![w_fresh_3.clone()], "W re-inserted as fresh identity");
+    assert_eq!(image_ispans(port, None, &e3, P_LEN + 1, W_LEN), vec![w_fresh_3.clone()], "W re-inserted as fresh identity");
     assert_eq!(text_of(port, None, &e3, P_LEN + 1, W_LEN), W);
 
     let a3 = accept(port, &signed, &e3, &d, &m, &vspec(&e3, P_LEN + 1, W_LEN), NONE);
     assert_eq!(a3.copy, format!("{e3}.0.2.1"), "the copy, E.3's first link");
     // D's second link is the shot's own correspondence record (lane S1: the
-    // publication mints one in the draft per run it re-inserts), so the
+    // publication mints one in the draft per ispan it re-inserts), so the
     // claim is D's third.
     assert_eq!(a3.claim, format!("{d}.0.2.3"), "the claim, D's next link after the shot's record");
     assert_eq!(
@@ -645,10 +645,10 @@ fn a_put_back_passage_offers_its_original_again_and_takes_a_second_claim() {
     assert_eq!(offered(port, Some(&signed), &d, 1, W_LEN), vec![m.clone()], "at D's own text, still offered");
 
     // THE RE-WINDOW (5c): D's text replaced by E.3's spans — the shot's
-    // placed runs are what D now holds.
+    // placed ispans are what D now holds.
     expect_resp(&op(port, Some(&bare), &delete_frame(&d, 1, W_LEN, head_position(port))), "ack");
     expect_resp(&copy_span(port, &bare, &d, 1, &e3, P_LEN + 1, W_LEN), "ack");
-    assert_eq!(image_runs(port, Some(&bare), &d, 1, W_LEN), vec![w_fresh_3.clone()], "D windows E.3's fresh spans");
+    assert_eq!(image_ispans(port, Some(&bare), &d, 1, W_LEN), vec![w_fresh_3.clone()], "D windows E.3's fresh spans");
     // The shot's own correspondence record (lane S1), D's second link, `to`
     // E.3's fresh W: it stands on the re-windowed text too, and being a
     // record and no original it is no candidate.
@@ -660,11 +660,11 @@ fn a_put_back_passage_offers_its_original_again_and_takes_a_second_claim() {
     );
     assert_eq!(offered(port, Some(&signed), &d, 1, W_LEN), Vec::<String>::new(), "NOT M: no candidate");
 
-    // THE PUT-BACK: W removed and its draft-native I-runs reinstated at
+    // THE PUT-BACK: W removed and its draft-native ispans reinstated at
     // their own addresses, so D arranges them again.
     expect_resp(&op(port, Some(&bare), &delete_frame(&d, 1, W_LEN, head_position(port))), "ack");
     expect_resp(&op(port, Some(&bare), &reinstate_frame(&d, 1, &[(&d, &w_native.0, W_LEN)], head_position(port))), "ack");
-    assert_eq!(image_runs(port, Some(&bare), &d, 1, W_LEN), vec![w_native.clone()], "the draft-native spans again");
+    assert_eq!(image_ispans(port, Some(&bare), &d, 1, W_LEN), vec![w_native.clone()], "the draft-native spans again");
     assert_eq!(text_of(port, Some(&bare), &d, 1, W_LEN), W);
     assert_eq!(
         find_links_v(port, Some(&signed), &d, 1, W_LEN),
@@ -674,32 +674,32 @@ fn a_put_back_passage_offers_its_original_again_and_takes_a_second_claim() {
     assert_eq!(
         offered(port, Some(&signed), &d, 1, W_LEN),
         vec![m.clone()],
-        "offered again: (iii) fails, the copy's runs being E.3's fresh identity, not W's"
+        "offered again: (iii) fails, the copy's ispans being E.3's fresh identity, not W's"
     );
 
     // Shot 4 off E.3: P by reference, W from the draft as fresh identity a
     // SECOND time — THE TWIN FENCE (the link-sets design §5.7, lane S1): the
-    // put-back run is one the shot's record names as its `from`, so the
+    // put-back ispan is one the shot's record names as its `from`, so the
     // shot is refused `already_published`, permanent, `site.addr` E.3, the
     // member the words were published into, nothing committed; the words
-    // are published once, and the counterpart is offered first — the run
+    // are published once, and the counterpart is offered first — the ispan
     // RE-COMPOSED BY REFERENCE to the record's `to`, E.3's fresh W, which
     // is E's own I-space and so places by reference, minting nothing: one
     // identity, the quote live, no copy made.
     let before = head_position(port);
-    let mut runs = shot_runs(port, None, &e3, 1, P_LEN);
-    runs.push(run(&d, &w_native.0, W_LEN));
-    let v = op(port, Some(&signed), &publish_frame(e, Some((&e3, P_LEN + W_LEN)), Some(&d), &runs));
+    let mut ispans = shot_ispans(port, None, &e3, 1, P_LEN);
+    ispans.push(ispan(&d, &w_native.0, W_LEN));
+    let v = op(port, Some(&signed), &publish_frame(e, Some((&e3, P_LEN + W_LEN)), Some(&d), &ispans));
     let rej = expect_resp(&v, "rejected");
     assert_eq!(rej["code"].as_str(), Some("already_published"), "W is published already: {v}");
     assert_eq!(rej["disposition"].as_str(), Some("permanent"), "{v}");
     assert_eq!(rej["site"]["addr"].as_str(), Some(e3.as_str()), "the member W was published into: {v}");
     assert_eq!(head_position(port), before, "nothing committed");
-    let mut runs = shot_runs(port, None, &e3, 1, P_LEN);
-    runs.push(run(e, &w_fresh_3.0, W_LEN));
-    let e4 = shot(port, &signed, e, Some((&e3, P_LEN + W_LEN)), Some(&d), &runs);
+    let mut ispans = shot_ispans(port, None, &e3, 1, P_LEN);
+    ispans.push(ispan(e, &w_fresh_3.0, W_LEN));
+    let e4 = shot(port, &signed, e, Some((&e3, P_LEN + W_LEN)), Some(&d), &ispans);
     assert_eq!(e4, format!("{e}.4"));
-    assert_eq!(image_runs(port, None, &e4, P_LEN + 1, W_LEN), vec![w_fresh_3.clone()], "the one fresh identity, by reference");
+    assert_eq!(image_ispans(port, None, &e4, P_LEN + 1, W_LEN), vec![w_fresh_3.clone()], "the one fresh identity, by reference");
     assert!(read_link(port, Some(&bare), &format!("{d}.0.2.4")).is_null(), "nothing re-inserted: no second record");
 
     let a4 = accept(port, &signed, &e4, &d, &m, &vspec(&e4, P_LEN + 1, W_LEN), NONE);
@@ -760,7 +760,7 @@ fn the_accept_reaches_no_other_arrangement_of_the_words_where_the_retraction_rea
         let f = owner_draft(port, bare);
         assert_eq!(f, nth_document(CLAIMANT_ACCOUNT, 4), "the transcluding draft, the claimant's fourth document");
         expect_resp(&copy_span(port, bare, &f, 1, &c.e, 1, P_LEN), "ack");
-        assert_eq!(image_runs(port, Some(bare), &f, 1, P_LEN), vec![p_run(&c.e)], "F holds P's identity");
+        assert_eq!(image_ispans(port, Some(bare), &f, 1, P_LEN), vec![p_ispan(&c.e)], "F holds P's identity");
         assert_eq!(find_links_v(port, Some(signed), &f, 1, P_LEN), floor_and(&[&notes.l, &notes.w]), "before the accept: L at F, and W on E's identity");
         (c, notes, f)
     };
@@ -947,15 +947,15 @@ fn a_passage_put_back_from_the_members_identity_offers_its_accepted_original_no_
     let e = edition_with(port, &signed, P);
     deposit_text(port, &signed, &e, P_LEN + 1, Q);
     assert_eq!(text_of(port, None, &e, 1, P_LEN + Q_LEN), format!("{P}{Q}"));
-    let e1 = shot(port, &signed, &e, Some((&e, P_LEN + Q_LEN)), None, &shot_runs(port, None, &e, 1, P_LEN + Q_LEN));
+    let e1 = shot(port, &signed, &e, Some((&e, P_LEN + Q_LEN)), None, &shot_ispans(port, None, &e, 1, P_LEN + Q_LEN));
     assert_eq!(e1, format!("{e}.1"));
     let n = draft_with(port, &bare, Z);
     let l = acked_addr(&op(port, Some(&bare), &citation(&n, &vspec(&e1, 1, P_LEN), &vspec(&n, 1, Z_LEN))));
     let a = accept(port, &signed, &e1, &n, &l, &vspec(&e1, 1, P_LEN), &vspec(&n, 1, Z_LEN));
-    assert_eq!(a.copy_link["slots"][0], i_slot(&p_run(&e).0, P_LEN), "the copy stands on P's identity");
+    assert_eq!(a.copy_link["slots"][0], i_slot(&p_ispan(&e).0, P_LEN), "the copy stands on P's identity");
 
     // The removal-only version: Q alone, by reference — E.2 drops P.
-    let e2 = shot(port, &signed, &e, Some((&e1, P_LEN + Q_LEN)), None, &shot_runs(port, None, &e1, P_LEN + 1, Q_LEN));
+    let e2 = shot(port, &signed, &e, Some((&e1, P_LEN + Q_LEN)), None, &shot_ispans(port, None, &e1, P_LEN + 1, Q_LEN));
     assert_eq!(e2, format!("{e}.2"));
     assert_eq!(text_of(port, None, &e2, 1, Q_LEN), Q, "E.2 holds Q alone");
     assert!(
@@ -966,7 +966,7 @@ fn a_passage_put_back_from_the_members_identity_offers_its_accepted_original_no_
     // THE PUT-BACK: the staging draft D takes P back by identity.
     let d = owner_draft(port, &bare);
     expect_resp(&copy_span(port, &bare, &d, 1, &e1, 1, P_LEN), "ack");
-    assert_eq!(image_runs(port, Some(&bare), &d, 1, P_LEN), vec![p_run(&e)], "D arranges P's identity");
+    assert_eq!(image_ispans(port, Some(&bare), &d, 1, P_LEN), vec![p_ispan(&e)], "D arranges P's identity");
     assert!(discoverable_from(port, Some(&signed), &a.copy, &d), "read at D, the copy is reachable and active");
     assert_eq!(
         candidates(port, Some(&signed), &d, 1, P_LEN),
@@ -1018,29 +1018,29 @@ fn a_daughters_accepted_originals_are_not_offered_again_on_its_line() {
     let m = acked_addr(&op(port, Some(&bare), &citation(&d, &vspec(&d, 1, W_LEN), NONE)));
 
     // Off E.1 with E.2 standing: the daughter E.1.1 — P by reference, W fresh.
-    let mut runs = shot_runs(port, None, &c.e1, 1, P_LEN);
-    runs.push(run(&d, &w_native.0, W_LEN));
-    let e11 = shot(port, &signed, &c.e, Some((&c.e1, P_LEN)), Some(&d), &runs);
+    let mut ispans = shot_ispans(port, None, &c.e1, 1, P_LEN);
+    ispans.push(ispan(&d, &w_native.0, W_LEN));
+    let e11 = shot(port, &signed, &c.e, Some((&c.e1, P_LEN)), Some(&d), &ispans);
     assert_eq!(e11, format!("{}.1", c.e1), "a daughter of E.1");
-    let fresh = image_runs(port, None, &e11, P_LEN + 1, W_LEN);
-    assert_eq!(fresh.len(), 1, "W re-inserted as one fresh run: {fresh:?}");
+    let fresh = image_ispans(port, None, &e11, P_LEN + 1, W_LEN);
+    assert_eq!(fresh.len(), 1, "W re-inserted as one fresh ispan: {fresh:?}");
     assert_eq!(text_of(port, None, &e11, P_LEN + 1, W_LEN), W);
 
     // Both accepts into the daughter: M on the fresh words, L on P.
     let am = accept(port, &signed, &e11, &d, &m, &vspec(&e11, P_LEN + 1, W_LEN), NONE);
     let al = accept(port, &signed, &e11, &n, &l, &vspec(&e11, 1, P_LEN), &vspec(&n, 1, Z_LEN));
     assert_eq!(am.copy_link["slots"][0], i_slot(&fresh[0].0, W_LEN), "M′ stands on the daughter's fresh identity");
-    assert_eq!(al.copy_link["slots"][0], i_slot(&p_run(&c.e).0, P_LEN), "L′ stands on P's identity");
+    assert_eq!(al.copy_link["slots"][0], i_slot(&p_ispan(&c.e).0, P_LEN), "L′ stands on P's identity");
 
     // The re-window (5c): D windows the daughter's spans — P and the fresh W,
-    // I-adjacent under E's own content chain and so imaged as one run.
+    // I-adjacent under E's own content chain and so imaged as one ispan.
     expect_resp(&op(port, Some(&bare), &delete_frame(&d, 1, W_LEN, head_position(port))), "ack");
     expect_resp(&copy_span(port, &bare, &d, 1, &e11, 1, P_LEN + W_LEN), "ack");
     assert_eq!(fresh[0].0, format!("{}.0.1.{}", c.e, P_LEN + 1), "the fresh identity follows P under E's chain");
     assert_eq!(
-        image_runs(port, Some(&bare), &d, 1, P_LEN + W_LEN),
-        vec![(p_run(&c.e).0, P_LEN + W_LEN)],
-        "D arranges P's identity and the daughter's fresh words, one I-run"
+        image_ispans(port, Some(&bare), &d, 1, P_LEN + W_LEN),
+        vec![(p_ispan(&c.e).0, P_LEN + W_LEN)],
+        "D arranges P's identity and the daughter's fresh words, one ispan"
     );
 
     // The found fact: at E's head the fresh-word copy is unreachable,
@@ -1101,7 +1101,7 @@ fn a_carriages_liveness_reads_at_the_member_and_not_at_the_bare_set() {
     let s = published_edition(port, &signed);
     let k = acked_addr(&op(port, Some(&signed), &citation(&s, &vspec(&c.e2, 1, P_LEN), NONE)));
     assert_eq!(home_of(&k), s, "the carriage is homed in the set");
-    assert_eq!(read_link(port, None, &k)["slots"][0], i_slot(&p_run(&c.e).0, P_LEN), "and stands on P's identity");
+    assert_eq!(read_link(port, None, &k)["slots"][0], i_slot(&p_ispan(&c.e).0, P_LEN), "and stands on P's identity");
     assert!(discoverable_from(port, Some(&signed), &k, &c.e2), "live: committed, read at the member");
     assert!(!discoverable_from(port, Some(&signed), &k, &s), "live, yet false at the bare S, which arranges none of P");
 
@@ -1137,7 +1137,7 @@ fn the_publication_s_links_entry_lands_the_copy_and_the_claim_in_one_commit() {
     assert_eq!(offered(port, Some(&signed), e2, 1, P_LEN), vec![l.clone()], "before: offered");
 
     let head = json(&get(port, "/health").1)["log_position"].as_u64().expect("log_position");
-    let mut frame: Value = serde_json::from_str(&publish_frame(e, Some((e2, P_LEN)), None, &shot_runs(port, None, e2, 1, P_LEN))).expect("a frame");
+    let mut frame: Value = serde_json::from_str(&publish_frame(e, Some((e2, P_LEN)), None, &shot_ispans(port, None, e2, 1, P_LEN))).expect("a frame");
     frame["links"] = json!([{
         "home": "member",
         "from": {"member": [{"ordinal": "1", "width": P_LEN.to_string()}]},
@@ -1152,7 +1152,7 @@ fn the_publication_s_links_entry_lands_the_copy_and_the_claim_in_one_commit() {
     let claim = format!("{n}.0.2.3");
     assert_eq!(
         read_link(port, Some(&signed), &copy)["slots"],
-        json!([i_slot(&p_run(e).0, P_LEN), i_slot(&format!("{n}.0.1.1"), Z_LEN), i_slot(T_CITATION, 1)]),
+        json!([i_slot(&p_ispan(e).0, P_LEN), i_slot(&format!("{n}.0.1.1"), Z_LEN), i_slot(T_CITATION, 1)]),
         "the copy's slots: P's identity resolved from the member's positions, Z's I-span, the type"
     );
     assert_eq!(claim_rows(port, Some(&signed), &l, "active"), vec![claim_row(&claim, &n, &l, &copy)], "the original's one active claim");
@@ -1193,7 +1193,7 @@ fn the_region_read_answers_a_whole_work_link_at_every_passage_and_the_filter_off
     assert_eq!(count_v(port, Some(&signed), e2, 1, P_LEN), 4, "the owner's census: the floor's two, L and W");
     let f = owner_draft(port, &bare);
     expect_resp(&copy_span(port, &bare, &f, 1, e, 1, P_LEN), "ack");
-    assert_eq!(image_runs(port, Some(&bare), &f, 1, P_LEN), vec![p_run(e)], "F windows P's identity");
+    assert_eq!(image_ispans(port, Some(&bare), &f, 1, P_LEN), vec![p_ispan(e)], "F windows P's identity");
     assert_eq!(find_links_v(port, Some(&signed), &f, 1, P_LEN), floor_and(&[&l, &w]), "at F: E's whole-work link follows E's identity into the window");
     assert_eq!(find_links_v(port, Some(&signed), &n, 1, Z_LEN), floor_and(&[&l, &w]), "at N over Z: both end there, W through its content end");
     assert_eq!(offered(port, Some(&signed), e2, 1, P_LEN), vec![l.clone()], "offered at E.2: L alone — W dropped by the stored-endset test");
@@ -1222,7 +1222,7 @@ fn the_door_refuses_an_accept_whose_original_is_a_whole_work_link() {
     let Notes { n, w, .. } = notes_and_original(port, &bare, &c);
     let Chain { e, e2, .. } = &c;
     let head = head_position(port);
-    let mut frame: Value = serde_json::from_str(&publish_frame(e, Some((e2, P_LEN)), None, &shot_runs(port, None, e2, 1, P_LEN))).expect("a frame");
+    let mut frame: Value = serde_json::from_str(&publish_frame(e, Some((e2, P_LEN)), None, &shot_ispans(port, None, e2, 1, P_LEN))).expect("a frame");
     frame["links"] = json!([{
         "home": "member",
         "from": {"member": [{"ordinal": "1", "width": P_LEN.to_string()}]},

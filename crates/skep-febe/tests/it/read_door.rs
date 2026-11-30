@@ -11,7 +11,7 @@
 //!    never as a refusal that would confirm the link exists;
 //! 3. the RESULT-SET FILTER — a read whose arguments are all readable still
 //!    drops each RESULT the caller may not read, at its identity;
-//! 4. the WITHHELD ITEM — a delivery masks per RUN, in place, so an
+//! 4. the WITHHELD ITEM — a delivery masks per ISPAN, in place, so an
 //!    unreadable origin costs its positions and not its neighbours';
 //! 5. the GUEST — a session resolving to no principal is MASKED, not gated;
 //! 6. beneath all five, WHICH PREDICATE ANSWERS — the world's own where a
@@ -176,7 +176,7 @@ fn a_read_is_withheld_naming_its_first_unreadable_document() {
 
 /// PUB-6.49's second front door: a transport answering a HISTORICAL read runs
 /// the consult itself, over the head's predicate, before any reconstruction —
-/// and what it runs is `consult_read`, the function `execute` runs. Called
+/// and what it runs is `consult_read`, the function `execute` ispans. Called
 /// directly with the predicate this front door answers the stranger through,
 /// it refuses exactly as `execute` does, every field of the rejection alike,
 /// and admits exactly what `execute` answers — so one request has one verdict
@@ -801,9 +801,9 @@ fn an_edition_claim_homed_where_the_caller_cannot_read_is_dropped() {
 
 // ───────────────────────── 4. the withheld item ─────────────────────────────
 
-/// PUB-6.41: a delivery is masked per RUN, IN PLACE. A document the caller
-/// may read, holding one transcluded run from a document it may not, answers
-/// a `Withheld` item naming that ORIGIN at the run's own position — neither
+/// PUB-6.41: a delivery is masked per ISPAN, IN PLACE. A document the caller
+/// may read, holding one transcluded ispan from a document it may not, answers
+/// a `Withheld` item naming that ORIGIN at the ispan's own position — neither
 /// dropped from the delivery nor raised as a rejection — with the readable
 /// content on either side of it intact. So positions are preserved, one
 /// unreadable origin costs its own positions and not its neighbours', and a
@@ -828,11 +828,11 @@ fn a_delivery_masks_an_unreadable_origin_in_place() {
     let other = fx.febe.open_session(OTHER);
     let whole = || Op::RetrieveV { specs: vec![Spec { doc: readable_doc.clone(), span: vspan(1, 1, 4) }] };
 
-    // The owner reads both origins: four positions in three runs — the
+    // The owner reads both origins: four positions in three ispans — the
     // readable document's first byte, the transcluded byte, the readable
-    // document's last two — each run one byte-run item, nothing withheld.
+    // document's last two — each ispan one byte-run item, nothing withheld.
     let (mine, _) = delivery(ex(&fx.febe, fx.user, whole()));
-    assert_eq!(mine.len(), 3, "three runs: {mine:?}");
+    assert_eq!(mine.len(), 3, "three ispans: {mine:?}");
     let widths = |items: &[DeliveryItem]| -> Vec<usize> {
         items
             .iter()
@@ -849,29 +849,29 @@ fn a_delivery_masks_an_unreadable_origin_in_place() {
         "the owner's delivery masks nothing: {mine:?}"
     );
 
-    // The stranger reads the document and not the transcluded run's origin:
-    // same runs, same positions, one item replaced by the withheld arm.
+    // The stranger reads the document and not the transcluded ispan's origin:
+    // same ispans, same positions, one item replaced by the withheld arm.
     let (theirs, _) = delivery(ex(&fx.febe, other, whole()));
-    assert_eq!(theirs.len(), 3, "a masked run is emitted, not dropped: {theirs:?}");
+    assert_eq!(theirs.len(), 3, "a masked ispan is emitted, not dropped: {theirs:?}");
     assert_eq!(widths(theirs.as_slice()), [1, 1, 2], "the same four positions");
     match &theirs.as_slice()[1] {
         DeliveryItem::Withheld { origin, width } => {
-            assert_eq!(origin, &unreadable_origin, "the withheld item names the run's ORIGIN document");
+            assert_eq!(origin, &unreadable_origin, "the withheld item names the ispan's ORIGIN document");
             assert_eq!(width, &nat(1), "…and the positions it stands for");
         }
-        other => panic!("expected the transcluded run to be withheld at its own position: {other:?}"),
+        other => panic!("expected the transcluded ispan to be withheld at its own position: {other:?}"),
     }
     for (i, item) in theirs.iter().enumerate().filter(|(i, _)| *i != 1) {
         assert!(
             matches!(item, DeliveryItem::Bytes(_)),
-            "run {i} is `readable_doc`'s own content and survives: {item:?}"
+            "ispan {i} is `readable_doc`'s own content and survives: {item:?}"
         );
     }
 }
 
-/// A line read masks per run, as the delivery does (PUB-6.41).
+/// A line read masks per ispan, as the delivery does (PUB-6.41).
 ///
-/// A run whose origin the caller may not read counts no line break and flags
+/// An ispan whose origin the caller may not read counts no line break and flags
 /// each number it lies at or before — never a rejection, and never a number
 /// the caller could not count in the delivery it is served. The readable
 /// document is `a`, a line break, one line break transcluded from a document
@@ -922,9 +922,9 @@ fn a_line_read_counts_no_line_break_of_an_unreadable_origin_and_flags_its_number
             count: flagged(nat(3), false),
         }
     );
-    // The stranger is served `a`, a line break, a withheld run of one, `c`:
+    // The stranger is served `a`, a line break, a withheld ispan of one, `c`:
     // two lines, the transcluded line break counted nowhere, and every
-    // number at or past the withheld run flagged.
+    // number at or past the withheld ispan flagged.
     assert_eq!(
         numbers(ex(&fx.febe, other, ask())),
         LineNumbers {
@@ -1012,16 +1012,16 @@ fn a_supplied_predicate_overrides_the_world_rather_than_narrowing_it() {
     assert_ne!(set, SpanSet::empty(), "the supplied predicate is the whole answer");
 }
 
-/// An `image` past M8's run budget is answered in pages through the door,
+/// An `image` past M8's ispan budget is answered in pages through the door,
 /// never refused: the page under its own shape, the go-on naming the draft
 /// and the position `doc_metadata` serves as its `arranged_at`; the
-/// continuation under `Runs`; and an image that fits under `Runs` alone. A
+/// continuation under `Ispans`; and an image that fits under `Ispans` alone. A
 /// continuation of a draft written since is refused `PageMoved`, permanent,
 /// naming the document, and one naming another arrangement `BadRegion`. The
 /// doc-argument consult stands ahead of both: a continuation of a document
 /// the caller may not read is withheld, whatever its go-on names.
 #[test]
-fn an_image_past_the_run_budget_is_answered_in_pages_through_the_door() {
+fn an_image_past_the_ispan_budget_is_answered_in_pages_through_the_door() {
     let (fx, unreadable) = setup_with_unreadable();
     let other = fx.febe.open_session(skep_febe::PrincipalId(USER.0 + 1));
     let at_budget: u32 = 1 << 12;
@@ -1029,9 +1029,9 @@ fn an_image_past_the_run_budget_is_answered_in_pages_through_the_door() {
     let image = |region: Span, cur: Option<GoOn>| {
         ex(&fx.febe, fx.user, Op::Image { d: d.clone(), region: vec![region], own: false, cur })
     };
-    assert_eq!(runs(image(vspan(1, 1, at_budget), None)).len(), at_budget as usize);
+    assert_eq!(ispans(image(vspan(1, 1, at_budget), None)).len(), at_budget as usize);
 
-    // The draft doubled: twice the budget, every position its own run.
+    // The draft doubled: twice the budget, every position its own ispan.
     let doubled = Op::Copy {
         doc: d.clone(),
         at: vp(1, at_budget + 1),
@@ -1040,8 +1040,8 @@ fn an_image_past_the_run_budget_is_answered_in_pages_through_the_door() {
     };
     let copied_at = ack(ex(&fx.febe, fx.user, doubled));
     let whole = vspan(1, 1, 2 * at_budget);
-    let Response::ImagePage { runs: first, next, as_of } = image(whole, None) else {
-        panic!("a region past the run budget answers a page");
+    let Response::ImagePage { ispans: first, next, as_of } = image(whole, None) else {
+        panic!("a region past the ispan budget answers a page");
     };
     assert_eq!(first.len(), at_budget as usize);
     assert_eq!(as_of, head(&fx));
@@ -1051,7 +1051,7 @@ fn an_image_past_the_run_budget_is_answered_in_pages_through_the_door() {
         "the next ordinal, the draft, and the position it last changed at"
     );
     let rest = vspan(1, at_budget + 1, at_budget);
-    let second = runs(image(rest.clone(), Some(next.clone())));
+    let second = ispans(image(rest.clone(), Some(next.clone())));
     assert_eq!(second.len(), at_budget as usize, "the rest, and no go-on");
 
     // Another arrangement than the draft's own is no continuation of it.

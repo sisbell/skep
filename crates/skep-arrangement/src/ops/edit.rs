@@ -2,11 +2,11 @@
 //! staged as one record.
 //!
 //! Each change removes a width of content at a position and puts something
-//! in its place: values, minted as INSERT mints them, or runs, placed by
+//! in its place: values, minted as INSERT mints them, or ispans, placed by
 //! identity as REINSTATE places them. All of them land or none does, typed
 //! against one state of the draft. It is one composition — the checks, the
 //! staging, the record — under the two names the wire sends it by: `edit`,
-//! whose changes mint, and `set_arrangement`, whose changes place runs and
+//! whose changes mint, and `set_arrangement`, whose changes place ispans and
 //! which a merge's landing into a draft, its undo, a withdrawal and a
 //! restore are sent as, the request's head, base and merge beside the
 //! changes (`ops/set_arrangement.rs` judges and records those three).
@@ -20,13 +20,13 @@ use skep_kernel::{Seq, Staging, TxnError, WorldState};
 use skep_namespace::{HasM3, M3Rec, M3State};
 
 use super::set_arrangement::{base_record, judge, SetMerge, Terms};
-use super::{allocate_values_for_placement, arrangement_moved, past_list_cap, AsOf, Vstream, MAX_PLACED_RUNS};
+use super::{allocate_values_for_placement, arrangement_moved, past_list_cap, AsOf, Vstream, MAX_PLACED_ISPANS};
 use crate::chain::{published_target, trunk_of};
 use crate::error::EditError;
 use crate::ownership::{gate_write, Caller};
-use crate::run::Run;
-use crate::run_list::{extend_or_push_run, Splice};
-use crate::shot::{run_origin_document, Base, ShotRun};
+use crate::ispan::Ispan;
+use crate::ispan_list::{extend_or_push_ispan, Splice};
+use crate::shot::{ispan_origin_document, Base, ShotIspan};
 use crate::state::M5Rec;
 use crate::vspace::VPos;
 use crate::HasM5;
@@ -73,14 +73,14 @@ pub struct Edit {
 }
 
 impl Edit {
-    /// Returns the runs the changes place by identity, in the changes'
+    /// Returns the ispans the changes place by identity, in the changes'
     /// order.
     ///
     /// They are what a door ahead of the store consults the origins of
     /// (PUB-6.23): none for a request whose every change mints.
-    pub fn runs(&self) -> impl Iterator<Item = &ShotRun> + '_ {
+    pub fn ispans(&self) -> impl Iterator<Item = &ShotIspan> + '_ {
         self.changes.iter().flat_map(|change| match &change.placed {
-            Placed::Runs(runs) => runs.as_slice(),
+            Placed::Ispans(ispans) => ispans.as_slice(),
             Placed::Values(_) => &[],
         })
     }
@@ -89,11 +89,11 @@ impl Edit {
     ///
     /// The k-th stands at the first address the call mints plus `k`
     /// ([`Edited::minted`]): none for a request whose every change places
-    /// runs.
+    /// ispans.
     pub fn values(&self) -> impl Iterator<Item = &Val> + '_ {
         self.changes.iter().flat_map(|change| match &change.placed {
             Placed::Values(values) => values.as_slice(),
-            Placed::Runs(_) => &[],
+            Placed::Ispans(_) => &[],
         })
     }
 }
@@ -130,15 +130,15 @@ pub enum Placed {
     /// They are INSERT's values, in its write forms: a one-byte value a
     /// position of text, any other an atom at one position.
     Values(Vec<Val>),
-    /// Content I-runs placed by identity, allocating nothing.
+    /// Content ispans placed by identity, allocating nothing.
     ///
-    /// They are REINSTATE's runs, each beside the document it states minted
-    /// it ([`ShotRun`]), placed as given whether or not any arrangement
+    /// They are REINSTATE's ispans, each beside the document it states minted
+    /// it ([`ShotIspan`]), placed as given whether or not any arrangement
     /// holds them now.
-    Runs(Vec<ShotRun>),
+    Ispans(Vec<ShotIspan>),
 }
 
-/// Prints values as their count, and runs as they are.
+/// Prints values as their count, and ispans as they are.
 ///
 /// A change of text carries a value a byte, so a derive would list one
 /// entry a byte; the count is `Vec::len`, which reads no value. No content
@@ -149,7 +149,7 @@ impl fmt::Debug for Placed {
             Placed::Values(values) => {
                 f.debug_tuple("Values").field(&format_args!("{} values", values.len())).finish()
             }
-            Placed::Runs(runs) => f.debug_tuple("Runs").field(runs).finish(),
+            Placed::Ispans(ispans) => f.debug_tuple("Ispans").field(ispans).finish(),
         }
     }
 }
@@ -192,13 +192,13 @@ where
     /// changes it holds, each change's bytes a part of the one stretch; an
     /// atom is its own mint and write. Then the whole list of changes is
     /// staged as ONE [`M5Rec::ContentEdit`], which the fold splices into the
-    /// draft's run-list in one walk, appending a provenance span for every
-    /// run placed (J1★), and which moves the draft's arranged-at position
+    /// draft's ispan-list in one walk, appending a provenance span for every
+    /// ispan placed (J1★), and which moves the draft's arranged-at position
     /// whatever it holds. The base record, where there is one, follows it.
     /// So a call that mints stages `2 × (maximal single-byte runs + atoms) +
     /// 1` records, one more with a base, and one that mints nothing one or
     /// two. M2 folds each at its push and, where the call staged more than
-    /// one, once more at the seal: the draft's run-list is rebuilt by this
+    /// one, once more at the seal: the draft's ispan-list is rebuilt by this
     /// record alone, so once or twice a call, never once a change.
     ///
     /// **The published target** (PUB-2.11). An edit is an in-place edit and
@@ -206,28 +206,28 @@ where
     /// (PUB-2.15) is published it is refused `PublishedTarget`, whatever it
     /// places. The one insert a published document admits stays INSERT's.
     ///
-    /// **The runs' origins.** A run of any registered document's I-space
+    /// **The ispans' origins.** An ispan of any registered document's I-space
     /// may be placed, under the precondition
     /// [`reinstate`](Vstream::reinstate) states on its origins'
     /// readability: M5 takes no consult, and M10's door discharges it per
     /// distinct origin, the destination's own excepted.
     ///
     /// **Cost, and who owns it.** Under M2's applier lock the call reads
-    /// the draft's content count once, off its list's root with no run
+    /// the draft's content count once, off its list's root with no ispan
     /// read, and judges every change against that count and the reach of
-    /// the change before it by arithmetic. Each run placed by identity is
+    /// the change before it by arithmetic. Each ispan placed by identity is
     /// probed at every address, as REINSTATE probes. `steps` is charged one
-    /// for every change judged and one for every run placed: the call's own
-    /// walks read no run of the draft's list. The fold's splice, twice a
+    /// for every change judged and one for every ispan placed: the call's own
+    /// walks read no ispan of the draft's list. The fold's splice, twice a
     /// call, reads the list at its changes' cuts alone
-    /// (`RunList::spliced`), so what the call holds the lock for follows
-    /// its changes and not the draft's run count. This op admits any number
+    /// (`IspanList::spliced`), so what the call holds the lock for follows
+    /// its changes and not the draft's ispan count. This op admits any number
     /// of
     /// changes and any number of values, as INSERT admits any values: M2's
     /// `MAX_TXN_BYTES` refuses the transaction past its own ceiling, after
     /// the staging, so a route that wants the refusal ahead of that work
     /// owes its own caps — skep-core's codec sets them on the wire route —
-    /// and [`MAX_PLACED_RUNS`] binds the runs one call places, measured as
+    /// and [`MAX_PLACED_ISPANS`] binds the ispans one call places, measured as
     /// they are accumulated.
     ///
     /// **Locks.** `content_lock_key(doc)` alone: the mints advance `doc`'s
@@ -252,16 +252,16 @@ where
     /// the change before it) → where it removes, `NotArranged`
     /// (`at.ordinal ∉ [1, n_C]`) → `OutOfBounds` (`at + width − 1 > n_C`);
     /// where it removes nothing, `OutOfBounds` (`at.ordinal ∉ [1, n_C + 1]`)
-    /// → `EmptyResult` (it places nothing either) → per change and per run
-    /// it places by identity, in the order given: `BadRun` →
-    /// `SourceNotRegistered` → `DanglingSource` → `TooManyRuns`
-    /// ([`MAX_PLACED_RUNS`], counted over the call's placed runs, a change's
-    /// minted values one run) → then, per maximal run of single-byte values
+    /// → `EmptyResult` (it places nothing either) → per change and per ispan
+    /// it places by identity, in the order given: `BadIspan` →
+    /// `SourceNotRegistered` → `DanglingSource` → `TooManyIspans`
+    /// ([`MAX_PLACED_ISPANS`], counted over the call's placed ispans, a change's
+    /// minted values one ispan) → then, per maximal run of single-byte values
     /// or atom across the changes in order, `Mint` → `Content`, neither one
     /// an honest request can earn on a correct store, as INSERT states →
     /// last, `ListTooLong`, the list cap: the changes together would leave
     /// the draft's content list longer than
-    /// [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS), read off the
+    /// [`MAX_LIST_ISPANS`](crate::MAX_LIST_ISPANS), read off the
     /// transaction's working state once the changes' one record is staged
     /// and ahead of the base's — the refusal ends the transaction, which
     /// discards the mints and the record, so nothing is written. The
@@ -327,7 +327,7 @@ where
     let terms = Terms { head: head.as_ref(), base: base.as_ref(), merge: merge.as_ref() };
     // Every judgment off one reading of the working world, ahead of the
     // first record staged: the gates, the terms, each change's shape and
-    // each run placed by identity.
+    // each ispan placed by identity.
     let (judged, placed) = {
         let world = stg.working();
         let (m3, m5) = (world.m3(), world.m5());
@@ -348,92 +348,92 @@ where
         // against it and the reach of the change before it, by arithmetic.
         let count = m5.content_count(doc);
         judge_shapes(&changes, &count, steps)?;
-        // The runs placed by identity, each judged as REINSTATE judges it
+        // The ispans placed by identity, each judged as REINSTATE judges it
         // and accumulated within its change; a change that mints holds one
-        // run of the placement, counted here and carved below.
+        // ispan of the placement, counted here and carved below.
         let content = world.content();
-        let mut placed: Vec<Option<Vec<Run>>> = Vec::with_capacity(changes.len());
-        let mut runs_placed = 0usize;
+        let mut placed: Vec<Option<Vec<Ispan>>> = Vec::with_capacity(changes.len());
+        let mut ispans_placed = 0usize;
         for (k, change) in changes.iter().enumerate() {
-            let runs = match &change.placed {
+            let ispans = match &change.placed {
                 Placed::Values(values) => {
-                    runs_placed += usize::from(!values.is_empty());
+                    ispans_placed += usize::from(!values.is_empty());
                     None
                 }
-                Placed::Runs(runs) => {
-                    let mut accumulated: Vec<Run> = Vec::new();
-                    for ShotRun { origin, run } in runs {
+                Placed::Ispans(ispans) => {
+                    let mut accumulated: Vec<Ispan> = Vec::new();
+                    for ShotIspan { origin, ispan } in ispans {
                         steps(1);
-                        // The shape, settled from the run's own start and
+                        // The shape, settled from the ispan's own start and
                         // checked against the client's statement: address
                         // arithmetic, disclosing nothing.
                         let origin_doc =
-                            run_origin_document(run).ok_or(EditError::BadRun { change: k })?;
+                            ispan_origin_document(ispan).ok_or(EditError::BadIspan { change: k })?;
                         if origin_doc != trunk_of(origin) {
-                            return Err(EditError::BadRun { change: k });
+                            return Err(EditError::BadIspan { change: k });
                         }
                         if !m3.is_registered_document(&origin_doc) {
                             return Err(EditError::SourceNotRegistered { change: Some(k) });
                         }
-                        // Existence (S3★) at every address: the run is the
+                        // Existence (S3★) at every address: the ispan is the
                         // client's I-extent and no arrangement's.
-                        if !content.pieces(run.i_start().tumbler(), run.width()).covered() {
+                        if !content.pieces(ispan.i_start().tumbler(), ispan.width()).covered() {
                             return Err(EditError::DanglingSource { change: k });
                         }
-                        extend_or_push_run(&mut accumulated, run.clone());
-                        if runs_placed + accumulated.len() > MAX_PLACED_RUNS {
-                            return Err(EditError::TooManyRuns);
+                        extend_or_push_ispan(&mut accumulated, ispan.clone());
+                        if ispans_placed + accumulated.len() > MAX_PLACED_ISPANS {
+                            return Err(EditError::TooManyIspans);
                         }
                     }
-                    runs_placed += accumulated.len();
+                    ispans_placed += accumulated.len();
                     Some(accumulated)
                 }
             };
-            if runs_placed > MAX_PLACED_RUNS {
-                return Err(EditError::TooManyRuns);
+            if ispans_placed > MAX_PLACED_ISPANS {
+                return Err(EditError::TooManyIspans);
             }
-            placed.push(runs);
+            placed.push(ispans);
         }
         (judged, placed)
     };
     let head_moved = judged.head_moved.clone();
     // The mints, every change's values in the request's order under the one
-    // frontier: the walk INSERT mints with, a run of text running on across
-    // the changes. What comes back is the run the values stand at, which
+    // frontier: the walk INSERT mints with, an ispan of text running on across
+    // the changes. What comes back is the ispan the values stand at, which
     // each minting change takes its own part of, in order.
     let (mut sites, mut widths, mut values) = (Vec::with_capacity(changes.len()), Vec::new(), Vec::new());
-    for (change, runs) in changes.into_iter().zip(placed) {
+    for (change, ispans) in changes.into_iter().zip(placed) {
         let Change { at, width, placed } = change;
-        let runs = match (placed, runs) {
+        let ispans = match (placed, ispans) {
             (Placed::Values(own), _) => {
                 widths.push(Nat::from(own.len()));
                 values.extend(own);
                 None
             }
-            (Placed::Runs(_), runs) => runs,
+            (Placed::Ispans(_), ispans) => ispans,
         };
-        sites.push((at.ordinal, width, runs));
+        sites.push((at.ordinal, width, ispans));
     }
-    let mut minted: Vec<Run> = Vec::new();
+    let mut minted: Vec<Ispan> = Vec::new();
     allocate_values_for_placement::<_, EditError>(stg, doc, values, &mut minted)?;
-    let first = minted.first().map(|run| run.i_start().clone());
+    let first = minted.first().map(|ispan| ispan.i_start().clone());
     let mut minted = Minted::of(minted);
     let mut widths = widths.into_iter();
     let changes: Vec<Splice> = sites
         .into_iter()
-        .map(|(at, width, runs)| {
-            let runs = runs.unwrap_or_else(|| {
+        .map(|(at, width, ispans)| {
+            let ispans = ispans.unwrap_or_else(|| {
                 let own = minted.take(&widths.next().unwrap_or_default());
                 steps(own.len() as u64);
                 own
             });
-            Splice { at, width, runs }
+            Splice { at, width, ispans }
         })
         .collect();
     stg.push(M5Rec::ContentEdit { doc: doc.clone(), changes }.into());
     // The list cap, on the list the changes leave.
-    if let Some(runs) = past_list_cap(stg.working().m5(), doc) {
-        return Err(EditError::ListTooLong { doc: doc.clone(), runs });
+    if let Some(ispans) = past_list_cap(stg.working().m5(), doc) {
+        return Err(EditError::ListTooLong { doc: doc.clone(), ispans });
     }
     // The record, where a base is to be recorded: the base told, the source
     // kept, and the marker put back as it stood, or the request's merge
@@ -447,7 +447,7 @@ where
 /// Judges every change's shape against `count`, the draft's content count.
 ///
 /// One pass over the changes, each against the count and the reach of the
-/// change before it, by arithmetic alone: no run is read. `steps` is charged
+/// change before it, by arithmetic alone: no ispan is read. `steps` is charged
 /// one for each change judged.
 ///
 /// # Errors
@@ -483,7 +483,7 @@ fn judge_shapes(
             }
             let nothing = match placed {
                 Placed::Values(values) => values.is_empty(),
-                Placed::Runs(runs) => runs.is_empty(),
+                Placed::Ispans(ispans) => ispans.is_empty(),
             };
             if nothing {
                 return Err(EditError::EmptyResult { change: Some(k) });
@@ -501,47 +501,47 @@ fn judge_shapes(
     Ok(())
 }
 
-/// The run of addresses a call minted, taken a change's part at a time.
+/// The ispan of addresses a call minted, taken a change's part at a time.
 ///
 /// The call's values are minted in one walk, in the request's order, and
-/// stand at consecutive addresses: one run where M3's frontier hands them
+/// stand at consecutive addresses: one ispan where M3's frontier hands them
 /// back adjacent, several where it does not (`allocate_for_placement`
 /// states why the accumulator is asked). Each minting change takes the next
 /// `width` positions of them, in order.
 struct Minted {
-    /// The minted runs, in mint order.
-    runs: Vec<Run>,
-    /// The index of the run the next part is taken from.
-    run: usize,
-    /// How many positions of that run are taken already.
+    /// The minted ispans, in mint order.
+    ispans: Vec<Ispan>,
+    /// The index of the ispan the next part is taken from.
+    ispan: usize,
+    /// How many positions of that ispan are taken already.
     taken: Nat,
 }
 
 impl Minted {
-    /// Returns the minted runs with nothing of them taken.
-    fn of(runs: Vec<Run>) -> Minted {
-        Minted { runs, run: 0, taken: Nat::zero() }
+    /// Returns the minted ispans with nothing of them taken.
+    fn of(ispans: Vec<Ispan>) -> Minted {
+        Minted { ispans, ispan: 0, taken: Nat::zero() }
     }
 
-    /// Takes the next `width` positions, as the runs that hold them.
+    /// Takes the next `width` positions, as the ispans that hold them.
     ///
-    /// One run where they lie in one minted run, which is every change of a
+    /// One ispan where they lie in one minted ispan, which is every change of a
     /// call the frontier minted adjacent; nothing for a width of zero. A
     /// width past what is left takes what is left: the widths are the
     /// values' own counts, so it is none on the op's path.
-    fn take(&mut self, width: &Nat) -> Vec<Run> {
+    fn take(&mut self, width: &Nat) -> Vec<Ispan> {
         let (mut own, mut owed) = (Vec::new(), width.clone());
         while !owed.is_zero() {
-            let Some(run) = self.runs.get(self.run) else { break };
-            let left = run.width() - &self.taken;
+            let Some(ispan) = self.ispans.get(self.ispan) else { break };
+            let left = ispan.width() - &self.taken;
             let part = std::cmp::min(owed.clone(), left.clone());
             // At least one position: `owed` is not zero, and neither is
-            // `left`, a run wholly taken being stepped past below.
-            let piece = Run { i_start: run.addr_at(&self.taken), width: part.clone() };
-            extend_or_push_run(&mut own, piece);
+            // `left`, an ispan wholly taken being stepped past below.
+            let piece = Ispan { i_start: ispan.addr_at(&self.taken), width: part.clone() };
+            extend_or_push_ispan(&mut own, piece);
             owed -= &part;
             if part == left {
-                self.run += 1;
+                self.ispan += 1;
                 self.taken = Nat::zero();
             } else {
                 self.taken += part;

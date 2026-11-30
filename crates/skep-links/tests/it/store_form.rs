@@ -220,27 +220,42 @@ fn a_clone_of_a_link_or_an_endset_shares_its_block_and_asks_nothing() {
         assert_eq!(copy, endset);
     }
 
-    // The readers that hand a stored value on: a link read and kept, and a
-    // typed read's tuples, whose endsets are the stored link's own.
+    // The readers that hand a stored value on. A link read is a view,
+    // which asks nothing; its type slot is the held endset itself, lent;
+    // and a typed read's tuples carry the stored link's own two ends, so a
+    // tuple asks the heap for neither end and a copy of one for its address
+    // alone.
     let (store, _) = passage_store(64);
     let first = la(1);
-    let (kept, bytes) = heap_bytes(|| store.readlink(&first).cloned());
-    assert_eq!(bytes, 0, "a link read and kept asks the heap for nothing");
-    let stored = store.readlink(&first).expect("the store's first link");
-    assert_eq!(standing(kept.expect("resident").slots().next()), standing(stored.slots().next()));
+    let (stored, bytes) = heap_bytes(|| store.readlink(&first));
+    assert_eq!(bytes, 0, "a link read asks the heap for nothing");
+    let stored = stored.expect("the store's first link");
+    let (again, bytes) = heap_bytes(|| store.readlink(&first).expect("resident").type_slot());
+    assert_eq!(bytes, 0, "nor does its type slot, read");
+    assert_eq!(standing(again.spans().next()), standing(stored.type_slot().spans().next()), "which is the held endset itself");
     let ty = stored.type_slot().clone();
+    let query = stored.from_slot().to_endset();
     let observed = store.observe(&ty, Pattern::default(), View::Active);
-    let stabbed = store.stab_typed(&ty, FROM, stored.from_slot(), View::Active);
+    let stabbed = store.stab_typed(&ty, FROM, &query, View::Active);
     assert!(!observed.is_empty() && !stabbed.is_empty(), "both reads answer tuples");
     for tuple in observed.iter().chain(&stabbed) {
         let at = store.readlink(&tuple.addr).expect("a tuple names a stored link");
-        assert_eq!(standing(tuple.from.spans().next()), standing(at.from_slot().spans().next()), "a tuple's FROM is its link's");
-        assert_eq!(standing(tuple.to.spans().next()), standing(at.to_slot().spans().next()), "a tuple's TO is its link's");
+        assert_eq!((tuple.from.view(), tuple.to.view()), (at.from_slot(), at.to_slot()), "a tuple's ends are its link's");
+        let (ends, bytes) = heap_bytes(|| (tuple.from.clone(), tuple.to.clone()));
+        assert_eq!(bytes, 0, "a copy of a tuple's two ends asks the heap for nothing");
+        assert_eq!(ends, (tuple.from.clone(), tuple.to.clone()));
+        let (copy, asked, _) = requested(|| tuple.clone());
+        assert_eq!(asked, 1, "and a copy of the tuple for one block, its address");
+        assert_eq!(&copy, tuple);
     }
-    // A snapshot of the slice shares everything but the span index's list
-    // of its three slot indexes.
+    // A link read and kept is the link deposited, whole.
+    let kept = store.readlink(&first).map(|link| link.to_link()).expect("resident");
+    assert_eq!(stored, kept, "a view equals the link it stands for");
+    assert_eq!(kept.type_slot(), &ty);
+    // A snapshot of the slice shares everything: the map, every hint and
+    // the span index's slot indexes, which stand inline.
     let (_, bytes) = heap_bytes(|| store.clone());
-    assert!(bytes <= 512, "a clone of the slice asks {bytes} B: the slot indexes' own list and nothing of the links");
+    assert_eq!(bytes, 0, "a clone of the slice asks the heap for nothing");
 }
 
 /// The most bytes, and the most blocks, one deposit's fold may ask of the
@@ -249,14 +264,17 @@ fn a_clone_of_a_link_or_an_endset_shares_its_block_and_asks_nothing() {
 /// A deposit copies the path to where it lands — one node of the map and of
 /// each hint set it touches for each level of its tree — so what it asks
 /// grows with a tree's depth and never with the links the store holds: a
-/// passage link folded into a thousand links asks 67,208 to 67,240 bytes in
-/// 58 to 60 blocks, and into ten thousand, where the trees stand a level
-/// deeper, 94,280 to 95,872 bytes in 66 to 69 blocks — the spread a hashed
-/// hint's own layout, which differs a process. The bounds stand a sixth and
-/// a third above the most seen. A fold that copied each link's address into
-/// every node it copies asks some 250 blocks; one that built the map anew,
-/// a node for every 32 links.
-const DEPOSIT_MOST: (u64, u64) = (112_000, 90);
+/// passage link folded into a thousand links asks 71,240 bytes in 52
+/// blocks, and into ten thousand, where the trees stand a level deeper,
+/// 102,432 to 104,592 bytes in 61 to 63 blocks — the spread a hashed hint's
+/// own layout, which differs a process. Nearly all of it is the nodes
+/// copied; the link itself is its block of slots and a block of places an
+/// end. The bounds stand a tenth and a fifth above the most seen. A fold
+/// that copied each link's address into every node it copies asks some 250
+/// blocks; one whose stored link copied its slots at every copy of a node, a
+/// block for each of the seventy to eighty links a path's nodes hold; one
+/// that built the map anew, a node for every 32 links.
+const DEPOSIT_MOST: (u64, u64) = (115_000, 75);
 
 #[test]
 fn a_deposit_asks_for_the_path_it_copies_whatever_the_store_holds() {
@@ -279,7 +297,7 @@ fn a_deposit_asks_for_the_path_it_copies_whatever_the_store_holds() {
             sized.asked_blocks(),
             sized.asked_text()
         );
-        assert_eq!(after.readlink(&next), Some(&value), "and the deposit is read back");
+        assert_eq!(after.readlink(&next).map(|link| link.to_link()), Some(value), "and the deposit is read back");
         assert!(store.readlink(&next).is_none(), "from the state it made, never the one it was folded from");
     }
 }
@@ -319,12 +337,15 @@ fn map_bytes_a_link(slice: LinkState) -> f64 {
 /// What a board is held to: the length and digest of its `links` section,
 /// and the most bytes its map alone may keep a link.
 ///
-/// The map keeps 881 to 882 bytes a passage link, and 3,924 a link of the
+/// The map keeps 241 to 242 bytes a passage link, and 567 a link of the
 /// commits of eighteen, at either size, as built and as opened — figures
-/// of the links alone, the same every run — and the bounds stand a fiftieth
-/// above. A link's slots held inside the link, three endsets wide, keep 32
-/// bytes more a link in the map's nodes; an endset's spans held with room
-/// for 64 keep some 2,400 more for each endset of two spans or more.
+/// of the links alone, the same every run — and the bounds stand a
+/// thirtieth above. A passage link's two ends are a place each, thirty-two
+/// bytes behind a block's two counts, beside the link's own block of slots
+/// and its entry in the map's nodes; a link of the commits of eighteen holds
+/// a place for each of its thirteen or sixteen documents. A map that held
+/// each end whole, every span two tumblers, keeps 882 bytes a passage link
+/// and 3,924 a link of the commits of eighteen.
 struct Held {
     shape: Shape,
     section: (usize, u64),
@@ -334,15 +355,15 @@ struct Held {
 /// The two boards the cells below hold, at a thousand links: passage links,
 /// and commits of eighteen whose `to` slots hold thirteen and sixteen spans.
 const A_THOUSAND: [Held; 2] = [
-    Held { shape: Shape::P, section: (90_581, 0xe9c2_7f45_5b6c_a1c5), map_most: 900.0 },
-    Held { shape: Shape::T, section: (223_817, 0xd735_7d69_5e8b_a1bf), map_most: 4_000.0 },
+    Held { shape: Shape::P, section: (90_581, 0xe9c2_7f45_5b6c_a1c5), map_most: 250.0 },
+    Held { shape: Shape::T, section: (223_817, 0xd735_7d69_5e8b_a1bf), map_most: 585.0 },
 ];
 
 /// The same two at ten thousand links, where the map stands three nodes
 /// deep.
 const TEN_THOUSAND: [Held; 2] = [
-    Held { shape: Shape::P, section: (919_492, 0xd451_d35c_19a2_3503), map_most: 900.0 },
-    Held { shape: Shape::T, section: (2_335_085, 0x66a7_8291_92e8_9e0f), map_most: 4_000.0 },
+    Held { shape: Shape::P, section: (919_492, 0xd451_d35c_19a2_3503), map_most: 250.0 },
+    Held { shape: Shape::T, section: (2_335_085, 0x66a7_8291_92e8_9e0f), map_most: 585.0 },
 ];
 
 /// Holds each board of `links` links, written through a kernel, to its
@@ -376,35 +397,45 @@ fn a_board_of_ten_thousand_links_written_through_a_kernel_writes_its_pinned_link
     hold_written_boards(10_000, &TEN_THOUSAND);
 }
 
-#[test]
-fn the_links_map_keeps_what_its_links_hold_and_writes_the_pinned_section() {
-    // Each board's links folded, at a thousand and at ten thousand: the
-    // section they write is the pinned one, as built and as opened, and the
-    // map is weighed — the bytes it alone gives back a link, under a bound,
-    // and as an open makes it within a hundredth of as the fold left it.
-    // Every board is weighed before any is judged, so a miss names them all.
+/// Holds each board of `links` links, folded, to its pinned section and to
+/// the bytes its map may keep a link: the section the links write is the
+/// pinned one, as built and as opened, and the map is weighed — the bytes
+/// it alone gives back a link, under a bound, and as an open makes it
+/// within a hundredth of as the fold left it. Every board is weighed before
+/// any is judged, so a miss names them all.
+fn hold_the_maps(links: u32, boards: &[Held; 2]) {
     let mut weighed = Vec::new();
     let mut past = Vec::new();
-    for (links, boards) in [(1_000u32, &A_THOUSAND), (10_000, &TEN_THOUSAND)] {
-        for Held { shape, section: pinned, map_most } in boards {
-            let built = folded(&board_links(*shape, links, documents_for(links)));
-            let section = links_section(&built);
-            assert_eq!((section.len(), digest(&section)), *pinned, "{shape:?} {links}: the links section's bytes");
-            let reopened = opened(&built);
-            assert!(links_section(&reopened) == section, "{shape:?} {links}: an opened slice writes the section it read");
-            drop(section);
-            let (built, again) = (map_bytes_a_link(built), map_bytes_a_link(reopened));
-            weighed.push(format!("{shape:?} {links}: {built:.1} B a link as built, {again:.1} B as opened"));
-            if built > *map_most {
-                past.push(format!("{shape:?} {links}: {built:.1} B a link as built is past {map_most}"));
-            }
-            if (again - built).abs() > built / 100.0 {
-                past.push(format!("{shape:?} {links}: {again:.1} B a link as opened is more than a hundredth from {built:.1} as built"));
-            }
+    for Held { shape, section: pinned, map_most } in boards {
+        let built = folded(&board_links(*shape, links, documents_for(links)));
+        let section = links_section(&built);
+        assert_eq!((section.len(), digest(&section)), *pinned, "{shape:?} {links}: the links section's bytes");
+        let reopened = opened(&built);
+        assert!(links_section(&reopened) == section, "{shape:?} {links}: an opened slice writes the section it read");
+        drop(section);
+        let (built, again) = (map_bytes_a_link(built), map_bytes_a_link(reopened));
+        weighed.push(format!("{shape:?} {links}: {built:.1} B a link as built, {again:.1} B as opened"));
+        if built > *map_most {
+            past.push(format!("{shape:?} {links}: {built:.1} B a link as built is past {map_most}"));
+        }
+        if (again - built).abs() > built / 100.0 {
+            past.push(format!("{shape:?} {links}: {again:.1} B a link as opened is more than a hundredth from {built:.1} as built"));
         }
     }
     eprintln!("store_form: the links map keeps: {}", weighed.join("; "));
     assert!(past.is_empty(), "the links map keeps more than its links hold: {}; weighed: {}", past.join("; "), weighed.join("; "));
+}
+
+#[test]
+fn the_links_map_keeps_what_its_links_hold_and_writes_the_pinned_section() {
+    hold_the_maps(1_000, &A_THOUSAND);
+}
+
+/// The same at ten thousand links, where the map stands three nodes deep.
+#[test]
+#[ignore = "boards of ten thousand links folded and weighed - gate-full only"]
+fn the_links_map_of_ten_thousand_links_keeps_what_its_links_hold_and_writes_the_pinned_section() {
+    hold_the_maps(10_000, &TEN_THOUSAND);
 }
 
 // ───────────────────────── a link's address, held once ─────────────────────────
@@ -485,7 +516,7 @@ fn a_links_address_is_one_allocation_shared_by_the_map_and_every_hint_that_names
     ];
     let reads = |links: &LinkState| {
         (
-            [&passage, &many, &emitted, &old, &new, &claim, &retraction].map(|at| links.readlink(at).cloned()),
+            [&passage, &many, &emitted, &old, &new, &claim, &retraction].map(|at| links.readlink(at).map(|link| link.to_link())),
             links.succs(&supersedes_ty(), &old),
             links.retractions_of(&old).collect::<Vec<_>>(),
             links.type_slice(&pred_stable_ty(), View::Active),
@@ -684,7 +715,7 @@ fn only_the_fold_adds_a_held_type_endset_and_a_rebuild_holds_what_the_fold_held(
             let _ = links.target_of(ty, &old);
             let _ = links.stale(ty, 0);
         }
-        let _ = links.readlink(&old).cloned();
+        let _ = links.readlink(&old).map(|link| link.to_link());
         let _ = links.followlink(&old, TYPE);
         let _ = links.targets_keyed(&ca(3));
         let _ = links.current(&old);

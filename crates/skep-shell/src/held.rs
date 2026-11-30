@@ -323,7 +323,7 @@ const LOCK_NAME: &str = "lock";
 /// the bridge's door and at the held file's reader alike: the length of
 /// their compact JSON, the spelling the bridge and the held file give them.
 /// The page reads its anchors off one `image` answer — at most the board's
-/// run budget of runs, each an I-address the board minted and a width — so
+/// ispan budget of ispans, each an I-address the board minted and a width — so
 /// honest anchors are kilobytes, far under it. Anchors past the bound are of
 /// no form: the bridge refuses them `malformed_args` naming `anchors`, and
 /// the reader halts on a line carrying them.
@@ -394,7 +394,7 @@ const MAX_HELD_LINE_BYTES: usize = 2 * MAX_FRAME_BYTES + MAX_ANCHOR_BYTES + 64 *
 /// the board answering at once, no attest owed and no copy synced or
 /// retried, its turns run back to back, takes 0.24 s with every line on one
 /// document and 0.28 s with each on its own, 3.6 s and 3.7 s unoptimized;
-/// and the person's drop of a refused run of every line takes 0.03 s, 1.0 s
+/// and the person's drop of a refused burst of every line takes 0.03 s, 1.0 s
 /// unoptimized, most of it each frame's bytes counted as its line leaves. A
 /// drain also pays each line's send, as a burst never held pays it but for
 /// the copies, none of which the walk's figure holds: the attest a signed
@@ -471,15 +471,15 @@ fn now_ms() -> u64 {
 
 /// Why a line is held (§3c.2).
 ///
-/// It holds the line's `cause`, the verdict beside a refused run's or a
+/// It holds the line's `cause`, the verdict beside a refused burst's or a
 /// moved line's the board refused, and whether the burst may have landed —
 /// the three members a hold writes and a re-mark rewrites together.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Reason {
     /// A token of §3c.4's table, the shell's `head_unreadable` or
-    /// `session_died`, or a refused run's own token.
+    /// `session_died`, or a refused burst's own token.
     ///
-    /// A refused run's token is the board's — a refusal at a resend under a
+    /// A refused burst's token is the board's — a refusal at a resend under a
     /// code the shell's table holds nowhere among them, handed to the person
     /// at once — or the shell's `answers_lost` where it handed the person a
     /// line no landing of which was found two minutes after its first failed
@@ -488,7 +488,7 @@ pub struct Reason {
     /// `session_died` a burst whose dial met the death signal, until a
     /// session of its principal's that may write stands (§3c.4).
     pub cause: String,
-    /// The verdict beside a refused run's line, or a held line's reason.
+    /// The verdict beside a refused burst's line, or a held line's reason.
     ///
     /// It is the board's verbatim, or the shell's `answers_lost` refusal
     /// where it handed the line to the person at its deadline, its `last` the
@@ -541,7 +541,7 @@ impl Reason {
         Reason { cause: cause.to_string(), refusal: None, sent }
     }
 
-    /// Returns the reason of a refused run's line.
+    /// Returns the reason of a refused burst's line.
     ///
     /// The board's `token` is its cause, its `verdict` beside it; a refused
     /// burst landed nothing.
@@ -645,7 +645,7 @@ impl AnchorPiece {
 /// document's edge — an insert at the first position has no unit before it,
 /// one at the end none after — and each named by its I-address or, where it
 /// is one of a held insert's own words, by a piece of them ([`Anchor`]); and
-/// `span` the I-runs of the units the span holds, in V-order, as the page's
+/// `span` the ispans of the units the span holds, in V-order, as the page's
 /// `image` read gave them: present for a delete and a rearrange, whose span
 /// holds units, and absent for an insert, a copy and a reinstate, which place
 /// at a point. Where the board refuses the burst as typed against an older
@@ -659,7 +659,7 @@ impl AnchorPiece {
 /// only after the line it names leaves the queue, which places it (the module
 /// doc). Made by [`Anchors::of`] alone, from the bridge's argument and from
 /// the held file's member alike, so every edge kept is one [`Anchor::of`]
-/// admits and every run of a span one [`SpanRun`] admits (SP-18), and the
+/// admits and every run of a span one [`SpanIspan`] admits (SP-18), and the
 /// whole spells no more than [`MAX_ANCHOR_BYTES`] (SP-17), its bytes counted
 /// there once for the queue's budget ([`Anchors::bytes`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -668,11 +668,11 @@ pub struct Anchors {
     pub before: Option<Anchor>,
     /// The unit just after the span; `None` at the end.
     pub after: Option<Anchor>,
-    /// The I-runs of the units the span holds, in V-order.
+    /// The ispans of the units the span holds, in V-order.
     ///
     /// It is `None` where the page names none, as it names none for a
     /// placement at a point.
-    pub span: Option<Vec<SpanRun>>,
+    pub span: Option<Vec<SpanIspan>>,
     /// The length of the anchors' compact JSON, within [`MAX_ANCHOR_BYTES`].
     bytes: usize,
 }
@@ -682,7 +682,7 @@ impl Anchors {
     ///
     /// The form is `{before, after, span?}`, `before` and `after` present,
     /// each an edge of [`Anchor::of`]'s form — `null`, an I-address or a
-    /// piece — `span` absent or a non-empty list of runs of [`SpanRun`]'s
+    /// piece — `span` absent or a non-empty list of ispans of [`SpanIspan`]'s
     /// form, and nothing beside the three, the whole spelling no more than
     /// [`MAX_ANCHOR_BYTES`] as compact JSON — measured first, before any
     /// member is read; any other value is of no form, which the bridge
@@ -696,7 +696,7 @@ impl Anchors {
         let m = v.as_object().filter(|m| m.keys().all(|k| matches!(k.as_str(), "before" | "after" | "span")))?;
         let span = match m.get("span") {
             None => None,
-            Some(Value::Array(runs)) if !runs.is_empty() => Some(runs.iter().map(SpanRun::of).collect::<Option<Vec<_>>>()?),
+            Some(Value::Array(runs)) if !runs.is_empty() => Some(runs.iter().map(SpanIspan::of).collect::<Option<Vec<_>>>()?),
             Some(_) => return None,
         };
         Some(Anchors { before: Anchor::of(m.get("before")?)?, after: Anchor::of(m.get("after")?)?, span, bytes })
@@ -707,7 +707,7 @@ impl Anchors {
         let edge = |anchor: &Option<Anchor>| anchor.as_ref().map_or(Value::Null, Anchor::json);
         let mut v = json!({"before": edge(&self.before), "after": edge(&self.after)});
         if let Some(span) = &self.span {
-            v["span"] = span.iter().map(SpanRun::json).collect();
+            v["span"] = span.iter().map(SpanIspan::json).collect();
         }
         v
     }
@@ -764,16 +764,16 @@ pub(crate) fn anchors_spelled(bytes: usize) -> Value {
     json!({"before": format!("1.{}.1", "1".repeat(middle)), "after": null})
 }
 
-/// One I-run of the units a burst's span holds (skep #751).
+/// One ispan of the units a burst's span holds (skep #751).
 ///
 /// It is `width` units of I-space from the I-address `start`, as an `image`
-/// read answers a run. Made by `SpanRun::of` alone, through [`Anchors::of`]:
+/// read answers an ispan. Made by `SpanIspan::of` alone, through [`Anchors::of`]:
 /// `start` an I-address ([`i_address`]), `width` a natural of 1 or more, and
 /// every unit's last component — `start`'s plus one less than `width` — within
-/// a `u64`, so the shift compares it with the image's runs and checks nothing
+/// a `u64`, so the shift compares it with the image's ispans and checks nothing
 /// again (SP-18).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SpanRun {
+pub struct SpanIspan {
     /// `start` less its last component.
     prefix: String,
     /// `start`'s last component: the first unit's.
@@ -782,38 +782,38 @@ pub struct SpanRun {
     width: u64,
 }
 
-impl SpanRun {
-    /// Returns the run `v` spells, where it is of its form.
+impl SpanIspan {
+    /// Returns the ispan `v` spells, where it is of its form.
     ///
     /// The form is `{start, width}`, both present and nothing beside them,
     /// `start` an I-address and `width` a natural of 1 or more in its one
     /// decimal spelling, as the wire spells a natural; any other value is of
     /// no form.
-    fn of(v: &Value) -> Option<SpanRun> {
+    fn of(v: &Value) -> Option<SpanIspan> {
         let m = v.as_object().filter(|m| m.len() == 2)?;
         let (prefix, first) = i_address(m.get("start")?.as_str()?)?;
         let width = m.get("width")?.as_str().filter(|w| natural(w))?.parse::<u64>().ok().filter(|w| *w >= 1)?;
         first.checked_add(width - 1)?;
-        Some(SpanRun { prefix: prefix.to_string(), first, width })
+        Some(SpanIspan { prefix: prefix.to_string(), first, width })
     }
 
-    /// Returns the run as the shift compares runs.
+    /// Returns the ispan as the shift compares ispans.
     ///
     /// It is its I-prefix, its first unit's last component and its width:
-    /// the three of an `image` run.
+    /// the three of an `image` ispan.
     pub fn extent(&self) -> (&str, u64, u64) {
         (&self.prefix, self.first, self.width)
     }
 
-    /// Returns the run's `start` in its one spelling.
+    /// Returns the ispan's `start` in its one spelling.
     ///
-    /// It is the spelling [`SpanRun::of`] read: an I-address's components
+    /// It is the spelling [`SpanIspan::of`] read: an I-address's components
     /// carry no leading zero, so its prefix and last component spell it.
     fn start(&self) -> String {
         format!("{}.{}", self.prefix, self.first)
     }
 
-    /// Returns the run as the bridge and the held file spell it.
+    /// Returns the ispan as the bridge and the held file spell it.
     fn json(&self) -> Value {
         json!({"start": self.start(), "width": self.width.to_string()})
     }
@@ -827,13 +827,13 @@ fn natural(text: &str) -> bool {
 }
 
 /// Splits an I-address at its last component: the prefix, and the last
-/// component as the number a run's positions advance along.
+/// component as the number an ispan's positions advance along.
 ///
 /// The text is a tumbler in its dotted-decimal spelling within the
 /// component budget, of two components at least, every component a
 /// natural with no leading zero, the last one fitting a `u64`; any other
 /// text is no I-address, and `None`. It is the split the shift finds an
-/// anchor in a run by: a run `image` answers is `i_start` and a width, its
+/// anchor in an ispan by: an ispan `image` answers is `i_start` and a width, its
 /// positions `prefix.(last + n)` for `n` below the width.
 pub fn i_address(text: &str) -> Option<(&str, u64)> {
     if !within_components(text) || !text.split('.').all(natural) {
@@ -3639,7 +3639,7 @@ fn header_bytes(named: &Named, principal: u64, account: &str) -> Vec<u8> {
 /// `{"before":<edge>,"after":<edge>}`, each edge an I-address, `null` or a
 /// piece `{"burst":<string>,"offset":<natural>}`, on a line whose burst
 /// carried them alone, a span they name spelled before its closing brace as
-/// `,"span":[{"start":<I-address>,"width":"<natural>"}]`, one object per run.
+/// `,"span":[{"start":<I-address>,"width":"<natural>"}]`, one object per ispan.
 fn held_line_bytes(l: &HeldLine, base: u64) -> Vec<u8> {
     let mut s = format!("{{\"held\":{},\"doc\":{}", l.k, json_str(&l.doc));
     if let Some(id) = &l.id {

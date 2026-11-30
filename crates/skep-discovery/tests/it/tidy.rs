@@ -18,7 +18,7 @@
 //! comments and doc links not — names that module, one declared above it,
 //! or `DiscoveryWorld`, the one item the root defines rather than
 //! re-exports. A path through the root's re-exports — this crate's
-//! (`crate::MAX_IMAGE_RUNS`) or an upstream crate's (`crate::Endset`) — hides
+//! (`crate::MAX_IMAGE_ISPANS`) or an upstream crate's (`crate::Endset`) — hides
 //! the module it reaches, so it is refused: code names an item by its home
 //! module. A module's children name their parent through `super::`, which is
 //! the tree itself and not an edge between modules. The check counts the

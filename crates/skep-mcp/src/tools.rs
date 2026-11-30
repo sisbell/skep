@@ -41,7 +41,7 @@
 //! `withdrawal`). `Tool::admit` is the dispatch's door, admitting a call or
 //! refusing it; `wire_frame` maps a wire op's call onto its frame — the
 //! name the frame's `op`, save `edit`'s PLACED FORM, a call whose changes
-//! place runs by identity, which is the board's same operation under its
+//! place ispans by identity, which is the board's same operation under its
 //! other name and is sent as `set_arrangement` (`EditForm`) — and
 //! `Catalog::append_commons` fills the commons template in beside the check
 //! on its placeholder.
@@ -62,7 +62,7 @@ pub const EMBEDDED: &str = include_str!("../tools.json");
 /// runs a publication itself, composing the one request from the panel it
 /// holds: its `publication` family's four rows are adapter tools (`client.md`
 /// §4b.1's `op` row). `set_arrangement` has none either: it is `edit`'s
-/// operation under the name a frame placing runs by identity is sent as, and
+/// operation under the name a frame placing ispans by identity is sent as, and
 /// `edit` takes that form (`EditForm`), so one tool is the one operation.
 const DISPATCH_OPS: &[&str] = &[
     // Namespace.
@@ -327,7 +327,7 @@ impl Tool {
     /// `/op-at` form and would send as another frame; and save `edit`, whose
     /// changes say which of the board's two names its frame is sent under
     /// (`EditForm`): a call whose changes carry both members is no one
-    /// frame, and a call placing runs carries no landing — `base` and
+    /// frame, and a call placing ispans carries no landing — `base` and
     /// `merge` are terms the frame's other name takes on the wire, and a
     /// landing is the merge tools' to send. An adapter tool's every
     /// member must be one its row takes, and every member of its `opts` one of
@@ -342,9 +342,9 @@ impl Tool {
     ///
     /// 1. a name the dispatch does not answer;
     /// 2. for a wire op, arguments of the `/op-at` shape; then, for `edit`,
-    ///    changes carrying `values` in one place and `runs` in another, named
+    ///    changes carrying `values` in one place and `ispans` in another, named
     ///    by the first change of each, and a `base` or a `merge` beside
-    ///    changes that place runs;
+    ///    changes that place ispans;
     /// 3. for an adapter tool, a member its row does not take, then a member
     ///    of its `opts` outside `OPTS_MEMBERS`, `search`'s withheld `reindex`
     ///    among them;
@@ -367,7 +367,7 @@ impl Tool {
                 // on the wire: none rides this tool.
                 if let Some(term) = LANDING_TERMS.iter().find(|term| args.contains_key(**term)) {
                     return Err(format!(
-                        "{name}'s changes place runs, and a call placing runs takes no '{term}': a merge's landing is merge_compose's, which sends the frame with its terms"
+                        "{name}'s changes place ispans, and a call placing ispans takes no '{term}': a merge's landing is merge_compose's, which sends the frame with its terms"
                     ));
                 }
             }
@@ -457,14 +457,14 @@ const LANDING_TERMS: &[&str] = &["base", "merge"];
 ///
 /// The board has ONE operation here under two frame names (wire.md
 /// §Arrangement): `edit`, whose changes each mint `values`, and
-/// `set_arrangement`, whose changes each place `runs` by identity; the
+/// `set_arrangement`, whose changes each place `ispans` by identity; the
 /// name picks the row the commit writes on the change feed. The tool takes
 /// both, and the member its changes carry says which frame the call is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum EditForm {
     /// Every change that places anything mints `values`: sent as `edit`.
     Values,
-    /// The changes place `runs` by identity, minting nothing: sent as
+    /// The changes place `ispans` by identity, minting nothing: sent as
     /// `set_arrangement`, one frame and one commit.
     Placed,
 }
@@ -472,7 +472,7 @@ pub(crate) enum EditForm {
 impl EditForm {
     /// Reads the form of an `edit` call off its `changes`.
     ///
-    /// Placed where a change carries `runs` and none carries `values`;
+    /// Placed where a change carries `ispans` and none carries `values`;
     /// else the values form — a call of no change, or of changes carrying
     /// neither member, among them, which the board's parse answers as it
     /// answers any `edit` frame. Only the two members' presence is read:
@@ -481,15 +481,15 @@ impl EditForm {
     /// # Errors
     ///
     /// A call whose changes carry both members — `values` in one change and
-    /// `runs` in another, or both in one — named by the first change
+    /// `ispans` in another, or both in one — named by the first change
     /// carrying each: it is no one frame, and two frames would be two
     /// commits, the second typed against a draft the first has moved.
     pub(crate) fn of(args: &Map<String, Value>) -> Result<EditForm, String> {
         let changes = args.get("changes").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
         let first = |member: &str| changes.iter().position(|change| change.get(member).is_some());
-        match (first("values"), first("runs")) {
+        match (first("values"), first("ispans")) {
             (Some(minting), Some(placing)) => Err(format!(
-                "edit's changes carry 'values' or 'runs', one form a call: changes[{minting}] carries 'values' and changes[{placing}] carries 'runs'; a call is one frame and one commit, so send the two forms as two calls, the second typed at the first's ack"
+                "edit's changes carry 'values' or 'ispans', one form a call: changes[{minting}] carries 'values' and changes[{placing}] carries 'ispans'; a call is one frame and one commit, so send the two forms as two calls, the second typed at the first's ack"
             )),
             (None, Some(_)) => Ok(EditForm::Placed),
             _ => Ok(EditForm::Values),
@@ -510,7 +510,7 @@ impl EditForm {
 /// The rule's mapping, in one place: the name is the frame's `op`, the
 /// arguments are the frame, and on the `RENAMES_FROM` ops a top-level `from_`
 /// rides back as `from` where no `from` is already there. One name is two
-/// frames: an `edit` call whose changes place runs by identity
+/// frames: an `edit` call whose changes place ispans by identity
 /// ([`EditForm::Placed`]) is the board's same operation under its other
 /// name, and its frame's `op` is `set_arrangement` — the arguments the
 /// frame as they stand, since the two frames differ in nothing else a call

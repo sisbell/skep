@@ -25,7 +25,7 @@ where
     /// DELETE (ASN-0117; §4) shifts the suffix left. Content store and R
     /// untouched — NonDestruction is structural (M5 has no reclamation path);
     /// link survival is automatic (a text delete never touches the link
-    /// run-list).
+    /// ispan-list).
     ///
     /// **The body is [`stage_delete_at`]**, the closure this method opens its
     /// transaction for under `content_lock_key(doc)`: a caller composing the
@@ -45,9 +45,9 @@ where
     /// was typed; [`AsOf::Unchecked`] skips it) → `NotContentSubspace` →
     /// `NotArranged` (`p.ordinal ∉ [1, n_C]`) → `OutOfBounds`
     /// (`ordinal + width − 1 > n_C`) → `EmptyWidth` (`width = 0`) →
-    /// `ListTooLong` (the list cap: a removal inside one run leaves that run
+    /// `ListTooLong` (the list cap: a removal inside one ispan leaves that ispan
     /// two, and the removal would leave `doc`'s content list longer than
-    /// [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS) — read off the
+    /// [`MAX_LIST_ISPANS`](crate::MAX_LIST_ISPANS) — read off the
     /// transaction's working state once the removal is staged; the refusal
     /// ends the transaction, which discards the record, so nothing is
     /// written). The kernel's own failures — `OverBudget`, `Unencodable`,
@@ -87,10 +87,10 @@ where
 /// kernel refusing a nested one. Behind a placement
 /// ([`stage_reinstate_at`](crate::stage_reinstate_at)) it is the second of
 /// the pair the link-sets design re-windows a draft at a kept place by — "a
-/// `reinstate` of the fresh I-run at the run's place and a `delete` of the
-/// draft-native run, staged in the same commit and applied in turn so
+/// `reinstate` of the fresh ispan at the ispan's place and a `delete` of the
+/// draft-native ispan, staged in the same commit and applied in turn so
 /// positions stay true" (§5.7): the position it is given is then the
-/// draft-native run's AFTER the placement, which the caller reads off
+/// draft-native ispan's AFTER the placement, which the caller reads off
 /// `stg.working()` once the placement is staged. The publication stages
 /// that pair for every kept place of a draft as one record
 /// ([`stage_substitute`](crate::stage_substitute)).
@@ -159,9 +159,9 @@ where
     }
     stg.push(M5Rec::ContentRemove { doc: doc.clone(), from: p.ordinal, width }.into());
     // The list cap, on the list the removal leaves: a removal inside one
-    // run leaves that run two.
-    if let Some(runs) = past_list_cap(stg.working().m5(), doc) {
-        return Err(DeleteError::ListTooLong { doc: doc.clone(), runs });
+    // ispan leaves that ispan two.
+    if let Some(ispans) = past_list_cap(stg.working().m5(), doc) {
+        return Err(DeleteError::ListTooLong { doc: doc.clone(), ispans });
     }
     Ok(())
 }

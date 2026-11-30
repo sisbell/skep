@@ -2,17 +2,17 @@
 //!
 //! **The pre-check, before the act.** Each named draft's records — the
 //! rendering draft `D`'s, then each draft `also` names — constrained by the
-//! request's runs of THAT draft's identity: one four-set read `{home: [the
+//! request's ispans of THAT draft's identity: one four-set read `{home: [the
 //! draft], ty: [the subtype], from: [its spans]}` per named draft, the twin
 //! fence's own read — each hit read once and kept by the exact type; a
-//! draft-native run a record's `from` overlaps is RE-COMPOSED by reference
-//! to the record's `to` at the run's offset into the `from`, in pieces where
+//! draft-native ispan a record's `from` overlaps is RE-COMPOSED by reference
+//! to the record's `to` at the ispan's offset into the `from`, in pieces where
 //! a record covers it in part, each piece with EVERY named draft's kept
 //! place beside it at the piece's offset — the rendering draft's in
 //! `places`, each `also` draft's in its own `also_places` list (skep #739)
 //! — the stray places the commit re-windows each draft at through the
 //! record, so the request never meets `already_published` for words any
-//! draft of the family already published. A run of no named draft's identity passes
+//! draft of the family already published. An ispan of no named draft's identity passes
 //! through as given: with its place where the request's counterpart arm
 //! sent one beside a window part a record names — counted as the one record
 //! the commit reads for that part — and with none otherwise. The read and
@@ -25,9 +25,9 @@
 //! composition answering whether THIS request's effect committed and in
 //! which member, from a BASE each site states: the member `already_published`
 //! names (`site.addr`); the named drafts' records where the request
-//! re-inserted runs — one records read over `D` naming a draft-native run
+//! re-inserted ispans — one records read over `D` naming a draft-native ispan
 //! of its own identity, then, where the request names other drafts of the
-//! family, one over each of theirs for the runs of its own identity (B3-S11
+//! family, one over each of theirs for the ispans of its own identity (B3-S11
 //! L176), the first record found naming the member its commit minted (the
 //! publish row at the record's position); the walk from the request's own `base` for a
 //! records-less shot — the trunk's next member, then the base's daughters
@@ -39,7 +39,7 @@
 //! trunk's second member; and `edition_claims(D)` for a minting
 //! records-less request, the claims kept where their home's owner is the
 //! person and their stored type is the claim type exactly. A member found
-//! passes where it holds THE RUNS — the test's two cases. A request that
+//! passes where it holds THE ISPANS — the test's two cases. A request that
 //! names no stretch is held over the member's first `placed` positions —
 //! its image read in parts, a fragmented member never taken as absence. A
 //! request that names its stretches is held by the member's ARRANGEMENT:
@@ -59,7 +59,7 @@
 //! a home, counted), each copy matched by endset and type, a member-position
 //! end compared by the I-spans the member's positions hold; and every
 //! `retract` mark STANDING RETRACTED (the retraction-stands read). Pass: the
-//! acknowledgment, the publication complete. A member that holds the runs
+//! acknowledgment, the publication complete. A member that holds the ispans
 //! and fails the rest is ANOTHER's commit: the twin face's data, never the
 //! end. No member found: nothing committed — and at the minting form, where
 //! no claim stands, the halt's data: the publication may already stand.
@@ -70,33 +70,33 @@ use serde_json::Value;
 use skep_address::Address;
 
 use crate::address::parse_address;
-use crate::board::answers::{IRun, LinkValue};
+use crate::board::answers::{ImageIspan, LinkValue};
 use crate::board::frames::{self, Slot, T_CORRESPONDENCE, T_EDITION};
 use crate::board::{ChangesAnswer, ChangesQuery, T_RETRACTION};
 
 use super::enumerate::{read_record, Record};
 use super::request::{AlsoPlaces, End, EntryHome, Request};
 use super::send::{Ack, AckVia};
-use super::{owned_by, trunk_of, Door, Fault, Inputs, MemberImage, Publisher, Run};
+use super::{owned_by, trunk_of, Door, Fault, Inputs, MemberImage, Publisher, Ispan};
 
-/// The runs and places after the twin pre-check re-composed what the
+/// The ispans and places after the twin pre-check re-composed what the
 /// draft's records already name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Recomposed {
-    /// The runs, in order — a draft-native run a record covers in part split
+    /// The ispans, in order — a draft-native ispan a record covers in part split
     /// into its pieces.
-    pub runs: Vec<Run>,
-    /// The rendering draft's kept places, parallel to the runs.
+    pub ispans: Vec<Ispan>,
+    /// The rendering draft's kept places, parallel to the ispans.
     pub places: Vec<Option<u64>>,
     /// Each `also` draft's own kept places, one entry per draft in the
-    /// request's order, each list parallel to the runs — a piece
+    /// request's order, each list parallel to the ispans — a piece
     /// re-composed by reference carrying the draft's place at the piece's
     /// offset, as `places` does the rendering draft's.
     pub also_places: Vec<AlsoPlaces>,
-    /// The runs' places in the draft, parallel — the value reads' addresses
+    /// The ispans' places in the draft, parallel — the value reads' addresses
     /// — a window's `None`.
     pub draft_places: Vec<Option<u64>>,
-    /// Per run, the records covering it where it was re-composed by
+    /// Per ispan, the records covering it where it was re-composed by
     /// reference with a place — one for a piece this pre-check re-composed,
     /// one for a window part the request's arm placed by its counterpart;
     /// zero elsewhere.
@@ -107,37 +107,37 @@ pub struct Recomposed {
     pub frames: Vec<(&'static str, usize)>,
 }
 
-/// Reads each named draft's records constrained by the spans of `runs` of
-/// its identity, each run with the rendering draft's kept place in
+/// Reads each named draft's records constrained by the spans of `ispans` of
+/// its identity, each ispan with the rendering draft's kept place in
 /// `places`, each `also` draft's own in `also_places` and its place in the
 /// draft in `draft_places`, and re-composes what they cover by reference.
 ///
 /// # Errors
 ///
 /// The reads' faults.
-pub fn twin_precheck(p: &Publisher<'_>, inputs: &Inputs, runs: &[Run], places: &[Option<u64>], draft_places: &[Option<u64>], also_places: &[AlsoPlaces]) -> Result<Recomposed, Fault> {
+pub fn twin_precheck(p: &Publisher<'_>, inputs: &Inputs, ispans: &[Ispan], places: &[Option<u64>], draft_places: &[Option<u64>], also_places: &[AlsoPlaces]) -> Result<Recomposed, Fault> {
     let door = Door::new(p.board, p.token);
-    twin_precheck_with(&door, p, inputs, runs, places, draft_places, also_places)
+    twin_precheck_with(&door, p, inputs, ispans, places, draft_places, also_places)
 }
 
 /// Reads the named drafts' records through `door` and re-composes.
 ///
-/// The records are the twin fence's own read ([`twin_records`]). A run of
+/// The records are the twin fence's own read ([`twin_records`]). An ispan of
 /// no named draft's identity is passed through as given, its record count
 /// `1` where it carries a place — a window part taken by its counterpart,
 /// re-composed by the request's arm by reference to the record the
-/// enumeration read — and `0` otherwise; a named draft's run is cut by the
+/// enumeration read — and `0` otherwise; a named draft's ispan is cut by the
 /// records ([`recompose`]), a piece re-composed by reference counting `1`
 /// where a list places it. Every list is carried beside the pieces: a
 /// piece re-composed by reference, or left as given, takes the rendering
 /// draft's place and each `also` draft's at the piece's offset into the
-/// run, so a draft that arranges the recorded words is re-windowed there
+/// ispan, so a draft that arranges the recorded words is re-windowed there
 /// through the record whichever list places it.
-pub(crate) fn twin_precheck_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, runs: &[Run], places: &[Option<u64>], draft_places: &[Option<u64>], also_places: &[AlsoPlaces]) -> Result<Recomposed, Fault> {
+pub(crate) fn twin_precheck_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, ispans: &[Ispan], places: &[Option<u64>], draft_places: &[Option<u64>], also_places: &[AlsoPlaces]) -> Result<Recomposed, Fault> {
     door.step("twin_precheck");
-    let records = twin_records(door, p, inputs, runs)?;
+    let records = twin_records(door, p, inputs, ispans)?;
     let mut out = Recomposed {
-        runs: Vec::new(),
+        ispans: Vec::new(),
         places: Vec::new(),
         also_places: also_places.iter().map(|a| AlsoPlaces { draft: a.draft.clone(), places: Vec::new() }).collect(),
         draft_places: Vec::new(),
@@ -145,21 +145,21 @@ pub(crate) fn twin_precheck_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &In
         records: Vec::new(),
         frames: Vec::new(),
     };
-    for (k, run) in runs.iter().enumerate() {
+    for (k, ispan) in ispans.iter().enumerate() {
         let place = places.get(k).copied().flatten();
         let in_draft = draft_places.get(k).copied().flatten();
-        // Each `also` draft's place at this run, carried at a piece's offset
+        // Each `also` draft's place at this ispan, carried at a piece's offset
         // as the rendering draft's is.
         let also_at: Vec<Option<u64>> = also_places.iter().map(|a| a.places.get(k).copied().flatten()).collect();
         let also_from = |offset: u64| -> Vec<Option<u64>> { also_at.iter().map(|p| p.map(|p| p + offset)).collect() };
-        if !inputs.is_named_draft(&run.origin) {
-            // A placed run of no named draft's identity is a counterpart's
+        if !inputs.is_named_draft(&ispan.origin) {
+            // A placed ispan of no named draft's identity is a counterpart's
             // covered piece: the one record the commit reads for it.
-            out.push(run.clone(), place, in_draft, usize::from(place.is_some()), &also_at);
+            out.push(ispan.clone(), place, in_draft, usize::from(place.is_some()), &also_at);
             continue;
         }
         let placed = place.is_some() || also_at.iter().any(Option::is_some);
-        for (piece, offset, by_reference) in recompose(run, &records) {
+        for (piece, offset, by_reference) in recompose(ispan, &records) {
             out.push(piece, place.map(|p| p + offset), in_draft.map(|p| p + offset), usize::from(by_reference && placed), &also_from(offset));
         }
     }
@@ -169,25 +169,25 @@ pub(crate) fn twin_precheck_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &In
 }
 
 /// Reads THE TWINS through `door`: each named draft's records whose `from`
-/// overlaps `runs` of that draft's identity — the twin fence's own read.
+/// overlaps `ispans` of that draft's identity — the twin fence's own read.
 ///
 /// One four-set read per chunk of each named draft's spans — the rendering
 /// draft first, then each `also` draft, in the request's order — `{home:
 /// [the draft], ty: [the subtype], from: [its spans]}`, each hit read once
-/// and kept by the exact type (`read_record`); a named draft with no run of
-/// its identity in `runs` is not read, and a run of no named draft's
+/// and kept by the exact type (`read_record`); a named draft with no ispan of
+/// its identity in `ispans` is not read, and an ispan of no named draft's
 /// identity reads nothing. The twin pre-check reads them over the request's
-/// runs, the enumeration over the selection's carried pieces (the link-sets
+/// ispans, the enumeration over the selection's carried pieces (the link-sets
 /// design §5.1, the stray words); the caller names the step.
 ///
 /// # Errors
 ///
 /// The reads' faults.
-pub(crate) fn twin_records(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, runs: &[Run]) -> Result<Vec<Record>, Fault> {
+pub(crate) fn twin_records(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, ispans: &[Ispan]) -> Result<Vec<Record>, Fault> {
     let subtype = frames::unit_span(T_CORRESPONDENCE).as_array().cloned().unwrap_or_default();
     let mut records: Vec<Record> = Vec::new();
     for draft in inputs.named_drafts() {
-        let native: Vec<Value> = runs.iter().filter(|r| r.origin == *draft).map(|r| frames::i_span(&r.i_start_text(), r.width)).collect();
+        let native: Vec<Value> = ispans.iter().filter(|r| r.origin == *draft).map(|r| frames::i_span(&r.i_start_text(), r.width)).collect();
         if native.is_empty() {
             continue;
         }
@@ -207,38 +207,38 @@ pub(crate) fn twin_records(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, 
     Ok(records)
 }
 
-/// Returns `run`, a run of a named draft's identity, cut by `records` into
+/// Returns `ispan`, an ispan of a named draft's identity, cut by `records` into
 /// the pieces the request sends, in order — THE TWIN PRE-CHECK's cut.
 ///
 /// Each stretch the first record covering its first position names, up to
 /// the end of that record's `from`, is re-composed BY REFERENCE onto the
 /// record's `to` at its offset ([`Record::map`]); each stretch no record
-/// covers, up to the next record's first position, is the run's own. Each
-/// piece comes with its offset into `run`, where its places are read, and
+/// covers, up to the next record's first position, is the ispan's own. Each
+/// piece comes with its offset into `ispan`, where its places are read, and
 /// whether a record re-composed it.
 ///
 /// # Panics
 ///
 /// Where a record's `to` is no content span — never for a record
 /// [`Record::of`] reads.
-pub(crate) fn recompose(run: &Run, records: &[Record]) -> Vec<(Run, u64, bool)> {
-    let chain = run.chain();
+pub(crate) fn recompose(ispan: &Ispan, records: &[Record]) -> Vec<(Ispan, u64, bool)> {
+    let chain = ispan.chain();
     let mut out = Vec::new();
-    let mut cursor = run.i_start;
-    while cursor < run.reach() {
+    let mut cursor = ispan.i_start;
+    while cursor < ispan.reach() {
         let covering = records.iter().find(|r| r.from.overlap(&chain, cursor, cursor + 1).is_some());
         let end = match covering {
-            Some(r) => r.from.reach().min(run.reach()),
-            None => records.iter().filter_map(|r| (r.from.chain == chain && r.from.first > cursor).then_some(r.from.first)).min().unwrap_or(run.reach()).min(run.reach()),
+            Some(r) => r.from.reach().min(ispan.reach()),
+            None => records.iter().filter_map(|r| (r.from.chain == chain && r.from.first > cursor).then_some(r.from.first)).min().unwrap_or(ispan.reach()).min(ispan.reach()),
         };
-        let offset = cursor - run.i_start;
+        let offset = cursor - ispan.i_start;
         out.push(match covering {
             Some(r) => {
                 let to = r.map(&chain, cursor, end).expect("the record covers the piece");
                 let origin = to.document().and_then(|d| parse_address(&d)).expect("a record's to is a content span");
-                (Run::new(origin, to.first, end - cursor), offset, true)
+                (Ispan::new(origin, to.first, end - cursor), offset, true)
             }
-            None => (Run::new(run.origin.clone(), cursor, end - cursor), offset, false),
+            None => (Ispan::new(ispan.origin.clone(), cursor, end - cursor), offset, false),
         });
         cursor = end;
     }
@@ -246,11 +246,11 @@ pub(crate) fn recompose(run: &Run, records: &[Record]) -> Vec<(Run, u64, bool)> 
 }
 
 impl Recomposed {
-    /// Pushes one run with its places: the rendering draft's, its place in
+    /// Pushes one ispan with its places: the rendering draft's, its place in
     /// the draft, its record count and each `also` draft's, parallel to
     /// `also_places`.
-    fn push(&mut self, run: Run, place: Option<u64>, in_draft: Option<u64>, stray: usize, also: &[Option<u64>]) {
-        self.runs.push(run);
+    fn push(&mut self, ispan: Ispan, place: Option<u64>, in_draft: Option<u64>, stray: usize, also: &[Option<u64>]) {
+        self.ispans.push(ispan);
         self.places.push(place);
         self.draft_places.push(in_draft);
         self.stray_records.push(stray);
@@ -265,7 +265,7 @@ impl Recomposed {
 pub enum Base {
     /// The member `already_published` named.
     Member(Address),
-    /// The draft's records naming a draft-native run of the request.
+    /// The draft's records naming a draft-native ispan of the request.
     Records,
     /// The walk from the request's own base — the trunk's next member, then
     /// the base's daughters; for the bare document as the base, the chain's
@@ -275,7 +275,7 @@ pub enum Base {
     EditionClaims,
 }
 
-/// What the test found missing in a member that holds the runs.
+/// What the test found missing in a member that holds the ispans.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Missing {
     /// A `links` entry's copy, by its index.
@@ -289,7 +289,7 @@ pub enum Missing {
 pub enum Verdict {
     /// The request's effect committed: the acknowledgment.
     Passed(Ack),
-    /// A member holds the request's runs and fails the rest: another's
+    /// A member holds the request's ispans and fails the rest: another's
     /// commit — the twin face's data.
     Anothers {
         /// The member.
@@ -297,7 +297,7 @@ pub enum Verdict {
         /// What it lacks.
         missing: Missing,
     },
-    /// No member holds the request's runs: nothing committed.
+    /// No member holds the request's ispans: nothing committed.
     NotFound,
     /// A minting records-less request with no claim standing: the
     /// publication may already stand; never re-sent.
@@ -317,9 +317,9 @@ pub fn landed(p: &Publisher<'_>, inputs: &Inputs, request: &Request, base: Base)
 /// Runs the landed test through `door`.
 ///
 /// At [`Base::Records`] the named drafts are read in the request's order —
-/// the rendering draft's records for a run of its identity first, then each
-/// `also` draft's for a run of its own (B3-S11 L176) — and the first record
-/// found names the member; a request re-inserting no run of any named draft
+/// the rendering draft's records for an ispan of its identity first, then each
+/// `also` draft's for an ispan of its own (B3-S11 L176) — and the first record
+/// found names the member; a request re-inserting no ispan of any named draft
 /// falls to the walk.
 pub(crate) fn landed_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, request: &Request, base: Base) -> Result<Verdict, Fault> {
     door.step("landed");
@@ -330,11 +330,11 @@ pub(crate) fn landed_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, r
             let subtype = frames::unit_span(T_CORRESPONDENCE).as_array().cloned().unwrap_or_default();
             let mut any_native = false;
             for named in inputs.named_drafts() {
-                let Some(run) = request.runs.iter().find(|r| r.origin == *named) else { continue };
+                let Some(ispan) = request.ispans.iter().find(|r| r.origin == *named) else { continue };
                 any_native = true;
                 let home = named.to_string();
                 let unit = frames::unit_span(&home).as_array().cloned().unwrap_or_default();
-                let span = [frames::i_span(&run.i_start_text(), run.width)];
+                let span = [frames::i_span(&ispan.i_start_text(), ispan.width)];
                 let hits = door.addrs(&home, &frames::find_links_four(Slot::Spans(&unit), Slot::Spans(&span), Slot::Any, Slot::Spans(&subtype)))?;
                 let mut record = None;
                 for hit in hits {
@@ -493,11 +493,11 @@ pub(crate) struct Hull {
 /// request's, each ascending and apart in the coordinates of the one base
 /// both name. A member and a request that replace the same base alike hold
 /// the base's own positions wherever neither names a stretch, so the two
-/// are compared only inside the HULLS: each the least run of base positions
+/// are compared only inside the HULLS: each the least ispan of base positions
 /// that holds whole every stretch, of either list, it meets — two stretches
 /// that touch lie in one. For each hull the answer says where its positions
 /// lie in the member, by the member's own stretches, and what the request
-/// places there: its stretches' runs, and the base's positions between
+/// places there: its stretches' ispans, and the base's positions between
 /// them. `None` where some hull holds one count of positions by the member's
 /// list and another by the request's: the two are not one arrangement, and
 /// nothing need be read to know it.
@@ -574,16 +574,16 @@ pub(crate) fn hulls(member: &[Positions], request: &[Positions]) -> Option<Vec<H
     Some(out)
 }
 
-/// Returns the part of `image`, runs in V-order, over its positions
-/// `[from, from + width)` counted from 0 at its first: each run clipped to
+/// Returns the part of `image`, ispans in V-order, over its positions
+/// `[from, from + width)` counted from 0 at its first: each ispan clipped to
 /// the range.
-pub(crate) fn clipped(image: &[IRun], from: u64, width: u64) -> Vec<IRun> {
+pub(crate) fn clipped(image: &[ImageIspan], from: u64, width: u64) -> Vec<ImageIspan> {
     let (mut at, reach) = (0u64, from.saturating_add(width));
     let mut out = Vec::new();
     for held in image {
         let (lo, hi) = (at.max(from), at.saturating_add(held.width).min(reach));
         if lo < hi {
-            out.push(IRun { prefix: held.prefix.clone(), first: held.first + (lo - at), width: hi - lo, ordinal: held.ordinal + (lo - at) });
+            out.push(ImageIspan { prefix: held.prefix.clone(), first: held.first + (lo - at), width: hi - lo, ordinal: held.ordinal + (lo - at) });
         }
         at = at.saturating_add(held.width);
     }
@@ -591,7 +591,7 @@ pub(crate) fn clipped(image: &[IRun], from: u64, width: u64) -> Vec<IRun> {
 }
 
 /// Reads `member` where its stretches or the request's lie and returns its
-/// runs over the positions the request's own runs take, in the request's
+/// ispans over the positions the request's own ispans take, in the request's
 /// order — or `None` where the member is not the request's base with the
 /// request's stretches replaced.
 ///
@@ -600,7 +600,7 @@ pub(crate) fn clipped(image: &[IRun], from: u64, width: u64) -> Vec<IRun> {
 /// stretch lists are planned ([`hulls`]) — a member born of no list is the
 /// one stretch over its base's positions, its `placed` leading it — and in
 /// each the member's image is compared with what the request places there:
-/// its runs, a named draft's matching any stretch of the trunk's identity of
+/// its ispans, a named draft's matching any stretch of the trunk's identity of
 /// its width, and the base's own image between them, address for address.
 /// What is read is the hulls: the member's image there, and the base's
 /// between the request's stretches there.
@@ -608,7 +608,7 @@ pub(crate) fn clipped(image: &[IRun], from: u64, width: u64) -> Vec<IRun> {
 /// # Errors
 ///
 /// The image reads' faults.
-fn holds_change(door: &Door<'_>, inputs: &Inputs, request: &Request, member: &str, meta: &crate::board::answers::Metadata, trunk: &Address) -> Result<Option<Vec<IRun>>, Fault> {
+fn holds_change(door: &Door<'_>, inputs: &Inputs, request: &Request, member: &str, meta: &crate::board::answers::Metadata, trunk: &Address) -> Result<Option<Vec<ImageIspan>>, Fault> {
     let Some((base, extent)) = &request.base else { return Ok(None) };
     let base = base.to_string();
     let (Some(placed), Some(member_extent)) = (meta.placed, meta.base_extent) else { return Ok(None) };
@@ -616,38 +616,38 @@ fn holds_change(door: &Door<'_>, inputs: &Inputs, request: &Request, member: &st
         return Ok(None);
     }
     // The request's stretches with the positions each places, and where
-    // each one's runs begin among the request's.
-    let mut first_run = Vec::with_capacity(request.stretches.len());
+    // each one's ispans begin among the request's.
+    let mut first_ispan = Vec::with_capacity(request.stretches.len());
     let mut taken = 0usize;
     let asked: Vec<Positions> = request
         .stretches
         .iter()
         .map(|stretch| {
-            first_run.push(taken);
-            let runs = request.runs.iter().skip(taken).take(stretch.count);
+            first_ispan.push(taken);
+            let ispans = request.ispans.iter().skip(taken).take(stretch.count);
             taken = taken.saturating_add(stretch.count);
-            (stretch.start, stretch.width, runs.map(|run| run.width).sum())
+            (stretch.start, stretch.width, ispans.map(|ispan| ispan.width).sum())
         })
         .collect();
     let born: Vec<Positions> = if meta.stretches.is_empty() { vec![(1, member_extent, placed)] } else { meta.stretches.clone() };
     let Some(plan) = hulls(&born, &asked) else { return Ok(None) };
-    let mut over_the_change: Vec<Vec<IRun>> = vec![Vec::new(); request.stretches.len()];
+    let mut over_the_change: Vec<Vec<ImageIspan>> = vec![Vec::new(); request.stretches.len()];
     for hull in plan {
         let actual = if hull.member.1 == 0 { Vec::new() } else { door.image(member, hull.member.0, hull.member.1)? };
-        let mut expected: Vec<(Run, bool)> = Vec::new();
+        let mut expected: Vec<(Ispan, bool)> = Vec::new();
         let mut at = 0u64;
         for stands in &hull.expected {
             match *stands {
                 Stands::Base { from, width } => {
                     for held in door.image(&base, from, width)? {
                         let Some(origin) = trunk_of(&format!("{}.{}", held.prefix, held.first)).and_then(|t| parse_address(&t)) else { return Ok(None) };
-                        expected.push((Run::new(origin, held.first, held.width), false));
+                        expected.push((Ispan::new(origin, held.first, held.width), false));
                     }
                     at = at.saturating_add(width);
                 }
                 Stands::Stretch { index } => {
-                    let runs = request.runs.iter().skip(first_run[index]).take(request.stretches[index].count);
-                    expected.extend(runs.map(|run| (run.clone(), inputs.is_named_draft(&run.origin))));
+                    let ispans = request.ispans.iter().skip(first_ispan[index]).take(request.stretches[index].count);
+                    expected.extend(ispans.map(|ispan| (ispan.clone(), inputs.is_named_draft(&ispan.origin))));
                     over_the_change[index] = clipped(&actual, at, asked[index].2);
                     at = at.saturating_add(asked[index].2);
                 }
@@ -660,7 +660,7 @@ fn holds_change(door: &Door<'_>, inputs: &Inputs, request: &Request, member: &st
     Ok(Some(over_the_change.into_iter().flatten().collect()))
 }
 
-/// Tests one member: the runs, each copy, each retraction.
+/// Tests one member: the ispans, each copy, each retraction.
 fn test_member(door: &Door<'_>, inputs: &Inputs, request: &Request, member: &Address, via: AckVia) -> Result<Verdict, Fault> {
     let member_text = member.to_string();
     let meta = match door.metadata(&member_text) {
@@ -671,12 +671,12 @@ fn test_member(door: &Door<'_>, inputs: &Inputs, request: &Request, member: &Add
     let Some(placed) = meta.placed else { return Ok(Verdict::NotFound) };
     let trunk = trunk_of(&member_text).and_then(|t| parse_address(&t));
     let Some(trunk) = trunk else { return Ok(Verdict::NotFound) };
-    // The member's runs over the positions the request's runs take: its
+    // The member's ispans over the positions the request's ispans take: its
     // first `placed` for a request naming no stretch; for one that names its
     // stretches, the member read where either list's lie.
     let image = if request.stretches.is_empty() {
         let image = door.image(&member_text, 1, placed)?;
-        if !holds_runs(&image, &request.runs, inputs, &trunk) {
+        if !holds_ispans(&image, &request.ispans, inputs, &trunk) {
             return Ok(Verdict::NotFound);
         }
         image
@@ -687,11 +687,11 @@ fn test_member(door: &Door<'_>, inputs: &Inputs, request: &Request, member: &Add
         }
     };
     let at = meta.at.unwrap_or(0);
-    // The member's runs as the request's, with the fresh identity in place of
+    // The member's ispans as the request's, with the fresh identity in place of
     // the draft's, for the member-position ends' resolution: an end counts
-    // positions over the request's own runs.
-    let member_runs: Vec<Run> = image.iter().filter_map(|r| Some(Run::new(parse_address(&trunk_of(&format!("{}.{}", r.prefix, r.first))?)?, r.first, r.width))).collect();
-    let member_image = MemberImage::of(&member_runs);
+    // positions over the request's own ispans.
+    let member_ispans: Vec<Ispan> = image.iter().filter_map(|r| Some(Ispan::new(parse_address(&trunk_of(&format!("{}.{}", r.prefix, r.first))?)?, r.first, r.width))).collect();
+    let member_image = MemberImage::of(&member_ispans);
     let edition = request.mint.as_ref().map(|_| trunk.clone());
     for (index, entry) in request.entries.iter().enumerate() {
         let home = match &entry.home {
@@ -714,27 +714,27 @@ fn test_member(door: &Door<'_>, inputs: &Inputs, request: &Request, member: &Add
     Ok(Verdict::Passed(Ack { member: member.clone(), at, edition, via, claim: request.claim, supersede: request.supersede.clone() }))
 }
 
-/// Returns whether `image` holds `runs` over the member's placed positions:
-/// a draft-native run — of any named draft, the rendering draft's or an
+/// Returns whether `image` holds `ispans` over the member's placed positions:
+/// a draft-native ispan — of any named draft, the rendering draft's or an
 /// `also` draft's — matches any stretch of the trunk's identity of its
-/// width in its place, every other run by its origin and start.
-pub(crate) fn holds_runs(image: &[IRun], runs: &[Run], inputs: &Inputs, trunk: &Address) -> bool {
-    let marked: Vec<(Run, bool)> = runs.iter().map(|run| (run.clone(), inputs.is_named_draft(&run.origin))).collect();
+/// width in its place, every other ispan by its origin and start.
+pub(crate) fn holds_ispans(image: &[ImageIspan], ispans: &[Ispan], inputs: &Inputs, trunk: &Address) -> bool {
+    let marked: Vec<(Ispan, bool)> = ispans.iter().map(|ispan| (ispan.clone(), inputs.is_named_draft(&ispan.origin))).collect();
     holds_marked(image, &marked, trunk)
 }
 
-/// Returns whether `image` holds `runs`, position for position: a run
+/// Returns whether `image` holds `ispans`, position for position: an ispan
 /// marked re-minted matches any stretch of the trunk's identity of its
 /// width in its place, every other by its origin and start.
 ///
-/// [`holds_runs`] marks a request's runs by their origin; the landed test of
+/// [`holds_ispans`] marks a request's ispans by their origin; the landed test of
 /// a request that names its stretches marks them apart from the base's own,
 /// which the member holds address for address whatever their origin.
-pub(crate) fn holds_marked(image: &[IRun], runs: &[(Run, bool)], trunk: &Address) -> bool {
+pub(crate) fn holds_marked(image: &[ImageIspan], ispans: &[(Ispan, bool)], trunk: &Address) -> bool {
     let trunk_chain = format!("{trunk}.0.1");
     let (mut i, mut j, mut off_i, mut off_j) = (0usize, 0usize, 0u64, 0u64);
-    while i < runs.len() && j < image.len() {
-        let ((e, native), a) = (&runs[i], &image[j]);
+    while i < ispans.len() && j < image.len() {
+        let ((e, native), a) = (&ispans[i], &image[j]);
         let native = *native;
         let stretch = (e.width - off_i).min(a.width - off_j);
         let same_chain = if native { a.prefix == trunk_chain } else { a.prefix == e.chain() };
@@ -753,7 +753,7 @@ pub(crate) fn holds_marked(image: &[IRun], runs: &[(Run, bool)], trunk: &Address
             off_j = 0;
         }
     }
-    i == runs.len() && j == image.len()
+    i == ispans.len() && j == image.len()
 }
 
 /// Returns a slot's spans as `(start, width)` strings.
@@ -763,8 +763,8 @@ fn slot_of(spans: &[crate::board::answers::LinkSpan]) -> Vec<(String, String)> {
 
 /// Spells an entry's end as the store holds it at `member`: the address
 /// form's unit spans, the tags resolved; the I-span form verbatim; the
-/// member-position form resolved through the member's runs, prepared.
-fn spell(end: &End, member: &Address, edition: Option<&Address>, member_runs: &MemberImage<'_>) -> Vec<(String, String)> {
+/// member-position form resolved through the member's ispans, prepared.
+fn spell(end: &End, member: &Address, edition: Option<&Address>, member_ispans: &MemberImage<'_>) -> Vec<(String, String)> {
     let one = |v: Value| -> (String, String) { (v["start"].as_str().unwrap_or("").to_string(), v["width"].as_str().unwrap_or("").to_string()) };
     match end {
         End::Addrs(list) => list
@@ -779,12 +779,12 @@ fn spell(end: &End, member: &Address, edition: Option<&Address>, member_runs: &M
             })
             .collect(),
         End::Spans(list) => list.iter().map(|s| one(s.wire())).collect(),
-        End::Member(spans) => member_runs.resolve_spans(spans).unwrap_or_default().iter().map(|s| one(s.wire())).collect(),
+        End::Member(spans) => member_ispans.resolve_spans(spans).unwrap_or_default().iter().map(|s| one(s.wire())).collect(),
     }
 }
 
 /// THE POSITION-FENCED READ: the links a commit at `at` deposited in `home`
-/// — the contiguous run of the home's ordinals whose `read_link` `at` is the
+/// — the contiguous ispan of the home's ordinals whose `read_link` `at` is the
 /// position — over `read_link` alone: the frontier by a galloping probe
 /// (ordinals 1, 2, 4, 8, … until the null answer, then a binary search
 /// between), then a binary search for the first ordinal at or past `at` and

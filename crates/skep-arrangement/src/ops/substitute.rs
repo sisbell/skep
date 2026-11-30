@@ -1,6 +1,6 @@
 //! SUBSTITUTE: the identity-checked substitution — at each place of a list,
-//! the runs a draft arranges replaced by the runs given for them, checked
-//! on one cursor of the draft's run-list and staged as one record.
+//! the ispans a draft arranges replaced by the ispans given for them, checked
+//! on one cursor of the draft's ispan-list and staged as one record.
 //!
 //! It is a staging body and no operation: a composite stages it under its
 //! own transaction. The publication stages it once for each draft it
@@ -19,18 +19,18 @@ use super::past_list_cap;
 use crate::chain::published_target;
 use crate::error::SubstituteError;
 use crate::ownership::{gate_write, Caller};
-use crate::run::Run;
-use crate::run_list::Splice;
-use crate::shot::run_origin_document;
+use crate::ispan::Ispan;
+use crate::ispan_list::Splice;
+use crate::shot::ispan_origin_document;
 use crate::state::M5Rec;
 use crate::vspace::VPos;
 use crate::HasM5;
 
 /// One place of a substitution: where it opens, and its pieces.
 ///
-/// `pieces` are the place's runs in V-order, each a run the draft must
-/// arrange there beside the run that takes its place ([`Replacement`]): the
-/// place is the positions from `at` on, as many as the pieces' `from` runs
+/// `pieces` are the place's ispans in V-order, each an ispan the draft must
+/// arrange there beside the ispan that takes its place ([`Replacement`]): the
+/// place is the positions from `at` on, as many as the pieces' `from` ispans
 /// are wide together. `None` is an entry its caller found no pieces for,
 /// which the body refuses [`Unrecorded`](SubstituteError::Unrecorded) in
 /// its turn.
@@ -45,34 +45,34 @@ pub struct Substitution {
     pub pieces: Option<Vec<Replacement>>,
 }
 
-/// One piece of a [`Substitution`]: a run the draft must arrange, and the
-/// run put where it stood.
+/// One piece of a [`Substitution`]: an ispan the draft must arrange, and the
+/// ispan put where it stood.
 ///
-/// The publication's pieces pair a run with one of its own width — a
+/// The publication's pieces pair an ispan with one of its own width — a
 /// draft's words and the published identity they became — so no position of
 /// the draft moves. The body does not ask it: a `to` wider or narrower than
 /// its `from` moves the positions after its place by the difference, the
 /// places being positions of the draft as it stood before any of them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Replacement {
-    /// The run the draft must arrange at the piece's offset into the place.
-    pub from: Run,
-    /// The run placed there by identity in its stead.
-    pub to: Run,
+    /// The ispan the draft must arrange at the piece's offset into the place.
+    pub from: Ispan,
+    /// The ispan placed there by identity in its stead.
+    pub to: Ispan,
 }
 
 /// Stages the substitution of `entries` into `doc`'s content arrangement:
-/// every place checked by identity, then every place's runs replaced, in
+/// every place checked by identity, then every place's ispans replaced, in
 /// one record.
 ///
-/// For each entry the draft must arrange exactly its pieces' `from` runs,
+/// For each entry the draft must arrange exactly its pieces' `from` ispans,
 /// in their order and nothing else, over the positions its place opens at —
 /// by membership at the place alone, so a draft that arranges the identity
 /// twice is changed at the named place and left standing at the other, and
-/// whatever the run boundaries are on either side
-/// (`RunList::arranges_each`). Where every entry holds, each place's
-/// positions are replaced by its pieces' `to` runs, placed by identity and
-/// allocating nothing, as REINSTATE places a run.
+/// whatever the ispan boundaries are on either side
+/// (`IspanList::arranges_each`). Where every entry holds, each place's
+/// positions are replaced by its pieces' `to` ispans, placed by identity and
+/// allocating nothing, as REINSTATE places an ispan.
 ///
 /// **The gate first.** `doc`'s registration, its owner and the
 /// published-target refusal (PUB-2.11: a substitution is an in-place edit
@@ -85,26 +85,26 @@ pub struct Replacement {
 /// one — never the first failing place the check meets, which is the lowest
 /// by position. An entry whose place overlaps the place of an entry before
 /// it in that order is `Moved`: were the places replaced one at a time, the
-/// later would find the earlier's runs standing where it expects its own.
-/// That holds for every entry whose `from` runs are none of an earlier
-/// overlapping entry's `to` runs — which is every piece the publication
+/// later would find the earlier's ispans standing where it expects its own.
+/// That holds for every entry whose `from` ispans are none of an earlier
+/// overlapping entry's `to` ispans — which is every piece the publication
 /// hands in but one: where a draft's words were published into a document
 /// that was then named as a draft and published itself, an entry by the
 /// first record and a later one by the second, at one place, would chain if
 /// made one at a time, and are refused here.
 ///
 /// **One cursor.** The entries are ordered by place and each place is
-/// compared on one cursor of the draft's run-list, which descends to the
-/// place and never moves back (`RunList::arranges_each`): no run of the
+/// compared on one cursor of the draft's ispan-list, which descends to the
+/// place and never moves back (`IspanList::arranges_each`): no ispan of the
 /// draft left of the first place, between two places or past the last is
 /// read.
 ///
 /// **One record.** The places are staged as ONE [`M5Rec::ContentEdit`], a
-/// change a place, its runs the pieces' `to` runs — ONE RUN A PIECE, never
+/// change a place, its ispans the pieces' `to` ispans — ONE ISPAN A PIECE, never
 /// coalesced here. The fold splices every change in one pass, coalescing
-/// the run-list alone, and appends a provenance span for each run the
+/// the ispan-list alone, and appends a provenance span for each ispan the
 /// record carries (J1★), so R↾doc gains a span a piece whether or not two
-/// pieces' runs are I-adjacent, and the draft's arranged-at position moves
+/// pieces' ispans are I-adjacent, and the draft's arranged-at position moves
 /// once (MOVED★). The spans are appended in the record's order, which is by
 /// place and not the order the entries are given in; R's reads answer alike
 /// under either ([`deletions`](crate::M5State::deletions) normalizes what
@@ -115,7 +115,7 @@ pub struct Replacement {
 ///
 /// **Cost, and who owns it.** Under M2's applier lock: `steps` is charged
 /// one for every entry judged, then the check's own — one for every place,
-/// every piece, every node of the list's tree it opens and every run of the
+/// every piece, every node of the list's tree it opens and every ispan of the
 /// list it reads — then one for every piece probed. With `L` the levels of
 /// the draft's tree, its height and one, and `#apart` the entries that do
 /// not open at the position the entry before them, in the order given,
@@ -127,9 +127,9 @@ pub struct Replacement {
 /// where its comparison failed, so the place after it is reached by a
 /// descent though the two touch: a check that refuses takes at most
 /// `#entries × (2 × L + 18) + 3 × #pieces + ⌈(#pieces + #entries) ÷ 7⌉`.
-/// The draft's run count enters neither. Ordering the entries by place is
-/// `O(#entries log #entries)` comparisons of positions, reading no run.
-/// Each `to` run is probed at every address, as REINSTATE probes. The
+/// The draft's ispan count enters neither. Ordering the entries by place is
+/// `O(#entries log #entries)` comparisons of positions, reading no ispan.
+/// Each `to` ispan is probed at every address, as REINSTATE probes. The
 /// record's fold reads the list at its places' cuts alone, at the push, and
 /// M2 folds it again at the seal where the transaction staged more than
 /// this record: each fold the splice of every place, at most
@@ -143,17 +143,17 @@ pub struct Replacement {
 /// answers for a document and its places, constant by constant: the one
 /// statement of the sum, for a caller that prices the work ahead of it.
 /// The body counts nothing against
-/// [`MAX_PLACED_RUNS`](crate::MAX_PLACED_RUNS): the pieces are its
+/// [`MAX_PLACED_ISPANS`](crate::MAX_PLACED_ISPANS): the pieces are its
 /// caller's, built before the call, and M2's `MAX_TXN_BYTES` refuses the
 /// transaction past its own ceiling; a route that wants the refusal ahead
 /// of the work owes its own bound, as the publication's price is.
 ///
 /// **Precondition.** The caller has established that the principal it
-/// writes for may read the document each `to` run was minted under, as
+/// writes for may read the document each `to` ispan was minted under, as
 /// [`reinstate`](crate::Vstream::reinstate) states it: M5 takes no consult.
 ///
 /// It reads the transaction's working world, `stg.working()`, so a `to`
-/// run minted earlier in the same staging is covered and the arrangement is
+/// ispan minted earlier in the same staging is covered and the arrangement is
 /// as the records staged so far left it. It opens no transaction and takes
 /// no lock: the key is the caller's, `content_lock_key(doc)`.
 ///
@@ -165,10 +165,10 @@ pub struct Replacement {
 /// `PublishedTarget`; then the verdict of the earliest entry in the order
 /// given that fails a check — `NotContentSubspace` → `Unrecorded` → `Moved`
 /// (no piece, an overlap with an earlier entry's place, or the draft not
-/// arranging the `from` runs there) → per `to` run in order `BadRun` →
+/// arranging the `from` ispans there) → per `to` ispan in order `BadIspan` →
 /// `SourceNotRegistered` → `DanglingSource`. Last, `ListTooLong`, the list
 /// cap: the substitution would leave the draft's content list longer than
-/// [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS), read off the working
+/// [`MAX_LIST_ISPANS`](crate::MAX_LIST_ISPANS), read off the working
 /// state once the record is staged, so its count is the one the fold made.
 /// It is answered with the record staged: the caller's transaction ends on
 /// it, as on every refusal, and may not go on to commit.
@@ -195,7 +195,7 @@ where
             return Err(SubstituteError::PublishedTarget);
         }
         // The entries in the order given, up to the first that fails a
-        // check no run is read for: its place outside the content subspace,
+        // check no ispan is read for: its place outside the content subspace,
         // no pieces, or a place overlapping an earlier entry's. The ones
         // before it are kept by the ordinal each opens at — its reach and
         // its pieces beside it — so they are apart, and ordered by place.
@@ -235,7 +235,7 @@ where
         let moved: Vec<&Nat> =
             kept.keys().zip(&held).filter(|(_, held)| !**held).map(|(at, _)| *at).collect();
         // The entries in the order given again, up to the first the check
-        // found moved: each run put in judged as REINSTATE judges a run.
+        // found moved: each ispan put in judged as REINSTATE judges an ispan.
         for entry in &entries[..kept.len()] {
             let index = entry.index;
             if moved.binary_search(&&entry.at.ordinal).is_ok() {
@@ -244,7 +244,7 @@ where
             for piece in entry.pieces.iter().flatten() {
                 steps(1);
                 let origin =
-                    run_origin_document(&piece.to).ok_or(SubstituteError::BadRun { index })?;
+                    ispan_origin_document(&piece.to).ok_or(SubstituteError::BadIspan { index })?;
                 if !m3.is_registered_document(&origin) {
                     return Err(SubstituteError::SourceNotRegistered { index });
                 }
@@ -257,21 +257,21 @@ where
         if let Some(refused) = refused {
             return Err(refused);
         }
-        // One change a place, ascending and apart; one run a piece.
+        // One change a place, ascending and apart; one ispan a piece.
         kept.into_iter()
             .map(|(at, (reach, pieces))| Splice {
                 at: at.clone(),
                 width: &reach - at,
-                runs: pieces.iter().map(|piece| piece.to.clone()).collect(),
+                ispans: pieces.iter().map(|piece| piece.to.clone()).collect(),
             })
             .collect()
     };
     if !changes.is_empty() {
         stg.push(M5Rec::ContentEdit { doc: doc.clone(), changes }.into());
-        // The list cap, on the list the places leave: a place inside a run
-        // leaves that run three.
-        if let Some(runs) = past_list_cap(stg.working().m5(), doc) {
-            return Err(SubstituteError::ListTooLong { doc: doc.clone(), runs });
+        // The list cap, on the list the places leave: a place inside an ispan
+        // leaves that ispan three.
+        if let Some(ispans) = past_list_cap(stg.working().m5(), doc) {
+            return Err(SubstituteError::ListTooLong { doc: doc.clone(), ispans });
         }
     }
     Ok(())

@@ -1,6 +1,6 @@
 use skep_address::parent;
 use skep_arrangement::AsOf;
-use skep_arrangement::{trunk_of, Base, Caller, Deposit, Run, Shot, ShotRun, VPos};
+use skep_arrangement::{trunk_of, Base, Caller, Deposit, Ispan, Shot, ShotIspan, VPos};
 use skep_content::Val;
 use skep_kernel::TxnError;
 use skep_links::{
@@ -409,9 +409,9 @@ fn every_birth_memo_key_is_a_version_member_whose_state_the_guest_reads() {
         draft: Some(draft.clone()),
         also: vec![],
         keep_base: false,
-        runs: vec![ShotRun {
+        ispans: vec![ShotIspan {
             origin: draft.clone(),
-            run: Run::new(start, Nat::from(1u32)).expect("the draft's one value"),
+            ispan: Ispan::new(start, Nat::from(1u32)).expect("the draft's one value"),
         }],
         stretches: Vec::new(),
     };
@@ -425,7 +425,7 @@ fn every_birth_memo_key_is_a_version_member_whose_state_the_guest_reads() {
         draft: None,
         also: vec![],
         keep_base: false,
-        runs: vec![],
+        ispans: vec![],
         stretches: Vec::new(),
     };
     let (based_member, _) = engine

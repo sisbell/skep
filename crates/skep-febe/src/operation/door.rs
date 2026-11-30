@@ -32,7 +32,7 @@ use skep_namespace::PrincipalId;
 
 use super::{OperationSurface, WriteCtx};
 use crate::reject::{rejection, FaultSite, RejectCode, Rejection};
-use crate::request::{ISpanFault, Op};
+use crate::request::{AskedIspanFault, Op};
 use crate::successor::Judgment;
 use crate::world::FebeWorld;
 
@@ -47,7 +47,7 @@ use crate::world::FebeWorld;
 /// **Who asks it, and how often.** The door's two consults and its
 /// link-address rule ask once per argument the request names or derives, a
 /// count the transport's parser caps. The readers that mask below the door —
-/// M6's per-run withheld arm and container filter, M8's result-set filters, the
+/// M6's per-ispan withheld arm and container filter, M8's result-set filters, the
 /// edition-claim home rule — ask once per result row: a count set by stored
 /// state, capped by nothing, and reached by an unauthenticated guest through
 /// the FTT descriptor family, which names no document at all and whose
@@ -71,7 +71,7 @@ use crate::world::FebeWorld;
 /// registered private document (PUB-6.12). A predicate that refuses
 /// defensively for an address it cannot resolve inverts that guarantee and
 /// tells a prober that a nonexistent address exists-but-is-hidden. M6's
-/// per-run arm and M5's publish gate check registration before asking, as
+/// per-ispan arm and M5's publish gate check registration before asking, as
 /// their own behaviour and not as a guarantee from here.
 ///
 /// **One departure is on record.** The engine's predicate meets those
@@ -289,8 +289,8 @@ pub fn consult_read(op: &Op, readable: &dyn Fn(&Address) -> bool) -> Result<(), 
     }
     let derived = op.derived_doc_arguments().map_err(|(index, fault)| {
         let code = match fault {
-            ISpanFault::NoElementPosition => RejectCode::NotContentSubspace,
-            ISpanFault::EmptyWidth => RejectCode::EmptyWidth,
+            AskedIspanFault::NoElementPosition => RejectCode::NotContentSubspace,
+            AskedIspanFault::EmptyWidth => RejectCode::EmptyWidth,
         };
         Rejection::classified(
             op.kind(),
@@ -376,7 +376,7 @@ impl Op {
             // document's (the replacement act's record, Q2) — so it is
             // consulted exactly as `copy` is, behind the destination's gate.
             Op::Reinstate { doc, .. } => WriteConsult::AfterOwnershipOf(vec![doc]),
-            // The runs an edit places by identity are REINSTATE's, read as
+            // The ispans an edit places by identity are REINSTATE's, read as
             // REINSTATE reads them: consulted exactly as `reinstate` is,
             // behind the destination's gate — under either of the edit's
             // names, whose request is one type. A request whose every
@@ -614,7 +614,7 @@ impl<W: FebeWorld> OperationSurface<W> {
     ///
     /// It realizes PUB-6.23, PUB-6.24, PUB-6.36 slot 6 and PUB-6.38 on a write
     /// that reads a document before it writes — `copy`'s sources,
-    /// `reinstate`'s and `set_arrangement`'s run origins, `version`'s
+    /// `reinstate`'s and `set_arrangement`'s ispan origins, `version`'s
     /// `d_src`, the resolve-form slots of `make_link` and `edit_link` — and
     /// runs the link-address rule on the
     /// links a write validates by address (PUB-6.6: `edit_link.original`,
@@ -667,7 +667,7 @@ impl<W: FebeWorld> OperationSurface<W> {
     /// write's wait for M2's applier lock, where any other write may commit.
     /// What bounds the consequence is not this door: the arrangement a late
     /// `copy`, `reinstate`, `set_arrangement` or `version` produces reads
-    /// back masked per run by origin (PUB-6.41), and the I-extents a late
+    /// back masked per ispan by origin (PUB-6.41), and the I-extents a late
     /// `make_link` or `edit_link`
     /// deposits are not secret (PUB-6.24); a late link-address argument is
     /// bounded by nothing, the store's residence check then confirming a link
@@ -807,7 +807,7 @@ impl<W: FebeWorld> OperationSurface<W> {
 #[cfg(test)]
 mod tests {
     use skep_address::{validate, Nat, Span, Tumbler};
-    use skep_arrangement::{Deposit, Run, SetMerge, ShotRun, VPos, VSpec};
+    use skep_arrangement::{Deposit, Ispan, SetMerge, ShotIspan, VPos, VSpec};
     use skep_content::Val;
     use skep_kernel::Seq;
     use skep_links::SlotArg;
@@ -962,27 +962,27 @@ mod tests {
         let reinstate = Op::Reinstate {
             doc: d.clone(),
             at: vpos(),
-            runs: vec![ShotRun {
+            ispans: vec![ShotIspan {
                 origin: src.clone(),
-                run: Run::new(addr(&[1, 0, 1, 0, 64, 0, 1, 1]), Nat::from(1u32))
-                    .expect("a content run"),
+                ispan: Ispan::new(addr(&[1, 0, 1, 0, 64, 0, 1, 1]), Nat::from(1u32))
+                    .expect("a content ispan"),
             }],
             as_of: Seq(7),
         };
         assert_eq!(reinstate.in_place_destination(), Some(&d));
         assert_eq!(reinstate.write_consult(), WriteConsult::AfterOwnershipOf(vec![&d]));
         assert_eq!(reinstate.source_arguments(), vec![&src], "the origin it is consulted on");
-        // The edit, under either of its names: the runs its changes place
+        // The edit, under either of its names: the ispans its changes place
         // are REINSTATE's, under REINSTATE's consult, the head and the base
         // names and no sources.
         let landing = skep_arrangement::Edit {
             changes: vec![skep_arrangement::Change {
                 at: vpos(),
                 width: Nat::from(1u32),
-                placed: skep_arrangement::Placed::Runs(vec![ShotRun {
+                placed: skep_arrangement::Placed::Ispans(vec![ShotIspan {
                     origin: src.clone(),
-                    run: Run::new(addr(&[1, 0, 1, 0, 64, 0, 1, 1]), Nat::from(1u32))
-                        .expect("a content run"),
+                    ispan: Ispan::new(addr(&[1, 0, 1, 0, 64, 0, 1, 1]), Nat::from(1u32))
+                        .expect("a content ispan"),
                 }]),
             }],
             head: Some(skep_arrangement::Base { member: addr(&[1, 0, 1, 0, 65, 1]), extent: Nat::from(1u32) }),
@@ -995,7 +995,7 @@ mod tests {
         ] {
             assert_eq!(op.in_place_destination(), Some(&d));
             assert_eq!(op.write_consult(), WriteConsult::AfterOwnershipOf(vec![&d]));
-            assert_eq!(op.source_arguments(), vec![&src], "the runs' origin alone: the head, the base and the sides are names, M5 reading nothing of one but a published chain's and a registration");
+            assert_eq!(op.source_arguments(), vec![&src], "the ispans' origin alone: the head, the base and the sides are names, M5 reading nothing of one but a published chain's and a registration");
         }
         // An edit whose every change mints names no source, and is consulted
         // all the same: the consult passes on an empty list.

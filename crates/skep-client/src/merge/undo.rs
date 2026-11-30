@@ -121,7 +121,7 @@
 //!   the undo's.
 //!
 //! **The changes.** A `set_arrangement` names what it changes (wire.md
-//! §Arrangement, `set_arrangement`), never the draft's whole run list, and
+//! §Arrangement, `set_arrangement`), never the draft's whole ispan list, and
 //! each act sends the form the reads it holds allow, no read made for it.
 //! An act that holds the draft's image at the position its write is typed
 //! against sends the one stretch by which the state it means differs from
@@ -155,14 +155,14 @@
 //! own fault.
 //!
 //! **The mapping.** Every state these acts read is kept as the image the
-//! board served, each run under the chain that minted it: a word a deposit
+//! board served, each ispan under the chain that minted it: a word a deposit
 //! naming a member minted stands under the member's chain, `D.v.0.1.k`
 //! (wire.md §The publish shot and head-float, the deposit cell; PUB-2.65),
 //! and is never the trunk's word of the same ordinal, `D.0.1.k`. What the
 //! acts compare and what they send is that image mapped at its own spelling
 //! (the merge reader's `mapped_image`), so two states are one only where
 //! every word of one is the other's by identity. C is sent mapped through
-//! the correspondence records of every origin among its runs, each read in
+//! the correspondence records of every origin among its ispans, each read in
 //! its owner's account — a draft of the merger's and another account's
 //! draft C holds words of alike, only that draft's owner's shot homing a
 //! record in it — at the head after the pre-landing read, or on a baseless
@@ -173,19 +173,19 @@
 //! the merger's, or those of another account's draft its owner published —
 //! come back as the published words they became, on the trunk's chain, and
 //! the links on them return with them (B3-S11; B3-S7). The withdrawal's
-//! undo maps the draft's words as they stand by the same read. A run no
-//! record covers is sent as read, as is every run of an origin the merger
+//! undo maps the draft's words as they stand by the same read. An ispan no
+//! record covers is sent as read, as is every ispan of an origin the merger
 //! may not read, which yields no record. The records' read takes the
-//! image's runs as the core's, each origin its trunk — exact for every run
+//! image's ispans as the core's, each origin its trunk — exact for every ispan
 //! a record can name, records being homed only in private drafts, whose
 //! chains carry no member's component — and asks each span once, however
 //! many of the states it maps hold it. A withdrawal reads no record and
 //! maps nothing: the words it keeps stand as read.
-//! Each run a write places is written as [`written_runs`] spells it — its
+//! Each ispan a write places is written as [`written_ispans`] spells it — its
 //! own first I-address, its `origin` the document that minted it, a
 //! member's version component kept (wire.md §Arrangement, `publish`). A
-//! write whose changes place more runs than one frame may name, counted on
-//! the runs the write sends, is [`Refusal::OverCap`], nothing sent: the
+//! write whose changes place more ispans than one frame may name, counted on
+//! the ispans the write sends, is [`Refusal::OverCap`], nothing sent: the
 //! undo's on the whole of C mapped, the withdrawal's undo's on the stretch
 //! its mapping moved, and a withdrawal's never, placing none.
 //!
@@ -329,7 +329,7 @@
 //! rows past the position it was typed against: the first row there to
 //! change the draft's arrangement is the write's where it is a
 //! `set_arrangement` row carrying the frame's base and merge terms and the
-//! draft as of it holds the frame's runs, and the act answers that row's
+//! draft as of it holds the frame's ispans, and the act answers that row's
 //! position and writes its record. Else the write is unconfirmed — never
 //! landed, not landed yet, or landed with its row's testimony lost to a
 //! panic (wire.md §The change feed, a bare row), which no read tells apart
@@ -365,8 +365,8 @@ use super::land::{
 };
 use super::landings::{arranged_at, before, Before, Landings};
 use super::reads::{
-    feed_rows, mapped_image, owners_records, runs_of, session_ended, stretches, LostTakeBack,
-    NoUndo, OnEnd, Reader, Refusal, SHOT_RUN_CAP,
+    feed_rows, mapped_image, owners_records, ispans_of, session_ended, stretches, LostTakeBack,
+    NoUndo, OnEnd, Reader, Refusal, SHOT_ISPAN_CAP,
 };
 use super::record::{self, linked_to, standing_for, taken_back, Record, RecordLanding};
 use crate::board::answers::MergeMarker;
@@ -479,14 +479,14 @@ pub struct Unwithdrawn {
 ///   own faults; the feed walk's refusals past the landing; where a write
 ///   put the marker back since, the reads of the draft at the landing and
 ///   at that write, refused as the pre-landing read is, and the records'
-///   reads over the two states, a run of either that is no content
+///   reads over the two states, an ispan of either that is no content
 ///   I-address and a record mapping either past the largest ordinal the
 ///   board's faults, faced;
 /// - on a baseless draft, the feed walk's refusals; where a plain row
 ///   follows a landing, the reads of the state before that landing and of
 ///   the draft at the row, refused as the pre-landing read is —
 ///   [`Refusal::HistoryReclaimed`] where the board no longer answers either,
-///   nothing sent — with the records' reads over the two, and a run of
+///   nothing sent — with the records' reads over the two, and an ispan of
 ///   either that is no content I-address and a record mapping either past
 ///   the largest ordinal the board's faults, faced (SP-19); then
 ///   [`Refusal::NoMerge`] where no landing row stands, and
@@ -498,11 +498,11 @@ pub struct Unwithdrawn {
 ///   take-back, as an undo by the marker's; then the walk's reads for the
 ///   landing beneath it, refused alike;
 /// - the records' reads' refusals at the head where none were read over C,
-///   a run of C that is no content I-address, the board's fault, faced; a
+///   an ispan of C that is no content I-address, the board's fault, faced; a
 ///   record mapping C past the largest ordinal, the board's fault, faced
-///   (SP-19); then [`Refusal::OverCap`] where C mapped is in more runs than
-///   one write may name, counted on the runs the write sends, nothing sent,
-///   and a run a record mapped that is no content I-address, the board's
+///   (SP-19); then [`Refusal::OverCap`] where C mapped is in more ispans than
+///   one write may name, counted on the ispans the write sends, nothing sent,
+///   and an ispan a record mapped that is no content I-address, the board's
 ///   fault, faced;
 /// - a journal named that cannot take the record, nothing sent (P13): one
 ///   this merger may not read, one this board does not register or another
@@ -525,8 +525,8 @@ pub struct Unwithdrawn {
 ///   refusal verbatim (SP-18); [`Refusal::NeedsSignedSession`];
 ///   [`Refusal::NoSuchDocument`];
 ///   `source_not_registered`, `no_base_to_record`, `base_not_in_chain`,
-///   `base_extent_too_large` and the runs' refusals as the library's own
-///   faults, since it sends only the base, the marker and the runs it read,
+///   `base_extent_too_large` and the ispans' refusals as the library's own
+///   faults, since it sends only the base, the marker and the ispans it read,
 ///   mapped through the records the board served; a lost acknowledgment
 ///   asked again once under its id, and where the write's answer stays lost
 ///   — the re-ask's lost too, the death signal at the re-ask, or the board's
@@ -605,20 +605,20 @@ pub fn undo(
     let Taking { taken, landing, restored, image, records, earlier, landed_before, put_back } =
         taking;
     // THE MAPPING: C's image through the records of every origin among its
-    // runs, each in its owner's account, each run at its own spelling — the
+    // ispans, each in its owner's account, each ispan at its own spelling — the
     // one read the walk made over C and a state it compared with C, where
     // it made one (P4).
     let records = match records {
         Some(records) => records,
-        None => owners_records(reader, &runs_of(image.runs())?)?,
+        None => owners_records(reader, &ispans_of(image.ispans())?)?,
     };
     let sent = mapped_image(&image, &records)?;
     // THE ONE CHANGE: the undo holds C, the state it puts back, and no read
     // of the draft at the position its write is typed against, so it
     // replaces every position the draft holds — its own count as the first
-    // read answered it — by C's runs.
+    // read answered it — by C's ispans.
     let changes = whole_change(draft, meta.own_count, &sent)?;
-    let wanted = written_runs(&sent)?;
+    let wanted = written_ispans(&sent)?;
     // THE TYPED POSITION (P3): the landing's, the put-back's where only the
     // take-back and its undo moved the words since, or the caller's own
     // last ack where it is later.
@@ -664,7 +664,7 @@ struct Taking {
     /// baseless draft.
     restored: Option<(Address, u64)>,
     /// C, the arrangement before the landing, as the board served it: each
-    /// run under the chain that minted it.
+    /// ispan under the chain that minted it.
     image: Image,
     /// The records a baseless draft's walk read over C and the latest state
     /// it compared with C, which map C as sent; `None` where it read none.
@@ -739,14 +739,14 @@ impl PutBack {
     ///
     /// # Errors
     ///
-    /// The reads at the two positions, typed by `position_fault`; a run of
+    /// The reads at the two positions, typed by `position_fault`; an ispan of
     /// either state that is no content I-address, the board's fault, faced;
     /// the records' reads' over the two states; a record mapping either past
     /// the largest ordinal, the board's fault, faced.
     fn judged(reader: &Reader<'_>, draft: &Address, landing: u64, back: u64) -> Result<PutBack, Refusal> {
         let landed = arranged_at(reader, draft, landing, "the landing's position")?;
         let put = arranged_at(reader, draft, back, "the position the merge was put back at")?;
-        let state = [runs_of(landed.runs())?, runs_of(put.runs())?].concat();
+        let state = [ispans_of(landed.ispans())?, ispans_of(put.ispans())?].concat();
         let records = owners_records(reader, &state)?;
         let kept = mapped_image(&landed, &records)? == mapped_image(&put, &records)?;
         Ok(PutBack { at: back, kept })
@@ -925,8 +925,8 @@ fn put_back_of(
 ///   a draft with no recorded base carries none even where a merge landed
 ///   in it, a landing [`undo`] takes back by the draft's rows;
 /// - the image's reads' refusals (`present`), and an image whose
-///   positions reach the largest ordinal, the board's fault, faced; then a
-///   run of it that is no content I-address, the board's fault, faced;
+///   positions reach the largest ordinal, the board's fault, faced; then an
+///   ispan of it that is no content I-address, the board's fault, faced;
 /// - a journal named that cannot take the record, as [`undo`]'s, nothing
 ///   sent (P13);
 /// - the one write's, as [`undo`]'s, `arrangement_moved` saying the draft
@@ -968,7 +968,7 @@ pub fn withdraw(
     // names no change beside its base; the image, at its own spelling, is
     // the state a lost answer's read looks for.
     let sent = mapped_image(&image, &[])?;
-    let wanted = written_runs(&sent)?;
+    let wanted = written_ispans(&sent)?;
     let stem = format!("withdraw:{draft}:{as_of}");
     let base_text = base.0.to_string();
     let frame = frames::set_arrangement(
@@ -1024,12 +1024,12 @@ pub fn withdraw(
 ///   carrying a marker, or its rows past the withdrawal putting the cleared
 ///   marker back since — or with [`NoUndo::Published`], nothing sent;
 /// - the read of the draft's words as they stood at the first read's
-///   position (`present`), its refusals, and a run of them that is no
+///   position (`present`), its refusals, and an ispan of them that is no
 ///   content I-address, the board's fault, faced; the records' reads'
 ///   refusals at the head; a record
 ///   mapping the words past the largest ordinal, the board's fault, faced
 ///   (SP-19); then [`Refusal::OverCap`] where the words mapped are in more
-///   runs than one write may name, counted on the runs the write sends,
+///   ispans than one write may name, counted on the ispans the write sends,
 ///   nothing sent;
 /// - a journal named that cannot take the record, as [`undo`]'s, nothing
 ///   sent (P13);
@@ -1110,14 +1110,14 @@ pub fn unwithdraw(
     let cleared = Restorable::of(draft, cleared, "before the withdrawal")?;
     // THE MAPPING: the draft's words as they stand, through the records.
     let image = present(reader, draft, read_at, meta.arranged_at)?;
-    let records = owners_records(reader, &runs_of(image.runs())?)?;
+    let records = owners_records(reader, &ispans_of(image.ispans())?)?;
     // THE CHANGE: the image is the draft as it stands, which is the draft at
     // the position the write is typed against wherever the write lands —
     // the board refuses it where the draft changed since — so the write
     // names the one stretch the mapping moved, and none where it moved none.
     let sent = mapped_image(&image, &records)?;
     let changes = net_changes(&image, &sent)?;
-    let wanted = written_runs(&sent)?;
+    let wanted = written_ispans(&sent)?;
     // THE TYPED POSITION (P3): the withdrawal's, or the caller's own last
     // ack where it is later.
     let as_of = own_ack.map_or(withdrawal, |own| own.max(withdrawal));
@@ -1322,38 +1322,38 @@ fn latest_ending_row(reader: &Reader<'_>, draft: &Address) -> Result<Option<Endi
     Ok(latest)
 }
 
-/// Returns `image`'s runs as the write of a state the board held spells them.
+/// Returns `image`'s ispans as the write of a state the board held spells them.
 ///
 /// It is the one spelling of the take-backs' writes and of the restore's
-/// (the `history` module). Each run is `frames::shot_run` of the run's own
+/// (the `history` module). Each ispan is `frames::shot_ispan` of the ispan's own
 /// first I-address in its one spelling, its width, and its `origin`: the
 /// document that minted it, version component and all — for a deposit
 /// naming a member, the member (wire.md §Arrangement, `publish`: "`origin`
-/// must be the document that minted the run's addresses"). A run minted
+/// must be the document that minted the ispan's addresses"). An ispan minted
 /// under a member's chain is written as itself, never as the trunk's
 /// position of the same ordinal.
 ///
 /// # Errors
 ///
-/// A run whose first I-address is no content I-address, the board's fault,
+/// An ispan whose first I-address is no content I-address, the board's fault,
 /// faced: an image is a board's answer, or one mapped from it.
-pub fn written_runs(image: &Image) -> Result<Vec<Value>, Halt> {
+pub fn written_ispans(image: &Image) -> Result<Vec<Value>, Halt> {
     image
-        .runs()
+        .ispans()
         .iter()
-        .map(|run| {
-            let named = format!("{}.{}", run.prefix, run.first);
+        .map(|ispan| {
+            let named = format!("{}.{}", ispan.prefix, ispan.first);
             let spelled = parse_address(&named)
                 .filter(|a| a.subspace() == Some(&content_subspace()))
                 .and_then(|a| Some((document_of(&a)?, a)));
             let (origin, i_start) = spelled.ok_or_else(|| {
                 Halt::face(
-                    "an image run is no content I-address",
+                    "an image ispan is no content I-address",
                     format!("`{named}` is no address in the content subspace"),
                     "this is a board fault; nothing was written",
                 )
             })?;
-            Ok(frames::shot_run(&origin.to_string(), &i_start.to_string(), run.width))
+            Ok(frames::shot_ispan(&origin.to_string(), &i_start.to_string(), ispan.width))
         })
         .collect()
 }
@@ -1409,15 +1409,15 @@ pub(in crate::merge) struct Stretch {
 ///
 /// The leading positions the two images share, and then the trailing ones,
 /// are left out, compared position by position — one I-address, under the
-/// chain that minted it, at the same place in both — whatever the runs' own
+/// chain that minted it, at the same place in both — whatever the ispans' own
 /// boundaries are, so two images that cut one stretch of a chain into
-/// different runs share it all the same, and a member's own word is never
+/// different ispans share it all the same, and a member's own word is never
 /// taken for the trunk's of the same ordinal. What is left between is the
 /// stretch: one change of a `set_arrangement` that makes a draft holding
 /// `standing` hold `wanted`. It reads nothing: both images are the caller's.
 pub(in crate::merge) fn changed_stretch(standing: &Image, wanted: &Image) -> Option<Stretch> {
     /// Returns how many positions two walks share from their starts, at
-    /// most `most`: each walk hands back a run's chain, a key that grows by
+    /// most `most`: each walk hands back an ispan's chain, a key that grows by
     /// one a position, and the positions it holds.
     fn shared<'a>(
         mut one: impl Iterator<Item = (&'a str, u64, u64)>,
@@ -1437,14 +1437,14 @@ pub(in crate::merge) fn changed_stretch(standing: &Image, wanted: &Image) -> Opt
         }
         count
     }
-    // From the starts: each run by its first ordinal, walked upwards.
+    // From the starts: each ispan by its first ordinal, walked upwards.
     fn forward(image: &Image) -> impl Iterator<Item = (&str, u64, u64)> {
-        image.runs().iter().map(|run| (run.prefix.as_str(), run.first, run.width))
+        image.ispans().iter().map(|ispan| (ispan.prefix.as_str(), ispan.first, ispan.width))
     }
-    // From the ends: each run by its last ordinal, walked downwards, the
+    // From the ends: each ispan by its last ordinal, walked downwards, the
     // key counted down from the top so it grows a position all the same.
     fn backward(image: &Image) -> impl Iterator<Item = (&str, u64, u64)> {
-        image.runs().iter().rev().map(|run| (run.prefix.as_str(), u64::MAX - (run.first + (run.width - 1)), run.width))
+        image.ispans().iter().rev().map(|ispan| (ispan.prefix.as_str(), u64::MAX - (ispan.first + (ispan.width - 1)), ispan.width))
     }
     let (held, sent) = (standing.extent(), wanted.extent());
     let lead = shared(forward(standing), forward(wanted), held.min(sent));
@@ -1453,30 +1453,30 @@ pub(in crate::merge) fn changed_stretch(standing: &Image, wanted: &Image) -> Opt
     if removed == 0 && placing == 0 {
         return None;
     }
-    // `wanted`'s positions `lead + 1 ..= lead + placing`, as runs of their
+    // `wanted`'s positions `lead + 1 ..= lead + placing`, as ispans of their
     // own: each a part of one of `wanted`'s, so the image's invariant holds.
-    let parts = wanted.runs().iter().filter_map(|run| {
-        let before = run.ordinal - 1;
-        let (from, to) = (before.max(lead), (before + run.width).min(lead + placing));
-        (from < to).then(|| (run.prefix.clone(), run.first + (from - before), to - from))
+    let parts = wanted.ispans().iter().filter_map(|ispan| {
+        let before = ispan.ordinal - 1;
+        let (from, to) = (before.max(lead), (before + ispan.width).min(lead + placing));
+        (from < to).then(|| (ispan.prefix.clone(), ispan.first + (from - before), to - from))
     });
     let placed = Image::tiled(parts).unwrap_or_default();
     Some(Stretch { at: lead + 1, removed, placed })
 }
 
-/// Returns `placed`'s runs as a `set_arrangement`'s change spells them,
+/// Returns `placed`'s ispans as a `set_arrangement`'s change spells them,
 /// capped.
 ///
 /// # Errors
 ///
-/// [`Refusal::OverCap`] where `placed` is in more runs than one write may
-/// name, before any is spelled; then [`written_runs`]'s.
-fn capped_runs(placed: &Image) -> Result<Vec<Value>, Refusal> {
-    let runs = placed.runs().len();
-    if runs > SHOT_RUN_CAP {
-        return Err(Refusal::OverCap { runs, cap: SHOT_RUN_CAP });
+/// [`Refusal::OverCap`] where `placed` is in more ispans than one write may
+/// name, before any is spelled; then [`written_ispans`]'s.
+fn capped_ispans(placed: &Image) -> Result<Vec<Value>, Refusal> {
+    let ispans = placed.ispans().len();
+    if ispans > SHOT_ISPAN_CAP {
+        return Err(Refusal::OverCap { ispans, cap: SHOT_ISPAN_CAP });
     }
-    Ok(written_runs(placed)?)
+    Ok(written_ispans(placed)?)
 }
 
 /// Returns the changes that make a draft holding `standing` hold `wanted`.
@@ -1485,17 +1485,17 @@ fn capped_runs(placed: &Image) -> Result<Vec<Value>, Refusal> {
 /// its write is typed against: the one stretch that differs
 /// ([`changed_stretch`]), as one change, and no change at all where the two
 /// are one — which the board admits beside a base or a merge. The frame
-/// then names the runs it changes and never the draft's whole list.
+/// then names the ispans it changes and never the draft's whole list.
 ///
 /// # Errors
 ///
-/// [`Refusal::OverCap`] where the stretch places more runs than one write
-/// may name, counted on the runs the write sends, nothing sent; then
-/// [`written_runs`]'s.
+/// [`Refusal::OverCap`] where the stretch places more ispans than one write
+/// may name, counted on the ispans the write sends, nothing sent; then
+/// [`written_ispans`]'s.
 pub(in crate::merge) fn net_changes(standing: &Image, wanted: &Image) -> Result<Vec<Value>, Refusal> {
     match changed_stretch(standing, wanted) {
         None => Ok(Vec::new()),
-        Some(Stretch { at, removed, placed }) => Ok(vec![frames::placed(at, removed, &capped_runs(&placed)?)]),
+        Some(Stretch { at, removed, placed }) => Ok(vec![frames::placed(at, removed, &capped_ispans(&placed)?)]),
     }
 }
 
@@ -1504,7 +1504,7 @@ pub(in crate::merge) fn net_changes(standing: &Image, wanted: &Image) -> Result<
 ///
 /// It is what an act sends where it holds no read of the draft at the
 /// position its write is typed against: every position the draft holds
-/// replaced by `wanted`'s runs — `count` the draft's own content count as
+/// replaced by `wanted`'s ispans — `count` the draft's own content count as
 /// the act's `doc_metadata` read answered it, which is the count at the
 /// typed position wherever the write lands, the board refusing it
 /// `arrangement_moved` where the draft changed since. No change where the
@@ -1513,10 +1513,10 @@ pub(in crate::merge) fn net_changes(standing: &Image, wanted: &Image) -> Result<
 /// # Errors
 ///
 /// A board that served no count, faced, nothing sent; [`Refusal::OverCap`]
-/// where `wanted` is in more runs than one write may name, counted on the
-/// runs the write sends, nothing sent; then [`written_runs`]'s.
+/// where `wanted` is in more ispans than one write may name, counted on the
+/// ispans the write sends, nothing sent; then [`written_ispans`]'s.
 pub(crate) fn whole_change(draft: &Address, count: Option<u64>, wanted: &Image) -> Result<Vec<Value>, Refusal> {
-    let runs = capped_runs(wanted)?;
+    let ispans = capped_ispans(wanted)?;
     let count = count.ok_or_else(|| {
         Halt::face(
             "`doc_metadata` answered no `own_count`",
@@ -1524,10 +1524,10 @@ pub(crate) fn whole_change(draft: &Address, count: Option<u64>, wanted: &Image) 
             "this board is not speaking the wire this client expects; nothing was written",
         )
     })?;
-    if count == 0 && runs.is_empty() {
+    if count == 0 && ispans.is_empty() {
         return Ok(Vec::new());
     }
-    Ok(vec![frames::placed(1, count, &runs)])
+    Ok(vec![frames::placed(1, count, &ispans)])
 }
 
 /// Sends the one write, answering its position.
@@ -1542,7 +1542,7 @@ pub(crate) fn whole_change(draft: &Address, count: Option<u64>, wanted: &Image) 
 /// write's (`landed_at`; the module's doc, **The lost answer**), and a
 /// write no row confirms is answered unconfirmed ([`OnEnd::Unconfirmed`]).
 /// `wanted` is the whole list the act means the draft to hold, as
-/// [`written_runs`] spells it — the list its changes were cut from — which
+/// [`written_ispans`] spells it — the list its changes were cut from — which
 /// that read holds the draft to.
 ///
 /// # Errors
@@ -1554,7 +1554,7 @@ fn send(writer: &Writer<'_>, frame: &Value, wanted: &[Value], draft: &Address, a
     let Asked { answer, again } = send_write(writer.board, writer.merger.token, frame);
     let lost = match answer {
         Ok(Answer::Document(v)) => return judge(&v, frame, draft, as_of, act),
-        // A dead token's write runs as a guest's: the first ask landed
+        // A dead token's write ispans as a guest's: the first ask landed
         // nothing, its re-ask may follow one that did.
         Ok(Answer::Closed) if !again => {
             return Err(session_ended(during, writer.reader.on_end()))
@@ -1609,7 +1609,7 @@ fn answer_lost(h: &Halt) -> bool {
 /// # Errors
 ///
 /// The feed walk's (`feed_rows`) and the read of the draft at the row
-/// (`arranged_at`), each as itself; a run of the state read there that is
+/// (`arranged_at`), each as itself; an ispan of the state read there that is
 /// no content I-address, the board's fault, faced.
 fn landed_at(
     reader: &Reader<'_>,
@@ -1660,7 +1660,7 @@ fn landed_at(
         &arranged_at(reader, draft, at, "the position the take-back's row names")?,
         &[],
     )?;
-    Ok((written_runs(&held)? == wanted).then_some(at))
+    Ok((written_ispans(&held)? == wanted).then_some(at))
 }
 
 /// Judges a `set_arrangement`'s answer `v` to `frame`, answering the write's
@@ -1678,7 +1678,7 @@ fn landed_at(
 /// As [`undo`]'s one write's: `arrangement_moved` as the board's verdict in
 /// the person's words; [`Refusal::WindowWithheld`] where the board's
 /// `withheld` names in `site.addr` a document this client parses, naming
-/// beside it its words in the state `frame` sends ([`refused_runs`]) — a
+/// beside it its words in the state `frame` sends ([`refused_ispans`]) — a
 /// `withheld` naming none is the board's refusal verbatim (SP-18);
 /// [`Refusal::NeedsSignedSession`], [`Refusal::NoSuchDocument`],
 /// [`Refusal::NotOwner`] and [`Refusal::Published`] by their codes; the
@@ -1739,7 +1739,7 @@ pub(crate) fn judge(
         })),
         "withheld" => match site {
             Some(origin) => {
-                let positions = refused_runs(frame, &origin).map(stretches).unwrap_or_default();
+                let positions = refused_ispans(frame, &origin).map(stretches).unwrap_or_default();
                 Refusal::WindowWithheld { origin, positions }
             }
             // The board names no document this client parses, and none is
@@ -1753,7 +1753,7 @@ pub(crate) fn judge(
         "not_owner" => Refusal::NotOwner { draft: draft.clone() },
         "published_target" => Refusal::Published { doc: draft.clone() },
         // The base is the one the draft recorded, read, and a head rides
-        // only beside a marker put back, as read; the runs are the draft's
+        // only beside a marker put back, as read; the ispans are the draft's
         // own image, each spelled under the chain that minted it, mapped
         // through the records the board served and no more than one write
         // may name: a refusal of them is this library's own fault.
@@ -1763,9 +1763,9 @@ pub(crate) fn judge(
         | "base_extent_too_large"
         | "fork_base_moved"
         | "marker_not_restorable"
-        | "bad_run"
+        | "bad_ispan"
         | "dangling_source"
-        | "too_many_runs"
+        | "too_many_ispans"
         | "malformed" => own_fault(&format!("{}'s write", act.name()), &r),
         _ => Refusal::Halt(r.refused(&v)),
     })
@@ -1774,23 +1774,23 @@ pub(crate) fn judge(
 /// Returns the positions `frame`'s changes leave, in V order, each stretch
 /// as whether the board's `withheld` names its origin and its width.
 ///
-/// The runs are a take-back's or a restore's one write's, each as
-/// [`written_runs`] spells it — its `origin` the document that minted it,
+/// The ispans are a take-back's or a restore's one write's, each as
+/// [`written_ispans`] spells it — its `origin` the document that minted it,
 /// its `width` a decimal string — and they stand where their change puts
 /// them: the positions the draft keeps before a change and between two are
 /// counted as stretches of no origin's, so a position named is one of the
 /// state the write means to leave. `None` where a change or a run does not
 /// read back, so a refusal names no position where it cannot name the
 /// right one.
-fn refused_runs(frame: &Value, origin: &Address) -> Option<Vec<(bool, u64)>> {
+fn refused_ispans(frame: &Value, origin: &Address) -> Option<Vec<(bool, u64)>> {
     let (mut out, mut reach) = (Vec::new(), 1u64);
     for change in frame["changes"].as_array()? {
         let at: u64 = change["at"]["ordinal"].as_str()?.parse().ok()?;
         let removed: u64 = change["width"].as_str()?.parse().ok()?;
         out.push((false, at.checked_sub(reach)?));
-        for run in change["runs"].as_array()? {
-            let minted = parse_address(run["origin"].as_str()?)?;
-            let width = run["width"].as_str()?.parse().ok()?;
+        for ispan in change["ispans"].as_array()? {
+            let minted = parse_address(ispan["origin"].as_str()?)?;
+            let width = ispan["width"].as_str()?.parse().ok()?;
             out.push((minted == *origin, width));
         }
         reach = at.checked_add(removed)?;

@@ -223,16 +223,16 @@ where
                 Ok(Response::Ack { at: committed_at, head_moved: None })
             }
             // The write by identity (the replacement act's record): the
-            // client's I-runs placed as given. Its origins were consulted at
+            // client's ispans placed as given. Its origins were consulted at
             // the door above, as `copy`'s sources were (`Op::source_arguments`,
-            // the distinct origins in run order), so the store takes no
+            // the distinct origins in ispan order), so the store takes no
             // predicate; the handle drops the attestation for a kind outside
             // its three.
-            Op::Reinstate { doc, at, runs, as_of } => {
+            Op::Reinstate { doc, at, ispans, as_of } => {
                 let committed_at = self
                     .stores
                     .vstream_attested(attest)
-                    .reinstate(wc.caller(), &doc, at, &runs, AsOf::Typed(as_of))
+                    .reinstate(wc.caller(), &doc, at, &ispans, AsOf::Typed(as_of))
                     .map_err(|e| lower_txn(kind, e))?;
                 Ok(Response::Ack { at: committed_at, head_moved: None })
             }
@@ -246,12 +246,12 @@ where
             }
             // The edit, under either of its two names: a list of positional
             // changes to one draft in one commit, each minting values or
-            // placing runs by identity, decided in the store with the
+            // placing ispans by identity, decided in the store with the
             // request's head, base and merge (the landing lane; skep #764) —
             // each change's shape, the chain checks, the fork gate, what
             // moves. The two arms are one call: the name a frame came under
             // rides `kind`, which words a refusal and, at the transport,
-            // picks the change feed's row. The origins of the runs it places
+            // picks the change feed's row. The origins of the ispans it places
             // were consulted at the door above as `reinstate`'s were
             // (`Op::source_arguments`), so the store takes no predicate; the
             // handle drops the attestation for a kind outside its three.
@@ -298,14 +298,14 @@ where
             }
             // The shot (PUB-2.33, PUB-8.1), as THE PUBLICATION (the
             // link-sets design §5.7): M7's composite stages M5's shot — which
-            // decides the destination, places the runs by origin, each draft
+            // decides the destination, places the ispans by origin, each draft
             // identity once, and runs the source gate — and, for every piece
             // of draft identity the shot minted, one correspondence record
             // homed in the draft whose identity it was, and every named
             // draft's re-window at the kept places the request carries for
             // it — the rendering draft's in `places`, each `also` draft's in
             // its `also_places` entry — in ONE transaction, behind the twin
-            // fence that refuses a run a record already names. What M10 adds
+            // fence that refuses an ispan a record already names. What M10 adds
             // is the session's visibility class (`visible_to`) — the same
             // value the five link writes lend M7 — which M5 evaluates per
             // origin over the shot's own working world, the world in which
@@ -543,7 +543,7 @@ where
                 // a build before the map minted; the time is the transport's
                 // to add (`Response::mint_mut`).
                 let link = if home_readable(&a, &readable) {
-                    world.links().readlink(&a).cloned()
+                    world.links().readlink(&a).map(|link| link.to_link())
                 } else {
                     None
                 };
@@ -568,9 +568,9 @@ where
             // ── content/provenance reads (→ M6, §2; the read by identity and
             //    the frontier read the world directly) ──
             Op::RetrieveV { specs } => {
-                // The delivery masks per run through the threaded predicate
+                // The delivery masks per ispan through the threaded predicate
                 // (PUB-6.41): each spec's named doc was consulted above; the
-                // runs its arrangement windows are masked here, a masked run
+                // ispans its arrangement windows are masked here, a masked ispan
                 // emitted as the withheld arm at its own position.
                 let items = Query::new(&snap)
                     .retrieve_v_masked(&specs, &readable)
@@ -643,9 +643,9 @@ where
                 let set = Query::new(&snap).doc_vspanset(&doc).map_err(|e| lower_read(kind, e))?;
                 Ok(Response::SpanSet { set, as_of })
             }
-            // The line read: `doc` was consulted above; the runs its reading
+            // The line read: `doc` was consulted above; the ispans its reading
             // surface windows are masked here through the threaded predicate
-            // (PUB-6.41), a masked run counting no line break and flagging
+            // (PUB-6.41), a masked ispan counting no line break and flagging
             // each number it lies at or before.
             Op::LineNumbers { doc, positions, lines } => {
                 let numbers = Query::new(&snap)
@@ -690,14 +690,14 @@ where
             // M8 holds to `d`'s own or a member of `d`'s chain, so `d`,
             // consulted above, is the one document read either way (a member
             // reads as its document does, PUB-2.15). An image that fits is
-            // `Runs`; one cut short at the run budget is the page under its
+            // `Ispans`; one cut short at the ispan budget is the page under its
             // own shape, the go-on beside it.
             Op::Image { d, region, own, cur } => {
-                let ImagePage { runs, next } = image_page_on(&snap, &d, &region, own, cur.as_ref())
+                let ImagePage { ispans, next } = image_page_on(&snap, &d, &region, own, cur.as_ref())
                     .map_err(|e| lower_paged_read(kind, e, &d))?;
                 Ok(match next {
-                    None => Response::Runs { runs, as_of },
-                    Some(next) => Response::ImagePage { runs, next, as_of },
+                    None => Response::Ispans { ispans, as_of },
+                    Some(next) => Response::ImagePage { ispans, next, as_of },
                 })
             }
             // The result-set family: every reader drops each link whose home
@@ -812,7 +812,7 @@ where
             // of the address named, which never floats, so a bare published
             // document whose chain has a member answers the count of the
             // arrangement it held before its first version (PUB-2.66) — the
-            // one field here whose read walks runs. The arranged-at position
+            // one field here whose read walks ispans. The arranged-at position
             // is the one field that floats: M5's `arranged_at` asked of the
             // arrangement a reader of the address named reads, which
             // `reading_surface` decides (PUB-2.49, PUB-2.50, PUB-2.53) — a

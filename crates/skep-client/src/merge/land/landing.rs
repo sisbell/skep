@@ -37,7 +37,7 @@ pub struct Merger<'a> {
 ///
 /// It is the shot from the head, or the draft landing into a staging draft.
 pub enum Landing<'a> {
-    /// One `publish` from the head with M as the runs (§1.5).
+    /// One `publish` from the head with M as the ispans (§1.5).
     ///
     /// The claim's read and the record follow it.
     Shot {

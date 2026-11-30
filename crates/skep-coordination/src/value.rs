@@ -121,14 +121,14 @@ impl Value {
 /// on a span's *shape* (`s == subtree_of(s.start())`) and says nothing about
 /// its start. `SlotArg`'s two forms, which both `makelink` writes take, and
 /// the endpoints of `emit`, `assert_sup` and `nullify` build F and G from an
-/// `Address` or a `Run::i_start`, and so establish it. `editlink` does not:
+/// `Address` or an `Ispan::i_start`, and so establish it. `editlink` does not:
 /// it takes a caller-built successor `Link`, and of its F and G asks only a
 /// span count and level-uniformity (and, of a `[K_sup]`-typed successor, one
 /// resident endpoint each side, the two distinct), which a unit-depth span
 /// at a T4-invalid start — `subtree_of(1.0.0.1)`, adjacent zeros — passes in
 /// a successor of any other type. There the property holds only by its one
 /// caller's construction: M10's dispatch of EDITLINK hands it the successor
-/// `successor_link` builds, whose F and G are `Run::iextent`s. Nor is it
+/// `successor_link` builds, whose F and G are `Ispan::iextent`s. Nor is it
 /// re-established on the journal/checkpoint deserialize path, where `Endset`
 /// derives a plain `Deserialize` while `Address`, `Span`, `Tumbler` and
 /// `Link` each validate through a shadow. So a tampered store reaches this
@@ -136,8 +136,8 @@ impl Value {
 /// `editlink` caller that built a successor from raw spans; a hostile peer on
 /// the wire does not. M7's own reads (`lift_denoted`) rest on the same
 /// property.
-pub(crate) fn lift(t: &Tumbler) -> Address {
-    validate(t.clone()).expect("a stored F/G slot's unit-depth spans start at T4-valid addresses")
+pub(crate) fn lift(t: Tumbler) -> Address {
+    validate(t).expect("a stored F/G slot's unit-depth spans start at T4-valid addresses")
 }
 
 /// A PL domain element: what `[D]_snap` yields (QD, §Internal 2).

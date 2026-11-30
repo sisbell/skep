@@ -23,7 +23,7 @@
 use skep_address::Address;
 use skep_arrangement::{
     CopyError, DeleteError, EditError, InsertError, PublishError, RearrangeError, ReinstateError,
-    SeatError, StageError, VersionError, MAX_LIST_RUNS,
+    SeatError, StageError, VersionError, MAX_LIST_ISPANS,
 };
 use skep_content::ContentError;
 use skep_discovery::{OrphanError, QueryError};
@@ -270,23 +270,23 @@ fn arrangement_moved(as_of: Seq, current: Seq) -> (RejectCode, Option<FaultSite>
     )
 }
 
-/// The list cap's lowering, one for every write that can grow a run list.
+/// The list cap's lowering, one for every write that can grow an ispan list.
 ///
-/// The code is `too_many_runs`, the one a placement past M5's placed-runs
+/// The code is `too_many_ispans`, the one a placement past M5's placed-ispans
 /// budget answers, and what tells the two causes apart rides beside it: the
 /// document whose list the write would leave too long as `site.addr`, and
 /// the `detail` [`list_too_long_detail`] words. A placement past its budget
 /// carries neither.
 fn list_too_long(doc: Address) -> (RejectCode, Option<FaultSite>) {
-    (RejectCode::TooManyRuns, Some(FaultSite { addr: Some(doc), ..FaultSite::default() }))
+    (RejectCode::TooManyIspans, Some(FaultSite { addr: Some(doc), ..FaultSite::default() }))
 }
 
-/// Returns the `detail` of a list cap's refusal: the runs the write would
-/// leave the document's list holding, and the cap, M5's `MAX_LIST_RUNS`.
-fn list_too_long_detail(runs: usize) -> String {
+/// Returns the `detail` of a list cap's refusal: the ispans the write would
+/// leave the document's list holding, and the cap, M5's `MAX_LIST_ISPANS`.
+fn list_too_long_detail(ispans: usize) -> String {
     format!(
-        "the write would leave the document's run list {runs} runs long, past the cap of \
-         {MAX_LIST_RUNS} runs on one list"
+        "the write would leave the document's ispan list {ispans} ispans long, past the cap of \
+         {MAX_LIST_ISPANS} ispans on one list"
     )
 }
 
@@ -306,7 +306,7 @@ impl Lower for SeatError {
     /// The list cap's refusal carries its count and the cap as `detail`.
     fn lower_with_detail(self) -> (RejectCode, Option<FaultSite>, Option<String>) {
         let detail = match &self {
-            SeatError::ListTooLong { runs, .. } => Some(list_too_long_detail(*runs)),
+            SeatError::ListTooLong { ispans, .. } => Some(list_too_long_detail(*ispans)),
             _ => None,
         };
         let (code, site) = self.lower();
@@ -333,7 +333,7 @@ impl Lower for InsertError {
     /// The list cap's refusal carries its count and the cap as `detail`.
     fn lower_with_detail(self) -> (RejectCode, Option<FaultSite>, Option<String>) {
         let detail = match &self {
-            InsertError::ListTooLong { runs, .. } => Some(list_too_long_detail(*runs)),
+            InsertError::ListTooLong { ispans, .. } => Some(list_too_long_detail(*ispans)),
             _ => None,
         };
         let (code, site) = self.lower();
@@ -358,7 +358,7 @@ impl Lower for CopyError {
             // lowers to the shared NotContentSubspace.
             CopyError::SourceNotContentSubspace => (RejectCode::NotContentSubspace, None),
             CopyError::DanglingSource => (RejectCode::DanglingSource, None),
-            CopyError::TooManyRuns => (RejectCode::TooManyRuns, None),
+            CopyError::TooManyIspans => (RejectCode::TooManyIspans, None),
             CopyError::ListTooLong { doc, .. } => list_too_long(doc),
             CopyError::EmptyResult => (RejectCode::EmptyResult, None),
         }
@@ -367,7 +367,7 @@ impl Lower for CopyError {
     /// The list cap's refusal carries its count and the cap as `detail`.
     fn lower_with_detail(self) -> (RejectCode, Option<FaultSite>, Option<String>) {
         let detail = match &self {
-            CopyError::ListTooLong { runs, .. } => Some(list_too_long_detail(*runs)),
+            CopyError::ListTooLong { ispans, .. } => Some(list_too_long_detail(*ispans)),
             _ => None,
         };
         let (code, site) = self.lower();
@@ -379,8 +379,8 @@ impl Lower for ReinstateError {
     /// Lowers the write by identity's verdicts to codes COPY and the shot use.
     ///
     /// Every one is a code the wire carries for those two: the destination's
-    /// five are COPY's, the per-run four are the shot's (`bad_run`,
-    /// `source_not_registered`, `dangling_source`, `too_many_runs`), and
+    /// five are COPY's, the per-ispan four are the shot's (`bad_ispan`,
+    /// `source_not_registered`, `dangling_source`, `too_many_ispans`), and
     /// `empty_result` is COPY's for an empty list.
     fn lower(self) -> (RejectCode, Option<FaultSite>) {
         match self {
@@ -390,10 +390,10 @@ impl Lower for ReinstateError {
             ReinstateError::ArrangementMoved { as_of, current } => arrangement_moved(as_of, current),
             ReinstateError::NotContentSubspace => (RejectCode::NotContentSubspace, None),
             ReinstateError::OutOfBounds => (RejectCode::OutOfBounds, None),
-            ReinstateError::BadRun => (RejectCode::BadRun, None),
+            ReinstateError::BadIspan => (RejectCode::BadIspan, None),
             ReinstateError::SourceNotRegistered => (RejectCode::SourceNotRegistered, None),
             ReinstateError::DanglingSource => (RejectCode::DanglingSource, None),
-            ReinstateError::TooManyRuns => (RejectCode::TooManyRuns, None),
+            ReinstateError::TooManyIspans => (RejectCode::TooManyIspans, None),
             ReinstateError::ListTooLong { doc, .. } => list_too_long(doc),
             ReinstateError::EmptyResult => (RejectCode::EmptyResult, None),
         }
@@ -402,7 +402,7 @@ impl Lower for ReinstateError {
     /// The list cap's refusal carries its count and the cap as `detail`.
     fn lower_with_detail(self) -> (RejectCode, Option<FaultSite>, Option<String>) {
         let detail = match &self {
-            ReinstateError::ListTooLong { runs, .. } => Some(list_too_long_detail(*runs)),
+            ReinstateError::ListTooLong { ispans, .. } => Some(list_too_long_detail(*ispans)),
             _ => None,
         };
         let (code, site) = self.lower();
@@ -428,7 +428,7 @@ impl Lower for DeleteError {
     /// The list cap's refusal carries its count and the cap as `detail`.
     fn lower_with_detail(self) -> (RejectCode, Option<FaultSite>, Option<String>) {
         let detail = match &self {
-            DeleteError::ListTooLong { runs, .. } => Some(list_too_long_detail(*runs)),
+            DeleteError::ListTooLong { ispans, .. } => Some(list_too_long_detail(*ispans)),
             _ => None,
         };
         let (code, site) = self.lower();
@@ -463,7 +463,7 @@ impl Lower for EditError {
     /// `not_ascending`, `rearrange`'s for cuts out of order, where a change
     /// begins below the reach of the one before it, and `empty_result`,
     /// `copy`'s and `reinstate`'s for a write of nothing, for a change — or
-    /// a whole request — that would write nothing. The runs placed by
+    /// a whole request — that would write nothing. The ispans placed by
     /// identity answer the shot's and REINSTATE's four. Every verdict about
     /// one change names it in `site.index`, the change's index in the
     /// request's `changes`; a request-level one names no site. The two
@@ -494,11 +494,11 @@ impl Lower for EditError {
             EditError::NotAscending { change } => (RejectCode::NotAscending, change_site(change)),
             EditError::NotArranged { change } => (RejectCode::NotArranged, change_site(change)),
             EditError::OutOfBounds { change } => (RejectCode::OutOfBounds, change_site(change)),
-            EditError::BadRun { change } => (RejectCode::BadRun, change_site(change)),
+            EditError::BadIspan { change } => (RejectCode::BadIspan, change_site(change)),
             EditError::DanglingSource { change } => {
                 (RejectCode::DanglingSource, change_site(change))
             }
-            EditError::TooManyRuns => (RejectCode::TooManyRuns, None),
+            EditError::TooManyIspans => (RejectCode::TooManyIspans, None),
             EditError::ListTooLong { doc, .. } => list_too_long(doc),
             EditError::Mint(m) => m.lower(),
             EditError::Content(c) => c.lower(),
@@ -508,7 +508,7 @@ impl Lower for EditError {
     /// The list cap's refusal carries its count and the cap as `detail`.
     fn lower_with_detail(self) -> (RejectCode, Option<FaultSite>, Option<String>) {
         let detail = match &self {
-            EditError::ListTooLong { runs, .. } => Some(list_too_long_detail(*runs)),
+            EditError::ListTooLong { ispans, .. } => Some(list_too_long_detail(*ispans)),
             _ => None,
         };
         let (code, site) = self.lower();
@@ -535,7 +535,7 @@ impl Lower for RearrangeError {
     /// The list cap's refusal carries its count and the cap as `detail`.
     fn lower_with_detail(self) -> (RejectCode, Option<FaultSite>, Option<String>) {
         let detail = match &self {
-            RearrangeError::ListTooLong { runs, .. } => Some(list_too_long_detail(*runs)),
+            RearrangeError::ListTooLong { ispans, .. } => Some(list_too_long_detail(*ispans)),
             _ => None,
         };
         let (code, site) = self.lower();
@@ -588,7 +588,7 @@ impl Lower for PublishError {
             // the same rule's, for a request built past a codec, and takes
             // the same code.
             PublishError::BadStretches => (RejectCode::Malformed, None),
-            PublishError::BadRun => (RejectCode::BadRun, None),
+            PublishError::BadIspan => (RejectCode::BadIspan, None),
             PublishError::BaseNotInChain => (RejectCode::BaseNotInChain, None),
             PublishError::BaseSuperseded => (RejectCode::BaseSuperseded, None),
             PublishError::BaseExtentTooLarge => (RejectCode::BaseExtentTooLarge, None),
@@ -610,7 +610,7 @@ impl Lower for PublishError {
                 Some(FaultSite { addr: Some(origin), ..FaultSite::default() }),
             ),
             PublishError::DanglingSource => (RejectCode::DanglingSource, None),
-            PublishError::TooManyRuns => (RejectCode::TooManyRuns, None),
+            PublishError::TooManyIspans => (RejectCode::TooManyIspans, None),
             PublishError::ListTooLong { doc, .. } => list_too_long(doc),
             PublishError::TooManyValues => (RejectCode::TooManyValues, None),
             // The re-insert's second cause, the units past their budget:
@@ -628,7 +628,7 @@ impl Lower for PublishError {
     fn lower_with_detail(self) -> (RejectCode, Option<FaultSite>, Option<String>) {
         let detail = match &self {
             PublishError::ClaimRefused(_) => Some("member_stands".to_string()),
-            PublishError::ListTooLong { runs, .. } => Some(list_too_long_detail(*runs)),
+            PublishError::ListTooLong { ispans, .. } => Some(list_too_long_detail(*ispans)),
             _ => None,
         };
         let (code, site) = self.lower();
@@ -731,7 +731,7 @@ impl Lower for PublicationError {
             PublicationError::NotOwner(a) => not_owner(a),
             PublicationError::Mint(m) => m.lower(),
             PublicationError::Seat(s) => s.lower(),
-            // The re-window's check: `site.index` the `runs` entry whose
+            // The re-window's check: `site.index` the `ispans` entry whose
             // kept place the draft no longer honours, `site.addr` that draft
             // — the rendering draft, or the `also` draft whose entry failed —
             // and nothing else rides the code.
@@ -739,7 +739,7 @@ impl Lower for PublicationError {
                 RejectCode::KeptPlaceMoved,
                 Some(FaultSite { index: Some(index), addr: Some(draft), ..FaultSite::default() }),
             ),
-            // The stray places' record read: `site.index` the `runs` entry
+            // The stray places' record read: `site.index` the `ispans` entry
             // no record the caller may read, wherever homed, covers whole,
             // `site.addr` the draft being re-windowed at it, and nothing
             // else.
@@ -747,7 +747,7 @@ impl Lower for PublicationError {
                 RejectCode::StrayPlaceUnrecorded,
                 Some(FaultSite { index: Some(index), addr: Some(draft), ..FaultSite::default() }),
             ),
-            // The re-window's gate and its placed runs' verdicts lower
+            // The re-window's gate and its placed ispans' verdicts lower
             // through M5's table, so they read as `reinstate`'s.
             PublicationError::Reinstate(e) => e.lower(),
         }
@@ -1094,7 +1094,7 @@ impl Lower for OrphanError {
             OrphanError::NotContentSubspace => RejectCode::NotContentSubspace,
             OrphanError::EmptyWidth => RejectCode::EmptyWidth,
             OrphanError::OutOfBounds => RejectCode::OutOfBounds,
-            // The preview's run budget lowers to the leaf the query surface's
+            // The preview's ispan budget lowers to the leaf the query surface's
             // (`QueryError::ImageTooLarge` above) does, and carries no site
             // for the same reason: it names no position in the request.
             OrphanError::ImageTooLarge => RejectCode::ImageTooLarge,

@@ -26,21 +26,21 @@ use skep_address::{document_of, Address, Nat, Tumbler};
 
 use super::{Mirror, MirrorError};
 use crate::board::{
-    atom_of, content_extent, content_ordinal_in, retrieve_frame, runs_of, span_set_frame,
+    atom_of, content_extent, content_ordinal_in, retrieve_frame, ispans_of, span_set_frame,
     v_ordinal_in,
 };
 use crate::parse_address;
 
-/// A document's or a member's V→I image: its content runs, in V-order.
+/// A document's or a member's V→I image: its content ispans, in V-order.
 #[derive(Debug, Clone)]
 struct Image {
-    runs: Vec<(Address, u64)>,
+    ispans: Vec<(Address, u64)>,
 }
 
 impl Image {
     /// The V-ordinal `addr` sits at, where the image holds it.
     fn v_ordinal_of(&self, addr: &Address) -> Option<u64> {
-        v_ordinal_in(&self.runs, addr)
+        v_ordinal_in(&self.ispans, addr)
     }
 }
 
@@ -127,8 +127,8 @@ impl Mirror {
         // its content ordinal n at V-ordinal n.
         if self.chains.members_of(home).is_empty() {
             if let Some(n) = content_ordinal_in(home, addr) {
-                if let Some(runs) = self.image(home, n, 1)? {
-                    if runs.len() == 1 && runs[0].0 == *addr && runs[0].1 == 1 {
+                if let Some(ispans) = self.image(home, n, 1)? {
+                    if ispans.len() == 1 && ispans[0].0 == *addr && ispans[0].1 == 1 {
                         if let Some(text) = self.retrieve(home, n)? {
                             return self.keep_atom(addr, text, cap);
                         }
@@ -221,9 +221,9 @@ impl Mirror {
             return Ok(Some(i.clone()));
         }
         let Some(extent) = self.span_set(doc)? else { return Ok(None) };
-        let runs = if extent == 0 { Some(Vec::new()) } else { self.image(doc, 1, extent)? };
-        let Some(runs) = runs else { return Ok(None) };
-        let image = Image { runs };
+        let ispans = if extent == 0 { Some(Vec::new()) } else { self.image(doc, 1, extent)? };
+        let Some(ispans) = ispans else { return Ok(None) };
+        let image = Image { ispans };
         self.chains.images.insert(doc.clone(), image.clone());
         Ok(Some(image))
     }
@@ -238,16 +238,16 @@ impl Mirror {
         Ok(Some(content_extent(&v).unwrap_or(0)))
     }
 
-    /// `image`: the runs at V-ordinals `from ..` of `doc`, whole — read in
+    /// `image`: the ispans at V-ordinals `from ..` of `doc`, whole — read in
     /// pages where `doc` holds more than one answer carries
-    /// (`Board::image`) — and `None` where refused or where a run does
+    /// (`Board::image`) — and `None` where refused or where an ispan does
     /// not read.
     fn image(&self, doc: &Address, from: u64, width: u64) -> Result<Option<Vec<(Address, u64)>>, MirrorError> {
         let v = self.board_ref()?.image(doc, from, width, None)?;
-        if v["resp"].as_str() != Some("runs") {
+        if v["resp"].as_str() != Some("ispans") {
             return Ok(None);
         }
-        Ok(runs_of(&v))
+        Ok(ispans_of(&v))
     }
 
     /// `retrieve_v`: the atom at V-ordinal `ordinal` of `doc`, `None` where
@@ -267,8 +267,8 @@ impl Mirror {
         let v = board.op_at(at, &span_set_frame(home))?;
         let Some(extent) = content_extent(&v) else { return Ok(None) };
         let v = board.image(home, 1, extent, Some(at))?;
-        let Some(runs) = runs_of(&v) else { return Ok(None) };
-        let Some(ordinal) = v_ordinal_in(&runs, addr) else { return Ok(None) };
+        let Some(ispans) = ispans_of(&v) else { return Ok(None) };
+        let Some(ordinal) = v_ordinal_in(&ispans, addr) else { return Ok(None) };
         let v = board.op_at(at, &retrieve_frame(home, ordinal))?;
         Ok(atom_of(&v))
     }
@@ -315,7 +315,7 @@ mod tests {
         for member in ["1.0.1.0.1.1", "1.0.1.0.1.2", "1.0.1.0.1.1"] {
             chains.learn(&a(member));
         }
-        let image = Image { runs: vec![(a("1.0.1.0.1.0.1.1"), 2), (a("1.0.1.0.1.0.1.7"), 3)] };
+        let image = Image { ispans: vec![(a("1.0.1.0.1.0.1.1"), 2), (a("1.0.1.0.1.0.1.7"), 3)] };
         assert_eq!(image.v_ordinal_of(&a("1.0.1.0.1.0.1.8")), Some(4));
         chains.images.insert(home.clone(), image);
         assert_eq!(chains.members_of(&home), [a("1.0.1.0.1.1"), a("1.0.1.0.1.2")], "each member once, oldest first");
@@ -347,20 +347,20 @@ mod tests {
             let request: Value = serde_json::from_slice(body).expect("a JSON body");
             let (frame, at) = if path == "/op-at" { (&request["frame"], request["at"].as_u64()) } else { (&request, None) };
             let doc = frame["doc"].as_str().or(frame["d"].as_str()).or(frame["specs"][0]["doc"].as_str());
-            let runs = |starts: &[&str]| {
-                json!({ "resp": "runs", "runs": starts.iter().map(|s| json!({ "i_start": s, "width": "1" })).collect::<Vec<_>>() })
+            let ispans = |starts: &[&str]| {
+                json!({ "resp": "ispans", "ispans": starts.iter().map(|s| json!({ "i_start": s, "width": "1" })).collect::<Vec<_>>() })
             };
             let set = |width: &str| json!({ "resp": "span_set", "set": [{ "start": "1.1", "width": width }] });
             let refused = json!({ "resp": "rejected", "op": frame["op"], "code": "doc_not_registered" });
             let at_ordinal_2 = frame["specs"][0]["span"]["start"] == "1.2";
             assert_eq!(method, Method::Post, "{path}");
             match (frame["op"].as_str(), doc, at) {
-                (Some("image"), Some("1.0.2.0.1"), None) => answer(runs(&["1.0.2.0.1.0.1.9"])),
+                (Some("image"), Some("1.0.2.0.1"), None) => answer(ispans(&["1.0.2.0.1.0.1.9"])),
                 (Some("retrieve_doc_v_span_set"), Some("1.0.2.0.1"), None) => answer(set("0.1")),
                 (Some("retrieve_doc_v_span_set"), Some(_), None) => answer(refused),
                 (Some("retrieve_doc_v_span_set"), Some("1.0.2.0.1"), Some(7)) if self.places => answer(set("0.2")),
                 (Some("retrieve_doc_v_span_set"), Some("1.0.2.0.1"), Some(7)) => answer(refused),
-                (Some("image"), Some("1.0.2.0.1"), Some(7)) => answer(runs(&["1.0.2.0.1.0.1.9", "1.0.2.0.1.0.1.2"])),
+                (Some("image"), Some("1.0.2.0.1"), Some(7)) => answer(ispans(&["1.0.2.0.1.0.1.9", "1.0.2.0.1.0.1.2"])),
                 (Some("retrieve_v"), Some("1.0.2.0.1"), Some(7)) if at_ordinal_2 => {
                     answer(json!({ "resp": "delivery", "items": [{ "atom": "the bytes as of 7" }] }))
                 }
@@ -387,7 +387,7 @@ mod tests {
         assert_eq!(mirror.stats.chain_walk.position_reads, 0);
     }
 
-    /// **A board whose home `1.0.2.0.1` arranges 5,000 atoms in as many runs**,
+    /// **A board whose home `1.0.2.0.1` arranges 5,000 atoms in as many ispans**,
     /// the atom at V-ordinal 4,500 the one asked for — at its head where
     /// `at_head`, and otherwise as of position 7 alone, the head arranging one
     /// other atom and the chain no member. The image is answered as the wire
@@ -414,7 +414,7 @@ mod tests {
                     self.images.borrow_mut().push((at, start));
                     answer(crate::board::paged_image_of(frame, 5_000, at.unwrap_or(9)))
                 }
-                (Some("image"), Some("1.0.2.0.1")) if at.is_none() => answer(json!({ "resp": "runs", "runs": [{ "i_start": "1.0.2.0.1.0.1.1", "width": "1" }] })),
+                (Some("image"), Some("1.0.2.0.1")) if at.is_none() => answer(json!({ "resp": "ispans", "ispans": [{ "i_start": "1.0.2.0.1.0.1.1", "width": "1" }] })),
                 (Some("retrieve_v"), Some("1.0.2.0.1")) if long && frame["specs"][0]["span"]["start"] == "1.4500" => {
                     answer(json!({ "resp": "delivery", "items": [{ "atom": "the record" }] }))
                 }
@@ -423,7 +423,7 @@ mod tests {
         }
     }
 
-    /// **A home in more runs than one answer carries is imaged whole**, at the
+    /// **A home in more ispans than one answer carries is imaged whole**, at the
     /// head and as of a position: the atom at V-ordinal 4,500, on the image's
     /// second page, is found and read — at the head by two `image` frames over
     /// `/op`, and where the head no longer arranges it, as of its link's
@@ -455,7 +455,7 @@ mod tests {
         fn exchange(&self, _: Method, _: &str, body: &[u8]) -> Result<(u16, Vec<u8>), TransportError> {
             let frame: Value = serde_json::from_slice(body).expect("a frame");
             match frame["op"].as_str() {
-                Some("image") => answer(json!({ "resp": "runs", "runs": [{ "i_start": "1.0.2.0.1.0.1.1", "width": "1" }] })),
+                Some("image") => answer(json!({ "resp": "ispans", "ispans": [{ "i_start": "1.0.2.0.1.0.1.1", "width": "1" }] })),
                 Some("retrieve_v") => answer(json!({ "resp": "delivery", "items": [{ "atom": "x".repeat(self.len) }] })),
                 _ => panic!("a read this board does not answer: {frame}"),
             }

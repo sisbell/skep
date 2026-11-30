@@ -1,7 +1,7 @@
 //! THE RESTORE against the real daemon (B3-S7; `client.md` §4b.1's
 //! `history.restore` row): over the merge suite's rig, a claimed permissive
 //! board. A DRAFT PUT BACK — typed in three bursts and restored to the state
-//! after the first in ONE `set_arrangement`: its image the state's runs, the
+//! after the first in ONE `set_arrangement`: its image the state's ispans, the
 //! bytes read back equal, a link made on those words found by
 //! `find_links_v` again, the feed row naming the write with `base` and
 //! `merge` null, `doc_metadata` unchanged, a second call over the same
@@ -18,7 +18,7 @@
 //! the base and the marker stand, nothing of the record moved. ACROSS A
 //! PUBLICATION — the draft's words published with their kept place, so the
 //! board re-windows the draft and homes a correspondence record in it, then
-//! an edit, then the restore to the pre-publication state: the sent runs
+//! an edit, then the restore to the pre-publication state: the sent ispans
 //! carry the TRUNK as their origin, the restored image is the member's
 //! identity, the bytes are the old text, a link made on the published words
 //! is found at the restored place, and a second shot sends them by
@@ -29,11 +29,11 @@
 //! windowed, published since by its owner — come back as the words that
 //! owner published, the record read in the owner's account; the grant
 //! revoked, no record is answered and the board refuses the write
-//! `withheld` naming that draft. A draft past the run budget — cut into
-//! 5,001 runs, put back to the one run it was, then asked for the state of
+//! `withheld` naming that draft. A draft past the ispan budget — cut into
+//! 5,001 ispans, put back to the one ispan it was, then asked for the state of
 //! 5,001 again: that state read whole in two pages through `/op-at`, the
 //! board rebuilding the position once for both, and refused at the cap on
-//! the runs one write places, counted over every run.
+//! the ispans one write places, counted over every ispan.
 
 use serde_json::{json, Value};
 use skep_address::Address;
@@ -41,7 +41,7 @@ use skep_client::board::{acked_addr, acked_at, frames, AtAnswer, Scope, Token, T
 use skep_client::ceremony::handshake::{handshake, Session, Site};
 use skep_client::halt::Halt;
 use skep_client::history::{past, restore, Restored};
-use skep_client::merge::{compose, land, Inputs, Landed, Landing, Refusal, Run, Side};
+use skep_client::merge::{compose, land, Inputs, Landed, Landing, Refusal, Ispan, Side};
 use skep_client::share::{revoke, share, Issuer};
 use skep_client::sign::signer_from_seed;
 use skep_identity::{entry_body_empty, entry_body_insert, ContentFreeOp};
@@ -77,12 +77,12 @@ fn a_draft_is_put_back_to_a_past_state_in_one_write_and_back_again() {
     insert_text(&rig.board, &rig.bare, &d_s, 8, " sat");
     insert_text(&rig.board, &rig.bare, &d_s, 12, "!!!");
     let whole = vec![(format!("{d}.0.1.1"), 14)];
-    assert_eq!(image(&rig.board, &token, &d, 14), whole, "the premise: three bursts at one caret, one run");
+    assert_eq!(image(&rig.board, &token, &d, 14), whole, "the premise: three bursts at one caret, one ispan");
     let link = mark(&rig, &d, 5, 3);
     let before = rig.position();
     // THE READS write nothing.
     let p = past(&rig.board, &token, &d, p1).expect("the past read");
-    assert_eq!(p.state, vec![Run::new(d.clone(), 1, 7)], "the state as of the first burst");
+    assert_eq!(p.state, vec![Ispan::new(d.clone(), 1, 7)], "the state as of the first burst");
     assert_eq!(p.sent, p.state, "no record names the words: sent as read");
     assert_eq!((p.at, p.as_of, p.records.len(), p.covered(), p.extent(), p.marker.is_none()), (p1, before, 0, 0, 7, true));
     assert_eq!(rig.position(), before, "the reads write nothing");
@@ -90,7 +90,7 @@ fn a_draft_is_put_back_to_a_past_state_in_one_write_and_back_again() {
     let restored = restore(&rig.board, &token, &p).expect("restored");
     assert_eq!((restored.draft.clone(), restored.at), (d.clone(), p1));
     assert!(restored.position > before, "{restored:?}");
-    assert_eq!(image(&rig.board, &token, &d, 7), vec![(format!("{d}.0.1.1"), 7)], "the image is the state's runs");
+    assert_eq!(image(&rig.board, &token, &d, 7), vec![(format!("{d}.0.1.1"), 7)], "the image is the state's ispans");
     assert_eq!(text_of(&rig, &token, &d, 7), "the cat", "the bytes read back");
     // The region read answers every link whose endset touches the region —
     // the account's credential records through their unit span at the
@@ -109,7 +109,7 @@ fn a_draft_is_put_back_to_a_past_state_in_one_write_and_back_again() {
     // THE WAY BACK: the state at the position the restore was typed against
     // is the whole text, restored in turn.
     let back = past(&rig.board, &token, &d, p.as_of).expect("the way back's read");
-    assert_eq!(back.state, vec![Run::new(d.clone(), 1, 14)]);
+    assert_eq!(back.state, vec![Ispan::new(d.clone(), 1, 14)]);
     let again = restore(&rig.board, &token, &back).expect("restored back");
     assert!(again.position > restored.position);
     assert_eq!(image(&rig.board, &token, &d, 14), whole, "the whole text again");
@@ -117,44 +117,44 @@ fn a_draft_is_put_back_to_a_past_state_in_one_write_and_back_again() {
     session.close().expect("close");
 }
 
-/// A draft of 5,001 runs is restored to the one run it held before it was
-/// cut, the past state one page; its state of 5,001 runs, read back, is read
+/// A draft of 5,001 ispans is restored to the one ispan it held before it was
+/// cut, the past state one page; its state of 5,001 ispans, read back, is read
 /// whole — two pages through `/op-at`, the kernel loading one base for the
-/// extent and one for both pages, every run counted: a read that took the
+/// extent and one for both pages, every ispan counted: a read that took the
 /// first page for the image would count 4,096 — and that state is put back
-/// in ONE write: one `set_arrangement` of 5,001 runs, one row, the draft
+/// in ONE write: one `set_arrangement` of 5,001 ispans, one row, the draft
 /// reading as it did — and, typed against a state another hand has since
 /// edited, refused `arrangement_moved` with nothing written. The cap on
 /// what one write places is the store's own
 /// number, sixteen wire lists; a state past it is refused before any frame
 /// (the scripted suites hold that refusal).
 #[test]
-fn a_draft_past_the_run_budget_is_put_back_and_its_past_state_is_read_in_pages() {
+fn a_draft_past_the_ispan_budget_is_put_back_and_its_past_state_is_read_in_pages() {
     let rig = Rig::new();
     let session = rig.session();
     let token = session.token().clone();
     let d = draft(&rig);
     let d_s = d.to_string();
     let whole = insert_text(&rig.board, &rig.bare, &d_s, 1, &"a".repeat(2_501));
-    // One call of 2,500 placements: the one run cut into 5,001.
+    // One call of 2,500 placements: the one ispan cut into 5,001.
     let cuts: Vec<Value> = (2..=2_501).map(|at| frames::minted(at, 0, "b")).collect();
     let typed = typed_at(&rig.board, &rig.bare, &d_s);
     let cut = acked_at(&acked(rig.board.op(Some(&rig.bare), &frames::edit(&d_s, &cuts, typed, None)))).expect("the cut's position");
-    // The state before the cut: one run, one page, and a restore that lands.
-    let p = past(&rig.board, &token, &d, whole).expect("the state of one run");
-    assert_eq!((p.state.clone(), p.held), (vec![Run::new(d.clone(), 1, 2_501)], Some(5_001)));
-    let restored = restore(&rig.board, &token, &p).expect("a draft of 5,001 runs put back to one");
+    // The state before the cut: one ispan, one page, and a restore that lands.
+    let p = past(&rig.board, &token, &d, whole).expect("the state of one ispan");
+    assert_eq!((p.state.clone(), p.held), (vec![Ispan::new(d.clone(), 1, 2_501)], Some(5_001)));
+    let restored = restore(&rig.board, &token, &p).expect("a draft of 5,001 ispans put back to one");
     assert_eq!(image(&rig.board, &token, &d, 2_501), vec![(format!("{d}.0.1.1"), 2_501)]);
-    // The state of 5,001 runs, read back at the position it stood at: whole,
-    // every run counted, and inside the cap on what one write places.
+    // The state of 5,001 ispans, read back at the position it stood at: whole,
+    // every ispan counted, and inside the cap on what one write places.
     let loaded = rig.sd.daemon().bases_loaded();
-    let fragmented = past(&rig.board, &token, &d, cut).expect("the state of 5,001 runs, read whole");
-    assert_eq!(fragmented.state.len(), 5_001, "read whole, every run counted");
-    assert!(fragmented.state.len() > 4_096 && fragmented.state.len() <= skep_client::merge::SHOT_RUN_CAP, "past one wire list, inside one write");
+    let fragmented = past(&rig.board, &token, &d, cut).expect("the state of 5,001 ispans, read whole");
+    assert_eq!(fragmented.state.len(), 5_001, "read whole, every ispan counted");
+    assert!(fragmented.state.len() > 4_096 && fragmented.state.len() <= skep_client::merge::SHOT_ISPAN_CAP, "past one wire list, inside one write");
     assert_eq!(rig.sd.daemon().bases_loaded() - loaded, 2, "the extent's reconstruction, and one for both pages of the image");
     assert_eq!(rig.position(), restored.position, "the read wrote nothing");
     // Typed against an older state it is refused whole: another hand's edit
-    // after the read, and the write of 5,001 runs lands nothing.
+    // after the read, and the write of 5,001 ispans lands nothing.
     let moved_at = insert_text(&rig.board, &rig.bare, &d_s, 2_502, "!");
     let err = restore(&rig.board, &token, &fragmented).expect_err("the draft changed since the read");
     let Refusal::Halt(Halt::Refused(refused)) = &err else { panic!("{err:?}") };
@@ -163,20 +163,20 @@ fn a_draft_past_the_run_budget_is_put_back_and_its_past_state_is_read_in_pages()
     let fragmented = past(&rig.board, &token, &d, cut).expect("read again, at the draft as it stands");
     assert_eq!((fragmented.state.len(), fragmented.as_of), (5_001, moved_at));
     // Put back in ONE write: one `set_arrangement` row, at the position the
-    // restore answers, and the draft reads back in its 5,001 runs.
+    // restore answers, and the draft reads back in its 5,001 ispans.
     let writes = |rig: &Rig| rig.rows_under(&token, &d).iter().filter(|r| r["op"] == "set_arrangement").count();
     let before = writes(&rig);
-    let again = restore(&rig.board, &token, &fragmented).expect("a state of 5,001 runs put back in one write");
+    let again = restore(&rig.board, &token, &fragmented).expect("a state of 5,001 ispans put back in one write");
     assert_eq!(writes(&rig), before + 1, "one write, one row");
     assert_eq!(rig.position(), again.position, "and one commit: the restore's own");
     let expected = as_image(&fragmented.state);
     let mut held: Vec<(String, u64)> = Vec::new();
     for (from, width) in [(1u64, 4_096u64), (4_097, 905)] {
         let v = read(&rig.board, Some(&token), &frames::image(&d_s, from, width));
-        held.extend(v["runs"].as_array().expect("a region inside the run budget answers its runs").iter().map(|r| (r["i_start"].as_str().unwrap().to_string(), r["width"].as_str().unwrap().parse::<u64>().unwrap())));
+        held.extend(v["ispans"].as_array().expect("a region inside the ispan budget answers its ispans").iter().map(|r| (r["i_start"].as_str().unwrap().to_string(), r["width"].as_str().unwrap().parse::<u64>().unwrap())));
     }
     assert_eq!(held.len(), 5_001);
-    assert_eq!(held, expected, "the draft holds the state, run for run");
+    assert_eq!(held, expected, "the draft holds the state, ispan for ispan");
     session.close().expect("close");
 }
 
@@ -248,7 +248,7 @@ fn a_draft_changed_between_the_read_and_the_write_is_refused_with_the_edit_kept(
     let p1 = insert_text(&rig.board, &rig.bare, &d_s, 1, "hello");
     insert_text(&rig.board, &rig.bare, &d_s, 6, " world");
     let p = past(&rig.board, &token, &d, p1).expect("the past read");
-    assert_eq!(p.state, vec![Run::new(d.clone(), 1, 5)]);
+    assert_eq!(p.state, vec![Ispan::new(d.clone(), 1, 5)]);
     let moved_at = insert_text(&rig.board, &rig.bare, &d_s, 12, "!");
     let edited = image(&rig.board, &token, &d, 12);
     let err = restore(&rig.board, &token, &p).expect_err("the draft changed since the read");
@@ -310,7 +310,7 @@ fn a_restore_on_a_marked_draft_leaves_the_base_and_the_marker_standing() {
 
 /// ACROSS A PUBLICATION: `d`'s "hello world" published into `e` with its
 /// kept place, `d` re-windowed and a record homed in it; "!!!" typed after;
-/// `d` restored to the state before the publication — the sent runs the
+/// `d` restored to the state before the publication — the sent ispans the
 /// member's identity under the TRUNK, the image that identity, the bytes
 /// the old text, a mark made on the published words found at the restored
 /// place; and a second shot sends them by reference, no fresh identity.
@@ -332,8 +332,8 @@ fn words_a_publication_made_public_come_back_as_the_published_words_they_became(
     let standing = record_of(&rig, &token, &d);
     // THE READS: the state before the publication, mapped through the record.
     let p = past(&rig.board, &token, &d, p1).expect("the past read");
-    assert_eq!(p.state, vec![Run::new(d.clone(), 1, 11)], "the state as read: the draft's own identity");
-    assert_eq!(p.sent, vec![Run::new(e.clone(), 1, 11)], "sent as the published words they became, the trunk their origin");
+    assert_eq!(p.state, vec![Ispan::new(d.clone(), 1, 11)], "the state as read: the draft's own identity");
+    assert_eq!(p.sent, vec![Ispan::new(e.clone(), 1, 11)], "sent as the published words they became, the trunk their origin");
     assert_eq!((p.records.len(), p.covered(), p.extent()), (1, 11, 11));
     assert_eq!((p.records[0].home.clone(), p.records[0].from.first, p.records[0].to.first), (d.clone(), 1, 1));
     // THE ONE WRITE.
@@ -358,7 +358,7 @@ fn words_a_publication_made_public_come_back_as_the_published_words_they_became(
 ///
 /// `e.1` holds "abc", the trunk's words, and "z", a declared deposit naming
 /// the member and so minted under its chain; `s` is staged from `e.1`, typed
-/// into, and restored to the stage's state: the image is the stage's runs
+/// into, and restored to the stage's state: the image is the stage's ispans
 /// again and the bytes are the deposit's, never the trunk's "a" of the same
 /// ordinal.
 #[test]
@@ -382,9 +382,9 @@ fn a_members_own_words_come_back_as_themselves() {
     assert_eq!(image(&rig.board, &token, &s, 4), theirs, "the stage copies the member's words by identity");
     insert_text(&rig.board, &rig.bare, &s.to_string(), 5, "!");
     let p = past(&rig.board, &token, &s, staged_at).expect("the past read");
-    assert_eq!(p.state, vec![Run::new(e.clone(), 1, 3), Run::new(e.clone(), 1, 1)], "the core's runs spell the deposit as the trunk's first word");
+    assert_eq!(p.state, vec![Ispan::new(e.clone(), 1, 3), Ispan::new(e.clone(), 1, 1)], "the core's ispans spell the deposit as the trunk's first word");
     restore(&rig.board, &token, &p).expect("restored");
-    assert_eq!(image(&rig.board, &token, &s, 4), theirs, "the stage's runs again");
+    assert_eq!(image(&rig.board, &token, &s, 4), theirs, "the stage's ispans again");
     assert_eq!(text_of(&rig, &token, &s, 4), "abcz", "the deposit's bytes");
     session.close().expect("close");
 }
@@ -451,7 +451,7 @@ fn another_accounts_words_published_since_come_back_as_its_published_words() {
     let s = a.minted(&rig, &sa, false);
     let s_s = s.to_string();
     let typed = typed_at(&rig.board, sa.token(), &s_s);
-    let window = frames::set_arrangement(&s_s, &[frames::placed(1, 0, &[frames::shot_run(&z.to_string(), &format!("{z}.0.1.1"), 5)])], typed, None, None, None, None);
+    let window = frames::set_arrangement(&s_s, &[frames::placed(1, 0, &[frames::shot_ispan(&z.to_string(), &format!("{z}.0.1.1"), 5)])], typed, None, None, None, None);
     let p1 = acked_at(&acked(sa.op(&window))).expect("the window's position");
     insert_text(&rig.board, sa.token(), &s_s, 6, "!");
     // `b` publishes `z` with its kept place.
@@ -461,8 +461,8 @@ fn another_accounts_words_published_since_come_back_as_its_published_words() {
     assert_eq!(image(&rig.board, sa.token(), &s, 6), vec![(format!("{z}.0.1.1"), 5), (format!("{s}.0.1.1"), 1)], "the premise: s windows z's own words");
     // THE RESTORE, `z` read by the grant: its record read in `b`'s account.
     let p = past(&rig.board, sa.token(), &s, p1).expect("the past read");
-    assert_eq!(p.state, vec![Run::new(z.clone(), 1, 5)], "the state as read: z's own identity");
-    assert_eq!(p.sent, vec![Run::new(f.clone(), 1, 5)], "sent as the words b published");
+    assert_eq!(p.state, vec![Ispan::new(z.clone(), 1, 5)], "the state as read: z's own identity");
+    assert_eq!(p.sent, vec![Ispan::new(f.clone(), 1, 5)], "sent as the words b published");
     assert_eq!((p.records.len(), p.covered(), p.extent()), (1, 5, 5));
     assert_eq!(p.records[0].home, z, "the record homed in z");
     restore(&rig.board, sa.token(), &p).expect("restored");
@@ -471,7 +471,7 @@ fn another_accounts_words_published_since_come_back_as_its_published_words() {
     // THE GRANT REVOKED: no record of `z`'s answered, the write refused.
     revoke(&rig.board, &issuer_b, &grant.at).expect("revoked");
     let q = past(&rig.board, sa.token(), &s, p1).expect("the past read");
-    assert_eq!((q.sent.clone(), q.records.len()), (vec![Run::new(z.clone(), 1, 5)], 0), "z's words as read");
+    assert_eq!((q.sent.clone(), q.records.len()), (vec![Ispan::new(z.clone(), 1, 5)], 0), "z's words as read");
     let before = rig.position();
     assert_eq!(
         restore(&rig.board, sa.token(), &q),

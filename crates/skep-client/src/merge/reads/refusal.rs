@@ -3,7 +3,7 @@
 //! [`Refusal`] is the one error of the composition, the landing, the undo,
 //! the withdrawal and its undo, and the restore; [`NoUndo`] says why an undo
 //! has nothing to take back; [`stretches`] counts the words a
-//! [`Refusal::WindowWithheld`] names, off the runs its write sent. How a
+//! [`Refusal::WindowWithheld`] names, off the ispans its write sent. How a
 //! session's end is answered is the `reads` module's doc.
 
 use std::fmt;
@@ -143,10 +143,10 @@ pub enum Refusal {
     ///
     /// It is a document an act reads before its first write that the reader
     /// may not read, so nothing of the act is written: at the composition the
-    /// trunk, the head, the base or a side; at the shot a run's origin its
+    /// trunk, the head, the base or a side; at the shot an ispan's origin its
     /// values are read through; at the draft landing the draft landed into;
     /// at the undo and the withdrawal the draft taken back. It is as well
-    /// the origin of a `withheld` item a value read met: a run a readable
+    /// the origin of a `withheld` item a value read met: an ispan a readable
     /// side windows from a document the reader may not read, which the board
     /// masks at its own position (wire.md §Value encodings) — where the value
     /// rule reads it; where the line rule does, the composition is
@@ -334,14 +334,14 @@ pub enum Refusal {
     ///
     /// The write is the shot, the draft landing's one write, the restore's
     /// or a take-back's — the undo's, the withdrawal's, its undo's — the
-    /// origin a document one of its runs windows that the source gate
+    /// origin a document one of its ispans windows that the source gate
     /// refuses (§7, the shot; wire.md §Arrangement, `set_arrangement`), and
     /// the write is refused whole, nothing of it written. The words refused
-    /// are the runs of the list the write sends whose origin is `origin` —
-    /// at the shot, save a run the head already arranges, which the board
+    /// are the ispans of the list the write sends whose origin is `origin` —
+    /// at the shot, save an ispan the head already arranges, which the board
     /// carries with no consult (PUB-6.24). Where the list holds words of
     /// more than one document the merger may not read, the board names the
-    /// first in run order, and the refusal names that document and its words
+    /// first in ispan order, and the refusal names that document and its words
     /// alone: another may stand behind it. Its words name the origin, the
     /// positions and the code, the same at every write; the embedder says
     /// what the act did (SP-10).
@@ -355,15 +355,15 @@ pub enum Refusal {
         /// The document the board names, `site.addr`.
         origin: Address,
         /// The words refused, each stretch its first position, from 1, and
-        /// its width, in V order; empty where no run of the list has
+        /// its width, in V order; empty where no ispan of the list has
         /// `origin` for its origin, and at the shot where each that does is
         /// one the head carries.
         ///
-        /// A stretch is the refused runs that stand next to each other in
+        /// A stretch is the refused ispans that stand next to each other in
         /// the list, whatever their I-addresses (`stretches`). The list is
         /// the state a restore, an undo, a withdrawal or a withdrawal's undo
         /// sets — a restore's the past state as [`history::past`] answers
-        /// it, its mapping keeping every run's width — M at the draft
+        /// it, its mapping keeping every ispan's width — M at the draft
         /// landing, and at the shot the list the shot places: M with the
         /// window parts' answers applied, a part left out gone, so past a
         /// part left out its positions are not [`WindowPart::ordinal`]'s,
@@ -372,16 +372,16 @@ pub enum Refusal {
         /// [`history::past`]: crate::history::past
         positions: Vec<(u64, u64)>,
     },
-    /// A run list holds more runs than one write may name.
+    /// An ispan list holds more ispans than one write may name.
     ///
     /// It is the merged list at a landing, `counts.m` (decision 13), or the
     /// state a restore or a take-back — the undo, the withdrawal, its undo —
-    /// would set, the runs the write would send: refused with the count
+    /// would set, the ispans the write would send: refused with the count
     /// before any frame, never split.
     OverCap {
-        /// The runs the list holds.
-        runs: usize,
-        /// [`SHOT_RUN_CAP`](super::SHOT_RUN_CAP).
+        /// The ispans the list holds.
+        ispans: usize,
+        /// [`SHOT_ISPAN_CAP`](super::SHOT_ISPAN_CAP).
         cap: usize,
     },
     /// A shot's signed body would pass what one request may carry: refused
@@ -525,7 +525,7 @@ pub enum Refusal {
     /// every `Member` side an active claim of the merger's own already names,
     /// or none composed: it would mint a version identical to the head, for
     /// good, so nothing is sent (the merge record's §1.5, P13). It is met by
-    /// a merge composed on a head its own shot minted — a second run after
+    /// a merge composed on a head its own shot minted — a second ispan after
     /// the first's acknowledgment was lost, the head read afresh — and by one
     /// whose sides bring nothing the head lacks. Where that first shot's
     /// record is unwritten, the merge composed on the head it was composed on
@@ -749,7 +749,7 @@ impl fmt::Display for Refusal {
             Refusal::WindowWithheld { origin, positions } => {
                 write!(f, "{origin} is not shared with you (withheld), and ")?;
                 match positions.as_slice() {
-                    [] => f.write_str("a run this write sends windows it"),
+                    [] => f.write_str("an ispan this write sends windows it"),
                     [(at, 1)] => write!(f, "the word at position {at} of the state this write sends windows it"),
                     stretches => {
                         f.write_str("the words at positions ")?;
@@ -768,7 +768,7 @@ impl fmt::Display for Refusal {
                     }
                 }
             }
-            Refusal::OverCap { runs, cap } => write!(f, "the list is in more pieces than one write can carry — {runs}, where {cap} is the most; nothing was sent"),
+            Refusal::OverCap { ispans, cap } => write!(f, "the list is in more pieces than one write can carry — {ispans}, where {cap} is the most; nothing was sent"),
             Refusal::BodyOverBudget { bytes, budget } => write!(f, "the merged list is more than one publication can carry — its signed body would hold at least {bytes} bytes, where {budget} is the most; nothing was published"),
             Refusal::NeedsSignedSession => f.write_str("a signed session is needed to land a merge on a claimed board (signed_session_required)"),
             Refusal::UnownedDraft { draft } => write!(f, "the draft {draft} is another account's (not_owner): a publication keeps its records in the draft it was staged in, so the shot is refused; nothing was published"),
@@ -808,19 +808,19 @@ impl fmt::Display for Refusal {
 
 impl std::error::Error for Refusal {}
 
-/// Returns the stretches a write's refused runs fill in the list it sent.
+/// Returns the stretches a write's refused ispans fill in the list it sent.
 ///
-/// `runs` are the list's runs in V order, each given as whether the board
-/// refused it and its width. A stretch is the refused runs that stand next
+/// `ispans` are the list's ispans in V order, each given as whether the board
+/// refused it and its width. A stretch is the refused ispans that stand next
 /// to each other, one ending where the next begins, given as its first
 /// position, from 1, and its width: the positions
-/// [`Refusal::WindowWithheld`] names. A run not refused is never in one and
+/// [`Refusal::WindowWithheld`] names. An ispan not refused is never in one and
 /// parts the stretches either side of it. Every sum saturates.
-pub(in crate::merge) fn stretches(runs: impl IntoIterator<Item = (bool, u64)>) -> Vec<(u64, u64)> {
+pub(in crate::merge) fn stretches(ispans: impl IntoIterator<Item = (bool, u64)>) -> Vec<(u64, u64)> {
     let mut out: Vec<(u64, u64)> = Vec::new();
-    // The position the next run opens at.
+    // The position the next ispan opens at.
     let mut at = 1u64;
-    for (refused, width) in runs {
+    for (refused, width) in ispans {
         if refused && width > 0 {
             match out.last_mut() {
                 Some((first, joined)) if first.saturating_add(*joined) == at => {

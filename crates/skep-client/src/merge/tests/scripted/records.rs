@@ -16,7 +16,7 @@
 //! one nor bringing one back, and none where a past state its walk needs
 //! is reclaimed — none for a draft with no marker or a published document,
 //! a refused read never none; `verify`'s verdicts, a withheld input
-//! withholding the verdict and an unregistered one refused, a withheld run
+//! withholding the verdict and an unregistered one refused, a withheld ispan
 //! in a readable side refused naming its origin, its images read as of one
 //! position and its values at the head, a refusal naming no document at the
 //! join's `compare` or the read by identity the board's own, verbatim, a
@@ -211,7 +211,7 @@ fn a_prior_lookup_reads_no_record_older_than_its_head() {
                 file(&mut w, JOURNAL, &merged.record, &[&daughter], Some(20 + k));
             }
             w.position = 20 + n;
-            w.member(&format!("{D}.3"), vec![run(D, 1, 4), run(D, 12, 4), run(D, 5, 7)], Some(15));
+            w.member(&format!("{D}.3"), vec![ispan(D, 1, 4), ispan(D, 12, 4), ispan(D, 5, 7)], Some(15));
             w.trunk_head.insert(D.to_string(), format!("{D}.3"));
         }
         let on_d3 = Inputs { head: a(&format!("{D}.3")), ..race_inputs() };
@@ -378,14 +378,14 @@ fn the_trunk_owners_record_is_current_over_a_sub_accounts() {
 #[test]
 fn a_drafts_landing_record_is_read_through_the_draft_whatever_landed_since() {
     let mut w = World::race();
-    w.fork(F, "1.0.2", &format!("{D}.1"), vec![run(D, 1, 7)]);
+    w.fork(F, "1.0.2", &format!("{D}.1"), vec![ispan(D, 1, 7)]);
     let (dialer, board, signer) = open(w);
     let session = sign_in(&board, &signer);
     let inputs = Inputs { sides: vec![Side::Fork(a(F))], ..race_inputs() };
     let merged = compose(&board, Some(session.token()), &inputs).expect("composed");
     let first = land(&board, &merged, draft_landing(&session, &signer, None)).expect("landed");
     let Landed::Draft { into: l, record: own, .. } = first else { panic!("{first:?}") };
-    dialer.world().change(F, vec![run(D, 5, 3)]);
+    dialer.world().change(F, vec![ispan(D, 5, 3)]);
     let again = compose(&board, Some(session.token()), &inputs).expect("composed again");
     let second = land(&board, &again, draft_landing(&session, &signer, None)).expect("landed");
     let Landed::Draft { into: l2, record: elsewhere, .. } = second else { panic!("{second:?}") };
@@ -476,8 +476,8 @@ fn a_drafts_landing_record_is_read_through_the_draft_whatever_landed_since() {
 fn the_landing_standing_in_a_draft_is_read_by_its_mark_alone() {
     let (p, p2) = ("1.0.1.0.67", "1.0.1.0.68");
     let mut w = draft_landing_world();
-    w.doc(p, false, ACCOUNT, vec![run(D, 1, 11)]);
-    w.doc(p2, false, ACCOUNT, vec![run(D, 1, 11)]);
+    w.doc(p, false, ACCOUNT, vec![ispan(D, 1, 11)]);
+    w.doc(p2, false, ACCOUNT, vec![ispan(D, 1, 11)]);
     let (dialer, board, signer) = open(w);
     let session = sign_in(&board, &signer);
     let standing = |draft: &str| {
@@ -514,18 +514,18 @@ fn the_landing_standing_in_a_draft_is_read_by_its_mark_alone() {
         dialer.ops()
     );
     // Plain re-arrangements of P, each naming no merge.
-    let rearrange = |runs: &[Run]| {
+    let rearrange = |ispans: &[Ispan]| {
         let at = dialer.world().position;
-        let plain = frames::set_arrangement(p, &whole_of(&dialer, p, runs), at, None, None, None, None);
+        let plain = frames::set_arrangement(p, &whole_of(&dialer, p, ispans), at, None, None, None, None);
         let Answer::Document(ack) = board.op(Some(session.token()), &plain).expect("the write")
         else {
             panic!("closed")
         };
         assert!(acked_at(&ack).is_some(), "the premise: re-arranged: {ack}");
     };
-    rearrange(&[run(D, 1, 5)]);
+    rearrange(&[ispan(D, 1, 5)]);
     assert_eq!(standing(p), Ok(Some(own)), "another state than before the landing: it stands");
-    rearrange(&[run(D, 1, 11)]);
+    rearrange(&[ispan(D, 1, 11)]);
     assert_eq!(standing(p), Ok(None), "P as before the landing: taken back");
     rearrange(&draft_m());
     assert_eq!(standing(p), Ok(None), "taken back for good, the merge's words again since");
@@ -550,7 +550,7 @@ fn the_landing_standing_in_a_draft_is_read_by_its_mark_alone() {
 #[test]
 fn an_edits_row_after_a_baseless_landing_is_no_row_the_landings_walk_reads() {
     let p = "1.0.1.0.67";
-    let c = vec![run(D, 1, 11)];
+    let c = vec![ispan(D, 1, 11)];
     let mut w = draft_landing_world();
     w.text(p, 1, "!");
     w.doc(p, false, ACCOUNT, c.clone());
@@ -563,7 +563,7 @@ fn an_edits_row_after_a_baseless_landing_is_no_row_the_landings_walk_reads() {
     let record = || standing_landing(&board, Some(session.token()), &a(K), &a(p), ACCOUNT).map(|r| r.and_then(|r| r.link));
     // The edit: the merge's words and one of the draft's own after them.
     let mut edited = draft_m();
-    edited.push(run(p, 1, 1));
+    edited.push(ispan(p, 1, 1));
     let edit = dialer.world().text_edit(p, edited);
     assert!(edit > at, "the premise: the edit's row follows the landing's");
     let rows = dialer.world().rows.clone();
@@ -597,7 +597,7 @@ fn an_edits_row_after_a_baseless_landing_is_no_row_the_landings_walk_reads() {
 fn a_baseless_landing_whose_past_state_is_reclaimed_is_read_as_none() {
     let p = "1.0.1.0.67";
     let mut w = draft_landing_world();
-    w.doc(p, false, ACCOUNT, vec![run(D, 1, 11)]);
+    w.doc(p, false, ACCOUNT, vec![ispan(D, 1, 11)]);
     let (dialer, board, signer) = open(w);
     let session = sign_in(&board, &signer);
     let standing = || {
@@ -613,7 +613,7 @@ fn a_baseless_landing_whose_past_state_is_reclaimed_is_read_as_none() {
     assert_eq!(standing(), Ok(Some(own)), "no row after the landing: the floor never met");
     assert!(dialer.positions("doc_metadata").is_empty(), "nothing read at a past position");
     let typed = dialer.world().position;
-    let plain = frames::set_arrangement(p, &whole_of(&dialer, p, &[run(D, 1, 5)]), typed, None, None, None, None);
+    let plain = frames::set_arrangement(p, &whole_of(&dialer, p, &[ispan(D, 1, 5)]), typed, None, None, None, None);
     let Answer::Document(ack) = board.op(Some(session.token()), &plain).expect("the write") else {
         panic!("closed")
     };
@@ -825,7 +825,7 @@ fn a_refusal_naming_no_document_at_the_joins_compare_is_the_boards_refusal_verba
     verbatim("doc_not_registered", "the daughter gone before the compare");
 }
 
-/// A run a readable side windows from a document the reader may not
+/// An ispan a readable side windows from a document the reader may not
 /// read refuses where the value rule reads it, naming that document.
 ///
 /// The race shape with a second daughter `D.1.2` adding "big " at `D·4|D·5`
@@ -838,27 +838,27 @@ fn a_refusal_naming_no_document_at_the_joins_compare_is_the_boards_refusal_verba
 /// at its own position (wire.md §Value encodings): `compose` refuses
 /// `Unreadable(W)` at the value read through the daughter, and `verify`
 /// answers `Unreadable(W)`, the verdict withheld (merge record §4; D14). A
-/// reference in the window's place is no withheld run: it is faced as a
+/// reference in the window's place is no withheld ispan: it is faced as a
 /// board fault.
 #[test]
-fn a_withheld_run_in_a_readable_side_refuses_naming_its_origin() {
+fn a_withheld_ispan_in_a_readable_side_refuses_naming_its_origin() {
     const W: &str = "1.0.2.0.70";
     let daughter = format!("{D}.1.2");
     let mut w = World::race();
     w.text(W, 1, "big ");
-    w.doc(W, false, "1.0.2", vec![run(W, 1, 4)]);
-    w.member(&daughter, vec![run(D, 1, 4), run(W, 1, 4), run(D, 5, 7)], Some(11));
+    w.doc(W, false, "1.0.2", vec![ispan(W, 1, 4)]);
+    w.member(&daughter, vec![ispan(D, 1, 4), ispan(W, 1, 4), ispan(D, 5, 7)], Some(11));
     let (dialer, board, _) = open(w);
     let inputs = Inputs { sides: vec![Side::Member(a(&daughter))], ..race_inputs() };
     // The premise, `W` readable: the dedup fires at the order gap.
     let merged = compose(&board, Some(&token()), &inputs).expect("composed");
     assert_eq!(
-        m_runs(&merged),
-        vec![run(D, 1, 4), run(D, 12, 4), run(D, 5, 7)],
+        m_ispans(&merged),
+        vec![ispan(D, 1, 4), ispan(D, 12, 4), ispan(D, 5, 7)],
         "the head's 'big ' kept, the daughter's copy dropped"
     );
     assert_eq!(merged.composed.values.applied, vec![GapId(1)]);
-    let dropped = vec![(SideIx(1), run(W, 1, 4))];
+    let dropped = vec![(SideIx(1), ispan(W, 1, 4))];
     let once = vec![Deduped { gap: GapId(1), kept: vec![SideIx(0)], dropped }];
     assert_eq!(merged.record.deduped(), once, "the place kept once, the daughter's window dropped");
     let back = Record::from_value(&merged.record.to_value()).expect("the record reads back");
@@ -898,7 +898,7 @@ fn a_withheld_run_in_a_readable_side_refuses_naming_its_origin() {
         "read through the daughter by its V-ordinals, which the board answered"
     );
     assert_eq!(verify(&board, Some(&token()), &record), Ok(Verdict::Unreadable(a(W))));
-    // A reference in the window's place: no withheld run, a board fault.
+    // A reference in the window's place: no withheld ispan, a board fault.
     dialer.world().withheld.clear();
     dialer.world().values.insert((W.to_string(), 1), Val::Ref(format!("{W}.0.2.1")));
     match compose(&board, Some(&token()), &inputs) {
@@ -928,16 +928,16 @@ fn a_withheld_naming_no_document_at_the_read_by_identity_is_the_boards_refusal_v
     const W: &str = "1.0.2.0.70";
     let mut w = World::race();
     w.text(W, 1, "big ");
-    w.doc(W, false, "1.0.2", vec![run(W, 1, 4)]);
-    w.doc(S, false, ACCOUNT, vec![run(D, 1, 4), run(W, 1, 4), run(D, 5, 7)]);
+    w.doc(W, false, "1.0.2", vec![ispan(W, 1, 4)]);
+    w.doc(S, false, ACCOUNT, vec![ispan(D, 1, 4), ispan(W, 1, 4), ispan(D, 5, 7)]);
     w.staged(S, &format!("{D}.1"), 11);
     let (dialer, board, _) = open(w);
     let inputs = draft_inputs();
     // The premise, `W` readable: the dedup reads `S`'s group by identity.
     let merged = compose(&board, Some(&token()), &inputs).expect("composed");
     assert_eq!(
-        m_runs(&merged),
-        vec![run(D, 1, 4), run(D, 12, 4), run(D, 5, 7)],
+        m_ispans(&merged),
+        vec![ispan(D, 1, 4), ispan(D, 12, 4), ispan(D, 5, 7)],
         "the head's 'big ' kept, S's copy dropped"
     );
     assert_eq!(merged.composed.values.applied, vec![GapId(1)]);
@@ -977,7 +977,7 @@ fn a_withheld_naming_no_document_at_the_read_by_identity_is_the_boards_refusal_v
 /// A gap of two groups the merger moved lands, and its record verifies.
 ///
 /// The race shape with a second daughter adding "fat " at `D·4|D·5`:
-/// the merger moves the order gap after `D·11`, so M is one run; the
+/// the merger moves the order gap after `D·11`, so M is one ispan; the
 /// record read back holds the gap where M holds it and re-states the
 /// move, so `verify` composes the landed M again and answers `Equal`
 /// (merge record §4).
@@ -985,7 +985,7 @@ fn a_withheld_naming_no_document_at_the_read_by_identity_is_the_boards_refusal_v
 fn a_moved_gap_of_two_groups_lands_and_verifies_equal() {
     let mut w = World::race();
     w.text(D, 16, "fat ");
-    w.member(&format!("{D}.1.2"), vec![run(D, 1, 4), run(D, 16, 4), run(D, 5, 7)], Some(11));
+    w.member(&format!("{D}.1.2"), vec![ispan(D, 1, 4), ispan(D, 16, 4), ispan(D, 5, 7)], Some(11));
     let (_, board, signer) = open(w);
     let session = sign_in(&board, &signer);
     let end = a(&format!("{D}.0.1.11"));
@@ -1003,7 +1003,7 @@ fn a_moved_gap_of_two_groups_lands_and_verifies_equal() {
     };
     let merged = compose(&board, Some(session.token()), &inputs).expect("composed");
     assert!(merged.composed.ignored.is_empty(), "{:?}", merged.composed.ignored);
-    assert_eq!(m_runs(&merged), vec![run(D, 1, 19)], "the cat satbig fat ");
+    assert_eq!(m_ispans(&merged), vec![ispan(D, 1, 19)], "the cat satbig fat ");
     land(&board, &merged, shot(&session, &signer)).expect("landed");
     let record = current(&board, Some(&token()), &a(K), &merged.key)
         .expect("the lookup")
@@ -1019,7 +1019,7 @@ fn a_moved_gap_of_two_groups_lands_and_verifies_equal() {
 
 /// The `Record` round-trips through its JSON, its `type` fixed `merge`.
 ///
-/// Its gaps keep their runs and the resolutions they re-state, a draft
+/// Its gaps keep their ispans and the resolutions they re-state, a draft
 /// side and a draft landing included; an object of another type or
 /// version is no record, nor is one whose gap names a side past the one
 /// byte a side is numbered by.
@@ -1041,7 +1041,7 @@ fn the_record_round_trips_and_names_its_type() {
             kind: GapKind::Order,
             after: Some(a(&format!("{D}.0.1.4"))),
             before: Some(a(&format!("{D}.0.1.5"))),
-            runs: vec![(SideIx(0), run(D, 12, 4)), (SideIx(1), run(D, 16, 4))],
+            ispans: vec![(SideIx(0), ispan(D, 12, 4)), (SideIx(1), ispan(D, 16, 4))],
             placed: Placement::Order(vec![SideIx(1), SideIx(0)]),
             settled: true,
             resolved_by: Some(ResolvedBy::Agent),
@@ -1053,7 +1053,7 @@ fn the_record_round_trips_and_names_its_type() {
             kind: GapKind::Corner,
             after: None,
             before: Some(a(&format!("{D}.0.1.1"))),
-            runs: vec![(SideIx(1), run(Z, 3, 2))],
+            ispans: vec![(SideIx(1), ispan(Z, 3, 2))],
             placed: Placement::Omitted,
             settled: true,
             resolved_by: Some(ResolvedBy::Answer(a(&format!("{DOC1}.0.1.7")))),
@@ -1065,7 +1065,7 @@ fn the_record_round_trips_and_names_its_type() {
             kind: GapKind::Anchor,
             after: Some(a(&format!("{D}.0.1.4"))),
             before: Some(a(&format!("{D}.0.1.8"))),
-            runs: vec![(SideIx(1), run(D, 15, 1))],
+            ispans: vec![(SideIx(1), ispan(D, 15, 1))],
             placed: Placement::Before,
             settled: true,
             resolved_by: Some(ResolvedBy::Rule),
@@ -1074,7 +1074,7 @@ fn the_record_round_trips_and_names_its_type() {
         },
     ];
     merged.record.values.applied = vec![GapId(1)];
-    merged.record.values.retyped = vec![(SideIx(0), run(D, 20, 3))];
+    merged.record.values.retyped = vec![(SideIx(0), ispan(D, 20, 3))];
     let v = merged.record.to_value();
     assert_eq!(
         (v["type"].as_str(), v["v"].as_u64(), v["rules"].as_str()),
@@ -1083,10 +1083,10 @@ fn the_record_round_trips_and_names_its_type() {
     assert_eq!(
         v["values"]["retyped"],
         json!([{"side": 0, "i_start": format!("{D}.0.1.20"), "width": "3"}]),
-        "each run the retype took out of M, with its side"
+        "each ispan the retype took out of M, with its side"
     );
     assert_eq!(
-        v["gaps"][0]["runs"][0],
+        v["gaps"][0]["ispans"][0],
         json!({"side": 0, "i_start": format!("{D}.0.1.12"), "width": "4"})
     );
     assert_eq!(
@@ -1141,11 +1141,11 @@ fn the_record_round_trips_and_names_its_type() {
     other["v"] = json!(2);
     assert_eq!(Record::from_value(&other), None);
     // A gap naming a side past the one byte a side is numbered by, in its
-    // runs or its order, is no record; 255, the last, reads.
+    // ispans or its order, is no record; 255, the last, reads.
     let mut wide = v.clone();
-    wide["gaps"][0]["runs"][0]["side"] = json!(255);
-    assert_eq!(Record::from_value(&wide).map(|r| r.gaps[0].runs[0].0), Some(SideIx(255)));
-    wide["gaps"][0]["runs"][0]["side"] = json!(256);
+    wide["gaps"][0]["ispans"][0]["side"] = json!(255);
+    assert_eq!(Record::from_value(&wide).map(|r| r.gaps[0].ispans[0].0), Some(SideIx(255)));
+    wide["gaps"][0]["ispans"][0]["side"] = json!(256);
     assert_eq!(Record::from_value(&wide), None, "never read as the head's 0");
     let mut wide = v.clone();
     wide["gaps"][0]["placed"] = json!([1, 256]);

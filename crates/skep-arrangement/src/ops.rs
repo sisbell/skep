@@ -13,7 +13,7 @@
 //! record per fresh atom or maximal run of single-byte values as it goes
 //! ([`allocate_for_placement`] and [`allocate_stretch_for_placement`], J0's
 //! two steps) and may reject after them — on a later value, and for the shot
-//! on its run budget or its own version mint as well; the edit judges
+//! on its ispan budget or its own version mint as well; the edit judges
 //! everything else of its request ahead of its first record, so past it only
 //! its mints' own two verdicts remain. VERSION's
 //! and STAGE's three pre-transaction refusals (`SourceNotRegistered`,
@@ -75,7 +75,7 @@
 //! [`stage_delete_at`] — the public op a wrapper that opens the transaction,
 //! so a caller can stage the three under one commit; `ops/publish.rs` names
 //! the shot's bound as one trait ([`PublishWorld`]) and the pairing its
-//! staging returns ([`MintedRun`], [`Pairing`]), for such a caller. Each
+//! staging returns ([`MintedIspan`], [`Pairing`]), for such a caller. Each
 //! block's trait bounds name the slices its op reads and the
 //! records it stages — `version`'s names `HasM5` as well, which its op does
 //! not read — so a minimal test world can drive `delete`/`rearrange` with
@@ -107,8 +107,8 @@ use skep_kernel::{Attestation, Kernel, LockKey, Seq, Staging, WorldState};
 use skep_namespace::{HasM3, M3Rec, M3State, MintError};
 
 use crate::chain::trunk_of;
-use crate::run::Run;
-use crate::run_list::{extend_or_push_run, past_cap};
+use crate::ispan::Ispan;
+use crate::ispan_list::{extend_or_push_ispan, past_cap};
 use crate::state::M5State;
 
 // COPY (ASN-0118): transclusion by reference, allocating nothing.
@@ -116,7 +116,7 @@ mod copy;
 // DELETE (ASN-0117): a content range removed and the gap closed.
 mod delete;
 // EDIT: a list of positional changes to one draft in one commit, staged as
-// one record — values minted or runs placed by identity.
+// one record — values minted or ispans placed by identity.
 mod edit;
 // INSERT (ASN-0116): fresh content placed, and the declared deposit.
 mod insert;
@@ -125,7 +125,7 @@ mod publish;
 // REARRANGE (ASN-0119/0084): the pivot and the swap.
 mod rearrange;
 // REINSTATE (the replacement act): the write by identity — client-named
-// I-runs placed at a position, allocating nothing.
+// ispans placed at a position, allocating nothing.
 mod reinstate;
 // The landing's terms (the landing lane; skep #764): the head, the base and
 // the merge an edit carries where it lands a merge, judged and recorded.
@@ -133,8 +133,8 @@ mod set_arrangement;
 // STAGE (B3-S10): the staging act — a private draft of a source, its base
 // recorded.
 mod stage;
-// SUBSTITUTE: the identity-checked substitution — the runs a draft arranges
-// at each place of a list replaced by the runs given for them, in one walk
+// SUBSTITUTE: the identity-checked substitution — the ispans a draft arranges
+// at each place of a list replaced by the ispans given for them, in one walk
 // and one record; a staging body, no operation.
 mod substitute;
 // CREATENEWVERSION (ASN-0123): the fork.
@@ -143,40 +143,40 @@ mod version;
 pub use delete::stage_delete_at;
 pub use edit::{Change, Edit, Edited, Placed};
 pub use publish::{
-    mint_admission, shot_admission, stage_publish, MintedRun, Pairing, PublishWorld,
+    mint_admission, shot_admission, stage_publish, MintedIspan, Pairing, PublishWorld,
     ReinsertWorld, ReinsertedUnits, UnitParts, UnitTally,
 };
 pub use reinstate::stage_reinstate_at;
 pub use set_arrangement::SetMerge;
 pub use substitute::{stage_substitute, Replacement, Substitution};
 
-/// The most runs one COPY, one REINSTATE, one EDIT or one publish shot may
+/// The most ispans one COPY, one REINSTATE, one EDIT or one publish shot may
 /// place.
 ///
 /// It is the ceiling on what one request can make M5 hold live while it
 /// decides whether to place anything at all.
 ///
-/// **The budget**: a `Run` journals as an element `Address` and a width,
+/// **The budget**: an `Ispan` journals as an element `Address` and a width,
 /// each number in M1's written form — ten bytes at the shallowest content
 /// address, eight components, where every component and the width is under
 /// 128, one more for each further component, and one more for each seven
 /// bits a component or the width holds past its first seven — so at that
 /// depth M2's `MAX_TXN_BYTES` (64 MiB) admits some six million of them, and
 /// `2^16` sits two orders inside the ceiling. What the cap keeps is the
-/// live heap one placing request commands, a run held live being its
-/// start's components and its width whatever it journals as: at `2^16` runs
+/// live heap one placing request commands, an ispan held live being its
+/// start's components and its width whatever it journals as: at `2^16` ispans
 /// that heap is of the order of the transaction budget M2 already prices,
-/// never several times it. A run's journal bytes and its resident address
+/// never several times it. An ispan's journal bytes and its resident address
 /// both grow with the address's component count — an account prefix up to
 /// M3's `MAX_PRINCIPAL_COMPONENTS`, then the version components of the
 /// nested members beneath it — and with its components' magnitudes. With
-/// every component under 128 a placement of the cap's runs fits M2's
+/// every component under 128 a placement of the cap's ispans fits M2's
 /// ceiling to a thousand and twenty components, four times the deepest
 /// address a frame spells; at that deepest address, 256 components, it fits
 /// while every component is under 2^28 and no longer where each takes five
 /// bytes. So a placement under the cap whose addresses are both deep and of
 /// large components can be built whole and then refused `OverBudget`. The
-/// cap bounds the runs one request commands; it does not promise that every
+/// cap bounds the ispans one request commands; it does not promise that every
 /// placement under it commits, and a route that wants depth priced ahead of
 /// the work owes that number. The arithmetic, the shallow case and the
 /// crossings alike, is checked against the real encoding rather than
@@ -185,78 +185,78 @@ pub use substitute::{stage_substitute, Replacement, Substitution};
 ///
 /// **It binds what one COPY, one REINSTATE, one EDIT or one shot places and
 /// holds live**, and that is the whole of what it binds. Each accumulator is
-/// measured as each run is accumulated, and what feeds them is pulled a run
+/// measured as each ispan is accumulated, and what feeds them is pulled an ispan
 /// at a time — COPY's lazy resolution of each spec, REINSTATE's and the
 /// edit's walks of the client's list, an edit's count taken over all its
-/// changes with each change's minted values one run, the shot's walk of its
-/// own runs — so the cap
+/// changes with each change's minted values one ispan, the shot's walk of its
+/// own ispans — so the cap
 /// also stops the walk: an over-budget request is refused at the cap rather
 /// than built in full and measured afterwards. For a shot, what it places is
-/// its placement — the client's runs as the store places them, each
-/// stretch's accumulated apart, counted in runs — and never the shot term
-/// [`placed`](crate::ShotTerms::placed), which counts positions. No run of
+/// its placement — the client's ispans as the store places them, each
+/// stretch's accumulated apart, counted in ispans — and never the shot term
+/// [`placed`](crate::ShotTerms::placed), which counts positions. No ispan of
 /// the shot's base is in it: the member is built from the base's own list
 /// when the placing record is folded, so the positions of the base no
 /// stretch names — its carried tail among them — are read there and held by
 /// no accumulator here.
 ///
 /// **The remedy differs between the edits and the shot.** A copy or a
-/// reinstate needing more runs than this is split by the caller, exactly as
+/// reinstate needing more ispans than this is split by the caller, exactly as
 /// an over-budget transaction already is. A shot cannot be split: its member
-/// is born in one commit. For a shot the refusal is a ceiling on the runs
-/// ONE SHOT PLACES — the client's runs as each stretch's accumulator
-/// coalesces them — and a retry of the same runs is refused the same way.
-/// It is no ceiling on a member's run count: a shot that names its change
-/// places the change's runs and mints its base's list with them spliced in,
-/// so a member of more runs than this is reached by shots each inside it,
+/// is born in one commit. For a shot the refusal is a ceiling on the ispans
+/// ONE SHOT PLACES — the client's ispans as each stretch's accumulator
+/// coalesces them — and a retry of the same ispans is refused the same way.
+/// It is no ceiling on a member's ispan count: a shot that names its change
+/// places the change's ispans and mints its base's list with them spliced in,
+/// so a member of more ispans than this is reached by shots each inside it,
 /// and only a shot that sends its whole arrangement holds its member — the
 /// carried tail apart — to this number.
 ///
 /// **A transport's door holds the request's own list to this number.** A
 /// codec that bounds every request array by a span budget reads that budget
-/// onto a list of runs by reuse, which the span budget's argument does not
-/// cover; this card's does — a placed run is a run held live and ten bytes
+/// onto a list of ispans by reuse, which the span budget's argument does not
+/// cover; this card's does — a placed ispan is an ispan held live and ten bytes
 /// or more of the transaction, priced here at `2^16`. So the wire's
-/// door takes this constant for a shot's `runs` and for the runs of an
-/// edit's changes together (skepd's `MAX_WIRE_RUNS`), judged on the request
-/// before a run is parsed, and the store judges the placement as it
+/// door takes this constant for a shot's `ispans` and for the ispans of an
+/// edit's changes together (skepd's `MAX_WIRE_ISPANS`), judged on the request
+/// before an ispan is parsed, and the store judges the placement as it
 /// accumulates: one number at two places, the second seeing what the first
-/// cannot — a draft-native run re-inserted in pieces is more than one.
+/// cannot — a draft-native ispan re-inserted in pieces is more than one.
 ///
 /// **What it need not bind** is the work of reaching a span: each COPY
-/// spec's resolution descends its source's run-list to the span's first
-/// position — one node of the list's tree a level and the runs of one
+/// spec's resolution descends its source's ispan-list to the span's first
+/// position — one node of the list's tree a level and the ispans of one
 /// leaf, whatever the source holds left of it — and from there reads the
-/// runs it yields, each counted here as it is accumulated. So what one
-/// spec costs beyond the runs it places is a descent, and a spec that
-/// keeps nothing reads no run at all. The shot's per-run work is stated on
-/// [`Vstream::publish`]. Nor does it bind the runs a substitution puts in
+/// ispans it yields, each counted here as it is accumulated. So what one
+/// spec costs beyond the ispans it places is a descent, and a spec that
+/// keeps nothing reads no ispan at all. The shot's per-ispan work is stated on
+/// [`Vstream::publish`]. Nor does it bind the ispans a substitution puts in
 /// ([`stage_substitute`]): they are pieces its caller built before the
 /// call, so no accumulator here grows with them.
-pub const MAX_PLACED_RUNS: usize = 1 << 16;
+pub const MAX_PLACED_ISPANS: usize = 1 << 16;
 
 /// The most distinct positions one publish shot may re-insert.
 ///
-/// They are the positions its draft-native runs name
+/// They are the positions its draft-native ispans name
 /// ([`Shot::reinserted_values`](crate::Shot::reinserted_values)) — each
 /// draft identity is minted once per shot as fresh identity (PUB-2.40), a
 /// later occurrence placed by reference — and so this is the ceiling on the
 /// stored pieces one shot makes its readers walk before anything has priced
 /// them.
 ///
-/// **Why a count of its own.** The positions are the request's to choose: a
-/// run may name any stored I-extent of the draft, while [`MAX_PLACED_RUNS`]
+/// **Why a count of its own.** The positions are the request's to choose: an
+/// ispan may name any stored I-extent of the draft, while [`MAX_PLACED_ISPANS`]
 /// does not see it, the fresh addresses being I-adjacent and so coalescing
-/// into one run. Without this count a request of a kilobyte commands a walk
-/// of the whole stored content its runs reach, before any refusal can
+/// into one ispan. Without this count a request of a kilobyte commands a walk
+/// of the whole stored content its ispans reach, before any refusal can
 /// arrive. The count is request arithmetic, taken before any address is
-/// probed, so it bounds every walk of the draft-native runs' stored pieces:
+/// probed, so it bounds every walk of the draft-native ispans' stored pieces:
 /// the count of the shot's units
 /// ([`Shot::reinserted_units`](crate::Shot::reinserted_units)), which is
-/// the shot's existence walk over those runs, the walk the entry frame's
+/// the shot's existence walk over those ispans, the walk the entry frame's
 /// composer makes of them and the media door's reading of them. It is no
 /// bound on the records the shot stages — a megabyte of typed text is one
-/// unit where it lies in one run — which is [`MAX_REINSERTED_UNITS`]'s to
+/// unit where it lies in one ispan — which is [`MAX_REINSERTED_UNITS`]'s to
 /// bind.
 ///
 /// **The budget** is the signed body's. A shot's entry frame spells every
@@ -269,10 +269,10 @@ pub const MAX_PLACED_RUNS: usize = 1 << 16;
 /// (`the_reinsert_budget_is_a_transaction_m2_accepts` holds the number to
 /// the body's rows). A shot at the cap is reachable at the mint form, or
 /// over a document whose own placed words are few: at the document form the
-/// body spells the document's own runs by value too.
+/// body spells the document's own ispans by value too.
 ///
 /// A shot cannot be split to meet it, any more than it can
-/// [`MAX_PLACED_RUNS`]: the member it produces is born whole, and a retry of
+/// [`MAX_PLACED_ISPANS`]: the member it produces is born whole, and a retry of
 /// the same shot is refused the same way. An arrangement whose draft-native
 /// positions pass it reaches publication across successive shots instead:
 /// what one shot re-inserts joins the document's own I-space, which the next
@@ -291,7 +291,7 @@ pub const MAX_REINSERTED_VALUES: usize = 1 << 20;
 /// A unit is what the re-insert stages as one pair of records, a mint and a
 /// content write, through one of J0's two steps: an atom — a `Piece::Value`
 /// of two bytes or more, or an empty one — or a maximal run of single-byte
-/// values inside one unminted portion of a draft-native run, however wide
+/// values inside one unminted portion of a draft-native ispan, however wide
 /// it is. [`Shot::reinserted_units`](crate::Shot::reinserted_units) counts
 /// them, split exactly as the staging splits them, and so this is the
 /// ceiling on what one shot makes M5 stage before M2 has priced any of it.
@@ -318,11 +318,11 @@ pub const MAX_REINSERTED_VALUES: usize = 1 << 20;
 /// (`the_reinsert_budget_is_a_transaction_m2_accepts` measures it against
 /// M2's own accounting, atom by atom), and the live heap one shot commands
 /// stays on the order of the budget M2 already prices, as
-/// [`MAX_PLACED_RUNS`] keeps it for a placement's runs at that depth. The
+/// [`MAX_PLACED_ISPANS`] keeps it for a placement's ispans at that depth. The
 /// heap does not grow with an atom's length — a re-inserted atom's bytes are
 /// shared with the stored value they are read from, never copied — and a
 /// byte-run is copied into an owned buffer and from it into its stretch, one
-/// copy kept, the runs' bytes together bounded by
+/// copy kept, the ispans' bytes together bounded by
 /// [`MAX_REINSERTED_VALUES`]; but it grows with the address's depth, every
 /// staged record and the working world's new entry holding the fresh address
 /// whole; and the journal grows with both: a longer value, or a deeper
@@ -405,7 +405,7 @@ pub enum AsOf {
 /// `reinstate`, `delete`, `rearrange` and `edit`, and on the substitution's
 /// staging body ([`stage_substitute`]); `publish` and `version` writing
 /// only the arrangement of the document or member they mint; and the
-/// `LinkSeat` fold touching the link run-list alone. An operation that writes
+/// `LinkSeat` fold touching the link ispan-list alone. An operation that writes
 /// a content arrangement joins this list or breaks the shot.
 /// [`M5State::apply_m5`](crate::M5State::apply_m5) does not check it, so a
 /// record staged past these ops ([`M5Rec`](crate::M5Rec)'s seals say how)
@@ -497,12 +497,12 @@ impl<W: WorldState> Clone for Vstream<'_, W> {
 }
 impl<W: WorldState> Copy for Vstream<'_, W> {}
 
-/// Mints, writes and stages one atom, accumulating its address into `runs`.
+/// Mints, writes and stages one atom, accumulating its address into `ispans`.
 ///
 /// It is J0 at the composite boundary (content-allocation ⇒ placement) for an
 /// atom: it mints one fresh content address under `home`'s I-space (M3),
 /// writes `value` there (M4), stages both records, and accumulates the
-/// address into the placement `runs`. The step INSERT and the publish shot's
+/// address into the placement `ispans`. The step INSERT and the publish shot's
 /// re-insert share for every value that is not one byte long — an atom of two
 /// bytes or more, or an empty value; a run of single-byte values goes through
 /// [`allocate_stretch_for_placement`], its twin — so the coupling has one
@@ -517,11 +517,11 @@ impl<W: WorldState> Copy for Vstream<'_, W> {}
 /// address starts at the range's reach and coalesces the same way. The
 /// accumulator is asked rather than assumed: were the frontier ever to hand
 /// back a non-adjacent address — a batched or striped allocator in M3 — the
-/// placement would be a correct multi-run one, never a single run widened
+/// placement would be a correct multi-ispan one, never a single ispan widened
 /// over addresses M3 never allocated and M4 never wrote.
 ///
 /// What the ops state of their mints rests on M3 and not on this step:
-/// INSERT's one run, and the shot's fresh identity landing at the end of its
+/// INSERT's one ispan, and the shot's fresh identity landing at the end of its
 /// trunk's content chain (each stated on its op), hold because M3's content
 /// chain issues each mint at the next ordinal (`M3State::mint_content`,
 /// `M3State::mint_content_range`). This step assumes nothing of it, so a
@@ -538,7 +538,7 @@ fn allocate_for_placement<W, E>(
     stg: &mut Staging<W>,
     home: &Address,
     value: Val,
-    runs: &mut Vec<Run>,
+    ispans: &mut Vec<Ispan>,
 ) -> Result<(), E>
 where
     W: WorldState + HasM3 + HasContent,
@@ -549,9 +549,9 @@ where
     stg.push(m3rec.into());
     let write = stage_write(stg.working().content(), addr.clone(), value)?;
     stg.push(write.into());
-    extend_or_push_run(
-        runs,
-        Run {
+    extend_or_push_ispan(
+        ispans,
+        Ispan {
             i_start: addr,
             width: Nat::one(),
         },
@@ -566,7 +566,7 @@ where
 /// fresh content addresses under `home`'s I-space in one record (M3's
 /// `mint_content_range`), writes the bytes there as one stretch (M4's
 /// `stage_stretch`, the value at `first ⊕ k` being `bytes[k]`), stages both
-/// records, and accumulates the range into the placement `runs` as one run.
+/// records, and accumulates the range into the placement `ispans` as one ispan.
 /// INSERT's coalescing walk and the shot's re-insert call it per maximal
 /// byte-run.
 ///
@@ -595,7 +595,7 @@ fn allocate_stretch_for_placement<W, E>(
     stg: &mut Staging<W>,
     home: &Address,
     bytes: Arc<[u8]>,
-    runs: &mut Vec<Run>,
+    ispans: &mut Vec<Ispan>,
 ) -> Result<(), E>
 where
     W: WorldState + HasM3 + HasContent,
@@ -620,9 +620,9 @@ where
         Some(&written),
         "a range mint and its stretch carry one number"
     );
-    extend_or_push_run(
-        runs,
-        Run {
+    extend_or_push_ispan(
+        ispans,
+        Ispan {
             i_start: first,
             width,
         },
@@ -630,7 +630,7 @@ where
     Ok(())
 }
 
-/// Mints, writes and stages `values` in order, accumulating them into `runs`.
+/// Mints, writes and stages `values` in order, accumulating them into `ispans`.
 ///
 /// It is the coalescing walk INSERT and the edit share, J0's two steps
 /// driven over a list of values: every one-byte value joins a pending
@@ -639,21 +639,21 @@ where
 /// atom — a value of two bytes or more, or an empty one — stages its own
 /// pair ([`allocate_for_placement`]). Every one-byte value the codec hands
 /// in is a per-byte value (the wire canonicalizes a one-byte atom to its
-/// per-byte form), so one code path stores every per-byte value one way, a
+/// per-byte form), so one code path stores every per-byte value one way, an
 /// run of one included.
 ///
 /// The values are minted one after another under the content key the caller
 /// holds for `home`, so they take consecutive addresses of `home`'s content
 /// chain in the order given — the k-th value at the first address plus `k`
-/// — and `runs` gains one run for them, whose start is the first address
+/// — and `ispans` gains one ispan for them, whose start is the first address
 /// minted. That rests on M3's frontier, as [`allocate_for_placement`]
 /// states: the accumulator is asked, never assumed, so a frontier that
-/// handed back a non-adjacent address would leave several runs and a
+/// handed back a non-adjacent address would leave several ispans and a
 /// correct placement.
 ///
 /// What it stages is `2 × (maximal single-byte runs + atoms)` records — a
 /// mint and a content record a run or an atom — so text of any length is two
-/// records, whatever the caller then splits the minted run among.
+/// records, whatever the caller then splits the minted ispan among.
 ///
 /// # Errors
 ///
@@ -664,7 +664,7 @@ fn allocate_values_for_placement<W, E>(
     stg: &mut Staging<W>,
     home: &Address,
     values: impl IntoIterator<Item = Val>,
-    runs: &mut Vec<Run>,
+    ispans: &mut Vec<Ispan>,
 ) -> Result<(), E>
 where
     W: WorldState + HasM3 + HasContent,
@@ -678,13 +678,13 @@ where
             continue;
         }
         if !pending.is_empty() {
-            let run = Arc::from(std::mem::take(&mut pending));
-            allocate_stretch_for_placement::<_, E>(stg, home, run, runs)?;
+            let ispan = Arc::from(std::mem::take(&mut pending));
+            allocate_stretch_for_placement::<_, E>(stg, home, ispan, ispans)?;
         }
-        allocate_for_placement::<_, E>(stg, home, value, runs)?;
+        allocate_for_placement::<_, E>(stg, home, value, ispans)?;
     }
     if !pending.is_empty() {
-        allocate_stretch_for_placement::<_, E>(stg, home, Arc::from(pending), runs)?;
+        allocate_stretch_for_placement::<_, E>(stg, home, Arc::from(pending), ispans)?;
     }
     Ok(())
 }
@@ -737,7 +737,7 @@ pub fn head_lock_key(doc: &Address) -> LockKey {
 /// one comparison. Refused exactly where the typed position is BELOW the
 /// position the document's arrangement last changed at: a typed state at or
 /// past that change passes, a document never arranged passes, and the
-/// unchecked arm passes without the lookup. Reads no run and makes no read
+/// unchecked arm passes without the lookup. Reads no ispan and makes no read
 /// of its own beyond the working state every other check reads, so an edit
 /// typed against the current state costs what it cost before the check.
 ///
@@ -752,22 +752,22 @@ fn arrangement_moved(m5: &M5State, doc: &Address, as_of: AsOf) -> Option<(Seq, S
     }
 }
 
-/// Returns how many runs `doc`'s content list holds, where that is more
-/// than [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS): the list cap's judgment
+/// Returns how many ispans `doc`'s content list holds, where that is more
+/// than [`MAX_LIST_ISPANS`](crate::MAX_LIST_ISPANS): the list cap's judgment
 /// of a write.
 ///
 /// It is the one check every operation that can grow a content list
 /// shares, asked of the transaction's working state once the operation's
 /// record is staged: the fold has made the list the record leaves, so the
 /// count read is the exact one — every seam the write joins merged, every
-/// run it cuts counted — and no operation works it out a second way. One
-/// map lookup and the count the list's root carries, reading no run. An
+/// ispan it cuts counted — and no operation works it out a second way. One
+/// map lookup and the count the list's root carries, reading no ispan. An
 /// operation that reads `Some` answers its `ListTooLong` with the count,
 /// and the transaction's closure returning `Err` discards the staging, the
 /// record with it: nothing is written. `None` where the list is within the
 /// cap, which every list a snapshot shares is.
 fn past_list_cap(m5: &M5State, doc: &Address) -> Option<usize> {
-    past_cap(m5.content_run_count(doc))
+    past_cap(m5.content_ispan_count(doc))
 }
 
 #[cfg(test)]

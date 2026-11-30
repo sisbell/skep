@@ -305,7 +305,7 @@ fn the_answer_collections_behave_like_std_collections() {
     let s = k.snapshot();
     let q = Query::new(&s);
     // Three specs, so three items — one byte-run item apiece, since the three
-    // per-byte values are one stretch and a spec's run is delivered whole.
+    // per-byte values are one stretch and a spec's ispan is delivered whole.
     let delivery = ok_of(q.retrieve_v(&[
         spec(doc1(), vspan(1, 1, 1)),
         spec(doc1(), vspan(1, 2, 1)),

@@ -153,7 +153,7 @@ fn to_of(shell: &Shell, session: &str, a: &Value) -> (Value, String) {
 /// positions, as the page sends them before the insert is acked.
 ///
 /// The space before the words is an anchor piece, the document's end after
-/// them, and the words themselves a run piece.
+/// them, and the words themselves an ispan piece.
 fn world_undone(id: &str) -> Value {
     json!({"before": {"burst": id, "offset": 5}, "after": null, "span": [{"burst": id, "offset": 6, "width": 5}]})
 }
@@ -162,8 +162,8 @@ fn world_undone(id: &str) -> Value {
 /// `session` of `shell`'s.
 fn draft_text(shell: &Shell, session: &str, draft: &str) -> String {
     let image = shell.call("op", &json!({"session": session, "frame": skep_client::board::frames::image(draft, 1, u64::MAX)})).unwrap();
-    let width = |run: &Value| run["width"].as_str().and_then(|w| w.parse::<u64>().ok()).or_else(|| run["width"].as_u64()).unwrap_or_else(|| panic!("a run's width: {run}"));
-    let extent: u64 = image["runs"].as_array().unwrap_or_else(|| panic!("the draft's image: {image}")).iter().map(width).sum();
+    let width = |ispan: &Value| ispan["width"].as_str().and_then(|w| w.parse::<u64>().ok()).or_else(|| ispan["width"].as_u64()).unwrap_or_else(|| panic!("an ispan's width: {ispan}"));
+    let extent: u64 = image["ispans"].as_array().unwrap_or_else(|| panic!("the draft's image: {image}")).iter().map(width).sum();
     if extent == 0 {
         return String::new();
     }

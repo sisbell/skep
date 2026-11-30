@@ -276,41 +276,41 @@ fn wire_frame_makes_the_name_the_op_and_the_arguments_the_frame() {
 /// carry.
 ///
 /// Changes that mint `values` are the frame its own name spells, as every
-/// wire op's is. Changes that place `runs` by identity are the board's same
+/// wire op's is. Changes that place `ispans` by identity are the board's same
 /// operation under its other name, and the frame's `op` is
 /// `set_arrangement`: the arguments are the frame as they stand — `doc`,
-/// the changes, `as_of`, `head` — a removal alone, an empty `runs`, among
+/// the changes, `as_of`, `head` — a removal alone, an empty `ispans`, among
 /// the changes. A call of no change, or whose changes carry neither
 /// member, is sent as `edit`, for the board's parse to answer; no other
-/// op's frame turns on a `runs` member, `reinstate`'s least of all. The
+/// op's frame turns on an `ispans` member, `reinstate`'s least of all. The
 /// form is read off the two members' presence, never off what they hold.
 #[test]
-fn an_edit_whose_changes_place_runs_is_sent_as_set_arrangement() {
+fn an_edit_whose_changes_place_ispans_is_sent_as_set_arrangement() {
     let frame = |op: &str, args: Value| -> Value {
         let Value::Object(args) = args else { panic!("arguments are an object") };
         wire_frame(op, args)
     };
     let at = |ordinal: u64| json!({"subspace": "1", "ordinal": ordinal.to_string()});
-    let run = json!({"origin": "1.0.1.0.64", "i_start": "1.0.1.0.64.0.1.3", "width": "2"});
+    let ispan = json!({"origin": "1.0.1.0.64", "i_start": "1.0.1.0.64.0.1.3", "width": "2"});
     let minting = json!({"doc": "1.0.1.0.64", "as_of": 9, "changes": [{"at": at(1), "width": "0", "values": ["x"]}, {"at": at(4), "width": "2", "values": []}]});
     let mut sent = minting.clone();
     sent["op"] = json!("edit");
     assert_eq!(frame("edit", minting), sent, "values: the frame its own name spells");
-    let placing = json!({"doc": "1.0.1.0.64", "as_of": 9, "head": {"at": "1.0.1.0.65.1", "extent": "6"}, "changes": [{"at": at(1), "width": "0", "runs": [run.clone()]}, {"at": at(4), "width": "2", "runs": []}]});
+    let placing = json!({"doc": "1.0.1.0.64", "as_of": 9, "head": {"at": "1.0.1.0.65.1", "extent": "6"}, "changes": [{"at": at(1), "width": "0", "ispans": [ispan.clone()]}, {"at": at(4), "width": "2", "ispans": []}]});
     let mut sent = placing.clone();
     sent["op"] = json!("set_arrangement");
-    assert_eq!(frame("edit", placing.clone()), sent, "runs: the same operation's other name, the arguments the frame as they stand");
+    assert_eq!(frame("edit", placing.clone()), sent, "ispans: the same operation's other name, the arguments the frame as they stand");
     assert_eq!(EditForm::of(placing.as_object().unwrap()), Ok(EditForm::Placed));
     for (cell, args) in [
         ("no change", json!({"doc": "1.0.1.0.64", "as_of": 9, "changes": []})),
         ("no `changes`", json!({"doc": "1.0.1.0.64", "as_of": 9})),
         ("changes of neither member", json!({"doc": "1.0.1.0.64", "as_of": 9, "changes": [{"at": at(1), "width": "1"}]})),
-        ("`changes` no list", json!({"doc": "1.0.1.0.64", "as_of": 9, "changes": {"runs": []}})),
+        ("`changes` no list", json!({"doc": "1.0.1.0.64", "as_of": 9, "changes": {"ispans": []}})),
     ] {
         assert_eq!(frame("edit", args.clone())["op"], "edit", "{cell}: sent as edit, the board's parse its judge");
         assert_eq!(EditForm::of(args.as_object().unwrap()), Ok(EditForm::Values), "{cell}");
     }
-    assert_eq!(frame("reinstate", json!({"doc": "1.0.1.0.64", "runs": [run.clone()], "changes": [{"runs": [run]}]}))["op"], "reinstate", "no other op's frame turns on its members");
+    assert_eq!(frame("reinstate", json!({"doc": "1.0.1.0.64", "ispans": [ispan.clone()], "changes": [{"ispans": [ispan]}]}))["op"], "reinstate", "no other op's frame turns on its members");
 }
 
 /// The dispatch has two kinds of tool, and is counted.
@@ -395,7 +395,7 @@ fn the_dispatch_has_two_kinds_and_is_counted() {
     for not_a_tool in ["publish", "publication.open", "merge.compose"] {
         assert_eq!(Tool::named(not_a_tool), None, "{not_a_tool} is no tool: the shell runs a publication and a merge as its call families, each tool named with `_` for `.`");
     }
-    assert_eq!(Tool::named("set_arrangement"), None, "the frame's other name is no tool: a merge's landing and its take-backs send it with a landing's terms, and an agent's positional changes — values minted, or runs placed by identity — are `edit`'s, which sends that frame for the placed form");
+    assert_eq!(Tool::named("set_arrangement"), None, "the frame's other name is no tool: a merge's landing and its take-backs send it with a landing's terms, and an agent's positional changes — values minted, or ispans placed by identity — are `edit`'s, which sends that frame for the placed form");
 }
 
 /// The dispatch's door admits a call or refuses it, naming the culprit.
@@ -434,7 +434,7 @@ fn the_dispatchs_door_admits_a_call_or_refuses_it_naming_the_culprit() {
     assert!(err.contains("'at'") && err.contains("'frame'"), "{err}");
     // `edit`'s two forms, one a call: a call mixing them is no one frame,
     // and the placed form carries no landing.
-    let (minted, placed) = (json!({"at": {"subspace": "1", "ordinal": "1"}, "width": "0", "values": ["x"]}), json!({"at": {"subspace": "1", "ordinal": "3"}, "width": "1", "runs": []}));
+    let (minted, placed) = (json!({"at": {"subspace": "1", "ordinal": "1"}, "width": "0", "values": ["x"]}), json!({"at": {"subspace": "1", "ordinal": "3"}, "width": "1", "ispans": []}));
     let edit = |changes: Value, extra: Value| {
         let mut call = json!({"doc": "1.0.1.0.64", "as_of": 9, "changes": changes});
         for (member, value) in extra.as_object().expect("members") {
@@ -444,13 +444,13 @@ fn the_dispatchs_door_admits_a_call_or_refuses_it_naming_the_culprit() {
     };
     assert_eq!(edit(json!([minted, minted]), json!({})), Ok(Tool::Op("edit")), "the values form");
     assert_eq!(edit(json!([placed, placed]), json!({"head": {"at": "1.0.1.0.65.1", "extent": "6"}})), Ok(Tool::Op("edit")), "the placed form, `head` beside it");
-    let err = edit(json!([placed, placed, minted]), json!({})).expect_err("values in one change, runs in another");
-    assert!(err.contains("one form a call") && err.contains("changes[2] carries 'values'") && err.contains("changes[0] carries 'runs'"), "the first change of each form named: {err}");
-    let both = json!({"at": {"subspace": "1", "ordinal": "1"}, "width": "0", "values": ["x"], "runs": []});
+    let err = edit(json!([placed, placed, minted]), json!({})).expect_err("values in one change, ispans in another");
+    assert!(err.contains("one form a call") && err.contains("changes[2] carries 'values'") && err.contains("changes[0] carries 'ispans'"), "the first change of each form named: {err}");
+    let both = json!({"at": {"subspace": "1", "ordinal": "1"}, "width": "0", "values": ["x"], "ispans": []});
     let err = edit(json!([both]), json!({})).expect_err("both members in one change");
-    assert!(err.contains("changes[0] carries 'values'") && err.contains("changes[0] carries 'runs'"), "{err}");
+    assert!(err.contains("changes[0] carries 'values'") && err.contains("changes[0] carries 'ispans'"), "{err}");
     for term in ["base", "merge"] {
-        let err = edit(json!([placed]), json!({term: {"at": "1.0.1.0.65.1", "extent": "6"}})).expect_err("a landing's term beside placed runs");
+        let err = edit(json!([placed]), json!({term: {"at": "1.0.1.0.65.1", "extent": "6"}})).expect_err("a landing's term beside placed ispans");
         assert!(err.contains(&format!("takes no '{term}'")) && err.contains("merge_compose"), "the placed form carries no landing: {err}");
         assert_eq!(edit(json!([minted]), json!({term: {}})), Ok(Tool::Op("edit")), "the values form's `{term}` goes to the board's parse, which refuses the edit frame's unknown field");
     }
@@ -682,7 +682,7 @@ fn the_line_numbers_reference_states_the_wires_list_cap_and_the_answers_an_agent
     for said in [
         r#"{"positions": [{"line", "masked"}], "lines": [{"start": {"subspace", "ordinal"}, "masked"} or null], "count": {"n", "masked"}}"#,
         "null stands in the place of a line that names none",
-        "masked is true where a run you may not read lies at or before what the number numbers",
+        "masked is true where an ispan you may not read lies at or before what the number numbers",
         "its line breaks are counted nowhere",
         "hand another reader a position with its as_of, or a permanent address",
         "an atom holds none, whatever its bytes",
@@ -784,14 +784,14 @@ fn every_topic_the_catalog_names_is_a_help_topic() {
 /// else, its schema closed: a landing's `base` and `merge` are no member of
 /// it, and its card and reference say so of both forms — refused, the
 /// reference telling by whom in each: the board's parse for a call minting
-/// values, the adapter's door for one placing runs, whose frame is the one
+/// values, the adapter's door for one placing ispans, whose frame is the one
 /// a landing rides — and that a landing is `merge_compose`'s. A change is
-/// `at`, `width` and exactly one of `values` and `runs`, the schema closed
+/// `at`, `width` and exactly one of `values` and `ispans`, the schema closed
 /// to any other member. The `image`
 /// tool takes the continuation, `cur`, an object of the go-on's three
 /// members, and its card names the page, the go-on and the refusal of a
 /// moved draft's. No text of the catalog names `too_fragmented`, and none
-/// says a document in more runs than an image answers is refused.
+/// says a document in more ispans than an image answers is refused.
 #[test]
 fn the_catalog_spells_an_edit_with_no_landing_and_an_image_with_its_page() {
     let catalog = Catalog::load(EMBEDDED).expect("embedded tools.json must validate");
@@ -808,9 +808,9 @@ fn the_catalog_spells_an_edit_with_no_landing_and_an_image_with_its_page() {
     let whole = reference(&catalog, "edit");
     assert!(whole.contains("in the values form refused malformed by the board") && whole.contains("in the placed form refused by the adapter before any frame"), "the reference says by whom: {whole}");
     let change = &edit["properties"]["changes"]["items"];
-    assert_eq!(members(change), BTreeSet::from(["at", "width", "values", "runs"].map(String::from)), "a change's four members");
-    assert_eq!((&change["required"], &change["oneOf"], &change["additionalProperties"]), (&json!(["at", "width"]), &json!([{"required": ["values"]}, {"required": ["runs"]}]), &json!(false)), "exactly one of the two forms' members");
-    assert_eq!(change["properties"]["runs"]["items"], entry("reinstate")["inputSchema"]["properties"]["runs"]["items"], "a placed run is spelled as reinstate spells one");
+    assert_eq!(members(change), BTreeSet::from(["at", "width", "values", "ispans"].map(String::from)), "a change's four members");
+    assert_eq!((&change["required"], &change["oneOf"], &change["additionalProperties"]), (&json!(["at", "width"]), &json!([{"required": ["values"]}, {"required": ["ispans"]}]), &json!(false)), "exactly one of the two forms' members");
+    assert_eq!(change["properties"]["ispans"]["items"], entry("reinstate")["inputSchema"]["properties"]["ispans"]["items"], "a placed ispan is spelled as reinstate spells one");
     let changes = edit["properties"]["changes"]["description"].as_str().expect("the changes' description");
     assert!(changes.contains("empty_result") && !changes.contains("base"), "{changes}");
     let head = edit["properties"]["head"]["description"].as_str().expect("the head's description");
@@ -820,13 +820,13 @@ fn the_catalog_spells_an_edit_with_no_landing_and_an_image_with_its_page() {
     assert_eq!(members(&image["properties"]["cur"]), BTreeSet::from(["at", "surface", "arranged_at"].map(String::from)), "the go-on, whole");
     assert_eq!((&image["properties"]["cur"]["required"], &image["properties"]["cur"]["additionalProperties"]), (&json!(["at", "surface"]), &json!(false)));
     let said = card(&catalog, "image");
-    for token in ["image_page", "ispans", "next: {at, surface, arranged_at}", "cur: next", "page_moved", "bad_region", "4096 runs"] {
+    for token in ["image_page", "ispans", "next: {at, surface, arranged_at}", "cur: next", "page_moved", "bad_region", "4096 ispans"] {
         assert!(said.contains(token), "image's card says `{token}`: {said}");
     }
     let texts = catalog.tools.iter().filter_map(|t| t["description"].as_str()).chain(catalog.help.iter().map(|(_, text)| text.as_str()));
     for text in texts {
         assert!(!text.contains("too_fragmented"), "no refusal of that name is answered: {text}");
-        assert!(!text.contains("more runs than the board images"), "a long document's image is read in pages: {text}");
+        assert!(!text.contains("more ispans than the board images"), "a long document's image is read in pages: {text}");
     }
 }
 
@@ -888,7 +888,7 @@ fn each_short_card_says_what_an_agent_needs_first() {
     let pairs = format!("at most {MAX_WIRE_LIST} pairs");
     let said: [(&str, &[&str]); 24] = [
         ("merge_compose", &["MERGING", "alternative", "draft", "fork", "into", "\"landed\"", "\"reopened\"", "\"merged\"", "EDITING", "merge_land", "base_unknown", "held_lines", "isError"]),
-        ("merge_land", &["resolutions", "\"run.part\"", "\"landed\"", "\"restated\"", "supersede_refused", "head_moved", "window_parts_owed", "no_merge", "isError", "not undone"]),
+        ("merge_land", &["resolutions", "\"ispan.part\"", "\"landed\"", "\"restated\"", "supersede_refused", "head_moved", "window_parts_owed", "no_merge", "isError", "not undone"]),
         (
             "merge_undo",
             &[
@@ -1005,7 +1005,7 @@ fn each_short_card_says_what_an_agent_needs_first() {
         ("changes_since", &["next", "log_position", "history_reclaimed"]),
         ("make_link", &["from_", "addrs", "spans", "empty_type_resolution"]),
         ("create_well_known_document", &["slot", "already", "mint_home_first", "committed: false"]),
-        ("edit", &["ONE commit", "ascending and apart", "ONE FORM A CALL", "runs", "ack_addr", "set_arrangement", "arrangement_moved", "site.index", "published_target", "held_lines", "merge_compose"]),
+        ("edit", &["ONE commit", "ascending and apart", "ONE FORM A CALL", "ispans", "ack_addr", "set_arrangement", "arrangement_moved", "site.index", "published_target", "held_lines", "merge_compose"]),
         ("line_numbers", &["masked", "range_not_present"]),
         ("doc_metadata", &["base", "withheld", "arranged_at"]),
         ("fetch", &[&mib, "not_a_cell"]),
@@ -1214,8 +1214,8 @@ fn alias(declarations: &str, name: &str) -> Vec<String> {
 /// (the shell refuses no standing; a draft begun before version 1 is told
 /// `superseded_first`), while the confirm's reference names the library's
 /// `base_superseded {first}` arm; the
-/// selection's runs, the switches, a destination and an answer are schema'd
-/// as the shell's `Run`, `Switches`, `Destination` and `OriginAnswer` spell
+/// selection's ispans, the switches, a destination and an answer are schema'd
+/// as the shell's `Ispan`, `Switches`, `Destination` and `OriginAnswer` spell
 /// them (SP-24). A shape the shell changes in one place alone would tell
 /// every agent of an answer the shell no longer gives, or ask an argument it
 /// no longer takes.
@@ -1308,7 +1308,7 @@ fn the_publication_references_state_the_shells_shapes() {
         "REJECTIONS ARE DATA names each merge tool's draft the gate asks, and the act: {rejections}"
     );
     let selection = &entry("publication_open")["inputSchema"]["properties"]["selection"]["items"];
-    assert_eq!(schema_fields(selection), fields("Run"), "the selection's runs are the shell's Run");
+    assert_eq!(schema_fields(selection), fields("Ispan"), "the selection's ispans are the shell's Ispan");
     let answers: BTreeSet<String> = alias("OriginAnswer").iter().map(|arm| arm.trim_matches('\'').to_string()).collect();
     let destination = alias("Destination");
     let literals: BTreeSet<&str> = destination.iter().filter_map(|arm| arm.strip_prefix('\'').and_then(|arm| arm.strip_suffix('\''))).collect();
@@ -1618,7 +1618,7 @@ fn the_catalog_tells_an_agent_the_edits_figures_as_the_code_holds_them() {
         "\"-<TAB>(N bytes removed here)\"".to_string(),
         "\", at the text's end\"".to_string(),
         "\"--\" parts rows whose lines do not touch".to_string(),
-        format!("a run of more than {ROWS_MAX_RUN} + rows shows its first {ROWS_RUN_HEAD}, \"+…<TAB>(N more lines)\", its last {ROWS_RUN_TAIL}"),
+        format!("an ispan of more than {ROWS_MAX_RUN} + rows shows its first {ROWS_RUN_HEAD}, \"+…<TAB>(N more lines)\", its last {ROWS_RUN_TAIL}"),
         format!("a line past {ROWS_MAX_LINE_CHARS} characters ends \"…[+N chars]\""),
         "{hex:…}".to_string(),
         "a value that is no text as {…}".to_string(),
@@ -1633,7 +1633,7 @@ fn the_catalog_tells_an_agent_the_edits_figures_as_the_code_holds_them() {
     let frame = entry("edit");
     assert_eq!(frame["inputSchema"]["required"], json!(["doc", "changes", "as_of"]));
     assert_eq!(frame["inputSchema"]["properties"]["changes"]["maxItems"], json!(MAX_WIRE_LIST), "one wire list of changes");
-    assert_eq!(frame["inputSchema"]["properties"]["changes"]["items"]["required"], json!(["at", "width"]), "and one of `values` and `runs`, the catalog's edit cell holds");
+    assert_eq!(frame["inputSchema"]["properties"]["changes"]["items"]["required"], json!(["at", "width"]), "and one of `values` and `ispans`, the catalog's edit cell holds");
     let listed = frame["inputSchema"]["properties"]["changes"]["description"].as_str().expect("the changes' description");
     assert!(listed.contains(&format!("at most {MAX_WIRE_LIST} entries")) && listed.contains(&format!("at most {MAX_NEW_BYTES} values")), "the schema names the frame's two caps: {listed}");
     let whole = reference(&catalog, "edit");
@@ -1675,7 +1675,7 @@ fn the_catalog_tells_an_agent_the_edits_figures_as_the_code_holds_them() {
         "\">N<TAB>line\": a line MOVED here, its identity kept".to_string(),
         "\"<<TAB>(lines A–B moved to C–D)\"".to_string(),
         "\"<<TAB>(line A moved to C)\"".to_string(),
-        format!("a run of more than {ROWS_MAX_RUN} +, - or > rows shows its first {ROWS_RUN_HEAD}, a row of its own sign such as \"-…<TAB>(N more lines)\", its last {ROWS_RUN_TAIL}"),
+        format!("an ispan of more than {ROWS_MAX_RUN} +, - or > rows shows its first {ROWS_RUN_HEAD}, a row of its own sign such as \"-…<TAB>(N more lines)\", its last {ROWS_RUN_TAIL}"),
         "\"\\ no line break at the end\" follows a last line that has none".to_string(),
         format!("The rows stop after the last whole hunk that fits {ROWS_MAX_BYTES} bytes, next_hunk then naming the hunk to ask next"),
         "\"(N more changed lines not shown)\"".to_string(),
@@ -2022,9 +2022,9 @@ fn the_held_reference_names_why_a_line_stands_off_disk() {
 
 /// The held references name the hand-over and a burst kept in memory alone.
 ///
-/// The `held` reference's causes name the shell's own refused run,
+/// The `held` reference's causes name the shell's own refused ispan,
 /// `answers_lost`, as skep-shell spells it — why the shell stopped resending
-/// and the members of its refusal — a refused run under a code the shell
+/// and the members of its refusal — a refused ispan under a code the shell
 /// holds no row for, and `head_unreadable`, the write the shell cannot sign
 /// while the board's head record will not read, kept on disk and skipped at
 /// each probe (skep #725, #727), and `session_died` met at the burst's dial
@@ -2089,7 +2089,7 @@ fn the_held_references_name_the_shells_hand_over_and_a_burst_kept_in_memory_alon
         "the resolve reference says a drop of a line that may have landed reads first, may keep it, and names the refusal: {resolve}"
     );
     assert!(
-        resolve.contains("A drop that takes lines which may already be on the board — sent true, with no read of the drop's own ruling that out: a refused run's or a moved document's line, or a line behind the one its read found unlanded — answers their ordinals in may_have_landed: they are dropped all the same, and their words may stand, so read the document before writing them again."),
+        resolve.contains("A drop that takes lines which may already be on the board — sent true, with no read of the drop's own ruling that out: a refused ispan's or a moved document's line, or a line behind the one its read found unlanded — answers their ordinals in may_have_landed: they are dropped all the same, and their words may stand, so read the document before writing them again."),
         "the resolve reference says which lines a drop names as perhaps landed: {resolve}"
     );
     // The answer's members, as skep-shell declares the row's result.

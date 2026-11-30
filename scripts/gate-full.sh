@@ -51,7 +51,7 @@ RUSTDOCFLAGS="-D rustdoc::broken_intra_doc_links -D rustdoc::private_intra_doc_l
     cargo doc -p skep-arrangement --lib --no-deps --document-private-items || exit $?
 
 # …and its doctests, which no nextest run reaches: the `compile_fail` pairs
-# on `Run` and `M5Rec` pin the seals a foreign crate meets, and a doctest the
+# on `Ispan` and `M5Rec` pin the seals a foreign crate meets, and a doctest the
 # gate never runs pins nothing.
 cargo test -p skep-arrangement --doc || exit $?
 
@@ -97,6 +97,15 @@ RUSTDOCFLAGS="-D rustdoc::broken_intra_doc_links -D rustdoc::private_intra_doc_l
 # stop — `stage_write` stages it as given, and `write` writes it, or reaches
 # its `.expect` when it has no document.
 cargo nextest run -p skep-content --release --profile full || exit $?
+
+# skep-links' library without `test-hooks` — every test build turns it on
+# (the crate's self dev-dependency), so this is the build that shows the
+# link store compiles without its test seam: the reads that lend a suite the
+# slice's own parts, and the door that takes a slice apart to be weighed. A
+# library function that reached one would pass every test and fail here. No
+# shipped doc names a seam item — each is `#[doc(hidden)]` — so the crate
+# takes no doc build without the feature.
+cargo check -p skep-links --lib || exit $?
 
 # skep-blobs' library without `test-hooks` — every test build turns it on
 # (the crate's self dev-dependency, and skepd's), so this is the build that

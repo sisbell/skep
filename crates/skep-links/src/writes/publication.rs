@@ -23,21 +23,21 @@
 //! retraction; and THE RE-WINDOW OF EVERY NAMED DRAFT, each at
 //! its own kept places (§5.7 (viii), the Nelson way): the rendering draft at
 //! the request's `places`, then each draft `also` names at its
-//! [`AlsoPlaces`] entry, in `also`'s order — for each run a list carries a
-//! kept place for, the check that that draft still arranges the run's
-//! identity at that place and its replacement there by the fresh run it
-//! became, every place of a draft checked on one walk of its run-list and
+//! [`AlsoPlaces`] entry, in `also`'s order — for each ispan a list carries a
+//! kept place for, the check that that draft still arranges the ispan's
+//! identity at that place and its replacement there by the fresh ispan it
+//! became, every place of a draft checked on one walk of its ispan-list and
 //! staged as one record ([`stage_substitute`], M5's) — a named draft's
-//! run's pieces read off the
-//! pairing, whichever draft is re-windowed; a stray run's — one of published
+//! ispan's pieces read off the
+//! pairing, whichever draft is re-windowed; a stray ispan's — one of published
 //! identity, the document's own or another document's, re-composed by
 //! reference to a record's `to` — off the correspondence records the caller
-//! may read whose `to` covers the run, wherever homed (the child module
+//! may read whose `to` covers the ispan, wherever homed (the child module
 //! `stray`); a named draft no list carries a place for is left as it stands,
 //! its words published through the records it holds and healed by the stray
 //! path at its own next shot — and
 //! [`LinkWriter::publication`] the public op: one `transact_attested` over
-//! the union of the shot's keys, each named draft's link key where a run of
+//! the union of the shot's keys, each named draft's link key where an ispan of
 //! its identity is re-inserted, each re-windowed draft's content key where
 //! its list carries a place, every home's link key where a deposit lands or
 //! an original is ended,
@@ -50,13 +50,13 @@
 //!
 //! Beside the composite sits its price, [`price_publication_reads`]: the
 //! reads the composite makes under the lock — the plan's per home and
-//! entry, the twin fence's per re-inserted run, the existence walk's lookup
-//! per run placed by reference — the re-window's run-list steps per
+//! entry, the twin fence's per re-inserted ispan, the existence walk's lookup
+//! per ispan placed by reference — the re-window's ispan-list steps per
 //! document it re-windows, a bound on what the commit reads at its places,
 //! and, beside the reads, the bytes
 //! it would stage, priced from the child module `sizes` — the worst-case
 //! bytes per entry kind as the kernel prices them, the table a panel prices
-//! a request's records from before the act, over the pieces each run is cut
+//! a request's records from before the act, over the pieces each ispan is cut
 //! into, which both terms read, and over the UNITS its re-insert comes to,
 //! M5's own count of them, which the price carries as a figure of its own —
 //! which a transport asks of a snapshot ahead
@@ -71,7 +71,7 @@ use skep_address::{document_of, validate, Address, Nat, SpanSet, Tumbler};
 use skep_arrangement::{
     head_lock_key, shot_admission, stage_publish, stage_seat_link, stage_substitute, trunk_head,
     trunk_of, Caller, HasM5, Pairing, PublishWorld, ReinsertWorld, ReinstateError,
-    Replacement, Run, Shot, ShotRun, SubstituteError, Substitution, VPos, MAX_REINSERTED_UNITS,
+    Replacement, Ispan, Shot, ShotIspan, SubstituteError, Substitution, VPos, MAX_REINSERTED_UNITS,
     MAX_REINSERTED_VALUES,
 };
 use skep_kernel::{LockKey, Seq, Staging, TxnError, MAX_TXN_BYTES};
@@ -86,7 +86,7 @@ use super::{
 use crate::budget::{MAX_PUBLICATION_READS, MAX_SLOT_SPANS};
 use crate::endset::{enc, Endset, Link};
 use crate::error::{PlanFault, PublicationError};
-use crate::state::{LinkRec, View, FROM, TYPE};
+use crate::state::{EndView, LinkRec, View, FROM, TYPE};
 use crate::LinkWorld;
 
 // The deposit plan: the request members a publication carries beside its
@@ -96,14 +96,14 @@ mod plan;
 // The worst-case table: the staged bytes per entry kind as the kernel
 // prices them, and the price of a request's staged bytes from it.
 mod sizes;
-// The stray places: the record read that turns a run of published identity,
+// The stray places: the record read that turns an ispan of published identity,
 // re-composed by reference to a record's `to`, back into the draft words
 // the re-window checks and replaces — over every record the caller may
 // read, wherever homed.
 mod stray;
 
 pub use plan::{
-    base_runs, canonical_member_spans, edition_type, member_end, member_image, names_read_with,
+    base_ispans, canonical_member_spans, edition_type, member_end, member_image, names_read_with,
     plan_deposits, read_with_in, read_with_type, request_image, resolve_end,
     supersession_claim_in, DepositPlan, EndArg, LinkEntry, MemberEnd, MemberSpan, NamedAddress,
     OriginalEntry, PlannedClaim, PlannedDeposit, PlannedEnd, PlannedHome, PlannedOriginal,
@@ -112,7 +112,7 @@ pub use plan::{
 pub use sizes::{
     price_staged_bytes, stored_span_bytes, stored_tumbler_bytes, CLAIM_BYTES, COPY_BYTES,
     COPY_FIXED_BYTES, CORRESPONDENCE_RECORD_BYTES, EDITION_CLAIM_BYTES, EDITION_MINT_BYTES,
-    KEPT_PLACE_BYTES, PLACED_RUN_BYTES, READ_WITH_BYTES, REINSERTED_UNIT_BYTES,
+    KEPT_PLACE_BYTES, PLACED_ISPAN_BYTES, READ_WITH_BYTES, REINSERTED_UNIT_BYTES,
     REQUEST_BODY_BYTES, RETRACTION_BYTES, REWINDOWED_DRAFT_BYTES, SHOT_BYTES, STRETCH_BYTES,
 };
 
@@ -121,25 +121,25 @@ pub use sizes::{
 /// at its own kept places).
 ///
 /// `draft` is a draft the request's `also` names, as the request spells it;
-/// `places` is parallel to the shot's `runs` by index, as the request's
-/// `places` is for the rendering draft — each entry the V-position the run
+/// `places` is parallel to the shot's `ispans` by index, as the request's
+/// `places` is for the rendering draft — each entry the V-position the ispan
 /// held IN THIS DRAFT when the client composed the request, read off this
-/// draft's image, or `None` for a run this draft is not re-windowed at. A
-/// place stands beside a run of this draft's own identity (its pieces the
-/// pairing's) or beside a stray run of published identity (its pieces the
+/// draft's image, or `None` for an ispan this draft is not re-windowed at. A
+/// place stands beside an ispan of this draft's own identity (its pieces the
+/// pairing's) or beside a stray ispan of published identity (its pieces the
 /// records' the caller may read, wherever homed); the wire's codec refuses
-/// one beside a run of the rendering draft's or another `also` draft's
+/// one beside an ispan of the rendering draft's or another `also` draft's
 /// identity, which that draft alone may be re-windowed at. The commit
 /// re-windows this draft at these places after the rendering draft, in
 /// `also`'s order, each place checked by identity against this draft
 /// (`KeptPlaceMoved` naming it). Outside the signed preimage as `places`
-/// is. A list shorter than `runs` is read as padded with `None`; an entry
-/// past the runs is nothing's and is ignored.
+/// is. A list shorter than `ispans` is read as padded with `None`; an entry
+/// past the ispans is nothing's and is ignored.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AlsoPlaces {
     /// The draft `also` names whose kept places these are.
     pub draft: Address,
-    /// Its kept places, parallel to the shot's `runs` by index.
+    /// Its kept places, parallel to the shot's `ispans` by index.
     pub places: Vec<Option<VPos>>,
 }
 
@@ -221,7 +221,7 @@ fn rewindows<'a>(
 /// on ([`ReadPrice::over_budget`]), carried whole so the refusal can name
 /// each term: the caller's link-holding home count, the entries that read
 /// per home, the re-window's steps, the twin fence's stabs, the existence
-/// walk's lookups of the runs placed by reference, and the staged
+/// walk's lookups of the ispans placed by reference, and the staged
 /// bytes against the transaction budget. The units are no term of that
 /// refusal: a shot past their budget is the store's own to refuse, and the
 /// figure rides here so a caller pricing a request ahead of the act reads
@@ -249,35 +249,35 @@ pub struct ReadPrice {
     /// one document one term. A document's term is an upper bound on what
     /// the commit reads of it, whatever it holds: the check of every place
     /// on one cursor, which descends to each place that stands apart and
-    /// reads no run between two, and the two folds of the one record that
+    /// reads no ispan between two, and the two folds of the one record that
     /// puts every piece in — or, where a place has moved and the commit
     /// refuses, the check alone, a descent a place — bounded off the places
     /// as the request states them, their pieces and the height of the
-    /// document's run-list's tree
+    /// document's ispan-list's tree
     /// ([`M5State::substitution_steps`](skep_arrangement::M5State::substitution_steps)),
-    /// charging no step for a run no place reaches. So the places are
-    /// priced at the places, few or many, whatever the draft holds; a run
+    /// charging no step for an ispan no place reaches. So the places are
+    /// priced at the places, few or many, whatever the draft holds; an ispan
     /// no list places adds no piece, and `0` is a shot that re-windows
     /// nothing. The document's own figure — its tree's height — is read
     /// only where the class the price is taken at admits it: a re-windowed
     /// draft the caller may not read adds its pieces and nothing else,
     /// whatever it holds.
     pub rewindow: usize,
-    /// The twin fence's stabs: one per re-inserted run, of whichever named
-    /// draft — each run one stab of its own draft's records
-    /// ([`Shot::reinserted_runs_by_draft`], its groups summed), whether or
+    /// The twin fence's stabs: one per re-inserted ispan, of whichever named
+    /// draft — each ispan one stab of its own draft's records
+    /// ([`Shot::reinserted_ispans_by_draft`], its groups summed), whether or
     /// not any list places it.
     pub fence: usize,
-    /// The runs placed by reference: every run the shot does not re-insert,
+    /// The ispans placed by reference: every ispan the shot does not re-insert,
     /// its origin no named draft's — a window onto another document's
     /// words, the document's own carried or re-composed — which the shot
-    /// places as it is. The shot checks that every address such a run
-    /// names holds a value, one `pieces` lookup of M4 for each run of those
-    /// runs' union ([`stage_publish`]'s existence walk), and the union
-    /// holds no more runs than went into it: so this figure is at or above
-    /// the lookups, and equal to them where no two of the runs touch.
+    /// places as it is. The shot checks that every address such an ispan
+    /// names holds a value, one `pieces` lookup of M4 for each ispan of those
+    /// ispans' union ([`stage_publish`]'s existence walk), and the union
+    /// holds no more ispans than went into it: so this figure is at or above
+    /// the lookups, and equal to them where no two of the ispans touch.
     /// Request arithmetic, reading no world: with [`ReadPrice::fence`] it
-    /// counts every run of the shot once. THE RESIDUE it does not price is
+    /// counts every ispan of the shot once. THE RESIDUE it does not price is
     /// the walk under each lookup, a step a stored piece of the windowed
     /// words — a piece a position over atoms, or over text typed a byte at
     /// a time — which only M4 could count, by the walk itself.
@@ -288,7 +288,7 @@ pub struct ReadPrice {
     pub staged_bytes: u64,
     /// The units the shot's re-insert comes to, as M5 counts them
     /// ([`Shot::reinserted_units`]) over the snapshot priced: the atoms and
-    /// the maximal runs of single-byte values of the draft-native runs'
+    /// the maximal runs of single-byte values of the draft-native ispans'
     /// unminted portions, two staged records each — what the store holds to
     /// [`ReadPrice::UNIT_BUDGET`] and refuses past it, where the reads and
     /// the bytes are refused ahead of the lock. `0` for a shot naming no
@@ -370,25 +370,25 @@ impl ReadPrice {
 /// question of the class per home, the seat read off M3's principal table);
 /// a caller that is no principal — `Caller::System`, which no request path
 /// carries — has no seat and so no homes. The entries,
-/// the fence's stabs and the by-reference runs are request arithmetic, the
+/// the fence's stabs and the by-reference ispans are request arithmetic, the
 /// stabs counted off the one grouping the fence walks
-/// ([`Shot::reinserted_runs_by_draft`]) and the by-reference runs every
-/// other run of the shot. The
+/// ([`Shot::reinserted_ispans_by_draft`]) and the by-reference ispans every
+/// other ispan of the shot. The
 /// re-window is priced per document the commit re-windows, in two reads:
-/// THE PIECES each placed run is cut into — the pairing's bound for a
-/// draft-native run, one stab of every home's records for a stray, the
+/// THE PIECES each placed ispan is cut into — the pairing's bound for a
+/// draft-native ispan, one stab of every home's records for a stray, the
 /// records `readable` admits the home of — read
 /// once beside the staged bytes, which [`price_staged_bytes`] prices off
 /// the same pieces from the table; and THE DOCUMENT's one figure, the
-/// height of its run-list's tree, one map lookup off M5 reading no run,
+/// height of its ispan-list's tree, one map lookup off M5 reading no ispan,
 /// made of the documents `readable` admits and of no other. The term is a
 /// bound on what the commit reads at the places, off the places as the
-/// request states them, which the height bounds and the document's run
-/// count does not enter (`rewindow_steps`). No run-list
+/// request states them, which the height bounds and the document's ispan
+/// count does not enter (`rewindow_steps`). No ispan-list
 /// is walked for the price. THE UNITS are M5's own count of the shot's
 /// re-insert over `world`'s stored content ([`Shot::reinserted_units`]):
 /// the positions asked first, by arithmetic, and past their budget nothing
-/// read; then one walk of the stored pieces of the draft-native runs'
+/// read; then one walk of the stored pieces of the draft-native ispans'
 /// unminted portions, at most [`ReadPrice::POSITION_BUDGET`] pieces, which
 /// answers the units figure and the bytes the re-insert is priced at —
 /// each unit at its own bytes — so the figure answered and the bytes
@@ -464,19 +464,19 @@ pub fn price_publication_reads<W: LinkWorld + HasM5 + ReinsertWorld>(
         }),
         Caller::System => 0,
     };
-    // How many lists place each run, counted once for the pieces and the
+    // How many lists place each ispan, counted once for the pieces and the
     // bytes.
-    let placed = sizes::placed_in(shot.runs.len(), places, also_places, &mut |_| {});
-    let pieces = sizes::run_pieces(world, readable, shot, |index| placed[index] > 0);
+    let placed = sizes::placed_in(shot.ispans.len(), places, also_places, &mut |_| {});
+    let pieces = sizes::ispan_pieces(world, readable, shot, |index| placed[index] > 0);
     let by_draft = also_places_by_draft(also_places);
     let rewindows = rewindows(shot, places, &by_draft);
     // The re-insert, counted once and at the caller's class: its units are
     // the figure, and they and their bytes what the staged bytes price it
     // at — nothing, where the class does not admit a named draft.
     let units = sizes::reinsert_tally(world, readable, shot, steps);
-    // The runs the shot re-inserts, each a fence stab; every other run is
+    // The ispans the shot re-inserts, each a fence stab; every other ispan is
     // placed by reference, and looked up by the existence walk.
-    let fence = shot.reinserted_runs_by_draft().iter().map(|(_, runs)| runs.len()).fold(0usize, usize::saturating_add);
+    let fence = shot.reinserted_ispans_by_draft().iter().map(|(_, ispans)| ispans.len()).fold(0usize, usize::saturating_add);
     ReadPrice {
         homes,
         entries: deposits
@@ -490,7 +490,7 @@ pub fn price_publication_reads<W: LinkWorld + HasM5 + ReinsertWorld>(
             .map(|rewindow| rewindow_steps(world, readable, shot, rewindow, &pieces))
             .fold(0usize, usize::saturating_add),
         fence,
-        by_reference: shot.runs.len().saturating_sub(fence),
+        by_reference: shot.ispans.len().saturating_sub(fence),
         staged_bytes: sizes::staged_bytes(world, readable, target, shot, deposits, &pieces, &placed, &rewindows, units),
         units: units.units,
     }
@@ -503,18 +503,18 @@ pub fn price_publication_reads<W: LinkWorld + HasM5 + ReinsertWorld>(
 /// The bound is M5's
 /// ([`M5State::substitution_steps`](skep_arrangement::M5State::substitution_steps)),
 /// asked of the places as the commit will hand them to its substitution:
-/// every run a list of the document carries a place at, list by list and
-/// in `runs`' order, each as the position its place opens at, the run's
-/// own width — the positions the place holds, its pieces tiling the run —
-/// and its pieces ([`sizes::RunPieces::pieces`]). It holds the check, which
+/// every ispan a list of the document carries a place at, list by list and
+/// in `ispans`' order, each as the position its place opens at, the ispan's
+/// own width — the positions the place holds, its pieces tiling the ispan —
+/// and its pieces ([`sizes::IspanPieces::pieces`]). It holds the check, which
 /// descends to each place that stands apart from the one before it and
-/// reads no run between two, and the record's two folds, which splice the
+/// reads no ispan between two, and the record's two folds, which splice the
 /// list at the places' cuts alone; and the check of a commit that refuses,
-/// a place having moved, which no fold follows. It charges no step for a
-/// run no place reaches, and grows with what the document holds only by
-/// the height of its run-list's tree. The commit takes at most this,
+/// a place having moved, which no fold follows. It charges no step for an
+/// ispan no place reaches, and grows with what the document holds only by
+/// the height of its ispan-list's tree. The commit takes at most this,
 /// whatever the document holds and wherever its places fall: the term is
-/// the bound alone, the many places of a publication placed run for run
+/// the bound alone, the many places of a publication placed ispan for ispan
 /// among them, and no walk of the document is set against it.
 ///
 /// **The class**, for the one figure of the document. How tall a draft's
@@ -523,8 +523,8 @@ pub fn price_publication_reads<W: LinkWorld + HasM5 + ReinsertWorld>(
 /// and of no other document: a draft `readable` does not admit is not
 /// looked up, whatever it holds, and its term is its pieces alone, while
 /// one it admits — re-windowed beside it by the same shot — takes its own.
-/// The pieces stay either way: a draft-native run's are request arithmetic,
-/// and a stray's are counted at this class already (`sizes::run_pieces`).
+/// The pieces stay either way: a draft-native ispan's are request arithmetic,
+/// and a stray's are counted at this class already (`sizes::ispan_pieces`).
 /// The pieces bound what such a request's commit reads of the draft, which
 /// is nothing: a principal's class admits every draft it owns, so a shot
 /// naming one its class does not admit is refused at the shot's admission,
@@ -535,26 +535,26 @@ fn rewindow_steps<W: HasM5>(
     readable: &Visibility<'_, W>,
     shot: &Shot,
     rewindow: &Rewindow<'_>,
-    pieces: &[sizes::RunPieces],
+    pieces: &[sizes::IspanPieces],
 ) -> usize {
     let (draft, lists) = rewindow;
     let held = |index: usize| usize::try_from(pieces[index].pieces()).unwrap_or(usize::MAX);
-    let placed = || lists.iter().flat_map(|list| placed_runs(shot, list));
+    let placed = || lists.iter().flat_map(|list| placed_ispans(shot, list));
     if !readable(world, draft) {
         return placed().map(|(index, _, _)| held(index)).fold(0usize, usize::saturating_add);
     }
-    world.m5().substitution_steps(draft, placed().map(|(index, place, entry)| (&place.ordinal, entry.run.width(), held(index))))
+    world.m5().substitution_steps(draft, placed().map(|(index, place, entry)| (&place.ordinal, entry.ispan.width(), held(index))))
 }
 
-/// Returns the runs `list` carries a place at, each with its index and its
-/// place, in `runs`' order — an entry past the runs being nothing's, as the
+/// Returns the ispans `list` carries a place at, each with its index and its
+/// place, in `ispans`' order — an entry past the ispans being nothing's, as the
 /// re-window reads it.
-fn placed_runs<'a>(
+fn placed_ispans<'a>(
     shot: &'a Shot,
     list: &'a [Option<VPos>],
-) -> impl Iterator<Item = (usize, &'a VPos, &'a ShotRun)> + 'a {
+) -> impl Iterator<Item = (usize, &'a VPos, &'a ShotIspan)> + 'a {
     list.iter()
-        .zip(&shot.runs)
+        .zip(&shot.ispans)
         .enumerate()
         .filter_map(|(index, (place, entry))| place.as_ref().map(|place| (index, place, entry)))
 }
@@ -620,24 +620,24 @@ impl From<EmitCoreError> for PublicationError {
 ///    registration and ω, each named draft's registration and ω in the
 ///    request's order (the unowned-draft edge, per home: a draft the caller
 ///    does not own, `draft` or one `also` names, is refused `NotOwner`
-///    carrying it here, ahead of every readability question), the runs, the
+///    carrying it here, ahead of every readability question), the ispans, the
 ///    source gate. Refused as `Publish`.
 /// 3. THE TWIN FENCE, reading nothing but `stg.working()` and staging
 ///    nothing: PER NAMED DRAFT — the rendering draft first, then each `also`
-///    draft, in the request's order, each once — for each draft-native run
-///    of that draft's identity (`Shot::reinserted_runs_by_draft`, every
-///    draft's runs grouped in one pass over the request), the
+///    draft, in the request's order, each once — for each draft-native ispan
+///    of that draft's identity (`Shot::reinserted_ispans_by_draft`, every
+///    draft's ispans grouped in one pass over the request), the
 ///    correspondence records homed in THAT draft whose `from` overlaps
-///    the run's I-span — one home's stab of the FROM slot
+///    the ispan's I-span — one home's stab of the FROM slot
 ///    ([`match_links_in`], `O(log n)` per probe plus the home's hits and
 ///    nothing of any other home's), each hit kept by the stored type slot's
 ///    exact test ([`is_correspondence_class`]: a link typed the parent
 ///    `counterpart` is an ordinary link and no record), on the active view.
 ///    Any hit refuses `AlreadyPublished`, its `site` the member the record's
-///    `to` was minted into — so a sub-run of published words, split from its
-///    run by an edit on a stale device, is no way past, at every principal
+///    `to` was minted into — so a sub-ispan of published words, split from its
+///    ispan by an edit on a stale device, is no way past, at every principal
 ///    and from whichever draft of the family. It costs the request's
-///    overlaps, one stab per run, never any draft's history. A shot naming
+///    overlaps, one stab per ispan, never any draft's history. A shot naming
 ///    no draft at all reads nothing here and mints no record.
 /// 4. THE CLAIM's PRECONDITION, then THE DEPOSIT PLAN, both over
 ///    `stg.base()`. The edition claim is a first version's alone, written
@@ -670,7 +670,7 @@ impl From<EmitCoreError> for PublicationError {
 ///    member below (the survey's C14).
 /// 6. THE RECORDS: for each MINTED piece of the pairing, in minting order,
 ///    one record homed in the named draft whose identity the piece was —
-///    the pairing's `home`, the rendering draft for its runs and an `also`
+///    the pairing's `home`, the rendering draft for its ispans and an `also`
 ///    draft for its own (A-328: the client writes none) — through
 ///    [`stage_correspondence`] — `from` the piece's draft-native span, `to`
 ///    the fresh span it became, both the permanent I-spans they are, of one
@@ -724,27 +724,27 @@ impl From<EmitCoreError> for PublicationError {
 ///    `also_places` entry, in `also`'s order — each document once: two
 ///    lists naming one document, which no request the wire admits does,
 ///    re-window it at the places of both, the later list's entries behind
-///    the earlier's. Within one draft, for each `runs` entry
+///    the earlier's. Within one draft, for each `ispans` entry
 ///    that carries a kept place in that draft's list — the V-position the
-///    run held in THAT draft when the client composed the request, outside
+///    ispan held in THAT draft when the client composed the request, outside
 ///    the signed preimage as `draft` is — the check that
-///    the draft still arranges that run's draft words at that place, every
-///    place checked under one cursor over the draft's run-list, a descent
+///    the draft still arranges that ispan's draft words at that place, every
+///    place checked under one cursor over the draft's ispan-list, a descent
 ///    a place, and the earliest
-///    failing entry in `runs`' order answering, then
+///    failing entry in `ispans`' order answering, then
 ///    their replacement there by the published identity, all of the draft's
-///    places in one record, a run a piece: a
+///    places in one record, an ispan a piece: a
 ///    named draft's entry's pieces are the pairing's for that entry
-///    (`piece.index == index`), the fresh runs it became — THE SAME PIECES
+///    (`piece.index == index`), the fresh ispans it became — THE SAME PIECES
 ///    whichever named draft is re-windowed at the entry, the rendering draft
 ///    arranging an `also` draft's identity by identity and the `also` draft
-///    natively; a STRAY entry's — a run of published identity no pairing
+///    natively; a STRAY entry's — an ispan of published identity no pairing
 ///    holds, the document's own or another document's, re-composed by
 ///    reference to a correspondence record's `to` — are the records' (the
 ///    child module `stray`): every correspondence record the caller may read
-///    whose `to` covers the run, wherever homed — the rendering draft's, an
+///    whose `to` covers the ispan, wherever homed — the rendering draft's, an
 ///    `also` draft's, a granted draft's — the draft words each names as its
-///    `from`; a stray run no record the caller may read covers whole refuses
+///    `from`; a stray ispan no record the caller may read covers whole refuses
 ///    `StrayPlaceUnrecorded` with the entry and the draft. A named draft no
 ///    list carries a place for is left as it stands: "each shows the words
 ///    it contributed as a COUNTERPART from then on, through the record the
@@ -759,28 +759,28 @@ impl From<EmitCoreError> for PublicationError {
 ///    re-windowed at `places` as ever, stands behind the member as an
 ///    `also` draft does.
 ///
-/// `places` is parallel to `shot.runs` by index, each entry the run's place
+/// `places` is parallel to `shot.ispans` by index, each entry the ispan's place
 /// in the rendering draft or `None`; each `also_places` entry's list is
 /// parallel the same way, the place in THAT draft; a shorter list is read
-/// as padded with `None`, and an entry past the runs is nothing's and is
-/// ignored. A place in the rendering draft's list belongs to a run of ANY
+/// as padded with `None`, and an entry past the ispans is nothing's and is
+/// ignored. A place in the rendering draft's list belongs to an ispan of ANY
 /// named draft's identity — its own, or an `also` draft's, which the
-/// rendering draft arranges by identity — or to a run of any published
+/// rendering draft arranges by identity — or to an ispan of any published
 /// document's — the document's own trunk, or another document whose words
-/// the draft holds by transclusion; a place in an `also` draft's list to a
-/// run of that draft's own identity or to a run of a published document's,
+/// the draft holds by transclusion; a place in an `also` draft's list to an
+/// ispan of that draft's own identity or to an ispan of a published document's,
 /// the wire's codec refusing one beside the rendering draft's or another
-/// `also` draft's run (`malformed`, with the entry). Below that door a
-/// placed run no pairing holds is re-windowed through the records or
+/// `also` draft's ispan (`malformed`, with the entry). Below that door a
+/// placed ispan no pairing holds is re-windowed through the records or
 /// refused `StrayPlaceUnrecorded` — an ordinary window, which no record
-/// names, is refused, never silently kept; every placed run is checked as
+/// names, is refused, never silently kept; every placed ispan is checked as
 /// any place is against the draft being re-windowed, which arranges that
 /// identity there or refuses `KeptPlaceMoved` naming it; a list with no
 /// draft named is ignored with the re-window, which has no draft to window.
 ///
 /// The caller's lock keys are the union of the shot's
 /// ([`stage_publish`]'s card), each named draft's `link_lock_key` where
-/// records will be minted in it (a run of its identity re-inserted), each
+/// records will be minted in it (an ispan of its identity re-inserted), each
 /// re-windowed draft's `content_lock_key` — the rendering draft's where
 /// `places` carries a place, each `also` draft's where its `also_places`
 /// entry does — `link_lock_key` of every home a deposit names by address,
@@ -805,7 +805,7 @@ impl From<EmitCoreError> for PublicationError {
 /// (`Publish`), a record's or a deposit's backstops (`HomeNotRegistered`,
 /// `NotOwner`) and its `Mint` and `Seat` — and `Plan(SlotTooLarge)` where a
 /// member-position end resolves to more spans than a slot holds, which the
-/// request's own run count cannot tell ahead of the mint — then the
+/// request's own ispan count cannot tell ahead of the mint — then the
 /// re-window's (`Reinstate` carrying a draft's gate, then `StrayPlaceUnrecorded`
 /// and `KeptPlaceMoved` with the entry and the draft — `stage_rewindow`
 /// states which are reachable), the rendering draft's first and then each
@@ -860,15 +860,15 @@ where
     //    draft the caller does not own discloses none of its records.
     shot_admission(stg.working(), caller, doc, shot, readable)?;
     // 3. The twin fence, per named draft: each draft's own records, read
-    //    for the runs of its identity — the rendering draft's first, then
+    //    for the ispans of its identity — the rendering draft's first, then
     //    each `also` draft's, in the request's order.
     {
         let ty = enc([correspondence_type()]);
         let world = stg.working();
         let links = world.links();
-        for (draft, runs) in shot.reinserted_runs_by_draft() {
-            for run in runs {
-                let span = run.iextent();
+        for (draft, ispans) in shot.reinserted_ispans_by_draft() {
+            for ispan in ispans {
+                let span = ispan.iextent();
                 for hit in links.match_links_in(&draft, (FROM, [&span]), &[(TYPE, &ty)], View::Active) {
                     let Some(record) = links.readlink(&hit) else { continue };
                     if !is_correspondence_class(record.type_slot()) {
@@ -891,7 +891,7 @@ where
     // 5. The shot.
     let (member, pairing) = stage_publish(stg, caller, doc, shot, readable)?;
     // 6. The records, one per minted piece, in minting order, each homed in
-    //    the named draft whose identity the piece was (`MintedRun::home`).
+    //    the named draft whose identity the piece was (`MintedIspan::home`).
     for piece in pairing.iter().filter(|piece| piece.minted) {
         stage_correspondence(stg, readable, caller, &piece.home, &piece.from, &piece.to)?;
     }
@@ -921,7 +921,7 @@ where
 /// Each end of a copy is resolved through the member's image, prepared once
 /// for all of them, and an end of more spans than a slot holds is refused
 /// `Plan(SlotTooLarge)`, staging nothing. A span of positions can resolve
-/// to as many pieces as the shot has runs, and the request's own run count
+/// to as many pieces as the shot has ispans, and the request's own ispan count
 /// cannot tell how many ahead of the mint, so the resolution stops one span
 /// past the budget ([`resolve_end`]): the work ahead of that refusal is the
 /// budget's spans and one, whatever the end would have come to, where a
@@ -1067,11 +1067,11 @@ where
     Ok(())
 }
 
-/// Stages one draft's re-window at its kept places: for each `runs` entry
+/// Stages one draft's re-window at its kept places: for each `ispans` entry
 /// that carries a place in one of `lists`, the check that `draft` still
-/// arranges that run's draft words there, and their replacement there by
+/// arranges that ispan's draft words there, and their replacement there by
 /// the published identity — every place checked under one cursor over the
-/// draft's run-list, and all of them staged as one record.
+/// draft's ispan-list, and all of them staged as one record.
 ///
 /// It is the link-sets design's "re-window of `D` at its kept places,
 /// checked by identity — and of every draft the request names beside it,
@@ -1082,16 +1082,16 @@ where
 /// re-windowed, the check and the replacement asked of `draft` alone. Two
 /// steps:
 ///
-/// THE PIECES, gathered for every entry of `shot.runs` with a place in a
-///     list, list by list and in `runs`' order, refusing nothing yet: each
+/// THE PIECES, gathered for every entry of `shot.ispans` with a place in a
+///     list, list by list and in `ispans`' order, refusing nothing yet: each
 ///     entry is re-windowed as pieces, a draft-native `from` beside the
 ///     published `to` it stands for, of one width. A NAMED DRAFT's entry's
 ///     — of `draft`'s own identity, or of another named draft's which
 ///     `draft` arranges by identity — are its pieces of the pairing
-///     [`stage_publish`] returned — the fresh runs it became, or an earlier
-///     entry's where it placed the identity by reference — tiling the run
+///     [`stage_publish`] returned — the fresh ispans it became, or an earlier
+///     entry's where it placed the identity by reference — tiling the ispan
 ///     from its start in I-order ([`Pairing`]'s contract), found by two
-///     binary searches (`plan::pieces_at`). A STRAY entry's — a run of
+///     binary searches (`plan::pieces_at`). A STRAY entry's — an ispan of
 ///     published identity no pairing holds, the document's own trunk's or
 ///     ANY other document's, re-composed by the client by reference to a
 ///     correspondence record's `to` where the draft still arranges that
@@ -1113,35 +1113,35 @@ where
 ///     the content subspace; its pieces found; and THE CHECK, that the
 ///     positions its place opens at resolve, in the draft as the records
 ///     staged so far left it (`stg.working()`), to exactly the pieces'
-///     `from` runs in sequence and nothing else. The question is asked of
+///     `from` ispans in sequence and nothing else. The question is asked of
 ///     the place alone, by MEMBERSHIP: a draft that
 ///     arranges the identity twice is re-windowed at the named place and
 ///     left standing at the other, the twin fence meeting the other at its
 ///     own publication. The predicate implies the design's projection
-///     membership — `project(D, the run's I-span)` covering the span — and
-///     refuses in addition a run whose addresses the draft arranges at the
+///     membership — `project(D, the ispan's I-span)` covering the span — and
+///     refuses in addition an ispan whose addresses the draft arranges at the
 ///     place in another order, and a place that overlaps the place of an
 ///     entry before it. The entry that answers is the EARLIEST that fails,
-///     in the lists' order and within a list in `runs`' order, whichever
+///     in the lists' order and within a list in `ispans`' order, whichever
 ///     place the walk meets first. Where every entry holds, each place's
-///     draft words are replaced by its pieces' `to` runs, placed by
+///     draft words are replaced by its pieces' `to` ispans, placed by
 ///     identity — a published identity REINSTATE admits into a private
 ///     draft as any; its precondition on the origin's readability holds,
 ///     the record's `to` being a published member's identity, readable to
 ///     every caller — so the draft reads the same bytes at every position
 ///     and arranges the member's identity where it arranged its own: no
-///     mint, no link record, the draft's link run-list untouched (links
+///     mint, no link record, the draft's link ispan-list untouched (links
 ///     move with identity, `reinstate`'s rule). A piece placed by reference
 ///     to an identity an earlier entry minted re-windows to the same piece
-///     of the first's fresh run; a stray piece to the record's published
+///     of the first's fresh ispan; a stray piece to the record's published
 ///     words.
 ///
 /// Cost: per place its pieces found in the pairing, or one stab of the TO
 /// slot across every home for a stray, each hit asked of `readable` once;
-/// then ONE cursor over the draft's run-list for every place together, a
+/// then ONE cursor over the draft's ispan-list for every place together, a
 /// descent a place, and ONE
 /// record ([`M5Rec::ContentEdit`](skep_arrangement::M5Rec::ContentEdit)), a
-/// change a place and a run a piece, which the fold splices at the places'
+/// change a place and an ispan a piece, which the fold splices at the places'
 /// cuts and R takes a span a piece from — a descent a place that stands
 /// apart and the pieces placed, which M5 bounds
 /// ([`M5State::substitution_steps`](skep_arrangement::M5State::substitution_steps))
@@ -1158,10 +1158,10 @@ where
 /// covered whole by the records the caller may read; `KeptPlaceMoved {
 /// index, draft }` where the check fails or the place overlaps an earlier
 /// entry's — each naming `draft`, the one being re-windowed; and
-/// `Reinstate` with a placed run's own (`BadRun`, `SourceNotRegistered`,
+/// `Reinstate` with a placed ispan's own (`BadIspan`, `SourceNotRegistered`,
 /// `DanglingSource`), which the shot's staging and the records rule out;
 /// and `Reinstate(ListTooLong)` naming `draft` where its places would leave
-/// its run list past M5's `MAX_LIST_RUNS`, judged once its one record is
+/// its ispan list past M5's `MAX_LIST_ISPANS`, judged once its one record is
 /// staged, the refusal discarding the transaction's staging whole.
 fn stage_rewindow<W>(
     stg: &mut Staging<W>,
@@ -1177,18 +1177,18 @@ where
     let (draft, lists) = rewindow;
     // The pieces, of every placed entry: the pairing's for a named draft's
     // entry — whichever draft is being re-windowed at it — the records' for
-    // a stray entry, a run of published identity no pairing holds, of
+    // a stray entry, an ispan of published identity no pairing holds, of
     // whichever document, read wherever homed at the caller's own
     // visibility class; none where no record covers it whole, and none read
     // for a place the substitution refuses for its subspace.
     let mut entries: Vec<Substitution> = Vec::new();
     for list in lists {
-        for (index, place, entry) in placed_runs(shot, list) {
+        for (index, place, entry) in placed_ispans(shot, list) {
             let own = plan::pieces_at(pairing, index);
             let pieces: Option<Vec<Replacement>> = if !place.is_content() {
                 None
             } else if own.is_empty() {
-                stray::record_pieces(stg.working(), readable, &entry.run)
+                stray::record_pieces(stg.working(), readable, &entry.ispan)
                     .map(|pieces| pieces.into_iter().map(|piece| Replacement { from: piece.from, to: piece.to }).collect())
             } else {
                 Some(own.iter().map(|piece| Replacement { from: piece.from.clone(), to: piece.to.clone() }).collect())
@@ -1205,19 +1205,19 @@ where
         SubstituteError::NotOwner(doc) => ReinstateError::NotOwner(doc).into(),
         SubstituteError::PublishedTarget => ReinstateError::PublishedTarget.into(),
         SubstituteError::NotContentSubspace { .. } => ReinstateError::NotContentSubspace.into(),
-        SubstituteError::BadRun { .. } => ReinstateError::BadRun.into(),
+        SubstituteError::BadIspan { .. } => ReinstateError::BadIspan.into(),
         SubstituteError::SourceNotRegistered { .. } => ReinstateError::SourceNotRegistered.into(),
         SubstituteError::DanglingSource { .. } => ReinstateError::DanglingSource.into(),
         // The list cap: the re-window would leave the draft's list too
-        // long, a place inside a run leaving that run three. Spelled as
+        // long, a place inside an ispan leaving that ispan three. Spelled as
         // the write by identity spells it, the draft and the count kept.
-        SubstituteError::ListTooLong { doc, runs } => ReinstateError::ListTooLong { doc, runs }.into(),
+        SubstituteError::ListTooLong { doc, ispans } => ReinstateError::ListTooLong { doc, ispans }.into(),
     })
 }
 
 /// Stages one correspondence record in `draft` — the named draft whose
 /// identity the piece was, the rendering draft or one `also` names: `from`
-/// the draft-native run, `to` the fresh run it became, typed the
+/// the draft-native ispan, `to` the fresh ispan it became, typed the
 /// correspondence class — and its seat.
 ///
 /// It is the body of a deposit, in `emit_core`'s shape: the value
@@ -1228,7 +1228,7 @@ where
 /// registration for the Managed discipline to read, no dedup section exists
 /// for it, and both spans are fresh, so no incumbent could be met — then
 /// the seat in the draft's link subspace ([`stage_seat_link`]), so a draft
-/// published often keeps one run there. The gate's home check (registered,
+/// published often keeps one ispan there. The gate's home check (registered,
 /// then ω) runs as it does for every deposit; on the publication's path the
 /// shot's admission asked both of the same draft already. Public, as the
 /// staging functions SP-30 names are, for a composite that stages the shot
@@ -1245,8 +1245,8 @@ pub fn stage_correspondence<W>(
     visibility: &Visibility<'_, W>,
     caller: Caller,
     draft: &Address,
-    from: &Run,
-    to: &Run,
+    from: &Ispan,
+    to: &Ispan,
 ) -> Result<Address, PublicationError>
 where
     W: PublishWorld + LinkWorld,
@@ -1277,11 +1277,11 @@ where
 /// registered chain, which no record the publication wrote carries. Costs
 /// the chain's member count in projections, on the fence's refusal path
 /// alone.
-fn member_of_span<W: HasM3 + HasM5>(world: &W, to: &Endset) -> Option<Address> {
+fn member_of_span<W: HasM3 + HasM5>(world: &W, to: EndView<'_>) -> Option<Address> {
     let span = to.spans().next()?;
-    let start = validate(span.start().clone()).ok()?;
+    let start = validate(span.start()).ok()?;
     let trunk = trunk_of(&document_of(&start)?);
-    let coverage = SpanSet::singleton(span.clone());
+    let coverage = SpanSet::singleton(span.to_span());
     let (m3, m5) = (world.m3(), world.m5());
     let mut candidates: Vec<Address> = Vec::new();
     let mut queue = vec![trunk];
@@ -1328,8 +1328,8 @@ where
     /// `doc`'s head key, `content_lock_key` of the document it projects to,
     /// the base's `version_lock_key` where the base is a member and the
     /// first member's where the base is the bare document — each
-    /// named draft's `link_lock_key` where records will be minted in it (a
-    /// run of its identity re-inserted: the rendering `draft`'s, and each
+    /// named draft's `link_lock_key` where records will be minted in it (an
+    /// ispan of its identity re-inserted: the rendering `draft`'s, and each
     /// `also` draft's), each re-windowed draft's `content_lock_key` — the
     /// rendering draft's where `places` carries a place, each `also` draft's
     /// where its `also_places` entry does (the re-window edits exactly those
@@ -1352,7 +1352,7 @@ where
     /// `readable`, the value M10 lends M5's shot on the plain path.
     ///
     /// `places` is the request's kept places in the rendering draft,
-    /// parallel to `shot.runs` by index — empty for a request that sends
+    /// parallel to `shot.ispans` by index — empty for a request that sends
     /// none; `also_places` the kept places of each draft `also` names, one
     /// [`AlsoPlaces`] per draft that is re-windowed — empty for one that
     /// re-windows no `also` draft; `deposits` the request's four lists and
@@ -1406,7 +1406,7 @@ where
 /// the trunk's `link_lock_key` where the deposits claim at the document form
 /// or name a daughter superseded (both claims are minted in the trunk's link
 /// subspace) — or the account's `document_lock_key` at the mint form; each named
-/// draft's `link_lock_key` where a run of its identity is re-inserted (its
+/// draft's `link_lock_key` where an ispan of its identity is re-inserted (its
 /// records are minted there — the rendering `draft`'s and each `also`
 /// draft's alike); each re-windowed draft's `content_lock_key` — the
 /// rendering draft's where `places` carries a place, each `also` draft's
@@ -1449,12 +1449,12 @@ fn publication_lock_keys(
         // defensive there, its ω read stale-safe on the base.
         PublishTarget::Mint { account, .. } => vec![M3State::document_lock_key(account)],
     };
-    // Each named draft's link key where a run of its identity is
+    // Each named draft's link key where an ispan of its identity is
     // re-inserted (its records are minted there); each re-windowed draft's
     // content key — the rendering draft's where `places` carries a place,
     // each `also` draft's where its own list does.
-    for (draft, runs) in shot.reinserted_runs_by_draft() {
-        if !runs.is_empty() {
+    for (draft, ispans) in shot.reinserted_ispans_by_draft() {
+        if !ispans.is_empty() {
             keys.push(M3State::link_lock_key(&draft));
         }
     }

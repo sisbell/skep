@@ -56,7 +56,7 @@ use skep_address::Address;
 use skep_arrangement::{AsOf, Deposit, VPos};
 use skep_content::{ContentStore, Val};
 use skep_kernel::{Seq, Snapshot};
-use skep_links::{coverage_class, enc, Caller, Endset, Pattern, ShippedType, Tip, Tuple, View};
+use skep_links::{coverage_class, enc, Caller, HeldEnd, Pattern, ShippedType, Tip, Tuple, View};
 
 use crate::ast::Term;
 use crate::check::{DefSource, TypedTerm, Unresolved};
@@ -154,8 +154,9 @@ fn direct_referents(t: &Term) -> Vec<Address> {
 /// shape only a tampered journal or checkpoint could carry (`Endset`
 /// deserializes without validation) — which is refused here, never
 /// classified.
-fn names(from: &Endset, start: &Address) -> bool {
-    from.is_address_denoting() && coverage_class(from) == coverage_class(&enc(from_ref(start)))
+fn names(from: &HeldEnd, start: &Address) -> bool {
+    let from = from.view();
+    from.is_address_denoting() && from.coverage_class() == coverage_class(&enc(from_ref(start)))
 }
 
 impl<W: CoordinationWorld> Coordinator<W> {
@@ -840,7 +841,7 @@ mod tests {
     use std::sync::Arc;
 
     use skep_address::{Address, Nat, Span, Tumbler};
-    use skep_links::{enc, Endset};
+    use skep_links::{enc, Endset, HeldEnd};
 
     use super::{direct_referents, names};
     use crate::ast::{Dom, Term};
@@ -865,8 +866,8 @@ mod tests {
         let tumbler =
             |comps: &[u32]| Tumbler::new(comps.iter().map(|&c| Nat::from(c))).expect("nonempty");
         let span = |s: &[u32], w: &[u32]| Span::new(tumbler(s), tumbler(w)).expect("T12-valid");
-        assert!(names(&enc(from_ref(&start)), &start));
-        assert!(names(&enc(&[start.clone(), under.clone()]), &start));
+        assert!(names(&HeldEnd::from(enc(from_ref(&start))), &start));
+        assert!(names(&HeldEnd::from(enc(&[start.clone(), under.clone()])), &start));
         for from in [
             enc(&[start.clone(), a(&[1, 0, 1, 0, 1, 0, 1, 9])]),
             enc(&[a(&[1, 0, 1, 0, 1])]),
@@ -878,7 +879,7 @@ mod tests {
             // Not level-uniform: `#start ≠ #width`.
             Endset::from_spans([span(&[5, 3], &[0, 2, 7])]),
         ] {
-            assert!(!names(&from, &start), "{from:?}");
+            assert!(!names(&HeldEnd::from(from.clone()), &start), "{from:?}");
         }
     }
 

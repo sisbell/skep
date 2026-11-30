@@ -3,15 +3,15 @@
 //! can walk. The two-subspace vocabulary a classification lands in
 //! ([`Subspace`]) lists both subspaces, reads itself off a span's start or a
 //! numeral, writes its own numeral (M1's) and anchor, and asks M5 for its
-//! count, runs and run count — so no site re-derives which subspace a start
+//! count, ispans and ispan count — so no site re-derives which subspace a start
 //! names, lists the two, or pairs a subspace with a numeral, an anchor, a
-//! count, a run-list or a run count by hand.
+//! count, an ispan-list or an ispan count by hand.
 
 use std::sync::LazyLock;
 
 use num_traits::One;
 use skep_address::{action_point, content_subspace, link_subspace, zeros, Address, Nat, Span};
-use skep_arrangement::{M5State, Runs, VPos};
+use skep_arrangement::{M5State, Ispans, VPos};
 
 use crate::error::SpanFault;
 
@@ -40,12 +40,12 @@ static S_L: LazyLock<Nat> = LazyLock::new(link_subspace);
 /// reads itself off a numeral ([`Subspace::of_numeral`]) or off a request
 /// span's start ([`Subspace::of_span`]), writes the numeral M1 names it by
 /// ([`Subspace::numeral`]) and the anchor its extent starts at
-/// ([`Subspace::anchor`]), and asks M5 for its own count, runs and run count
-/// ([`Subspace::count`], [`Subspace::runs`], [`Subspace::run_count`]). A
+/// ([`Subspace::anchor`]), and asks M5 for its own count, ispans and ispan count
+/// ([`Subspace::count`], [`Subspace::ispans`], [`Subspace::ispan_count`]). A
 /// site therefore matches on the classification instead of re-deriving the
 /// comparison chain and carrying its own fall-through, and never lists the
-/// two, or pairs a subspace with a numeral, an anchor, a count, a run-list or
-/// a run count, by hand.
+/// two, or pairs a subspace with a numeral, an anchor, a count, an ispan-list or
+/// an ispan count, by hand.
 ///
 /// `pub(crate)`, because M1 owns T7 and a second published subspace
 /// vocabulary is exactly what memoizing M1's numerals avoids.
@@ -134,42 +134,42 @@ impl Subspace {
         }
     }
 
-    /// This subspace's canonical, V-ordered run decomposition of `doc` — the
-    /// runs whose widths sum to [`Subspace::count`] — selected the way the
+    /// This subspace's canonical, V-ordered ispan decomposition of `doc` — the
+    /// ispans whose widths sum to [`Subspace::count`] — selected the way the
     /// count is, so the two reads of one subspace cannot be paired with
     /// different subspaces.
-    pub(crate) fn runs<'a>(self, m5: &'a M5State, doc: &Address) -> Runs<'a> {
+    pub(crate) fn ispans<'a>(self, m5: &'a M5State, doc: &Address) -> Ispans<'a> {
         match self {
-            Subspace::Content => m5.content_runs(doc),
-            Subspace::Link => m5.link_runs(doc),
+            Subspace::Content => m5.content_ispans(doc),
+            Subspace::Link => m5.link_ispans(doc),
         }
     }
 
-    /// `#runs` of this subspace's run list in `doc` — how many runs
-    /// [`Subspace::runs`] would hand back, without handing them back: M5's
-    /// own count, one map lookup reading no run, selected as `count` and
-    /// `runs` are. The quantity the line read's walk is priced in, and private
+    /// `#ispans` of this subspace's ispan list in `doc` — how many ispans
+    /// [`Subspace::ispans`] would hand back, without handing them back: M5's
+    /// own count, one map lookup reading no ispan, selected as `count` and
+    /// `ispans` are. The quantity the line read's walk is priced in, and private
     /// to this file so that a walk is priced in [`walk_price`] and nowhere
     /// else.
-    fn run_count(self, m5: &M5State, doc: &Address) -> usize {
+    fn ispan_count(self, m5: &M5State, doc: &Address) -> usize {
         match self {
-            Subspace::Content => m5.content_run_count(doc),
-            Subspace::Link => m5.link_run_count(doc),
+            Subspace::Content => m5.content_ispan_count(doc),
+            Subspace::Link => m5.link_ispan_count(doc),
         }
     }
 }
 
-/// A line read's WALK PRICE: how many runs its one walk of `doc` pulls,
-/// read before the walk from M5's O(1) run count — what the read is
+/// A line read's WALK PRICE: how many ispans its one walk of `doc` pulls,
+/// read before the walk from M5's O(1) ispan count — what the read is
 /// admitted at against the walk budget (`MAX_WALK_STEPS`).
 ///
 /// The read walks `doc`'s whole content extent, from its first arranged
-/// position to its last, and M5 hands it each content run once: the price is
-/// the content run count, none where `doc` arranges no content. Reaching the
-/// extent's first position costs a descent of the run-list, which the price
+/// position to its last, and M5 hands it each content ispan once: the price is
+/// the content ispan count, none where `doc` arranges no content. Reaching the
+/// extent's first position costs a descent of the ispan-list, which the price
 /// does not count.
 pub(crate) fn walk_price(m5: &M5State, doc: &Address) -> usize {
-    Subspace::Content.run_count(m5, doc)
+    Subspace::Content.ispan_count(m5, doc)
 }
 
 /// The SPAN half of ASN-0115's V-spec well-formedness: zero-free,

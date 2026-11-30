@@ -108,14 +108,14 @@
 //!   source's and its named list written as one node; the segment, the
 //!   fixture's ops and every dump — which renders a list as its runs — do
 //!   not;
-//! - M5's slice leads with the origins its runs name — a run start's
+//! - M5's slice leads with the origins its ispans name — an ispan start's
 //!   components but its ordinal, each origin once, in the order the fold
-//!   first placed a run of each — and writes a run that fits two machine
+//!   first placed an ispan of each — and writes an ispan that fits two machine
 //!   words as its origin's place among them, its first ordinal and its
 //!   width, in a leaf of the node table and among the provenance relation's
 //!   appended spans alike, where it wrote each run and each span as its
 //!   whole addresses: the checkpoint's body moves; the segment — the
-//!   records carry whole runs — the fixture's ops and every dump — which
+//!   records carry whole ispans — the fixture's ops and every dump — which
 //!   renders each run and each span whole — do not;
 //! - every tumbler and every natural the slices and the records hold is
 //!   written in M1's one spelling of a number — a natural seven bits a byte

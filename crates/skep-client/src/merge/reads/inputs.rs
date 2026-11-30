@@ -3,7 +3,7 @@
 //! [`Inputs`] is what the caller names — the trunk, its head, the sides,
 //! the switches, the record's kind and, to be checked, a base; each
 //! [`Side`] has its [`Role`] in the record; [`Merged`] is what
-//! [`compose`](super::compose) answers before anything is written, each run
+//! [`compose`](super::compose) answers before anything is written, each ispan
 //! of M with its [`Family`]. How the base and the one position P are derived
 //! is the `reads` module's doc.
 
@@ -215,7 +215,7 @@ impl Role {
     }
 }
 
-/// A run's family in the shot (the merge record's §1.5).
+/// An ispan's family in the shot (the merge record's §1.5).
 ///
 /// The three families the wire states: the document's own I-space placed
 /// by reference, a window onto another document, or a staging draft's text
@@ -248,7 +248,7 @@ pub struct Merged {
     /// It is M, the gap report, the counts, the value log, the resolutions
     /// not applied.
     pub composed: Composed,
-    /// Each run of M's family, parallel to `composed.runs`.
+    /// Each ispan of M's family, parallel to `composed.ispans`.
     pub families: Vec<Family>,
     /// The key the record is current under, `record`'s own.
     ///
@@ -256,14 +256,14 @@ pub struct Merged {
     /// and a draft's state are terms of it, so a merge composed over a side
     /// whose text has changed since is another key.
     pub key: RecordKey,
-    /// The cap on the runs one write of the landing places.
+    /// The cap on the ispans one write of the landing places.
     ///
-    /// It is [`SHOT_RUN_CAP`]. A landing into a draft writes the merged list
+    /// It is [`SHOT_ISPAN_CAP`]. A landing into a draft writes the merged list
     /// whole and holds `composed.counts.m` to it; a shot sends what the
     /// merge changes in the head and holds that to it. The count is carried
     /// whatever it is, so a face can show it; the refusal is the landing's.
     ///
-    /// [`SHOT_RUN_CAP`]: super::SHOT_RUN_CAP
+    /// [`SHOT_ISPAN_CAP`]: super::SHOT_ISPAN_CAP
     pub cap: usize,
     /// The record the landing will write, unlanded.
     ///

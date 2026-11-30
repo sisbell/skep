@@ -56,7 +56,7 @@ fn makelink_resolves_deposits_and_seats() {
         // Seated at home (K.μ⁺_L; J-LV: no provenance) — unlike Emit_K.
         assert_eq!(snap.world().m5().link_count(&doc1()), n(1));
         assert_eq!(
-            snap.world().m5().link_runs(&doc1()).next().expect("a seated link run").i_start(),
+            snap.world().m5().link_ispans(&doc1()).next().expect("a seated link ispan").i_start(),
             l1
         );
         // FOLLOWLINK: coverage-exact slot read; arity bound; ⊥ for absence.
@@ -325,7 +325,7 @@ fn a_resolve_slot_concatenates_every_spec_in_argument_order() {
 #[test]
 fn a_resolve_spec_expands_to_one_span_per_fragment() {
     // The ratio the span budget bounds on this arm: ONE ~80-byte spec stores
-    // one span per I-run of the SOURCE document, so the slot's size is that
+    // one span per ispan of the SOURCE document, so the slot's size is that
     // document's fragmentation rather than the request's. The `Addrs` form's
     // COUNT has no such ratio — one span per name the caller wrote — which is
     // why the two forms amplify differently and are held to one budget.
@@ -412,7 +412,7 @@ fn slot_args_compare_by_form_and_by_the_list_they_carry() {
 /// spans name is never consulted, so positions past doc1's frontier and
 /// positions of a document no one registered deposit exactly as doc1's own
 /// occupied positions do, and read back as given (the address form's "no
-/// occupancy requirement", widened to a run). A width-1 content span is the
+/// occupancy requirement", widened to an ispan). A width-1 content span is the
 /// position's own unit span and deposits too.
 #[test]
 fn makelink_ispan_form_records_content_spans_verbatim_and_consults_no_document() {
@@ -480,7 +480,7 @@ fn makelink_ispan_form_records_content_spans_verbatim_and_consults_no_document()
 
 /// THE CONTENT CLAUSE (the wire-lane decision 5, REQUIRED): a span of a
 /// `Spans` slot is admitted iff it is a content I-span — its start a
-/// CONTENT-subspace element position `Run::new` admits, its width the
+/// CONTENT-subspace element position `Ispan::new` admits, its width the
 /// ordinal displacement of at least one position at the start's own length
 /// — decided on the span's bytes alone, refused by slot and index, nothing
 /// committed. Each row below breaks one clause; the subspace-3 rows are the
@@ -583,7 +583,7 @@ fn an_ispan_slot_is_held_to_the_span_budget() {
 /// writer's own (iv). The shape check costs the same across the four too.
 /// A mutant that consulted the document — `document_of` of a start for a
 /// registry lookup, a resolve, a byte read — allocates the address it
-/// derives or the runs it pulls, and the figure moves off the baseline.
+/// derives or the ispans it pulls, and the figure moves off the baseline.
 #[test]
 fn building_an_ispan_slot_costs_exactly_the_endset_it_stores_whatever_the_world_holds() {
     let k = kernel();
@@ -621,7 +621,7 @@ fn building_an_ispan_slot_costs_exactly_the_endset_it_stores_whatever_the_world_
 /// its promise as text too: the store's three sites of the form (the shape
 /// check, its per-span test, and `slot_endset`'s `Spans` arm) name no world
 /// accessor — no `m3()`, `m5()`, `is_registered_document`, `iter_resolve`,
-/// `content_run_count` or `readlink` — between their markers. A mutant that
+/// `content_ispan_count` or `readlink` — between their markers. A mutant that
 /// consults the spans' document at any of the three reddens this cell; one
 /// that moves the path out from under its markers reddens the marker checks
 /// (SP-29: a reader that finds nothing fails).
@@ -646,7 +646,7 @@ fn the_stores_spans_path_names_no_world_accessor() {
             .unwrap_or_else(|| panic!("the block opened by {open:?} closes"));
         &body[..close]
     };
-    let accessors = ["m3()", "m5()", "is_registered_document", "iter_resolve", "content_run_count", "readlink"];
+    let accessors = ["m3()", "m5()", "is_registered_document", "iter_resolve", "content_ispan_count", "readlink"];
     for (what, open) in [
         ("the per-span test", "\nfn is_content_ispan(span: &Span) -> bool {"),
         ("the shape check", "\n    pub fn ill_formed_span(spans: &[Span]) -> Option<usize> {"),

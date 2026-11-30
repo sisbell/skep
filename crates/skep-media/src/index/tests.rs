@@ -209,7 +209,7 @@ fn cell_of(size: u64) -> Vec<u8> {
 /// chain reads no further back than its first.
 #[test]
 fn a_shots_fresh_identity_is_entered_by_stored_piece_a_stretch_skipped_whole() {
-    use skep_arrangement::{AsOf, Caller, Deposit, Run, Shot, ShotRun, VPos};
+    use skep_arrangement::{AsOf, Caller, Deposit, Ispan, Shot, ShotIspan, VPos};
     use skep_content::Val;
     use skep_namespace::{system_account, SYSTEM_PRINCIPAL};
 
@@ -247,7 +247,7 @@ fn a_shots_fresh_identity_is_entered_by_stored_piece_a_stretch_skipped_whole() {
         draft: Some(draft.clone()),
         also: vec![],
         keep_base: false,
-        runs: vec![ShotRun { origin: draft.clone(), run: Run::new(first, Nat::from(positions)).expect("the draft's run") }],
+        ispans: vec![ShotIspan { origin: draft.clone(), ispan: Ispan::new(first, Nat::from(positions)).expect("the draft's run") }],
         stretches: Vec::new(),
     };
     let readable = skep_engine::World::visible_to(system);

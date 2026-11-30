@@ -190,12 +190,12 @@ fn pairs_that_change_nothing_are_found_and_nothing_is_written() {
     assert_eq!(answer.expect("an answer"), Answer { value: whole, is_error: false });
 }
 
-/// A call that lands answers its rows, masked where a withheld run numbers
+/// A call that lands answers its rows, masked where a withheld ispan numbers
 /// them.
 ///
 /// The draft holds a run its reader may not read on the line before the
 /// one changed: the change lands as one frame typed against the read, and
-/// the answer carries the lines it changed — the withheld run drawn as a
+/// the answer carries the lines it changed — the withheld ispan drawn as a
 /// value that is no text — and `masked` beside them, declared on `edited`
 /// (the mutant that drops the mark answers no `masked`).
 #[test]

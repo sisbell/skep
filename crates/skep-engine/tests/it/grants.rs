@@ -11,7 +11,7 @@ use crate::common;
 
 use common::*;
 use skep_address::{document_of, parent, validate, Address, Level, Tumbler};
-use skep_arrangement::{trunk_of, AsOf, Caller, Deposit, Run, Shot, ShotRun};
+use skep_arrangement::{trunk_of, AsOf, Caller, Deposit, Ispan, Shot, ShotIspan};
 use skep_content::Val;
 use skep_engine::{Engine, IssuerGrantIndexRow, UniversalGrantIndexRow, World};
 use skep_links::{HasLinks, ShippedType, SlotArg};
@@ -646,9 +646,9 @@ fn the_publish_shot_publishes_a_new_member_and_leaves_its_staging_draft_a_draft(
         draft: Some(draft_home.clone()),
         also: vec![],
         keep_base: false,
-        runs: vec![ShotRun {
+        ispans: vec![ShotIspan {
             origin: draft_home.clone(),
-            run: Run::new(start, nat(1)).expect("the draft's one value"),
+            ispan: Ispan::new(start, nat(1)).expect("the draft's one value"),
         }],
         stretches: Vec::new(),
     };
@@ -2086,8 +2086,8 @@ fn a_re_share_naming_the_standing_revocation_is_honored() {
     let pair_addr = skep_address::checked_inc(&again, 0).expect("the next link address");
     let pair = w.links().readlink(&pair_addr).expect("the replaces link sits beside the re-share");
     assert_eq!(pair.type_slot().single_denoted(), Some(t_replaces().tumbler()));
-    assert_eq!(pair.from_slot().single_denoted(), Some(again.tumbler()));
-    assert_eq!(pair.to_slot().single_denoted(), Some(revocation.tumbler()));
+    assert_eq!(pair.from_slot().single_denoted().as_ref(), Some(again.tumbler()));
+    assert_eq!(pair.to_slot().single_denoted().as_ref(), Some(revocation.tumbler()));
     assert_eq!(
         operative_grants(&engine),
         vec![again.to_string()],
@@ -2229,7 +2229,7 @@ fn a_replaces_link_homed_elsewhere_reaches_no_grant() {
         let pair = skep_address::checked_inc(pair_of, 0).expect("next");
         let link = w.links().readlink(&pair).expect("a replaces link, homed with its own record");
         assert_eq!(
-            link.to_slot().single_denoted(),
+            link.to_slot().single_denoted().as_ref(),
             Some(revocation.tumbler()),
             "naming A's revocation"
         );

@@ -205,7 +205,7 @@ fn makelink_cannot_forge_an_authority_successor() {
 /// THE CORRESPONDENCE FENCE, the `replaces` fence's twin (the link-sets
 /// design §5.7: "the CLASS HAS ONE WRITER and is refused elsewhere by
 /// coverage-class equality"): the publish shot's own record — that a draft
-/// run's identity became the member's — has ONE writer, the shot's record
+/// ispan's identity became the member's — has ONE writer, the shot's record
 /// mint, which is not yet built, so TODAY nothing deposits the class at all.
 /// The class `3.102.1` is refused on all three open writes — `makelink`,
 /// alone and beside a subtype of its own (one coverage class), `emit`
@@ -298,7 +298,7 @@ fn makelink_cannot_forge_a_correspondence_record() {
 /// under ONE attestation, and answers the RECORD. The link sits at the
 /// record's own NEXT address, which is where the grant fold reads a record's
 /// `replaces`; both are seated in the home's link subspace, the record and
-/// then its link, as ONE run; and a later plain `makelink` lands past both. ONE
+/// then its link, as ONE ispan; and a later plain `makelink` lands past both. ONE
 /// transaction, and not two that happen to be adjacent: the attestation
 /// rides the one commit marker, and every position the two deposits took
 /// below it is interior — no boundary a reader could stop between them at.
@@ -328,25 +328,25 @@ fn makelink_replacing_commits_record_and_link_together() {
         let links = snap.world().links();
         let value = links.readlink(&record).expect("the record is resident");
         assert_eq!(
-            *value,
+            value,
             Link::triple(enc([&ca(1)]), enc([&ca(2)]), enc([&unregistered_ta(11)])),
             "the record is the plain makelink's deposit"
         );
         let pair =
             links.readlink(&la(2)).expect("the replaces link sits at the record's next address");
         assert_eq!(
-            *pair,
+            pair,
             Link::triple(enc([&record]), enc([&named]), enc([replaces_type()])),
             "from the record, to the state it names, typed the class"
         );
         assert_eq!(snap.world().m5().link_count(&doc1()), n(2), "both seated: the record and its link");
-        let mut runs = snap.world().m5().link_runs(&doc1());
+        let mut ispans = snap.world().m5().link_ispans(&doc1());
         assert_eq!(
-            runs.next().expect("a seated link run").i_start(),
+            ispans.next().expect("a seated link ispan").i_start(),
             record,
-            "one run, starting at the record, its link seated right after it"
+            "one ispan, starting at the record, its link seated right after it"
         );
-        assert!(runs.next().is_none(), "the pair seats as ONE run — no fragment per re-share");
+        assert!(ispans.next().is_none(), "the pair seats as ONE ispan — no fragment per re-share");
     }
     assert_eq!(k.attestation_at(at).unwrap(), Some(tag1), "one marker carries the attestation");
     assert!(at.0 > before.0 + 1, "the pair takes more than one position");

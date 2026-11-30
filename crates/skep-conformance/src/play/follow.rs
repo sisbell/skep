@@ -266,8 +266,8 @@ impl Cx<'_> {
         let mut notes = Vec::new();
         let mut rendered_bytes: Vec<u8> = Vec::new();
         let mut missing = 0u64;
-        for ispan in set.iter() {
-            let Some(range) = elem_range(ispan) else {
+        for iextent in set.iter() {
+            let Some(range) = elem_range(iextent) else {
                 notes.push("non-element endset span skipped".into());
                 continue;
             };

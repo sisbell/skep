@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use skep_address::{validate, Address, Nat, Span, SpanSet, Tumbler};
 use skep_arrangement::AsOf;
 use skep_arrangement::{
-    deposit_class_types, reading_surface, Deposit, HasM5, M5Rec, M5State, Run, Shot, ShotRun, VPos,
+    deposit_class_types, reading_surface, Deposit, HasM5, M5Rec, M5State, Ispan, Shot, ShotIspan, VPos,
     VSpec,
 };
 use skep_content::{ContentStore, ContentStretch, ContentWrite, HasContent, Val};
@@ -27,7 +27,7 @@ use skep_discovery::{
     delete_orphans_on, find_links_v_history_on, findlinks_ftt_on, findlinks_v_on, image_on,
     image_page_on, in_claims_on, out_claims_on, project_on, retrieve_endsets_on, window_ftt_on,
     window_v_on, Cursor, FourSet, GoOn, HomeCounts, ImagePage, LinkRows, OrphanError,
-    OrphanReport, QueryError, SupClaim, Window, MAX_IMAGE_RUNS,
+    OrphanReport, QueryError, SupClaim, Window, MAX_IMAGE_ISPANS,
 };
 use skep_kernel::{
     CheckpointPolicy, Durability, Kernel, KernelConfig, SaltSource, Seq, Snapshot, WorldState,
@@ -311,9 +311,9 @@ pub fn spec(source: &Address, subspace: u32, ordinal: u32, count: u32) -> VSpec 
     }
 }
 
-/// An arrangement run (M5's checked constructor).
-pub fn run(start: &Address, width: u32) -> Run {
-    Run::new(start.clone(), n(width)).expect("element-level start with width ≥ 1 is a valid Run")
+/// An arrangement ispan (M5's checked constructor).
+pub fn ispan(start: &Address, width: u32) -> Ispan {
+    Ispan::new(start.clone(), n(width)).expect("element-level start with width ≥ 1 is a valid Ispan")
 }
 
 // ──────────────────────── the suite's relation type ─────────────────────────
@@ -409,7 +409,7 @@ pub fn kernel() -> Kernel<World> {
 /// The seeded kernel with a second principal seated at a second account,
 /// `[1,0,2]`: the forker of a cross-owner `version`, which mints a fresh
 /// document there sharing its source's arrangement — the one way a published
-/// document comes to hold an arrangement of many runs as its own.
+/// document comes to hold an arrangement of many ispans as its own.
 pub fn kernel_with_a_second_account() -> Kernel<World> {
     let mut world = genesis_world();
     world.m3 = world
@@ -562,26 +562,26 @@ pub fn published_world() -> Kernel<World> {
 /// The published fixture with its head FRAGMENTED where its own arrangement
 /// is not — the one shape where a count taken of the address named and a
 /// count taken of its reading surface part. `pdoc` takes two positions while
-/// memberless (`pca(1..=2)`, one run of its own); the BIRTH shot (PUB-2.33,
-/// PUB-2.34) then mints the head from `run_count` copies of the first, placed
-/// by reference to pdoc's own I-space (PUB-2.40), each a width-1 run that
-/// abuts nothing. One declared deposit after it lands on the head as a run of
-/// its own — the atom it mints, `pca(3)`, abuts no `pca(1)` run — which is how
-/// a test grows the head by exactly one run.
-pub fn fragmented_head_world(run_count: usize) -> Kernel<World> {
+/// memberless (`pca(1..=2)`, one ispan of its own); the BIRTH shot (PUB-2.33,
+/// PUB-2.34) then mints the head from `ispan_count` copies of the first, placed
+/// by reference to pdoc's own I-space (PUB-2.40), each a width-1 ispan that
+/// abuts nothing. One declared deposit after it lands on the head as an ispan of
+/// its own — the atom it mints, `pca(3)`, abuts no `pca(1)` ispan — which is how
+/// a test grows the head by exactly one ispan.
+pub fn fragmented_head_world(ispan_count: usize) -> Kernel<World> {
     let k = kernel();
-    seed_published_content(&k, &pdoc(), 2); // memberless: pdoc's own V 1..2, one run
+    seed_published_content(&k, &pdoc(), 2); // memberless: pdoc's own V 1..2, one ispan
     let birth = Shot {
         base: None,
         draft: None,
         also: vec![],
         keep_base: false,
-        runs: vec![
-            ShotRun {
+        ispans: vec![
+            ShotIspan {
                 origin: pdoc(),
-                run: run(&pca(1), 1),
+                ispan: ispan(&pca(1), 1),
             };
-            run_count
+            ispan_count
         ],
         stretches: Vec::new(),
     };
@@ -592,14 +592,14 @@ pub fn fragmented_head_world(run_count: usize) -> Kernel<World> {
     k
 }
 
-/// doc2 fragmented PAST the run budget at two run counts, pinned as two
-/// snapshots of `k`: first `MAX + 1` width-1 runs, then `2 × MAX`, every run a
+/// doc2 fragmented PAST the ispan budget at two ispan counts, pinned as two
+/// snapshots of `k`: first `MAX + 1` width-1 ispans, then `2 × MAX`, every ispan a
 /// COPY of doc1's position 1, so none abuts the next. A read refused by a
 /// budget it asks AHEAD of the work that budget prices refuses both at the
-/// same cost — the runs between the two counts are work it never reaches — and
+/// same cost — the ispans between the two counts are work it never reaches — and
 /// one that asks after the work pays for them. `k` must already arrange doc1's
 /// position 1.
-pub fn doc2_past_the_run_budget_at_two_run_counts(
+pub fn doc2_past_the_ispan_budget_at_two_ispan_counts(
     k: &Kernel<World>,
 ) -> (Snapshot<World>, Snapshot<World>) {
     let vstream = skep_arrangement::Vstream::new(k);
@@ -614,17 +614,17 @@ pub fn doc2_past_the_run_budget_at_two_run_counts(
             )
             .expect("copy succeeds");
     };
-    place(MAX_IMAGE_RUNS + 1);
+    place(MAX_IMAGE_ISPANS + 1);
     let fewer = k.snapshot();
-    place(MAX_IMAGE_RUNS - 1);
+    place(MAX_IMAGE_ISPANS - 1);
     let more = k.snapshot();
     assert_eq!(
-        fewer.world().m5().content_runs(&doc2()).len(),
-        MAX_IMAGE_RUNS + 1
+        fewer.world().m5().content_ispans(&doc2()).len(),
+        MAX_IMAGE_ISPANS + 1
     );
     assert_eq!(
-        more.world().m5().content_runs(&doc2()).len(),
-        2 * MAX_IMAGE_RUNS
+        more.world().m5().content_ispans(&doc2()).len(),
+        2 * MAX_IMAGE_ISPANS
     );
     (fewer, more)
 }
@@ -640,7 +640,7 @@ pub fn doc2_past_the_run_budget_at_two_run_counts(
 pub struct Reads<'k>(pub &'k Kernel<World>);
 
 impl Reads<'_> {
-    pub fn image(&self, d: &Address, region: &[Span]) -> Result<Vec<Run>, QueryError> {
+    pub fn image(&self, d: &Address, region: &[Span]) -> Result<Vec<Ispan>, QueryError> {
         image_on(&self.0.snapshot(), d, region)
     }
 

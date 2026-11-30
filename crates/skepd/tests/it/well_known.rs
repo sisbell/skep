@@ -561,7 +561,7 @@ fn a_policy_document_takes_its_first_words_by_an_ordinary_stage_and_publish() {
     );
     assert_withheld(&doc_metadata(port, None, &draft), &draft);
     let first = acked_addr(&insert_text(port, &bare, &draft, 1, "open"));
-    let v1 = shot(port, &signed, &policy, None, Some(&draft), &[run(&draft, &first, 4)]);
+    let v1 = shot(port, &signed, &policy, None, Some(&draft), &[ispan(&draft, &first, 4)]);
     assert_eq!(v1, format!("{policy}.1"), "the document's first version");
     assert_eq!(text_of(port, None, &v1, 1, 4), "open", "a guest reads the version");
     assert_eq!(text_of(port, None, &policy, 1, 4), "open", "and the bare document, at its head");
@@ -572,9 +572,9 @@ fn a_policy_document_takes_its_first_words_by_an_ordinary_stage_and_publish() {
     let next = stage_of(port, &bare, &policy);
     assert_eq!(base_of(port, &bare, &next), (Some(v1.clone()), Some("4".to_string()), Some(v1.clone())), "the head, its whole count");
     let more = acked_addr(&insert_text(port, &bare, &next, 5, "!"));
-    let mut runs = shot_runs(port, Some(&bare), &policy, 1, 4);
-    runs.push(run(&next, &more, 1));
-    let v2 = shot(port, &signed, &policy, Some((&v1, 4)), Some(&next), &runs);
+    let mut ispans = shot_ispans(port, Some(&bare), &policy, 1, 4);
+    ispans.push(ispan(&next, &more, 1));
+    let v2 = shot(port, &signed, &policy, Some((&v1, 4)), Some(&next), &ispans);
     assert_eq!(v2, format!("{policy}.2"), "the document's second version");
     assert_eq!(text_of(port, None, &policy, 1, 5), "open!", "a guest reads the head");
     assert_eq!(text_of(port, None, &v1, 1, 4), "open", "and the first version as it stood");

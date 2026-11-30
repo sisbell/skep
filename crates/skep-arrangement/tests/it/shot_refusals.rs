@@ -5,8 +5,8 @@ use std::cell::RefCell;
 
 use skep_address::{Address, Nat};
 use skep_arrangement::{
-    reading_surface, shot_admission, trunk_head, Base, Caller, Deposit, HasM5, PublishError, Run,
-    Shot, ShotRun, Vstream, MAX_REINSERTED_VALUES,
+    reading_surface, shot_admission, trunk_head, Base, Caller, Deposit, HasM5, PublishError, Ispan,
+    Shot, ShotIspan, Vstream, MAX_REINSERTED_VALUES,
 };
 use skep_content::{HasContent, Val};
 use skep_kernel::{Kernel, TxnError};
@@ -16,7 +16,7 @@ use crate::common::*;
 
 /// A consult that reads `allowed` alone — the world it is handed plays no
 /// part — and records every origin it is asked about, in order: what "each
-/// origin once, in run order, and never before ω" is asserted over.
+/// origin once, in ispan order, and never before ω" is asserted over.
 fn recording_consult<'a>(
     asked: &'a RefCell<Vec<Address>>,
     allowed: Vec<Address>,
@@ -56,7 +56,7 @@ fn agreed_refusal(
                 PublishError::TooManyValues
                 | PublishError::TooManyUnits
                 | PublishError::DanglingSource
-                | PublishError::TooManyRuns,
+                | PublishError::TooManyIspans,
             )),
         ) if !at_the_gate => None,
         other => panic!("{doc:?}: the admission and `publish` disagree: {other:?}"),
@@ -66,10 +66,10 @@ fn agreed_refusal(
 #[test]
 fn the_source_gate_runs_after_ownership_and_before_any_existence_answer() {
     // PUB-8.1's second constraint, PUB-6.36's order, PUB-6.24's carried cell:
-    // the consult is asked per DISTINCT origin, in run order, of exactly the
+    // the consult is asked per DISTINCT origin, in ispan order, of exactly the
     // origins the base does not already arrange and the document does not
     // own; the FIRST unreadable one answers `Withheld` — ahead of a dangling
-    // run's `DanglingSource` — and `NotOwner` stands ahead of the consult.
+    // ispan's `DanglingSource` — and `NotOwner` stands ahead of the consult.
     let k = mem_kernel();
     let vs = deposit_abc(&k);
     // Two foreign private documents: doc2 (P1's draft) and the sub-account's
@@ -82,21 +82,21 @@ fn the_source_gate_runs_after_ownership_and_before_any_existence_answer() {
     let sca = a(&[1, 0, 1, 1, 0, 1, 0, 1, 1]);
     // Every origin a consult is asked about, in the order asked.
     let asked: RefCell<Vec<Address>> = RefCell::new(Vec::new());
-    // (1) not_owner first: principal 2 shooting P1's edition, with a run
+    // (1) not_owner first: principal 2 shooting P1's edition, with an ispan
     //     onto an origin it may not read — the consult is never asked.
     let refusing = recording_consult(&asked, vec![]);
     assert!(matches!(
         rejected(vs.publish(
             Caller::Principal(PrincipalId(2)),
             &pdoc(),
-            &Shot { base: None, draft: None, also: vec![], keep_base: false, runs: vec![shot_run(&subdoc, &sca, 1)], stretches: Vec::new() },
+            &Shot { base: None, draft: None, also: vec![], keep_base: false, ispans: vec![shot_ispan(&subdoc, &sca, 1)], stretches: Vec::new() },
             &refusing
         )),
         PublishError::NotOwner(d) if d == pdoc()
     ));
     assert!(asked.borrow().is_empty(), "no consult before ω");
-    // (2) the first unreadable origin speaks, in run order, and a DANGLING
-    //     run onto an unreadable origin answers withheld, never dangling —
+    // (2) the first unreadable origin speaks, in ispan order, and a DANGLING
+    //     ispan onto an unreadable origin answers withheld, never dangling —
     //     even listed behind a readable window.
     let dangling = a(&[1, 0, 1, 1, 0, 1, 0, 1, 9]);
     let refusing_subdoc = recording_consult(&asked, vec![doc2()]);
@@ -109,11 +109,11 @@ fn the_source_gate_runs_after_ownership_and_before_any_existence_answer() {
                 draft: None,
                 also: vec![],
                 keep_base: false,
-                runs: vec![
-                    shot_run(&pdoc(), &pca(1), 3),
-                    shot_run(&doc2(), &w, 1),
-                    shot_run(&subdoc, &dangling, 1),
-                    shot_run(&doc2(), &w, 1),
+                ispans: vec![
+                    shot_ispan(&pdoc(), &pca(1), 3),
+                    shot_ispan(&doc2(), &w, 1),
+                    shot_ispan(&subdoc, &dangling, 1),
+                    shot_ispan(&doc2(), &w, 1),
                 ],
                 stretches: Vec::new(),
             },
@@ -124,9 +124,9 @@ fn the_source_gate_runs_after_ownership_and_before_any_existence_answer() {
     assert_eq!(
         asked.borrow().as_slice(),
         &[doc2(), subdoc.clone()],
-        "the document's own space is not consulted, and the unreadable origin is refused before its dangling run is probed"
+        "the document's own space is not consulted, and the unreadable origin is refused before its dangling ispan is probed"
     );
-    // (3) readable origins are placed; and a run the BASE already
+    // (3) readable origins are placed; and an ispan the BASE already
     //     arranges takes no gate on the next shot, whatever the consult
     //     then says of its origin.
     asked.borrow_mut().clear();
@@ -140,7 +140,7 @@ fn the_source_gate_runs_after_ownership_and_before_any_existence_answer() {
                 draft: None,
                 also: vec![],
                 keep_base: false,
-                runs: vec![shot_run(&pdoc(), &pca(1), 3), shot_run(&doc2(), &w, 2), shot_run(&subdoc, &sca, 1)],
+                ispans: vec![shot_ispan(&pdoc(), &pca(1), 3), shot_ispan(&doc2(), &w, 2), shot_ispan(&subdoc, &sca, 1)],
                 stretches: Vec::new(),
             },
             &admitting,
@@ -149,9 +149,9 @@ fn the_source_gate_runs_after_ownership_and_before_any_existence_answer() {
     assert_eq!(asked.borrow().as_slice(), &[doc2(), subdoc.clone()]);
     assert_eq!(k.snapshot().world().m5().content_count(&member1), n(6));
     asked.borrow_mut().clear();
-    // The next shot re-supplies the doc2 window and the subdoc run exactly
+    // The next shot re-supplies the doc2 window and the subdoc ispan exactly
     // as member1 arranges them: both are CARRIED (PUB-6.24). The consult is
-    // asked first, once an origin, and now refuses doc2 — whose run the
+    // asked first, once an origin, and now refuses doc2 — whose ispan the
     // base arranges, so the refusal decides nothing.
     let refusing_doc2 = recording_consult(&asked, vec![subdoc.clone()]);
     let (member2, _) = vs
@@ -163,16 +163,16 @@ fn the_source_gate_runs_after_ownership_and_before_any_existence_answer() {
                 draft: None,
                 also: vec![],
                 keep_base: false,
-                runs: vec![shot_run(&pdoc(), &pca(1), 3), shot_run(&doc2(), &w, 2), shot_run(&subdoc, &sca, 1)],
+                ispans: vec![shot_ispan(&pdoc(), &pca(1), 3), shot_ispan(&doc2(), &w, 2), shot_ispan(&subdoc, &sca, 1)],
                 stretches: Vec::new(),
             },
             &refusing_doc2,
         )
-        .expect("a carried run of a withheld origin takes no gate");
+        .expect("a carried ispan of a withheld origin takes no gate");
     assert_eq!(
         asked.borrow().as_slice(),
         &[doc2(), subdoc.clone()],
-        "each origin asked once, in run order; the withheld one's run was carried by the base"
+        "each origin asked once, in ispan order; the withheld one's ispan was carried by the base"
     );
     assert_eq!(member2, a(&[1, 0, 1, 0, nth_doc(3), 2]));
     // (4) existence, behind the gate: a readable origin's non-existent
@@ -181,21 +181,21 @@ fn the_source_gate_runs_after_ownership_and_before_any_existence_answer() {
         rejected(vs.publish(
             P1,
             &pdoc(),
-            &Shot { base: Some(base(&member2, 6)), draft: None, also: vec![], keep_base: false, runs: vec![shot_run(&pdoc(), &pca(9), 1)], stretches: Vec::new() },
+            &Shot { base: Some(base(&member2, 6)), draft: None, also: vec![], keep_base: false, ispans: vec![shot_ispan(&pdoc(), &pca(9), 1)], stretches: Vec::new() },
             &refusing_doc2
         )),
         PublishError::DanglingSource
     ));
     // (5) the base's shape speaks ahead of the gate: an extent past what the
-    //     pinned member1 holds, beside a run member1 does not carry onto an
-    //     origin the consult would refuse. The run is not carried, so the
+    //     pinned member1 holds, beside an ispan member1 does not carry onto an
+    //     origin the consult would refuse. The ispan is not carried, so the
     //     gate would ask about it — and it is never asked.
     asked.borrow_mut().clear();
     assert!(matches!(
         rejected(vs.publish(
             P1,
             &pdoc(),
-            &Shot { base: Some(base(&member1, 99)), draft: None, also: vec![], keep_base: false, runs: vec![shot_run(&subdoc, &dangling, 1)], stretches: Vec::new() },
+            &Shot { base: Some(base(&member1, 99)), draft: None, also: vec![], keep_base: false, ispans: vec![shot_ispan(&subdoc, &dangling, 1)], stretches: Vec::new() },
             &refusing
         )),
         PublishError::BaseExtentTooLarge
@@ -204,14 +204,14 @@ fn the_source_gate_runs_after_ownership_and_before_any_existence_answer() {
 }
 
 #[test]
-fn the_consult_is_asked_once_per_origin_in_run_order_and_stops_at_the_first_refusal() {
+fn the_consult_is_asked_once_per_origin_in_ispan_order_and_stops_at_the_first_refusal() {
     // PUB-6.23 as `publish` states it: `readable` is asked PER DISTINCT
-    // ORIGIN DOCUMENT, in RUN order, the FIRST refusal answering — and never
+    // ORIGIN DOCUMENT, in ISPAN order, the FIRST refusal answering — and never
     // about the document's own I-space, whichever chain address names the
     // shot (PUB-2.15). Each clause is given an input on which its negation
     // answers differently: two origins listed against their address order,
     // both refused; one origin windowed three times around another; and a
-    // shot named by a member whose runs are the edition's own.
+    // shot named by a member whose ispans are the edition's own.
     let k = mem_kernel();
     let vs = deposit_abc(&k);
     vs.insert(P1, &doc2(), vp(1, 1), vec![val(b"w"), val(b"x")], Deposit::Undeclared, now(&k)).expect("doc2");
@@ -220,9 +220,9 @@ fn the_consult_is_asked_once_per_origin_in_run_order_and_stops_at_the_first_refu
     vs.insert(sub, &subdoc, vp(1, 1), vec![val(b"s")], Deposit::Undeclared, now(&k)).expect("subdoc");
     let w = a(&[1, 0, 1, 0, nth_doc(2), 0, 1, 1]);
     let sca = a(&[1, 0, 1, 1, 0, 1, 0, 1, 1]);
-    assert!(doc2() < subdoc, "the address order the run orders below reverse");
+    assert!(doc2() < subdoc, "the address order the ispan orders below reverse");
     let asked: RefCell<Vec<Address>> = RefCell::new(Vec::new());
-    // Run order, and the stop: subdoc is listed first and both are refused,
+    // Ispan order, and the stop: subdoc is listed first and both are refused,
     // so subdoc speaks and doc2 is never asked about.
     let refusing = recording_consult(&asked, vec![]);
     let before = k.current_seq();
@@ -235,10 +235,10 @@ fn the_consult_is_asked_once_per_origin_in_run_order_and_stops_at_the_first_refu
                 draft: None,
                 also: vec![],
                 keep_base: false,
-                runs: vec![
-                    shot_run(&pdoc(), &pca(1), 3),
-                    shot_run(&subdoc, &sca, 1),
-                    shot_run(&doc2(), &w, 1),
+                ispans: vec![
+                    shot_ispan(&pdoc(), &pca(1), 3),
+                    shot_ispan(&subdoc, &sca, 1),
+                    shot_ispan(&doc2(), &w, 1),
                 ],
                 stretches: Vec::new(),
             },
@@ -265,18 +265,18 @@ fn the_consult_is_asked_once_per_origin_in_run_order_and_stops_at_the_first_refu
                 draft: None,
                 also: vec![],
                 keep_base: false,
-                runs: vec![
-                    shot_run(&doc2(), &w, 1),
-                    shot_run(&doc2(), &w, 2),
-                    shot_run(&subdoc, &sca, 1),
-                    shot_run(&doc2(), &w, 1),
+                ispans: vec![
+                    shot_ispan(&doc2(), &w, 1),
+                    shot_ispan(&doc2(), &w, 2),
+                    shot_ispan(&subdoc, &sca, 1),
+                    shot_ispan(&doc2(), &w, 1),
                 ],
                 stretches: Vec::new(),
             },
             &admitting,
         )
         .expect("every window admitted");
-    assert_eq!(asked.borrow().as_slice(), &[doc2(), subdoc.clone()], "each origin once, in run order");
+    assert_eq!(asked.borrow().as_slice(), &[doc2(), subdoc.clone()], "each origin once, in ispan order");
     assert_eq!(member1, vdoc());
     assert_eq!(k.snapshot().world().m5().content_count(&member1), n(5));
     // The document's own I-space, named by the member: the edition's three
@@ -288,7 +288,7 @@ fn the_consult_is_asked_once_per_origin_in_run_order_and_stops_at_the_first_refu
         .publish(
             P1,
             &member1,
-            &Shot { base: Some(base(&member1, 5)), draft: None, also: vec![], keep_base: false, runs: vec![shot_run(&pdoc(), &pca(1), 3)], stretches: Vec::new() },
+            &Shot { base: Some(base(&member1, 5)), draft: None, also: vec![], keep_base: false, ispans: vec![shot_ispan(&pdoc(), &pca(1), 3)], stretches: Vec::new() },
             &refusing,
         )
         .expect("the edition's own I-space takes no consult, whichever member names the shot");
@@ -299,10 +299,10 @@ fn the_consult_is_asked_once_per_origin_in_run_order_and_stops_at_the_first_refu
 
 #[test]
 fn carried_ness_is_judged_per_supplied_run_over_its_whole_i_extent() {
-    // PUB-6.24's carried cell: a supplied run the base already arranges takes
+    // PUB-6.24's carried cell: a supplied ispan the base already arranges takes
     // no consult, and "already arranges" is a claim about EVERY address of
-    // ONE run. Per run: a carried run decides nothing about its origin, so a
-    // later run from the same origin is still asked about. Per I-extent: a run
+    // ONE ispan. Per ispan: a carried ispan decides nothing about its origin, so a
+    // later ispan from the same origin is still asked about. Per I-extent: an ispan
     // that opens on what the base holds and reaches past it is not carried.
     // Read either more loosely and a shot windows addresses of an origin its
     // shooter may not read without the gate ever being asked.
@@ -322,7 +322,7 @@ fn carried_ness_is_judged_per_supplied_run_over_its_whole_i_extent() {
                 draft: None,
                 also: vec![],
                 keep_base: false,
-                runs: vec![shot_run(&pdoc(), &pca(1), 3), shot_run(&doc2(), &w, 2)],
+                ispans: vec![shot_ispan(&pdoc(), &pca(1), 3), shot_ispan(&doc2(), &w, 2)],
                 stretches: Vec::new(),
             },
             &admitting,
@@ -333,56 +333,56 @@ fn carried_ness_is_judged_per_supplied_run_over_its_whole_i_extent() {
         .expect("doc2 grows y");
     assert_eq!(y, a(&[1, 0, 1, 0, nth_doc(2), 0, 1, 3]), "y continues w..x's I-extent");
     let refusing = recording_consult(&asked, vec![]);
-    let shot_off_member1 = |runs: Vec<ShotRun>| Shot { base: Some(base(&member1, 5)), draft: None, also: vec![], keep_base: false, runs, stretches: Vec::new() };
+    let shot_off_member1 = |ispans: Vec<ShotIspan>| Shot { base: Some(base(&member1, 5)), draft: None, also: vec![], keep_base: false, ispans, stretches: Vec::new() };
     let before = k.current_seq();
-    // Per run: the carried w admits nothing of doc2, so the later y, which
+    // Per ispan: the carried w admits nothing of doc2, so the later y, which
     // the base does not arrange, is refused — doc2 asked once, at w.
     asked.borrow_mut().clear();
     assert!(matches!(
         rejected(vs.publish(
             P1,
             &pdoc(),
-            &shot_off_member1(vec![shot_run(&pdoc(), &pca(1), 3), shot_run(&doc2(), &w, 1), shot_run(&doc2(), &y, 1)]),
+            &shot_off_member1(vec![shot_ispan(&pdoc(), &pca(1), 3), shot_ispan(&doc2(), &w, 1), shot_ispan(&doc2(), &y, 1)]),
             &refusing
         )),
         PublishError::Withheld(d) if d == doc2()
     ));
-    assert_eq!(asked.borrow().as_slice(), &[doc2()], "asked once an origin, and the run member1 does not carry refused");
-    // Per I-extent: ONE run opening on w, x — which member1 arranges — and
+    assert_eq!(asked.borrow().as_slice(), &[doc2()], "asked once an origin, and the ispan member1 does not carry refused");
+    // Per I-extent: ONE ispan opening on w, x — which member1 arranges — and
     // reaching y, which it does not. Judged on its start it would be carried.
     asked.borrow_mut().clear();
     assert!(matches!(
         rejected(vs.publish(
             P1,
             &pdoc(),
-            &shot_off_member1(vec![shot_run(&pdoc(), &pca(1), 3), shot_run(&doc2(), &w, 3)]),
+            &shot_off_member1(vec![shot_ispan(&pdoc(), &pca(1), 3), shot_ispan(&doc2(), &w, 3)]),
             &refusing
         )),
         PublishError::Withheld(d) if d == doc2()
     ));
-    assert_eq!(asked.borrow().as_slice(), &[doc2()], "a run carried only in part is asked about");
+    assert_eq!(asked.borrow().as_slice(), &[doc2()], "an ispan carried only in part is asked about");
     assert_eq!(k.current_seq(), before, "both refusals commit nothing");
-    // The control: the same run one position narrower is carried whole.
+    // The control: the same ispan one position narrower is carried whole.
     asked.borrow_mut().clear();
     let (member2, _) = vs
         .publish(
             P1,
             &pdoc(),
-            &shot_off_member1(vec![shot_run(&pdoc(), &pca(1), 3), shot_run(&doc2(), &w, 2)]),
+            &shot_off_member1(vec![shot_ispan(&pdoc(), &pca(1), 3), shot_ispan(&doc2(), &w, 2)]),
             &refusing,
         )
-        .expect("a run carried whole takes no gate");
+        .expect("an ispan carried whole takes no gate");
     assert_eq!(asked.borrow().as_slice(), &[doc2()], "asked once, and its answer decided nothing");
     assert_eq!(k.snapshot().world().m5().content_count(&member2), n(5));
 }
 
 #[test]
-fn a_run_bridging_a_gap_in_what_the_base_arranges_is_not_carried() {
-    // PUB-6.24: a supplied run is carried when the base arranges EVERY one
+fn an_ispan_bridging_a_gap_in_what_the_base_arranges_is_not_carried() {
+    // PUB-6.24: a supplied ispan is carried when the base arranges EVERY one
     // of its addresses. The head here windows doc2's w and y and never x, so
-    // a run over w..y — opening on an address the base holds and ending on
+    // an ispan over w..y — opening on an address the base holds and ending on
     // one it holds — is not carried, and the gate is asked. A carried test
-    // that judged a run by where it opens and where it reaches would let a
+    // that judged an ispan by where it opens and where it reaches would let a
     // shooter who has lost the right to read doc2 window x, the one address
     // the base never answered for, with the consult never asked.
     let k = mem_kernel();
@@ -402,10 +402,10 @@ fn a_run_bridging_a_gap_in_what_the_base_arranges_is_not_carried() {
                 draft: None,
                 also: vec![],
                 keep_base: false,
-                runs: vec![
-                    shot_run(&pdoc(), &pca(1), 3),
-                    shot_run(&doc2(), &w, 1),
-                    shot_run(&doc2(), &y, 1),
+                ispans: vec![
+                    shot_ispan(&pdoc(), &pca(1), 3),
+                    shot_ispan(&doc2(), &w, 1),
+                    shot_ispan(&doc2(), &y, 1),
                 ],
                 stretches: Vec::new(),
             },
@@ -414,19 +414,19 @@ fn a_run_bridging_a_gap_in_what_the_base_arranges_is_not_carried() {
         .expect("the head windows w and y, never x");
     assert_eq!(k.snapshot().world().m5().content_count(&member1), n(5));
     let refusing = recording_consult(&asked, vec![]);
-    let shot_off_member1 = |runs: Vec<ShotRun>| Shot { base: Some(base(&member1, 5)), draft: None, also: vec![], keep_base: false, runs, stretches: Vec::new() };
+    let shot_off_member1 = |ispans: Vec<ShotIspan>| Shot { base: Some(base(&member1, 5)), draft: None, also: vec![], keep_base: false, ispans, stretches: Vec::new() };
     let before = k.current_seq();
     asked.borrow_mut().clear();
     assert!(matches!(
         rejected(vs.publish(
             P1,
             &pdoc(),
-            &shot_off_member1(vec![shot_run(&pdoc(), &pca(1), 3), shot_run(&doc2(), &w, 3)]),
+            &shot_off_member1(vec![shot_ispan(&pdoc(), &pca(1), 3), shot_ispan(&doc2(), &w, 3)]),
             &refusing
         )),
         PublishError::Withheld(d) if d == doc2()
     ));
-    assert_eq!(asked.borrow().as_slice(), &[doc2()], "the bridging run is asked about, and refused");
+    assert_eq!(asked.borrow().as_slice(), &[doc2()], "the bridging ispan is asked about, and refused");
     assert_eq!(k.current_seq(), before, "the refusal commits nothing");
     // The control: the base's own two windows, re-supplied as it arranges
     // them, are carried, and the same consult's refusal decides nothing.
@@ -436,29 +436,29 @@ fn a_run_bridging_a_gap_in_what_the_base_arranges_is_not_carried() {
             P1,
             &pdoc(),
             &shot_off_member1(vec![
-                shot_run(&pdoc(), &pca(1), 3),
-                shot_run(&doc2(), &w, 1),
-                shot_run(&doc2(), &y, 1),
+                shot_ispan(&pdoc(), &pca(1), 3),
+                shot_ispan(&doc2(), &w, 1),
+                shot_ispan(&doc2(), &y, 1),
             ]),
             &refusing,
         )
-        .expect("runs carried whole take no gate");
-    assert_eq!(asked.borrow().as_slice(), &[doc2()], "asked once for the two runs of one origin");
+        .expect("ispans carried whole take no gate");
+    assert_eq!(asked.borrow().as_slice(), &[doc2()], "asked once for the two ispans of one origin");
     assert_eq!(k.snapshot().world().m5().content_count(&member2), n(5));
 }
 
 #[test]
-fn the_carried_test_answers_a_run_of_the_wires_largest_width_without_searching_it() {
-    // PUB-6.24's carried test, asked of a run as wide as the wire can name —
+fn the_carried_test_answers_an_ispan_of_the_wires_largest_width_without_searching_it() {
+    // PUB-6.24's carried test, asked of an ispan as wide as the wire can name —
     // a width of 4096 decimal digits — whose endpoint length is not the
     // base's: its start lies under a member of doc2, one component deeper
-    // than the head's one run, which is of the edition's own I-space. A piece
-    // of another content chain holds no address of the run, so the test asks
-    // the run only of the base union's piece of its own content chain — none
+    // than the head's one ispan, which is of the edition's own I-space. A piece
+    // of another content chain holds no address of the ispan, so the test asks
+    // the ispan only of the base union's piece of its own content chain — none
     // here — and searches no width: a search of the client's width would
     // cost a fragmented head tens of thousands of bigint steps per resident,
     // under the applier lock, ahead of any existence answer. Not carried, the
-    // run is asked about; then its first address holds no value. What a
+    // ispan is asked about; then its first address holds no value. What a
     // regression costs here is time, which this suite does not measure: a
     // corpus seed for the fuzzing tier, with a wall-clock budget, against a
     // fragmented head.
@@ -468,7 +468,7 @@ fn the_carried_test_answers_a_run_of_the_wires_largest_width_without_searching_i
         .publish(
             P1,
             &pdoc(),
-            &Shot { base: Some(base(&pdoc(), 3)), draft: None, also: vec![], keep_base: false, runs: vec![shot_run(&pdoc(), &pca(1), 3)], stretches: Vec::new() },
+            &Shot { base: Some(base(&pdoc(), 3)), draft: None, also: vec![], keep_base: false, ispans: vec![shot_ispan(&pdoc(), &pca(1), 3)], stretches: Vec::new() },
             &readable_by(PrincipalId(1)),
         )
         .expect("the head arranges the edition's three positions");
@@ -486,9 +486,9 @@ fn the_carried_test_answers_a_run_of_the_wires_largest_width_without_searching_i
                 draft: None,
                 also: vec![],
                 keep_base: false,
-                runs: vec![ShotRun {
+                ispans: vec![ShotIspan {
                     origin: doc2(),
-                    run: Run::new(never_minted, widest).expect("a content run"),
+                    ispan: Ispan::new(never_minted, widest).expect("a content ispan"),
                 }],
                 stretches: Vec::new(),
             },
@@ -501,11 +501,11 @@ fn the_carried_test_answers_a_run_of_the_wires_largest_width_without_searching_i
 }
 
 #[test]
-fn a_supplied_run_is_dangling_when_any_address_lacks_a_value_not_only_its_start() {
-    // S3★ on the shot, which asks EVERY address of a supplied run where
-    // COPY's gate asks only the start: a client's run was not resolved from
+fn a_supplied_ispan_is_dangling_when_any_address_lacks_a_value_not_only_its_start() {
+    // S3★ on the shot, which asks EVERY address of a supplied ispan where
+    // COPY's gate asks only the start: a client's ispan was not resolved from
     // an arrangement, so no induction over what arrangements admit covers its
-    // interior. Each run below opens on stored values and reaches one
+    // interior. Each ispan below opens on stored values and reaches one
     // position past them.
     let k = mem_kernel();
     let vs = deposit_abc(&k); // pdoc: pca(1..3)
@@ -517,7 +517,7 @@ fn a_supplied_run_is_dangling_when_any_address_lacks_a_value_not_only_its_start(
         rejected(vs.publish(
             P1,
             &pdoc(),
-            &Shot { base: Some(base(&pdoc(), 3)), draft: None, also: vec![], keep_base: false, runs: vec![shot_run(&pdoc(), &pca(2), 3)], stretches: Vec::new() },
+            &Shot { base: Some(base(&pdoc(), 3)), draft: None, also: vec![], keep_base: false, ispans: vec![shot_ispan(&pdoc(), &pca(2), 3)], stretches: Vec::new() },
             &readable
         )),
         PublishError::DanglingSource
@@ -529,14 +529,14 @@ fn a_supplied_run_is_dangling_when_any_address_lacks_a_value_not_only_its_start(
         rejected(vs.publish(
             P1,
             &pdoc(),
-            &Shot { base: Some(base(&pdoc(), 3)), draft: Some(doc1()), also: vec![], keep_base: false, runs: vec![shot_run(&doc1(), &ca(2), 3)], stretches: Vec::new() },
+            &Shot { base: Some(base(&pdoc(), 3)), draft: Some(doc1()), also: vec![], keep_base: false, ispans: vec![shot_ispan(&doc1(), &ca(2), 3)], stretches: Vec::new() },
             &readable
         )),
         PublishError::DanglingSource
     ));
     assert_eq!(k.current_seq(), before, "both refusals commit nothing");
     assert!(!k.snapshot().world().m3().is_registered_document(&vdoc()), "no member");
-    // The control: both runs one position shorter commit.
+    // The control: both ispans one position shorter commit.
     let (member1, _) = vs
         .publish(
             P1,
@@ -546,7 +546,7 @@ fn a_supplied_run_is_dangling_when_any_address_lacks_a_value_not_only_its_start(
                 draft: Some(doc1()),
                 also: vec![],
                 keep_base: false,
-                runs: vec![shot_run(&pdoc(), &pca(2), 2), shot_run(&doc1(), &ca(2), 2)],
+                ispans: vec![shot_ispan(&pdoc(), &pca(2), 2), shot_ispan(&doc1(), &ca(2), 2)],
                 stretches: Vec::new(),
             },
             &readable,
@@ -558,13 +558,13 @@ fn a_supplied_run_is_dangling_when_any_address_lacks_a_value_not_only_its_start(
 }
 
 #[test]
-fn the_existence_walk_probes_the_union_of_the_runs_and_misses_no_address_of_any() {
-    // S3★ over the UNION of the supplied runs' I-extents: an extent several
-    // runs name is probed once, and the hole only the longest run reaches is
-    // found whichever order the runs come in — the one way a merged walk can
-    // go wrong is to keep the reach of the first run naming a start where it
+fn the_existence_walk_probes_the_union_of_the_ispans_and_misses_no_address_of_any() {
+    // S3★ over the UNION of the supplied ispans' I-extents: an extent several
+    // ispans name is probed once, and the hole only the longest ispan reaches is
+    // found whichever order the ispans come in — the one way a merged walk can
+    // go wrong is to keep the reach of the first ispan naming a start where it
     // must keep the furthest. Corpus seed for the fuzzing tier: thousands of
-    // runs over one large stored extent and one dangling run, refused
+    // ispans over one large stored extent and one dangling ispan, refused
     // `DanglingSource` inside a wall-clock budget.
     let k = mem_kernel();
     let vs = deposit_abc(&k); // pdoc, memberless
@@ -584,9 +584,9 @@ fn the_existence_walk_probes_the_union_of_the_runs_and_misses_no_address_of_any(
         draft: None,
         also: vec![],
         keep_base: false,
-        runs: widths
+        ispans: widths
             .iter()
-            .map(|&width| shot_run(&doc2(), &w, width))
+            .map(|&width| shot_ispan(&doc2(), &w, width))
             .collect(),
             stretches: Vec::new(),
     };
@@ -607,7 +607,7 @@ fn the_existence_walk_probes_the_union_of_the_runs_and_misses_no_address_of_any(
     assert_eq!(
         k.snapshot().world().m5().content_count(&member),
         n(5),
-        "each run placed as named"
+        "each ispan placed as named"
     );
 }
 
@@ -615,16 +615,16 @@ fn the_existence_walk_probes_the_union_of_the_runs_and_misses_no_address_of_any(
 fn a_shot_rendering_its_drafts_content_many_times_over_mints_each_identity_once() {
     // The re-insert's size is the DISTINCT draft-native positions a shot
     // renders, and a small request can render a draft's stored content many
-    // times over: here 4096 runs, each naming the same 257 stored values —
+    // times over: here 4096 ispans, each naming the same 257 stored values —
     // 1,052,672 positions placed, past the positions' budget were they
     // summed, commanded by a request of a few hundred kilobytes. Under a sum
     // of the widths that is a refusal; under EACH DRAFT
     // IDENTITY ONCE PER SHOT (the link-sets design §5.7) it is 257 mints:
-    // the first run re-inserts the 257, one stretch, and every later run
-    // places the fresh run it became by reference, writing nothing — so the
+    // the first ispan re-inserts the 257, one stretch, and every later ispan
+    // places the fresh ispan it became by reference, writing nothing — so the
     // count is 257 positions in one unit, inside both budgets, the commit
     // stages two records for the content however many times the request
-    // repeats it, and the member holds 1,052,672 positions over 4096 runs.
+    // repeats it, and the member holds 1,052,672 positions over 4096 ispans.
     // Rendered once after the edition's own three, the fresh identities
     // continue the edition's content chain from where the deposits left it.
     // The budgets bind the distinct count and its units, which
@@ -638,15 +638,15 @@ fn a_shot_rendering_its_drafts_content_many_times_over_mints_each_identity_once(
     let repeats = 4096;
     assert!(repeats * EACH as usize > MAX_REINSERTED_VALUES, "the fixture renders past the sum of its widths");
     let readable = readable_by(PrincipalId(1));
-    let rendered = |runs: Vec<ShotRun>| Shot {
+    let rendered = |ispans: Vec<ShotIspan>| Shot {
         base: Some(base(&pdoc(), 3)),
         draft: Some(doc1()),
         also: vec![],
         keep_base: false,
-        runs,
+        ispans,
         stretches: Vec::new(),
     };
-    let repeated = rendered((0..repeats).map(|_| shot_run(&doc1(), &ca(1), EACH)).collect());
+    let repeated = rendered((0..repeats).map(|_| shot_ispan(&doc1(), &ca(1), EACH)).collect());
     assert_eq!(repeated.reinserted_values(), n(EACH), "257 distinct positions, named 4096 times");
     let stored = k.snapshot().world().content().len();
     let (member, _) = vs
@@ -655,11 +655,11 @@ fn a_shot_rendering_its_drafts_content_many_times_over_mints_each_identity_once(
     let s = k.snapshot();
     assert_eq!(s.world().content().len() - stored, 1, "one stretch: the 257, minted once");
     assert_eq!(s.world().m3().next_content_address(&pdoc()), Some(pca(4 + EACH)));
-    let runs: Vec<Run> = s.world().m5().content_runs(&member).map(|run| run.to_run()).collect();
-    assert_eq!(runs.len(), repeats, "one run per repeat, each the fresh run by reference");
+    let ispans: Vec<Ispan> = s.world().m5().content_ispans(&member).map(|ispan| ispan.to_ispan()).collect();
+    assert_eq!(ispans.len(), repeats, "one ispan per repeat, each the fresh ispan by reference");
     assert!(
-        runs.iter().all(|run| *run == Run::new(pca(4), n(EACH)).expect("a run")),
-        "every repeat is the one fresh run"
+        ispans.iter().all(|ispan| *ispan == Ispan::new(pca(4), n(EACH)).expect("an ispan")),
+        "every repeat is the one fresh ispan"
     );
     assert_eq!(s.world().m5().content_count(&member), n(EACH * repeats as u32));
     // The control: the draft rendered once, after the edition's own three,
@@ -674,7 +674,7 @@ fn a_shot_rendering_its_drafts_content_many_times_over_mints_each_identity_once(
                 draft: Some(doc1()),
                 also: vec![],
                 keep_base: false,
-                runs: vec![shot_run(&pdoc(), &pca(1), 3), shot_run(&doc1(), &ca(1), EACH)],
+                ispans: vec![shot_ispan(&pdoc(), &pca(1), 3), shot_ispan(&doc1(), &ca(1), EACH)],
                 stretches: Vec::new(),
             },
             &readable,
@@ -682,8 +682,8 @@ fn a_shot_rendering_its_drafts_content_many_times_over_mints_each_identity_once(
         .expect("a re-insert inside the budget commits");
     let s = k.snapshot();
     assert_eq!(
-        s.world().m5().content_runs(&member2).map(|run| run.to_run()).collect::<Vec<_>>(),
-        vec![Run::new(pca(1), n(3)).expect("a content run"), Run::new(pca(4 + EACH), n(EACH)).expect("a content run")],
+        s.world().m5().content_ispans(&member2).map(|ispan| ispan.to_ispan()).collect::<Vec<_>>(),
+        vec![Ispan::new(pca(1), n(3)).expect("a content ispan"), Ispan::new(pca(4 + EACH), n(EACH)).expect("a content ispan")],
         "the edition's own three, then 257 fresh identities past the first shot's: the draft is minted again at a later shot"
     );
 }
@@ -692,7 +692,7 @@ fn a_shot_rendering_its_drafts_content_many_times_over_mints_each_identity_once(
 fn a_draft_the_caller_does_not_own_is_refused_at_the_shots_own_door() {
     // THE UNOWNED-DRAFT EDGE (the link-sets design §5.7): "the shot REFUSES
     // A DRAFT THE CALLER DOES NOT OWN WHENEVER `draft` IS NAMED — a
-    // draft-native run present or not; a readable draft of a sub-account's
+    // draft-native ispan present or not; a readable draft of a sub-account's
     // or a grantor's is refused too — answered `not_owner` with `site.addr`
     // the draft … asked in `admit` right after the draft's registration and
     // ahead of every readability question, so ω speaks and readability never
@@ -700,10 +700,10 @@ fn a_draft_the_caller_does_not_own_is_refused_at_the_shots_own_door() {
     // under a consult admitting every origin — the draft readable — the shot
     // is refused `NotOwner` carrying the draft, where the source gate had
     // nothing to say; (b) under P1's own class, which cannot read the draft,
-    // the same `NotOwner` — never `Withheld`; (c) with no draft-native run at
+    // the same `NotOwner` — never `Withheld`; (c) with no draft-native ispan at
     // all, the same; (d) the slot sits right after the draft's registration:
-    // an unregistered draft answers `SourceNotRegistered`, and a malformed run
-    // beside an unowned draft answers the draft, the runs being settled after
+    // an unregistered draft answers `SourceNotRegistered`, and a malformed ispan
+    // beside an unowned draft answers the draft, the ispans being settled after
     // it; (e) `shot_admission` answers the same, being the same checks; (f)
     // nothing is committed; and (g) `System` passes the slot as it passes
     // slot 1, so the system producers' staging draft is theirs to name.
@@ -716,35 +716,35 @@ fn a_draft_the_caller_does_not_own_is_refused_at_the_shots_own_door() {
         .expect("the sub-account's draft holds a byte");
     let anyone = |_: &World, _: &Address| true;
     let own_class = readable_by(PrincipalId(1));
-    let from_subdoc = |runs: Vec<ShotRun>| Shot { base: Some(base(&pdoc(), 3)), draft: Some(subdoc.clone()), also: vec![], keep_base: false, runs, stretches: Vec::new() };
+    let from_subdoc = |ispans: Vec<ShotIspan>| Shot { base: Some(base(&pdoc(), 3)), draft: Some(subdoc.clone()), also: vec![], keep_base: false, ispans, stretches: Vec::new() };
     let before = k.current_seq();
     // (a), (b): readable or not, the draft is not P1's.
     for (what, consult) in [("readable", &anyone as &dyn Fn(&World, &Address) -> bool), ("unreadable", &own_class)] {
         assert!(
             matches!(
-                rejected(vs.publish(P1, &pdoc(), &from_subdoc(vec![shot_run(&subdoc, &start, 1)]), consult)),
+                rejected(vs.publish(P1, &pdoc(), &from_subdoc(vec![shot_ispan(&subdoc, &start, 1)]), consult)),
                 PublishError::NotOwner(d) if d == subdoc
             ),
             "{what}: the draft is not the caller's, whatever the consult says"
         );
     }
-    // (c): no draft-native run present — the draft named is enough.
+    // (c): no draft-native ispan present — the draft named is enough.
     assert!(matches!(
-        rejected(vs.publish(P1, &pdoc(), &from_subdoc(vec![shot_run(&pdoc(), &pca(1), 3)]), &anyone)),
+        rejected(vs.publish(P1, &pdoc(), &from_subdoc(vec![shot_ispan(&pdoc(), &pca(1), 3)]), &anyone)),
         PublishError::NotOwner(d) if d == subdoc
     ));
-    // (d): right after the draft's registration, ahead of the runs.
+    // (d): right after the draft's registration, ahead of the ispans.
     let unregistered = a(&[1, 0, 1, 1, 0, 71]);
     assert!(matches!(
         rejected(vs.publish(
             P1,
             &pdoc(),
-            &Shot { base: Some(base(&pdoc(), 3)), draft: Some(unregistered), also: vec![], keep_base: false, runs: vec![], stretches: Vec::new() },
+            &Shot { base: Some(base(&pdoc(), 3)), draft: Some(unregistered), also: vec![], keep_base: false, ispans: vec![], stretches: Vec::new() },
             &anyone
         )),
         PublishError::SourceNotRegistered
     ));
-    let malformed = ShotRun { origin: subdoc.clone(), run: Run::new(a(&[1, 0, 1, 1, 0, 1, 0, 2, 1]), n(1)).expect("a link run") };
+    let malformed = ShotIspan { origin: subdoc.clone(), ispan: Ispan::new(a(&[1, 0, 1, 1, 0, 1, 0, 2, 1]), n(1)).expect("a link ispan") };
     assert!(matches!(
         rejected(vs.publish(P1, &pdoc(), &from_subdoc(vec![malformed.clone()]), &anyone)),
         PublishError::NotOwner(d) if d == subdoc
@@ -752,13 +752,13 @@ fn a_draft_the_caller_does_not_own_is_refused_at_the_shots_own_door() {
     assert!(
         matches!(
             rejected(vs.publish(P1, &pdoc(), &Shot { draft: Some(doc1()), ..from_subdoc(vec![malformed]) }, &anyone)),
-            PublishError::BadRun
+            PublishError::BadIspan
         ),
-        "the control: the caller's own draft beside the same run answers the run"
+        "the control: the caller's own draft beside the same ispan answers the ispan"
     );
     // (e): the admission is the same checks.
     assert_eq!(
-        shot_admission(k.snapshot().world(), P1, &pdoc(), &from_subdoc(vec![shot_run(&subdoc, &start, 1)]), &anyone),
+        shot_admission(k.snapshot().world(), P1, &pdoc(), &from_subdoc(vec![shot_ispan(&subdoc, &start, 1)]), &anyone),
         Err(PublishError::NotOwner(subdoc.clone()))
     );
     // (f): nothing committed.
@@ -766,22 +766,22 @@ fn a_draft_the_caller_does_not_own_is_refused_at_the_shots_own_door() {
     assert_eq!(trunk_head(k.snapshot().world().m3(), &pdoc()), None, "no member");
     // (g): the system caller passes, and the shot lands.
     let (member, _) = vs
-        .publish(Caller::System, &pdoc(), &from_subdoc(vec![shot_run(&subdoc, &start, 1)]), &anyone)
+        .publish(Caller::System, &pdoc(), &from_subdoc(vec![shot_ispan(&subdoc, &start, 1)]), &anyone)
         .expect("System is exempt from ω at the draft as at the document");
     assert_eq!(bytes_of(&k.snapshot(), &member), vec![b"s".to_vec()]);
 }
 
 #[test]
-fn an_also_draft_the_caller_does_not_own_is_refused_after_the_drafts_own_check_and_ahead_of_the_runs() {
+fn an_also_draft_the_caller_does_not_own_is_refused_after_the_drafts_own_check_and_ahead_of_the_ispans() {
     // THE UNOWNED-DRAFT EDGE PER HOME (A-341): every named draft — `draft`,
     // then each of `also`, in the request's order — is judged right after
     // its own registration: (a) `also` naming the sub-account's draft is
-    // refused `NotOwner` carrying it, readable or not, (b) a run of it
+    // refused `NotOwner` carrying it, readable or not, (b) an ispan of it
     // present or not; (c) the order is the request's — an unowned `draft`
     // answers before an unowned `also`, an unowned `also` entry before an
     // unregistered one after it, and an unregistered entry answers
-    // `SourceNotRegistered` before an unowned one after it; (d) the runs
-    // are settled after every named draft, so a malformed run beside an
+    // `SourceNotRegistered` before an unowned one after it; (d) the ispans
+    // are settled after every named draft, so a malformed ispan beside an
     // unowned `also` draft answers the draft; (e) `shot_admission` answers
     // the same; (f) nothing is committed; (g) `System` passes the slot.
     let k = mem_kernel();
@@ -795,15 +795,15 @@ fn an_also_draft_the_caller_does_not_own_is_refused_after_the_drafts_own_check_a
     let unregistered = a(&[1, 0, 1, 1, 0, 71]);
     let anyone = |_: &World, _: &Address| true;
     let own_class = readable_by(PrincipalId(1));
-    let family = |draft: Address, also: Vec<Address>, runs: Vec<ShotRun>| Shot { base: Some(base(&pdoc(), 3)), draft: Some(draft), also, keep_base: false, runs, stretches: Vec::new() };
+    let family = |draft: Address, also: Vec<Address>, ispans: Vec<ShotIspan>| Shot { base: Some(base(&pdoc(), 3)), draft: Some(draft), also, keep_base: false, ispans, stretches: Vec::new() };
     let before = k.current_seq();
     // (a), (b): the `also` draft is not P1's, whatever the consult says and
-    // whether or not a run of it is named.
+    // whether or not an ispan of it is named.
     for (what, consult) in [("readable", &anyone as &dyn Fn(&World, &Address) -> bool), ("unreadable", &own_class)] {
-        for runs in [vec![shot_run(&subdoc, &start, 1)], vec![shot_run(&doc1(), &ca(1), 3)]] {
+        for ispans in [vec![shot_ispan(&subdoc, &start, 1)], vec![shot_ispan(&doc1(), &ca(1), 3)]] {
             assert!(
                 matches!(
-                    rejected(vs.publish(P1, &pdoc(), &family(doc1(), vec![subdoc.clone()], runs), consult)),
+                    rejected(vs.publish(P1, &pdoc(), &family(doc1(), vec![subdoc.clone()], ispans), consult)),
                     PublishError::NotOwner(d) if d == subdoc
                 ),
                 "{what}: the `also` draft is not the caller's"
@@ -839,8 +839,8 @@ fn an_also_draft_the_caller_does_not_own_is_refused_after_the_drafts_own_check_a
         ),
         "the unregistered entry before the unowned one answers registration"
     );
-    // (d): ahead of the runs.
-    let malformed = ShotRun { origin: subdoc.clone(), run: Run::new(a(&[1, 0, 1, 1, 0, 1, 0, 2, 1]), n(1)).expect("a link run") };
+    // (d): ahead of the ispans.
+    let malformed = ShotIspan { origin: subdoc.clone(), ispan: Ispan::new(a(&[1, 0, 1, 1, 0, 1, 0, 2, 1]), n(1)).expect("a link ispan") };
     assert!(matches!(
         rejected(vs.publish(P1, &pdoc(), &family(doc1(), vec![subdoc.clone()], vec![malformed.clone()]), &anyone)),
         PublishError::NotOwner(d) if d == subdoc
@@ -848,13 +848,13 @@ fn an_also_draft_the_caller_does_not_own_is_refused_after_the_drafts_own_check_a
     assert!(
         matches!(
             rejected(vs.publish(P1, &pdoc(), &family(doc1(), vec![doc2()], vec![malformed]), &anyone)),
-            PublishError::BadRun
+            PublishError::BadIspan
         ),
-        "the control: an owned family beside the same run answers the run"
+        "the control: an owned family beside the same ispan answers the ispan"
     );
     // (e): the admission is the same checks.
     assert_eq!(
-        shot_admission(k.snapshot().world(), P1, &pdoc(), &family(doc1(), vec![subdoc.clone()], vec![shot_run(&subdoc, &start, 1)]), &anyone),
+        shot_admission(k.snapshot().world(), P1, &pdoc(), &family(doc1(), vec![subdoc.clone()], vec![shot_ispan(&subdoc, &start, 1)]), &anyone),
         Err(PublishError::NotOwner(subdoc.clone()))
     );
     // (f): nothing committed.
@@ -864,7 +864,7 @@ fn an_also_draft_the_caller_does_not_own_is_refused_after_the_drafts_own_check_a
     // with the sub-account's byte as fresh identity (the base's three are
     // its whole extent, so nothing is carried after it).
     let (member, _) = vs
-        .publish(Caller::System, &pdoc(), &family(doc1(), vec![subdoc.clone()], vec![shot_run(&subdoc, &start, 1)]), &anyone)
+        .publish(Caller::System, &pdoc(), &family(doc1(), vec![subdoc.clone()], vec![shot_ispan(&subdoc, &start, 1)]), &anyone)
         .expect("System is exempt from ω at every named draft");
     assert_eq!(bytes_of(&k.snapshot(), &member), vec![b"s".to_vec()]);
 }
@@ -914,7 +914,7 @@ fn the_source_gate_is_asked_about_the_world_it_found_the_origin_registered_in() 
         rejected(vs.publish(
             P1,
             &pdoc(),
-            &Shot { base: None, draft: None, also: vec![], keep_base: false, runs: vec![shot_run(&draft, &start, 1)], stretches: Vec::new() },
+            &Shot { base: None, draft: None, also: vec![], keep_base: false, ispans: vec![shot_ispan(&draft, &start, 1)], stretches: Vec::new() },
             &consult
         )),
         PublishError::Withheld(d) if d == draft
@@ -928,8 +928,8 @@ fn the_source_gate_is_asked_about_the_world_it_found_the_origin_registered_in() 
 
 #[test]
 fn a_shot_refuses_a_private_document_and_a_malformed_request_and_commits_nothing() {
-    // PUB-2.9's `true` face on the shot, the base's three shape refusals, a
-    // run that is no content run of its stated origin, an unregistered
+    // PUB-2.9's `true` face on the shot, the base's three shape refusals, an
+    // ispan that is no content ispan of its stated origin, an unregistered
     // origin — each a clean no-op, and each behind registration and ω. Where
     // a request below is defective twice over, it is `publish`'s stated order
     // that picks the verdict, and the comment names what the other order
@@ -939,11 +939,11 @@ fn a_shot_refuses_a_private_document_and_a_malformed_request_and_commits_nothing
     insert_abc(&k);
     let readable = readable_by(PrincipalId(1));
     let before = k.current_seq();
-    let plain = |runs: Vec<ShotRun>| Shot { base: None, draft: None, also: vec![], keep_base: false, runs, stretches: Vec::new() };
+    let plain = |ispans: Vec<ShotIspan>| Shot { base: None, draft: None, also: vec![], keep_base: false, ispans, stretches: Vec::new() };
     let unregistered_doc = a(&[1, 0, 1, 0, 71]);
     // A private document has no chain (PUB-2.9).
     assert!(matches!(
-        rejected(vs.publish(P1, &doc1(), &plain(vec![shot_run(&doc1(), &ca(1), 1)]), &readable)),
+        rejected(vs.publish(P1, &doc1(), &plain(vec![shot_ispan(&doc1(), &ca(1), 1)]), &readable)),
         PublishError::PrivateSourceVersionless
     ));
     // …and that refusal speaks ahead of the base's shape: doc1 is private
@@ -954,28 +954,28 @@ fn a_shot_refuses_a_private_document_and_a_malformed_request_and_commits_nothing
         rejected(vs.publish(
             P1,
             &doc1(),
-            &Shot { base: Some(base(&pdoc(), 1)), draft: None, also: vec![], keep_base: false, runs: vec![], stretches: Vec::new() },
+            &Shot { base: Some(base(&pdoc(), 1)), draft: None, also: vec![], keep_base: false, ispans: vec![], stretches: Vec::new() },
             &readable
         )),
         PublishError::PrivateSourceVersionless
     ));
-    // …and registration and each run's shape speak ahead of it (PUB-6.37):
+    // …and registration and each ispan's shape speak ahead of it (PUB-6.37):
     // doc1 is private AND its base names no document, then private AND its
-    // run is mis-stated. Read with the publication refusal first — where the
+    // ispan is mis-stated. Read with the publication refusal first — where the
     // four edits put it, straight after the gate — both would answer
     // `PrivateSourceVersionless`.
     assert!(matches!(
         rejected(vs.publish(
             P1,
             &doc1(),
-            &Shot { base: Some(base(&unregistered_doc, 1)), draft: None, also: vec![], keep_base: false, runs: vec![], stretches: Vec::new() },
+            &Shot { base: Some(base(&unregistered_doc, 1)), draft: None, also: vec![], keep_base: false, ispans: vec![], stretches: Vec::new() },
             &readable
         )),
         PublishError::SourceNotRegistered
     ));
     assert!(matches!(
-        rejected(vs.publish(P1, &doc1(), &plain(vec![shot_run(&doc2(), &ca(1), 1)]), &readable)),
-        PublishError::BadRun
+        rejected(vs.publish(P1, &doc1(), &plain(vec![shot_ispan(&doc2(), &ca(1), 1)]), &readable)),
+        PublishError::BadIspan
     ));
     // Registration ahead of everything (PUB-6.37): the document, then the
     // base, then an origin.
@@ -987,7 +987,7 @@ fn a_shot_refuses_a_private_document_and_a_malformed_request_and_commits_nothing
         rejected(vs.publish(
             P1,
             &pdoc(),
-            &Shot { base: Some(base(&unregistered_doc, 1)), draft: None, also: vec![], keep_base: false, runs: vec![], stretches: Vec::new() },
+            &Shot { base: Some(base(&unregistered_doc, 1)), draft: None, also: vec![], keep_base: false, ispans: vec![], stretches: Vec::new() },
             &readable
         )),
         PublishError::SourceNotRegistered
@@ -996,7 +996,7 @@ fn a_shot_refuses_a_private_document_and_a_malformed_request_and_commits_nothing
         rejected(vs.publish(
             P1,
             &pdoc(),
-            &plain(vec![shot_run(&unregistered_doc, &a(&[1, 0, 1, 0, 71, 0, 1, 1]), 1)]),
+            &plain(vec![shot_ispan(&unregistered_doc, &a(&[1, 0, 1, 0, 71, 0, 1, 1]), 1)]),
             &readable
         )),
         PublishError::SourceNotRegistered
@@ -1008,14 +1008,14 @@ fn a_shot_refuses_a_private_document_and_a_malformed_request_and_commits_nothing
         rejected(vs.publish(
             Caller::Principal(PrincipalId(2)),
             &pdoc(),
-            &Shot { base: Some(base(&unregistered_doc, 1)), draft: None, also: vec![], keep_base: false, runs: vec![], stretches: Vec::new() },
+            &Shot { base: Some(base(&unregistered_doc, 1)), draft: None, also: vec![], keep_base: false, ispans: vec![], stretches: Vec::new() },
             &readable
         )),
         PublishError::NotOwner(d) if d == pdoc()
     ));
-    // The base's registration before any run's shape: the base names no
-    // document AND the run is mis-stated. The runs first would answer
-    // `BadRun`.
+    // The base's registration before any ispan's shape: the base names no
+    // document AND the ispan is mis-stated. The ispans first would answer
+    // `BadIspan`.
     assert!(matches!(
         rejected(vs.publish(
             P1,
@@ -1025,16 +1025,16 @@ fn a_shot_refuses_a_private_document_and_a_malformed_request_and_commits_nothing
                 draft: None,
                 also: vec![],
                 keep_base: false,
-                runs: vec![shot_run(&doc2(), &ca(1), 1)],
+                ispans: vec![shot_ispan(&doc2(), &ca(1), 1)],
                 stretches: Vec::new(),
             },
             &readable
         )),
         PublishError::SourceNotRegistered
     ));
-    // The draft's registration before any run's shape, likewise: the draft
-    // names no document AND the run is mis-stated. The runs first would
-    // answer `BadRun`.
+    // The draft's registration before any ispan's shape, likewise: the draft
+    // names no document AND the ispan is mis-stated. The ispans first would
+    // answer `BadIspan`.
     assert!(matches!(
         rejected(vs.publish(
             P1,
@@ -1044,50 +1044,50 @@ fn a_shot_refuses_a_private_document_and_a_malformed_request_and_commits_nothing
                 draft: Some(unregistered_doc.clone()),
                 also: vec![],
                 keep_base: false,
-                runs: vec![shot_run(&doc2(), &ca(1), 1)],
+                ispans: vec![shot_ispan(&doc2(), &ca(1), 1)],
                 stretches: Vec::new(),
             },
             &readable
         )),
         PublishError::SourceNotRegistered
     ));
-    // A run whose stated origin is not the document that minted it, and a
-    // run whose start is a LINK element: neither is a content run of its
+    // An ispan whose stated origin is not the document that minted it, and an
+    // ispan whose start is a LINK element: neither is a content ispan of its
     // origin — refused on the request's own arithmetic.
     assert!(matches!(
-        rejected(vs.publish(P1, &pdoc(), &plain(vec![shot_run(&doc2(), &ca(1), 1)]), &readable)),
-        PublishError::BadRun
+        rejected(vs.publish(P1, &pdoc(), &plain(vec![shot_ispan(&doc2(), &ca(1), 1)]), &readable)),
+        PublishError::BadIspan
     ));
     assert!(matches!(
-        rejected(vs.publish(P1, &pdoc(), &plain(vec![shot_run(&doc1(), &a(&[1, 0, 1, 0, 1, 0, 2, 1]), 1)]), &readable)),
-        PublishError::BadRun
+        rejected(vs.publish(P1, &pdoc(), &plain(vec![shot_ispan(&doc1(), &a(&[1, 0, 1, 0, 1, 0, 2, 1]), 1)]), &readable)),
+        PublishError::BadIspan
     ));
-    // One run defective twice: its stated origin names no document AND does
+    // One ispan defective twice: its stated origin names no document AND does
     // not project to the document its start settles. The stated origin is
-    // COMPARED, never read — `BadRun` is address arithmetic on the request
+    // COMPARED, never read — `BadIspan` is address arithmetic on the request
     // alone — and the registration read is of the DERIVED origin document,
     // doc1, which is registered. Reading the stated origin's registration
     // first would answer `SourceNotRegistered`.
     assert!(matches!(
-        rejected(vs.publish(P1, &pdoc(), &plain(vec![shot_run(&unregistered_doc, &ca(1), 1)]), &readable)),
-        PublishError::BadRun
+        rejected(vs.publish(P1, &pdoc(), &plain(vec![shot_ispan(&unregistered_doc, &ca(1), 1)]), &readable)),
+        PublishError::BadIspan
     ));
-    // The runs are walked in order, each settled as its origin document is
-    // derived: a mis-stated run listed ahead of a run onto an unregistered
-    // origin answers for itself. Registration asked of every run before any
-    // run's shape, or the runs walked from the back, would answer
+    // The ispans are walked in order, each settled as its origin document is
+    // derived: a mis-stated ispan listed ahead of an ispan onto an unregistered
+    // origin answers for itself. Registration asked of every ispan before any
+    // ispan's shape, or the ispans walked from the back, would answer
     // `SourceNotRegistered`.
     assert!(matches!(
         rejected(vs.publish(
             P1,
             &pdoc(),
             &plain(vec![
-                shot_run(&doc2(), &ca(1), 1),
-                shot_run(&unregistered_doc, &a(&[1, 0, 1, 0, 71, 0, 1, 1]), 1),
+                shot_ispan(&doc2(), &ca(1), 1),
+                shot_ispan(&unregistered_doc, &a(&[1, 0, 1, 0, 71, 0, 1, 1]), 1),
             ]),
             &readable
         )),
-        PublishError::BadRun
+        PublishError::BadIspan
     ));
     // The base: another document is not in the chain — and that speaks
     // ahead of the extent, 99 being past anything doc1 holds. The extent
@@ -1096,7 +1096,7 @@ fn a_shot_refuses_a_private_document_and_a_malformed_request_and_commits_nothing
         rejected(vs.publish(
             P1,
             &pdoc(),
-            &Shot { base: Some(base(&doc1(), 99)), draft: None, also: vec![], keep_base: false, runs: vec![], stretches: Vec::new() },
+            &Shot { base: Some(base(&doc1(), 99)), draft: None, also: vec![], keep_base: false, ispans: vec![], stretches: Vec::new() },
             &readable
         )),
         PublishError::BaseNotInChain
@@ -1108,7 +1108,7 @@ fn a_shot_refuses_a_private_document_and_a_malformed_request_and_commits_nothing
     // like a member's, checked for its extent against the document's own
     // pre-chain arrangement — 99 is past the three it holds, whatever the
     // head holds — and never refused superseded.
-    let (member1, _) = vs.publish(P1, &pdoc(), &plain(vec![shot_run(&pdoc(), &pca(1), 3)]), &readable).expect("birth");
+    let (member1, _) = vs.publish(P1, &pdoc(), &plain(vec![shot_ispan(&pdoc(), &pca(1), 3)]), &readable).expect("birth");
     let after = k.current_seq();
     assert!(matches!(
         rejected(vs.publish(P1, &pdoc(), &plain(vec![]), &readable)),
@@ -1118,7 +1118,7 @@ fn a_shot_refuses_a_private_document_and_a_malformed_request_and_commits_nothing
         rejected(vs.publish(
             P1,
             &pdoc(),
-            &Shot { base: Some(base(&pdoc(), 99)), draft: None, also: vec![], keep_base: false, runs: vec![], stretches: Vec::new() },
+            &Shot { base: Some(base(&pdoc(), 99)), draft: None, also: vec![], keep_base: false, ispans: vec![], stretches: Vec::new() },
             &readable
         )),
         PublishError::BaseExtentTooLarge
@@ -1136,18 +1136,18 @@ fn a_shot_refuses_a_private_document_and_a_malformed_request_and_commits_nothing
         .publish(
             P1,
             &member1,
-            &Shot { base: Some(base(&pdoc(), 3)), draft: None, also: vec![], keep_base: false, runs: vec![], stretches: Vec::new() },
+            &Shot { base: Some(base(&pdoc(), 3)), draft: None, also: vec![], keep_base: false, ispans: vec![], stretches: Vec::new() },
             &readable,
         )
         .expect("the bare base lands as the first member's daughter");
     assert_eq!(daughter, a(&[1, 0, 1, 0, nth_doc(3), 1, 1]), "beside version 1, under it");
-    assert_eq!(k.snapshot().world().m5().content_count(&daughter), n(0), "no runs, and nothing of the bare document past its extent");
+    assert_eq!(k.snapshot().world().m5().content_count(&daughter), n(0), "no ispans, and nothing of the bare document past its extent");
     assert_eq!(reading_surface(k.snapshot().world().m3(), &pdoc()), member1, "a daughter moves no head");
     assert!(!k.snapshot().world().m3().is_registered_document(&a(&[1, 0, 1, 0, 65, 2])), "no trunk member was minted");
-    // Named, the member is a base — and a shot with no runs lands an EMPTY
+    // Named, the member is a base — and a shot with no ispans lands an EMPTY
     // member, read as the lazy empty arrangement.
     let (member2, _) = vs
-        .publish(P1, &pdoc(), &Shot { base: Some(base(&member1, 3)), draft: None, also: vec![], keep_base: false, runs: vec![], stretches: Vec::new() }, &readable)
+        .publish(P1, &pdoc(), &Shot { base: Some(base(&member1, 3)), draft: None, also: vec![], keep_base: false, ispans: vec![], stretches: Vec::new() }, &readable)
         .expect("an empty member");
     assert_eq!(k.snapshot().world().m5().content_count(&member2), n(0));
     assert_eq!(reading_surface(k.snapshot().world().m3(), &pdoc()), member2);
@@ -1155,12 +1155,12 @@ fn a_shot_refuses_a_private_document_and_a_malformed_request_and_commits_nothing
 
 #[test]
 fn a_stated_origin_or_draft_that_is_no_document_is_refused_not_projected() {
-    // `bad_run` and `source_not_registered` on the shot's two named
-    // documents (PUB-2.15, PUB-6.37): a run's `origin` and the shot's `draft`
+    // `bad_ispan` and `source_not_registered` on the shot's two named
+    // documents (PUB-2.15, PUB-6.37): an ispan's `origin` and the shot's `draft`
     // name DOCUMENTS — a member projecting to its document — and an element
     // of the right document is not one. The trunk projection answers an
     // element with itself, so an element stated as an origin never matches
-    // the document its run's start settles, and an element named as the
+    // the document its ispan's start settles, and an element named as the
     // draft is no registered document — whichever chain member minted it.
     let k = mem_kernel();
     let vs = deposit_abc(&k);
@@ -1170,15 +1170,15 @@ fn a_stated_origin_or_draft_that_is_no_document_is_refused_not_projected() {
         .insert(P1, &member1, vp(1, 4), vec![val(b"z")], declared(), now(&k))
         .expect("a deposit named by the member, minted under its content chain");
     assert_eq!(member_start, vca(1));
-    let shoot = |runs: Vec<ShotRun>, draft: Option<Address>| {
-        vs.publish(P1, &pdoc(), &Shot { base: Some(base(&member1, 4)), draft, also: vec![], keep_base: false, runs, stretches: Vec::new() }, &readable)
+    let shoot = |ispans: Vec<ShotIspan>, draft: Option<Address>| {
+        vs.publish(P1, &pdoc(), &Shot { base: Some(base(&member1, 4)), draft, also: vec![], keep_base: false, ispans, stretches: Vec::new() }, &readable)
     };
     let before = k.current_seq();
     // An element minted under the trunk, and one minted under a member.
     for element in [pca(1), vca(1)] {
         assert!(
-            matches!(rejected(shoot(vec![shot_run(&element, &element, 1)], None)), PublishError::BadRun),
-            "{element:?} stated as its own run's origin"
+            matches!(rejected(shoot(vec![shot_ispan(&element, &element, 1)], None)), PublishError::BadIspan),
+            "{element:?} stated as its own ispan's origin"
         );
         assert!(
             matches!(rejected(shoot(vec![], Some(element.clone()))), PublishError::SourceNotRegistered),
@@ -1187,9 +1187,9 @@ fn a_stated_origin_or_draft_that_is_no_document_is_refused_not_projected() {
     }
     assert_eq!(k.current_seq(), before, "every refusal is a clean no-op");
     // Stated as the documents they are — the trunk, and the member that
-    // projects to it — the same runs commit.
-    let (member2, _) = shoot(vec![shot_run(&pdoc(), &pca(1), 1), shot_run(&member1, &vca(1), 1)], None)
-        .expect("each run's origin is the document that minted it");
+    // projects to it — the same ispans commit.
+    let (member2, _) = shoot(vec![shot_ispan(&pdoc(), &pca(1), 1), shot_ispan(&member1, &vca(1), 1)], None)
+        .expect("each ispan's origin is the document that minted it");
     assert_eq!(k.snapshot().world().m5().content_count(&member2), n(2));
 }
 
@@ -1209,7 +1209,7 @@ fn a_shot_named_by_a_member_is_gated_as_named_and_judged_as_its_document() {
         draft: None,
         also: vec![],
         keep_base: false,
-        runs: vec![],
+        ispans: vec![],
         stretches: Vec::new(),
     };
     let member_of_draft = a(&[1, 0, 1, 0, 1, 1]); // stamped published; doc1 is private
@@ -1250,14 +1250,14 @@ fn a_shot_named_by_a_member_is_gated_as_named_and_judged_as_its_document() {
 }
 
 #[test]
-fn a_shot_refused_for_a_dangling_run_leaves_no_member_no_mint_and_no_placement() {
+fn a_shot_refused_for_a_dangling_ispan_leaves_no_member_no_mint_and_no_placement() {
     // PUB-2.33's ONE COMMIT, from the refusal side, over the whole assembly:
-    // a shot refused for a dangling run listed behind a draft-native run
+    // a shot refused for a dangling ispan listed behind a draft-native ispan
     // leaves the head, the chain, the content chain and the arrangement as
     // they were. The existence walk runs ahead of the re-insert, so this
     // refusal arrives before anything is staged; the refusal AFTER a staged
-    // re-insert — the run budget's — is pinned in `ops::publish::tests`,
-    // whose world can seed a head of the budget's runs.
+    // re-insert — the ispan budget's — is pinned in `ops::publish::tests`,
+    // whose world can seed a head of the budget's ispans.
     let k = mem_kernel();
     let vs = deposit_abc(&k);
     insert_abc(&k);
@@ -1272,10 +1272,10 @@ fn a_shot_refused_for_a_dangling_run_leaves_no_member_no_mint_and_no_placement()
                 draft: Some(doc1()),
                 also: vec![],
                 keep_base: false,
-                runs: vec![
-                    shot_run(&pdoc(), &pca(1), 3),
-                    shot_run(&doc1(), &ca(1), 3),
-                    shot_run(&pdoc(), &pca(9), 1),
+                ispans: vec![
+                    shot_ispan(&pdoc(), &pca(1), 3),
+                    shot_ispan(&doc1(), &ca(1), 3),
+                    shot_ispan(&pdoc(), &pca(9), 1),
                 ],
                 stretches: Vec::new(),
             },
@@ -1291,7 +1291,7 @@ fn a_shot_refused_for_a_dangling_run_leaves_no_member_no_mint_and_no_placement()
     let (start, _) = vs.insert(P1, &pdoc(), vp(1, 4), vec![val(b"z")], declared(), now(&k)).expect("deposit");
     assert_eq!(start, pca(4), "no content mint was committed by the refused shot");
     // And the ordinary shot still lands, so the refusal above is about the
-    // dangling run and not about publishing being closed.
+    // dangling ispan and not about publishing being closed.
     let (member1, _) = vs
         .publish(
             P1,
@@ -1301,7 +1301,7 @@ fn a_shot_refused_for_a_dangling_run_leaves_no_member_no_mint_and_no_placement()
                 draft: Some(doc1()),
                 also: vec![],
                 keep_base: false,
-                runs: vec![shot_run(&pdoc(), &pca(1), 4), shot_run(&doc1(), &ca(1), 3)],
+                ispans: vec![shot_ispan(&pdoc(), &pca(1), 4), shot_ispan(&doc1(), &ca(1), 3)],
                 stretches: Vec::new(),
             },
             &readable,
@@ -1337,18 +1337,18 @@ fn the_shots_admission_is_the_answer_publish_gives_through_its_source_gate() {
         .expect("a private draft P1 may not read holds a byte");
     let unregistered = a(&[1, 0, 1, 0, 71]);
     let readable = readable_by(PrincipalId(1));
-    let plain = |base: Option<Base>, runs: Vec<ShotRun>| Shot { base, draft: None, also: vec![], keep_base: false, runs, stretches: Vec::new() };
+    let plain = |base: Option<Base>, ispans: Vec<ShotIspan>| Shot { base, draft: None, also: vec![], keep_base: false, ispans, stretches: Vec::new() };
     let cases = [
         (P1, unregistered.clone(), plain(None, vec![]), true),
         (Caller::Principal(PrincipalId(2)), pdoc(), plain(None, vec![]), true),
         (P1, pdoc(), plain(Some(base(&unregistered, 1)), vec![]), true),
-        (P1, pdoc(), plain(None, vec![shot_run(&doc2(), &ca(1), 1)]), true),
+        (P1, pdoc(), plain(None, vec![shot_ispan(&doc2(), &ca(1), 1)]), true),
         (P1, doc1(), plain(None, vec![]), true),
         (P1, pdoc(), plain(Some(base(&doc1(), 0)), vec![]), true),
         (P1, pdoc(), plain(Some(base(&pdoc(), 9)), vec![]), true),
-        (P1, pdoc(), plain(None, vec![shot_run(&subdoc, &sca, 1)]), true),
-        (P1, pdoc(), plain(None, vec![shot_run(&pdoc(), &pca(9), 1)]), false),
-        (P1, pdoc(), plain(Some(base(&pdoc(), 3)), vec![shot_run(&pdoc(), &pca(1), 3)]), false),
+        (P1, pdoc(), plain(None, vec![shot_ispan(&subdoc, &sca, 1)]), true),
+        (P1, pdoc(), plain(None, vec![shot_ispan(&pdoc(), &pca(9), 1)]), false),
+        (P1, pdoc(), plain(Some(base(&pdoc(), 3)), vec![shot_ispan(&pdoc(), &pca(1), 3)]), false),
         (P1, pdoc(), plain(None, vec![]), true),
     ];
     let refused: Vec<PublishError> = cases
@@ -1364,7 +1364,7 @@ fn the_shots_admission_is_the_answer_publish_gives_through_its_source_gate() {
             PublishError::DocNotRegistered,
             PublishError::NotOwner(pdoc()),
             PublishError::SourceNotRegistered,
-            PublishError::BadRun,
+            PublishError::BadIspan,
             PublishError::PrivateSourceVersionless,
             PublishError::BaseNotInChain,
             PublishError::BaseExtentTooLarge,
@@ -1372,7 +1372,7 @@ fn the_shots_admission_is_the_answer_publish_gives_through_its_source_gate() {
             PublishError::BaseSuperseded,
         ]
     );
-    // The gate's two SKIPS — the document's own I-space, and a run its base
+    // The gate's two SKIPS — the document's own I-space, and an ispan its base
     // already arranges (PUB-6.24) — are where the two answers would part: an
     // admission that consulted either would refuse a shot `publish` commits,
     // and the daemon's attestation check reads such a refusal as the store's
@@ -1380,7 +1380,7 @@ fn the_shots_admission_is_the_answer_publish_gives_through_its_source_gate() {
     // checked-set shot committed unsigned. So: a head windowing subdoc,
     // minted under a consult admitting it; then, under one refusing EVERY
     // origin, the window off that head's pinned predecessor, which does not
-    // arrange it — withheld on both sides — and the edition's own run with
+    // arrange it — withheld on both sides — and the edition's own ispan with
     // the window off the head, which holds both — each skipped, committed on
     // both sides.
     let anyone = |_: &World, _: &Address| true;
@@ -1391,15 +1391,15 @@ fn the_shots_admission_is_the_answer_publish_gives_through_its_source_gate() {
             &pdoc(),
             &plain(
                 Some(base(&vdoc(), 3)),
-                vec![shot_run(&pdoc(), &pca(1), 3), shot_run(&subdoc, &sca, 1)],
+                vec![shot_ispan(&pdoc(), &pca(1), 3), shot_ispan(&subdoc, &sca, 1)],
             ),
             &anyone,
         )
         .expect("a head windowing subdoc, its consult admitting it");
-    let off_the_predecessor = plain(Some(base(&vdoc(), 3)), vec![shot_run(&subdoc, &sca, 1)]);
+    let off_the_predecessor = plain(Some(base(&vdoc(), 3)), vec![shot_ispan(&subdoc, &sca, 1)]);
     let off_the_head = plain(
         Some(base(&windowing, 4)),
-        vec![shot_run(&pdoc(), &pca(1), 3), shot_run(&subdoc, &sca, 1)],
+        vec![shot_ispan(&pdoc(), &pca(1), 3), shot_ispan(&subdoc, &sca, 1)],
     );
     assert_eq!(
         agreed_refusal(&k, P1, &pdoc(), &off_the_predecessor, &no_one, true),

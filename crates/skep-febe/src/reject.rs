@@ -148,11 +148,11 @@ pub struct FaultSite {
     /// and per-position refusals, by M10's successor guard
     /// for a per-spec refusal, by the doc-argument consult's refusal of a
     /// RETRIEVEI span's shape, by the publication's two re-window refusals
-    /// (`KeptPlaceMoved`: the `runs` entry whose place the draft `addr`
-    /// names no longer honours; `StrayPlaceUnrecorded`: the `runs` entry no
+    /// (`KeptPlaceMoved`: the `ispans` entry whose place the draft `addr`
+    /// names no longer honours; `StrayPlaceUnrecorded`: the `ispans` entry no
     /// record the caller may read covers whole, `addr` the draft being
     /// re-windowed at it), by the edit's per-change verdicts (the change in
-    /// the request's `changes`, whichever of its runs or its positions is at
+    /// the request's `changes`, whichever of its ispans or its positions is at
     /// fault), by the publication's deposit plan (the six deposit codes,
     /// and every slot-form and class-fence code a `links` entry answers:
     /// the entry's position in its own list — `links`, `retract` or
@@ -242,7 +242,7 @@ pub enum RejectCode {
     /// `set_arrangement` (the landing lane; skep #764, #1082): the head the
     /// merge was composed on, on every draft, or the base to record, names
     /// no registered document — asked ahead of the chain, as the shot asks
-    /// its base's (PUB-6.37) — or the origin of a run one of its changes
+    /// its base's (PUB-6.37) — or the origin of an ispan one of its changes
     /// places does, that change named in `site.index`.
     SourceNotRegistered,
     /// A delegated prefix's parent is not a registered entity.
@@ -304,27 +304,27 @@ pub enum RejectCode {
     EmptySource,
     /// A copy spec's span is not an ordinal V-span.
     NotOrdinalVSpan,
-    /// An address a placed run names holds no stored value.
+    /// An address a placed ispan names holds no stored value.
     ///
-    /// An edit's change that places such a run is named in `site.index`.
+    /// An edit's change that places such an ispan is named in `site.index`.
     DanglingSource,
-    /// A placement exceeds its run budget, or a write would leave a run list
+    /// A placement exceeds its ispan budget, or a write would leave an ispan list
     /// longer than a list may be.
     ///
-    /// Two causes, one code. THE PLACEMENT: the runs one request places —
+    /// Two causes, one code. THE PLACEMENT: the ispans one request places —
     /// a copy's, a reinstate's, a shot's, or an edit's counted over all its
-    /// changes together — exceed M5's `MAX_PLACED_RUNS`; the rejection
+    /// changes together — exceed M5's `MAX_PLACED_ISPANS`; the rejection
     /// names no site and carries no detail. THE LIST: the write, whatever it
-    /// places, would leave a document's run list longer than M5's
-    /// `MAX_LIST_RUNS` (M5's `ListTooLong`, on every write that can grow a
+    /// places, would leave a document's ispan list longer than M5's
+    /// `MAX_LIST_ISPANS` (M5's `ListTooLong`, on every write that can grow a
     /// list); `site.addr` names the document whose list it is and `detail`
     /// states the count the write would have left beside the cap, so a
     /// rejection that carries a site is the list's and one that carries none
     /// is the placement's. Neither writes anything.
-    TooManyRuns,
+    TooManyIspans,
     /// A publish shot exceeds one of its two re-insert budgets.
     ///
-    /// Two causes, one code. The distinct positions the draft-native runs
+    /// Two causes, one code. The distinct positions the draft-native ispans
     /// name exceed M5's `MAX_REINSERTED_VALUES` — arithmetic on the request,
     /// asked first, which discloses nothing about what exists. Or, inside
     /// that budget, the units those positions would be staged as — an atom,
@@ -335,12 +335,12 @@ pub enum RejectCode {
     /// record. The store's own message says which (M5's `TooManyValues` and
     /// `TooManyUnits`); the wire carries the code alone, and a client tells
     /// them apart by the figures the price read answers. Its own leaf
-    /// rather than a ride on `TooManyRuns`: the re-inserted values are
+    /// rather than a ride on `TooManyIspans`: the re-inserted values are
     /// I-adjacent and coalesce, so a shot refused here may place a single
-    /// run. Permanent by the catch-all, for `TooManyRuns`'s reason: a shot
+    /// ispan. Permanent by the catch-all, for `TooManyIspans`'s reason: a shot
     /// cannot be split to meet it.
     TooManyValues,
-    /// The net placement is empty, or a reinstate names no run.
+    /// The net placement is empty, or a reinstate names no ispan.
     ///
     /// Also an edit's: a request of no change that records no base and
     /// carries no merge, naming no site, and a change that removes nothing
@@ -428,18 +428,18 @@ pub enum RejectCode {
     //    `Reorder` in every cell (PUB-8.4, PUB-8.6), names the withheld
     //    document in `site.addr` and carries no `detail` (PUB-8.5). The four
     //    request-shape refusals beside it are the shot's, permanent, and
-    //    `BadRun` is the write by identity's too. ──
-    /// PUB-6.23 / PUB-8.1 / PUB-8.4: a shot's run windows an unreadable origin.
+    //    `BadIspan` is the write by identity's too. ──
+    /// PUB-6.23 / PUB-8.1 / PUB-8.4: a shot's ispan windows an unreadable origin.
     ///
     /// The shooter may not read that origin, and `site.addr` is its document.
     /// The front door's two consults answer it too, naming the first
     /// unreadable document a read names or derives, or a write reads.
     Withheld,
-    /// A supplied run is not a content run of its stated origin.
+    /// A supplied ispan is not a content ispan of its stated origin.
     ///
     /// Address arithmetic on the request; discloses nothing about what exists.
-    /// An edit's change that places such a run is named in `site.index`.
-    BadRun,
+    /// An edit's change that places such an ispan is named in `site.index`.
+    BadIspan,
     /// The base is neither the document nor a member of its chain (PUB-2.37).
     ///
     /// Also the edit's, under either of its names (the landing lane; skep
@@ -497,49 +497,49 @@ pub enum RejectCode {
     /// reissue of the same frame lands; the act that exists is the merge
     /// landed anew, `at` absent. Nothing is committed.
     MarkerNotRestorable,
-    /// A draft-native run of the shot is already published (the link-sets
+    /// A draft-native ispan of the shot is already published (the link-sets
     /// design §5.7's twin fence).
     ///
-    /// Its I-span overlaps a span a correspondence record homed in the run's
+    /// Its I-span overlaps a span a correspondence record homed in the ispan's
     /// own draft — the rendering draft, or one of the family's other drafts
     /// — already names as its `from` — any part of it — so the words were
     /// re-inserted by an earlier shot, and `site.addr` is the member that
     /// shot minted them into, the record's `to`'s member. Permanent by the
     /// catch-all: the record stands for good, so the same request can never
-    /// land; the act that exists is a shot re-composing the run by reference
+    /// land; the act that exists is a shot re-composing the ispan by reference
     /// to the published words. Nothing is committed.
     AlreadyPublished,
-    /// A re-windowed draft no longer arranges a run's identity at the kept
+    /// A re-windowed draft no longer arranges an ispan's identity at the kept
     /// place the shot carries for it in that draft (the link-sets design
     /// §5.7's re-window, of every named draft at its own places).
     ///
-    /// Since the client read the place — the V-position the run held in
+    /// Since the client read the place — the V-position the ispan held in
     /// that draft when the request was composed, carried in `places` for the
     /// rendering draft or in its `also_places` entry for a draft `also`
-    /// names — the draft moved the run, split it, deleted it, or arranges it
-    /// elsewhere or in another order, so the fresh run cannot be put where
-    /// the draft's own words were; `site.index` is the `runs` entry and
+    /// names — the draft moved the ispan, split it, deleted it, or arranges it
+    /// elsewhere or in another order, so the fresh ispan cannot be put where
+    /// the draft's own words were; `site.index` is the `ispans` entry and
     /// `site.addr` the draft that no longer honours the place. Permanent by
     /// the catch-all: the same request can never land — the act that exists
     /// is a re-read of that draft and a request with its places composed
     /// afresh. Nothing is committed.
     KeptPlaceMoved,
-    /// A kept place stands beside a run of published identity the shot does
-    /// not mint — a stray run of the document's own, or another document's
+    /// A kept place stands beside an ispan of published identity the shot does
+    /// not mint — a stray ispan of the document's own, or another document's
     /// words, re-composed by reference to a correspondence record's
     /// published words — and no record the caller may read, wherever homed,
     /// names that identity whole as its `to` (the link-sets design §5.7's
     /// stray places).
     ///
-    /// The records the caller may read covering the run's span leave a gap,
+    /// The records the caller may read covering the ispan's span leave a gap,
     /// or there is none: the identity was minted from words no readable
     /// record names, or the client mis-read the records. `site.index` is the
-    /// `runs` entry and `site.addr` the draft being re-windowed at the place
+    /// `ispans` entry and `site.addr` the draft being re-windowed at the place
     /// — the rendering draft, or a draft `also` names whose `also_places`
     /// entry carries it. Permanent by the catch-all: a record names fresh
     /// identity once, at the publication that minted it, so no later commit
     /// can cover the span — the act that exists is a re-read of the records
-    /// and a run re-composed by them. Nothing is committed.
+    /// and an ispan re-composed by them. Nothing is committed.
     StrayPlaceUnrecorded,
     // ── M7 link ──
     /// A `Resolve` V-spec fails its well-formedness check.
@@ -659,8 +659,8 @@ pub enum RejectCode {
     /// homes under its seat that the caller may read, and no other — ×
     /// (`links` + `originals` + `read_with` + `supersede` entries), plus
     /// the re-window's steps — per draft the commit re-windows, its content
-    /// runs and the pieces its lists place, summed
-    /// — plus the twin fence's stab per re-inserted run, past M7's
+    /// ispans and the pieces its lists place, summed
+    /// — plus the twin fence's stab per re-inserted ispan, past M7's
     /// `MAX_PUBLICATION_READS` — the reads the composite makes under the
     /// lock, bounded before it is taken. `detail` names the price's four
     /// terms, their total and the budget, `site` nothing. Permanent by the
@@ -674,7 +674,7 @@ pub enum RejectCode {
     //    for FINDDOCSCONTAINING, whose coverage is the multiplier it applies
     //    to two world-sized scans, and one for RETRIEVEV, whose delivery is
     //    sized by a virtual extent no request field prices; none refuses
-    //    the way to a span, a descent of the run-list, and `TooManyItems`
+    //    the way to a span, a descent of the ispan-list, and `TooManyItems`
     //    is the line read's walk refusal as
     //    well. The line read's two position faults are `NotContentSubspace`
     //    and `RangeNotPresent`, by index. This crate raises `TooManyItems`
@@ -701,7 +701,7 @@ pub enum RejectCode {
     /// A delivery, or the walk behind it or a line read, exceeds its budget.
     TooManyItems,
     // ── M8 link discovery read (the last two are M8's own budget refusals —
-    //    one for the arrangement runs a request materializes or joins
+    //    one for the arrangement ispans a request materializes or joins
     //    against, one for the spans a RETRIEVEENDSETS answer carries; the
     //    one before them is the paged image's, a continuation of a moved
     //    draft) ──
@@ -725,10 +725,10 @@ pub enum RejectCode {
     /// answered is another request, the read begun again from its first
     /// page.
     PageMoved,
-    /// A read would materialize or join more arrangement runs than its budget.
+    /// A read would materialize or join more arrangement ispans than its budget.
     ///
-    /// Never an `image`'s, which answers the runs its region resolves in
-    /// pages and reaches each span by a descent of the run-list.
+    /// Never an `image`'s, which answers the ispans its region resolves in
+    /// pages and reaches each span by a descent of the ispan-list.
     ImageTooLarge,
     /// A RETRIEVEENDSETS answer would carry more spans than its budget.
     EndsetsTooLarge,
@@ -768,7 +768,7 @@ impl RejectCode {
     /// retry shrinks a transaction; the client splits it) and
     /// `PublicationOverBudget` beside it (the daemon's budget on a
     /// publication's in-lock reads — its homes' entries, its re-window's
-    /// steps, its fence's stabs and its runs placed by reference — and on
+    /// steps, its fence's stabs and its ispans placed by reference — and on
     /// the bytes it would stage: the same board prices the same request
     /// the same; the client narrows it), `TxnUnencodable`
     /// (a record M2 could not frame, its serializer refusing it or the frame

@@ -35,11 +35,11 @@ skep-namespace = { path = "../skep-namespace" }
 skep-content = { path = "../skep-content" }
 # M5 — the workhorse: reading_surface, the one function that decides WHICH
 # arrangement a floating operation answers from (head-float); then
-# iter_resolve/point/counts/run counts/runs/arranges_any/docs_ever_containing/
+# iter_resolve/point/counts/ispan counts/ispans/arranges_any/docs_ever_containing/
 # deletions, the reads that answer for whatever address they are handed —
 # iter_resolve being the lazy form every resolving query pulls and its budgets
-# stop a walk with, the run counts what the line read's walk is priced in, and
-# arranges_any the present-tense filter; Run, which answers for its own
+# stop a walk with, the ispan counts what the line read's walk is priced in, and
+# arranges_any the present-tense filter; Ispan, which answers for its own
 # positions; and VPos, the position a correspondence's feet carry and the
 # line read is asked and answers in. Both halves
 # of the ordinal-vspan shape come from here too — ordinal_vspan builds the
@@ -56,7 +56,7 @@ skep-arrangement = { path = "../skep-arrangement", features = ["test-hooks"] }
 # M4 again with `test-hooks` on: RETRIEVEV's suite stores values with `write`,
 # the test-only door that stores at an address no registration names and no
 # arrangement places, so that a shot can window them — one node's way to
-# arrange a run whose origin is not a registered document, as RES-162's
+# arrange an ispan whose origin is not a registered document, as RES-162's
 # unheld origin is at a mirror.
 skep-content = { path = "../skep-content", features = ["test-hooks"] }
 # M3 again with `test-hooks` on: the suite seeds M3 state by folding records

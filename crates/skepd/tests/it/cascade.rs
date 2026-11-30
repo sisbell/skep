@@ -28,20 +28,20 @@ use std::collections::BTreeSet;
 use common::*;
 
 /// A chain `levels` deep off `base_text`, an edit at every level (PUB-2.33's
-/// shot, each staged off the previous member and re-supplying its runs plus
+/// shot, each staged off the previous member and re-supplying its ispans plus
 /// a draft's suffix): the edition and its members `E.1 ..= E.(levels+1)`,
 /// member 0 the birth version holding the base text alone.
 fn depth_chain(port: u16, signed: &str, owner: &str, base_text: &str, levels: usize, suffix: impl Fn(usize) -> String) -> (String, Vec<String>) {
     let e = edition_with(port, signed, base_text);
     let mut extent = base_text.len() as u64;
-    let mut members = vec![shot(port, signed, &e, None, None, &shot_runs(port, None, &e, 1, extent))];
+    let mut members = vec![shot(port, signed, &e, None, None, &shot_ispans(port, None, &e, 1, extent))];
     for k in 1..=levels {
         let text = suffix(k);
         let d = draft_with(port, owner, &text);
         let prev = members.last().expect("a member").clone();
-        let mut runs = shot_runs(port, None, &prev, 1, extent);
-        runs.push(run(&d, &format!("{d}.0.1.1"), text.len() as u64));
-        let m = shot(port, signed, &e, Some((&prev, extent)), Some(&d), &runs);
+        let mut ispans = shot_ispans(port, None, &prev, 1, extent);
+        ispans.push(ispan(&d, &format!("{d}.0.1.1"), text.len() as u64));
+        let m = shot(port, signed, &e, Some((&prev, extent)), Some(&d), &ispans);
         extent += text.len() as u64;
         assert_eq!(content_extent(port, None, &m), extent, "level {k}'s extent");
         members.push(m);
@@ -71,7 +71,7 @@ fn cascade_version_insert_allocation_independence() {
     assert_eq!(m2, format!("{e}.2"), "INSERT did not move the document chain: dense under its anchor (PUB-2.6)");
     assert_eq!(deposit_text(port, &signed, &e, 7, "CCC"), format!("{e}.0.1.7"));
     assert_eq!(text_of(port, None, &e, 1, 9), "AAABBBCCC");
-    assert_eq!(expand_runs(&image_runs(port, None, &e, 1, 9)), i_range(&e, 1, 9), "the head's image is the one I-space, contiguous");
+    assert_eq!(expand_ispans(&image_ispans(port, None, &e, 1, 9)), i_range(&e, 1, 9), "the head's image is the one I-space, contiguous");
     assert_eq!(content_extent(port, None, &m1), 6, "a pinned member never grows (PUB-2.65)");
     assert_eq!(content_extent(port, None, &m2), 9);
     sd.shutdown();
@@ -150,8 +150,8 @@ fn cascade_insert_vspace_mapping() {
 
     let version_before = acked_addr(&version_of(port, &signed, &e, None));
     let d = draft_with(port, &owner, "XY");
-    let runs = [run(&e, &format!("{e}.0.1.1"), 2), run(&d, &format!("{d}.0.1.1"), 2), run(&e, &format!("{e}.0.1.3"), 3)];
-    let after = shot(port, &signed, &e, Some((&version_before, 5)), Some(&d), &runs);
+    let ispans = [ispan(&e, &format!("{e}.0.1.1"), 2), ispan(&d, &format!("{d}.0.1.1"), 2), ispan(&e, &format!("{e}.0.1.3"), 3)];
+    let after = shot(port, &signed, &e, Some((&version_before, 5)), Some(&d), &ispans);
     assert_eq!(after, format!("{e}.2"));
     assert_eq!(content_extent(port, None, &e), 7);
     assert_eq!(text_of(port, None, &e, 1, 7), "ABXYCDE");
@@ -232,7 +232,7 @@ fn cascade_conflict_copy() {
     let sibling = acked_addr(&op(port, Some(&owner), &create_frame(CLAIMANT_ACCOUNT, Some(false))));
     expect_resp(&copy_span(port, &owner, &sibling, 1, &e, 1, 23), "ack");
     assert_eq!(text_of(port, Some(&owner), &sibling, 1, 23), text, "the pool sibling holds the content by identity");
-    assert_eq!(image_runs(port, Some(&owner), &sibling, 1, 23), vec![(format!("{e}.0.1.1"), 23)]);
+    assert_eq!(image_ispans(port, Some(&owner), &sibling, 1, 23), vec![(format!("{e}.0.1.1"), 23)]);
     assert!(!sibling.starts_with(&format!("{e}.")), "a document, never a chain member: {sibling}");
     let v = doc_metadata(port, Some(&owner), &sibling);
     assert_eq!(expect_resp(&v, "doc_metadata")["published"].as_bool(), Some(false), "…and private: {v}");
@@ -329,13 +329,13 @@ fn cascade_version_transcluded_linked_content() {
     assert_eq!(text_of(port, Some(&owner), &d, 1, 23), "Doc prefix: linked text");
 
     let e = published_edition(port, &signed);
-    let doc = shot(port, &signed, &e, None, Some(&d), &shot_runs(port, Some(&owner), &d, 1, 23));
+    let doc = shot(port, &signed, &e, None, Some(&d), &shot_ispans(port, Some(&owner), &d, 1, 23));
     assert_eq!(doc, format!("{e}.1"));
     assert_eq!(text_of(port, None, &doc, 1, 23), "Doc prefix: linked text");
     let d2 = draft_with(port, &owner, " (version suffix)");
-    let mut runs = shot_runs(port, None, &doc, 1, 23);
-    runs.push(run(&d2, &format!("{d2}.0.1.1"), 17));
-    let version = shot(port, &signed, &e, Some((&doc, 23)), Some(&d2), &runs);
+    let mut ispans = shot_ispans(port, None, &doc, 1, 23);
+    ispans.push(ispan(&d2, &format!("{d2}.0.1.1"), 17));
+    let version = shot(port, &signed, &e, Some((&doc, 23)), Some(&d2), &ispans);
     assert_eq!(version, format!("{e}.2"));
     assert_eq!(text_of(port, None, &version, 1, 40), "Doc prefix: linked text (version suffix)");
     assert_eq!(text_of(port, None, &source, 1, 28), "Source with linked text here", "the source is untouched");
@@ -371,14 +371,14 @@ fn cascade_ms_version_race() {
 
     // A edits its version, B edits its own: each staged off a pinned member.
     let da = draft_with(port, &owner, " A1.");
-    let mut runs = shot_runs(port, None, &a1, 1, 18);
-    runs.push(run(&da, &format!("{da}.0.1.1"), 4));
-    let a1_edit = shot(port, &a, &e, Some((&a1, 18)), Some(&da), &runs);
+    let mut ispans = shot_ispans(port, None, &a1, 1, 18);
+    ispans.push(ispan(&da, &format!("{da}.0.1.1"), 4));
+    let a1_edit = shot(port, &a, &e, Some((&a1, 18)), Some(&da), &ispans);
     assert_eq!(a1_edit, format!("{a1}.1"), "staged off a pinned member, the shot lands as its daughter (PUB-2.55)");
     let db = draft_with(port, &owner, " B1.");
-    let mut runs = shot_runs(port, None, &b1, 1, 18);
-    runs.push(run(&db, &format!("{db}.0.1.1"), 4));
-    let b1_edit = shot(port, &b, &e, Some((&b1, 18)), Some(&db), &runs);
+    let mut ispans = shot_ispans(port, None, &b1, 1, 18);
+    ispans.push(ispan(&db, &format!("{db}.0.1.1"), 4));
+    let b1_edit = shot(port, &b, &e, Some((&b1, 18)), Some(&db), &ispans);
     assert_eq!(b1_edit, format!("{b1}.1"));
 
     assert_eq!(text_of(port, None, &a1_edit, 1, 22), "Root content here. A1.");
@@ -413,7 +413,7 @@ fn cascade_version_address_allocation() {
 
 /// versions/version_preserves_transclusion — the published edition of a draft
 /// that transcludes a source keeps the transcluded content's identity: its
-/// runs from the source stay WINDOWS answering their origin (PUB-2.40), and
+/// ispans from the source stay WINDOWS answering their origin (PUB-2.40), and
 /// `compare` against the source finds them.
 #[test]
 fn cascade_version_preserves_transclusion() {
@@ -426,10 +426,10 @@ fn cascade_version_preserves_transclusion() {
     let d = draft_with(port, &owner, "Prefix: ");
     expect_resp(&copy_span(port, &owner, &d, 9, &source, 1, 6), "ack"); // "Shared"
     let e = published_edition(port, &signed);
-    let version = shot(port, &signed, &e, None, Some(&d), &shot_runs(port, Some(&owner), &d, 1, 14));
+    let version = shot(port, &signed, &e, None, Some(&d), &shot_ispans(port, Some(&owner), &d, 1, 14));
     assert_eq!(version, format!("{e}.1"));
     assert_eq!(text_of(port, None, &version, 1, 14), "Prefix: Shared");
-    assert_eq!(image_runs(port, None, &version, 9, 6), vec![(format!("{source}.0.1.1"), 6)], "the window keeps its origin's identity");
+    assert_eq!(image_ispans(port, None, &version, 9, 6), vec![(format!("{source}.0.1.1"), 6)], "the window keeps its origin's identity");
     let shared: BTreeSet<(u64, u64)> = (0..6).map(|k| (9 + k, 1 + k)).collect();
     assert_eq!(compare_positions(port, None, &version, 14, &source, 26), shared, "the version shares the transcluded content with the source");
     sd.shutdown();

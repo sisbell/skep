@@ -13,7 +13,7 @@ use std::cell::Cell;
 
 use skep_address::written::Natural;
 use skep_address::{Address, Nat, Tumbler};
-use skep_arrangement::{Caller, Change, Edit, HasM5, M5Rec, M5State, Placed, Run, Shot, Vstream};
+use skep_arrangement::{Caller, Change, Edit, HasM5, M5Rec, M5State, Placed, Ispan, Shot, Vstream};
 use skep_kernel::Seq;
 use skep_kernel::Kernel;
 use skep_namespace::PrincipalId;
@@ -124,20 +124,20 @@ pub(crate) fn asked<T>(f: impl FnOnce() -> T) -> (T, u64, u64) {
     (value, REQUESTS.with(Cell::get).wrapping_sub(requests), ASKED.with(Cell::get).wrapping_sub(bytes))
 }
 
-/// How many runs the member under the cell holds.
-const RUNS: u32 = 65_536;
+/// How many ispans the member under the cell holds.
+const ISPANS: u32 = 65_536;
 
 /// The principal that owns the fork the cell edits, and the one that
 /// versions it.
 const EDITOR: PrincipalId = PrincipalId(2);
 const KEEPER: PrincipalId = PrincipalId(3);
 
-/// One edit of `changes` changes spread over `doc`'s `RUNS` positions, each
+/// One edit of `changes` changes spread over `doc`'s `ISPANS` positions, each
 /// replacing one position with one fresh value.
 fn spread(changes: u32) -> Edit {
     let changes = (0..u64::from(changes))
         .map(|j| {
-            let at = ((2 * j + 1) * u64::from(RUNS) / (2 * u64::from(changes))) as u32 + 1;
+            let at = ((2 * j + 1) * u64::from(ISPANS) / (2 * u64::from(changes))) as u32 + 1;
             Change { at: vp(1, at), width: n(1), placed: Placed::Values(vec![val(b"y")]) }
         })
         .collect();
@@ -170,7 +170,7 @@ fn origins_written(k: &Kernel<World>) -> Vec<Tumbler> {
 
 /// A version keeps what its change made, never a list of its own.
 ///
-/// A member of 65,536 runs is forked, and the fork edited twenty times, a
+/// A member of 65,536 ispans is forked, and the fork edited twenty times, a
 /// version kept after each edit: ten edits of one change, then ten of 256
 /// changes spread over the list. Every version holds the list as its edit
 /// left it, and the fork's next edit leaves that list standing. What each
@@ -179,13 +179,13 @@ fn origins_written(k: &Kernel<World>) -> Vec<Tumbler> {
 /// one of 256 changes less than a tenth: a round that kept a whole list of
 /// its own adds as much as the member did. A round of one change adds
 /// about 2.4 kB — the nodes on its change's path, a leaf of places and the
-/// inner nodes above it; the place its placed run appends to R; and the
+/// inner nodes above it; the place its placed ispan appends to R; and the
 /// version's own entries, the larger half, which no list holds — against
 /// the member's 1.9 MB.
 ///
-/// **A run of the member keeps under forty bytes**: its place in a leaf,
+/// **An ispan of the member keeps under forty bytes**: its place in a leaf,
 /// twenty-four, and its share of the leaf's and the tree's nodes — 29.7 in
-/// all on this board, where a run held whole keeps some 250.
+/// all on this board, where an ispan held whole keeps some 250.
 ///
 /// Then the board is checkpointed, twice with a round between, closed, and
 /// opened again: the opened board holds what the board held before its
@@ -194,7 +194,7 @@ fn origins_written(k: &Kernel<World>) -> Vec<Tumbler> {
 /// origins are the origins the board held, entry for entry as a checkpoint
 /// writes them.
 ///
-/// The figures are printed, the bounds alone asserted: the bytes a run of
+/// The figures are printed, the bounds alone asserted: the bytes an ispan of
 /// the member's list holds, what each round adds, the slice's checkpoint
 /// form after each ten rounds, the most a checkpoint's encode holds above
 /// the live store — the first, which no earlier checkpoint sizes, and a
@@ -207,28 +207,28 @@ fn a_version_keeps_what_its_change_made_and_not_a_list_of_its_own() {
     let k = Kernel::<World>::open(cfg_fsync(dir.path()), genesis()).expect("open");
     let vs = Vstream::new(&k);
     // The edition's own values, and a first member windowing every second
-    // one: `RUNS` runs, no two I-adjacent, and no span of R beside them.
-    let values = (0..2 * RUNS + 8).map(|_| val(b"x")).collect();
+    // one: `ISPANS` ispans, no two I-adjacent, and no span of R beside them.
+    let values = (0..2 * ISPANS + 8).map(|_| val(b"x")).collect();
     vs.insert(P1, &pdoc(), vp(1, 1), values, declared(), now(&k)).expect("the edition's values");
     let birth = Shot {
         base: None,
         draft: None,
         also: vec![],
         keep_base: false,
-        runs: (1..=RUNS).map(|i| shot_run(&pdoc(), &pca(2 * i), 1)).collect(),
+        ispans: (1..=ISPANS).map(|i| shot_ispan(&pdoc(), &pca(2 * i), 1)).collect(),
         stretches: Vec::new(),
     };
     let ((member, _), member_bytes) =
         kept(|| vs.publish(P1, &pdoc(), &birth, &readable_by(PrincipalId(1))).expect("the birth shot"));
-    assert_eq!(k.snapshot().world().m5().content_run_count(&member), RUNS as usize);
-    // The request's own runs are the test's, not the board's.
+    assert_eq!(k.snapshot().world().m5().content_ispan_count(&member), ISPANS as usize);
+    // The request's own ispans are the test's, not the board's.
     drop(birth);
     let ((fork, _), fork_bytes) = kept(|| vs.version(EDITOR, &member, Some(false)).expect("the fork"));
     eprintln!(
-        "heap: the member's {RUNS} runs keep {member_bytes} B live, {:.1} B a run; its fork adds {fork_bytes} B",
-        member_bytes as f64 / f64::from(RUNS)
+        "heap: the member's {ISPANS} ispans keep {member_bytes} B live, {:.1} B an ispan; its fork adds {fork_bytes} B",
+        member_bytes as f64 / f64::from(ISPANS)
     );
-    // Every figure is taken before the bound is judged, so a run that
+    // Every figure is taken before the bound is judged, so an ispan that
     // fails the bound still says them all.
     let (mut one_change_rounds, mut many_change_rounds) = (Vec::new(), Vec::new());
     for changes in [1u32, 256] {
@@ -263,11 +263,11 @@ fn a_version_keeps_what_its_change_made_and_not_a_list_of_its_own() {
     drop(k);
     let (reopened, held_after) = kept(|| Kernel::<World>::open(cfg_fsync(dir.path()), genesis()).expect("reopen"));
     eprintln!("heap: the board held {held_before} B before its first checkpoint and holds {held_after} B opened again, two rounds on");
-    assert_eq!(reopened.snapshot().world().m5().content_run_count(&member), RUNS as usize);
+    assert_eq!(reopened.snapshot().world().m5().content_ispan_count(&member), ISPANS as usize);
     assert!(
-        member_bytes < 40 * i64::from(RUNS),
-        "a run of the member keeps {:.1} B, past 40: the leaves hold their runs whole",
-        member_bytes as f64 / f64::from(RUNS)
+        member_bytes < 40 * i64::from(ISPANS),
+        "an ispan of the member keeps {:.1} B, past 40: the leaves hold their ispans whole",
+        member_bytes as f64 / f64::from(ISPANS)
     );
     for (changes, rounds, bound) in [(1, &one_change_rounds, member_bytes / 100), (256, &many_change_rounds, member_bytes / 10)] {
         for round in rounds {
@@ -288,42 +288,42 @@ fn a_version_keeps_what_its_change_made_and_not_a_list_of_its_own() {
     assert_eq!(origins_written(&reopened), origins_before, "the opened board's origins are the board's, entry for entry");
 }
 
-/// A walk of a list's runs asks the allocator for nothing.
+/// A walk of a list's ispans asks the allocator for nothing.
 ///
-/// A member of 65,536 runs is walked forward, backward and from both ends
-/// at once, each run lent as a view read for its width and compared with
+/// A member of 65,536 ispans is walked forward, backward and from both ends
+/// at once, each ispan lent as a view read for its width and compared with
 /// the view before it. The most the thread holds above what it held at the
-/// walk's start is counted: nothing, where a walk that built each run it
-/// lent would hold a run's two numbers at every step. The walk's own state
+/// walk's start is counted: nothing, where a walk that built each ispan it
+/// lent would hold an ispan's two numbers at every step. The walk's own state
 /// is on the stack, and a view is a borrow of the list's place and of its
 /// origins. An address's leading components are lent the same way, out of
 /// the address's own storage.
 #[test]
-fn a_walk_of_a_lists_runs_from_either_end_allocates_nothing() {
+fn a_walk_of_a_lists_ispans_from_either_end_allocates_nothing() {
     let k = mem_kernel();
     let vs = Vstream::new(&k);
-    let values = (0..2 * RUNS + 8).map(|_| val(b"x")).collect();
+    let values = (0..2 * ISPANS + 8).map(|_| val(b"x")).collect();
     vs.insert(P1, &pdoc(), vp(1, 1), values, declared(), now(&k)).expect("the edition's values");
     let birth = Shot {
         base: None,
         draft: None,
         also: vec![],
         keep_base: false,
-        runs: (1..=RUNS).map(|i| shot_run(&pdoc(), &pca(2 * i), 1)).collect(),
+        ispans: (1..=ISPANS).map(|i| shot_ispan(&pdoc(), &pca(2 * i), 1)).collect(),
         stretches: Vec::new(),
     };
     let (member, _) = vs.publish(P1, &pdoc(), &birth, &readable_by(PrincipalId(1))).expect("the birth shot");
     let s = k.snapshot();
     let m5 = s.world().m5();
-    assert_eq!(m5.content_run_count(&member), RUNS as usize);
+    assert_eq!(m5.content_ispan_count(&member), ISPANS as usize);
     // What one step reads of a view: its width's one word, and whether it
-    // is the run the step before lent.
+    // is the ispan the step before lent.
     let word = |width: Nat| width.iter_u64_digits().next().unwrap_or(0);
     let (forward, most) = most_above(|| {
-        let mut walk = m5.content_runs(&member);
+        let mut walk = m5.content_ispans(&member);
         let (mut count, mut width, mut repeats, mut last) = (0u64, 0u64, 0u64, None);
         while let Some(view) = walk.next() {
-            assert_eq!(walk.len() as u64, u64::from(RUNS) - count - 1, "the walk knows what is left");
+            assert_eq!(walk.len() as u64, u64::from(ISPANS) - count - 1, "the walk knows what is left");
             count += 1;
             width += word(view.width());
             repeats += u64::from(last == Some(view));
@@ -331,29 +331,29 @@ fn a_walk_of_a_lists_runs_from_either_end_allocates_nothing() {
         }
         (count, width, repeats)
     });
-    assert_eq!((forward, most), ((u64::from(RUNS), u64::from(RUNS), 0), 0), "a forward walk of {RUNS} runs held {most} B");
-    let (backward, most) = most_above(|| m5.content_runs(&member).rev().fold((0u64, 0u64), |(count, width), view| (count + 1, width + word(view.width()))));
-    assert_eq!((backward, most), ((u64::from(RUNS), u64::from(RUNS)), 0), "a backward walk of {RUNS} runs held {most} B");
+    assert_eq!((forward, most), ((u64::from(ISPANS), u64::from(ISPANS), 0), 0), "a forward walk of {ISPANS} ispans held {most} B");
+    let (backward, most) = most_above(|| m5.content_ispans(&member).rev().fold((0u64, 0u64), |(count, width), view| (count + 1, width + word(view.width()))));
+    assert_eq!((backward, most), ((u64::from(ISPANS), u64::from(ISPANS)), 0), "a backward walk of {ISPANS} ispans held {most} B");
     let (met, most) = most_above(|| {
-        let mut walk = m5.content_runs(&member);
+        let mut walk = m5.content_ispans(&member);
         let mut met = 0u64;
         while let (Some(front), Some(back)) = (walk.next(), walk.next_back()) {
             met += 1 + u64::from(front != back);
         }
         met
     });
-    assert_eq!((met, most), (u64::from(RUNS), 0), "a walk from both ends held {most} B");
+    assert_eq!((met, most), (u64::from(ISPANS), 0), "a walk from both ends held {most} B");
     // The lend: an address's leading components, out of its own storage.
     let start = pca(77);
     let (lent, most) = most_above(|| start.leading().len());
     assert_eq!((lent, most), (start.tumbler().len() - 1, 0), "the lend held {most} B");
 }
 
-/// The record of a placement of `runs` at the head of `doc`'s content,
+/// The record of a placement of `ispans` at the head of `doc`'s content,
 /// decoded from its bytes as the journal decodes one: no foreign crate
-/// builds an `M5Rec`, and the fold takes any record's runs.
-fn placement(doc: &Address, runs: Vec<Run>) -> M5Rec {
-    let bytes = bincode::serialize(&(0u32, doc, Natural(&n(1)), runs)).expect("the record's fields encode");
+/// builds an `M5Rec`, and the fold takes any record's ispans.
+fn placement(doc: &Address, ispans: Vec<Ispan>) -> M5Rec {
+    let bytes = bincode::serialize(&(0u32, doc, Natural(&n(1)), ispans)).expect("the record's fields encode");
     bincode::deserialize(&bytes).expect("a placement's record decodes")
 }
 
@@ -361,9 +361,9 @@ fn placement(doc: &Address, runs: Vec<Run>) -> M5Rec {
 /// clone of the slice costs nothing.
 ///
 /// Three slices are folded, holding 256, 4,096 and 65,536 origins: one
-/// placement of a run of each of that many documents' content. Onto each,
-/// with the slice still held, a record placing one run is folded twice:
-/// once a run of an origin the slice holds, once a run of an origin it
+/// placement of an ispan of each of that many documents' content. Onto each,
+/// with the slice still held, a record placing one ispan is folded twice:
+/// once an ispan of an origin the slice holds, once an ispan of an origin it
 /// does not. Each fold keeps the new list's path, the span it records and
 /// the maps' entries; the second keeps besides them the origin itself and
 /// the nodes of the origins' two structures on the way to it. The
@@ -379,31 +379,31 @@ fn placement(doc: &Address, runs: Vec<Run>) -> M5Rec {
 /// among them.
 ///
 /// Printed beside them, and judged nowhere: what the origins themselves
-/// keep live at each size, taken as what a slice of that many runs of as
-/// many origins keeps more than a slice of as many runs of one.
+/// keep live at each size, taken as what a slice of that many ispans of as
+/// many origins keeps more than a slice of as many ispans of one.
 #[test]
 fn a_new_origin_costs_a_path_of_the_origins_and_a_clone_of_the_slice_nothing() {
-    /// What a record placing one run of a new origin may keep more than
-    /// one placing a run of a held origin: the origin's seven components,
+    /// What a record placing one ispan of a new origin may keep more than
+    /// one placing an ispan of a held origin: the origin's seven components,
     /// one chunk of the origins' sequence and the nodes above it, and one
     /// node a level of their index.
     const MINT_BOUND: i64 = 20 * 1024;
     /// What 256 times the origins may add to that: two levels of the
     /// index, a node each.
     const TWO_NODES: i64 = 8 * 1024;
-    let content_of = |doc: u32, ordinal: u32| Run::new(a(&[1, 0, 2, 0, doc, 0, 1, ordinal]), n(1)).expect("a run");
+    let content_of = |doc: u32, ordinal: u32| Ispan::new(a(&[1, 0, 2, 0, doc, 0, 1, ordinal]), n(1)).expect("an ispan");
     let target = doc1();
     let mut figures = Vec::new();
     for origins in [256u32, 4_096, 65_536] {
         let (state, of_many) = kept(|| M5State::genesis().apply_m5(Seq(1), &placement(&doc2(), (1..=origins).map(|doc| content_of(doc, 1)).collect())));
-        assert_eq!(state.content_run_count(&doc2()), origins as usize, "the premise: a run of each of {origins} origins");
-        // As many runs of one origin, no two adjacent: the same list and
-        // the same spans, and one origin where the other slice holds one a
-        // run. What the two keep apart is what the origins keep.
+        assert_eq!(state.content_ispan_count(&doc2()), origins as usize, "the premise: an ispan of each of {origins} origins");
+        // As many ispans of one origin, no two adjacent: the same list and
+        // the same spans, and one origin where the other slice holds one an
+        // ispan. What the two keep apart is what the origins keep.
         let (of_one, kept_of_one) = kept(|| M5State::genesis().apply_m5(Seq(1), &placement(&doc2(), (1..=origins).map(|k| content_of(1, 2 * k)).collect())));
-        assert_eq!(of_one.content_run_count(&doc2()), origins as usize);
+        assert_eq!(of_one.content_ispan_count(&doc2()), origins as usize);
         eprintln!(
-            "heap: {origins} origins keep {} B live beside the runs that name them, {:.1} B an origin; their section is written in {} B",
+            "heap: {origins} origins keep {} B live beside the ispans that name them, {:.1} B an origin; their section is written in {} B",
             of_many - kept_of_one,
             (of_many - kept_of_one) as f64 / f64::from(origins - 1),
             8 + 80 * u64::from(origins)
@@ -412,7 +412,7 @@ fn a_new_origin_costs_a_path_of_the_origins_and_a_clone_of_the_slice_nothing() {
         let (held, of_a_held_origin) = kept(|| state.apply_m5(Seq(2), &placement(&target, vec![content_of(origins / 2, 9)])));
         let (minted, of_a_new_origin) = kept(|| state.apply_m5(Seq(2), &placement(&target, vec![content_of(origins + 1, 9)])));
         let (cloned, of_a_clone) = kept(|| state.clone());
-        assert!(held.content_run_count(&target) == 1 && minted.content_run_count(&target) == 1 && cloned == state);
+        assert!(held.content_ispan_count(&target) == 1 && minted.content_ispan_count(&target) == 1 && cloned == state);
         figures.push((origins, of_a_held_origin, of_a_new_origin, of_a_clone));
         drop((held, minted, cloned));
     }

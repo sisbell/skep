@@ -357,7 +357,7 @@ pub enum CredentialRefusal {
     /// lands in the correspondence class `1.1.0.1.0.1.0.3.102.1` — a bare
     /// `make_link`, an `emit`, an `edit_link` successor — from its home's
     /// owner. The class has one writer, the `publish` shot's own record
-    /// mint, which deposits one record per run of draft identity the shot
+    /// mint, which deposits one record per ispan of draft identity the shot
     /// re-minted, in the shot's own transaction, homed in the draft (S1's,
     /// not yet built — so today nothing deposits the class at all); a record
     /// of the class any other act deposited would state a correspondence the
@@ -562,8 +562,8 @@ pub enum AttestFault {
     Signature,
     /// A `publish` copies in a value its author may not read.
     ///
-    /// The store would admit it: the value is a staging draft's run onto a
-    /// draft the read predicate withholds from it, the base carrying the run
+    /// The store would admit it: the value is a staging draft's ispan onto a
+    /// draft the read predicate withholds from it, the base carrying the ispan
     /// (PUB-6.24). No entry frame is composed over such a value, since a
     /// verdict over it would answer by its bytes, so no signature can be
     /// verified over one: an attested shot is refused whatever its signature
@@ -571,12 +571,12 @@ pub enum AttestFault {
     /// `attestation_required` first, the check's (1) standing ahead of the
     /// composition). A window is no such case in the address form: signed by
     /// its address, it is composed unread and the store's gate decides it.
-    /// `Reorder`, as `withheld` is: the client re-composes without the run,
-    /// or re-sends once a grant lets it read the run's origin.
+    /// `Reorder`, as `withheld` is: the client re-composes without the ispan,
+    /// or re-sends once a grant lets it read the ispan's origin.
     Withheld,
     /// A `publish`'s entry-frame body would pass `entry::MAX_SHOT_BODY_BYTES`.
     ///
-    /// The runs name more value bytes than one attested write may carry.
+    /// The ispans name more value bytes than one attested write may carry.
     /// `Permanent`, as M5's own `too_many_values` is: a shot cannot be split
     /// to meet it, the member it mints being born whole.
     FrameTooLarge,

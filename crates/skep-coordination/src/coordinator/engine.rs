@@ -11,7 +11,7 @@ use std::slice::from_ref;
 
 use skep_address::{document_of, Address};
 use skep_kernel::{Seq, Snapshot, TxnError};
-use skep_links::{Caller, EmitError, Endset, NullifyError, Pattern, ShippedType, View};
+use skep_links::{Caller, EmitError, HeldEnd, NullifyError, Pattern, ShippedType, View};
 
 use crate::ast::{ArcDom, Dom, Term};
 use crate::check::{TriggerTerm, TypedTerm};
@@ -732,7 +732,7 @@ impl<W: CoordinationWorld> Coordinator<W> {
         // set, so a slot spelling `a` twice still keys on `{a}`: the
         // recompute over-counts, as its contract above says, and never
         // under-counts.
-        let exact = |e: &Endset, a: &Address| -> bool { e.single_denoted() == Some(a.tumbler()) };
+        let exact = |e: &HeldEnd, a: &Address| -> bool { e.single_denoted().as_ref() == Some(a.tumbler()) };
         match &rule.action {
             FireAction::Marker { home, ty } => links
                 .observe(

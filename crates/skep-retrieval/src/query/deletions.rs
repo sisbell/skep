@@ -13,9 +13,9 @@ use crate::types::Deletions;
 /// binds, in V order. M5's own `content_image` is the same set and is private,
 /// so it is NOT called here.
 ///
-/// Walking the CONTENT runs is not a narrowing of `CURRENT` but its whole
+/// Walking the CONTENT ispans is not a narrowing of `CURRENT` but its whole
 /// extent: ASN-0075 defines the predicate over `a ∈ dom(C)`, so
-/// `{a : CURRENT(a, d)} = ran(M(d)) ∩ dom(C) = ran_C(d)` and no link run is
+/// `{a : CURRENT(a, d)} = ran(M(d)) ∩ dom(C) = ran_C(d)` and no link ispan is
 /// skipped — there is none to skip (D-SUBSP).
 ///
 /// `CURRENT` is a set and this is an enumeration WITH MULTIPLICITY: an
@@ -30,17 +30,17 @@ use crate::types::Deletions;
 /// a handful of allocations. Handing back a `Vec` would make the peak live
 /// heap of a two-document combine the size of both documents, from a request
 /// naming two addresses and nothing else; streaming makes it the size of the
-/// part the caller's filter keeps. Each run's addresses are enumerated by the
-/// view M5's walk lends of it — `RunView::addrs`, so no run is built or
+/// part the caller's filter keeps. Each ispan's addresses are enumerated by the
+/// view M5's walk lends of it — `IspanView::addrs`, so no ispan is built or
 /// cloned to be walked and the stream holds one cursor into the snapshot's
 /// arrangement.
 ///
-/// Enumerating the content runs alone therefore loses nothing AND needs no
+/// Enumerating the content ispans alone therefore loses nothing AND needs no
 /// filter behind it: `DELETED(a, d)` requires `(a, d) ∈ R`, and R is appended
 /// only where content is placed — seating a link records nothing in it — so a
 /// link address enumerated here could only be filtered away again.
 fn current_content<'a>(m5: &'a M5State, d: &Address) -> impl Iterator<Item = Address> + 'a {
-    m5.content_runs(d).flat_map(|run| run.addrs())
+    m5.content_ispans(d).flat_map(|ispan| ispan.addrs())
 }
 
 impl<W: RetrievalWorld> Query<'_, W> {
@@ -86,15 +86,15 @@ impl<W: RetrievalWorld> Query<'_, W> {
     ///   where it is paid; R never shrinks, so a document that has deleted far
     ///   more than it holds carries a record far larger than its arrangement.
     ///   `|R↾d|` is `M5State::recorded_span_count`, which counts what the
-    ///   read walks: the spans appended for `d`, the run-list a snapshot
+    ///   read walks: the spans appended for `d`, the ispan-list a snapshot
     ///   named for it at its mint, and — for a member a shot minted, which
     ///   stores no span and loses no position — its arrangement, so such a
     ///   member answers nothing deleted.
     /// * `n_C(d_b)·|deletions(d_a)| + n_C(d_a)·|deletions(d_b)|` for the
     ///   membership pass — one `denotes` test, a linear scan of the cover, per
     ///   enumerated position. THIS TERM DOMINATES, and it needs nothing
-    ///   stored: `n_C` is VIRTUAL, M5 capping the runs a placing request stores
-    ///   and no position count, so one COPY of 4096 specs places a run 4096
+    ///   stored: `n_C` is VIRTUAL, M5 capping the ispans a placing request stores
+    ///   and no position count, so one COPY of 4096 specs places an ispan 4096
     ///   times and a copy of a document onto its own tail doubles its extent.
     ///   A few placing requests set it, not anything written.
     ///
@@ -110,7 +110,7 @@ impl<W: RetrievalWorld> Query<'_, W> {
     ///
     /// MEMORY IS THE ANSWER'S AND THE TWO COVERS'. The covers
     /// `M5State::deletions` hands back are held through both combine passes,
-    /// each at most `|R↾d| + #runs(d)` spans — its document's provenance
+    /// each at most `|R↾d| + #ispans(d)` spans — its document's provenance
     /// record, cut where the current image falls — and each built through
     /// M5's own transient of several copies of `R↾d`. Beside them the
     /// enumeration streams and each half is built as the set it denotes —
@@ -137,7 +137,7 @@ impl<W: RetrievalWorld> Query<'_, W> {
         let deletions_b = m5.deletions(d_b); // { a : DELETED(a, d_b) }
         // CURRENT in the one document ∧ DELETED from the other, both ways.
         // CURRENT(·, d) is enumerated by `current_content`, which asks each
-        // content run for its addresses exactly as RETRIEVEV does; DELETED(·, d)
+        // content ispan for its addresses exactly as RETRIEVEV does; DELETED(·, d)
         // is tested by membership in M5's per-document deleted cover
         // (`deletions(d).denotes(a)`) — exact UNCONDITIONALLY by
         // `difference_sets`' denotational contract

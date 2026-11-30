@@ -82,7 +82,7 @@
 use parking_lot::Mutex;
 use serde_json::Value;
 use skep_address::{ordinal, shift, validate, Address, Nat};
-use skep_arrangement::{trunk_head, Base, HasM5, Run, Shot, ShotRun, VPos};
+use skep_arrangement::{trunk_head, Base, HasM5, Ispan, Shot, ShotIspan, VPos};
 use skep_content::{HasContent, Val};
 use skep_engine::{EngineStores, World};
 use skep_febe::{OpKind, Rejection, Stores};
@@ -90,7 +90,7 @@ use skep_namespace::{first_version_address, staging_draft, time_document, HasM3}
 use skep_util::notice::Class;
 
 use super::feed::Feed;
-use super::head::{malformed_run, render_cause, TIME_BOUND_MILLIS};
+use super::head::{malformed_ispan, render_cause, TIME_BOUND_MILLIS};
 use super::sidecar::wall_clock_millis;
 use super::{Commits, Lines, ProducerRefusal, RefusalMemo};
 use crate::codec::op_name;
@@ -315,13 +315,13 @@ impl TimeWriter {
             let extent = world.m5().content_count(&member);
             (member, extent)
         };
-        let run = match Run::new(atom_start, Nat::from(1u32)) {
-            Ok(run) => run,
+        let ispan = match Ispan::new(atom_start, Nat::from(1u32)) {
+            Ok(ispan) => ispan,
             Err(e) => {
                 // Unreachable — the insert answered a content element start —
                 // and named rather than silent (I11 (c)), as the head
                 // writer names it.
-                self.say_the_refusal_once(position, op_name(OpKind::Publish), &malformed_run(&e));
+                self.say_the_refusal_once(position, op_name(OpKind::Publish), &malformed_ispan(&e));
                 return false;
             }
         };
@@ -330,7 +330,7 @@ impl TimeWriter {
             draft: Some(draft.clone()),
             also: Vec::new(),
             keep_base: false,
-            runs: vec![ShotRun { origin: draft, run }],
+            ispans: vec![ShotIspan { origin: draft, ispan }],
             stretches: Vec::new(),
         };
         wp.head_writer.commit_publish(wp, serial, doc, shot, &refused).is_some()

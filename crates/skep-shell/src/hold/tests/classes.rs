@@ -56,7 +56,7 @@ fn i13_an_ordinal_held_across_the_shifts_read_names_the_line_it_held_when_a_join
     let fake = Fake::new();
     fake.no_head.store(true, Ordering::SeqCst);
     fake.unclaimed.store(true, Ordering::SeqCst);
-    *fake.image.lock().unwrap() = vec![run(&i(10), 2), run(&i(1), 3)];
+    *fake.image.lock().unwrap() = vec![ispan(&i(10), 2), ispan(&i(1), 3)];
     fake.move_arrangement(DOC, 77);
     let store = TempDir::new().unwrap();
     // The earlier run's line, under the board's chain, ordinal 1.
@@ -156,7 +156,7 @@ fn i8_a_halt_found_as_the_directory_is_established_halts_the_lines_held_in_memor
 /// held at a stopped node — the header's sync and the line's; (b) a burst's
 /// whole life — held at a stopped node, then the node running and the
 /// probe's resend acking it, the mark of `sent` and the `done` each synced;
-/// (c) `resolve(drop)` of a refused run of sixteen lines on one document —
+/// (c) `resolve(drop)` of a refused burst of sixteen lines on one document —
 /// its sixteen `done`s one copy (skep #861); (d) `resolve(send)` of that run
 /// — the refused head alone awaits the person's act, so it alone is
 /// re-marked — and, beside it, of a document whose sixteen lines stand
@@ -181,8 +181,8 @@ fn the_syncs_each_act_makes_under_the_board_lock() {
     let b_rest = take_syncs();
     assert!(g.lines().is_empty(), "the burst kept");
     let b = a + b_rest;
-    // (c) and (d): a refused run of sixteen lines on one document.
-    let refused_run = || -> Ground {
+    // (c) and (d): a refused burst of sixteen lines on one document.
+    let refused_burst = || -> Ground {
         let g = ground();
         let verdict = json!({"resp": "rejected", "code": "out_of_bounds", "disposition": "permanent", "op": "insert"});
         g.hold_for(&insert(DOC, json!(["0"]), g.fake.head()), Reason::refused("out_of_bounds", verdict)).unwrap();
@@ -192,12 +192,12 @@ fn the_syncs_each_act_makes_under_the_board_lock() {
         assert_eq!(g.lines().len(), 16, "the run of sixteen");
         g
     };
-    let g = refused_run();
+    let g = refused_burst();
     take_syncs();
     assert_eq!(g.holds.resolve(&g.session, 1, ResolveAct::Drop).unwrap(), Resolved::dropped(&[]));
     let c = take_syncs();
     assert!(g.lines().is_empty(), "the run dropped");
-    let g = refused_run();
+    let g = refused_burst();
     take_syncs();
     assert_eq!(g.holds.resolve(&g.session, 1, ResolveAct::Send).unwrap(), Resolved::HandedBack);
     let d_refused = take_syncs();
@@ -224,8 +224,8 @@ fn the_syncs_each_act_makes_under_the_board_lock() {
     let figures = [
         ("(a) one burst held at a stopped node", a),
         ("(b) a burst held at a stopped node, then resent and its `done` at the ack", b),
-        ("(c) resolve(drop) of a refused run of 16 lines", c),
-        ("(d) resolve(send) of a refused run of 16 lines", d_refused),
+        ("(c) resolve(drop) of a refused burst of 16 lines", c),
+        ("(d) resolve(send) of a refused burst of 16 lines", d_refused),
         ("(d') resolve(send) of a moved document's 16 lines", d_moved),
         ("(e) a probe draining 16 lines", e),
     ];

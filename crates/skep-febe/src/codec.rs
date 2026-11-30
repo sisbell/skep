@@ -37,7 +37,7 @@ pub trait Codec {
     ///
     /// **The implementer owes the request's size.** Bar two, M10 measures no
     /// field of the [`Op`] it is handed: `values`, `specs`, `cuts`, `regions`,
-    /// `rho1`/`rho2`, `to`, `n`, the shot's `runs` — each run's `origin`,
+    /// `rho1`/`rho2`, `to`, `n`, the shot's `ispans` — each ispan's `origin`,
     /// `i_start` and `width` — and its `base`'s `extent`, and every tumbler's
     /// components and magnitudes reach the owning store as presented. The two
     /// received lists M10 measures are EDITLINK's address-form type slot, held
@@ -56,30 +56,30 @@ pub trait Codec {
     /// them before relying on the paragraph above.
     ///
     /// [`Op::Publish`]'s existence check probes every distinct address the
-    /// supplied runs name, once — their I-extents merged first — stopping
-    /// only at the first one M4 does not hold, so over the by-reference runs
+    /// supplied ispans name, once — their I-extents merged first — stopping
+    /// only at the first one M4 does not hold, so over the by-reference ispans
     /// the quantity is the union they name: the stored content the request
-    /// points at, and not its repetition of it. A per-array cap on `runs`
+    /// points at, and not its repetition of it. A per-array cap on `ispans`
     /// bounds how many extents that union merges, not how far each reaches,
     /// and a per-number digit cap bounds how many digits a `width` is written
-    /// with, not how far it walks — one run of eighteen digits outruns any
+    /// with, not how far it walks — one ispan of eighteen digits outruns any
     /// content a store will ever hold. None of M5's own budgets caps it
-    /// either: `TooManyValues` holds the draft-native runs' distinct
-    /// positions and the units they are staged as, and `TooManyRuns` counts
-    /// placed runs, so the by-reference walk falls between them. M5
+    /// either: `TooManyValues` holds the draft-native ispans' distinct
+    /// positions and the units they are staged as, and `TooManyIspans` counts
+    /// placed ispans, so the by-reference walk falls between them. M5
     /// prices the walk and names this layer as the owner of the number:
     /// `Vstream::publish`'s cost paragraph ends by calling the size of the
-    /// union the by-reference runs name one of "the numbers a route that
+    /// union the by-reference ispans name one of "the numbers a route that
     /// carries this op owes". It is spent inside the write transaction, under
     /// M2's applier lock, so it is paid by every other writer in the engine
     /// and not by the caller alone. A parser that means to bound it caps the
-    /// runs' widths, summed, here; nothing downstream of this parser does.
+    /// ispans' widths, summed, here; nothing downstream of this parser does.
     ///
-    /// [`Op::RetrieveV`] delivers every active V-position of every run it
+    /// [`Op::RetrieveV`] delivers every active V-position of every ispan it
     /// names — an item per atom or link position, one per maximal run of
-    /// single-byte positions, counted at its width, and one per withheld run
-    /// — and a document's V-extent is virtual: M5 caps the runs one placing
-    /// request places (`MAX_PLACED_RUNS`) and caps no position count, so a
+    /// single-byte positions, counted at its width, and one per withheld ispan
+    /// — and a document's V-extent is virtual: M5 caps the ispans one placing
+    /// request places (`MAX_PLACED_ISPANS`) and caps no position count, so a
     /// `copy` transcluding a document's whole extent onto its own tail
     /// doubles that extent for one request's cost. The quantity is therefore
     /// `Σᵢ |specᵢ's span ∩ the arranged extent|`, set by stored state a prior
@@ -90,15 +90,15 @@ pub trait Codec {
     /// `skep_retrieval::MAX_DELIVERY_ITEMS` items as it is produced, before
     /// the first address past the budget is expanded
     /// (`RejectCode::TooManyItems`); reaching a spec's span is a descent of
-    /// its document's run-list, which no budget prices. What
+    /// its document's ispan-list, which no budget prices. What
     /// that leaves this layer is what the items render to — each content
     /// item's bytes, which one large value placed at many positions multiplies
     /// — and the delivery it renders arrives bounded and whole, so a
     /// response-size cap here can sum its items' lengths before it builds a
     /// byte of the rendering.
     ///
-    /// [`Op::LineNumbers`] walks every content run of the document it names,
-    /// whatever its two lists hold, and asks M4 two counts a run: a cost set
+    /// [`Op::LineNumbers`] walks every content ispan of the document it names,
+    /// whatever its two lists hold, and asks M4 two counts an ispan: a cost set
     /// by the document's fragmentation, stored state the frame does not
     /// show. M6 holds that walk to its walk budget
     /// (`RejectCode::TooManyItems`). What is left to this layer is the two
@@ -271,7 +271,7 @@ mod tests {
         let bare = Rejection::unparseable(ParseError { detail: None, site: None });
         assert!(bare.detail.is_none());
         let sited = Rejection::unparseable(ParseError {
-            detail: Some("field 'places': [2]: a place belongs to a draft-native run".into()),
+            detail: Some("field 'places': [2]: a place belongs to a draft-native ispan".into()),
             site: Some(FaultSite { index: Some(2), ..FaultSite::default() }),
         });
         assert_eq!(sited.code, RejectCode::Malformed);

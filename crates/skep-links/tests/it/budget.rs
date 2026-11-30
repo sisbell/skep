@@ -14,7 +14,7 @@ use skep_links::{
 #[test]
 fn a_resolve_slot_past_the_span_budget_is_refused() {
     // The budget itself, at its exact boundary. doc1 is fragmented into 64
-    // runs and copied into doc2 64 times — a copy carries the source's run
+    // ispans and copied into doc2 64 times — a copy carries the source's ispan
     // decomposition, so 128 writes put doc2 exactly at the budget, and one
     // more copy puts the same query past it.
     let k = kernel();
@@ -85,21 +85,21 @@ fn a_resolve_slot_past_the_span_budget_is_refused() {
 #[test]
 fn a_resolve_slot_is_held_to_the_spans_it_keeps_whatever_its_specs_number() {
     // The span budget counts what a slot KEEPS, and it is the slot's one
-    // budget: a spec reaches its span by a descent of its source's run-list
-    // and reads from there the runs it yields, so a spec opening PAST a
+    // budget: a spec reaches its span by a descent of its source's ispan-list
+    // and reads from there the ispans it yields, so a spec opening PAST a
     // fragmented source's last arranged ordinal keeps nothing and reads no
-    // run. A slot of thousands of such specs — more than four thousand over
-    // a 64-run source, a product past a quarter of a million — is built and
+    // ispan. A slot of thousands of such specs — more than four thousand over
+    // a 64-ispan source, a product past a quarter of a million — is built and
     // admitted, empty; and the spans a slot does keep are counted as they
     // are pulled, whatever specs yielding none stand among them.
     let k = kernel();
-    let runs = 64u32;
-    fragment_content(&k, &doc1(), runs); // 64 runs, none I-contiguous
+    let ispans = 64u32;
+    fragment_content(&k, &doc1(), ispans); // 64 ispans, none I-contiguous
     let w = writer(&k);
     // Opens at ordinal 1000 over a 64-position document: binds nothing.
     let past_the_end = || spec(&doc1(), 1, 1_000, 1);
     let many = skep_links::MAX_SLOT_SPANS + 1;
-    assert!(many * runs as usize > 1 << 18, "premise: the specs' count times the source's runs");
+    assert!(many * ispans as usize > 1 << 18, "premise: the specs' count times the source's ispans");
 
     let (l, _) = w
         .makelink(
@@ -118,12 +118,12 @@ fn a_resolve_slot_is_held_to_the_spans_it_keeps_whatever_its_specs_number() {
         );
     }
 
-    // Among them, specs that do yield: each of the source's 64 runs once,
+    // Among them, specs that do yield: each of the source's 64 ispans once,
     // 64 times over — the budget's spans exactly — is admitted, and one
     // span more is refused, the specs that keep nothing counting for
     // nothing either way.
-    let whole = || spec(&doc1(), 1, 1, runs);
-    let fill = skep_links::MAX_SLOT_SPANS / runs as usize;
+    let whole = || spec(&doc1(), 1, 1, ispans);
+    let fill = skep_links::MAX_SLOT_SPANS / ispans as usize;
     let mixed = |yielding: usize, one_more: bool| -> SlotArg {
         let mut specs = vec![past_the_end(); many];
         specs.extend(std::iter::repeat_with(whole).take(yielding));

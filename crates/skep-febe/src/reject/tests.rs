@@ -46,7 +46,7 @@ fn invariant_forced_and_state_dependent_codes_are_permanent() {
         RejectCode::PublishedTarget,
         RejectCode::PrivateVersionOfPublished,
         RejectCode::PrivateSourceVersionless,
-        RejectCode::BadRun,
+        RejectCode::BadIspan,
         RejectCode::BaseNotInChain,
         RejectCode::BaseSuperseded,
         RejectCode::BaseExtentTooLarge,
@@ -233,7 +233,7 @@ fn documented_disposition(c: RejectCode) -> Disposition {
         | RejectCode::EmptySource
         | RejectCode::NotOrdinalVSpan
         | RejectCode::DanglingSource
-        | RejectCode::TooManyRuns
+        | RejectCode::TooManyIspans
         | RejectCode::TooManyValues
         | RejectCode::EmptyResult
         | RejectCode::NotArranged
@@ -257,7 +257,7 @@ fn documented_disposition(c: RejectCode) -> Disposition {
         // The publish shot's four request-shape refusals (lane 3.2), the
         // publication's twin fence and its re-window's check (the link-sets
         // design §5.7).
-        | RejectCode::BadRun
+        | RejectCode::BadIspan
         | RejectCode::BaseNotInChain
         | RejectCode::BaseSuperseded
         | RejectCode::BaseExtentTooLarge
@@ -362,7 +362,7 @@ const ALL_CODES: [RejectCode; 97] = [
     RejectCode::EmptySource,
     RejectCode::NotOrdinalVSpan,
     RejectCode::DanglingSource,
-    RejectCode::TooManyRuns,
+    RejectCode::TooManyIspans,
     RejectCode::TooManyValues,
     RejectCode::EmptyResult,
     RejectCode::NotArranged,
@@ -381,7 +381,7 @@ const ALL_CODES: [RejectCode; 97] = [
     RejectCode::PrivateVersionOfPublished,
     RejectCode::PrivateSourceVersionless,
     RejectCode::Withheld,
-    RejectCode::BadRun,
+    RejectCode::BadIspan,
     RejectCode::BaseNotInChain,
     RejectCode::BaseSuperseded,
     RejectCode::BaseExtentTooLarge,

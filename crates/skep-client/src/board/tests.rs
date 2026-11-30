@@ -159,7 +159,7 @@ fn the_builders_spell_the_wires_own_examples() {
     assert_eq!(frames::edition_claims("1.0.1.0.1"), json!({"op":"edition_claims","target":"1.0.1.0.1"}));
     let out = frames::out_claims("1.0.1.0.1.0.2.2");
     assert_eq!((out["op"].as_str(), out["x"].as_str(), out["view"].as_str()), (Some("out_claims"), Some("1.0.1.0.1.0.2.2"), Some("active")));
-    let runs = [frames::shot_run("1.0.1.0.1", "1.0.1.0.1.0.1.1", 3), frames::shot_run("1.0.1.0.69", "1.0.1.0.69.0.1.1", 2)];
+    let ispans = [frames::shot_ispan("1.0.1.0.1", "1.0.1.0.1.0.1.1", 3), frames::shot_ispan("1.0.1.0.69", "1.0.1.0.69.0.1.1", 2)];
     let places = [Value::Null, frames::place(4)];
     // Two `also` drafts' own places: one carrying a place, one all null —
     // dropped, as a `places` list of nulls is.
@@ -170,7 +170,7 @@ fn the_builders_spell_the_wires_own_examples() {
         base: Some(("1.0.1.0.1.2", 3)),
         draft: Some("1.0.1.0.69"),
         also: &["1.0.1.0.70", "1.0.1.0.71"],
-        runs: &runs,
+        ispans: &ispans,
         places: &places,
         also_places: &also_places,
         links: &links,
@@ -180,16 +180,16 @@ fn the_builders_spell_the_wires_own_examples() {
     });
     assert_eq!(
         frame,
-        json!({"also":["1.0.1.0.70","1.0.1.0.71"],"also_places":[{"draft":"1.0.1.0.70","places":[null,{"ordinal":"9","subspace":"1"}]}],"base":"1.0.1.0.1.2","base_extent":"3","doc":"1.0.1.0.1","draft":"1.0.1.0.69","links":[{"from":{"member":[{"ordinal":"4","width":"2"}]},"home":"member","old":"1.0.1.0.69.0.2.1","to":{"addrs":["1.0.1.0.64"]},"ty":{"addrs":["1.1.0.1.0.1.0.3.13"]}}],"op":"publish","places":[null,{"ordinal":"4","subspace":"1"}],"read_with":["1.0.1.0.64"],"retract":["1.0.1.0.1.0.2.1"],"runs":[{"i_start":"1.0.1.0.1.0.1.1","origin":"1.0.1.0.1","width":"3"},{"i_start":"1.0.1.0.69.0.1.1","origin":"1.0.1.0.69","width":"2"}]})
+        json!({"also":["1.0.1.0.70","1.0.1.0.71"],"also_places":[{"draft":"1.0.1.0.70","places":[null,{"ordinal":"9","subspace":"1"}]}],"base":"1.0.1.0.1.2","base_extent":"3","doc":"1.0.1.0.1","draft":"1.0.1.0.69","links":[{"from":{"member":[{"ordinal":"4","width":"2"}]},"home":"member","old":"1.0.1.0.69.0.2.1","to":{"addrs":["1.0.1.0.64"]},"ty":{"addrs":["1.1.0.1.0.1.0.3.13"]}}],"op":"publish","places":[null,{"ordinal":"4","subspace":"1"}],"read_with":["1.0.1.0.64"],"retract":["1.0.1.0.1.0.2.1"],"ispans":[{"i_start":"1.0.1.0.1.0.1.1","origin":"1.0.1.0.1","width":"3"},{"i_start":"1.0.1.0.69.0.1.1","origin":"1.0.1.0.69","width":"2"}]})
     );
     // A frame carrying no optional member is the bare shot — byte for byte.
-    let bare = frames::publication(&frames::PublishFrame { doc: Some("1.0.1.0.1"), base: Some(("1.0.1.0.1.2", 3)), draft: Some("1.0.1.0.69"), runs: &runs, id: Some("k"), ..frames::PublishFrame::default() });
-    assert_eq!(bare, json!({"base":"1.0.1.0.1.2","base_extent":"3","doc":"1.0.1.0.1","draft":"1.0.1.0.69","id":"k","op":"publish","runs":runs}));
+    let bare = frames::publication(&frames::PublishFrame { doc: Some("1.0.1.0.1"), base: Some(("1.0.1.0.1.2", 3)), draft: Some("1.0.1.0.69"), ispans: &ispans, id: Some("k"), ..frames::PublishFrame::default() });
+    assert_eq!(bare, json!({"base":"1.0.1.0.1.2","base_extent":"3","doc":"1.0.1.0.1","draft":"1.0.1.0.69","id":"k","op":"publish","ispans":ispans}));
     // The mint form: `account` with `mint` and `claim`, no `doc`; a list of
     // nulls is no `places` member, and `also_places` entries all null are
     // no member either.
-    let mint = frames::publication(&frames::PublishFrame { account: Some("1.0.1"), mint: true, claim: true, draft: Some("1.0.1.0.69"), also: &["1.0.1.0.71"], runs: &runs[1..], places: &[Value::Null], also_places: &also_places[1..], ..frames::PublishFrame::default() });
-    assert_eq!(mint, json!({"account":"1.0.1","also":["1.0.1.0.71"],"claim":true,"draft":"1.0.1.0.69","mint":true,"op":"publish","runs":runs[1..]}));
+    let mint = frames::publication(&frames::PublishFrame { account: Some("1.0.1"), mint: true, claim: true, draft: Some("1.0.1.0.69"), also: &["1.0.1.0.71"], ispans: &ispans[1..], places: &[Value::Null], also_places: &also_places[1..], ..frames::PublishFrame::default() });
+    assert_eq!(mint, json!({"account":"1.0.1","also":["1.0.1.0.71"],"claim":true,"draft":"1.0.1.0.69","mint":true,"op":"publish","ispans":ispans[1..]}));
 }
 
 /// The merge marker read (the merge bridge lane): `merge_marker` decodes
@@ -318,47 +318,47 @@ fn a_read_by_identity_decodes_one_value_a_position_and_keeps_null_in_its_place()
     assert_eq!(frames::retrieve_v("1.0.1.0.1.2", 1, 4), frames::retrieve_v_of("1.0.1.0.1.2", &[(1, 4)]), "one span, one spec");
 }
 
-/// A whole image is decoded whole, its runs tiling the positions from 1.
+/// A whole image is decoded whole, its ispans tiling the positions from 1.
 ///
-/// The wire's own `runs` example is one run of five positions; runs come in
-/// V order with the ordinal each begins at, a run placed twice standing
-/// twice and a run of no address dropped; an empty document's image is the
-/// empty one; an image of more runs than one answer carries, as its pages
+/// The wire's own `ispans` example is one ispan of five positions; ispans come in
+/// V order with the ordinal each begins at, an ispan placed twice standing
+/// twice and an ispan of no address dropped; an empty document's image is the
+/// empty one; an image of more ispans than one answer carries, as its pages
 /// answered it, is decoded whole; and an answer that is no image, a short
-/// page among them, a run that does not parse and positions that reach the
+/// page among them, an ispan that does not parse and positions that reach the
 /// range's end are no image at all, never a part of one (the mutant that
 /// reads what it can of a broken answer shifts every position past the
-/// break; the one that reads a short page's runs takes a first page for
+/// break; the one that reads a short page's ispans takes a first page for
 /// the document).
 #[test]
 fn a_whole_image_is_decoded_whole_or_not_at_all() {
-    // `<!-- wire: response runs -->`.
-    let example = whole_image(&json!({"as_of":9,"resp":"runs","runs":[{"i_start":"1.0.1.0.1.0.1.1","width":"5"}]})).expect("an image");
-    assert_eq!((example.runs(), example.extent()), (&[IRun { prefix: "1.0.1.0.1.0.1".into(), first: 1, width: 5, ordinal: 1 }][..], 5));
-    let twice = json!({"resp":"runs","runs":[{"i_start":"1.0.1.0.1.0.1.4","width":"3"},{"i_start":"1.0.1.0.64.0.1.9","width":"0"},{"i_start":"1.0.1.0.64.0.1.9","width":"2"},{"i_start":"1.0.1.0.1.0.1.4","width":"3"}]});
+    // `<!-- wire: response ispans -->`.
+    let example = whole_image(&json!({"as_of":9,"resp":"ispans","ispans":[{"i_start":"1.0.1.0.1.0.1.1","width":"5"}]})).expect("an image");
+    assert_eq!((example.ispans(), example.extent()), (&[ImageIspan { prefix: "1.0.1.0.1.0.1".into(), first: 1, width: 5, ordinal: 1 }][..], 5));
+    let twice = json!({"resp":"ispans","ispans":[{"i_start":"1.0.1.0.1.0.1.4","width":"3"},{"i_start":"1.0.1.0.64.0.1.9","width":"0"},{"i_start":"1.0.1.0.64.0.1.9","width":"2"},{"i_start":"1.0.1.0.1.0.1.4","width":"3"}]});
     let image = whole_image(&twice).expect("an image");
     assert_eq!(
-        image.runs().iter().map(|run| (run.prefix.as_str(), run.first, run.width, run.ordinal)).collect::<Vec<_>>(),
+        image.ispans().iter().map(|ispan| (ispan.prefix.as_str(), ispan.first, ispan.width, ispan.ordinal)).collect::<Vec<_>>(),
         [("1.0.1.0.1.0.1", 4, 3, 1), ("1.0.1.0.64.0.1", 9, 2, 4), ("1.0.1.0.1.0.1", 4, 3, 6)]
     );
     assert_eq!(image.extent(), 8);
-    assert_eq!(whole_image(&json!({"as_of":9,"resp":"runs","runs":[]})), Some(Image::default()), "an empty document");
+    assert_eq!(whole_image(&json!({"as_of":9,"resp":"ispans","ispans":[]})), Some(Image::default()), "an empty document");
     assert_eq!(Image::default().extent(), 0);
-    let broken = json!({"resp":"runs","runs":[{"i_start":"1.0.1.0.1.0.1.1","width":"2"},{"i_start":"1.0.1.0.1.0.1.x","width":"1"}]});
-    assert_eq!(whole_image(&broken), None, "one run that does not parse");
+    let broken = json!({"resp":"ispans","ispans":[{"i_start":"1.0.1.0.1.0.1.1","width":"2"},{"i_start":"1.0.1.0.1.0.1.x","width":"1"}]});
+    assert_eq!(whole_image(&broken), None, "one ispan that does not parse");
     assert_eq!(whole_image(&json!({"code":"image_too_large","op":"image","resp":"rejected"})), None, "a rejection is no image");
     assert_eq!(whole_image(&json!({"as_of":9,"resp":"span_set","set":[]})), None);
     let many: Vec<Value> = (1..=(1u64 << 12) + 1).map(|k| json!({"i_start": format!("1.0.1.0.1.0.1.{}", 2 * k), "width": "1"})).collect();
-    assert_eq!(whole_image(&json!({"resp":"runs","runs":many.clone()})).map(|image| image.extent()), Some((1 << 12) + 1), "past one answer's runs, whole");
-    // `<!-- wire: response image_page -->`, and a page of the budget's runs.
+    assert_eq!(whole_image(&json!({"resp":"ispans","ispans":many.clone()})).map(|image| image.extent()), Some((1 << 12) + 1), "past one answer's ispans, whole");
+    // `<!-- wire: response image_page -->`, and a page of the budget's ispans.
     let example = json!({"as_of":9,"ispans":[{"i_start":"1.0.1.0.1.0.1.1","width":"5"}],"next":{"arranged_at":7,"at":"6","surface":"1.0.1.0.1"},"resp":"image_page"});
     assert_eq!(whole_image(&example), None, "a short page is no image");
-    assert!(example["runs"].is_null(), "and holds no `runs` for a reader of one to take");
+    assert!(example["ispans"].is_array(), "though it carries `ispans` as the whole image does: its `resp` alone tells it apart");
     let page = json!({"resp":"image_page","as_of":9,"ispans":many[..1 << 12],"next":{"arranged_at":7,"at":"4097","surface":"1.0.1.0.1"}});
     assert_eq!(whole_image(&page), None, "never its first page as the whole");
-    let run = |width: u64| json!({"resp":"runs","runs":[{"i_start":"1.0.1.0.1.0.1.1","width":width.to_string()}]});
-    assert_eq!(whole_image(&run(u64::MAX)), None, "positions that leave no position past the last");
-    assert_eq!(whole_image(&run(u64::MAX - 1)).map(|image| image.extent()), Some(u64::MAX - 1), "the widest image: one past its last position is a position still");
+    let ispan = |width: u64| json!({"resp":"ispans","ispans":[{"i_start":"1.0.1.0.1.0.1.1","width":width.to_string()}]});
+    assert_eq!(whole_image(&ispan(u64::MAX)), None, "positions that leave no position past the last");
+    assert_eq!(whole_image(&ispan(u64::MAX - 1)).map(|image| image.extent()), Some(u64::MAX - 1), "the widest image: one past its last position is a position still");
 }
 
 /// Checks that only an `ack_addr` saying so reads as committing nothing.
@@ -749,23 +749,23 @@ fn pages(board: &answers::paging::Paged) -> Vec<answers::paging::Served> {
 }
 
 /// A long image is read whole, a page a frame and no frame more: a
-/// document of R runs is ⌈R ÷ 4,096⌉ frames, each beginning where the page
+/// document of R ispans is ⌈R ÷ 4,096⌉ frames, each beginning where the page
 /// before it ended and asking the rest of the span, none of a halved width;
-/// the pages' runs stand in order in one `runs` answer, whose `as_of` is
+/// the pages' ispans stand in order in one `ispans` answer, whose `as_of` is
 /// the first page's; and an image within one answer is one frame, its
 /// answer the board's own.
 #[test]
-fn a_paged_image_is_one_frame_a_page_and_answers_every_run() {
-    for (runs, frames) in [(5_000u64, 2usize), (12_289, 4), (4_096, 1), (3, 1)] {
-        let board = answers::paging::Paged::of("1.0.1.0.64", runs);
-        let first = frames::image(&board.doc, 1, runs);
+fn a_paged_image_is_one_frame_a_page_and_answers_every_ispan() {
+    for (ispans, frames) in [(5_000u64, 2usize), (12_289, 4), (4_096, 1), (3, 1)] {
+        let board = answers::paging::Paged::of("1.0.1.0.64", ispans);
+        let first = frames::image(&board.doc, 1, ispans);
         let answer = paged_image(&first, |frame, at| Ok::<_, ()>(board.answer(frame, at))).expect("answered");
-        assert_eq!((answer["resp"].as_str(), answer["as_of"].as_u64()), (Some("runs"), Some(100)), "{runs} runs: the first page's position");
-        assert_eq!(answer["runs"].as_array().expect("runs"), &board.wire_runs(), "{runs} runs, every one");
+        assert_eq!((answer["resp"].as_str(), answer["as_of"].as_u64()), (Some("ispans"), Some(100)), "{ispans} ispans: the first page's position");
+        assert_eq!(answer["ispans"].as_array().expect("ispans"), &board.wire_ispans(), "{ispans} ispans, every one");
         let image = whole_image(&answer).expect("a whole image");
-        assert_eq!((image.runs().len() as u64, image.extent()), (runs, runs));
-        let expected: Vec<answers::paging::Served> = (0..frames as u64).map(|page| (None, 1 + page * 4_096, runs - page * 4_096, page > 0)).collect();
-        assert_eq!(pages(&board), expected, "{runs} runs: ⌈R ÷ 4,096⌉ frames, each the rest of the span");
+        assert_eq!((image.ispans().len() as u64, image.extent()), (ispans, ispans));
+        let expected: Vec<answers::paging::Served> = (0..frames as u64).map(|page| (None, 1 + page * 4_096, ispans - page * 4_096, page > 0)).collect();
+        assert_eq!(pages(&board), expected, "{ispans} ispans: ⌈R ÷ 4,096⌉ frames, each the rest of the span");
     }
     // Under `own`, and from inside the document: the frame's other members
     // ride every page.
@@ -777,7 +777,7 @@ fn a_paged_image_is_one_frame_a_page_and_answers_every_run() {
         Ok::<_, ()>(board.answer(frame, at))
     })
     .expect("answered");
-    assert_eq!(answer["runs"].as_array().map(Vec::len), Some(8_500));
+    assert_eq!(answer["ispans"].as_array().map(Vec::len), Some(8_500));
     assert!(sent.len() == 3 && sent.iter().all(|frame| frame["own"] == true && frame["d"] == "1.0.1.0.64"), "{sent:?}");
     assert_eq!(pages(&board), [(None, 501, 8_500, false), (None, 4_597, 4_404, true), (None, 8_693, 308, true)]);
 }
@@ -797,14 +797,14 @@ fn a_moved_page_begins_the_read_again_and_past_the_bound_reads_at_one_position()
     let once = answers::paging::Paged::of("1.0.1.0.64", 5_000).moving(1);
     let answer = read(&once);
     assert_eq!(pages(&once), [page, rest, page, rest], "begun again from its first page");
-    assert_eq!(answer["runs"].as_array().map(Vec::len), Some(5_000), "the new state, whole");
+    assert_eq!(answer["ispans"].as_array().map(Vec::len), Some(5_000), "the new state, whole");
     assert_eq!(answer["as_of"].as_u64(), Some(102), "its own first page's position");
     // Moved at every reading the bound allows: still read at the head.
     let bound = answers::paging::Paged::of("1.0.1.0.64", 5_000).moving(PAGE_RESTARTS);
     let answer = read(&bound);
     let restarts = pages(&bound).iter().filter(|served| !served.3).count() as u32 - 1;
     assert_eq!(restarts, PAGE_RESTARTS, "as many restarts as the bound, none at a position");
-    assert!(pages(&bound).iter().all(|served| served.0.is_none()) && answer["runs"].as_array().map(Vec::len) == Some(5_000));
+    assert!(pages(&bound).iter().all(|served| served.0.is_none()) && answer["ispans"].as_array().map(Vec::len) == Some(5_000));
     // Moved once more: no further restart; every page at the position the
     // last first page stood at.
     let past = answers::paging::Paged::of("1.0.1.0.64", 5_000).moving(PAGE_RESTARTS + 1);
@@ -814,19 +814,19 @@ fn a_moved_page_begins_the_read_again_and_past_the_bound_reads_at_one_position()
     assert_eq!(at_head, 2 * (PAGE_RESTARTS + 1), "the first reading and the bound's restarts, each refused at its second page");
     let stood = 100 + u64::from(2 * PAGE_RESTARTS);
     assert_eq!(served[at_head as usize..], [(Some(stood), 1, 5_000, false), (Some(stood), 4_097, 904, true)], "then every page at the last first page's position");
-    assert_eq!((answer["runs"].as_array().map(Vec::len), answer["as_of"].as_u64()), (Some(5_000), Some(stood)), "that state, whole");
+    assert_eq!((answer["ispans"].as_array().map(Vec::len), answer["as_of"].as_u64()), (Some(5_000), Some(stood)), "that state, whole");
 }
 
 /// A page that is not the wire's ends the read with no image: one of no
-/// run, one past the budget, a go-on that does not advance, and a
+/// ispan, one past the budget, a go-on that does not advance, and a
 /// continuation answered another shape are each the document a reader
 /// decodes as no image, and a refusal other than `page_moved` is the
 /// board's as it answered. A `page_moved` no restart cures, and one met at
 /// a position, is that refusal.
 #[test]
 fn a_page_that_is_not_the_wires_is_no_image() {
-    let run = |k: u64| json!({"i_start": format!("1.0.1.0.64.0.1.{}", 2 * k), "width": "1"});
-    let page = |runs: u64, at: &str| json!({"resp": "image_page", "as_of": 9, "ispans": (1..=runs).map(run).collect::<Vec<_>>(), "next": {"arranged_at": 7, "at": at, "surface": "1.0.1.0.64"}});
+    let ispan = |k: u64| json!({"i_start": format!("1.0.1.0.64.0.1.{}", 2 * k), "width": "1"});
+    let page = |ispans: u64, at: &str| json!({"resp": "image_page", "as_of": 9, "ispans": (1..=ispans).map(ispan).collect::<Vec<_>>(), "next": {"arranged_at": 7, "at": at, "surface": "1.0.1.0.64"}});
     let first = frames::image("1.0.1.0.64", 1, 9_000);
     let unread = |answers: Vec<Value>| {
         let mut answers = answers.into_iter();
@@ -922,11 +922,11 @@ fn the_whole_image_read_answers_as_op_does_and_names_a_positions_refusal() {
 /// nothing, which admits it).
 #[test]
 fn the_price_read_carries_the_publications_members_and_its_answer_is_eleven_figures() {
-    let runs = json!([{"i_start": "1.0.1.0.69.0.1.1", "origin": "1.0.1.0.69", "width": "3"}]);
-    let publication = json!({"attest": {"sig": "00"}, "base": "1.0.1.0.1.2", "base_extent": "3", "doc": "1.0.1.0.1", "draft": "1.0.1.0.69", "id": "k", "op": "publish", "places": [{"ordinal": "1", "subspace": "1"}], "runs": runs, "supersede": ["1.0.1.0.1.2.1"]});
+    let ispans = json!([{"i_start": "1.0.1.0.69.0.1.1", "origin": "1.0.1.0.69", "width": "3"}]);
+    let publication = json!({"attest": {"sig": "00"}, "base": "1.0.1.0.1.2", "base_extent": "3", "doc": "1.0.1.0.1", "draft": "1.0.1.0.69", "id": "k", "op": "publish", "places": [{"ordinal": "1", "subspace": "1"}], "ispans": ispans, "supersede": ["1.0.1.0.1.2.1"]});
     assert_eq!(
         frames::publish_cost(publication),
-        json!({"base": "1.0.1.0.1.2", "base_extent": "3", "doc": "1.0.1.0.1", "draft": "1.0.1.0.69", "op": "publish_cost", "places": [{"ordinal": "1", "subspace": "1"}], "runs": runs, "supersede": ["1.0.1.0.1.2.1"]})
+        json!({"base": "1.0.1.0.1.2", "base_extent": "3", "doc": "1.0.1.0.1", "draft": "1.0.1.0.69", "op": "publish_cost", "places": [{"ordinal": "1", "subspace": "1"}], "ispans": ispans, "supersede": ["1.0.1.0.1.2.1"]})
     );
     // `<!-- wire: response publish_cost -->`.
     let example = json!({"as_of":9,"by_reference":2554,"byte_budget":67108864,"entries":4,"fence":1613,"homes":3,"position_budget":1048576,"read_budget":708608,"resp":"publish_cost","rewindow":255127,"staged_bytes":2471033,"unit_budget":131072,"units":1613});
@@ -936,7 +936,7 @@ fn the_price_read_carries_the_publications_members_and_its_answer_is_eleven_figu
         answers::PublishCost { homes: 3, entries: 4, rewindow: 255_127, fence: 1_613, by_reference: 2_554, staged_bytes: 2_471_033, units: 1_613, read_budget: 708_608, byte_budget: 67_108_864, unit_budget: 131_072, position_budget: 1_048_576 }
     );
     assert_eq!(cost.reads(), 3 * 4 + 255_127 + 1_613 + 2_554, "the home term beside the three the board counted whole");
-    assert_eq!(cost.reads() - answers::PublishCost { by_reference: 0, ..cost }.reads(), 2_554, "the runs placed by reference are in the sum");
+    assert_eq!(cost.reads() - answers::PublishCost { by_reference: 0, ..cost }.reads(), 2_554, "the ispans placed by reference are in the sum");
     assert_eq!(answers::PublishCost { homes: u64::MAX, entries: 2, ..cost }.reads(), u64::MAX, "a sum past the integer saturates, never wraps");
     for figure in ["homes", "entries", "rewindow", "fence", "by_reference", "staged_bytes", "units", "read_budget", "byte_budget", "unit_budget", "position_budget"] {
         let mut lacking = example.clone();

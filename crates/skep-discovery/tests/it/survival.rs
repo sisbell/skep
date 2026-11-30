@@ -1,6 +1,6 @@
 //! §6 — the delete-orphan preview, measured against the DELETE it previews:
 //! its orphan set, its admission, the two gates where preview and DELETE
-//! part, and its run budget, asked of `d`'s own runs before any is resolved.
+//! part, and its ispan budget, asked of `d`'s own ispans before any is resolved.
 
 use crate::common;
 use crate::heap::settled_heap_bytes;
@@ -9,7 +9,7 @@ use common::*;
 use skep_address::Address;
 use skep_arrangement::AsOf;
 use skep_arrangement::{Caller, DeleteError, HasM5, Vstream};
-use skep_discovery::{delete_orphans_on, FourSet, OrphanError, OrphanReport, MAX_IMAGE_RUNS};
+use skep_discovery::{delete_orphans_on, FourSet, OrphanError, OrphanReport, MAX_IMAGE_ISPANS};
 use skep_kernel::{Kernel, Snapshot, TxnError};
 use skep_links::LinkWriter;
 use skep_namespace::PrincipalId;
@@ -57,7 +57,7 @@ fn delete_orphans_mirrors_delete_preconditions() {
         reads.delete_orphans(&doc1(), &vp(1, 0), &n(1)),
         Err(OrphanError::OutOfBounds)
     );
-    // OutOfBounds folds M5's NotArranged (start beyond the arranged run) …
+    // OutOfBounds folds M5's NotArranged (start beyond the arranged ispan) …
     assert_eq!(
         reads.delete_orphans(&doc1(), &vp(1, 4), &n(1)),
         Err(OrphanError::OutOfBounds)
@@ -93,7 +93,7 @@ fn delete_orphans_reports_active_last_witness_losses() {
     let r = reads.delete_orphans(&doc1(), &vp(1, 1), &n(1)).expect("preview");
     assert_eq!(r.orphaned, vec![]);
     // Deleting everything orphans both: no content survives, and neither link
-    // touches the link runs a text delete keeps, where makelink seated both.
+    // touches the link ispans a text delete keeps, where makelink seated both.
     let r = reads.delete_orphans(&doc1(), &vp(1, 1), &n(3)).expect("preview");
     assert_eq!(r.orphaned, vec![la(1), la(2)]);
 
@@ -133,7 +133,7 @@ fn survival_world() -> Kernel<World> {
 /// domain of a four-position document, the links it names as orphaned are
 /// exactly the links that stop being addressably discoverable from `d` once
 /// that delete is performed. Ten cases, because each of the identity's three
-/// retained terms — the prefix, the suffix, and the link runs a text delete
+/// retained terms — the prefix, the suffix, and the link ispans a text delete
 /// never touches — is load-bearing only at particular `(p, width)`, and the
 /// suite's hand-picked cases left two of the three unwatched.
 #[test]
@@ -205,7 +205,7 @@ fn delete_orphans_keeps_a_link_witnessed_by_the_retained_prefix() {
 
 /// §6 — a text delete never touches the link subspace, so a link whose only
 /// witness in `d` is a LINK address stays reachable however much content
-/// goes. The `link_runs` term of `retained` is the only thing that says so.
+/// goes. The `link_ispans` term of `retained` is the only thing that says so.
 #[test]
 fn delete_orphans_keeps_a_link_witnessed_in_the_link_subspace_a_text_delete_never_touches() {
     let k = kernel();
@@ -216,7 +216,7 @@ fn delete_orphans_keeps_a_link_witnessed_in_the_link_subspace_a_text_delete_neve
     link(&store, &doc1(), &[ca(1)], &[seated]);
 
     // Both links reach position 1, and the whole content goes. Only la(2)
-    // keeps a witness — la(1), which makelink seated in doc1's link runs.
+    // keeps a witness — la(1), which makelink seated in doc1's link ispans.
     assert_eq!(
         reads.delete_orphans(&doc1(), &vp(1, 1), &n(3)),
         Ok(OrphanReport {
@@ -243,8 +243,8 @@ fn delete_orphans_keeps_a_link_witnessed_in_the_link_subspace_a_text_delete_neve
 /// doc1 and doc2 are private — because a published `d` is the second place
 /// the two sets part: a gap §6 states, pinned by a test of its own rather
 /// than added here, where it would fail the very equality this grid holds.
-/// Its requests are within the run budget too, the third place: a request
-/// whose runs, as its range splits them, are past it is one DELETE admits and
+/// Its requests are within the ispan budget too, the third place: a request
+/// whose ispans, as its range splits them, are past it is one DELETE admits and
 /// the preview refuses, pinned by tests of its own as well. Verdicts only
 /// here: the two vocabularies label one refusal
 /// differently by design, and the example test above is what pins WHICH
@@ -356,7 +356,7 @@ fn the_preview_answers_a_published_target_the_delete_refuses() {
     // out of bounds for the preview.
     assert_eq!(
         Reads(&k).image(&pdoc(), &[vspan(1, 3, 1)]),
-        Ok(vec![run(&pca(3), 1)])
+        Ok(vec![ispan(&pca(3), 1)])
     );
     assert_eq!(
         delete_orphans_on(&k.snapshot(), &pdoc(), &vp(1, 3), &n(1), &every_home),
@@ -364,24 +364,24 @@ fn the_preview_answers_a_published_target_the_delete_refuses() {
     );
 }
 
-/// §6 — the one refusal the preview holds and DELETE does not: the run budget,
-/// on the preview's own work. Its two stabs take the deleted range's runs and
+/// §6 — the one refusal the preview holds and DELETE does not: the ispan budget,
+/// on the preview's own work. Its two stabs take the deleted range's ispans and
 /// the retained as their query — `d`'s own arrangement split at most twice —
 /// and each probes M7's coverage index once per span, where DELETE stabs
-/// nothing. At the budget the preview answers; one run past it, it refuses
+/// nothing. At the budget the preview answers; one ispan past it, it refuses
 /// every range, the whole document included, while the DELETE it previews still
 /// admits the request. The request's own faults are named first, on a document
 /// the budget refuses.
 #[test]
-fn delete_orphans_refuses_a_document_past_the_run_budget() {
+fn delete_orphans_refuses_a_document_past_the_ispan_budget() {
     let k = kernel();
     seed_content(&k, &doc1(), 1);
     let vstream = Vstream::new(&k);
-    let specs = vec![spec(&doc1(), 1, 1, 1); MAX_IMAGE_RUNS];
+    let specs = vec![spec(&doc1(), 1, 1, 1); MAX_IMAGE_ISPANS];
     vstream.copy(SYS, &doc2(), vp(1, 1), &specs, AsOf::Typed(k.current_seq())).expect("copy succeeds");
     let reads = Reads(&k);
 
-    // At the budget: one run deleted and every other retained, `MAX` in all.
+    // At the budget: one ispan deleted and every other retained, `MAX` in all.
     reads
         .delete_orphans(&doc2(), &vp(1, 1), &n(1))
         .expect("at the budget");
@@ -389,10 +389,10 @@ fn delete_orphans_refuses_a_document_past_the_run_budget() {
     vstream.copy(SYS, &doc2(), vp(1, 1), &[spec(&doc1(), 1, 1, 1)], AsOf::Typed(k.current_seq()))
         .expect("copy succeeds");
     assert_eq!(
-        k.snapshot().world().m5().content_runs(&doc2()).len(),
-        MAX_IMAGE_RUNS + 1
+        k.snapshot().world().m5().content_ispans(&doc2()).len(),
+        MAX_IMAGE_ISPANS + 1
     );
-    let whole = n(MAX_IMAGE_RUNS as u32 + 1);
+    let whole = n(MAX_IMAGE_ISPANS as u32 + 1);
     for (p, width) in [(vp(1, 1), n(1)), (vp(1, 2), n(1)), (vp(1, 1), whole)] {
         assert_eq!(
             reads.delete_orphans(&doc2(), &p, &width),
@@ -419,21 +419,21 @@ fn delete_orphans_refuses_a_document_past_the_run_budget() {
         .expect("the DELETE admits it");
 }
 
-/// §6 — the preview's PRE-CHECK refuses a `d` whose own runs are past the
+/// §6 — the preview's PRE-CHECK refuses a `d` whose own ispans are past the
 /// budget before resolving any of them: "a `d` past the budget however the
 /// range falls is refused without its arrangement being resolved into a
 /// vector first" (`delete_orphans_on`), and the `## Cost` section prices that
-/// refusal at two reads of M5's `#runs`. No verdict shows it — the pre-check
+/// refusal at two reads of M5's `#ispans`. No verdict shows it — the pre-check
 /// is a lower bound on the exact count taken after the resolution and refuses
 /// nothing that count admits — so a preview without it refuses the same
 /// requests, having resolved all of `d` to do it. The heap shows it: over doc2
-/// at two run counts past the budget, the refusal costs the same heap bytes at
+/// at two ispan counts past the budget, the refusal costs the same heap bytes at
 /// both.
 #[test]
-fn the_preview_refuses_a_document_past_the_run_budget_without_resolving_it() {
+fn the_preview_refuses_a_document_past_the_ispan_budget_without_resolving_it() {
     let k = kernel();
     seed_content(&k, &doc1(), 1);
-    let (fewer, more) = doc2_past_the_run_budget_at_two_run_counts(&k);
+    let (fewer, more) = doc2_past_the_ispan_budget_at_two_ispan_counts(&k);
     let (d, p, width) = (doc2(), vp(1, 1), n(1));
     let heap_of = |snap: &Snapshot<World>| -> u64 {
         let (answer, bytes) =
@@ -441,104 +441,104 @@ fn the_preview_refuses_a_document_past_the_run_budget_without_resolving_it() {
         assert_eq!(
             answer,
             Err(OrphanError::ImageTooLarge),
-            "past the run budget"
+            "past the ispan budget"
         );
         bytes
     };
     assert_eq!(
         heap_of(&more),
         heap_of(&fewer),
-        "the refusal resolves none of `d`'s runs"
+        "the refusal resolves none of `d`'s ispans"
     );
 }
 
-/// §6 — the preview's budget counts `d`'s LINK runs too, which no text range
+/// §6 — the preview's budget counts `d`'s LINK ispans too, which no text range
 /// splits and which the second stab therefore takes whole — and it is the
 /// EXACT count, taken after the range's cut ends resolve, that must hold
-/// them. `d` holds `MAX − 1` content runs, the first of them three positions
-/// wide; seating one link makes `d`'s own `#runs` the budget exactly, which
+/// them. `d` holds `MAX − 1` content ispans, the first of them three positions
+/// wide; seating one link makes `d`'s own `#ispans` the budget exactly, which
 /// the pre-check ahead of the resolution admits, so each verdict after the
-/// seat is the exact count's. A range cutting the wide run at one end stabs
-/// `MAX` content pieces: the budget itself with no link run, one past it with
-/// one. A range taking a width-1 run whole stabs `MAX − 1` pieces and the
-/// link run, and is answered. A `d` whose own `#runs` were already past the
+/// seat is the exact count's. A range cutting the wide ispan at one end stabs
+/// `MAX` content pieces: the budget itself with no link ispan, one past it with
+/// one. A range taking a width-1 ispan whole stabs `MAX − 1` pieces and the
+/// link ispan, and is answered. A `d` whose own `#ispans` were already past the
 /// budget would be refused by the pre-check first, where an exact count that
-/// forgot the link run answers alike.
+/// forgot the link ispan answers alike.
 #[test]
-fn the_preview_budget_counts_the_link_runs_the_second_stab_takes() {
+fn the_preview_budget_counts_the_link_ispans_the_second_stab_takes() {
     let k = kernel();
-    seed_content(&k, &doc1(), 3); // one run: ca(1..3)
+    seed_content(&k, &doc1(), 3); // one ispan: ca(1..3)
 
-    // doc2: one width-3 run, then `MAX − 2` width-1 runs, none abutting the
+    // doc2: one width-3 ispan, then `MAX − 2` width-1 ispans, none abutting the
     // next — `MAX − 1` in all.
     let mut specs = vec![spec(&doc1(), 1, 1, 3)];
-    specs.extend(vec![spec(&doc1(), 1, 1, 1); MAX_IMAGE_RUNS - 2]);
+    specs.extend(vec![spec(&doc1(), 1, 1, 1); MAX_IMAGE_ISPANS - 2]);
     Vstream::new(&k)
         .copy(SYS, &doc2(), vp(1, 1), &specs, AsOf::Typed(k.current_seq()))
         .expect("copy succeeds");
     let reads = Reads(&k);
 
-    // No link run yet: position 1 cuts the wide run at one end — `MAX`
+    // No link ispan yet: position 1 cuts the wide ispan at one end — `MAX`
     // pieces, the budget itself.
     let snap = k.snapshot();
-    assert_eq!(snap.world().m5().content_runs(&doc2()).len(), MAX_IMAGE_RUNS - 1);
-    assert_eq!(snap.world().m5().link_runs(&doc2()).len(), 0);
+    assert_eq!(snap.world().m5().content_ispans(&doc2()).len(), MAX_IMAGE_ISPANS - 1);
+    assert_eq!(snap.world().m5().link_ispans(&doc2()).len(), 0);
     reads
         .delete_orphans(&doc2(), &vp(1, 1), &n(1))
-        .expect("MAX pieces, no link run");
+        .expect("MAX pieces, no link ispan");
 
     // One link seated in doc2 — its content untouched, so only the link term
-    // moves, and `#runs(d)` is now the budget exactly.
+    // moves, and `#ispans(d)` is now the budget exactly.
     let store = LinkWriter::new(&k, &EVERYONE);
     link(&store, &doc2(), &[ca(1)], &[ca(101)]);
     let snap = k.snapshot();
-    assert_eq!(snap.world().m5().content_runs(&doc2()).len(), MAX_IMAGE_RUNS - 1);
-    assert_eq!(snap.world().m5().link_runs(&doc2()).len(), 1);
-    // Position 4, a width-1 run taken whole: `MAX − 1` pieces and the link run.
+    assert_eq!(snap.world().m5().content_ispans(&doc2()).len(), MAX_IMAGE_ISPANS - 1);
+    assert_eq!(snap.world().m5().link_ispans(&doc2()).len(), 1);
+    // Position 4, a width-1 ispan taken whole: `MAX − 1` pieces and the link ispan.
     reads
         .delete_orphans(&doc2(), &vp(1, 4), &n(1))
-        .expect("MAX − 1 pieces and the link run");
-    // The same one-end cut as above: `MAX` pieces and the link run.
+        .expect("MAX − 1 pieces and the link ispan");
+    // The same one-end cut as above: `MAX` pieces and the link ispan.
     assert_eq!(
         reads.delete_orphans(&doc2(), &vp(1, 1), &n(1)),
         Err(OrphanError::ImageTooLarge)
     );
 }
 
-/// §6 — the preview's budget counts `d`'s runs AS THE RANGE SPLITS THEM: each
-/// end of the range that falls inside a run adds one. `d` here holds
-/// `MAX − 1` runs, so a range cutting one run at both ends is refused, while
-/// a range cutting it at one end, and a range taking a run whole, are
+/// §6 — the preview's budget counts `d`'s ispans AS THE RANGE SPLITS THEM: each
+/// end of the range that falls inside an ispan adds one. `d` here holds
+/// `MAX − 1` ispans, so a range cutting one ispan at both ends is refused, while
+/// a range cutting it at one end, and a range taking an ispan whole, are
 /// answered — the budget is a fact about the request, not about `d` alone.
 #[test]
-fn the_preview_budget_counts_the_runs_the_range_splits() {
+fn the_preview_budget_counts_the_ispans_the_range_splits() {
     let k = kernel();
-    seed_content(&k, &doc1(), 3); // one run: ca(1..3)
-    // doc2: one width-3 run, then `MAX − 2` width-1 runs, none abutting the
+    seed_content(&k, &doc1(), 3); // one ispan: ca(1..3)
+    // doc2: one width-3 ispan, then `MAX − 2` width-1 ispans, none abutting the
     // next — `MAX − 1` in all.
     let mut specs = vec![spec(&doc1(), 1, 1, 3)];
-    specs.extend(vec![spec(&doc1(), 1, 1, 1); MAX_IMAGE_RUNS - 2]);
+    specs.extend(vec![spec(&doc1(), 1, 1, 1); MAX_IMAGE_ISPANS - 2]);
     Vstream::new(&k)
         .copy(SYS, &doc2(), vp(1, 1), &specs, AsOf::Typed(k.current_seq()))
         .expect("copy succeeds");
     assert_eq!(
-        k.snapshot().world().m5().content_runs(&doc2()).len(),
-        MAX_IMAGE_RUNS - 1
+        k.snapshot().world().m5().content_ispans(&doc2()).len(),
+        MAX_IMAGE_ISPANS - 1
     );
     let reads = Reads(&k);
 
-    // Position 2 is the width-3 run's middle: both ends cut it, so `MAX + 1`
-    // runs to stab.
+    // Position 2 is the width-3 ispan's middle: both ends cut it, so `MAX + 1`
+    // ispans to stab.
     assert_eq!(
         reads.delete_orphans(&doc2(), &vp(1, 2), &n(1)),
         Err(OrphanError::ImageTooLarge)
     );
-    // Position 1 is its first: one end cuts it, `MAX` runs — the budget itself.
+    // Position 1 is its first: one end cuts it, `MAX` ispans — the budget itself.
     reads
         .delete_orphans(&doc2(), &vp(1, 1), &n(1))
-        .expect("one end cut: MAX runs");
-    // Position 4 is a whole width-1 run: no end cuts one, `MAX − 1` runs.
+        .expect("one end cut: MAX ispans");
+    // Position 4 is a whole width-1 ispan: no end cuts one, `MAX − 1` ispans.
     reads
         .delete_orphans(&doc2(), &vp(1, 4), &n(1))
-        .expect("no end cut: MAX − 1 runs");
+        .expect("no end cut: MAX − 1 ispans");
 }

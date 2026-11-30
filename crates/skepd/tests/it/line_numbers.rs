@@ -165,7 +165,7 @@ fn the_line_read_refuses_a_position_by_its_index_and_an_over_long_list_at_the_pa
 /// The edition's member is the edition's own `x`, line break, `y`, line
 /// break, then three positions of a private draft holding `s`, a line break
 /// and `t`. The owner reads four lines. The guest is served the same seven
-/// positions with the draft's run withheld, and counts three: the run's line
+/// positions with the draft's ispan withheld, and counts three: the ispan's line
 /// break is counted nowhere, the numbers at or past the run are flagged, and
 /// the ones before it are not. The bare edition answers as its head does.
 #[test]
@@ -178,7 +178,7 @@ fn a_guest_counts_no_line_break_of_a_run_withheld_from_it_and_each_number_past_i
     let edition = edition_with(port, &signed, "x\\ny\\n");
     let draft = draft_with(port, &owner, "s\\nt");
     let runs =
-        [run(&edition, &format!("{edition}.0.1.1"), 4), run(&draft, &format!("{draft}.0.1.1"), 3)];
+        [ispan(&edition, &format!("{edition}.0.1.1"), 4), ispan(&draft, &format!("{draft}.0.1.1"), 3)];
     let member = shot(port, &signed, &edition, None, None, &runs);
     assert_eq!(
         delivery(port, None, &member, 1, 7),
@@ -201,13 +201,13 @@ fn a_guest_counts_no_line_break_of_a_run_withheld_from_it_and_each_number_past_i
         assert_eq!(
             numbers(&theirs),
             (
-                // Position 4 is the line break before the withheld run; 5 is
-                // the run's first position, on the line the run starts on.
+                // Position 4 is the line break before the withheld ispan; 5 is
+                // the ispan's first position, on the line the ispan starts on.
                 json!([line(2, false), line(3, true), line(3, true), line(3, true)]),
                 json!([start(3, false), start(5, true), Value::Null]),
                 count(3, true),
             ),
-            "the guest counts no line break of the withheld run of {doc}: {theirs}"
+            "the guest counts no line break of the withheld ispan of {doc}: {theirs}"
         );
     }
     sd.shutdown();

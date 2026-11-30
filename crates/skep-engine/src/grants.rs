@@ -168,7 +168,7 @@ use std::collections::BTreeMap;
 use im::{HashMap, HashSet, OrdMap, OrdSet};
 use skep_address::{checked_inc, document_of, parent, validate, Address, Level};
 use skep_arrangement::trunk_of;
-use skep_links::{Link, LinkRec, LinkState, View};
+use skep_links::{LinkRec, LinkState, LinkView, View};
 use skep_namespace::{first_document_address, M3State};
 
 use crate::publication::{is_published, Drafts};
@@ -711,7 +711,7 @@ impl Grants {
     /// earlier-record test by, meet the ladder, and revoke nothing
     /// (`the_earlier_record_set_keeps_what_the_operative_set_lets_go` holds a
     /// fresh grant in both at once).
-    fn take_admitted(&mut self, addr: Address, home: Address, issuer: Address, value: &Link) {
+    fn take_admitted(&mut self, addr: Address, home: Address, issuer: Address, value: LinkView<'_>) {
         let kind = classify(self, &home, value);
         match kind {
             Kind::Grant { content_prefix, grantee } => {
@@ -762,14 +762,14 @@ impl Grants {
     ///
     /// Panics where `addr` has no home document, a link address the link
     /// store's own hint fold asserts element-level before this runs.
-    fn take_pair(&mut self, addr: &Address, value: &Link) {
+    fn take_pair(&mut self, addr: &Address, value: LinkView<'_>) {
         let home = document_of(addr)
             .expect("a link address is element-level, so its home document exists");
         let Some(unpaired) = self.unpaired.get(&home) else {
             return;
         };
         let names_the_record =
-            value.from_slot().single_denoted() == Some(unpaired.record.tumbler());
+            value.from_slot().single_denoted().as_ref() == Some(unpaired.record.tumbler());
         let at_its_next_address = checked_inc(&unpaired.record, 0).is_ok_and(|next| next == *addr);
         if !(names_the_record && at_its_next_address) {
             return;
@@ -780,8 +780,7 @@ impl Grants {
         let named = if value.to_slot().is_empty() {
             None
         } else {
-            let Some(named) =
-                value.to_slot().single_denoted().and_then(|t| validate(t.clone()).ok())
+            let Some(named) = value.to_slot().single_denoted().and_then(|t| validate(t).ok())
             else {
                 return; // a `to` naming no one state: the record is of neither kind
             };
@@ -1001,7 +1000,7 @@ enum Kind {
 ///
 /// The equality is on the type slot. The fold keys on its two commons types,
 /// [`t_grant`] and [`t_replaces`], as values, never through M7's registry.
-fn is_typed(value: &Link, class: &Address) -> bool {
+fn is_typed(value: LinkView<'_>, class: &Address) -> bool {
     value.type_slot().single_denoted() == Some(class.tumbler())
 }
 
@@ -1116,11 +1115,11 @@ fn on_the_ladder(from: &Address) -> bool {
 /// malformed and so of [`Kind::Neither`] — the fail-closed direction, since a
 /// record naming two grantees grants to neither; a type slot denoting several
 /// fails [`is_typed`], so its link is no record of the class at all.
-fn classify(prev: &Grants, home: &Address, value: &Link) -> Kind {
+fn classify(prev: &Grants, home: &Address, value: LinkView<'_>) -> Kind {
     let Some(from) = value.from_slot().single_denoted() else {
         return Kind::Neither; // `from` must denote exactly one address
     };
-    let Ok(from) = validate(from.clone()) else {
+    let Ok(from) = validate(from) else {
         return Kind::Neither;
     };
     // A `from` naming an earlier admitted record of this home is decided here
@@ -1149,7 +1148,7 @@ fn classify(prev: &Grants, home: &Address, value: &Link) -> Kind {
         let Some(grantee) = value.to_slot().single_denoted() else {
             return Kind::Neither; // a multi-address `to` is malformed
         };
-        let Ok(grantee) = validate(grantee.clone()) else {
+        let Ok(grantee) = validate(grantee) else {
             return Kind::Neither;
         };
         Some(grantee)
@@ -1193,7 +1192,7 @@ fn fold_one(
     namespace: &M3State,
     drafts: &Drafts,
     addr: Address,
-    value: &Link,
+    value: LinkView<'_>,
 ) -> Grants {
     if !is_typed(value, t_grant()) {
         return prev;
@@ -1244,6 +1243,9 @@ pub(crate) fn fold(prev: &Grants, namespace: &M3State, drafts: &Drafts, rec: &Li
     let LinkRec::Deposit { addr, value, .. } = rec else {
         return prev.clone();
     };
+    // The record's link, read as the seed reads a stored one: through a
+    // view, so the two halves take their slots by one path.
+    let value = LinkView::from(value);
     // Nearly every deposit is no record of the class and no pair, and its
     // type slot says so in one read apiece. The owned address below exists
     // only for the two steps to read and keep, so it is built for those two
@@ -1378,7 +1380,7 @@ pub(crate) fn seed(namespace: &M3State, links: &LinkState, drafts: &Drafts) -> G
         // address (TA5a admits k = 0 always).
         let next = checked_inc(&addr, 0).expect("inc at the last component preserves T4");
         grants = fold_one(grants, namespace, drafts, addr, value);
-        if let Some(pair) = links.readlink(&next).filter(|pair| is_typed(pair, t_replaces())) {
+        if let Some(pair) = links.readlink(&next).filter(|pair| is_typed(*pair, t_replaces())) {
             grants.take_pair(&next, pair);
         }
     }

@@ -981,7 +981,7 @@ fn f5_the_signed_mode_acks_a_publish_class_write() {
     // The shot crosses as `publication.confirm`, composed and attested by
     // the provider's shell; a `publish` frame through `op` is refused as a
     // call (client.md §4b.1, decision 1 (b)).
-    let through_op = signed.refused("op", json!({"session": session, "frame": {"op": "publish", "doc": edition["addr"], "draft": draft, "runs": []}}));
+    let through_op = signed.refused("op", json!({"session": session, "frame": {"op": "publish", "doc": edition["addr"], "draft": draft, "ispans": []}}));
     assert_eq!((through_op["name"].as_str(), through_op["op"].as_str()), (Some("publish_is_a_call"), Some("publish")), "{through_op}");
     signed.result("publication.open", json!({"session": session, "draft": draft, "doc": edition["addr"], "readable_drafts": [draft], "published": [edition["addr"]]}));
     let shot = signed.result("publication.confirm", json!({"session": session}));
@@ -1114,7 +1114,7 @@ fn f5b_the_publication_family_over_the_bridge() {
     assert_eq!(signed.refused("publication.confirm", json!({"session": session}))["name"], "no_panel");
     assert_eq!(signed.refused("publication.count", json!({"session": session}))["name"], "no_panel");
     // A publish frame through op.
-    let through_op = signed.refused("op", json!({"session": session, "frame": {"op": "publish", "doc": edition, "draft": draft, "runs": []}}));
+    let through_op = signed.refused("op", json!({"session": session, "frame": {"op": "publish", "doc": edition, "draft": draft, "ispans": []}}));
     assert_eq!(through_op["name"], "publish_is_a_call", "{through_op}");
     // THE MINT FORM with the claim.
     let free = draft_of("a free-standing draft");

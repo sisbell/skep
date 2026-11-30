@@ -15,7 +15,7 @@ use crate::tum::{span_elem_width, subspan};
 struct DeletedRegion {
     doc: String,
     bytes: Vec<u8>,
-    ispans: Vec<Span>,
+    iextents: Vec<Span>,
 }
 
 /// A scenario's deletions, in execution order.
@@ -27,11 +27,11 @@ pub struct Deletions {
 impl Deletions {
     /// Record one deletion from golden `doc`: the removed bytes and the
     /// I-spans they occupied. An empty removal is no history.
-    pub fn record(&mut self, doc: &str, bytes: Vec<u8>, ispans: Vec<Span>) {
+    pub fn record(&mut self, doc: &str, bytes: Vec<u8>, iextents: Vec<Span>) {
         if bytes.is_empty() {
             return;
         }
-        self.regions.push(DeletedRegion { doc: doc.to_string(), bytes, ispans });
+        self.regions.push(DeletedRegion { doc: doc.to_string(), bytes, iextents });
     }
 
     /// Every captured I-span of a document's deleted content — the
@@ -41,7 +41,7 @@ impl Deletions {
         self.regions
             .iter()
             .filter(|r| r.doc == doc)
-            .flat_map(|r| r.ispans.iter().cloned())
+            .flat_map(|r| r.iextents.iter().cloned())
             .collect()
     }
 
@@ -63,9 +63,9 @@ impl Deletions {
             let Some(p) = rec.bytes.windows(needle.len()).position(|w| w == needle) else {
                 continue;
             };
-            // Walk the record's runs, slicing the [p, p+len) byte window.
+            // Walk the record's ispans, slicing the [p, p+len) byte window.
             let (mut off, mut remaining, mut slices) = (p as u64, needle.len() as u64, Vec::new());
-            for sp in &rec.ispans {
+            for sp in &rec.iextents {
                 let w = span_elem_width(sp).unwrap_or(0);
                 if off >= w {
                     off -= w;
@@ -97,26 +97,26 @@ mod tests {
     use super::*;
     use crate::tum::tumbler;
 
-    /// An element-level run of `w` elements from `start`.
-    fn run(start: &[u64], w: u64) -> Span {
+    /// An element-level ispan of `w` elements from `start`.
+    fn ispan(start: &[u64], w: u64) -> Span {
         let mut width = vec![0; start.len() - 1];
         width.push(w);
-        Span::new(tumbler(start), tumbler(&width)).expect("an element-level run")
+        Span::new(tumbler(start), tumbler(&width)).expect("an element-level ispan")
     }
 
-    /// A needle deleted across two runs slices out of both, exactly as wide
+    /// A needle deleted across two ispans slices out of both, exactly as wide
     /// as it is; the history answers per document, newest deletion first.
     #[test]
-    fn a_deleted_needle_slices_out_of_the_runs_that_held_it() {
+    fn a_deleted_needle_slices_out_of_the_ispans_that_held_it() {
         let mut d = Deletions::default();
-        let (a, b) = (run(&[1, 0, 1, 0, 65, 0, 1, 1], 3), run(&[1, 0, 1, 0, 66, 0, 1, 5], 3));
+        let (a, b) = (ispan(&[1, 0, 1, 0, 65, 0, 1, 1], 3), ispan(&[1, 0, 1, 0, 66, 0, 1, 5], 3));
         d.record("doc", b"ABCDEF".to_vec(), vec![a.clone(), b.clone()]);
-        d.record("doc", b"XY".to_vec(), vec![run(&[1, 0, 1, 0, 65, 0, 1, 9], 2)]);
-        d.record("doc", Vec::new(), vec![run(&[1, 0, 1, 0, 65, 0, 1, 20], 1)]);
+        d.record("doc", b"XY".to_vec(), vec![ispan(&[1, 0, 1, 0, 65, 0, 1, 9], 2)]);
+        d.record("doc", Vec::new(), vec![ispan(&[1, 0, 1, 0, 65, 0, 1, 20], 1)]);
 
         assert_eq!(
             d.locate(b"CDE"),
-            Some(vec![run(&[1, 0, 1, 0, 65, 0, 1, 3], 1), run(&[1, 0, 1, 0, 66, 0, 1, 5], 2)])
+            Some(vec![ispan(&[1, 0, 1, 0, 65, 0, 1, 3], 1), ispan(&[1, 0, 1, 0, 66, 0, 1, 5], 2)])
         );
         assert_eq!(d.locate(b"QQ"), None);
         assert_eq!(d.bytes_of("doc"), vec![b"XY".to_vec(), b"ABCDEF".to_vec()]);
@@ -130,8 +130,8 @@ mod tests {
     #[test]
     fn a_needle_deleted_twice_locates_in_the_newer_deletion() {
         let mut d = Deletions::default();
-        d.record("doc", b"XAB".to_vec(), vec![run(&[1, 0, 1, 0, 65, 0, 1, 1], 3)]);
-        d.record("doc", b"AB".to_vec(), vec![run(&[1, 0, 1, 0, 65, 0, 1, 7], 2)]);
-        assert_eq!(d.locate(b"AB"), Some(vec![run(&[1, 0, 1, 0, 65, 0, 1, 7], 2)]));
+        d.record("doc", b"XAB".to_vec(), vec![ispan(&[1, 0, 1, 0, 65, 0, 1, 1], 3)]);
+        d.record("doc", b"AB".to_vec(), vec![ispan(&[1, 0, 1, 0, 65, 0, 1, 7], 2)]);
+        assert_eq!(d.locate(b"AB"), Some(vec![ispan(&[1, 0, 1, 0, 65, 0, 1, 7], 2)]));
     }
 }

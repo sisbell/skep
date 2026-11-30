@@ -177,7 +177,7 @@ fn stopped_before_serving(what: &str, refusal: &Refusal) -> String {
 /// Returns whether a held line waits on the agent's `resolve`.
 ///
 /// `line` is one of the `held` row's lines (skep-shell's `HeldRow`). It waits
-/// where it is a moved document's, or a refused run's, which carries its
+/// where it is a moved document's, or a refused burst's, which carries its
 /// `refusal` (client.md §3c.4, §3c.5): the shell never resends either, nor
 /// any burst behind them on their documents. A line held `head_unreadable`
 /// or `session_died` carries a refusal too, saying why it waits, and awaits

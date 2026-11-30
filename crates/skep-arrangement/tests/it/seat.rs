@@ -2,7 +2,7 @@
 //! and a published document seated as a draft is.
 
 use skep_address::SpanSet;
-use skep_arrangement::{seat_link, stage_seat_link, AsOf, Deposit, HasM5, Run, SeatError};
+use skep_arrangement::{seat_link, stage_seat_link, AsOf, Deposit, HasM5, Ispan, SeatError};
 
 use crate::common::*;
 
@@ -27,7 +27,7 @@ fn a_seated_link_moves_no_arranged_at_position_and_refuses_no_edit_typed_before_
 #[test]
 fn seating_appends_a_home_link_refuses_a_reseat_and_never_touches_r() {
     // §8: CL-OWN/CL-UNIQ; J-LV (no provenance); ASN-0117 P4 (a text delete
-    // never touches the link run-list, checked at the close).
+    // never touches the link ispan-list, checked at the close).
     let k = mem_kernel();
     let vs = insert_abc(&k);
     let link1 = a(&[1, 0, 1, 0, 1, 0, 2, 1]);
@@ -39,13 +39,13 @@ fn seating_appends_a_home_link_refuses_a_reseat_and_never_touches_r() {
         let s = k.snapshot();
         let m5 = s.world().m5();
         assert_eq!(m5.link_count(&doc1()), n(2));
-        // Sequential link allocations coalesce to one maximally-merged run.
-        let runs: Vec<Run> = m5.link_runs(&doc1()).map(|run| run.to_run()).collect();
-        assert_eq!(runs.len(), 1);
-        assert_eq!(runs[0].i_start(), &link1);
+        // Sequential link allocations coalesce to one maximally-merged ispan.
+        let ispans: Vec<Ispan> = m5.link_ispans(&doc1()).map(|ispan| ispan.to_ispan()).collect();
+        assert_eq!(ispans.len(), 1);
+        assert_eq!(ispans[0].i_start(), &link1);
         assert_eq!(m5.point(&doc1(), &vp(2, 2)), Some(link2.clone()));
         // J-LV: link placement is uncoupled from R.
-        let cov = SpanSet::singleton(runs[0].iextent());
+        let cov = SpanSet::singleton(ispans[0].iextent());
         assert!(m5.docs_ever_containing(&cov).is_empty());
         // The pure step reports the same guards off the snapshot slice.
         assert!(stage_seat_link(m5, &doc1(), &link1).is_err());

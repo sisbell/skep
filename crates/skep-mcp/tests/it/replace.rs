@@ -75,7 +75,7 @@ fn items_of(mcp: &mut Mcp, doc: &str, from: usize, width: usize) -> Value {
     mcp.call_json("retrieve_v", json!({"specs": [{"doc": doc, "span": {"start": format!("1.{from}"), "width": format!("0.{width}")}}]}))["items"].clone()
 }
 
-/// Returns `doc`'s whole content, which is one run of text.
+/// Returns `doc`'s whole content, which is one ispan of text.
 fn text_of(mcp: &mut Mcp, doc: &str) -> String {
     let extent = extent_of(mcp, doc);
     if extent == 0 {
@@ -91,9 +91,9 @@ fn addresses(mcp: &mut Mcp, doc: &str) -> Vec<String> {
     let extent = extent_of(mcp, doc);
     let image = mcp.call_json("image", json!({"d": doc, "region": [{"start": "1.1", "width": format!("0.{}", extent.max(1))}]}));
     let mut addresses = Vec::new();
-    for run in image["runs"].as_array().unwrap_or_else(|| panic!("an image: {image}")) {
-        let (prefix, first) = run["i_start"].as_str().and_then(|start| start.rsplit_once('.')).unwrap_or_else(|| panic!("a run: {run}"));
-        let (first, width): (u64, u64) = (first.parse().expect("an ordinal"), run["width"].as_str().and_then(|width| width.parse().ok()).expect("a width"));
+    for ispan in image["ispans"].as_array().unwrap_or_else(|| panic!("an image: {image}")) {
+        let (prefix, first) = ispan["i_start"].as_str().and_then(|start| start.rsplit_once('.')).unwrap_or_else(|| panic!("an ispan: {ispan}"));
+        let (first, width): (u64, u64) = (first.parse().expect("an ordinal"), ispan["width"].as_str().and_then(|width| width.parse().ok()).expect("a width"));
         addresses.extend((first..first + width).map(|n| format!("{prefix}.{n}")));
     }
     assert_eq!(addresses.len(), extent, "the image covers the extent: {image}");
@@ -715,7 +715,7 @@ fn an_edit_behind_a_held_line_is_refused_held_lines_and_lands_once_it_is_resolve
     assert!(mcp.finish().success());
 }
 
-/// An `edit` whose changes place runs lands them by identity in one commit.
+/// An `edit` whose changes place ispans lands them by identity in one commit.
 ///
 /// The agent sends ONE `edit` call of three changes in the placed form:
 /// another draft's line placed ahead of the first position, a word removed
@@ -736,7 +736,7 @@ fn an_edit_behind_a_held_line_is_refused_held_lines_and_lands_once_it_is_resolve
 /// `edit` frame alone lands it ahead of the line); once the line is
 /// resolved it lands.
 #[test]
-fn an_edit_placing_runs_lands_them_by_identity_as_one_set_arrangement_commit() {
+fn an_edit_placing_ispans_lands_them_by_identity_as_one_set_arrangement_commit() {
     let fixture = Fixture::relayed("replace-placed");
     let mut mcp = Launch::over(&fixture, 1).logged().spawn();
     mcp.initialize();
@@ -746,13 +746,13 @@ fn an_edit_placing_runs_lands_them_by_identity_as_one_set_arrangement_commit() {
     let (own, theirs) = (addresses(&mut mcp, &doc), addresses(&mut mcp, &other));
     let first_line = CODE.find('\n').expect("a first line") + 1;
     let (word_at, word) = (ordinal_of(CODE, "let "), "let ".len());
-    let run = |origin: &str, first: &str, width: usize| json!({"origin": origin, "i_start": first, "width": width.to_string()});
+    let ispan = |origin: &str, first: &str, width: usize| json!({"origin": origin, "i_start": first, "width": width.to_string()});
     let at = |ordinal: usize| json!({"subspace": "1", "ordinal": ordinal.to_string()});
     let placed = |as_of: u64| {
         json!({"as_of": as_of, "doc": doc, "changes": [
-            {"at": at(1), "width": "0", "runs": [run(&other, &theirs[0], theirs.len())]},
-            {"at": at(word_at), "width": word.to_string(), "runs": []},
-            {"at": at(CODE.len() + 1), "width": "0", "runs": [run(&doc, &own[0], first_line)]},
+            {"at": at(1), "width": "0", "ispans": [ispan(&other, &theirs[0], theirs.len())]},
+            {"at": at(word_at), "width": word.to_string(), "ispans": []},
+            {"at": at(CODE.len() + 1), "width": "0", "ispans": [ispan(&doc, &own[0], first_line)]},
         ]})
     };
     // The writes the relay passed for the draft, by op and the board's
@@ -774,13 +774,13 @@ fn an_edit_placing_runs_lands_them_by_identity_as_one_set_arrangement_commit() {
     fixture.relay().forget();
     let typed = mcp.position();
     let landed = mcp.acked("edit", placed(typed));
-    assert_eq!(landed["resp"], "ack", "runs placed by identity mint nothing: {landed}\n{}", mcp.log());
+    assert_eq!(landed["resp"], "ack", "ispans placed by identity mint nothing: {landed}\n{}", mcp.log());
     let at_commit = landed["at"].as_u64().expect("the commit's position");
     assert_eq!(writes(&fixture), [("set_arrangement".to_string(), "ack".to_string())], "one write relayed, the placed form's frame");
     let sent = fixture.relay().passed().into_iter().find(|passed| passed.op == "set_arrangement").expect("the frame");
     assert_eq!(sent.frame["changes"], placed(typed)["changes"], "the call's changes are the frame's, as they stood");
     assert!(sent.frame.get("base").is_none() && sent.frame.get("merge").is_none(), "no landing rides it: {}", sent.frame);
-    assert_eq!(rows(&mut mcp, typed), [("set_arrangement".to_string(), at_commit)], "one commit on the feed, under the name a frame placing runs is sent as");
+    assert_eq!(rows(&mut mcp, typed), [("set_arrangement".to_string(), at_commit)], "one commit on the feed, under the name a frame placing ispans is sent as");
     // The draft's image, position for position: the identities named.
     let mut expected: Vec<String> = theirs.clone();
     expected.extend_from_slice(&own[..word_at - 1]);
@@ -815,7 +815,7 @@ fn an_edit_placing_runs_lands_them_by_identity_as_one_set_arrangement_commit() {
     assert_eq!((held["resp"].as_str(), held["cause"].as_str()), (Some("held"), Some("moved")), "premise: a stale raw insert is held: {held}");
     let standing = addresses(&mut mcp, &doc);
     fixture.relay().forget();
-    let behind = json!({"as_of": mcp.position(), "doc": doc, "changes": [{"at": at(1), "width": "0", "runs": [run(&other, &theirs[0], 2)]}]});
+    let behind = json!({"as_of": mcp.position(), "doc": doc, "changes": [{"at": at(1), "width": "0", "ispans": [ispan(&other, &theirs[0], 2)]}]});
     assert_eq!(mcp.call_error("edit", behind.clone()), json!({"kind": "shell", "name": "held_lines", "doc": doc, "held": 1}), "the placed form behind a held line");
     assert_eq!(writes(&fixture), [], "nothing relayed");
     assert_eq!(addresses(&mut mcp, &doc), standing, "the draft as it was");
@@ -827,20 +827,20 @@ fn an_edit_placing_runs_lands_them_by_identity_as_one_set_arrangement_commit() {
     assert!(mcp.finish().success());
 }
 
-/// A placed call past 4,096 runs lands in ONE commit.
+/// A placed call past 4,096 ispans lands in ONE commit.
 ///
-/// The agent sends ONE `edit` call whose one change places 5,000 runs —
-/// another draft's 5,000 words, each a run of its own, last word first —
+/// The agent sends ONE `edit` call whose one change places 5,000 ispans —
+/// another draft's 5,000 words, each an ispan of its own, last word first —
 /// more than one wire list holds and inside the board's number for what one
 /// call places. The adapter sends ONE `set_arrangement` frame carrying all
 /// of them, the board acknowledges it, and the draft's feed shows one
 /// entry: one piece is one write, never two (a board that held a frame's
-/// runs to the wire's list would refuse the frame `malformed`, and an
+/// ispans to the wire's list would refuse the frame `malformed`, and an
 /// adapter that split the call would relay two writes and leave two rows).
 /// The draft reads, position for position, the words the call named, read
 /// back a page of the image at a time.
 #[test]
-fn a_placed_edit_of_5_000_runs_lands_in_one_commit() {
+fn a_placed_edit_of_5_000_ispans_lands_in_one_commit() {
     let fixture = Fixture::relayed("replace-placed-wide");
     let mut mcp = Launch::over(&fixture, 1).logged().spawn();
     mcp.initialize();
@@ -849,12 +849,12 @@ fn a_placed_edit_of_5_000_runs_lands_in_one_commit() {
     let other = draft_holding(&mut mcp, CLAIMANT_ACCOUNT, &"w".repeat(count));
     let (own, theirs) = (addresses(&mut mcp, &doc), addresses(&mut mcp, &other));
     assert_eq!(theirs.len(), count);
-    // The other draft's words, last first: no two runs I-adjacent in order.
-    let runs: Vec<Value> = theirs.iter().rev().map(|first| json!({"origin": other, "i_start": first, "width": "1"})).collect();
+    // The other draft's words, last first: no two ispans I-adjacent in order.
+    let ispans: Vec<Value> = theirs.iter().rev().map(|first| json!({"origin": other, "i_start": first, "width": "1"})).collect();
     let typed = mcp.position();
     fixture.relay().forget();
-    let landed = mcp.acked("edit", json!({"as_of": typed, "doc": doc, "changes": [{"at": {"subspace": "1", "ordinal": "1"}, "width": "0", "runs": runs}]}));
-    assert_eq!(landed["resp"], "ack", "runs placed by identity mint nothing: {landed}\n{}", mcp.log());
+    let landed = mcp.acked("edit", json!({"as_of": typed, "doc": doc, "changes": [{"at": {"subspace": "1", "ordinal": "1"}, "width": "0", "ispans": ispans}]}));
+    assert_eq!(landed["resp"], "ack", "ispans placed by identity mint nothing: {landed}\n{}", mcp.log());
     let at_commit = landed["at"].as_u64().expect("the commit's position");
     let writes: Vec<(String, usize, String)> = fixture
         .relay()
@@ -862,22 +862,22 @@ fn a_placed_edit_of_5_000_runs_lands_in_one_commit() {
         .iter()
         .filter(|passed| ["insert", "delete", "reinstate", "copy", "rearrange", "edit", "set_arrangement"].contains(&passed.op.as_str()) && passed.frame["doc"] == doc.as_str())
         .map(|passed| {
-            let placed = passed.frame["changes"].as_array().map_or(0, |changes| changes.iter().map(|change| change["runs"].as_array().map_or(0, Vec::len)).sum());
+            let placed = passed.frame["changes"].as_array().map_or(0, |changes| changes.iter().map(|change| change["ispans"].as_array().map_or(0, Vec::len)).sum());
             (passed.op.clone(), placed, passed.answer["resp"].as_str().unwrap_or_default().to_string())
         })
         .collect();
-    assert_eq!(writes, [("set_arrangement".to_string(), count, "ack".to_string())], "one write relayed, every run in the one frame");
+    assert_eq!(writes, [("set_arrangement".to_string(), count, "ack".to_string())], "one write relayed, every ispan in the one frame");
     let page = mcp.call_json("changes_since", json!({"since": typed, "under": doc, "class": "drafts"}));
     let rows: Vec<(String, u64)> = page["entries"].as_array().expect("entries").iter().map(|entry| (entry["op"].as_str().unwrap_or_default().to_string(), entry["at"].as_u64().unwrap_or_default())).collect();
     assert_eq!(rows, [("set_arrangement".to_string(), at_commit)], "one commit on the feed");
-    // The draft, position for position: the image past one answer's runs is
-    // read a region at a time, each inside the run budget.
+    // The draft, position for position: the image past one answer's ispans is
+    // read a region at a time, each inside the ispan budget.
     let mut held: Vec<String> = Vec::new();
     for (from, width) in [(1usize, 4_096usize), (4_097, count + own.len() - 4_096)] {
         let image = mcp.call_json("image", json!({"d": doc, "region": [{"start": format!("1.{from}"), "width": format!("0.{width}")}]}));
-        for run in image["runs"].as_array().unwrap_or_else(|| panic!("a region inside the run budget answers its runs: {image}")) {
-            let (prefix, first) = run["i_start"].as_str().and_then(|start| start.rsplit_once('.')).expect("a run");
-            let (first, width): (u64, u64) = (first.parse().expect("an ordinal"), run["width"].as_str().and_then(|width| width.parse().ok()).expect("a width"));
+        for ispan in image["ispans"].as_array().unwrap_or_else(|| panic!("a region inside the ispan budget answers its ispans: {image}")) {
+            let (prefix, first) = ispan["i_start"].as_str().and_then(|start| start.rsplit_once('.')).expect("an ispan");
+            let (first, width): (u64, u64) = (first.parse().expect("an ordinal"), ispan["width"].as_str().and_then(|width| width.parse().ok()).expect("a width"));
             held.extend((first..first + width).map(|n| format!("{prefix}.{n}")));
         }
     }
@@ -949,7 +949,7 @@ fn an_atom_takes_one_position_and_is_no_text() {
 
 /// A draft past one read is read in parts, a character cut between two.
 ///
-/// The draft's text runs one position past the delivery budget, a two-byte
+/// The draft's text ispans one position past the delivery budget, a two-byte
 /// character lying across the boundary, so each part's edge run arrives as
 /// hex. The edit finds a word past the boundary and replaces it at its own
 /// position, and the cut character reads whole after it.
@@ -1059,7 +1059,7 @@ fn median_ms(samples: &mut [Duration]) -> f64 {
 #[test]
 #[ignore = "measurement - run by hand"]
 fn measure_replace_text_by_its_parts_beside_the_raw_ops() {
-    let runs: usize = std::env::var("SKEP_MEASURE_RUNS").ok().and_then(|n| n.parse().ok()).unwrap_or(3);
+    let ispans: usize = std::env::var("SKEP_MEASURE_RUNS").ok().and_then(|n| n.parse().ok()).unwrap_or(3);
     let sizes = [("2 KB", 2 * 1024), ("40 KB", 40 * 1024), ("200 KB", 200 * 1024)];
     // The words the edits toggle between, on the text's middle line.
     let spelled = |text: &str, flip: bool| -> (String, String) {
@@ -1067,12 +1067,12 @@ fn measure_replace_text_by_its_parts_beside_the_raw_ops() {
         let (from, to) = if flip { ("combine", "compute") } else { ("compute", "combine") };
         (format!("{from}({line:06})"), format!("{to}({line:06})"))
     };
-    eprintln!("replace_text measured over {runs} runs a size (medians, ms)");
+    eprintln!("replace_text measured over {ispans} ispans a size (medians, ms)");
     // The first pass: each call whole, on a plain board.
     let fixture = Fixture::new("replace-measure");
     let mut mcp = Launch::over(&fixture, 1).spawn();
     mcp.initialize();
-    let mut idle: Vec<Duration> = (0..runs.max(5))
+    let mut idle: Vec<Duration> = (0..ispans.max(5))
         .map(|_| {
             let began = Instant::now();
             mcp.call_json("boards", json!({}));
@@ -1084,18 +1084,18 @@ fn measure_replace_text_by_its_parts_beside_the_raw_ops() {
         let text = numbered_lines(bytes);
         let doc = draft_holding(&mut mcp, CLAIMANT_ACCOUNT, &text);
         let (mut whole, mut raw) = (Vec::new(), Vec::new());
-        for run in 0..runs {
+        for ispan in 0..ispans {
             settle_the_index(&mut mcp);
-            let (old, new) = spelled(&text, run % 2 == 1);
+            let (old, new) = spelled(&text, ispan % 2 == 1);
             let began = Instant::now();
             let answer = replaced(&mut mcp, &doc, &old, &new);
             whole.push(began.elapsed());
             assert_eq!((&answer["removed"], &answer["inserted"]), (&json!("3"), &json!("3")), "{answer}");
         }
         let mut typed = mcp.position();
-        for run in 0..runs {
+        for ispan in 0..ispans {
             settle_the_index(&mut mcp);
-            let (old, new) = spelled(&text, (runs + run) % 2 == 1);
+            let (old, new) = spelled(&text, (ispans + ispan) % 2 == 1);
             // The agent's own arithmetic, done before the clock: the word's
             // position in the text it holds.
             let at = ordinal_of(&text, &old.replace("combine", "compute")) + 3;
@@ -1116,9 +1116,9 @@ fn measure_replace_text_by_its_parts_beside_the_raw_ops() {
         let doc = draft_holding(&mut mcp, CLAIMANT_ACCOUNT, &text);
         let (mut whole, mut reading, mut writing) = (Vec::new(), Vec::new(), Vec::new());
         let (mut reads, mut read_bytes, mut write_bytes) = (0, 0, 0);
-        for run in 0..runs {
+        for ispan in 0..ispans {
             settle_the_index(&mut mcp);
-            let (old, new) = spelled(&text, run % 2 == 1);
+            let (old, new) = spelled(&text, ispan % 2 == 1);
             fixture.relay().forget();
             let began = Instant::now();
             replaced(&mut mcp, &doc, &old, &new);

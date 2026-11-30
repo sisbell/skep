@@ -24,12 +24,12 @@
 //!
 //! 1. [`enumerate`](mod@enumerate) — THE ENUMERATION (§5.1): one `image` of the draft
 //!    inverted over the held selection, one of each draft `also` names for
-//!    its own kept places; the atoms of the selection's runs of a named
+//!    its own kept places; the atoms of the selection's ispans of a named
 //!    draft read, each position whose atom is a MERGE RECORD left out of
 //!    what the publication carries — no publication publishes a merge
 //!    record (the merge record's decision 7), every later step composing
 //!    from the selection so cut — and a selection of merge records alone
-//!    refused; THE WINDOWS (§5.7; B3-S11 P2 (i)), each run onto an
+//!    refused; THE WINDOWS (§5.7; B3-S11 P2 (i)), each ispan onto an
 //!    unpublished draft of the person's own cut into PARTS by the records
 //!    that name its words as published, each part admitting its own
 //!    answers; THE TWINS (§5.1, the stray words), each named draft's
@@ -37,7 +37,7 @@
 //!    reads them, the published words they name joining the words any
 //!    answer can publish; the links on the selection's V-spans by
 //!    `find_links_v` — one region array where a board answers it, and past
-//!    the runs one region read resolves or the spans one frame carries, the
+//!    the ispans one region read resolves or the spans one frame carries, the
 //!    parts the draft's image cuts the region into, one read each, joined
 //!    ([`region_parts`]) — each address kept where its home's account is
 //!    the person's exactly, each kept link read once and kept where its
@@ -63,7 +63,7 @@
 //!    1.1), and a formatting mark judged on the words a reader receives,
 //!    never onto a placeholder.
 //!    [`parts`](mod@parts) holds the rules of a window's parts once, over
-//!    placed runs and their records with no draft in them, which the
+//!    placed ispans and their records with no draft in them, which the
 //!    enumeration calls with the draft's placements and the merge library's
 //!    shot with the merged list's (the merge record's §1.5).
 //! 2. [`panel`](mod@panel) — THE PANEL's DATA (§5.2): the rows by home in the design's
@@ -91,13 +91,13 @@
 //!    enumeration read again over the same held selection and composed
 //!    under the answers carried onto its windows, every test over what the
 //!    draft still arranges of it, and the two answers diffed — a window part
-//!    named, un-named or re-named since and a run standing whole at a second
-//!    place since among the differences — the held runs placed by the one
+//!    named, un-named or re-named since and an ispan standing whole at a second
+//!    place since among the differences — the held ispans placed by the one
 //!    image, a difference answered as a
 //!    re-statement for the caller to confirm again; then the request built
 //!    from the confirmed rows, composed from the answers at each part —
 //!    every member, the kept places, the member-position end spelled
-//!    canonically from the client's own runs, the signed body through the
+//!    canonically from the client's own ispans, the signed body through the
 //!    one body builder, a fresh `id`.
 //! 5. [`send`](mod@send) — THE SEND AND THE FACES (§5.7): the frame under the token,
 //!    never unsigned on a claimed board, the one re-ask under the same `id`,
@@ -112,7 +112,7 @@
 //!    liveness read inside it.
 //!
 //! The caller — the shell for the page (brief 2), the merge landing for its
-//! bare shot, a test — holds the selection as I-runs in V-order (P51), its
+//! bare shot, a test — holds the selection as ispans in V-order (P51), its
 //! published documents, the rows' switches, the answers at each part of a
 //! window onto its own unpublished origin and the originals a lineage
 //! refusal left out; nothing here asks a person anything. Every read goes
@@ -130,7 +130,7 @@ use serde_json::Value;
 use skep_address::Address;
 
 use crate::address::{account_of, document_of, parse_address};
-use crate::board::answers::{self, IRun, LinkValue, Metadata};
+use crate::board::answers::{self, ImageIspan, LinkValue, Metadata};
 use crate::board::{frames, Answer, AtAnswer, Board, Rejection, Token};
 use crate::halt::Halt;
 use crate::sign::Signer;
@@ -148,7 +148,7 @@ pub mod send;
 mod tests;
 
 pub use base::{draft_base, left_behind, standing, Standing, Unrecorded};
-pub use enumerate::{enumerate, enumerate_again, is_formatting, is_formatting_type, is_merge_record, region_links, region_parts, windows, AlsoImage, BaseImage, Candidate, Enumeration, Placement, Record, RegionBound, Successor, Via, MAX_WIRE_LIST, MAX_WIRE_RUNS, MERGE_RECORD_TYPE};
+pub use enumerate::{enumerate, enumerate_again, is_formatting, is_formatting_type, is_merge_record, region_links, region_parts, windows, AlsoImage, BaseImage, Candidate, Enumeration, Placement, Record, RegionBound, Successor, Via, MAX_WIRE_LIST, MAX_WIRE_ISPANS, MERGE_RECORD_TYPE};
 pub use landed::{landed, twin_precheck, Base, Missing, Recomposed, Verdict};
 pub use parts::{answers_onto, compose_part, parts_of, renamed, Answer as OriginAnswer, OwedAnswer, Part, PartComposition, PartKey, Window};
 pub use panel::{count, inherited, panel, Count, Destination, FoldCounts, Formatting, Inherited, LineCounts, MergeRecords, Original, Panel, PartCounts, Removal, Row, RowKind, Switches, TypeFold};
@@ -156,7 +156,7 @@ pub use price::{Price, Shape, Term};
 pub use request::{build, build_unpriced, originals_of, price, reread, AlsoPlaces, Built, Confirmed, End, Entry, EntryHome, Inert, OriginalEntry, Piece, Reread, Request, Restatement, Stretch, Unspellable, WHOLE_FORM_EVERY};
 pub use send::{send, Ack, AckVia, LineageCause, OwnFault, RaceKey, Refusal, Sent, SupersedeCause};
 
-/// One run of permanent content I-addresses — the selection's unit, and a
+/// One ispan of permanent content I-addresses — the selection's unit, and a
 /// request's.
 ///
 /// `width` positions of the document `origin`'s content I-space from the
@@ -166,45 +166,45 @@ pub use send::{send, Ack, AckVia, LineageCause, OwnFault, RaceKey, Refusal, Sent
 /// document for a window. It is the shape the merge's core holds too; the
 /// merge stands behind its own feature, so this module spells its own.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Run {
+pub struct Ispan {
     /// The document whose chain minted the positions.
     pub origin: Address,
     /// The first position's ordinal in the origin's content subspace.
     pub i_start: u64,
-    /// How many positions the run holds; at least one.
+    /// How many positions the ispan holds; at least one.
     pub width: u64,
 }
 
-impl Run {
-    /// Returns a run over `width` positions of `origin` from `i_start`.
-    pub fn new(origin: Address, i_start: u64, width: u64) -> Run {
-        Run { origin, i_start, width }
+impl Ispan {
+    /// Returns an ispan over `width` positions of `origin` from `i_start`.
+    pub fn new(origin: Address, i_start: u64, width: u64) -> Ispan {
+        Ispan { origin, i_start, width }
     }
 
-    /// Returns the ordinal one past the run's last position.
+    /// Returns the ordinal one past the ispan's last position.
     pub fn reach(&self) -> u64 {
         self.i_start.saturating_add(self.width)
     }
 
-    /// Returns the content chain the run lies on — `origin.0.1`, the spelling
+    /// Returns the content chain the ispan lies on — `origin.0.1`, the spelling
     /// an I-address opens with.
     pub fn chain(&self) -> String {
         format!("{}.0.1", self.origin)
     }
 
-    /// Returns the run's first I-address in its dotted spelling.
+    /// Returns the ispan's first I-address in its dotted spelling.
     pub fn i_start_text(&self) -> String {
         format!("{}.{}", self.chain(), self.i_start)
     }
 
-    /// Returns the run as the piece of itself over `[from, to)` of its
+    /// Returns the ispan as the piece of itself over `[from, to)` of its
     /// ordinals, `None` where the two do not cut it.
-    pub fn piece(&self, from: u64, to: u64) -> Option<Run> {
-        (from >= self.i_start && to <= self.reach() && from < to).then(|| Run::new(self.origin.clone(), from, to - from))
+    pub fn piece(&self, from: u64, to: u64) -> Option<Ispan> {
+        (from >= self.i_start && to <= self.reach() && from < to).then(|| Ispan::new(self.origin.clone(), from, to - from))
     }
 
-    /// Returns the overlap of the run with `[first, reach)` on `chain`, as
-    /// ordinals, where the chain is this run's.
+    /// Returns the overlap of the ispan with `[first, reach)` on `chain`, as
+    /// ordinals, where the chain is this ispan's.
     pub fn overlap(&self, chain: &str, first: u64, reach: u64) -> Option<(u64, u64)> {
         if self.chain() != chain {
             return None;
@@ -218,7 +218,7 @@ impl Run {
 /// its width — the shape every stored-endset test and every mapping through
 /// a record works in.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct ISpan {
+pub struct StoredIspan {
     /// The content chain, `document.0.1`.
     pub chain: String,
     /// The first ordinal.
@@ -227,12 +227,12 @@ pub struct ISpan {
     pub width: u64,
 }
 
-impl ISpan {
+impl StoredIspan {
     /// Reads a stored span as an I-span: a span whose start is a content
     /// element address and whose width is one count at that depth. `None`
     /// for a unit span at a document, an account or a link, and for a span
     /// of another shape.
-    pub fn of(span: &answers::LinkSpan) -> Option<ISpan> {
+    pub fn of(span: &answers::LinkSpan) -> Option<StoredIspan> {
         let width = span.count()?;
         let (chain, first) = span.start.rsplit_once('.')?;
         let first: u64 = first.parse().ok()?;
@@ -240,7 +240,7 @@ impl ISpan {
         if parsed.subspace() != Some(&skep_address::content_subspace()) || parsed.element_field().is_none() {
             return None;
         }
-        Some(ISpan { chain: chain.to_string(), first, width })
+        Some(StoredIspan { chain: chain.to_string(), first, width })
     }
 
     /// Returns the ordinal one past the last.
@@ -253,9 +253,9 @@ impl ISpan {
         document_of(&format!("{}.{}", self.chain, self.first))
     }
 
-    /// Returns the span as the run it names.
-    pub fn run(&self) -> Option<Run> {
-        Some(Run::new(parse_address(&self.document()?)?, self.first, self.width))
+    /// Returns the span as the ispan it names.
+    pub fn ispan(&self) -> Option<Ispan> {
+        Some(Ispan::new(parse_address(&self.document()?)?, self.first, self.width))
     }
 
     /// Returns the overlap with `[first, reach)` on `chain`.
@@ -267,29 +267,29 @@ impl ISpan {
         (lo < hi).then_some((lo, hi))
     }
 
-    /// Returns whether any of `runs` holds a position of the span.
+    /// Returns whether any of `ispans` holds a position of the span.
     ///
-    /// A step a run, to the first that holds one. A caller asking it of
-    /// many spans over one run set prepares the set once (`MemberImage`)
+    /// A step an ispan, to the first that holds one. A caller asking it of
+    /// many spans over one ispan set prepares the set once (`MemberImage`)
     /// and asks that, a search a span.
-    pub fn touches(&self, runs: &[Run]) -> bool {
-        runs.iter().any(|r| r.overlap(&self.chain, self.first, self.reach()).is_some())
+    pub fn touches(&self, ispans: &[Ispan]) -> bool {
+        ispans.iter().any(|r| r.overlap(&self.chain, self.first, self.reach()).is_some())
     }
 
-    /// Returns whether every position of the span lies in `runs`.
+    /// Returns whether every position of the span lies in `ispans`.
     ///
-    /// One pass over every run, each run of the span's chain cut out of it:
-    /// two steps a run a call. A caller asking it of many spans over one
-    /// run set prepares the set once (`MemberImage`) and asks that, a
+    /// One pass over every ispan, each ispan of the span's chain cut out of it:
+    /// two steps an ispan a call. A caller asking it of many spans over one
+    /// ispan set prepares the set once (`MemberImage`) and asks that, a
     /// search a span.
-    pub fn within(&self, runs: &[Run]) -> bool {
-        let held: Vec<ISpan> = runs.iter().map(|r| ISpan { chain: r.chain(), first: r.i_start, width: r.width }).collect();
+    pub fn within(&self, ispans: &[Ispan]) -> bool {
+        let held: Vec<StoredIspan> = ispans.iter().map(|r| StoredIspan { chain: r.chain(), first: r.i_start, width: r.width }).collect();
         self.less(&held).is_empty()
     }
 
     /// Returns the span less every position `cut` holds on its chain: the
     /// stretches left, in order.
-    pub(crate) fn less(&self, cut: &[ISpan]) -> Vec<ISpan> {
+    pub(crate) fn less(&self, cut: &[StoredIspan]) -> Vec<StoredIspan> {
         let mut pieces = vec![(self.first, self.reach())];
         for c in cut.iter().filter(|c| c.chain == self.chain) {
             let (lo_c, hi_c) = (c.first, c.reach());
@@ -310,7 +310,7 @@ impl ISpan {
                 })
                 .collect();
         }
-        pieces.into_iter().map(|(lo, hi)| ISpan { chain: self.chain.clone(), first: lo, width: hi - lo }).collect()
+        pieces.into_iter().map(|(lo, hi)| StoredIspan { chain: self.chain.clone(), first: lo, width: hi - lo }).collect()
     }
 
     /// Returns the span's spelling as a `spans`-form element.
@@ -382,16 +382,16 @@ pub struct Inputs {
     /// staging draft and the alternatives made from it, never the notes
     /// document or capture's container), in the request's order, each
     /// keeping its own correspondence records. The board judges each by
-    /// registration and ω alone; the library treats a run of any of them as
+    /// registration and ω alone; the library treats an ispan of any of them as
     /// the document's own words — re-minted, not windowed — sends the
     /// rendering draft's kept place beside it, and images each of them for
     /// its OWN kept places, sent in its `also_places` entry, so the one
     /// commit re-windows every named draft at its own places (skep #739).
     /// Empty is the one-draft publication.
     pub also: Vec<Address>,
-    /// THE SELECTION, held as I-runs in V-order (P51): the runs the client
+    /// THE SELECTION, held as ispans in V-order (P51): the ispans the client
     /// composes the shot from.
-    pub selection: Vec<Run>,
+    pub selection: Vec<Ispan>,
     /// The person's notes documents, in the order their rows stand.
     pub notes: Vec<Address>,
     /// The person's drafts the caller lists, in its order.
@@ -448,10 +448,10 @@ impl Inputs {
     }
 
     /// Returns whether `origin` is a named draft — the rendering draft or
-    /// one `also` names — so a run of it is the document's own words,
+    /// one `also` names — so an ispan of it is the document's own words,
     /// re-minted as fresh identity: no window, no row of P2 (i), its values
     /// signed by value, the rendering draft's kept place beside it, and —
-    /// for an `also` draft's run — that draft's own place in its
+    /// for an `also` draft's ispan — that draft's own place in its
     /// `also_places` entry.
     pub fn is_named_draft(&self, origin: &Address) -> bool {
         self.draft == *origin || self.also.contains(origin)
@@ -486,13 +486,13 @@ pub enum Fault {
     /// `scan_busy` or `history_busy` past the bounded reissues on a read;
     /// nothing written.
     Busy,
-    /// A held run the draft no longer arranges whole at one place.
+    /// A held ispan the draft no longer arranges whole at one place.
     ///
     /// At the FIRST enumeration — before any re-read can re-state it — or,
     /// `index` 0, at the build over a selection the draft has wholly left,
-    /// every run absent and re-stated so by the re-read.
+    /// every ispan absent and re-stated so by the re-read.
     SelectionNotArranged {
-        /// The run's index in the selection.
+        /// The ispan's index in the selection.
         index: usize,
     },
     /// The selection holds nothing but merge records, which no publication
@@ -527,7 +527,7 @@ impl fmt::Display for Fault {
             Fault::NoSuchDocument(d) => write!(f, "{d} is not registered at this board"),
             Fault::SessionEnded => f.write_str("the session ended (Skepd-Session: closed); nothing further was read or written"),
             Fault::Busy => f.write_str("the board was busy (scan_busy or history_busy) past the bounded reissues; nothing was published"),
-            Fault::SelectionNotArranged { index } => write!(f, "the draft no longer arranges the selection's run {index} whole at one place"),
+            Fault::SelectionNotArranged { index } => write!(f, "the draft no longer arranges the selection's ispan {index} whole at one place"),
             Fault::OnlyMergeRecords { draft } => write!(f, "{draft} holds only merge records, and they stay private — there is nothing in it to publish"),
             Fault::Shape { op, body } => write!(f, "`{op}` answered a document this client cannot read: {body}"),
             Fault::Halt(h) => h.fmt(f),
@@ -663,7 +663,7 @@ impl<'a> Door<'a> {
     /// the part is read, as every frame of the composition is, and the cut
     /// is the image's, read ahead of it. A draft written between the two
     /// answers each part for what it holds by then, and a part its writes
-    /// left reaching more runs than the board's budget is refused
+    /// left reaching more ispans than the board's budget is refused
     /// `image_too_large` as the board refuses it. Neither is held off here:
     /// the composition reads the draft again before it sends, and states
     /// what moved ([`request::reread`]), and the board judges the
@@ -672,7 +672,7 @@ impl<'a> Door<'a> {
     /// # Errors
     ///
     /// [`Door::addrs`]'s, at the first part that meets one.
-    pub(crate) fn region_addrs(&self, d: &str, image: &[IRun], region: &[(u64, u64)], bound: RegionBound) -> Result<Vec<String>, Fault> {
+    pub(crate) fn region_addrs(&self, d: &str, image: &[ImageIspan], region: &[(u64, u64)], bound: RegionBound) -> Result<Vec<String>, Fault> {
         let mut parts = region_parts(image, region, bound);
         if parts.len() < 2 {
             return match parts.pop() {
@@ -724,12 +724,12 @@ impl<'a> Door<'a> {
 
     /// Images content ordinals `from ..` of `doc`, `width` of them, whole.
     ///
-    /// It is one frame where the runs are within the board's run budget,
+    /// It is one frame where the ispans are within the board's ispan budget,
     /// else a page a frame, each answered and counted
     /// ([`paged_image`](answers::paged_image)): the pages are one state's,
     /// a moved draft's read begun again and past the restart bound read at
-    /// one position. The runs are the board's as it served them, in V
-    /// order, each run's `ordinal` the document's own; no page cuts a run,
+    /// one position. The ispans are the board's as it served them, in V
+    /// order, each ispan's `ordinal` the document's own; no page cuts an ispan,
     /// so none is joined here.
     ///
     /// # Errors
@@ -737,7 +737,7 @@ impl<'a> Door<'a> {
     /// The board's refusal of the read, mapped by [`Door::refuse`]; an
     /// answer that is no image, faced; [`Door::read`]'s errors, and at a
     /// position [`Door::read_at`]'s.
-    pub(crate) fn image(&self, doc: &str, from: u64, width: u64) -> Result<Vec<IRun>, Fault> {
+    pub(crate) fn image(&self, doc: &str, from: u64, width: u64) -> Result<Vec<ImageIspan>, Fault> {
         if width == 0 {
             return Ok(Vec::new());
         }
@@ -749,11 +749,11 @@ impl<'a> Door<'a> {
         if let Some(r) = Rejection::of(&v) {
             return Err(self.refuse(doc, &r, &v));
         }
-        let mut runs = answers::i_runs(&v, width).ok_or_else(|| shape(&frame, &v))?;
-        for run in &mut runs {
-            run.ordinal += from - 1;
+        let mut ispans = answers::image_ispans(&v, width).ok_or_else(|| shape(&frame, &v))?;
+        for ispan in &mut ispans {
+            ispan.ordinal += from - 1;
         }
-        Ok(runs)
+        Ok(ispans)
     }
 
     /// Sends one frame as of `at` under the token and answers its document.
@@ -821,7 +821,7 @@ impl<'a> Door<'a> {
     /// Reads the atoms at content ordinals `from ..` of `doc`, `width` of
     /// them, each with its ordinal, in parts on `too_many_items`.
     ///
-    /// A run's bytes are counted, one position each, and kept nowhere.
+    /// An ispan's bytes are counted, one position each, and kept nowhere.
     pub(crate) fn atoms(&self, doc: &str, from: u64, width: u64) -> Result<Vec<(u64, Vec<u8>)>, Fault> {
         let mut out = Vec::new();
         self.atoms_into(doc, from, width, &mut out)?;
@@ -875,12 +875,12 @@ pub(crate) fn own_claim_names(claims: &[answers::Claim], account: &str) -> bool 
     claims.iter().any(|c| c.active && owned_by(&c.home, account))
 }
 
-/// Returns the member positions `runs` tile from 1: per run its first
+/// Returns the member positions `ispans` tile from 1: per ispan its first
 /// position.
-pub(crate) fn positions_of(runs: &[Run]) -> Vec<u64> {
-    let mut out = Vec::with_capacity(runs.len());
+pub(crate) fn positions_of(ispans: &[Ispan]) -> Vec<u64> {
+    let mut out = Vec::with_capacity(ispans.len());
     let mut position = 1u64;
-    for r in runs {
+    for r in ispans {
         out.push(position);
         position = position.saturating_add(r.width);
     }
@@ -900,104 +900,104 @@ struct Lowest {
     position: u64,
 }
 
-/// One end of a run on its content chain, as the sweep that marks a
-/// [`MemberImage`] reads it: the ordinal, whether the run opens there, and
-/// the run by what orders it among the runs holding one address — its
+/// One end of an ispan on its content chain, as the sweep that marks a
+/// [`MemberImage`] reads it: the ordinal, whether the ispan opens there, and
+/// the ispan by what orders it among the ispans holding one address — its
 /// first position less its first ordinal — and its index.
-type RunEnd = (u64, bool, (i128, usize));
+type IspanEnd = (u64, bool, (i128, usize));
 
-/// One stretch of a content chain's addresses that one run of a
-/// [`MemberImage`] is the first to hold: of the runs holding each of its
-/// addresses, the earliest in the runs' own order.
+/// One stretch of a content chain's addresses that one ispan of a
+/// [`MemberImage`] is the first to hold: of the ispans holding each of its
+/// addresses, the earliest in the ispans' own order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Holder {
     /// The stretch's first ordinal.
     first: u64,
     /// The ordinal one past its last.
     reach: u64,
-    /// The ordinal one past the last that first run holds: at or past
-    /// `reach`, the run going on where a run before it takes over.
-    run_reach: u64,
+    /// The ordinal one past the last that first ispan holds: at or past
+    /// `reach`, the ispan going on where an ispan before it takes over.
+    ispan_reach: u64,
 }
 
 /// What each content chain of a [`MemberImage`] holds, prepared for the
-/// reads that ask what the runs hold of a span.
+/// reads that ask what the ispans hold of a span.
 #[derive(Debug, Default)]
 struct Extent {
-    /// The chain's addresses some run holds, as stretches no two of which
-    /// touch, in address order: the runs' extents, merged.
+    /// The chain's addresses some ispan holds, as stretches no two of which
+    /// touch, in address order: the ispans' extents, merged.
     held: Vec<(u64, u64)>,
-    /// The same addresses cut where the first run to hold them changes, in
+    /// The same addresses cut where the first ispan to hold them changes, in
     /// address order.
     holders: Vec<Holder>,
 }
 
-/// A member's runs prepared for the reads of its positions and of what its
-/// runs hold.
+/// A member's ispans prepared for the reads of its positions and of what its
+/// ispans hold.
 ///
-/// The runs are a request's own, or a member's image: they tile the
+/// The ispans are a request's own, or a member's image: they tile the
 /// member's positions from 1 ([`positions_of`]). Prepared once, the image
 /// answers each end of each entry by search — the canonical spelling of an
 /// end's pieces ([`MemberImage::canonical_spans`]), the words a
 /// spelling's positions hold ([`MemberImage::resolve_spans`]), whether the
-/// runs hold a span whole or any position of it
+/// ispans hold a span whole or any position of it
 /// ([`MemberImage::holds_stepped`], [`MemberImage::touches_stepped`]) and
 /// the parts of a span they hold ([`MemberImage::held_pieces_stepped`]) —
 /// where
-/// reading the runs again for every piece of every end costs a step a run
-/// squared for one wide end, and a step a run for every piece of every end
+/// reading the ispans again for every piece of every end costs a step an ispan
+/// squared for one wide end, and a step an ispan for every piece of every end
 /// at the least. It is the board's own preparation, mirrored
 /// (skep-links' `PositionImage`): this crate links no board crate.
 ///
-/// **What is prepared.** Each run's first position; and, for each content
-/// chain, the chain's addresses that some run holds, cut into stretches
-/// over which one run holds them lowest, in address order (`Lowest`). A
-/// run holds its addresses at positions that rise with them one for one,
-/// so of the runs holding an address the lowest is the one whose first
+/// **What is prepared.** Each ispan's first position; and, for each content
+/// chain, the chain's addresses that some ispan holds, cut into stretches
+/// over which one ispan holds them lowest, in address order (`Lowest`). An
+/// ispan holds its addresses at positions that rise with them one for one,
+/// so of the ispans holding an address the lowest is the one whose first
 /// position less its first ordinal is least, whichever address is asked:
-/// one sweep of each chain's run ends in address order, the runs open at
+/// one sweep of each chain's ispan ends in address order, the ispans open at
 /// each kept in that order, marks the stretches. The same sweep keeps, for
-/// each chain, the addresses its runs hold merged into stretches that do
-/// not touch, and those addresses cut where the first run to hold them
-/// changes (`Extent`): the run of least position at an address is the
-/// earliest in the runs' order that holds it, the positions rising run by
-/// run.
+/// each chain, the addresses its ispans hold merged into stretches that do
+/// not touch, and those addresses cut where the first ispan to hold them
+/// changes (`Extent`): the ispan of least position at an address is the
+/// earliest in the ispans' order that holds it, the positions rising ispan by
+/// ispan.
 ///
-/// **Cost.** With `n` runs and `L = ⌈log₂(n + 2)⌉`, the preparation is at
-/// most `8 × (n + 1) × (L + 1)` steps: a step a run, the sort of each
+/// **Cost.** With `n` ispans and `L = ⌈log₂(n + 2)⌉`, the preparation is at
+/// most `8 × (n + 1) × (L + 1)` steps: a step an ispan, the sort of each
 /// chain's ends, a search for each end as it opens and closes, and a step a
-/// stretch marked, of which there are fewer than two a run. A step is
+/// stretch marked, of which there are fewer than two an ispan. A step is
 /// counted through `steps`, the plain forms handing a count that compiles
 /// away.
 pub(crate) struct MemberImage<'r> {
-    runs: &'r [Run],
-    /// Each run's first member position.
+    ispans: &'r [Ispan],
+    /// Each ispan's first member position.
     positions: Vec<u64>,
-    /// How many positions the runs place.
+    /// How many positions the ispans place.
     placed: u64,
     /// Each chain's marks, in address order.
     lowest: BTreeMap<String, Vec<Lowest>>,
-    /// What each chain's runs hold, merged and by its first holder.
+    /// What each chain's ispans hold, merged and by its first holder.
     extents: BTreeMap<String, Extent>,
     /// `⌈log₂(n + 2)⌉`: what one search of the image is charged.
     search: u64,
 }
 
 impl<'r> MemberImage<'r> {
-    /// Prepares `runs`.
-    pub(crate) fn of(runs: &'r [Run]) -> MemberImage<'r> {
-        MemberImage::of_stepped(runs, &mut |_| {})
+    /// Prepares `ispans`.
+    pub(crate) fn of(ispans: &'r [Ispan]) -> MemberImage<'r> {
+        MemberImage::of_stepped(ispans, &mut |_| {})
     }
 
-    /// Prepares `runs`, the preparation's steps counted through `steps`.
-    pub(crate) fn of_stepped(runs: &'r [Run], steps: &mut impl FnMut(u64)) -> MemberImage<'r> {
-        let search = u64::from((runs.len() as u64 + 2).next_power_of_two().trailing_zeros());
-        let positions = positions_of(runs);
-        let placed = runs.iter().fold(0u64, |sum, r| sum.saturating_add(r.width));
-        // Each chain's run ends.
-        let mut ends: BTreeMap<String, Vec<RunEnd>> = BTreeMap::new();
+    /// Prepares `ispans`, the preparation's steps counted through `steps`.
+    pub(crate) fn of_stepped(ispans: &'r [Ispan], steps: &mut impl FnMut(u64)) -> MemberImage<'r> {
+        let search = u64::from((ispans.len() as u64 + 2).next_power_of_two().trailing_zeros());
+        let positions = positions_of(ispans);
+        let placed = ispans.iter().fold(0u64, |sum, r| sum.saturating_add(r.width));
+        // Each chain's ispan ends.
+        let mut ends: BTreeMap<String, Vec<IspanEnd>> = BTreeMap::new();
         let mut chain_of: Option<(&Address, String)> = None;
-        for (k, r) in runs.iter().enumerate() {
+        for (k, r) in ispans.iter().enumerate() {
             steps(1);
             if r.width == 0 {
                 continue;
@@ -1023,7 +1023,7 @@ impl<'r> MemberImage<'r> {
             let mut open: std::collections::BTreeSet<(i128, usize)> = std::collections::BTreeSet::new();
             let mut marks: Vec<Lowest> = Vec::new();
             let mut extent = Extent::default();
-            // The run that held the stretch before this one first.
+            // The ispan that held the stretch before this one first.
             let mut first_holder: Option<usize> = None;
             let mut at = 0usize;
             while at < list.len() {
@@ -1043,15 +1043,15 @@ impl<'r> MemberImage<'r> {
                     continue;
                 };
                 steps(1);
-                // The position of `here`: its ordinal and the run's order.
+                // The position of `here`: its ordinal and the ispan's order.
                 let position = u64::try_from(i128::from(here) + order).unwrap_or(u64::MAX);
                 match marks.last_mut() {
-                    // The run before it goes on: one stretch.
+                    // The ispan before it goes on: one stretch.
                     Some(last) if last.reach == here && last.position.saturating_add(last.reach - last.first) == position => last.reach = next.0,
                     _ => marks.push(Lowest { first: here, reach: next.0, position }),
                 }
-                // What the runs hold: the stretch joins the one before it
-                // where the two touch, and its holder's where the same run
+                // What the ispans hold: the stretch joins the one before it
+                // where the two touch, and its holder's where the same ispan
                 // holds both first.
                 match extent.held.last_mut() {
                     Some(last) if last.1 == here => last.1 = next.0,
@@ -1059,30 +1059,30 @@ impl<'r> MemberImage<'r> {
                 }
                 match extent.holders.last_mut() {
                     Some(last) if last.reach == here && first_holder == Some(holder) => last.reach = next.0,
-                    _ => extent.holders.push(Holder { first: here, reach: next.0, run_reach: runs[holder].reach() }),
+                    _ => extent.holders.push(Holder { first: here, reach: next.0, ispan_reach: ispans[holder].reach() }),
                 }
                 first_holder = Some(holder);
             }
             lowest.insert(chain.clone(), marks);
             extents.insert(chain, extent);
         }
-        MemberImage { runs, positions, placed, lowest, extents, search }
+        MemberImage { ispans, positions, placed, lowest, extents, search }
     }
 
-    /// Returns whether every position of `span` lies in the runs:
-    /// [`ISpan::within`]'s answer over the runs prepared.
+    /// Returns whether every position of `span` lies in the ispans:
+    /// [`StoredIspan::within`]'s answer over the ispans prepared.
     ///
-    /// The runs' extents on the span's chain are merged, so the span lies
+    /// The ispans' extents on the span's chain are merged, so the span lies
     /// in them exactly where the one stretch holding its first position
     /// reaches as far as it does: `steps` is charged one search and two
-    /// steps, `L + 2`, whatever the runs number. A span of no position is
-    /// no stretch's to answer, and is asked of the runs as
-    /// [`ISpan::within`] asks them, a step a run twice over.
-    pub(crate) fn holds_stepped(&self, span: &ISpan, steps: &mut impl FnMut(u64)) -> bool {
+    /// steps, `L + 2`, whatever the ispans number. A span of no position is
+    /// no stretch's to answer, and is asked of the ispans as
+    /// [`StoredIspan::within`] asks them, a step an ispan twice over.
+    pub(crate) fn holds_stepped(&self, span: &StoredIspan, steps: &mut impl FnMut(u64)) -> bool {
         let reach = span.reach();
         if span.first >= reach {
-            steps(2 * self.runs.len() as u64);
-            return span.within(self.runs);
+            steps(2 * self.ispans.len() as u64);
+            return span.within(self.ispans);
         }
         steps(self.search + 2);
         let held = self.extents.get(&span.chain).map_or(&[][..], |extent| extent.held.as_slice());
@@ -1090,15 +1090,15 @@ impl<'r> MemberImage<'r> {
         held.get(at).is_some_and(|&(start, end)| start <= span.first && reach <= end)
     }
 
-    /// Returns whether any run holds a position of `span`:
-    /// [`ISpan::touches`]'s answer over the runs prepared.
+    /// Returns whether any ispan holds a position of `span`:
+    /// [`StoredIspan::touches`]'s answer over the ispans prepared.
     ///
     /// The first stretch of the chain's merged extents ending past the
     /// span's first position is the only one that can hold a position of
     /// it, and does where it opens before the span's reach: `steps` is
     /// charged one search and two steps, `L + 2`. A span of no position
     /// touches nothing.
-    pub(crate) fn touches_stepped(&self, span: &ISpan, steps: &mut impl FnMut(u64)) -> bool {
+    pub(crate) fn touches_stepped(&self, span: &StoredIspan, steps: &mut impl FnMut(u64)) -> bool {
         steps(self.search + 2);
         let reach = span.reach();
         let held = self.extents.get(&span.chain).map_or(&[][..], |extent| extent.held.as_slice());
@@ -1106,22 +1106,22 @@ impl<'r> MemberImage<'r> {
         span.first < reach && held.get(at).is_some_and(|&(start, _)| start < reach)
     }
 
-    /// Returns the parts of `span` the runs hold, in address order: from
-    /// each held position on, as far as the first run holding it reaches —
-    /// the earliest in the runs' own order — or to the span's end.
+    /// Returns the parts of `span` the ispans hold, in address order: from
+    /// each held position on, as far as the first ispan holding it reaches —
+    /// the earliest in the ispans' own order — or to the span's end.
     ///
-    /// What a walk of the runs of the span's chain answers, position by
-    /// position: the first run in order holding the position gives a part
-    /// to its reach, and a position no run holds is passed over to the next
-    /// a run opens at. Two parts touch where one run ends inside the span
+    /// What a walk of the ispans of the span's chain answers, position by
+    /// position: the first ispan in order holding the position gives a part
+    /// to its reach, and a position no ispan holds is passed over to the next
+    /// an ispan opens at. Two parts touch where one ispan ends inside the span
     /// and another holds the next position.
     ///
     /// `steps` is charged a search and two steps for the span and a search
-    /// and two for each part and each stretch no run holds that it crosses:
-    /// at most `(L + 2) × (1 + #parts + #gaps)`, whatever the runs number.
-    pub(crate) fn held_pieces_stepped(&self, span: &ISpan, steps: &mut impl FnMut(u64)) -> Vec<ISpan> {
+    /// and two for each part and each stretch no ispan holds that it crosses:
+    /// at most `(L + 2) × (1 + #parts + #gaps)`, whatever the ispans number.
+    pub(crate) fn held_pieces_stepped(&self, span: &StoredIspan, steps: &mut impl FnMut(u64)) -> Vec<StoredIspan> {
         let reach = span.reach();
-        let mut out: Vec<ISpan> = Vec::new();
+        let mut out: Vec<StoredIspan> = Vec::new();
         steps(self.search + 2);
         let holders = self.extents.get(&span.chain).map_or(&[][..], |extent| extent.holders.as_slice());
         let mut cursor = span.first;
@@ -1130,12 +1130,12 @@ impl<'r> MemberImage<'r> {
             steps(self.search + 2);
             let Some(holder) = holders.get(k) else { break };
             if holder.first > cursor {
-                // No run holds the position: on to the next a run opens at.
+                // No ispan holds the position: on to the next an ispan opens at.
                 cursor = holder.first.min(reach);
                 continue;
             }
-            let end = holder.run_reach.min(reach);
-            out.push(ISpan { chain: span.chain.clone(), first: cursor, width: end - cursor });
+            let end = holder.ispan_reach.min(reach);
+            out.push(StoredIspan { chain: span.chain.clone(), first: cursor, width: end - cursor });
             cursor = end;
             k += holders[k..].partition_point(|holder| holder.reach <= cursor);
         }
@@ -1147,9 +1147,9 @@ impl<'r> MemberImage<'r> {
     /// Each piece's addresses are spelled at the LOWEST member position
     /// holding each, consecutive positions merged — the rule the daemon's
     /// `member_end` spells the row by (wire.md §Arrangement, `publish`; the
-    /// link-sets design §5.7, W3 (a)), computed from the client's own runs.
-    /// `None` where a piece's address lies in no run.
-    pub(crate) fn canonical_spans(&self, pieces: &[ISpan]) -> Option<Vec<(u64, u64)>> {
+    /// link-sets design §5.7, W3 (a)), computed from the client's own ispans.
+    /// `None` where a piece's address lies in no ispan.
+    pub(crate) fn canonical_spans(&self, pieces: &[StoredIspan]) -> Option<Vec<(u64, u64)>> {
         self.canonical_spans_stepped(pieces, &mut |_| {})
     }
 
@@ -1157,8 +1157,8 @@ impl<'r> MemberImage<'r> {
     ///
     /// `steps` is charged a search and three steps a piece and two a
     /// stretch of the image a piece reads: at most
-    /// `#pieces × (L + 3) + 2 × #stretches read`, whatever the runs number.
-    pub(crate) fn canonical_spans_stepped(&self, pieces: &[ISpan], steps: &mut impl FnMut(u64)) -> Option<Vec<(u64, u64)>> {
+    /// `#pieces × (L + 3) + 2 × #stretches read`, whatever the ispans number.
+    pub(crate) fn canonical_spans_stepped(&self, pieces: &[StoredIspan], steps: &mut impl FnMut(u64)) -> Option<Vec<(u64, u64)>> {
         let mut out: Vec<(u64, u64)> = Vec::new();
         for piece in pieces {
             steps(self.search + 3);
@@ -1171,7 +1171,7 @@ impl<'r> MemberImage<'r> {
             let mut cursor = piece.first;
             while cursor < reach {
                 steps(2);
-                // The stretch holding `cursor`, or no run holds it.
+                // The stretch holding `cursor`, or no ispan holds it.
                 let mark = marks.get(k).filter(|mark| mark.first <= cursor)?;
                 let end = mark.reach.min(reach);
                 let ordinal = mark.position.saturating_add(cursor - mark.first);
@@ -1191,27 +1191,27 @@ impl<'r> MemberImage<'r> {
     ///
     /// It is the daemon's `member_end`'s stored half, which the landed test
     /// compares a copy's stored slot to. `None` where a span holds no
-    /// position or lies outside the positions the runs place.
-    pub(crate) fn resolve_spans(&self, spans: &[(u64, u64)]) -> Option<Vec<ISpan>> {
+    /// position or lies outside the positions the ispans place.
+    pub(crate) fn resolve_spans(&self, spans: &[(u64, u64)]) -> Option<Vec<StoredIspan>> {
         self.resolve_spans_stepped(spans, &mut |_| {})
     }
 
     /// Returns [`resolve_spans`](MemberImage::resolve_spans), counted.
     ///
-    /// `steps` is charged a search and three steps a span and two a run a
-    /// span reaches: at most `#spans × (L + 3) + 2 × #runs reached`.
-    pub(crate) fn resolve_spans_stepped(&self, spans: &[(u64, u64)], steps: &mut impl FnMut(u64)) -> Option<Vec<ISpan>> {
-        let mut pieces: Vec<ISpan> = Vec::new();
+    /// `steps` is charged a search and three steps a span and two an ispan a
+    /// span reaches: at most `#spans × (L + 3) + 2 × #ispans reached`.
+    pub(crate) fn resolve_spans_stepped(&self, spans: &[(u64, u64)], steps: &mut impl FnMut(u64)) -> Option<Vec<StoredIspan>> {
+        let mut pieces: Vec<StoredIspan> = Vec::new();
         for &(ordinal, width) in spans {
             steps(self.search + 3);
             if ordinal == 0 || width == 0 || ordinal.checked_add(width)? - 1 > self.placed {
                 return None;
             }
             let reach = ordinal + width;
-            // The first run reaching past `ordinal`: the runs tile the
+            // The first ispan reaching past `ordinal`: the ispans tile the
             // positions, so the last one opening at or before it.
             let first = self.positions.partition_point(|p| *p <= ordinal).saturating_sub(1);
-            for (r, &p) in self.runs[first..].iter().zip(&self.positions[first..]) {
+            for (r, &p) in self.ispans[first..].iter().zip(&self.positions[first..]) {
                 if p >= reach {
                     break;
                 }
@@ -1220,7 +1220,7 @@ impl<'r> MemberImage<'r> {
                 if lo >= hi {
                     continue;
                 }
-                let piece = ISpan { chain: r.chain(), first: r.i_start + (lo - p), width: hi - lo };
+                let piece = StoredIspan { chain: r.chain(), first: r.i_start + (lo - p), width: hi - lo };
                 match pieces.last_mut() {
                     Some(last) if last.chain == piece.chain && last.reach() == piece.first => last.width += piece.width,
                     _ => pieces.push(piece),

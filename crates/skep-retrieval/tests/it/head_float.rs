@@ -6,7 +6,7 @@
 
 use skep_address::{Address, Nat, Span, SpanSet};
 use skep_arrangement::AsOf;
-use skep_arrangement::{HasM5, Run, Shot, ShotRun, VSpec, Vstream};
+use skep_arrangement::{HasM5, Ispan, Shot, ShotIspan, VSpec, Vstream};
 use skep_namespace::PrincipalId;
 use skep_retrieval::{CompareError, CompareRegion, CompareReport, Delivery, OriginError, Query};
 
@@ -51,9 +51,9 @@ fn a_region_read_as_named_answers_the_arrangement_its_document_held_before_versi
         draft: None,
         also: vec![],
         keep_base: false,
-        runs: vec![ShotRun {
+        ispans: vec![ShotIspan {
             origin: pdoc(),
-            run: Run::new(pca(1), n(2)).expect("a content run"),
+            ispan: Ispan::new(pca(1), n(2)).expect("a content ispan"),
         }],
         stretches: Vec::new(),
     };
@@ -146,7 +146,7 @@ fn a_published_address_answers_from_its_trunk_head_once_it_has_one() {
         ok_of(q.retrieve_v(&[spec(pdoc(), vspan(1, 1, 4))])),
         Delivery(vec![text(b"abc"), text(b"z")])
     );
-    // The origins: the head's fourth run was allocated by the fork.
+    // The origins: the head's fourth ispan was allocated by the fork.
     assert_eq!(
         ok_of(q.show_origin_v(&pdoc(), &vspan(1, 1, 4))),
         vec![pdoc(), vdoc()]
@@ -158,7 +158,7 @@ fn a_published_address_answers_from_its_trunk_head_once_it_has_one() {
         &[region_spec(pdoc(), vec![vspan(1, 1, 4)])],
         &[region_spec(fork.clone(), vec![vspan(1, 1, 4)])],
     ));
-    assert_eq!(rep.len(), 2, "one pair per run of the shared arrangement");
+    assert_eq!(rep.len(), 2, "one pair per ispan of the shared arrangement");
     assert!(rep
         .iter()
         .all(|c| c.d1 == pdoc() && c.d2 == fork && c.u1 == c.u2));
@@ -297,7 +297,7 @@ fn a_pinned_member_answers_its_own_arrangement_after_the_head_moves_on() {
     // member's region resolves ITS three positions, so against the head's
     // four there is one pair (the shared prefix) and not two — a compare that
     // asked M5's deposit surface would resolve `first` as the head and report
-    // the head's fourth run against itself as well.
+    // the head's fourth ispan against itself as well.
     let rep = ok_of(q.compare(
         &[region_spec(first.clone(), vec![vspan(1, 1, 4)])],
         &[region_spec(second.clone(), vec![vspan(1, 1, 4)])],

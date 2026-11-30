@@ -44,7 +44,7 @@ fn deaths_of<S>(
     act: impl Fn(&Board, &Session<'_>, &HybridSigner, &S) -> Result<(), Refusal>,
     ends: Ends,
 ) -> Deaths {
-    let run = |die_at: Option<usize>| {
+    let ispan = |die_at: Option<usize>| {
         let (dialer, board, signer) = open(world());
         let session = sign_in(&board, &signer);
         let made = setup(&dialer, &board, &session, &signer);
@@ -53,7 +53,7 @@ fn deaths_of<S>(
         let answer = act(&board, &session, &signer, &made);
         (answer, dialer.requests())
     };
-    let (whole, requests) = run(None);
+    let (whole, requests) = ispan(None);
     assert_eq!(whole, Ok(()), "{cell}: the premise, the act whole");
     let write = requests.iter().position(|(line, _)| line == "set_arrangement");
     let mut deaths = Deaths { ended: 0, past_the_write: 0, faulted: 0 };
@@ -62,7 +62,7 @@ fn deaths_of<S>(
             continue;
         }
         let n = k + 1;
-        let (answer, asked) = run(Some(n));
+        let (answer, asked) = ispan(Some(n));
         assert_eq!(
             asked.len(),
             n,
@@ -270,7 +270,7 @@ fn a_death_at_any_request_under_the_token_is_the_typed_session_end() {
             w.text(D, 16, "!");
             w.member(
                 &format!("{D}.3"),
-                vec![run(D, 1, 4), run(D, 12, 4), run(D, 5, 3), run(D, 16, 1)],
+                vec![ispan(D, 1, 4), ispan(D, 12, 4), ispan(D, 5, 3), ispan(D, 16, 1)],
                 Some(15),
             );
             w.trunk_head.insert(D.to_string(), format!("{D}.3"));
@@ -307,7 +307,7 @@ fn a_death_at_any_request_under_the_token_is_the_typed_session_end() {
     const PLAIN: &str = "1.0.1.0.67";
     let baseless = || {
         let mut w = draft_landing_world();
-        w.doc(PLAIN, false, ACCOUNT, vec![run(D, 1, 11)]);
+        w.doc(PLAIN, false, ACCOUNT, vec![ispan(D, 1, 11)]);
         w
     };
     let landed_plain =
@@ -339,7 +339,7 @@ fn a_death_at_any_request_under_the_token_is_the_typed_session_end() {
     const OVER: &str = "1.0.1.0.67";
     let two_drafts = || {
         let mut w = World::race();
-        w.doc(OVER, false, ACCOUNT, vec![run(D, 1, 11)]);
+        w.doc(OVER, false, ACCOUNT, vec![ispan(D, 1, 11)]);
         w.staged(OVER, &format!("{D}.1"), 11);
         w
     };

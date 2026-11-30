@@ -215,26 +215,26 @@ fn compares(code: &str) -> bool {
 /// Every query that resolves a span holds what it counts or keeps and never
 /// the span's whole resolution, because each asks M5 its LAZY read:
 /// `query/compare.rs`, `query/find.rs` and `query/retrieve.rs` pull
-/// `iter_resolve` a run at a time and count each run against their budgets
+/// `iter_resolve` an ispan at a time and count each ispan against their budgets
 /// as it arrives, so an over-budget request stops its walk at the budget
 /// (`MAX_COMPARE_OPERAND_BLOCKS`' and `MAX_DELIVERY_ITEMS`' cards);
-/// `query/origin.rs` pulls it the same way and keeps each run's origin, so
-/// SHOWORIGIN holds its answer and the run in hand rather than the span's
+/// `query/origin.rs` pulls it the same way and keeps each ispan's origin, so
+/// SHOWORIGIN holds its answer and the ispan in hand rather than the span's
 /// whole resolution; and `query/find.rs` asks `arranges_any` whether a
 /// footprint is empty rather than building one (the COST paragraph of
 /// `find_docs_containing`).
 /// M5 publishes the eager twin of each — `resolve`, `project` — and they
 /// answer exactly the same, so no behavioural test can tell a query that
-/// stops from one that materializes a document's every run and is refused
+/// stops from one that materializes a document's every ispan and is refused
 /// afterwards. No code line under `src/` calls an eager read, and the scan
 /// asserts it found each lazy one where it belongs, so a scan gone blind
 /// fails rather than passing a clean tree.
 #[test]
 fn every_query_asks_m5_only_its_lazy_reads() {
     assert!(
-        calls("for run in m5.resolve(&surface, span) {", "resolve")
+        calls("for ispan in m5.resolve(&surface, span) {", "resolve")
             && calls("!M5State::project(m5, d, &coverage).is_empty()", "project")
-            && !calls("for run in m5.iter_resolve(&surface, span) {", "resolve"),
+            && !calls("for ispan in m5.iter_resolve(&surface, span) {", "resolve"),
         "`calls` no longer tells a call of an eager read from the lazy one named after it"
     );
     let eager = scan(|code| ["resolve", "project"].iter().any(|read| calls(code, read)));
@@ -263,9 +263,9 @@ fn every_query_asks_m5_only_its_lazy_reads() {
 /// The line read admits its walk's price, and no span's resolution is
 /// priced.
 ///
-/// The line read holds the walk it asks of M5 — every content run of its
+/// The line read holds the walk it asks of M5 — every content ispan of its
 /// surface — to the walk budget: it admits `walk_price` against its count
-/// before `iter_resolve` pulls the first run. Its price is its surface's run
+/// before `iter_resolve` pulls the first ispan. Its price is its surface's ispan
 /// count, which no fixture takes to the budget, so no behavioural test
 /// tells a line read that prices its walk from one that does not, and the
 /// pairing is held here: `query/retrieve.rs` pulls two walks, RETRIEVEV's

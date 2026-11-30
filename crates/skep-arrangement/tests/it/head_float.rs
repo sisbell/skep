@@ -45,8 +45,8 @@ fn a_declared_deposit_into_a_published_chain_lands_in_the_head_member_alone() {
         let m5 = s.world().m5();
         assert_eq!(m5.content_count(&member2), n(5));
         assert_eq!(
-            m5.content_runs(&member2).collect::<Vec<_>>(),
-            m5.content_runs(&member1).collect::<Vec<_>>()
+            m5.content_ispans(&member2).collect::<Vec<_>>(),
+            m5.content_ispans(&member1).collect::<Vec<_>>()
         );
         assert_eq!(reading_surface(s.world().m3(), &pdoc()), member2);
     }
@@ -88,8 +88,8 @@ fn a_version_of_a_pinned_member_forks_the_member_not_the_head() {
     let s = k.snapshot();
     let m5 = s.world().m5();
     assert_eq!(
-        m5.content_runs(&daughter).collect::<Vec<_>>(),
-        m5.content_runs(&member1).collect::<Vec<_>>(),
+        m5.content_ispans(&daughter).collect::<Vec<_>>(),
+        m5.content_ispans(&member1).collect::<Vec<_>>(),
         "the member it names, not the head"
     );
 }

@@ -7,9 +7,42 @@
 //! representation, `Class`, is private to this file.
 
 use im::{OrdMap, OrdSet};
-use skep_address::{canonical_key, is_prefix, CanonicalForm, Tumbler};
+use skep_address::{canonical_key, is_prefix, CanonicalForm, SpanSet, Tumbler};
 
 use crate::endset::Endset;
+
+/// A slot as the classifier reads it: what [`coverage_class`] asks of an
+/// endset, answered alike by an [`Endset`] and by a view of an end the
+/// store holds in a form of its own.
+///
+/// Crate-internal. The store's fold classifies a deposit's slots as the
+/// endsets a record carries, and a stored link's as the store holds them;
+/// both come through here, so the class of a slot is one function of its
+/// spans whichever way they are held.
+pub(crate) trait Classified {
+    /// Returns whether every span is unit-depth — the address-denoting test.
+    fn is_address_denoting(&self) -> bool;
+
+    /// Returns each span's start, in stored order, owned.
+    fn starts(&self) -> impl Iterator<Item = Tumbler> + '_;
+
+    /// Returns the slot folded whole into a `SpanSet`.
+    fn to_spanset(&self) -> SpanSet;
+}
+
+impl Classified for Endset {
+    fn is_address_denoting(&self) -> bool {
+        Endset::is_address_denoting(self)
+    }
+
+    fn starts(&self) -> impl Iterator<Item = Tumbler> + '_ {
+        self.spans().map(|span| span.start().clone())
+    }
+
+    fn to_spanset(&self) -> SpanSet {
+        Endset::to_spanset(self)
+    }
+}
 
 /// An endset's type and I0 identity: coverage equality, never decomposition.
 ///
@@ -98,6 +131,19 @@ impl CoverageClass {
 ///
 /// [`SpanSet::by_level_class`]: skep_address::SpanSet::by_level_class
 pub fn coverage_class(e: &Endset) -> CoverageClass {
+    classify(e)
+}
+
+/// Classifies a slot however its spans are held — [`coverage_class`] of the
+/// endset the slot stands for.
+///
+/// Crate-internal: the one body of the classifier, which the public form
+/// asks of an [`Endset`] and the store's fold of a stored link's end.
+///
+/// # Panics
+///
+/// Panics where [`coverage_class`] does, naming its precondition.
+pub(crate) fn classify(e: &impl Classified) -> CoverageClass {
     if e.is_address_denoting() {
         // I0a: dedup, then drop every address with a distinct denoted prefix
         // — in one ascending pass, comparing each candidate only against the
@@ -112,7 +158,7 @@ pub fn coverage_class(e: &Endset) -> CoverageClass {
         // it as `last` when `t` is reached. One prefix test per address
         // instead of |denoted|² — the count is caller-chosen, and the class
         // of a stored type slot is recomputed for every link at every replay.
-        let denoted: OrdSet<Tumbler> = e.spans().map(|s| s.start().clone()).collect();
+        let denoted: OrdSet<Tumbler> = e.starts().collect();
         let mut minimal: OrdSet<Tumbler> = OrdSet::new();
         let mut last: Option<&Tumbler> = None;
         for t in denoted.iter() {

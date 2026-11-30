@@ -134,9 +134,9 @@ fn find_links_query(
                 if let Some(l) = locate(cx.shadow, None, s) {
                     return Some(SideSpec::V(vec![l.into_side()]));
                 }
-                let ispans = cx.deletions.locate(s.as_bytes())?;
+                let iextents = cx.deletions.locate(s.as_bytes())?;
                 i_coverage_search = true;
-                return Some(SideSpec::I(Endset::from_spans(ispans)));
+                return Some(SideSpec::I(Endset::from_spans(iextents)));
             }
             let arr = v.as_array()?;
             let vspecs: Option<Vec<_>> = arr.iter().map(vspec_dict).collect();
@@ -151,9 +151,9 @@ fn find_links_query(
             if let Some(l) = locate(cx.shadow, None, t) {
                 return Some(SideSpec::V(vec![l.into_side()]));
             }
-            let ispans = cx.deletions.locate(t.as_bytes())?;
+            let iextents = cx.deletions.locate(t.as_bytes())?;
             i_coverage_search = true;
-            return Some(SideSpec::I(Endset::from_spans(ispans)));
+            return Some(SideSpec::I(Endset::from_spans(iextents)));
         }
         // A doc-valued search field (link_chain's `search_doc: "B"`).
         if let Some(d) =

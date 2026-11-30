@@ -10,9 +10,9 @@ use bincode::Options;
 use skep_address::Address;
 
 use super::super::tree::tests::{made_anew, nodes_of};
-use super::super::{PlacedSplice, Splice, MAX_LIST_RUNS};
+use super::super::{PlacedSplice, Splice, MAX_LIST_ISPANS};
 use super::*;
-use crate::testutil::{a, n, run};
+use crate::testutil::{a, n, ispan};
 
 thread_local! {
     /// The origins of the lists a cell holds: one table a cell, as a slice
@@ -27,37 +27,37 @@ fn origins() -> Origins {
     ORIGINS.with(|table| table.borrow().clone())
 }
 
-/// Places `runs` in the cell's table, as a fold places a record's runs:
-/// the table that leaves, and each run as a list of it holds one.
-fn placed(runs: &[Run]) -> (Origins, Vec<Held>) {
+/// Places `ispans` in the cell's table, as a fold places a record's ispans:
+/// the table that leaves, and each ispan as a list of it holds one.
+fn placed(ispans: &[Ispan]) -> (Origins, Vec<Held>) {
     ORIGINS.with(|table| {
-        let (grown, placed) = table.borrow().placing(runs);
+        let (grown, placed) = table.borrow().placing(ispans);
         *table.borrow_mut() = grown.clone();
         (grown, placed)
     })
 }
 
-/// The place a list of the cell holds `run` as: its origin looked up in
+/// The place a list of the cell holds `ispan` as: its origin looked up in
 /// the cell's table, which a placing has put there.
-fn place_of(run: &Run) -> Place {
-    Held::of(run.clone(), &origins()).place().expect("a run that fits a place, its origin placed")
+fn place_of(ispan: &Ispan) -> Place {
+    Held::of(ispan.clone(), &origins()).place().expect("an ispan that fits a place, its origin placed")
 }
 
-/// A list of `runs` built at once.
-fn of(runs: Vec<Run>) -> RunList {
-    let (origins, placed) = placed(&runs);
-    RunList::placed_in_order(&origins, placed)
+/// A list of `ispans` built at once.
+fn of(ispans: Vec<Ispan>) -> IspanList {
+    let (origins, placed) = placed(&ispans);
+    IspanList::placed_in_order(&origins, placed)
 }
 
 /// `list` with `changes` made, as an edit's fold makes them.
-fn spliced(list: &RunList, changes: &[Splice]) -> RunList {
-    let runs: Vec<Run> = changes.iter().flat_map(|change| change.runs.iter().cloned()).collect();
-    let (origins, placed) = placed(&runs);
+fn spliced(list: &IspanList, changes: &[Splice]) -> IspanList {
+    let ispans: Vec<Ispan> = changes.iter().flat_map(|change| change.ispans.iter().cloned()).collect();
+    let (origins, placed) = placed(&ispans);
     let mut rest = placed.as_slice();
     let shares: Vec<PlacedSplice<'_>> = changes
         .iter()
         .map(|change| {
-            let (mine, later) = rest.split_at(change.runs.len());
+            let (mine, later) = rest.split_at(change.ispans.len());
             rest = later;
             PlacedSplice { at: &change.at, width: &change.width, placed: mine }
         })
@@ -65,19 +65,19 @@ fn spliced(list: &RunList, changes: &[Splice]) -> RunList {
     list.spliced(&origins, &shares, &mut |_| {})
 }
 
-/// Whether two lists of the cell are one run sequence.
-fn same(one: &RunList, other: &RunList) -> bool {
+/// Whether two lists of the cell are one ispan sequence.
+fn same(one: &IspanList, other: &IspanList) -> bool {
     let origins = origins();
-    one.same_runs(&origins, other, &origins)
+    one.same_ispans(&origins, other, &origins)
 }
 
-/// Whether two rows of lists are the same run sequences, list for list.
-fn all_same(one: &[RunList], other: &[RunList]) -> bool {
+/// Whether two rows of lists are the same ispan sequences, list for list.
+fn all_same(one: &[IspanList], other: &[IspanList]) -> bool {
     one.len() == other.len() && one.iter().zip(other).all(|(one, other)| same(one, other))
 }
 
 /// Holds `list`'s tree to its invariants, beside the cell's table.
-fn check(list: &RunList) -> Result<(), String> {
+fn check(list: &IspanList) -> Result<(), String> {
     list.check(&origins())
 }
 
@@ -86,32 +86,32 @@ fn at_doc(doc: u32, ordinal: u32) -> Address {
     a(&[1, 0, 1, 0, doc, 0, 1, ordinal])
 }
 
-/// Run `k` of the lists these cells build: width 2, apart from run `k + 1`.
-fn each(k: u32) -> Run {
-    run(&at_doc(10 + k % 4, 1 + 3 * k), 2)
+/// Ispan `k` of the lists these cells build: width 2, apart from ispan `k + 1`.
+fn each(k: u32) -> Ispan {
+    ispan(&at_doc(10 + k % 4, 1 + 3 * k), 2)
 }
 
-/// A list of `runs` runs built at once.
-fn bulk(runs: u32) -> RunList {
-    of((0..runs).map(each).collect())
+/// A list of `ispans` ispans built at once.
+fn bulk(ispans: u32) -> IspanList {
+    of((0..ispans).map(each).collect())
 }
 
-/// A list of `runs` runs grown a run at a time: leaves of nine.
-fn grown(runs: u32) -> RunList {
-    (0..runs).fold(RunList::default(), |list, k| {
+/// A list of `ispans` ispans grown an ispan at a time: leaves of nine.
+fn grown(ispans: u32) -> IspanList {
+    (0..ispans).fold(IspanList::default(), |list, k| {
         let (origins, placed) = placed(&[each(k)]);
-        placed.into_iter().fold(list, |list, run| list.append(&origins, run))
+        placed.into_iter().fold(list, |list, ispan| list.append(&origins, ispan))
     })
 }
 
-/// `list` with run `k` replaced by a run of another document.
-fn changed(list: &RunList, k: u32) -> RunList {
-    spliced(list, &[Splice { at: n(2 * k + 1), width: n(2), runs: vec![run(&at_doc(30, 1 + 3 * k), 2)] }])
+/// `list` with ispan `k` replaced by an ispan of another document.
+fn changed(list: &IspanList, k: u32) -> IspanList {
+    spliced(list, &[Splice { at: n(2 * k + 1), width: n(2), ispans: vec![ispan(&at_doc(30, 1 + 3 * k), 2)] }])
 }
 
 /// The table of `lists`, in order: its bytes, each list's root and how
 /// many nodes it holds.
-fn written(lists: &[&RunList]) -> (Vec<u8>, Vec<Root>, usize) {
+fn written(lists: &[&IspanList]) -> (Vec<u8>, Vec<Root>, usize) {
     let mut table = Writer::new();
     let roots = lists.iter().map(|list| table.root(list)).collect();
     (bincode::serialize(&table).expect("the table encodes"), roots, table.nodes.len())
@@ -138,7 +138,7 @@ fn refusal(bytes: &[u8]) -> String {
 }
 
 /// How many distinct nodes, by address, the lists of `lists` hold.
-fn nodes_among(lists: &[&RunList]) -> usize {
+fn nodes_among(lists: &[&IspanList]) -> usize {
     let mut held = HashSet::new();
     for root in lists.iter().filter_map(|list| list.root.as_ref()) {
         nodes_of(root, &mut held);
@@ -164,7 +164,7 @@ fn one_bucket(_: &Written<'_>) -> u64 {
 
 #[test]
 fn a_table_is_its_nodes_children_first_and_a_list_is_its_roots_id() {
-    // Seventeen runs: two leaves and a root over them. The table writes
+    // Seventeen ispans: two leaves and a root over them. The table writes
     // the first leaf, the second, then the root as their two ids — a leaf
     // of places the variant's index 0 and its places, each three words: its
     // origin's handle in the cell's table, its first ordinal and its width;
@@ -172,9 +172,9 @@ fn a_table_is_its_nodes_children_first_and_a_list_is_its_roots_id() {
     // the root's id. The empty list has no
     // node and no id, and a list written again is the id it was given.
     let list = bulk(17);
-    let empty = RunList::default();
+    let empty = IspanList::default();
     let (bytes, roots, nodes) = written(&[&list, &empty, &list.clone()]);
-    // Run `k` is of document `10 + k % 4`, the cell's `k % 4`-th origin,
+    // Ispan `k` is of document `10 + k % 4`, the cell's `k % 4`-th origin,
     // opening at ordinal `1 + 3k`, two wide.
     let words: Vec<(u64, u64, u64)> = (0..17u64).map(|k| (k % 4, 1 + 3 * k, 2)).collect();
     type RawNode<'r> = (u32, &'r [(u64, u64, u64)]);
@@ -190,7 +190,7 @@ fn a_table_is_its_nodes_children_first_and_a_list_is_its_roots_id() {
     assert_eq!(bincode::serialize(&roots).expect("encodes"), bincode::serialize(&vec![Some(2u64), None, Some(2)]).expect("encodes"));
     // Read back: the three lists, the two that were one root one root.
     let mut table = read(&bytes).expect("the table decodes");
-    let back: Vec<RunList> = roots.iter().map(|root| table.list(*root).expect("a root of the table")).collect();
+    let back: Vec<IspanList> = roots.iter().map(|root| table.list(*root).expect("a root of the table")).collect();
     table.balanced().expect("every node but the root holds eight or more");
     assert!(all_same(&back, &[list.clone(), empty, list]));
     assert!(back[0].shares_root_with(&back[2]));
@@ -199,7 +199,7 @@ fn a_table_is_its_nodes_children_first_and_a_list_is_its_roots_id() {
 
 #[test]
 fn each_node_is_opened_once_and_written_once_whatever_roots_share_it() {
-    // A list of 65,536 runs, ten versions each a change on from the last,
+    // A list of 65,536 ispans, ten versions each a change on from the last,
     // and a list sharing nothing with them: the table holds exactly the
     // nodes the twelve hold between them, the walk opens each of them once
     // — a subtree a root shares with an earlier one is met by its address
@@ -211,8 +211,8 @@ fn each_node_is_opened_once_and_written_once_whatever_roots_share_it() {
         let next = changed(lists.last().expect("a list"), j * 6_000 + 11);
         lists.push(next);
     }
-    lists.push(of((0..300u32).map(|k| run(&at_doc(40, 1 + 3 * k), 2)).collect()));
-    let all: Vec<&RunList> = lists.iter().collect();
+    lists.push(of((0..300u32).map(|k| ispan(&at_doc(40, 1 + 3 * k), 2)).collect()));
+    let all: Vec<&IspanList> = lists.iter().collect();
     let distinct = nodes_among(&all);
     OPENED.with(|opened| opened.set(0));
     let mut table = Writer::keyed_by(counting_key);
@@ -222,12 +222,12 @@ fn each_node_is_opened_once_and_written_once_whatever_roots_share_it() {
     let bytes = bincode::serialize(&table).expect("the table encodes");
     // The bytes: the count, then for each node its tag, its length and its
     // entries — 24 bytes a place, three words of fixed width, where the
-    // run it stands for written whole is its address and its width at
+    // ispan it stands for written whole is its address and its width at
     // their written length, ten bytes for the lists' first — and 8 a child
     // id.
-    let whole_run = |run: &Run| bincode::serialize(run).expect("encodes").len();
-    let (run_bytes, place_bytes) = (whole_run(&each(0)), bincode::serialize(&place_of(&each(0))).expect("encodes").len());
-    assert_eq!((run_bytes, place_bytes), (10, 24));
+    let whole_ispan = |ispan: &Ispan| bincode::serialize(ispan).expect("encodes").len();
+    let (ispan_bytes, place_bytes) = (whole_ispan(&each(0)), bincode::serialize(&place_of(&each(0))).expect("encodes").len());
+    assert_eq!((ispan_bytes, place_bytes), (10, 24));
     let mut held = HashSet::new();
     let (leaves, inner) = all.iter().filter_map(|list| list.root.as_ref()).fold((0, 0), |(leaves, inner), root| {
         let (more_leaves, more_inner) = made_anew(root, &mut held);
@@ -235,13 +235,13 @@ fn each_node_is_opened_once_and_written_once_whatever_roots_share_it() {
     });
     let entries: usize = table.nodes.iter().map(|node| match node {
         Written::Places(places) => places.len() * place_bytes,
-        Written::Whole(runs) => runs.iter().map(whole_run).sum(),
+        Written::Whole(ispans) => ispans.iter().map(whole_ispan).sum(),
         Written::Inner(children) => children.len() * 8,
     }).sum();
     assert_eq!(bytes.len(), 8 + 12 * (leaves + inner) + entries, "the table's bytes are its distinct nodes'");
-    // Eleven lists of 65,536 runs written whole are eleven times the
-    // first, ten to twelve bytes a run; the table is the first and ten cut
-    // paths. A place is wider than the run it stands for, so the table is
+    // Eleven lists of 65,536 ispans written whole are eleven times the
+    // first, ten to twelve bytes an ispan; the table is the first and ten cut
+    // paths. A place is wider than the ispan it stands for, so the table is
     // past one list written whole, and under a quarter of the eleven: what
     // it saves is what the lists share.
     let table_origins = origins();
@@ -258,7 +258,7 @@ fn each_node_is_opened_once_and_written_once_whatever_roots_share_it() {
     // after — the decoded lists hold as many nodes between them as the
     // table has.
     let mut decoded = read(&bytes).expect("the table decodes");
-    let back: Vec<RunList> = roots.iter().map(|root| decoded.list(*root).expect("a root of the table")).collect();
+    let back: Vec<IspanList> = roots.iter().map(|root| decoded.list(*root).expect("a root of the table")).collect();
     decoded.balanced().expect("the table is balanced");
     drop(decoded);
     assert!(all_same(&back, &lists));
@@ -266,12 +266,12 @@ fn each_node_is_opened_once_and_written_once_whatever_roots_share_it() {
     for (list, written) in back.iter().zip(&lists) {
         assert_eq!(list.fill(), written.fill(), "a decoded list has the shape that was written");
     }
-    eprintln!("table: 11 lists of 65,536 runs and one of 300: {} bytes in {distinct} nodes ({leaves} leaves, {inner} inner), against {whole} bytes written whole", bytes.len());
+    eprintln!("table: 11 lists of 65,536 ispans and one of 300: {} bytes in {distinct} nodes ({leaves} leaves, {inner} inner), against {whole} bytes written whole", bytes.len());
 }
 
 #[test]
 fn nodes_of_equal_content_at_two_addresses_are_one_entry() {
-    // One run sequence built twice is two trees of equal nodes at
+    // One ispan sequence built twice is two trees of equal nodes at
     // different addresses; and a change made and then reversed leaves a
     // list whose path of nodes is new in memory and equal in content to
     // the one it replaced. Each is one set of entries, by content: the
@@ -282,8 +282,8 @@ fn nodes_of_equal_content_at_two_addresses_are_one_entry() {
     let (both, roots, nodes_both) = written(&[&first, &second]);
     assert_eq!((nodes_both, roots[0]), (nodes_alone, roots[1]), "the second tree adds no entry and is the first's root");
     assert_eq!(both, alone, "the table is the same bytes for one tree as for two of its content");
-    // The change and its reversal: run 2,000 replaced, then put back.
-    let reverted = spliced(&changed(&first, 2_000), &[Splice { at: n(4_001), width: n(2), runs: vec![each(2_000)] }]);
+    // The change and its reversal: ispan 2,000 replaced, then put back.
+    let reverted = spliced(&changed(&first, 2_000), &[Splice { at: n(4_001), width: n(2), ispans: vec![each(2_000)] }]);
     assert!(same(&reverted, &first));
     assert_eq!(reverted.made_anew(&[&first]), (1, first.height()), "the premise: the path is new in memory");
     let (bytes, roots, nodes) = written(&[&first, &reverted]);
@@ -305,7 +305,7 @@ fn nodes_whose_bucket_keys_collide_are_told_apart_by_their_contents() {
     // the nodes before it, so different nodes are different entries, equal
     // ones are one, and the bytes are the bytes any key gives.
     let lists = [bulk(300), grown(300), changed(&bulk(300), 100), bulk(300)];
-    let all: Vec<&RunList> = lists.iter().collect();
+    let all: Vec<&IspanList> = lists.iter().collect();
     let (bytes, roots, nodes) = written(&all);
     let mut colliding = Writer::keyed_by(one_bucket);
     let colliding_roots: Vec<Root> = all.iter().map(|list| colliding.root(list)).collect();
@@ -313,7 +313,7 @@ fn nodes_whose_bucket_keys_collide_are_told_apart_by_their_contents() {
     assert_eq!(bincode::serialize(&colliding).expect("the table encodes"), bytes, "one bucket: the same bytes");
     let mut decoded = read(&bytes).expect("the table decodes");
     for (root, list) in roots.iter().zip(&lists) {
-        assert!(same(&decoded.list(*root).expect("a root"), list), "each list decodes to its own runs");
+        assert!(same(&decoded.list(*root).expect("a root"), list), "each list decodes to its own ispans");
     }
     assert_ne!(roots[0], roots[2], "two different lists are two roots");
     assert_eq!(roots[0], roots[3], "two equal lists of one shape are one");
@@ -324,8 +324,8 @@ fn the_bytes_are_the_lists_whatever_memory_holds_them() {
     // The same lists written twice, by two tables with maps of their own,
     // are one byte string; so are the same lists built again from the same
     // operations, at other addresses and allocated in another order.
-    let make = |reversed: bool| -> Vec<RunList> {
-        let mut made: Vec<(usize, RunList)> = Vec::new();
+    let make = |reversed: bool| -> Vec<IspanList> {
+        let mut made: Vec<(usize, IspanList)> = Vec::new();
         let order: Vec<usize> = if reversed { (0..4).rev().collect() } else { (0..4).collect() };
         for which in order {
             let list = match which {
@@ -349,7 +349,7 @@ fn the_bytes_are_the_lists_whatever_memory_holds_them() {
     // And the table read and written again is the table: a decoded list has
     // the shape that was written.
     let mut decoded = read(&bytes).expect("the table decodes");
-    let back: Vec<RunList> = roots.iter().map(|root| decoded.list(*root).expect("a root")).collect();
+    let back: Vec<IspanList> = roots.iter().map(|root| decoded.list(*root).expect("a root")).collect();
     assert_eq!(written(&back.iter().collect::<Vec<_>>()).0, bytes, "a table decoded and written again");
 }
 
@@ -360,11 +360,11 @@ fn table_of(nodes: &[Written<'_>]) -> Vec<u8> {
 
 #[test]
 fn the_door_refuses_a_table_no_fold_wrote() {
-    // The rows are written as a writer writes them: each run the place a
+    // The rows are written as a writer writes them: each ispan the place a
     // list holds it as, its origin placed in the cell's table.
-    let runs: Vec<Run> = (0..40).map(each).collect();
-    placed(&runs);
-    let places: Vec<Place> = runs.iter().map(place_of).collect();
+    let ispans: Vec<Ispan> = (0..40).map(each).collect();
+    placed(&ispans);
+    let places: Vec<Place> = ispans.iter().map(place_of).collect();
     let leaf = |from: usize, to: usize| Written::Places(&places[from..to]);
     // A child id equal to its node's own, one past it, and a cycle of two:
     // each names a node not yet read.
@@ -385,28 +385,28 @@ fn the_door_refuses_a_table_no_fold_wrote() {
     let admitted = read(&table_of(&chain[..=MAX_HEIGHT])).expect("a chain of the bound's height is read");
     assert_eq!(admitted.nodes.len(), MAX_HEIGHT + 1);
     assert_eq!(admitted.balanced(), Err(Refused::ShortNode), "…and its one-child nodes are refused once the roots are known");
-    // A node sixteen wide at every level holds more runs than a machine
+    // A node sixteen wide at every level holds more ispans than a machine
     // word counts before it is as tall as the bound.
     let mut wide = vec![leaf(0, 16)];
     wide.extend((0..MAX_HEIGHT as u64).map(|below| Written::Inner(vec![below; 16])));
-    assert_eq!(refusal(&table_of(&wide)), Refused::TooManyRuns.to_string(), "more runs than a machine word counts");
+    assert_eq!(refusal(&table_of(&wide)), Refused::TooManyIspans.to_string(), "more ispans than a machine word counts");
     // Children at two heights.
     let uneven = vec![leaf(0, 8), leaf(8, 16), Written::Inner(vec![0, 1]), Written::Inner(vec![2, 0])];
     assert_eq!(refusal(&table_of(&uneven)), Refused::UnevenChildren.to_string());
     // A node of no entry, and one of seventeen.
     assert_eq!(refusal(&table_of(&[leaf(0, 0)])), Refused::EmptyNode.to_string());
     assert_eq!(refusal(&table_of(&[leaf(0, 8), Written::Inner(vec![])])), Refused::EmptyNode.to_string());
-    assert_eq!(refusal(&table_of(&[leaf(0, 17)])), Refused::OverfullNode.to_string(), "a leaf of seventeen runs");
+    assert_eq!(refusal(&table_of(&[leaf(0, 17)])), Refused::OverfullNode.to_string(), "a leaf of seventeen ispans");
     assert_eq!(refusal(&table_of(&[leaf(0, 8), Written::Inner(vec![0; 17])])), Refused::OverfullNode.to_string(), "a node of seventeen children");
-    // A whole run its own door refuses: a width of zero, as the bytes
+    // A whole ispan its own door refuses: a width of zero, as the bytes
     // spell it.
-    let mut zero_width = table_of(&[Written::Whole(&runs[..1])]);
+    let mut zero_width = table_of(&[Written::Whole(&ispans[..1])]);
     let width_of = |width: u32| bincode::serialize(&skep_address::written::Natural(&n(width))).expect("encodes");
     let width_at = zero_width.len() - width_of(2).len();
-    assert_eq!(zero_width[width_at..], width_of(2)[..], "the premise: the run's width ends the body");
+    assert_eq!(zero_width[width_at..], width_of(2)[..], "the premise: the ispan's width ends the body");
     zero_width.truncate(width_at);
     zero_width.extend(width_of(0));
-    assert!(refusal(&zero_width).contains("width must be ≥ 1"), "a run of no width");
+    assert!(refusal(&zero_width).contains("width must be ≥ 1"), "an ispan of no width");
     // The roots, once the table is read: an id past it; an inner root of
     // one child; and a short node that is not a root alone.
     let two_leaves = table_of(&[leaf(0, 8), leaf(8, 16), Written::Inner(vec![0, 1]), Written::Inner(vec![0])]);
@@ -422,12 +422,12 @@ fn the_door_refuses_a_table_no_fold_wrote() {
     let short_child = table_of(&[leaf(0, 7), leaf(8, 16), Written::Inner(vec![0, 1])]);
     let mut table = read(&short_child).expect("the table is read");
     table.list(Root(Some(2))).expect("the root");
-    assert_eq!(table.balanced(), Err(Refused::ShortNode), "a leaf of seven runs under a root");
+    assert_eq!(table.balanced(), Err(Refused::ShortNode), "a leaf of seven ispans under a root");
     table.list(Root(Some(0))).expect("the short leaf, as a root too");
     assert_eq!(table.balanced(), Err(Refused::ShortNode), "a root that is a child as well holds eight or more");
     // …and alone as a root it stands.
     let mut table = read(&table_of(&[leaf(0, 7)])).expect("the table is read");
-    assert_eq!(table.list(Root(Some(0))).expect("the root").run_count(), 7);
+    assert_eq!(table.list(Root(Some(0))).expect("the root").ispan_count(), 7);
     assert_eq!(table.balanced(), Ok(()));
     // A node no list and no node names is short like any other.
     let mut table = read(&table_of(&[leaf(0, 7), leaf(8, 16)])).expect("the table is read");
@@ -451,10 +451,10 @@ fn a_count_the_body_does_not_carry_reserves_nothing() {
         std::panic::catch_unwind(|| read(&lying).map(|_| ())).unwrap_or_else(|_| panic!("a count of {count} at byte {at} panicked the read: room sized by a count the body does not carry"))
     };
     // The table's count leads the body; the first node's tag and its
-    // runs' count follow it.
+    // ispans' count follow it.
     assert_eq!(bytes[..8], (nodes as u64).to_le_bytes());
     assert_eq!(bytes[8..12], 0u32.to_le_bytes(), "the premise: the first node is a leaf");
-    assert_eq!(bytes[12..20], 9u64.to_le_bytes(), "the premise: a grown leaf of nine runs");
+    assert_eq!(bytes[12..20], 9u64.to_le_bytes(), "the premise: a grown leaf of nine ispans");
     assert!(declared(0, 1 << 60).is_err(), "the table's count");
     assert!(declared(12, 1 << 60).is_err(), "a leaf's count");
     // The last node written is the root: its tag, its children's count,
@@ -472,10 +472,10 @@ fn a_count_the_body_does_not_carry_reserves_nothing() {
 
 #[test]
 fn an_unmerged_seam_is_mended_and_only_its_path_is_unshared() {
-    // A table whose list holds two I-adjacent runs side by side — inside
+    // A table whose list holds two I-adjacent ispans side by side — inside
     // one leaf, and across the edge of two leaves — denotes the right map
     // and breaks the maximal merge. The door reads it, and the list comes
-    // back merged: the run sequence the two were split from, in a tree that
+    // back merged: the ispan sequence the two were split from, in a tree that
     // holds its invariants, sharing with a second list of the table every
     // node the seam's path does not hold.
     let whole = grown(1_000);
@@ -485,11 +485,11 @@ fn an_unmerged_seam_is_mended_and_only_its_path_is_unshared() {
     for across in [false, true] {
         let mut table = Writer::new();
         let root = table.root(&whole);
-        // The leaf holding run 500, by its first run, and the leaf after
-        // it. Run 500 is cut in two I-adjacent halves: both in its leaf, or
+        // The leaf holding ispan 500, by its first ispan, and the leaf after
+        // it. Ispan 500 is cut in two I-adjacent halves: both in its leaf, or
         // the second moved to open the next leaf.
         let target = place_of(&each(500));
-        let at = table.nodes.iter().position(|node| matches!(node, Written::Places(places) if places.contains(&target))).expect("the run's leaf");
+        let at = table.nodes.iter().position(|node| matches!(node, Written::Places(places) if places.contains(&target))).expect("the ispan's leaf");
         let (Written::Places(first), Written::Places(next)) = (&table.nodes[at], &table.nodes[at + 1]) else {
             panic!("two leaves side by side");
         };
@@ -498,15 +498,15 @@ fn an_unmerged_seam_is_mended_and_only_its_path_is_unshared() {
         // second opening where the first reaches.
         let halves = |whole: &Place| [whole.part(0, 1), whole.part(1, 2)];
         let (damaged, damaged_next): (Vec<Place>, Vec<Place>) = if across {
-            // The leaf's last run cut, its second half the next leaf's first.
-            let cut = halves(first.last().expect("a run"));
+            // The leaf's last ispan cut, its second half the next leaf's first.
+            let cut = halves(first.last().expect("an ispan"));
             let mut head = first[..first.len() - 1].to_vec();
             head.push(cut[0]);
             let mut tail = vec![cut[1]];
             tail.extend(next.iter().copied());
             (head, tail)
         } else {
-            let seat = first.iter().position(|place| *place == target).expect("the run");
+            let seat = first.iter().position(|place| *place == target).expect("the ispan");
             let mut cut = first[..seat].to_vec();
             cut.extend(halves(&target));
             cut.extend(first[seat + 1..].iter().copied());
@@ -540,7 +540,7 @@ fn an_unmerged_seam_is_mended_and_only_its_path_is_unshared() {
 
 #[test]
 fn a_seam_under_a_node_named_many_times_is_mended_once() {
-    // A table may name one child many times, and so hold lists of more runs
+    // A table may name one child many times, and so hold lists of more ispans
     // than it has entries for: a leaf, then a node of eight of that leaf,
     // then a node of eight of that node, and on. Where the leaf holds an
     // unmerged seam every node above it does, and the door mends each ONCE
@@ -548,9 +548,9 @@ fn a_seam_under_a_node_named_many_times_is_mended_once() {
     // whatever number of times the list reaches it. A mend that walked the
     // list would build the leaf again for every time the root reaches it:
     // 4,096 times four levels up, and 8¹² times twelve. Twelve levels up
-    // the list is past what a run-list may hold, and is refused — mended
+    // the list is past what an ispan-list may hold, and is refused — mended
     // once a node all the same, the judgment being the mended list's.
-    placed(&(0..7).map(each).collect::<Vec<Run>>());
+    placed(&(0..7).map(each).collect::<Vec<Ispan>>());
     let table = origins();
     let whole = each(1);
     let split = place_of(&whole);
@@ -564,63 +564,63 @@ fn a_seam_under_a_node_named_many_times_is_mended_once() {
         }
         let mut decoded = read(&table_of(&nodes)).expect("the table is read");
         decoded.balanced().expect("every node holds eight entries");
-        // The list is the leaf's seven merged runs, 8^levels times over.
+        // The list is the leaf's seven merged ispans, 8^levels times over.
         let leaves = 8usize.pow(levels);
-        if 7 * leaves > MAX_LIST_RUNS {
-            assert_eq!(decoded.list(Root(Some(u64::from(levels)))).err(), Some(Refused::ListTooLong), "{levels} levels: {} runs", 7 * leaves);
+        if 7 * leaves > MAX_LIST_ISPANS {
+            assert_eq!(decoded.list(Root(Some(u64::from(levels)))).err(), Some(Refused::ListTooLong), "{levels} levels: {} ispans", 7 * leaves);
             assert_eq!(decoded.mends, u64::from(levels) + 1, "{levels} levels: refused for the price of its entries, each node holding the seam built again once");
             continue;
         }
         let mended = decoded.list(Root(Some(u64::from(levels)))).expect("the root");
         assert_eq!(decoded.mends, u64::from(levels) + 1, "{levels} levels: each node holding the seam is built again once");
-        assert_eq!((mended.run_count(), mended.total_width()), (7 * leaves, Nat::from(14 * leaves)), "{levels} levels");
-        assert_eq!(mended.point(&table, &n(3)), Some(whole.i_start.clone()), "the mended run stands where its two halves stood");
+        assert_eq!((mended.ispan_count(), mended.total_width()), (7 * leaves, Nat::from(14 * leaves)), "{levels} levels");
+        assert_eq!(mended.point(&table, &n(3)), Some(whole.i_start.clone()), "the mended ispan stands where its two halves stood");
         assert_eq!(mended.point(&table, &mended.total_width()), Some(each(6).addr_at(&n(1))), "the last position of the last leaf");
         assert!(decoded.list(Root(Some(u64::from(levels)))).expect("the root").shares_root_with(&mended), "asked again, the one mended tree");
         // The mended tree shares as the table did: its nodes number with
-        // the levels, never with the runs.
+        // the levels, never with the ispans.
         assert!(nodes_among(&[&mended]) <= 4 * (levels as usize + 1), "{levels} levels: {} nodes", nodes_among(&[&mended]));
         if levels == 4 {
             check(&mended).expect("the mended tree holds its invariants");
-            assert!(mended.iter(&table).eq((0..leaves).flat_map(|_| (0..7).map(each)).collect::<Vec<_>>().iter()), "the run sequence, merged");
+            assert!(mended.iter(&table).eq((0..leaves).flat_map(|_| (0..7).map(each)).collect::<Vec<_>>().iter()), "the ispan sequence, merged");
         }
     }
 }
 
-/// THE LIST CAP AT THE DOOR. A table can name a list of far more runs than
-/// it carries: one leaf of eight runs, and twenty nodes each naming the node
-/// before it eight times — the last twice — is a list of `2^61` runs in
+/// THE LIST CAP AT THE DOOR. A table can name a list of far more ispans than
+/// it carries: one leaf of eight ispans, and twenty nodes each naming the node
+/// before it eight times — the last twice — is a list of `2^61` ispans in
 /// twenty-one entries, every node of it well made. The door reads the
 /// twenty-one and refuses the list as it is taken, on the count its root
-/// carries: no node is entered and no run read. A list of the same table
+/// carries: no node is entered and no ispan read. A list of the same table
 /// exactly at the cap is answered, and the next node up, eight times it,
-/// refused; and of two lists a run apart, one at the cap and one a run past
+/// refused; and of two lists an ispan apart, one at the cap and one an ispan past
 /// it, the first is answered and the second refused.
 #[test]
-fn the_door_refuses_a_list_of_more_runs_than_a_run_list_may_hold() {
-    // The leaves are written as a writer writes them: each run the place a
+fn the_door_refuses_a_list_of_more_ispans_than_an_ispan_list_may_hold() {
+    // The leaves are written as a writer writes them: each ispan the place a
     // list holds it as, its origin placed in the cell's table.
-    let runs: Vec<Run> = (0..17).map(each).collect();
-    placed(&runs);
-    let runs: Vec<Place> = runs.iter().map(place_of).collect();
-    // 2^61 runs in twenty-one entries: node `k` holds 8^(k + 1) runs.
-    let mut vast = vec![Written::Places(&runs[..8])];
+    let ispans: Vec<Ispan> = (0..17).map(each).collect();
+    placed(&ispans);
+    let ispans: Vec<Place> = ispans.iter().map(place_of).collect();
+    // 2^61 ispans in twenty-one entries: node `k` holds 8^(k + 1) ispans.
+    let mut vast = vec![Written::Places(&ispans[..8])];
     vast.extend((0..19u64).map(|below| Written::Inner(vec![below; 8])));
     vast.push(Written::Inner(vec![19; 2]));
     let mut table = read(&table_of(&vast)).expect("every node of the table is well made");
-    assert_eq!((table.nodes.len(), table.nodes[20].node.count()), (21, 1usize << 61), "the premise: twenty-one entries naming 2^61 runs");
-    let entered = RunList::nodes_entered();
+    assert_eq!((table.nodes.len(), table.nodes[20].node.count()), (21, 1usize << 61), "the premise: twenty-one entries naming 2^61 ispans");
+    let entered = IspanList::nodes_entered();
     assert_eq!(table.list(Root(Some(20))).err(), Some(Refused::ListTooLong));
-    assert_eq!((RunList::nodes_entered(), table.mends), (entered, 0), "refused on the root's count: no node entered, nothing built again");
-    assert_eq!(MAX_LIST_RUNS, 8usize.pow(6), "the premise: the table's sixth node holds a list exactly at the cap");
-    assert_eq!(table.list(Root(Some(5))).map(|list| list.run_count()), Ok(MAX_LIST_RUNS), "a list at the cap is answered");
+    assert_eq!((IspanList::nodes_entered(), table.mends), (entered, 0), "refused on the root's count: no node entered, nothing built again");
+    assert_eq!(MAX_LIST_ISPANS, 8usize.pow(6), "the premise: the table's sixth node holds a list exactly at the cap");
+    assert_eq!(table.list(Root(Some(5))).map(|list| list.ispan_count()), Ok(MAX_LIST_ISPANS), "a list at the cap is answered");
     assert_eq!(table.list(Root(Some(6))).err(), Some(Refused::ListTooLong), "eight times the cap");
     // Read through the door's own error, as a slice's decode meets it.
-    assert_eq!(Refused::ListTooLong.to_string(), "node table: a list holds more runs than a run-list may");
-    // One run past the cap, and exactly at it: two leaves, of eight runs
+    assert_eq!(Refused::ListTooLong.to_string(), "node table: a list holds more ispans than an ispan-list may");
+    // One ispan past the cap, and exactly at it: two leaves, of eight ispans
     // and of nine, and at each level a node of eight of the node below and
-    // one of seven of it and the node a run longer.
-    let mut near = vec![Written::Places(&runs[..8]), Written::Places(&runs[8..17])];
+    // one of seven of it and the node an ispan longer.
+    let mut near = vec![Written::Places(&ispans[..8]), Written::Places(&ispans[8..17])];
     for level in 0..4u64 {
         let (even, odd) = (2 * level, 2 * level + 1);
         near.push(Written::Inner(vec![even; 8]));
@@ -629,10 +629,10 @@ fn the_door_refuses_a_list_of_more_runs_than_a_run_list_may_hold() {
     near.push(Written::Inner(vec![8; 8]));
     near.push(Written::Inner([vec![8; 7], vec![9]].concat()));
     let mut table = read(&table_of(&near)).expect("every node of the table is well made");
-    assert_eq!((table.nodes[10].node.count(), table.nodes[11].node.count()), (MAX_LIST_RUNS, MAX_LIST_RUNS + 1), "the premise: the cap, and a run past it");
+    assert_eq!((table.nodes[10].node.count(), table.nodes[11].node.count()), (MAX_LIST_ISPANS, MAX_LIST_ISPANS + 1), "the premise: the cap, and an ispan past it");
     let at_the_cap = table.list(Root(Some(10))).expect("a list at the cap decodes");
-    assert_eq!((at_the_cap.run_count(), check(&at_the_cap)), (MAX_LIST_RUNS, Ok(())));
-    assert_eq!(table.list(Root(Some(11))).err(), Some(Refused::ListTooLong), "one run past the cap");
+    assert_eq!((at_the_cap.ispan_count(), check(&at_the_cap)), (MAX_LIST_ISPANS, Ok(())));
+    assert_eq!(table.list(Root(Some(11))).err(), Some(Refused::ListTooLong), "one ispan past the cap");
 }
 
 /// A table of rows spelled as the bytes spell them: for a leaf of places
@@ -652,7 +652,7 @@ fn the_door_refuses_a_place_no_fold_wrote() {
     // Each a body no fold wrote, one fault a body, and each a refusal by
     // name — never a place a read would later trip on, and never a panic.
     // The cell's table holds four origins.
-    placed(&(0..4).map(each).collect::<Vec<Run>>());
+    placed(&(0..4).map(each).collect::<Vec<Ispan>>());
     assert_eq!(origins().len(), 4);
     let read_words = |leaves: &[Vec<(u64, u64, u64)>]| {
         let bytes = table_of_words(leaves);
@@ -678,10 +678,10 @@ fn the_door_refuses_a_place_no_fold_wrote() {
         read_beside(&table_of_words(&[vec![(0, 1, 2)]]), &Origins::default()).err().map(|refused| refused.to_string()),
         Some(Refused::HandlePastTheOrigins.to_string())
     );
-    // A whole run whose origin is not among the origins: a fold mints a
-    // run's origin as it places the run, whether the run fits or not, so
+    // A whole ispan whose origin is not among the origins: a fold mints an
+    // ispan's origin as it places the ispan, whether the ispan fits or not, so
     // no fold wrote the row — fitting, or wider than a word.
-    let foreign = [run(&at_doc(77, 1), 2), Run::new(at_doc(78, 1), Nat::from(1u8) << 70usize).expect("a run")];
+    let foreign = [ispan(&at_doc(77, 1), 2), Ispan::new(at_doc(78, 1), Nat::from(1u8) << 70usize).expect("an ispan")];
     for row in [&foreign[..1], &foreign[1..]] {
         assert_eq!(refusal(&table_of(&[Written::Whole(row)])), Refused::OriginNotHeld.to_string());
     }
@@ -689,74 +689,74 @@ fn the_door_refuses_a_place_no_fold_wrote() {
 }
 
 #[test]
-fn a_row_of_whole_runs_that_all_fit_is_read_back_as_the_places_a_fold_holds() {
-    // A row of whole runs every one of which fits a place is no fold's: a
-    // fold holds such runs as a leaf of places. The door reads the row and
+fn a_row_of_whole_ispans_that_all_fit_is_read_back_as_the_places_a_fold_holds() {
+    // A row of whole ispans every one of which fits a place is no fold's: a
+    // fold holds such ispans as a leaf of places. The door reads the row and
     // answers that leaf — each origin looked up, none added — so the list
-    // is the one the same runs build, in form as in runs, and writes the
-    // rows that list writes. A row holding one run too wide for a place
+    // is the one the same ispans build, in form as in ispans, and writes the
+    // rows that list writes. A row holding one ispan too wide for a place
     // stands whole, as written.
-    let runs: Vec<Run> = (0..12).map(each).collect();
-    let canonical = of(runs.clone());
+    let ispans: Vec<Ispan> = (0..12).map(each).collect();
+    let canonical = of(ispans.clone());
     let table_origins = origins();
     let (canonical_bytes, canonical_roots, _) = written(&[&canonical]);
-    let whole_row = table_of(&[Written::Whole(&runs)]);
-    assert_ne!(whole_row, canonical_bytes, "the premise: another row for the same runs");
-    let mut decoded = read(&whole_row).expect("a row of whole runs is read");
+    let whole_row = table_of(&[Written::Whole(&ispans)]);
+    assert_ne!(whole_row, canonical_bytes, "the premise: another row for the same ispans");
+    let mut decoded = read(&whole_row).expect("a row of whole ispans is read");
     let mended = decoded.list(Root(Some(0))).expect("the root");
     decoded.balanced().expect("a root alone");
     assert_eq!(decoded.mends, 0, "read as its leaf at once: nothing is built again");
     assert!(same(&mended, &canonical));
-    assert_eq!((mended.held_whole(), check(&mended)), (0, Ok(())), "a leaf of places, as a fold holds the runs");
+    assert_eq!((mended.held_whole(), check(&mended)), (0, Ok(())), "a leaf of places, as a fold holds the ispans");
     assert_eq!(written(&[&mended]), (canonical_bytes.clone(), canonical_roots.clone(), 1), "written again, the rows a fold's list writes");
     assert!(origins().same_as(&table_origins), "no origin added");
-    // One run of the row wider than a word: the row is the leaf, whole.
-    let mut with_a_wide_run = runs.clone();
-    with_a_wide_run[5] = Run::new(at_doc(10, 500), Nat::from(1u8) << 70usize).expect("a run");
-    let wide = of(with_a_wide_run.clone());
+    // One ispan of the row wider than a word: the row is the leaf, whole.
+    let mut with_a_wide_ispan = ispans.clone();
+    with_a_wide_ispan[5] = Ispan::new(at_doc(10, 500), Nat::from(1u8) << 70usize).expect("an ispan");
+    let wide = of(with_a_wide_ispan.clone());
     assert_eq!(wide.held_whole(), 12, "the premise: the builder holds that leaf whole");
     let (wide_bytes, wide_roots, _) = written(&[&wide]);
-    assert_eq!(wide_bytes, table_of(&[Written::Whole(&with_a_wide_run)]), "the writer writes it as its runs");
+    assert_eq!(wide_bytes, table_of(&[Written::Whole(&with_a_wide_ispan)]), "the writer writes it as its ispans");
     let mut decoded = read(&wide_bytes).expect("the row is read");
     let back = decoded.list(wide_roots[0]).expect("the root");
     assert!(same(&back, &wide) && back.held_whole() == 12 && check(&back).is_ok());
     assert_eq!(written(&[&back]).0, wide_bytes, "read and written again, the same row");
-    // A seam between a place and a whole run across two leaves — the place
-    // reaching the last word, the whole run opening past it — is read
-    // unmerged and mended into the one run the two are, once.
-    let low = Run::new(at_ordinal(10, (Nat::from(1u8) << 64usize) - n(10)), n(5)).expect("a run");
-    let high = Run::new(at_ordinal(10, (Nat::from(1u8) << 64usize) - n(5)), n(5)).expect("a run");
+    // A seam between a place and a whole ispan across two leaves — the place
+    // reaching the last word, the whole ispan opening past it — is read
+    // unmerged and mended into the one ispan the two are, once.
+    let low = Ispan::new(at_ordinal(10, (Nat::from(1u8) << 64usize) - n(10)), n(5)).expect("an ispan");
+    let high = Ispan::new(at_ordinal(10, (Nat::from(1u8) << 64usize) - n(5)), n(5)).expect("an ispan");
     let first: Vec<Place> = (0..7).map(|k| place_of(&each(k))).chain([place_of(&low)]).collect();
-    let second: Vec<Run> = std::iter::once(high.clone()).chain((20..27).map(each)).collect();
+    let second: Vec<Ispan> = std::iter::once(high.clone()).chain((20..27).map(each)).collect();
     let apart = table_of(&[Written::Places(&first), Written::Whole(&second), Written::Inner(vec![0, 1])]);
     let mut decoded = read(&apart).expect("an unmerged seam is read");
     let joined = decoded.list(Root(Some(2))).expect("the root");
     decoded.balanced().expect("two leaves of eight under a root");
     assert_eq!(decoded.mends, 1, "the node over the seam is built again, once");
-    assert_eq!((joined.run_count(), check(&joined)), (15, Ok(())), "the two halves are one run");
-    let whole = Run::new(low.i_start.clone(), n(10)).expect("a run");
-    assert!(joined.iter(&table_origins).any(|run| run == whole), "the run the place and the whole run make together");
+    assert_eq!((joined.ispan_count(), check(&joined)), (15, Ok(())), "the two halves are one ispan");
+    let whole = Ispan::new(low.i_start.clone(), n(10)).expect("an ispan");
+    assert!(joined.iter(&table_origins).any(|ispan| ispan == whole), "the ispan the place and the whole ispan make together");
 }
 
 #[test]
-fn one_run_sequence_reached_as_places_and_through_a_wide_run_cut_back_is_one_entry() {
-    // The form follows the content: a list built of sixteen runs that fit,
-    // and a list that held a run wider than a word in the sixteenth's stead
+fn one_ispan_sequence_reached_as_places_and_through_a_wide_ispan_cut_back_is_one_entry() {
+    // The form follows the content: a list built of sixteen ispans that fit,
+    // and a list that held an ispan wider than a word in the sixteenth's stead
     // and was cut back to the same sixteen, hold one leaf of places each —
     // equal leaves, so one entry of the table, one root id, and the bytes
     // the first list writes alone.
-    let runs: Vec<Run> = (0..16).map(each).collect();
-    let as_places = of(runs.clone());
-    let mut through_a_wide_run = runs.clone();
-    let wide = Run::new(runs[15].i_start.clone(), Nat::from(1u8) << 70usize).expect("a run");
-    through_a_wide_run[15] = wide;
-    let held_wide = of(through_a_wide_run);
-    assert_eq!(held_wide.held_whole(), 16, "the premise: the leaf held whole while its last run was wide");
-    // The first fifteen runs hold thirty positions; the wide run is cut
+    let ispans: Vec<Ispan> = (0..16).map(each).collect();
+    let as_places = of(ispans.clone());
+    let mut through_a_wide_ispan = ispans.clone();
+    let wide = Ispan::new(ispans[15].i_start.clone(), Nat::from(1u8) << 70usize).expect("an ispan");
+    through_a_wide_ispan[15] = wide;
+    let held_wide = of(through_a_wide_ispan);
+    assert_eq!(held_wide.held_whole(), 16, "the premise: the leaf held whole while its last ispan was wide");
+    // The first fifteen ispans hold thirty positions; the wide ispan is cut
     // back to the two the sixteenth holds.
     let cut_back = held_wide.remove_range(&origins(), &n(33), &((Nat::from(1u8) << 70usize) - n(2)));
-    assert!(same(&cut_back, &as_places) && !cut_back.shares_root_with(&as_places), "one run sequence, two trees");
-    assert_eq!(cut_back.held_whole(), 0, "cut back to runs that fit, the leaf is places again");
+    assert!(same(&cut_back, &as_places) && !cut_back.shares_root_with(&as_places), "one ispan sequence, two trees");
+    assert_eq!(cut_back.held_whole(), 0, "cut back to ispans that fit, the leaf is places again");
     let (alone, _, nodes_alone) = written(&[&as_places]);
     let (both, roots, nodes_both) = written(&[&as_places, &cut_back]);
     assert_eq!((nodes_both, roots[0]), (nodes_alone, roots[1]), "the second list adds no entry and is the first's root");

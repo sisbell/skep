@@ -311,7 +311,7 @@ where
     ///    to see" — at [`Op::ReadLink`], [`Op::FollowLink`], [`Op::Project`]
     ///    and [`Op::DiscoverableFrom`], the four reads the rule covers.
     /// 4. a withheld item inside a payload, at its own position — RETRIEVEV's
-    ///    delivery, whose runs are masked by origin ([`Op::RetrieveV`]).
+    ///    delivery, whose ispans are masked by origin ([`Op::RetrieveV`]).
     ///
     /// What a client may rely on, stated to the width it holds: no read is
     /// ever refused for want of a bound session — that is the gate/mask
@@ -428,7 +428,7 @@ where
         } else {
             // Reads tolerate an unbound session (§2): the principal is
             // resolved for the read predicate — the doc-argument consult, the
-            // per-run withheld arm, the result-set filter — and for the
+            // per-ispan withheld arm, the result-set filter — and for the
             // any-principal read's guest test, never to gate the read. `None`
             // (unbound/guest) builds the guest predicate.
             self.dispatch_read(op, self.sessions.principal_of(session))

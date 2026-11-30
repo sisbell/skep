@@ -331,7 +331,7 @@ impl Name {
     /// garbled answer, the board's handler panicking), a reissue-class answer
     /// at its count, a `durability` hold, the board's refusal of it as typed
     /// against an older state, shifted or not — and the read found no
-    /// landing, so the shell stopped resending it: the line is a refused run
+    /// landing, so the shell stopped resending it: the line is a refused burst
     /// under this token, its `sent` kept, until `resolve` sends it again or
     /// drops it (§3c.4), a drop of a `sent` line reading for its landing
     /// first ([`Name::LANDING_UNREAD`]; skep #866). Its detail names `last`,

@@ -38,10 +38,10 @@
 //! in itself, whose marker names no side (skep #1050); the
 //! landing, the undo, the withdrawal and a compose into the draft refused
 //! `held_lines` over the draft's held lines, a burst held behind them, and
-//! the undo going out once the run is dropped; the rows refused `stopped`
+//! the undo going out once the ispan is dropped; the rows refused `stopped`
 //! and `poisoned` under those holds with nothing dialed; the
 //! re-open landing nothing, reading the side as compose read it and each
-//! gap at the choice the draft holds — every run removed, one side's, or
+//! gap at the choice the draft holds — every ispan removed, one side's, or
 //! the sides' reordered — and the landing recording that choice whether or
 //! not the draft was composed again since, an edit that is none of a gap's
 //! choices settling nothing, and the re-open's reading standing no choice,
@@ -62,7 +62,7 @@
 //! edited, the words of a selection the page passed, the draft as it
 //! stands under a panel opened before the compose, and a choice a
 //! re-statement carried, read again at the next call — nothing sent, the
-//! landing's reading of a choice off an image checked by its runs, their
+//! landing's reading of a choice off an image checked by its ispans, their
 //! order and a gap with spots' spot, a choice the draft holds recorded as
 //! named and verifying `Equal` (skep #1147), a word two sides placed
 //! alike read once, under the first side listed, and each side alone read
@@ -135,7 +135,7 @@
 //! page passed held and re-stated, a moved base among what it states, a panel
 //! opened after the compose keeping its selection, a re-open and a second
 //! compose read under the marker the draft carries, links the merge brought
-//! onto a switched-on row re-stated with no run index beside them, and the
+//! onto a switched-on row re-stated with no ispan index beside them, and the
 //! window the merge brought asked, no earlier answer carried onto it; and a
 //! landing over a panel of the draft that mints an edition or publishes
 //! into another document, standing or held, refused `other_panel`
@@ -205,13 +205,13 @@ fn assert_report_declared(report: &Value) {
     for side in report["sides"].as_array().unwrap() {
         crate::shapes::assert_declared("MergeSide", side);
     }
-    for run in report["runs"].as_array().unwrap() {
-        crate::shapes::assert_declared("MergeRun", run);
+    for ispan in report["ispans"].as_array().unwrap() {
+        crate::shapes::assert_declared("MergeIspan", ispan);
     }
     for gap in report["gaps"].as_array().unwrap() {
         crate::shapes::assert_declared("MergeGap", gap);
-        for run in gap["runs"].as_array().unwrap() {
-            crate::shapes::assert_declared("GapRun", run);
+        for ispan in gap["ispans"].as_array().unwrap() {
+            crate::shapes::assert_declared("GapIspan", ispan);
         }
         for spot in gap["spots"].as_array().into_iter().flatten() {
             crate::shapes::assert_declared("GapSpot", spot);
@@ -222,11 +222,11 @@ fn assert_report_declared(report: &Value) {
     }
     for place in report["deduped"].as_array().unwrap() {
         crate::shapes::assert_declared("MergeDedup", place);
-        for run in place["dropped"].as_array().unwrap() {
-            crate::shapes::assert_declared("GapRun", run);
+        for ispan in place["dropped"].as_array().unwrap() {
+            crate::shapes::assert_declared("GapIspan", ispan);
         }
     }
-    crate::shapes::assert_declared("RunCounts", &report["counts"]);
+    crate::shapes::assert_declared("IspanCounts", &report["counts"]);
 }
 
 /// The `set_arrangement` rows under `doc` since `since`, each as
@@ -263,13 +263,13 @@ fn composed_over(g: &Ground, f: &Family, side: Side) -> Merged {
 /// holds, the head's pair as its base and the merge of `side` marked beside
 /// it. Answers the write's position.
 fn mark(g: &Ground, token: &Token, draft: &str, merged: &Merged, side: &str) -> u64 {
-    let runs: Vec<Value> = merged.composed.runs.iter().map(|p| frames::shot_run(&p.run.origin.to_string(), &p.run.address_at(0).unwrap().to_string(), p.run.width)).collect();
+    let ispans: Vec<Value> = merged.composed.ispans.iter().map(|p| frames::shot_ispan(&p.ispan.origin.to_string(), &p.ispan.address_at(0).unwrap().to_string(), p.ispan.width)).collect();
     let head = merged.inputs.head.to_string();
     let pair = (head.as_str(), merged.head_extent);
     let entry = g.shell.sessions.get(&g.session).unwrap();
     let Answer::Document(meta) = entry.board.op(Some(token), &frames::doc_metadata(draft)).unwrap() else { panic!("closed") };
     let held: u64 = meta["own_count"].as_str().and_then(|count| count.parse().ok()).unwrap_or_else(|| panic!("the draft's count: {meta}"));
-    written(g, token, &frames::set_arrangement(draft, &[frames::placed(1, held, &runs)], g.position(), Some(pair), Some(pair), Some((&[side], None)), None))["at"].as_u64().unwrap()
+    written(g, token, &frames::set_arrangement(draft, &[frames::placed(1, held, &ispans)], g.position(), Some(pair), Some(pair), Some((&[side], None)), None))["at"].as_u64().unwrap()
 }
 
 /// Writes `other`'s record of [`KIND`], answering its link's address.
@@ -485,7 +485,7 @@ fn already_published_crosses_as_typed_data_naming_the_draft_and_the_member() {
     shell.shutdown();
 }
 
-/// Checks that a write's run windowing a document the person may not read
+/// Checks that a write's ispan windowing a document the person may not read
 /// crosses as typed data naming the document and its words' stretches.
 ///
 /// The library's `WindowWithheld` is `merge_refused` with the arm
@@ -728,12 +728,12 @@ fn the_head_read_is_refused_past_its_doubling_and_hands_the_composition_the_newe
     }
 }
 
-/// A MERGED LIST PAST 4,096 RUNS is composed under the cap and landed in its
-/// draft, against the daemon. E.1 holds 3,900 runs — windows onto another
+/// A MERGED LIST PAST 4,096 ISPANS is composed under the cap and landed in its
+/// draft, against the daemon. E.1 holds 3,900 ispans — windows onto another
 /// published document's words at every second address, set into a staged
 /// draft by one write and published. Its head E.2 adds 150 windows at the
 /// end and its daughter E.1.1 150 in the middle, so each side is inside one
-/// wire list and the merge of the two is 4,200 runs, past it.
+/// wire list and the merge of the two is 4,200 ispans, past it.
 /// `merge.compose` composes them and lands the merged list in a fresh draft
 /// in ONE write: `over_cap` false, the `cap` the board's own number for
 /// what one write places, the draft holding all 4,200 positions (a shell
@@ -741,7 +741,7 @@ fn the_head_read_is_refused_past_its_doubling_and_hands_the_composition_the_newe
 /// `over_cap` with nothing landed, as it did while a shot named its whole
 /// arrangement).
 #[test]
-fn a_merged_list_past_4_096_runs_composes_under_the_cap_and_lands_in_its_draft() {
+fn a_merged_list_past_4_096_ispans_composes_under_the_cap_and_lands_in_its_draft() {
     let dir = TempDir::new().unwrap();
     let sd = spawn(&dir.path().join("board"), true);
     let g = ground(&dir, &sd);
@@ -753,9 +753,9 @@ fn a_merged_list_past_4_096_runs_composes_under_the_cap_and_lands_in_its_draft()
     let confirm = || g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
     // `count` windows onto X from its `first` word, every second address:
     // none I-adjacent to the next.
-    let windows = |first: u64, count: u64| -> Vec<Value> { (0..count).map(|k| frames::shot_run(&x, &format!("{x}.0.1.{}", first + 2 * k), 1)).collect() };
-    let place = |draft: &str, at: u64, runs: &[Value]| {
-        let set = g.op(frames::set_arrangement(draft, &[frames::placed(at, 0, runs)], g.position(), None, None, None, None));
+    let windows = |first: u64, count: u64| -> Vec<Value> { (0..count).map(|k| frames::shot_ispan(&x, &format!("{x}.0.1.{}", first + 2 * k), 1)).collect() };
+    let place = |draft: &str, at: u64, ispans: &[Value]| {
+        let set = g.op(frames::set_arrangement(draft, &[frames::placed(at, 0, ispans)], g.position(), None, None, None, None));
         assert_eq!(set["resp"], "ack", "{set}");
     };
     // D: staged from the memberless edition, 3,900 windows — E.1.
@@ -777,43 +777,43 @@ fn a_merged_list_past_4_096_runs_composes_under_the_cap_and_lands_in_its_draft()
     // COMPOSE: each side inside one wire list, the merged list past it.
     let before = g.position();
     let report = g.call("merge.compose", json!({"session": g.session, "doc": edition, "alternative": e11})).unwrap_or_else(|r| panic!("{r}"));
-    assert_eq!(report["counts"], json!({"a": 4_050, "b": 4_050, "m": 4_200}), "each side under 4,096 runs, the merged list over");
+    assert_eq!(report["counts"], json!({"a": 4_050, "b": 4_050, "m": 4_200}), "each side under 4,096 ispans, the merged list over");
     assert_eq!((report["outcome"].as_str(), report["over_cap"].as_bool(), report["cap"].as_u64(), report["fresh"].as_bool()), (Some("landed"), Some(false), Some(65_536), Some(true)), "{}", report["counts"]);
     let fresh = report["into"].as_str().expect("the fresh draft").to_string();
     assert_eq!(g.op(frames::span_set(&fresh))["set"][0]["width"].as_str(), Some("0.4200"), "the draft holds the merged list");
     assert_eq!(arrangement_rows(&g, &fresh, before).len(), 1, "landed by one write");
 }
 
-/// A MERGE PAST 4,096 RUNS LANDS THROUGH THE SHELL, against the daemon. The
-/// family of the cell above, at two sizes: a merged list of 4,200 runs,
+/// A MERGE PAST 4,096 ISPANS LANDS THROUGH THE SHELL, against the daemon. The
+/// family of the cell above, at two sizes: a merged list of 4,200 ispans,
 /// each side inside 4,096, and one of 5,100, each side past it. Every
 /// version is published through `publication.open` and
-/// `publication.confirm`, the larger family's from drafts past the run
+/// `publication.confirm`, the larger family's from drafts past the ispan
 /// budget of one region read. `merge.compose` lands the merged list in a
 /// fresh draft, and `merge.land` then publishes that draft: the panel's
 /// region reads are made in the parts the draft's image cuts them into, so
 /// the landing is acknowledged — the next trunk member, holding the merged
-/// list run for run, the daughter superseded by its claim, and the merge
+/// list ispan for ispan, the daughter superseded by its claim, and the merge
 /// record written — where one read of the draft's whole region is the
 /// board's `image_too_large`.
 #[test]
-fn a_merge_past_4_096_runs_composed_through_the_shell_lands_its_member() {
+fn a_merge_past_4_096_ispans_composed_through_the_shell_lands_its_member() {
     let dir = TempDir::new().unwrap();
     let sd = spawn(&dir.path().join("board"), true);
     let g = ground(&dir, &sd);
     let x = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
     g.op(json!({"op": "insert", "doc": x, "at": {"subspace": "1", "ordinal": "1"}, "values": ["x".repeat(24_000)], "deposit": skep_client::board::T_ENROLL, "as_of": g.position()}));
-    let windows = |first: u64, count: u64| -> Vec<Value> { (0..count).map(|k| frames::shot_run(&x, &format!("{x}.0.1.{}", first + 2 * k), 1)).collect() };
-    let place = |draft: &str, at: u64, runs: &[Value]| {
-        let set = g.op(frames::set_arrangement(draft, &[frames::placed(at, 0, runs)], g.position(), None, None, None, None));
+    let windows = |first: u64, count: u64| -> Vec<Value> { (0..count).map(|k| frames::shot_ispan(&x, &format!("{x}.0.1.{}", first + 2 * k), 1)).collect() };
+    let place = |draft: &str, at: u64, ispans: &[Value]| {
+        let set = g.op(frames::set_arrangement(draft, &[frames::placed(at, 0, ispans)], g.position(), None, None, None, None));
         assert_eq!(set["resp"], "ack", "{set}");
     };
     let dials = || g.shell.log().entries().iter().filter(|e| e["kind"] == "dial" && (e["path"] == "/op" || e["path"] == "/op-at")).count();
     for (base, added) in [(3_900u64, 150u64), (4_800, 150)] {
         let merged = base + 2 * added;
         let edition = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
-        let open = |draft: &str| g.call("publication.open", json!({"session": g.session, "draft": draft, "doc": edition, "readable_drafts": [draft], "published": [edition, x]})).unwrap_or_else(|r| panic!("{merged} runs: {r}"));
-        let confirm = || g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{merged} runs: {r}"));
+        let open = |draft: &str| g.call("publication.open", json!({"session": g.session, "draft": draft, "doc": edition, "readable_drafts": [draft], "published": [edition, x]})).unwrap_or_else(|r| panic!("{merged} ispans: {r}"));
+        let confirm = || g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{merged} ispans: {r}"));
         // E.1: `base` windows. E.2: `added` more at its end. E.1.1: as many
         // in its middle.
         let d = g.addr(frames::stage(&edition, None));
@@ -829,31 +829,31 @@ fn a_merge_past_4_096_runs_composed_through_the_shell_lands_its_member() {
         assert_eq!(confirm()["member"].as_str(), Some(e2.as_str()));
         open(&s);
         let e11 = format!("{e1}.1");
-        assert_eq!(confirm()["member"].as_str(), Some(e11.as_str()), "{merged} runs: the daughter under E.1");
-        let report = g.call("merge.compose", json!({"session": g.session, "doc": edition, "alternative": e11})).unwrap_or_else(|r| panic!("{merged} runs: {r}"));
-        assert_eq!(report["counts"], json!({"a": base + added, "b": base + added, "m": merged}), "{merged} runs: the two sides and the merged list");
-        assert_eq!((report["outcome"].as_str(), report["over_cap"].as_bool()), (Some("landed"), Some(false)), "{merged} runs: {}", report["counts"]);
+        assert_eq!(confirm()["member"].as_str(), Some(e11.as_str()), "{merged} ispans: the daughter under E.1");
+        let report = g.call("merge.compose", json!({"session": g.session, "doc": edition, "alternative": e11})).unwrap_or_else(|r| panic!("{merged} ispans: {r}"));
+        assert_eq!(report["counts"], json!({"a": base + added, "b": base + added, "m": merged}), "{merged} ispans: the two sides and the merged list");
+        assert_eq!((report["outcome"].as_str(), report["over_cap"].as_bool()), (Some("landed"), Some(false)), "{merged} ispans: {}", report["counts"]);
         let fresh = report["into"].as_str().expect("the fresh draft").to_string();
         // The wall the landing stood behind: one region read of the draft.
         let refused = g.call("op", json!({"session": g.session, "frame": frames::find_links_v(&fresh, &[(1, merged)])})).unwrap_err().to_value();
-        assert_eq!((refused["name"].as_str(), refused["op"].as_str()), (Some("image_too_large"), Some("find_links_v")), "{merged} runs: one read of the landing draft's whole region: {refused}");
+        assert_eq!((refused["name"].as_str(), refused["op"].as_str()), (Some("image_too_large"), Some("find_links_v")), "{merged} ispans: one read of the landing draft's whole region: {refused}");
         // THE LANDING.
         let before = dials();
-        let landed = g.call("merge.land", json!({"session": g.session})).unwrap_or_else(|r| panic!("{merged} runs: {r}"));
+        let landed = g.call("merge.land", json!({"session": g.session})).unwrap_or_else(|r| panic!("{merged} ispans: {r}"));
         crate::shapes::assert_declared("MergeLanded", &landed);
         let e3 = format!("{edition}.3");
-        assert_eq!((landed["outcome"].as_str(), landed["member"].as_str(), landed["supersede"].clone()), (Some("landed"), Some(e3.as_str()), json!([e11])), "{merged} runs: {landed}");
-        assert!(landed["record"].is_string() && landed["claims"].as_array().is_some_and(|c| c.len() == 1), "{merged} runs: the record and the claim read back: {landed}");
+        assert_eq!((landed["outcome"].as_str(), landed["member"].as_str(), landed["supersede"].clone()), (Some("landed"), Some(e3.as_str()), json!([e11])), "{merged} ispans: {landed}");
+        assert!(landed["record"].is_string() && landed["claims"].as_array().is_some_and(|c| c.len() == 1), "{merged} ispans: the record and the claim read back: {landed}");
         let landing = dials() - before;
-        assert!(landing <= LAND_DIALS_MOST, "{merged} runs: the landing dialed {landing} board ops, past {LAND_DIALS_MOST}");
-        // The member holds the merged list, run for run.
+        assert!(landing <= LAND_DIALS_MOST, "{merged} ispans: the landing dialed {landing} board ops, past {LAND_DIALS_MOST}");
+        // The member holds the merged list, ispan for ispan.
         let entry = g.shell.sessions.get(&g.session).unwrap();
         let skep_client::board::Answer::Document(image) = skep_client::board::whole_image_read(&entry.board, Some(&entry.token), &frames::image(&e3, 1, merged)).expect("the member's image") else { panic!("closed") };
         let image = skep_client::board::whole_image(&image).expect("an image");
-        assert_eq!((image.runs().len() as u64, image.extent()), (merged, merged), "{merged} runs: the member's run count and its positions");
+        assert_eq!((image.ispans().len() as u64, image.extent()), (merged, merged), "{merged} ispans: the member's ispan count and its positions");
         // And the merge is recorded: the daughter composes nothing more.
-        let again = g.call("merge.compose", json!({"session": g.session, "doc": edition, "alternative": e11})).unwrap_or_else(|r| panic!("{merged} runs: {r}"));
-        assert_eq!((again["outcome"].as_str(), again["member"].as_str(), again["record_link"].as_str()), (Some("merged"), Some(e3.as_str()), landed["record"].as_str()), "{merged} runs: the standing record names the member");
+        let again = g.call("merge.compose", json!({"session": g.session, "doc": edition, "alternative": e11})).unwrap_or_else(|r| panic!("{merged} ispans: {r}"));
+        assert_eq!((again["outcome"].as_str(), again["member"].as_str(), again["record_link"].as_str()), (Some("merged"), Some(e3.as_str()), landed["record"].as_str()), "{merged} ispans: the standing record names the member");
     }
     g.shell.shutdown();
     sd.shutdown();
@@ -862,10 +862,10 @@ fn a_merge_past_4_096_runs_composed_through_the_shell_lands_its_member() {
 /// The most board ops one `merge.land` dials in the cell above.
 ///
 /// The landing's own reads and its one shot come to 67 ops for the merged
-/// list of 4,200 runs and 71 for the one of 5,100, a region read a part
+/// list of 4,200 ispans and 71 for the one of 5,100, a region read a part
 /// among them; the shell's index reads the documents a commit changed on a
 /// thread of its own, a dial or two the count may catch. A landing that
-/// read a frame a run would dial thousands.
+/// read a frame an ispan would dial thousands.
 const LAND_DIALS_MOST: usize = 96;
 
 /// Checks a daughter composed and landed, and taken back, against the
@@ -2050,13 +2050,13 @@ fn a_landing_the_library_cannot_judge_is_re_opened_never_made_a_second_time() {
 /// them, against the daemon (§3c.4, THE HELD-LINES GATE; skep #849).
 ///
 /// L takes the merge of E.2 with E.1.1; a burst on L at a far ordinal is
-/// refused `out_of_bounds` and held, a refused run awaiting the person's
+/// refused `out_of_bounds` and held, a refused ispan awaiting the person's
 /// act, and a second burst on L is held `behind` it — not refused, the
 /// burst writes being ungated: `merge.undo`, `merge.withdraw`, `merge.land`
 /// and `merge.compose` into L are each refused `held_lines` naming L and
 /// the two lines, the board's position unmoved, L's text and marker
 /// standing, the composition standing (the landing answers the gate, never
-/// `no_merge`); the run dropped — the one way such a line clears —
+/// `no_merge`); the burst dropped — the one way such a line clears —
 /// `merge.undo` goes out: L's text E.2's again, its marker gone (the mutants
 /// that let the undo or the withdrawal dial past the held lines, which then
 /// land on the rewritten arrangement as a move the person never made; the
@@ -2076,12 +2076,12 @@ fn the_landing_the_undo_and_the_withdrawal_are_refused_over_the_drafts_held_line
     let landed_at = landed["position"].as_u64().expect("the landing's position");
     let text = g.text(&l, 20);
     assert_eq!(text.len(), 19, "the premise: L holds M");
-    // The refused run, and a burst held behind it.
+    // The refused ispan, and a burst held behind it.
     let refused = g.op(json!({"op": "insert", "doc": l, "at": {"subspace": "1", "ordinal": "900000"}, "values": ["r"], "as_of": g.position()}));
-    assert!(refused["resp"] == "held" && refused["cause"].as_str().is_some_and(|c| c.starts_with("out_of_bounds")), "premise: a refused run stands on L: {refused}");
+    assert!(refused["resp"] == "held" && refused["cause"].as_str().is_some_and(|c| c.starts_with("out_of_bounds")), "premise: a refused ispan stands on L: {refused}");
     let k = refused["held"].as_u64().unwrap();
     let behind = g.op(json!({"op": "insert", "doc": l, "at": {"subspace": "1", "ordinal": "900001"}, "values": ["s"], "as_of": g.position()}));
-    assert_eq!((behind["resp"].as_str(), behind["cause"].as_str()), (Some("held"), Some("behind")), "a burst on L is held behind the run, never refused: {behind}");
+    assert_eq!((behind["resp"].as_str(), behind["cause"].as_str()), (Some("held"), Some("behind")), "a burst on L is held behind the ispan, never refused: {behind}");
     let before = g.position();
     for (call, args) in [
         ("merge.undo", json!({"session": g.session})),
@@ -2095,9 +2095,9 @@ fn the_landing_the_undo_and_the_withdrawal_are_refused_over_the_drafts_held_line
     }
     assert_eq!(g.position(), before, "nothing sent");
     assert_eq!((g.text(&l, 20), g.op(doc_metadata(&l))["merge"]["at"].as_u64()), (text, Some(landed_at)), "L and its marker stand");
-    // The run dropped, the undo goes out.
+    // The ispan dropped, the undo goes out.
     g.call("resolve", json!({"session": g.session, "held": k, "act": "drop"})).unwrap_or_else(|r| panic!("{r}"));
-    assert!(g.call("held", json!({"session": g.session})).unwrap().as_array().unwrap().is_empty(), "the run and the line behind it are dropped");
+    assert!(g.call("held", json!({"session": g.session})).unwrap().as_array().unwrap().is_empty(), "the ispan and the line behind it are dropped");
     let undone = g.call("merge.undo", json!({"session": g.session})).unwrap_or_else(|r| panic!("the lines gone, the undo goes out: {r}"));
     crate::shapes::assert_declared("Undone", &undone);
     assert_eq!(g.text(&l, 20), "the fox jumps", "{undone}");
@@ -2246,7 +2246,7 @@ fn the_re_open_lands_nothing_and_a_checked_resolution_lands_on_the_trunk_with_th
     let reopened = compose();
     assert_report_declared(&reopened);
     assert_eq!((reopened["outcome"].as_str(), reopened["into"].as_str(), reopened["position"].as_u64(), reopened["gaps"][0]["settled"].as_bool()), (Some("reopened"), Some(l.as_str()), Some(position), Some(false)), "{reopened}");
-    assert_eq!(reopened["runs"], landed["runs"], "the side as compose read it");
+    assert_eq!(reopened["ispans"], landed["ispans"], "the side as compose read it");
     assert_eq!(g.position(), before, "nothing landed");
     // The gap's default no longer arranged: both additions deleted whole.
     g.op(json!({"op": "delete", "doc": l, "p": {"subspace": "1", "ordinal": "8"}, "width": "12", "as_of": g.position()}));
@@ -2429,7 +2429,7 @@ fn a_landing_reads_an_edit_off_the_words_it_publishes_with_no_compose_between() 
 /// refused `malformed_args` naming `resolutions`, nothing sent, L1 holding
 /// neither side's words. L2 takes it and loses the first position of the
 /// head's " jumps" alone: the re-open reads the gap unsettled at `[0, 1]`,
-/// an edit inside a run's words settling nothing. L3 takes it and its
+/// an edit inside an ispan's words settling nothing. L3 takes it and its
 /// additions are swapped, the re-open reading `[1, 0]`, then swapped back:
 /// `merge.land` naming no resolution lands E.3 "the fox jumps today", the
 /// gap in `defaults` at `[0, 1]`, and the record keeps it unsettled and
@@ -2458,7 +2458,7 @@ fn the_re_opens_reading_of_an_edit_stands_no_choice_with_the_composition() {
     let refused = g.call("merge.land", json!({"session": g.session, "resolutions": {gap.to_string(): "keep_both"}})).unwrap_err().to_value();
     assert_eq!((refused["name"].as_str(), refused["what"].as_str()), (Some("malformed_args"), Some("resolutions")), "keep_both is the default: {refused}");
     assert_eq!(g.position(), before, "nothing sent");
-    // L2: an edit inside a run's words.
+    // L2: an edit inside an ispan's words.
     let l2 = g.addr(frames::stage(&f.e2, None));
     merged_into(&g, &f, &f.e11, &l2);
     delete(&l2, 1);
@@ -2561,11 +2561,11 @@ fn a_choice_an_edit_of_the_draft_made_is_recorded_as_named() {
 ///
 /// L takes the merge of E.2 with E.1.1 and the page opens its panel over
 /// the whole of L. With the head's " jumps" deleted, L holds the side's
-/// words alone, and `merge.land` taking them is re-stated, the held run
+/// words alone, and `merge.land` taking them is re-stated, the held ispan
 /// cut, nothing sent. " jumps" copied back by its identity, the next call,
 /// naming no choice, is refused `malformed_args` naming `resolutions`,
 /// nothing sent: the choice it carried no longer holds. Both sides' order,
-/// which L holds again, is re-stated once, the held run whole again, and
+/// which L holds again, is re-stated once, the held ispan whole again, and
 /// the call after it lands E.3 "the fox jumps today", the record naming the
 /// gap placed `[0, 1]` by the person and verifying `Equal` (the mutant that
 /// reads only the choices a call names lands E.3 under the side's words
@@ -2584,7 +2584,7 @@ fn a_choice_a_re_statement_carried_is_read_off_the_draft_again() {
     let land = |resolutions: Value| g.call("merge.land", json!({"session": g.session, "resolutions": resolutions})).unwrap_or_else(|r| panic!("{r}"));
     let before = g.position();
     let restated = land(json!({gap.to_string(): {"keep_only": 1}}));
-    assert_eq!((restated["outcome"].as_str(), restated["selection"][0]["placement"]["split"].is_array()), (Some("restated"), true), "the held run, cut: {restated}");
+    assert_eq!((restated["outcome"].as_str(), restated["selection"][0]["placement"]["split"].is_array()), (Some("restated"), true), "the held ispan, cut: {restated}");
     assert_eq!(g.position(), before, "nothing sent");
     // " jumps" back by its identity: the side's words alone no longer held.
     g.op(json!({"op": "copy", "doc": l, "at": {"subspace": "1", "ordinal": "8"}, "specs": [{"source": f.e2, "span": {"start": "1.8", "width": "0.6"}}], "as_of": g.position()}));
@@ -2594,7 +2594,7 @@ fn a_choice_a_re_statement_carried_is_read_off_the_draft_again() {
     assert_eq!((refused["name"].as_str(), refused["what"].as_str()), (Some("malformed_args"), Some("resolutions")), "the carried choice read again: {refused}");
     assert_eq!(g.position(), before, "nothing sent");
     let again = land(json!({gap.to_string(): {"order": [0, 1]}}));
-    assert_eq!(again["outcome"].as_str(), Some("restated"), "the held run whole again: {again}");
+    assert_eq!(again["outcome"].as_str(), Some("restated"), "the held ispan whole again: {again}");
     assert_eq!(g.position(), before, "nothing sent");
     let published = g.call("merge.land", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
     let e3 = format!("{}.3", f.edition);
@@ -2714,7 +2714,7 @@ fn kept_once(g: &Ground) -> Family {
 /// Composed into a fresh draft, the merge of E.2 with E.1.1 lands "the sly
 /// ox jumps": gap 1 the `anchor` gap and gap 2 the `order` gap, both settled
 /// `rule`, gap 2 placed `[0]`, and `deduped` names gap 2 alone, the head's
-/// copy kept and E.1.1's " jumps" dropped, as gap 2's runs name it. The
+/// copy kept and E.1.1's " jumps" dropped, as gap 2's ispans name it. The
 /// re-open names the same. A resolution at either gap — the anchor's
 /// `omit` or `keep_both`, the kept-once gap's `keep_both`, both sides'
 /// order or the side's copy alone — is refused `malformed_args` naming
@@ -2739,7 +2739,7 @@ fn words_both_sides_added_alike_are_kept_once_named_in_both_answers_and_take_no_
     let settled: Vec<Value> = gaps.iter().map(|gp| json!([gp["id"], gp["kind"], gp["settled"], gp["resolved_by"]])).collect();
     assert_eq!(settled, [json!([1, "anchor", true, "rule"]), json!([2, "order", true, "rule"])], "{report}");
     assert_eq!(gaps[1]["placed"], json!([0]), "the head's copy, minted first: {report}");
-    let dropped: Vec<&Value> = gaps[1]["runs"].as_array().unwrap().iter().filter(|r| r["side"] == 1).collect();
+    let dropped: Vec<&Value> = gaps[1]["ispans"].as_array().unwrap().iter().filter(|r| r["side"] == 1).collect();
     assert_eq!(report["deduped"], json!([{"gap": 2, "kept": gaps[1]["placed"], "dropped": dropped}]), "{report}");
     assert_eq!(report["record"]["values"]["applied"], json!([2]), "{report}");
     // The re-open names the same place.
@@ -2995,7 +2995,7 @@ fn a_quote_two_sides_place_apart_is_settled_by_moving_it_and_recorded_with_the_g
 /// same; moved to the side's again, it lands E.3 "the fox!quote", gap 2
 /// alone in `defaults`, the record naming gap 1 placed `[1]` by the person
 /// and verifying `Equal` (the mutants that settle a gap with spots by its
-/// runs' removal, land a move no compose read, or trust the re-open's
+/// ispans' removal, land a move no compose read, or trust the re-open's
 /// placement once the words moved again).
 #[test]
 fn a_quote_moved_since_its_composition_refuses_the_landing_until_composed_again() {
@@ -3057,11 +3057,11 @@ fn a_quote_moved_since_its_composition_refuses_the_landing_until_composed_again(
 
 /// Returns the merged list a composition laid as `cells`.
 ///
-/// Each cell is a run, in order: its origin, its first ordinal, its width.
+/// Each cell is an ispan, in order: its origin, its first ordinal, its width.
 fn laid(cells: &[(&Address, u64, u64)]) -> super::super::merge::MergedList {
-    use skep_client::merge::{PlacedRun, Run};
-    let runs: Vec<PlacedRun> = cells.iter().map(|(origin, i, w)| PlacedRun { run: Run::new((*origin).clone(), *i, *w), side: None }).collect();
-    super::super::merge::MergedList::of(&runs)
+    use skep_client::merge::{PlacedIspan, Ispan};
+    let ispans: Vec<PlacedIspan> = cells.iter().map(|(origin, i, w)| PlacedIspan { ispan: Ispan::new((*origin).clone(), *i, *w), side: None }).collect();
+    super::super::merge::MergedList::of(&ispans)
 }
 
 /// Checks the re-open's read of a `moves` gap with spots off a draft's
@@ -3073,7 +3073,7 @@ fn laid(cells: &[(&Address, u64, u64)]) -> super::super::merge::MergedList {
 /// placement, by the merger the call names; whole at the head's place it is
 /// none, and so it stays with the word after it deleted, an anchor the
 /// draft no longer holds bounding nothing; with `E·7` deleted the side's
-/// place runs open to the end, and the quote there is the side's; with
+/// place ispans open to the end, and the quote there is the side's; with
 /// both deleted both places hold it, and it is none; at a third place, or
 /// not whole, it is none, and a settled gap is not read (the mutants that
 /// need both anchors of a place, or take another holder's place the
@@ -3081,8 +3081,8 @@ fn laid(cells: &[(&Address, u64, u64)]) -> super::super::merge::MergedList {
 /// with both deleted).
 #[test]
 fn a_gap_with_spots_reads_moved_only_where_one_other_holders_place_alone_holds_its_words() {
-    use skep_client::merge::{Choice, Gap, GapId, GapKind, Placement, ResolvedBy, Resolution, Run, SideIx, Spot};
-    use skep_client::publication::Run as Held;
+    use skep_client::merge::{Choice, Gap, GapId, GapKind, Placement, ResolvedBy, Resolution, Ispan, SideIx, Spot};
+    use skep_client::publication::Ispan as Held;
     let a = |s: &str| parse_address(s).unwrap();
     let (e, z) = (a("1.0.1.0.1"), a("1.0.1.0.2"));
     let at = |n: u64| a(&format!("1.0.1.0.1.0.1.{n}"));
@@ -3092,7 +3092,7 @@ fn a_gap_with_spots_reads_moved_only_where_one_other_holders_place_alone_holds_i
         kind: GapKind::Moves,
         after: None,
         before: None,
-        runs: vec![(SideIx(0), Run::new(z.clone(), 1, 5)), (SideIx(1), Run::new(z.clone(), 1, 5))],
+        ispans: vec![(SideIx(0), Ispan::new(z.clone(), 1, 5)), (SideIx(1), Ispan::new(z.clone(), 1, 5))],
         placed: Placement::Order(vec![SideIx(0)]),
         settled: false,
         resolved_by: None,
@@ -3133,15 +3133,15 @@ fn a_gap_with_spots_reads_moved_only_where_one_other_holders_place_alone_holds_i
 fn a_gap_with_spots_whose_default_is_a_cut_reads_at_its_default() {
     use std::collections::BTreeMap;
 
-    use skep_client::merge::{compose_runs, Choice, Composed, GapKind, Options, Placement, Resolution, ResolvedBy, Run, SideIx};
-    use skep_client::publication::Run as Held;
+    use skep_client::merge::{compose_ispans, Choice, Composed, GapKind, Options, Placement, Resolution, ResolvedBy, Ispan, SideIx};
+    use skep_client::publication::Ispan as Held;
     let a = |s: &str| parse_address(s).unwrap();
     let (e, z) = (a("1.0.1.0.1"), a("1.0.1.0.2"));
-    let r = |origin: &Address, i: u64, w: u64| Run::new(origin.clone(), i, w);
-    let unread = |_: SideIx, _: &Run| None;
-    let compose = |n: u64, head: &[Run], side: &[Run], options: &Options| compose_runs(&[r(&e, 1, n)], &e, &[(SideIx(0), head.to_vec()), (SideIx(1), side.to_vec())], None, options, &unread);
-    let image = |c: &Composed| -> Vec<Held> { c.runs.iter().map(|p| Held::new(p.run.origin.clone(), p.run.i_start, p.run.width)).collect() };
-    let runs = |c: &Composed| -> Vec<Run> { c.runs.iter().map(|p| p.run.clone()).collect() };
+    let r = |origin: &Address, i: u64, w: u64| Ispan::new(origin.clone(), i, w);
+    let unread = |_: SideIx, _: &Ispan| None;
+    let compose = |n: u64, head: &[Ispan], side: &[Ispan], options: &Options| compose_ispans(&[r(&e, 1, n)], &e, &[(SideIx(0), head.to_vec()), (SideIx(1), side.to_vec())], None, options, &unread);
+    let image = |c: &Composed| -> Vec<Held> { c.ispans.iter().map(|p| Held::new(p.ispan.origin.clone(), p.ispan.i_start, p.ispan.width)).collect() };
+    let ispans = |c: &Composed| -> Vec<Ispan> { c.ispans.iter().map(|p| p.ispan.clone()).collect() };
     let side_first = |gap| Options { resolutions: vec![Resolution { gap, choice: Choice::Order(vec![SideIx(1)]), by: ResolvedBy::Agent }], ..Options::default() };
     // "p q r": the head's quote at a cut, the side's beside it.
     let head = [r(&e, 1, 1), r(&z, 1, 5), r(&e, 2, 2)];
@@ -3149,9 +3149,9 @@ fn a_gap_with_spots_whose_default_is_a_cut_reads_at_its_default() {
     let c = compose(3, &head, &side, &Options::default());
     let kinds: Vec<(GapKind, bool)> = c.gaps.iter().map(|g| (g.kind, g.settled)).collect();
     assert_eq!(kinds, vec![(GapKind::Moves, false), (GapKind::Cut, false)], "the premise: {:?}", c.gaps);
-    assert_eq!(runs(&c), side.to_vec(), "the premise: M lays the quote after `p`");
-    assert_eq!(runs(&compose(3, &head, &side, &side_first(c.gaps[0].id))), runs(&c), "the premise: the side's placement lays the same M");
-    let m = super::super::merge::MergedList::of(&c.runs);
+    assert_eq!(ispans(&c), side.to_vec(), "the premise: M lays the quote after `p`");
+    assert_eq!(ispans(&compose(3, &head, &side, &side_first(c.gaps[0].id))), ispans(&c), "the premise: the side's placement lays the same M");
+    let m = super::super::merge::MergedList::of(&c.ispans);
     let draft = image(&c);
     assert_eq!(super::super::merge::holders_moved(&c.gaps, &draft, &m, &ResolvedBy::Agent), vec![], "no holder moved");
     assert!(super::super::merge::draft_holds(&c.gaps[0], &Placement::Order(vec![SideIx(0)]), &draft, &m), "the head's placement held");
@@ -3161,11 +3161,11 @@ fn a_gap_with_spots_whose_default_is_a_cut_reads_at_its_default() {
     let head = [r(&e, 1, 1), r(&z, 1, 5), r(&e, 2, 4)];
     let side = [r(&e, 2, 1), r(&e, 1, 1), r(&e, 3, 2), r(&z, 1, 5), r(&e, 5, 1)];
     let c = compose(5, &head, &side, &Options::default());
-    assert_eq!(runs(&c), vec![r(&e, 2, 1), r(&e, 1, 1), r(&z, 1, 5), r(&e, 3, 3)], "the premise: M lays the quote after `p`");
-    let m = super::super::merge::MergedList::of(&c.runs);
+    assert_eq!(ispans(&c), vec![r(&e, 2, 1), r(&e, 1, 1), r(&z, 1, 5), r(&e, 3, 3)], "the premise: M lays the quote after `p`");
+    let m = super::super::merge::MergedList::of(&c.ispans);
     assert_eq!(super::super::merge::holders_moved(&c.gaps, &image(&c), &m, &ResolvedBy::Agent), vec![], "M at the default");
     let moved = compose(5, &head, &side, &side_first(c.gaps[0].id));
-    assert_eq!(runs(&moved), side.to_vec(), "the premise: the side's placement lays the quote after `s`");
+    assert_eq!(ispans(&moved), side.to_vec(), "the premise: the side's placement lays the quote after `s`");
     assert_eq!(
         super::super::merge::holders_moved(&c.gaps, &image(&moved), &m, &ResolvedBy::Agent),
         vec![Resolution { gap: c.gaps[0].id, choice: Choice::Order(vec![SideIx(1)]), by: ResolvedBy::Agent }],
@@ -3199,8 +3199,8 @@ fn the_re_open_reads_a_draft_as_its_composition_lays_it() {
     use std::collections::{BTreeMap, BTreeSet};
 
     use super::super::merge::{draft_holds, edit_choice, holders_moved, spots_edited, MergedList};
-    use skep_client::merge::{compose_runs, Choice, Composed, GapKind, Options, Placement, Resolution, ResolvedBy, Run, SideIx};
-    use skep_client::publication::Run as Held;
+    use skep_client::merge::{compose_ispans, Choice, Composed, GapKind, Options, Placement, Resolution, ResolvedBy, Ispan, SideIx};
+    use skep_client::publication::Ispan as Held;
 
     /// splitmix64.
     struct Rng(u64);
@@ -3215,23 +3215,23 @@ fn the_re_open_reads_a_draft_as_its_composition_lays_it() {
     }
     let a = |s: &str| parse_address(s).unwrap();
     let (e, z) = (a("1.0.1.0.1"), a("1.0.1.0.2"));
-    let unread = |_: SideIx, _: &Run| None;
-    let image = |c: &Composed| -> Vec<Held> { c.runs.iter().map(|p| Held::new(p.run.origin.clone(), p.run.i_start, p.run.width)).collect() };
-    let runs = |c: &Composed| -> Vec<Run> { c.runs.iter().map(|p| p.run.clone()).collect() };
+    let unread = |_: SideIx, _: &Ispan| None;
+    let image = |c: &Composed| -> Vec<Held> { c.ispans.iter().map(|p| Held::new(p.ispan.origin.clone(), p.ispan.i_start, p.ispan.width)).collect() };
+    let ispans = |c: &Composed| -> Vec<Ispan> { c.ispans.iter().map(|p| p.ispan.clone()).collect() };
     // A side's list: the base in its order less its removals, each insert
     // after the position it follows.
-    let list = |order: &[u64], removed: &BTreeSet<u64>, inserts: &[(u64, Run)]| -> Vec<Run> {
-        let mut out: Vec<Run> = Vec::new();
-        let mut push = |run: Run| match out.last_mut() {
-            Some(last) if last.origin == run.origin && last.reach() == run.i_start => last.width += run.width,
-            _ => out.push(run),
+    let list = |order: &[u64], removed: &BTreeSet<u64>, inserts: &[(u64, Ispan)]| -> Vec<Ispan> {
+        let mut out: Vec<Ispan> = Vec::new();
+        let mut push = |ispan: Ispan| match out.last_mut() {
+            Some(last) if last.origin == ispan.origin && last.reach() == ispan.i_start => last.width += ispan.width,
+            _ => out.push(ispan),
         };
         for p in std::iter::once(0).chain(order.iter().copied()) {
             if p >= 1 && !removed.contains(&p) {
-                push(Run::new(e.clone(), p, 1));
+                push(Ispan::new(e.clone(), p, 1));
             }
-            for (_, run) in inserts.iter().filter(|(after, _)| *after == p) {
-                push(run.clone());
+            for (_, ispan) in inserts.iter().filter(|(after, _)| *after == p) {
+                push(ispan.clone());
             }
         }
         out
@@ -3246,14 +3246,14 @@ fn the_re_open_reads_a_draft_as_its_composition_lays_it() {
     for case in 0..3000 {
         let n = 3 + rng.below(5);
         let mut removed = [BTreeSet::new(), BTreeSet::new()];
-        let mut inserts: [Vec<(u64, Run)>; 2] = [Vec::new(), Vec::new()];
+        let mut inserts: [Vec<(u64, Ispan)>; 2] = [Vec::new(), Vec::new()];
         for (k, fresh) in [100, 200].into_iter().enumerate() {
             if rng.below(2) == 0 {
                 let from = 1 + rng.below(n);
                 removed[k].extend(from..(from + 1 + rng.below(2)).min(n + 1));
             }
             for j in 0..rng.below(3) {
-                inserts[k].push((rng.below(n + 1), Run::new(e.clone(), fresh + 10 * j, 1 + rng.below(2))));
+                inserts[k].push((rng.below(n + 1), Ispan::new(e.clone(), fresh + 10 * j, 1 + rng.below(2))));
             }
         }
         let mut order: Vec<u64> = (1..=n).collect();
@@ -3267,16 +3267,16 @@ fn the_re_open_reads_a_draft_as_its_composition_lays_it() {
         if rng.below(2) == 0 {
             let (width, after) = (1 + rng.below(3), rng.below(n + 1));
             let other = if rng.below(2) == 0 { after } else { rng.below(n + 1) };
-            inserts[0].push((after, Run::new(z.clone(), 1, width)));
-            inserts[1].push((other, Run::new(z.clone(), 1, width)));
+            inserts[0].push((after, Ispan::new(z.clone(), 1, width)));
+            inserts[1].push((other, Ispan::new(z.clone(), 1, width)));
         }
         let base_order: Vec<u64> = (1..=n).collect();
         let sides = [(SideIx(0), list(&base_order, &removed[0], &inserts[0])), (SideIx(1), list(&order, &removed[1], &inserts[1]))];
         let say = format!("case {case}: n {n}; head {:?}; side {:?}", sides[0].1, sides[1].1);
-        let compose = |resolutions: Vec<Resolution>| compose_runs(&[Run::new(e.clone(), 1, n)], &e, &sides, None, &Options { resolutions, ..Options::default() }, &unread);
+        let compose = |resolutions: Vec<Resolution>| compose_ispans(&[Ispan::new(e.clone(), 1, n)], &e, &sides, None, &Options { resolutions, ..Options::default() }, &unread);
         let one = |gap, choice| compose(vec![Resolution { gap, choice, by: ResolvedBy::Agent }]);
         let c = compose(vec![]);
-        let m = MergedList::of(&c.runs);
+        let m = MergedList::of(&c.ispans);
         let at_defaults = image(&c);
         // At the defaults.
         assert_eq!(holders_moved(&c.gaps, &at_defaults, &m, &ResolvedBy::Agent), vec![], "{say}: a holder read as moved; gaps {:?}", c.gaps);
@@ -3293,7 +3293,7 @@ fn the_re_open_reads_a_draft_as_its_composition_lays_it() {
         // Each single choice at a gap that is no `moves` gap.
         for g in &open {
             let mut sides_at: Vec<SideIx> = Vec::new();
-            for (side, _) in &g.runs {
+            for (side, _) in &g.ispans {
                 if !sides_at.contains(side) {
                     sides_at.push(*side);
                 }
@@ -3309,12 +3309,12 @@ fn the_re_open_reads_a_draft_as_its_composition_lays_it() {
                 let draft = image(&chosen);
                 let read = edit_choice(g, &draft);
                 choices += 1;
-                if runs(&chosen) == runs(&c) {
+                if ispans(&chosen) == ispans(&c) {
                     assert_eq!(read, None, "{say}: {choice:?} at gap {:?} lays M, and reads {read:?}", g.id);
                     continue;
                 }
-                let Some(read) = read else { panic!("{say}: {choice:?} at gap {:?} reads no choice; M′ {:?}", g.id, runs(&chosen)) };
-                assert_eq!(runs(&one(g.id, choice_of(&read))), runs(&chosen), "{say}: {choice:?} at gap {:?} read as {read:?}", g.id);
+                let Some(read) = read else { panic!("{say}: {choice:?} at gap {:?} reads no choice; M′ {:?}", g.id, ispans(&chosen)) };
+                assert_eq!(ispans(&one(g.id, choice_of(&read))), ispans(&chosen), "{say}: {choice:?} at gap {:?} read as {read:?}", g.id);
                 read_back += 1;
                 for other in open.iter().filter(|o| o.id != g.id) {
                     assert_eq!(edit_choice(other, &draft), None, "{say}: {choice:?} at gap {:?} read at gap {:?}", g.id, other.id);
@@ -3327,10 +3327,10 @@ fn the_re_open_reads_a_draft_as_its_composition_lays_it() {
                 let chosen = one(g.id, Choice::Order(vec![spot.side]));
                 let named = holders_moved(&c.gaps, &image(&chosen), &m, &ResolvedBy::Agent);
                 holders += 1;
-                if runs(&chosen) == runs(&c) {
+                if ispans(&chosen) == ispans(&c) {
                     assert_eq!(named, vec![], "{say}: holder {:?} at gap {:?} lays M, and reads moved", spot.side, g.id);
                 } else if !named.is_empty() {
-                    assert_eq!(runs(&compose(named.clone())), runs(&chosen), "{say}: holder {:?} at gap {:?} read as {named:?}", spot.side, g.id);
+                    assert_eq!(ispans(&compose(named.clone())), ispans(&chosen), "{say}: holder {:?} at gap {:?} read as {named:?}", spot.side, g.id);
                 }
             }
         }
@@ -3349,16 +3349,16 @@ fn the_re_open_reads_a_draft_as_its_composition_lays_it() {
 /// that drops the member from either answer fails it).
 #[test]
 fn a_line_gap_a_removal_meets_crosses_naming_it_and_its_default_too() {
-    use skep_client::merge::{compose_runs, Item, Options, Run, SideIx};
+    use skep_client::merge::{compose_ispans, Item, Options, Ispan, SideIx};
     let e = parse_address("1.0.1.0.1").unwrap();
     let at = |n: u64| format!("1.0.1.0.1.0.1.{n}");
     let bytes = b"ab\ncd\nx";
-    let values = |_: SideIx, run: &Run| -> Option<Vec<Item>> {
-        (run.i_start..run.reach()).map(|p| bytes.get(p as usize - 1).map(|b| vec![*b])).collect()
+    let values = |_: SideIx, ispan: &Ispan| -> Option<Vec<Item>> {
+        (ispan.i_start..ispan.reach()).map(|p| bytes.get(p as usize - 1).map(|b| vec![*b])).collect()
     };
-    let head = vec![Run::new(e.clone(), 1, 1), Run::new(e.clone(), 3, 4)];
-    let side = vec![Run::new(e.clone(), 1, 3), Run::new(e.clone(), 7, 1), Run::new(e.clone(), 4, 3)];
-    let composed = compose_runs(&[Run::new(e.clone(), 1, 6)], &e, &[(SideIx(0), head), (SideIx(1), side)], None, &Options::default(), &values);
+    let head = vec![Ispan::new(e.clone(), 1, 1), Ispan::new(e.clone(), 3, 4)];
+    let side = vec![Ispan::new(e.clone(), 1, 3), Ispan::new(e.clone(), 7, 1), Ispan::new(e.clone(), 4, 3)];
+    let composed = compose_ispans(&[Ispan::new(e.clone(), 1, 6)], &e, &[(SideIx(0), head), (SideIx(1), side)], None, &Options::default(), &values);
     let [reported] = composed.gaps.iter().map(super::super::merge::gap_json).collect::<Vec<Value>>().try_into().expect("one gap");
     crate::shapes::assert_declared("MergeGap", &reported);
     let removed = json!([{"side": 0, "after": at(1), "before": at(3)}]);
@@ -3374,9 +3374,9 @@ fn a_line_gap_a_removal_meets_crosses_naming_it_and_its_default_too() {
 /// Checks the landing's reading of a choice off a draft's image, with no
 /// daemon behind it (skep #1147).
 ///
-/// At an `order` gap of the head's run `a` and the side's `b`: both sides'
+/// At an `order` gap of the head's ispan `a` and the side's `b`: both sides'
 /// order holds over `[a, b]` and the other order over `[b, a]`, a side
-/// alone where only its run stands, the omission where neither does; a run
+/// alone where only its ispan stands, the omission where neither does; an ispan
 /// stands by any of its words, its first position alone or its middle with
 /// both ends cut; a placement after the gap's own anchor holds where both
 /// stand in the gap's order. At a spine's `moves` gap nothing holds, over
@@ -3384,13 +3384,13 @@ fn a_line_gap_a_removal_meets_crosses_naming_it_and_its_default_too() {
 /// before `E·5`, the side's after `E·8` — the quote `c` after `E·8` is the
 /// side's placement and not the head's, after `E·4` the head's and not the
 /// side's, and the omission holds at neither, nor with `c` gone (the
-/// mutants that read no order, let a side left out stand, judge a run by
+/// mutants that read no order, let a side left out stand, judge an ispan by
 /// its ends, accept an omission over words still there, take a choice at a
 /// spine's gap, or judge a spot by the words' presence alone).
 #[test]
-fn a_choice_is_read_off_the_draft_by_its_runs_their_order_and_their_spot() {
-    use skep_client::merge::{Gap, GapId, GapKind, Placement, Run, SideIx, Spot};
-    use skep_client::publication::Run as Held;
+fn a_choice_is_read_off_the_draft_by_its_ispans_their_order_and_their_spot() {
+    use skep_client::merge::{Gap, GapId, GapKind, Placement, Ispan, SideIx, Spot};
+    use skep_client::publication::Ispan as Held;
     let a = |s: &str| parse_address(s).unwrap();
     let (e, d, s, z) = (a("1.0.1.0.1"), a("1.0.1.0.2"), a("1.0.1.0.3"), a("1.0.1.0.4"));
     let at = |n: u64| a(&format!("1.0.1.0.1.0.1.{n}"));
@@ -3408,7 +3408,7 @@ fn a_choice_is_read_off_the_draft_by_its_runs_their_order_and_their_spot() {
         kind: GapKind::Order,
         after: Some(at(7)),
         before: None,
-        runs: vec![(SideIx(0), Run::new(d.clone(), 1, 5)), (SideIx(1), Run::new(s.clone(), 1, 4))],
+        ispans: vec![(SideIx(0), Ispan::new(d.clone(), 1, 5)), (SideIx(1), Ispan::new(s.clone(), 1, 4))],
         placed: order(&[0, 1]),
         settled: false,
         resolved_by: None,
@@ -3439,7 +3439,7 @@ fn a_choice_is_read_off_the_draft_by_its_runs_their_order_and_their_spot() {
         kind: GapKind::Moves,
         after: None,
         before: None,
-        runs: vec![(SideIx(0), Run::new(e.clone(), 1, 2)), (SideIx(1), Run::new(e.clone(), 1, 2))],
+        ispans: vec![(SideIx(0), Ispan::new(e.clone(), 1, 2)), (SideIx(1), Ispan::new(e.clone(), 1, 2))],
         placed: order(&[0]),
         settled: false,
         resolved_by: None,
@@ -3458,7 +3458,7 @@ fn a_choice_is_read_off_the_draft_by_its_runs_their_order_and_their_spot() {
         kind: GapKind::Moves,
         after: None,
         before: None,
-        runs: vec![(SideIx(0), Run::new(z.clone(), 1, 5)), (SideIx(1), Run::new(z.clone(), 1, 5))],
+        ispans: vec![(SideIx(0), Ispan::new(z.clone(), 1, 5)), (SideIx(1), Ispan::new(z.clone(), 1, 5))],
         placed: order(&[0]),
         settled: false,
         resolved_by: None,
@@ -3479,23 +3479,23 @@ fn a_choice_is_read_off_the_draft_by_its_runs_their_order_and_their_spot() {
 /// Checks the reading of an edit's choice off a draft's image, with no
 /// daemon behind it (skep #1148).
 ///
-/// At an `order` gap of the head's run `a` and the side's `b`, placed
+/// At an `order` gap of the head's ispan `a` and the side's `b`, placed
 /// `[0, 1]`: over `[a, b]`, or `a`'s first position alone before `b`, the
 /// default holds and no choice is read; with neither standing the
 /// omission, over `[b, a]` the other order, and either alone that side.
-/// With the head's words in two runs, `a1` and `a2`, an edit that reorders
+/// With the head's words in two ispans, `a1` and `a2`, an edit that reorders
 /// them, sets `b` between them or leaves one gone and the other standing
 /// is none of the gap's choices. At a `corner` gap of one side placed
-/// `after`, its runs reordered or part gone is no choice and every run gone
+/// `after`, its ispans reordered or part gone is no choice and every ispan gone
 /// the omission; at a spine's `moves` gap and one with spots no choice is
 /// read over any image (the mutants that rank the sides by the gap's order
-/// and not the draft's, keep a side with no run standing, read a side's own
+/// and not the draft's, keep a side with no ispan standing, read a side's own
 /// reorder or an interleaving as an order of sides, turn `after` into an
 /// order, or read a choice at a `moves` gap).
 #[test]
 fn an_edits_choice_is_read_off_the_draft_only_where_it_holds_one_of_the_gaps() {
-    use skep_client::merge::{Gap, GapId, GapKind, Placement, Run, SideIx, Spot};
-    use skep_client::publication::Run as Held;
+    use skep_client::merge::{Gap, GapId, GapKind, Placement, Ispan, SideIx, Spot};
+    use skep_client::publication::Ispan as Held;
     let a = |s: &str| parse_address(s).unwrap();
     let (e, d, s, z) = (a("1.0.1.0.1"), a("1.0.1.0.2"), a("1.0.1.0.3"), a("1.0.1.0.4"));
     let at = |n: u64| a(&format!("1.0.1.0.1.0.1.{n}"));
@@ -3504,12 +3504,12 @@ fn an_edits_choice_is_read_off_the_draft_only_where_it_holds_one_of_the_gaps() {
         let image: Vec<Held> = image.iter().map(|(origin, i, w)| Held::new((*origin).clone(), *i, *w)).collect();
         super::super::merge::edit_choice(gap, &image)
     };
-    let gap = |kind: GapKind, runs: Vec<(u8, Run)>, placed: Placement| Gap {
+    let gap = |kind: GapKind, ispans: Vec<(u8, Ispan)>, placed: Placement| Gap {
         id: GapId(1),
         kind,
         after: Some(at(7)),
         before: None,
-        runs: runs.into_iter().map(|(side, run)| (SideIx(side), run)).collect(),
+        ispans: ispans.into_iter().map(|(side, ispan)| (SideIx(side), ispan)).collect(),
         placed,
         settled: false,
         resolved_by: None,
@@ -3518,7 +3518,7 @@ fn an_edits_choice_is_read_off_the_draft_only_where_it_holds_one_of_the_gaps() {
     };
     let base = (&e, 1, 7);
     // The order gap: `a` the head's D·1..5, `b` the side's S·1..4.
-    let two = gap(GapKind::Order, vec![(0, Run::new(d.clone(), 1, 5)), (1, Run::new(s.clone(), 1, 4))], order(&[0, 1]));
+    let two = gap(GapKind::Order, vec![(0, Ispan::new(d.clone(), 1, 5)), (1, Ispan::new(s.clone(), 1, 4))], order(&[0, 1]));
     let (ra, rb) = ((&d, 1, 5), (&s, 1, 4));
     let cells = [
         ("[a, b]", vec![base, ra, rb], None),
@@ -3532,25 +3532,25 @@ fn an_edits_choice_is_read_off_the_draft_only_where_it_holds_one_of_the_gaps() {
     for (label, image, choice) in &cells {
         assert_eq!(read(&two, image), *choice, "{label}");
     }
-    // The head's words in two runs, `a1` D·1..2 and `a2` D·3..5.
-    let split = gap(GapKind::Order, vec![(0, Run::new(d.clone(), 1, 2)), (0, Run::new(d.clone(), 3, 3)), (1, Run::new(s.clone(), 1, 4))], order(&[0, 1]));
+    // The head's words in two ispans, `a1` D·1..2 and `a2` D·3..5.
+    let split = gap(GapKind::Order, vec![(0, Ispan::new(d.clone(), 1, 2)), (0, Ispan::new(d.clone(), 3, 3)), (1, Ispan::new(s.clone(), 1, 4))], order(&[0, 1]));
     let (a1, a2) = ((&d, 1, 2), (&d, 3, 3));
     for (label, image) in [("[a2, a1, b]", vec![base, a2, a1, rb]), ("[a1, b, a2]", vec![base, a1, rb, a2]), ("[a1, b]", vec![base, a1, rb])] {
         assert_eq!(read(&split, &image), None, "{label}: none of the gap's choices");
     }
     assert_eq!(read(&split, &[base, rb, a1, a2]), Some(order(&[1, 0])), "[b, a1, a2]: the other order");
     // A corner gap of one side, placed after its left survivor.
-    let corner = gap(GapKind::Corner, vec![(0, Run::new(d.clone(), 1, 2)), (0, Run::new(d.clone(), 3, 3))], Placement::After);
+    let corner = gap(GapKind::Corner, vec![(0, Ispan::new(d.clone(), 1, 2)), (0, Ispan::new(d.clone(), 3, 3))], Placement::After);
     assert_eq!(read(&corner, &[base, a1, a2]), None, "standing in order: the default");
     assert_eq!(read(&corner, &[base, a2, a1]), None, "reordered: no choice at a gap of one side");
     assert_eq!(read(&corner, &[base, a1]), None, "part gone");
-    assert_eq!(read(&corner, &[base]), Some(Placement::Omitted), "every run gone: the omission");
+    assert_eq!(read(&corner, &[base]), Some(Placement::Omitted), "every ispan gone: the omission");
     // A spine's `moves` gap, and one with spots.
-    let spine = Gap { after: None, ..gap(GapKind::Moves, vec![(0, Run::new(e.clone(), 1, 2)), (1, Run::new(e.clone(), 1, 2))], order(&[0])) };
+    let spine = Gap { after: None, ..gap(GapKind::Moves, vec![(0, Ispan::new(e.clone(), 1, 2)), (1, Ispan::new(e.clone(), 1, 2))], order(&[0])) };
     let spots = Gap {
         after: None,
         spots: vec![Spot { side: SideIx(0), after: Some(at(4)), before: Some(at(5)) }, Spot { side: SideIx(1), after: Some(at(8)), before: None }],
-        ..gap(GapKind::Moves, vec![(0, Run::new(z.clone(), 1, 5)), (1, Run::new(z.clone(), 1, 5))], order(&[0]))
+        ..gap(GapKind::Moves, vec![(0, Ispan::new(z.clone(), 1, 5)), (1, Ispan::new(z.clone(), 1, 5))], order(&[0]))
     };
     for image in [vec![(&e, 1, 7)], vec![(&e, 3, 5), (&e, 1, 2)], vec![], vec![(&e, 1, 8), (&z, 1, 5)]] {
         assert_eq!((read(&spine, &image), read(&spots, &image)), (None, None), "a moves gap over {image:?}");
@@ -3558,24 +3558,24 @@ fn an_edits_choice_is_read_off_the_draft_only_where_it_holds_one_of_the_gaps() {
 }
 
 /// Checks the reading of a gap whose words two sides placed alike, with no
-/// daemon behind it (the merge record §2; `Gap::runs`).
+/// daemon behind it (the merge record §2; `Gap::ispans`).
 ///
 /// At an `order` gap where both sides placed the quote `q` and each a word
 /// of its own after it — the head's `a`, the side's `b` — the library lists
 /// `q` under both sides and lays it once, and the report's gap lists it so
-/// beside M's runs laying it once. Over `[q, a, b]` the default holds;
+/// beside M's ispans laying it once. Over `[q, a, b]` the default holds;
 /// over `[q, b]` the side alone holds and the head alone does not, the
 /// quote standing under the side; over `[q, b, a]` the side first. Where the
 /// sides placed two shared words `y` and `q` in two orders and nothing of
 /// their own, each order is that side alone, read off the draft by trying
-/// each side. At a `moves` gap with spots a holder's two runs must stand in
+/// each side. At a `moves` gap with spots a holder's two ispans must stand in
 /// its own order within its spot (the mutants that read a word two sides
 /// list twice, require a word a listed side lays gone under the side left
 /// out, read no side alone, or read a holder's words by their spot alone).
 #[test]
 fn a_word_two_sides_placed_alike_is_read_once() {
-    use skep_client::merge::{Gap, GapId, GapKind, Placement, Run, SideIx, Spot};
-    use skep_client::publication::Run as Held;
+    use skep_client::merge::{Gap, GapId, GapKind, Placement, Ispan, SideIx, Spot};
+    use skep_client::publication::Ispan as Held;
     let a = |s: &str| parse_address(s).unwrap();
     let (e, q, d, s, y) = (a("1.0.1.0.1"), a("1.0.1.0.4"), a("1.0.1.0.2"), a("1.0.1.0.3"), a("1.0.1.0.5"));
     let at = |n: u64| a(&format!("1.0.1.0.1.0.1.{n}"));
@@ -3586,12 +3586,12 @@ fn a_word_two_sides_placed_alike_is_read_once() {
     let m = laid(&[(&e, 1, 4), (&y, 1, 2), (&q, 1, 3), (&e, 5, 3)]);
     let holds = |gap: &Gap, placed: &Placement, cells: &[(&Address, u64, u64)]| super::super::merge::draft_holds(gap, placed, &image(cells), &m);
     let read = |gap: &Gap, cells: &[(&Address, u64, u64)]| super::super::merge::edit_choice(gap, &image(cells));
-    let gap = |runs: Vec<(u8, Run)>| Gap {
+    let gap = |ispans: Vec<(u8, Ispan)>| Gap {
         id: GapId(1),
         kind: GapKind::Order,
         after: Some(at(7)),
         before: None,
-        runs: runs.into_iter().map(|(side, run)| (SideIx(side), run)).collect(),
+        ispans: ispans.into_iter().map(|(side, ispan)| (SideIx(side), ispan)).collect(),
         placed: order(&[0, 1]),
         settled: false,
         resolved_by: None,
@@ -3600,7 +3600,7 @@ fn a_word_two_sides_placed_alike_is_read_once() {
     };
     let base = (&e, 1, 7);
     let (rq, ra, rb) = ((&q, 1, 3), (&d, 1, 5), (&s, 1, 4));
-    let quoted = gap(vec![(0, Run::new(q.clone(), 1, 3)), (0, Run::new(d.clone(), 1, 5)), (1, Run::new(q.clone(), 1, 3)), (1, Run::new(s.clone(), 1, 4))]);
+    let quoted = gap(vec![(0, Ispan::new(q.clone(), 1, 3)), (0, Ispan::new(d.clone(), 1, 5)), (1, Ispan::new(q.clone(), 1, 3)), (1, Ispan::new(s.clone(), 1, 4))]);
     assert!(holds(&quoted, &order(&[0, 1]), &[base, rq, ra, rb]), "[q, a, b]: the default, q read once");
     assert_eq!(read(&quoted, &[base, rq, ra, rb]), None, "[q, a, b]: no choice read");
     assert!(holds(&quoted, &order(&[1]), &[base, rq, rb]), "[q, b]: the side alone, q its word too");
@@ -3611,30 +3611,30 @@ fn a_word_two_sides_placed_alike_is_read_once() {
     assert_eq!(read(&quoted, &[base]), Some(Placement::Omitted), "[]: the omission");
     // The report of that composition: the quote listed under both sides at
     // the gap, and laid once in M.
-    let side = |own: &Address, width: u64| vec![Run::new(e.clone(), 1, 7), Run::new(q.clone(), 1, 3), Run::new(own.clone(), 1, width)];
-    let unread = |_: SideIx, _: &Run| None;
-    let composed = skep_client::merge::compose_runs(&[Run::new(e.clone(), 1, 7)], &e, &[(SideIx(0), side(&d, 5)), (SideIx(1), side(&s, 4))], None, &skep_client::merge::Options::default(), &unread);
+    let side = |own: &Address, width: u64| vec![Ispan::new(e.clone(), 1, 7), Ispan::new(q.clone(), 1, 3), Ispan::new(own.clone(), 1, width)];
+    let unread = |_: SideIx, _: &Ispan| None;
+    let composed = skep_client::merge::compose_ispans(&[Ispan::new(e.clone(), 1, 7)], &e, &[(SideIx(0), side(&d, 5)), (SideIx(1), side(&s, 4))], None, &skep_client::merge::Options::default(), &unread);
     let [reported] = composed.gaps.iter().map(super::super::merge::gap_json).collect::<Vec<Value>>().try_into().expect("one gap");
     crate::shapes::assert_declared("MergeGap", &reported);
-    let quote_runs: Vec<&Value> = reported["runs"].as_array().unwrap().iter().filter(|r| r["i_start"] == format!("{q}.0.1.1")).collect();
+    let quote_ispans: Vec<&Value> = reported["ispans"].as_array().unwrap().iter().filter(|r| r["i_start"] == format!("{q}.0.1.1")).collect();
     assert_eq!((reported["kind"].as_str(), reported["settled"].as_bool(), &reported["placed"]), (Some("order"), Some(false), &json!([0, 1])), "{reported}");
     assert_eq!(
-        quote_runs,
+        quote_ispans,
         [&json!({"side": 0, "i_start": format!("{q}.0.1.1"), "width": 3}), &json!({"side": 1, "i_start": format!("{q}.0.1.1"), "width": 3})],
         "the quote listed under each side that keeps it: {reported}"
     );
-    assert_eq!(composed.runs.iter().filter(|p| p.run.origin == q).map(|p| p.run.width).collect::<Vec<u64>>(), [3], "M lays the quote once");
+    assert_eq!(composed.ispans.iter().filter(|p| p.ispan.origin == q).map(|p| p.ispan.width).collect::<Vec<u64>>(), [3], "M lays the quote once");
     // Two shared words in two orders, nothing of either side's own.
     let (ry, rq) = ((&y, 1, 2), (&q, 1, 3));
-    let crossed = gap(vec![(0, Run::new(y.clone(), 1, 2)), (0, Run::new(q.clone(), 1, 3)), (1, Run::new(q.clone(), 1, 3)), (1, Run::new(y.clone(), 1, 2))]);
+    let crossed = gap(vec![(0, Ispan::new(y.clone(), 1, 2)), (0, Ispan::new(q.clone(), 1, 3)), (1, Ispan::new(q.clone(), 1, 3)), (1, Ispan::new(y.clone(), 1, 2))]);
     assert_eq!(read(&crossed, &[base, ry, rq]), None, "[y, q]: the default");
     assert_eq!(read(&crossed, &[base, rq, ry]), Some(order(&[1])), "[q, y]: the side's order");
     assert!(holds(&crossed, &order(&[1, 0]), &[base, rq, ry]), "[q, y]: the side first lays all");
-    // A holder's two runs at a gap with spots, in its own order.
+    // A holder's two ispans at a gap with spots, in its own order.
     let spots = Gap {
         kind: GapKind::Moves,
         after: None,
-        runs: vec![(SideIx(0), Run::new(y.clone(), 1, 2)), (SideIx(0), Run::new(q.clone(), 1, 3)), (SideIx(1), Run::new(y.clone(), 1, 2)), (SideIx(1), Run::new(q.clone(), 1, 3))],
+        ispans: vec![(SideIx(0), Ispan::new(y.clone(), 1, 2)), (SideIx(0), Ispan::new(q.clone(), 1, 3)), (SideIx(1), Ispan::new(y.clone(), 1, 2)), (SideIx(1), Ispan::new(q.clone(), 1, 3))],
         placed: order(&[0]),
         spots: vec![Spot { side: SideIx(0), after: Some(at(4)), before: Some(at(5)) }, Spot { side: SideIx(1), after: Some(at(7)), before: None }],
         ..gap(vec![])
@@ -3659,8 +3659,8 @@ fn a_word_two_sides_placed_alike_is_read_once() {
 fn a_gap_with_spots_is_named_where_its_words_moved_since_the_composition() {
     use std::collections::BTreeMap;
 
-    use skep_client::merge::{Gap, GapId, GapKind, Placement, ResolvedBy, Run, SideIx, Spot};
-    use skep_client::publication::Run as Held;
+    use skep_client::merge::{Gap, GapId, GapKind, Placement, ResolvedBy, Ispan, SideIx, Spot};
+    use skep_client::publication::Ispan as Held;
     let a = |s: &str| parse_address(s).unwrap();
     let (e, d, s, z) = (a("1.0.1.0.1"), a("1.0.1.0.2"), a("1.0.1.0.3"), a("1.0.1.0.4"));
     let at = |n: u64| a(&format!("1.0.1.0.1.0.1.{n}"));
@@ -3669,7 +3669,7 @@ fn a_gap_with_spots_is_named_where_its_words_moved_since_the_composition() {
         kind: GapKind::Order,
         after: Some(at(7)),
         before: None,
-        runs: vec![(SideIx(0), Run::new(d.clone(), 1, 5)), (SideIx(1), Run::new(s.clone(), 1, 4))],
+        ispans: vec![(SideIx(0), Ispan::new(d.clone(), 1, 5)), (SideIx(1), Ispan::new(s.clone(), 1, 4))],
         placed: Placement::Order(vec![SideIx(0), SideIx(1)]),
         settled: false,
         resolved_by: None,
@@ -3681,7 +3681,7 @@ fn a_gap_with_spots_is_named_where_its_words_moved_since_the_composition() {
         kind: GapKind::Moves,
         after: None,
         before: None,
-        runs: vec![(SideIx(0), Run::new(z.clone(), 1, 5)), (SideIx(1), Run::new(z.clone(), 1, 5))],
+        ispans: vec![(SideIx(0), Ispan::new(z.clone(), 1, 5)), (SideIx(1), Ispan::new(z.clone(), 1, 5))],
         placed: Placement::Order(vec![SideIx(0)]),
         settled: false,
         resolved_by: None,
@@ -3723,7 +3723,7 @@ fn a_gap_with_spots_is_named_where_its_words_moved_since_the_composition() {
 fn the_resolutions_are_checked_against_the_composed_gaps() {
     use std::collections::BTreeMap;
 
-    use skep_client::merge::{Gap, GapId, GapKind, Placement, Run, SideIx};
+    use skep_client::merge::{Gap, GapId, GapKind, Placement, Ispan, SideIx};
     let a = |s: &str| parse_address(s).unwrap();
     let (e, d, s) = (a("1.0.1.0.1"), a("1.0.1.0.2"), a("1.0.1.0.3"));
     let after = a("1.0.1.0.1.0.1.7");
@@ -3732,7 +3732,7 @@ fn the_resolutions_are_checked_against_the_composed_gaps() {
         kind: GapKind::Moves,
         after: None,
         before: None,
-        runs: vec![(SideIx(0), Run::new(e.clone(), 1, 2)), (SideIx(1), Run::new(e.clone(), 1, 2))],
+        ispans: vec![(SideIx(0), Ispan::new(e.clone(), 1, 2)), (SideIx(1), Ispan::new(e.clone(), 1, 2))],
         placed: Placement::Order(vec![SideIx(0)]),
         settled: false,
         resolved_by: None,
@@ -3744,7 +3744,7 @@ fn the_resolutions_are_checked_against_the_composed_gaps() {
         kind: GapKind::Order,
         after: Some(after.clone()),
         before: None,
-        runs: vec![(SideIx(0), Run::new(d, 1, 5)), (SideIx(1), Run::new(s, 1, 4))],
+        ispans: vec![(SideIx(0), Ispan::new(d, 1, 5)), (SideIx(1), Ispan::new(s, 1, 4))],
         placed: Placement::Order(vec![SideIx(0), SideIx(1)]),
         settled: false,
         resolved_by: None,
@@ -3785,11 +3785,11 @@ fn the_resolutions_are_checked_against_the_composed_gaps() {
 fn keep_both_records_a_placement_the_record_restates_as_itself() {
     use std::collections::BTreeMap;
 
-    use skep_client::merge::{compose_runs, GapKind, Options, Placement, Record, ResolvedBy, Role, Run, SideAt, SideIx};
+    use skep_client::merge::{compose_ispans, GapKind, Options, Placement, Record, ResolvedBy, Role, Ispan, SideAt, SideIx};
     let a = |s: &str| parse_address(s).unwrap();
     let d = a("1.0.1.0.1");
-    let rd = |s: u64, w: u64| Run::new(d.clone(), s, w);
-    let unread = |_: SideIx, _: &Run| None;
+    let rd = |s: u64, w: u64| Ispan::new(d.clone(), s, w);
+    let unread = |_: SideIx, _: &Ispan| None;
     let cases = [
         // The head removed the base's first three positions, the side added
         // at 2|3: a corner at the start of M.
@@ -3802,7 +3802,7 @@ fn keep_both_records_a_placement_the_record_restates_as_itself() {
     ];
     for (base, head, side, kind, want) in cases {
         let sides = [(SideIx(0), head), (SideIx(1), side)];
-        let composed = compose_runs(&base, &d, &sides, None, &Options::default(), &unread);
+        let composed = compose_ispans(&base, &d, &sides, None, &Options::default(), &unread);
         let shape: Vec<_> = composed.gaps.iter().map(|g| (g.kind, g.after.is_some(), g.settled, g.placed.clone())).collect();
         assert_eq!(shape, vec![(kind, false, false, Placement::After)], "{composed:?}");
         let checked = super::super::merge::checked_resolutions(&composed.gaps, json!({"1": "keep_both"}).as_object().unwrap()).unwrap();
@@ -3816,7 +3816,7 @@ fn keep_both_records_a_placement_the_record_restates_as_itself() {
             sides: vec![SideAt::Member { at: a("1.0.1.0.1.2"), role: Role::Head }, SideAt::Member { at: a("1.0.1.0.1.1.1"), role: Role::Alternative }],
             landed: None,
             claims: vec![],
-            runs: composed.counts,
+            ispans: composed.counts,
             retries: 0,
             gaps: gaps.clone(),
             values: composed.values.clone(),
@@ -3825,8 +3825,8 @@ fn keep_both_records_a_placement_the_record_restates_as_itself() {
             by: String::new(),
             link: None,
         };
-        let again = compose_runs(&base, &d, &sides, None, &record.options(), &unread);
-        assert_eq!((again.gaps, again.runs), (gaps, composed.runs), "re-stated as recorded, M the same");
+        let again = compose_ispans(&base, &d, &sides, None, &record.options(), &unread);
+        assert_eq!((again.gaps, again.ispans), (gaps, composed.ispans), "re-stated as recorded, M the same");
         assert_eq!(checked, BTreeMap::from([(0, want)]), "keep_both: the side's order, or nothing at a gap of none");
     }
 }
@@ -3836,22 +3836,22 @@ fn keep_both_records_a_placement_the_record_restates_as_itself() {
 ///
 /// The draft lays E's first seven positions, three of X's and E's next six.
 /// A selection naming E's six, then three of E's seven, reads in the
-/// draft's order, each run cut to what the selection holds; runs that meet
-/// or overlap read once; a run the draft lays apart reads at both places,
-/// and X's words, which no run names, not at all (the mutants that keep
-/// the selection's order, or lay a draft's run whole).
+/// draft's order, each ispan cut to what the selection holds; ispans that meet
+/// or overlap read once; an ispan the draft lays apart reads at both places,
+/// and X's words, which no ispan names, not at all (the mutants that keep
+/// the selection's order, or lay a draft's ispan whole).
 #[test]
 fn a_selections_words_read_in_the_drafts_order_cut_to_what_it_holds() {
-    use skep_client::publication::Run as Held;
+    use skep_client::publication::Ispan as Held;
     let a = |s: &str| parse_address(s).unwrap();
     let (e, x) = (a("1.0.1.0.1"), a("1.0.1.0.2"));
-    let runs = |runs: &[(&Address, u64, u64)]| -> Vec<Held> { runs.iter().map(|(origin, i, w)| Held::new((*origin).clone(), *i, *w)).collect() };
-    let draft = runs(&[(&e, 1, 7), (&x, 1, 3), (&e, 8, 6)]);
-    let selected = |selection: &[(&Address, u64, u64)]| super::super::merge::selected_image(&draft, &runs(selection));
-    assert_eq!(selected(&[(&e, 8, 6), (&e, 3, 3)]), runs(&[(&e, 3, 3), (&e, 8, 6)]), "the draft's order, each run cut");
-    assert_eq!(selected(&[(&e, 1, 4), (&e, 5, 3), (&e, 2, 2)]), runs(&[(&e, 1, 7)]), "runs that meet or overlap, read once");
-    assert_eq!(selected(&[(&e, 1, 13)]), runs(&[(&e, 1, 7), (&e, 8, 6)]), "a run the draft lays apart, X's words named by none");
-    assert_eq!(selected(&[]), runs(&[]), "nothing selected");
+    let ispans = |ispans: &[(&Address, u64, u64)]| -> Vec<Held> { ispans.iter().map(|(origin, i, w)| Held::new((*origin).clone(), *i, *w)).collect() };
+    let draft = ispans(&[(&e, 1, 7), (&x, 1, 3), (&e, 8, 6)]);
+    let selected = |selection: &[(&Address, u64, u64)]| super::super::merge::selected_image(&draft, &ispans(selection));
+    assert_eq!(selected(&[(&e, 8, 6), (&e, 3, 3)]), ispans(&[(&e, 3, 3), (&e, 8, 6)]), "the draft's order, each ispan cut");
+    assert_eq!(selected(&[(&e, 1, 4), (&e, 5, 3), (&e, 2, 2)]), ispans(&[(&e, 1, 7)]), "ispans that meet or overlap, read once");
+    assert_eq!(selected(&[(&e, 1, 13)]), ispans(&[(&e, 1, 7), (&e, 8, 6)]), "an ispan the draft lays apart, X's words named by none");
+    assert_eq!(selected(&[]), ispans(&[]), "nothing selected");
 }
 
 /// Checks that a quote two sides placed apart lands at its default naming
@@ -3917,7 +3917,7 @@ fn a_quote_two_sides_place_apart_lands_at_its_default_naming_both_places() {
 /// next confirm sends, the open's request having been inert; the next
 /// confirm lands E.3 with `supersede [E.1.1]`, holding the merged words (the
 /// mutant that re-keys the base alone publishes no claim; the one that
-/// keeps the held runs publishes the old words and no merge; the one that
+/// keeps the held ispans publishes the old words and no merge; the one that
 /// keeps the open's price counts nothing).
 #[test]
 fn a_merge_landed_in_a_panels_draft_since_its_open_is_re_stated_and_lands_with_its_claim() {
@@ -4107,7 +4107,7 @@ fn assert_holds_the_merge(g: &Ground, member: &str, label: &str) {
 ///
 /// Three cells over the family's ground, the panel opened over the whole of
 /// L and reading no merge. L staged from the head E.2 and untouched: the
-/// held run stands whole inside M, and a request held to it with no claim
+/// held ispan stands whole inside M, and a request held to it with no claim
 /// changes nothing against the base (the mutant that keys neither answers
 /// `inert`). L with " jumps" deleted before the open: the base pair stands
 /// as the compose records it (the same mutant publishes "the fox", no
@@ -4150,7 +4150,7 @@ fn a_landing_over_a_panel_opened_before_the_compose_lands_the_merge_with_its_cla
 ///
 /// L's panel is opened before B, a draft behind the head, is composed as
 /// the merge's side into L. `merge.land` names B `also` as a panel it opened
-/// itself would, so B's words are the document's own, every run of E.3 in
+/// itself would, so B's words are the document's own, every ispan of E.3 in
 /// E's chain and no window asked of them, and lands E.3 holding both sides'
 /// words with no claim (the mutants that keep the selection, answering
 /// `inert`, or leave B out of `also`, refusing `window_parts_owed`).
@@ -4172,8 +4172,8 @@ fn a_draft_side_landing_over_an_earlier_panel_names_the_side_also() {
     let text = g.text(&e3, 21);
     assert!(text.contains(" jumps") && text.contains(" quietly") && text.len() == 21, "both sides' words: {text:?}");
     let image = g.op(frames::image(&e3, 1, 21));
-    let runs = image["runs"].as_array().unwrap_or_else(|| panic!("the image: {image}"));
-    assert!(runs.iter().all(|r| r["i_start"].as_str().and_then(document_of).as_deref() == Some(f.edition.as_str())), "B's words are the document's own: {image}");
+    let ispans = image["ispans"].as_array().unwrap_or_else(|| panic!("the image: {image}"));
+    assert!(ispans.iter().all(|r| r["i_start"].as_str().and_then(document_of).as_deref() == Some(f.edition.as_str())), "B's words are the document's own: {image}");
     g.shell.shutdown();
     sd.shutdown();
 }
@@ -4182,14 +4182,14 @@ fn a_draft_side_landing_over_an_earlier_panel_names_the_side_also() {
 /// an earlier panel, and re-stated (PUB-3.108).
 ///
 /// L, staged from the head, holds words of its own; the page's panel holds
-/// E's run and those words, or those words alone. The compose lands M as L's
-/// whole arrangement, so L's own words leave it. With E's run held, the first
-/// `merge.land` answers `restated`, run 1 absent, nothing sent, the event
+/// E's ispan and those words, or those words alone. The compose lands M as L's
+/// whole arrangement, so L's own words leave it. With E's ispan held, the first
+/// `merge.land` answers `restated`, ispan 1 absent, nothing sent, the event
 /// said and the panel keyed on the marker, its count naming the claim; the
-/// next lands E.3 holding the held run, `supersede [E.1.1]` (the mutant that
+/// next lands E.3 holding the held ispan, `supersede [E.1.1]` (the mutant that
 /// re-takes the selection publishes the merge; the one that keeps the
-/// re-statement's silence publishes the held run in one call). With the
-/// words alone every run is absent: `restated` all the same, and the next
+/// re-statement's silence publishes the held ispan in one call). With the
+/// words alone every ispan is absent: `restated` all the same, and the next
 /// call refused `selection_not_arranged`, nothing sent (the mutant that
 /// prices the panel without the guard refuses at the first call).
 #[test]
@@ -4210,7 +4210,7 @@ fn a_selection_the_page_passed_is_kept_held_and_re_stated_at_the_landing() {
         let restated = g.call("merge.land", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
         crate::shapes::assert_declared("Restated", &restated);
         let absent = if own_alone { 0 } else { 1 };
-        assert_eq!((restated["outcome"].as_str(), restated["selection"].clone()), (Some("restated"), json!([{"run": absent, "placement": "absent"}])), "L's own words left it: {restated}");
+        assert_eq!((restated["outcome"].as_str(), restated["selection"].clone()), (Some("restated"), json!([{"ispan": absent, "placement": "absent"}])), "L's own words left it: {restated}");
         assert_eq!(g.position(), before, "nothing sent");
         assert_eq!(g.states_once(said + 1).last().map(String::as_str), Some("restated"), "the landing's re-statement is said");
         let counted = g.call("publication.count", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
@@ -4235,7 +4235,7 @@ fn a_selection_the_page_passed_is_kept_held_and_re_stated_at_the_landing() {
 /// Checks that a selection the page passed re-states a base the compose
 /// moved, nothing sent (D4 (b′); PUB-3.108).
 ///
-/// L, staged from E.1 and behind, holds one run the merge leaves standing:
+/// L, staged from E.1 and behind, holds one ispan the merge leaves standing:
 /// no placement differs, and the base and the standing moved are what the
 /// panel told the person (the mutant that drops the re-statement of a
 /// passed selection publishes in the one call). The next call lands E.3
@@ -4305,7 +4305,7 @@ fn a_panel_opened_after_the_compose_is_re_stated_at_the_landing_as_a_confirm_is(
     let restated = g.call("merge.land", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
     crate::shapes::assert_declared("Restated", &restated);
     assert_eq!(restated["outcome"].as_str(), Some("restated"), "{restated}");
-    assert_eq!((restated["selection"][0]["run"].as_u64(), restated["selection"][0]["placement"]["split"].is_array()), (Some(0), true), "the held run, cut by the edit: {restated}");
+    assert_eq!((restated["selection"][0]["ispan"].as_u64(), restated["selection"][0]["placement"]["split"].is_array()), (Some(0), true), "the held ispan, cut by the edit: {restated}");
     assert_eq!(g.position(), before, "nothing sent");
     g.shell.shutdown();
     sd.shutdown();
@@ -4343,7 +4343,7 @@ fn a_panel_re_opened_after_the_compose_lands_the_merge_not_its_old_words() {
 /// flag set and its selection M. A second compose lands the merge of E.1.2
 /// over it: the landing publishes the second merge's words and claims E.1.2
 /// alone (the mutant that re-keys only an unflagged panel holds the first
-/// merge's runs, re-stated as moved).
+/// merge's ispans, re-stated as moved).
 #[test]
 fn a_second_compose_re_keys_a_panel_read_under_the_first() {
     let dir = TempDir::new().unwrap();
@@ -4419,18 +4419,18 @@ fn a_row_switched_on_before_the_compose_re_states_the_links_the_merge_brought() 
     cell(false);
 }
 
-/// Checks that a re-statement over a re-taken selection names no run
+/// Checks that a re-statement over a re-taken selection names no ispan
 /// index, and no window part, beside the links it states.
 ///
-/// L's own words stand before E's run, and B, composed as the merge's side,
-/// windows `O`: the re-taken selection's runs are other runs at other
-/// places, so the re-read's run-by-index differences say nothing. The row
+/// L's own words stand before E's ispan, and B, composed as the merge's side,
+/// windows `O`: the re-taken selection's ispans are other ispans at other
+/// places, so the re-read's ispan-by-index differences say nothing. The row
 /// switched on before the compose takes a note on B's words: the first call
 /// re-states that link alone, `selection` empty and no `parts` (the mutant
-/// that keeps them names a run and a part that are no such thing), and the
+/// that keeps them names an ispan and a part that are no such thing), and the
 /// next two ask the window and land.
 #[test]
-fn a_re_statement_over_a_re_taken_selection_names_no_run_and_no_part() {
+fn a_re_statement_over_a_re_taken_selection_names_no_ispan_and_no_part() {
     let dir = TempDir::new().unwrap();
     let sd = spawn(&dir.path().join("board"), true);
     let g = ground(&dir, &sd);
@@ -4460,7 +4460,7 @@ fn a_re_statement_over_a_re_taken_selection_names_no_run_and_no_part() {
     let part = refused.to_value()["parts"][0].clone();
     assert_eq!(part["words"].as_str(), Some("quote"), "{part}");
     assert_eq!(g.position(), before, "nothing sent");
-    let answers = json!({ format!("{}.{}", part["run"], part["part"]): "keep_private" });
+    let answers = json!({ format!("{}.{}", part["ispan"], part["part"]): "keep_private" });
     let shot = g.call("merge.land", json!({"session": g.session, "answers": answers})).unwrap_or_else(|r| panic!("{r}"));
     assert_eq!((shot["outcome"].as_str(), shot["member"].as_str(), shot["left_private"].clone()), (Some("landed"), Some(format!("{}.3", f.edition).as_str()), json!([])), "{shot}");
     g.shell.shutdown();
@@ -4470,8 +4470,8 @@ fn a_re_statement_over_a_re_taken_selection_names_no_run_and_no_part() {
 /// Checks that an answer an earlier panel held is not carried onto another
 /// part the merge brought to its key.
 ///
-/// L's panel windows `O` at run 1 and the page answers it. The compose lands
-/// B's window onto `O2` as the merge's run 1, the same key, other words: the
+/// L's panel windows `O` at ispan 1 and the page answers it. The compose lands
+/// B's window onto `O2` as the merge's ispan 1, the same key, other words: the
 /// landing asks it, naming "other", nothing sent (the mutant that keeps the
 /// panel's answers composes the part under the answer `O` was given and
 /// keeps `O2` private, asked nothing).
@@ -4487,7 +4487,7 @@ fn an_answer_an_earlier_panel_held_is_not_carried_onto_another_part() {
     let l = g.addr(frames::stage(&f.e2, None));
     g.op(json!({"op": "copy", "doc": l, "at": {"subspace": "1", "ordinal": "14"}, "specs": [{"source": o, "span": {"start": "1.1", "width": "0.5"}}], "as_of": g.position()}));
     let panel = g.call("publication.open", json!({"session": g.session, "draft": l, "doc": f.edition, "readable_drafts": [l], "published": [f.edition]})).unwrap_or_else(|r| panic!("{r}"));
-    assert_eq!((panel["windows"][0]["run"].as_u64(), panel["windows"][0]["origin"].as_str()), (Some(1), Some(o.as_str())), "{panel}");
+    assert_eq!((panel["windows"][0]["ispan"].as_u64(), panel["windows"][0]["origin"].as_str()), (Some(1), Some(o.as_str())), "{panel}");
     g.call("publication.count", json!({"session": g.session, "answers": {"1.0": "keep_private"}})).unwrap_or_else(|r| panic!("{r}"));
     let landed = g.call("merge.compose", json!({"session": g.session, "doc": f.edition, "draft": b, "into": l})).unwrap_or_else(|r| panic!("{r}"));
     assert_eq!(landed["outcome"].as_str(), Some("landed"), "{landed}");
@@ -4495,7 +4495,7 @@ fn an_answer_an_earlier_panel_held_is_not_carried_onto_another_part() {
     let refused = g.call("merge.land", json!({"session": g.session})).unwrap_err();
     assert_eq!(refused.name(), "window_parts_owed", "{refused}");
     let v = refused.to_value();
-    assert_eq!((v["parts"][0]["run"].as_u64(), v["parts"][0]["part"].as_u64(), v["parts"][0]["words"].as_str(), v["parts"][0]["origin"].as_str()), (Some(1), Some(0), Some("other"), Some(o2.as_str())), "the merge's part at the same key: {v}");
+    assert_eq!((v["parts"][0]["ispan"].as_u64(), v["parts"][0]["part"].as_u64(), v["parts"][0]["words"].as_str(), v["parts"][0]["origin"].as_str()), (Some(1), Some(0), Some("other"), Some(o2.as_str())), "the merge's part at the same key: {v}");
     assert_eq!(g.position(), before, "nothing sent");
     g.shell.shutdown();
     sd.shutdown();
@@ -4530,7 +4530,7 @@ fn a_landing_over_an_earlier_panel_asks_the_window_the_merge_brought() {
     let part = v["parts"][0].clone();
     assert_eq!((part["words"].as_str(), part["origin"].as_str()), (Some("quote"), Some(o.as_str())), "{v}");
     assert_eq!(g.position(), before, "nothing sent");
-    let answers = json!({ format!("{}.{}", part["run"], part["part"]): "keep_private" });
+    let answers = json!({ format!("{}.{}", part["ispan"], part["part"]): "keep_private" });
     let shot = g.call("merge.land", json!({"session": g.session, "answers": answers})).unwrap_or_else(|r| panic!("{r}"));
     assert_eq!((shot["outcome"].as_str(), shot["member"].as_str()), (Some("landed"), Some(format!("{}.3", f.edition).as_str())), "{shot}");
     g.shell.shutdown();
@@ -4683,7 +4683,7 @@ fn a_landing_over_a_held_mint_form_panel_is_refused_and_every_panel_stands_as_it
 /// position it was read at; L's `publication.open` carries no claim. B
 /// written since, the re-open reads the side AS COMPOSE READ IT — the
 /// draft side's position the marker's and its state the landing's, the
-/// runs the first report's, B's new words nowhere in them — and lands
+/// ispans the first report's, B's new words nowhere in them — and lands
 /// nothing. `merge.land` opens the panel itself, B named `also`, and lands
 /// E.3 holding both sides' words with NO claim, `supersede []` (the mutants
 /// that claim a private draft, read a moved side as it stands, read the
@@ -4716,7 +4716,7 @@ fn the_draft_side_composes_and_lands_with_no_claim_and_its_re_open_reads_the_sid
     let before = g.position();
     let reopened = compose();
     assert_eq!((reopened["outcome"].as_str(), reopened["sides"][1]["position"].as_u64(), reopened["position"].as_u64()), (Some("reopened"), marker["at"].as_u64(), marker["at"].as_u64()), "the side at the marker's position: {reopened}");
-    assert_eq!(reopened["runs"], landed["runs"], "the side as compose read it, B's new words nowhere");
+    assert_eq!(reopened["ispans"], landed["ispans"], "the side as compose read it, B's new words nowhere");
     assert_eq!(reopened["sides"][1]["arranged"], landed["sides"][1]["arranged"], "the side's state the landing's: {reopened}");
     assert_eq!(g.position(), before, "nothing landed");
     // The landing on the trunk: no claim.
@@ -4757,15 +4757,15 @@ fn own_record(g: &Ground, merged: &Merged, draft: &str, position: u64, side: &st
     record_of_the_kind(g, &own, merged, RecordLanding::Draft { draft: parse_address(draft).unwrap(), position }, side)
 }
 
-/// Returns a report's runs, each as its origin, first ordinal and width.
-fn report_runs(report: &Value) -> Vec<(String, u64, u64)> {
-    let runs = report["runs"].as_array().unwrap_or_else(|| panic!("the runs: {report}"));
-    runs.iter().map(|r| (r["origin"].as_str().unwrap().to_string(), r["i_start"].as_u64().unwrap(), r["width"].as_u64().unwrap())).collect()
+/// Returns a report's ispans, each as its origin, first ordinal and width.
+fn report_ispans(report: &Value) -> Vec<(String, u64, u64)> {
+    let ispans = report["ispans"].as_array().unwrap_or_else(|| panic!("the ispans: {report}"));
+    ispans.iter().map(|r| (r["origin"].as_str().unwrap().to_string(), r["i_start"].as_u64().unwrap(), r["width"].as_u64().unwrap())).collect()
 }
 
-/// Returns a composition's runs as [`report_runs`] spells a report's.
-fn merged_runs(merged: &Merged) -> Vec<(String, u64, u64)> {
-    merged.composed.runs.iter().map(|p| (p.run.origin.to_string(), p.run.i_start, p.run.width)).collect()
+/// Returns a composition's ispans as [`report_ispans`] spells a report's.
+fn merged_ispans(merged: &Merged) -> Vec<(String, u64, u64)> {
+    merged.composed.ispans.iter().map(|p| (p.ispan.origin.to_string(), p.ispan.i_start, p.ispan.width)).collect()
 }
 
 /// Checks that a side written inside a landing's gap re-opens as composed.
@@ -4776,7 +4776,7 @@ fn merged_runs(merged: &Merged) -> Vec<(String, u64, u64)> {
 /// P — a write under the side between a composition and its landing, made
 /// by hand. Composed again into L, the merge re-opens as it landed:
 /// `position` the marker's, the draft side's `position` P and its state the
-/// record's, the runs the composition's, B's later words nowhere, nothing
+/// record's, the ispans the composition's, B's later words nowhere, nothing
 /// written. `merge.land` then publishes E.3 and records it under the
 /// composition's own key, its sides the composition's (the mutants that
 /// keep the side as read at the marker's position, or read no record at the
@@ -4795,7 +4795,7 @@ fn a_draft_side_written_between_its_composition_and_its_landing_re_opens_as_comp
     g.op(json!({"op": "insert", "doc": b, "at": {"subspace": "1", "ordinal": "16"}, "values": [" again"], "as_of": g.position()}));
     let at = mark(&g, &bare(&g, 1), &l, &merged, &b);
     own_record(&g, &merged, &l, at, &b);
-    assert_ne!(merged_runs(&composed_with(&g, &f, &b)), merged_runs(&merged), "the premise: B as it stands composes another list");
+    assert_ne!(merged_ispans(&composed_with(&g, &f, &b)), merged_ispans(&merged), "the premise: B as it stands composes another list");
     let before = g.position();
     let reopened = g.call("merge.compose", json!({"session": g.session, "doc": f.edition, "draft": b, "into": l})).unwrap_or_else(|r| panic!("{r}"));
     assert_report_declared(&reopened);
@@ -4805,7 +4805,7 @@ fn a_draft_side_written_between_its_composition_and_its_landing_re_opens_as_comp
         "the side at the position the landing's record names: {reopened}"
     );
     assert_eq!(reopened["sides"][1]["arranged"], merged.record.to_value()["sides"][1]["arranged"], "the side's state the record's: {reopened}");
-    assert_eq!(report_runs(&reopened), merged_runs(&merged), "the list that landed, B's later words nowhere: {reopened}");
+    assert_eq!(report_ispans(&reopened), merged_ispans(&merged), "the list that landed, B's later words nowhere: {reopened}");
     assert_eq!(g.position(), before, "nothing written");
     // The landing on the trunk, recorded under the composition's own key.
     let landed = g.call("merge.land", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
@@ -4827,7 +4827,7 @@ fn a_draft_side_written_between_its_composition_and_its_landing_re_opens_as_comp
 /// merge's side and landed in L by hand — the landing's one write and no
 /// record, as a landing cut off before its record leaves it — and B is
 /// written since. Named as `into`, L re-opens with the side read at the
-/// marker's position, nothing naming another: the runs the composition's,
+/// marker's position, nothing naming another: the ispans the composition's,
 /// B's later words nowhere, and the person's own record of the landing
 /// written under the composition's key, the board's position moved by its
 /// writes. A second call answers the same and writes nothing (the mutants
@@ -4853,14 +4853,14 @@ fn a_draft_side_landing_with_no_record_re_opens_at_the_markers_position_and_is_r
         (Some("reopened"), Some(at), Some(at)),
         "the side at the marker's position: {reopened}"
     );
-    assert_eq!(report_runs(&reopened), merged_runs(&merged), "the list that landed, B's later words nowhere: {reopened}");
+    assert_eq!(report_ispans(&reopened), merged_ispans(&merged), "the list that landed, B's later words nowhere: {reopened}");
     let recorded = g.position();
     assert!(recorded > before, "the record's writes");
     let entry = g.shell.sessions.get(&g.session).unwrap();
     let record = landed_draft(&entry.board, Some(&entry.token), &parse_address(KIND).unwrap(), &merged.key, "1.0.1").expect("the lookup").expect("the landing's record");
     assert_eq!((record.landed.clone(), record.key()), (Some(RecordLanding::Draft { draft: parse_address(&l).unwrap(), position: at }), merged.key.clone()), "{record:?}");
     let again = compose();
-    assert_eq!((again["outcome"].as_str(), again["sides"][1]["position"].as_u64(), report_runs(&again)), (Some("reopened"), Some(at), merged_runs(&merged)), "{again}");
+    assert_eq!((again["outcome"].as_str(), again["sides"][1]["position"].as_u64(), report_ispans(&again)), (Some("reopened"), Some(at), merged_ispans(&merged)), "{again}");
     assert_eq!(g.position(), recorded, "nothing written again");
     g.shell.shutdown();
     sd.shutdown();
@@ -4874,11 +4874,11 @@ fn a_draft_side_landing_with_no_record_re_opens_at_the_markers_position_and_is_r
 /// — and landed in L by hand with no record, as a landing cut off before
 /// its record leaves it: L's marker names the second landing's position,
 /// and the person's only record of the merge the first's. Named as `into`,
-/// L re-opens as the merge it holds, the second composition's runs, and
+/// L re-opens as the merge it holds, the second composition's ispans, and
 /// that landing is recorded: the person's newest record of the merge names
 /// L at the marker's position under the second composition's key (the
 /// mutant that composes the side at the position any record naming L keeps
-/// answers the first landing's runs and records nothing).
+/// answers the first landing's ispans and records nothing).
 #[test]
 fn a_landing_cut_off_before_its_record_over_an_earlier_recorded_one_re_opens_as_itself() {
     use skep_client::merge::landed_draft;
@@ -4892,12 +4892,12 @@ fn a_landing_cut_off_before_its_record_over_an_earlier_recorded_one_re_opens_as_
     own_record(&g, &first, &l, landed_first, &b);
     g.op(json!({"op": "insert", "doc": b, "at": {"subspace": "1", "ordinal": "16"}, "values": [" again"], "as_of": g.position()}));
     let second = composed_with(&g, &f, &b);
-    assert!(second.key != first.key && merged_runs(&second) != merged_runs(&first), "the premise: another key and another list");
+    assert!(second.key != first.key && merged_ispans(&second) != merged_ispans(&first), "the premise: another key and another list");
     let at = mark(&g, &bare(&g, 1), &l, &second, &b);
     let before = g.position();
     let reopened = g.call("merge.compose", json!({"session": g.session, "doc": f.edition, "draft": b, "into": l})).unwrap_or_else(|r| panic!("{r}"));
     assert_eq!((reopened["outcome"].as_str(), reopened["position"].as_u64()), (Some("reopened"), Some(at)), "{reopened}");
-    assert_eq!(report_runs(&reopened), merged_runs(&second), "the merge L holds, never the earlier landing's: {reopened}");
+    assert_eq!(report_ispans(&reopened), merged_ispans(&second), "the merge L holds, never the earlier landing's: {reopened}");
     assert!(g.position() > before, "the cut-off landing's record written");
     let entry = g.shell.sessions.get(&g.session).unwrap();
     let record = landed_draft(&entry.board, Some(&entry.token), &parse_address(KIND).unwrap(), &second.key, "1.0.1").expect("the lookup").expect("the landing's record");
@@ -4928,7 +4928,7 @@ fn newest_landing(g: &Ground, merged: &Merged) -> Option<String> {
 /// composed with B as it stands lands in L2, staged from E.2, through
 /// `merge.compose`, its record the person's newest of the merge. Composed
 /// again into L, the merge re-opens as it landed there: `position` the
-/// marker's, the draft side's `position` P, the runs the first
+/// marker's, the draft side's `position` P, the ispans the first
 /// composition's, B's later words nowhere, nothing written (the mutant that
 /// reads the person's newest record of the merge finds L2's, and answers
 /// the side as it stands, B's later words in it).
@@ -4958,7 +4958,7 @@ fn a_draft_sides_landing_re_opens_by_its_own_record_once_the_merge_lands_in_anot
         (Some("reopened"), Some(at), Some(merged.as_of)),
         "the side at the position L's own record names: {reopened}"
     );
-    assert_eq!(report_runs(&reopened), merged_runs(&merged), "the list that landed in L, B's later words nowhere: {reopened}");
+    assert_eq!(report_ispans(&reopened), merged_ispans(&merged), "the list that landed in L, B's later words nowhere: {reopened}");
     assert_eq!(g.position(), before, "nothing written");
     g.shell.shutdown();
     sd.shutdown();
@@ -5194,7 +5194,7 @@ fn a_part_no_record_names_is_asked_and_its_answer_composes_as_the_panels() {
         let part = v["parts"][0].clone();
         assert_eq!((part["words"].as_str(), part["record"].clone(), part["admits"].clone()), (Some("quote"), Value::Null, json!(["publish_first", "drop", "keep_private"])), "{v}");
         assert_eq!(g.position(), before, "nothing sent");
-        let key = format!("{}.{}", part["run"], part["part"]);
+        let key = format!("{}.{}", part["ispan"], part["part"]);
         let answers = json!({ key: "keep_private" });
         let member = if panel_route {
             let open = json!({"session": g.session, "draft": l, "doc": f.edition, "also": [b], "readable_drafts": [l, b], "published": [f.edition]});
@@ -5214,10 +5214,10 @@ fn a_part_no_record_names_is_asked_and_its_answer_composes_as_the_panels() {
             landed["member"].as_str().expect("the member").to_string()
         };
         let image = g.op(frames::image(&member, 1, 26));
-        let runs = image["runs"].as_array().unwrap_or_else(|| panic!("the image: {image}"));
-        assert!(runs.iter().any(|r| r["i_start"].as_str().is_some_and(|i| i.starts_with(&o))), "the member windows O: {image}");
+        let ispans = image["ispans"].as_array().unwrap_or_else(|| panic!("the image: {image}"));
+        assert!(ispans.iter().any(|r| r["i_start"].as_str().is_some_and(|i| i.starts_with(&o))), "the member windows O: {image}");
         g.shell.shutdown();
-        runs.iter().map(|r| (r["i_start"].as_str().unwrap().to_string(), r["width"].as_str().unwrap().to_string())).collect()
+        ispans.iter().map(|r| (r["i_start"].as_str().unwrap().to_string(), r["width"].as_str().unwrap().to_string())).collect()
     };
     let dir_a = TempDir::new().unwrap();
     let sd_a = spawn(&dir_a.path().join("board"), true);
@@ -5612,10 +5612,10 @@ fn forked(g: &Ground, other: &Other, member: &str, words: &str) -> String {
     fork
 }
 
-/// Returns each position a list of runs spells: its content chain and its
+/// Returns each position a list of ispans spells: its content chain and its
 /// ordinal there.
-fn positions(runs: impl IntoIterator<Item = (String, u64, u64)>) -> Vec<(String, u64)> {
-    runs.into_iter().flat_map(|(chain, first, width)| (first..first + width).map(move |n| (chain.clone(), n))).collect()
+fn positions(ispans: impl IntoIterator<Item = (String, u64, u64)>) -> Vec<(String, u64)> {
+    ispans.into_iter().flat_map(|(chain, first, width)| (first..first + width).map(move |n| (chain.clone(), n))).collect()
 }
 
 /// Checks that another account's fork is composed, landed, taken back and
@@ -5627,7 +5627,7 @@ fn positions(runs: impl IntoIterator<Item = (String, u64, u64)>) -> Vec<(String,
 /// fork's source, though the head is E.2, and the library's one `order`
 /// gap — and lands M in a fresh draft L of the person's, its marker naming
 /// the fork; composed again into L, the fork unedited, it re-opens with the
-/// same runs and gaps, nothing landed. `merge.undo` takes the landing back,
+/// same ispans and gaps, nothing landed. `merge.undo` takes the landing back,
 /// and the merge composed into L lands there again. `merge.land` opens the
 /// panel naming no `also`, the fork's words a window onto it: refused
 /// `window_parts_owed`, each part the fork's, its owner the other account
@@ -5675,7 +5675,7 @@ fn another_accounts_fork_is_composed_landed_taken_back_and_published_with_its_re
     // The re-open, the fork unedited.
     let before = g.position();
     let reopened = compose(Some(&l));
-    assert_eq!((reopened["outcome"].as_str(), reopened["runs"].clone(), reopened["gaps"].clone()), (Some("reopened"), landed["runs"].clone(), landed["gaps"].clone()), "{reopened}");
+    assert_eq!((reopened["outcome"].as_str(), reopened["ispans"].clone(), reopened["gaps"].clone()), (Some("reopened"), landed["ispans"].clone(), landed["gaps"].clone()), "{reopened}");
     assert_eq!(g.position(), before, "nothing landed");
     // The landing taken back, and landed again.
     let undone = g.call("merge.undo", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
@@ -5698,7 +5698,7 @@ fn another_accounts_fork_is_composed_landed_taken_back_and_published_with_its_re
         assert!(!admits.contains(&json!("publish_first")) && admits.contains(&json!("keep_private")), "another account's words are not the person's to publish: {v}");
     }
     assert_eq!(g.position(), before, "nothing sent");
-    let answers: serde_json::Map<String, Value> = parts.iter().map(|p| (format!("{}.{}", p["run"], p["part"]), json!("keep_private"))).collect();
+    let answers: serde_json::Map<String, Value> = parts.iter().map(|p| (format!("{}.{}", p["ispan"], p["part"]), json!("keep_private"))).collect();
     let published = g.call("merge.land", json!({"session": g.session, "answers": answers})).unwrap_or_else(|r| panic!("{r}"));
     crate::shapes::assert_declared("MergeLanded", &published);
     let e3 = format!("{}.3", f.edition);
@@ -5708,7 +5708,7 @@ fn another_accounts_fork_is_composed_landed_taken_back_and_published_with_its_re
         "no claim at a fork: {published}"
     );
     let image = g.op(frames::image(&e3, 1, 21));
-    let head = image["runs"].as_array().unwrap_or_else(|| panic!("the image: {image}"));
+    let head = image["ispans"].as_array().unwrap_or_else(|| panic!("the image: {image}"));
     assert!(head.iter().any(|r| r["i_start"].as_str().is_some_and(|i| i.starts_with(&fork))), "E.3 windows the fork: {image}");
     let record = published["record"].as_str().unwrap_or_else(|| panic!("the record: {published}"));
     let found = g.op(find_links_ftt(KIND, &fork));
@@ -5716,7 +5716,7 @@ fn another_accounts_fork_is_composed_landed_taken_back_and_published_with_its_re
     // Composed again over E.3: the fork's words stand in the head.
     let over = compose(None);
     assert_eq!((over["outcome"].as_str(), over["head"].as_str(), over["fresh"].as_bool(), over["gaps"].clone()), (Some("landed"), Some(e3.as_str()), Some(true), json!([])), "{over}");
-    let merged = positions(over["runs"].as_array().unwrap().iter().map(|r| (format!("{}.0.1", r["origin"].as_str().unwrap()), r["i_start"].as_u64().unwrap(), r["width"].as_u64().unwrap())));
+    let merged = positions(over["ispans"].as_array().unwrap().iter().map(|r| (format!("{}.0.1", r["origin"].as_str().unwrap()), r["i_start"].as_u64().unwrap(), r["width"].as_u64().unwrap())));
     let held = positions(head.iter().map(|r| {
         let (chain, first) = r["i_start"].as_str().unwrap().rsplit_once('.').unwrap();
         (chain.to_string(), first.parse().unwrap(), r["width"].as_str().unwrap().parse().unwrap())
@@ -5814,7 +5814,7 @@ fn a_fork_edited_since_its_landing_is_composed_again_and_the_landing_publishes_w
     assert_eq!(owed.name(), "window_parts_owed", "{owed}");
     let v = owed.to_value();
     let answers: serde_json::Map<String, Value> =
-        v["parts"].as_array().unwrap_or_else(|| panic!("the parts: {v}")).iter().map(|p| (format!("{}.{}", p["run"], p["part"]), json!("keep_private"))).collect();
+        v["parts"].as_array().unwrap_or_else(|| panic!("the parts: {v}")).iter().map(|p| (format!("{}.{}", p["ispan"], p["part"]), json!("keep_private"))).collect();
     let published = g.call("merge.land", json!({"session": g.session, "answers": answers})).unwrap_or_else(|r| panic!("{r}"));
     let e4 = format!("{}.4", f.edition);
     assert_eq!((published["outcome"].as_str(), published["member"].as_str()), (Some("landed"), Some(e4.as_str())), "{published}");
@@ -5938,7 +5938,7 @@ fn a_fork_landed_into_itself_and_edited_by_its_owner_re_opens() {
     assert_eq!((landed["outcome"].as_str(), landed["into"].as_str()), (Some("landed"), Some(s.as_str())), "{landed}");
     let meta = agent.op(frames::doc_metadata(&s));
     assert_eq!(meta["merge"]["sides"], json!([]), "the premise: S marked, naming no side: {meta}");
-    let width: u64 = landed["runs"].as_array().unwrap().iter().map(|r| r["width"].as_u64().unwrap()).sum();
+    let width: u64 = landed["ispans"].as_array().unwrap().iter().map(|r| r["width"].as_u64().unwrap()).sum();
     agent.op(json!({"op": "insert", "doc": s, "at": {"subspace": "1", "ordinal": (width + 1).to_string()}, "values": [" now"], "as_of": agent.position()}));
     let before = g.position();
     let reopened = into_itself();
@@ -6053,7 +6053,7 @@ fn a_fork_is_composed_or_refused_by_where_the_board_records_it_standing() {
         "composed over E.2, where S now stands: {report}"
     );
     let into = report["into"].as_str().expect("the fresh draft");
-    let width: u64 = report["runs"].as_array().unwrap().iter().map(|r| r["width"].as_u64().unwrap()).sum();
+    let width: u64 = report["ispans"].as_array().unwrap().iter().map(|r| r["width"].as_u64().unwrap()).sum();
     assert_eq!(g.text(into, width), "the fox quietly", "the head's removal of \" jumps\" stands: {report}");
     // Another account's alternative of its stage of E.1: composed over the
     // base it inherited, never refused for its source, a draft.
@@ -6181,7 +6181,7 @@ fn an_agent_re_bases_its_fork_onto_the_head_and_never_lands_on_the_persons_trunk
     let v = owed.to_value();
     let parts = v["parts"].as_array().unwrap_or_else(|| panic!("the parts: {v}"));
     assert!(!parts.is_empty() && parts.iter().all(|p| p["origin"] == fork), "{v}");
-    let answers: serde_json::Map<String, Value> = parts.iter().map(|p| (format!("{}.{}", p["run"], p["part"]), json!("keep_private"))).collect();
+    let answers: serde_json::Map<String, Value> = parts.iter().map(|p| (format!("{}.{}", p["ispan"], p["part"]), json!("keep_private"))).collect();
     let refused = agent.call("merge.land", json!({"session": agent.session, "answers": answers})).unwrap_or_else(|r| panic!("{r}"));
     crate::shapes::assert_declared("PublicationRefused", &refused);
     assert_eq!((refused["outcome"].as_str(), refused["arm"].as_str()), (Some("refused"), Some("not_owner")), "{refused}");

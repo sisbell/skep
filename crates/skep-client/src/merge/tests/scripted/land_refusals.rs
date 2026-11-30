@@ -21,9 +21,9 @@
 use super::*;
 
 /// Every refusal the shot can answer, each mapped: `withheld` naming the
-/// origin and its words the head does not carry — none of a run of the
+/// origin and its words the head does not carry — none of an ispan of the
 /// race's list, each of which the head `D.2` holds whole (the mutant that
-/// lists a carried run names 1–11) — `signed_session_required`,
+/// lists a carried ispan names 1–11) — `signed_session_required`,
 /// `doc_not_registered`, the library's own faults as halts, the board's
 /// `board_unavailable` as the head it owes — and nothing after the
 /// refusal; `attestation_required` at the signed shot the library's own
@@ -49,7 +49,7 @@ fn the_shots_refusals_are_mapped() {
     assert_eq!(
         land(&board, &merged, shot(&session, &signer)),
         Err(Refusal::WindowWithheld { origin: a(D), positions: Vec::new() }),
-        "every run of the list carried by the head"
+        "every ispan of the list carried by the head"
     );
     refuse("signed_session_required", None);
     assert_eq!(
@@ -180,11 +180,11 @@ fn the_shots_refusals_are_mapped() {
 /// The shot's `withheld` names the words of the list the shot places whose
 /// origin the board names, those the head carries never among them.
 ///
-/// From the draft side M is the head's three runs and `S`'s "!!!", which
+/// From the draft side M is the head's three ispans and `S`'s "!!!", which
 /// the head does not hold: naming `S`, the refusal names 16–18, counted
 /// from 1 past the head's fifteen words. A daughter adding "!" past the
 /// head's words, `D·20`, puts at 16 a word of `D` the head does not hold:
-/// naming `D`, the refusal names it alone, the head's runs before it
+/// naming `D`, the refusal names it alone, the head's ispans before it
 /// carried. With no site, or one naming no document, it is the board's
 /// refusal verbatim, never the trunk named in the board's place (the
 /// mutant that names it answers `WindowWithheld` naming `D`).
@@ -193,7 +193,7 @@ fn the_shots_withheld_names_the_words_the_head_does_not_carry() {
     let (dialer, board, signer) = open(draft_landing_world());
     let session = sign_in(&board, &signer);
     let merged = compose(&board, Some(session.token()), &draft_inputs()).expect("composed");
-    assert_eq!(m_runs(&merged), draft_m(), "the premise: M");
+    assert_eq!(m_ispans(&merged), draft_m(), "the premise: M");
     dialer.world().memo.insert(
         landing_id(&merged.key.text(), "publish"),
         permanent("publish", "withheld", json!({"addr": S})),
@@ -204,14 +204,14 @@ fn the_shots_withheld_names_the_words_the_head_does_not_carry() {
     );
     let mut w = World::race();
     w.text(D, 20, "!");
-    w.member(&format!("{D}.1.2"), vec![run(D, 1, 11), run(D, 20, 1)], Some(11));
+    w.member(&format!("{D}.1.2"), vec![ispan(D, 1, 11), ispan(D, 20, 1)], Some(11));
     let (dialer, board, signer) = open(w);
     let session = sign_in(&board, &signer);
     let inputs = Inputs { sides: vec![Side::Member(a(&format!("{D}.1.2")))], ..race_inputs() };
     let merged = compose(&board, Some(session.token()), &inputs).expect("composed");
     assert_eq!(
-        m_runs(&merged),
-        vec![run(D, 1, 4), run(D, 12, 4), run(D, 5, 7), run(D, 20, 1)],
+        m_ispans(&merged),
+        vec![ispan(D, 1, 4), ispan(D, 12, 4), ispan(D, 5, 7), ispan(D, 20, 1)],
         "the premise: M"
     );
     let refuse = |site: Value| {
@@ -253,7 +253,7 @@ fn the_shots_withheld_names_the_words_the_head_does_not_carry() {
 fn a_shot_too_large_for_one_request_is_refused_with_its_size() {
     let wide = (SHOT_BODY_BUDGET as u64 - 8) / 4 + 1;
     let mut w = draft_landing_world();
-    w.doc(S, false, ACCOUNT, vec![run(D, 1, 11), run(S, 1, wide)]);
+    w.doc(S, false, ACCOUNT, vec![ispan(D, 1, 11), ispan(S, 1, wide)]);
     w.staged(S, &format!("{D}.1"), 11);
     let (dialer, board, signer) = open(w.whole_form_due());
     let session = sign_in(&board, &signer);
@@ -293,9 +293,9 @@ fn twin_answer(to: &str) -> Value {
     json!([{"from": {"i_start": format!("{S}.0.1.1"), "width": "3"}, "answer": "window", "to": {"i_start": to, "width": "3"}}])
 }
 
-/// Returns the shot's fourth run, the draft's "!!!".
+/// Returns the shot's fourth ispan, the draft's "!!!".
 fn tail_of(shot: &Value) -> Value {
-    shot["runs"][3].clone()
+    shot["ispans"][3].clone()
 }
 
 /// Checks that a draft word a record names as published goes by reference.
@@ -312,7 +312,7 @@ fn a_draft_word_a_record_names_goes_by_reference_with_its_place_and_lands_once()
     let (dialer, board, signer) = open(draft_landing_world().whole_form_due());
     let session = sign_in(&board, &signer);
     let merged = compose(&board, Some(session.token()), &draft_inputs()).expect("composed");
-    assert_eq!(m_runs(&merged), draft_m(), "the premise: S's typed words are M's last run");
+    assert_eq!(m_ispans(&merged), draft_m(), "the premise: S's typed words are M's last ispan");
     {
         let mut w = dialer.world();
         w.text(D, 19, "!!!");
@@ -327,7 +327,7 @@ fn a_draft_word_a_record_names_goes_by_reference_with_its_place_and_lands_once()
     assert_eq!(shots.len(), 1, "{:?}", dialer.ops());
     assert_eq!(shots[0]["id"].as_str(), Some(landing_id(&merged.key.text(), "publish").as_str()), "the id is the key's alone");
     assert_eq!(shots[0]["draft"].as_str(), Some(S), "the draft named, so the commit re-windows it");
-    assert_eq!(tail_of(&shots[0]), frames::shot_run(D, &format!("{D}.0.1.19"), 3), "by reference");
+    assert_eq!(tail_of(&shots[0]), frames::shot_ispan(D, &format!("{D}.0.1.19"), 3), "by reference");
     assert_eq!(shots[0]["places"], json!([null, null, null, {"subspace": "1", "ordinal": "12"}]), "the draft's own place beside it: {:?}", shots[0]);
     // The words by reference, in the trunk's own chain, are signed by
     // value, read through the draft that holds them.
@@ -339,7 +339,7 @@ fn a_draft_word_a_record_names_goes_by_reference_with_its_place_and_lands_once()
     let sig = crate::hex::decode(shots[0]["attest"]["sig"].as_str().unwrap()).unwrap();
     let expected = entry_frame(alg, term, &a(ACCOUNT), DocTerm::One(&a(D)), &body);
     assert_eq!(skep_signature::verify(Signer::tag(&signer), Signer::public_key(&signer), &expected, &sig), Ok(()), "the attest signs the body the pieces spell");
-    assert_eq!(dialer.world().docs.get(&format!("{D}.3")).unwrap().runs.last(), Some(&run(D, 19, 3)), "the member holds the published words");
+    assert_eq!(dialer.world().docs.get(&format!("{D}.3")).unwrap().ispans.last(), Some(&ispan(D, 19, 3)), "the member holds the published words");
     assert_eq!(appended_record(&dialer)["answers"], twin_answer(&format!("{D}.0.1.19")), "the record keeps the words as sent");
     let record = current(&board, Some(&token()), &a(K), &merged.key).expect("the lookup").expect("a record");
     assert_eq!(verify(&board, Some(&token()), &record), Ok(Verdict::Equal));
@@ -368,7 +368,7 @@ fn a_retry_that_reads_the_shots_own_records_keeps_its_ids_and_writes_no_second_a
         let lost = land(&board, &merged, landing());
         assert!(matches!(lost, Err(Refusal::Halt(Halt::Dial(_)))), "the link's send lost, and its re-ask: {lost:?}");
         let member = format!("{D}.3");
-        let minted = dialer.world().docs.get(&member).expect("the premise: the shot landed").runs.iter().find(|r| r.origin == a(D) && r.width == 3).expect("the premise: the words re-minted under the trunk").clone();
+        let minted = dialer.world().docs.get(&member).expect("the premise: the shot landed").ispans.iter().find(|r| r.origin == a(D) && r.width == 3).expect("the premise: the words re-minted under the trunk").clone();
         plant_record(&mut dialer.world(), 1, minted.i_start, 3);
         dialer.clear();
         let landed = land(&board, &merged, landing()).expect("the retry lands");
@@ -377,7 +377,7 @@ fn a_retry_that_reads_the_shots_own_records_keeps_its_ids_and_writes_no_second_a
         let links = dialer.frames("make_link");
         assert_eq!(links.len(), 1, "{:?}", dialer.ops());
         let journal = links[0]["home"].as_str().expect("the journal").to_string();
-        let held: u64 = dialer.world().docs.get(&journal).expect("the journal").runs.iter().map(|r| r.width).sum();
+        let held: u64 = dialer.world().docs.get(&journal).expect("the journal").ispans.iter().map(|r| r.width).sum();
         assert_eq!(held, 1, "one atom in the journal, under the first call's id");
     }
     retry(draft_landing_world(), Answers::default());
@@ -385,8 +385,8 @@ fn a_retry_that_reads_the_shots_own_records_keeps_its_ids_and_writes_no_second_a
     // twins never do.
     let mut world = draft_landing_world();
     world.text(O, 1, "hello");
-    world.doc(O, false, ACCOUNT, vec![run(O, 1, 5)]);
-    world.change(S, vec![run(D, 1, 11), run(S, 1, 3), run(O, 1, 5)]);
+    world.doc(O, false, ACCOUNT, vec![ispan(O, 1, 5)]);
+    world.change(S, vec![ispan(D, 1, 11), ispan(S, 1, 3), ispan(O, 1, 5)]);
     retry(world, Answers { keep_private: vec![a(O)], ..Answers::default() });
 }
 
@@ -419,8 +419,8 @@ fn already_published_at_the_shot_reads_again_and_sends_once_by_reference() {
     assert_eq!(shots.len(), 2, "one re-send: {:?}", dialer.ops());
     assert_eq!(shots[0]["id"], shots[1]["id"], "under its own id");
     assert_ne!(shots[0]["attest"]["sig"], shots[1]["attest"]["sig"], "signed afresh over the new body");
-    assert_eq!(tail_of(&shots[0]), frames::shot_run(S, &format!("{S}.0.1.1"), 3), "first sent as the draft's words");
-    assert_eq!(tail_of(&shots[1]), frames::shot_run(E, &to, 3), "then by address onto the published words");
+    assert_eq!(tail_of(&shots[0]), frames::shot_ispan(S, &format!("{S}.0.1.1"), 3), "first sent as the draft's words");
+    assert_eq!(tail_of(&shots[1]), frames::shot_ispan(E, &to, 3), "then by address onto the published words");
     assert_eq!(shots[1]["places"], json!([null, null, null, {"subspace": "1", "ordinal": "12"}]), "{:?}", shots[1]);
     assert_eq!(appended_record(&dialer)["answers"], twin_answer(&to));
 }
@@ -457,11 +457,11 @@ fn a_member_found_after_already_published_is_the_landing_with_no_second_shot() {
     {
         let mut w = dialer.world();
         w.refuse_signed = Some(permanent("publish", "already_published", json!({"addr": member})));
-        let (member, runs) = (member.clone(), vec![run(D, 1, 4), run(D, 12, 4), run(D, 5, 7), run(D, 19, 3)]);
+        let (member, ispans) = (member.clone(), vec![ispan(D, 1, 4), ispan(D, 12, 4), ispan(D, 5, 7), ispan(D, 19, 3)]);
         w.on_refused = Some(Box::new(move |w| {
             w.text(D, 19, "!!!");
             plant_record(w, 1, 19, 3);
-            w.member(&member, runs, Some(15));
+            w.member(&member, ispans, Some(15));
             w.trunk_head.insert(D.to_string(), member.clone());
         }));
     }
@@ -477,8 +477,8 @@ fn a_member_found_after_already_published_is_the_landing_with_no_second_shot() {
 /// A draft staged from another document's member meets the board's own
 /// `base_not_in_chain` as `Refusal::BaseNotInChain`. Planted under the
 /// write's id, `withheld` names the origin and its words in M — none for
-/// `Z`, which no run of M windows; for `D`, its three runs back to back at
-/// 1–15, `S`'s run after them left out — and `withheld` and
+/// `Z`, which no ispan of M windows; for `D`, its three ispans back to back at
+/// 1–15, `S`'s ispan after them left out — and `withheld` and
 /// `fork_base_moved` with no site, or one naming no document, are the
 /// board's refusals verbatim, never the draft named in the board's place
 /// (the mutant that names it answers `WindowWithheld` naming `S`, and
@@ -492,8 +492,8 @@ fn the_draft_landings_refusals_are_mapped() {
     // `T`, a draft staged from `Z`'s first member: its chain is `Z`'s.
     let t = "1.0.1.0.67";
     let mut w = draft_landing_world();
-    w.member(&format!("{Z}.1"), vec![run(Z, 1, 5)], None);
-    w.doc(t, false, ACCOUNT, vec![run(Z, 1, 5)]);
+    w.member(&format!("{Z}.1"), vec![ispan(Z, 1, 5)], None);
+    w.doc(t, false, ACCOUNT, vec![ispan(Z, 1, 5)]);
     w.staged(t, &format!("{Z}.1"), 5);
     let (dialer, board, signer) = open(w);
     let session = sign_in(&board, &signer);
@@ -532,7 +532,7 @@ fn the_draft_landings_refusals_are_mapped() {
         stopped(code);
         err
     };
-    assert_eq!(m_runs(&merged), draft_m(), "the premise: M");
+    assert_eq!(m_ispans(&merged), draft_m(), "the premise: M");
     assert_eq!(
         refused("withheld", Some(Z)),
         Refusal::WindowWithheld { origin: a(Z), positions: Vec::new() }
@@ -562,9 +562,9 @@ fn the_draft_landings_refusals_are_mapped() {
         "base_extent_too_large",
         "published_target",
         "not_owner",
-        "bad_run",
+        "bad_ispan",
         "dangling_source",
-        "too_many_runs",
+        "too_many_ispans",
         "malformed",
     ] {
         let err = refused(code, None);
@@ -597,7 +597,7 @@ fn the_draft_landings_refusals_are_mapped() {
 fn a_draft_the_merger_may_not_read_is_refused_unreadable_before_any_write() {
     let x = "1.0.2.0.70";
     let mut w = draft_landing_world();
-    w.doc(x, false, "1.0.2", vec![run(D, 1, 11)]);
+    w.doc(x, false, "1.0.2", vec![ispan(D, 1, 11)]);
     w.withheld.insert(x.to_string());
     let (dialer, board, signer) = open(w);
     let session = sign_in(&board, &signer);
@@ -712,19 +712,19 @@ fn an_edit_past_the_drafts_closing_fence_is_past_p_and_the_draft_landing_refuses
         let session = sign_in(&board, &signer);
         let p = dialer.world().position;
         dialer.clear();
-        dialer.world().interleave = Some((before, S.to_string(), vec![run(D, 1, 11)]));
+        dialer.world().interleave = Some((before, S.to_string(), vec![ispan(D, 1, 11)]));
         let merged = compose(&board, Some(session.token()), &draft_inputs())
             .unwrap_or_else(|e| panic!("{cell}: the draft unchanged across its fences: {e:?}"));
         assert!(dialer.world().interleave.is_none(), "{cell}: the edit landed mid-walk");
         assert_eq!(merged.as_of, p, "{cell}: P where the opening fences stood, before the edit");
-        assert_eq!(m_runs(&merged), draft_m(), "{cell}: M as the draft was read, \"!!!\" in it");
+        assert_eq!(m_ispans(&merged), draft_m(), "{cell}: M as the draft was read, \"!!!\" in it");
         let rows = dialer.world().rows.len();
         let err = land(&board, &merged, draft_landing(&session, &signer, Some(a(S))))
             .expect_err("the draft changed past P");
         let Refusal::Halt(Halt::Refused(refused)) = &err else { panic!("{cell}: {err:?}") };
         assert_eq!(refused.code, "arrangement_moved", "{cell}");
         let w = dialer.world();
-        assert_eq!(w.docs[S].runs, vec![run(D, 1, 11)], "{cell}: the edit kept");
+        assert_eq!(w.docs[S].ispans, vec![ispan(D, 1, 11)], "{cell}: the edit kept");
         assert_eq!(w.rows.len(), rows, "{cell}: nothing written");
     }
 }
@@ -1109,7 +1109,7 @@ fn a_journal_the_act_cannot_write_into_leaves_the_act_standing_with_its_record_u
     dialer.world().drop_acks = 2;
     let lost = land(&board, &merged, into_s(None));
     assert!(matches!(lost, Err(Refusal::Halt(Halt::Dial(_)))), "the ack lost: {lost:?}");
-    assert_eq!(dialer.world().docs.get(S).unwrap().runs, draft_m(), "the premise: the draft holds M");
+    assert_eq!(dialer.world().docs.get(S).unwrap().ispans, draft_m(), "the premise: the draft holds M");
     for (journal, why) in checks {
         dialer.clear();
         let err = resume(&board, &merged, into_s(Some(journal))).expect_err("the record unwritten");
@@ -1146,7 +1146,7 @@ fn a_journal_the_act_cannot_write_into_leaves_the_act_standing_with_its_record_u
     let err = undo(&board, m, &a(S), &a(K), None, Some(&a(g))).expect_err("the record unwritten");
     let face = unwritten(&err, g, "is not readable to this merger (withheld)", "the undo");
     assert!(face.state.starts_with(&format!("the merge is out of {S}, and the record of the undo is")), "{face}");
-    assert_eq!(dialer.world().docs.get(S).unwrap().runs, draft_c(), "the draft back to C");
+    assert_eq!(dialer.world().docs.get(S).unwrap().ispans, draft_c(), "the draft back to C");
     assert_eq!(dialer.frames("set_arrangement").len(), 1, "the undo's one write");
     no_record(&dialer, "the undo");
     assert_eq!(
@@ -1395,9 +1395,9 @@ fn a_many_sided_merge_lands_in_every_arm_under_ids_the_wire_admits() {
     let world = || {
         let mut w = World::race();
         for k in 2..=16 {
-            w.member(&format!("{D}.1.{k}"), vec![run(D, 1, 7)], Some(11));
+            w.member(&format!("{D}.1.{k}"), vec![ispan(D, 1, 7)], Some(11));
         }
-        w.doc(t, false, ACCOUNT, vec![run(D, 1, 11)]);
+        w.doc(t, false, ACCOUNT, vec![ispan(D, 1, 11)]);
         w.staged(t, &format!("{D}.1"), 11);
         w
     };

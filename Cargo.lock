@@ -1503,6 +1503,7 @@ dependencies = [
  "skep-arrangement",
  "skep-content",
  "skep-kernel",
+ "skep-links",
  "skep-namespace",
  "tempfile",
 ]

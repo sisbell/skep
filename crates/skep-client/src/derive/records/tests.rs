@@ -227,8 +227,8 @@ fn a_home_account_deeper_than_the_namespace_reads_no_set() {
     assert_eq!(set_opening_at(&fake::board(&Fake::unread()), &deep, 9).expect("no read, so no fault"), None);
 }
 
-/// A home in more runs than one answer carries is inverted whole: 5,000
-/// runs read in two frames as a guest, every run at its own ordinal (the
+/// A home in more ispans than one answer carries is inverted whole: 5,000
+/// ispans read in two frames as a guest, every ispan at its own ordinal (the
 /// mutant that takes the first page for the image answers no map, and the
 /// home's records read as unreadable).
 #[test]
@@ -243,8 +243,8 @@ fn a_long_homes_inversion_is_read_whole_in_pages() {
             other => panic!("the inversion sends no `{other}`"),
         }
     });
-    let runs = inversion(&fake::board(&fake), "1.0.1.0.1").expect("the inversion");
-    assert_eq!(runs.len(), 5_000);
-    assert_eq!(answers::ordinal_of(&runs, &home.runs[4_499].0), Some(4_500), "an atom on the second page, at its own ordinal");
+    let ispans = inversion(&fake::board(&fake), "1.0.1.0.1").expect("the inversion");
+    assert_eq!(ispans.len(), 5_000);
+    assert_eq!(answers::ordinal_of(&ispans, &home.ispans[4_499].0), Some(4_500), "an atom on the second page, at its own ordinal");
     assert_eq!(fake.log(), ["POST /op retrieve_doc_v_span_set", "POST /op image", "POST /op image"]);
 }

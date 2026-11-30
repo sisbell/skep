@@ -27,7 +27,7 @@
 //!    stores do not cover — ahead of every refusal below; for an undeclared
 //!    one it is the same code M10 would answer, so the order against M10 is
 //!    unobservable.
-//! 2. `not_owner`, naming the draft — a `publish` whose draft-native runs
+//! 2. `not_owner`, naming the draft — a `publish` whose draft-native ispans
 //!    (the ones the shot re-inserts as fresh identity, PUB-2.40) hold a
 //!    value naming the kind, from a caller who does not own the draft: ω,
 //!    exact — the same predicate `not_owner` makes of `doc`
@@ -160,7 +160,7 @@ use crate::gate::{Binding, MediaGate};
 /// M5's own now, at every drafted shot (the link-sets design §5.7's
 /// unowned-draft edge: `not_owner`, `site.addr` the draft, asked in the
 /// shot's admission right after the draft's registration), so this door
-/// walks the draft-native runs of a shot whose draft is the caller's own.
+/// walks the draft-native ispans of a shot whose draft is the caller's own.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MediaRefusal {
     /// Arm 1: `published_target`, M10's code, no site.
@@ -426,7 +426,7 @@ fn insert_arm<'v, W: FebeWorld>(
 /// budget, `dangling_source` for a value missing), and the door reads no
 /// value the caller may not read. The values judged are the ones that count
 /// read, as the commit re-mints them: each unminted portion of the
-/// draft-native runs ([`Shot::reinserted_runs`], M5's own family rule) in
+/// draft-native ispans ([`Shot::reinserted_ispans`], M5's own family rule) in
 /// the commit's order, its stored pieces walked once — each draft identity
 /// once, a run named twice lending its values once, the verdict the same
 /// either way — and of them the atoms alone: a single byte, inside a
@@ -463,7 +463,7 @@ fn publish_arm<W: FebeWorld>(
         return None;
     }
     // The rendering draft, judged as the document it projects to (PUB-2.15)
-    // — M5's own projection; with none, no run is draft-native and the shot
+    // — M5's own projection; with none, no ispan is draft-native and the shot
     // re-inserts nothing (`also` rides only beside it). The family's other
     // drafts are the caller's own by the admission's ω, hence readable.
     let draft = shot.draft_document()?;
@@ -490,7 +490,7 @@ fn publish_arm<W: FebeWorld>(
     // answering. The owner test the shot once took here is the admission's
     // above — ω of each named draft, asked of every drafted shot, cell or
     // none. The values are the ones the count read, as the commit re-mints
-    // them — M5's own family rule (PUB-2.40): a run of the trunk's own
+    // them — M5's own family rule (PUB-2.40): an ispan of the trunk's own
     // I-space is placed by reference and a window kept as one, and neither
     // mints — and of them the atoms: a single byte names no kind.
     let mut named = parts.atoms().filter_map(|value| names_the_kind(value.as_bytes()));

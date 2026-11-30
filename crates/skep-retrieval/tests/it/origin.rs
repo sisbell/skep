@@ -12,14 +12,14 @@ use crate::common::*;
 
 #[test]
 fn show_origin_v_projects_deduplicated_origins_in_tumbler_order() {
-    // ASN-0077 O2/O5: one origin per run (block uniformity), deduplicated,
+    // ASN-0077 O2/O5: one origin per ispan (block uniformity), deduplicated,
     // tumbler-ordered; the link arity reports the home document (CL-OWN).
     let k = mem_kernel();
-    three_runs(&k); // doc2 = [doc2_ca1][ca1, ca2][ca1]
+    three_ispans(&k); // doc2 = [doc2_ca1][ca1, ca2][ca1]
     seat_link(&k, &doc2(), &doc2_la(1)).expect("seat commits");
     let s = k.snapshot();
     let q = Query::new(&s);
-    // Three runs, origins {doc2, doc1, doc1} → deduped, T1-sorted.
+    // Three ispans, origins {doc2, doc1, doc1} → deduped, T1-sorted.
     assert_eq!(
         ok_of(q.show_origin_v(&doc2(), &vspan(1, 1, 4))),
         vec![doc1(), doc2()]
@@ -39,7 +39,7 @@ fn show_origin_v_projects_deduplicated_origins_in_tumbler_order() {
 #[test]
 fn show_origin_v_projects_an_origin_at_whatever_depth_its_document_sits() {
     // ASN-0077 O2 through M1's `document_of`: the origin is the DOCUMENT
-    // PREFIX of a run's I-start, at whatever depth that document sits. A
+    // PREFIX of an ispan's I-start, at whatever depth that document sits. A
     // version fork is a document one component deeper than its source and
     // mints LENGTH-9 content elements, so a projection that assumed the
     // source's shape would name doc1 for content doc1 never allocated — and
@@ -62,7 +62,7 @@ fn show_origin_v_projects_an_origin_at_whatever_depth_its_document_sits() {
     assert_eq!(ok_of(q.show_origin_v(&fork, &vspan(1, 4, 1))), vec![vdoc()]);
     // The shared prefix alone names only the source.
     assert_eq!(ok_of(q.show_origin_v(&fork, &vspan(1, 1, 3))), vec![pdoc()]);
-    // Both runs: two origins at two depths, T1-ordered — and pdoc is a PREFIX
+    // Both ispans: two origins at two depths, T1-ordered — and pdoc is a PREFIX
     // of vdoc, so the listing is the shorter-first rule rather than a
     // same-length comparison.
     assert_eq!(
@@ -73,11 +73,11 @@ fn show_origin_v_projects_an_origin_at_whatever_depth_its_document_sits() {
 
 #[test]
 fn show_origin_v_reports_an_origin_registered_nowhere_here_by_its_address() {
-    // ASN-0077 O0/O3: an origin is the DOCUMENT PREFIX of a run's I-start,
+    // ASN-0077 O0/O3: an origin is the DOCUMENT PREFIX of an ispan's I-start,
     // read off the address with no registry consulted (PUB-6.38), so
     // SHOWORIGIN reports it whether or not this node registers it — whole, as
     // PUB-6.15 has every origin come back, and never dropped, which would
-    // answer a span with fewer origins than its runs have. RES-162's unheld
+    // answer a span with fewer origins than its ispans have. RES-162's unheld
     // origin is the case: a guest-class mirror's published window onto a
     // draft it never held. It is the read that names that origin NEXT that is
     // refused `DocNotRegistered` — PUB-8.9's probe answer at a mirror.
@@ -87,7 +87,7 @@ fn show_origin_v_reports_an_origin_registered_nowhere_here_by_its_address() {
     let q = Query::new(&s);
     assert!(
         !s.world().m3().is_registered_document(&unheld_member()),
-        "the premise: the second run's origin is registered nowhere on this node"
+        "the premise: the second ispan's origin is registered nowhere on this node"
     );
     // pdoc is a proper prefix of the unheld member, so T1 lists it first.
     assert_eq!(

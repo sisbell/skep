@@ -1,21 +1,21 @@
 //! PUBLISH, the shot (PUB-2.33): a published document's next member.
 //!
-//! The member is born published in one commit from the runs the client
+//! The member is born published in one commit from the ispans the client
 //! supplied. Here too are its admission ([`shot_admission`]), its checks
-//! through the source gate, offered to a door as a query — and `SettledRun`,
+//! through the source gate, offered to a door as a query — and `SettledIspan`,
 //! the one value its source gate, existence check and placement each walk;
 //! THE COUNT OF ITS UNITS ([`Shot::reinserted_units`], answering
 //! [`ReinsertedUnits`]): what the shot's re-insert comes to over a world's
 //! stored content — the atoms and the maximal byte-runs of the unminted
-//! portions of its draft-native runs, each two staged records — counted
+//! portions of its draft-native ispans, each two staged records — counted
 //! before anything is staged and returned with the parts counted
 //! ([`UnitParts`]), so the staging places them and reads no piece again;
 //! the one count the shot, the entry frame's composer, the media door and
 //! the publication's price each ask, under the one bound [`ReinsertWorld`];
 //! [`PublishWorld`], the bound the shot's staging needs, exported so a
 //! composite in another crate names it and nothing beneath it; and
-//! [`MintedRun`], the pairing of a piece of a draft-native run with the fresh
-//! run it was placed as — minted for it, or minted for an earlier run of the
+//! [`MintedIspan`], the pairing of a piece of a draft-native ispan with the fresh
+//! ispan it was placed as — minted for it, or minted for an earlier ispan of the
 //! shot and placed by reference — which [`stage_publish`] returns beside the
 //! member.
 
@@ -31,19 +31,19 @@ use skep_namespace::{first_version_address, HasM3, M3Rec, M3State};
 
 use super::{
     allocate_for_placement, allocate_stretch_for_placement, head_lock_key, past_list_cap,
-    Vstream, MAX_PLACED_RUNS, MAX_REINSERTED_UNITS, MAX_REINSERTED_VALUES,
+    Vstream, MAX_PLACED_ISPANS, MAX_REINSERTED_UNITS, MAX_REINSERTED_VALUES,
 };
 use crate::chain::{birth_version, published_target, trunk_head, trunk_of};
 use crate::error::PublishError;
 use crate::ownership::{gate_write, Caller};
-use crate::run::Run;
-use crate::run_list::{extend_or_push_run, RunView};
-use crate::run_union::RunUnion;
-use crate::shot::{run_origin_document, Shot};
+use crate::ispan::Ispan;
+use crate::ispan_list::{extend_or_push_ispan, IspanView};
+use crate::ispan_union::IspanUnion;
+use crate::shot::{ispan_origin_document, Shot};
 use crate::state::{M5Rec, ShotTerms};
 use crate::HasM5;
 
-/// One part of a draft-native run's re-insert: ONE UNIT, two staged records.
+/// One part of a draft-native ispan's re-insert: ONE UNIT, two staged records.
 ///
 /// It is copied out of the content slice by the count
 /// ([`Shot::reinserted_units`]), before the shot's first stage: a maximal
@@ -54,17 +54,17 @@ use crate::HasM5;
 /// empty value, its `Val` cloned (a refcount bump). The count completes into
 /// an ordered list of these before anything is staged, because the pieces
 /// borrow the content slice and every stage takes `&mut Staging` and must
-/// read the working slice after each push; bounded by the runs' widths in
+/// read the working slice after each push; bounded by the ispans' widths in
 /// bytes, under [`MAX_REINSERTED_VALUES`], plus one `Val` handle per other
 /// value, under [`MAX_REINSERTED_UNITS`].
 enum Part {
-    Run(Vec<u8>),
+    Ispan(Vec<u8>),
     Atom(Val),
 }
 
 /// The world [`Shot::reinserted_units`] reads: M4's slice, as one name.
 ///
-/// The count reads the stored pieces of the named drafts' runs and nothing
+/// The count reads the stored pieces of the named drafts' ispans and nothing
 /// else — no registry, no arrangement, and it stages no record — so any
 /// world lending its content slice answers it. Blanket-implemented, and
 /// exported for [`PublishWorld`]'s reason: a caller in another crate that
@@ -94,7 +94,7 @@ pub struct UnitTally {
 ///
 /// It is what [`Shot::reinserted_units`] returns where the re-insert is
 /// within both budgets and every value stands: each unminted portion of the
-/// shot's draft-native runs, in placement order, as the parts the count
+/// shot's draft-native ispans, in placement order, as the parts the count
 /// split it into — each byte-run's bytes, copied once, each atom's `Val`
 /// handle. [`stage_publish`] stages from them, so the commit reads each
 /// portion's stored pieces once, at the count; a caller that asked the
@@ -103,8 +103,8 @@ pub struct UnitTally {
 /// renders the counts, never a byte.
 pub struct UnitParts {
     /// Each unminted portion, in placement order: the piece of the
-    /// draft-native run it is, and its parts in I-order.
-    portions: VecDeque<(Run, Vec<Part>)>,
+    /// draft-native ispan it is, and its parts in I-order.
+    portions: VecDeque<(Ispan, Vec<Part>)>,
     tally: UnitTally,
 }
 
@@ -117,14 +117,14 @@ impl UnitParts {
     /// Returns every atom the re-insert mints, in placement order.
     ///
     /// They are the values that are not single bytes — two bytes or more, or
-    /// empty — each distinct draft identity once, as the commit mints it: a
-    /// run named twice lends its atoms once. The single bytes are not lent:
+    /// empty — each distinct draft identity once, as the commit mints it: an
+    /// ispan named twice lends its atoms once. The single bytes are not lent:
     /// a caller judging values by their form — the media door, whose cells
     /// are atoms — has nothing to read in one.
     pub fn atoms(&self) -> impl Iterator<Item = &Val> + '_ {
         self.portions.iter().flat_map(|(_, parts)| parts).filter_map(|part| match part {
             Part::Atom(value) => Some(value),
-            Part::Run(_) => None,
+            Part::Ispan(_) => None,
         })
     }
 
@@ -133,17 +133,17 @@ impl UnitParts {
     /// # Panics
     ///
     /// Panics where the placement meets an unminted portion the count did
-    /// not meet at that place: the two walk one request's draft-native runs
+    /// not meet at that place: the two walk one request's draft-native ispans
     /// in one order and split each by one rule
     /// (`MintedIdentity::portions_of`, whose unminted pieces turn on the
     /// positions noted and never on where they landed), so they meet the
     /// same portions.
-    fn take(&mut self, piece: &Run) -> Vec<Part> {
+    fn take(&mut self, piece: &Ispan) -> Vec<Part> {
         let (counted, parts) = self
             .portions
             .pop_front()
             .expect("the count met every unminted portion the placement meets, in its order");
-        assert_eq!(&counted, piece, "the count and the placement split a run by one rule");
+        assert_eq!(&counted, piece, "the count and the placement split an ispan by one rule");
         parts
     }
 }
@@ -180,11 +180,11 @@ pub enum ReinsertedUnits {
     ///
     /// The count stopped at the piece that opened the unit past the budget,
     /// so the tally's `units` is the budget plus one — a lower bound on the
-    /// units the runs hold, never their number — and its `bytes` what the
+    /// units the ispans hold, never their number — and its `bytes` what the
     /// units inside the budget hold as far as they were read, nothing of the
     /// piece that passed it. The store refuses such a shot `TooManyUnits`.
     PastUnits(UnitTally),
-    /// A position a draft-native run names holds no value.
+    /// A position a draft-native ispan names holds no value.
     ///
     /// The walk stopped there, and the tally is what it counted ahead of
     /// that position: nothing of a missing value is a unit, the store
@@ -240,41 +240,41 @@ impl<W> PublishWorld for W where
 {
 }
 
-/// One piece of a draft-native run the shot placed, beside the fresh run it
-/// was placed as, the draft whose identity it was, and the `runs` entry it
+/// One piece of a draft-native ispan the shot placed, beside the fresh ispan it
+/// was placed as, the draft whose identity it was, and the `ispans` entry it
 /// came from.
 ///
-/// `from` is a piece of a draft-native run — a whole run, or the part of one
-/// — at the draft's own addresses, and `to` the run of fresh identity it
+/// `from` is a piece of a draft-native ispan — a whole ispan, or the part of one
+/// — at the draft's own addresses, and `to` the ispan of fresh identity it
 /// stands as in the member, under the content chain of the document the shot
 /// names: the two of one width, so a position of either maps onto the other
 /// by its offset (the link-sets design §5.5's "`from` and `to` of one
 /// width"). `home` is the named draft the piece's identity was — the document
-/// `from`'s own start settles (`run_origin_document`, the classifier), one of
+/// `from`'s own start settles (`ispan_origin_document`, the classifier), one of
 /// [`Shot::named_drafts`] — the home of the correspondence record a composite
 /// mints for the piece (A-328: each record homed in the draft whose identity
-/// the piece was), settled once here beside the run, since a caller outside
+/// the piece was), settled once here beside the ispan, since a caller outside
 /// this crate cannot ask the classifier. `minted` says how the piece was
 /// placed: `true` where this entry re-inserted it, minting `to` for it — the
 /// piece the shot met for the first time, which the correspondence record
-/// homed in `home` names as its two spans — and `false` where an earlier run
+/// homed in `home` names as its two spans — and `false` where an earlier ispan
 /// of the shot had minted the identity and this entry placed the piece by
-/// reference to it, `to` then the same piece of that earlier fresh run (the
+/// reference to it, `to` then the same piece of that earlier fresh ispan (the
 /// design's "a later occurrence of a minted identity with the first's fresh
-/// run"), which no record names again. `index` is the `runs` entry the piece
+/// ispan"), which no record names again. `index` is the `ispans` entry the piece
 /// is a part of, so a re-window of the rendering draft at that entry's kept
 /// place finds every piece it places there, the referenced ones with the
 /// minted.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct MintedRun {
+pub struct MintedIspan {
     /// The draft-native piece, at the draft's own addresses.
-    pub from: Run,
-    /// The fresh run it stands as in the member, at the edition's addresses.
-    pub to: Run,
+    pub from: Ispan,
+    /// The fresh ispan it stands as in the member, at the edition's addresses.
+    pub to: Ispan,
     /// The named draft whose identity the piece was — `from`'s origin
     /// document — the home of the piece's correspondence record.
     pub home: Address,
-    /// The position in the shot's `runs` of the entry the piece is a part of.
+    /// The position in the shot's `ispans` of the entry the piece is a part of.
     pub index: usize,
     /// Whether this entry minted `to` for the piece, or placed the piece by
     /// reference to an identity an earlier entry minted.
@@ -282,47 +282,47 @@ pub struct MintedRun {
 }
 
 /// The pairing [`stage_publish`] returns: every piece of every draft-native
-/// run the shot placed, in placement order — `runs`' order, each run's pieces
-/// in I-order, tiling the run from its start — each beside the fresh run it
-/// was placed as, with its `runs` entry and whether the entry minted it.
+/// ispan the shot placed, in placement order — `ispans`' order, each ispan's pieces
+/// in I-order, tiling the ispan from its start — each beside the fresh ispan it
+/// was placed as, with its `ispans` entry and whether the entry minted it.
 ///
-/// A list and not an index into the member's runs, because the placement
-/// coalesces: the member holds I-adjacent fresh runs as one run, and a
-/// by-reference run beside a fresh one merges with it where they are
-/// adjacent, so the member's `k`-th run is not the `k`-th run of the request
+/// A list and not an index into the member's ispans, because the placement
+/// coalesces: the member holds I-adjacent fresh ispans as one ispan, and a
+/// by-reference ispan beside a fresh one merges with it where they are
+/// adjacent, so the member's `k`-th ispan is not the `k`-th ispan of the request
 /// once any two coalesce, and a caller pairing by index would pair a draft
-/// run with a run that holds other identity too (the S-gate's ruling). The
-/// entries of one `runs` index are consecutive, in I-order, and their `from`
-/// pieces tile that run from its start: the first's `from` opens at the run's
+/// ispan with an ispan that holds other identity too (the S-gate's ruling). The
+/// entries of one `ispans` index are consecutive, in I-order, and their `from`
+/// pieces tile that ispan from its start: the first's `from` opens at the ispan's
 /// start and each next one at the previous one's reach, so a piece's offset
-/// into its run is the widths of the entry's pieces before it, summed. Empty
+/// into its ispan is the widths of the entry's pieces before it, summed. Empty
 /// for a shot that names no draft or re-inserts nothing.
-pub type Pairing = Vec<MintedRun>;
+pub type Pairing = Vec<MintedIspan>;
 
-/// How one draft-native run is placed, piece by piece, once the identities
+/// How one draft-native ispan is placed, piece by piece, once the identities
 /// the shot already minted are taken out of it.
 ///
 /// EACH DRAFT IDENTITY ONCE PER SHOT (the link-sets design §5.7): a position
-/// an earlier run of the shot minted is placed by reference to the fresh run
-/// it became; the rest is minted. A run that overlaps an earlier one in part
+/// an earlier ispan of the shot minted is placed by reference to the fresh ispan
+/// it became; the rest is minted. An ispan that overlaps an earlier one in part
 /// splits into the two kinds, in I-order.
 enum Portion {
-    /// A piece an earlier run minted: the draft-native piece, and the fresh
-    /// run to place by reference for it.
-    Referenced { from: Run, to: Run },
-    /// A piece no earlier run minted: the draft-native run to re-insert.
-    Unminted(Run),
+    /// A piece an earlier ispan minted: the draft-native piece, and the fresh
+    /// ispan to place by reference for it.
+    Referenced { from: Ispan, to: Ispan },
+    /// A piece no earlier ispan minted: the draft-native ispan to re-insert.
+    Unminted(Ispan),
 }
 
 /// The draft identities this shot has minted so far, with where each landed.
 ///
 /// Keyed by the content chain the draft identity lies on — every component
 /// of its address but the ordinal — and then by the piece's first ordinal:
-/// its width and the fresh run's start. The pieces of one chain never
+/// its width and the fresh ispan's start. The pieces of one chain never
 /// overlap, since each was minted for exactly the positions no earlier piece
-/// held, so the pieces a run overlaps are contiguous in ordinal order and
-/// one range walk finds them: `O(log n)` per run plus its overlaps, `n` the
-/// pieces minted so far, bounded by the request's runs.
+/// held, so the pieces an ispan overlaps are contiguous in ordinal order and
+/// one range walk finds them: `O(log n)` per ispan plus its overlaps, `n` the
+/// pieces minted so far, bounded by the request's ispans.
 #[derive(Default)]
 struct MintedIdentity {
     chains: BTreeMap<Vec<Nat>, BTreeMap<Nat, (Nat, Address)>>,
@@ -337,12 +337,12 @@ fn chain_and_ordinal(a: &Address) -> (Vec<Nat>, Nat) {
 }
 
 impl MintedIdentity {
-    /// Returns how `run`, a draft-native run, is placed: by reference where
-    /// an earlier run of the shot minted the identity, minted elsewhere —
+    /// Returns how `ispan`, a draft-native ispan, is placed: by reference where
+    /// an earlier ispan of the shot minted the identity, minted elsewhere —
     /// the portions in I-order, which is the order they take in the member.
-    fn portions_of(&self, run: &Run) -> Vec<Portion> {
-        let (chain, start) = chain_and_ordinal(run.i_start());
-        let reach = &start + run.width();
+    fn portions_of(&self, ispan: &Ispan) -> Vec<Portion> {
+        let (chain, start) = chain_and_ordinal(ispan.i_start());
+        let reach = &start + ispan.width();
         // The pieces minted on this chain that overlap `[start, reach)`,
         // ascending: those starting below the reach, walked back while they
         // still reach past the start — contiguous, the pieces being disjoint.
@@ -356,16 +356,16 @@ impl MintedIdentity {
                 let lo = if *first > start { first.clone() } else { start.clone() };
                 let hi = if piece_reach < reach { piece_reach } else { reach.clone() };
                 let fresh_at_lo =
-                    Run::new(fresh.clone(), width.clone()).expect("a minted piece's fresh run").addr_at(&(&lo - first));
+                    Ispan::new(fresh.clone(), width.clone()).expect("a minted piece's fresh ispan").addr_at(&(&lo - first));
                 covered.push((lo, hi, fresh_at_lo));
             }
         }
         covered.reverse();
         let mut portions = Vec::new();
         let mut cursor = start.clone();
-        let piece = |lo: &Nat, hi: &Nat| -> Run {
-            Run::new(run.addr_at(&(lo - &start)), hi - lo)
-                .expect("a nonempty piece of a run starts at a full element position")
+        let piece = |lo: &Nat, hi: &Nat| -> Ispan {
+            Ispan::new(ispan.addr_at(&(lo - &start)), hi - lo)
+                .expect("a nonempty piece of an ispan starts at a full element position")
         };
         for (lo, hi, fresh_at_lo) in covered {
             if cursor < lo {
@@ -373,7 +373,7 @@ impl MintedIdentity {
             }
             portions.push(Portion::Referenced {
                 from: piece(&lo, &hi),
-                to: Run::new(fresh_at_lo, &hi - &lo).expect("a piece of a fresh run is a run"),
+                to: Ispan::new(fresh_at_lo, &hi - &lo).expect("a piece of a fresh ispan is an ispan"),
             });
             cursor = hi;
         }
@@ -383,34 +383,34 @@ impl MintedIdentity {
         portions
     }
 
-    /// Notes that `piece`, a draft-native run of `home`'s identity no earlier
-    /// run had minted, was re-inserted as `fresh` — the runs its re-insert
-    /// allocated, in order, of the piece's width together — for the `runs`
+    /// Notes that `piece`, a draft-native ispan of `home`'s identity no earlier
+    /// ispan had minted, was re-inserted as `fresh` — the ispans its re-insert
+    /// allocated, in order, of the piece's width together — for the `ispans`
     /// entry at `index`, and appends the pairing of each.
-    fn note(&mut self, piece: &Run, fresh: &[Run], home: &Address, index: usize, pairing: &mut Pairing) {
+    fn note(&mut self, piece: &Ispan, fresh: &[Ispan], home: &Address, index: usize, pairing: &mut Pairing) {
         let (chain, first) = chain_and_ordinal(piece.i_start());
         let pieces = self.chains.entry(chain).or_default();
         let mut offset = Nat::zero();
         for to in fresh {
-            let from = Run::new(piece.addr_at(&offset), to.width().clone())
-                .expect("a piece of a draft-native run is a run");
+            let from = Ispan::new(piece.addr_at(&offset), to.width().clone())
+                .expect("a piece of a draft-native ispan is an ispan");
             pieces.insert(&first + &offset, (to.width().clone(), to.i_start().clone()));
             offset = &offset + to.width();
-            pairing.push(MintedRun { from, to: to.clone(), home: home.clone(), index, minted: true });
+            pairing.push(MintedIspan { from, to: to.clone(), home: home.clone(), index, minted: true });
         }
-        debug_assert_eq!(&offset, piece.width(), "the fresh runs are the piece's width together");
+        debug_assert_eq!(&offset, piece.width(), "the fresh ispans are the piece's width together");
     }
 
     /// Notes that `piece` will be minted, where nothing is placed: the
     /// count's note ([`Shot::reinserted_units`]).
     ///
-    /// The piece stands in for the fresh run it will become, which the
+    /// The piece stands in for the fresh ispan it will become, which the
     /// count never reads: what [`portions_of`](MintedIdentity::portions_of)
     /// answers as unminted turns on the positions noted alone — the gaps
     /// between them — and never on where they landed, so the count and the
     /// placement, noting the same positions in the same order, split every
-    /// later run into the same unminted pieces.
-    fn note_counted(&mut self, piece: &Run) {
+    /// later ispan into the same unminted pieces.
+    fn note_counted(&mut self, piece: &Ispan) {
         let (chain, first) = chain_and_ordinal(piece.i_start());
         self.chains.entry(chain).or_default().insert(first, (piece.width().clone(), piece.i_start().clone()));
     }
@@ -427,7 +427,7 @@ enum Stopped {
 /// Reads one unminted portion's stored pieces into its parts, counting each
 /// unit into `tally` as it opens.
 ///
-/// It is the one walk of a draft-native run's stored pieces — M4's run
+/// It is the one walk of a draft-native ispan's stored pieces — M4's run
 /// read, one predecessor lookup and then piece by piece — and the one
 /// place a unit is told: every `Bytes` piece and every one-byte `Value`
 /// extends the pending byte-run, opening it where none is pending; every
@@ -444,7 +444,7 @@ enum Stopped {
 /// counted to there either way.
 fn portion_parts(
     content: &ContentStore,
-    piece: &Run,
+    piece: &Ispan,
     tally: &mut UnitTally,
     steps: &mut impl FnMut(u64),
 ) -> Result<Vec<Part>, Stopped> {
@@ -460,7 +460,7 @@ fn portion_parts(
             Piece::Value(v) if v.len() == 1 => Some(v.as_bytes()),
             Piece::Value(_) => None,
         };
-        // A unit opens at an atom, and at a byte no run is pending for.
+        // A unit opens at an atom, and at a byte no ispan is pending for.
         if bytes.is_none() || pending.is_empty() {
             tally.units += 1;
             if tally.units > MAX_REINSERTED_UNITS as u64 {
@@ -474,7 +474,7 @@ fn portion_parts(
             }
             (None, Piece::Value(v)) => {
                 if !pending.is_empty() {
-                    parts.push(Part::Run(std::mem::take(&mut pending)));
+                    parts.push(Part::Ispan(std::mem::take(&mut pending)));
                 }
                 tally.bytes = tally.bytes.saturating_add(v.len() as u64);
                 parts.push(Part::Atom(v.clone()));
@@ -486,7 +486,7 @@ fn portion_parts(
         return Err(Stopped::Missing);
     }
     if !pending.is_empty() {
-        parts.push(Part::Run(pending));
+        parts.push(Part::Ispan(pending));
     }
     Ok(parts)
 }
@@ -505,13 +505,13 @@ impl Shot {
     /// can part.
     ///
     /// **The order, and what stops it.** First the positions, by request
-    /// arithmetic: where the distinct positions the draft-native runs name
+    /// arithmetic: where the distinct positions the draft-native ispans name
     /// pass [`MAX_REINSERTED_VALUES`] the answer is
     /// [`ReinsertedUnits::PastPositions`] and no stored piece is read. Then
     /// THE UNMINTED PORTIONS, found by arithmetic as the placement will meet
-    /// them — the draft-native runs in the order given
-    /// ([`reinserted_runs`](Shot::reinserted_runs)), each cut around the
-    /// positions an earlier run of the shot mints, EACH DRAFT IDENTITY ONCE
+    /// them — the draft-native ispans in the order given
+    /// ([`reinserted_ispans`](Shot::reinserted_ispans)), each cut around the
+    /// positions an earlier ispan of the shot mints, EACH DRAFT IDENTITY ONCE
     /// PER SHOT — and each portion's stored pieces walked once, in that
     /// order, by M4's run read: consecutive single-byte pieces, `Bytes` or
     /// one-byte values, are one unit, since the staging extends one buffer
@@ -527,13 +527,13 @@ impl Shot {
     /// [`ReinsertedUnits::Counted`], the units with their parts.
     ///
     /// Counted over the unminted portions and nowhere else: over the union
-    /// of the runs' I-extents the units would come short — `n − 1`
-    /// one-position runs and then one run over all of them are one byte-run
+    /// of the ispans' I-extents the units would come short — `n − 1`
+    /// one-position ispans and then one ispan over all of them are one byte-run
     /// to the union and `2n − 1` units staged, each portion being placed
     /// apart.
     ///
     /// **Cost, and who owns it.** The arithmetic's, `O(n log n)` in the
-    /// draft-native runs, then one step for every stored piece of every
+    /// draft-native ispans, then one step for every stored piece of every
     /// unminted portion — the pieces, never the units: a portion written a
     /// byte an insert is one unit after a walk of all its pieces. So the
     /// budget on the units stops the count and not the walk, which
@@ -554,10 +554,10 @@ impl Shot {
             return ReinsertedUnits::PastPositions;
         }
         let mut minted = MintedIdentity::default();
-        let mut portions: VecDeque<(Run, Vec<Part>)> = VecDeque::new();
+        let mut portions: VecDeque<(Ispan, Vec<Part>)> = VecDeque::new();
         let mut tally = UnitTally::default();
-        for run in self.reinserted_runs() {
-            for portion in minted.portions_of(run) {
+        for ispan in self.reinserted_ispans() {
+            for portion in minted.portions_of(ispan) {
                 let Portion::Unminted(piece) = portion else { continue };
                 match portion_parts(content, &piece, &mut tally, steps) {
                     Ok(parts) => {
@@ -580,7 +580,7 @@ where
     /// Appends the next member of `doc`'s chain, born published, in one commit.
     ///
     /// PUBLISH, the shot (PUB-2.33), takes the member's arrangement from the
-    /// client-supplied runs of `shot` (PUB-8.1) and from nothing any draft
+    /// client-supplied ispans of `shot` (PUB-8.1) and from nothing any draft
     /// holds at commit. Returns the member's address and the commit `Seq`.
     /// The birth version (PUB-2.34) is minted by this same composite — in the
     /// birth shape, `shot.base` absent, or off the memberless document named
@@ -614,8 +614,8 @@ where
     /// head's.
     ///
     /// **The member's arrangement** (PUB-2.40, PUB-2.41, PUB-2.42): each
-    /// supplied run by its origin document — the trunk (PUB-2.15) of the
-    /// document that minted its addresses, which the run's own start settles
+    /// supplied ispan by its origin document — the trunk (PUB-2.15) of the
+    /// document that minted its addresses, which the ispan's own start settles
     /// (`document_of` then `trunk_of`) and the client's stated `origin` must
     /// project to. The document's own I-space (its own content chain or any
     /// member's) is placed by reference; a NAMED draft's — the rendering
@@ -629,8 +629,8 @@ where
     /// committed member references no address of any named draft; any other
     /// document's stays a window, answering its origin. The three families are
     /// disjoint under [`Shot`]'s precondition on the named drafts; a named
-    /// draft inside `doc`'s chain moves the document's own runs into the
-    /// drafts' family, as `Shot` states. The runs are placed in the order given, then the base's
+    /// draft inside `doc`'s chain moves the document's own ispans into the
+    /// drafts' family, as `Shot` states. The ispans are placed in the order given, then the base's
     /// post-render deposits after them: a published member changes only by
     /// exempt deposits appended at fresh positions (PUB-2.43 — the
     /// append-only edition these operations keep, as [`Vstream`] states), so
@@ -641,10 +641,10 @@ where
     /// knows its own extent, and carried unchanged (PUB-2.45, PUB-2.67). What
     /// the shot un-arranges is what the stager un-arranged and nothing else.
     /// One [`M5Rec::ShotPlace`] journals the whole arrangement at ordinal 1 —
-    /// the fold appends every placed run's I-extent to R (J1★), the
-    /// by-reference runs as COPY's are and the fresh ones as INSERT's — and
+    /// the fold appends every placed ispan's I-extent to R (J1★), the
+    /// by-reference ispans as COPY's are and the fresh ones as INSERT's — and
     /// the shot's terms ([`ShotTerms`]; signed-ops D25): where the client's
-    /// runs end — Σ width of its runs, the boundary the run-list erases
+    /// ispans end — Σ width of its ispans, the boundary the ispan-list erases
     /// whenever the last of them and the carried tail are I-adjacent — and the
     /// request's own base with its extent, both absent in the birth shape,
     /// the base recorded as named and never read off the member's address
@@ -672,13 +672,13 @@ where
     ///
     /// **Where the fresh identity lands** (PUB-2.40), stated because a reader
     /// the ack does not tell reads it back. The values
-    /// [`Shot::reinserted_runs`](crate::Shot::reinserted_runs) names —
+    /// [`Shot::reinserted_ispans`](crate::Shot::reinserted_ispans) names —
     /// [`Shot::reinserted_values`](crate::Shot::reinserted_values) of them,
     /// EACH DRAFT IDENTITY ONCE PER SHOT (the link-sets design §5.7), across
-    /// every named draft: in `runs`' order the shot mints a draft-native
+    /// every named draft: in `ispans`' order the shot mints a draft-native
     /// position the first time it meets it and places every later occurrence
     /// of it, whole or in part, by reference to the fresh identity it minted,
-    /// a run overlapping an earlier one in part splitting into a referenced
+    /// an ispan overlapping an earlier one in part splitting into a referenced
     /// piece and a minted piece — are minted in that order, one after
     /// another, under the content chain of the document `doc` projects to
     /// (the member's own trunk), and the commit mints nothing else under that
@@ -686,7 +686,7 @@ where
     /// correspondence records a composite stages beside the shot are link
     /// mints in the named drafts. Each content mint takes the content chain's next
     /// ordinal (`M3State::mint_content`, `M3State::mint_content_range`), the
-    /// fact INSERT's one run rests on too, so in the world the commit leaves
+    /// fact INSERT's one ispan rests on too, so in the world the commit leaves
     /// they are that content chain's last `reinserted_values()` addresses,
     /// just below its frontier (`M3State::next_content_address`) — where
     /// skep-media's cell index reads them, off the commit's own world, to
@@ -695,7 +695,7 @@ where
     /// one fresh identity in the member, and words the draft holds as one
     /// text stay one text in the edition; the signed body is unchanged, a
     /// value stretch being spelled by its values however its positions were
-    /// placed. Which draft piece became which fresh run — minted for it, or
+    /// placed. Which draft piece became which fresh ispan — minted for it, or
     /// placed by reference to the first's — is [`stage_publish`]'s to return
     /// ([`Pairing`]).
     /// `the_values_a_shot_says_it_reinserts_are_the_values_its_commit_writes`
@@ -708,8 +708,8 @@ where
     /// `origin_doc`; `true` admits it. M5 hands it the transaction's working
     /// world — the world in which `publish` has just found `origin_doc`
     /// registered — and asks only about an origin document (PUB-2.15): once
-    /// per distinct origin document, in run order, skipping the document's
-    /// own and every run the base already arranges. Because it is never asked
+    /// per distinct origin document, in ispan order, skipping the document's
+    /// own and every ispan the base already arranges. Because it is never asked
     /// of a world that has not registered what it is asked about, a predicate
     /// that is fail-open on an unregistered address (PUB-7.5), and that reads
     /// the world it is handed, cannot decide the gate.
@@ -751,14 +751,14 @@ where
     ///
     /// `shot` is borrowed, as [`shot_admission`] borrows it: the composite
     /// reads the request — its admission, the re-insert's count, the
-    /// existence walk — and clones each by-reference run into the member's
+    /// existence walk — and clones each by-reference ispan into the member's
     /// placement, so taking it whole would cost a caller that keeps its
     /// request (to report it, or to ask its address form after the commit) a
-    /// clone of every run, for nothing the composite moves.
+    /// clone of every ispan, for nothing the composite moves.
     ///
     /// **Cost, and who owns it.** The re-insert pushes a mint and a content
     /// record per maximal run of single-byte values and per atom of each
-    /// unminted portion of each draft-native run — two records a UNIT,
+    /// unminted portion of each draft-native ispan — two records a UNIT,
     /// INSERT's own steps, so an unscattered draft of `n` typed bytes is two
     /// records and a draft of `n` atoms `2n` — and the units are capped at
     /// [`MAX_REINSERTED_UNITS`], counted
@@ -769,29 +769,29 @@ where
     /// most [`MAX_REINSERTED_VALUES`] pieces, the distinct positions being
     /// capped at it off the request before any address is probed. Beside
     /// them sit the member's mint and one placement, whose
-    /// run count (the client's runs, coalesced, plus the base's deposit runs)
-    /// is capped at [`MAX_PLACED_RUNS`], measured as each run is accumulated.
+    /// ispan count (the client's ispans, coalesced, plus the base's deposit runs)
+    /// is capped at [`MAX_PLACED_ISPANS`], measured as each ispan is accumulated.
     /// All three are ceilings a shot cannot be split to meet, since the member
     /// it produces is born whole. Two terms are set by stored state rather than
-    /// by the request's size. The carried-run test merges the base's runs into
+    /// by the request's size. The carried-ispan test merges the base's ispans into
     /// their union once per admission — `O(n log n)` in
-    /// [`content_run_count`](crate::M5State::content_run_count) of the base,
-    /// and pointers alone, one per run to sort them and room for two per run
-    /// once built — and answers each supplied run by one binary search of it,
-    /// whatever the run's width. The existence check
-    /// probes every distinct address the by-reference runs name, once — their
+    /// [`content_ispan_count`](crate::M5State::content_ispan_count) of the base,
+    /// and pointers alone, one per ispan to sort them and room for two per ispan
+    /// once built — and answers each supplied ispan by one binary search of it,
+    /// whatever the ispan's width. The existence check
+    /// probes every distinct address the by-reference ispans name, once — their
     /// I-extents merged first — stopping at the first one M4 does not hold;
-    /// the draft-native runs' addresses are probed by the units' count, each
-    /// once, which stops at the first one too. Over the draft-native runs the
+    /// the draft-native ispans' addresses are probed by the units' count, each
+    /// once, which stops at the first one too. Over the draft-native ispans the
     /// walk is bounded by the positions' cap;
-    /// over the by-reference runs it is the union they name — for a shot that
+    /// over the by-reference ispans it is the union they name — for a shot that
     /// commits, every distinct position — which is the stored content the
-    /// request points at and not its repetition of it: a run list naming one
-    /// I-extent many times walks it once, and a short run list still walks as
-    /// far as the stored content it names. The wire caps the run count and not
-    /// that union. Those two — the base's run count, which the arrangement
-    /// answers without reading a run, and the size of the union the
-    /// by-reference runs name — are the numbers a route that carries this op
+    /// request points at and not its repetition of it: an ispan list naming one
+    /// I-extent many times walks it once, and a short ispan list still walks as
+    /// far as the stored content it names. The wire caps the ispan count and not
+    /// that union. Those two — the base's ispan count, which the arrangement
+    /// answers without reading an ispan, and the size of the union the
+    /// by-reference ispans name — are the numbers a route that carries this op
     /// owes.
     ///
     /// # Errors
@@ -808,8 +808,8 @@ where
     /// named draft and of every readability question, so ω speaks and
     /// readability never does — a readable draft of a sub-account's or a
     /// grantor's is refused here too, the shot's records being homed in the
-    /// named drafts — then each run's origin document in run order,
-    /// each run's shape (`BadRun`) settled as its origin document is derived →
+    /// named drafts — then each ispan's origin document in ispan order,
+    /// each ispan's shape (`BadIspan`) settled as its origin document is derived →
     /// `PrivateSourceVersionless` (slot 5: a private document has no chain,
     /// PUB-2.9's `true` face) → the base's shape: `BaseSuperseded` where the
     /// shot names no base and a member stands (the absent base alone); where
@@ -817,10 +817,10 @@ where
     /// document as the base checked for its extent against its own
     /// arrangement and never refused superseded → the source gate (slot 6,
     /// PUB-6.23; PUB-8.1's second constraint): `readable` consulted per
-    /// distinct origin document, in run order, skipping the document's own
-    /// I-space and every run the base already arranges (PUB-6.24's carried
+    /// distinct origin document, in ispan order, skipping the document's own
+    /// I-space and every ispan the base already arranges (PUB-6.24's carried
     /// cell), the first unreadable origin document answering `Withheld` with
-    /// it — before any existence answer, so a run onto an unreadable origin
+    /// it — before any existence answer, so an ispan onto an unreadable origin
     /// is refused whether or not its addresses exist; every verdict to here is
     /// [`shot_admission`]'s, which this composite opens with on its working
     /// world → `TooManyValues`
@@ -828,27 +828,27 @@ where
     /// [`MAX_REINSERTED_VALUES`] — request arithmetic, so it answers before
     /// any address is probed) → the count of the units
     /// ([`Shot::reinserted_units`](crate::Shot::reinserted_units)), which
-    /// walks the stored pieces of the draft-native runs' unminted portions
-    /// in placement order and is those runs' existence walk too:
+    /// walks the stored pieces of the draft-native ispans' unminted portions
+    /// in placement order and is those ispans' existence walk too:
     /// `TooManyUnits` at the piece that opens a unit past
     /// [`MAX_REINSERTED_UNITS`], or `DanglingSource` at a position holding
     /// no value, whichever the walk meets first — both ahead of the first
-    /// record staged → existence over the by-reference runs,
+    /// record staged → existence over the by-reference ispans,
     /// `DanglingSource` where an address one of them names holds no value,
-    /// each run of the union of their I-extents read once by M4's run read
-    /// → then the placement, run by run
-    /// in the order given: a draft-native run's maximal byte-runs and atoms
-    /// `Mint` → `Content` apiece, and after each run `TooManyRuns` once the
-    /// accumulator passes the budget; then `TooManyRuns` as the base's tail is
+    /// each ispan of the union of their I-extents read once by M4's run read
+    /// → then the placement, ispan by ispan
+    /// in the order given: a draft-native ispan's maximal byte-runs and atoms
+    /// `Mint` → `Content` apiece, and after each ispan `TooManyIspans` once the
+    /// accumulator passes the budget; then `TooManyIspans` as the base's tail is
     /// carried; then the member's own `Mint`; and last `ListTooLong`, the
-    /// list cap: the member would be born holding more runs than
-    /// [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS) — its base's list
+    /// list cap: the member would be born holding more ispans than
+    /// [`MAX_LIST_ISPANS`](crate::MAX_LIST_ISPANS) — its base's list
     /// with every stretch spliced in — read off the transaction's working
     /// state once the shot's record is staged; the refusal ends the
     /// transaction, which discards every mint, write and record of the
     /// shot, so nothing is written. The mints and writes are
     /// defensive (M3's frontier gate, M4's write-once guard), so on a correct
-    /// store no honest request sees them contend with `TooManyRuns`. The
+    /// store no honest request sees them contend with `TooManyIspans`. The
     /// kernel's own failures — `OverBudget`, `Unencodable`, `Durability`,
     /// `Poisoned` — come back as `transact_attested` returns them.
     ///
@@ -889,32 +889,32 @@ where
 ///
 /// It is [`Vstream::publish`]'s closure as a function over a caller-opened
 /// [`Staging`]: the shot's admission, the re-insert's count — its positions
-/// and then its units, read off the draft-native runs' stored pieces, which
-/// is their existence walk — the by-reference runs' existence walk, the
-/// placement — the draft-native runs re-inserted as fresh identity from the
+/// and then its units, read off the draft-native ispans' stored pieces, which
+/// is their existence walk — the by-reference ispans' existence walk, the
+/// placement — the draft-native ispans re-inserted as fresh identity from the
 /// parts the count read, each draft identity once, the base's tail carried —
 /// the member's mint and
 /// its one [`M5Rec::ShotPlace`], every check in the order `publish` states,
 /// every refusal and every record pushed `publish`'s own. Returns the
 /// member's address and THE PAIRING ([`Pairing`]): every piece of every
-/// draft-native run the shot placed, in placement order, beside the fresh
-/// run it stands as in the member, with the named draft its identity was
-/// ([`MintedRun::home`]), its `runs` entry and whether that entry minted it —
+/// draft-native ispan the shot placed, in placement order, beside the fresh
+/// ispan it stands as in the member, with the named draft its identity was
+/// ([`MintedIspan::home`]), its `ispans` entry and whether that entry minted it —
 /// the minted pieces, each the correspondence a composite records in the
 /// draft whose identity the piece was, one record per minted piece (the
 /// link-sets design §5.5, §5.7; A-328), and the pieces placed by reference to an identity an earlier
-/// entry minted, paired with the same piece of that fresh run and recorded
-/// by no second record; both what a re-window of the draft at a run's kept
+/// entry minted, paired with the same piece of that fresh ispan and recorded
+/// by no second record; both what a re-window of the draft at an ispan's kept
 /// place places there, piece by piece at each piece's offset. A list,
-/// because the member's runs coalesce and an index into them pairs nothing
+/// because the member's ispans coalesce and an index into them pairs nothing
 /// once two have; empty where the shot names no draft or re-inserts nothing.
 /// The commit's `Seq` is the transaction's to report. Offered so a caller can
 /// compose the shot with other stagings under ONE transaction, which the
 /// public ops cannot, each opening a transaction of its own and the kernel
 /// refusing a nested one: the link-sets design's one commit, the member
 /// minted with its correspondence records and the draft re-windowed at its
-/// kept places — "a `reinstate` of the fresh I-run at the run's place and a
-/// `delete` of the draft-native run, staged in the same commit and applied
+/// kept places — "a `reinstate` of the fresh ispan at the ispan's place and a
+/// `delete` of the draft-native ispan, staged in the same commit and applied
 /// in turn so positions stay true", staged for every kept place of a draft
 /// as one record ([`stage_substitute`](crate::stage_substitute)) — a
 /// transaction that "either
@@ -962,14 +962,14 @@ pub fn stage_publish<W: PublishWorld>(
 }
 
 /// Stages [`stage_publish`], its walk of the draft's stored pieces counted,
-/// and its lookups of the by-reference runs beside it.
+/// and its lookups of the by-reference ispans beside it.
 ///
-/// `steps` is charged one for every stored piece of a draft-native run the
+/// `steps` is charged one for every stored piece of a draft-native ispan the
 /// staging reads — the count's walk ([`Shot::reinserted_units`], handed
 /// this same count), which is the only one: the placement stages from the
-/// parts the count returned. `probes` is charged one for every run of the
-/// by-reference runs' union the existence walk looks up — one `pieces`
-/// lookup each, never more than the by-reference runs — and nothing for the
+/// parts the count returned. `probes` is charged one for every ispan of the
+/// by-reference ispans' union the existence walk looks up — one `pieces`
+/// lookup each, never more than the by-reference ispans — and nothing for the
 /// stored pieces that lookup then walks: a count of its own, so `steps`
 /// stays the draft's pieces alone. It is the staging's one body; the public
 /// form hands it two counts that compile away.
@@ -994,26 +994,26 @@ pub(crate) fn stage_publish_stepped<W: PublishWorld>(
     // Slots 1 through 6 — the shot's admission, asked of this transaction's
     // working world: its verdicts are `shot_admission`'s, and what the rest
     // of the composite needs of it is the anchor the member is minted under
-    // and the runs settled beside their origin documents.
+    // and the ispans settled beside their origin documents.
     let Admission { anchor, supplied } = admit(stg.working(), caller, doc, shot, readable)?;
-    // Which runs are a named draft's — the rendering draft's or an `also`
+    // Which ispans are a named draft's — the rendering draft's or an `also`
     // draft's — re-inserted as fresh identity rather than placed by
     // reference (PUB-2.40): the family rule `Shot` states, its one
-    // spelling `Shot::is_draft_native`, by which `Shot::reinserted_runs`
-    // names the runs this placement re-inserts too, so
+    // spelling `Shot::is_draft_native`, by which `Shot::reinserted_ispans`
+    // names the ispans this placement re-inserts too, so
     // `the_values_a_shot_says_it_reinserts_are_the_values_its_commit_writes`
     // holds them to one answer, value for value and in the order they
     // land, over every named draft.
     let draft_native = |origin_doc: &Address| shot.is_draft_native(origin_doc);
     // The re-insert, counted before a record is staged: every address of
-    // every draft-native run is re-inserted below, two staged records per
+    // every draft-native ispan is re-inserted below, two staged records per
     // maximal byte-run or atom, and nothing M2 measures stops the staging
     // before it is whole. `Shot::reinserted_units`, the count's one
     // spelling, which a caller pricing the shot ahead of this op asks too:
     // the positions first, request arithmetic that probes no address and
     // discloses nothing; then the units, over the stored pieces of each
     // unminted portion, in the order the placement below meets them — the
-    // draft-native runs' existence walk (S3★) at once, every position they
+    // draft-native ispans' existence walk (S3★) at once, every position they
     // name being a position of exactly one portion, so a position holding
     // no value answers here, whichever of the two the walk meets first.
     // The pieces it reads are the named drafts', which slot 3's ω has just
@@ -1024,47 +1024,47 @@ pub(crate) fn stage_publish_stepped<W: PublishWorld>(
         ReinsertedUnits::PastUnits(_) => return Err(PublishError::TooManyUnits),
         ReinsertedUnits::Missing(_) => return Err(PublishError::DanglingSource),
     };
-    // Existence (S3★) of the by-reference runs — the document's own I-space
-    // and every window: every address a run names holds a value. Each
-    // address is asked, not only the start: a by-reference run is the
+    // Existence (S3★) of the by-reference ispans — the document's own I-space
+    // and every window: every address an ispan names holds a value. Each
+    // address is asked, not only the start: a by-reference ispan is the
     // client's I-extent rather than one an arrangement resolved. Each
-    // is asked once, over the union of those runs' I-extents
-    // (`RunUnion`), which holds every address any of them names, each in
-    // one of its runs: a value found there is found for every run
+    // is asked once, over the union of those ispans' I-extents
+    // (`IspanUnion`), which holds every address any of them names, each in
+    // one of its ispans: a value found there is found for every ispan
     // naming it, and a request naming one stored extent many times
     // walks it once. And each is asked through `pieces`, M4's run
-    // read — one predecessor lookup per run of the union, then a walk
+    // read — one predecessor lookup per ispan of the union, then a walk
     // piece by piece, `covered` saying whether every address answered.
     // COPY places by reference and reads no value back, so presence is
     // the whole of its question, as it is of this walk's. The
-    // draft-native runs are no part of it: the count above read every
+    // draft-native ispans are no part of it: the count above read every
     // position they name, and M4's fold only ever adds (S0), so no write
     // staged below can take a value it found away. WHAT PRICES IT: a
-    // route that refuses ahead of this work charges the lookups — one a
-    // run of the union, so at most one a by-reference run, the term the
+    // route that refuses ahead of this work charges the lookups — one an
+    // ispan of the union, so at most one a by-reference ispan, the term the
     // publication's reads price carries as `by_reference` — and not the
     // walk piece by piece under each, which grows with how the windowed
     // words are stored and stays a residue no term prices.
     let content = stg.working().content();
-    let by_reference = supplied.iter().filter(|settled| !draft_native(&settled.origin_doc)).map(|settled| settled.run);
-    for run in RunUnion::of(by_reference).runs() {
+    let by_reference = supplied.iter().filter(|settled| !draft_native(&settled.origin_doc)).map(|settled| settled.ispan);
+    for ispan in IspanUnion::of(by_reference).ispans() {
         probes(1);
-        if !content.pieces(run.i_start().tumbler(), run.width()).covered() {
+        if !content.pieces(ispan.i_start().tumbler(), ispan.width()).covered() {
             return Err(PublishError::DanglingSource);
         }
     }
     // The shot's first term (signed-ops D25), `placed`: the positions
-    // the client placed — Σ width of its runs, whatever family each
+    // the client placed — Σ width of its ispans, whatever family each
     // is — read off the request before the placement below erases
     // the boundary between the last of them and the carried tail,
     // which `placed` never counts.
-    let placed = supplied.iter().map(|settled| settled.run.width()).sum::<Nat>();
-    // The shot's placement: the client's runs in order — the
+    let placed = supplied.iter().map(|settled| settled.ispan.width()).sum::<Nat>();
+    // The shot's placement: the client's ispans in order — the
     // draft-native ones re-inserted as fresh identity under the
     // document's own I-space, each draft identity once — stretch after
     // stretch. THE ACCUMULATOR RESTARTS AT EACH STRETCH BOUNDARY: a
-    // stretch's runs are accumulated apart (`share`) and joined to the
-    // placement whole, so two I-adjacent runs of two stretches stay two runs
+    // stretch's ispans are accumulated apart (`share`) and joined to the
+    // placement whole, so two I-adjacent ispans of two stretches stay two ispans
     // in the record, and the positions each stretch placed partition it. The
     // fold's splice alone merges across a boundary, at the seams it makes.
     // The whole form is one stretch, and restarts nowhere.
@@ -1076,46 +1076,46 @@ pub(crate) fn stage_publish_stepped<W: PublishWorld>(
             Some(*reach)
         })
         .peekable();
-    let mut placement: Vec<Run> = Vec::new();
-    let mut share: Vec<Run> = Vec::new();
+    let mut placement: Vec<Ispan> = Vec::new();
+    let mut share: Vec<Ispan> = Vec::new();
     let mut minted = MintedIdentity::default();
     let mut pairing: Pairing = Vec::new();
-    for (index, SettledRun { run, origin_doc }) in supplied.into_iter().enumerate() {
-        // Every stretch that ends before this run closes the share in hand.
+    for (index, SettledIspan { ispan, origin_doc }) in supplied.into_iter().enumerate() {
+        // Every stretch that ends before this ispan closes the share in hand.
         while boundaries.next_if(|reach| *reach <= index).is_some() {
             placement.append(&mut share);
         }
         if draft_native(&origin_doc) {
-            // EACH DRAFT IDENTITY ONCE PER SHOT: the run split by the
+            // EACH DRAFT IDENTITY ONCE PER SHOT: the ispan split by the
             // identities this shot already minted, each referenced piece
-            // placed as the fresh run it became — and paired with it, under
+            // placed as the fresh ispan it became — and paired with it, under
             // this entry's index, as a piece the entry did not mint — and
             // each unminted piece re-inserted from the parts the count read
-            // for it, then noted with the fresh runs it became — one pairing
-            // entry per fresh run, which is one per piece on the frontier
+            // for it, then noted with the fresh ispans it became — one pairing
+            // entry per fresh ispan, which is one per piece on the frontier
             // allocator M3 has. Each pairing entry carries the named draft
-            // the run's identity is — its settled origin document — the home
+            // the ispan's identity is — its settled origin document — the home
             // its record takes.
-            for portion in minted.portions_of(run) {
+            for portion in minted.portions_of(ispan) {
                 match portion {
                     Portion::Referenced { from, to } => {
-                        extend_or_push_run(&mut share, to.clone());
-                        pairing.push(MintedRun { from, to, home: origin_doc.clone(), index, minted: false });
+                        extend_or_push_ispan(&mut share, to.clone());
+                        pairing.push(MintedIspan { from, to, home: origin_doc.clone(), index, minted: false });
                     }
                     Portion::Unminted(piece) => {
                         let fresh = reinsert(stg, &trunk, counted.take(&piece))?;
                         minted.note(&piece, &fresh, &origin_doc, index, &mut pairing);
-                        for run in fresh {
-                            extend_or_push_run(&mut share, run);
+                        for ispan in fresh {
+                            extend_or_push_ispan(&mut share, ispan);
                         }
                     }
                 }
             }
         } else {
-            extend_or_push_run(&mut share, run.clone());
+            extend_or_push_ispan(&mut share, ispan.clone());
         }
-        if placement.len() + share.len() > MAX_PLACED_RUNS {
-            return Err(PublishError::TooManyRuns);
+        if placement.len() + share.len() > MAX_PLACED_ISPANS {
+            return Err(PublishError::TooManyIspans);
         }
     }
     placement.append(&mut share);
@@ -1138,7 +1138,7 @@ pub(crate) fn stage_publish_stepped<W: PublishWorld>(
     let (member, m3rec) = stg.working().m3().mint_version(&anchor, true)?;
     stg.push(m3rec.into());
     // Its placing record, pushed whatever the placement holds: the
-    // runs the shot placed and its terms — the base and its extent
+    // ispans the shot placed and its terms — the base and its extent
     // both the request's own and both absent in the birth shape
     // (signed-ops D25; skep #1111) — the base the request named, never
     // the anchor the member is minted under, which for a memberless base
@@ -1152,7 +1152,7 @@ pub(crate) fn stage_publish_stepped<W: PublishWorld>(
     stg.push(
         M5Rec::ShotPlace {
             doc: member.clone(),
-            runs: placement,
+            ispans: placement,
             terms: ShotTerms {
                 placed,
                 base_extent: shot.base.as_ref().map(|base| base.extent.clone()),
@@ -1165,17 +1165,17 @@ pub(crate) fn stage_publish_stepped<W: PublishWorld>(
         .into(),
     );
     // The list cap, on the list the member is born holding: its base's
-    // with every stretch spliced in, which no count of the shot's own runs
+    // with every stretch spliced in, which no count of the shot's own ispans
     // tells. The refusal names the document published into.
-    if let Some(runs) = past_list_cap(stg.working().m5(), &member) {
-        return Err(PublishError::ListTooLong { doc: doc.clone(), runs });
+    if let Some(ispans) = past_list_cap(stg.working().m5(), &member) {
+        return Err(PublishError::ListTooLong { doc: doc.clone(), ispans });
     }
     Ok((member, pairing))
 }
 
-/// Re-inserts one unminted piece of a draft-native run as fresh identity
+/// Re-inserts one unminted piece of a draft-native ispan as fresh identity
 /// under `trunk`'s content chain, from the parts the count read for it, and
-/// returns the fresh runs it became.
+/// returns the fresh ispans it became.
 ///
 /// The piece's stored pieces are not read here: `parts` is what
 /// [`Shot::reinserted_units`] copied out of the content slice ahead of every
@@ -1186,8 +1186,8 @@ pub(crate) fn stage_publish_stepped<W: PublishWorld>(
 /// stretch under the trunk's chain, each other value as its own mint and
 /// write. So a draft typed in bursts and published unscattered is one
 /// stretch in the member, and one whose edits scattered its arrangement
-/// into K runs costs K. The fresh runs come back as the two allocation
-/// steps accumulated them — one run, the addresses being I-adjacent under
+/// into K ispans costs K. The fresh ispans come back as the two allocation
+/// steps accumulated them — one ispan, the addresses being I-adjacent under
 /// one frontier — of the piece's width together.
 ///
 /// # Errors
@@ -1198,11 +1198,11 @@ fn reinsert<W: PublishWorld>(
     stg: &mut Staging<W>,
     trunk: &Address,
     parts: Vec<Part>,
-) -> Result<Vec<Run>, PublishError> {
-    let mut fresh: Vec<Run> = Vec::new();
+) -> Result<Vec<Ispan>, PublishError> {
+    let mut fresh: Vec<Ispan> = Vec::new();
     for part in parts {
         match part {
-            Part::Run(bytes) => allocate_stretch_for_placement::<_, PublishError>(
+            Part::Ispan(bytes) => allocate_stretch_for_placement::<_, PublishError>(
                 stg,
                 trunk,
                 Arc::from(bytes),
@@ -1233,15 +1233,15 @@ fn reinsert<W: PublishWorld>(
 /// with the predicate `publish` will be handed, is told what `publish` will
 /// answer through its gate, with nothing simulated or staged to learn it.
 /// `readable` is asked as `publish` asks it — once per distinct origin
-/// document, in run order, of `world` — and is held to the first clause of
+/// document, in ispan order, of `world` — and is held to the first clause of
 /// `publish`'s precondition on it: a function of the world it is handed and
 /// the origin it is asked about. The one answer rests on that premise, which
 /// nothing here can check: a predicate that answers one pair two ways — off a
 /// budget, a clock or a count of its calls — can tell this query one thing
 /// and `publish` another.
 ///
-/// **Cost**: `publish`'s own through its gate — the carried-run test (the
-/// base's runs merged into their union once, each supplied run one search of
+/// **Cost**: `publish`'s own through its gate — the carried-ispan test (the
+/// base's ispans merged into their union once, each supplied ispan one search of
 /// it), one consult per distinct origin document — and nothing of the
 /// existence walk or the placement. It reads no content store, so a world of
 /// M3 and M5 alone answers it.
@@ -1249,7 +1249,7 @@ fn reinsert<W: PublishWorld>(
 /// # Errors
 ///
 /// `Err` is the refusal `publish` answers there, and only a verdict of those
-/// slots: `DocNotRegistered`, `NotOwner`, `SourceNotRegistered`, `BadRun`,
+/// slots: `DocNotRegistered`, `NotOwner`, `SourceNotRegistered`, `BadIspan`,
 /// `PrivateSourceVersionless`, `BaseNotInChain`, `BaseSuperseded`,
 /// `BaseExtentTooLarge`, `Withheld` — the first in the order `publish`
 /// states.
@@ -1283,10 +1283,10 @@ fn admit<'s, W: HasM3 + HasM5>(
     admit_stepped(world, caller, doc, shot, readable, &mut |_| {})
 }
 
-/// Runs [`admit`], its walks of runs counted.
+/// Runs [`admit`], its walks of ispans counted.
 ///
-/// `steps` is charged one for every run of the request the admission
-/// settles and one for every run of the base it reads to judge a run
+/// `steps` is charged one for every ispan of the request the admission
+/// settles and one for every ispan of the base it reads to judge an ispan
 /// carried — the two walks whose length a request or a base decides. The
 /// admission's one body; [`admit`] hands it a count that compiles away.
 ///
@@ -1313,8 +1313,8 @@ fn admit_stepped<'s, W: HasM3 + HasM5>(
     let (m3, m5) = (world.m3(), world.m5());
     // Slot 3: registration — the base, each named draft in the request's
     // order, every origin document — and the unowned-draft edge per named
-    // draft, then each run settled beside its origin document.
-    let supplied = settle_runs(m3, caller, shot, steps)?;
+    // draft, then each ispan settled beside its origin document.
+    let supplied = settle_ispans(m3, caller, shot, steps)?;
     // Slot 5: the model's refusal — a private document has no chain to
     // append to (PUB-2.9).
     if !published_target(m3, doc) {
@@ -1376,11 +1376,11 @@ fn admit_stepped<'s, W: HasM3 + HasM5>(
 /// not own it; `BaseNotInChain` where the shot names a base, the minted
 /// edition having no chain for one to lie in (the birth shape alone mints
 /// an edition); then slot 3 and the unowned-draft edge as `publish` asks
-/// them (`settle_runs`) — each named draft's registration and ω in the
-/// request's order, every run's shape and origin — and slot 6, the source
+/// them (`settle_ispans`) — each named draft's registration and ω in the
+/// request's order, every ispan's shape and origin — and slot 6, the source
 /// gate over every origin: the
-/// edition minted in the commit has no I-space of its own a run could be,
-/// so no run is exempt. Slot 5 has nothing to ask: the edition is born
+/// edition minted in the commit has no I-space of its own an ispan could be,
+/// so no ispan is exempt. Slot 5 has nothing to ask: the edition is born
 /// published. Asked of `world` and nothing else, with [`shot_admission`]'s
 /// one-answer premise: inside the commit the composite mints the edition
 /// first and asks `publish`'s own admission of the working world, where the
@@ -1391,8 +1391,8 @@ fn admit_stepped<'s, W: HasM3 + HasM5>(
 /// # Errors
 ///
 /// `DocNotRegistered`, `NotOwner` (the account), `BaseNotInChain`, then
-/// `settle_runs`'s and the source gate's: `SourceNotRegistered`,
-/// `NotOwner` (a named draft), `BadRun`, `Withheld` — the first in that
+/// `settle_ispans`'s and the source gate's: `SourceNotRegistered`,
+/// `NotOwner` (a named draft), `BadIspan`, `Withheld` — the first in that
 /// order.
 pub fn mint_admission<W: HasM3 + HasM5>(
     world: &W,
@@ -1411,11 +1411,11 @@ pub fn mint_admission<W: HasM3 + HasM5>(
     if shot.base.is_some() {
         return Err(PublishError::BaseNotInChain);
     }
-    let supplied = settle_runs(m3, caller, shot, &mut |_| {})?;
+    let supplied = settle_ispans(m3, caller, shot, &mut |_| {})?;
     source_gate(world, None, shot, &supplied, readable, &mut |_| {})
 }
 
-/// Runs slot 3 and the unowned-draft edge, and settles each run beside its
+/// Runs slot 3 and the unowned-draft edge, and settles each ispan beside its
 /// origin document.
 ///
 /// Registration — the base, then EACH NAMED DRAFT in the request's order
@@ -1426,32 +1426,32 @@ pub fn mint_admission<W: HasM3 + HasM5>(
 /// each named draft's registration: the caller owns it — ω exact, the
 /// predicate slot 1 asks of `doc` — before the next named draft is judged
 /// and ahead of every readability question, so ω speaks and readability
-/// never does; a draft-native run present or not, the shot's records being
+/// never does; a draft-native ispan present or not, the shot's records being
 /// homed in the named drafts (`System` passes, as it passes slot 1). Then
-/// each run settled ([`SettledRun`]): its origin document derived from the
-/// run's own start, required to be the document the client's stated `origin`
-/// projects to, then registered — the first defective run in order deciding.
+/// each ispan settled ([`SettledIspan`]): its origin document derived from the
+/// ispan's own start, required to be the document the client's stated `origin`
+/// projects to, then registered — the first defective ispan in order deciding.
 ///
 /// Ahead of them all, THE STRETCH LIST by request arithmetic
 /// ([`Shot::stretch_fault`]): a shot whose `stretches` is no list of
 /// stretches of its base is refused before any registration is asked, as
-/// the wire's door refuses its frame before any read. The runs settled are
+/// the wire's door refuses its frame before any read. The ispans settled are
 /// the request's own — the whole arrangement, or with a stretch list the
-/// runs of the change: nothing the base arranges is settled again, its runs
+/// ispans of the change: nothing the base arranges is settled again, its ispans
 /// having been settled when the base was born. `steps` is charged one for
-/// every run settled.
+/// every ispan settled.
 ///
 /// # Errors
 ///
 /// `BadStretches`; `SourceNotRegistered` for the base, then per named draft
 /// in the request's order `SourceNotRegistered` and `NotOwner` carrying that
-/// draft; then per run in order `BadRun` and `SourceNotRegistered`.
-fn settle_runs<'s>(
+/// draft; then per ispan in order `BadIspan` and `SourceNotRegistered`.
+fn settle_ispans<'s>(
     m3: &M3State,
     caller: Caller,
     shot: &'s Shot,
     steps: &mut impl FnMut(u64),
-) -> Result<Vec<SettledRun<'s>>, PublishError> {
+) -> Result<Vec<SettledIspan<'s>>, PublishError> {
     if shot.stretch_fault().is_some() {
         return Err(PublishError::BadStretches);
     }
@@ -1468,42 +1468,42 @@ fn settle_runs<'s>(
             return Err(PublishError::NotOwner(draft_doc));
         }
     }
-    shot.runs
+    shot.ispans
         .iter()
-        .map(|stated| -> Result<SettledRun<'s>, PublishError> {
+        .map(|stated| -> Result<SettledIspan<'s>, PublishError> {
             steps(1);
-            let origin_doc = run_origin_document(&stated.run).ok_or(PublishError::BadRun)?;
+            let origin_doc = ispan_origin_document(&stated.ispan).ok_or(PublishError::BadIspan)?;
             if origin_doc != trunk_of(&stated.origin) {
-                return Err(PublishError::BadRun);
+                return Err(PublishError::BadIspan);
             }
             if !m3.is_registered_document(&origin_doc) {
                 return Err(PublishError::SourceNotRegistered);
             }
-            Ok(SettledRun {
-                run: &stated.run,
+            Ok(SettledIspan {
+                ispan: &stated.ispan,
                 origin_doc,
             })
         })
         .collect()
 }
 
-/// Runs slot 6, the source gate, over the settled runs.
+/// Runs slot 6, the source gate, over the settled ispans.
 ///
-/// Per distinct origin document, in run order — the document's own I-space
+/// Per distinct origin document, in ispan order — the document's own I-space
 /// (`trunk`, where the shot has one) needs no consult — `readable` is asked
-/// FIRST, once an origin: an origin it admits is admitted for every run,
+/// FIRST, once an origin: an origin it admits is admitted for every ispan,
 /// and one it withholds is kept withheld, so it is never asked twice. Only
-/// a run of a withheld origin meets the carried test (PUB-6.24): a run the
-/// base already arranges takes no gate, and the first run of a withheld
+/// an ispan of a withheld origin meets the carried test (PUB-6.24): an ispan the
+/// base already arranges takes no gate, and the first ispan of a withheld
 /// origin the base does not arrange speaks, before any existence answer.
-/// The verdicts are those of asking the carried test first — a run is
+/// The verdicts are those of asking the carried test first — an ispan is
 /// refused exactly where its origin is neither the document's own nor
-/// readable and the base does not arrange it, the first such in run order
-/// — at another cost: the base's runs are merged into their union only
-/// where some origin is withheld, at the first run of one, and each such
-/// run is then one search of it. A shot whose every origin the reader may
-/// read builds no union and reads no run of its base. `steps` is charged
-/// one for every run of the base read into the union.
+/// readable and the base does not arrange it, the first such in ispan order
+/// — at another cost: the base's ispans are merged into their union only
+/// where some origin is withheld, at the first ispan of one, and each such
+/// ispan is then one search of it. A shot whose every origin the reader may
+/// read builds no union and reads no ispan of its base. `steps` is charged
+/// one for every ispan of the base read into the union.
 ///
 /// # Errors
 ///
@@ -1512,15 +1512,15 @@ fn source_gate<W: HasM3 + HasM5>(
     world: &W,
     trunk: Option<&Address>,
     shot: &Shot,
-    supplied: &[SettledRun<'_>],
+    supplied: &[SettledIspan<'_>],
     readable: &dyn Fn(&W, &Address) -> bool,
     steps: &mut impl FnMut(u64),
 ) -> Result<(), PublishError> {
     let m5 = world.m5();
-    let mut base_union: Option<RunUnion<RunView<'_>>> = None;
+    let mut base_union: Option<IspanUnion<IspanView<'_>>> = None;
     let mut admitted: BTreeSet<&Address> = BTreeSet::new();
     let mut withheld: BTreeSet<&Address> = BTreeSet::new();
-    for SettledRun { run, origin_doc } in supplied {
+    for SettledIspan { ispan, origin_doc } in supplied {
         if Some(origin_doc) == trunk || admitted.contains(origin_doc) {
             continue;
         }
@@ -1534,9 +1534,9 @@ fn source_gate<W: HasM3 + HasM5>(
         let carried = shot.base.as_ref().is_some_and(|base| {
             base_union
                 .get_or_insert_with(|| {
-                    RunUnion::of(m5.content_runs(&base.member).inspect(|_| steps(1)))
+                    IspanUnion::of(m5.content_ispans(&base.member).inspect(|_| steps(1)))
                 })
-                .covers(run)
+                .covers(ispan)
         });
         if !carried {
             return Err(PublishError::Withheld(origin_doc.clone()));
@@ -1548,23 +1548,23 @@ fn source_gate<W: HasM3 + HasM5>(
 /// What the shot's admission ([`admit`]) hands the rest of the composite.
 ///
 /// It is the anchor its member is minted under — decided with the base's
-/// shape — and the runs settled beside their origin documents.
+/// shape — and the ispans settled beside their origin documents.
 struct Admission<'s> {
     anchor: Address,
-    supplied: Vec<SettledRun<'s>>,
+    supplied: Vec<SettledIspan<'s>>,
 }
 
-/// A supplied run beside the origin document its own start settles.
+/// A supplied ispan beside the origin document its own start settles.
 ///
-/// The document is [`run_origin_document`]'s, checked against the client's
+/// The document is [`ispan_origin_document`]'s, checked against the client's
 /// stated `origin` and found registered: the one value the shot's source
-/// gate, existence check and placement each walk, so every question about a
-/// run is asked of that run's own origin document and no second list has to
-/// stay in step with the runs for the gate to judge the run it is looking at.
-/// [`ShotRun`](crate::ShotRun) is the client's statement; this is the
-/// statement checked, beside the run it checked.
-struct SettledRun<'s> {
-    run: &'s Run,
+/// gate, existence check and placement each walk, so every question about an
+/// ispan is asked of that ispan's own origin document and no second list has to
+/// stay in step with the ispans for the gate to judge the ispan it is looking at.
+/// [`ShotIspan`](crate::ShotIspan) is the client's statement; this is the
+/// statement checked, beside the ispan it checked.
+struct SettledIspan<'s> {
+    ispan: &'s Ispan,
     origin_doc: Address,
 }
 

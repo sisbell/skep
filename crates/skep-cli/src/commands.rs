@@ -635,7 +635,7 @@ fn refused(r: Refusal, step: Step) -> Stop {
         Refusal::BeyondHead { .. } => "beyond_head",
         Refusal::NotAPosition { .. } => "not_a_position",
         Refusal::SideMoved { .. } => "side_moved",
-        Refusal::OverCap { .. } => "too_many_runs",
+        Refusal::OverCap { .. } => "too_many_ispans",
         Refusal::BodyOverBudget { .. } => "payload_too_large",
         Refusal::NeedsSignedSession => "signed_session_required",
         Refusal::UnownedDraft { .. } | Refusal::NotOwner { .. } => "not_owner",

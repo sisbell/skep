@@ -57,7 +57,7 @@
 //!
 //! **The rows** (skep #1080; the sibling module `rows`). `edited` carries the
 //! lines the call changed, numbered, as `lines`, and `masked` beside them
-//! where a withheld run stands on or before a line they show. They are drawn
+//! where a withheld ispan stands on or before a line they show. They are drawn
 //! from the plan's own text — the one read with every pair spliced in, which
 //! is the draft exactly as the call's commit left it — and from where each
 //! of its positions came from; no read is made for them.

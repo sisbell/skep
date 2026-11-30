@@ -48,21 +48,21 @@
 //!   dispatch building through one function each, under the daemon's
 //!   serialization lock, over the base the transaction opens on, so the
 //!   signed row and the stored endset agree by construction; and for
-//!   `publish` the count, the runs the client placed in the address form,
+//!   `publish` the count, the ispans the client placed in the address form,
 //!   the base and — for a shot that names its change against its base — the
-//!   stretch row (the design record §2.5's cell; signed-ops D25): the runs as
+//!   stretch row (the design record §2.5's cell; signed-ops D25): the ispans as
 //!   the commit will place them, M5's own classing (`Shot::address_form`),
 //!   which joins no window across two stretches —
-//!   a run the commit copies in (the trunk's own I-space, the staging
+//!   an ispan the commit copies in (the trunk's own I-space, the staging
 //!   draft's) by its values, read off the snapshot by M4's run read
-//!   (`pieces`) in run order; a window onto another document by its address
+//!   (`pieces`) in ispan order; a window onto another document by its address
 //!   and width, read from nowhere — within [`MAX_SHOT_BODY_BYTES`]; the base
 //!   the shot's own, `Shot::base`'s member and extent as the request named
 //!   them, empty in the birth shape — the member's address read off the
 //!   request and never minted here, so the frame stays position-free; the
 //!   stretches the shot's own in the member's terms (`Shot::stretch_terms`:
-//!   each start, each width, and each count of runs read as the positions
-//!   those runs hold), each closing the body's open segment where its runs
+//!   each start, each width, and each count of ispans read as the positions
+//!   those ispans hold), each closing the body's open segment where its ispans
 //!   end, and no row at all for a shot that names no list, whose body is
 //!   byte for byte the one it was; the
 //!   kept places a `publish` carries beside its shot (`Op::Publish`'s
@@ -98,12 +98,12 @@
 //! refused as its own cause — is the check's to decide, and is stated there
 //! alone (`policy/attestation.rs`'s `attestation_check`, its doc item 6).
 //!
-//! * a `publish` body whose values it does not hold — a copied run naming an
+//! * a `publish` body whose values it does not hold — a copied ispan naming an
 //!   address M4 has no value at ([`ComposeFault::MissingValue`]). (A window's
 //!   addresses are never walked here: the body spells them.)
-//! * a `publish` body over a value the principal may not read — a copied run
+//! * a `publish` body over a value the principal may not read — a copied ispan
 //!   onto a staging draft the read predicate withholds from it
-//!   ([`ComposeFault::UnreadableCopiedRunOrigin`]). Those values are never read
+//!   ([`ComposeFault::UnreadableCopiedIspanOrigin`]). Those values are never read
 //!   here: a verdict composed over them answers *by* them —
 //!   `attestation_required` telling that an address holds a value,
 //!   `signature` whether a guessed value is the one it holds — where the
@@ -119,9 +119,9 @@
 //!   — a width, an extent or a placed count past 2^64 − 1
 //!   ([`ComposeFault::Unspellable`]): a shot naming positions or a base
 //!   extent no store holds.
-//! * a `publish` body whose staging-draft runs pass either of the store's
+//! * a `publish` body whose staging-draft ispans pass either of the store's
 //!   own re-insert budgets ([`ComposeFault::PastReinsertBudget`]): its
-//!   distinct positions, answered off the runs' widths before a value is
+//!   distinct positions, answered off the ispans' widths before a value is
 //!   read, or its units — the atoms and whole byte-runs the store would
 //!   stage — counted by M5's own count off the stored pieces before a row is
 //!   built.
@@ -155,7 +155,7 @@
 use std::num::NonZeroU64;
 
 use skep_address::{document_of, Address, Nat, Span};
-use skep_arrangement::{trunk_of, Caller, Deposit, HasM5, ReinsertedUnits, SegmentRun, Shot};
+use skep_arrangement::{trunk_of, Caller, Deposit, HasM5, ReinsertedUnits, SegmentIspan, Shot};
 use skep_content::{HasContent, Piece};
 use skep_febe::{successor_link, Judgment, Op};
 use skep_identity::{
@@ -186,19 +186,19 @@ use skep_engine::World;
 /// `emit` and an `edit_link` build from them are held to the per-slot
 /// budget ([`ComposeFault::SlotTooLarge`],
 /// [`ComposeFault::SuccessorRefused`]). A shot's body is read off the
-/// store, one value per position its copied runs name (a window costs its
-/// address row alone, whatever its width), and a run may name one stored
-/// value as often as the wire's run list admits, at a width no codec cap
+/// store, one value per position its copied ispans name (a window costs its
+/// address row alone, whatever its width), and an ispan may name one stored
+/// value as often as the wire's ispan list admits, at a width no codec cap
 /// sees. Parity makes the largest body the check reads, frames and verifies
 /// — against every candidate key of the attestation's row — the largest an
 /// `insert` could already hand it.
 ///
 /// Measured by [`PublishBody`], in the body's own layout, as the walk reads
 /// each value, so an over-budget shot is refused before its body is built
-/// past the budget, and the walk over the copied runs' Σ width stops at it:
+/// past the budget, and the walk over the copied ispans' Σ width stops at it:
 /// every value costs at least its four-byte length prefix, so the walk
 /// visits at most a quarter of the budget in positions, whatever the values
-/// hold. Over the staging draft's runs the store's own re-insert budgets
+/// hold. Over the staging draft's ispans the store's own re-insert budgets
 /// stop the walk first ([`ComposeFault::PastReinsertBudget`]): a quarter of
 /// this budget is twice the most positions the store ever re-inserts
 /// (`skep_arrangement::MAX_REINSERTED_VALUES`, itself the largest power of
@@ -221,32 +221,32 @@ pub(super) enum ComposeFault {
     /// tier names no slot and the frame has no `doc` to spell: a write the
     /// store refuses `not_an_account` whatever it carries.
     NoSlotAddress,
-    /// A `publish`'s copied run names an address with no value in the snapshot.
+    /// A `publish`'s copied ispan names an address with no value in the snapshot.
     ///
     /// It is a shot the store's own existence walk refuses `dangling_source`.
     MissingValue,
-    /// A `publish` copies a run from a document the principal may not read.
+    /// A `publish` copies an ispan from a document the principal may not read.
     ///
-    /// The run is a staging draft's, re-inserted by value, and no value of
+    /// The ispan is a staging draft's, re-inserted by value, and no value of
     /// the shot is read: a verdict composed over such a value would answer
     /// *by* it. What the write is owed is not the composer's to know: the
     /// check asks M5's own admission of the shot (`policy/attestation.rs`'s
     /// `refused_at_or_before_the_source_gate`). A window raises this never:
     /// it is spelled by address and read from nowhere.
-    UnreadableCopiedRunOrigin,
+    UnreadableCopiedIspanOrigin,
     /// A `publish`'s body would pass [`MAX_SHOT_BODY_BYTES`].
     PastBodyBudget,
     /// A `publish` term the frame's fixed-width rows cannot spell.
     ///
-    /// It is a run's width, the base extent or the placed count past
+    /// It is an ispan's width, the base extent or the placed count past
     /// 2^64 − 1 — naming positions or a base extent no store holds: a shot
     /// the store refuses (`base_extent_too_large`, `too_many_values`,
     /// `dangling_source`).
     Unspellable,
-    /// A `publish` whose staging-draft runs pass either of M5's re-insert
+    /// A `publish` whose staging-draft ispans pass either of M5's re-insert
     /// budgets.
     ///
-    /// The commit re-inserts those runs as fresh identity, and M5's one
+    /// The commit re-inserts those ispans as fresh identity, and M5's one
     /// count of that (`Shot::reinserted_units`) answers it past a budget:
     /// the distinct positions past
     /// `skep_arrangement::MAX_REINSERTED_VALUES`, by request arithmetic
@@ -367,7 +367,7 @@ fn stored_slot(
 /// faults ([`stored_slot`]), an `emit`'s [`ComposeFault::SlotTooLarge`], an
 /// `edit_link`'s [`ComposeFault::UnreadableSlotSource`] or
 /// [`ComposeFault::SuccessorRefused`], and a `publish`'s
-/// [`ComposeFault::UnreadableCopiedRunOrigin`], its body's faults
+/// [`ComposeFault::UnreadableCopiedIspanOrigin`], its body's faults
 /// ([`publish_body`]) or its deposits' ([`publication_body`]:
 /// [`ComposeFault::DepositRefused`], and [`ComposeFault::PastBodyBudget`]
 /// for the rows past the budget).
@@ -490,7 +490,7 @@ pub(super) fn compose(
         // the rendering draft's, and `also_places`, each `also` draft's (the
         // link-sets design §5.7) — are outside the preimage, as `draft`,
         // `also` and `keep_base` are: the shot alone is read here — the body
-        // spells every re-minted run by its values and names no draft, so a
+        // spells every re-minted ispan by its values and names no draft, so a
         // shot naming the family's other drafts signs as the same shot
         // naming none, and one keeping its draft's base as one moving it —
         // and a shot with places in either list signs as the same shot without
@@ -499,18 +499,18 @@ pub(super) fn compose(
         Op::Publish { target, shot, deposits, .. } => {
             // The frame's `doc`: the trunk at the document form, the parent
             // account at the mint form — the term M5's classing takes too
-            // (`PublishTarget::term`), so at a mint every run of another
+            // (`PublishTarget::term`), so at a mint every ispan of another
             // document is a window, as the commit will keep it.
             let term = target.term();
-            // The runs as the commit will place them — M5's classing, the
-            // one place a run's family is decided, asked with the address
+            // The ispans as the commit will place them — M5's classing, the
+            // one place an ispan's family is decided, asked with the address
             // the shot names, as `publish` is.
             let segments = shot.address_form(&term);
             // No value the principal may not read is ever read here: a
-            // copied run's origin must be readable to it; a window is spelled
+            // copied ispan's origin must be readable to it; a window is spelled
             // by address and read from nowhere.
-            if !every_copied_run_origin_readable(world, &term, &segments, principal) {
-                return Err(ComposeFault::UnreadableCopiedRunOrigin);
+            if !every_copied_ispan_origin_readable(world, &term, &segments, principal) {
+                return Err(ComposeFault::UnreadableCopiedIspanOrigin);
             }
             let shot_body = publish_body(world, shot, &segments, &mut |_| {})?;
             let body = publication_body(world, principal, target, shot, deposits, shot_body)?;
@@ -535,30 +535,30 @@ pub(super) fn compose(
 /// the gate, on the premise `policy/attestation.rs`'s
 /// `refused_at_or_before_the_source_gate` states. A window's origin is not
 /// asked about: no value of it is read.
-fn every_copied_run_origin_readable(
+fn every_copied_ispan_origin_readable(
     world: &World,
     trunk: &Address,
-    segments: &[SegmentRun],
+    segments: &[SegmentIspan],
     principal: PrincipalId,
 ) -> bool {
     let reader = world.reader_class(Some(principal));
     segments.iter().all(|segment| match segment {
-        SegmentRun::Value(run) => document_of(run.i_start())
+        SegmentIspan::Value(ispan) => document_of(ispan.i_start())
             .map(|d| trunk_of(&d))
             .is_some_and(|origin| origin == *trunk || reader.readable(&origin)),
-        SegmentRun::Window(_) => true,
+        SegmentIspan::Window(_) => true,
     })
 }
 
 /// Builds a shot's body, its segments in placement order.
 ///
-/// A copied run's values are pushed one by one and a window as its address
+/// A copied ispan's values are pushed one by one and a window as its address
 /// and width, onto a [`PublishBody`] held to [`MAX_SHOT_BODY_BYTES`] over
 /// the shot's base — the member and the extent the request named,
 /// `Shot::base`, which the signer composed from the same request.
 ///
 /// **Stretch by stretch.** Where the shot names a stretch list, `segments`
-/// hold each stretch's runs after the last's, none spanning two
+/// hold each stretch's ispans after the last's, none spanning two
 /// (`Shot::address_form`), and the stretches in the member's terms
 /// (`Shot::stretch_terms`) say how many positions each holds: the segments
 /// of each stretch are pushed and the stretch closed
@@ -570,7 +570,7 @@ fn every_copied_run_origin_readable(
 /// read, one lookup per piece, and a piece of a stretch — a run of
 /// single-byte values — pushes *one row per byte*, since the body is the
 /// entry frame's signed preimage, composed by the client from the values it
-/// inserted and by a later verifier from the member's runs; a row per piece
+/// inserted and by a later verifier from the member's ispans; a row per piece
 /// would spell one N-byte value where the client spelled N one-byte values,
 /// and every attested per-byte publish would be refused for its signature.
 ///
@@ -581,7 +581,7 @@ fn every_copied_run_origin_readable(
 /// preimage of a shorter publish.
 ///
 /// **Precondition.** The principal may read every value the shot copies in
-/// ([`every_copied_run_origin_readable`]).
+/// ([`every_copied_ispan_origin_readable`]).
 ///
 /// `steps` is charged one for every stored piece the store's count of the
 /// re-insert reads ahead of the rows (`Shot::reinserted_units`, handed this
@@ -593,17 +593,17 @@ fn every_copied_run_origin_readable(
 /// ([`ComposeFault::MissingValue`]), a base group or a segment that would
 /// carry the body past the budget ([`ComposeFault::PastBodyBudget`]), a
 /// term the frame's fixed-width rows cannot spell
-/// ([`ComposeFault::Unspellable`]), or staging-draft runs re-inserting more
+/// ([`ComposeFault::Unspellable`]), or staging-draft ispans re-inserting more
 /// positions or more units than the store will
 /// ([`ComposeFault::PastReinsertBudget`]).
 ///
 /// # Panics
 ///
-/// Panics where a window's width is zero, which a `Run`'s never is.
+/// Panics where a window's width is zero, which an `Ispan`'s never is.
 fn publish_body(
     world: &World,
     shot: &Shot,
-    segments: &[SegmentRun],
+    segments: &[SegmentIspan],
     steps: &mut impl FnMut(u64),
 ) -> Result<EntryBody, ComposeFault> {
     let content = world.content();
@@ -617,14 +617,14 @@ fn publish_body(
         .map(|base| Ok::<_, ComposeFault>(ShotBase { member: &base.member, extent: spelled(&base.extent)? }))
         .transpose()?;
     // The count must fit its eight bytes for the body to exist at all —
-    // summed off the runs' widths before a value is read, so a shot naming
+    // summed off the ispans' widths before a value is read, so a shot naming
     // positions no count can spell is told so whatever its values would cost;
     // past this, the builder names each refusal itself (`refused`).
     segments.iter().try_fold(0u64, |placed, segment| {
-        placed.checked_add(spelled(segment.run().width())?).ok_or(ComposeFault::Unspellable)
+        placed.checked_add(spelled(segment.ispan().width())?).ok_or(ComposeFault::Unspellable)
     })?;
     // The store's two re-insert budgets, asked of the store's own count
-    // before a row is built. The staging draft's runs are re-inserted as
+    // before a row is built. The staging draft's ispans are re-inserted as
     // fresh identity, and M5 refuses a shot whose distinct positions pass
     // `MAX_REINSERTED_VALUES` by request arithmetic before it probes an
     // address, and one whose units — atoms and whole byte-runs, two records
@@ -636,7 +636,7 @@ fn publish_body(
     // too — and it is: the count is M5's own (`Shot::reinserted_units`, the
     // one `publish` asks over this same base and refuses by), positions
     // first and nothing read past them, then the units over the stored
-    // pieces of runs whose origins the caller of this function found
+    // pieces of ispans whose origins the caller of this function found
     // readable. A position it finds holding no value is the store's
     // `dangling_source` by the same count, the answer the walk below gives
     // a missing value.
@@ -655,13 +655,13 @@ fn publish_body(
         .map(|stretch| Ok((spelled(&stretch.start)?, spelled(&stretch.width)?, spelled(&stretch.placed)?)))
         .collect::<Result<Vec<(u64, u64, u64)>, ComposeFault>>()?;
     let mut body = PublishBody::within(MAX_SHOT_BODY_BYTES, base).map_err(refused)?;
-    let push = |mut body: PublishBody, segment: &SegmentRun| -> Result<PublishBody, ComposeFault> {
+    let push = |mut body: PublishBody, segment: &SegmentIspan| -> Result<PublishBody, ComposeFault> {
         match segment {
-            SegmentRun::Value(run) => {
+            SegmentIspan::Value(ispan) => {
                 // One row per *value* (the function's doc): a stretch's piece
                 // one row per byte, a one-byte slice apiece; a value one row.
                 // `covered`, asked after the walk, is the missing value.
-                let mut pieces = content.pieces(run.i_start().tumbler(), run.width());
+                let mut pieces = content.pieces(ispan.i_start().tumbler(), ispan.width());
                 for piece in pieces.by_ref() {
                     match piece {
                         Piece::Bytes(bytes) => {
@@ -677,26 +677,26 @@ fn publish_body(
                 }
                 Ok(body)
             }
-            SegmentRun::Window(run) => {
-                // A window here is a `Run`, whose width is at least one
-                // (`RunError::ZeroWidth`): a zero is a broken premise, and
+            SegmentIspan::Window(ispan) => {
+                // A window here is an `Ispan`, whose width is at least one
+                // (`IspanError::ZeroWidth`): a zero is a broken premise, and
                 // stops loudly, as `compose`'s precondition does.
-                let width = NonZeroU64::new(spelled(run.width())?).expect(
-                    "publish_body's premise: a window here is a Run, whose width is at least one",
+                let width = NonZeroU64::new(spelled(ispan.width())?).expect(
+                    "publish_body's premise: a window here is an Ispan, whose width is at least one",
                 );
-                body.window(run.i_start(), width).map_err(refused)
+                body.window(ispan.i_start(), width).map_err(refused)
             }
         }
     };
     let mut segments = segments.iter();
-    // Each stretch's segments, then its close: the runs the address form
+    // Each stretch's segments, then its close: the ispans the address form
     // holds for it are the next that cover its positions, none spanning two
     // stretches. A shot with no list has no stretch to close.
     for (start, width, placed) in stretches {
         let mut held = 0u64;
         while held < placed {
             let Some(segment) = segments.next() else { break };
-            held = held.saturating_add(spelled(segment.run().width())?);
+            held = held.saturating_add(spelled(segment.ispan().width())?);
             body = push(body, segment)?;
         }
         body = body.stretch(start, width).map_err(refused)?;

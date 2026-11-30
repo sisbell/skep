@@ -21,7 +21,7 @@ use std::time::Instant;
 use crate::common::{
     self, acked_addr, acked_at, create_doc, device_key, doc_metadata, doc_metadata_frame,
     expect_resp, get, ghost_ty, http, insert_text, json, link_frame, op, op_at, open_session,
-    open_signed_session, run, shot, spawn, spawn_seeded, version_of, CLAIMANT_ACCOUNT,
+    open_signed_session, ispan, shot, spawn, spawn_seeded, version_of, CLAIMANT_ACCOUNT,
     CLAIMANT_DOC1, CLAIMANT_PRINCIPAL,
 };
 use serde_json::Value;
@@ -244,7 +244,7 @@ fn every_minted_address_answers_the_position_of_the_commit_that_minted_it() {
             CLAIMANT_DOC1,
             Some((&member, 1)),
             None,
-            &[run(CLAIMANT_DOC1, ATOM, 1)],
+            &[ispan(CLAIMANT_DOC1, ATOM, 1)],
         ),
     );
     let (shot_member, shot_at) = (acked_addr(&shotted), acked_at(&shotted));
@@ -563,7 +563,7 @@ fn the_position_map_is_the_same_live_from_genesis_and_from_a_checkpoint() {
         CLAIMANT_DOC1,
         Some((&member, 1)),
         None,
-        &[run(CLAIMANT_DOC1, ATOM, 1)],
+        &[ispan(CLAIMANT_DOC1, ATOM, 1)],
     );
     let (link, _) = link_in(port, &owner, &doc, 7);
     let (link2, _) = link_in(port, &owner, &doc, 8);

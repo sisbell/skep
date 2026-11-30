@@ -557,12 +557,12 @@ pub fn wire_policy_version(board: &Board, token: &Token, signer: &HybridSigner, 
     let base_address = base.as_deref().map(address);
     let shot_base = base_address.as_ref().map(|member| ShotBase { member, extent: copied });
     let body = entry_body_publication(entry_body_publish(values.iter().map(|value| ShotSegmentPiece::Value(value)), shot_base), &[]);
-    let runs = [frames::shot_run(&draft, &first, values.len() as u64)];
+    let ispans = [frames::shot_ispan(&draft, &first, values.len() as u64)];
     let frame = frames::publication(&frames::PublishFrame {
         doc: Some(&document),
         draft: Some(&draft),
         base: base.as_deref().map(|member| (member, copied)),
-        runs: &runs,
+        ispans: &ispans,
         attest: Some(attest(&document, &body)),
         ..frames::PublishFrame::default()
     });

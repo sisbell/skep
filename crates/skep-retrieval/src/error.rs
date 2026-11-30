@@ -159,7 +159,7 @@ pub enum RetrieveError {
         fault: SpanFault,
     },
     /// The delivery exceeds [`MAX_DELIVERY_ITEMS`] items — refused as it is
-    /// produced, a delivered run's positions as one batch (crate doc, *What
+    /// produced, a delivered ispan's positions as one batch (crate doc, *What
     /// M6 refuses for size*). A document's
     /// extent is virtual, so one spec may name a delivery no request field
     /// prices; a refusal, never a truncation, so R3, R5 and R8 hold verbatim
@@ -197,10 +197,10 @@ pub enum LinesError {
         /// The position's place in the request's list.
         index: usize,
     },
-    /// The surface holds more content runs than one line read walks.
+    /// The surface holds more content ispans than one line read walks.
     ///
-    /// The read walks the reading surface's content runs once, whatever its
-    /// lists hold, so its walk is priced at that surface's run count and
+    /// The read walks the reading surface's content ispans once, whatever its
+    /// lists hold, so its walk is priced at that surface's ispan count and
     /// refused past the walk budget (crate doc,
     /// *What M6 refuses for size*). A refusal, never a truncation: no number
     /// is answered from a walk cut short.
@@ -347,7 +347,7 @@ impl fmt::Display for RetrieveError {
             }
             RetrieveError::TooManyItems => write!(
                 f,
-                "retrieve_v: the delivery runs past the delivery budget of \
+                "retrieve_v: the delivery ispans past the delivery budget of \
                  {MAX_DELIVERY_ITEMS} items (MAX_DELIVERY_ITEMS); narrow its spans or split \
                  the request"
             ),
@@ -373,8 +373,8 @@ impl fmt::Display for LinesError {
             ),
             LinesError::TooManyItems => write!(
                 f,
-                "line_numbers: the document holds more than {MAX_WALK_STEPS} content runs, \
-                 the most one line read walks; ask a version of fewer runs"
+                "line_numbers: the document holds more than {MAX_WALK_STEPS} content ispans, \
+                 the most one line read walks; ask a version of fewer ispans"
             ),
         }
     }
@@ -460,7 +460,7 @@ impl fmt::Display for CompareError {
             ),
             CompareError::TooManyPairs => write!(
                 f,
-                "compare: the join runs past the pair budget of {MAX_COMPARE_PAIRS} \
+                "compare: the join ispans past the pair budget of {MAX_COMPARE_PAIRS} \
                  correspondences (MAX_COMPARE_PAIRS); narrow the two operands"
             ),
         }

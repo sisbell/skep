@@ -7,12 +7,12 @@ use skep_content::HasContent;
 use skep_kernel::{Seq, TxnError, WorldState};
 use skep_namespace::{HasM3, M3State};
 
-use super::{arrangement_moved, past_list_cap, AsOf, Vstream, MAX_PLACED_RUNS};
+use super::{arrangement_moved, past_list_cap, AsOf, Vstream, MAX_PLACED_ISPANS};
 use crate::chain::published_target;
 use crate::error::CopyError;
 use crate::ownership::{gate_write, Caller};
-use crate::run::Run;
-use crate::run_list::extend_or_push_run;
+use crate::ispan::Ispan;
+use crate::ispan_list::extend_or_push_ispan;
 use crate::state::M5Rec;
 use crate::vspace::{as_ordinal_vspan, VPos, VSpec};
 use crate::HasM5;
@@ -26,7 +26,7 @@ where
     ///
     /// It resolves `specs` against source arrangements off the transaction's
     /// working state, splices into doc's content subspace at `at`, and records
-    /// provenance for the placed runs. Allocates no content (CP1/CP2); the
+    /// provenance for the placed ispans. Allocates no content (CP1/CP2); the
     /// resolved addresses stay valid forever by content immutability (S0), so
     /// no source lock is needed.
     ///
@@ -76,27 +76,27 @@ where
     /// folds on, so a span COPY rejects is exactly a span `resolve` would
     /// refuse to serve, Conflicts #7) → `SourceNotContentSubspace` (that
     /// span's subspace ≠ s_C) → `EmptySource` (ASN-0118 enabled(COPY)) →
-    /// per-run `DanglingSource` (`M4::contains` on the run start — S3★, Open
-    /// decision #5 default) → `TooManyRuns` ([`MAX_PLACED_RUNS`], measured
-    /// after each run is accumulated; the resolution is pulled lazily, so
+    /// per-ispan `DanglingSource` (`M4::contains` on the ispan start — S3★, Open
+    /// decision #5 default) → `TooManyIspans` ([`MAX_PLACED_ISPANS`], measured
+    /// after each ispan is accumulated; the resolution is pulled lazily, so
     /// an over-budget spec stops the source walk at the cap rather than
     /// being resolved in full and measured afterwards); then
     /// `EmptyResult` when nothing survives clipping; and last `ListTooLong`,
     /// the list cap: the placement would leave the destination's content
-    /// list longer than [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS),
+    /// list longer than [`MAX_LIST_ISPANS`](crate::MAX_LIST_ISPANS),
     /// read off the transaction's working state once the placement is
     /// staged — the refusal ends the transaction, which discards the
     /// record, so nothing is written.
     ///
     /// **What a spec costs** under M2's applier lock is a descent of its
-    /// source's run-list to the span's first position — a node a level of
-    /// the list's tree and the runs of one leaf, whatever the source holds
-    /// — and then the runs it yields, each accumulated and counted against
-    /// [`MAX_PLACED_RUNS`] as it is pulled. A spec aimed past its source's
-    /// end reads no run. So the placement budget and the request's own spec
+    /// source's ispan-list to the span's first position — a node a level of
+    /// the list's tree and the ispans of one leaf, whatever the source holds
+    /// — and then the ispans it yields, each accumulated and counted against
+    /// [`MAX_PLACED_ISPANS`] as it is pulled. A spec aimed past its source's
+    /// end reads no ispan. So the placement budget and the request's own spec
     /// count bound the whole of the resolving: no charge is taken for a walk
     /// to the span.
-    /// Cross-origin runs never coalesce (the placement accumulator's
+    /// Cross-origin ispans never coalesce (the placement accumulator's
     /// I-adjacency guard), preserving the origin multiset (CP11). The kernel's
     /// own failures — `OverBudget`, `Unencodable`, `Durability`, `Poisoned` —
     /// come back as `transact` returns them.
@@ -113,21 +113,21 @@ where
     ///
     /// * `SourceNotContentSubspace` keeps link addresses out of content
     ///   V-positions. It is not a formality: `resolve` serves whichever
-    ///   run-list the span's subspace numeral selects, so a link-subspace span
-    ///   resolves against the source's link runs, and placing those here would
+    ///   ispan-list the span's subspace numeral selects, so a link-subspace span
+    ///   resolves against the source's link ispans, and placing those here would
     ///   bind link addresses at content positions — links seated under an
     ///   origin that is not this document, which CL-OWN forbids and no read
     ///   downstream would report.
-    /// * `DanglingSource` is S3★ on the content side, and it is checked on run
+    /// * `DanglingSource` is S3★ on the content side, and it is checked on ispan
     ///   starts alone. Sound for the interior by induction over the ways an
     ///   address enters a content arrangement, each of which either admits a
-    ///   present address or inherits one: a run this gate admits was arranged
+    ///   present address or inherits one: an ispan this gate admits was arranged
     ///   in its source, whose interior is present by the same induction;
     ///   INSERT and the shot's re-insert write every address they place, in
     ///   the composite that places it (`allocate_for_placement` and
     ///   `allocate_stretch_for_placement`, J0's two steps); the shot's
-    ///   by-reference runs are probed at every address before placement (they
-    ///   were not resolved from any arrangement), and so are REINSTATE's runs,
+    ///   by-reference ispans are probed at every address before placement (they
+    ///   were not resolved from any arrangement), and so are REINSTATE's ispans,
     ///   client-named like them (`ops/reinstate.rs`); the shot's carried tail
     ///   is read off the base's own arrangement, already inside the
     ///   induction; VERSION shares an arrangement already inside it. Outside
@@ -171,7 +171,7 @@ where
                 if !world.m5().admits_content_boundary(doc, &at.ordinal) {
                     return Err(CopyError::OutOfBounds);
                 }
-                let mut runs: Vec<Run> = Vec::new();
+                let mut ispans: Vec<Ispan> = Vec::new();
                 for spec in specs {
                     if !world.m3().is_registered_document(&spec.source) {
                         return Err(CopyError::SourceNotRegistered);
@@ -189,42 +189,42 @@ where
                     // Resolved before staging ⇒ a self-copy sees the pre-edit
                     // arrangement. Resolved lazily, so what one spec makes
                     // this closure hold live is the accumulator (capped
-                    // below) and not the source's whole run-list, whose size
+                    // below) and not the source's whole ispan-list, whose size
                     // the request does not choose.
-                    for run in world.m5().iter_resolve(&spec.source, span) {
-                        if !world.content().contains(run.i_start().tumbler()) {
+                    for ispan in world.m5().iter_resolve(&spec.source, span) {
+                        if !world.content().contains(ispan.i_start().tumbler()) {
                             return Err(CopyError::DanglingSource);
                         }
-                        extend_or_push_run(&mut runs, run);
-                        // Measured where the run is produced, not after the
+                        extend_or_push_ispan(&mut ispans, ispan);
+                        // Measured where the ispan is produced, not after the
                         // whole spec list has been folded: the accumulator is
                         // what a request's spec count multiplies, and a
                         // refusal that arrives at the end has already been
                         // paid for. With the resolution pulled lazily, this
                         // return also ends the source walk, so an over-budget
                         // spec is not resolved past the cap.
-                        if runs.len() > MAX_PLACED_RUNS {
-                            return Err(CopyError::TooManyRuns);
+                        if ispans.len() > MAX_PLACED_ISPANS {
+                            return Err(CopyError::TooManyIspans);
                         }
                     }
                 }
-                // Every `Run` has `width ≥ 1` by standing invariant, so a
+                // Every `Ispan` has `width ≥ 1` by standing invariant, so a
                 // nonempty accumulator places at least one position: the net
                 // placement is empty exactly when nothing survived clipping.
-                if runs.is_empty() {
+                if ispans.is_empty() {
                     return Err(CopyError::EmptyResult);
                 }
                 stg.push(
                     M5Rec::ContentPlace {
                         doc: doc.clone(),
                         at: at.ordinal,
-                        runs,
+                        ispans,
                     }
                     .into(),
                 );
                 // The list cap, on the list the placement leaves.
-                if let Some(runs) = past_list_cap(stg.working().m5(), doc) {
-                    return Err(CopyError::ListTooLong { doc: doc.clone(), runs });
+                if let Some(ispans) = past_list_cap(stg.working().m5(), doc) {
+                    return Err(CopyError::ListTooLong { doc: doc.clone(), ispans });
                 }
                 Ok(())
             })

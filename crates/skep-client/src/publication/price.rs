@@ -4,7 +4,7 @@
 //!
 //! Six terms, each a [`Term`] with how far it passes its cap. Two are the
 //! request's own shape, judged here with no read, since a frame past
-//! either does not parse and so cannot be priced: THE LISTS — `runs`,
+//! either does not parse and so cannot be priced: THE LISTS — `ispans`,
 //! `places`, `links`, `retract`, `read_with` and the `originals` rider,
 //! each against the codec's wire-list cap, 4,096 — and THE BODY — the
 //! signed body against the frame routes' request-body cap, 8 MiB. Four are
@@ -35,8 +35,8 @@
 
 use skep_address::Address;
 
-use super::enumerate::{MAX_WIRE_LIST, MAX_WIRE_RUNS};
-use super::Run;
+use super::enumerate::{MAX_WIRE_LIST, MAX_WIRE_ISPANS};
+use super::Ispan;
 use crate::board::PublishCost;
 
 /// The frame routes' request-body cap, 8 MiB, the parity the daemon holds a
@@ -46,9 +46,9 @@ pub const REQUEST_BODY_BYTES: usize = 8 * 1024 * 1024;
 /// One term of the price.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Term {
-    /// The `runs` list against the cap on what one frame places.
-    Runs,
-    /// The `places` list, which rides `runs`' cap.
+    /// The `ispans` list against the cap on what one frame places.
+    Ispans,
+    /// The `places` list, which rides `ispans`' cap.
     Places,
     /// The `links` list against the wire-list cap.
     Links,
@@ -77,7 +77,7 @@ pub enum Term {
 /// The request's own shape: what the price reads off the request alone.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Shape {
-    /// Each list's length: `runs`, `places`, `links`, `retract`,
+    /// Each list's length: `ispans`, `places`, `links`, `retract`,
     /// `read_with`, `originals`.
     pub lists: [usize; 6],
     /// The signed body's bytes.
@@ -96,10 +96,10 @@ impl Shape {
     /// board's to state ([`Price::of`]).
     pub fn over(&self) -> Vec<(Term, u64)> {
         let mut over = Vec::new();
-        for (term, n) in [Term::Runs, Term::Places, Term::Links, Term::Retract, Term::ReadWith, Term::Originals].into_iter().zip(self.lists) {
-            // The runs, and the places beside them, take the cap on what
+        for (term, n) in [Term::Ispans, Term::Places, Term::Links, Term::Retract, Term::ReadWith, Term::Originals].into_iter().zip(self.lists) {
+            // The ispans, and the places beside them, take the cap on what
             // one frame places; every other list the list cap.
-            let cap = if matches!(term, Term::Runs | Term::Places) { MAX_WIRE_RUNS } else { MAX_WIRE_LIST };
+            let cap = if matches!(term, Term::Ispans | Term::Places) { MAX_WIRE_ISPANS } else { MAX_WIRE_LIST };
             if n > cap {
                 over.push((term, (n - cap) as u64));
             }
@@ -114,7 +114,7 @@ impl Shape {
 /// The price.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Price {
-    /// Each list's length: `runs`, `places`, `links`, `retract`, `read_with`,
+    /// Each list's length: `ispans`, `places`, `links`, `retract`, `read_with`,
     /// `originals`.
     pub lists: [usize; 6],
     /// The signed body's bytes.
@@ -171,16 +171,16 @@ impl Price {
     }
 }
 
-/// Returns the distinct positions the draft-native runs name — the store's
-/// count of the positions a shot re-inserts, a position two runs name
+/// Returns the distinct positions the draft-native ispans name — the store's
+/// count of the positions a shot re-inserts, a position two ispans name
 /// counted once — over every named draft: the positions of two drafts are
 /// distinct addresses, so each draft's are counted on its own chain and
 /// summed. The board states the budget they are held to; how many units
 /// they are staged as it counts itself, off the stored values.
-pub fn distinct_draft_positions(runs: &[Run], drafts: &[Address]) -> u64 {
+pub fn distinct_draft_positions(ispans: &[Ispan], drafts: &[Address]) -> u64 {
     let mut total = 0u64;
     for draft in drafts {
-        let mut ranges: Vec<(u64, u64)> = runs.iter().filter(|r| r.origin == *draft).map(|r| (r.i_start, r.reach())).collect();
+        let mut ranges: Vec<(u64, u64)> = ispans.iter().filter(|r| r.origin == *draft).map(|r| (r.i_start, r.reach())).collect();
         ranges.sort_unstable();
         let mut cursor = 0u64;
         for (lo, hi) in ranges {

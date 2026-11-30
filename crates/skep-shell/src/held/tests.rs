@@ -1141,14 +1141,14 @@ fn a_raised_remark_reads_back_with_its_base_and_no_later_done_lowers_it() {
 /// It is the law over a line's members: a line with no `id`, a plain one,
 /// and the page's own `id` holding a quote, a newline and a backslash — the
 /// page's string this file keeps — each under a hold `sent: false`, one that
-/// *may* have landed, and a refused run's with the board's verdict beside it,
+/// *may* have landed, and a refused burst's with the board's verdict beside it,
 /// over a frame of a multi-byte value, each without anchors, with both, with
 /// an edge on either side, with a span of two runs, and with a piece naming
 /// the words of a line of the quoting `id` (skep #969) — which binds where
 /// such a line stands before it, and is dropped where none does — each
 /// form's anchors counting the bytes of their spelling; reopened, the queue
 /// is the queue that was held (the mutant reader that drops `refusal` reads
-/// a refused run back as holding, and the resend then sends what awaits the
+/// a refused burst back as holding, and the resend then sends what awaits the
 /// person's act; the one that drops the anchors, or their span, holds a
 /// burst the shift cannot move; the one that escapes a piece's `burst` other
 /// than the bridge does binds it to no line; the door that counts other
@@ -1721,7 +1721,7 @@ fn line_with(member: &str, value: Option<Value>) -> Vec<u8> {
 /// three, an anchor that is no I-address, anchors one byte past their bound,
 /// a piece of no string `burst` or past its bound, of no natural `offset` or
 /// with a member beside its two (skep #969), or a span of no list, of no
-/// run, or holding a run that is not one I-extent in its spelling, a `dial`
+/// ispan, or holding an ispan that is not one I-extent in its spelling, a `dial`
 /// that is no dial id (skep #971) — an ordinal past the page's (the largest a
 /// `u64` holds among them, read without a panic), and a `done` line of
 /// another form, a `kept` one naming an `addr` that is no I-address and a
@@ -1801,7 +1801,7 @@ fn a_line_the_reader_cannot_read_whole_halts_the_file() {
         ("a span run of no object", with_span(json!(["1.0.1.0.1.0.1.2"]))),
         ("a span run with no width", with_span(json!([{"start": "1.0.1.0.1.0.1.2"}]))),
         ("a span run with a member beside the two", with_span(json!([{"start": "1.0.1.0.1.0.1.2", "width": "1", "end": "1.0.1.0.1.0.1.2"}]))),
-        ("a span run whose start is no I-address", with_span(json!([run("x.2", json!("1"))]))),
+        ("a span ispan whose start is no I-address", with_span(json!([run("x.2", json!("1"))]))),
         ("a span run whose width is a number", with_span(json!([run("1.0.1.0.1.0.1.2", json!(1))]))),
         ("a span run of no width", with_span(json!([run("1.0.1.0.1.0.1.2", json!("0"))]))),
         ("a span run whose width has a leading zero", with_span(json!([run("1.0.1.0.1.0.1.2", json!("02"))]))),

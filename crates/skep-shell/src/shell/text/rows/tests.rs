@@ -174,12 +174,12 @@ fn a_row_draws_an_atom_bytes_that_are_no_text_and_a_long_line_as_it_says() {
     assert_eq!(lines_of(&full, &[("a\nx", "a\nX")]), said(&[" 1\ta", &format!("+2\tX{}", "é".repeat(ROWS_MAX_LINE_CHARS - 1))]), "a line of exactly the most is whole");
 }
 
-/// A withheld run on or before a line the rows show sets `masked`.
+/// A withheld ispan on or before a line the rows show sets `masked`.
 ///
 /// Its line breaks are counted nowhere, so the numbers past it are the
 /// reader's own view: one standing on a line shown before the change marks
 /// the rows; one standing past every line shown does not (the mutant that
-/// drops the mark, or sets it for any withheld run, answers otherwise).
+/// drops the mark, or sets it for any withheld ispan, answers otherwise).
 #[test]
 fn a_withheld_run_on_or_before_a_line_shown_sets_masked() {
     let withheld = json!({"withheld": {"origin": "1.0.1.0.9", "width": "5"}});
@@ -311,7 +311,7 @@ fn the_rows_of_a_move_show_the_lines_where_they_stand_and_where_they_left() {
     let past = moved(&text, (11, 11), (1, 1), 11).lines;
     assert_eq!(past, said(&["+1\ta", " 2\td", " 3\te", "--", " 8\th", " 9\ti", "-\t(line 11 moved to 1)"]), "a place past the last line is the text's end, the lines before it shown");
     let withheld = text_of(json!([{"content": "a\n"}, {"withheld": {"origin": "1.0.1.0.9", "width": "5"}}, {"content": "b\nc\n"}]));
-    assert_eq!(moved(&withheld, (3, 3), (1, 1), 3), Rows { lines: said(&["+1\ta", " 2\t{…}b", " 3\tc", "-\t(line 3 moved to 1)"]), masked: true }, "a withheld run on a line shown");
+    assert_eq!(moved(&withheld, (3, 3), (1, 1), 3), Rows { lines: said(&["+1\ta", " 2\t{…}b", " 3\tc", "-\t(line 3 moved to 1)"]), masked: true }, "a withheld ispan on a line shown");
 }
 
 // ── a diff's rows ────────────────────────────────────────────────────────
@@ -325,7 +325,7 @@ enum Typed<'t> {
     Text(u64, &'t str),
     /// An atom minted at this ordinal.
     Atom(u64),
-    /// A withheld run of this width, minted from this ordinal on.
+    /// A withheld ispan of this width, minted from this ordinal on.
     Withheld(u64, u64),
 }
 
@@ -345,7 +345,7 @@ fn typed(pieces: &[Typed<'_>]) -> (Text, skep_client::board::Image) {
         items.push(item);
         runs.push(json!({"i_start": format!("{chain}.{first}"), "width": width.to_string()}));
     }
-    (text_of(Value::Array(items)), skep_client::board::whole_image(&json!({"resp": "runs", "runs": runs})).expect("an image"))
+    (text_of(Value::Array(items)), skep_client::board::whole_image(&json!({"resp": "ispans", "ispans": runs})).expect("an image"))
 }
 
 /// Returns the lines `lines`, each typed apart.
@@ -535,7 +535,7 @@ fn a_last_line_no_line_break_ends_is_followed_by_the_row_that_says_so() {
     assert_eq!(line_table(&blank, true).iter().map(|line| line.solid).collect::<Vec<_>>(), [2, 0, 3], "the characters that are no whitespace");
 }
 
-/// A withheld run on or before a line a diff shows sets `masked`.
+/// A withheld ispan on or before a line a diff shows sets `masked`.
 ///
 /// Its line breaks are counted nowhere, so every number past it is the
 /// reader's own: in the draft or in the text before, on or before the last

@@ -180,24 +180,24 @@ fn the_base_moves_to_the_member_the_draft_renders_at_each_publish() {
     let v1 = acked_addr(&version_of(port, &signed, &edition, None));
     let draft = stage_of(port, &owner, &v1);
     let z = acked_addr(&insert_text(port, &owner, &draft, 4, "z"));
-    let mut runs = shot_runs(port, Some(&owner), &edition, 1, 3);
-    runs.push(run(&draft, &z, 1));
-    let v2 = shot(port, &signed, &edition, Some((&v1, 3)), Some(&draft), &runs);
+    let mut ispans = shot_ispans(port, Some(&owner), &edition, 1, 3);
+    ispans.push(ispan(&draft, &z, 1));
+    let v2 = shot(port, &signed, &edition, Some((&v1, 3)), Some(&draft), &ispans);
     assert_eq!(v2, format!("{edition}.2"), "the trunk's next member");
     assert_eq!(base_of(port, &owner, &draft), (some(&v2), some("4"), some(&v1)), "moved to the member, its whole count, the source kept");
     assert_eq!(text_of(port, None, &v2, 1, 4), "abcz");
     // The next shot, off the base the board now records: version 3.
-    let v3 = shot(port, &signed, &edition, Some((&v2, 4)), Some(&draft), &shot_runs(port, Some(&owner), &edition, 1, 4));
+    let v3 = shot(port, &signed, &edition, Some((&v2, 4)), Some(&draft), &shot_ispans(port, Some(&owner), &edition, 1, 4));
     assert_eq!(v3, format!("{edition}.3"), "not a daughter of version 1");
     assert_eq!(base_of(port, &owner, &draft), (some(&v3), some("4"), some(&v1)));
     // A shot naming no draft moves nothing.
-    let v4 = shot(port, &signed, &edition, Some((&v3, 4)), None, &shot_runs(port, Some(&owner), &edition, 1, 4));
+    let v4 = shot(port, &signed, &edition, Some((&v3, 4)), None, &shot_ispans(port, Some(&owner), &edition, 1, 4));
     assert_eq!(v4, format!("{edition}.4"));
     assert_eq!(base_of(port, &owner, &draft), (some(&v3), some("4"), some(&v1)), "no draft named: the base stands");
     // The request's base is the client's statement: a shot naming version 1
     // lands as its daughter (PUB-2.39) and moves the base there — nothing
     // compares it with the record.
-    let daughter = shot(port, &signed, &edition, Some((&v1, 3)), Some(&draft), &shot_runs(port, Some(&owner), &edition, 1, 3));
+    let daughter = shot(port, &signed, &edition, Some((&v1, 3)), Some(&draft), &shot_ispans(port, Some(&owner), &edition, 1, 3));
     assert_eq!(daughter, format!("{v1}.1"));
     assert_eq!(base_of(port, &owner, &draft), (some(&daughter), some("3"), some(&v1)));
     sd.shutdown();
@@ -224,20 +224,20 @@ fn a_shot_keeping_its_drafts_base_leaves_the_base_the_stage_recorded() {
     let z = acked_addr(&insert_text(port, &owner, &draft, 4, "z"));
     let v2 = acked_addr(&version_of(port, &signed, &edition, None));
     assert_eq!(v2, format!("{edition}.2"), "the head moved on");
-    let mut runs = shot_runs(port, Some(&owner), &edition, 1, 3);
-    runs.push(run(&draft, &z, 1));
+    let mut ispans = shot_ispans(port, Some(&owner), &edition, 1, 3);
+    ispans.push(ispan(&draft, &z, 1));
     let kept = |frame: String| -> String {
         let mut v: Value = serde_json::from_str(&frame).expect("a frame");
         v["keep_base"] = Value::Bool(true);
         v.to_string()
     };
-    let v3 = acked_addr(&op(port, Some(&signed), &kept(publish_frame(&edition, Some((&v2, 3)), Some(&draft), &runs))));
+    let v3 = acked_addr(&op(port, Some(&signed), &kept(publish_frame(&edition, Some((&v2, 3)), Some(&draft), &ispans))));
     assert_eq!(v3, format!("{edition}.3"), "the trunk's next member, off the head");
     assert_eq!(text_of(port, None, &v3, 1, 4), "abcz", "the draft's word published");
     assert_eq!(base_of(port, &owner, &draft), (some(&v1), some("3"), some(&v1)), "the base the stage recorded stands");
     // Without `draft`, the flag is the codec's refusal.
     let before = head_position(port);
-    let v = op_as_written(port, Some(&signed), &kept(publish_frame(&edition, Some((&v3, 4)), None, &shot_runs(port, Some(&owner), &edition, 1, 3))));
+    let v = op_as_written(port, Some(&signed), &kept(publish_frame(&edition, Some((&v3, 4)), None, &shot_ispans(port, Some(&owner), &edition, 1, 3))));
     let rej = expect_resp(&v, "rejected");
     assert_eq!((rej["code"].as_str(), rej["op"].as_str()), (Some("malformed"), Some("unparseable")), "{v}");
     assert!(rej["detail"].as_str().is_some_and(|d| d.contains("'keep_base'")), "{v}");
@@ -266,10 +266,10 @@ fn an_alternative_inherits_the_marker_at_the_stages_position_and_the_shot_clears
     // The landing: the edition's last two words as the whole arrangement,
     // the head and the base version 1 at three, one side named.
     let side = format!("{v1}.1");
-    let runs = image_runs(port, Some(&owner), &edition, 2, 2);
-    let runs: Vec<(String, String, u64)> = runs.iter().map(|(i_start, w)| (origin_of(i_start), i_start.clone(), *w)).collect();
-    let runs_ref: Vec<(&str, &str, u64)> = runs.iter().map(|(o, s, w)| (o.as_str(), s.as_str(), *w)).collect();
-    let ack = op(port, Some(&owner), &set_arrangement_frame(&draft, own_count(port, &owner, &draft), &runs_ref, Some((&v1, 3)), Some((&v1, 3)), Some(&[&side]), None));
+    let ispans = image_ispans(port, Some(&owner), &edition, 2, 2);
+    let ispans: Vec<(String, String, u64)> = ispans.iter().map(|(i_start, w)| (origin_of(i_start), i_start.clone(), *w)).collect();
+    let ispans_ref: Vec<(&str, &str, u64)> = ispans.iter().map(|(o, s, w)| (o.as_str(), s.as_str(), *w)).collect();
+    let ack = op(port, Some(&owner), &set_arrangement_frame(&draft, own_count(port, &owner, &draft), &ispans_ref, Some((&v1, 3)), Some((&v1, 3)), Some(&[&side]), None));
     let landed_at = acked_at(&ack);
     assert!(expect_resp(&ack, "ack").get("head_moved").is_none(), "the head is the trunk's: {ack}");
     let marker = |at: u64| serde_json::json!({"at": at, "head": v1, "head_copied": "3", "sides": [side]});
@@ -297,9 +297,9 @@ fn an_alternative_inherits_the_marker_at_the_stages_position_and_the_shot_clears
     assert_eq!(expect_resp(&before, "rejected")["code"].as_str(), Some("doc_not_registered"), "nothing of the alternative's before its mint: {before}");
     // The shot from the marked draft: the base moves, the marker is cleared;
     // the alternative's own marker stands.
-    let mut runs = shot_runs(port, Some(&owner), &edition, 2, 2);
-    runs.insert(0, run(&edition, &format!("{edition}.0.1.1"), 1));
-    let v2 = shot(port, &signed, &edition, Some((&v1, 3)), Some(&draft), &runs);
+    let mut ispans = shot_ispans(port, Some(&owner), &edition, 2, 2);
+    ispans.insert(0, ispan(&edition, &format!("{edition}.0.1.1"), 1));
+    let v2 = shot(port, &signed, &edition, Some((&v1, 3)), Some(&draft), &ispans);
     assert_eq!(v2, format!("{edition}.2"));
     let meta = doc_metadata(port, Some(&owner), &draft);
     assert_eq!(base_of(port, &owner, &draft), (some(&v2), some("3"), some(&v1)), "the base moved: {meta}");

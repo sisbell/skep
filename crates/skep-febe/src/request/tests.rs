@@ -1,6 +1,6 @@
 use super::*;
 use skep_address::{validate, Nat, Span, Tumbler};
-use skep_arrangement::{Base, Change, Placed, Run, SetMerge};
+use skep_arrangement::{Base, Change, Placed, Ispan, SetMerge};
 use skep_discovery::SlotSpec;
 
 fn tum(comps: &[u32]) -> Tumbler {
@@ -24,15 +24,15 @@ fn q() -> FourSet {
 fn doc() -> Address {
     addr(&[1, 0, 1, 0, 1])
 }
-fn ispan(start: &[u32], width: u32) -> ISpan {
-    ISpan { start: addr(start), width: Nat::from(width) }
+fn asked_ispan(start: &[u32], width: u32) -> AskedIspan {
+    AskedIspan { start: addr(start), width: Nat::from(width) }
 }
-/// One content run of `origin`'s I-space from `start`, as a shot or a
+/// One content ispan of `origin`'s I-space from `start`, as a shot or a
 /// reinstate states it.
-fn run_of(origin: &Address, start: &[u32]) -> ShotRun {
-    ShotRun {
+fn ispan_of(origin: &Address, start: &[u32]) -> ShotIspan {
+    ShotIspan {
         origin: origin.clone(),
-        run: Run::new(addr(start), Nat::from(1u32)).expect("a content run"),
+        ispan: Ispan::new(addr(start), Nat::from(1u32)).expect("a content ispan"),
     }
 }
 
@@ -74,7 +74,7 @@ pub(crate) fn all_ops() -> Vec<(Op, bool)> {
             Op::Reinstate {
                 doc: doc(),
                 at: vpos(),
-                runs: vec![run_of(&addr(&[1, 0, 1, 0, 64]), &[1, 0, 1, 0, 64, 0, 1, 1])],
+                ispans: vec![ispan_of(&addr(&[1, 0, 1, 0, 64]), &[1, 0, 1, 0, 64, 0, 1, 1])],
                 as_of: Seq(7),
             },
             false,
@@ -87,7 +87,7 @@ pub(crate) fn all_ops() -> Vec<(Op, bool)> {
                     changes: vec![Change {
                         at: vpos(),
                         width: Nat::from(1u32),
-                        placed: Placed::Runs(vec![run_of(&addr(&[1, 0, 1, 0, 64]), &[1, 0, 1, 0, 64, 0, 1, 1])]),
+                        placed: Placed::Ispans(vec![ispan_of(&addr(&[1, 0, 1, 0, 64]), &[1, 0, 1, 0, 64, 0, 1, 1])]),
                     }],
                     head: Some(Base { member: addr(&[1, 0, 1, 0, 64, 1]), extent: Nat::from(1u32) }),
                     base: Some(Base { member: addr(&[1, 0, 1, 0, 64, 1]), extent: Nat::from(1u32) }),
@@ -98,7 +98,7 @@ pub(crate) fn all_ops() -> Vec<(Op, bool)> {
             false,
         ),
         (
-            // One change that mints and one that places a run by identity:
+            // One change that mints and one that places an ispan by identity:
             // the operation takes either in any change, whatever a frame of
             // its name carries off the wire.
             Op::Edit {
@@ -109,7 +109,7 @@ pub(crate) fn all_ops() -> Vec<(Op, bool)> {
                         Change {
                             at: VPos { subspace: Nat::from(1u32), ordinal: Nat::from(2u32) },
                             width: Nat::from(0u32),
-                            placed: Placed::Runs(vec![run_of(&addr(&[1, 0, 1, 0, 64]), &[1, 0, 1, 0, 64, 0, 1, 1])]),
+                            placed: Placed::Ispans(vec![ispan_of(&addr(&[1, 0, 1, 0, 64]), &[1, 0, 1, 0, 64, 0, 1, 1])]),
                         },
                     ],
                     head: None,
@@ -125,7 +125,7 @@ pub(crate) fn all_ops() -> Vec<(Op, bool)> {
         (
             Op::Publish {
                 target: PublishTarget::Document(doc()),
-                shot: Shot { base: None, draft: None, also: vec![], keep_base: false, runs: vec![], stretches: Vec::new() },
+                shot: Shot { base: None, draft: None, also: vec![], keep_base: false, ispans: vec![], stretches: Vec::new() },
                 places: vec![],
                 also_places: vec![],
                 deposits: PublishDeposits::default(),
@@ -161,7 +161,7 @@ pub(crate) fn all_ops() -> Vec<(Op, bool)> {
         (Op::ReadLink { a: doc() }, true),
         (Op::FollowLink { a: doc(), slot: 1 }, true),
         (Op::RetrieveV { specs: vec![Spec { doc: doc(), span: vspan() }] }, true),
-        (Op::RetrieveI { spans: vec![ispan(&[1, 0, 1, 0, 1, 0, 1, 1], 2)] }, true),
+        (Op::RetrieveI { spans: vec![asked_ispan(&[1, 0, 1, 0, 1, 0, 1, 1], 2)] }, true),
         (Op::ContentFrontier { doc: doc() }, true),
         (Op::RetrieveDocVSpan { doc: doc() }, true),
         (Op::RetrieveDocVSpanSet { doc: doc() }, true),
@@ -214,7 +214,7 @@ pub(crate) fn all_ops() -> Vec<(Op, bool)> {
                     draft: Some(addr(&[1, 0, 1, 0, 2])),
                     also: vec![addr(&[1, 0, 1, 0, 3])],
                     keep_base: false,
-                    runs: vec![],
+                    ispans: vec![],
                     stretches: Vec::new(),
                 },
                 places: vec![],
@@ -389,7 +389,7 @@ fn doc_arguments_run_in_declaration_order() {
     // `also` draft, in the request's order — and no draft named, none.
     let priced = |draft: Option<Address>, also: Vec<Address>| Op::PublishCost {
         target: PublishTarget::Document(doc()),
-        shot: Shot { base: None, draft, also, keep_base: false, runs: vec![], stretches: Vec::new() },
+        shot: Shot { base: None, draft, also, keep_base: false, ispans: vec![], stretches: Vec::new() },
         places: vec![],
         also_places: vec![],
         deposits: PublishDeposits::default(),
@@ -436,12 +436,12 @@ fn the_read_by_identity_and_the_price_read_derive_documents_and_a_spans_shape_is
     let member = addr(&[1, 0, 1, 0, 64, 1]);
     let op = Op::RetrieveI {
         spans: vec![
-            ispan(&[1, 0, 1, 0, 64, 0, 1, 7], 3),
-            ispan(&[1, 0, 1, 0, 1, 0, 1, 1], 1),
-            ispan(&[1, 0, 1, 0, 64, 1, 0, 1, 2], 2),
+            asked_ispan(&[1, 0, 1, 0, 64, 0, 1, 7], 3),
+            asked_ispan(&[1, 0, 1, 0, 1, 0, 1, 1], 1),
+            asked_ispan(&[1, 0, 1, 0, 64, 1, 0, 1, 2], 2),
             // A link position derives its document too: M4 answers `None`
             // there, but the consult is the document's.
-            ispan(&[1, 0, 1, 0, 1, 0, 2, 1], 1),
+            asked_ispan(&[1, 0, 1, 0, 1, 0, 2, 1], 1),
         ],
     };
     assert_eq!(
@@ -450,26 +450,26 @@ fn the_read_by_identity_and_the_price_read_derive_documents_and_a_spans_shape_is
         "one derived document per span, in span order"
     );
     for (start, fault) in [
-        (&[1][..], ISpanFault::NoElementPosition),
-        (&[1, 0, 1][..], ISpanFault::NoElementPosition),
-        (&[1, 0, 1, 0, 1][..], ISpanFault::NoElementPosition),
-        (&[1, 0, 1, 0, 64, 1][..], ISpanFault::NoElementPosition),
+        (&[1][..], AskedIspanFault::NoElementPosition),
+        (&[1, 0, 1][..], AskedIspanFault::NoElementPosition),
+        (&[1, 0, 1, 0, 1][..], AskedIspanFault::NoElementPosition),
+        (&[1, 0, 1, 0, 64, 1][..], AskedIspanFault::NoElementPosition),
     ] {
         let op =
-            Op::RetrieveI { spans: vec![ispan(&[1, 0, 1, 0, 1, 0, 1, 1], 1), ispan(start, 1)] };
+            Op::RetrieveI { spans: vec![asked_ispan(&[1, 0, 1, 0, 1, 0, 1, 1], 1), asked_ispan(start, 1)] };
         assert_eq!(op.derived_doc_arguments(), Err((1, fault)), "{start:?}: by the span's index");
     }
-    let op = Op::RetrieveI { spans: vec![ispan(&[1, 0, 1, 0, 1, 0, 1, 1], 0)] };
-    assert_eq!(op.derived_doc_arguments(), Err((0, ISpanFault::EmptyWidth)));
+    let op = Op::RetrieveI { spans: vec![asked_ispan(&[1, 0, 1, 0, 1, 0, 1, 1], 0)] };
+    assert_eq!(op.derived_doc_arguments(), Err((0, AskedIspanFault::EmptyWidth)));
     // The first fault in span order speaks, whichever kind it is.
-    let op = Op::RetrieveI { spans: vec![ispan(&[1, 0, 1, 0, 1, 0, 1, 1], 0), ispan(&[1], 1)] };
-    assert_eq!(op.derived_doc_arguments(), Err((0, ISpanFault::EmptyWidth)));
+    let op = Op::RetrieveI { spans: vec![asked_ispan(&[1, 0, 1, 0, 1, 0, 1, 1], 0), asked_ispan(&[1], 1)] };
+    assert_eq!(op.derived_doc_arguments(), Err((0, AskedIspanFault::EmptyWidth)));
     // The price read derives each original's home, an address that is no
     // element's deriving none.
     let original = |old: &[u32]| skep_links::OriginalEntry { old: addr(old), rest: vec![] };
     let op = Op::PublishCost {
         target: PublishTarget::Document(doc()),
-        shot: Shot { base: None, draft: None, also: vec![], keep_base: false, runs: vec![], stretches: Vec::new() },
+        shot: Shot { base: None, draft: None, also: vec![], keep_base: false, ispans: vec![], stretches: Vec::new() },
         places: vec![],
         also_places: vec![],
         deposits: PublishDeposits {
@@ -491,7 +491,7 @@ fn the_read_by_identity_and_the_price_read_derive_documents_and_a_spans_shape_is
 
 /// PUB-6.23 / PUB-6.24 / PUB-6.4, lane 3.3c: the source-argument list
 /// runs in DECLARATION order — `copy`'s specs by index, `reinstate`'s and
-/// `set_arrangement`'s DISTINCT run origins in run order with the
+/// `set_arrangement`'s DISTINCT ispan origins in ispan order with the
 /// destination's own I-space left out (the shot's rule, the replacement
 /// act's record), `version`'s `d_src`, `stage`'s `from`, and the two link
 /// writes' RESOLVE-form slots in the wire's declared order `from`, `to`,
@@ -512,44 +512,44 @@ fn source_arguments_run_in_declaration_order_and_skip_address_form_slots() {
 
     let op = Op::Copy { doc: d1.clone(), at: vpos(), specs: vec![spec(&d2), spec(&d3)], as_of: Seq(7) };
     assert_eq!(op.source_arguments(), vec![&d2, &d3], "copy: each spec's source, by index");
-    // `reinstate`: each origin ONCE, at its first run, in run order; a run
+    // `reinstate`: each origin ONCE, at its first ispan, in ispan order; an ispan
     // of the destination's own I-space — stated as the document or as a
     // member of its chain — is nobody else's to withhold and is left out.
     let member_of_d1 = addr(&[1, 0, 1, 0, 1, 1]);
     let op = Op::Reinstate {
         doc: d1.clone(),
         at: vpos(),
-        runs: vec![
-            run_of(&d3, &[1, 0, 1, 0, 65, 0, 1, 1]),
-            run_of(&d1, &[1, 0, 1, 0, 1, 0, 1, 1]),
-            run_of(&d2, &[1, 0, 1, 0, 64, 0, 1, 4]),
-            run_of(&d3, &[1, 0, 1, 0, 65, 0, 1, 7]),
-            run_of(&member_of_d1, &[1, 0, 1, 0, 1, 1, 0, 1, 1]),
+        ispans: vec![
+            ispan_of(&d3, &[1, 0, 1, 0, 65, 0, 1, 1]),
+            ispan_of(&d1, &[1, 0, 1, 0, 1, 0, 1, 1]),
+            ispan_of(&d2, &[1, 0, 1, 0, 64, 0, 1, 4]),
+            ispan_of(&d3, &[1, 0, 1, 0, 65, 0, 1, 7]),
+            ispan_of(&member_of_d1, &[1, 0, 1, 0, 1, 1, 0, 1, 1]),
         ],
         as_of: Seq(7),
     };
     assert_eq!(
         op.source_arguments(),
         vec![&d3, &d2],
-        "reinstate: each distinct origin once, in run order, the destination's own excepted"
+        "reinstate: each distinct origin once, in ispan order, the destination's own excepted"
     );
     let own_only = Op::Reinstate {
         doc: d1.clone(),
         at: vpos(),
-        runs: vec![run_of(&d1, &[1, 0, 1, 0, 1, 0, 1, 2])],
+        ispans: vec![ispan_of(&d1, &[1, 0, 1, 0, 1, 0, 1, 2])],
         as_of: Seq(7),
     };
     assert!(own_only.source_arguments().is_empty(), "a document's own I-space needs no consult");
-    // The edit, under either of its names: REINSTATE's rule over the runs
+    // The edit, under either of its names: REINSTATE's rule over the ispans
     // its changes place, in the changes' order, a change that mints naming
     // no source; and the head, the base and the sides — names, not sources
     // — contribute nothing.
-    let placing = |runs: Vec<ShotRun>| Change { at: vpos(), width: Nat::from(0u32), placed: Placed::Runs(runs) };
+    let placing = |ispans: Vec<ShotIspan>| Change { at: vpos(), width: Nat::from(0u32), placed: Placed::Ispans(ispans) };
     let landing = Edit {
         changes: vec![
-            placing(vec![run_of(&d3, &[1, 0, 1, 0, 65, 0, 1, 1]), run_of(&d1, &[1, 0, 1, 0, 1, 0, 1, 1])]),
+            placing(vec![ispan_of(&d3, &[1, 0, 1, 0, 65, 0, 1, 1]), ispan_of(&d1, &[1, 0, 1, 0, 1, 0, 1, 1])]),
             Change { at: vpos(), width: Nat::from(0u32), placed: Placed::Values(vec![Val::new(vec![b'x'])]) },
-            placing(vec![run_of(&d2, &[1, 0, 1, 0, 64, 0, 1, 4]), run_of(&d3, &[1, 0, 1, 0, 65, 0, 1, 7])]),
+            placing(vec![ispan_of(&d2, &[1, 0, 1, 0, 64, 0, 1, 4]), ispan_of(&d3, &[1, 0, 1, 0, 65, 0, 1, 7])]),
         ],
         head: Some(Base { member: addr(&[1, 0, 1, 0, 71, 1]), extent: Nat::from(1u32) }),
         base: Some(Base { member: addr(&[1, 0, 1, 0, 71, 1]), extent: Nat::from(1u32) }),

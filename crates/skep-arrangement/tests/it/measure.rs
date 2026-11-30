@@ -2,7 +2,7 @@
 //! live and writes — its journal by record kind and its checkpoint by
 //! section — what a decode of them reads and asks of the heap, and the time
 //! its checkpoint, its open, a full landing, the provenance reads and a walk
-//! of a document's runs take.
+//! of a document's ispans take.
 //!
 //! Every cell here is `#[ignore]`d and asserts no time: a time is a fact of
 //! the machine it was taken on, printed and never judged. The cells are run
@@ -13,8 +13,8 @@
 //!     measure:: -- --ignored --nocapture --test-threads=1
 //! ```
 //!
-//! A run that names no repeats takes each figure once, which is what the
-//! gate's run of the ignored partition does: the cells then only show that
+//! An ispan that names no repeats takes each figure once, which is what the
+//! gate's ispan of the ignored partition does: the cells then only show that
 //! they still build their boards and read them. The bytes are the counting
 //! allocator's (`heap`), each thread's own, so a cell's figures are its own
 //! whatever runs beside it; a time is not, and is taken with nothing else
@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 
 use bincode::Options;
 use skep_address::{Address, SpanSet};
-use skep_arrangement::{Caller, Change, Edit, HasM5, M5State, Placed, Run, Shot, VSpec, Vstream};
+use skep_arrangement::{Caller, Change, Edit, HasM5, M5State, Placed, Ispan, Shot, VSpec, Vstream};
 use skep_content::HasContent;
 use skep_kernel::Kernel;
 use skep_namespace::{HasM3, PrincipalId};
@@ -35,8 +35,8 @@ use tempfile::{tempdir, TempDir};
 use crate::common::*;
 use crate::heap::{asked, kept, live, most_above};
 
-/// How many runs the member under every cell holds: one frame's most.
-const RUNS: u32 = 65_536;
+/// How many ispans the member under every cell holds: one frame's most.
+const ISPANS: u32 = 65_536;
 
 /// The principal that owns the fork a cell edits, and the one that versions
 /// it.
@@ -84,44 +84,44 @@ struct Board {
     k: Kernel<World>,
 }
 
-/// Returns a board whose published edition holds `2 · RUNS + 8` values, no
+/// Returns a board whose published edition holds `2 · ISPANS + 8` values, no
 /// member minted yet.
 fn board() -> Board {
     let dir = tempdir().expect("tempdir");
     let k = Kernel::<World>::open(cfg_fsync(dir.path()), genesis()).expect("open");
-    let values = (0..2 * RUNS + 8).map(|_| val(b"x")).collect();
+    let values = (0..2 * ISPANS + 8).map(|_| val(b"x")).collect();
     Vstream::new(&k).insert(P1, &pdoc(), vp(1, 1), values, declared(), now(&k)).expect("the edition's values");
     Board { dir, k }
 }
 
-/// A whole-form shot of `RUNS` runs, no two I-adjacent: every second value
+/// A whole-form shot of `ISPANS` ispans, no two I-adjacent: every second value
 /// of the edition from `first` on, over `base` where one is named.
 fn whole_form(first: u32, over: Option<&Address>) -> Shot {
     Shot {
-        base: over.map(|member| base(member, RUNS)),
+        base: over.map(|member| base(member, ISPANS)),
         draft: None,
         also: vec![],
         keep_base: false,
-        runs: (0..RUNS).map(|i| shot_run(&pdoc(), &pca(first + 2 * i), 1)).collect(),
+        ispans: (0..ISPANS).map(|i| shot_ispan(&pdoc(), &pca(first + 2 * i), 1)).collect(),
         stretches: Vec::new(),
     }
 }
 
-/// Mints the board's first member: `RUNS` runs windowing every second value
+/// Mints the board's first member: `ISPANS` ispans windowing every second value
 /// of the edition.
 fn member_of(k: &Kernel<World>) -> Address {
     let birth = whole_form(2, None);
     let (member, _) = Vstream::new(k).publish(P1, &pdoc(), &birth, &readable_by(PrincipalId(1))).expect("the birth shot");
-    assert_eq!(k.snapshot().world().m5().content_run_count(&member), RUNS as usize);
+    assert_eq!(k.snapshot().world().m5().content_ispan_count(&member), ISPANS as usize);
     member
 }
 
-/// One edit of `changes` changes spread over a list of `RUNS` positions,
+/// One edit of `changes` changes spread over a list of `ISPANS` positions,
 /// each replacing one position with one fresh value.
 fn spread(changes: u32) -> Edit {
     let changes = (0..u64::from(changes))
         .map(|j| {
-            let at = ((2 * j + 1) * u64::from(RUNS) / (2 * u64::from(changes))) as u32 + 1;
+            let at = ((2 * j + 1) * u64::from(ISPANS) / (2 * u64::from(changes))) as u32 + 1;
             Change { at: vp(1, at), width: n(1), placed: Placed::Values(vec![val(b"y")]) }
         })
         .collect();
@@ -155,7 +155,7 @@ fn slice_form(k: &Kernel<World>) -> Vec<u8> {
 /// A checkpoint through the kernel's own write, the body's decode, and an
 /// open from that checkpoint with one round of tail to replay.
 ///
-/// On the board a member of 65,536 runs, its fork and twenty rounds leave:
+/// On the board a member of 65,536 ispans, its fork and twenty rounds leave:
 /// each of two checkpoints' file size, the time its write took and the most
 /// the write held above the live store — the first, which no earlier
 /// checkpoint sizes, and a second after one more round; the time the
@@ -198,19 +198,19 @@ fn a_checkpoint_and_an_open_are_measured() {
         let (reopened, held) = kept(|| Kernel::<World>::open(cfg_fsync(dir.path()), genesis()).expect("reopen"));
         opens.push(start.elapsed());
         held_after = held;
-        assert_eq!(reopened.snapshot().world().m5().content_run_count(&member), RUNS as usize);
+        assert_eq!(reopened.snapshot().world().m5().content_ispan_count(&member), ISPANS as usize);
     }
     say("an open from the second checkpoint, one round replayed", spread_of(opens), None);
     eprintln!("measure: the opened board holds {held_after} B; before its first checkpoint it held {held_before} B");
 }
 
-/// A full landing: one whole-form shot of 65,536 runs through the kernel,
+/// A full landing: one whole-form shot of 65,536 ispans through the kernel,
 /// at a birth and over a base.
 ///
 /// Each of [`repeats`] fresh boards lands the birth shot and then a second
-/// shot of as many runs over the member the first minted; for each landing
+/// shot of as many ispans over the member the first minted; for each landing
 /// the time the publication took and the most it held live above the board
-/// as it stood when the request was in hand. The request's own runs are
+/// as it stood when the request was in hand. The request's own ispans are
 /// built before the count is marked, so the peak is what the landing holds
 /// beyond them.
 #[test]
@@ -234,11 +234,11 @@ fn a_full_landing_is_measured() {
         let ((second, _), peak) = most_above(|| vs.publish(P1, &pdoc(), &over, &readable).expect("the shot over its base"));
         overs.push(start.elapsed());
         (over_peak, over_kept) = (peak, live() - before);
-        assert_eq!(k.snapshot().world().m5().content_run_count(&second), RUNS as usize);
+        assert_eq!(k.snapshot().world().m5().content_ispan_count(&second), ISPANS as usize);
     }
-    say("a birth landing of 65,536 runs", spread_of(births), Some(RUNS));
+    say("a birth landing of 65,536 ispans", spread_of(births), Some(ISPANS));
     eprintln!("measure: the birth landing held {birth_peak} B above the board at its most and left {birth_kept} B");
-    say("a landing of 65,536 runs over a base of as many", spread_of(overs), Some(RUNS));
+    say("a landing of 65,536 ispans over a base of as many", spread_of(overs), Some(ISPANS));
     eprintln!("measure: the landing over a base held {over_peak} B above the board at its most and left {over_kept} B");
 }
 
@@ -246,15 +246,15 @@ fn a_full_landing_is_measured() {
 /// live and write, what a placement that records 65,536 of them takes, and
 /// what the two reads that walk them take.
 ///
-/// A short document: one run copied into a draft, then two more, the
+/// A short document: one ispan copied into a draft, then two more, the
 /// draft's content then removed, so what the board has gained is the
 /// draft's entries and its three spans. A long one: the member's 65,536
-/// runs copied into another draft in one request — a span recorded a run —
+/// ispans copied into another draft in one request — a span recorded an ispan —
 /// and removed again, so the gain is the spans. Beside the bytes: the
 /// growth of the slice's checkpoint form for the same spans, the time the
 /// copy and the removal took, and the times of `deletions` over the long
 /// draft and of `docs_ever_containing` asked a coverage no document holds —
-/// which walks every recorded span and every run of the member — and one
+/// which walks every recorded span and every ispan of the member — and one
 /// the first span holds.
 #[test]
 #[ignore = "a measurement: times and bytes printed, nothing judged"]
@@ -266,89 +266,89 @@ fn the_recorded_spans_are_measured() {
     // The short document: doc2, one span and then three.
     let form_before = slice_form(&k).len();
     let before = live();
-    vs.copy(P1, &doc2(), vp(1, 1), &copied(1, 1), now(&k)).expect("one run copied");
+    vs.copy(P1, &doc2(), vp(1, 1), &copied(1, 1), now(&k)).expect("one ispan copied");
     let one = live() - before;
-    vs.copy(P1, &doc2(), vp(1, 2), &copied(3, 2), now(&k)).expect("two more runs copied");
+    vs.copy(P1, &doc2(), vp(1, 2), &copied(3, 2), now(&k)).expect("two more ispans copied");
     assert_eq!(k.snapshot().world().m5().recorded_span_count(&doc2()), 3);
     vs.delete(P1, &doc2(), vp(1, 1), n(3), now(&k)).expect("the draft's content removed");
     let three = live() - before;
     eprintln!(
-        "measure: a draft's first recorded span and its run add {one} B live; three spans, their runs removed again, {three} B; \
+        "measure: a draft's first recorded span and its ispan add {one} B live; three spans, their ispans removed again, {three} B; \
          the slice's form grows {} B",
         slice_form(&k).len() - form_before
     );
-    // The long document: doc1, the member's every run.
+    // The long document: doc1, the member's every ispan.
     let form_before = slice_form(&k).len();
     let before = live();
     let start = Instant::now();
-    vs.copy(P1, &doc1(), vp(1, 1), &copied(1, RUNS), now(&k)).expect("the member's runs copied");
+    vs.copy(P1, &doc1(), vp(1, 1), &copied(1, ISPANS), now(&k)).expect("the member's ispans copied");
     let copy_took = start.elapsed();
     let with_the_list = live() - before;
     let form_with_the_list = slice_form(&k).len();
-    assert_eq!(k.snapshot().world().m5().recorded_span_count(&doc1()), RUNS as usize);
+    assert_eq!(k.snapshot().world().m5().recorded_span_count(&doc1()), ISPANS as usize);
     let start = Instant::now();
-    vs.delete(P1, &doc1(), vp(1, 1), n(RUNS), now(&k)).expect("the draft's content removed");
+    vs.delete(P1, &doc1(), vp(1, 1), n(ISPANS), now(&k)).expect("the draft's content removed");
     let delete_took = start.elapsed();
     let spans = live() - before;
     let form_spans = slice_form(&k).len() - form_before;
     eprintln!(
-        "measure: 65,536 runs copied into a draft add {with_the_list} B live, list and spans; the list removed, the spans keep \
+        "measure: 65,536 ispans copied into a draft add {with_the_list} B live, list and spans; the list removed, the spans keep \
          {spans} B, {:.1} B a span",
-        spans as f64 / f64::from(RUNS)
+        spans as f64 / f64::from(ISPANS)
     );
     eprintln!(
         "measure: the slice's form grows {} B with list and spans and {form_spans} B for the spans alone, {:.1} B a span",
         form_with_the_list - form_before,
-        form_spans as f64 / f64::from(RUNS)
+        form_spans as f64 / f64::from(ISPANS)
     );
     eprintln!(
-        "measure: the copy of 65,536 runs took {copy_took:?}, {:.1} ns a placed run; the removal {delete_took:?}",
-        copy_took.as_nanos() as f64 / f64::from(RUNS)
+        "measure: the copy of 65,536 ispans took {copy_took:?}, {:.1} ns a placed ispan; the removal {delete_took:?}",
+        copy_took.as_nanos() as f64 / f64::from(ISPANS)
     );
     let s = k.snapshot();
     let m5 = s.world().m5();
-    say("deletions over 65,536 recorded spans", timed(|| m5.deletions(&doc1())), Some(RUNS));
-    assert_eq!(m5.deletions(&doc1()).len(), RUNS as usize, "every span was removed and none merges");
+    say("deletions over 65,536 recorded spans", timed(|| m5.deletions(&doc1())), Some(ISPANS));
+    assert_eq!(m5.deletions(&doc1()).len(), ISPANS as usize, "every span was removed and none merges");
     // A coverage no document ever held: the draft's own next content
-    // position, never minted. Every recorded span and every run of the
+    // position, never minted. Every recorded span and every ispan of the
     // member is compared.
-    let nowhere = SpanSet::singleton(Run::new(ca(1), n(1)).expect("a run").iextent());
+    let nowhere = SpanSet::singleton(Ispan::new(ca(1), n(1)).expect("an ispan").iextent());
     assert!(m5.docs_ever_containing(&nowhere).is_empty());
-    say("docs_ever_containing, nothing held: 65,536 spans and 65,536 runs walked", timed(|| m5.docs_ever_containing(&nowhere)), Some(2 * RUNS));
-    let held = SpanSet::singleton(Run::new(pca(2), n(1)).expect("a run").iextent());
+    say("docs_ever_containing, nothing held: 65,536 spans and 65,536 ispans walked", timed(|| m5.docs_ever_containing(&nowhere)), Some(2 * ISPANS));
+    let held = SpanSet::singleton(Ispan::new(pca(2), n(1)).expect("an ispan").iextent());
     assert_eq!(m5.docs_ever_containing(&held).len(), 4, "the edition that minted it, its member, and the two drafts that copied it");
     say("docs_ever_containing, the first span held", timed(|| m5.docs_ever_containing(&held)), None);
 }
 
-/// A walk of a document's 65,536 runs: forward, backward, two walks
-/// compared, and each run lifted to its I-extent.
+/// A walk of a document's 65,536 ispans: forward, backward, two walks
+/// compared, and each ispan lifted to its I-extent.
 ///
-/// The member and a second member of the same runs landed over it — one run
+/// The member and a second member of the same ispans landed over it — one ispan
 /// sequence held as two trees — are walked off one snapshot. Beside each
 /// time, the most the walk held above what stood: what a walk asks the
 /// allocator for.
 #[test]
 #[ignore = "a measurement: times and bytes printed, nothing judged"]
-fn a_walk_of_the_runs_is_measured() {
+fn a_walk_of_the_ispans_is_measured() {
     let Board { dir: _dir, k } = board();
     let member = member_of(&k);
     let (twin, _) =
-        Vstream::new(&k).publish(P1, &pdoc(), &whole_form(2, Some(&member)), &readable_by(PrincipalId(1))).expect("the same runs again");
+        Vstream::new(&k).publish(P1, &pdoc(), &whole_form(2, Some(&member)), &readable_by(PrincipalId(1))).expect("the same ispans again");
     let s = k.snapshot();
     let m5 = s.world().m5();
-    let forward = || m5.content_runs(&member).fold(0u64, |bits, run| bits + run.width().bits());
-    let backward = || m5.content_runs(&member).rev().fold(0u64, |bits, run| bits + run.width().bits());
-    assert_eq!(forward(), u64::from(RUNS));
-    assert_eq!(backward(), u64::from(RUNS));
-    say("a forward walk of 65,536 runs", timed(forward), Some(RUNS));
-    say("a backward walk of 65,536 runs", timed(backward), Some(RUNS));
+    let forward = || m5.content_ispans(&member).fold(0u64, |bits, ispan| bits + ispan.width().bits());
+    let backward = || m5.content_ispans(&member).rev().fold(0u64, |bits, ispan| bits + ispan.width().bits());
+    assert_eq!(forward(), u64::from(ISPANS));
+    assert_eq!(backward(), u64::from(ISPANS));
+    say("a forward walk of 65,536 ispans", timed(forward), Some(ISPANS));
+    say("a backward walk of 65,536 ispans", timed(backward), Some(ISPANS));
     let (_, forward_asked) = most_above(forward);
     let (_, backward_asked) = most_above(backward);
     eprintln!("measure: a forward walk holds {forward_asked} B at its most, a backward one {backward_asked} B");
-    assert!(m5.content_runs(&member).eq(m5.content_runs(&twin)));
-    say("two walks of 65,536 runs compared", timed(|| m5.content_runs(&member).eq(m5.content_runs(&twin))), Some(RUNS));
-    say("each of 65,536 runs lifted to its I-extent", timed(|| m5.content_runs(&member).map(|run| run.iextent()).count()), Some(RUNS));
-    let (_, lift_asked) = most_above(|| m5.content_runs(&member).map(|run| run.iextent()).count());
+    assert!(m5.content_ispans(&member).eq(m5.content_ispans(&twin)));
+    say("two walks of 65,536 ispans compared", timed(|| m5.content_ispans(&member).eq(m5.content_ispans(&twin))), Some(ISPANS));
+    say("each of 65,536 ispans lifted to its I-extent", timed(|| m5.content_ispans(&member).map(|ispan| ispan.iextent()).count()), Some(ISPANS));
+    let (_, lift_asked) = most_above(|| m5.content_ispans(&member).map(|ispan| ispan.iextent()).count());
     eprintln!("measure: the lift holds {lift_asked} B at its most");
 }
 
@@ -382,7 +382,7 @@ fn files_named(dir: &Path, prefix: &str) -> Vec<PathBuf> {
 
 /// What the board writes and what a decode of it reads.
 ///
-/// On the board a member of 65,536 runs, its fork and twenty rounds leave:
+/// On the board a member of 65,536 ispans, its fork and twenty rounds leave:
 /// the journal as it stands before the first checkpoint, by frame header,
 /// commit marker and record kind; that checkpoint's body by section; and
 /// what one decode of the body and one decode of every record read and ask

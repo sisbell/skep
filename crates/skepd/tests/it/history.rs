@@ -298,7 +298,7 @@ fn historical_reads_answer_every_earlier_state() {
     let expect: Value = serde_json::from_str(r#"[{"content":"aha"}]"#).expect("json");
     assert_eq!(v["items"], expect, "doc1's text as of the delete");
 
-    // ── arrangement history: one contiguous run before the delete ──
+    // ── arrangement history: one contiguous ispan before the delete ──
     let v = op_at_ok(port, owner, scenario.at_i1, &spanset(&scenario.doc1));
     assert_eq!(expect_resp(&v, "span_set")["as_of"].as_u64(), Some(scenario.at_i1));
     let expect: Value =
@@ -449,7 +449,7 @@ fn every_read_shape_stamps_the_position_it_is_of() {
             format!(r#"{{"op":"window_v","d":"{d1}","region":{region},"cur":null,"n":4}}"#),
         ),
         ("endsets", format!(r#"{{"op":"retrieve_endsets","d":"{d1}","region":{region}}}"#)),
-        ("runs", format!(r#"{{"op":"image","d":"{d1}","region":{region}}}"#)),
+        ("ispans", format!(r#"{{"op":"image","d":"{d1}","region":{region}}}"#)),
         ("bool", format!(r#"{{"op":"discoverable_from","a":"{link}","d":"{d1}"}}"#)),
         ("link_value", read_link(link)),
         ("follow", format!(r#"{{"op":"follow_link","a":"{link}","slot":1}}"#)),
@@ -484,7 +484,7 @@ fn every_read_shape_stamps_the_position_it_is_of() {
         (
             "publish_cost",
             format!(
-                r#"{{"op":"publish_cost","doc":"{d2}","draft":"{d1}","runs":[{{"origin":"{d1}","i_start":"{d1}.0.1.1","width":"1"}}],"places":[{{"subspace":"1","ordinal":"1"}}]}}"#
+                r#"{{"op":"publish_cost","doc":"{d2}","draft":"{d1}","ispans":[{{"origin":"{d1}","i_start":"{d1}.0.1.1","width":"1"}}],"places":[{{"subspace":"1","ordinal":"1"}}]}}"#
             ),
         ),
     ];

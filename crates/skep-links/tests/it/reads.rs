@@ -129,8 +129,8 @@ fn an_observed_tuple_carries_the_link_s_own_f_and_g_in_those_roles() {
     // ...and each is the link's own slot, so the tuple cannot disagree with
     // the value READLINK returns.
     let link = links.readlink(&a1).expect("resident");
-    assert_eq!(&tuples[0].from, link.from_slot());
-    assert_eq!(&tuples[0].to, link.to_slot());
+    assert_eq!(tuples[0].from.view(), link.from_slot());
+    assert_eq!(tuples[0].to.view(), link.to_slot());
 }
 
 #[test]

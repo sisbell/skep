@@ -7,7 +7,7 @@
 //! never surface
 //! (Conflicts #8, a deliberate divergence from ASN-0127/0108's
 //! `findlinks_V`/`Match`, which no addressability filter narrows). Its touch
-//! is M7's overlap with the image's run extents, wider than ASN-0127's
+//! is M7's overlap with the image's ispan extents, wider than ASN-0127's
 //! `matches` on the one shape the crate header states. Beside the five, and
 //! NOT a read-out of `sel`, the retracted-links read
 //! [`find_links_v_history_on`] walks the same homes over the AUDIT slice —
@@ -37,7 +37,7 @@ use std::collections::HashSet;
 
 use skep_address::{Address, Span};
 use skep_kernel::{Seq, Snapshot};
-use skep_links::{Endset, Link, LinkState, Touch, View};
+use skep_links::{EndView, Endset, LinkState, LinkView, Touch, View};
 use skep_namespace::M3State;
 
 use crate::budget::MAX_ANSWER_SPANS;
@@ -89,7 +89,7 @@ fn selection<'a>(
 
 /// Links touching `region` (ASN-0127 findlinks over the image, disjunctive
 /// across slots `{FROM, TO, TYPE}` — exact by the v1 arity-3 invariant — and
-/// touched by M7's overlap with the image's run extents, which the crate
+/// touched by M7's overlap with the image's ispan extents, which the crate
 /// header states is wider than ASN-0127's `matches` on one shape), in
 /// ASCENDING ADDRESS ORDER: ASN-0108's permanent enumeration key, so this
 /// enumerates in the order [`window_v_on`] pages by.
@@ -459,9 +459,10 @@ pub fn retrieve_endsets_on<W: DiscoveryWorld>(
     let image = image_on(s, d, region)?; // document gate + region gate inside, on THIS snap
     let query = extents(&image);
     let l = w.links();
-    // Dedup by structural Eq, keyed on borrows into the store's endsets — a
-    // pair is copied once, when it ships.
-    let mut kept: HashSet<(usize, &Endset)> = HashSet::new();
+    // Dedup by structural Eq, keyed on views of the store's own ends — a
+    // view is equal and hashed by the spans it stands for — and a pair is
+    // built once, when it ships.
+    let mut kept: HashSet<(usize, EndView<'_>)> = HashSet::new();
     let mut spans_kept: usize = 0;
     for touch in touching(l, &query) {
         // The home rule (PUB-6.13), at the candidate home: a home whose links
@@ -474,7 +475,7 @@ pub fn retrieve_endsets_on<W: DiscoveryWorld>(
         // KEPT SEPARATE — slot i of a touches iff (a, i) is a pair; a link's
         // pairs are adjacent, so it is read once.
         let by_slot = touched_by_slot(l, &touch);
-        let mut read: Option<(&Address, &Link)> = None;
+        let mut read: Option<(&Address, LinkView<'_>)> = None;
         for (a, i) in &by_slot {
             let link = match read {
                 Some((at, link)) if at == a => link,
@@ -496,16 +497,12 @@ pub fn retrieve_endsets_on<W: DiscoveryWorld>(
             }
         }
     }
-    let mut pairs: Vec<(usize, &Endset)> = kept.into_iter().collect();
+    let mut pairs: Vec<(usize, EndView<'_>)> = kept.into_iter().collect();
     // Unstable is exact here: the pairs are distinct, and the comparator is
-    // equal only on equal pairs — slot, then each span's `(start, width)`,
-    // which is the whole of `Span`'s equality — so no two elements tie.
-    pairs.sort_unstable_by(|(i, e), (j, f)| {
-        i.cmp(j).then_with(|| {
-            e.spans()
-                .map(|sp| (sp.start(), sp.width()))
-                .cmp(f.spans().map(|sp| (sp.start(), sp.width())))
-        })
-    });
-    Ok(pairs.into_iter().map(|(i, e)| (i, e.clone())).collect())
+    // equal only on equal pairs — slot, then each span by its start and then
+    // its width, a span view's own order and the whole of a span's
+    // equality — so no two elements tie. A stored span is compared where it
+    // stands, and no tumbler is built for the sort.
+    pairs.sort_unstable_by(|(i, e), (j, f)| i.cmp(j).then_with(|| e.spans().cmp(f.spans())));
+    Ok(pairs.into_iter().map(|(i, e)| (i, e.to_endset())).collect())
 }

@@ -225,7 +225,7 @@ fn run_compare_pair(
         }
     };
     // Normalize skep's pairs to (ordA, ordB, width) triples, then coalesce
-    // adjacent runs exactly as client.py's collapse_sharedspans did on the
+    // adjacent ispans exactly as client.py's collapse_sharedspans did on the
     // recording side (the golden is already collapsed; symmetric treatment).
     // A number past u64 saturates, and so never matches a recorded one.
     let nat_u64 = |n: &Nat| -> u64 { u64::try_from(n).unwrap_or(u64::MAX) };
@@ -505,7 +505,7 @@ fn identity_pairs(
     let image = |pos: &str| -> Option<skep_address::Address> {
         let span = parse_vpos(pos)?.region(1).span()?;
         match cx.rig.exec(Op::Image { d: d.clone(), region: vec![span], own: false, cur: None }) {
-            Response::Runs { runs, .. } => runs.first().map(|r| r.i_start().clone()),
+            Response::Ispans { ispans, .. } => ispans.first().map(|r| r.i_start().clone()),
             _ => None,
         }
     };

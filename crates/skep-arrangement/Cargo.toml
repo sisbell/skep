@@ -27,12 +27,12 @@ test-hooks = []
 # append-only, keyed the same way), the birth extents the fold derives
 # (im::OrdMap<Address, Nat>, keyed by each trunk's birth version), and the
 # shot terms the shot journals (im::OrdMap<Address, ShotTerms>, keyed by each
-# member it mints). A run list is none of them: it is this crate's own
-# counted tree (src/run_list/tree.rs), a leaf holding each run as a place —
+# member it mints). An ispan list is none of them: it is this crate's own
+# counted tree (src/ispan_list/tree.rs), a leaf holding each ispan as a place —
 # its origin's number, an ordinal and a width — or, past a machine word,
 # whole; the origins the places name are an im::Vector of shared entries
-# under an im::OrdMap that finds one (src/run_list/origins.rs), and
-# im::Vector<Run> backs only the vector-backed list the unit tests keep as
+# under an im::OrdMap that finds one (src/ispan_list/origins.rs), and
+# im::Vector<Ispan> backs only the vector-backed list the unit tests keep as
 # their oracle. The serde feature
 # because the maps are fully serialized in checkpoints (no skip-serialize;
 # rebuild_derived is identity): im's `Serialize` writes them, and their
@@ -57,7 +57,7 @@ skep-kernel = { path = "../skep-kernel" }
 skep-namespace = { path = "../skep-namespace" }
 # M4 — stage_write (the storage half of K.α, composed into INSERT and the
 # shot's re-insert through allocate_for_placement), contains (COPY's
-# content-side S3★ gate on run starts) and value_at (the shot's existence
+# content-side S3★ gate on ispan starts) and value_at (the shot's existence
 # check and the bytes it re-inserts). M5 → M4, no back-edge.
 skep-content = { path = "../skep-content" }
 

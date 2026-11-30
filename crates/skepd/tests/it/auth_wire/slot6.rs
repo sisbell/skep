@@ -485,7 +485,7 @@ fn a_content_session_writes_content_and_deposits_no_credential() {
     deposit_grant(port, &content, CLAIMANT_DOC1, &draft, Some(&stranger));
     // THE SHOT — a published edition minted and published into.
     let edition = published_edition(port, &content);
-    shot(port, &content, &edition, None, None, &[run(&draft, &format!("{draft}.0.1.1"), 2)]);
+    shot(port, &content, &edition, None, None, &[ispan(&draft, &format!("{draft}.0.1.1"), 2)]);
 
     // A DEVICE ENROL and a RETIREMENT — each previewed Honored, each
     // device-grade, each committed below by a FULL device session.

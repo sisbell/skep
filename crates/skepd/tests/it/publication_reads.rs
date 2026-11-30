@@ -18,52 +18,52 @@ use serde_json::{json, Value};
 /// client names it — the type an edition claim's link carries.
 const T_EDITION: &str = "1.1.0.1.0.1.0.3.14";
 
-/// What the bytes' price holds a run of the request's own at, where the
+/// What the bytes' price holds an ispan of the request's own at, where the
 /// table's figure for its kind holds every number at five bytes: the price
 /// reads the request's numbers as the request spells them.
 mod spelled {
     use skep_address::written::natural_len;
     use skep_address::{shift, Nat, Tumbler};
-    use skep_arrangement::Run;
-    use skep_links::{stored_tumbler_bytes, CORRESPONDENCE_RECORD_BYTES, KEPT_PLACE_BYTES, PLACED_RUN_BYTES};
+    use skep_arrangement::Ispan;
+    use skep_links::{stored_tumbler_bytes, CORRESPONDENCE_RECORD_BYTES, KEPT_PLACE_BYTES, PLACED_ISPAN_BYTES};
 
-    /// The run of `doc`'s content from ordinal `first`, `width` positions.
-    pub fn run(doc: &str, first: u64, width: u64) -> Run {
+    /// The ispan of `doc`'s content from ordinal `first`, `width` positions.
+    pub fn ispan(doc: &str, first: u64, width: u64) -> Ispan {
         let start = skep_core::codec::wire_address(&format!("{doc}.0.1.{first}")).expect("a content position");
-        Run::new(start, Nat::from(width)).expect("a run")
+        Ispan::new(start, Nat::from(width)).expect("an ispan")
     }
 
-    /// A run placed by reference, in its shot's placing record: its start
+    /// An ispan placed by reference, in its shot's placing record: its start
     /// and its width.
-    pub fn placed(run: &Run) -> u64 {
-        stored_tumbler_bytes(run.i_start().tumbler()) + natural_len(run.width())
+    pub fn placed(ispan: &Ispan) -> u64 {
+        stored_tumbler_bytes(ispan.i_start().tumbler()) + natural_len(ispan.width())
     }
 
-    /// The start of a piece of `run` at the most it is written in: the
-    /// run's start, its ordinal the last the run reaches.
-    fn piece_start(run: &Run) -> u64 {
-        stored_tumbler_bytes(&shift(run.i_start().tumbler(), run.width()))
+    /// The start of a piece of `ispan` at the most it is written in: the
+    /// ispan's start, its ordinal the last the ispan reaches.
+    fn piece_start(ispan: &Ispan) -> u64 {
+        stored_tumbler_bytes(&shift(ispan.i_start().tumbler(), ispan.width()))
     }
 
-    /// A kept place on a piece of a stray run: the table's change around
-    /// the piece, a run of the request's own.
-    pub fn stray_place(run: &Run) -> u64 {
-        KEPT_PLACE_BYTES - PLACED_RUN_BYTES + piece_start(run) + natural_len(run.width())
+    /// A kept place on a piece of a stray ispan: the table's change around
+    /// the piece, an ispan of the request's own.
+    pub fn stray_place(ispan: &Ispan) -> u64 {
+        KEPT_PLACE_BYTES - PLACED_ISPAN_BYTES + piece_start(ispan) + natural_len(ispan.width())
     }
 
-    /// A correspondence record of a piece of the draft-native `run`, its
+    /// A correspondence record of a piece of the draft-native `ispan`, its
     /// draft and the document published into both of the shallow end: the
-    /// table's figure with `from` at a piece of the request's run, where
+    /// table's figure with `from` at a piece of the request's ispan, where
     /// the figure holds the widest a shallow span is written.
-    pub fn record(run: &Run) -> u64 {
+    pub fn record(ispan: &Ispan) -> u64 {
         // A tumbler with its last component the greatest under 2³².
         let widest = |tumbler: &Tumbler| {
             let comps = tumbler.iter().take(tumbler.len() - 1).cloned().chain([Nat::from(u32::MAX)]);
             stored_tumbler_bytes(&Tumbler::new(comps).expect("nonempty"))
         };
-        let extent = run.iextent();
-        let table = widest(run.i_start().tumbler()) + widest(extent.width());
-        CORRESPONDENCE_RECORD_BYTES - table + piece_start(run) + stored_tumbler_bytes(extent.width())
+        let extent = ispan.iextent();
+        let table = widest(ispan.i_start().tumbler()) + widest(extent.width());
+        CORRESPONDENCE_RECORD_BYTES - table + piece_start(ispan) + stored_tumbler_bytes(extent.width())
     }
 }
 
@@ -327,7 +327,7 @@ fn doc_metadata_serves_the_source_a_fork_was_born_sharing() {
         port,
         Some(&signed),
         &format!(
-            r#"{{"op":"publish","doc":"{edition}","draft":"{staged}","runs":[{{"origin":"{staged}","i_start":"{staged}.0.1.1","width":"2"}}]}}"#
+            r#"{{"op":"publish","doc":"{edition}","draft":"{staged}","ispans":[{{"origin":"{staged}","i_start":"{staged}.0.1.1","width":"2"}}]}}"#
         ),
     ));
     assert_eq!(e1, format!("{edition}.1"));
@@ -508,7 +508,7 @@ fn birth_extent_stays_at_the_birth_content_when_the_head_takes_a_deposit() {
 /// byte, a content address naming its bytes for good — and still EQUALS the
 /// claim's FROM, so the edition stays in the selection domain and the fill's
 /// edition side does not fire MISMATCH — while the image over the member's
-/// WHOLE arrangement is one run longer, which is the extent a read that
+/// WHOLE arrangement is one ispan longer, which is the extent a read that
 /// compared the live count would have used.
 #[test]
 fn a_deposited_one_member_edition_still_images_its_birth_content_under_the_claim_read() {
@@ -519,14 +519,14 @@ fn a_deposited_one_member_edition_still_images_its_birth_content_under_the_claim
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
 
     // The edition E, born by ONE shot over a staging draft's two positions
-    // (PUB-3.11): its birth version E.1 holds exactly the confirmed runs.
+    // (PUB-3.11): its birth version E.1 holds exactly the confirmed ispans.
     let staged = private_draft(port, &owner, "ab");
     let edition = published_edition(port, &signed);
     let birth = acked_addr(&op(
         port,
         Some(&signed),
         &format!(
-            r#"{{"op":"publish","doc":"{edition}","draft":"{staged}","runs":[{{"origin":"{staged}","i_start":"{staged}.0.1.1","width":"2"}}]}}"#
+            r#"{{"op":"publish","doc":"{edition}","draft":"{staged}","ispans":[{{"origin":"{staged}","i_start":"{staged}.0.1.1","width":"2"}}]}}"#
         ),
     ));
     assert_eq!(birth, format!("{edition}.1"));
@@ -540,14 +540,14 @@ fn a_deposited_one_member_edition_still_images_its_birth_content_under_the_claim
                 r#"{{"op":"image","d":"{birth}","region":[{{"start":"1.1","width":"0.{extent}"}}]}}"#
             ),
         );
-        expect_resp(&v, "runs")["runs"]
+        expect_resp(&v, "ispans")["ispans"]
             .as_array()
-            .expect("runs")
+            .expect("ispans")
             .iter()
-            .flat_map(|run| {
+            .flat_map(|ispan| {
                 addresses(
-                    run["i_start"].as_str().expect("i_start"),
-                    run["width"].as_str().expect("width"),
+                    ispan["i_start"].as_str().expect("i_start"),
+                    ispan["width"].as_str().expect("width"),
                 )
             })
             .collect()
@@ -621,13 +621,13 @@ fn a_deposited_one_member_edition_still_images_its_birth_content_under_the_claim
     // the permanent MISMATCH, and the emptied domain, RES-276 closed.
     let whole = image_over("3");
     assert_eq!(whole.len(), 3, "the whole arrangement holds the deposit too");
-    assert_eq!(whole[..2], born_with[..], "the birth content is its LEADING runs");
+    assert_eq!(whole[..2], born_with[..], "the birth content is its LEADING ispans");
     assert_ne!(claim_from(), whole);
     sd.shutdown();
 }
 
 /// The `count` I-addresses from `start` on, one per position: `start` with its
-/// last component advanced. How a run (`i_start`, `width`) and a link span
+/// last component advanced. How an ispan (`i_start`, `width`) and a link span
 /// (`start`, the count its `width` ends in) are brought to one form.
 fn addresses(start: &str, count: &str) -> Vec<String> {
     let (prefix, first) = start.rsplit_once('.').expect("an element address has an ordinal");
@@ -869,13 +869,13 @@ fn dump_at_filters_the_position_at_the_head_class() {
 // ── THE PRICE READ ───────────────────────────────────────────────────────
 
 /// A `publish_cost` of `draft`'s first `width` positions into `doc`, the
-/// run's place its first position, with `extra`'s members beside them.
+/// ispan's place its first position, with `extra`'s members beside them.
 fn publish_cost(doc: &str, draft: &str, width: u64, extra: Value) -> String {
     let mut frame = json!({
         "op": "publish_cost",
         "doc": doc,
         "draft": draft,
-        "runs": [{"origin": draft, "i_start": format!("{draft}.0.1.1"), "width": width.to_string()}],
+        "ispans": [{"origin": draft, "i_start": format!("{draft}.0.1.1"), "width": width.to_string()}],
         "places": [{"subspace": "1", "ordinal": "1"}],
     });
     for (k, v) in extra.as_object().expect("an object of members") {
@@ -896,7 +896,7 @@ fn changes_since(port: u16, token: &str, since: u64) -> Vec<Value> {
 /// figure a JSON integer — the claimant's one link-holding home, its home
 /// page, where the claim ceremony left its credential links; no entry; the
 /// draft's one place, at the bound for a list of one leaf; one re-inserted
-/// run; no run placed by reference; the
+/// ispan; no ispan placed by reference; the
 /// staged bytes from the table; the draft's three typed bytes as the one
 /// unit the commit would stage them as — beside the two budgets the refusal
 /// ahead of the lock holds the reads and the bytes to and the two the store
@@ -908,7 +908,7 @@ fn changes_since(port: u16, token: &str, since: u64) -> Vec<Value> {
 #[test]
 fn publish_cost_answers_the_seven_figures_and_the_four_budgets_and_writes_nothing() {
     use skep_links::{
-        stored_tumbler_bytes, ReadPrice, CORRESPONDENCE_RECORD_BYTES, KEPT_PLACE_BYTES, PLACED_RUN_BYTES, REINSERTED_UNIT_BYTES, REWINDOWED_DRAFT_BYTES, SHOT_BYTES,
+        stored_tumbler_bytes, ReadPrice, CORRESPONDENCE_RECORD_BYTES, KEPT_PLACE_BYTES, PLACED_ISPAN_BYTES, REINSERTED_UNIT_BYTES, REWINDOWED_DRAFT_BYTES, SHOT_BYTES,
     };
     let dir = tempfile::tempdir().expect("tempdir");
     let sd = spawn(dir.path());
@@ -929,12 +929,12 @@ fn publish_cost_answers_the_seven_figures_and_the_four_budgets_and_writes_nothin
     // The draft's address rides the placing record's slot and the
     // re-window's one record; both drafts of the claimant lie at one depth.
     let draft_addr = stored_tumbler_bytes(&skep_core::codec::wire_address(&d).expect("an address").tumbler().clone());
-    // The draft's run is placed as the fresh identity, the table's figure,
-    // and recorded with a piece of the request's own run as the record's
+    // The draft's ispan is placed as the fresh identity, the table's figure,
+    // and recorded with a piece of the request's own ispan as the record's
     // `from`, at the bytes the request spells it in.
-    let record = spelled::record(&spelled::run(&d, 1, 3));
+    let record = spelled::record(&spelled::ispan(&d, 1, 3));
     assert!(record < CORRESPONDENCE_RECORD_BYTES, "{record}");
-    let staged = SHOT_BYTES + draft_addr + (PLACED_RUN_BYTES + record) + (REINSERTED_UNIT_BYTES + 3) + (REWINDOWED_DRAFT_BYTES + draft_addr) + KEPT_PLACE_BYTES;
+    let staged = SHOT_BYTES + draft_addr + (PLACED_ISPAN_BYTES + record) + (REINSERTED_UNIT_BYTES + 3) + (REWINDOWED_DRAFT_BYTES + draft_addr) + KEPT_PLACE_BYTES;
     assert_eq!(
         *cost,
         json!({
@@ -952,7 +952,7 @@ fn publish_cost_answers_the_seven_figures_and_the_four_budgets_and_writes_nothin
             "position_budget": skep_arrangement::MAX_REINSERTED_VALUES,
             "as_of": before,
         }),
-        "the home page; the draft's one place, in a list of one leaf; one fence stab; no run placed by reference; the table's bytes; the three typed bytes one unit; the store's own two budgets"
+        "the home page; the draft's one place, in a list of one leaf; one fence stab; no ispan placed by reference; the table's bytes; the three typed bytes one unit; the store's own two budgets"
     );
     assert_eq!(cost["read_budget"].as_u64(), Some(708_608), "the reads' budget, as the wire states it");
     assert_eq!((cost["unit_budget"].as_u64(), cost["position_budget"].as_u64()), (Some(1 << 17), Some(1 << 20)), "the two numbers, as the wire states them");
@@ -967,7 +967,7 @@ fn publish_cost_answers_the_seven_figures_and_the_four_budgets_and_writes_nothin
     assert_eq!((st, refused["code"].as_str()), (200, Some("malformed")), "{refused}");
     assert!(refused["detail"].as_str().is_some_and(|d| d.contains("unknown field 'attest'")), "{refused}");
     // A frame the codec refuses as a `publish` is refused here the same: a
-    // place past the runs' length is no place.
+    // place past the ispans' length is no place.
     let long = json(&http(port, "POST", "/op", Some(&bare), publish_cost(&e, &d, 3, json!({"places": [null, {"subspace": "1", "ordinal": "1"}]})).as_bytes()).1);
     let as_publish = json(&http(port, "POST", "/op", Some(&bare), publish_cost(&e, &d, 3, json!({"places": [null, {"subspace": "1", "ordinal": "1"}]})).replace("publish_cost", "publish").as_bytes()).1);
     assert_eq!((long["code"].as_str(), long["detail"].as_str()), (Some("malformed"), as_publish["detail"].as_str()), "{long} against {as_publish}");
@@ -975,7 +975,7 @@ fn publish_cost_answers_the_seven_figures_and_the_four_budgets_and_writes_nothin
     sd.shutdown();
 }
 
-/// THE CONSULT, AND THE GUEST. The price states the run count of each draft
+/// THE CONSULT, AND THE GUEST. The price states the ispan count of each draft
 /// a list re-windows, so a draft the caller may not read answers `withheld`
 /// naming it — the rendering draft, then an `also` draft — to a stranger
 /// and to the guest; and the home of an `originals` entry is consulted by
@@ -1014,14 +1014,14 @@ fn publish_cost_withholds_a_draft_the_caller_may_not_read_and_prices_a_guest_wit
         "doc": e,
         "draft": theirs,
         "also": [d2],
-        "runs": [],
+        "ispans": [],
     });
     assert_withheld(&op(port, Some(&other), &naming_also.to_string()), &d2);
     // An original in a home the stranger may not read, by derivation.
-    let naming_original = json!({"op": "publish_cost", "doc": e, "runs": [], "originals": [{"old": original}], "retract": [original]});
+    let naming_original = json!({"op": "publish_cost", "doc": e, "ispans": [], "originals": [{"old": original}], "retract": [original]});
     assert_withheld(&op(port, Some(&other), &naming_original.to_string()), &notes);
     // No draft named: an answer for every caller, the homes the caller's own.
-    let draftless = json!({"op": "publish_cost", "doc": e, "runs": []}).to_string();
+    let draftless = json!({"op": "publish_cost", "doc": e, "ispans": []}).to_string();
     let mine = op(port, Some(&bare), &draftless);
     assert_eq!(expect_resp(&mine, "publish_cost")["homes"].as_u64(), Some(2), "the claimant's home page and its notes: {mine}");
     for reader in [Some(other.as_str()), None] {
@@ -1065,11 +1065,11 @@ fn publish_cost_counts_each_supersede_entry_and_the_claim_it_stages() {
 /// runs of typed bytes and the atom between them — and the staged bytes
 /// price each unit at the table's figure and its own bytes. The publication
 /// of the same members then lands the member as those three stored pieces:
-/// its delivery reads the first run, the atom, the second run, each one
+/// its delivery reads the first ispan, the atom, the second ispan, each one
 /// item.
 #[test]
 fn publish_cost_answers_the_units_the_publication_then_stages() {
-    use skep_links::{stored_tumbler_bytes, CORRESPONDENCE_RECORD_BYTES, PLACED_RUN_BYTES, REINSERTED_UNIT_BYTES, SHOT_BYTES};
+    use skep_links::{stored_tumbler_bytes, CORRESPONDENCE_RECORD_BYTES, PLACED_ISPAN_BYTES, REINSERTED_UNIT_BYTES, SHOT_BYTES};
     let dir = tempfile::tempdir().expect("tempdir");
     let sd = spawn(dir.path());
     let port = sd.port();
@@ -1079,19 +1079,19 @@ fn publish_cost_answers_the_units_the_publication_then_stages() {
     let d = owner_draft(port, &bare);
     let typed = format!(r#"{{"op":"insert","doc":"{d}","at":{{"subspace":"1","ordinal":"1"}},"values":["abc",{{"atom":"XY"}},"de"]}}"#);
     expect_resp(&op(port, Some(&bare), &typed), "ack_addr");
-    let runs = [run(&d, &format!("{d}.0.1.1"), 6)];
-    let asked = publish_frame(&e, None, Some(&d), &runs).replace(r#""op":"publish""#, r#""op":"publish_cost""#);
+    let ispans = [ispan(&d, &format!("{d}.0.1.1"), 6)];
+    let asked = publish_frame(&e, None, Some(&d), &ispans).replace(r#""op":"publish""#, r#""op":"publish_cost""#);
     let v = op(port, Some(&bare), &asked);
     let cost = expect_resp(&v, "publish_cost");
     assert_eq!(cost["units"].as_u64(), Some(3), "two runs of typed bytes and the atom between them, where the positions are six: {v}");
     let draft_addr = stored_tumbler_bytes(&skep_core::codec::wire_address(&d).expect("an address").tumbler().clone());
     assert_eq!(
         cost["staged_bytes"].as_u64(),
-        Some(SHOT_BYTES + draft_addr + (PLACED_RUN_BYTES + spelled::record(&spelled::run(&d, 1, 6))) + 3 * REINSERTED_UNIT_BYTES + (3 + 2 + 2)),
+        Some(SHOT_BYTES + draft_addr + (PLACED_ISPAN_BYTES + spelled::record(&spelled::ispan(&d, 1, 6))) + 3 * REINSERTED_UNIT_BYTES + (3 + 2 + 2)),
         "a unit at the table's figure and its own bytes — three, two and two: {v}"
     );
-    assert!(spelled::record(&spelled::run(&d, 1, 6)) < CORRESPONDENCE_RECORD_BYTES, "the record's `from` a piece of the request's own run");
-    let member = shot(port, &signed, &e, None, Some(&d), &runs);
+    assert!(spelled::record(&spelled::ispan(&d, 1, 6)) < CORRESPONDENCE_RECORD_BYTES, "the record's `from` a piece of the request's own ispan");
+    let member = shot(port, &signed, &e, None, Some(&d), &ispans);
     let delivered = op(port, None, &format!(r#"{{"op":"retrieve_v","specs":[{{"doc":"{member}","span":{{"start":"1.1","width":"0.6"}}}}]}}"#));
     let items = expect_resp(&delivered, "delivery")["items"].as_array().expect("items").clone();
     assert_eq!(items.len() as u64, cost["units"].as_u64().expect("units"), "the member's six positions are three stored pieces, one a unit: {delivered}");
@@ -1101,14 +1101,14 @@ fn publish_cost_answers_the_units_the_publication_then_stages() {
 
 /// NO COUNT FROM A DRAFT THE CALLER CANNOT READ. The claimant's private
 /// draft is published into its edition: its first three words as three
-/// runs, which leaves THREE correspondence records in the draft naming the
-/// edition's first three words, and its last four as one run, ONE record
+/// ispans, which leaves THREE correspondence records in the draft naming the
+/// edition's first three words, and its last four as one ispan, ONE record
 /// naming the next four; the first value of the claimant's home, a deposit,
-/// is published content NO record names. A frame placing a stray run of
+/// is published content NO record names. A frame placing a stray ispan of
 /// such words in a published document every caller reads is priced for
 /// each of them: the guest, another account, and a principal seated at no
 /// account, none of whom may read the draft, are each answered the SAME
-/// figures whichever words the run names — the stray one piece — where the
+/// figures whichever words the ispan names — the stray one piece — where the
 /// claimant, who reads its draft, is priced one piece for the home's value
 /// and for the one record's words and three for the three records'. And a
 /// `publish` of the other account's past the transaction budget is refused
@@ -1120,10 +1120,10 @@ fn publish_cost_answers_the_units_the_publication_then_stages() {
 /// link of that draft with a rest is refused with the same detail, byte
 /// for byte, to the other account and to the principal seated at no
 /// account, whether the address holds no link, a link typed one span or a
-/// link typed three. Nor the draft's run count, nor how tall its list's
+/// link typed three. Nor the draft's ispan count, nor how tall its list's
 /// tree stands: a `publish` of the other account's past the reads' budget
-/// that names the draft and places a run in it is refused with the same
-/// detail while the draft holds one content run and once it holds
+/// that names the draft and places an ispan in it is refused with the same
+/// detail while the draft holds one content ispan and once it holds
 /// seventeen.
 #[test]
 fn publish_cost_and_the_refusal_count_no_record_homed_in_a_draft_the_caller_may_not_read() {
@@ -1136,14 +1136,14 @@ fn publish_cost_and_the_refusal_count_no_record_homed_in_a_draft_the_caller_may_
     let unseated = open_session(port, 4242);
     let e = published_edition(port, &signed);
     let d = private_draft(port, &bare, "abcdefg");
-    let word = |ordinal: u64, width: u64| run(&d, &format!("{d}.0.1.{ordinal}"), width);
+    let word = |ordinal: u64, width: u64| ispan(&d, &format!("{d}.0.1.{ordinal}"), width);
     shot(port, &signed, &e, None, Some(&d), &[word(1, 1), word(3, 1), word(2, 1), word(4, 4)]);
     // A published document of the claimant's, empty, to place the stray in.
     let p = published_edition(port, &signed);
-    // The stray runs, by how many records in the draft name their words.
-    let strays = [(0u64, run(CLAIMANT_DOC1, &format!("{CLAIMANT_DOC1}.0.1.1"), 1)), (1, run(&e, &format!("{e}.0.1.4"), 2)), (3, run(&e, &format!("{e}.0.1.1"), 3))];
+    // The stray ispans, by how many records in the draft name their words.
+    let strays = [(0u64, ispan(CLAIMANT_DOC1, &format!("{CLAIMANT_DOC1}.0.1.1"), 1)), (1, ispan(&e, &format!("{e}.0.1.4"), 2)), (3, ispan(&e, &format!("{e}.0.1.1"), 3))];
     let placing = |name: &str, doc: &str, draft: &str, stray: &str, extra: &str| {
-        format!(r#"{{"op":"{name}","doc":"{doc}","draft":"{draft}","runs":[{stray}{extra}],"places":[{{"subspace":"1","ordinal":"1"}}]}}"#)
+        format!(r#"{{"op":"{name}","doc":"{doc}","draft":"{draft}","ispans":[{stray}{extra}],"places":[{{"subspace":"1","ordinal":"1"}}]}}"#)
     };
     let figures = |v: &Value| -> Vec<u64> {
         let cost = expect_resp(v, "publish_cost");
@@ -1154,15 +1154,15 @@ fn publish_cost_and_the_refusal_count_no_record_homed_in_a_draft_the_caller_may_
         let answers = priced(token);
         assert_eq!(answers[1], answers[0], "{reader}: one record in a draft it may not read moves no figure");
         assert_eq!(answers[2], answers[0], "{reader}: nor do three");
-        assert_eq!((answers[0][0], answers[0][2]), (0, 97), "{reader}: no home, and the stray's one place of one piece in a document of no runs");
+        assert_eq!((answers[0][0], answers[0][2]), (0, 97), "{reader}: no home, and the stray's one place of one piece in a document of no ispans");
     }
     // The claimant reads its draft: a piece a record, in the one place.
     let mine = priced(Some(&bare));
     assert_eq!(mine.iter().map(|answer| answer[2]).collect::<Vec<_>>(), [97, 97, 111], "the records the caller may read are its pieces: one, one and three, seven steps a piece");
-    // Each stray is the request's own run, placed by reference, and each
-    // of its pieces a kept place's change around a piece of that run: the
+    // Each stray is the request's own ispan, placed by reference, and each
+    // of its pieces a kept place's change around a piece of that ispan: the
     // third's three pieces against the second's one.
-    let (one_record, three_records) = (spelled::run(&e, 4, 2), spelled::run(&e, 1, 3));
+    let (one_record, three_records) = (spelled::ispan(&e, 4, 2), spelled::ispan(&e, 1, 3));
     assert_eq!(
         mine[2][4] - mine[1][4],
         (spelled::placed(&three_records) + 3 * spelled::stray_place(&three_records)) - (spelled::placed(&one_record) + spelled::stray_place(&one_record)),
@@ -1171,12 +1171,12 @@ fn publish_cost_and_the_refusal_count_no_record_homed_in_a_draft_the_caller_may_
     assert!(spelled::stray_place(&three_records) < skep_links::KEPT_PLACE_BYTES);
     // The refusal ahead of the lock: the other account's own publication,
     // past the transaction budget on seven hundred wide `links` entries over a
-    // shot of 4,096 runs — the stray its first and its one placed run, then
-    // one run a byte of a burst typed into a draft of its own.
+    // shot of 4,096 ispans — the stray its first and its one placed ispan, then
+    // one ispan a byte of a burst typed into a draft of its own.
     let create = format!(r#"{{"op":"create_new_document","account":"{their_account}"}}"#);
     let (their_home, their_draft) = (acked_addr(&op(port, Some(&other), &create)), acked_addr(&op(port, Some(&other), &create)));
     expect_resp(&op(port, Some(&other), &format!(r#"{{"op":"insert","doc":"{their_draft}","at":{{"subspace":"1","ordinal":"1"}},"values":["{}"]}}"#, "x".repeat(4095))), "ack_addr");
-    let burst: String = (1..=4095).map(|k| format!(",{}", run(&their_draft, &format!("{their_draft}.0.1.{k}"), 1))).collect();
+    let burst: String = (1..=4095).map(|k| format!(",{}", ispan(&their_draft, &format!("{their_draft}.0.1.{k}"), 1))).collect();
     let wide = r#"{"home":"member","from":{"member":[{"ordinal":"1","width":"4096"}]},"to":{"addrs":[]},"ty":{"addrs":["1.1.0.1.0.1.0.3.13"]}}"#;
     let links = format!(r#","links":[{}]}}"#, vec![wide; 700].join(","));
     let details: Vec<String> = strays
@@ -1199,13 +1199,13 @@ fn publish_cost_and_the_refusal_count_no_record_homed_in_a_draft_the_caller_may_
     // far past its end, which hold nothing. It may not read that draft, and
     // this refusal stands ahead of the store's own judgment of who owns it,
     // so no unit of either draft is counted: the detail is the same, byte
-    // for byte, whichever positions the run names. The two runs spell their
+    // for byte, whichever positions the ispan names. The two ispans spell their
     // ordinals in as many bytes, a hundred being one as one is: the price
     // reads the request's own numbers at the bytes the request spells them
     // in, and tells nothing else apart.
     let naming = |first: u64| {
-        let theirs = run(&d, &format!("{d}.0.1.{first}"), 3);
-        let frame = format!(r#"{{"op":"publish","doc":"{their_home}","draft":"{their_draft}","also":["{d}"],"runs":[{theirs}{burst}]{links}"#);
+        let theirs = ispan(&d, &format!("{d}.0.1.{first}"), 3);
+        let frame = format!(r#"{{"op":"publish","doc":"{their_home}","draft":"{their_draft}","also":["{d}"],"ispans":[{theirs}{burst}]{links}"#);
         let v = op_as_written(port, Some(&other), &frame);
         let rej = expect_resp(&v, "rejected");
         assert_eq!(rej["code"].as_str(), Some("publication_over_budget"), "{}", rej["detail"]);
@@ -1217,7 +1217,7 @@ fn publish_cost_and_the_refusal_count_no_record_homed_in_a_draft_the_caller_may_
     // NO STORED TYPE EITHER. The claimant's private draft takes two links
     // of its own, their type slots one span and three, and the address
     // past them holds no link. A `publish` past the transaction budget —
-    // 1,024 runs placed by reference, under 3,200 `links` entries whose
+    // 1,024 ispans placed by reference, under 3,200 `links` entries whose
     // `from` names the member's 1,024 positions — names one of the three in
     // `originals` with a rest, whose fresh mark is priced at the
     // original's stored type, read off the link. Neither the other account
@@ -1233,11 +1233,11 @@ fn publish_cost_and_the_refusal_count_no_record_homed_in_a_draft_the_caller_may_
     };
     let (one_span, three_spans) = (link_typed(1), link_typed(3));
     let olds = [next_link_address(&three_spans), one_span, three_spans];
-    let by_reference = (1..=1_024).map(|k| run(CLAIMANT_DOC1, &format!("{CLAIMANT_DOC1}.0.1.{k}"), 1)).collect::<Vec<_>>().join(",");
+    let by_reference = (1..=1_024).map(|k| ispan(CLAIMANT_DOC1, &format!("{CLAIMANT_DOC1}.0.1.{k}"), 1)).collect::<Vec<_>>().join(",");
     let entry = r#"{"home":"member","from":{"member":[{"ordinal":"1","width":"1024"}]},"to":{"addrs":[]},"ty":{"addrs":["1.1.0.1.0.1.0.3.13"]}}"#;
     let many = vec![entry; 3200].join(",");
     let ending = |token: &str, old: &str| {
-        let frame = format!(r#"{{"op":"publish","doc":"{their_home}","runs":[{by_reference}],"originals":[{{"old":"{old}","rest":[{{"start":"{d}.0.1.1","width":"1"}}]}}],"links":[{many}]}}"#);
+        let frame = format!(r#"{{"op":"publish","doc":"{their_home}","ispans":[{by_reference}],"originals":[{{"old":"{old}","rest":[{{"start":"{d}.0.1.1","width":"1"}}]}}],"links":[{many}]}}"#);
         let v = op_as_written(port, Some(token), &frame);
         let rej = expect_resp(&v, "rejected");
         assert_eq!(rej["code"].as_str(), Some("publication_over_budget"), "{}", rej["detail"]);
@@ -1256,15 +1256,15 @@ fn publish_cost_and_the_refusal_count_no_record_homed_in_a_draft_the_caller_may_
     assert_eq!(mine[2] - mine[1], 2 * type_span, "the claimant reads its draft: its link's three type spans against its one");
     assert_eq!(mine[0], staged(&theirs[0]), "and where no link stands, the one figure every caller is answered");
     assert_ne!(mine[1], mine[0], "which the link's one type span is not");
-    // NO RUN COUNT EITHER, NOR THE HEIGHT OF ITS TREE. The other account
+    // NO ISPAN COUNT EITHER, NOR THE HEIGHT OF ITS TREE. The other account
     // takes 173 link-holding homes — 173 drafts of its own, a link in each
     // — and sends a `publish` that names the claimant's private draft as
-    // its `draft`, one stray run placed in it, beside a full `read_with`
+    // its `draft`, one stray ispan placed in it, beside a full `read_with`
     // list: 173 homes times 4,096 entries are the reads' budget exactly, so
-    // the one placed piece and the run's one lookup are past it and the
+    // the one placed piece and the ispan's one lookup are past it and the
     // refusal states the re-window's steps, ahead of the store's own
     // judgment of who owns the draft. The claimant then fragments that
-    // draft from one content run into seventeen, a second level of its
+    // draft from one content ispan into seventeen, a second level of its
     // list's tree. The detail is the same, byte for byte, before and after:
     // the one piece, and nothing of a draft the caller may not read — where
     // the claimant's own price of the same place grows by the level.
@@ -1274,30 +1274,30 @@ fn publish_cost_and_the_refusal_count_no_record_homed_in_a_draft_the_caller_may_
     }
     let entries = vec![format!(r#""{their_home}""#); 4096].join(",");
     let stepping = || {
-        let frame = format!(r#"{{"op":"publish","doc":"{their_home}","draft":"{d}","runs":[{}],"places":[{{"subspace":"1","ordinal":"1"}}],"read_with":[{entries}]}}"#, strays[0].1);
+        let frame = format!(r#"{{"op":"publish","doc":"{their_home}","draft":"{d}","ispans":[{}],"places":[{{"subspace":"1","ordinal":"1"}}],"read_with":[{entries}]}}"#, strays[0].1);
         let v = op_as_written(port, Some(&other), &frame);
         let rej = expect_resp(&v, "rejected");
         assert_eq!(rej["code"].as_str(), Some("publication_over_budget"), "{}", rej["detail"]);
         rej["detail"].as_str().expect("the bound passed, with its figures").to_string()
     };
     let own_steps = || expect_resp(&op(port, Some(&bare), &placing("publish_cost", &p, &d, &strays[0].1, "")), "publish_cost")["rewindow"].as_u64();
-    let (in_one_run, own_in_one_run) = (stepping(), own_steps());
+    let (in_one_ispan, own_in_one_ispan) = (stepping(), own_steps());
     for _ in 0..16 {
         expect_resp(&op(port, Some(&bare), &format!(r#"{{"op":"insert","doc":"{d}","at":{{"subspace":"1","ordinal":"1"}},"values":["z"]}}"#)), "ack_addr");
     }
-    let (in_seventeen_runs, own_in_seventeen_runs) = (stepping(), own_steps());
-    assert_eq!((own_in_one_run, own_in_seventeen_runs), (Some(97), Some(177)), "premise: the one place, as its owner is priced it in a list of one leaf and of two levels");
+    let (in_seventeen_ispans, own_in_seventeen_ispans) = (stepping(), own_steps());
+    assert_eq!((own_in_one_ispan, own_in_seventeen_ispans), (Some(97), Some(177)), "premise: the one place, as its owner is priced it in a list of one leaf and of two levels");
     let budget = skep_links::MAX_PUBLICATION_READS;
     assert_eq!(173 * 4096, budget, "premise: 173 homes under one full list are the budget");
     assert_eq!(
-        in_one_run,
+        in_one_ispan,
         format!(
-            "{} in-lock reads priced over the budget of {budget}: 173 link-holding homes × 4096 links, originals, read-with and supersede entries + 1 re-window steps + 0 re-inserted runs + 1 runs placed by reference; narrow the request",
+            "{} in-lock reads priced over the budget of {budget}: 173 link-holding homes × 4096 links, originals, read-with and supersede entries + 1 re-window steps + 0 re-inserted ispans + 1 ispans placed by reference; narrow the request",
             budget + 2
         ),
-        "the one placed piece and the run's one lookup, and nothing of the draft"
+        "the one placed piece and the ispan's one lookup, and nothing of the draft"
     );
-    assert_eq!(in_seventeen_runs, in_one_run, "sixteen more runs in a draft it may not read move no figure of the detail");
+    assert_eq!(in_seventeen_ispans, in_one_ispan, "sixteen more ispans in a draft it may not read move no figure of the detail");
     sd.shutdown();
 }
 
@@ -1325,7 +1325,7 @@ fn publish_cost_and_the_refusal_count_no_home_the_caller_may_not_read() {
     let node = open_session(port, 0);
     let (their_account, other) = stranger(port, 9);
     let e = published_edition(port, &signed);
-    let draftless = json!({"op": "publish_cost", "doc": e, "runs": []}).to_string();
+    let draftless = json!({"op": "publish_cost", "doc": e, "ispans": []}).to_string();
     let homes = |token: Option<&str>| -> u64 {
         let v = op(port, token, &draftless);
         expect_resp(&v, "publish_cost")["homes"].as_u64().unwrap_or_else(|| panic!("homes: {v}"))
@@ -1347,7 +1347,7 @@ fn publish_cost_and_the_refusal_count_no_home_the_caller_may_not_read() {
     }
     let entries = vec![format!(r#""{e}""#); 4096].join(",");
     let refusal = || {
-        let frame = format!(r#"{{"op":"publish","doc":"{e}","runs":[],"read_with":[{entries}]}}"#);
+        let frame = format!(r#"{{"op":"publish","doc":"{e}","ispans":[],"read_with":[{entries}]}}"#);
         let v = op_as_written(port, Some(&node), &frame);
         let rej = expect_resp(&v, "rejected");
         assert_eq!(rej["code"].as_str(), Some("publication_over_budget"), "{}", rej["detail"]);
@@ -1359,7 +1359,7 @@ fn publish_cost_and_the_refusal_count_no_home_the_caller_may_not_read() {
     assert_eq!(
         before.1,
         format!(
-            "{} in-lock reads priced over the budget of {budget}: 174 link-holding homes × 4096 links, originals, read-with and supersede entries + 0 re-window steps + 0 re-inserted runs + 0 runs placed by reference; narrow the request",
+            "{} in-lock reads priced over the budget of {budget}: 174 link-holding homes × 4096 links, originals, read-with and supersede entries + 0 re-window steps + 0 re-inserted ispans + 0 ispans placed by reference; narrow the request",
             174 * 4096
         ),
         "174 homes under one full list are past the reads' budget"
@@ -1388,30 +1388,30 @@ fn journal_bytes(dir: &std::path::Path) -> u64 {
         .sum()
 }
 
-/// A ONE-WORD CHANGE TO A DOCUMENT OF 5,000 RUNS IS PRICED, SIGNED AND
-/// JOURNALED AS ONE WORD. The edition's first member arranges 5,000 runs.
-/// A draft's one word is published into it BY ITS CHANGE: one run, one
+/// A ONE-WORD CHANGE TO A DOCUMENT OF 5,000 ISPANS IS PRICED, SIGNED AND
+/// JOURNALED AS ONE WORD. The edition's first member arranges 5,000 ispans.
+/// A draft's one word is published into it BY ITS CHANGE: one ispan, one
 /// stretch placing it before the base's position 2,500, and a link of the
 /// member's on the new word, its end in the member-position form.
 ///
-/// THE PRICE READ prices the request as it stands: one placed run and one
-/// stretch entry beside the shot's fixed part, never a run's bytes for each
+/// THE PRICE READ prices the request as it stands: one placed ispan and one
+/// stretch entry beside the shot's fixed part, never an ispan's bytes for each
 /// of the base's 5,000 — the figure is the table's — and the commit then
 /// journals no more than that price and, beside it, its own marker and
-/// attestation, under 8 KiB together where the document's runs would be
+/// attestation, under 8 KiB together where the document's ispans would be
 /// half a megabyte. The same change in the whole form is priced, and
-/// journals, a run's bytes more for every run of the document.
+/// journals, an ispan's bytes more for every ispan of the document.
 ///
 /// THE MEMBER-POSITION END COUNTS THE CHANGE'S POSITIONS: ordinal 1 is the
-/// first position of the request's own runs — the new word — and the copy
+/// first position of the request's own ispans — the new word — and the copy
 /// the commit stores holds the I-address the member arranges at ITS position
 /// 2,500, where the stretch's image stands; the whole form's request, whose
-/// runs are the whole arrangement, spells that word at ordinal 2,500, and
+/// ispans are the whole arrangement, spells that word at ordinal 2,500, and
 /// its copy holds its own member's address there the same (an end read as
 /// the minted member's own position 1 would store the base's first word).
 #[test]
-fn publish_cost_prices_a_change_by_its_runs_and_a_member_end_counts_the_changes_positions() {
-    use skep_links::{stored_tumbler_bytes, CORRESPONDENCE_RECORD_BYTES, PLACED_RUN_BYTES, REINSERTED_UNIT_BYTES, SHOT_BYTES, STRETCH_BYTES};
+fn publish_cost_prices_a_change_by_its_ispans_and_a_member_end_counts_the_changes_positions() {
+    use skep_links::{stored_tumbler_bytes, CORRESPONDENCE_RECORD_BYTES, PLACED_ISPAN_BYTES, REINSERTED_UNIT_BYTES, SHOT_BYTES, STRETCH_BYTES};
     let dir = tempfile::tempdir().expect("tempdir");
     let sd = spawn(dir.path());
     let port = sd.port();
@@ -1419,22 +1419,22 @@ fn publish_cost_prices_a_change_by_its_runs_and_a_member_end_counts_the_changes_
     let bare = open_session(port, CLAIMANT_PRINCIPAL);
     let count = 5_000u64;
     let e = edition_with(port, &signed, &"x".repeat(2 * count as usize + 2));
-    let base_runs: Vec<String> = (1..=count).map(|k| run(&e, &format!("{e}.0.1.{}", 2 * k), 1)).collect();
-    let first = shot(port, &signed, &e, None, None, &base_runs);
+    let base_ispans: Vec<String> = (1..=count).map(|k| ispan(&e, &format!("{e}.0.1.{}", 2 * k), 1)).collect();
+    let first = shot(port, &signed, &e, None, None, &base_ispans);
     let citation = "1.1.0.1.0.1.0.3.13";
-    // The link on the new word, its end counted at `ordinal` of the runs.
+    // The link on the new word, its end counted at `ordinal` of the ispans.
     let link = |ordinal: u64| json!([{"home": "member", "from": {"member": [{"ordinal": ordinal.to_string(), "width": "1"}]}, "to": {"addrs": [e]}, "ty": {"addrs": [citation]}}]);
     let stored_tumbler = |address: &str| stored_tumbler_bytes(&skep_core::codec::wire_address(address).expect("an address").tumbler().clone());
     // The one-word publication of `draft` off the first member: by its
     // change, or whole.
     let request = |draft: &str, by_change: bool| -> Value {
-        let word = run(draft, &format!("{draft}.0.1.1"), 1);
+        let word = ispan(draft, &format!("{draft}.0.1.1"), 1);
         let mut frame: Value = if by_change {
             serde_json::from_str(&publish_frame_by_stretches(&e, (&first, count), Some(draft), &[(2_500, 0, 1)], &[word])).expect("a frame")
         } else {
-            let mut runs = base_runs.clone();
-            runs.insert(2_499, word);
-            serde_json::from_str(&publish_frame(&e, Some((&first, count)), Some(draft), &runs)).expect("a frame")
+            let mut ispans = base_ispans.clone();
+            ispans.insert(2_499, word);
+            serde_json::from_str(&publish_frame(&e, Some((&first, count)), Some(draft), &ispans)).expect("a frame")
         };
         frame["links"] = link(if by_change { 1 } else { 2_500 });
         frame
@@ -1447,11 +1447,11 @@ fn publish_cost_prices_a_change_by_its_runs_and_a_member_end_counts_the_changes_
     };
     // What a commit journals: the journal's growth across it. The signer
     // is handed the words the frame copies in, in order — the edition's own
-    // address floats to a head of 5,000 runs, more than it reads back in
+    // address floats to a head of 5,000 ispans, more than it reads back in
     // one image answer.
     let journaled = |frame: &Value| -> (String, u64) {
         let draft = frame["draft"].as_str().expect("the draft");
-        let words: Vec<&[u8]> = frame["runs"].as_array().expect("runs").iter().map(|run| if run["origin"] == draft { &b"w"[..] } else { &b"x"[..] }).collect();
+        let words: Vec<&[u8]> = frame["ispans"].as_array().expect("ispans").iter().map(|ispan| if ispan["origin"] == draft { &b"w"[..] } else { &b"x"[..] }).collect();
         let before = journal_bytes(dir.path());
         let member = acked_addr(&op_with_publish_values(port, &signed, &frame.to_string(), &words));
         (member, journal_bytes(dir.path()) - before)
@@ -1461,7 +1461,7 @@ fn publish_cost_prices_a_change_by_its_runs_and_a_member_end_counts_the_changes_
     let copy_from = |member: &str| -> (String, String) {
         let copy = read_link(port, Some(&signed), &format!("{member}.0.2.1"));
         let from = copy["slots"][0][0]["start"].as_str().unwrap_or_else(|| panic!("the copy's from: {copy}")).to_string();
-        (from, image_runs(port, None, member, 2_500, 1)[0].0.clone())
+        (from, image_ispans(port, None, member, 2_500, 1)[0].0.clone())
     };
 
     // BY ITS CHANGE.
@@ -1484,14 +1484,14 @@ fn publish_cost_prices_a_change_by_its_runs_and_a_member_end_counts_the_changes_
     let (stored, arranged) = copy_from(&daughter);
     assert_eq!(stored, arranged, "the whole form spells the same word at ordinal 2,500, and stores the same end");
 
-    // THE PRICE: the change's, by the table; the whole form's a run's bytes
-    // more for every run of the base, less the one stretch entry.
+    // THE PRICE: the change's, by the table; the whole form's an ispan's bytes
+    // more for every ispan of the base, less the one stretch entry.
     // The draft's one word is placed as the fresh identity, the table's
-    // figure, and recorded with the request's own run as its record's
+    // figure, and recorded with the request's own ispan as its record's
     // `from`.
-    let fixed = |draft: &str| SHOT_BYTES + stored_tumbler(&first) + stored_tumbler(draft) + spelled::record(&spelled::run(draft, 1, 1)) + REINSERTED_UNIT_BYTES + 1;
+    let fixed = |draft: &str| SHOT_BYTES + stored_tumbler(&first) + stored_tumbler(draft) + spelled::record(&spelled::ispan(draft, 1, 1)) + REINSERTED_UNIT_BYTES + 1;
     assert!(fixed(&by_change_draft) < SHOT_BYTES + stored_tumbler(&first) + stored_tumbler(&by_change_draft) + CORRESPONDENCE_RECORD_BYTES + REINSERTED_UNIT_BYTES + 1);
-    let deposit = change_price - fixed(&by_change_draft) - PLACED_RUN_BYTES - STRETCH_BYTES;
+    let deposit = change_price - fixed(&by_change_draft) - PLACED_ISPAN_BYTES - STRETCH_BYTES;
     assert!(deposit > 0 && deposit < 4_096, "what is left is the one link's copy: {deposit}");
     // The whole form is priced once the change has landed, so its base is
     // no longer the head and its member is minted the base's daughter: an
@@ -1499,14 +1499,14 @@ fn publish_cost_prices_a_change_by_its_runs_and_a_member_end_counts_the_changes_
     // placing record.
     let daughter_bytes = 2 * (stored_tumbler(&daughter) - stored_tumbler(&member));
     assert_eq!(daughter_bytes, 2);
-    // The base's runs ride the whole form by reference, each at the bytes
+    // The base's ispans ride the whole form by reference, each at the bytes
     // the request spells it in.
-    let by_reference: u64 = (1..=count).map(|k| spelled::placed(&spelled::run(&e, 2 * k, 1))).sum();
-    assert!(by_reference > count * 10 && by_reference < count * PLACED_RUN_BYTES, "ten to twelve bytes a run of the base: {by_reference}");
-    assert_eq!(whole_price, fixed(&whole_draft) + PLACED_RUN_BYTES + by_reference + deposit + daughter_bytes, "the whole form: every run of the arrangement, and the daughter's longer address");
+    let by_reference: u64 = (1..=count).map(|k| spelled::placed(&spelled::ispan(&e, 2 * k, 1))).sum();
+    assert!(by_reference > count * 10 && by_reference < count * PLACED_ISPAN_BYTES, "ten to twelve bytes an ispan of the base: {by_reference}");
+    assert_eq!(whole_price, fixed(&whole_draft) + PLACED_ISPAN_BYTES + by_reference + deposit + daughter_bytes, "the whole form: every ispan of the arrangement, and the daughter's longer address");
     assert_eq!(whole_price - change_price, by_reference - STRETCH_BYTES + daughter_bytes);
     // THE JOURNAL follows the change: the two commits differ by the base's
-    // runs, a run's bytes each, and the change's commit journals no more
+    // ispans, an ispan's bytes each, and the change's commit journals no more
     // than its price and, beside it, its marker and its attestation — under
     // 8 KiB together. (The whole form lands here as a daughter of the base,
     // whose longer address its mint and its placing record carry and the
@@ -1514,28 +1514,28 @@ fn publish_cost_prices_a_change_by_its_runs_and_a_member_end_counts_the_changes_
     // table's figure for a trunk member's.)
     let beside = change_journaled.checked_sub(change_price).expect("the price bounds no more than the commit journals with its marker and attestation");
     assert!(beside < 8 * 1024, "the marker and the attestation: {beside}");
-    println!("a one-word change into {count} runs: priced {change_price} B, journaled {change_journaled} B; the whole form priced {whole_price} B, journaled {whole_journaled} B");
+    println!("a one-word change into {count} ispans: priced {change_price} B, journaled {change_journaled} B; the whole form priced {whole_price} B, journaled {whole_journaled} B");
     assert!(change_journaled < 16 * 1024, "the change's commit, not the document's: {change_journaled}");
     let more = whole_journaled - change_journaled;
     assert!(
-        more + PLACED_RUN_BYTES >= by_reference && more <= by_reference + PLACED_RUN_BYTES,
-        "the whole form journals a run's bytes for every run of the document: {more} against {by_reference}"
+        more + PLACED_ISPAN_BYTES >= by_reference && more <= by_reference + PLACED_ISPAN_BYTES,
+        "the whole form journals an ispan's bytes for every ispan of the document: {more} against {by_reference}"
     );
     sd.shutdown();
 }
 
 /// TYPED WORDS ARE PRICED AT THEIR PLACES, WHATEVER THEIR DRAFT HOLDS. Three
 /// drafts hold one typed word among windows onto an edition's words: one
-/// run, 4,096 runs and 65,536. Each publishes its word into the edition's
-/// first member, 65,535 runs, by its change, the word's kept place beside
+/// ispan, 4,096 ispans and 65,536. Each publishes its word into the edition's
+/// first member, 65,535 ispans, by its change, the word's kept place beside
 /// it. THE PRICE READ answers the re-window of each: a bound on what the
 /// commit reads at the place — 97 steps in the draft of one leaf, 189 and
 /// 201 in the long ones, a level of the draft's tree apart — and no step
-/// for a run of the draft. So the longest draft's word is far inside the
+/// for an ispan of the draft. So the longest draft's word is far inside the
 /// reads' budget, and its publication lands: the member one position longer
 /// than its base, the draft's word re-windowed onto the edition's identity.
 /// MANY WORDS, each a place apart among the windows of a draft of 65,536
-/// runs, published whole: three hundred are priced at their three hundred
+/// ispans, published whole: three hundred are priced at their three hundred
 /// places, 158 steps a word in a tree of four levels, their fence stabs
 /// and a lookup a window, and land; and so do 4,066, the most the reads'
 /// budget holds among so many windows, which the bound as it was first
@@ -1549,31 +1549,31 @@ fn a_typed_word_is_priced_at_its_place_whatever_its_draft_holds_and_its_publicat
     let bare = open_session(port, CLAIMANT_PRINCIPAL);
     let longest = 65_536u64;
     let e = edition_with(port, &signed, &"x".repeat(2 * longest as usize));
-    let window = |k: u64| run(&e, &format!("{e}.0.1.{}", 2 * k), 1);
-    let base_runs: Vec<String> = (1..longest).map(window).collect();
-    let first = shot(port, &signed, &e, None, None, &base_runs);
-    // A draft of `runs` runs: its typed word, with windows onto the
+    let window = |k: u64| ispan(&e, &format!("{e}.0.1.{}", 2 * k), 1);
+    let base_ispans: Vec<String> = (1..longest).map(window).collect();
+    let first = shot(port, &signed, &e, None, None, &base_ispans);
+    // A draft of `ispans` ispans: its typed word, with windows onto the
     // edition's words before it and after it. Answers the draft and the
     // word's place in it.
-    let draft = |runs: u64| -> (String, u64) {
+    let draft = |ispans: u64| -> (String, u64) {
         let d = draft_with(port, &bare, "w");
-        let (windows, before) = (runs - 1, (runs - 1) / 2);
+        let (windows, before) = (ispans - 1, (ispans - 1) / 2);
         if windows > 0 {
             let placed = |from: u64, count: u64| (from..from + count).map(window).collect::<Vec<_>>().join(",");
             let frame = format!(
-                r#"{{"op":"set_arrangement","doc":"{d}","changes":[{{"at":{{"subspace":"1","ordinal":"1"}},"width":"0","runs":[{}]}},{{"at":{{"subspace":"1","ordinal":"2"}},"width":"0","runs":[{}]}}],"as_of":{}}}"#,
+                r#"{{"op":"set_arrangement","doc":"{d}","changes":[{{"at":{{"subspace":"1","ordinal":"1"}},"width":"0","ispans":[{}]}},{{"at":{{"subspace":"1","ordinal":"2"}},"width":"0","ispans":[{}]}}],"as_of":{}}}"#,
                 placed(1, before),
                 placed(1 + before, windows - before),
                 head(port)
             );
             expect_resp(&op(port, Some(&bare), &frame), "ack");
         }
-        assert_eq!(content_extent(port, &bare, &d), runs, "the premise: a position a run");
+        assert_eq!(content_extent(port, &bare, &d), ispans, "the premise: a position an ispan");
         (d, before + 1)
     };
     // The word's publication off the first member, by its change.
     let request = |d: &str, place: u64| -> Value {
-        let word = run(d, &format!("{d}.0.1.1"), 1);
+        let word = ispan(d, &format!("{d}.0.1.1"), 1);
         let mut frame: Value = serde_json::from_str(&publish_frame_by_stretches(&e, (&first, longest - 1), Some(d), &[(place.min(longest - 1), 0, 1)], &[word])).expect("a frame");
         frame["places"] = json!([{"subspace": "1", "ordinal": place.to_string()}]);
         frame
@@ -1587,50 +1587,50 @@ fn a_typed_word_is_priced_at_its_place_whatever_its_draft_holds_and_its_publicat
     let reads = |cost: &Value| figure(cost, "homes") * figure(cost, "entries") + figure(cost, "rewindow") + figure(cost, "fence") + figure(cost, "by_reference");
     let mut terms = Vec::new();
     let mut last = None;
-    for runs in [1u64, 4_096, longest] {
-        let (d, place) = draft(runs);
+    for ispans in [1u64, 4_096, longest] {
+        let (d, place) = draft(ispans);
         let frame = request(&d, place);
         let cost = priced(&frame);
-        assert_eq!((figure(&cost, "homes") * figure(&cost, "entries"), figure(&cost, "fence"), figure(&cost, "by_reference")), (0, 1, 0), "{runs} runs: no entry, one fence stab, no run placed by reference: {cost}");
+        assert_eq!((figure(&cost, "homes") * figure(&cost, "entries"), figure(&cost, "fence"), figure(&cost, "by_reference")), (0, 1, 0), "{ispans} ispans: no entry, one fence stab, no ispan placed by reference: {cost}");
         terms.push(figure(&cost, "rewindow"));
         last = Some((d, place, frame, cost));
     }
-    assert_eq!(terms, [97, 189, 201], "the place in a draft of one leaf, in one of 4,096 runs and in one of 65,536, a level of the tree apart");
+    assert_eq!(terms, [97, 189, 201], "the place in a draft of one leaf, in one of 4,096 ispans and in one of 65,536, a level of the tree apart");
     let (d, place, frame, cost) = last.expect("the longest draft");
     let budget = figure(&cost, "read_budget");
     assert_eq!((budget, reads(&cost)), (skep_links::MAX_PUBLICATION_READS as u64, 201 + 1), "inside the reads' budget, at its place: {cost}");
     let member = acked_addr(&op_with_publish_values(port, &signed, &frame.to_string(), &[b"w"]));
     assert_eq!(member, format!("{e}.2"));
     assert_eq!(content_extent(port, &signed, &member), longest, "the member: its base and the word");
-    assert_eq!(origin_of(&image_runs(port, Some(&bare), &d, place, 1)[0].0), e, "the draft's word re-windowed onto the edition's identity");
+    assert_eq!(origin_of(&image_ispans(port, Some(&bare), &d, place, 1)[0].0), e, "the draft's word re-windowed onto the edition's identity");
 
-    // MANY TYPED WORDS: a draft of 65,536 runs holding `own` of them, a
-    // word after every stretch of windows, published whole — every run of
+    // MANY TYPED WORDS: a draft of 65,536 ispans holding `own` of them, a
+    // word after every stretch of windows, published whole — every ispan of
     // it sent, a kept place beside each word.
     let many = |own: u64| -> (String, Value, Vec<u64>) {
         let d = draft_with(port, &bare, &"w".repeat(own as usize));
         let between = (longest - own) / own;
-        let (mut runs, mut places, mut at_words) = (Vec::with_capacity(longest as usize), Vec::with_capacity(longest as usize), Vec::with_capacity(own as usize));
+        let (mut ispans, mut places, mut at_words) = (Vec::with_capacity(longest as usize), Vec::with_capacity(longest as usize), Vec::with_capacity(own as usize));
         let mut windows = 0u64;
         for word in 0..own {
             let before = if word + 1 == own { longest - own - windows } else { between };
             for k in windows..windows + before {
-                runs.push(window(k + 1));
+                ispans.push(window(k + 1));
                 places.push(Value::Null);
             }
             windows += before;
-            runs.push(run(&d, &format!("{d}.0.1.{}", word + 1), 1));
+            ispans.push(ispan(&d, &format!("{d}.0.1.{}", word + 1), 1));
             at_words.push(windows + word + 1);
             places.push(json!({"subspace": "1", "ordinal": (windows + word + 1).to_string()}));
         }
         let arranged = format!(
-            r#"{{"op":"set_arrangement","doc":"{d}","changes":[{{"at":{{"subspace":"1","ordinal":"1"}},"width":"{own}","runs":[{}]}}],"as_of":{}}}"#,
-            runs.join(","),
+            r#"{{"op":"set_arrangement","doc":"{d}","changes":[{{"at":{{"subspace":"1","ordinal":"1"}},"width":"{own}","ispans":[{}]}}],"as_of":{}}}"#,
+            ispans.join(","),
             head(port)
         );
         expect_resp(&op(port, Some(&bare), &arranged), "ack");
-        assert_eq!(content_extent(port, &bare, &d), longest, "the premise: a position a run");
-        let mut frame: Value = serde_json::from_str(&publish_frame(&e, Some((&first, longest - 1)), Some(&d), &runs)).expect("a frame");
+        assert_eq!(content_extent(port, &bare, &d), longest, "the premise: a position an ispan");
+        let mut frame: Value = serde_json::from_str(&publish_frame(&e, Some((&first, longest - 1)), Some(&d), &ispans)).expect("a frame");
         frame["places"] = Value::Array(places);
         (d, frame, at_words)
     };
@@ -1647,11 +1647,11 @@ fn a_typed_word_is_priced_at_its_place_whatever_its_draft_holds_and_its_publicat
             let as_first_drawn = own * (14 * 4 + 183) + 12 * 4 + 162 + 8 * own;
             assert!(as_first_drawn + own + (longest - own) > budget, "the bound as it was first drawn priced them past the budget: {as_first_drawn}");
         }
-        let words: Vec<&[u8]> = frame["runs"].as_array().expect("runs").iter().map(|run| if run["origin"] == d.as_str() { &b"w"[..] } else { &b"x"[..] }).collect();
+        let words: Vec<&[u8]> = frame["ispans"].as_array().expect("ispans").iter().map(|ispan| if ispan["origin"] == d.as_str() { &b"w"[..] } else { &b"x"[..] }).collect();
         let member = acked_addr(&op_with_publish_values(port, &signed, &frame.to_string(), &words));
         assert_eq!(content_extent(port, &signed, &member), longest, "{own} words: the member is the draft's whole arrangement");
         for at in [at_words[0], at_words[own as usize / 2], at_words[own as usize - 1]] {
-            assert_eq!(origin_of(&image_runs(port, Some(&bare), &d, at, 1)[0].0), e, "{own} words: the word at {at} re-windowed onto the edition's identity");
+            assert_eq!(origin_of(&image_ispans(port, Some(&bare), &d, at, 1)[0].0), e, "{own} words: the word at {at} re-windowed onto the edition's identity");
         }
     }
     sd.shutdown();

@@ -1122,11 +1122,11 @@ fn every_head_in_one_uptime_reuses_the_one_staging_draft() {
 /// ONE correspondence record homed in the draft — the seed's and the claim's
 /// `H.1`'s stand before any forced head; two forced hours bring `H.2` with
 /// `T.1` and `H.3` with `T.2`, four shots from the one draft, NO refusal
-/// (each run fresh, the fence meets none) — and each record, read as the
+/// (each ispan fresh, the fence meets none) — and each record, read as the
 /// system principal, the draft's owner, is typed the correspondence class,
-/// `from` a run of the staging draft's own content and `to` the fresh run of
+/// `from` an ispan of the staging draft's own content and `to` the fresh ispan of
 /// the member the shot minted: the second head's record names the second
-/// head's run. A guest reads none of them: the draft is withheld.
+/// head's ispan. A guest reads none of them: the draft is withheld.
 #[test]
 fn every_due_head_and_time_record_mints_a_correspondence_record_in_the_staging_draft() {
     const T_CORRESPONDENCE: &str = "1.1.0.1.0.1.0.3.102.1";
@@ -1144,9 +1144,9 @@ fn every_due_head_and_time_record_mints_a_correspondence_record_in_the_staging_d
             })
             .collect()
     };
-    let run_of = |member: &str| -> String {
+    let ispan_of = |member: &str| -> String {
         let v = op(port, None, &format!(r#"{{"op":"image",{}}}"#, region(member, 1, 1)));
-        expect_resp(&v, "runs")["runs"][0]["i_start"].as_str().expect("the member's one run").to_string()
+        expect_resp(&v, "ispans")["ispans"][0]["i_start"].as_str().expect("the member's one ispan").to_string()
     };
     assert_eq!(records().len(), 2, "the seed's publish and the claim's H.1: one record each");
 
@@ -1161,9 +1161,9 @@ fn every_due_head_and_time_record_mints_a_correspondence_record_in_the_staging_d
         let (from, to, ty) = (&slots[0][0], &slots[1][0], &slots[2][0]);
         assert!(
             from["start"].as_str().is_some_and(|s| s.starts_with(&format!("{STAGING_DRAFT}.0.1."))),
-            "`from` is a run of the staging draft's own content: {record}"
+            "`from` is an ispan of the staging draft's own content: {record}"
         );
-        assert_eq!(to["start"].as_str(), Some(run_of(&member).as_str()), "`to` is {member}'s fresh run: {record}");
+        assert_eq!(to["start"].as_str(), Some(ispan_of(&member).as_str()), "`to` is {member}'s fresh ispan: {record}");
         assert_eq!(ty["start"].as_str(), Some(T_CORRESPONDENCE), "typed the correspondence class: {record}");
     }
     // A guest reads none of them: the draft is private, and a link read of

@@ -160,7 +160,7 @@ pub fn last_component(t: &Tumbler) -> Option<u64> {
 
 /// The element count of a span whose width is ordinal-level (`[…, 0, n]`
 /// with a single trailing nonzero) — the shape of every content-element
-/// I-extent `Run::iextent` yields. `None` for coarser widths.
+/// I-extent `Ispan::iextent` yields. `None` for coarser widths.
 pub fn span_elem_width(s: &Span) -> Option<u64> {
     let w = s.width();
     let last = last_component(w)?;
@@ -175,7 +175,7 @@ pub fn span_elem_width(s: &Span) -> Option<u64> {
 /// element-level span (start's final component advances by `off`; the width
 /// keeps its shape with the final component set to `len`). Sound only for
 /// spans whose elements are consecutive final-component ordinals — exactly
-/// what a single I-extent run is. `None` on shape mismatch or empty result.
+/// what a single I-extent ispan is. `None` on shape mismatch or empty result.
 pub fn subspan(s: &Span, off: u64, len: u64) -> Option<Span> {
     if len == 0 {
         return None;

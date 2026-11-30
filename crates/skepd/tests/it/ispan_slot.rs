@@ -4,7 +4,7 @@
 //! them — no answer, refusal, timing or stored byte tells the writer about
 //! the content at those positions or their residence. The argument is the
 //! address form's — "an address is not secret and needs no read to write"
-//! — carried over to a run of addresses, and it holds channel by channel
+//! — carried over to an ispan of addresses, and it holds channel by channel
 //! because the form is built as §3.2 states: no registration or occupancy
 //! check of the spans' document, every validation arithmetic on the
 //! request's own bytes, and nothing consulted or resolved for a `Spans`
@@ -14,7 +14,7 @@
 //! session for its published doc 1, its BARE session for its private draft
 //! `D`. The documents X whose positions W names (the record's four cases):
 //! (i) a stranger's PRIVATE draft, its first positions occupied by the
-//! stranger's text; (ii) a ghost run past that draft's frontier; (iii) a
+//! stranger's text; (ii) a ghost ispan past that draft's frontier; (iii) a
 //! document no one registered, under an account no one delegated; (iv) W's
 //! own draft `D`. For each X, W writes one `make_link` and one `edit_link`
 //! successor in the I-span form into `D` (bare) and into doc 1 (signed, the
@@ -379,7 +379,7 @@ fn an_ispan_end_over_positions_the_writer_cannot_read_answers_as_over_its_own() 
                     assert_eq!(v["resp"].as_str(), Some("span_set"), "{label} {}: W's own document projects: {v}", LABELS[k]);
                     let v = json(&answers[1]);
                     assert_eq!(v["resp"].as_str(), Some("i_delivery"), "{label} {}: {v}", LABELS[k]);
-                    assert_eq!(json(&answers[2])["resp"].as_str(), Some("runs"));
+                    assert_eq!(json(&answers[2])["resp"].as_str(), Some("ispans"));
                 }
             }
         }

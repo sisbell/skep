@@ -180,7 +180,7 @@ fn the_retracted_links_read_lists_each_link_with_its_earliest_retractions_positi
     // in doc 1 at the shot's own position.
     let (l3, l3_at) = link_from_atom(port, &signed);
     let shot = with_members(
-        &publish_frame(CLAIMANT_DOC1, None, None, &[run(CLAIMANT_DOC1, ATOM, 1)]),
+        &publish_frame(CLAIMANT_DOC1, None, None, &[ispan(CLAIMANT_DOC1, ATOM, 1)]),
         serde_json::json!({"retract": [l3]}),
     );
     let v = op(port, Some(&signed), &shot);

@@ -96,9 +96,9 @@ fn each_slice_serializes_the_fields_the_format_count_names() {
         // its eighth, `source_copied`, each forked or staged document's
         // count of its source the copy took (skep #1111), under the same
         // ruling once more — and `nodes`, which leads them: the table of
-        // the nodes its run-lists are held as, each list a root of it,
+        // the nodes its ispan-lists are held as, each list a root of it,
         // under the same ruling again — and `origins`, which leads that:
-        // the origins the slice's runs name, each once, which a leaf's
+        // the origins the slice's ispans name, each once, which a leaf's
         // places and the relation's recorded spans name by their place in
         // it, under the same ruling once more.
         (
@@ -1059,7 +1059,7 @@ fn a_base_written_before_the_marker_stamps_fails_to_decode() {
 /// Returns a world of shot members, one per shot in `shots`, and the members.
 ///
 /// The shots publish into the owner's memberless published edition, none of
-/// them placing a run: the first in the birth shape, each next off the
+/// them placing an ispan: the first in the birth shape, each next off the
 /// member before it at that member's whole count, so its terms carry that
 /// member as their base. The world has no fork source and no copied count.
 fn shot_members(shots: usize) -> (World, Vec<Address>) {
@@ -1077,7 +1077,7 @@ fn shot_members(shots: usize) -> (World, Vec<Address>) {
             member: member.clone(),
             extent: engine.kernel().snapshot().world().arrangement.content_count(member),
         });
-        let shot = Shot { base, draft: None, also: vec![], keep_base: false, runs: vec![], stretches: Vec::new() };
+        let shot = Shot { base, draft: None, also: vec![], keep_base: false, ispans: vec![], stretches: Vec::new() };
         let (member, _) = vstream
             .publish(caller, &edition, &shot, &World::visible_to(caller))
             .expect("a shot into the owner's own edition");
@@ -1179,17 +1179,17 @@ fn a_base_written_before_the_shot_base_fails_to_decode() {
 
 /// Returns `world`'s bytes as a build before the node table wrote them.
 ///
-/// M5's slice with every run-list written as its runs in V-order — a
-/// document's arrangement its two run sequences, each list the provenance
-/// relation names a run sequence — and no table before them, the
+/// M5's slice with every ispan-list written as its ispans in V-order — a
+/// document's arrangement its two ispan sequences, each list the provenance
+/// relation names an ispan sequence — and no table before them, the
 /// fourteenth layout's shape; the rest as this build writes it. Those bytes
-/// are M5's run-sequence form, which is that layout field for field.
+/// are M5's ispan-sequence form, which is that layout field for field.
 fn written_before_the_node_table(world: &World) -> Vec<u8> {
     [
         bincode::serialize(&FormatStamp).expect("the stamp serializes"),
         bincode::serialize(&world.namespace).expect("M3 serializes"),
         bincode::serialize(&world.content).expect("M4 serializes"),
-        bincode::serialize(&world.arrangement.as_run_sequences()).expect("M5's run sequences serialize"),
+        bincode::serialize(&world.arrangement.as_ispan_sequences()).expect("M5's ispan sequences serialize"),
         bincode::serialize(&world.links).expect("M7 serializes"),
         bincode::serialize(&world.identity).expect("the identity slice serializes"),
     ]
@@ -1202,7 +1202,7 @@ fn written_before_the_node_table(world: &World) -> Vec<u8> {
 /// This build reads the arrangement slice's first count as its origins',
 /// where such a body holds its arrangement map's. With a document arranged,
 /// the first origin is read off that document's address — an address, and
-/// no origin: an origin is a run start less its ordinal, its element field
+/// no origin: an origin is an ispan start less its ordinal, its element field
 /// one component, and a document has no element field — and the decode
 /// stops in the arrangement slice. With no document arranged that count is
 /// zero, no origin, and every count after it is read two fields late: the
@@ -1236,19 +1236,19 @@ fn a_base_written_before_the_node_table_fails_to_decode() {
 }
 
 /// `world`'s bytes as a build from before M5's origins wrote them: the
-/// arrangement slice led by its node table, a leaf of that table its runs
+/// arrangement slice led by its node table, a leaf of that table its ispans
 /// whole, and no origins before it; the rest as this build writes it.
 ///
 /// For a world whose arrangement slice holds one list and nothing else —
 /// `draft`'s link list, a leaf — so the slice is hand-built whole from what
-/// the world answers: the list's runs, and beside them the root that names
+/// the world answers: the list's ispans, and beside them the root that names
 /// the leaf and the empty maps. Checked rather than assumed: the same parts
 /// with this build's origins before them, and the leaf its places, must be
 /// this build's own bytes.
 fn written_before_the_origins(world: &World, draft: &Address) -> Vec<u8> {
     let m5 = &world.arrangement;
-    let links: Vec<skep_arrangement::Run> = m5.link_runs(draft).map(|run| run.to_run()).collect();
-    assert!((1..=16).contains(&links.len()) && m5.content_run_count(draft) == 0, "the premise: one list, a leaf");
+    let links: Vec<skep_arrangement::Ispan> = m5.link_ispans(draft).map(|ispan| ispan.to_ispan()).collect();
+    assert!((1..=16).contains(&links.len()) && m5.content_ispan_count(draft) == 0, "the premise: one list, a leaf");
     // Everything after the node table: the draft's two roots — no content,
     // and the table's first node its links — then the relation's two maps
     // and the six maps after it, each empty.
@@ -1256,11 +1256,11 @@ fn written_before_the_origins(world: &World, draft: &Address) -> Vec<u8> {
     let after_the_table =
         bincode::serialize(&(vec![(draft, (None::<u64>, Some(0u64)))], (&none, &none), (&none, &none, &none, &none, &none, &none)))
             .expect("the fields serialize");
-    // The links' one origin, and each run its place under it: the origin's
-    // handle, 0, the run's first ordinal and its width.
+    // The links' one origin, and each ispan its place under it: the origin's
+    // handle, 0, the ispan's first ordinal and its width.
     let origin = skep_address::Tumbler::new(links[0].i_start().leading().iter().cloned()).expect("a start holds components before its ordinal");
     let word = |n: &Nat| u64::try_from(n).expect("the fixture's numbers fit a word");
-    let places: Vec<(u64, u64, u64)> = links.iter().map(|run| (0, word(skep_address::ordinal(run.i_start().tumbler())), word(run.width()))).collect();
+    let places: Vec<(u64, u64, u64)> = links.iter().map(|ispan| (0, word(skep_address::ordinal(ispan.i_start().tumbler())), word(ispan.width()))).collect();
     let this_build = [
         bincode::serialize(&vec![origin]).expect("the origins serialize"),
         bincode::serialize(&vec![(0u32, places)]).expect("the table serializes"),

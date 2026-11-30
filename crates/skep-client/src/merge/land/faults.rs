@@ -153,7 +153,7 @@ pub(super) fn record_owed(landed: &RecordLanding, why: &Unwritten, cause: String
 ///
 /// It is nothing a person can act on.
 pub(in crate::merge) fn own_fault(what: &str, r: &Rejection) -> Refusal {
-    own_fault_face(format!("the board refused {what}"), format!("{}: the frame this library composed is wrong in substance — its base, its runs, its home or its attest", r.token()))
+    own_fault_face(format!("the board refused {what}"), format!("{}: the frame this library composed is wrong in substance — its base, its ispans, its home or its attest", r.token()))
 }
 
 /// Returns this library's own fault, faced.

@@ -9,7 +9,7 @@
 //! kernel; and for every cell, the frame composed from the REQUEST at the
 //! check equal to the frame a verifier composes from the STORED result —
 //! the minted document's owner, the stored link's slots off `read_link` and
-//! `find_links`, the member's runs and terms — the slot row signing the
+//! `find_links`, the member's ispans and terms — the slot row signing the
 //! endset AS STORED (SO-I6 (h); the design record §7.6's vector (vii)).
 //!
 //! THE CLAIM TEST (the design record §7.6's row; A1–A6): at or below the
@@ -233,17 +233,17 @@ fn a_fresh_claimed_board_admits_an_attested_publish_right_after_the_claim() {
     assert!(head > claim_at, "the head's own commits landed above the claim");
     assert_eq!(filled_slots(&sd, 1, head), Vec::<u64>::new(), "no slot filled: the head's commits are unsigned");
     // The shot: doc 1 as the base at its one-atom extent (the version's
-    // provenance), a private draft's two bytes as the runs — the member's
+    // provenance), a private draft's two bytes as the ispans — the member's
     // content — signed by the test signer over the body the daemon composes
     // off its snapshot, the first publish-class write on the board.
     let draft = draft_with(port, &signed, "de");
-    let runs = shot_runs(port, Some(&signed), &draft, 1, 2);
-    let v = op(port, Some(&signed), &publish_frame(CLAIMANT_DOC1, Some((CLAIMANT_DOC1, 1)), Some(&draft), &runs));
+    let ispans = shot_ispans(port, Some(&signed), &draft, 1, 2);
+    let v = op(port, Some(&signed), &publish_frame(CLAIMANT_DOC1, Some((CLAIMANT_DOC1, 1)), Some(&draft), &ispans));
     let member_at = acked_at(&v);
     let slot = sd.daemon().attestation_at(Seq(member_at)).unwrap().expect("the shot's slot is filled");
     assert_eq!(slot.sig_alg(), skep_signature::TAG_MLDSA65_ED25519);
     assert_eq!(filled_slots(&sd, 1, member_at), vec![member_at], "the shot's slot alone");
-    assert_eq!(text_of(port, None, &acked_addr(&v), 1, 2), "de", "the member's content is the shot's runs");
+    assert_eq!(text_of(port, None, &acked_addr(&v), 1, 2), "de", "the member's content is the shot's ispans");
 }
 
 /// The boundaries in `lo..=hi` whose slot is FILLED — an interior position
@@ -640,9 +640,9 @@ fn the_eleven_ops_commit_attested_where_the_check_demands_it() {
     // the daemon composed off its snapshot, or the check refuses.
     let edition = edition_with(port, &signed, "abc");
     let draft = draft_with(port, &signed, "de");
-    let mut runs = shot_runs(port, Some(&signed), &edition, 1, 3);
-    runs.extend(shot_runs(port, Some(&signed), &draft, 1, 2));
-    let frame = publish_frame(&edition, Some((&edition, 3)), Some(&draft), &runs);
+    let mut ispans = shot_ispans(port, Some(&signed), &edition, 1, 3);
+    ispans.extend(shot_ispans(port, Some(&signed), &draft, 1, 2));
+    let frame = publish_frame(&edition, Some((&edition, 3)), Some(&draft), &ispans);
     let v = op(port, Some(&signed), &frame);
     let member_at = acked_at(&v);
     let slot = sd.daemon().attestation_at(Seq(member_at)).unwrap().expect("the shot's slot");
@@ -918,12 +918,12 @@ fn a_make_link_signed_over_a_stale_resolution_is_refused_and_the_re_signed_frame
 /// `source_not_registered`, and one whose spec is ILL-FORMED (a link-subspace
 /// span) → `ill_formed_spec` (`SuccessorRefused`); a `make_link` whose
 /// `from` is sixty-four V-specs, each over the whole of a draft of
-/// sixty-five runs, which resolve to more spans than M7's span budget
+/// sixty-five ispans, which resolve to more spans than M7's span budget
 /// admits → `slot_too_large` (`SlotTooLarge`: the wire's list cap is M7's
-/// span cap, and a spec over several runs keeps a span a run). Beside it, a
+/// span cap, and a spec over several ispans keeps a span an ispan). Beside it, a
 /// `from` of 4,096 V-specs — the most the wire admits — each keeping one
 /// span of that draft is a slot AT the budget: its row is composed, however
-/// many runs the draft holds, and its attestation judged. The three
+/// many ispans the draft holds, and its attestation judged. The three
 /// `publish` faults are paired by their own cells: `dangling_source`
 /// (`MissingValue`; `publish.rs`), `base_extent_too_large` /
 /// `dangling_source` (`Unspellable`;
@@ -942,8 +942,8 @@ fn each_pass_through_of_the_composer_is_paired_with_the_refusal_it_defers_to() {
     let private = create_doc(port, &stranger.session, &stranger.account);
     expect_resp(&insert_text(port, &stranger.session, &private, 1, "pq"), "ack_addr");
     let original = ghost_link(port, &signed, CLAIMANT_DOC1, 51);
-    // A draft of sixty-five runs: sixty-four prepends, each a fresh
-    // I-address placed ahead of the rest, so no run merges.
+    // A draft of sixty-five ispans: sixty-four prepends, each a fresh
+    // I-address placed ahead of the rest, so no ispan merges.
     let fragmented = draft_with(port, &signed, "ab");
     for _ in 0..64 {
         expect_resp(&insert_text(port, &signed, &fragmented, 1, "x"), "ack_addr");
@@ -991,7 +991,7 @@ fn each_pass_through_of_the_composer_is_paired_with_the_refusal_it_defers_to() {
     // slot keeps — from a list far inside the wire's own cap.
     let whole = format!(r#"{{"source":"{fragmented}","span":{{"start":"1.1","width":"0.66"}}}}"#);
     let from = format!("[{}]", vec![whole; 64].join(","));
-    const { assert!(64 * 65 > skep_links::MAX_SLOT_SPANS, "the premise: sixty-four specs of sixty-five runs pass the span budget") };
+    const { assert!(64 * 65 > skep_links::MAX_SLOT_SPANS, "the premise: sixty-four specs of sixty-five ispans pass the span budget") };
     paired(
         &link_frame(CLAIMANT_DOC1, &from, r#"{"addrs":[]}"#, &ghost_ty(CLAIMANT_DOC1, 56)),
         "slot_too_large",
@@ -1091,7 +1091,7 @@ fn the_record_deposit_exemption_reaches_a_signed_record_in_a_doc_1_alone() {
 /// preimage and is refused `attestation_invalid:signature`, PERMANENT;
 /// nothing is minted, D.3 stays the head. Before the base joined the group
 /// such a re-submission passed every check and minted D.4 with the author's
-/// old runs as the document's current text. The keep-the-base replay beside
+/// old ispans as the document's current text. The keep-the-base replay beside
 /// it (`a_replayed_shot_mints_its_bases_daughter_and_the_current_version_stands`)
 /// still mints D.1's daughter.
 #[test]
@@ -1101,19 +1101,19 @@ fn a_signed_shot_re_submitted_over_another_base_is_refused_signature_and_mints_n
     let port = sd.port();
     let signed = open_owner_session(port);
     let edition = edition_with(port, &signed, "abc");
-    let runs = shot_runs(port, Some(&signed), &edition, 1, 3);
-    let d1 = shot(port, &signed, &edition, Some((&edition, 3)), None, &runs);
+    let ispans = shot_ispans(port, Some(&signed), &edition, 1, 3);
+    let d1 = shot(port, &signed, &edition, Some((&edition, 3)), None, &ispans);
     let draft = draft_with(port, &signed, "xy");
-    let mut runs2 = shot_runs(port, Some(&signed), &d1, 1, 3);
-    runs2.extend(shot_runs(port, Some(&signed), &draft, 1, 2));
+    let mut runs2 = shot_ispans(port, Some(&signed), &d1, 1, 3);
+    runs2.extend(shot_ispans(port, Some(&signed), &draft, 1, 2));
     let d2_request =
         attach_attest(port, &signed, &publish_frame(&edition, Some((&d1, 3)), Some(&draft), &runs2));
     let d2 = acked_addr(&op_as_written(port, Some(&signed), &d2_request));
     assert_eq!(d2, format!("{edition}.2"));
-    let runs3 = shot_runs(port, Some(&signed), &d2, 1, 5);
+    let runs3 = shot_ispans(port, Some(&signed), &d2, 1, 5);
     let d3 = shot(port, &signed, &edition, Some((&d2, 5)), None, &runs3);
     assert_eq!(d3, format!("{edition}.3"));
-    let head_image = image_runs(port, None, &edition, 1, 5);
+    let head_image = image_ispans(port, None, &edition, 1, 5);
     let before = head_position(port);
 
     // THE CHANGED BASE: the same signed request, its base the current head.
@@ -1127,7 +1127,7 @@ fn a_signed_shot_re_submitted_over_another_base_is_refused_signature_and_mints_n
         "the signature was made over the base it named, and verifies over no other: {v}"
     );
     assert_eq!(head_position(port), before, "nothing minted");
-    assert_eq!(image_runs(port, None, &edition, 1, 5), head_image, "the current version is still D.3");
+    assert_eq!(image_ispans(port, None, &edition, 1, 5), head_image, "the current version is still D.3");
     let v = op(port, None, &format!(r#"{{"op":"retrieve_doc_v_span_set","doc":"{edition}.4"}}"#));
     assert_eq!(expect_resp(&v, "rejected")["code"].as_str(), Some("doc_not_registered"), "no D.4: {v}");
     // The same signed shot over the base it named — the extent moved alone —
@@ -1155,11 +1155,11 @@ fn a_member_addressed_write_is_framed_over_its_trunk() {
     let port = sd.port();
     let signed = open_owner_session(port);
     let edition = edition_with(port, &signed, "abc");
-    let runs = shot_runs(port, Some(&signed), &edition, 1, 3);
-    let m1 = acked_addr(&op(port, Some(&signed), &publish_frame(&edition, Some((&edition, 3)), None, &runs)));
+    let ispans = shot_ispans(port, Some(&signed), &edition, 1, 3);
+    let m1 = acked_addr(&op(port, Some(&signed), &publish_frame(&edition, Some((&edition, 3)), None, &ispans)));
     assert_eq!(m1, format!("{edition}.1"));
     // The shot addressed to the member: framed over the edition, admitted.
-    let v = op(port, Some(&signed), &publish_frame(&m1, Some((&m1, 3)), None, &runs));
+    let v = op(port, Some(&signed), &publish_frame(&m1, Some((&m1, 3)), None, &ispans));
     assert_eq!(v["resp"].as_str(), Some("ack_addr"), "a member-addressed shot is admitted: {v}");
     let m2 = acked_addr(&v);
     assert_eq!(m2, format!("{edition}.2"), "the trunk's next member");
@@ -1188,15 +1188,15 @@ fn per_byte(s: &str) -> Vec<&[u8]> {
 /// check's `attestation_required`, whatever the shot names; signed over
 /// D's true bytes or over a wrong guess it is the same answer, since the
 /// guess enters no frame:
-/// A — a run onto D's sixth address, which F does not carry: `withheld`,
+/// A — an ispan onto D's sixth address, which F does not carry: `withheld`,
 ///     the store's gate;
-/// B — one run spanning addresses F carries AND the one it does not: the
+/// B — one ispan spanning addresses F carries AND the one it does not: the
 ///     same;
 /// C — D ITSELF named as the base, outside F's chain: `base_not_in_chain`,
 ///     the store's refusal ahead of its source gate — a base the client
 ///     names carries nothing from outside the document's own chain;
-/// D — a run F's own base CARRIES: the store's gate admits it ungated
-///     (PUB-6.24), and the revoked grantee's signature over the run's
+/// D — an ispan F's own base CARRIES: the store's gate admits it ungated
+///     (PUB-6.24), and the revoked grantee's signature over the ispan's
 ///     ADDRESS verifies — the re-shoot commits, attested, and F's member
 ///     windows D masked to B as before. (Until the address form the check
 ///     refused this cell `attestation_invalid:withheld`, unread: the body was
@@ -1206,7 +1206,7 @@ fn per_byte(s: &str) -> Vec<&[u8]> {
 /// `attestation_required` for an address that holds a value, `signature`
 /// for a wrong guess.
 #[test]
-fn a_run_its_principal_may_not_read_is_answered_value_blind_and_a_carried_window_is_re_shot() {
+fn an_ispan_its_principal_may_not_read_is_answered_value_blind_and_a_carried_window_is_re_shot() {
     let dir = tempdir().unwrap();
     let sd = spawn(dir.path());
     let port = sd.port();
@@ -1224,7 +1224,7 @@ fn a_run_its_principal_may_not_read_is_answered_value_blind_and_a_carried_window
     assert_withheld(&op(port, Some(&b_signed), &read1_frame(&d)), &d);
     expect_resp(&insert_text(port, &bare, &d, 6, "f"), "ack_addr");
     let d_addr = |k: u64| format!("{d}.0.1.{k}");
-    let into_f = |base: &str, runs: &[String]| publish_frame(&f, Some((base, 5)), None, runs);
+    let into_f = |base: &str, ispans: &[String]| publish_frame(&f, Some((base, 5)), None, ispans);
     // One shot, three ways: unattested, then signed over each guess. The
     // unattested send is refused by the check, the member absent; the signed
     // ones by the store, the same whatever the guess.
@@ -1240,30 +1240,30 @@ fn a_run_its_principal_may_not_read_is_answered_value_blind_and_a_carried_window
     let before = head_position(port);
 
     // A — an address F never carried.
-    let (unattested, signed_twice) = answers(&into_f(&f, &[run(&d, &d_addr(6), 1)]), ["f", "g"]);
+    let (unattested, signed_twice) = answers(&into_f(&f, &[ispan(&d, &d_addr(6), 1)]), ["f", "g"]);
     assert_eq!(refusal(&unattested), required, "{unattested}");
     for v in signed_twice {
         assert_withheld(&v, &d);
     }
-    // B — carried and uncarried in one run.
-    let (unattested, signed_twice) = answers(&into_f(&f, &[run(&d, &d_addr(4), 3)]), ["def", "deg"]);
+    // B — carried and uncarried in one ispan.
+    let (unattested, signed_twice) = answers(&into_f(&f, &[ispan(&d, &d_addr(4), 3)]), ["def", "deg"]);
     assert_eq!(refusal(&unattested), required, "{unattested}");
     for v in signed_twice {
         assert_withheld(&v, &d);
     }
     // C — D named as the base: outside F's chain, it carries nothing.
     let (unattested, signed_twice) =
-        answers(&into_f(&d, &[run(&d, &d_addr(1), 5)]), ["abcde", "abcdz"]);
+        answers(&into_f(&d, &[ispan(&d, &d_addr(1), 5)]), ["abcde", "abcdz"]);
     assert_eq!(refusal(&unattested), required, "{unattested}");
     for v in signed_twice {
         assert_eq!(verdict(&v), "base_not_in_chain", "{v}");
     }
     assert_eq!(head_position(port), before, "nothing committed so far");
-    // D — F's own carried run: unattested, the check's answer; signed over a
+    // D — F's own carried ispan: unattested, the check's answer; signed over a
     //     WRONG guess, admitted all the same — the guess is no part of the
     //     frame, the window's address is — and attested; the member windows
     //     D, masked to B as F's own positions were.
-    let carried = into_f(&f, &[run(&d, &d_addr(1), 5)]);
+    let carried = into_f(&f, &[ispan(&d, &d_addr(1), 5)]);
     let v = op_as_written(port, Some(&b_signed), &carried);
     assert_eq!(refusal(&v), required, "{v}");
     let v = op_with_publish_values(port, &b_signed, &carried, &per_byte("abcdz"));
@@ -1279,15 +1279,15 @@ fn a_run_its_principal_may_not_read_is_answered_value_blind_and_a_carried_window
     assert_eq!(text_of(port, Some(&bare), &member, 1, 5), "abcde", "…and D's owner reads it");
 }
 
-/// A CARRIED RUN ITS PRINCIPAL NEVER COULD READ IS RE-SHOT BY ADDRESS,
+/// A CARRIED ISPAN ITS PRINCIPAL NEVER COULD READ IS RE-SHOT BY ADDRESS,
 /// UNREAD (l6-A4). The claimant publishes a member of its doc 1 windowing
 /// its own private draft D, masked to every reader who may not read D
 /// (PUB-6.41). C, a stranger holding no grant, versions that member — a
 /// published source, so the version is admitted — and F, C's own published
 /// document, arranges D's addresses by reference, masked to C as to
-/// everyone. A shot into F re-supplying those runs is CARRIED by F, so the
+/// everyone. A shot into F re-supplying those ispans is CARRIED by F, so the
 /// store's source gate admits it ungated (PUB-6.24), though C never read a
-/// byte of D — and the check composes the run by its ADDRESS, reading
+/// byte of D — and the check composes the ispan by its ADDRESS, reading
 /// nothing: unattested it answers `attestation_required`; signed over a
 /// wrong guess at D's bytes it verifies (the guess enters no frame) and the
 /// shot commits, attested, its member windowing D masked to C as before. A
@@ -1296,7 +1296,7 @@ fn a_run_its_principal_may_not_read_is_answered_value_blind_and_a_carried_window
 /// for a wrong guess, admission for the right one; this one answers the
 /// same whatever the guess, and reads no byte.
 #[test]
-fn a_carried_run_its_principal_never_could_read_is_re_shot_by_address_unread() {
+fn a_carried_ispan_its_principal_never_could_read_is_re_shot_by_address_unread() {
     let dir = tempdir().unwrap();
     let sd = spawn(dir.path());
     let port = sd.port();
@@ -1305,20 +1305,20 @@ fn a_carried_run_its_principal_never_could_read_is_re_shot_by_address_unread() {
     let c = seat_stranger(port, 971);
     let c_signed = hire(port, &signed, CLAIMANT_DOC1, &c.account, 971, &distinct_key(63));
     let d = draft_with(port, &bare, "secret");
-    let d_run = run(&d, &format!("{d}.0.1.1"), 6);
-    let member = shot(port, &signed, CLAIMANT_DOC1, None, None, std::slice::from_ref(&d_run));
+    let d_ispan = ispan(&d, &format!("{d}.0.1.1"), 6);
+    let member = shot(port, &signed, CLAIMANT_DOC1, None, None, std::slice::from_ref(&d_ispan));
     let masked = json!([withheld_item(&d, 6)]);
     assert_eq!(delivery(port, Some(&c_signed), &member, 1, 6), masked, "the member windows D, masked to C");
     let f = acked_addr(&version_of(port, &c_signed, &member, Some(true)));
     assert!(f.starts_with(&format!("{}.0.", c.account)), "the version is C's own document: {f}");
-    assert_eq!(delivery(port, Some(&c_signed), &f, 1, 6), masked, "and F carries D's runs, masked");
-    let carried = publish_frame(&f, Some((&f, 6)), None, &[d_run]);
+    assert_eq!(delivery(port, Some(&c_signed), &f, 1, 6), masked, "and F carries D's ispans, masked");
+    let carried = publish_frame(&f, Some((&f, 6)), None, &[d_ispan]);
     let before = head_position(port);
     let v = op_as_written(port, Some(&c_signed), &carried);
     assert_eq!(
         refusal(&v),
         ("credential_refused:attestation_required".to_string(), "reorder".to_string()),
-        "unattested, the check's own answer, the run unread: {v}"
+        "unattested, the check's own answer, the ispan unread: {v}"
     );
     assert_eq!(head_position(port), before, "nothing committed");
     let v = op_with_publish_values(port, &c_signed, &carried, &per_byte("secreT"));
@@ -1333,17 +1333,17 @@ fn a_carried_run_its_principal_never_could_read_is_re_shot_by_address_unread() {
 /// A STAGING DRAFT ITS PRINCIPAL MAY NOT READ IS NEVER COPIED IN (the check's
 /// own `attestation_invalid:withheld`; `policy/attestation.rs`'s doc item 6;
 /// PUB-2.40, PUB-6.24). Naming a draft as a shot's STAGING DRAFT makes every
-/// run onto it a run the commit COPIES IN — re-inserted BY VALUE as fresh
+/// ispan onto it an ispan the commit COPIES IN — re-inserted BY VALUE as fresh
 /// identity under the shot document's own I-space — and M5's source gate
-/// skips a run the base already carries. B, granted the claimant's private
+/// skips an ispan the base already carries. B, granted the claimant's private
 /// draft D, versioned it into F, its own published document, and was revoked.
-/// A shot into F naming D as its staging draft, over runs F CARRIES, is one
+/// A shot into F naming D as its staging draft, over ispans F CARRIES, is one
 /// the store would admit, D's bytes becoming F's published text. The check
 /// composes no body over a value B may not read: it asks the store's own
 /// gates, and where they would admit the shot it refuses
 /// `attestation_invalid:withheld`, REORDER — signed over D's true bytes or
 /// over a wrong guess, alike — and nothing commits. Where the gates refuse
-/// it — a run onto D's sixth address, which F does not carry — the signed
+/// it — an ispan onto D's sixth address, which F does not carry — the signed
 /// shot passes through UNATTESTED to the store's own `withheld`, naming D.
 /// Unattested, either shot meets (1) first, `attestation_required`, ahead of
 /// any composition (the design record §4.5's ratified order) — m1's SECOND
@@ -1380,7 +1380,7 @@ fn a_staging_draft_its_principal_may_not_read_is_refused_unread_and_never_copied
     // and ahead of every readability question — so ω speaks and the source
     // gate's `withheld` never does), standing at or before the source gate,
     // so the check passes the frame through to the store unread.
-    let carried = publish_frame(&f, Some((&f, 5)), Some(&d), &[run(&d, &d_addr(1), 5)]);
+    let carried = publish_frame(&f, Some((&f, 5)), Some(&d), &[ispan(&d, &d_addr(1), 5)]);
     let not_owner = ("not_owner".to_string(), "permanent".to_string());
     let required = ("credential_refused:attestation_required".to_string(), "reorder".to_string());
     let v = op_as_written(port, Some(&b_signed), &carried);
@@ -1391,7 +1391,7 @@ fn a_staging_draft_its_principal_may_not_read_is_refused_unread_and_never_copied
     let v = op_with_publish_values(port, &b_signed, &carried, &per_byte("abcdz"));
     assert_eq!(refusal(&v), not_owner, "signed over a wrong guess: {v}");
     // NOT CARRIED: D's sixth address — the same slot, ahead of the gate.
-    let uncarried = publish_frame(&f, Some((&f, 5)), Some(&d), &[run(&d, &d_addr(6), 1)]);
+    let uncarried = publish_frame(&f, Some((&f, 5)), Some(&d), &[ispan(&d, &d_addr(6), 1)]);
     let v = op_as_written(port, Some(&b_signed), &uncarried);
     assert_eq!(refusal(&v), required, "unattested: {v}");
     let v = op_with_publish_values(port, &b_signed, &uncarried, &per_byte("f"));
@@ -1403,7 +1403,7 @@ fn a_staging_draft_its_principal_may_not_read_is_refused_unread_and_never_copied
 /// A SHOT'S ENTRY-FRAME BODY IS BOUNDED, at parity with the request-body
 /// cap (`skepd::body_cap("POST", "/op")`): the body is measured as the check
 /// reads each value (`PublishBody`, in the layout `entry_body_publish`
-/// spells), and a shot whose runs name one byte more is refused
+/// spells), and a shot whose ispans name one byte more is refused
 /// `attestation_invalid:frame_too_large`, PERMANENT, before the body is built
 /// past the budget — whatever its signature was made over, since a body never
 /// built whole verifies nothing; unattested, (1) answers first and no value
@@ -1411,9 +1411,9 @@ fn a_staging_draft_its_principal_may_not_read_is_refused_unread_and_never_copied
 /// `m1-reorder-has-no-lane`, the code landed at `37f611a`): an unsigned
 /// `publish` whose frame would pass `MAX_SHOT_BODY_BYTES` answers
 /// `attestation_required`, never `frame_too_large`. At the budget exactly
-/// the shot is admitted and commits attested. A run names one stored value
-/// as often as the wire's run list admits, so no cap on the request bounds
-/// the body the check reads: four runs over one two-megabyte atom fill it
+/// the shot is admitted and commits attested. An ispan names one stored value
+/// as often as the wire's ispan list admits, so no cap on the request bounds
+/// the body the check reads: four ispans over one two-megabyte atom fill it
 /// here.
 #[test]
 fn a_shot_body_is_refused_before_it_is_built_past_its_budget() {
@@ -1445,12 +1445,12 @@ fn a_shot_body_is_refused_before_it_is_built_past_its_budget() {
     let x = acked_addr(&op_as_written(port, Some(&signed), &insert_atom(1, &xs)));
     let y = acked_addr(&op_as_written(port, Some(&signed), &insert_atom(2, &ys)));
     let z = acked_addr(&op_as_written(port, Some(&signed), &insert_atom(3, &zs)));
-    let (x_run, y_run, z_run) = (run(&d, &x, 1), run(&d, &y, 1), run(&d, &z, 1));
+    let (x_ispan, y_ispan, z_ispan) = (ispan(&d, &x, 1), ispan(&d, &y, 1), ispan(&d, &z, 1));
     let base = Some((CLAIMANT_DOC1, 1));
     let before = head_position(port);
 
     // One byte past the budget: refused before the body is built past it.
-    let over = publish_frame(CLAIMANT_DOC1, base, Some(&d), &[x_run.clone(), x_run.clone(), x_run.clone(), y_run]);
+    let over = publish_frame(CLAIMANT_DOC1, base, Some(&d), &[x_ispan.clone(), x_ispan.clone(), x_ispan.clone(), y_ispan]);
     let over_values = [xs.as_bytes(), xs.as_bytes(), xs.as_bytes(), ys.as_bytes()];
     let v = op_as_written(port, Some(&signed), &over);
     assert_eq!(
@@ -1471,7 +1471,7 @@ fn a_shot_body_is_refused_before_it_is_built_past_its_budget() {
 
     // At the budget exactly: the body is built, the check admits, the shot
     // commits attested.
-    let at_cap = publish_frame(CLAIMANT_DOC1, base, Some(&d), &[x_run.clone(), x_run.clone(), x_run.clone(), z_run]);
+    let at_cap = publish_frame(CLAIMANT_DOC1, base, Some(&d), &[x_ispan.clone(), x_ispan.clone(), x_ispan.clone(), z_ispan]);
     let v = op_with_publish_values(port, &signed, &at_cap, &[xs.as_bytes(), xs.as_bytes(), xs.as_bytes(), zs.as_bytes()]);
     assert_eq!(v["resp"].as_str(), Some("ack_addr"), "a shot at the budget is admitted: {v}");
     assert!(sd.daemon().attestation_at(Seq(acked_at(&v))).unwrap().is_some(), "and attested");
@@ -1496,10 +1496,10 @@ fn a_term_past_the_frames_eight_bytes_passes_unattested_to_the_stores_refusal() 
     let port = sd.port();
     let signed = open_owner_session(port);
     let d = draft_with(port, &signed, "pq");
-    let shot_frame = |extent: &str, runs: &[String]| {
+    let shot_frame = |extent: &str, ispans: &[String]| {
         format!(
-            r#"{{"op":"publish","doc":"{CLAIMANT_DOC1}","base":"{CLAIMANT_DOC1}","base_extent":"{extent}","runs":[{}]}}"#,
-            runs.join(",")
+            r#"{{"op":"publish","doc":"{CLAIMANT_DOC1}","base":"{CLAIMANT_DOC1}","base_extent":"{extent}","ispans":[{}]}}"#,
+            ispans.join(",")
         )
     };
     let window = |width: &str| format!(r#"{{"origin":"{d}","i_start":"{d}.0.1.1","width":"{width}"}}"#);
@@ -1544,19 +1544,19 @@ fn a_term_past_the_frames_eight_bytes_passes_unattested_to_the_stores_refusal() 
 
 /// A SHOT PAST THE STORE'S POSITIONS BUDGET IS NEVER WALKED (the check's doc
 /// item 6; `ComposeFault::PastReinsertBudget`): M5 refuses a shot whose
-/// staging-draft runs name more than `MAX_REINSERTED_VALUES` distinct
+/// staging-draft ispans name more than `MAX_REINSERTED_VALUES` distinct
 /// positions by
 /// request arithmetic before it probes an address, so the check reads none
 /// of them and an ATTESTED shot passes UNATTESTED to the store's own
 /// `too_many_values`, whatever its signature was made over, nothing
-/// committed; unattested, it meets (1) first. Every value the runs name
+/// committed; unattested, it meets (1) first. Every value the ispans name
 /// exists, so a check walking past the budget would compose the body and
 /// answer an unverifiable signature `attestation_invalid:signature` instead.
 /// AT the budget the shot is one the store admits: its values are walked and
 /// its attest judged — refused `attestation_invalid:signature` over a
 /// signature no frame verifies; a check that refused it at the budget would
 /// pass it through UNATTESTED, and the store would commit it with its marker
-/// slot empty. The runs repeat one stretch of the draft, as a run list may,
+/// slot empty. The ispans repeat one stretch of the draft, as an ispan list may,
 /// so one stretch of a thousand values carries a shot of more than a
 /// million positions.
 #[test]
@@ -1580,16 +1580,16 @@ fn a_shot_past_the_stores_re_insert_budget_passes_unattested_to_its_refusal() {
     }
     // `count` DISTINCT draft-native positions: the stretch, then the next
     // stretch of the draft's content chain, and so on, then a tail — each
-    // run at its own offset, since the store counts a position once however
-    // many runs name it (each draft identity minted once per shot, the
+    // ispan at its own offset, since the store counts a position once however
+    // many ispans name it (each draft identity minted once per shot, the
     // link-sets design §5.7).
     let shot_frame = |count: u64| {
         let at = |offset: u64| format!("{d}.0.1.{}", offset + 1);
-        let mut runs: Vec<String> = (0..count / stretch).map(|i| run(&d, &at(i * stretch), stretch)).collect();
+        let mut ispans: Vec<String> = (0..count / stretch).map(|i| ispan(&d, &at(i * stretch), stretch)).collect();
         if !count.is_multiple_of(stretch) {
-            runs.push(run(&d, &at(count / stretch * stretch), count % stretch));
+            ispans.push(ispan(&d, &at(count / stretch * stretch), count % stretch));
         }
-        publish_frame(CLAIMANT_DOC1, Some((CLAIMANT_DOC1, 1)), Some(&d), &runs)
+        publish_frame(CLAIMANT_DOC1, Some((CLAIMANT_DOC1, 1)), Some(&d), &ispans)
     };
     let store = ("too_many_values".to_string(), "permanent".to_string());
     let before = head_position(port);
@@ -1623,7 +1623,7 @@ fn a_shot_past_the_stores_re_insert_budget_passes_unattested_to_its_refusal() {
     // count is of distinct positions, so the values are walked and the
     // attest judged, never `too_many_values`.
     let first = format!("{d}.0.1.1");
-    let repeated = vec![run(&d, &first, stretch); (budget / stretch) as usize + 1];
+    let repeated = vec![ispan(&d, &first, stretch); (budget / stretch) as usize + 1];
     let repeated = with_unverifiable_attest(&publish_frame(CLAIMANT_DOC1, Some((CLAIMANT_DOC1, 1)), Some(&d), &repeated));
     assert_eq!(
         refusal(&op_as_written(port, Some(&signed), &repeated)),
@@ -1659,7 +1659,7 @@ fn a_shot_past_the_stores_units_budget_passes_unattested_to_its_refusal() {
     let atoms = vec![r#"{"atom":"at"}"#; budget as usize + 1].join(",");
     let typed = format!(r#"{{"op":"insert","doc":"{d}","at":{{"subspace":"1","ordinal":"1"}},"values":[{atoms}]}}"#);
     expect_resp(&op(port, Some(&signed), &typed), "ack_addr");
-    let shot_frame = |count: u64| publish_frame(CLAIMANT_DOC1, Some((CLAIMANT_DOC1, 1)), Some(&d), &[run(&d, &format!("{d}.0.1.1"), count)]);
+    let shot_frame = |count: u64| publish_frame(CLAIMANT_DOC1, Some((CLAIMANT_DOC1, 1)), Some(&d), &[ispan(&d, &format!("{d}.0.1.1"), count)]);
     let store = ("too_many_values".to_string(), "permanent".to_string());
     let before = head_position(port);
     let past = shot_frame(budget + 1);
@@ -2379,7 +2379,7 @@ fn a_replayed_signed_share_grants_nothing_and_a_re_share_naming_the_standing_rev
 /// V — A REPLAYED OLD SHOT MINTS ITS BASE'S DAUGHTER, NEVER THE TRUNK'S
 /// NEXT (fam1-Q part (1), owner-ruled 2026-09-27; D25's (c′) as its
 /// carrier): the `publish` signature binds the shot's base EXTENT and its
-/// runs in the address form, and `base` is derived from the minted member's
+/// ispans in the address form, and `base` is derived from the minted member's
 /// address. D.1 is minted from the memberless edition; D.2 over D.1 by a
 /// signed request kept byte for byte, re-inserting a draft's two; D.3 over
 /// D.2, by a signed request kept too, placing the edition's own by
@@ -2391,7 +2391,7 @@ fn a_replayed_signed_share_grants_nothing_and_a_re_share_naming_the_standing_rev
 /// side-copy remains, as the ruling accepts. THE DRAFTED REPLAY IS THE
 /// EXCEPTION (the link-sets design §5.7, the twin fence): the D.2 request
 /// sent again verifies as it did and meets the fence — its draft-native
-/// run is one a correspondence record homed in the draft names — refused
+/// ispan is one a correspondence record homed in the draft names — refused
 /// `already_published`, permanent, `site.addr` D.2, the member its words
 /// were published into, nothing minted: "a second shot of the same new
 /// words from a stale device, a restarted runtime or a raw op commits
@@ -2403,14 +2403,14 @@ fn a_replayed_shot_mints_its_bases_daughter_and_the_current_version_stands() {
     let port = sd.port();
     let signed = open_owner_session(port);
     let edition = edition_with(port, &signed, "abc");
-    let runs = shot_runs(port, Some(&signed), &edition, 1, 3);
-    let d1 = shot(port, &signed, &edition, Some((&edition, 3)), None, &runs);
+    let ispans = shot_ispans(port, Some(&signed), &edition, 1, 3);
+    let d1 = shot(port, &signed, &edition, Some((&edition, 3)), None, &ispans);
     assert_eq!(d1, format!("{edition}.1"), "the birth version");
     // D.2 over D.1: the edition's three by reference and a draft's two as
     // fresh identity — one signed request, kept verbatim.
     let draft = draft_with(port, &signed, "xy");
-    let mut runs2 = shot_runs(port, Some(&signed), &d1, 1, 3);
-    runs2.extend(shot_runs(port, Some(&signed), &draft, 1, 2));
+    let mut runs2 = shot_ispans(port, Some(&signed), &d1, 1, 3);
+    runs2.extend(shot_ispans(port, Some(&signed), &draft, 1, 2));
     let d2_request =
         attach_attest(port, &signed, &publish_frame(&edition, Some((&d1, 3)), Some(&draft), &runs2));
     assert!(d2_request.contains("\"attest\""), "the request carries its signature");
@@ -2420,16 +2420,16 @@ fn a_replayed_shot_mints_its_bases_daughter_and_the_current_version_stands() {
     assert!(sd.daemon().attestation_at(Seq(acked_at(&v))).unwrap().is_some(), "attested");
     assert_eq!(text_of(port, None, &edition, 1, 5), "abcxy", "the head is D.2");
     // D.3 over D.2 — a records-less shot, kept verbatim too.
-    let runs3 = shot_runs(port, Some(&signed), &d2, 1, 5);
+    let runs3 = shot_ispans(port, Some(&signed), &d2, 1, 5);
     let d3_request = attach_attest(port, &signed, &publish_frame(&edition, Some((&d2, 5)), None, &runs3));
     let d3 = acked_addr(&op_as_written(port, Some(&signed), &d3_request));
     assert_eq!(d3, format!("{edition}.3"));
     // D.4 over D.3.
-    let runs4 = shot_runs(port, Some(&signed), &d3, 1, 5);
+    let runs4 = shot_ispans(port, Some(&signed), &d3, 1, 5);
     let d4 = shot(port, &signed, &edition, Some((&d3, 5)), None, &runs4);
     assert_eq!(d4, format!("{edition}.4"));
-    let head_image = image_runs(port, None, &edition, 1, 5);
-    assert_eq!(head_image, image_runs(port, None, &d4, 1, 5), "the head is D.4");
+    let head_image = image_ispans(port, None, &edition, 1, 5);
+    assert_eq!(head_image, image_ispans(port, None, &d4, 1, 5), "the head is D.4");
     // THE REPLAY: D.3's request again, byte for byte.
     let v = op_as_written(port, Some(&signed), &d3_request);
     assert_eq!(v["resp"].as_str(), Some("ack_addr"), "the replay commits: {v}");
@@ -2440,7 +2440,7 @@ fn a_replayed_shot_mints_its_bases_daughter_and_the_current_version_stands() {
         "the replayed signature verifies: nothing it bound has moved"
     );
     assert_eq!(text_of(port, None, &replayed, 1, 5), "abcxy", "the author's old content, at a second address");
-    assert_eq!(image_runs(port, None, &edition, 1, 5), head_image, "the current version is still D.4");
+    assert_eq!(image_ispans(port, None, &edition, 1, 5), head_image, "the current version is still D.4");
     assert_eq!(
         expect_resp(&doc_metadata(port, None, &replayed), "doc_metadata")["placed"].as_str(),
         Some("5"),
@@ -2454,7 +2454,7 @@ fn a_replayed_shot_mints_its_bases_daughter_and_the_current_version_stands() {
     assert_eq!(rej["disposition"].as_str(), Some("permanent"), "{v}");
     assert_eq!(rej["site"]["addr"].as_str(), Some(d2.as_str()), "the member the words were published into: {v}");
     assert_eq!(head_position(port), before, "nothing committed");
-    assert_eq!(image_runs(port, None, &edition, 1, 5), head_image, "the current version is still D.4");
+    assert_eq!(image_ispans(port, None, &edition, 1, 5), head_image, "the current version is still D.4");
 }
 
 /// THE FRAME IS CHECKABLE LATER (l6-A4; D25's (c′); fam1-L1; the base
@@ -2462,13 +2462,13 @@ fn a_replayed_shot_mints_its_bases_daughter_and_the_current_version_stands() {
 /// verifier holding the MEMBER and no request — a mirror, a reader beside
 /// the table — composes the shot's signed body byte for byte from what the
 /// board serves about the member: its terms off `doc_metadata` (`placed`,
-/// `base_extent`, `shot_base`), its runs off the member's own arrangement
+/// `base_extent`, `shot_base`), its ispans off the member's own arrangement
 /// over the first `placed` positions (the image, maximally merged), each
 /// classed by its origin — the edition's own trunk BY VALUE, the values read
 /// at the member; any other document BY ADDRESS — and the BASE MEMBER as the
 /// board RECORDED it (skep #1111), `shot_base`, composed INTO the base
 /// group: here the memberless document `D` that `D.1` was minted against.
-/// Over a shot holding all three run
+/// Over a shot holding all three ispan
 /// classes, with two I-adjacent windows the placement merged into one: the
 /// frame composed at the request (the test signer's, which the daemon's
 /// check verified) and the frame composed off the member are one byte
@@ -2484,13 +2484,13 @@ fn a_publish_frame_composed_from_the_member_is_the_frame_composed_from_the_reque
     let other = edition_with(port, &signed, "pq");
     let edition = edition_with(port, &signed, "abc");
     let draft = draft_with(port, &signed, "xy");
-    // Own runs by reference, two adjacent windows onto `other` (one run at
+    // Own ispans by reference, two adjacent windows onto `other` (one ispan at
     // the member), the draft's two re-inserted; the base taken whole.
-    let mut runs = shot_runs(port, Some(&signed), &edition, 1, 3);
-    runs.push(run(&other, &format!("{other}.0.1.1"), 1));
-    runs.push(run(&other, &format!("{other}.0.1.2"), 1));
-    runs.extend(shot_runs(port, Some(&signed), &draft, 1, 2));
-    let frame = publish_frame(&edition, Some((&edition, 3)), Some(&draft), &runs);
+    let mut ispans = shot_ispans(port, Some(&signed), &edition, 1, 3);
+    ispans.push(ispan(&other, &format!("{other}.0.1.1"), 1));
+    ispans.push(ispan(&other, &format!("{other}.0.1.2"), 1));
+    ispans.extend(shot_ispans(port, Some(&signed), &draft, 1, 2));
+    let frame = publish_frame(&edition, Some((&edition, 3)), Some(&draft), &ispans);
     let parsed: Value = serde_json::from_str(&frame).unwrap();
     let frame_from_request = entry_frame_for(port, &signed, CLAIMANT_PRINCIPAL, &parsed).expect("composable");
     let v = op(port, Some(&signed), &frame);
@@ -2509,7 +2509,7 @@ fn a_publish_frame_composed_from_the_member_is_the_frame_composed_from_the_reque
     let trunk = trunk_of_str(&member);
     let mut segments: Vec<SignerSegment> = Vec::new();
     let mut ordinal = 1;
-    for (i_start, width) in image_runs(port, None, &member, 1, placed) {
+    for (i_start, width) in image_ispans(port, None, &member, 1, placed) {
         if trunk_of_str(&origin_of(&i_start)) == trunk {
             segments.extend(values_of(port, None, &member, ordinal, width).into_iter().map(SignerSegment::Value));
         } else {
@@ -2548,11 +2548,11 @@ fn a_publish_frame_composed_from_the_member_is_the_frame_composed_from_the_reque
 /// window, the third removed, a window I-adjacent to the first placed before
 /// the fourth, and the fifth replaced by the draft's other word. The board
 /// composes the body from the request and verifies it; the member is the
-/// base with the stretches replaced, the two windows ONE run across the
+/// base with the stretches replaced, the two windows ONE ispan across the
 /// seam the removal made. A verifier holding the member and no request
 /// composes the same frame from what the board serves: its terms off
 /// `doc_metadata` — `placed`, `base_extent`, `shot_base`, and `stretches`
-/// in positions — and the member read at each stretch's image, a run
+/// in positions — and the member read at each stretch's image, an ispan
 /// clipped to the image and never joined across two, each stretch closed
 /// where its image ends: the frame is the request's byte for byte, and the
 /// marker's attestation verifies over it. The served depth of the chain of
@@ -2571,14 +2571,14 @@ fn a_shot_naming_its_stretches_is_composed_again_from_the_member_and_signed_agai
     let signed = open_owner_session(port);
     let other = edition_with(port, &signed, "pq");
     let edition = edition_with(port, &signed, "abcde");
-    let first = shot(port, &signed, &edition, Some((&edition, 5)), None, &shot_runs(port, Some(&signed), &edition, 1, 5));
+    let first = shot(port, &signed, &edition, Some((&edition, 5)), None, &shot_ispans(port, Some(&signed), &edition, 1, 5));
     assert_eq!(first, format!("{edition}.1"));
     let draft = draft_with(port, &signed, "xy");
-    let window = |ordinal: u64| run(&other, &format!("{other}.0.1.{ordinal}"), 1);
-    let word = |draft: &str, ordinal: u64| run(draft, &format!("{draft}.0.1.{ordinal}"), 1);
+    let window = |ordinal: u64| ispan(&other, &format!("{other}.0.1.{ordinal}"), 1);
+    let word = |draft: &str, ordinal: u64| ispan(draft, &format!("{draft}.0.1.{ordinal}"), 1);
     let stretches = [(2u64, 1u64, 2usize), (3, 1, 0), (4, 0, 1), (5, 1, 1)];
-    let runs = [word(&draft, 1), window(1), window(2), word(&draft, 2)];
-    let request = attach_attest(port, &signed, &publish_frame_by_stretches(&edition, (&first, 5), Some(&draft), &stretches, &runs));
+    let ispans = [word(&draft, 1), window(1), window(2), word(&draft, 2)];
+    let request = attach_attest(port, &signed, &publish_frame_by_stretches(&edition, (&first, 5), Some(&draft), &stretches, &ispans));
     let parsed: Value = serde_json::from_str(&request).unwrap();
     let frame_from_request = entry_frame_for(port, &signed, CLAIMANT_PRINCIPAL, &parsed).expect("composable");
     let v = op_as_written(port, Some(&signed), &request);
@@ -2588,9 +2588,9 @@ fn a_shot_naming_its_stretches_is_composed_again_from_the_member_and_signed_agai
     // The member: the base, its stretches replaced.
     let fresh = |ordinal: u64| format!("{edition}.0.1.{ordinal}");
     assert_eq!(
-        image_runs(port, None, &member, 1, 6),
+        image_ispans(port, None, &member, 1, 6),
         vec![(fresh(1), 1), (fresh(6), 1), (format!("{other}.0.1.1"), 2), (fresh(4), 1), (fresh(7), 1)],
-        "a, the draft's first word re-minted, the two windows one run across the seam, d, the draft's second word"
+        "a, the draft's first word re-minted, the two windows one ispan across the seam, d, the draft's second word"
     );
     assert_eq!(values_of(port, None, &member, 1, 6).concat(), b"axpqdy");
 
@@ -2613,13 +2613,13 @@ fn a_shot_naming_its_stretches_is_composed_again_from_the_member_and_signed_agai
         // it placed and replaced.
         let mut ordinal = start + added - replaced;
         if placed > 0 {
-            for (i_start, run_width) in image_runs(port, None, &member, ordinal, placed) {
+            for (i_start, ispan_width) in image_ispans(port, None, &member, ordinal, placed) {
                 if trunk_of_str(&origin_of(&i_start)) == trunk {
-                    segments.extend(values_of(port, None, &member, ordinal, run_width).into_iter().map(SignerSegment::Value));
+                    segments.extend(values_of(port, None, &member, ordinal, ispan_width).into_iter().map(SignerSegment::Value));
                 } else {
-                    segments.push(SignerSegment::Window(addr(&i_start), run_width));
+                    segments.push(SignerSegment::Window(addr(&i_start), ispan_width));
                 }
-                ordinal += run_width;
+                ordinal += ispan_width;
             }
         }
         segments.push(SignerSegment::Stretch(start, width));
@@ -2629,7 +2629,7 @@ fn a_shot_naming_its_stretches_is_composed_again_from_the_member_and_signed_agai
     assert_eq!(segments.len(), 8, "a value and a window, an end; an end; a window, an end; a value, an end");
     assert!(
         matches!((&segments[1], &segments[4]), (SignerSegment::Window(p, 1), SignerSegment::Window(q, 1)) if *p == addr(&format!("{other}.0.1.1")) && *q == addr(&format!("{other}.0.1.2"))),
-        "the one run the member holds across two images is a window in each"
+        "the one ispan the member holds across two images is a window in each"
     );
     let base_member = addr(&first);
     let body = entry_body_publish(segments.iter().map(SignerSegment::as_shot), Some(ShotBase { member: &base_member, extent: 5 }));
@@ -2644,12 +2644,12 @@ fn a_shot_naming_its_stretches_is_composed_again_from_the_member_and_signed_agai
     // THE SAME CHANGE BY THE WHOLE FORM mints the same words: another
     // draft's two, since the first draft's are published, off the same base.
     let again = draft_with(port, &signed, "xy");
-    let whole = [run(&edition, &fresh(1), 1), word(&again, 1), window(1), window(2), run(&edition, &fresh(4), 1), word(&again, 2)];
+    let whole = [ispan(&edition, &fresh(1), 1), word(&again, 1), window(1), window(2), ispan(&edition, &fresh(4), 1), word(&again, 2)];
     let by_whole = shot(port, &signed, &edition, Some((&first, 5)), Some(&again), &whole);
     assert_eq!(by_whole, format!("{first}.1"), "the head moved: the base's daughter");
     assert_eq!(values_of(port, None, &by_whole, 1, 6).concat(), b"axpqdy", "one arrangement under either form");
-    let whole_runs = image_runs(port, None, &by_whole, 1, 6);
-    assert_eq!(whole_runs.iter().map(|(_, width)| *width).collect::<Vec<_>>(), vec![1, 1, 2, 1, 1], "run for run");
+    let whole_ispans = image_ispans(port, None, &by_whole, 1, 6);
+    assert_eq!(whole_ispans.iter().map(|(_, width)| *width).collect::<Vec<_>>(), vec![1, 1, 2, 1, 1], "ispan for ispan");
     let whole_meta = doc_metadata(port, None, &by_whole);
     assert_eq!((whole_meta["stretches"].is_null(), whole_meta["chain_depth"].as_u64(), whole_meta["placed"].as_str()), (true, Some(0), Some("6")), "{whole_meta}");
 
@@ -2659,7 +2659,7 @@ fn a_shot_naming_its_stretches_is_composed_again_from_the_member_and_signed_agai
     let third = acked_addr(&op(port, Some(&signed), &publish_frame_by_stretches(&edition, (&member, 6), Some(&third_draft), &[(7, 0, 1)], &[word(&third_draft, 1)])));
     assert_eq!(third, format!("{edition}.3"));
     assert_eq!(doc_metadata(port, None, &third)["chain_depth"].as_u64(), Some(2));
-    let fourth = shot(port, &signed, &edition, Some((&third, 7)), None, &shot_runs(port, Some(&signed), &third, 1, 7));
+    let fourth = shot(port, &signed, &edition, Some((&third, 7)), None, &shot_ispans(port, Some(&signed), &third, 1, 7));
     let anchored = doc_metadata(port, None, &fourth);
     assert_eq!((fourth.as_str(), anchored["chain_depth"].as_u64(), anchored["stretches"].is_null()), (format!("{edition}.4").as_str(), Some(0), true), "{anchored}");
     assert_eq!(values_of(port, None, &fourth, 1, 7).concat(), b"axpqdyz");
@@ -2708,14 +2708,14 @@ fn a_daughter_of_the_memberless_document_composes_its_frame_from_the_recorded_ba
         &edition,
         Some((&edition, 3)),
         None,
-        &shot_runs(port, Some(&signed), &edition, 1, 3),
+        &shot_ispans(port, Some(&signed), &edition, 1, 3),
     );
     assert_eq!(first, format!("{edition}.1"));
     // The draft begun before version 1: the memberless edition at three as
     // its base, the edition's three by reference and the draft's two.
-    let mut runs = shot_runs(port, Some(&signed), &edition, 1, 3);
-    runs.extend(shot_runs(port, Some(&signed), &draft, 1, 2));
-    let frame = publish_frame(&edition, Some((&edition, 3)), Some(&draft), &runs);
+    let mut ispans = shot_ispans(port, Some(&signed), &edition, 1, 3);
+    ispans.extend(shot_ispans(port, Some(&signed), &draft, 1, 2));
+    let frame = publish_frame(&edition, Some((&edition, 3)), Some(&draft), &ispans);
     let parsed: Value = serde_json::from_str(&frame).unwrap();
     let frame_from_request =
         entry_frame_for(port, &signed, CLAIMANT_PRINCIPAL, &parsed).expect("composable");
@@ -2739,7 +2739,7 @@ fn a_daughter_of_the_memberless_document_composes_its_frame_from_the_recorded_ba
     assert_eq!(trunk, edition);
     let mut segments: Vec<SignerSegment> = Vec::new();
     let mut ordinal = 1;
-    for (i_start, width) in image_runs(port, None, &member, 1, placed) {
+    for (i_start, width) in image_ispans(port, None, &member, 1, placed) {
         if trunk_of_str(&origin_of(&i_start)) == trunk {
             segments.extend(
                 values_of(port, None, &member, ordinal, width)
@@ -2777,7 +2777,7 @@ fn a_daughter_of_the_memberless_document_composes_its_frame_from_the_recorded_ba
 }
 
 /// `doc_metadata` SERVES THE TERMS (d25-S1, the member read): asked of a
-/// version member the shot minted, `placed` is Σ width of the shot's runs,
+/// version member the shot minted, `placed` is Σ width of the shot's ispans,
 /// `base_extent` the extent its copy took and `shot_base` the base its
 /// request named (skep #1111) — the two `null` in the birth shape, the base
 /// absent — beside the document's `birth`/`birth_extent`; asked of the
@@ -2810,9 +2810,9 @@ fn doc_metadata_serves_a_shot_minted_members_terms_and_null_where_none() {
     assert_eq!(terms(&by_version), (None, None), "no shot minted it");
     // A shot over it: D.2 with the three by reference and a draft's two.
     let draft = draft_with(port, &signed, "xy");
-    let mut runs = shot_runs(port, Some(&signed), &by_version, 1, 3);
-    runs.extend(shot_runs(port, Some(&signed), &draft, 1, 2));
-    let d2 = shot(port, &signed, &edition, Some((&by_version, 3)), Some(&draft), &runs);
+    let mut ispans = shot_ispans(port, Some(&signed), &by_version, 1, 3);
+    ispans.extend(shot_ispans(port, Some(&signed), &draft, 1, 2));
+    let d2 = shot(port, &signed, &edition, Some((&by_version, 3)), Some(&draft), &ispans);
     assert_eq!(terms(&d2), (Some("5".into()), Some("3".into())), "the shot's two terms");
     assert_eq!(shot_base(&d2), Some(by_version.clone()), "D.2's recorded base: D.1");
     assert_eq!(terms(&edition), (None, None), "the trunk answers the address named: none");
@@ -2826,7 +2826,7 @@ fn doc_metadata_serves_a_shot_minted_members_terms_and_null_where_none() {
     assert_eq!(meta["birth"].as_str(), Some(by_version.as_str()), "the document's birth beside them");
     // The birth shape: a shot with no base into a memberless edition.
     let second = edition_with(port, &signed, "de");
-    let d1 = shot(port, &signed, &second, None, None, &shot_runs(port, Some(&signed), &second, 1, 2));
+    let d1 = shot(port, &signed, &second, None, None, &shot_ispans(port, Some(&signed), &second, 1, 2));
     assert_eq!(d1, format!("{second}.1"));
     assert_eq!(terms(&d1), (Some("2".into()), None), "the count, and the birth bit as null");
     assert_eq!(shot_base(&d1), None, "the birth shape records no base");
@@ -2849,7 +2849,7 @@ fn addr(s: &str) -> skep_address::Address {
 }
 
 /// A stored content extent — a resolved slot's span — from its I-start and
-/// its width in positions, as a run's `iextent` spells one.
+/// its width in positions, as an ispan's `iextent` spells one.
 fn extent(start: &str, width: u64) -> Span {
     let start = addr(start);
     let depth = start.tumbler().len();

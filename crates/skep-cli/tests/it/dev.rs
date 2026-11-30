@@ -14,7 +14,7 @@
 //! `doc_not_registered`; F3 the versions differ exactly as each rotated arm
 //! says, `compare` answers the predicted pairs, the bare address floats, and
 //! the removed arm's link floats; F4 the drafts answer the claimant and are
-//! withheld from a guest, the windowed run is withheld to the width and read
+//! withheld from a guest, the windowed ispan is withheld to the width and read
 //! by the claimant, and the second account's draft is withheld from the
 //! claimant too; F5 a second run adds nothing and says so, and a run cut
 //! short at its fifth document resumes and lands what a one-shot run lands,
@@ -377,7 +377,7 @@ fn log_position(board: &Board) -> u64 {
     board.health().expect("health").log_position()
 }
 
-/// One item of a delivery: text, or a withheld run.
+/// One item of a delivery: text, or a withheld ispan.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Item {
     Text(Vec<u8>),
@@ -969,7 +969,7 @@ fn the_seed_lands_every_shape_and_a_guest_reads_them() {
     assert_eq!(
         withheld,
         vec![Item::Withheld { width: 240, origin: nth_document("1.0.1", 15) }],
-        "the windowed run is withheld from a guest to the width, naming its origin"
+        "the windowed ispan is withheld from a guest to the width, naming its origin"
     );
     assert_eq!(
         text.concat(),
@@ -1500,8 +1500,8 @@ fn a_board_holding_a_document_past_doc_1_and_no_manifest_is_refused_by_the_probe
         "the halt names the document it read and the manifest it did not find: {}",
         r.err
     );
-    assert_eq!(log_position(&board), before, "the refused run wrote to the board");
-    assert!(!manifest.exists(), "the refused run made a manifest");
+    assert_eq!(log_position(&board), before, "the refused burst wrote to the board");
+    assert!(!manifest.exists(), "the refused burst made a manifest");
     let third = guest(&board, &frames::doc_metadata(&nth_document("1.0.1", 3)));
     assert_eq!(rejected(&third), Some("doc_not_registered"), "the run minted nothing: {third}");
 }

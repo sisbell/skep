@@ -5,7 +5,7 @@
 //! the skep-ux-design repository, §0 and §7.
 //!
 //! The merge reads the base — a member, or the document's own arrangement
-//! from before its first version — and the sides as run lists, and from
+//! from before its first version — and the sides as ispan lists, and from
 //! those lists alone it knows what each side removed (a base position
 //! absent from that side), what each side added (a position not the base's)
 //! and where each addition sits (between which two base positions). It
@@ -20,7 +20,7 @@
 //! judgment, or stops. The list, the gap report and the counts come back
 //! before anything is written.
 //!
-//! This build holds the library whole but its surfaces: [`compose_runs`],
+//! This build holds the library whole but its surfaces: [`compose_ispans`],
 //! the pure core, with [`base_of`] and [`script`] beside it; [`compose()`],
 //! the reads of §1.3 in order over a board but step 6's, the shot's bytes,
 //! which the landing reads — every read at ONE board position, which the
@@ -79,7 +79,7 @@
 //!
 //! **The one rule** (merge record §2): a case is safe when the two sides
 //! touched different material; a conflict when they touched the same
-//! material or the same spot — "same material" known exactly by run
+//! material or the same spot — "same material" known exactly by ispan
 //! identity, so a move is not a touch and an identical addition at one spot
 //! is not a difference, while one identity two sides placed at two spots
 //! is (CM-I33) — or met at one line's edge, a change inside a line and
@@ -91,7 +91,7 @@
 //! gap carry it, and the rules settle one:
 //!
 //! * `order` — two or more sides added at one spot: unsettled, the commit
-//!   order shown as the default, each side's runs together.
+//!   order shown as the default, each side's ispans together.
 //! * `anchor` — an addition beside a removal, one anchor surviving and no
 //!   base position between its anchors removed by two sides: settled,
 //!   placed beside the survivor — save at a line's edge, `line`.
@@ -145,15 +145,15 @@
 //! bytes added by two sides at one spot are kept once, the earlier side's
 //! identity, and a gap left with one side's material is settled by it; the
 //! record lists each place kept once under `values.applied`, and
-//! [`Record::deduped`] reads each with the sides kept and the runs dropped,
+//! [`Record::deduped`] reads each with the sides kept and the ispans dropped,
 //! which stay in their side with any link on them; a retype beside an edit
 //! keeps the retyping side's identity unless the caller asks the base's
-//! back, and the record then lists each retyped run M no longer holds under
-//! `values.retyped`, with its side. The rule reads the values of the runs it
+//! back, and the record then lists each retyped ispan M no longer holds under
+//! `values.retyped`, with its side. The rule reads the values of the ispans it
 //! compares, and the line rule reads, whatever the value rule's switches,
 //! the text that decides whether two sides' neighbouring changes meet at a
-//! line's edge — the same positions for every reader, no run of the base
-//! text between them past those read (skep #1174) — a run a side windows
+//! line's edge — the same positions for every reader, no ispan of the base
+//! text between them past those read (skep #1174) — an ispan a side windows
 //! from another document among either. Where the reader may not read that
 //! document the composition refuses naming it: at the value rule's read
 //! [`Refusal::Unreadable`], at the line rule's [`Refusal::LineTextWithheld`]
@@ -175,8 +175,8 @@ pub(crate) mod windows;
 mod tests;
 
 pub use compose::{
-    base_of, compose_runs, script, Choice, Composed, Gap, GapId, GapKind, InPlaceOp, Item, Options,
-    PlacedRun, Placement, Removed, ResolvedBy, Resolution, Run, RunCounts, SideIx, Spot, ValueLog,
+    base_of, compose_ispans, script, Choice, Composed, Gap, GapId, GapKind, InPlaceOp, Item, Options,
+    PlacedIspan, Placement, Removed, ResolvedBy, Resolution, Ispan, IspanCounts, SideIx, Spot, ValueLog,
 };
 pub use land::{
     land, record_published, replaced, resume, Landed, Landing, Merger, Replaced, SHOT_BODY_BUDGET,
@@ -185,7 +185,7 @@ pub use landings::baseless_landing;
 pub use windows::{given_parts, owed_parts, part_answers, Answers, Flag, Misfit, WindowPart};
 pub use reads::{
     compose, head_of, origin_of, Family, Inputs, Merged, NoUndo, Refusal, Role, Side,
-    SHOT_RUN_CAP,
+    SHOT_ISPAN_CAP,
 };
 pub use crate::publication::SupersedeCause;
 pub use record::{

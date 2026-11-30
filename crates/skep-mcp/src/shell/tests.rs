@@ -585,7 +585,7 @@ fn the_index_states_that_ask_an_act_are_said_once() {
 ///
 /// No line where none stands; else the bursts counted, those sent and so
 /// perhaps landed, and those waiting on the agent's `resolve` — a refused
-/// run's, which carries its refusal, and a moved document's — never a line
+/// burst's, which carries its refusal, and a moved document's — never a line
 /// held `head_unreadable` or `session_died`, whose refusal says why it waits
 /// and which the shell sends once the wait ends (the mutant that counts every
 /// line carrying a refusal tells the agent to resolve a burst a restart held,

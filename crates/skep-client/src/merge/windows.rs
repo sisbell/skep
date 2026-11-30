@@ -2,10 +2,10 @@
 //! of the merged list (the merge record's §1.5).
 //!
 //! The merge lands on the trunk with one shot from the head, and it writes
-//! no draft first, so its window runs are found here and composed through
+//! no draft first, so its window ispans are found here and composed through
 //! the publication family's one core ([`parts`](crate::publication::parts)):
 //! each `Family::Window` origin's state read once, a published origin not
-//! asked, every other origin's records read, its runs cut into parts at
+//! asked, every other origin's records read, its ispans cut into parts at
 //! their edges, each part's answer composed. The caller gives its answers
 //! ([`Answers`]) by the key a person reads — a part a record names by the
 //! version that publishes its words, ⟨E.j⟩ ([`WindowPart::version`]), any
@@ -20,14 +20,14 @@
 //! `doc_metadata` per distinct window origin at the head, other than a draft
 //! the landing names, whose words the shot re-mints; each unpublished
 //! origin's records in that origin's own account (`Record::of`), read once
-//! over every run of M that windows it, a window onto another account's
+//! over every ispan of M that windows it, a window onto another account's
 //! origin among them, none where the origin answers `withheld`, since a
 //! registered private document this merger may not read gives up no words
 //! and no records; the feed row of each record's commit for the version it
 //! names; the first and last words of each part the refusal or the
 //! acknowledgment says, read together, a part of a withheld origin saying
 //! none with no read; and the records of the draft side's own words, over
-//! M's draft-native runs (the twins, below).
+//! M's draft-native ispans (the twins, below).
 //!
 //! **Where a part stands.** A part's own place is its M-ordinal. The words
 //! it stands after are read off M, the merged text, since the shot lands in
@@ -49,26 +49,26 @@
 //!
 //! **The draft's kept places** ([`kept_places`]; wire.md §The publish shot
 //! and head-float, the kept places). A shot that renders a draft side sends
-//! beside each run of the draft's words the place the draft holds it at, so
+//! beside each ispan of the draft's words the place the draft holds it at, so
 //! the one commit re-windows the draft onto the published words and leaves it
 //! showing none of them as its own (the link-sets design §5.7 (viii); B3-S11
-//! P5). The runs that take a place are the draft's own words the shot
+//! P5). The ispans that take a place are the draft's own words the shot
 //! re-mints and a part answered by its counterpart, whose words the draft
-//! holds as a window ([`AnsweredRun::takes_a_place`]); the trunk's words, a
+//! holds as a window ([`AnsweredIspan::takes_a_place`]); the trunk's words, a
 //! plain window and a part kept private take none, as the board refuses a
 //! place beside them (`stray_place_unrecorded`). The places are read off the
 //! draft's own image as the composition read it — at the head inside its
 //! fences, or as of the draft's named position — never another side's, so
-//! M's coalescing is undone where the draft cuts a run: one run of
+//! M's coalescing is undone where the draft cuts an ispan: one ispan of
 //! M the draft holds at two places goes out as two, each at its own place,
 //! and no place is named twice. What the draft does not arrange takes none.
 //!
 //! **What the base carries** ([`carried`]; PUB-6.24). The board's source
-//! gate consults no origin for a run the shot's base already arranges, so
+//! gate consults no origin for an ispan the shot's base already arranges, so
 //! the words a `withheld` at the shot refuses ([`Refusal::WindowWithheld`])
-//! are never such a run's: the head's image, as the composition read it —
+//! are never such an ispan's: the head's image, as the composition read it —
 //! at the head inside its fences, or as of the draft's named position — is
-//! judged as the board judges the base, its runs on one chain joined where
+//! judged as the board judges the base, its ispans on one chain joined where
 //! they overlap or abut.
 //!
 //! **The twins** (PUB-3.9, the twin fence; wire.md §The publish shot and
@@ -76,7 +76,7 @@
 //! correspondence record already names as published would be refused
 //! `already_published` if sent as new, so it is not: after the window parts
 //! are answered the step reads the draft's records over M's draft-native
-//! runs — the fence's own read ([`records_of`]) — and cuts each run by
+//! ispans — the fence's own read ([`records_of`]) — and cuts each ispan by
 //! them, as the publication family's pre-check does ([`recompose`]). A piece
 //! a record covers goes by reference to the record's `to`, the place of its
 //! words in the draft beside it, so the one commit re-windows the draft
@@ -100,15 +100,15 @@ use serde_json::Value;
 use skep_address::Address;
 
 use crate::address::{account_of, parse_address};
-use crate::board::answers::IRun;
+use crate::board::answers::ImageIspan;
 use crate::board::frames::{self, Slot};
 use crate::halt::Halt;
 use crate::publication::enumerate::read_record_as;
 use crate::publication::landed::recompose;
 use crate::publication::parts::{composed_parts, origin_state, parts_of, OriginState};
-use crate::publication::{self, answers_onto, compose_part, owned_by, renamed, Door, Fault, ISpan, OriginAnswer as Answer, OwedAnswer, PartComposition, PartKey, Publisher, Record, Window, MAX_WIRE_LIST};
+use crate::publication::{self, answers_onto, compose_part, owned_by, renamed, Door, Fault, StoredIspan, OriginAnswer as Answer, OwedAnswer, PartComposition, PartKey, Publisher, Record, Window, MAX_WIRE_LIST};
 
-use super::compose::{Item, PlacedRun, Run, SideIx};
+use super::compose::{Item, PlacedIspan, Ispan, SideIx};
 use super::land::{own_fault_face, Merger, Writer};
 use super::reads::{content_prefix, records_of, session_ended, values_for, values_of, Family, Merged, Refusal, Side};
 use super::record::{PartAnswer, RecordedAnswer};
@@ -145,8 +145,8 @@ pub struct Answers {
 /// showing the placeholder and the owner; the embedder says them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WindowPart {
-    /// The part: `run` the run of M, or of the draft's selection at the
-    /// panel's route, and `part` its place in the run's window.
+    /// The part: `ispan` the ispan of M, or of the draft's selection at the
+    /// panel's route, and `part` its place in the ispan's window.
     pub key: PartKey,
     /// The part's first words; `None` where this merger may not read them.
     pub words: Option<String>,
@@ -162,11 +162,11 @@ pub struct WindowPart {
     /// The origin's owner, where it is not the merger.
     pub owner: Option<String>,
     /// The part's words, on the origin's chain.
-    pub span: ISpan,
+    pub span: StoredIspan,
     /// The record that names the part's words as published, where one does.
     pub record: Option<Address>,
     /// The published words the record names, ⟨E.j⟩'s span of them.
-    pub counterpart: Option<ISpan>,
+    pub counterpart: Option<StoredIspan>,
     /// ⟨E.j⟩, the member the record's commit minted; the document its `to`
     /// lies in where the feed no longer holds the commit's row.
     pub version: Option<Address>,
@@ -224,7 +224,7 @@ pub(super) struct ShotParts {
     /// The answers standing at their parts.
     pub(super) answered: BTreeMap<PartKey, Answer>,
     /// The list the shot places ([`applied`]).
-    pub(super) runs: Vec<AnsweredRun>,
+    pub(super) ispans: Vec<AnsweredIspan>,
     /// Each answer as the record keeps it.
     pub(super) recorded: Vec<PartAnswer>,
     /// The draft side's words a record names as published, each carried as
@@ -261,64 +261,64 @@ impl ShotParts {
     /// Sets the twins, and the list the shot places under them ([`applied`]).
     fn set_twins(&mut self, merged: &Merged, twins: Vec<PartAnswer>) {
         self.twins = twins;
-        self.runs = applied(&merged.composed.runs, &merged.families, &merged.inputs.doc, &self.kept());
+        self.ispans = applied(&merged.composed.ispans, &merged.families, &merged.inputs.doc, &self.kept());
     }
 }
 
-/// One run of the list a shot places: a run of M as the answers leave it.
+/// One ispan of the list a shot places: an ispan of M as the answers leave it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct AnsweredRun {
-    /// The run.
-    pub(super) run: Run,
+pub(super) struct AnsweredIspan {
+    /// The ispan.
+    pub(super) ispan: Ispan,
     /// Its family in the shot.
     pub(super) family: Family,
     /// The side a value read prefers.
     pub(super) side: Option<SideIx>,
-    /// The run its values are read through.
+    /// The ispan its values are read through.
     ///
-    /// It is the run itself, or the window's own span where the run is the
+    /// It is the ispan itself, or the window's own span where the ispan is the
     /// published words a record names.
-    pub(super) through: Run,
+    pub(super) through: Ispan,
 }
 
-impl AnsweredRun {
-    /// Returns whether the shot sends the draft's place beside this run.
+impl AnsweredIspan {
+    /// Returns whether the shot sends the draft's place beside this ispan.
     ///
     /// It is the draft's words the shot re-mints and a part answered by its
-    /// counterpart (the module's doc); the board refuses any other run a
+    /// counterpart (the module's doc); the board refuses any other ispan a
     /// place (`stray_place_unrecorded`; wire.md §The publish shot and
     /// head-float).
     fn takes_a_place(&self) -> bool {
-        self.family == Family::DraftNative || self.through != self.run
+        self.family == Family::DraftNative || self.through != self.ispan
     }
 
-    /// Returns the run's `width` positions from `offset`.
-    fn piece(&self, offset: u64, width: u64) -> AnsweredRun {
-        let cut = |r: &Run| Run::new(r.origin.clone(), r.i_start + offset, width);
-        AnsweredRun { run: cut(&self.run), family: self.family, side: self.side, through: cut(&self.through) }
+    /// Returns the ispan's `width` positions from `offset`.
+    fn piece(&self, offset: u64, width: u64) -> AnsweredIspan {
+        let cut = |r: &Ispan| Ispan::new(r.origin.clone(), r.i_start + offset, width);
+        AnsweredIspan { ispan: cut(&self.ispan), family: self.family, side: self.side, through: cut(&self.through) }
     }
 }
 
 /// Returns the list a shot sends, each piece beside its kept place.
 ///
-/// `runs` are cut where the draft whose `image` is given cuts them, and each
-/// piece carries the draft's own place of its words, `None` for a run that
+/// `ispans` are cut where the draft whose `image` is given cuts them, and each
+/// piece carries the draft's own place of its words, `None` for an ispan that
 /// takes no place and for words the draft does not arrange (the module's
-/// doc). A piece is the longest stretch of a run the draft holds at one
+/// doc). A piece is the longest stretch of an ispan the draft holds at one
 /// place no earlier piece has named; a stretch it holds nowhere, or only at
 /// places already named, goes with no place. Each place is named once, so
 /// words the draft arranges twice take its occurrences in V-order, the k-th
 /// copy in M the k-th place. The board re-windows the entries in order, each
 /// moving only its own width, so the places stay true from the first entry
-/// to the last. With no `image` every run stands uncut with no place.
-pub(super) fn kept_places(runs: &[AnsweredRun], image: Option<&[IRun]>) -> Vec<(AnsweredRun, Option<u64>)> {
+/// to the last. With no `image` every ispan stands uncut with no place.
+pub(super) fn kept_places(ispans: &[AnsweredIspan], image: Option<&[ImageIspan]>) -> Vec<(AnsweredIspan, Option<u64>)> {
     let Some(image) = image else {
-        return runs.iter().map(|answered| (answered.clone(), None)).collect();
+        return ispans.iter().map(|answered| (answered.clone(), None)).collect();
     };
     // The draft's stretches no piece has named, in V-order.
-    let mut free: Vec<IRun> = image.to_vec();
-    let mut out = Vec::with_capacity(runs.len());
-    for answered in runs {
+    let mut free: Vec<ImageIspan> = image.to_vec();
+    let mut out = Vec::with_capacity(ispans.len());
+    for answered in ispans {
         if !answered.takes_a_place() {
             out.push((answered.clone(), None));
             continue;
@@ -337,10 +337,10 @@ pub(super) fn kept_places(runs: &[AnsweredRun], image: Option<&[IRun]>) -> Vec<(
                     let before = cursor - r.first;
                     let after = r.first + r.width - cursor - width;
                     if after > 0 {
-                        free.insert(k, IRun { prefix: r.prefix.clone(), first: cursor + width, width: after, ordinal: place + width });
+                        free.insert(k, ImageIspan { prefix: r.prefix.clone(), first: cursor + width, width: after, ordinal: place + width });
                     }
                     if before > 0 {
-                        free.insert(k, IRun { prefix: r.prefix, first: r.first, width: before, ordinal: r.ordinal });
+                        free.insert(k, ImageIspan { prefix: r.prefix, first: r.first, width: before, ordinal: r.ordinal });
                     }
                     (width, Some(place))
                 }
@@ -356,62 +356,62 @@ pub(super) fn kept_places(runs: &[AnsweredRun], image: Option<&[IRun]>) -> Vec<(
     out
 }
 
-/// Returns whether the shot's base carries `run`: whether `base`'s runs on
-/// `run`'s chain, joined where they overlap or abut, hold every word of it.
+/// Returns whether the shot's base carries `ispan`: whether `base`'s ispans on
+/// `ispan`'s chain, joined where they overlap or abut, hold every word of it.
 ///
-/// It is the source gate's own test of a run the base already arranges,
+/// It is the source gate's own test of an ispan the base already arranges,
 /// which the board carries with no consult (PUB-6.24; wire.md §The publish
-/// shot and head-float, the source gate) — so two base runs adjoining in
-/// I-space carry a run neither holds whole, wherever the base arranges them.
-/// `base` is the base's image, its runs in V order; a run of width 0 holds
+/// shot and head-float, the source gate) — so two base ispans adjoining in
+/// I-space carry an ispan neither holds whole, wherever the base arranges them.
+/// `base` is the base's image, its ispans in V order; an ispan of width 0 holds
 /// no word, and is carried.
-pub(super) fn carried(base: &[IRun], run: &Run) -> bool {
-    let chain = content_prefix(&run.origin);
+pub(super) fn carried(base: &[ImageIspan], ispan: &Ispan) -> bool {
+    let chain = content_prefix(&ispan.origin);
     let mut held: Vec<(u64, u64)> = base
         .iter()
         .filter(|r| r.prefix == chain)
         .map(|r| (r.first, r.first.saturating_add(r.width)))
         .collect();
     held.sort_unstable();
-    // How far the joined runs hold the run's words from its first on.
-    let mut reach = run.i_start;
+    // How far the joined ispans hold the ispan's words from its first on.
+    let mut reach = ispan.i_start;
     for (first, end) in held {
         if first > reach {
             break;
         }
         reach = reach.max(end);
     }
-    reach >= run.reach()
+    reach >= ispan.reach()
 }
 
 /// Returns M as `answers` leave it — the list a shot places, the read-first
 /// compares a member with and a record's verification recomputes.
 ///
-/// A run no answer covers stands; a part kept private stands in its own
+/// An ispan no answer covers stands; a part kept private stands in its own
 /// words; a part left out is gone; a part windowed becomes the published
 /// words its record names, the document's own family where they lie in
-/// `doc`, a window elsewhere. A run is cut only at an answer's edges.
-pub(super) fn applied(runs: &[PlacedRun], families: &[Family], doc: &Address, answers: &[PartAnswer]) -> Vec<AnsweredRun> {
-    let mut out = Vec::with_capacity(runs.len());
-    for (placed, family) in runs.iter().zip(families) {
-        let run = &placed.run;
-        let mut cursor = run.i_start;
-        while cursor < run.reach() {
-            let covering = answers.iter().find(|a| a.from.origin == run.origin && a.from.i_start <= cursor && cursor < a.from.reach());
+/// `doc`, a window elsewhere. An ispan is cut only at an answer's edges.
+pub(super) fn applied(ispans: &[PlacedIspan], families: &[Family], doc: &Address, answers: &[PartAnswer]) -> Vec<AnsweredIspan> {
+    let mut out = Vec::with_capacity(ispans.len());
+    for (placed, family) in ispans.iter().zip(families) {
+        let ispan = &placed.ispan;
+        let mut cursor = ispan.i_start;
+        while cursor < ispan.reach() {
+            let covering = answers.iter().find(|a| a.from.origin == ispan.origin && a.from.i_start <= cursor && cursor < a.from.reach());
             let end = match covering {
-                Some(a) => a.from.reach().min(run.reach()),
-                None => answers.iter().filter(|a| a.from.origin == run.origin && a.from.i_start > cursor).map(|a| a.from.i_start).min().unwrap_or(run.reach()).min(run.reach()),
+                Some(a) => a.from.reach().min(ispan.reach()),
+                None => answers.iter().filter(|a| a.from.origin == ispan.origin && a.from.i_start > cursor).map(|a| a.from.i_start).min().unwrap_or(ispan.reach()).min(ispan.reach()),
             };
-            let piece = Run::new(run.origin.clone(), cursor, end - cursor);
+            let piece = Ispan::new(ispan.origin.clone(), cursor, end - cursor);
             match covering {
-                None => out.push(AnsweredRun { run: piece.clone(), family: *family, side: placed.side, through: piece }),
+                None => out.push(AnsweredIspan { ispan: piece.clone(), family: *family, side: placed.side, through: piece }),
                 Some(a) => match (a.answer, &a.to) {
-                    (RecordedAnswer::KeepPrivate, _) => out.push(AnsweredRun { run: piece.clone(), family: *family, side: placed.side, through: piece }),
+                    (RecordedAnswer::KeepPrivate, _) => out.push(AnsweredIspan { ispan: piece.clone(), family: *family, side: placed.side, through: piece }),
                     (RecordedAnswer::LeaveOut, _) => {}
                     (RecordedAnswer::Window, Some(to)) => {
-                        let published = Run::new(to.origin.clone(), to.i_start + (cursor - a.from.i_start), end - cursor);
+                        let published = Ispan::new(to.origin.clone(), to.i_start + (cursor - a.from.i_start), end - cursor);
                         let family = if to.origin == *doc { Family::Own } else { Family::Window };
-                        out.push(AnsweredRun { run: published, family, side: placed.side, through: piece });
+                        out.push(AnsweredIspan { ispan: published, family, side: placed.side, through: piece });
                     }
                     (RecordedAnswer::Window, None) => {}
                 },
@@ -422,19 +422,19 @@ pub(super) fn applied(runs: &[PlacedRun], families: &[Family], doc: &Address, an
     out
 }
 
-/// Returns each draft-native run of `runs` — a draft side's words a shot
+/// Returns each draft-native ispan of `ispans` — a draft side's words a shot
 /// re-mints under the trunk — with the V-ordinal, from 1, it lands at in the
-/// member the shot mints, the side its words are read through and the run
+/// member the shot mints, the side its words are read through and the ispan
 /// they are read as: what a member's words are checked against where the
 /// addresses match by width alone (`first_word_difference`).
-pub(super) fn re_minted(runs: &[AnsweredRun]) -> Vec<(u64, Option<usize>, &Run)> {
+pub(super) fn re_minted(ispans: &[AnsweredIspan]) -> Vec<(u64, Option<usize>, &Ispan)> {
     let mut at = 1u64;
     let mut out = Vec::new();
-    for answered in runs {
+    for answered in ispans {
         if answered.family == Family::DraftNative {
             out.push((at, answered.side.map(|s| usize::from(s.0)), &answered.through));
         }
-        at = at.saturating_add(answered.run.width);
+        at = at.saturating_add(answered.ispan.width);
     }
     out
 }
@@ -462,9 +462,9 @@ pub(super) fn step(writer: &Writer<'_>, merged: &Merged, answers: &Answers, draf
     for window in &windows {
         for (key, composition) in composed_parts(window, &answered) {
             let part = &window.parts[key.part];
-            let from = Run::new(window.origin.clone(), part.span.first, part.span.width);
+            let from = Ispan::new(window.origin.clone(), part.span.first, part.span.width);
             match composition {
-                PartComposition::ByReference(published) => recorded.push(PartAnswer { from, answer: RecordedAnswer::Window, to: Some(Run::new(published.origin, published.i_start, published.width)) }),
+                PartComposition::ByReference(published) => recorded.push(PartAnswer { from, answer: RecordedAnswer::Window, to: Some(Ispan::new(published.origin, published.i_start, published.width)) }),
                 PartComposition::KeptPrivate(_) => recorded.push(PartAnswer { from, answer: RecordedAnswer::KeepPrivate, to: None }),
                 PartComposition::LeftOut => recorded.push(PartAnswer { from, answer: RecordedAnswer::LeaveOut, to: None }),
                 // No answer of the shot's composes publish-first: the words
@@ -508,7 +508,7 @@ pub(super) fn step(writer: &Writer<'_>, merged: &Merged, answers: &Answers, draf
         let parts = given.split_off(answered_parts);
         return Err(Refusal::WindowPartsOwed { parts, misfits, given });
     }
-    let mut shot = ShotParts { windows, answered, runs: Vec::new(), recorded, twins: Vec::new(), given };
+    let mut shot = ShotParts { windows, answered, ispans: Vec::new(), recorded, twins: Vec::new(), given };
     shot.set_twins(merged, twins_of(writer, merged)?);
     Ok(shot)
 }
@@ -517,7 +517,7 @@ pub(super) fn step(writer: &Writer<'_>, merged: &Merged, answers: &Answers, draf
 ///
 /// Each is the answer windowed to the record's `to` that sends it by
 /// reference (the module's doc, the twins). The records are the twin fence's
-/// own read, of the merger's own draft, over those runs alone, so a merge
+/// own read, of the merger's own draft, over those ispans alone, so a merge
 /// with no draft side reads nothing here.
 ///
 /// # Errors
@@ -527,15 +527,15 @@ pub(super) fn step(writer: &Writer<'_>, merged: &Merged, answers: &Answers, draf
 /// under the merger's token as [`Refusal::SessionEnded`], an answer of
 /// another shape faced, a dial fault.
 fn twins_of(writer: &Writer<'_>, merged: &Merged) -> Result<Vec<PartAnswer>, Refusal> {
-    let native: Vec<Run> = merged.composed.runs.iter().zip(&merged.families).filter(|(_, family)| **family == Family::DraftNative).map(|(placed, _)| placed.run.clone()).collect();
+    let native: Vec<Ispan> = merged.composed.ispans.iter().zip(&merged.families).filter(|(_, family)| **family == Family::DraftNative).map(|(placed, _)| placed.ispan.clone()).collect();
     let records = records_of(&writer.reader, writer.merger.account, &native)?;
     let mut twins = Vec::new();
-    for run in &native {
-        let whole = publication::Run::new(run.origin.clone(), run.i_start, run.width);
+    for ispan in &native {
+        let whole = publication::Ispan::new(ispan.origin.clone(), ispan.i_start, ispan.width);
         for (piece, offset, by_reference) in recompose(&whole, &records) {
             if by_reference {
-                let from = Run::new(run.origin.clone(), run.i_start + offset, piece.width);
-                let to = Run::new(piece.origin.clone(), piece.i_start, piece.width);
+                let from = Ispan::new(ispan.origin.clone(), ispan.i_start + offset, piece.width);
+                let to = Ispan::new(piece.origin.clone(), piece.i_start, piece.width);
                 twins.push(PartAnswer { from, answer: RecordedAnswer::Window, to: Some(to) });
             }
         }
@@ -588,7 +588,7 @@ pub(super) fn recheck(writer: &Writer<'_>, merged: &Merged, shot: &ShotParts, dr
         if carried.contains_key(&key) {
             continue;
         }
-        let window = now.iter().find(|w| w.run == key.run).expect("a part `renamed` answered is a part of `now`");
+        let window = now.iter().find(|w| w.ispan == key.ispan).expect("a part `renamed` answered is a part of `now`");
         wanted.push(Wanted {
             window,
             k: key.part,
@@ -628,7 +628,7 @@ pub fn owed_parts(board: &crate::board::Board, merged: &Merged, merger: Merger<'
     let wanted = owed
         .iter()
         .map(|o| {
-            let window = windows.iter().find(|w| w.run == o.part.run).ok_or_else(|| own_fault_face("an owed part names no window", format!("{:?}", o.part)))?;
+            let window = windows.iter().find(|w| w.ispan == o.part.ispan).ok_or_else(|| own_fault_face("an owed part names no window", format!("{:?}", o.part)))?;
             Ok(Wanted {
                 window,
                 k: o.part.part,
@@ -679,9 +679,9 @@ pub fn part_answers(windows: &[Window], answers: &BTreeMap<PartKey, Answer>) -> 
     let mut out = Vec::new();
     for window in windows {
         for (k, part) in window.parts.iter().enumerate() {
-            let from = Run::new(window.origin.clone(), part.span.first, part.span.width);
+            let from = Ispan::new(window.origin.clone(), part.span.first, part.span.width);
             match compose_part(window, k, answers.get(&window.key(k)).copied().filter(|a| part.admits(*a))) {
-                PartComposition::ByReference(published) => out.push(PartAnswer { from, answer: RecordedAnswer::Window, to: Some(Run::new(published.origin, published.i_start, published.width)) }),
+                PartComposition::ByReference(published) => out.push(PartAnswer { from, answer: RecordedAnswer::Window, to: Some(Ispan::new(published.origin, published.i_start, published.width)) }),
                 PartComposition::KeptPrivate(_) => out.push(PartAnswer { from, answer: RecordedAnswer::KeepPrivate, to: None }),
                 PartComposition::LeftOut => out.push(PartAnswer { from, answer: RecordedAnswer::LeaveOut, to: None }),
                 PartComposition::PublishFirst | PartComposition::Owed => {}
@@ -700,11 +700,11 @@ fn publisher<'a>(writer: &Writer<'a>) -> Publisher<'a> {
 /// Reads M's windows through `door` — the one read the step and the
 /// re-read share.
 ///
-/// Each run of M's `Family::Window` is read for its origin's state, one
+/// Each ispan of M's `Family::Window` is read for its origin's state, one
 /// `doc_metadata` per distinct origin at the head, a draft the landing
 /// names passed over as the document's own re-minted words; an unpublished
 /// origin's records are read in its own account, none where it answers
-/// `withheld`, and the run is cut into its parts ([`parts_of`]).
+/// `withheld`, and the ispan is cut into its parts ([`parts_of`]).
 ///
 /// # Errors
 ///
@@ -716,14 +716,14 @@ fn read_windows(door: &Door<'_>, account: &str, merged: &Merged, draft: Option<&
     let mut withheld = BTreeSet::new();
     let mut out = Vec::new();
     let mut ordinal = 1u64;
-    for (i, (placed, family)) in merged.composed.runs.iter().zip(&merged.families).enumerate() {
-        let run = &placed.run;
+    for (i, (placed, family)) in merged.composed.ispans.iter().zip(&merged.families).enumerate() {
+        let ispan = &placed.ispan;
         let at = ordinal;
-        ordinal = ordinal.saturating_add(run.width);
-        if *family != Family::Window || draft == Some(&run.origin) {
+        ordinal = ordinal.saturating_add(ispan.width);
+        if *family != Family::Window || draft == Some(&ispan.origin) {
             continue;
         }
-        let origin = run.origin.to_string();
+        let origin = ispan.origin.to_string();
         let state = match states.get(&origin).copied() {
             Some(state) => state,
             None => {
@@ -735,26 +735,26 @@ fn read_windows(door: &Door<'_>, account: &str, merged: &Merged, draft: Option<&
         let foreign = !owned_by(&origin, account);
         match state {
             OriginState::Published => continue,
-            OriginState::Withheld if !foreign => return Err(Fault::Unreadable(run.origin.clone())),
+            OriginState::Withheld if !foreign => return Err(Fault::Unreadable(ispan.origin.clone())),
             OriginState::Private | OriginState::Withheld => {}
         }
-        let piece = publication::Run::new(run.origin.clone(), run.i_start, run.width);
+        let piece = publication::Ispan::new(ispan.origin.clone(), ispan.i_start, ispan.width);
         let owner = account_of(&origin).unwrap_or_default();
         if state == OriginState::Withheld {
-            withheld.insert(run.origin.clone());
+            withheld.insert(ispan.origin.clone());
         } else if !records.contains_key(&origin) {
-            // Every run of M onto the origin, its records read once.
-            let onto: Vec<publication::Run> = merged.composed.runs.iter().filter(|p| p.run.origin == run.origin).map(|p| publication::Run::new(p.run.origin.clone(), p.run.i_start, p.run.width)).collect();
+            // Every ispan of M onto the origin, its records read once.
+            let onto: Vec<publication::Ispan> = merged.composed.ispans.iter().filter(|p| p.ispan.origin == ispan.origin).map(|p| publication::Ispan::new(p.ispan.origin.clone(), p.ispan.i_start, p.ispan.width)).collect();
             records.insert(origin.clone(), origin_records(door, &owner, &origin, &onto)?);
         }
         let held = records.get(&origin).map_or(&[][..], Vec::as_slice);
         let parts = parts_of(&piece, at, held, foreign);
         out.push(Window {
-            run: i,
-            origin: run.origin.clone(),
+            ispan: i,
+            origin: ispan.origin.clone(),
             owner,
-            i_start: run.i_start,
-            width: run.width,
+            i_start: ispan.i_start,
+            width: ispan.width,
             parts,
         });
     }
@@ -762,28 +762,28 @@ fn read_windows(door: &Door<'_>, account: &str, merged: &Merged, draft: Option<&
 }
 
 /// Reads the correspondence records homed in `origin` whose `from` covers
-/// part of `runs`, M's runs onto it, held to `owner` — the origin's own
+/// part of `ispans`, M's ispans onto it, held to `owner` — the origin's own
 /// account, since only its owner's commit mints a record homed in it (the
 /// link-sets design §5.5).
 ///
 /// It is the publication family's read of a window's records
 /// (`publication::parts`' `window_records`) made once for the origin: one
 /// four-set read over the record class homed in the origin per
-/// `MAX_WIRE_LIST` of the runs' spans, each span asked once however many
-/// runs hold it, and each hit read once and kept by the reader's own test
-/// (`read_record_as`). A record covering no word of a run cuts no part of
+/// `MAX_WIRE_LIST` of the ispans' spans, each span asked once however many
+/// ispans hold it, and each hit read once and kept by the reader's own test
+/// (`read_record_as`). A record covering no word of an ispan cuts no part of
 /// it ([`parts_of`]), and a word is named by one record at most (the twin
-/// fence), so each run's parts are those a read of its own records cuts.
+/// fence), so each ispan's parts are those a read of its own records cuts.
 ///
 /// # Errors
 ///
 /// The reads' faults.
-fn origin_records(door: &Door<'_>, owner: &str, origin: &str, runs: &[publication::Run]) -> Result<Vec<Record>, Fault> {
+fn origin_records(door: &Door<'_>, owner: &str, origin: &str, ispans: &[publication::Ispan]) -> Result<Vec<Record>, Fault> {
     let unit = |a: &str| frames::unit_span(a).as_array().cloned().unwrap_or_default();
     let home = unit(origin);
     let subtype = unit(frames::T_CORRESPONDENCE);
     let mut asked = HashSet::new();
-    let spans: Vec<Value> = runs.iter().filter(|r| asked.insert((r.i_start, r.width))).map(|r| frames::i_span(&r.i_start_text(), r.width)).collect();
+    let spans: Vec<Value> = ispans.iter().filter(|r| asked.insert((r.i_start, r.width))).map(|r| frames::i_span(&r.i_start_text(), r.width)).collect();
     let mut out: Vec<Record> = Vec::new();
     for chunk in spans.chunks(MAX_WIRE_LIST) {
         let query = frames::find_links_four(Slot::Spans(&home), Slot::Spans(chunk), Slot::Any, Slot::Spans(&subtype));
@@ -940,7 +940,7 @@ impl PartReads<'_> {
     /// Returns each of `wanted` as a refusal or an acknowledgment names it.
     ///
     /// Their words are read together ([`PartReads::words`]): at the shot,
-    /// one `values_of` of every part's first words and of the runs of M
+    /// one `values_of` of every part's first words and of the ispans of M
     /// before each part that wants them, each holder's in as few reads as
     /// the budgets allow; off a draft, one `values_by_ordinal` of the
     /// draft's spans. A part of an origin this merger may not read says no
@@ -968,35 +968,35 @@ impl PartReads<'_> {
         let mut plan: Vec<(Option<usize>, Option<Vec<Before>>)> = Vec::with_capacity(wanted.len());
         let items = match &self.source {
             Source::Merged => {
-                let mut reads: Vec<(Option<usize>, Run)> = Vec::new();
+                let mut reads: Vec<(Option<usize>, Ispan)> = Vec::new();
                 for w in wanted {
                     let part = &w.window.parts[w.k];
                     let first = (!self.withheld.contains(&w.window.origin)).then(|| {
-                        reads.push((None, Run::new(w.window.origin.clone(), part.span.first, part.span.width.min(WORDS_READ))));
+                        reads.push((None, Ispan::new(w.window.origin.clone(), part.span.first, part.span.width.min(WORDS_READ))));
                         reads.len() - 1
                     });
                     let before = (w.after && part.ordinal > 1).then(|| {
                         let from = part.ordinal.saturating_sub(WORDS_READ).max(1);
                         let mut stretches = Vec::new();
                         let mut at = 1u64;
-                        for placed in &merged.composed.runs {
-                            let run = &placed.run;
-                            let (lo, hi) = (at.max(from), (at + run.width).min(part.ordinal));
+                        for placed in &merged.composed.ispans {
+                            let ispan = &placed.ispan;
+                            let (lo, hi) = (at.max(from), (at + ispan.width).min(part.ordinal));
                             if lo < hi {
-                                if self.withheld.contains(&run.origin) {
+                                if self.withheld.contains(&ispan.origin) {
                                     stretches.push(Before::Withheld);
                                 } else {
-                                    reads.push((placed.side.map(|s| s.0 as usize), Run::new(run.origin.clone(), run.i_start + (lo - at), hi - lo)));
+                                    reads.push((placed.side.map(|s| s.0 as usize), Ispan::new(ispan.origin.clone(), ispan.i_start + (lo - at), hi - lo)));
                                     stretches.push(Before::Read(reads.len() - 1));
                                 }
                             }
-                            at = at.saturating_add(run.width);
+                            at = at.saturating_add(ispan.width);
                         }
                         stretches
                     });
                     plan.push((first, before));
                 }
-                let asked: Vec<(Option<usize>, &Run)> = reads.iter().map(|(prefer, run)| (*prefer, run)).collect();
+                let asked: Vec<(Option<usize>, &Ispan)> = reads.iter().map(|(prefer, ispan)| (*prefer, ispan)).collect();
                 values_of(&self.writer.reader, &merged.inputs.doc, &merged.maps, &asked).ok()?
             }
             Source::Draft(into) => {
@@ -1040,7 +1040,7 @@ impl PartReads<'_> {
     fn part(&self, w: &Wanted<'_>) -> Result<WindowPart, Refusal> {
         let part = &w.window.parts[w.k];
         let (writer, merged, source) = (self.writer, self.merged, &self.source);
-        let reading = Run::new(w.window.origin.clone(), part.span.first, part.span.width.min(WORDS_READ));
+        let reading = Ispan::new(w.window.origin.clone(), part.span.first, part.span.width.min(WORDS_READ));
         let words = first_words(writer, merged, source, &reading, part.ordinal)?;
         let after = if w.after { words_before(writer, merged, source, part.ordinal)? } else { None };
         Ok(self.named(w, words, after))
@@ -1074,15 +1074,15 @@ impl PartReads<'_> {
 /// Returns each published side of `merged` showing `span` as a placeholder.
 ///
 /// The published sides are the head and every daughter side (the merge
-/// record's §1.5): a side shows a placeholder where it arranges a run of
+/// record's §1.5): a side shows a placeholder where it arranges an ispan of
 /// `span`'s own origin chain, which stands behind the placeholder for a
 /// reader of that version; a draft side or a fork side is no published
 /// version.
-fn sides_showing(merged: &Merged, span: &ISpan) -> Vec<Address> {
+fn sides_showing(merged: &Merged, span: &StoredIspan) -> Vec<Address> {
     let mut out = Vec::new();
     for (i, map) in merged.maps.iter().enumerate() {
         let published = i == 0 || matches!(merged.inputs.sides.get(i - 1), Some(Side::Member(_)));
-        if published && map.runs.iter().any(|r| r.prefix == span.chain && r.first < span.reach() && span.first < r.first + r.width) {
+        if published && map.ispans.iter().any(|r| r.prefix == span.chain && r.first < span.reach() && span.first < r.first + r.width) {
             out.push(map.doc.clone());
         }
     }
@@ -1098,7 +1098,7 @@ fn sides_showing(merged: &Merged, span: &ISpan) -> Vec<Address> {
 /// The read's refusals but [`Refusal::Unreadable`], which answers `None` —
 /// a `withheld` naming no document this client parses at a read by
 /// identity is the board's refusal verbatim (SP-18).
-fn first_words(writer: &Writer<'_>, merged: &Merged, source: &Source<'_>, reading: &Run, ordinal: u64) -> Result<Option<String>, Refusal> {
+fn first_words(writer: &Writer<'_>, merged: &Merged, source: &Source<'_>, reading: &Ispan, ordinal: u64) -> Result<Option<String>, Refusal> {
     let items = match source {
         Source::Merged => values_for(&writer.reader, &merged.inputs.doc, &merged.maps, None, reading),
         Source::Draft(into) => writer.reader.values(into, ordinal, reading.width),
@@ -1132,18 +1132,18 @@ fn words_before(writer: &Writer<'_>, merged: &Merged, source: &Source<'_>, ordin
         },
         Source::Merged => {
             let mut at = 1u64;
-            for placed in &merged.composed.runs {
-                let run = &placed.run;
-                let (lo, hi) = (at.max(from), (at + run.width).min(ordinal));
+            for placed in &merged.composed.ispans {
+                let ispan = &placed.ispan;
+                let (lo, hi) = (at.max(from), (at + ispan.width).min(ordinal));
                 if lo < hi {
-                    let piece = Run::new(run.origin.clone(), run.i_start + (lo - at), hi - lo);
+                    let piece = Ispan::new(ispan.origin.clone(), ispan.i_start + (lo - at), hi - lo);
                     match values_for(&writer.reader, &merged.inputs.doc, &merged.maps, placed.side.map(|s| s.0 as usize), &piece) {
                         Ok(read) => items.extend(read),
                         Err(Refusal::Unreadable(_)) => items.clear(),
                         Err(e) => return Err(e),
                     }
                 }
-                at = at.saturating_add(run.width);
+                at = at.saturating_add(ispan.width);
             }
         }
     }

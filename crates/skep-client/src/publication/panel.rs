@@ -17,11 +17,11 @@
 //! the read-with presence over the person's published homes (W1 (a)),
 //! for every published document of the person's, the possible
 //! destinations, so the count knows which read-with a destination still
-//! needs; and `E`'s own links on the re-inserted runs (§5.2's line for
+//! needs; and `E`'s own links on the re-inserted ispans (§5.2's line for
 //! them, [`Panel::edition_links`]): the rendering draft's `find_links_v`
 //! over the V-spans of the words this publication re-inserts
 //! (`Enumeration::reinserted`), in the parts the draft's image cuts them
-//! into — each within the runs a board answers in one region read and the
+//! into — each within the ispans a board answers in one region read and the
 //! spans one frame carries (`Door::region_addrs`) — no frame at the mint
 //! form, where no `E` stands yet, or where it re-inserts nothing — each
 //! answered address homed in `E`'s chain read once, and
@@ -72,18 +72,18 @@
 //! ⟨n⟩ nor ⟨r⟩. A PUBLIC row states whether `E` is read with the set and
 //! draws no switch. Every row's SWITCH is the caller's input ([`Switches`]:
 //! a private row OFF by default, the formatting line no switch, a public row
-//! its state). The drafts `also` names have no window — their runs are
+//! its state). The drafts `also` names have no window — their ispans are
 //! re-minted as the document's own words, not windowed (the Nelson way,
 //! B3-S10) — and the panel answers for each instead THE STATEMENT's count
 //! ([`inherited`]): the passages first written in it, the data of P2 (i)'s
 //! statement before the act ("⟨n⟩ passages first written in ⟨D⟩ publish as
 //! ⟨E⟩'s own words; ⟨D⟩ keeps a record of where they went"), consecutive
-//! runs of one origin in the selection's V-order counted once; the
+//! ispans of one origin in the selection's V-order counted once; the
 //! rendering draft's own words are counted nowhere, nor a passage an
 //! earlier shot already published, which the selection as published holds
 //! as the published words its twin names. THE MERGE RECORDS LEFT
 //! OUT ([`MergeRecords`]) are the panel's data too: per named draft whose
-//! runs of the selection hold any, how many — the enumeration's cut, which
+//! ispans of the selection hold any, how many — the enumeration's cut, which
 //! no publication carries (the merge record's decision 7), the data of the
 //! statement "⟨n⟩ merge records in ⟨label⟩ stay private and are not
 //! published with it". WHETHER P3 STANDS ([`Panel::p3_stands`], E4 1.4) is
@@ -119,7 +119,7 @@ use crate::board::T_RETRACTION;
 
 use super::enumerate::{is_formatting, is_formatting_type, is_record_class, merged, selected_ranges, touches, Candidate, EndPiece, Enumeration, Record, RecordWalk, RegionBound, Via};
 use super::parts::{Answer, PartKey};
-use super::{home_of_link, owned_by, trunk_of, Door, Fault, ISpan, Inputs, MemberImage, Publisher, Run};
+use super::{home_of_link, owned_by, trunk_of, Door, Fault, StoredIspan, Inputs, MemberImage, Publisher, Ispan};
 
 /// How many positions of a home the label read takes at most: the first
 /// line is cut at the first newline within them.
@@ -236,7 +236,7 @@ pub struct Original {
     /// where a shot re-minted the words — the words no copy ever covered,
     /// which the commit keeps formatted by a fresh mark; empty where every
     /// word is covered.
-    pub rest: Vec<ISpan>,
+    pub rest: Vec<StoredIspan>,
 }
 
 /// One held removal of the draft: the formatting line's job list.
@@ -294,8 +294,8 @@ impl Formatting {
 
 /// THE STATEMENT's count for one draft `also` names (B3-S11 P2 (i)'s
 /// statement before the act, the Nelson way): the draft, and how many
-/// PASSAGES of the selection were first written in it — the selection's runs
-/// of that origin, consecutive runs of one origin in the selection's V-order
+/// PASSAGES of the selection were first written in it — the selection's ispans
+/// of that origin, consecutive ispans of one origin in the selection's V-order
 /// counted once. The ⟨n⟩ of "⟨n⟩ passages first written in ⟨D⟩ publish as
 /// ⟨E⟩'s own words; ⟨D⟩ keeps a record of where they went", as DATA; the
 /// statement itself is the page's.
@@ -352,7 +352,7 @@ struct PanelReads {
     removals: Vec<Removal>,
     /// Per published document of the person's, whether `E` is read with it.
     read_with: BTreeMap<Address, bool>,
-    /// `E`'s own links on the re-inserted runs.
+    /// `E`'s own links on the re-inserted ispans.
     edition_links: usize,
 }
 
@@ -414,18 +414,18 @@ impl Panel {
 /// Returns THE STATEMENT's count per draft of `also`, in its order.
 ///
 /// For each it is the passages of `selection` — the selection as published
-/// ([`Enumeration::selection`]) — first written in it: the selection's runs
-/// of that origin, consecutive runs of one origin in the selection's
+/// ([`Enumeration::selection`]) — first written in it: the selection's ispans
+/// of that origin, consecutive ispans of one origin in the selection's
 /// V-order counted once. Request arithmetic over the selection, reading
 /// nothing; the rendering draft's own words are not counted (they are the
 /// draft's, said nowhere).
-pub fn inherited(also: &[Address], selection: &[Run]) -> Vec<Inherited> {
+pub fn inherited(also: &[Address], selection: &[Ispan]) -> Vec<Inherited> {
     also.iter()
         .map(|draft| {
             let mut passages = 0usize;
             let mut within = false;
-            for run in selection {
-                let of_draft = run.origin == *draft;
+            for ispan in selection {
+                let of_draft = ispan.origin == *draft;
                 if of_draft && !within {
                     passages += 1;
                 }
@@ -437,15 +437,15 @@ pub fn inherited(also: &[Address], selection: &[Run]) -> Vec<Inherited> {
 }
 
 /// Returns the merge records the selection holds, per named draft holding
-/// any, in the selection's order: each held run's merge records counted
+/// any, in the selection's order: each held ispan's merge records counted
 /// under its origin, the draft whose identity they are (the enumeration's
 /// `merge_records` step). Arithmetic over the enumeration, reading nothing.
 fn merge_records(inputs: &Inputs, e: &Enumeration) -> Vec<MergeRecords> {
     let mut out: Vec<MergeRecords> = Vec::new();
-    for (run, atoms) in inputs.selection.iter().zip(&e.merge_atoms).filter(|(_, atoms)| !atoms.is_empty()) {
-        match out.iter_mut().find(|m| m.draft == run.origin) {
+    for (ispan, atoms) in inputs.selection.iter().zip(&e.merge_atoms).filter(|(_, atoms)| !atoms.is_empty()) {
+        match out.iter_mut().find(|m| m.draft == ispan.origin) {
             Some(m) => m.n += atoms.len(),
-            None => out.push(MergeRecords { draft: run.origin.clone(), n: atoms.len() }),
+            None => out.push(MergeRecords { draft: ispan.origin.clone(), n: atoms.len() }),
         }
     }
     out
@@ -529,26 +529,26 @@ fn original_of(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, mark: &str, 
         return Ok(None); // already retracted: nothing to end
     }
     let Some(link) = parse_address(&claim.old) else { return Ok(None) };
-    let mut covered: Vec<ISpan> = Vec::new();
+    let mut covered: Vec<StoredIspan> = Vec::new();
     for copy in answers::claims(&door.answered(&claim.old, &frames::in_claims(&claim.old))?) {
         if !copy.active || copy.old != claim.old {
             continue;
         }
         let Some(copy_value) = door.link(&copy.new)? else { continue };
-        for span in copy_value.from.iter().chain(&copy_value.to).filter_map(ISpan::of) {
+        for span in copy_value.from.iter().chain(&copy_value.to).filter_map(StoredIspan::of) {
             covered.extend(records.iter().filter_map(|r| r.unmap(&span.chain, span.first, span.reach())));
             covered.push(span);
         }
     }
-    let rest = value.from.iter().chain(&value.to).filter_map(ISpan::of).flat_map(|span| span.less(&covered)).collect();
+    let rest = value.from.iter().chain(&value.to).filter_map(StoredIspan::of).flat_map(|span| span.less(&covered)).collect();
     Ok(Some(Original { link, value, rest }))
 }
 
-/// The two run sets a candidate is judged against
+/// The two ispan sets a candidate is judged against
 /// ([`Enumeration::judged`]) — the words a reader receives and the
 /// selection as published — each prepared once a panel, so every piece of
 /// every candidate's ends is judged by a search and never by a walk of the
-/// runs.
+/// ispans.
 pub(super) struct Judged<'e> {
     e: &'e Enumeration,
     selection: MemberImage<'e>,
@@ -556,14 +556,14 @@ pub(super) struct Judged<'e> {
 }
 
 impl<'e> Judged<'e> {
-    /// Prepares `e`'s two run sets.
+    /// Prepares `e`'s two ispan sets.
     pub(super) fn of(e: &'e Enumeration) -> Judged<'e> {
         Judged { e, selection: MemberImage::of(&e.selection), received: MemberImage::of(&e.received) }
     }
 
-    /// Returns the runs `c` is judged against, prepared: the set
+    /// Returns the ispans `c` is judged against, prepared: the set
     /// [`Enumeration::judged`] answers for it.
-    pub(super) fn runs(&self, c: &Candidate) -> &MemberImage<'e> {
+    pub(super) fn ispans(&self, c: &Candidate) -> &MemberImage<'e> {
         if std::ptr::eq(self.e.judged(c), self.e.received.as_slice()) {
             &self.received
         } else {
@@ -585,19 +585,19 @@ pub(super) struct SpanReading {
 
 impl SpanReading {
     /// Reads `span`, an end of a candidate reached `via`, through `walk`
-    /// against `selection`, the runs it is judged against, prepared.
-    fn of(walk: &RecordWalk<'_>, span: &ISpan, via: &Via, selection: &MemberImage<'_>) -> SpanReading {
+    /// against `selection`, the ispans it is judged against, prepared.
+    fn of(walk: &RecordWalk<'_>, span: &StoredIspan, via: &Via, selection: &MemberImage<'_>) -> SpanReading {
         SpanReading::of_stepped(walk, span, via, selection, &mut |_| {})
     }
 
     /// Reads [`SpanReading::of`], its reads of the selection counted.
     ///
     /// `steps` is charged a search a piece for each of the two questions,
-    /// asked as [`ISpan::touches`] and [`ISpan::within`] ask them — the
+    /// asked as [`StoredIspan::touches`] and [`StoredIspan::within`] ask them — the
     /// first to the first piece that touches, the second to the first that
-    /// does not lie within — where asking the runs themselves costs a step
-    /// a run a piece.
-    pub(super) fn of_stepped(walk: &RecordWalk<'_>, span: &ISpan, via: &Via, selection: &MemberImage<'_>, steps: &mut impl FnMut(u64)) -> SpanReading {
+    /// does not lie within — where asking the ispans themselves costs a step
+    /// an ispan a piece.
+    pub(super) fn of_stepped(walk: &RecordWalk<'_>, span: &StoredIspan, via: &Via, selection: &MemberImage<'_>, steps: &mut impl FnMut(u64)) -> SpanReading {
         let pieces = walk.pieces(span, via);
         let touching = pieces.iter().any(|p| selection.touches_stepped(&p.span, steps));
         let within = pieces.iter().all(|p| selection.holds_stepped(&p.span, steps));
@@ -719,18 +719,18 @@ pub(crate) fn panel_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, e:
 fn edition_links(door: &Door<'_>, inputs: &Inputs, e: &Enumeration) -> Result<usize, Fault> {
     let Some(trunk) = inputs.doc.as_ref().map(ToString::to_string) else { return Ok(0) };
     let reinserted = e.reinserted(inputs);
-    let places = reinserted.iter().map(|(run, ordinal)| (*ordinal, run.width)).collect();
-    let runs: Vec<Run> = reinserted.into_iter().map(|(run, _)| run).collect();
+    let places = reinserted.iter().map(|(ispan, ordinal)| (*ordinal, ispan.width)).collect();
+    let ispans: Vec<Ispan> = reinserted.into_iter().map(|(ispan, _)| ispan).collect();
     let draft = inputs.draft.to_string();
     // The words' places, merged where adjacent, read in the parts the
     // draft's image cuts them into: a region can pass a frame's spans where
     // the selection's own stays under them, a stretch the twins name
     // cutting a span of the selection in two, and one span of it can reach
-    // more runs than the board answers in one read.
+    // more ispans than the board answers in one read.
     let hits = door.region_addrs(&draft, &e.image, &merged(places), RegionBound::BOARD)?;
     let mut n = 0;
     for hit in hits.iter().filter(|hit| home_of_link(hit).and_then(trunk_of).as_deref() == Some(trunk.as_str())) {
-        if door.link(hit)?.is_some_and(|value| !is_record_class(&value) && touches(&value, &runs)) {
+        if door.link(hit)?.is_some_and(|value| !is_record_class(&value) && touches(&value, &ispans)) {
             n += 1;
         }
     }
@@ -746,7 +746,7 @@ fn far_documents(inputs: &Inputs, e: &Enumeration) -> BTreeSet<String> {
     let mut docs: BTreeSet<String> = BTreeSet::new();
     for c in e.candidates.iter().filter(|c| !c.revised) {
         for span in c.value.from.iter().chain(&c.value.to) {
-            match ISpan::of(span) {
+            match StoredIspan::of(span) {
                 Some(s) => docs.extend(s.document()),
                 None => docs.extend(document_of(&span.start)),
             }
@@ -779,15 +779,15 @@ fn compose(inputs: &Inputs, e: &Enumeration, reads: &PanelReads, frames: Vec<(&'
     let own: Vec<usize> = e.homes.iter().find(|(h, _)| *h == inputs.draft).map(|(_, i)| i.clone()).unwrap_or_default();
     let marks: Vec<usize> = own.iter().copied().filter(|&i| e.candidates[i].offered() && is_formatting(&e.candidates[i].value)).collect();
     let placeholders = e.placeholder_words();
-    let on_placeholder = |s: &ISpan| placeholders.iter().any(|w| w.overlap(&s.chain, s.first, s.reach()).is_some());
-    // The runs each candidate is judged against, prepared once for every
+    let on_placeholder = |s: &StoredIspan| placeholders.iter().any(|w| w.overlap(&s.chain, s.first, s.reach()).is_some());
+    // The ispans each candidate is judged against, prepared once for every
     // span read below.
     let judged = Judged::of(e);
     let cut = marks
         .iter()
         .filter(|&&i| {
             let c = &e.candidates[i];
-            c.end_spans().iter().any(|s| SpanReading::of(&walk, s, &c.via, judged.runs(c)).past_the_cut()) || walk.spans(c).iter().any(on_placeholder)
+            c.end_spans().iter().any(|s| SpanReading::of(&walk, s, &c.via, judged.ispans(c)).past_the_cut()) || walk.spans(c).iter().any(on_placeholder)
         })
         .count();
 
@@ -801,7 +801,7 @@ fn compose(inputs: &Inputs, e: &Enumeration, reads: &PanelReads, frames: Vec<(&'
             let listed = on_selection && !read.spent;
             let remake = listed
                 .then(|| {
-                    let mark_spans: Vec<ISpan> = read.mark_value.from.iter().chain(&read.mark_value.to).filter_map(ISpan::of).collect();
+                    let mark_spans: Vec<StoredIspan> = read.mark_value.from.iter().chain(&read.mark_value.to).filter_map(StoredIspan::of).collect();
                     let mark_on = selected_ranges(&mark_spans, &e.selection);
                     marks.iter().copied().find(|&i| {
                         let c = &e.candidates[i];
@@ -855,9 +855,9 @@ fn compose(inputs: &Inputs, e: &Enumeration, reads: &PanelReads, frames: Vec<(&'
             let mut far: BTreeSet<String> = BTreeSet::new();
             let (mut p_hit, mut d_hit, mut c_hit) = (false, false, false);
             for span in c.value.from.iter().chain(&c.value.to) {
-                match ISpan::of(span) {
+                match StoredIspan::of(span) {
                     Some(s) => {
-                        let read = SpanReading::of(&walk, &s, &c.via, judged.runs(c));
+                        let read = SpanReading::of(&walk, &s, &c.via, judged.ispans(c));
                         if read.past_the_cut() {
                             c_hit = true;
                         }
@@ -908,7 +908,7 @@ fn compose(inputs: &Inputs, e: &Enumeration, reads: &PanelReads, frames: Vec<(&'
     // What each part's answer brings: at the counterpart, the line's marks
     // and the private rows' links on the published words; behind a
     // placeholder, the person's formatting marks held back on its words.
-    let lies_on = |words: &ISpan, c: &Candidate| walk.spans(c).iter().any(|s| words.overlap(&s.chain, s.first, s.reach()).is_some());
+    let lies_on = |words: &StoredIspan, c: &Candidate| walk.spans(c).iter().any(|s| words.overlap(&s.chain, s.first, s.reach()).is_some());
     let mut parts = Vec::new();
     for window in &e.windows {
         for (k, part) in window.parts.iter().enumerate() {

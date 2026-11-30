@@ -132,7 +132,7 @@ fn retry(code: &str) -> Value {
 /// connection closed before any answer — has its own row apart from an
 /// answer it gave that this client cannot read (skep #863). The mutant that
 /// leaves `arrangement_moved` to the disposition's row holds a stale burst as
-/// a refused run, whose resend meets the same refusal; the one that faces the
+/// a refused burst, whose resend meets the same refusal; the one that faces the
 /// reissue's own `write_busy` hands the page a burst the board was briefly
 /// too full to take (skep #786); the one that reads a timeout as an answer
 /// lost walks the resend on into a board that is not there.
@@ -182,11 +182,11 @@ fn every_outcome_classifies_to_exactly_its_row() {
         noted.note(kind);
     }
     assert_eq!(noted, given(1, 2), "each reissue counted under its own kind");
-    // A `permanent` or `reorder` refusal → a REFUSED run.
+    // A `permanent` or `reorder` refusal → a REFUSED burst.
     assert_eq!(rej("out_of_bounds", "permanent"), Decision::Refused);
     assert_eq!(rej("not_registered", "reorder"), Decision::Refused);
     // A burst typed against an older state of its document, `permanent` → a
-    // MOVED document, never a refused run.
+    // MOVED document, never a refused burst.
     assert_eq!(rej("arrangement_moved", "permanent"), Decision::Moved);
     // Any other retry-class rejection on a burst → faced, not held.
     assert_eq!(rej("history_busy", "retry"), Decision::Neither);
@@ -199,7 +199,7 @@ fn every_outcome_classifies_to_exactly_its_row() {
 /// that mark `sent` — no answer once the request left, an answer this
 /// client cannot read, the board's `internal_panic`, a `poisoned` answer —
 /// and landed nothing at every other, a connection never made, a reissue's
-/// own answer, a refused run, a moved draft and a refusal the shell made
+/// own answer, a refused burst, a moved draft and a refusal the shell made
 /// before any dial among them (the mutants that read every refusal as
 /// landed, or none, or a `rejected` document by its code where the table
 /// reads its key, answer otherwise).
@@ -240,7 +240,7 @@ fn a_faced_refusal_says_whether_its_write_may_have_landed() {
 ///
 /// A dial's answer starts or runs its line's clock (`HAND_OVER_DEADLINE`) where
 /// the send left, or was answered, and did not land — a lost answer,
-/// `poisoned`, `durability`, a refused run, a move, a reissue-class answer, a
+/// `poisoned`, `durability`, a refused burst, a move, a reissue-class answer, a
 /// second `write_busy` held as a connection never made is, any refusal of the
 /// board's faced — and never where it landed, where the session died, or
 /// where no dial left: a connection never made, a request refused before any
@@ -268,7 +268,7 @@ fn a_failed_send_is_every_answer_but_an_ack_the_death_and_a_dial_that_never_left
         ("poisoned", held("poisoned", true), Some("poisoned")),
         ("a third durability", held("durability", false), Some("durability")),
         ("a move", Dialed::Held { reason: Reason { cause: "moved".into(), refusal: Some(arrangement_moved(40, 45)), sent: false }, refusal: Refusal::malformed("x") }, Some("moved")),
-        ("a refused run", Dialed::Held { reason: Reason::refused("out_of_bounds", json!({})), refusal: Refusal::malformed("x") }, Some("out_of_bounds")),
+        ("a refused burst", Dialed::Held { reason: Reason::refused("out_of_bounds", json!({})), refusal: Refusal::malformed("x") }, Some("out_of_bounds")),
         ("a signature not made", held("head_unreadable", false), None),
         ("a reissue", Dialed::Reissue { kind: Reissue::WriteBusy, refusal: Refusal::board(503, json!({"error": "write_busy"})) }, Some("write_busy")),
         ("a write_busy past its reissue, held as a connection never made is", Dialed::Held { reason: Reason::of("unreachable", false), refusal: Refusal::board(503, json!({"error": "write_busy"})) }, Some("write_busy")),
@@ -313,19 +313,19 @@ fn a_health_read_refused_before_any_connection_is_no_verdict() {
 
 /// Checks that a line's state is its cause's, whatever refusal stands beside.
 ///
-/// A refused run's line reads `refused` and a moved one's `moved`, each
+/// A refused burst's line reads `refused` and a moved one's `moved`, each
 /// awaiting the person's act; a line held `head_unreadable` or `session_died`
 /// carries a refusal that says why it waits — the head's, or the death's
 /// with its arm — and reads `holding`, awaiting no act (P10), so the probe
 /// sends it once the head reads or a session that may write stands (the
-/// mutant that reads every line carrying a refusal as a refused run's leaves
+/// mutant that reads every line carrying a refusal as a refused burst's leaves
 /// a burst held at the death waiting for an act no face asks for).
 #[test]
 fn a_lines_state_is_its_causes_whatever_refusal_stands_beside_it() {
     let with = |cause: &str, refusal: Value| Reason { cause: cause.to_string(), refusal: Some(refusal), sent: false };
     let died = Refusal::shell(Name::SESSION_DIED, json!({"session": "s-1", "reason": crate::sessions::restart_reason(None, None)})).to_value();
     let cells = [
-        ("a refused run", with("out_of_bounds", json!({"code": "out_of_bounds"})), HeldState::Refused),
+        ("a refused burst", with("out_of_bounds", json!({"code": "out_of_bounds"})), HeldState::Refused),
         ("a moved document", with("moved", arrangement_moved(40, 45)), HeldState::Moved),
         ("a head that will not read", with("head_unreadable", json!({"name": "head_unreadable"})), HeldState::Holding),
         ("a burst held at the death, its reason beside it", with("session_died", died), HeldState::Holding),
@@ -489,7 +489,7 @@ fn every_hand_key_is_a_declared_word() {
 
 /// The two acts are the declared `Resolve.act` union's words, each naming
 /// its act, and no other spelling names one (the mutant that reads a near
-/// spelling as an act drops a run the page never asked to drop).
+/// spelling as an act drops a burst the page never asked to drop).
 #[test]
 fn the_two_acts_are_the_declared_words_and_no_other() {
     let declared = crate::shapes::shape("Resolve").unwrap().fields.iter().find(|f| f.name == "act").unwrap().ty;
@@ -622,7 +622,7 @@ impl<T: Clone> Armed<T> {
 /// the board; the draft's text, of which a `retrieve_v` answers
 /// the positions it names — or no answer, the death signal, or one position
 /// more than it names, where the site is armed so; the draft's content image,
-/// of which an `image` answers the runs its region covers, clipped as the board
+/// of which an `image` answers the ispans its region covers, clipped as the board
 /// clips them — or no answer, the death signal, or a refusal, where the read is
 /// armed so — the reads of it counted, a look the cell takes as each reaches
 /// the board, and each answered at the board's position; the position each
@@ -637,7 +637,7 @@ impl<T: Clone> Armed<T> {
 /// position asked, where a cell sets it, else as it stands, as the `/op` site
 /// read answers it, and an `/op-at` `image` answering the draft's image at the
 /// position asked, the positions each kind asked recorded apart, or no answer,
-/// the death signal, a refusal or, for an `image`, the runs a cell arms in its
+/// the death signal, a refusal or, for an `image`, the ispans a cell arms in its
 /// place; the `/health`
 /// reads counted, one armed to panic once, and each held at a gate while it is
 /// shut; and its `/events` stream, none, a commit a millisecond without end
@@ -693,7 +693,7 @@ struct Fake {
     site_unread: AtomicBool,
     site_closed: AtomicBool,
     over_deliver: AtomicBool,
-    /// The draft's content image: its runs in V-order from the first
+    /// The draft's content image: its ispans in V-order from the first
     /// position, each `{i_start, width}` as the board answers one.
     image: Mutex<Vec<Value>>,
     /// Every `image` read fails at the connect: no image is read.
@@ -773,9 +773,9 @@ struct Fake {
     /// A refusal armed for every `/op-at` read, in its answer's place: a
     /// status and its body.
     at_refused: Mutex<Option<(u16, Value)>>,
-    /// The runs every `/op-at` `image` answers, as armed, in the image's
+    /// The ispans every `/op-at` `image` answers, as armed, in the image's
     /// place.
-    at_runs: Mutex<Option<Vec<Value>>>,
+    at_ispans: Mutex<Option<Vec<Value>>>,
 }
 
 impl Fake {
@@ -841,7 +841,7 @@ impl Fake {
             at_unanswered: AtomicBool::new(false),
             at_closed: AtomicBool::new(false),
             at_refused: Mutex::new(None),
-            at_runs: Mutex::new(None),
+            at_ispans: Mutex::new(None),
         })
     }
 
@@ -872,24 +872,24 @@ impl Fake {
         self.arrangement.lock().unwrap().values().copied().fold(self.head(), u64::max)
     }
 
-    /// The image's runs clipped to the region `width` positions from `from`,
-    /// as the board clips an `image` to the arrangement: a run the window
+    /// The image's ispans clipped to the region `width` positions from `from`,
+    /// as the board clips an `image` to the arrangement: an ispan the window
     /// cuts answered from its first position inside, a window past the
     /// arrangement answering what the arrangement holds.
-    fn image_runs(&self, from: u64, width: u64) -> Vec<Value> {
+    fn image_ispans(&self, from: u64, width: u64) -> Vec<Value> {
         let (lo, hi) = (from, from.saturating_add(width));
         let mut v = 1u64;
-        let mut runs = Vec::new();
-        for run in self.image.lock().unwrap().iter() {
-            let (prefix, first) = run["i_start"].as_str().and_then(|s| s.rsplit_once('.')).map(|(p, n)| (p.to_string(), n.parse::<u64>().unwrap())).unwrap();
-            let w: u64 = run["width"].as_str().unwrap().parse().unwrap();
-            let (run_lo, run_hi) = (v.max(lo), (v + w).min(hi));
-            if run_lo < run_hi {
-                runs.push(json!({"i_start": format!("{prefix}.{}", first + (run_lo - v)), "width": (run_hi - run_lo).to_string()}));
+        let mut ispans = Vec::new();
+        for ispan in self.image.lock().unwrap().iter() {
+            let (prefix, first) = ispan["i_start"].as_str().and_then(|s| s.rsplit_once('.')).map(|(p, n)| (p.to_string(), n.parse::<u64>().unwrap())).unwrap();
+            let w: u64 = ispan["width"].as_str().unwrap().parse().unwrap();
+            let (ispan_lo, ispan_hi) = (v.max(lo), (v + w).min(hi));
+            if ispan_lo < ispan_hi {
+                ispans.push(json!({"i_start": format!("{prefix}.{}", first + (ispan_lo - v)), "width": (ispan_hi - ispan_lo).to_string()}));
             }
             v += w;
         }
-        runs
+        ispans
     }
 
     /// Returns the answer a `retrieve_v` of `text` gets, as of `as_of`.
@@ -1026,17 +1026,17 @@ impl Dialer for Fake {
                 let region = &body["region"][0];
                 let from = region["start"].as_str().and_then(|s| s.strip_prefix("1.")).and_then(|s| s.parse().ok()).unwrap_or(1);
                 let width = region["width"].as_str().and_then(|s| s.strip_prefix("0.")).and_then(|s| s.parse().ok()).unwrap_or(0);
-                let mut runs = self.image_runs(from, width);
-                // Past the board's run budget: the runs that fit, each
+                let mut ispans = self.image_ispans(from, width);
+                // Past the board's ispan budget: the ispans that fit, each
                 // whole, under a `resp` of their own, and where the rest
                 // begins (wire.md §The response envelope, `image_page`).
-                if runs.len() > 1 << 12 {
-                    runs.truncate(1 << 12);
-                    let reach = from + runs.iter().map(|run| run["width"].as_str().unwrap().parse::<u64>().unwrap()).sum::<u64>();
+                if ispans.len() > 1 << 12 {
+                    ispans.truncate(1 << 12);
+                    let reach = from + ispans.iter().map(|ispan| ispan["width"].as_str().unwrap().parse::<u64>().unwrap()).sum::<u64>();
                     let next = json!({"at": reach.to_string(), "surface": body["d"], "arranged_at": null});
-                    return Ok(ok(json!({"resp": "image_page", "ispans": runs, "next": next, "as_of": self.read_as_of()})));
+                    return Ok(ok(json!({"resp": "image_page", "ispans": ispans, "next": next, "as_of": self.read_as_of()})));
                 }
-                return Ok(ok(json!({"resp": "runs", "runs": runs, "as_of": self.read_as_of()})));
+                return Ok(ok(json!({"resp": "ispans", "ispans": ispans, "as_of": self.read_as_of()})));
             }
             if body["op"].as_str() == Some("retrieve_v") {
                 if body["specs"][0]["doc"].as_str() == Some(HEAD_MEMBER_1) {
@@ -1141,8 +1141,8 @@ impl Dialer for Fake {
             let region = &body["frame"]["region"][0];
             let from = region["start"].as_str().and_then(|s| s.strip_prefix("1.")).and_then(|s| s.parse().ok()).unwrap_or(1);
             let width = region["width"].as_str().and_then(|s| s.strip_prefix("0.")).and_then(|s| s.parse().ok()).unwrap_or(0);
-            let runs = self.at_runs.lock().unwrap().clone().unwrap_or_else(|| self.image_runs(from, width));
-            return Ok(ok(json!({"resp": "runs", "runs": runs, "as_of": at})));
+            let ispans = self.at_ispans.lock().unwrap().clone().unwrap_or_else(|| self.image_ispans(from, width));
+            return Ok(ok(json!({"resp": "ispans", "ispans": ispans, "as_of": at})));
         }
         Ok(ok(json!({})))
     }
@@ -1455,10 +1455,10 @@ fn copy_at(doc: &str, at: u64, as_of: u64) -> Value {
     json!({"op": "copy", "doc": doc, "at": {"subspace": "1", "ordinal": at.to_string()}, "specs": [{"source": OTHER, "span": {"start": "1.1", "width": "0.1"}}], "as_of": as_of})
 }
 
-/// A `reinstate` of one run of `doc`'s own ninth I-position into `doc` at
+/// A `reinstate` of one ispan of `doc`'s own ninth I-position into `doc` at
 /// `at`, typed against `as_of`.
 fn reinstate_at(doc: &str, at: u64, as_of: u64) -> Value {
-    json!({"op": "reinstate", "doc": doc, "at": {"subspace": "1", "ordinal": at.to_string()}, "runs": [{"origin": doc, "i_start": i(9), "width": "1"}], "as_of": as_of})
+    json!({"op": "reinstate", "doc": doc, "at": {"subspace": "1", "ordinal": at.to_string()}, "ispans": [{"origin": doc, "i_start": i(9), "width": "1"}], "as_of": as_of})
 }
 
 /// A `rearrange` of `doc` about `cuts`, typed against `as_of`.
@@ -1472,9 +1472,9 @@ fn i(n: u64) -> String {
     format!("{DOC}.0.1.{n}")
 }
 
-/// One run of a content image: `width` positions from the I-address
+/// One ispan of a content image: `width` positions from the I-address
 /// `i_start`, as the board answers it.
-fn run(i_start: &str, width: u64) -> Value {
+fn ispan(i_start: &str, width: u64) -> Value {
     json!({"i_start": i_start, "width": width.to_string()})
 }
 
@@ -1486,10 +1486,10 @@ fn anchors(before: Option<&str>, after: Option<&str>) -> Anchors {
 
 /// The anchors a page sends for a delete or a rearrange (skep #751).
 ///
-/// They are `before` and `after`, and the span's runs as its `image` read
+/// They are `before` and `after`, and the span's ispans as its `image` read
 /// gave them, each `width` units from the I-address `start`.
-fn spanned(before: Option<&str>, after: Option<&str>, runs: &[(&str, u64)]) -> Anchors {
-    let span: Vec<Value> = runs.iter().map(|(start, width)| json!({"start": start, "width": width.to_string()})).collect();
+fn spanned(before: Option<&str>, after: Option<&str>, ispans: &[(&str, u64)]) -> Anchors {
+    let span: Vec<Value> = ispans.iter().map(|(start, width)| json!({"start": start, "width": width.to_string()})).collect();
     Anchors::of(&json!({"before": before, "after": after, "span": span})).expect("the anchors' form")
 }
 

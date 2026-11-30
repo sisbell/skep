@@ -128,7 +128,7 @@ foundation and on the stores above it.
   ownership (ω); each document's publication bit. Its modules and rules:
   §The name space.
 - `skep-content` — the write-once map from address to value or STRETCH —
-  a run of consecutive single-byte values written by one insert, held as
+  an ispan of consecutive single-byte values written by one insert, held as
   one entry under its first address — ordered by address so a checkpoint
   walks it without sorting and a read finds the entry at or below an
   address (the predecessor read, `range(..=t).next_back()`, sound across
@@ -286,7 +286,7 @@ foundation and on the stores above it.
   the document index, the state event's arms, the bridge call and the
   jump's landing rule — and, behind its `merge` feature, the `merge`
   module, the pure core of merging two versions of one document: the
-  composition over three run lists, the gap report and the counts — and,
+  composition over three ispan lists, the gap report and the counts — and,
   under `acting`, the `share` module: `share`, a draft or an account
   opened to one account; `privash`, a draft opened to every account on
   the board and never a guest (PUB-5.108, Nelson's term); `revoke`; and
@@ -313,7 +313,7 @@ foundation and on the stores above it.
   `skep-client`, the board and session references the page is
   handed in a credential's place, the person seam that forwards PUBLIC
   moments to the page and answers SECRET and CONSENT ones from a dev arm
-  — or refuses them, where the run names no arm because no person is
+  — or refuses them, where the ispan names no arm because no person is
   present —
   the feed thread per board, the attest a signed session composes for the
   checked set, the held-burst store and the hold that resends what a board
@@ -787,14 +787,14 @@ each ceremony:
   board, its daemon suites in `tests/it/search/`.
 - Under `merge` (default off) — MERGING VERSIONS, the editor's act on a
   daughter: `merge.rs` the module and the one rule; `merge/compose.rs` the
-  PURE CORE, `compose_runs` over three run lists, `base_of` and `script`;
+  PURE CORE, `compose_ispans` over three ispan lists, `base_of` and `script`;
   `merge/reads.rs` the READS over a board, writing nothing — `compose`,
   `head_of` and the feed walk — with the inputs and the result in
   `merge/reads/inputs.rs`, every refusal in `merge/reads/refusal.rs`, the
   origin rule and the address arithmetic in `merge/reads/addresses.rs`,
   the reader and a session's end in `merge/reads/reader.rs`, the read of
   the publication's correspondence records and the mapping of an image, and
-  of a state's runs, through them in `merge/reads/correspondence.rs`, the
+  of a state's ispans, through them in `merge/reads/correspondence.rs`, the
   shape's reads in
   `merge/reads/readings.rs` and the join's oracle in
   `merge/reads/join.rs`; `merge/land.rs` the LANDING, `resume`, the record
@@ -812,7 +812,7 @@ each ceremony:
   base, read off its rows for the landing, the take-backs and `record.rs`
   alike, with the reads of a draft's past states;
   `merge/windows.rs` THE SHOT's WINDOW PARTS, the
-  merged list's window runs read and composed through the publication
+  merged list's window ispans read and composed through the publication
   family's one core; `merge/record.rs` the `merge` record kind, its
   currency and `verify`; `merge/journal.rs` the merge journal — its unit
   suite in `merge/tests.rs` over the record's vectors and in
@@ -959,7 +959,7 @@ root re-exports counted as the module it is brought from (held by
   script or by the auto arm.
 - `person.rs` `BridgePerson`: the PUBLIC moments as `moment` events, the
   SECRET and CONSENT ones and the NATIVE statements sent to the arm — or
-  refused where the run names none (`ArmConfig::Refuse`).
+  refused where the ispan names none (`ArmConfig::Refuse`).
 - `sessions.rs` `Sessions`: the token beside the board it stands at, under
   its reference, the two openings, a session's END (`Sessions::end`) and
   the release of its drafts supplement (`Sessions::release`).
@@ -1197,10 +1197,10 @@ Its integration suite is one binary, `tests/it/`: `cli` and `ceremonies`,
 each driving the built `skep` through argv, stdin and stdout against a
 daemon spawned in-process; `deposit`, the nineteenth command against an
 enforcing board, its reader `skep-resolve`'s mirror, a dev-dependency;
-`hire`, the twentieth, its line and its door, one run typed at a
+`hire`, the twentieth, its line and its door, one ispan typed at a
 pseudo-terminal, and `bind` refused at the account it makes;
 `register`, the twenty-first, with no daemon: its line and its door, a
-door identifier that is none, and its runs typed at a pseudo-terminal,
+door identifier that is none, and its ispans typed at a pseudo-terminal,
 each printed request verified as a reader verifies it through
 `skep-registry`'s parser, with `keygen --anchors`
 unchanged beside it;
@@ -1215,7 +1215,7 @@ person's trust; `dev`, the dev binary driven against a corpus the suite
 builds under the system temp dir; `serve`, the dev provider driven as the
 page would drive it over loopback HTTP; and `tidy`, the arrangement above
 over both roots, read off the source. `common` holds the spawn, the
-canned board and the runs, every setting's variable (`VARIABLES`, the one
+canned board and the ispans, every setting's variable (`VARIABLES`, the one
 list `tidy` holds `src/args.rs` to) and `HOME` cleared from them by the
 one `scrub` every suite's runs share; and `tree`, a directory's state, for
 the commands that write nothing.
@@ -1388,13 +1388,13 @@ Its rules of mechanism: SP-21, SP-28.
 ## The arrangement, `skep-arrangement`
 
 `skep-arrangement` owns what a document holds: per document a content and a
-link run-list (its arrangement), the provenance relation R (every content
+link ispan-list (its arrangement), the provenance relation R (every content
 address a document has ever held — the spans appended for it and the
-run-list a snapshot named for it, kept in `provenance.rs`; a member a
+ispan-list a snapshot named for it, kept in `provenance.rs`; a member a
 shot minted stores neither, its arrangement being its own record, and
-its placing record carries the runs the shot placed, never the member's
+its placing record carries the ispans the shot placed, never the member's
 list, which `state.rs` builds from the base's at the fold), the origins
-its lists' runs and R's spans are held as places in, three
+its lists' ispans and R's spans are held as places in, three
 per-member facts — the birth
 extent, the shot terms and the fork source with the count its copy took
 — per document the position its content arrangement last changed at,
@@ -1405,15 +1405,15 @@ every address a delete removed. Its modules are declared in `src/lib.rs`
 in dependency order, each with a line saying what it holds; each names in
 code only the modules above it. `tests/it/tidy.rs` checks that, that every
 declaration under `src/` but a `tests` module carries its line, and that
-every file under `src/` and `tests/it/` is declared. `run.rs` is the run;
-beside it, `run_union.rs` holds the union of a run set's I-extents, in
-tumbler order, and `run_list.rs` the run-list, in V-order — two modules
-that share no private item; beneath `run_list.rs`, `run_list/place.rs`
-holds the place a list holds a run as, `run_list/origins.rs` the origins
-the places name, which only the fold adds to, `run_list/tree.rs`
+every file under `src/` and `tests/it/` is declared. `ispan.rs` is the ispan;
+beside it, `ispan_union.rs` holds the union of an ispan set's I-extents, in
+tumbler order, and `ispan_list.rs` the ispan-list, in V-order — two modules
+that share no private item; beneath `ispan_list.rs`, `ispan_list/place.rs`
+holds the place a list holds an ispan as, `ispan_list/origins.rs` the origins
+the places name, which only the fold adds to, `ispan_list/tree.rs`
 the counted tree a list is held as, whose nodes lists share,
-`run_list/view.rs` the view of a run the walks lend, and
-`run_list/table.rs` the node table `M5State` writes its lists as in a
+`ispan_list/view.rs` the view of an ispan the walks lend, and
+`ispan_list/table.rs` the node table `M5State` writes its lists as in a
 checkpoint, each shared node once. `ops.rs` is the `Vstream` handle and what its
 operations share; beneath it, `ops/insert.rs`, `ops/publish.rs`,
 `ops/copy.rs`, `ops/reinstate.rs`, `ops/delete.rs`, `ops/rearrange.rs`,
@@ -1426,11 +1426,11 @@ the merge, judged and recorded for the edit that names them.
 `ops/substitute.rs` holds no operation: it is one staging body, the
 identity-checked substitution a publication stages for each draft it
 re-windows — its check of several places under one cursor is
-`run_list.rs`'s, and its record the edit's.
+`ispan_list.rs`'s, and its record the edit's.
 Its `test-hooks`
 feature (default off) compiles in `seat_link`, the test-only twin of the
 link seat; `scripts/gate-full.sh` checks the library and its docs without
-it, and runs its doctests — the `compile_fail` pairs on `Run` and `M5Rec`
+it, and runs its doctests — the `compile_fail` pairs on `Ispan` and `M5Rec`
 that pin the seals a foreign crate meets.
 
 Rules that hold across its files:
@@ -1443,12 +1443,12 @@ Rules that hold across its files:
   same way and calls nothing defined in `reads.rs` or `shot.rs`, the other
   two files holding `M5State`'s methods, so an edit to a read or to the
   address form cannot change what replay folds; `tests/it/tidy.rs` checks it.
-- **One door for a run.** `Run::new` admits every run not built in this
+- **One door for an ispan.** `Ispan::new` admits every ispan not built in this
   crate — the serde shadow and the `LinkSeat` fold go through it — and
   every in-crate literal starts at an address that already is a full
-  element position; `Run::admits_start` lists those literals.
-  `run_list::extend_or_push_run` is the one place a built run is widened
-  and the one place a placement's runs are accumulated.
+  element position; `Ispan::admits_start` lists those literals.
+  `ispan_list::extend_or_push_ispan` is the one place a built ispan is widened
+  and the one place a placement's ispans are accumulated.
 - **One allocation step.** Every fresh content address is minted and
   written by `ops::allocate_for_placement` or, for a run of single-byte
   values, `ops::allocate_stretch_for_placement`, inside the transaction
@@ -1496,8 +1496,10 @@ line saying what it holds; each names in code only the modules above it,
 and an item by its home module, never through the root's re-exports.
 `tests/it/tidy.rs` checks that, and that every file under `src/` and
 `tests/it/` is declared. `state.rs` is the slice and the fold; beneath it,
-`state/reads.rs` holds the read surface and `state/spanfilade.rs` the
-coverage index `stab` answers from. `writes.rs` is the handle and what
+`state/reads.rs` holds the read surface, `state/spanfilade.rs` the
+coverage index `stab` answers from, and `state/stored.rs` the form the
+map holds a link in — its two ends as places on that index's axes — with
+the views a reader of a stored link takes. `writes.rs` is the handle and what
 its ops share; beneath it, `writes/makelink.rs`, `writes/emit.rs`,
 `writes/nullify.rs`, `writes/supersession.rs` and `writes/publication.rs`
 each hold one op family's `impl` block — the last the publication, the
@@ -1512,7 +1514,7 @@ re-inserted values by the units `skep-arrangement`'s count answers,
 asked through its exported re-insert bound, so this crate names no
 content store — and
 `writes/publication/stray.rs` the
-stray places' record read, which turns a run of the document's own
+stray places' record read, which turns an ispan of the document's own
 identity back into the draft words the re-window checks and replaces,
 and counts for the price the records a caller may read.
 
@@ -1521,9 +1523,12 @@ Rules that hold across its files:
 - **One door to the mint.** `emit_core`, in `writes.rs`, stages every
   deposit, and it is the crate's one caller of M3's `mint_link`.
   `tests/it/tidy.rs` checks the last.
-- **One insertion point, one fold.** The map and the hints are private to
-  `state.rs` and its children; `apply_link` is the one insertion, and it
-  and `rebuild_derived` fold through the one `fold_hints`.
+- **One insertion point, one fold.** The map, the form it holds a link in
+  and the hints are private to `state.rs` and its children; `apply_link`
+  is the one insertion, and it and `rebuild_derived` fold through the one
+  `fold_hints`, which alone makes a stored end and alone adds an axis to
+  the coverage index. Every other file, and every other crate, reads a
+  stored link through the views `state/stored.rs` defines.
 - **Type identity is a class.** Every comparison of types goes through
   `coverage_class` of a slot, never an `Endset`'s derived equality, and
   `class.rs` is the one place a `CoverageClass` is built.
@@ -1536,7 +1541,8 @@ Rules that hold across its files:
   `[K_sup]` writers. Each op builds through its function, and so does
   `skepd`'s entry-frame composer, so the row an attestation covers is the
   link the store deposits.
-- **The slice's shape is its format.** Only `links` is serialized, and a
+- **The slice's shape is its format.** Only `links` is serialized, as a
+  map of addresses to links whatever form the map holds a link in, and a
   `Link` decodes through `Link::new`, so a decoded value holds the arity
   floor. Fields and variants are appended, never reordered:
   `skep-kernel`'s golden fixture deposits links, so its pinned bytes cover
@@ -1548,10 +1554,13 @@ the twin fence), per gate that crosses them and per part of the read
 surface, over the shared `common` world and the kernels it opens;
 `carrier`, the contracts that need no kernel; `recovery`, the hints a
 checkpoint must rebuild; `spanfilade`, the coverage index against a scan
-of the store; `heap`, the binary's byte-counting allocator; and `tidy`,
-which checks the module map and the first rule.
+of the store; `heap`, the binary's byte-counting allocator; `store_form`,
+the store's form held by count; `places`, a stored link's two ends held
+to the links deposited; `measure`, the `#[ignore]`d measurements run by
+name; and `tidy`, which checks the module map, the first rule and the
+test seam's gate.
 
-Its rules of mechanism: SP-21, SP-29.
+Its rules of mechanism: SP-21, SP-28, SP-29.
 
 ## The content queries, `skep-retrieval`
 
@@ -1610,7 +1619,7 @@ Its rules of mechanism: SP-22, SP-23, SP-24, SP-29.
 no slice, no journal record, no fold, no index. Every read is a free
 function over the `&Snapshot` its caller hands it, composed from
 `skep-links`' matcher and typed reads, `skep-arrangement`'s reading surface
-and run counts, and `skep-namespace`'s registry; every read but `image_on`
+and ispan counts, and `skep-namespace`'s registry; every read but `image_on`
 and `image_page_on` also takes the caller's reader predicate. `skep-febe`'s dispatch is its one
 production caller.
 

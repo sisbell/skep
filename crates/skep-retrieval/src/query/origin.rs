@@ -1,25 +1,25 @@
-//! §C SHOWORIGIN over a V-span (ASN-0077, V-arity): one origin per run,
+//! §C SHOWORIGIN over a V-span (ASN-0077, V-arity): one origin per ispan,
 //! deduplicated, in tumbler order. The I-arity is de-scoped (crate doc).
 
 use num_traits::Zero;
 use skep_address::{Address, Nat, Span};
 use skep_arrangement::{as_ordinal_vspan, reading_surface};
 
-use super::{run_origin, sorted_addr_set, Query, RetrievalWorld};
+use super::{ispan_origin, sorted_addr_set, Query, RetrievalWorld};
 use crate::error::OriginError;
 use crate::vspan::{gate_vspan, Subspace};
 
 impl<W: RetrievalWorld> Query<'_, W> {
     /// SHOWORIGIN over a V-span (ASN-0077, V-arity) — block-decompose, then
-    /// project ONE origin per run (M1's `document_of` of each run's I-start):
-    /// block uniformity (O2) means all addresses in one run share an origin,
-    /// so this is O(runs), not O(positions). Returns
+    /// project ONE origin per ispan (M1's `document_of` of each ispan's I-start):
+    /// block uniformity (O2) means all addresses in one ispan share an origin,
+    /// so this is O(ispans), not O(positions). Returns
     /// deduplicated origin documents in tumbler order; for the link subspace
     /// the origin is the home document (CL-OWN) — handled uniformly, no
     /// special case. The I-arity is de-scoped (see the crate docs); only this
     /// V-arity exists.
     ///
-    /// AN ORIGIN IS ADDRESS ARITHMETIC — the document prefix of a run's
+    /// AN ORIGIN IS ADDRESS ARITHMETIC — the document prefix of an ispan's
     /// I-start, read off the address with no registry consulted (ASN-0077
     /// O0/O3; PUB-6.38) — so it need not be a document registered on this
     /// node. RES-162's unheld origin, a guest-class mirror's published window
@@ -28,14 +28,14 @@ impl<W: RetrievalWorld> Query<'_, W> {
     /// PUB-8.9's probe answer at a mirror, whose reader follows the origin to
     /// the board that holds it. Such an origin is never dropped from the answer
     /// and never a reason to refuse the request — one skipped for its
-    /// registration would answer a span with fewer origins than its runs
+    /// registration would answer a span with fewer origins than its ispans
     /// have, where PUB-6.15 returns them whole.
     ///
     /// Projects over `doc`'s READING SURFACE (crate doc, *Which arrangement an
     /// operation answers from*): the registry gate runs on the address named,
     /// the span's own checks read no arrangement, and the two verdicts that
     /// read one — `EmptySubspace` and `RangeNotPresent` — read the surface's,
-    /// whose runs are the ones whose origins are reported.
+    /// whose ispans are the ones whose origins are reported.
     ///
     /// UNFILTERED (PUB-6.15): the origins come back whole for a readable
     /// argument, an unreadable origin's identity included; no predicate is
@@ -43,7 +43,7 @@ impl<W: RetrievalWorld> Query<'_, W> {
     ///
     /// A success is never empty: an admissible request has an occupied
     /// subspace (`n_s ≥ 1`), a depth-2 span, and a fully resolved width, so at
-    /// least one run is projected and `Ok(vec![])` is not an answer this
+    /// least one ispan is projected and `Ok(vec![])` is not an answer this
     /// operation gives. So a registered document whose reading surface holds
     /// nothing has no empty form here: it is `EmptySubspace`, the one
     /// exception to the crate doc's registered-empty rule.
@@ -92,13 +92,13 @@ impl<W: RetrievalWorld> Query<'_, W> {
         };
         // Span now depth-2 (≥ 3 rejected above); the resolution may still be
         // partial if the span overruns the bound prefix. One pass over M5's
-        // lazy resolution: each run's width summed for (vi), its origin taken
-        // into the set as it arrives — the answer and the run in hand held
+        // lazy resolution: each ispan's width summed for (vi), its origin taken
+        // into the set as it arrives — the answer and the ispan in hand held
         // live, never the span's whole resolution.
         let mut resolved_width = Nat::zero();
-        let origins = sorted_addr_set(m5.iter_resolve(&surface, span).map(|run| {
-            resolved_width += run.width();
-            run_origin(&run)
+        let origins = sorted_addr_set(m5.iter_resolve(&surface, span).map(|ispan| {
+            resolved_width += ispan.width();
+            ispan_origin(&ispan)
         }));
         // `shape.count` is the span's NOMINAL EXTENT — ASN-0115's name for the
         // width's deepest component, the count the span names — read off M5's

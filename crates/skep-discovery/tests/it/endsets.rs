@@ -26,7 +26,7 @@ fn retrieve_endsets_withholds_identity_and_ships_whole_endsets_in_pinned_order()
             SlotArg::Resolve(vec![spec(&doc1(), 1, 1, 1)]),
         )
         .expect("makelink succeeds");
-    let whole = Endset::from_spans([run(&ca(1), 3).iextent()]);
+    let whole = Endset::from_spans([ispan(&ca(1), 3).iextent()]);
 
     // A query touching only position 2 surfaces the WHOLE stored endset,
     // never a clip (RE-CLIP/RE-WHOLE); abutting endsets (the two `link`
@@ -45,8 +45,8 @@ fn retrieve_endsets_withholds_identity_and_ships_whole_endsets_in_pinned_order()
         Ok(vec![
             (FROM, enc(&[ca(1)])),
             (FROM, whole),
-            (TO, Endset::from_spans([run(&ca(3), 1).iextent()])),
-            (TYPE, Endset::from_spans([run(&ca(1), 1).iextent()])),
+            (TO, Endset::from_spans([ispan(&ca(3), 1).iextent()])),
+            (TYPE, Endset::from_spans([ispan(&ca(1), 1).iextent()])),
         ])
     );
 }
@@ -83,14 +83,14 @@ fn retrieve_endsets_ships_no_pair_for_a_retracted_link() {
 /// key but one — eight sharing their one span's start and differing in its
 /// width, six sharing their first span and differing in the second — come
 /// back in one order, twice, whatever order the throwaway hash set held them
-/// in. `enc(&[ca(1)])` and the width-1 run's extent are one span (both are
+/// in. `enc(&[ca(1)])` and the width-1 ispan's extent are one span (both are
 /// `ca(1)` to the next position at its length), so the width-1 endset is a
 /// strict prefix of every two-span one, and each of those sorts ahead of
 /// every wider single span.
 #[test]
 fn retrieve_endsets_orders_pairs_that_tie_on_every_key_but_the_last() {
     let k = kernel();
-    seed_content(&k, &doc1(), 8); // one run: V 1..8 → ca(1..8)
+    seed_content(&k, &doc1(), 8); // one ispan: V 1..8 → ca(1..8)
     let store = LinkWriter::new(&k, &EVERYONE);
     let reads = Reads(&k);
     for w in 1..=8 {
@@ -107,7 +107,7 @@ fn retrieve_endsets_orders_pairs_that_tie_on_every_key_but_the_last() {
     for j in 3..=8 {
         link(&store, &doc1(), &[ca(1), ca(j)], &[ca(101)]);
     }
-    let one = |w: u32| (FROM, Endset::from_spans([run(&ca(1), w).iextent()]));
+    let one = |w: u32| (FROM, Endset::from_spans([ispan(&ca(1), w).iextent()]));
     let two = |j: u32| (FROM, enc(&[ca(1), ca(j)]));
     let expected: Vec<(usize, Endset)> = std::iter::once(one(1))
         .chain((3..=8).map(two))

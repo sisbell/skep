@@ -676,7 +676,7 @@ fn tools_file_refusal(tools_file: &Path) -> String {
 
 /// What an earlier run's held bursts left, and a halted held file, are said.
 ///
-/// A burst the board refuses is held as a refused run, and stands in the
+/// A burst the board refuses is held as a refused burst, and stands in the
 /// principal's held file once the adapter that held it has stopped: its stop
 /// says it leaves one burst held, and the next start says one burst is left,
 /// waiting on the agent's `resolve`. A held file a newer skep wrote halts the
@@ -694,7 +694,7 @@ fn an_earlier_runs_held_bursts_and_a_halted_held_file_are_said_at_the_start() {
     let draft = draft_of(&mut mcp, CLAIMANT_ACCOUNT);
     let typed = mcp.position();
     let refused = mcp.call_json("insert", json!({"as_of": typed, "doc": draft, "at": {"subspace": "1", "ordinal": "900000"}, "values": ["r"]}));
-    assert_eq!(refused["resp"], "held", "premise: a refused run is held: {refused}");
+    assert_eq!(refused["resp"], "held", "premise: a refused burst is held: {refused}");
     let (status, log) = mcp.finish_logged();
     assert!(status.success(), "{status:?}\n{log}");
     assert!(log.contains("; it leaves 1 burst held at this board (0 sent and so perhaps landed): the next start counts the 1 its held file holds"), "the stop says what it leaves held:\n{log}");
@@ -764,7 +764,7 @@ fn a_signal_leaves_the_held_bursts_on_disk_for_the_next_start() {
     let draft = draft_of(&mut mcp, CLAIMANT_ACCOUNT);
     let typed = mcp.position();
     let held = mcp.call_json("insert", json!({"as_of": typed, "doc": draft, "at": {"subspace": "1", "ordinal": "900000"}, "values": ["r"]}));
-    assert_eq!(held["resp"], "held", "premise: a refused run is held: {held}");
+    assert_eq!(held["resp"], "held", "premise: a refused burst is held: {held}");
     assert!(!mcp.kill().success(), "ended by the signal");
     let mut again = Launch::over(&fixture, 1).logged().spawn();
     again.initialize();

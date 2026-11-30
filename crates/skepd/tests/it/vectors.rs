@@ -510,7 +510,7 @@ fn m2_10_site_addr_names_the_first_unreadable_argument_in_declaration_order() {
 
 /// 2.10 / PUB-6.24 — the gate is per ARGUMENT document, delivery per
 /// ORIGIN: a non-entitled principal MAY `copy` and `version` from a PUBLIC
-/// source over its draft-origin runs and mint a document holding those
+/// source over its draft-origin ispans and mint a document holding those
 /// I-positions — withheld to it in the minted document as in the source.
 /// The `version` is the cross-owner arm (PUB-2.18): a fresh document in the
 /// caller's own account; its flagless form is the gate's.
@@ -522,7 +522,7 @@ fn m2_10_a_non_entitled_copy_and_version_from_a_public_source_over_draft_origin_
     let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let d = draft_with(port, &owner, "abcde");
-    let member = shot(port, &signed, CLAIMANT_DOC1, None, None, &[run(&d, &format!("{d}.0.1.1"), 2)]);
+    let member = shot(port, &signed, CLAIMANT_DOC1, None, None, &[ispan(&d, &format!("{d}.0.1.1"), 2)]);
     let s = seat_stranger(port, 993);
     let s_draft = create_doc(port, &s.session, &s.account);
     let masked = json!([withheld_item(&d, 2)]);
@@ -530,7 +530,7 @@ fn m2_10_a_non_entitled_copy_and_version_from_a_public_source_over_draft_origin_
 
     expect_resp(&copy_span(port, &s.session, &s_draft, 1, &member, 1, 2), "ack");
     assert_eq!(delivery(port, Some(&s.session), &s_draft, 1, 2), masked, "2.10 / PUB-6.24: the copy holds the positions, withheld as in the source");
-    assert_eq!(image_runs(port, Some(&s.session), &s_draft, 1, 2), vec![(format!("{d}.0.1.1"), 2)]);
+    assert_eq!(image_ispans(port, Some(&s.session), &s_draft, 1, 2), vec![(format!("{d}.0.1.1"), 2)]);
 
     let fork = acked_addr(&version_of(port, &s.session, &member, Some(false)));
     assert!(fork.starts_with(&format!("{}.0.", s.account)), "a fresh private document in the stranger's own account: {fork}");
@@ -555,10 +555,10 @@ fn deletion_addrs(v: &Value) -> BTreeSet<String> {
 
 /// 2.11 / PUB-6.15 — the UNFILTERED cells: over a published member that
 /// windows a draft, `show_origin` returns the origin addresses whole, `image`
-/// the runs whole, `show_deletions` its answer whole (see below),
+/// the ispans whole, `show_deletions` its answer whole (see below),
 /// `follow_link` the slot's endset verbatim, `compare` the correspondences
 /// whole, `retrieve_endsets` unfiltered at origin, and the extents count the
-/// positions draft-origin runs occupy — to the guest and a stranger exactly
+/// positions draft-origin ispans occupy — to the guest and a stranger exactly
 /// as to the owner.
 ///
 /// The `show_deletions` row has NO non-empty published instance the daemon
@@ -581,8 +581,8 @@ fn m2_11_the_unfiltered_cells_answer_whole_at_origin() {
     let d = draft_with(port, &owner, "abcde");
     let i1 = format!("{d}.0.1.1");
     let i4 = format!("{d}.0.1.4");
-    let m1 = shot(port, &signed, CLAIMANT_DOC1, None, None, &[run(&d, &i1, 2), run(&d, &i4, 2)]);
-    let m2 = shot(port, &signed, CLAIMANT_DOC1, Some((&m1, 4)), None, &[run(&d, &i1, 2)]);
+    let m1 = shot(port, &signed, CLAIMANT_DOC1, None, None, &[ispan(&d, &i1, 2), ispan(&d, &i4, 2)]);
+    let m2 = shot(port, &signed, CLAIMANT_DOC1, Some((&m1, 4)), None, &[ispan(&d, &i1, 2)]);
     let p = acked_addr(&op(port, Some(&signed), &link_frame(CLAIMANT_DOC1, r#"{"addrs":[]}"#, &vspec(&d, 1, 2), &ghost_ty(CLAIMANT_DOC1, 81))));
     let s = seat_stranger(port, 994);
     // The read, live, on the owner's own draft: J copies D's first two runs
@@ -605,7 +605,7 @@ fn m2_11_the_unfiltered_cells_answer_whole_at_origin() {
 
     for token in [None, Some(s.session.as_str())] {
         assert_eq!(origins_of(port, token, &m1, 1, 4), vec![d.clone()], "show_origin, whole");
-        assert_eq!(image_runs(port, token, &m1, 1, 4), vec![(i1.clone(), 2), (i4.clone(), 2)], "image, whole");
+        assert_eq!(image_ispans(port, token, &m1, 1, 4), vec![(i1.clone(), 2), (i4.clone(), 2)], "image, whole");
         assert_eq!(
             deletion_addrs(&op(port, token, &members_frame)),
             owner_deletions,
@@ -615,7 +615,7 @@ fn m2_11_the_unfiltered_cells_answer_whole_at_origin() {
         let v = op(port, token, &format!(r#"{{"op":"follow_link","a":"{p}","slot":2}}"#));
         assert_eq!(expect_resp(&v, "follow")["result"]["ok"][0]["start"].as_str(), Some(i1.as_str()), "follow_link, verbatim: {v}");
         assert_eq!(endset_pairs(port, token, &m1, 1, 2), owner_pairs, "retrieve_endsets, unfiltered at origin");
-        assert_eq!(content_extent(port, token, &m1), 4, "the extent counts the positions draft-origin runs occupy");
+        assert_eq!(content_extent(port, token, &m1), 4, "the extent counts the positions draft-origin ispans occupy");
         assert_withheld(&op(port, token, &read1_frame(&d)), &d);
     }
     sd.shutdown();

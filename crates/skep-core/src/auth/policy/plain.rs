@@ -28,8 +28,8 @@ use skep_identity::{
 };
 use skep_kernel::Attestation;
 use skep_links::{
-    base_runs, enc, is_correspondence_class, is_replaces_class, price_publication_reads, registry,
-    EndArg, Endset, HasLinks, Link, NamedAddress, PublishTarget, ReadPrice, ShippedType, SlotArg,
+    base_ispans, enc, is_correspondence_class, is_replaces_class, price_publication_reads, registry,
+    EndArg, Endset, HasLinks, LinkView, NamedAddress, PublishTarget, ReadPrice, ShippedType, SlotArg,
 };
 use skep_namespace::{
     first_document_address, system_account, HasM3, PrincipalId, BOOTSTRAP_PRINCIPAL,
@@ -342,13 +342,13 @@ pub struct PublicationReadRefusal {
     /// rendering draft where `places` carries a place, each `also` draft
     /// where its `also_places` entry does — a bound on what the commit
     /// reads at its places, off the places as the request states them and
-    /// the height of the document's run-list's tree, that height read only
+    /// the height of the document's ispan-list's tree, that height read only
     /// where the caller may read the document and its pieces alone charged
     /// where not; `0` for a shot re-windowing none.
     pub rewindow: usize,
-    /// The twin fence's stabs: one per re-inserted run.
+    /// The twin fence's stabs: one per re-inserted ispan.
     pub fence: usize,
-    /// The runs placed by reference, every run the shot does not re-insert:
+    /// The ispans placed by reference, every ispan the shot does not re-insert:
     /// one lookup of the shot's existence walk each, at most.
     pub by_reference: usize,
     /// The reads' price:
@@ -383,8 +383,8 @@ impl PublicationReadRefusal {
 /// (`links` + `originals` + `read_with` + `supersede` entries), plus the
 /// re-window's steps per document it
 /// re-windows (a bound on what the commit reads at its places), the
-/// twin fence's stab per re-inserted run and the existence walk's lookup
-/// per run placed by reference,
+/// twin fence's stab per re-inserted ispan and the existence walk's lookup
+/// per ispan placed by reference,
 /// the work of the composite's in-lock reads counted before any is made,
 /// against M7's one reads budget; and the bytes the commit would stage,
 /// priced from M7's worst-case table off the request and the units its
@@ -409,9 +409,9 @@ impl PublicationReadRefusal {
 /// them; this bounds them and reads nothing of theirs but one stab, per
 /// stray place in either list, of the correspondence records across every
 /// home, counting those the caller may read, wherever homed, and no other
-/// — and, for the units, the stored pieces of the named drafts' runs the
+/// — and, for the units, the stored pieces of the named drafts' ispans the
 /// shot re-inserts, by M5's one count, the positions' arithmetic first;
-/// for the re-window's term, the height of the run-list's tree of each
+/// for the re-window's term, the height of the ispan-list's tree of each
 /// re-windowed draft the caller may read, one lookup; for the member's
 /// address in the staged bytes, the head of the chain published into where
 /// the caller may read the document; and, for a rest's fresh mark, the
@@ -481,10 +481,10 @@ pub fn publication_read_refusal(
     })
 }
 
-/// Sets a publication's BASE RUNS — the words VERSION ⟨k⟩, the member its
+/// Sets a publication's BASE ISPANS — the words VERSION ⟨k⟩, the member its
 /// shot's base names, holds — on its deposits, read off `world` ahead of the
 /// serialization lock (§5.1's key (iii), as E4 2.1 re-says it; skep-links'
-/// `base_runs`).
+/// `base_ispans`).
 ///
 /// It is the read THE VALIDATION's (3) applies the panel filter's rule
 /// against: the composer under the lock and the composite inside the commit
@@ -498,7 +498,7 @@ pub fn publication_read_refusal(
 /// stands.
 pub fn publication_base(world: &World, op: &mut Op) {
     let Op::Publish { shot, deposits, .. } = op else { return };
-    deposits.base_runs = if deposits.links.iter().any(|entry| entry.old.is_some()) { base_runs(world, shot) } else { Vec::new() };
+    deposits.base_ispans = if deposits.links.iter().any(|entry| entry.old.is_some()) { base_ispans(world, shot) } else { Vec::new() };
 }
 
 /// Returns the `nullify` class's refusal of retracting `target` from `home`
@@ -573,11 +573,11 @@ fn retraction_class_refusal(
 /// A `to` that denotes no one address, or one with no document, is no claim
 /// the fences admitted, and answers `false`: such a link is an ordinary one.
 /// The class's key on `old` stands beside it ([`old_is_the_makers_own`]).
-fn published_new(world: &World, claim: &Link) -> bool {
+fn published_new(world: &World, claim: LinkView<'_>) -> bool {
     claim
         .to_slot()
         .single_denoted()
-        .and_then(|new| validate(new.clone()).ok())
+        .and_then(|new| validate(new).ok())
         .and_then(|new| document_of(&new))
         .is_some_and(|d| published(world, &d))
 }
@@ -617,9 +617,9 @@ fn published_new(world: &World, claim: &Link) -> bool {
 /// credential whose `to` denotes no one address and an ordinary `old` with
 /// no seat answer `false`, as [`published_new`] answers for a `to` no claim
 /// keeps: such a link is an ordinary one.
-fn old_is_the_makers_own(world: &World, claim: &Link, at: &Address) -> bool {
+fn old_is_the_makers_own(world: &World, claim: LinkView<'_>, at: &Address) -> bool {
     let m3 = world.m3();
-    let Some(old) = claim.from_slot().single_denoted().and_then(|old| validate(old.clone()).ok())
+    let Some(old) = claim.from_slot().single_denoted().and_then(|old| validate(old).ok())
     else {
         return false;
     };
@@ -631,7 +631,7 @@ fn old_is_the_makers_own(world: &World, claim: &Link, at: &Address) -> bool {
                 Some(TargetClass::Credential(_))
             ) =>
         {
-            single_address(link.to_slot()).as_ref() == Some(maker_account)
+            single_address(&link.to_slot().to_endset()).as_ref() == Some(maker_account)
         }
         _ => m3.account_seat(&old).is_some_and(|(_, owner)| owner == maker),
     }

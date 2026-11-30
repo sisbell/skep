@@ -120,8 +120,9 @@ mod budget;
 mod error;
 // M7's slice: `LinkState` (the authoritative map and the hints folded from
 // it), the one delta `LinkRec`, the fold, the slot numerals; beneath it
-// `state/reads.rs`, the read surface, and `state/spanfilade.rs`, the
-// coverage index `stab` answers from, grouped by home.
+// `state/reads.rs`, the read surface, `state/spanfilade.rs`, the coverage
+// index `stab` answers from, grouped by home, and `state/stored.rs`, the
+// form the map holds a link in and the views a reader of one takes.
 mod state;
 // `LinkWriter` and what its ops share — `emit_core`, the one deposit gate,
 // the lock set, the `replaces` and correspondence classes; one file per op
@@ -144,11 +145,15 @@ pub use error::{
 pub use registry::{
     registry, Behavior, Registration, ReservedAddrs, Shape, ShippedType, TypeRegistry,
 };
+#[cfg(feature = "test-hooks")]
+#[doc(hidden)]
+pub use state::HeldForm;
 pub use state::{
-    CurrentMember, LinkRec, LinkState, Pattern, Tip, Touch, Tuple, View, FROM, TO, TYPE,
+    CurrentMember, EndView, HeldEnd, LinkRec, LinkState, LinkView, Pattern, SpanView, Tip, Touch,
+    Tuple, View, FROM, TO, TYPE,
 };
 pub use writes::{
-    base_runs, canonical_member_spans, correspondence_type, edition_type, emit_tuple, is_correspondence_class,
+    base_ispans, canonical_member_spans, correspondence_type, edition_type, emit_tuple, is_correspondence_class,
     is_replaces_class, member_end, member_image, names_read_with, plan_deposits,
     price_publication_reads, price_staged_bytes, read_with_in, read_with_type, replaces_type,
     request_image, resolve_end, retraction_tuple, slot_endset, stage_correspondence,
@@ -159,7 +164,7 @@ pub use writes::{
     PublishTarget,
     ReadPrice, SlotArg,
     Visibility, CLAIM_BYTES, COPY_BYTES, COPY_FIXED_BYTES, CORRESPONDENCE_RECORD_BYTES,
-    EDITION_CLAIM_BYTES, EDITION_MINT_BYTES, KEPT_PLACE_BYTES, PLACED_RUN_BYTES, READ_WITH_BYTES,
+    EDITION_CLAIM_BYTES, EDITION_MINT_BYTES, KEPT_PLACE_BYTES, PLACED_ISPAN_BYTES, READ_WITH_BYTES,
     REINSERTED_UNIT_BYTES, REQUEST_BODY_BYTES, RETRACTION_BYTES, REWINDOWED_DRAFT_BYTES,
     SHOT_BYTES, STRETCH_BYTES,
 };
@@ -183,6 +188,7 @@ const _: fn() = || {
     owed::<Link>();
     owed::<CoverageClass>();
     owed::<Tuple>();
+    owed::<HeldEnd>(); // a tuple's two ends, and so held wherever a tuple is
     owed::<CurrentMember>();
     owed::<Edit>();
     owed::<Deposited>();

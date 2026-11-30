@@ -184,8 +184,8 @@ fn ispan_slot(slot: usize, spans: &[Span]) -> Result<Endset, Rejection> {
 
 /// Assembles one successor slot from its content V-specs.
 ///
-/// M5's resolution — `iter_resolve`, pulled a run at a time below, yielding
-/// exactly `resolve`'s runs — is total, and answers ⟨⟩ four ways: a span
+/// M5's resolution — `iter_resolve`, pulled an ispan at a time below, yielding
+/// exactly `resolve`'s ispans — is total, and answers ⟨⟩ four ways: a span
 /// whose shape is not depth-2 ordinal-level; a document with no entry in M5's
 /// arrangement map; a subspace outside {s_C, s_L}; and a well-formed spec
 /// whose ordinal range holds nothing. A ⟨⟩ deposited into a slot is
@@ -197,7 +197,7 @@ fn ispan_slot(slot: usize, spans: &[Span]) -> Result<Endset, Rejection> {
 /// slot: M5 arranges a document lazily, so a freshly created one is
 /// registered and unarranged at once, and an in-range-looking ordinal may
 /// simply hold nothing. That is deliberate — MAKELINK's `SlotArg::Resolve`
-/// slots build from the same run list and deposit the same empty endset, and
+/// slots build from the same ispan list and deposit the same empty endset, and
 /// an EDITLINK successor stricter than the MAKELINK it supersedes would be a
 /// different operation.
 ///
@@ -205,23 +205,23 @@ fn ispan_slot(slot: usize, spans: &[Span]) -> Result<Endset, Rejection> {
 /// named rather than respelled — and the count is taken *as the spans are
 /// produced*, so an over-budget slot stops accumulating instead of being
 /// built and then measured. A spec's expansion is not the request's size but
-/// the source document's fragmentation (one run per contiguous I-segment), so
+/// the source document's fragmentation (one ispan per contiguous I-segment), so
 /// a short list of specs over a fragmented document names spans without
 /// bound, and each is two tumblers as deep as the I-address it covers — order
 /// half a kilobyte live at eight components, ~16–20 KB at the 256 components
 /// skepd's codec admits, which M5's daughter chains let a registered member
 /// reach. M7's `editlink` holds the finished slots to the same number, but
 /// inside its transaction; counting here is what keeps the build's own peak
-/// to one slot's worth of spans instead of every spec's, each spec's runs
+/// to one slot's worth of spans instead of every spec's, each spec's ispans
 /// being pulled one at a time off M5's lazy `iter_resolve` so the cap ends a
 /// spec's walk where the slot crosses it — as M7 builds MAKELINK's `Resolve`
 /// slots.
 ///
 /// The slot's work is its spans' and a descent a spec. A spec reaches its
-/// opening ordinal by a descent of its source's run-list — a node a level of
+/// opening ordinal by a descent of its source's ispan-list — a node a level of
 /// the list's tree, whatever the source holds left of the span — and reads
-/// from there the runs it yields, each a span counted here; a span opening
-/// past the arranged end keeps nothing and reads no run. So the span budget
+/// from there the ispans it yields, each a span counted here; a span opening
+/// past the arranged end keeps nothing and reads no ispan. So the span budget
 /// and the caller's own list length bound the build, which runs ahead of the
 /// write's transaction, outside M2's applier lock, but inside any
 /// serialization a transport holds around `execute` — skepd holds its write
@@ -230,7 +230,7 @@ fn ispan_slot(slot: usize, spans: &[Span]) -> Result<Endset, Rejection> {
 /// registry lookup, so the list length multiplies nothing a source decides.
 ///
 /// Past the guard and under the budget the tail is infallible:
-/// `Run::iextent` is total (every `Run` has `width ≥ 1` and an element-level
+/// `Ispan::iextent` is total (every `Ispan` has `width ≥ 1` and an element-level
 /// `i_start`). An empty from/to is structurally fine; M7 gates the type slot.
 ///
 /// # Errors
@@ -264,7 +264,7 @@ fn ispan_slot(slot: usize, spans: &[Span]) -> Result<Endset, Rejection> {
 /// refusal here would be decided by a source the caller was never shown — its
 /// fragmentation, through the budget — ahead of the store's `not_owner`:
 /// two private drafts differing in arrangement alone would draw two answers.
-/// So an unjudged slot over the budget is left one span past it, by the run
+/// So an unjudged slot over the budget is left one span past it, by the ispan
 /// that crosses, which M7 refuses after its home gate. The store's gate
 /// therefore speaks first; and where that gate passes after all — the window
 /// between the snapshot this build reads and the write's commit — the slot is
@@ -307,19 +307,19 @@ fn successor_slot(
         if spans.len() > MAX_SLOT_SPANS {
             continue;
         }
-        for run in m5.iter_resolve(&spec.source, &spec.span) {
+        for ispan in m5.iter_resolve(&spec.source, &spec.span) {
             if spans.len() == MAX_SLOT_SPANS {
                 match judgment {
                     Judgment::Judged => return Err(slot_too_large(slot)),
                     // One span past the budget: M7 refuses it after its home
                     // gate.
                     Judgment::Unjudged => {
-                        spans.push(run.iextent());
+                        spans.push(ispan.iextent());
                         break;
                     }
                 }
             }
-            spans.push(run.iextent());
+            spans.push(ispan.iextent());
         }
     }
     Ok(Endset::from_spans(spans))

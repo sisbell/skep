@@ -50,11 +50,11 @@ fn a_request_is_built_spelling_one_crate() {
     .expect("well formed");
     let at = VPos { subspace: Nat::from(1u32), ordinal: Nat::from(1u32) };
     let vspec = VSpec { source: doc.clone(), span: span.clone() };
-    // A run of a document's own I-space, as a shot or the write by identity
+    // An ispan of a document's own I-space, as a shot or the write by identity
     // states it: M5's one foreign constructor, and the refusal it answers.
-    let run: Result<Run, RunError> =
-        Run::new(elem.clone().expect("a content element position"), Nat::from(1u32));
-    let shot_run = ShotRun { origin: doc.clone(), run: run.expect("a content run") };
+    let ispan: Result<Ispan, IspanError> =
+        Ispan::new(elem.clone().expect("a content element position"), Nat::from(1u32));
+    let shot_ispan = ShotIspan { origin: doc.clone(), ispan: ispan.expect("a content ispan") };
     let q = FourSet {
         home: SlotSpec::Spans(enc([&doc])),
         from: SlotSpec::Any,
@@ -80,7 +80,7 @@ fn a_request_is_built_spelling_one_crate() {
             as_of: Seq(7),
         },
         Op::Copy { doc: doc.clone(), at: at.clone(), specs: vec![vspec.clone()], as_of: Seq(7) },          // M5
-        Op::Reinstate { doc: doc.clone(), at, runs: vec![shot_run], as_of: Seq(7) },                       // M5
+        Op::Reinstate { doc: doc.clone(), at, ispans: vec![shot_ispan], as_of: Seq(7) },                       // M5
         Op::RetrieveV { specs: vec![Spec { doc: doc.clone(), span: span.clone() }] },       // M6
         Op::Compare {
             rho1: vec![CompareRegion {
@@ -144,7 +144,7 @@ fn a_request_is_built_spelling_one_crate() {
 #[test]
 fn a_response_payload_is_named_spelling_one_crate() {
     let _: Option<Seq> = None; // M2 — the coordinate on every answer
-    let _: Option<Run> = None; // M5 — `Response::Runs`
+    let _: Option<Ispan> = None; // M5 — `Response::Ispans`
     let _: Option<Link> = None; // M7 — `Response::LinkValue`
     let _: Option<Invalid> = None; // M7 — `Response::Follow`'s in-band Err
     let _: Option<Window> = None; // M8 — `Response::Page`

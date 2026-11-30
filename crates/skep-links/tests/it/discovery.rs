@@ -88,7 +88,7 @@ fn the_overlap_test_is_a_disjunction_on_both_sides() {
     // Overlap is "SOME span of the query overlaps SOME span of the slot" — two
     // disjunctions, and every other §G query in the suite is exactly one span,
     // which makes the query side indistinguishable from a conjunction. Neither
-    // side is degenerate in production: M8 lifts a fragmented region's I-runs
+    // side is degenerate in production: M8 lifts a fragmented region's ispans
     // into a multi-span query `Endset` for `stab`, and a MAKELINK slot carries
     // one span per fragment.
     let k = kernel();
@@ -998,7 +998,7 @@ fn stab_typed_answers_the_stab_cut_to_the_typed_slice() {
                     assert_eq!(addrs(&typed), expected, "{ty:?} slot {slot} {view:?} {q:?}");
                     for tuple in &typed {
                         let link = links.readlink(&tuple.addr).expect("a stab key is resident");
-                        assert_eq!((&tuple.from, &tuple.to), (link.from_slot(), link.to_slot()));
+                        assert_eq!((tuple.from.view(), tuple.to.view()), (link.from_slot(), link.to_slot()));
                     }
                 }
             }
@@ -1084,7 +1084,7 @@ fn stab_typed_in_answers_one_homes_share_of_the_typed_stab() {
                         for tuple in &share {
                             let link = links.readlink(&tuple.addr).expect("a stab key is resident");
                             assert_eq!(
-                                (&tuple.from, &tuple.to),
+                                (tuple.from.view(), tuple.to.view()),
                                 (link.from_slot(), link.to_slot())
                             );
                         }

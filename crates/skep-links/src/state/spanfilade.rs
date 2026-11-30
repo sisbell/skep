@@ -24,7 +24,7 @@
 //! sibling runs: a level-uniform span whose width is zero in every component
 //! but its last, `[p·x, p·y)` — the subtrees of the siblings `p·x … p·(y−1)`
 //! of its axis `p`, the start less its last component. `enc` builds them, as
-//! `subtree_of`'s width is `δ(1, #p)`, and so does M5's `Run::iextent`. A
+//! `subtree_of`'s width is `δ(1, #p)`, and so does M5's `Ispan::iextent`. A
 //! sibling run contains a tumbler `t` exactly when `p` is a proper prefix of
 //! `t` and `x ≤ t[#p] < y`, so "contains `q`" is a one-coordinate stabbing
 //! question asked on each prefix of `q` that is an axis. Any other span is
@@ -39,6 +39,17 @@
 //! allocates a whole B-tree node for every set, however few keys it holds.
 //! The stab of one home prefixes the home to every range bound, so it is
 //! today's two halves over that home's keys, `O(log n + the home's hits)`.
+//!
+//! **A start is held as its parts.** A sibling run's start is its axis and
+//! its first coordinate, and the filing holds both: the axis once a slot,
+//! shared, and the coordinate. So a `starts` entry holds the start as that
+//! shared axis and the coordinate as a machine word ([`Start`]), and no
+//! tumbler is made for it; a coordinate past a machine word is the one start
+//! held whole. The set's order is the start's all the same — two entries
+//! compare as the tumblers `axis · first` they spell, component by
+//! component, an axis that is a prefix of another's meeting it by its
+//! components and never by the axes' own order — so a range between two
+//! tumblers holds exactly the starts between them.
 //!
 //! **The directory.** Two more ordered sets per slot answer which homes have
 //! a filing a query could meet, without visiting a link. For the half that
@@ -86,7 +97,8 @@
 //! the parts of a stab; and a caller that stops early — a window past its `n`
 //! — steps no entry past the homes it passed.
 
-use std::cmp::Reverse;
+use std::borrow::Borrow;
+use std::cmp::{Ordering, Reverse};
 use std::collections::BinaryHeap;
 use std::iter::Peekable;
 use std::ops::Bound::{Excluded, Included, Unbounded};
@@ -97,7 +109,7 @@ use skep_address::{
     classify_spans, content_subspace, validate, Address, Nat, Span, SpanRel, Tumbler,
 };
 
-use crate::endset::Link;
+use super::stored::{EndView, HeldEnd, LinkView, Place, SpanView};
 
 /// Returns whether two spans overlap, as the spanfilade counts it (§6).
 ///
@@ -124,12 +136,228 @@ pub(super) type Home = Arc<Tumbler>;
 /// An axis: a sibling run's start less its last component.
 ///
 /// A [`SlotIndex`] holds each one once, and every filing on it shares that
-/// allocation.
-type Axis = Arc<[Nat]>;
+/// allocation — and so does every place the map holds for a span of that
+/// slot, which is why the index's axes are the one home of a stored span's
+/// leading part. Only the hint fold adds one ([`SlotIndex::intern`], reached
+/// from [`Spanfilade::file`] alone); every read looks an axis up and takes
+/// its absence for an answer. An axis is never freed, as the map is
+/// append-only: the index grows by one for each distinct axis a stored span
+/// names in its slot.
+pub(super) type Axis = Arc<[Nat]>;
 
 /// One filing of a sibling run under its home: `(home, axis, level,
 /// coordinate, link)`.
 type Filing = (Home, Axis, u64, Nat, Arc<Tumbler>);
+
+/// One sibling run's start beside its link, under its home: an entry of
+/// `starts`.
+///
+/// The start is held as the filing holds it ([`HeldStart`]): the run's axis,
+/// the one allocation the slot's index holds for it, and its first
+/// coordinate. Every pointer here is shared — the home with every filing of
+/// that home, the axis with every filing on it, the link with the map's key
+/// — so a copy of an entry, which a persistent insert makes of every entry
+/// of each node on its path, copies three pointers and a word and no
+/// tumbler.
+///
+/// **The order is the start's.** Entries order by home, then by the start
+/// as the tumbler it spells, then by link ([`cmp_keys`]): the order of the
+/// `(home, start, link)` triples of whole tumblers, so a range bounded by
+/// two tumblers under a home ([`StartBound`]) holds exactly the entries
+/// whose starts lie between them. Equality follows the order, so two
+/// entries are equal exactly where their homes, the starts they spell and
+/// their links are; a pointer shortens a comparison of two entries that
+/// share an allocation and decides nothing else.
+#[derive(Debug, Clone)]
+struct Start {
+    home: Home,
+    at: HeldStart,
+    link: Arc<Tumbler>,
+}
+
+/// A sibling run's start as a `starts` entry holds it.
+#[derive(Debug, Clone)]
+enum HeldStart {
+    /// The start as its parts: the run's axis, shared with the slot's index,
+    /// and its first coordinate, a machine word.
+    Parts(Axis, u64),
+    /// The start whole: one whose first coordinate is past a machine word.
+    Whole(Arc<Tumbler>),
+}
+
+/// A start as the order reads it: a held entry's, or a range bound's.
+#[derive(Clone, Copy)]
+enum StartAt<'a> {
+    /// The tumbler `axis · first`.
+    Parts(&'a [Nat], u64),
+    /// A whole tumbler.
+    Whole(&'a Tumbler),
+}
+
+impl StartAt<'_> {
+    /// Compares two starts as the tumblers they spell, in T1 order:
+    /// component by component, a proper prefix below what extends it.
+    fn cmp(self, other: StartAt<'_>) -> Ordering {
+        match (self, other) {
+            (StartAt::Parts(a, x), StartAt::Parts(b, y)) => cmp_spelled(a, x, b, y),
+            (StartAt::Parts(a, x), StartAt::Whole(t)) => cmp_spelled_to(a, x, t),
+            (StartAt::Whole(t), StartAt::Parts(b, y)) => cmp_spelled_to(b, y, t).reverse(),
+            (StartAt::Whole(t), StartAt::Whole(u)) => t.cmp(u),
+        }
+    }
+}
+
+/// Compares the machine word `word` with the number `n`.
+pub(super) fn cmp_word(word: u64, n: &Nat) -> Ordering {
+    match u64::try_from(n) {
+        Ok(other) => word.cmp(&other),
+        Err(_) => Ordering::Less, // `n` is past every machine word
+    }
+}
+
+/// Compares the tumblers `a · x` and `b · y` in T1 order, building neither.
+///
+/// The axes are compared over the components both have. Where one axis
+/// ends first, its coordinate meets the other axis's next component: a
+/// coordinate below or above it decides, and one equal to it leaves the
+/// shorter start a proper prefix of the longer, and so below it.
+pub(super) fn cmp_spelled(a: &[Nat], x: u64, b: &[Nat], y: u64) -> Ordering {
+    if std::ptr::eq(a, b) {
+        return x.cmp(&y); // one allocation is one axis
+    }
+    let shared = a.len().min(b.len());
+    match a[..shared].cmp(&b[..shared]) {
+        Ordering::Equal => {}
+        decided => return decided,
+    }
+    match a.len().cmp(&b.len()) {
+        Ordering::Equal => x.cmp(&y),
+        Ordering::Less => cmp_word(x, &b[shared]).then(Ordering::Less),
+        Ordering::Greater => cmp_word(y, &a[shared]).reverse().then(Ordering::Greater),
+    }
+}
+
+/// Compares the tumbler `axis · first` with `t` in T1 order, building
+/// nothing.
+pub(super) fn cmp_spelled_to(axis: &[Nat], first: u64, t: &Tumbler) -> Ordering {
+    let mut theirs = t.iter();
+    for mine in axis {
+        match theirs.next() {
+            None => return Ordering::Greater, // `t` is a proper prefix of the axis
+            Some(component) => match mine.cmp(component) {
+                Ordering::Equal => {}
+                decided => return decided,
+            },
+        }
+    }
+    match theirs.next() {
+        None => Ordering::Greater, // `t` is the axis itself, a proper prefix
+        Some(component) => cmp_word(first, component).then_with(|| {
+            if theirs.next().is_some() {
+                Ordering::Less // `axis · first` is a proper prefix of `t`
+            } else {
+                Ordering::Equal
+            }
+        }),
+    }
+}
+
+/// What `starts` orders and looks up by: a home, a start and a link, each
+/// lent — by an entry, which holds them, or by a range's bound, which
+/// borrows three tumblers and holds nothing.
+trait StartKey {
+    /// Lends the key's home, its start and its link.
+    fn key(&self) -> (&Tumbler, StartAt<'_>, &Tumbler);
+}
+
+impl StartKey for Start {
+    fn key(&self) -> (&Tumbler, StartAt<'_>, &Tumbler) {
+        let at = match &self.at {
+            HeldStart::Parts(axis, first) => StartAt::Parts(axis, *first),
+            HeldStart::Whole(start) => StartAt::Whole(start),
+        };
+        (&self.home, at, &self.link)
+    }
+}
+
+/// A bound of a range over `starts`: a home, a tumbler in the start's place
+/// and a link, each borrowed.
+struct StartBound<'a> {
+    home: &'a Tumbler,
+    at: &'a Tumbler,
+    link: &'a Tumbler,
+}
+
+impl StartKey for StartBound<'_> {
+    fn key(&self) -> (&Tumbler, StartAt<'_>, &Tumbler) {
+        (self.home, StartAt::Whole(self.at), self.link)
+    }
+}
+
+/// Compares two keys of `starts`: by home, then by the start each spells,
+/// then by link — the one statement of the set's order, which an entry
+/// against an entry and an entry against a bound both ask.
+fn cmp_keys(a: &(impl StartKey + ?Sized), b: &(impl StartKey + ?Sized)) -> Ordering {
+    let ((home, at, link), (other_home, other_at, other_link)) = (a.key(), b.key());
+    let by_content = |one: &Tumbler, other: &Tumbler| {
+        if std::ptr::eq(one, other) {
+            Ordering::Equal // one allocation is one tumbler
+        } else {
+            one.cmp(other)
+        }
+    };
+    by_content(home, other_home)
+        .then_with(|| at.cmp(other_at))
+        .then_with(|| by_content(link, other_link))
+}
+
+impl Ord for Start {
+    fn cmp(&self, other: &Start) -> Ordering {
+        cmp_keys(self, other)
+    }
+}
+
+impl PartialOrd for Start {
+    fn partial_cmp(&self, other: &Start) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl PartialEq for Start {
+    fn eq(&self, other: &Start) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+
+impl Eq for Start {}
+
+impl Ord for dyn StartKey + '_ {
+    fn cmp(&self, other: &Self) -> Ordering {
+        cmp_keys(self, other)
+    }
+}
+
+impl PartialOrd for dyn StartKey + '_ {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl PartialEq for dyn StartKey + '_ {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+
+impl Eq for dyn StartKey + '_ {}
+
+/// An entry read as the key it is ordered by, so a range over `starts` is
+/// bounded by borrowed tumblers ([`StartBound`]) and builds no entry.
+impl<'a> Borrow<dyn StartKey + 'a> for Start {
+    fn borrow(&self) -> &(dyn StartKey + 'a) {
+        self
+    }
+}
 
 /// The width of a directory block on a content axis, as a power of two:
 /// `2^BLOCK_BITS` positions share one `(axis, block, home)` entry per home.
@@ -188,38 +416,108 @@ fn lift_home(home: &Home) -> Address {
     validate((**home).clone()).expect("a filed home is document_of a T4-valid link key")
 }
 
+/// How many slot positions the index holds inline: the three every stored
+/// link has, `FROM`, `TO` and `TYPE`.
+const STANDARD_SLOTS: usize = 3;
+
+/// A filing's working room: the components of the axis a whole span is
+/// split to, and the places an end's spans come to, each gathered here and
+/// kept from span to span and from link to link.
+///
+/// A deposit's fold makes one and an open's rebuild makes one for every
+/// link it files, so a filing asks the heap for its room once and reuses
+/// it. It holds nothing between two filings but its capacity.
+#[derive(Debug, Default)]
+pub(super) struct FilingScratch {
+    /// The axis of the whole span being filed: its start less its last
+    /// component.
+    parts: Vec<Nat>,
+    /// The places of the end being filed, in order.
+    places: Vec<Place>,
+}
+
 /// The spanfilade: one [`SlotIndex`] per slot position a stored link has.
 ///
 /// The hint fold files every span of a deposit here ([`Spanfilade::file`]),
 /// so the index covers the audit slice; a read applies its view to the
 /// answer.
+///
+/// The indexes of the three standard slots stand inline, and those of any
+/// slot past the third in one shared block, so a copy of the index — which
+/// every fold makes of the state it folds from — copies pointers and asks
+/// the heap for nothing. A store of triples, which is every store the write
+/// paths build, holds no such block at all.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Spanfilade {
-    /// Slot `i + 1`'s index at position `i`, for the widest arity filed.
-    slots: Vec<SlotIndex>,
+    /// Slot `i + 1`'s index at position `i`, for the three slots every
+    /// stored link has. An index no span was filed in is empty and answers
+    /// nothing.
+    standard: [SlotIndex; STANDARD_SLOTS],
+    /// Slot `i + 1 + STANDARD_SLOTS`'s index at position `i`, for the widest
+    /// arity filed past the third slot: none on a store of triples.
+    wider: Arc<[SlotIndex]>,
     /// Every home a filed link has, held once.
     homes: OrdMap<Home, ()>,
 }
 
 impl Spanfilade {
     /// Files every span of `value`'s slots under the link `link`, homed at
-    /// `home`.
+    /// `home`, and answers the link's `FROM` and `TO` as the store is to
+    /// hold them.
     ///
     /// It costs a few ordered-set inserts per span, `O(log n)` each, and a
     /// directory lookup per span — an insert too at a home's first filing in
     /// a block or at a node. `link` is the link's one allocation of its
     /// address, the map's own key: every filing shares it, and no copy of
     /// the address is made here.
-    pub(super) fn file(&mut self, link: &Arc<Tumbler>, home: &Tumbler, value: &Link) {
+    ///
+    /// The two ends come back in the store's form, made as their spans are
+    /// filed, since a place's axis is the allocation its filing holds: an
+    /// end whose every span is a place as places over this index's axes,
+    /// and any other end whole. `value` is a deposit's record at a live
+    /// fold and the stored link itself at a rebuild; an end the stored link
+    /// already holds over this index's own axes is answered as it stands.
+    /// `scratch` is the filing's working room, kept from link to link.
+    pub(super) fn file(
+        &mut self,
+        link: &Arc<Tumbler>,
+        home: &Tumbler,
+        value: LinkView<'_>,
+        scratch: &mut FilingScratch,
+    ) -> (HeldEnd, HeldEnd) {
         let home = self.intern(home);
-        for (position, endset) in value.slots().enumerate() {
-            if position == self.slots.len() {
-                self.slots.push(SlotIndex::default());
-            }
-            for (index, span) in endset.spans().enumerate() {
-                self.slots[position].file(&home, link, index, span);
+        let held = value.as_held();
+        let from = self.standard[0].file_end(&home, link, value.from_slot(), held.map(|(from, _)| from), scratch);
+        let to = self.standard[1].file_end(&home, link, value.to_slot(), held.map(|(_, to)| to), scratch);
+        for (position, end) in value.slots().enumerate().skip(2) {
+            let slot = self.slot_mut(position);
+            for (index, span) in end.spans().enumerate() {
+                slot.file(&home, link, index, span, &mut scratch.parts);
             }
         }
+        (from, to)
+    }
+
+    /// Returns the index at `position`, 0-based, to file into, holding an
+    /// empty one there first where the position is past every arity filed.
+    ///
+    /// A position past the third is the one place the shared block is
+    /// written: the block is this index's own once it has been copied for
+    /// the write, and grows by a block of the indexes up to the position.
+    fn slot_mut(&mut self, position: usize) -> &mut SlotIndex {
+        let Some(at) = position.checked_sub(STANDARD_SLOTS) else {
+            return &mut self.standard[position];
+        };
+        if at >= self.wider.len() {
+            let more = at + 1 - self.wider.len();
+            self.wider = self
+                .wider
+                .iter()
+                .cloned()
+                .chain(std::iter::repeat_with(SlotIndex::default).take(more))
+                .collect();
+        }
+        &mut Arc::make_mut(&mut self.wider)[at]
     }
 
     /// Returns the held home equal to `home`, holding it first if it is new.
@@ -238,21 +536,36 @@ impl Spanfilade {
         self.homes.get_key_value(home).map(|(held, ())| held)
     }
 
-    /// Returns slot `slot`'s index, or `None` for a slot no filed link has —
-    /// `0`, below the 1-based floor, or one past every arity filed.
+    /// Returns slot `slot`'s index, or `None` for a slot no stored link
+    /// has — `0`, below the 1-based floor, or one past the third and past
+    /// every arity filed.
+    ///
+    /// The three standard slots always answer an index, an empty one where
+    /// no span was filed there, which names no home and finds no link.
     pub(super) fn slot(&self, slot: usize) -> Option<&SlotIndex> {
-        slot.checked_sub(1)
-            .and_then(|position| self.slots.get(position))
+        let position = slot.checked_sub(1)?;
+        match position.checked_sub(STANDARD_SLOTS) {
+            None => Some(&self.standard[position]),
+            Some(at) => self.wider.get(at),
+        }
     }
 
-    /// Lends `visit` the link every filing carries, a filing at a time.
+    /// TEST SEAM: walks every slot's index, in slot order.
+    #[cfg(feature = "test-hooks")]
+    fn slots(&self) -> impl Iterator<Item = &SlotIndex> {
+        self.standard.iter().chain(self.wider.iter())
+    }
+
+    /// TEST SEAM: lends `visit` the link every filing carries, a filing at
+    /// a time.
     ///
     /// A link is lent once for each set a span of it is filed in, so a
     /// caller counting allocations tells them apart by where each stands.
+    #[cfg(feature = "test-hooks")]
     pub(super) fn each_link(&self, visit: &mut dyn FnMut(&Tumbler)) {
-        for slot in &self.slots {
-            for (_, _, link) in slot.starts.iter() {
-                visit(link);
+        for slot in self.slots() {
+            for start in slot.starts.iter() {
+                visit(&start.link);
             }
             for (_, _, _, _, link) in slot.by_first.iter().chain(slot.by_end.iter()) {
                 visit(link);
@@ -263,11 +576,37 @@ impl Spanfilade {
         }
     }
 
-    /// Takes the index apart onto `parts`: each slot's eight sets under the
-    /// slot's 1-based position, then the homes every set shares.
+    /// TEST SEAM: lends `visit` every axis the index holds, each with the
+    /// 1-based slot whose index holds it.
+    ///
+    /// An axis is lent as the one allocation its slot's index holds, so a
+    /// caller tells that allocation from an equal copy by where the lent
+    /// components stand. Read-only: no axis is added.
+    #[cfg(feature = "test-hooks")]
+    pub(super) fn each_axis(&self, visit: &mut dyn FnMut(usize, &[Nat])) {
+        for (position, slot) in self.slots().enumerate() {
+            for axis in slot.axes.keys() {
+                visit(position + 1, axis);
+            }
+        }
+    }
+
+    /// TEST SEAM: names the inline sizes of the index's own types onto
+    /// `sizes`.
+    #[cfg(feature = "test-hooks")]
+    pub(super) fn sizes(sizes: &mut Vec<(&'static str, usize)>) {
+        sizes.push(("Spanfilade", std::mem::size_of::<Spanfilade>()));
+        sizes.push(("SlotIndex", std::mem::size_of::<SlotIndex>()));
+        sizes.push(("Filing", std::mem::size_of::<Filing>()));
+        sizes.push(("starts entry", std::mem::size_of::<Start>()));
+    }
+
+    /// TEST SEAM: takes the index apart onto `parts`, each slot's eight sets
+    /// under the slot's 1-based position, then the homes every set shares.
+    #[cfg(feature = "test-hooks")]
     pub(super) fn into_parts(self, parts: &mut Vec<super::StorePart>) {
-        let Spanfilade { slots, homes } = self;
-        for (position, slot) in slots.into_iter().enumerate() {
+        let Spanfilade { standard, wider, homes } = self;
+        for (position, slot) in standard.into_iter().chain(wider.iter().cloned()).enumerate() {
             let SlotIndex {
                 starts,
                 axes,
@@ -301,12 +640,14 @@ impl Spanfilade {
 /// parts name the homes with a filing in a block or at a node. Each part is
 /// one ordered set keyed by a tuple, never a set per home, per start or per
 /// axis: `im` allocates a whole B-tree node for every set, however few keys
-/// it holds. Homes, starts and links are shared `Arc`s, so the path copies a
-/// persistent insert makes copy pointers rather than tumblers.
+/// it holds. Homes, axes and links are shared `Arc`s and a start is its
+/// shared axis and a word, so the path copies a persistent insert makes copy
+/// pointers and words rather than tumblers.
 #[derive(Debug, Clone, Default)]
 pub(super) struct SlotIndex {
-    /// Every sibling run's start beside its link, under its home.
-    starts: OrdSet<(Home, Arc<Tumbler>, Arc<Tumbler>)>,
+    /// Every sibling run's start beside its link, under its home, in the
+    /// order of the `(home, start, link)` triples.
+    starts: OrdSet<Start>,
     /// Every axis a run here sits on, held once.
     axes: OrdMap<Axis, ()>,
     /// Every level an axis files a run at, as `(axis, level)`.
@@ -328,20 +669,95 @@ pub(super) struct SlotIndex {
 }
 
 impl SlotIndex {
-    /// Files the `index`-th span of `link`'s slot, homed at `home`.
-    fn file(&mut self, home: &Home, link: &Arc<Tumbler>, index: usize, span: &Span) {
-        let Some(SiblingRun { axis, first, end }) = SiblingRun::of(span) else {
-            self.residue
-                .insert((Arc::clone(home), Arc::clone(link), index), span.clone());
-            return;
+    /// Files every span of `end`, this slot's end of `link`, homed at `home`,
+    /// and answers the end as the store is to hold it.
+    ///
+    /// An end whose every span is a place is held as those places, over the
+    /// axes this index holds; an end holding any span that is no place is
+    /// held whole, every span of it, as the endset it was handed. `own` is
+    /// the end as the stored link holds it now, where the fold is handed a
+    /// stored link: it is answered as it stands where it already is the
+    /// form this filing comes to, over the same allocations.
+    fn file_end(
+        &mut self,
+        home: &Home,
+        link: &Arc<Tumbler>,
+        end: EndView<'_>,
+        own: Option<&HeldEnd>,
+        scratch: &mut FilingScratch,
+    ) -> HeldEnd {
+        scratch.places.clear();
+        let mut placed = true;
+        for (index, span) in end.spans().enumerate() {
+            match self.file(home, link, index, span, &mut scratch.parts) {
+                Some(place) if placed => scratch.places.push(place),
+                _ => placed = false,
+            }
+        }
+        if !placed {
+            // One span that is no place, and the end is whole.
+            scratch.places.clear();
+            return own.cloned().unwrap_or_else(|| HeldEnd::from(end.to_endset()));
+        }
+        let stands = own.and_then(HeldEnd::places).is_some_and(|held| {
+            held.len() == scratch.places.len()
+                && held.iter().zip(&scratch.places).all(|(held, filed)| Arc::ptr_eq(held.axis(), filed.axis()))
+        });
+        match own {
+            Some(own) if stands => {
+                scratch.places.clear();
+                own.clone()
+            }
+            _ => HeldEnd::of_places(scratch.places.drain(..)),
+        }
+    }
+
+    /// Files the `index`-th span of `link`'s slot, homed at `home`, and
+    /// answers the span as a place over this index's axis where it is one.
+    ///
+    /// A span the store holds as a place is filed by its parts, the split
+    /// it already is; a whole span is split here, its axis gathered into
+    /// `parts`, and filed as residue where it is no sibling run. A sibling
+    /// run whose numbers pass a machine word is filed on its axis as any
+    /// other and is no place.
+    fn file(
+        &mut self,
+        home: &Home,
+        link: &Arc<Tumbler>,
+        index: usize,
+        span: SpanView<'_>,
+        parts: &mut Vec<Nat>,
+    ) -> Option<Place> {
+        let (axis, first, end, place) = match (span.as_place(), span.as_whole()) {
+            (Some(place), _) => {
+                let axis = self.intern(place.axis(), Some(place.axis()));
+                let place = place.over(&axis);
+                (axis, Nat::from(place.first()), Nat::from(place.end()), Some(place))
+            }
+            (None, Some(whole)) => {
+                let Some((first, end)) = sibling_run(whole, parts) else {
+                    self.residue
+                        .insert((Arc::clone(home), Arc::clone(link), index), whole.clone());
+                    return None;
+                };
+                let axis = self.intern(parts, None);
+                let place = Place::fitting(&axis, &first, &end);
+                (axis, first, end, place)
+            }
+            (None, None) => unreachable!("a span view is of a place or of a whole span"),
         };
         let level = (&first ^ &(&end - 1u32)).bits();
-        let axis = self.intern(axis);
-        self.starts.insert((
-            Arc::clone(home),
-            Arc::new(span.start().clone()),
-            Arc::clone(link),
-        ));
+        // The start as the parts held here: no tumbler is made for it but
+        // where its coordinate is past a machine word.
+        let at = match u64::try_from(&first) {
+            Ok(word) => HeldStart::Parts(Arc::clone(&axis), word),
+            Err(_) => HeldStart::Whole(Arc::new(span.start())),
+        };
+        self.starts.insert(Start {
+            home: Arc::clone(home),
+            at,
+            link: Arc::clone(link),
+        });
         // Asked first because an insert copies its path even when the key is
         // there, and nearly every filing meets its axis's level, its home's
         // block and its home's node already held.
@@ -368,14 +784,22 @@ impl SlotIndex {
         }
         self.by_first
             .insert((Arc::clone(home), axis, level, first, Arc::clone(link)));
+        place
     }
 
-    /// Returns the held axis equal to `comps`, holding it first if it is new.
-    fn intern(&mut self, comps: Vec<Nat>) -> Axis {
-        if let Some((axis, ())) = self.axes.get_key_value(comps.as_slice()) {
+    /// Returns the held axis equal to `comps`, holding one first if none
+    /// is: `given`, an allocation of those components the caller already
+    /// shares, or a new one.
+    ///
+    /// The one adder of an axis, reached from the filing alone. A stored
+    /// place hands its own allocation over, so an index rebuilt over a map
+    /// of places holds the allocations those places point at and makes no
+    /// second copy of an axis.
+    fn intern(&mut self, comps: &[Nat], given: Option<&Axis>) -> Axis {
+        if let Some((axis, ())) = self.axes.get_key_value(comps) {
             return Arc::clone(axis);
         }
-        let axis: Axis = Arc::from(comps);
+        let axis: Axis = given.map_or_else(|| Arc::from(comps), Arc::clone);
         self.axes.insert(Arc::clone(&axis), ());
         axis
     }
@@ -422,11 +846,18 @@ impl SlotIndex {
 
     /// Hands `hit` the link of every sibling run homed at `home` starting
     /// inside `q`.
+    ///
+    /// One range of `starts`, from the query's start to its reach under the
+    /// home: the bounds borrow the home and the query's start, and the reach
+    /// is the one tumbler built.
     fn starting_inside<'a>(&'a self, home: &Home, q: &Span, hit: &mut impl FnMut(&'a Tumbler)) {
-        let from = (Arc::clone(home), Arc::new(q.start().clone()), below_every_link());
-        let to = (Arc::clone(home), Arc::new(q.reach()), below_every_link());
-        for (_, _, link) in self.starts.range((Included(from), Excluded(to))) {
-            hit(link);
+        let reach = q.reach();
+        let least: &Tumbler = &BELOW_EVERY_LINK;
+        let from = StartBound { home, at: q.start(), link: least };
+        let to = StartBound { home, at: &reach, link: least };
+        let between: (std::ops::Bound<&dyn StartKey>, std::ops::Bound<&dyn StartKey>) = (Included(&from), Excluded(&to));
+        for start in self.starts.range::<_, dyn StartKey>(between) {
+            hit(&start.link);
         }
     }
 
@@ -881,33 +1312,31 @@ fn join_parts<'s, 'q: 's>(
     parts
 }
 
-/// A sibling run `[p·x, p·y)`, as its axis `p` and its coordinates.
-struct SiblingRun {
-    axis: Vec<Nat>,
-    first: Nat,
-    end: Nat,
-}
-
-impl SiblingRun {
-    /// Returns `span`'s parts if it is a sibling run, else `None`.
-    ///
-    /// A sibling run is level-uniform with a width zero in every component
-    /// but its last. T12 makes that last component nonzero, so `y > x`.
-    fn of(span: &Span) -> Option<SiblingRun> {
-        let (start, width) = (span.start(), span.width());
-        if start.len() != width.len() {
-            return None;
-        }
-        let mut widths = width.iter();
-        let step = widths.next_back().expect("a tumbler is nonempty");
-        if widths.any(|w| w.bits() != 0) {
-            return None;
-        }
-        let mut axis: Vec<Nat> = start.iter().cloned().collect();
-        let first = axis.pop().expect("a tumbler is nonempty");
-        let end = &first + step;
-        Some(SiblingRun { axis, first, end })
+/// Splits `span` into a sibling run's parts if it is one: its axis gathered
+/// into `axis`, and its first and end coordinates answered — the run
+/// `[p·x, p·y)` as `p`, `x` and `y`.
+///
+/// A sibling run is level-uniform with a width zero in every component
+/// but its last. T12 makes that last component nonzero, so `y > x`. The
+/// axis is gathered into the caller's room, which a filing keeps from span
+/// to span, so a split asks the heap for nothing once that room has grown
+/// to an axis's length.
+fn sibling_run(span: &Span, axis: &mut Vec<Nat>) -> Option<(Nat, Nat)> {
+    let (start, width) = (span.start(), span.width());
+    if start.len() != width.len() {
+        return None;
     }
+    let mut widths = width.iter();
+    let step = widths.next_back().expect("a tumbler is nonempty");
+    if widths.any(|w| w.bits() != 0) {
+        return None;
+    }
+    let mut leading = start.iter();
+    let first = leading.next_back().expect("a tumbler is nonempty").clone();
+    axis.clear();
+    axis.extend(leading.cloned());
+    let end = &first + step;
+    Some((first, end))
 }
 
 #[cfg(test)]

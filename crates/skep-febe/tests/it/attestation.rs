@@ -16,7 +16,7 @@ use crate::common;
 
 use common::*;
 use skep_address::{elem_addr, ElemPos};
-use skep_febe::{Attestation, Op, OpKind, Request, Run, ShotRun};
+use skep_febe::{Attestation, Op, OpKind, Request, Ispan, ShotIspan};
 use tempfile::tempdir;
 
 /// THE CHECKED SET, at the seam where it is observable (SO-I4: every
@@ -58,9 +58,9 @@ fn an_attestation_lands_in_the_marker_of_the_eleven_publish_class_kinds_alone() 
     let reinstate = Op::Reinstate {
         doc: draft.clone(),
         at: vp(1, 2),
-        runs: vec![ShotRun {
+        ispans: vec![ShotIspan {
             origin: draft,
-            run: Run::new(second, nat(1)).expect("a content run"),
+            ispan: Ispan::new(second, nat(1)).expect("a content ispan"),
         }],
         as_of: head(&fx),
     };

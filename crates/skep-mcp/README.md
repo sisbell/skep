@@ -70,12 +70,12 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   is the board's one operation of positional changes, in either of its two
   forms, one a call: each change removes `width` positions from `at` and
   puts in their place `values` it mints (`{at, width, values}`, the wire's
-  `edit`, passed through) or `runs` it places by identity (`{at, width,
-  runs}`, each run `{origin, i_start, width}` — existing content, nothing
+  `edit`, passed through) or `ispans` it places by identity (`{at, width,
+  ispans}`, each ispan `{origin, i_start, width}` — existing content, nothing
   minted), every position counted in the draft as it stands at `as_of`, and
-  the board lands all of them or none. A call whose changes place runs is
+  the board lands all of them or none. A call whose changes place ispans is
   sent as the wire's `set_arrangement`, the same operation under the name a
-  frame placing runs is sent as — one frame, one commit, one
+  frame placing ispans is sent as — one frame, one commit, one
   `set_arrangement` row on the feed — so an agent moves, restores or
   transcludes several stretches at once. A call mixing the two forms is
   refused at the adapter's door, and so is `base` or `merge` on the placed

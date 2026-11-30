@@ -25,7 +25,7 @@
 //! new.
 //!
 //! **Identity** ([`Identity::of`]). Each image is cut, chain by chain, at
-//! every I-address where a run of either begins or ends, so two pieces hold
+//! every I-address where an ispan of either begins or ends, so two pieces hold
 //! the same I-addresses or share none; a piece of *before* and a piece of
 //! *now* of one range are a *pair*. A range either text places more than
 //! once makes a pair for each two of its places, and the rest of the plan
@@ -45,7 +45,7 @@
 //! * a piece of *now* whose range *before* holds nowhere is *new*.
 //!
 //! Pairs that go on along one diagonal — the next position of each text —
-//! are one pair, whatever their I-addresses, so a line two runs make up is
+//! are one pair, whatever their I-addresses, so a line two ispans make up is
 //! held by one pair. The counts follow ([`Bytes`]): *new* and *gone* as
 //! above, *moved* the positions of *now* that moved or stand again.
 //!
@@ -80,9 +80,9 @@
 //! refused ([`Unplanned`]): two images that each place one range thousands
 //! of times would make millions of pairs.
 //!
-//! **The cost** (SP-23). With `r` the runs of the two images, `p` the pieces
+//! **The cost** (SP-23). With `r` the ispans of the two images, `p` the pieces
 //! and pairs, at most [`MAX_PAIRS`] each, and `l` the lines: the cut is a
-//! sort of `r` boundaries and a search for each run; the staying set is a
+//! sort of `r` boundaries and a search for each ispan; the staying set is a
 //! heaviest increasing subsequence over the pairs, `O(p log p)` by a Fenwick
 //! tree over the pieces of *now*; the held and moved lines are a search for
 //! each pair and each line it holds; the match by text walks, between two
@@ -95,12 +95,12 @@ use std::hash::Hash;
 use std::ops::Range;
 
 use super::{unmatched, MIN_KEPT_BETWEEN};
-use crate::board::{IRun, Image};
+use crate::board::{ImageIspan, Image};
 
 /// The most pieces of one image, and the most pairs, a plan is made over.
 ///
-/// It is sixteen times the board's run budget for an image: two images at
-/// that budget cut each other into twice their runs at most where no range
+/// It is sixteen times the board's ispan budget for an image: two images at
+/// that budget cut each other into twice their ispans at most where no range
 /// repeats, and the rest is room for ranges that do. Past it the plan is
 /// refused before a piece or a pair is built ([`Unplanned`]).
 pub const MAX_PAIRS: usize = 1 << 16;
@@ -280,16 +280,16 @@ struct Cut {
     chains: Vec<String>,
 }
 
-/// Returns the edges that lie strictly inside `run`, ascending.
+/// Returns the edges that lie strictly inside `ispan`, ascending.
 ///
 /// `edges` are its chain's, ascending: each inside it begins a piece of it.
-fn inside<'e>(edges: &'e [u128], run: &IRun) -> &'e [u128] {
-    let (first, end) = (u128::from(run.first), u128::from(run.first) + u128::from(run.width));
+fn inside<'e>(edges: &'e [u128], ispan: &ImageIspan) -> &'e [u128] {
+    let (first, end) = (u128::from(ispan.first), u128::from(ispan.first) + u128::from(ispan.width));
     &edges[edges.partition_point(|edge| *edge <= first)..edges.partition_point(|edge| *edge < end)]
 }
 
 impl Cut {
-    /// Cuts the two images at every I-address a run of either begins or ends.
+    /// Cuts the two images at every I-address an ispan of either begins or ends.
     ///
     /// # Errors
     ///
@@ -299,20 +299,20 @@ impl Cut {
         let mut chain_of: HashMap<&str, usize> = HashMap::new();
         let mut chains: Vec<String> = Vec::new();
         let mut edges: Vec<Vec<u128>> = Vec::new();
-        for run in before.runs().iter().chain(now.runs()) {
-            let chain = *chain_of.entry(run.prefix.as_str()).or_insert_with(|| {
-                chains.push(run.prefix.clone());
+        for ispan in before.ispans().iter().chain(now.ispans()) {
+            let chain = *chain_of.entry(ispan.prefix.as_str()).or_insert_with(|| {
+                chains.push(ispan.prefix.clone());
                 edges.push(Vec::new());
                 chains.len() - 1
             });
-            edges[chain].extend([u128::from(run.first), u128::from(run.first) + u128::from(run.width)]);
+            edges[chain].extend([u128::from(ispan.first), u128::from(ispan.first) + u128::from(ispan.width)]);
         }
         for chain in &mut edges {
             chain.sort_unstable();
             chain.dedup();
         }
         for image in [before, now] {
-            let pieces: u64 = image.runs().iter().map(|run| inside(&edges[chain_of[run.prefix.as_str()]], run).len() as u64 + 1).sum();
+            let pieces: u64 = image.ispans().iter().map(|ispan| inside(&edges[chain_of[ispan.prefix.as_str()]], ispan).len() as u64 + 1).sum();
             if pieces > MAX_PAIRS as u64 {
                 return Err(Unplanned { pairs: pieces });
             }
@@ -320,16 +320,16 @@ impl Cut {
         let mut range_of: HashMap<(usize, u64), usize> = HashMap::new();
         let mut pieces = [Vec::new(), Vec::new()];
         for (image, pieces) in [before, now].into_iter().zip(&mut pieces) {
-            for run in image.runs() {
-                let chain = chain_of[run.prefix.as_str()];
-                // Each piece from its start in the run up to the next one's.
-                let starts = std::iter::once(0).chain(inside(&edges[chain], run).iter().map(|edge| (*edge - u128::from(run.first)) as u64));
+            for ispan in image.ispans() {
+                let chain = chain_of[ispan.prefix.as_str()];
+                // Each piece from its start in the ispan up to the next one's.
+                let starts = std::iter::once(0).chain(inside(&edges[chain], ispan).iter().map(|edge| (*edge - u128::from(ispan.first)) as u64));
                 let mut starts = starts.peekable();
                 while let Some(into) = starts.next() {
-                    let past = starts.peek().copied().unwrap_or(run.width);
+                    let past = starts.peek().copied().unwrap_or(ispan.width);
                     let next = range_of.len();
-                    let range = *range_of.entry((chain, run.first + into)).or_insert(next);
-                    pieces.push(Piece { range, chain, first: run.first + into, at: run.ordinal + into, width: past - into });
+                    let range = *range_of.entry((chain, ispan.first + into)).or_insert(next);
+                    pieces.push(Piece { range, chain, first: ispan.first + into, at: ispan.ordinal + into, width: past - into });
                 }
             }
         }

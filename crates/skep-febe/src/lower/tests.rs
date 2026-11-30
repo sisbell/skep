@@ -32,8 +32,8 @@ fn wrappers_recurse() {
     // `published_target`.
     let (code, site) = PublicationError::Reinstate(ReinstateError::PublishedTarget).lower();
     assert_eq!((code, site), (RejectCode::PublishedTarget, None));
-    let (code, _) = PublicationError::Reinstate(ReinstateError::TooManyRuns).lower();
-    assert_eq!(code, RejectCode::TooManyRuns);
+    let (code, _) = PublicationError::Reinstate(ReinstateError::TooManyIspans).lower();
+    assert_eq!(code, RejectCode::TooManyIspans);
     // The deposit plan's refusal recurses into `PlanFault`'s own table.
     let (code, site) =
         PublicationError::Plan(PlanFault::Retract { index: 2, cause: RetractCause::NotOwner }).lower();
@@ -119,14 +119,14 @@ fn a_plan_refusal_names_its_entry_and_the_content_clause_its_slot() {
 }
 
 /// The re-window's refusal (the link-sets design §5.7), at the lowering:
-/// `kept_place_moved` carries the `runs` entry in `site.index` and the
+/// `kept_place_moved` carries the `ispans` entry in `site.index` and the
 /// draft that no longer honours the place in `site.addr` — the rendering
 /// draft's, or an `also` draft's whose `also_places` entry failed — and
 /// NOTHING else: permanent, no detail, no other site field. The shape is
 /// what `wire.md` pins and `tests/publish.rs` reads back over the wire; this
 /// is where it is decided.
 #[test]
-fn kept_place_moved_names_its_runs_entry_and_its_draft_and_nothing_else() {
+fn kept_place_moved_names_its_ispans_entry_and_its_draft_and_nothing_else() {
     let rej = lower_txn(
         OpKind::Publish,
         TxnError::Rejected(PublicationError::KeptPlaceMoved { index: 3, draft: doc() }),
@@ -181,7 +181,7 @@ fn every_wrapper_lowers_as_the_leaf_it_wraps_for_every_leaf() {
             assert_eq!(lowered, leaf.lower(), "{wrapper}({leaf:?})");
         }
     }
-    for leaf in [SeatError::NotLinkAddress, SeatError::NotHomeLink, SeatError::AlreadySeated, SeatError::ListTooLong { doc: doc(), runs: 9 }] {
+    for leaf in [SeatError::NotLinkAddress, SeatError::NotHomeLink, SeatError::AlreadySeated, SeatError::ListTooLong { doc: doc(), ispans: 9 }] {
         let lowered = MakeLinkError::Seat(leaf.clone()).lower();
         assert_eq!(lowered, leaf.clone().lower(), "MakeLinkError::Seat({leaf:?})");
     }
@@ -435,18 +435,18 @@ fn flat_variants_lower_to_the_same_named_code() {
     same_name(SeatError::NotHomeLink);
     same_name(SeatError::AlreadySeated);
     // The list cap: one arm of its own name in every write error that can
-    // grow a run list, each lowering to `too_many_runs`, the placement
+    // grow an ispan list, each lowering to `too_many_ispans`, the placement
     // budget's code — which `the_list_caps_refusal_…` holds to its site
     // and its detail.
     let cap = || (doc(), 262_145usize);
-    deviates("ListTooLong", SeatError::ListTooLong { doc: cap().0, runs: cap().1 }, RejectCode::TooManyRuns);
-    deviates("ListTooLong", InsertError::ListTooLong { doc: cap().0, runs: cap().1 }, RejectCode::TooManyRuns);
-    deviates("ListTooLong", CopyError::ListTooLong { doc: cap().0, runs: cap().1 }, RejectCode::TooManyRuns);
-    deviates("ListTooLong", ReinstateError::ListTooLong { doc: cap().0, runs: cap().1 }, RejectCode::TooManyRuns);
-    deviates("ListTooLong", DeleteError::ListTooLong { doc: cap().0, runs: cap().1 }, RejectCode::TooManyRuns);
-    deviates("ListTooLong", RearrangeError::ListTooLong { doc: cap().0, runs: cap().1 }, RejectCode::TooManyRuns);
-    deviates("ListTooLong", EditError::ListTooLong { doc: cap().0, runs: cap().1 }, RejectCode::TooManyRuns);
-    deviates("ListTooLong", PublishError::ListTooLong { doc: cap().0, runs: cap().1 }, RejectCode::TooManyRuns);
+    deviates("ListTooLong", SeatError::ListTooLong { doc: cap().0, ispans: cap().1 }, RejectCode::TooManyIspans);
+    deviates("ListTooLong", InsertError::ListTooLong { doc: cap().0, ispans: cap().1 }, RejectCode::TooManyIspans);
+    deviates("ListTooLong", CopyError::ListTooLong { doc: cap().0, ispans: cap().1 }, RejectCode::TooManyIspans);
+    deviates("ListTooLong", ReinstateError::ListTooLong { doc: cap().0, ispans: cap().1 }, RejectCode::TooManyIspans);
+    deviates("ListTooLong", DeleteError::ListTooLong { doc: cap().0, ispans: cap().1 }, RejectCode::TooManyIspans);
+    deviates("ListTooLong", RearrangeError::ListTooLong { doc: cap().0, ispans: cap().1 }, RejectCode::TooManyIspans);
+    deviates("ListTooLong", EditError::ListTooLong { doc: cap().0, ispans: cap().1 }, RejectCode::TooManyIspans);
+    deviates("ListTooLong", PublishError::ListTooLong { doc: cap().0, ispans: cap().1 }, RejectCode::TooManyIspans);
     same_name(InsertError::DocNotRegistered);
     same_name(InsertError::NotOwner(doc()));
     same_name(InsertError::PublishedTarget);
@@ -462,7 +462,7 @@ fn flat_variants_lower_to_the_same_named_code() {
     same_name(CopyError::EmptySource);
     same_name(CopyError::NotOrdinalVSpan);
     same_name(CopyError::DanglingSource);
-    same_name(CopyError::TooManyRuns);
+    same_name(CopyError::TooManyIspans);
     same_name(CopyError::EmptyResult);
     // As-built M5 split the source-residence guard out; the design's
     // union carries no same-named leaf.
@@ -500,14 +500,14 @@ fn flat_variants_lower_to_the_same_named_code() {
     same_name(PublishError::DocNotRegistered);
     same_name(PublishError::NotOwner(doc()));
     same_name(PublishError::SourceNotRegistered);
-    same_name(PublishError::BadRun);
+    same_name(PublishError::BadIspan);
     same_name(PublishError::BaseNotInChain);
     same_name(PublishError::BaseSuperseded);
     same_name(PublishError::BaseExtentTooLarge);
     same_name(PublishError::PrivateSourceVersionless);
     same_name(PublishError::Withheld(doc()));
     same_name(PublishError::DanglingSource);
-    same_name(PublishError::TooManyRuns);
+    same_name(PublishError::TooManyIspans);
     same_name(PublishError::TooManyValues);
     // The re-insert's second cause, the units past their budget: the one
     // wire code a shot's re-insert is refused under, whichever budget it
@@ -519,7 +519,7 @@ fn flat_variants_lower_to_the_same_named_code() {
     // The edit, under either of its wire names (the landing lane, skep #764,
     // #870; the one-commit edit): the destination's four, the head's three,
     // the landing's own three — the fork's source threaded through the site
-    // — each change's shape and REINSTATE's per-run verdicts, every one
+    // — each change's shape and REINSTATE's per-ispan verdicts, every one
     // same-named, and each verdict about one change naming it in the site.
     same_name(EditError::DocNotRegistered);
     same_name(EditError::NotOwner(doc()));
@@ -529,7 +529,7 @@ fn flat_variants_lower_to_the_same_named_code() {
     same_name(EditError::ForkBaseMoved(doc()));
     same_name(EditError::NoBaseToRecord);
     same_name(EditError::MarkerNotRestorable);
-    same_name(EditError::TooManyRuns);
+    same_name(EditError::TooManyIspans);
     for (error, code) in [
         (EditError::SourceNotRegistered { change: Some(3) }, RejectCode::SourceNotRegistered),
         (EditError::EmptyResult { change: Some(3) }, RejectCode::EmptyResult),
@@ -537,7 +537,7 @@ fn flat_variants_lower_to_the_same_named_code() {
         (EditError::NotAscending { change: 3 }, RejectCode::NotAscending),
         (EditError::NotArranged { change: 3 }, RejectCode::NotArranged),
         (EditError::OutOfBounds { change: 3 }, RejectCode::OutOfBounds),
-        (EditError::BadRun { change: 3 }, RejectCode::BadRun),
+        (EditError::BadIspan { change: 3 }, RejectCode::BadIspan),
         (EditError::DanglingSource { change: 3 }, RejectCode::DanglingSource),
     ] {
         let (lowered, site) = error.clone().lower();
@@ -833,39 +833,39 @@ fn the_door_lowers_the_head_writer_s_two_errors_as_the_table_does() {
     }
 }
 
-/// THE LIST CAP's REFUSAL, lowered: `too_many_runs` from every write that
-/// can grow a run list — the five in-place edits, the edit, the shot, a
+/// THE LIST CAP's REFUSAL, lowered: `too_many_ispans` from every write that
+/// can grow an ispan list — the five in-place edits, the edit, the shot, a
 /// link's seat, and the publication's re-window and its records' seats
 /// through their wrappers — each with the document whose list it is as
 /// `site.addr` and one `detail` naming the count the write would leave and
-/// the cap. A placement past the placed-runs budget is the same code with
+/// the cap. A placement past the placed-ispans budget is the same code with
 /// neither: the site and the detail tell the two causes apart.
 #[test]
 fn the_list_caps_refusal_names_its_document_and_its_count_whichever_write_met_it() {
-    let (d, runs) = (doc(), skep_arrangement::MAX_LIST_RUNS + 1);
-    let detail = format!("the write would leave the document's run list {runs} runs long, past the cap of {} runs on one list", skep_arrangement::MAX_LIST_RUNS);
+    let (d, ispans) = (doc(), skep_arrangement::MAX_LIST_ISPANS + 1);
+    let detail = format!("the write would leave the document's ispan list {ispans} ispans long, past the cap of {} ispans on one list", skep_arrangement::MAX_LIST_ISPANS);
     let site = Some(FaultSite { addr: Some(d.clone()), ..FaultSite::default() });
     let lowered = [
-        ("insert", InsertError::ListTooLong { doc: d.clone(), runs }.lower_with_detail()),
-        ("copy", CopyError::ListTooLong { doc: d.clone(), runs }.lower_with_detail()),
-        ("reinstate", ReinstateError::ListTooLong { doc: d.clone(), runs }.lower_with_detail()),
-        ("delete", DeleteError::ListTooLong { doc: d.clone(), runs }.lower_with_detail()),
-        ("rearrange", RearrangeError::ListTooLong { doc: d.clone(), runs }.lower_with_detail()),
-        ("edit", EditError::ListTooLong { doc: d.clone(), runs }.lower_with_detail()),
-        ("publish", PublishError::ListTooLong { doc: d.clone(), runs }.lower_with_detail()),
-        ("seat", SeatError::ListTooLong { doc: d.clone(), runs }.lower_with_detail()),
-        ("make_link's seat", MakeLinkError::Seat(SeatError::ListTooLong { doc: d.clone(), runs }).lower_with_detail()),
-        ("the publication's shot", PublicationError::Publish(PublishError::ListTooLong { doc: d.clone(), runs }).lower_with_detail()),
-        ("the publication's re-window", PublicationError::Reinstate(ReinstateError::ListTooLong { doc: d.clone(), runs }).lower_with_detail()),
-        ("the publication's record's seat", PublicationError::Seat(SeatError::ListTooLong { doc: d.clone(), runs }).lower_with_detail()),
+        ("insert", InsertError::ListTooLong { doc: d.clone(), ispans }.lower_with_detail()),
+        ("copy", CopyError::ListTooLong { doc: d.clone(), ispans }.lower_with_detail()),
+        ("reinstate", ReinstateError::ListTooLong { doc: d.clone(), ispans }.lower_with_detail()),
+        ("delete", DeleteError::ListTooLong { doc: d.clone(), ispans }.lower_with_detail()),
+        ("rearrange", RearrangeError::ListTooLong { doc: d.clone(), ispans }.lower_with_detail()),
+        ("edit", EditError::ListTooLong { doc: d.clone(), ispans }.lower_with_detail()),
+        ("publish", PublishError::ListTooLong { doc: d.clone(), ispans }.lower_with_detail()),
+        ("seat", SeatError::ListTooLong { doc: d.clone(), ispans }.lower_with_detail()),
+        ("make_link's seat", MakeLinkError::Seat(SeatError::ListTooLong { doc: d.clone(), ispans }).lower_with_detail()),
+        ("the publication's shot", PublicationError::Publish(PublishError::ListTooLong { doc: d.clone(), ispans }).lower_with_detail()),
+        ("the publication's re-window", PublicationError::Reinstate(ReinstateError::ListTooLong { doc: d.clone(), ispans }).lower_with_detail()),
+        ("the publication's record's seat", PublicationError::Seat(SeatError::ListTooLong { doc: d.clone(), ispans }).lower_with_detail()),
     ];
     for (write, answer) in lowered {
-        assert_eq!(answer, (RejectCode::TooManyRuns, site.clone(), Some(detail.clone())), "{write}");
+        assert_eq!(answer, (RejectCode::TooManyIspans, site.clone(), Some(detail.clone())), "{write}");
     }
-    let rejection = lower_txn(OpKind::Insert, TxnError::Rejected(InsertError::ListTooLong { doc: d.clone(), runs }));
-    assert_eq!((rejection.code, rejection.disposition, rejection.detail.as_deref(), rejection.site.as_ref().and_then(|site| site.addr.clone())), (RejectCode::TooManyRuns, Disposition::Permanent, Some(detail.as_str()), Some(d)));
+    let rejection = lower_txn(OpKind::Insert, TxnError::Rejected(InsertError::ListTooLong { doc: d.clone(), ispans }));
+    assert_eq!((rejection.code, rejection.disposition, rejection.detail.as_deref(), rejection.site.as_ref().and_then(|site| site.addr.clone())), (RejectCode::TooManyIspans, Disposition::Permanent, Some(detail.as_str()), Some(d)));
     // The placement's cause: the same code, no site and no detail.
-    for placed in [CopyError::TooManyRuns.lower_with_detail(), ReinstateError::TooManyRuns.lower_with_detail(), EditError::TooManyRuns.lower_with_detail(), PublishError::TooManyRuns.lower_with_detail()] {
-        assert_eq!(placed, (RejectCode::TooManyRuns, None, None));
+    for placed in [CopyError::TooManyIspans.lower_with_detail(), ReinstateError::TooManyIspans.lower_with_detail(), EditError::TooManyIspans.lower_with_detail(), PublishError::TooManyIspans.lower_with_detail()] {
+        assert_eq!(placed, (RejectCode::TooManyIspans, None, None));
     }
 }

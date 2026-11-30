@@ -44,7 +44,7 @@ fn ext_span(s: Subspace, n: Nat) -> Option<Span> {
 /// prefix anchored at `[S, 1]`, `V_S(d) = {[S, k] : 1 ≤ k ≤ n_S}` — which is
 /// what ASN-0113 W4 forces, and which ASN-0047 derives from contiguity D-CTG★
 /// plus minimum-position D-MIN★. Its two ingredients are what the two assertions
-/// check: each subspace's run widths sum to its count (density — a hole would
+/// check: each subspace's ispan widths sum to its count (density — a hole would
 /// make the count over-report the extent), and an occupied subspace anchors
 /// at ordinal 1 (D-MIN★ itself; ASN-0112 V8 origin permanence, append-only
 /// link seating). The whole body is compiled out of release builds, which
@@ -52,13 +52,13 @@ fn ext_span(s: Subspace, n: Nat) -> Option<Span> {
 fn debug_assert_sequential_positions(m5: &M5State, doc: &Address) {
     if cfg!(debug_assertions) {
         for sub in Subspace::ALL {
-            // Each subspace asks M5 for its OWN count and runs, so the two
+            // Each subspace asks M5 for its OWN count and ispans, so the two
             // reads compared below cannot be paired across subspaces.
-            let (count, runs) = (sub.count(m5, doc), sub.runs(m5, doc));
-            let width_sum: Nat = runs.map(|run| run.width()).sum();
+            let (count, ispans) = (sub.count(m5, doc), sub.ispans(m5, doc));
+            let width_sum: Nat = ispans.map(|ispan| ispan.width()).sum();
             debug_assert!(
                 width_sum == count,
-                "D-SEQ★: a subspace's run widths must sum to its count"
+                "D-SEQ★: a subspace's ispan widths must sum to its count"
             );
             debug_assert!(
                 count.is_zero() || m5.point(doc, &sub.anchor()).is_some(),
@@ -84,9 +84,9 @@ impl<W: RetrievalWorld> Query<'_, W> {
     /// under any content edit that leaves `n_C ≥ 1`, while
     /// [`Query::doc_vspanset`]'s content extent moves with `n_C` — so a caller
     /// that must observe a CONTENT-COUNT change asks for the extents, not the
-    /// box. Neither reports run structure: under D-SEQ★ both are functions of
+    /// box. Neither reports ispan structure: under D-SEQ★ both are functions of
     /// `n_C` and `n_L` alone, and a document's fragmentation is M5's
-    /// `content_runs`, which no M6 operation reports.
+    /// `content_ispans`, which no M6 operation reports.
     ///
     /// σ_d IS the hull of the per-subspace extents [`Query::doc_vspanset`]
     /// reports: the first extent's start to the last extent's reach.
@@ -127,7 +127,7 @@ impl<W: RetrievalWorld> Query<'_, W> {
     /// on the address named.
     ///
     /// No predicate is threaded and none belongs: the extents COUNT the
-    /// positions a masked-origin run occupies and are never shrunk to the
+    /// positions a masked-origin ispan occupies and are never shrunk to the
     /// deliverable ones (PUB-6.15, PUB-6.41); [`Query::doc_vspan`] inherits
     /// this as the hull.
     ///

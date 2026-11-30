@@ -87,7 +87,7 @@ fn a_publish_frame_through_op_is_refused_as_a_call_before_any_dial() {
     let (shell, _) = open_shell(&origin, &dir.path().join("store"), SessionMode::Bare { principal: 1 });
     let signed = register(&shell, "8e", signed_facts(2));
     let bare = register(&shell, "9f", Facts { principal: 1, account: Some("1.0.1".into()), kind: SessionKind::Bare });
-    let publish = json!({"op": "publish", "doc": "1.0.2.0.1", "draft": "1.0.2.0.64", "runs": []});
+    let publish = json!({"op": "publish", "doc": "1.0.2.0.1", "draft": "1.0.2.0.64", "ispans": []});
     let refused = shell.call("op", &json!({"session": signed, "frame": publish})).unwrap_err();
     let v = refused.to_value();
     assert_eq!((refused.name(), v["kind"].as_str(), v["op"].as_str()), ("publish_is_a_call", Some("shell"), Some("publish")), "{v}");
@@ -145,7 +145,7 @@ fn the_unholdable_writes_are_refused_under_a_stopped_node_and_unreachable_is_not
         json!({"op": "fork", "published": true}),
         json!({"op": "version", "d_src": "1.0.2.0.1"}),
         json!({"op": "stage", "from": "1.0.2.0.1"}),
-        json!({"op": "set_arrangement", "doc": "1.0.2.0.1", "changes": [{"at": {"subspace": "1", "ordinal": "1"}, "width": "1", "runs": [{"origin": "1.0.2.0.1", "i_start": "1.0.2.0.1.0.1.1", "width": "1"}]}], "as_of": 1}),
+        json!({"op": "set_arrangement", "doc": "1.0.2.0.1", "changes": [{"at": {"subspace": "1", "ordinal": "1"}, "width": "1", "ispans": [{"origin": "1.0.2.0.1", "i_start": "1.0.2.0.1.0.1.1", "width": "1"}]}], "as_of": 1}),
         json!({"op": "make_link", "home": "1.0.2.0.1", "from": {"addrs": ["1.0.2.0.1"]}, "to": {"addrs": []}, "ty": {"addrs": ["1.1.0.1.0.1.0.3.13"]}}),
         json!({"op": "nullify", "home": "1.0.2.0.1", "target": "1.0.2.0.1.0.2.1"}),
         json!({"op": "edit_link", "original": "1.0.2.0.1.0.2.1", "d_s": "1.0.2.0.1", "d_a": "1.0.2.0.1", "successor": {"from": {"addrs": []}, "to": {"addrs": []}, "ty": {"addrs": ["1.1.0.1.0.1.0.3.13"]}}}),
@@ -249,11 +249,11 @@ fn the_merge_rows_are_refused_under_a_standing_hold_before_any_read() {
 ///
 /// D publishes E.1; A, staged from D, opens its panel naming D among
 /// `also`. A burst on A at a far ordinal is refused `out_of_bounds` and
-/// held, a refused run awaiting the person's act: `publication.confirm` is
+/// held, a refused ispan awaiting the person's act: `publication.confirm` is
 /// refused `held_lines` naming A and the one line, the board's position
-/// unmoved and the panel's `refused` event naming the arm; the run dropped,
-/// a refused run on D — the draft `also` names, whose words the shot
-/// re-mints — refuses the confirm `held_lines` naming D; that run dropped,
+/// unmoved and the panel's `refused` event naming the arm; the burst dropped,
+/// a refused ispan on D — the draft `also` names, whose words the shot
+/// re-mints — refuses the confirm `held_lines` naming D; that burst dropped,
 /// the confirm goes out, E.2 acknowledged (the mutant that gates the
 /// rendering draft alone sends the shot over D's held line, re-windowing D
 /// under words the board never kept; the one that counts the lines of every
@@ -274,22 +274,22 @@ fn a_confirm_over_a_held_line_of_the_rendering_draft_or_of_a_draft_also_names_is
     g.op(json!({"op": "insert", "doc": a, "at": {"subspace": "1", "ordinal": "26"}, "values": [" more"], "as_of": staged["at"]}));
     g.call("publication.open", json!({"session": g.session, "draft": a, "doc": edition, "also": [d], "readable_drafts": [a, d], "published": [edition]})).unwrap_or_else(|r| panic!("{r}"));
     let states_before = g.states().len();
-    // A refused run on a draft: a burst past its head, `out_of_bounds`.
-    let refused_run = |doc: &str| -> u64 {
+    // A refused ispan on a draft: a burst past its head, `out_of_bounds`.
+    let refused_burst = |doc: &str| -> u64 {
         let held = g.op(json!({"op": "insert", "doc": doc, "at": {"subspace": "1", "ordinal": "900000"}, "values": ["r"], "as_of": g.position()}));
-        assert!(held["resp"] == "held" && held["cause"].as_str().is_some_and(|c| c.starts_with("out_of_bounds")), "premise: a refused run stands on {doc}: {held}");
+        assert!(held["resp"] == "held" && held["cause"].as_str().is_some_and(|c| c.starts_with("out_of_bounds")), "premise: a refused ispan stands on {doc}: {held}");
         held["held"].as_u64().unwrap()
     };
     let drop = |k: u64| g.call("resolve", json!({"session": g.session, "held": k, "act": "drop"})).unwrap_or_else(|r| panic!("{r}"));
     for (which, doc) in [("the rendering draft", &a), ("the draft `also` names", &d)] {
-        let k = refused_run(doc);
+        let k = refused_burst(doc);
         let before = g.position();
         let refused = g.call("publication.confirm", json!({"session": g.session})).unwrap_err();
         let v = refused.to_value();
         assert_eq!((refused.name(), v["kind"].as_str(), v["doc"].as_str(), v["held"].as_u64()), ("held_lines", Some("shell"), Some(doc.as_str()), Some(1)), "{which}: {v}");
         assert_eq!(g.position(), before, "{which}: nothing sent");
         drop(k);
-        assert!(g.call("held", json!({"session": g.session})).unwrap().as_array().unwrap().is_empty(), "{which}: the run dropped");
+        assert!(g.call("held", json!({"session": g.session})).unwrap().as_array().unwrap().is_empty(), "{which}: the ispan dropped");
     }
     let refused_events: Vec<Value> = g.seen.lock().unwrap().iter().filter(|e| e.name == EventName::Publication && e.data["state"] == "refused").map(|e| e.data.clone()).collect();
     assert_eq!(refused_events.len(), 2, "each refusal said once on the panel: {refused_events:?}");
@@ -336,7 +336,7 @@ fn no_panel_cancel_is_idempotent_and_the_rows_read_their_members_first() {
     assert_eq!(what(json!({"session": signed, "draft": "1.0.2.0.64"})), "doc or mint");
     assert_eq!(what(json!({"session": signed, "draft": "1.0.2.0.64", "doc": "1.0.2.0.1", "mint": "1.0.2"})), "mint");
     assert_eq!(what(json!({"session": "s-gone", "draft": "1.0.2.0.64", "doc": "1.0.2.0.1", "claim": "yes"})), "claim", "the members before the session");
-    assert_eq!(what(json!({"session": signed, "draft": "1.0.2.0.64", "doc": "1.0.2.0.1", "selection": [{"origin": "1.0.2.0.64", "i_start": 1, "width": 0}]})), "selection", "a run of no width");
+    assert_eq!(what(json!({"session": signed, "draft": "1.0.2.0.64", "doc": "1.0.2.0.1", "selection": [{"origin": "1.0.2.0.64", "i_start": 1, "width": 0}]})), "selection", "an ispan of no width");
     let stale = shell.call("publication.open", &json!({"session": "s-gone", "draft": "1.0.2.0.64", "doc": "1.0.2.0.1"})).unwrap_err();
     assert_eq!(stale.name(), "session_ended");
     let keyless = shell.call("publication.open", &json!({"session": bare, "draft": "1.0.1.0.64", "doc": "1.0.1.0.1"})).unwrap_err();
@@ -649,7 +649,7 @@ fn the_family_publishes_a_drafts_links_and_answers_as_data() {
     assert_eq!((rows[0]["changed_types"].clone(), rows[0]["unchanged_types"].clone()), (rows[0]["types"].clone(), json!([])), "every link changed: the changed fold is the whole, the unchanged one empty: {panel}");
     assert_eq!(panel["p3_stands"], true, "a whole private row: {panel}");
     assert_eq!(panel["count"], json!({"l": 0, "n": 0, "r": 0, "e": 0, "claim": false, "read_with": [], "supersede": []}), "the counts at the default: every private row OFF, and no merge marker to claim from");
-    assert_eq!(panel["windows"], json!([]), "no run windows an unpublished origin of the person's");
+    assert_eq!(panel["windows"], json!([]), "no ispan windows an unpublished origin of the person's");
     assert_eq!(panel["read_with"], json!({set.clone(): true}), "the set the edition is read with");
     assert_eq!(panel["price"]["over"], json!([]), "under every cap: {}", panel["price"]);
     assert!(panel["price"]["bytes"].as_u64().unwrap() > 0 && panel.get("hold").is_none(), "{panel}");
@@ -712,7 +712,7 @@ fn the_family_publishes_a_drafts_links_and_answers_as_data() {
     assert_eq!(g.states().len(), said, "the second cancel says nothing");
     assert_eq!(g.call("publication.confirm", json!({"session": g.session})).unwrap_err().name(), "no_panel");
     // A publish frame through op.
-    let through_op = g.call("op", json!({"session": g.session, "frame": {"op": "publish", "doc": edition, "draft": draft, "runs": []}})).unwrap_err();
+    let through_op = g.call("op", json!({"session": g.session, "frame": {"op": "publish", "doc": edition, "draft": draft, "ispans": []}})).unwrap_err();
     assert_eq!(through_op.name(), "publish_is_a_call", "{through_op}");
     // The node stopped: the confirm refused before it composes, a make_link
     // before any dial.
@@ -992,8 +992,8 @@ fn the_family_publishes_another_drafts_words_as_the_documents_own_and_a_draft_be
     // D, named `also`, re-windowed in the same write at its own place: its
     // six words the member's identity.
     let d_image = g.op(skep_client::board::frames::image(&d, 20, 6));
-    let d_runs: Vec<(String, String)> = d_image["runs"].as_array().expect("runs").iter().map(|r| (r["i_start"].as_str().unwrap().to_string(), r["width"].as_str().unwrap().to_string())).collect();
-    assert_eq!(d_runs, vec![(format!("{edition}.0.1.20"), "6".to_string())], "D re-windowed onto E.2's words, no private copy left: {d_image}");
+    let d_ispans: Vec<(String, String)> = d_image["ispans"].as_array().expect("ispans").iter().map(|r| (r["i_start"].as_str().unwrap().to_string(), r["width"].as_str().unwrap().to_string())).collect();
+    assert_eq!(d_ispans, vec![(format!("{edition}.0.1.20"), "6".to_string())], "D re-windowed onto E.2's words, no private copy left: {d_image}");
     // A SECOND DEVICE: a fresh shell over the same board, on a data
     // directory of its own holding the same key (`second_device`), D behind
     // the head, the page's `base` read by nothing — the daughter landing.
@@ -1035,7 +1035,7 @@ fn the_family_publishes_another_drafts_words_as_the_documents_own_and_a_draft_be
 ///
 /// A's panel names D among `also`; D's six own words are swapped about
 /// after the panel's reads (a raw `rearrange` under the session). A's
-/// `confirm` re-reads D's image — a run D no longer arranges whole takes
+/// `confirm` re-reads D's image — an ispan D no longer arranges whole takes
 /// no place in D's list, and the list, all `null`, is not sent — re-states
 /// nothing (A's placements stand; D's move is none of the rendering
 /// draft's) and is acknowledged E.2: A re-windowed whole, D LEFT AS IT
@@ -1065,9 +1065,9 @@ fn a_family_confirm_over_an_also_draft_moved_since_the_panel_sends_no_place_for_
     let acked = g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
     let e2 = format!("{edition}.2");
     assert_eq!((acked["outcome"].as_str(), acked["member"].as_str(), acked["via"].as_str()), (Some("acknowledged"), Some(e2.as_str()), Some("answer")), "the move absorbed at the re-read, nothing re-stated: {acked}");
-    let runs_of = |frame: Value| -> Vec<(String, String)> { g.op(frame)["runs"].as_array().expect("runs").iter().map(|r| (r["i_start"].as_str().unwrap().to_string(), r["width"].as_str().unwrap().to_string())).collect() };
-    assert_eq!(runs_of(image(&a_draft, 1, 30)), vec![(format!("{edition}.0.1.1"), "30".to_string())], "A re-windowed whole onto E.2, D's run among its own");
-    assert_eq!(runs_of(image(&d, 20, 6)), vec![(format!("{d}.0.1.23"), "3".to_string()), (format!("{d}.0.1.20"), "3".to_string())], "D left as it stands: its own words, swapped, healed at its own next publication");
+    let ispans_of = |frame: Value| -> Vec<(String, String)> { g.op(frame)["ispans"].as_array().expect("ispans").iter().map(|r| (r["i_start"].as_str().unwrap().to_string(), r["width"].as_str().unwrap().to_string())).collect() };
+    assert_eq!(ispans_of(image(&a_draft, 1, 30)), vec![(format!("{edition}.0.1.1"), "30".to_string())], "A re-windowed whole onto E.2, D's ispan among its own");
+    assert_eq!(ispans_of(image(&d, 20, 6)), vec![(format!("{d}.0.1.23"), "3".to_string()), (format!("{d}.0.1.20"), "3".to_string())], "D left as it stands: its own words, swapped, healed at its own next publication");
     let entry = g.shell.sessions.get(&g.session).unwrap();
     let at = acked["at"].as_u64().unwrap();
     let rows = changes_under(&entry.board, &entry.token, &edition, at - 1);
@@ -1116,7 +1116,7 @@ fn a_windows_parts_take_their_own_answers_and_each_answer_re_keys_the_panel() {
     crate::shapes::assert_declared("Window", &windows[0]);
     let part = &windows[0]["parts"][0];
     crate::shapes::assert_declared("Part", part);
-    assert_eq!((windows[0]["run"].as_u64(), windows[0]["parts"].as_array().map(Vec::len), part["admits"].clone()), (Some(1), Some(1), json!(["counterpart", "drop"])), "one part the record names: {panel}");
+    assert_eq!((windows[0]["ispan"].as_u64(), windows[0]["parts"].as_array().map(Vec::len), part["admits"].clone()), (Some(1), Some(1), json!(["counterpart", "drop"])), "one part the record names: {panel}");
     assert_eq!(part["to"]["chain"], format!("{published}.0.1"), "its counterpart the edition's words");
     assert!(panel["rows"].as_array().unwrap().iter().all(|row| row["home"] != notes), "the note counts toward nothing while the part awaits its answer: {panel}");
     let refused = g.call("publication.count", json!({"session": g.session, "answers": {"1.0": "keep_private"}})).unwrap_err();
@@ -1127,7 +1127,7 @@ fn a_windows_parts_take_their_own_answers_and_each_answer_re_keys_the_panel() {
     assert_eq!((notes_row["links"].clone(), taken["count"]["l"].as_u64()), (json!([note]), Some(1)), "the counterpart offers the note: {taken}");
     crate::shapes::assert_declared("Formatting", &taken["formatting"]);
     crate::shapes::assert_declared("PartCounts", &taken["parts"][0]);
-    assert_eq!(taken["parts"], json!([{"run": 1, "part": 0, "marks": 0, "links": 1, "kept_marks": 0}]), "what the counterpart brings: the note, offered next");
+    assert_eq!(taken["parts"], json!([{"ispan": 1, "part": 0, "marks": 0, "links": 1, "kept_marks": 0}]), "what the counterpart brings: the note, offered next");
     let left = g.call("publication.count", json!({"session": g.session, "answers": {"1.0": "drop"}})).unwrap_or_else(|r| panic!("{r}"));
     assert!(left["rows"].as_array().unwrap().iter().all(|row| row["home"] != notes) && left["count"]["l"] == 0, "the words left out take the note's row with them: {left}");
     let stale = g.call("publication.count", json!({"session": g.session, "switches": {"on": [notes]}, "answers": {"1.0": "drop"}})).unwrap_err();
@@ -1152,11 +1152,11 @@ fn the_lineage_re_statement_names_the_entry_its_original_and_cause() {
     let original = skep_client::address::parse_address("1.0.1.0.68.0.2.1").expect("an address");
     let record = skep_client::address::parse_address("1.0.1.0.69.0.2.1").expect("an address");
     let race = RaceKey { at: 999, key: Some("bare".into()), signed: false };
-    let restatement = Restatement { parts: vec![(PartKey { run: 2, part: 0 }, Some(record))], ..Restatement::default() };
+    let restatement = Restatement { parts: vec![(PartKey { ispan: 2, part: 0 }, Some(record))], ..Restatement::default() };
     let answer = super::super::publication::restated_json(&restatement, Some(&race), Some((3, &original, LineageCause::Superseded)));
     crate::shapes::assert_declared("Restated", &answer);
     assert_eq!(answer["left_out"], json!([{"entry": 3, "original": "1.0.1.0.68.0.2.1", "cause": "superseded"}]));
-    assert_eq!(answer["parts"], json!([{"run": 2, "part": 0, "record": "1.0.1.0.69.0.2.1"}]));
+    assert_eq!(answer["parts"], json!([{"ispan": 2, "part": 0, "record": "1.0.1.0.69.0.2.1"}]));
     assert_eq!((answer["outcome"].as_str(), answer["race"]["at"].as_u64()), (Some("restated"), Some(999)));
     let quiet = super::super::publication::restated_json(&Restatement::default(), None, Some((0, &original, LineageCause::Retracted)));
     crate::shapes::assert_declared("Restated", &quiet);
@@ -1680,7 +1680,7 @@ fn a_moved_base_at_an_unmoved_standing_is_restated_and_the_next_confirm_sends_ag
 ///
 /// S, staged from E.1 — E.1's nineteen positions by identity — and written
 /// on, opens its panel with base E.1 at extent nineteen. A `set_arrangement`
-/// of S's own runs, naming E.1 as THE BASE TO RECORD at a smaller extent,
+/// of S's own ispans, naming E.1 as THE BASE TO RECORD at a smaller extent,
 /// moves the record's extent alone; the member and the standing stay. The
 /// confirm is `restated`, naming `base` E.1, nothing sent; the next confirm's
 /// `publish` row carries extent five (the mutant that compares the member
@@ -1688,7 +1688,7 @@ fn a_moved_base_at_an_unmoved_standing_is_restated_and_the_next_confirm_sends_ag
 /// at nineteen).
 #[test]
 fn a_base_moved_by_its_extent_alone_is_re_stated() {
-    use skep_client::board::frames::{image, placed, set_arrangement, shot_run};
+    use skep_client::board::frames::{image, placed, set_arrangement, shot_ispan};
     let dir = TempDir::new().unwrap();
     let sd = spawn(&dir.path().join("board"), true);
     let g = ground(&dir, &sd);
@@ -1701,14 +1701,14 @@ fn a_base_moved_by_its_extent_alone_is_re_stated() {
     let panel = g.call("publication.open", json!({"session": g.session, "draft": s, "doc": edition, "readable_drafts": [s], "published": [edition]})).unwrap_or_else(|r| panic!("{r}"));
     assert_eq!(panel["standing"], "at_head", "{panel}");
     let answer = g.op(image(&s, 1, 23));
-    let runs: Vec<Value> = answer["runs"].as_array().expect("the draft's image").iter().map(|r| {
+    let ispans: Vec<Value> = answer["ispans"].as_array().expect("the draft's image").iter().map(|r| {
         let i_start = r["i_start"].as_str().expect("an I-address");
-        shot_run(&skep_client::address::document_of(i_start).expect("a document"), i_start, r["width"].as_str().expect("a width").parse().expect("a natural"))
+        shot_ispan(&skep_client::address::document_of(i_start).expect("a document"), i_start, r["width"].as_str().expect("a width").parse().expect("a natural"))
     }).collect();
     // The draft's whole image set again, in one change over the positions it
     // holds, beside the base.
-    let held: u64 = runs.iter().map(|run| run["width"].as_str().and_then(|width| width.parse::<u64>().ok()).expect("a width")).sum();
-    g.op(set_arrangement(&s, &[placed(1, held, &runs)], g.position(), None, Some((e1.as_str(), 5)), None, None));
+    let held: u64 = ispans.iter().map(|ispan| ispan["width"].as_str().and_then(|width| width.parse::<u64>().ok()).expect("a width")).sum();
+    g.op(set_arrangement(&s, &[placed(1, held, &ispans)], g.position(), None, Some((e1.as_str(), 5)), None, None));
     let before = g.position();
     let restated = g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
     crate::shapes::assert_declared("Restated", &restated);
@@ -1727,7 +1727,7 @@ fn a_base_moved_by_its_extent_alone_is_re_stated() {
 }
 
 /// The whole-draft read follows the image's pages: a draft cut into 5,001
-/// runs by one call is read whole, every run the board holds in its order,
+/// ispans by one call is read whole, every ispan the board holds in its order,
 /// none joined to its neighbour (the mutant that takes the first page for
 /// the image answers `shape`, the panel's selection never a first page of
 /// the draft).
@@ -1741,12 +1741,12 @@ fn the_whole_draft_read_follows_the_images_pages() {
     g.op(frames::edit(&d, &cuts, g.position(), None));
     let session = g.shell.sessions.get(&g.session).expect("the session");
     let draft = skep_client::address::parse_address(&d).expect("an address");
-    let runs = g.shell.whole_draft(&session, &draft).unwrap_or_else(|r| panic!("{r}"));
-    assert_eq!(runs.len(), 5_001, "every run of the draft");
+    let ispans = g.shell.whole_draft(&session, &draft).unwrap_or_else(|r| panic!("{r}"));
+    assert_eq!(ispans.len(), 5_001, "every ispan of the draft");
     // The original bytes one position apiece, a minted byte between each two.
     let expected: Vec<(u64, u64)> = (1..=5_001u64).map(|position| (if position % 2 == 1 { position.div_ceil(2) } else { 2_501 + position / 2 }, 1)).collect();
-    assert_eq!(runs.iter().map(|run| (run.i_start, run.width)).collect::<Vec<_>>(), expected);
-    assert!(runs.iter().all(|run| run.origin == draft));
+    assert_eq!(ispans.iter().map(|ispan| (ispan.i_start, ispan.width)).collect::<Vec<_>>(), expected);
+    assert!(ispans.iter().all(|ispan| ispan.origin == draft));
 }
 
 /// Checks that a panel of the whole draft re-takes the draft on a moved base
@@ -1756,19 +1756,19 @@ fn the_whole_draft_read_follows_the_images_pages() {
 /// D, staged from the memberless edition, opens its whole-draft panel here;
 /// a SECOND DEVICE publishes the whole draft as E.1, moving D's base. The
 /// confirm is `restated` naming `base` E.1 and `standing: at_head`,
-/// `selection` empty though the held runs' words went to the board by
+/// `selection` empty though the held ispans' words went to the board by
 /// identity; the panel holds the draft as it now stands, so the next confirm
 /// is `inert: unchanged`, nothing sent — never the empty version the held
-/// runs would compose over a base with words. D writes on; a fresh
+/// ispans would compose over a base with words. D writes on; a fresh
 /// panel here, the second device publishing the whole draft again as E.2,
 /// and the confirm is `restated` naming `base` E.2 alone, the standing
 /// `at_head` both times, then `inert: unchanged`, nothing sent: at a later
 /// version too the panel follows the draft the board rewrote. Published in
-/// part, the panel re-takes what the draft now holds, the runs' indices the
+/// part, the panel re-takes what the draft now holds, the ispans' indices the
 /// new list's, and the next confirm publishes the whole draft against the
-/// new base (the mutant that leaves the whole panel's held runs in place
+/// new base (the mutant that leaves the whole panel's held ispans in place
 /// publishes an empty version; the one that keeps the misaligned `selection`
-/// difference says runs moved that the panel re-took).
+/// difference says ispans moved that the panel re-took).
 #[test]
 fn a_whole_draft_panel_re_takes_the_draft_when_its_base_moves() {
     let dir = TempDir::new().unwrap();
@@ -1813,9 +1813,9 @@ fn a_whole_draft_panel_re_takes_the_draft_when_its_base_moves() {
     unchanged(confirm(&g));
     assert_eq!(g.position(), before, "nothing sent");
     // Published in part: S holds twelve words of its own and E.2's words —
-    // two runs, the second at position thirteen. The second device publishes
+    // two ispans, the second at position thirteen. The second device publishes
     // S's first six as E.3, and S's whole-draft panel here re-takes what S
-    // now holds, three runs: the second at position seven, so no held run
+    // now holds, three ispans: the second at position seven, so no held ispan
     // is compared with a new one at its index (the empty `selection`), and
     // the next confirm publishes the whole draft against E.3, as E.4.
     g.call("publication.cancel", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
@@ -1827,7 +1827,7 @@ fn a_whole_draft_panel_re_takes_the_draft_when_its_base_moves() {
     second.shell.shutdown();
     let before = g.position();
     let part = confirm(&g);
-    assert_eq!(part, restated(&e3, None), "at_head both times; the re-take's runs read as no placement difference");
+    assert_eq!(part, restated(&e3, None), "at_head both times; the re-take's ispans read as no placement difference");
     assert_eq!(g.position(), before, "nothing sent");
     let acked = confirm(&g);
     let e4 = format!("{edition}.4");
@@ -1843,11 +1843,11 @@ fn a_whole_draft_panel_re_takes_the_draft_when_its_base_moves() {
 ///
 /// A selection the page passes holds D's fresh words at a later version; a
 /// SECOND DEVICE publishes the whole draft as E.2, re-windowing them at
-/// their kept place, so the held run stands absent. The confirm is
-/// `restated` naming `base` E.2 with the run placed `absent`, nothing sent;
+/// their kept place, so the held ispan stands absent. The confirm is
+/// `restated` naming `base` E.2 with the ispan placed `absent`, nothing sent;
 /// the next confirm is refused `selection_not_arranged`, nothing sent. A
 /// panel of the whole draft over a draft EMPTIED while its base moved keeps
-/// the held runs, each re-stated absent, and is refused the same at the next
+/// the held ispans, each re-stated absent, and is refused the same at the next
 /// confirm (the mutant that lets the selection through publishes an empty
 /// head; the one that takes the emptied draft whole publishes an empty
 /// member too).
@@ -1870,17 +1870,17 @@ fn a_held_selection_the_draft_has_wholly_left_is_re_stated_and_then_refused() {
     let e1 = format!("{edition}.1");
     assert_eq!(confirm(&g).unwrap_or_else(|r| panic!("{r}"))["member"].as_str(), Some(e1.as_str()));
     g.op(json!({"op": "insert", "doc": d, "at": {"subspace": "1", "ordinal": "20"}, "values": [" jumps"], "as_of": g.position()}));
-    // D's fresh words are the draft's own run past E.1's nineteen: the open's
+    // D's fresh words are the draft's own ispan past E.1's nineteen: the open's
     // strict read is the premise that it stands whole there.
     open(&g, &d, Some(json!([{"origin": d, "i_start": 20, "width": 6}])));
     let second = second_device(&dir, &sd);
     open(&second, &d, None);
     let e2 = format!("{edition}.2");
-    assert_eq!(confirm(&second).unwrap_or_else(|r| panic!("{r}"))["member"].as_str(), Some(e2.as_str()), "the second device publishes the whole draft, the held run re-windowed");
+    assert_eq!(confirm(&second).unwrap_or_else(|r| panic!("{r}"))["member"].as_str(), Some(e2.as_str()), "the second device publishes the whole draft, the held ispan re-windowed");
     let before = g.position();
     let restated = confirm(&g).unwrap_or_else(|r| panic!("{r}"));
     crate::shapes::assert_declared("Restated", &restated);
-    assert_eq!(restated, json!({"outcome": "restated", "left": [], "superseded": [], "came": [], "removals_undone": [], "removals_came": [], "selection": [{"run": 0, "placement": "absent"}], "base": e2}), "the held run gone, its base moved, the standing at_head both times");
+    assert_eq!(restated, json!({"outcome": "restated", "left": [], "superseded": [], "came": [], "removals_undone": [], "removals_came": [], "selection": [{"ispan": 0, "placement": "absent"}], "base": e2}), "the held ispan gone, its base moved, the standing at_head both times");
     assert_eq!(g.position(), before, "nothing sent");
     let refused = confirm(&g).unwrap_err();
     assert_eq!((refused.name(), refused.to_value()["index"].as_u64()), ("selection_not_arranged", Some(0)), "{refused}");
@@ -1898,8 +1898,8 @@ fn a_held_selection_the_draft_has_wholly_left_is_re_stated_and_then_refused() {
     let before = g.position();
     let held = confirm(&g).unwrap_or_else(|r| panic!("{r}"));
     assert_eq!((held["outcome"].as_str(), held["base"].as_str()), (Some("restated"), Some(e3.as_str())), "{held}");
-    let placed = held["selection"].as_array().expect("the held runs, re-stated");
-    assert!(!placed.is_empty() && placed.iter().all(|p| p["placement"] == "absent"), "the emptied draft keeps the held runs, each absent: {held}");
+    let placed = held["selection"].as_array().expect("the held ispans, re-stated");
+    assert!(!placed.is_empty() && placed.iter().all(|p| p["placement"] == "absent"), "the emptied draft keeps the held ispans, each absent: {held}");
     assert_eq!(g.position(), before, "nothing sent");
     let refused = confirm(&g).unwrap_err();
     assert_eq!(refused.name(), "selection_not_arranged", "{refused}");
@@ -2009,17 +2009,17 @@ fn the_open_on_a_marked_draft_carries_the_claim_only_where_the_markers_head_is_t
     sd.shutdown();
 }
 
-/// Checks that a draft placing one run twice publishes whole (skep #753).
+/// Checks that a draft placing one ispan twice publishes whole (skep #753).
 ///
 /// A draft staged from the memberless edition reads `abcd`; its four words
-/// are copied after themselves — `abcdabcd`, one run of the draft's own
+/// are copied after themselves — `abcdabcd`, one ispan of the draft's own
 /// identity at two places. `publication.open` and `confirm`: the shot
-/// composed off the draft's image names the run at both places, the confirm
+/// composed off the draft's image names the ispan at both places, the confirm
 /// is acknowledged, and the member reads `abcdabcd` (the mutant that images
-/// the doubled run once composes a shot of the first place alone, and the
+/// the doubled ispan once composes a shot of the first place alone, and the
 /// member reads `abcd`).
 #[test]
-fn a_draft_placing_a_run_of_its_own_words_twice_publishes_whole() {
+fn a_draft_placing_an_ispan_of_its_own_words_twice_publishes_whole() {
     use skep_client::board::frames::retrieve_v;
     let dir = TempDir::new().unwrap();
     let sd = spawn(&dir.path().join("board"), true);
@@ -2030,24 +2030,24 @@ fn a_draft_placing_a_run_of_its_own_words_twice_publishes_whole() {
     g.op(json!({"op": "copy", "doc": draft, "at": {"subspace": "1", "ordinal": "5"}, "specs": [{"source": draft, "span": {"start": "1.1", "width": "0.4"}}], "as_of": g.position()}));
     assert_eq!(text(&g.op(retrieve_v(&draft, 1, 9))), "abcdabcd");
     g.call("publication.open", json!({"session": g.session, "draft": draft, "doc": edition, "readable_drafts": [draft], "published": [edition]})).unwrap_or_else(|r| panic!("{r}"));
-    let acked = g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("the shot over the doubled run is composed and acknowledged: {r}"));
+    let acked = g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("the shot over the doubled ispan is composed and acknowledged: {r}"));
     let e1 = format!("{edition}.1");
     assert_eq!((acked["outcome"].as_str(), acked["member"].as_str()), (Some("acknowledged"), Some(e1.as_str())), "{acked}");
     let member = g.call("op", json!({"guest": true, "board": g.board, "frame": retrieve_v(&e1, 1, 9)})).unwrap();
-    assert_eq!(text(&member), "abcdabcd", "the member holds the run at both places: {member}");
+    assert_eq!(text(&member), "abcdabcd", "the member holds the ispan at both places: {member}");
     g.shell.shutdown();
     sd.shutdown();
 }
 
-/// Checks that a held run arranged at a second place since the panel is
+/// Checks that a held ispan arranged at a second place since the panel is
 /// re-stated, and then lands at both (PUB-3.108; the link-sets design §5.7).
 ///
-/// A draft of the memberless edition reads `abcd`, one run the panel holds;
-/// the run is copied after itself while the panel stands. The confirm
-/// answers `restated`, the run's `places` under its declared shape, nothing
+/// A draft of the memberless edition reads `abcd`, one ispan the panel holds;
+/// the ispan is copied after itself while the panel stands. The confirm
+/// answers `restated`, the ispan's `places` under its declared shape, nothing
 /// sent; the next confirm is acknowledged and the member reads `abcdabcd`.
 #[test]
-fn a_run_arranged_at_a_second_place_since_the_panel_is_re_stated_and_lands_at_both() {
+fn an_ispan_arranged_at_a_second_place_since_the_panel_is_re_stated_and_lands_at_both() {
     use skep_client::board::frames::retrieve_v;
     let dir = TempDir::new().unwrap();
     let sd = spawn(&dir.path().join("board"), true);
@@ -2056,11 +2056,11 @@ fn a_run_arranged_at_a_second_place_since_the_panel_is_re_stated_and_lands_at_bo
     let draft = g.staged(&edition, "abcd");
     g.call("publication.open", json!({"session": g.session, "draft": draft, "doc": edition, "readable_drafts": [draft], "published": [edition]})).unwrap_or_else(|r| panic!("{r}"));
     g.op(json!({"op": "copy", "doc": draft, "at": {"subspace": "1", "ordinal": "5"}, "specs": [{"source": draft, "span": {"start": "1.1", "width": "0.4"}}], "as_of": g.position()}));
-    assert_eq!(g.text(&draft, 9), "abcdabcd", "the premise: the run twice since the panel");
+    assert_eq!(g.text(&draft, 9), "abcdabcd", "the premise: the ispan twice since the panel");
     let before = g.position();
     let restated = g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("re-stated, never refused: {r}"));
     crate::shapes::assert_declared("Restated", &restated);
-    assert_eq!(restated, json!({"outcome": "restated", "left": [], "superseded": [], "came": [], "removals_undone": [], "removals_came": [], "selection": [{"run": 0, "placement": {"places": [1, 5]}}]}), "the run re-stated at both places");
+    assert_eq!(restated, json!({"outcome": "restated", "left": [], "superseded": [], "came": [], "removals_undone": [], "removals_came": [], "selection": [{"ispan": 0, "placement": {"places": [1, 5]}}]}), "the ispan re-stated at both places");
     assert_eq!(g.position(), before, "nothing sent");
     assert_eq!(g.states_once(1), ["restated"], "{:?}", g.states());
     let acked = g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
@@ -2078,7 +2078,7 @@ fn a_run_arranged_at_a_second_place_since_the_panel_is_re_stated_and_lands_at_bo
 ///
 /// A panel over `abcd` and a window onto `O` is re-stated with `abcd` at a
 /// second place, then held behind `O`'s own publication. `O`'s part is
-/// named since, so the re-open runs the open's reads again: the run stays
+/// named since, so the re-open runs the open's reads again: the ispan stays
 /// at both places, and the confirm lands them, the window by its
 /// counterpart.
 #[test]
@@ -2093,10 +2093,10 @@ fn a_held_panels_re_open_keeps_a_second_place_the_re_statement_showed() {
     g.op(json!({"op": "copy", "doc": draft, "at": {"subspace": "1", "ordinal": "5"}, "specs": [{"source": origin, "span": {"start": "1.1", "width": "0.5"}}], "as_of": g.position()}));
     let open_draft = json!({"session": g.session, "draft": draft, "doc": edition, "readable_drafts": [draft, origin], "published": [edition]});
     let panel = g.call("publication.open", open_draft.clone()).unwrap_or_else(|r| panic!("{r}"));
-    assert_eq!(panel["windows"][0]["run"], 1, "the premise: the window is the second held run: {panel}");
+    assert_eq!(panel["windows"][0]["ispan"], 1, "the premise: the window is the second held ispan: {panel}");
     g.op(json!({"op": "copy", "doc": draft, "at": {"subspace": "1", "ordinal": "10"}, "specs": [{"source": draft, "span": {"start": "1.1", "width": "0.4"}}], "as_of": g.position()}));
     let restated = g.call("publication.confirm", json!({"session": g.session, "answers": {"1.0": "keep_private"}})).unwrap_or_else(|r| panic!("{r}"));
-    assert_eq!(restated["selection"], json!([{"run": 0, "placement": {"places": [1, 10]}}]), "{restated}");
+    assert_eq!(restated["selection"], json!([{"ispan": 0, "placement": {"places": [1, 10]}}]), "{restated}");
     // O published at the mint form, the draft's panel held behind its panel.
     g.call("publication.open", json!({"session": g.session, "draft": origin, "mint": "1.0.1", "readable_drafts": [origin], "published": [edition]})).unwrap_or_else(|r| panic!("{r}"));
     let minted = g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
@@ -2108,7 +2108,7 @@ fn a_held_panels_re_open_keeps_a_second_place_the_re_statement_showed() {
     assert_eq!(acked["outcome"].as_str(), Some("acknowledged"), "{acked}");
     let e1 = format!("{edition}.1");
     let member = g.call("op", json!({"guest": true, "board": g.board, "frame": retrieve_v(&e1, 1, 14)})).unwrap();
-    assert_eq!(member["items"].as_array().unwrap().iter().map(|i| i["content"].as_str().unwrap_or("")).collect::<String>(), "abcdquoteabcd", "the run at both places, the window by its counterpart: {member}");
+    assert_eq!(member["items"].as_array().unwrap().iter().map(|i| i["content"].as_str().unwrap_or("")).collect::<String>(), "abcdquoteabcd", "the ispan at both places, the window by its counterpart: {member}");
     g.shell.shutdown();
     sd.shutdown();
 }
@@ -2215,7 +2215,7 @@ fn every_member_a_re_open_passes_is_the_panels_and_one_left_out_is_its_own() {
 ///
 /// It is the way on the re-statement names, and the next confirm lands
 /// (skep #979; PUB-3.108). A panel over `abcd` passes `readable_drafts`
-/// empty, the draft joining it as at every fresh open, and the run is copied
+/// empty, the draft joining it as at every fresh open, and the ispan is copied
 /// after itself while it stands: the confirm answers `restated`.
 /// `publication.open` with the very same members re-opens the panel, never
 /// refused, and the next confirm is acknowledged, the member reading
@@ -2232,7 +2232,7 @@ fn the_same_open_after_a_restated_confirm_re_opens_the_panel_and_lands() {
     g.call("publication.open", inputs.clone()).unwrap_or_else(|r| panic!("{r}"));
     g.op(json!({"op": "copy", "doc": draft, "at": {"subspace": "1", "ordinal": "5"}, "specs": [{"source": draft, "span": {"start": "1.1", "width": "0.4"}}], "as_of": g.position()}));
     let restated = g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
-    assert_eq!(restated["outcome"], "restated", "the premise: the run at a second place since the panel: {restated}");
+    assert_eq!(restated["outcome"], "restated", "the premise: the ispan at a second place since the panel: {restated}");
     g.call("publication.open", inputs).unwrap_or_else(|r| panic!("the way on the re-statement names: {r}"));
     let acked = g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
     let e1 = format!("{edition}.1");
@@ -2304,63 +2304,63 @@ fn content_extent(g: &Ground, doc: &str) -> u64 {
     set["set"].as_array().into_iter().flatten().find(|span| span["start"] == "1.1").and_then(|span| span["width"].as_str()?.rsplit('.').next()?.parse().ok()).unwrap_or(0)
 }
 
-/// A draft of the claimant's holding `runs` runs of its own words, no two
-/// I-adjacent: twice as many bytes typed as one run, then every second kept
+/// A draft of the claimant's holding `ispans` ispans of its own words, no two
+/// I-adjacent: twice as many bytes typed as one ispan, then every second kept
 /// by one write.
-fn fragmented_own(g: &Ground, draft: &str, runs: u64) {
+fn fragmented_own(g: &Ground, draft: &str, ispans: u64) {
     let extent = content_extent(g, draft);
-    let typed = g.op(json!({"op": "insert", "doc": draft, "at": {"subspace": "1", "ordinal": (extent + 1).to_string()}, "values": ["w".repeat(2 * runs as usize)], "as_of": g.position()}));
+    let typed = g.op(json!({"op": "insert", "doc": draft, "at": {"subspace": "1", "ordinal": (extent + 1).to_string()}, "values": ["w".repeat(2 * ispans as usize)], "as_of": g.position()}));
     let first = typed["addr"].as_str().expect("the first byte's address");
     let (chain, start) = first.rsplit_once('.').unwrap();
     let start: u64 = start.parse().unwrap();
-    let kept: Vec<Value> = (0..runs).map(|k| frames::shot_run(draft, &format!("{chain}.{}", start + 2 * k), 1)).collect();
-    let set = g.op(frames::set_arrangement(draft, &[frames::placed(extent + 1, 2 * runs, &kept)], g.position(), None, None, None, None));
+    let kept: Vec<Value> = (0..ispans).map(|k| frames::shot_ispan(draft, &format!("{chain}.{}", start + 2 * k), 1)).collect();
+    let set = g.op(frames::set_arrangement(draft, &[frames::placed(extent + 1, 2 * ispans, &kept)], g.position(), None, None, None, None));
     assert_eq!(set["resp"], "ack", "{set}");
 }
 
-/// Puts `runs` runs at the head of `draft`, a position each: `own` typed
+/// Puts `ispans` ispans at the head of `draft`, a position each: `own` typed
 /// words of the draft's, each after as many windows onto `x`'s words —
 /// every second address of a published document's — the last word the
-/// last run. Two writes: the words typed, then every second kept among the
+/// last ispan. Two writes: the words typed, then every second kept among the
 /// windows. Answers the first word's address; word `k` stands at position
-/// `(k + 1) × (⌊(runs − own) ÷ own⌋ + 1)`, the last at `runs`.
-fn interleaved(g: &Ground, x: &str, draft: &str, own: u64, runs: u64) -> String {
+/// `(k + 1) × (⌊(ispans − own) ÷ own⌋ + 1)`, the last at `ispans`.
+fn interleaved(g: &Ground, x: &str, draft: &str, own: u64, ispans: u64) -> String {
     let typed = g.op(json!({"op": "insert", "doc": draft, "at": {"subspace": "1", "ordinal": "1"}, "values": ["!".repeat(2 * own as usize)], "as_of": g.position()}));
     let first = typed["addr"].as_str().expect("the first byte's address").to_string();
     let (chain, start) = first.rsplit_once('.').unwrap();
     let start: u64 = start.parse().unwrap();
-    let between = (runs - own) / own;
-    let mut placed: Vec<Value> = Vec::with_capacity(runs as usize);
+    let between = (ispans - own) / own;
+    let mut placed: Vec<Value> = Vec::with_capacity(ispans as usize);
     let mut window = 0u64;
     for word in 0..own {
-        let before = if word + 1 == own { runs - own - window } else { between };
-        placed.extend((window..window + before).map(|k| frames::shot_run(x, &format!("{x}.0.1.{}", 1 + 2 * k), 1)));
+        let before = if word + 1 == own { ispans - own - window } else { between };
+        placed.extend((window..window + before).map(|k| frames::shot_ispan(x, &format!("{x}.0.1.{}", 1 + 2 * k), 1)));
         window += before;
-        placed.push(frames::shot_run(draft, &format!("{chain}.{}", start + 2 * word), 1));
+        placed.push(frames::shot_ispan(draft, &format!("{chain}.{}", start + 2 * word), 1));
     }
     let set = g.op(frames::set_arrangement(draft, &[frames::placed(1, 2 * own, &placed)], g.position(), None, None, None, None));
     assert_eq!(set["resp"], "ack", "{set}");
     first
 }
 
-/// THE OPEN PAST THE RUN BUDGET, against the daemon. A draft past the 4,096
-/// runs one region read resolves is opened and counted as any draft is: a
+/// THE OPEN PAST THE ISPAN BUDGET, against the daemon. A draft past the 4,096
+/// ispans one region read resolves is opened and counted as any draft is: a
 /// panel and a price, no refusal. A new module's first publication, 4,097
-/// runs of its own words at the mint form, and a draft of as many staged
+/// ispans of its own words at the mint form, and a draft of as many staged
 /// from an edition, at the document form, each priced inside every budget,
-/// thirty reads and two sevenths a run: the place found by a descent, its
-/// piece, and its fence stab. A draft of 65,536 runs — a typed word among
+/// thirty reads and two sevenths an ispan: the place found by a descent, its
+/// piece, and its fence stab. A draft of 65,536 ispans — a typed word among
 /// 65,535 windows onto a published document — at both forms, and a
-/// selection of 4,097 of its runs: each priced, the one word re-windowed at
+/// selection of 4,097 of its ispans: each priced, the one word re-windowed at
 /// its place, 201 steps and its fence stab, and a lookup for each window
-/// placed by reference. A draft of 65,536 runs holding three hundred typed
+/// placed by reference. A draft of 65,536 ispans holding three hundred typed
 /// words is priced at its three hundred places and admitted. The reads'
 /// budget holds 4,066 such words among so many windows; a draft holding one
 /// more is past it, and the price says so — `over` names `reads` and by how
 /// much — where the open answered a refusal.
 /// `publication.count` answers each panel its price again.
 #[test]
-fn the_open_and_the_count_answer_a_panel_and_a_price_for_a_draft_past_the_run_budget() {
+fn the_open_and_the_count_answer_a_panel_and_a_price_for_a_draft_past_the_ispan_budget() {
     let dir = TempDir::new().unwrap();
     let sd = spawn(&dir.path().join("board"), true);
     let g = ground(&dir, &sd);
@@ -2375,32 +2375,32 @@ fn the_open_and_the_count_answer_a_panel_and_a_price_for_a_draft_past_the_run_bu
         panel
     };
     let price = |panel: &Value| (panel["price"]["lists"][0].as_u64(), panel["price"]["units"].as_u64(), panel["price"]["reads"].as_u64(), panel["price"]["over"].clone());
-    // A NEW MODULE: 4,097 runs of its own words, its first publication.
+    // A NEW MODULE: 4,097 ispans of its own words, its first publication.
     let module = g.addr(json!({"op": "create_new_document", "account": "1.0.1"}));
     fragmented_own(&g, &module, budget + 1);
-    let panel = opened("mint, 4,097 own runs", json!({"session": g.session, "draft": module, "mint": "1.0.1", "claim": true, "readable_drafts": [module], "published": []}));
-    // A place a run, each opening where the one before it ends: the commit
+    let panel = opened("mint, 4,097 own ispans", json!({"session": g.session, "draft": module, "mint": "1.0.1", "claim": true, "readable_drafts": [module], "published": []}));
+    // A place an ispan, each opening where the one before it ends: the commit
     // that refuses finds each by a descent of the draft's four levels.
-    let run_for_run = 30 * (budget + 1) + (2 * (budget + 1)).div_ceil(7);
-    assert_eq!(price(&panel), (Some(budget + 1), Some(budget + 1), Some(run_for_run), json!([])), "a descent, a piece and a fence stab, a run: {}", panel["price"]);
+    let ispan_for_ispan = 30 * (budget + 1) + (2 * (budget + 1)).div_ceil(7);
+    assert_eq!(price(&panel), (Some(budget + 1), Some(budget + 1), Some(ispan_for_ispan), json!([])), "a descent, a piece and a fence stab, an ispan: {}", panel["price"]);
     // THE DOCUMENT FORM: as many, in a draft staged from an edition.
     let edition = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
     let staged = g.addr(frames::stage(&edition, None));
     fragmented_own(&g, &staged, budget + 1);
-    let panel = opened("document, 4,097 own runs", json!({"session": g.session, "draft": staged, "doc": edition, "readable_drafts": [staged], "published": [edition]}));
-    assert_eq!((price(&panel), panel["edition_links"].as_u64()), ((Some(budget + 1), Some(budget + 1), Some(run_for_run), json!([])), Some(0)), "{}", panel["price"]);
-    // 65,536 RUNS: `own` typed words, each after as many windows onto a
+    let panel = opened("document, 4,097 own ispans", json!({"session": g.session, "draft": staged, "doc": edition, "readable_drafts": [staged], "published": [edition]}));
+    assert_eq!((price(&panel), panel["edition_links"].as_u64()), ((Some(budget + 1), Some(budget + 1), Some(ispan_for_ispan), json!([])), Some(0)), "{}", panel["price"]);
+    // 65,536 ISPANS: `own` typed words, each after as many windows onto a
     // published document's words, every second address.
     let longest = 1u64 << 16;
     let x = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
     g.op(json!({"op": "insert", "doc": x, "at": {"subspace": "1", "ordinal": "1"}, "values": ["x".repeat(2 * longest as usize)], "deposit": skep_client::board::T_ENROLL, "as_of": g.position()}));
     let long = |draft: &str, own: u64| {
         interleaved(&g, &x, draft, own, longest);
-        assert_eq!(content_extent(&g, draft), longest, "the premise: a position a run");
+        assert_eq!(content_extent(&g, draft), longest, "the premise: a position an ispan");
     };
     let free = g.addr(json!({"op": "create_new_document", "account": "1.0.1"}));
     long(&free, 1);
-    let panel = opened("mint, 65,536 runs", json!({"session": g.session, "draft": free, "mint": "1.0.1", "claim": true, "readable_drafts": [free], "published": [x]}));
+    let panel = opened("mint, 65,536 ispans", json!({"session": g.session, "draft": free, "mint": "1.0.1", "claim": true, "readable_drafts": [free], "published": [x]}));
     // One place in a tree of four levels, its fence stab, and a lookup a
     // window.
     let word = 201 + 1;
@@ -2408,14 +2408,14 @@ fn the_open_and_the_count_answer_a_panel_and_a_price_for_a_draft_past_the_run_bu
     let second = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
     let staged = g.addr(frames::stage(&second, None));
     long(&staged, 1);
-    let panel = opened("document, 65,536 runs", json!({"session": g.session, "draft": staged, "doc": second, "readable_drafts": [staged], "published": [second, x]}));
+    let panel = opened("document, 65,536 ispans", json!({"session": g.session, "draft": staged, "doc": second, "readable_drafts": [staged], "published": [second, x]}));
     assert_eq!(price(&panel), (Some(longest), Some(1), Some(word + longest - 1), json!([])), "{}", panel["price"]);
-    // A SELECTION of 4,097 of its runs, the typed word the last.
+    // A SELECTION of 4,097 of its ispans, the typed word the last.
     let selection: Vec<Value> = (longest - budget - 1..longest - 1).map(|k| json!({"origin": x, "i_start": 1 + 2 * k, "width": 1})).chain([json!({"origin": staged, "i_start": 1, "width": 1})]).collect();
     assert_eq!(selection.len() as u64, budget + 1);
-    let panel = opened("document, 4,097 runs selected of 65,536", json!({"session": g.session, "draft": staged, "doc": second, "selection": selection, "readable_drafts": [staged], "published": [second, x]}));
+    let panel = opened("document, 4,097 ispans selected of 65,536", json!({"session": g.session, "draft": staged, "doc": second, "selection": selection, "readable_drafts": [staged], "published": [second, x]}));
     assert_eq!(price(&panel), (Some(budget + 1), Some(1), Some(word + budget), json!([])), "{}", panel["price"]);
-    // MANY TYPED WORDS in a draft of 65,536 runs, each a place apart from
+    // MANY TYPED WORDS in a draft of 65,536 ispans, each a place apart from
     // the others among the windows: priced at the places, 158 steps a word
     // in a tree of four levels and its fence stab, and a lookup a window.
     // Three hundred are far inside the reads' budget; 4,066 are the most it
@@ -2426,27 +2426,27 @@ fn the_open_and_the_count_answer_a_panel_and_a_price_for_a_draft_past_the_run_bu
     for (own, over) in [(300u64, json!([])), (4_067, json!([{"term": "reads", "by": 137}]))] {
         let many = g.addr(json!({"op": "create_new_document", "account": "1.0.1"}));
         long(&many, own);
-        let panel = opened("mint, typed words in 65,536 runs", json!({"session": g.session, "draft": many, "mint": "1.0.1", "claim": true, "readable_drafts": [many], "published": [x]}));
+        let panel = opened("mint, typed words in 65,536 ispans", json!({"session": g.session, "draft": many, "mint": "1.0.1", "claim": true, "readable_drafts": [many], "published": [x]}));
         assert_eq!(price(&panel), (Some(longest), Some(own), Some(words(own)), over), "{own} words: priced at their places: {}", panel["price"]);
     }
     g.shell.shutdown();
     sd.shutdown();
 }
 
-/// THE PANEL's OWN READ PAST THE RUN BUDGET, against the daemon: the
+/// THE PANEL's OWN READ PAST THE ISPAN BUDGET, against the daemon: the
 /// document's own links on the words a shot re-inserts, read over those
 /// words' places. A draft staged from an edition whose first version
-/// stands takes 4,100 runs of its own words, one after another: their
-/// places are ONE span of the draft resolving more runs than one region
-/// read answers. And a draft of 65,536 runs holds 5,000 typed words each
+/// stands takes 4,100 ispans of its own words, one after another: their
+/// places are ONE span of the draft resolving more ispans than one region
+/// read answers. And a draft of 65,536 ispans holds 5,000 typed words each
 /// between windows: their places are more spans than one frame carries.
 /// Each open answers its panel, `edition_links` the three links the
 /// version holds on those words — one on the first word, one on the last,
 /// and one with an end in each of two parts, counted once. A read of the
 /// first draft's places cut by their spans alone is the board's refusal,
-/// the one span resolving more runs than a region read answers.
+/// the one span resolving more ispans than a region read answers.
 #[test]
-fn the_open_counts_the_documents_own_links_on_re_inserted_words_past_the_run_budget() {
+fn the_open_counts_the_documents_own_links_on_re_inserted_words_past_the_ispan_budget() {
     let dir = TempDir::new().unwrap();
     let sd = spawn(&dir.path().join("board"), true);
     let g = ground(&dir, &sd);
@@ -2469,7 +2469,7 @@ fn the_open_counts_the_documents_own_links_on_re_inserted_words_past_the_run_bud
     };
     let budget = 1u64 << 12;
 
-    // ONE SPAN PAST THE RUNS: 4,100 runs of the draft's own words after the
+    // ONE SPAN PAST THE ISPANS: 4,100 ispans of the draft's own words after the
     // first version's nineteen, at positions 20 to 4,119.
     let (edition, draft, member) = versioned();
     fragmented_own(&g, &draft, budget + 4);
@@ -2484,7 +2484,7 @@ fn the_open_counts_the_documents_own_links_on_re_inserted_words_past_the_run_bud
     g.call("publication.cancel", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
 
     // MORE SPANS THAN A FRAME: 5,000 typed words, each after twelve windows,
-    // in a draft of 65,536 runs.
+    // in a draft of 65,536 ispans.
     let longest = 1u64 << 16;
     let own = 5_000u64;
     let x = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));

@@ -10,10 +10,10 @@ use skep_address::Address;
 
 use crate::board::answers::Metadata;
 use crate::board::Board;
-use crate::merge::compose::Run;
+use crate::merge::compose::Ispan;
 use crate::merge::reads::{
     daughter_of, first_difference, first_word_difference, is_trunk_member, next_trunk_member,
-    position_of, runs_of, Family, Merged, OnEnd, Refusal,
+    position_of, ispans_of, Family, Merged, OnEnd, Refusal,
 };
 use crate::merge::record::RecordLanding;
 use crate::merge::windows::{self, ShotParts};
@@ -53,7 +53,7 @@ use super::writer::{Stem, Writer};
 /// [`Refusal::OverCap`] here, before any read, with its count. A shot sends
 /// what the merge changes in the head, so the merged list's count refuses
 /// nothing: the shot's own frame is judged where it is composed
-/// ([`Writer::publish`]), by the runs it would carry.
+/// ([`Writer::publish`]), by the ispans it would carry.
 ///
 /// # Errors
 ///
@@ -69,7 +69,7 @@ pub(super) fn walk(
 ) -> Result<Option<Landed>, Refusal> {
     let (m, cap) = (merged.composed.counts.m, merged.cap);
     if matches!(landing, Landing::Draft { .. }) && m > cap {
-        return Err(Refusal::OverCap { runs: m, cap });
+        return Err(Refusal::OverCap { ispans: m, cap });
     }
     let merger = landing.merger();
     let writer = Writer::new(board, merger, OnEnd::Resume);
@@ -271,7 +271,7 @@ impl Writer<'_> {
     ///
     /// The test is the publication's (`publication/landed.rs`), in its two
     /// cases, and this site's base is the head the merge composed on, its
-    /// request's runs the answered list. A member whose shot named its whole
+    /// request's ispans the answered list. A member whose shot named its whole
     /// arrangement — its `doc_metadata` serves no stretch — holds the list
     /// over its first `placed` positions: one whose `placed` is not the
     /// list's width holds another list, and its image is not read. A member
@@ -281,7 +281,7 @@ impl Writer<'_> {
     /// read where its own stretches or this merge's lie — whatever
     /// stretches its shot spelled, so a landing cut one way is found by a
     /// walk that cuts another. A member whose addresses match the list
-    /// holds it where its words at the draft side's re-minted runs are that
+    /// holds it where its words at the draft side's re-minted ispans are that
     /// side's own (`first_word_difference`): the shot gave those words new
     /// addresses, so a version of other words of the same widths is never
     /// taken for this merge's landing. A member that holds it answers the
@@ -292,7 +292,7 @@ impl Writer<'_> {
     ///
     /// The member's reads' refusals but `withheld`, a `doc_not_registered`
     /// on its metadata and a member too fragmented to image, which answer as
-    /// what it holds; an `image` run that is no content I-address; the word
+    /// what it holds; an `image` ispan that is no content I-address; the word
     /// reads' refusals, each as itself; where the board serves no mint
     /// position, the feed walk's halts.
     fn holds(&self, merged: &Merged, shot: &ShotParts, member: &Address) -> Result<Holds, Refusal> {
@@ -304,21 +304,21 @@ impl Writer<'_> {
         };
         let Some(placed) = meta.placed else { return Ok(Holds::Other) };
         let re_minted = if meta.stretches.is_empty() {
-            if placed != shot.runs.iter().map(|a| a.run.width).sum::<u64>() {
+            if placed != shot.ispans.iter().map(|a| a.ispan.width).sum::<u64>() {
                 return Ok(Holds::Other);
             }
             let image = match self.reader.image(member, None, 1, placed) {
-                Ok(runs) => runs,
+                Ok(ispans) => ispans,
                 Err(Refusal::Unreadable(_)) => return Ok(Holds::Other),
                 Err(e) => return Err(e),
             };
-            let actual = runs_of(&image)?;
-            let expected: Vec<(Run, Family)> =
-                shot.runs.iter().map(|a| (a.run.clone(), a.family)).collect();
+            let actual = ispans_of(&image)?;
+            let expected: Vec<(Ispan, Family)> =
+                shot.ispans.iter().map(|a| (a.ispan.clone(), a.family)).collect();
             if first_difference(&expected, &actual, &merged.inputs.doc).is_some() {
                 return Ok(Holds::Other);
             }
-            windows::re_minted(&shot.runs)
+            windows::re_minted(&shot.ispans)
         } else {
             match self.holds_change(merged, shot, member, &meta)? {
                 Some(re_minted) => re_minted,
@@ -337,27 +337,27 @@ impl Writer<'_> {
     }
 
     /// Returns where `member`, born of a shot that named its stretches,
-    /// holds the draft side's re-minted runs — or `None` where it is not the
+    /// holds the draft side's re-minted ispans — or `None` where it is not the
     /// head the merge composed on with this merge's stretches replaced.
     ///
     /// The landed test's second case at this site. The member's `shot_base`
     /// is the head, at the extent the composition read; the answered list is
     /// cut against the head's image, which the composition holds
-    /// (`cut_against`, a draft side's runs alone made to ride — the cut is
+    /// (`cut_against`, a draft side's ispans alone made to ride — the cut is
     /// this walk's own, and need not be the one the shot spelled); and the
     /// member is read in the hulls of its own stretch list and that cut's
     /// ([`hulls`]), each compared with what the cut places there — the
-    /// list's runs, and the head's own between them, read off the image in
+    /// list's ispans, and the head's own between them, read off the image in
     /// hand. So the reads are the member's, where the change lies, and
-    /// nothing of the head. The answer is each re-minted run with the
+    /// nothing of the head. The answer is each re-minted ispan with the
     /// member's ordinal it lands at, the side its words are read through and
-    /// the run they are read as, for the words' own check
+    /// the ispan they are read as, for the words' own check
     /// (`first_word_difference`).
     ///
     /// # Errors
     ///
     /// The member's image reads' refusals but `withheld`, which answers as
-    /// what it holds; an `image` run that is no content I-address.
+    /// what it holds; an `image` ispan that is no content I-address.
     #[allow(clippy::type_complexity)]
     fn holds_change<'s>(
         &self,
@@ -365,30 +365,30 @@ impl Writer<'_> {
         shot: &'s ShotParts,
         member: &Address,
         meta: &Metadata,
-    ) -> Result<Option<Vec<(u64, Option<usize>, &'s Run)>>, Refusal> {
+    ) -> Result<Option<Vec<(u64, Option<usize>, &'s Ispan)>>, Refusal> {
         let head = merged.inputs.head.to_string();
         if meta.shot_base.as_deref() != Some(head.as_str()) || meta.base_extent != Some(merged.head_extent) {
             return Ok(None);
         }
         let Some(held) = merged.maps.first() else { return Ok(None) };
-        let listed: Vec<publication::Run> = shot
-            .runs
+        let listed: Vec<publication::Ispan> = shot
+            .ispans
             .iter()
-            .map(|a| publication::Run::new(a.run.origin.clone(), a.run.i_start, a.run.width))
+            .map(|a| publication::Ispan::new(a.ispan.origin.clone(), a.ispan.i_start, a.ispan.width))
             .collect();
-        let re_mints = |index: usize| shot.runs[index].family == Family::DraftNative;
-        let cut = cut_against(&held.runs, merged.head_extent, &listed, &re_mints);
-        let placed = cut.of(&shot.runs.iter().collect::<Vec<_>>());
+        let re_mints = |index: usize| shot.ispans[index].family == Family::DraftNative;
+        let cut = cut_against(&held.ispans, merged.head_extent, &listed, &re_mints);
+        let placed = cut.of(&shot.ispans.iter().collect::<Vec<_>>());
         // Each stretch of the cut with the positions it places, and where
-        // its runs begin among the runs the cut places.
-        let mut first_run = Vec::with_capacity(cut.stretches.len());
+        // its ispans begin among the ispans the cut places.
+        let mut first_ispan = Vec::with_capacity(cut.stretches.len());
         let mut taken = 0usize;
         let asked: Vec<Positions> = cut
             .stretches
             .iter()
             .map(|stretch| {
-                first_run.push(taken);
-                let width = placed.iter().skip(taken).take(stretch.count).map(|a| a.run.width).sum();
+                first_ispan.push(taken);
+                let width = placed.iter().skip(taken).take(stretch.count).map(|a| a.ispan.width).sum();
                 taken += stretch.count;
                 (stretch.start, stretch.width, width)
             })
@@ -401,27 +401,27 @@ impl Writer<'_> {
                 Vec::new()
             } else {
                 match self.reader.image(member, None, hull.member.0, hull.member.1) {
-                    Ok(runs) => runs_of(&runs)?,
+                    Ok(ispans) => ispans_of(&ispans)?,
                     Err(Refusal::Unreadable(_)) => return Ok(None),
                     Err(e) => return Err(e),
                 }
             };
-            let mut expected: Vec<(Run, Family)> = Vec::new();
+            let mut expected: Vec<(Ispan, Family)> = Vec::new();
             let mut at = hull.member.0;
             for stands in &hull.expected {
                 match *stands {
                     Stands::Base { from, width } => {
-                        let kept = runs_of(&clipped(&held.runs, from.saturating_sub(1), width))?;
-                        expected.extend(kept.into_iter().map(|run| (run, Family::Window)));
+                        let kept = ispans_of(&clipped(&held.ispans, from.saturating_sub(1), width))?;
+                        expected.extend(kept.into_iter().map(|ispan| (ispan, Family::Window)));
                         at = at.saturating_add(width);
                     }
                     Stands::Stretch { index } => {
-                        for answered in placed.iter().skip(first_run[index]).take(cut.stretches[index].count) {
+                        for answered in placed.iter().skip(first_ispan[index]).take(cut.stretches[index].count) {
                             if answered.family == Family::DraftNative {
                                 re_minted.push((at, answered.side.map(|s| usize::from(s.0)), &answered.through));
                             }
-                            expected.push((answered.run.clone(), answered.family));
-                            at = at.saturating_add(answered.run.width);
+                            expected.push((answered.ispan.clone(), answered.family));
+                            at = at.saturating_add(answered.ispan.width);
                         }
                     }
                 }

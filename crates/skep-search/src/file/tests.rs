@@ -362,7 +362,7 @@ fn load_of_save_round_trips_the_index_and_the_header_and_the_file_is_a_fixed_poi
     assert_eq!(unit.member(), Some(&addr(&[1, 0, 1, 0, 64, 3])));
     assert_eq!(unit.as_of(), 7);
     assert_eq!(unit.items().len(), 3);
-    assert_eq!(unit.item_at(12), Some(1), "the withheld run, at its width");
+    assert_eq!(unit.item_at(12), Some(1), "the withheld ispan, at its width");
     assert!(matches!(loaded.body.units[0], Record::Dead));
     assert_eq!(save(&loaded, &read), file, "a fixed point");
     let mut compacted = loaded.clone();

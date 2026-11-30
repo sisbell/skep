@@ -71,7 +71,7 @@ use std::slice::from_ref;
 
 use im::OrdSet;
 use skep_address::{document_of, Address, Tumbler};
-use skep_links::{Endset, HasLinks, LinkState, NotBh4, Pattern, Tip, Tuple, View, Visibility};
+use skep_links::{Endset, HasLinks, HeldEnd, LinkState, NotBh4, Pattern, Tip, Tuple, View, Visibility};
 
 use crate::value::{lift, Slice};
 
@@ -198,7 +198,7 @@ impl<'a, W> GuestLinks<'a, W> {
     /// V-AUD's D3 takes, and M7's own equations for ASN-0128 D1, D3 and BH3's
     /// reverse, so each of those is one line over its own tuple source, and
     /// the last three are checkable against M7's.
-    fn denote_slot(tuples: Vec<Tuple>, slot: fn(&Tuple) -> &Endset) -> OrdSet<Address> {
+    fn denote_slot(tuples: Vec<Tuple>, slot: fn(&Tuple) -> &HeldEnd) -> OrdSet<Address> {
         tuples.iter().flat_map(|t| slot(t).addrs()).map(lift).collect()
     }
 
@@ -211,7 +211,7 @@ impl<'a, W> GuestLinks<'a, W> {
         ty: &Endset,
         pat: Pattern<'_>,
         slice: Slice,
-        slot: fn(&Tuple) -> &Endset,
+        slot: fn(&Tuple) -> &HeldEnd,
     ) -> OrdSet<Address> {
         Self::denote_slot(self.observe(ty, pat, slice), slot)
     }
@@ -230,7 +230,7 @@ impl<'a, W> GuestLinks<'a, W> {
     /// slice.
     fn tuples_denoting(&self, ty: &Endset, x: &Address, slice: Slice) -> Vec<Tuple> {
         let mut out = self.observe(ty, Pattern { from: from_ref(x.tumbler()), to: &[] }, slice);
-        out.retain(|t| t.from.addrs().any(|f| f == x.tumbler()));
+        out.retain(|t| t.from.addrs().any(|f| f == *x.tumbler()));
         out
     }
 

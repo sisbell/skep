@@ -79,7 +79,7 @@ use skep_client::Halt;
 use skep_corpus::{Corpus, Cut, Error as CorpusError, Sourced};
 
 use crate::args::dev::DevLine;
-use crate::board::{InFlight, Placed, Run, Unsettled, VSpec, Writer, CITATION_TYPE};
+use crate::board::{InFlight, Placed, Ispan, Unsettled, VSpec, Writer, CITATION_TYPE};
 use crate::manifest::{path_for, Header, Manifest, TOOL};
 use crate::shared::{
     board_of, clipped, data, key_named, principal_or_bound, select_key, store_of, Stop,
@@ -668,8 +668,8 @@ impl Seed<'_> {
                 let edition = s.landed_or(edition, &format!("{name}:edition"))?;
                 let (e, d) = (edition.clone(), staging.clone());
                 let member = s.step(&format!("{name}:shot"), |w| {
-                    let runs = w.image(&d, at, n)?;
-                    let placed = placed_values(runs, &bytes)?;
+                    let ispans = w.image(&d, at, n)?;
+                    let placed = placed_values(ispans, &bytes)?;
                     Ok((
                         Some(w.shot(&e, &d, None, &placed, &format!("{name}:shot"))?),
                         json!({"edition": e}),
@@ -782,12 +782,12 @@ impl Seed<'_> {
                             // The change against the birth version: the
                             // window and the appended stretch, each a
                             // stretch of its own placed past the base's `n`
-                            // positions, the window's first. No run of the
+                            // positions, the window's first. No ispan of the
                             // base is sent and no word of it read.
                             let mut placed = Vec::new();
                             let mut stretches = Vec::new();
                             if let Some(win) = &win {
-                                placed.extend(w.image(win, 1, WINDOW_WIDTH)?.into_iter().map(|run| Placed { run, bytes: None }));
+                                placed.extend(w.image(win, 1, WINDOW_WIDTH)?.into_iter().map(|ispan| Placed { ispan, bytes: None }));
                                 stretches.push((n + 1, 0, placed.len()));
                             }
                             let windows = placed.len();
@@ -969,20 +969,20 @@ impl Seed<'_> {
     }
 }
 
-/// Returns `runs` placed with the bytes at their positions, in V-order.
+/// Returns `ispans` placed with the bytes at their positions, in V-order.
 ///
-/// The runs are as `image` answered them over `bytes`' positions — the
-/// runs the commit copies in.
+/// The ispans are as `image` answered them over `bytes`' positions — the
+/// ispans the commit copies in.
 ///
 /// # Errors
 ///
 /// Returns a halt where `image` answered more positions, or fewer, than the
 /// stretch holds.
-fn placed_values(runs: Vec<Run>, bytes: &[u8]) -> Result<Vec<Placed>, Halt> {
+fn placed_values(ispans: Vec<Ispan>, bytes: &[u8]) -> Result<Vec<Placed>, Halt> {
     let mut at = 0usize;
-    let mut out = Vec::with_capacity(runs.len());
-    for run in runs {
-        let end = at + run.width as usize;
+    let mut out = Vec::with_capacity(ispans.len());
+    for ispan in ispans {
+        let end = at + ispan.width as usize;
         if end > bytes.len() {
             return Err(Halt::face(
                 "image answered more positions than the stretch holds",
@@ -990,7 +990,7 @@ fn placed_values(runs: Vec<Run>, bytes: &[u8]) -> Result<Vec<Placed>, Halt> {
                 "this is a board fault; nothing more was written",
             ));
         }
-        out.push(Placed { run, bytes: Some(bytes[at..end].to_vec()) });
+        out.push(Placed { ispan, bytes: Some(bytes[at..end].to_vec()) });
         at = end;
     }
     if at != bytes.len() {

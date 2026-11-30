@@ -83,7 +83,7 @@ pub use emit::emit_tuple;
 pub use makelink::{slot_endset, SlotArg};
 pub use nullify::retraction_tuple;
 pub use publication::{
-    base_runs, canonical_member_spans, edition_type, member_end, member_image, names_read_with,
+    base_ispans, canonical_member_spans, edition_type, member_end, member_image, names_read_with,
     plan_deposits, price_publication_reads, price_staged_bytes, read_with_in, read_with_type,
     request_image, resolve_end, stage_correspondence, stage_publication, stored_span_bytes,
     stored_tumbler_bytes, supersession_claim_in, AlsoPlaces, DepositPlan, EndArg, LinkEntry,
@@ -91,7 +91,7 @@ pub use publication::{
     NamedAddress, OriginalEntry, PlannedClaim, PlannedDeposit, PlannedEnd, PlannedHome,
     PlannedOriginal, PositionImage, PublishDeposits,
     PublishTarget, ReadPrice, CLAIM_BYTES, COPY_BYTES, COPY_FIXED_BYTES, CORRESPONDENCE_RECORD_BYTES,
-    EDITION_CLAIM_BYTES, EDITION_MINT_BYTES, KEPT_PLACE_BYTES, PLACED_RUN_BYTES, READ_WITH_BYTES,
+    EDITION_CLAIM_BYTES, EDITION_MINT_BYTES, KEPT_PLACE_BYTES, PLACED_ISPAN_BYTES, READ_WITH_BYTES,
     REINSERTED_UNIT_BYTES, REQUEST_BODY_BYTES, RETRACTION_BYTES, REWINDOWED_DRAFT_BYTES,
     SHOT_BYTES, STRETCH_BYTES,
 };
@@ -822,8 +822,8 @@ pub fn is_replaces_class(ty: &Endset) -> bool {
 ///
 /// It is the subtype row under Nelson's counterpart `3.102` the commons
 /// seeding round pinned (2026-10-27): the type of the record a publish shot
-/// mints for each run of draft identity it re-minted into the member —
-/// `from` the run's draft-native span, `to` the member's span it became,
+/// mints for each ispan of draft identity it re-minted into the member —
+/// `from` the ispan's draft-native span, `to` the member's span it became,
 /// both of one width, homed in the draft (the link-sets design §5.5, §5.7).
 /// A value, never a registration, as [`replaces_type`] is.
 ///

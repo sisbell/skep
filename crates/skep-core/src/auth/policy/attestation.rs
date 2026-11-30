@@ -34,16 +34,16 @@ use skep_engine::World;
 /// serialization guard *is* the transaction's base.
 ///
 /// The entry frame the daemon composes for a `publish` reads the copied
-/// runs' values off the snapshot by the content store's run read
+/// ispans' values off the snapshot by the content store's run read
 /// (`pieces`) — a second Σ-width walk per attested shot, off the snapshot
 /// and not under M2's applier lock but under the daemon's serialization
 /// lock (the investigation §3.3's price), stopped at the body's budget —
-/// and over the staging draft's runs, before it starts, at the store's own
+/// and over the staging draft's ispans, before it starts, at the store's own
 /// re-insert budget; a window is spelled by address and read from nowhere.
 /// It reads a value only where the principal may read it: this check's
 /// verdict is answered to the principal, so a value read on its behalf is a
 /// value disclosed to it, and every refusal it gives a shot with an
-/// unreadable copied run is the same whatever that run's bytes are. A run
+/// unreadable copied ispan is the same whatever that ispan's bytes are. An ispan
 /// naming an address with no value cannot commit; the store's
 /// `dangling_source` is that write's answer, so the check passes it through
 /// unattested rather than refusing a signature over bytes nobody holds.
@@ -93,7 +93,7 @@ use skep_engine::World;
 ///    fault is decidable from), the act that exists being a new record
 ///    composed with its `sig`; (c) the atom parses with its `sig` but the
 ///    document is no doc 1 — no credential link can name it there — and the
-///    entry check runs. At or below the claim nothing here runs (A5).
+///    entry check runs. At or below the claim nothing here ispans (A5).
 /// 3. A3 — a document whose owner is the system account `1.1.0.1` is exempt,
 ///    read by ω — the longest registered prefix over the board's principal
 ///    list Π, a read and never address arithmetic — and never by the
@@ -115,20 +115,20 @@ use skep_engine::World;
 ///    the snapshot and the board term (`crate::auth::entry`) — every member
 ///    but `alg`, which only the presented member names: a `publish` copying
 ///    in an address with no value passes unattested to the store's own
-///    `dangling_source`; a `publish` copying in a staging draft's run whose
+///    `dangling_source`; a `publish` copying in a staging draft's ispan whose
 ///    document the principal may not read is never composed, and what the
 ///    shot is owed is decided here by asking M5's own admission of the shot
 ///    ([`refused_at_or_before_the_source_gate`]) — unattested to the store's
 ///    own refusal where it refuses (`withheld`, or an answer ahead of the
 ///    source gate), `attestation_invalid:withheld` where it would admit the
-///    shot, the base carrying the run (a window is signed by address in the
+///    shot, the base carrying the ispan (a window is signed by address in the
 ///    address form, and never raises this: the store's gate alone decides
 ///    it, after the signature); a body past `entry::MAX_SHOT_BODY_BYTES`
 ///    answers `attestation_invalid:frame_too_large` before it is built past
 ///    the budget; a term the frame cannot spell — a width, an extent or a
 ///    count past 2^64 − 1 — passes unattested to the store's refusal of the
 ///    shot (`base_extent_too_large`, `too_many_values`, `dangling_source`); a
-///    shot whose staging-draft runs re-insert more distinct positions than
+///    shot whose staging-draft ispans re-insert more distinct positions than
 ///    M5's `MAX_REINSERTED_VALUES`, or more units than its
 ///    `MAX_REINSERTED_UNITS`, passes unattested to the store's
 ///    `too_many_values`, no row of its body built — the positions told by
@@ -209,7 +209,7 @@ pub(super) fn attestation_check(
     let entry_frame = match entry::compose(world, op, principal, board) {
         Ok(entry_frame) => entry_frame,
         Err(ComposeFault::NoAccount) => return Err(invalid(AttestFault::NotEnrolledAtPosition)),
-        Err(ComposeFault::UnreadableCopiedRunOrigin) => {
+        Err(ComposeFault::UnreadableCopiedIspanOrigin) => {
             return if refused_at_or_before_the_source_gate(world, op, principal) {
                 Ok(None)
             } else {
@@ -220,7 +220,7 @@ pub(super) fn attestation_check(
         // A write the store or the door refuses whatever it carries: a
         // well-known creation names an address no slot stands under, the walk
         // finds no value, a term names what no store holds, the staging
-        // draft's runs pass the store's re-insert budget, a link slot passes
+        // draft's ispans pass the store's re-insert budget, a link slot passes
         // M7's budgets, a V-spec names a source the door withholds, M10's
         // successor build refuses the request, or M7's deposit plan refuses
         // a publication's entry (the link-sets design §5.7) — the plan the
@@ -400,12 +400,12 @@ fn system_owned(world: &World, op: &Op) -> bool {
 /// Returns whether the store refuses a shot at or before its source gate.
 ///
 /// This is the check's question about a shot the composer could not read —
-/// a copied run onto a draft the principal may not read
-/// ([`ComposeFault::UnreadableCopiedRunOrigin`]): whether the store refuses
+/// a copied ispan onto a draft the principal may not read
+/// ([`ComposeFault::UnreadableCopiedIspanOrigin`]): whether the store refuses
 /// it at or before its source gate (M5 `publish`'s slots 1–6, PUB-6.36) —
 /// asked of M5's own admission of the shot
 /// ([`skep_arrangement::shot_admission`], the checks `publish` opens with),
-/// over this snapshot, so the base's chain and shape, the carried-run test
+/// over this snapshot, so the base's chain and shape, the carried-ispan test
 /// (PUB-6.24) and the gate's own skips are M5's answers and never a second
 /// statement of them here. Under the serialization guard this snapshot *is*
 /// the base the real transaction opens on, and the predicate handed the
@@ -419,9 +419,9 @@ fn system_owned(world: &World, op: &Op) -> bool {
 /// pass through unattested a shot the real store then admits. So a refusal
 /// here is the refusal the real shot meets.
 ///
-/// `false` where the admission passes the shot — every run the principal may
+/// `false` where the admission passes the shot — every ispan the principal may
 /// not read then carried by the base — and for an op that is no shot, which
-/// names no run origin at all. [`attestation_check`] refuses the write on
+/// names no ispan origin at all. [`attestation_check`] refuses the write on
 /// `false`, which is safe whether or not the store would have; it passes the
 /// shot through unattested on `true` alone, which is safe because the real
 /// shot is then refused with the same answer.

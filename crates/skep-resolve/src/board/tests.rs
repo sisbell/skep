@@ -36,7 +36,7 @@ impl Transport for Busy {
                 self.busy.set(self.busy.get() - 1);
                 return Ok((503, json!({ "error": "history_busy" }).to_string().into_bytes()));
             }
-            (Method::Post, "/op" | "/op-at") => json!({ "resp": "runs", "runs": [] }),
+            (Method::Post, "/op" | "/op-at") => json!({ "resp": "ispans", "ispans": [] }),
             (Method::Get, "/health") => json!({}),
             (Method::Get, "/changes?since=0") => json!({ "changes": [], "last": 0, "more": false }),
             (Method::Get, "/chain?at=5") => json!({ "at": 5, "chain": "07".repeat(32) }),
@@ -125,9 +125,9 @@ fn the_boards_word_is_typed_where_the_wire_spells_it() {
 }
 
 /// The answers both readers of the board read alike: a link's slots, a
-/// document's content extent, an image's runs — whole or not at all —
-/// and an atom's V-ordinal among them, the runs taken in V-order, a gap
-/// between two runs no V-ordinal, and widths that overflow no V-ordinal
+/// document's content extent, an image's ispans — whole or not at all —
+/// and an atom's V-ordinal among them, the ispans taken in V-order, a gap
+/// between two ispans no V-ordinal, and widths that overflow no V-ordinal
 /// either; a one-position delivery's one atom, and no atom of a delivery
 /// of per-byte values, of a delivery of two, or of an answer that is no
 /// delivery; and a content element's ordinal in its own document, never a
@@ -144,25 +144,25 @@ fn the_shared_answers_read_one_way() {
     let set = json!({ "set": [{ "start": "2.1", "width": "0.3" }, { "start": "1.1", "width": "0.7" }] });
     assert_eq!(content_extent(&set), Some(7));
     assert_eq!(content_extent(&json!({ "set": [{ "start": "2.1", "width": "0.3" }] })), None);
-    let image = json!({ "resp": "runs", "runs": [
+    let image = json!({ "resp": "ispans", "ispans": [
         { "i_start": "1.0.1.0.1.0.1.1", "width": "2" },
         { "i_start": "1.0.1.0.1.0.1.7", "width": "3" },
     ] });
-    let runs = runs_of(&image).expect("every run reads");
-    assert_eq!(runs, [(a("1.0.1.0.1.0.1.1"), 2), (a("1.0.1.0.1.0.1.7"), 3)]);
-    assert_eq!(v_ordinal_in(&runs, &a("1.0.1.0.1.0.1.2")), Some(2));
-    assert_eq!(v_ordinal_in(&runs, &a("1.0.1.0.1.0.1.8")), Some(4));
-    assert_eq!(v_ordinal_in(&runs, &a("1.0.1.0.1.0.1.3")), None);
-    assert_eq!(v_ordinal_in(&runs, &a("1.0.1.0.1.0.2.1")), None, "a link element");
+    let ispans = ispans_of(&image).expect("every ispan reads");
+    assert_eq!(ispans, [(a("1.0.1.0.1.0.1.1"), 2), (a("1.0.1.0.1.0.1.7"), 3)]);
+    assert_eq!(v_ordinal_in(&ispans, &a("1.0.1.0.1.0.1.2")), Some(2));
+    assert_eq!(v_ordinal_in(&ispans, &a("1.0.1.0.1.0.1.8")), Some(4));
+    assert_eq!(v_ordinal_in(&ispans, &a("1.0.1.0.1.0.1.3")), None);
+    assert_eq!(v_ordinal_in(&ispans, &a("1.0.1.0.1.0.2.1")), None, "a link element");
     let overflowing = [(a("1.0.1.0.1.0.2.1"), u64::MAX), (a("1.0.1.0.1.0.1.1"), 1)];
     assert_eq!(v_ordinal_in(&overflowing, &a("1.0.1.0.1.0.1.1")), None, "widths that overflow place nothing");
-    let torn = json!({ "resp": "runs", "runs": [
+    let torn = json!({ "resp": "ispans", "ispans": [
         { "i_start": "1.0.1.0.1.0.1.1", "width": "2" },
         { "i_start": "not an address", "width": "4" },
         { "i_start": "1.0.1.0.1.0.1.7", "width": "3" },
     ] });
-    assert_eq!(runs_of(&torn), None, "a run that does not read would shift every run after it");
-    assert_eq!(runs_of(&json!({ "resp": "rejected" })), None);
+    assert_eq!(ispans_of(&torn), None, "an ispan that does not read would shift every ispan after it");
+    assert_eq!(ispans_of(&json!({ "resp": "rejected" })), None);
     let delivered = |items: Value| json!({ "resp": "delivery", "items": items });
     assert_eq!(atom_of(&delivered(json!([{ "atom": "a record" }]))), Some("a record".to_string()));
     assert_eq!(atom_of(&delivered(json!([{ "content": "a" }]))), None, "a run of per-byte values is no atom");
@@ -432,13 +432,13 @@ fn an_answer_past_the_cap_is_no_answer_a_typed_read_takes() {
     assert_eq!(board.chain_at(5), Err(refused), "/chain");
 }
 
-/// A board holding one home of `runs` one-position runs, its `image`
+/// A board holding one home of `ispans` one-position ispans, its `image`
 /// answered as the wire pages it ([`paged_image_of`]): each answer at the
 /// head one position past the last, the next `moved` continuations at the
 /// head refused `page_moved`, and every frame kept — the position it was
 /// read at, its span's first ordinal, and whether it carried a go-on.
 struct Paging {
-    runs: u64,
+    ispans: u64,
     moved: Cell<u32>,
     head: Cell<u64>,
     asked: Rc<RefCell<Vec<(Option<u64>, u64, bool)>>>,
@@ -456,43 +456,43 @@ impl Transport for Paging {
             return Ok((200, json!({ "resp": "rejected", "op": "image", "code": "page_moved", "site": { "addr": frame["d"] } }).to_string().into_bytes()));
         }
         let as_of = at.unwrap_or_else(|| self.head.replace(self.head.get() + 1));
-        Ok((200, paged_image_of(frame, self.runs, as_of).to_string().into_bytes()))
+        Ok((200, paged_image_of(frame, self.ispans, as_of).to_string().into_bytes()))
     }
 }
 
-/// A paging board over `runs` runs whose next `moved` continuations are
+/// A paging board over `ispans` ispans whose next `moved` continuations are
 /// refused, and the frames it is asked.
-fn paging(runs: u64, moved: u32) -> (Board, Rc<RefCell<Vec<(Option<u64>, u64, bool)>>>) {
+fn paging(ispans: u64, moved: u32) -> (Board, Rc<RefCell<Vec<(Option<u64>, u64, bool)>>>) {
     let asked = Rc::new(RefCell::new(Vec::new()));
-    (Board::new(Box::new(Paging { runs, moved: Cell::new(moved), head: Cell::new(100), asked: asked.clone() })), asked)
+    (Board::new(Box::new(Paging { ispans, moved: Cell::new(moved), head: Cell::new(100), asked: asked.clone() })), asked)
 }
 
 /// **An image past one answer is read whole**, a page a frame and no frame
-/// more: 5,000 runs in two frames and 12,289 in four, each the rest of the
+/// more: 5,000 ispans in two frames and 12,289 in four, each the rest of the
 /// span from where the page before it ended, the go-on sent back whole;
-/// every run in one `runs` answer, its `as_of` the first page's; at the
+/// every ispan in one answer of `resp` `ispans`, its `as_of` the first page's; at the
 /// head over `/op`, and as of a position every frame over `/op-at` there
 /// (the mutant that takes the first page for the image answers a short
-/// page, which no reader of `runs` takes for one).
+/// page, which no reader takes for the whole image).
 #[test]
 fn an_image_past_one_answer_is_read_whole_a_page_a_frame() {
     let doc = a("1.0.2.0.1");
-    for (runs, pages) in [(5_000u64, 2u64), (12_289, 4), (4_096, 1)] {
+    for (ispans, pages) in [(5_000u64, 2u64), (12_289, 4), (4_096, 1)] {
         for at in [None, Some(7)] {
-            let (board, asked) = paging(runs, 0);
-            let answer = board.image(&doc, 1, runs, at).expect("answered");
-            let read = runs_of(&answer).expect("an image");
-            assert_eq!((answer["resp"].as_str(), read.len() as u64), (Some("runs"), runs), "{runs} runs, every one");
-            assert_eq!(read[runs as usize - 1], (a(&format!("{doc}.0.1.{}", 2 * runs)), 1));
+            let (board, asked) = paging(ispans, 0);
+            let answer = board.image(&doc, 1, ispans, at).expect("answered");
+            let read = ispans_of(&answer).expect("an image");
+            assert_eq!((answer["resp"].as_str(), read.len() as u64), (Some("ispans"), ispans), "{ispans} ispans, every one");
+            assert_eq!(read[ispans as usize - 1], (a(&format!("{doc}.0.1.{}", 2 * ispans)), 1));
             assert_eq!(answer["as_of"].as_u64(), Some(at.unwrap_or(100)), "the first page's position");
             let expected: Vec<(Option<u64>, u64, bool)> = (0..pages).map(|page| (at, 1 + page * 4_096, page > 0)).collect();
-            assert_eq!(*asked.borrow(), expected, "{runs} runs at {at:?}: ⌈R ÷ 4,096⌉ frames");
+            assert_eq!(*asked.borrow(), expected, "{ispans} ispans at {at:?}: ⌈R ÷ 4,096⌉ frames");
             assert_eq!((board.reads().image, board.reads().op_at), (pages, if at.is_some() { pages } else { 0 }), "each page a read, counted");
         }
     }
     // A window inside the home, past the budget too.
     let (board, asked) = paging(9_000, 0);
-    assert_eq!(runs_of(&board.image(&doc, 501, 8_500, None).expect("answered")).map(|runs| runs.len()), Some(8_500));
+    assert_eq!(ispans_of(&board.image(&doc, 501, 8_500, None).expect("answered")).map(|ispans| ispans.len()), Some(8_500));
     assert_eq!(*asked.borrow(), [(None, 501, false), (None, 4_597, true), (None, 8_693, true)]);
 }
 
@@ -505,7 +505,7 @@ fn an_image_past_one_answer_is_read_whole_a_page_a_frame() {
 fn a_moved_image_is_begun_again_and_past_the_bound_read_at_one_position() {
     let doc = a("1.0.2.0.1");
     let (board, asked) = paging(5_000, 1);
-    assert_eq!(runs_of(&board.image(&doc, 1, 5_000, None).expect("answered")).map(|runs| runs.len()), Some(5_000));
+    assert_eq!(ispans_of(&board.image(&doc, 1, 5_000, None).expect("answered")).map(|ispans| ispans.len()), Some(5_000));
     assert_eq!(*asked.borrow(), [(None, 1, false), (None, 4_097, true), (None, 1, false), (None, 4_097, true)], "begun again from its first page");
     let (board, asked) = paging(5_000, PAGE_RESTARTS + 1);
     let answer = board.image(&doc, 1, 5_000, None).expect("answered");
@@ -515,10 +515,10 @@ fn a_moved_image_is_begun_again_and_past_the_bound_read_at_one_position() {
     // at none.
     let stood = 100 + u64::from(PAGE_RESTARTS);
     assert_eq!(asked.borrow()[at_head as usize..], [(Some(stood), 1, false), (Some(stood), 4_097, true)], "then every page as of the last first page's position");
-    assert_eq!((runs_of(&answer).map(|runs| runs.len()), answer["as_of"].as_u64()), (Some(5_000), Some(stood)), "that state, whole");
+    assert_eq!((ispans_of(&answer).map(|ispans| ispans.len()), answer["as_of"].as_u64()), (Some(5_000), Some(stood)), "that state, whole");
     // A read as of a position, of a home that moves at every reading at
     // the head: its state does not move, and it is answered whole.
     let (board, _) = paging(5_000, u32::MAX);
     let answer = board.image(&doc, 1, 5_000, Some(7)).expect("answered");
-    assert_eq!(runs_of(&answer).map(|runs| runs.len()), Some(5_000), "a read at a position meets no such refusal");
+    assert_eq!(ispans_of(&answer).map(|ispans| ispans.len()), Some(5_000), "a read at a position meets no such refusal");
 }

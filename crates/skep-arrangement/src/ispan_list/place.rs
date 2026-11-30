@@ -1,38 +1,38 @@
-//! The place: a run held as its origin's handle and two machine words (§1).
+//! The place: an ispan held as its origin's handle and two machine words (§1).
 //!
-//! Every run of one document's one subspace opens under the same leading
+//! Every ispan of one document's one subspace opens under the same leading
 //! components — its *origin*, `doc·0·subspace`, a full element position
 //! less its ordinal — and differs from its neighbours only in its first
 //! ordinal and its width. A [`Place`] holds exactly that difference: the
 //! handle its origin has in the slice's one table of origins
 //! (`origins`), the first ordinal and the width, the two numbers in
 //! machine words. It is plain data, twenty-four bytes, and a leaf of the
-//! tree holds its runs so (`tree`).
+//! tree holds its ispans so (`tree`).
 //!
-//! **The fit rule**, one test ([`Place::fitting`]): a run fits a place when
+//! **The fit rule**, one test ([`Place::fitting`]): an ispan fits a place when
 //! its first ordinal is at least 1, its width is at least 1, and its
 //! ordinal plus its width does not pass a machine word. Every offset inside
-//! the run and its reach are then a word's arithmetic, with no overflow to
-//! test for. A run whose reach is exactly `2^64` does not fit.
+//! the ispan and its reach are then a word's arithmetic, with no overflow to
+//! test for. An ispan whose reach is exactly `2^64` does not fit.
 //!
-//! **A number has no upper bound** (M1's T0(a)), so a run that does not
+//! **A number has no upper bound** (M1's T0(a)), so an ispan that does not
 //! fit is no error and is never refused, cut or dropped: it is held *whole*,
-//! as a [`Run`], where it stands ([`Held`]). Only a place's ordinal and
+//! as an [`Ispan`], where it stands ([`Held`]). Only a place's ordinal and
 //! width are narrowed. The sums a node carries, the V-ordinals a record and
 //! a read name, and an origin's own components keep their unbounded form.
 //!
-//! **The form follows the content.** A run that fits, and whose origin the
-//! table holds, is a place; any other run is whole — wherever it stands and
-//! however the list came to hold it ([`Held::of`], the one judgment). So a
-//! run cut out of a wide one is a place again where its part fits, and two
-//! runs that join past a word are one whole run, never two that touch.
+//! **The form follows the content.** An ispan that fits, and whose origin the
+//! table holds, is a place; any other ispan is whole — wherever it stands and
+//! however the list came to hold it ([`Held::of`], the one judgment). So an
+//! ispan cut out of a wide one is a place again where its part fits, and two
+//! ispans that join past a word are one whole ispan, never two that touch.
 //!
 //! **I-adjacency** is asked here of every pair of forms and answers what the
-//! run-list's whole-run test answers of the runs they stand for
+//! ispan-list's whole-ispan test answers of the ispans they stand for
 //! ([`Lent::joins`]): two places join exactly where they name one handle and
 //! the left one's reach is the right one's ordinal — one origin, one handle
 //! (`origins`), so the handle test is M16a's same-origin clause — and a pair
-//! with a whole run in it is compared on the origins' components and the
+//! with a whole ispan in it is compared on the origins' components and the
 //! ordinals as numbers, which is the same test spelled without the words.
 
 use std::borrow::Cow;
@@ -42,20 +42,20 @@ use skep_address::{ordinal, validate, Address, Nat, Tumbler};
 
 use super::origins::Origins;
 use super::table::Refused;
-use crate::run::Run;
+use crate::ispan::Ispan;
 
 /// The handle of an origin: its place in the table of origins, from 0.
 ///
 /// A count of things held in memory, as a tumbler's component index and a
-/// node's run count are, so a machine word holds it: the table grows by a
+/// node's ispan count are, so a machine word holds it: the table grows by a
 /// checked add and cannot hold as many origins as the word counts.
 pub(crate) type Handle = u64;
 
-/// A run held compactly: its origin's handle, first ordinal and width.
+/// An ispan held compactly: its origin's handle, first ordinal and width.
 ///
 /// **Standing invariants**, which every constructor here establishes and no
 /// field can be set past: `ord ≥ 1`, `width ≥ 1`, and `ord + width` does not
-/// pass a machine word. The run it stands for is `width` positions from
+/// pass a machine word. The ispan it stands for is `width` positions from
 /// `origin·ord` on, a full element position because the origin is one less
 /// its ordinal (`origins`).
 ///
@@ -76,7 +76,7 @@ pub(crate) struct Place {
 
 impl Place {
     /// Returns the place of `width` positions from ordinal `ord` of the
-    /// origin `origin` names, where the run fits one: the fit rule.
+    /// origin `origin` names, where the ispan fits one: the fit rule.
     ///
     /// `None` where `ord` or `width` is 0 or past a machine word, and where
     /// their sum passes one. A reach of exactly `2^64` does not fit.
@@ -126,7 +126,7 @@ impl Place {
 
     /// Returns this place widened over `right`, which it joins.
     ///
-    /// Always a place: the widened run's reach is `right`'s own, which is
+    /// Always a place: the widened ispan's reach is `right`'s own, which is
     /// within a word, so two places never join past one.
     ///
     /// **Precondition.** [`joins`](Place::joins) of `right`.
@@ -154,7 +154,7 @@ impl Place {
 /// past [`admitted`](Words::admitted), which holds them to the origins they
 /// were written beside and to a place's standing invariants, so no decoded
 /// body can present a place a fold could not have made: a handle with no
-/// origin, an ordinal of 0 — which no run starts at — or a width of 0.
+/// origin, an ordinal of 0 — which no ispan starts at — or a width of 0.
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename = "Place")]
 pub(crate) struct Words {
@@ -197,48 +197,48 @@ fn address_at(origin: &[Nat], ord: Nat) -> Address {
     validate(tumbler).expect("an origin and an ordinal of 1 or more are a full element position")
 }
 
-/// One run as a list holds it: a place where it fits, whole where not.
+/// One ispan as a list holds it: a place where it fits, whole where not.
 ///
 /// It is what a fold hands a list to place and what the tree's builder
 /// holds while a leaf fills. The form is never a caller's choice:
-/// [`Held::of`] and the table's own placing judge every run by the one
-/// rule, so a run that fits and whose origin the table holds is a place
+/// [`Held::of`] and the table's own placing judge every ispan by the one
+/// rule, so an ispan that fits and whose origin the table holds is a place
 /// here, always.
 #[derive(Clone, Debug)]
 pub(crate) enum Held {
-    /// A run that fits, as its place.
+    /// An ispan that fits, as its place.
     Place(Place),
-    /// A run that does not fit two words, or whose origin the table does
+    /// An ispan that does not fit two words, or whose origin the table does
     /// not hold, as it is.
-    Whole(Run),
+    Whole(Ispan),
 }
 
 impl Held {
-    /// Returns `run` as a list of `origins`' state holds it.
+    /// Returns `ispan` as a list of `origins`' state holds it.
     ///
-    /// The one judgment of a run's form outside the placing fold: its
+    /// The one judgment of an ispan's form outside the placing fold: its
     /// origin is looked up and never added, and it is a place where the
-    /// table holds the origin and the run fits. Every run a list of a
+    /// table holds the origin and the ispan fits. Every ispan a list of a
     /// state holds names an origin of that state's table — the fold mints
-    /// each at its first placement, a run that does not fit included, and
+    /// each at its first placement, an ispan that does not fit included, and
     /// the decode door refuses a body that breaks it — so the lookup
-    /// misses only for a run no list of the state holds.
-    pub(crate) fn of(run: Run, origins: &Origins) -> Held {
-        match origins.handle_of(run.i_start.leading()).and_then(|origin| Place::fitting(origin, ordinal(run.i_start.tumbler()), &run.width)) {
+    /// misses only for an ispan no list of the state holds.
+    pub(crate) fn of(ispan: Ispan, origins: &Origins) -> Held {
+        match origins.handle_of(ispan.i_start.leading()).and_then(|origin| Place::fitting(origin, ordinal(ispan.i_start.tumbler()), &ispan.width)) {
             Some(place) => Held::Place(place),
-            None => Held::Whole(run),
+            None => Held::Whole(ispan),
         }
     }
 
-    /// Returns the run lent, in the form it is held.
+    /// Returns the ispan lent, in the form it is held.
     pub(crate) fn lent(&self) -> Lent<'_> {
         match self {
             Held::Place(place) => Lent::Place(*place),
-            Held::Whole(run) => Lent::Whole(run),
+            Held::Whole(ispan) => Lent::Whole(ispan),
         }
     }
 
-    /// Returns the run's place, where it is held as one.
+    /// Returns the ispan's place, where it is held as one.
     pub(crate) fn place(&self) -> Option<Place> {
         match self {
             Held::Place(place) => Some(*place),
@@ -247,22 +247,22 @@ impl Held {
     }
 }
 
-/// One run of a list, lent in the form it is held: a place by value, a
-/// whole run by reference.
+/// One ispan of a list, lent in the form it is held: a place by value, a
+/// whole ispan by reference.
 ///
 /// It is what a walk of the tree hands back. Everything asked of it that
-/// needs the run's origin takes the table of the state the list is held
+/// needs the ispan's origin takes the table of the state the list is held
 /// by, since a place names its origin by handle.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Lent<'l> {
-    /// A run held as its place.
+    /// An ispan held as its place.
     Place(Place),
-    /// A run held whole.
-    Whole(&'l Run),
+    /// An ispan held whole.
+    Whole(&'l Ispan),
 }
 
 impl<'l> Lent<'l> {
-    /// Returns the run's width, ≥ 1.
+    /// Returns the ispan's width, ≥ 1.
     ///
     /// Owned: a place holds a word and no number to lend. A number of one
     /// word holds its digit inside itself, so nothing is allocated for a
@@ -270,39 +270,39 @@ impl<'l> Lent<'l> {
     pub(crate) fn width(&self) -> Nat {
         match self {
             Lent::Place(place) => Nat::from(place.width),
-            Lent::Whole(run) => run.width.clone(),
+            Lent::Whole(ispan) => ispan.width.clone(),
         }
     }
 
-    /// Returns whether the run is wider than `offset`: whether the offset
+    /// Returns whether the ispan is wider than `offset`: whether the offset
     /// names one of its positions.
     pub(crate) fn holds_offset(&self, offset: &Nat) -> bool {
         match self {
             Lent::Place(place) => u64::try_from(offset).is_ok_and(|offset| offset < place.width),
-            Lent::Whole(run) => *offset < run.width,
+            Lent::Whole(ispan) => *offset < ispan.width,
         }
     }
 
-    /// Returns `at` moved on by the run's width.
+    /// Returns `at` moved on by the ispan's width.
     pub(crate) fn past(&self, at: &Nat) -> Nat {
         match self {
             Lent::Place(place) => at + place.width,
-            Lent::Whole(run) => at + &run.width,
+            Lent::Whole(ispan) => at + &ispan.width,
         }
     }
 
-    /// Returns the run's first ordinal: its start's last component.
+    /// Returns the ispan's first ordinal: its start's last component.
     pub(crate) fn ord(&self) -> Cow<'l, Nat> {
         match self {
             Lent::Place(place) => Cow::Owned(Nat::from(place.ord)),
-            Lent::Whole(run) => Cow::Borrowed(ordinal(run.i_start.tumbler())),
+            Lent::Whole(ispan) => Cow::Borrowed(ordinal(ispan.i_start.tumbler())),
         }
     }
 
-    /// Returns the run's origin, lent: its start's leading components.
+    /// Returns the ispan's origin, lent: its start's leading components.
     ///
-    /// From `origins` for a place, and from the run's own start for a
-    /// whole run.
+    /// From `origins` for a place, and from the ispan's own start for a
+    /// whole ispan.
     ///
     /// # Panics
     ///
@@ -314,50 +314,50 @@ impl<'l> Lent<'l> {
     {
         match self {
             Lent::Place(place) => origins.origin(place.origin),
-            Lent::Whole(run) => run.i_start.leading(),
+            Lent::Whole(ispan) => ispan.i_start.leading(),
         }
     }
 
-    /// Returns the address at offset `k` of the run.
+    /// Returns the address at offset `k` of the ispan.
     ///
-    /// **Precondition.** `k ≤ width`, as [`Run::addr_at`] requires.
+    /// **Precondition.** `k ≤ width`, as [`Ispan::addr_at`] requires.
     ///
     /// # Panics
     ///
     /// As [`origin`](Lent::origin) panics; and in a debug build where `k`
-    /// is past the run's reach, at the whole run's own check.
+    /// is past the ispan's reach, at the whole ispan's own check.
     pub(crate) fn addr_at(&self, k: &Nat, origins: &Origins) -> Address {
         match self {
             Lent::Place(place) => address_at(origins.origin(place.origin), k + place.ord),
-            Lent::Whole(run) => run.addr_at(k),
+            Lent::Whole(ispan) => ispan.addr_at(k),
         }
     }
 
-    /// Returns the run as an owned [`Run`]: a whole run cloned, a place's
+    /// Returns the ispan as an owned [`Ispan`]: a whole ispan cloned, a place's
     /// start built from its origin and its ordinal.
     ///
-    /// A propagating mint, as [`Run::admits_start`] lists them: a place's
+    /// A propagating mint, as [`Ispan::admits_start`] lists them: a place's
     /// origin is a full element position less its ordinal and its ordinal
     /// and width are 1 or more.
     ///
     /// # Panics
     ///
     /// As [`origin`](Lent::origin) panics.
-    pub(crate) fn to_run(self, origins: &Origins) -> Run {
+    pub(crate) fn to_ispan(self, origins: &Origins) -> Ispan {
         match self {
-            Lent::Place(place) => Run { i_start: address_at(origins.origin(place.origin), Nat::from(place.ord)), width: Nat::from(place.width) },
-            Lent::Whole(run) => run.clone(),
+            Lent::Place(place) => Ispan { i_start: address_at(origins.origin(place.origin), Nat::from(place.ord)), width: Nat::from(place.width) },
+            Lent::Whole(ispan) => ispan.clone(),
         }
     }
 
-    /// Returns whether `right` is I-adjacent to this run (ASN-0058): it
-    /// opens exactly where this run reaches.
+    /// Returns whether `right` is I-adjacent to this ispan (ASN-0058): it
+    /// opens exactly where this ispan reaches.
     ///
-    /// The run-list's residual merge test (`i_adjacent`, which states why
+    /// The ispan-list's residual merge test (`i_adjacent`, which states why
     /// I-adjacency is all of it and why it implies one origin, M16a),
-    /// answered for every pair of forms as it answers of the two runs: two
+    /// answered for every pair of forms as it answers of the two ispans: two
     /// places on their words ([`Place::joins`]); a pair holding a whole
-    /// run on the two origins' components and on the reach and the
+    /// ispan on the two origins' components and on the reach and the
     /// ordinal as numbers. Nothing is built for either.
     ///
     /// # Panics
@@ -371,15 +371,15 @@ impl<'l> Lent<'l> {
         }
     }
 
-    /// Returns the part of the run that holds its offsets `[from, to)`,
+    /// Returns the part of the ispan that holds its offsets `[from, to)`,
     /// in the form its content takes.
     ///
-    /// A place's part is a place. A whole run's part is judged again
-    /// ([`Held::of`]): cut out of a run too wide for two words, a part
+    /// A place's part is a place. A whole ispan's part is judged again
+    /// ([`Held::of`]): cut out of an ispan too wide for two words, a part
     /// that fits is a place.
     ///
     /// **Precondition.** `from < to ≤ width`: the part holds a position,
-    /// and none past the run.
+    /// and none past the ispan.
     pub(crate) fn part(&self, from: &Nat, to: &Nat, origins: &Origins) -> Held {
         match self {
             Lent::Place(place) => match (u64::try_from(from), u64::try_from(to)) {
@@ -387,18 +387,18 @@ impl<'l> Lent<'l> {
                 // Outside the precondition: the place whole, as a clamp.
                 _ => Held::Place(*place),
             },
-            Lent::Whole(run) => Held::of(super::part_of(run, from, to), origins),
+            Lent::Whole(ispan) => Held::of(super::part_of(ispan, from, to), origins),
         }
     }
 }
 
 /// Returns `left` widened over `right`, which it joins, in the form the
-/// joined run's content takes.
+/// joined ispan's content takes.
 ///
 /// Two places join into a place ([`Place::widened`]). A pair holding a
-/// whole run joins into the run they make together, judged again: where
-/// the two pass a machine word between them the answer is one whole run —
-/// never two runs that touch, and never a panic — and where a whole run
+/// whole ispan joins into the ispan they make together, judged again: where
+/// the two pass a machine word between them the answer is one whole ispan —
+/// never two ispans that touch, and never a panic — and where a whole ispan
 /// that fits joins a place the answer is a place.
 ///
 /// **Precondition.** [`Lent::joins`] of the pair.
@@ -411,7 +411,7 @@ pub(crate) fn joined(left: &Lent<'_>, right: &Lent<'_>, origins: &Origins) -> He
         return Held::Place(left.widened(right));
     }
     let width = left.width() + right.width();
-    // A place on either side names the joined run's handle already.
+    // A place on either side names the joined ispan's handle already.
     let handle = match (left, right) {
         (Lent::Place(place), _) | (_, Lent::Place(place)) => Some(place.origin),
         _ => None,
@@ -419,7 +419,7 @@ pub(crate) fn joined(left: &Lent<'_>, right: &Lent<'_>, origins: &Origins) -> He
     if let Some(place) = handle.and_then(|origin| Place::fitting(origin, &left.ord(), &width)) {
         return Held::Place(place);
     }
-    let joined = Run { i_start: left.addr_at(&Nat::default(), origins), width };
+    let joined = Ispan { i_start: left.addr_at(&Nat::default(), origins), width };
     match handle {
         // It names a handle and does not fit: whole.
         Some(_) => Held::Whole(joined),
@@ -436,11 +436,11 @@ mod tests {
     }
 
     #[test]
-    fn a_run_fits_a_place_exactly_where_its_reach_is_within_a_word() {
+    fn an_ispan_fits_a_place_exactly_where_its_reach_is_within_a_word() {
         // The fit rule at its edge: an ordinal and a width of 1 or more
         // whose sum is at most the last word. A reach of exactly 2^64 is
         // held long, as is anything past it, and a zero of either number
-        // is no run at all.
+        // is no ispan at all.
         let last = u64::MAX;
         let fits = |ord: &Nat, width: &Nat| Place::fitting(7, ord, width);
         assert_eq!(fits(&word(1), &word(1)), Place::admitted(7, 1, 1));

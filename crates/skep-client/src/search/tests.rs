@@ -100,7 +100,7 @@ struct World {
     changes_asked: usize,
     /// `principal_prefix` answers, by principal.
     principals: BTreeMap<u64, String>,
-    /// `retrieve_v` answers each part of a document as ONE withheld run of
+    /// `retrieve_v` answers each part of a document as ONE withheld ispan of
     /// the width asked, its origin this text.
     withheld_by: BTreeMap<String, String>,
     /// The session died: every request presenting a token answers closed.
@@ -1799,7 +1799,7 @@ fn a_document_whose_extent_passes_the_ceiling_is_refused_unread() {
 }
 
 /// wire.md §Content values: a delivery is the span it asked, one item per
-/// position and one per withheld run — a part that delivers more is no
+/// position and one per withheld ispan — a part that delivers more is no
 /// delivery, refused and recorded, its text never held as the document's.
 #[test]
 fn a_delivery_past_the_width_asked_is_refused() {
@@ -1835,13 +1835,13 @@ fn a_part_short_of_the_width_asked_is_indexed_as_delivered() {
 }
 
 /// The unit's resident charge counts an item as the index holds it — here a
-/// withheld run, the slot and its origin a component at a time — and passes
+/// withheld ispan, the slot and its origin a component at a time — and passes
 /// the ceiling long before the extent would: the document is refused as
 /// past the ceiling, its parts read no further than the charge allowed.
 #[test]
 fn a_unit_whose_items_pass_the_ceiling_is_refused_as_its_charge_grows() {
     let mut w = World::claimed();
-    // Every part a withheld run of the width asked, its origin 60,000
+    // Every part a withheld ispan of the width asked, its origin 60,000
     // components: each item charges ~1.9 MB, so the unit passes the ceiling
     // within fifty parts of the extent's sixty-four.
     let origin = format!("1{}", ".1".repeat(59_999));

@@ -164,22 +164,22 @@ fn compare_refuses_an_operand_past_its_budget() {
 #[test]
 fn compare_refuses_an_operand_whose_blocks_outnumber_the_budget_though_its_spans_do_not() {
     // The budget's own card: beyond M10's per-array wire cap it refuses "the
-    // multi-run expansion, where one span over a fragmented document resolves
+    // multi-ispan expansion, where one span over a fragmented document resolves
     // to many blocks from a single span on the wire", and the BLOCK count is
-    // what refuses it. doc2 resolves to THREE runs, so the two operands below are
+    // what refuses it. doc2 resolves to THREE ispans, so the two operands below are
     // `MAX/3` and `MAX/3 + 1` SPANS — both under the budget's own span count
     // and under any wire cap — and `MAX - (MAX mod 3)` and three more BLOCKS,
     // which is the only unit that explains one being answered and the other
     // refused. (The span count's own boundary is pinned by
     // `compare_refuses_an_operand_whose_spans_outnumber_the_budget_though_they_resolve_to_nothing`.)
     let k = mem_kernel();
-    three_runs(&k); // doc2 = [doc2_ca1][ca1, ca2][ca1] — three runs
+    three_ispans(&k); // doc2 = [doc2_ca1][ca1, ca2][ca1] — three ispans
     let s = k.snapshot();
     let q = Query::new(&s);
     let one = vec![region_spec(doc1(), vec![vspan(1, 1, 1)])];
     let side = |count: usize| vec![region_spec(doc2(), vec![vspan(1, 1, 4); count])];
     let under = MAX_COMPARE_OPERAND_BLOCKS / 3;
-    // Two of doc2's three runs hold ca1 (the third is its own content, on a
+    // Two of doc2's three ispans hold ca1 (the third is its own content, on a
     // chain doc1 never touches), so the admitted operand reports the full
     // cross-product and is not merely "not refused".
     assert_eq!(ok_of(q.compare(&side(under), &one)).len(), 2 * under);
@@ -233,7 +233,7 @@ fn compare_refuses_an_operand_whose_spans_outnumber_the_budget_though_they_resol
     let s = k.snapshot();
     let q = Query::new(&s);
     let past_end = || vspan(1, 1000, 1);
-    // The premise: a past-end span resolves to NO run, so the block count
+    // The premise: a past-end span resolves to NO ispan, so the block count
     // never moves and only the span count can explain a refusal below.
     assert!(
         s.world().m5().resolve(&doc1(), &past_end()).is_empty(),
@@ -308,19 +308,19 @@ fn compare_refuses_an_operand_whose_spans_outnumber_the_budget_though_they_resol
 #[test]
 fn compare_answers_an_operand_of_spans_past_the_end_of_a_fragmented_document() {
     // What reaching a span costs is no budget's: M5 reaches a span by a
-    // descent of the run list, so a span opening past the end of a fragmented
-    // document reads no run and yields no block — one span on the span
-    // count, nothing on the block count. Over doc2's 8192 runs one span more
+    // descent of the ispan list, so a span opening past the end of a fragmented
+    // document reads no ispan and yields no block — one span on the span
+    // count, nothing on the block count. Over doc2's 8192 ispans one span more
     // than `MAX_COMPARE_OPERAND_BLOCKS² / 8192` such spans, a product past
     // the budget's square, is inside the operand budget's span count and is
     // answered, in either operand.
     let k = mem_kernel();
-    fragmented_doc2(&k); // doc2 = 8192 one-position runs, every one ca1
+    fragmented_doc2(&k); // doc2 = 8192 one-position ispans, every one ca1
     let s = k.snapshot();
     let q = Query::new(&s);
-    let run_count = s.world().m5().content_run_count(&doc2());
-    assert_eq!(run_count, 8192, "the premise: doc2 is 8192 runs");
-    let many = MAX_COMPARE_OPERAND_BLOCKS * MAX_COMPARE_OPERAND_BLOCKS / run_count + 1;
+    let ispan_count = s.world().m5().content_ispan_count(&doc2());
+    assert_eq!(ispan_count, 8192, "the premise: doc2 is 8192 ispans");
+    let many = MAX_COMPARE_OPERAND_BLOCKS * MAX_COMPARE_OPERAND_BLOCKS / ispan_count + 1;
     let one = || vec![region_spec(doc1(), vec![vspan(1, 1, 1)])];
     let over = vec![region_spec(doc2(), vec![vspan(1, 8193, 1); many])];
     assert!(ok_of(q.compare(&over, &one())).is_empty());

@@ -1,14 +1,14 @@
 //! The public values' standard traits, which a foreign crate cannot add:
-//! `Hash` agreeing with `Eq`, the V-span reading, the lent run walk, the
+//! `Hash` agreeing with `Eq`, the V-span reading, the lent ispan walk, the
 //! `Copy` handle, and the `Send + Sync` the request values and every refusal
 //! carry.
 
 use skep_address::{Address, Span};
 use skep_arrangement::{
     as_ordinal_vspan, is_ordinal_vspan, seat_link, Base, Caller, CopyError, DeleteError, Deposit,
-    HasM5, InsertError, PublishError, RearrangeError, Run, RunError, RunView, Runs, SeatError,
-    SegmentRun,
-    Shot, ShotRun, ShotTerms, VPos, VSpec, VersionError, Vstream,
+    HasM5, InsertError, PublishError, RearrangeError, Ispan, IspanError, IspanView, Ispans, SeatError,
+    SegmentIspan,
+    Shot, ShotIspan, ShotTerms, VPos, VSpec, VersionError, Vstream,
 };
 
 use crate::common::*;
@@ -24,10 +24,10 @@ fn the_public_values_key_a_hash_set_by_the_equality_they_compare_on() {
         let set: std::collections::HashSet<T> = [one.clone(), another, one].into_iter().collect();
         assert_eq!(set.len(), 2, "{set:?}");
     }
-    let run = |start: &Address, width: u32| Run::new(start.clone(), n(width)).expect("a run");
-    // Two runs sharing a start are two runs: a run is its start AND width.
-    one_and_another(run(&ca(1), 2), run(&ca(1), 3));
-    one_and_another(RunError::ZeroWidth, RunError::NotAnElementPosition);
+    let ispan = |start: &Address, width: u32| Ispan::new(start.clone(), n(width)).expect("an ispan");
+    // Two ispans sharing a start are two ispans: an ispan is its start AND width.
+    one_and_another(ispan(&ca(1), 2), ispan(&ca(1), 3));
+    one_and_another(IspanError::ZeroWidth, IspanError::NotAnElementPosition);
     one_and_another(vp(1, 2), vp(2, 1));
     one_and_another(
         VSpec { source: doc1(), span: vspan(1, 1, 2) },
@@ -37,11 +37,11 @@ fn the_public_values_key_a_hash_set_by_the_equality_they_compare_on() {
     one_and_another(declared(), Deposit::Undeclared);
     // A declaration is the type it names: two classes are two declarations.
     one_and_another(Deposit::Declared(enroll_ty()), Deposit::Declared(retire_ty()));
-    one_and_another(shot_run(&pdoc(), &pca(1), 1), shot_run(&pdoc(), &pca(1), 2));
+    one_and_another(shot_ispan(&pdoc(), &pca(1), 1), shot_ispan(&pdoc(), &pca(1), 2));
     one_and_another(base(&pdoc(), 1), base(&pdoc(), 2));
     one_and_another(
-        Shot { base: None, draft: None, also: vec![], keep_base: false, runs: vec![], stretches: Vec::new() },
-        Shot { base: Some(base(&pdoc(), 0)), draft: None, also: vec![], keep_base: false, runs: vec![], stretches: Vec::new() },
+        Shot { base: None, draft: None, also: vec![], keep_base: false, ispans: vec![], stretches: Vec::new() },
+        Shot { base: Some(base(&pdoc(), 0)), draft: None, also: vec![], keep_base: false, ispans: vec![], stretches: Vec::new() },
     );
     // The birth bit is part of the terms: a base extent of zero and no base
     // at all are two terms, and they key two entries.
@@ -74,11 +74,11 @@ fn the_public_values_key_a_hash_set_by_the_equality_they_compare_on() {
             chain_depth: 0,
         },
     );
-    // A segment run is its class AND its run: one run in two classes keys
+    // A segment ispan is its class AND its ispan: one ispan in two classes keys
     // two entries.
     one_and_another(
-        SegmentRun::Value(run(&ca(1), 1)),
-        SegmentRun::Window(run(&ca(1), 1)),
+        SegmentIspan::Value(ispan(&ca(1), 1)),
+        SegmentIspan::Window(ispan(&ca(1), 1)),
     );
 }
 
@@ -100,8 +100,8 @@ fn the_v_span_reading_hands_a_foreign_caller_the_parts_it_would_otherwise_index(
 }
 
 #[test]
-fn the_run_reads_lend_a_walk_that_knows_its_length_and_both_ends() {
-    // `content_runs`/`link_runs` lend the stored runs as `Runs`, a view of
+fn the_ispan_reads_lend_a_walk_that_knows_its_length_and_both_ends() {
+    // `content_ispans`/`link_ispans` lend the stored ispans as `Ispans`, a view of
     // each, whose
     // backing is hidden and to which a foreign crate can add no trait — so
     // what the loan promises is witnessed from one: a nameable type, the
@@ -111,7 +111,7 @@ fn the_run_reads_lend_a_walk_that_knows_its_length_and_both_ends() {
     // saying so.
     fn lends<'a, I>(walk: I) -> usize
     where
-        I: ExactSizeIterator<Item = RunView<'a>>
+        I: ExactSizeIterator<Item = IspanView<'a>>
             + DoubleEndedIterator
             + std::iter::FusedIterator
             + std::fmt::Debug
@@ -125,25 +125,25 @@ fn the_run_reads_lend_a_walk_that_knows_its_length_and_both_ends() {
     seat_link(&k, &doc1(), &a(&[1, 0, 1, 0, 1, 0, 2, 1])).expect("seat commits");
     let s = k.snapshot();
     let m5 = s.world().m5();
-    let content: Runs<'_> = m5.content_runs(&doc1());
-    assert_eq!(format!("{content:?}"), "Runs { .. }", "the cursor, not the runs");
-    assert_eq!(lends(content), m5.content_run_count(&doc1()));
-    assert_eq!(lends(m5.link_runs(&doc1())), m5.link_run_count(&doc1()));
+    let content: Ispans<'_> = m5.content_ispans(&doc1());
+    assert_eq!(format!("{content:?}"), "Ispans { .. }", "the cursor, not the ispans");
+    assert_eq!(lends(content), m5.content_ispan_count(&doc1()));
+    assert_eq!(lends(m5.link_ispans(&doc1())), m5.link_ispan_count(&doc1()));
 }
 
 #[test]
-fn a_view_of_a_run_copies_compares_and_keys_a_set_as_the_run_it_stands_for() {
-    // A walk lends each run as a view, which a foreign crate cannot add a
+fn a_view_of_an_ispan_copies_compares_and_keys_a_set_as_the_ispan_it_stands_for() {
+    // A walk lends each ispan as a view, which a foreign crate cannot add a
     // trait to: what it promises is witnessed from one. It copies, compares
-    // and hashes as the run it stands for — against another view, against
-    // an owned run and against a borrowed one — is made of a borrowed run,
-    // prints as the run, and crosses threads as what it borrows does.
+    // and hashes as the ispan it stands for — against another view, against
+    // an owned ispan and against a borrowed one — is made of a borrowed ispan,
+    // prints as the ispan, and crosses threads as what it borrows does.
     fn promised<'a, V>()
     where
-        V: Copy + Eq + std::hash::Hash + std::fmt::Debug + Send + Sync + PartialEq<Run> + PartialEq<&'a Run> + From<&'a Run>,
+        V: Copy + Eq + std::hash::Hash + std::fmt::Debug + Send + Sync + PartialEq<Ispan> + PartialEq<&'a Ispan> + From<&'a Ispan>,
     {
     }
-    promised::<RunView<'_>>();
+    promised::<IspanView<'_>>();
     let k = mem_kernel();
     insert_abc(&k);
     let vs = Vstream::new(&k);
@@ -151,18 +151,18 @@ fn a_view_of_a_run_copies_compares_and_keys_a_set_as_the_run_it_stands_for() {
     vs.copy(P1, &doc2(), vp(1, 1), &specs, now(&k)).expect("the copy commits");
     let s = k.snapshot();
     let m5 = s.world().m5();
-    let owned: Vec<Run> = m5.content_runs(&doc2()).map(|view| view.to_run()).collect();
-    assert_eq!(owned.len(), 3, "the premise: several runs, two of them I-adjacent and merged");
-    let keyed: std::collections::HashSet<RunView<'_>> = m5.content_runs(&doc2()).chain(owned.iter().map(RunView::from)).collect();
-    assert_eq!(keyed.len(), owned.len(), "a view a walk lends and a view of the owned run are one key");
-    for (view, run) in m5.content_runs(&doc2()).zip(&owned) {
+    let owned: Vec<Ispan> = m5.content_ispans(&doc2()).map(|view| view.to_ispan()).collect();
+    assert_eq!(owned.len(), 3, "the premise: several ispans, two of them I-adjacent and merged");
+    let keyed: std::collections::HashSet<IspanView<'_>> = m5.content_ispans(&doc2()).chain(owned.iter().map(IspanView::from)).collect();
+    assert_eq!(keyed.len(), owned.len(), "a view a walk lends and a view of the owned ispan are one key");
+    for (view, ispan) in m5.content_ispans(&doc2()).zip(&owned) {
         let copy = view;
-        assert!(view == copy && view == *run && view == run, "{run:?}");
-        assert_eq!(format!("{view:?}"), format!("{run:?}"));
-        assert_eq!((view.i_start(), view.width(), view.reach(), view.iextent()), (run.i_start().clone(), run.width().clone(), run.reach(), run.iextent()));
-        assert!(view.addrs().eq(run.addrs()), "{run:?}: its addresses");
+        assert!(view == copy && view == *ispan && view == ispan, "{ispan:?}");
+        assert_eq!(format!("{view:?}"), format!("{ispan:?}"));
+        assert_eq!((view.i_start(), view.width(), view.reach(), view.iextent()), (ispan.i_start().clone(), ispan.width().clone(), ispan.reach(), ispan.iextent()));
+        assert!(view.addrs().eq(ispan.addrs()), "{ispan:?}: its addresses");
     }
-    let (first, second) = (RunView::from(&owned[0]), RunView::from(&owned[1]));
+    let (first, second) = (IspanView::from(&owned[0]), IspanView::from(&owned[1]));
     assert!(first != second && !keyed.is_empty());
 }
 
@@ -190,7 +190,7 @@ fn the_request_values_and_every_refusal_cross_threads() {
     // M4's `ContentError`, so a change in either crate could revoke the
     // promise with no M5 signature moving. Witnessed from a foreign crate,
     // so the build that breaks it is this one. `M5State` and `M5Rec` — and
-    // `Run` and `ShotTerms` inside them — are witnessed already by every
+    // `Ispan` and `ShotTerms` inside them — are witnessed already by every
     // test world, `WorldState` asking `Send + Sync + 'static` of the slice
     // and its record.
     fn crosses<T: Send + Sync + 'static>() {}
@@ -199,11 +199,11 @@ fn the_request_values_and_every_refusal_cross_threads() {
     crosses::<VSpec>();
     crosses::<Caller>();
     crosses::<Deposit>();
-    crosses::<ShotRun>();
+    crosses::<ShotIspan>();
     crosses::<Base>();
     crosses::<Shot>();
-    crosses::<SegmentRun>();
-    crosses_as_refusal::<RunError>();
+    crosses::<SegmentIspan>();
+    crosses_as_refusal::<IspanError>();
     crosses_as_refusal::<InsertError>();
     crosses_as_refusal::<CopyError>();
     crosses_as_refusal::<DeleteError>();

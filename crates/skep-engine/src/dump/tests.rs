@@ -92,6 +92,63 @@ fn the_authoritative_section_renders_every_slice() {
     }
 }
 
+/// A dump renders each stored link as the link deposited. The link store
+/// holds a link's two ends in a form of its own — each span a place on an
+/// axis its coverage index holds — and writes each link as the whole link
+/// it stands for, so its slice renders as a map of the links' addresses to
+/// the whole links renders, node for node: a store that wrote a place's
+/// own parts, or grouped a span's bytes otherwise, renders another tree.
+#[test]
+fn the_links_slice_renders_each_link_as_the_whole_link_deposited() {
+    use std::collections::BTreeMap;
+
+    use skep_address::{content_subspace, elem_addr, subtree_of, ElemPos};
+    use skep_links::{enc, Endset, Link};
+
+    let (engine, world) = populated_world();
+    let home = world.links.homes().into_iter().next().expect("the fixture's link has a home");
+    let element = |ordinal: u32| {
+        elem_addr(ElemPos { doc: home.clone(), subspace: content_subspace(), ordinal: Nat::from(ordinal) })
+            .expect("a document's content element")
+    };
+    let positions = |from: u32, past: u32| {
+        Endset::from_spans([Span::from_endpoints(element(from).tumbler().clone(), element(past).tumbler()).expect("an extent")])
+    };
+    // A second link, its ends named by address: a document, an account and
+    // an element twice, each a unit span on an axis of another depth.
+    let account = skep_address::parent(&home).expect("a document has an account");
+    let named = vec![home.clone(), account.clone(), element(2), element(2)];
+    let (second, _) = engine
+        .linkstore(&World::visible_to(Caller::Principal(USER)))
+        .makelink(
+            Caller::Principal(USER),
+            &home,
+            SlotArg::Addrs(named.clone()),
+            SlotArg::Addrs(vec![]),
+            SlotArg::Addrs(vec![element(1)]),
+        )
+        .expect("makelink succeeds");
+    let world = engine.kernel().snapshot().world().clone();
+    let first = world.links.match_links(&[], View::Audit).into_iter().next().expect("the fixture's link");
+    assert_ne!(first, second);
+    let whole: BTreeMap<Tumbler, Link> = BTreeMap::from([
+        (first.tumbler().clone(), Link::triple(positions(1, 2), positions(2, 3), positions(1, 3))),
+        (second.tumbler().clone(), Link::triple(enc(&named), Endset::empty(), Endset::from_spans([subtree_of(element(1).tumbler())]))),
+    ]);
+    #[derive(serde::Serialize)]
+    struct Slice<'a> {
+        links: &'a BTreeMap<Tumbler, Link>,
+    }
+    assert_eq!(
+        render_of(&to_tree(&world.links)),
+        render_of(&to_tree(&Slice { links: &whole })),
+        "the links slice renders as the map of its whole links"
+    );
+    // And the world as an open makes it renders the same tree.
+    let reopened = world.clone().rebuild_derived().expect("a live world's slice is carried");
+    assert_eq!(render_of(&to_tree(&reopened.links)), render_of(&to_tree(&world.links)));
+}
+
 /// The field `name` of the struct or map node `tree`.
 fn field<'t>(tree: &'t SerdeTree, name: &str) -> &'t SerdeTree {
     let SerdeTree::Map(entries) = tree else {
@@ -103,19 +160,19 @@ fn field<'t>(tree: &'t SerdeTree, name: &str) -> &'t SerdeTree {
         .unwrap_or_else(|| panic!("no field `{name}`"))
 }
 
-/// A dump is a function of each list's run sequence, never of how the list
-/// is held. M5's checkpoint form writes its run-lists as one table of the
+/// A dump is a function of each list's ispan sequence, never of how the list
+/// is held. M5's checkpoint form writes its ispan-lists as one table of the
 /// nodes they are held as, and how a list's nodes are grouped follows the
 /// records it was folded from: a list grown an insert at a time and the
-/// same runs placed at once are equal lists in two shapes, and write two
-/// tables. The dump renders M5 by its run sequences, so the two worlds —
-/// equal as states — dump byte-equal, each list renders as its runs in
+/// same ispans placed at once are equal lists in two shapes, and write two
+/// tables. The dump renders M5 by its ispan sequences, so the two worlds —
+/// equal as states — dump byte-equal, each list renders as its ispans in
 /// V-order, and the rendered slice reads back, through the transcode's way
 /// back and M5's own doors, as the slice it was rendered from.
 #[test]
-fn a_dump_renders_each_run_list_as_its_runs_whatever_its_shape() {
+fn a_dump_renders_each_ispan_list_as_its_ispans_whatever_its_shape() {
     use serde::Deserialize;
-    use skep_arrangement::{M5State, Run};
+    use skep_arrangement::{M5State, Ispan};
 
     use crate::canon::TreeDe;
 
@@ -126,7 +183,7 @@ fn a_dump_renders_each_run_list_as_its_runs_whatever_its_shape() {
         .create_new_document(USER, &acct, Some(false))
         .expect("the delegated owner may create a document");
     // Forty values, each inserted before everything the draft holds: forty
-    // runs, none I-adjacent to the next, in a list grown a splice at a time.
+    // ispans, none I-adjacent to the next, in a list grown a splice at a time.
     for byte in 0..40u8 {
         engine
             .vstream()
@@ -141,12 +198,12 @@ fn a_dump_renders_each_run_list_as_its_runs_whatever_its_shape() {
             .expect("insert succeeds");
     }
     let grown = engine.kernel().snapshot().world().clone();
-    assert_eq!(grown.arrangement.content_run_count(&doc), 40, "the premise: forty runs");
+    assert_eq!(grown.arrangement.content_ispan_count(&doc), 40, "the premise: forty ispans");
 
-    // The same slice read back from its run-sequence rendering: every list
-    // built at once from its runs.
-    let rendered = to_tree(&grown.arrangement.as_run_sequences());
-    let read_back = M5State::from_run_sequences(TreeDe(&rendered)).expect("the rendered slice reads back through M5's doors");
+    // The same slice read back from its ispan-sequence rendering: every list
+    // built at once from its ispans.
+    let rendered = to_tree(&grown.arrangement.as_ispan_sequences());
+    let read_back = M5State::from_ispan_sequences(TreeDe(&rendered)).expect("the rendered slice reads back through M5's doors");
     assert_eq!(read_back, grown.arrangement, "the slice read back is the slice rendered");
     let at_once = World { arrangement: read_back, ..grown.clone() };
     assert_ne!(
@@ -163,9 +220,9 @@ fn a_dump_renders_each_run_list_as_its_runs_whatever_its_shape() {
         "…and so does the authoritative section alone"
     );
 
-    // The list renders as its runs in V-order: the draft's entry of the
-    // arrangements map, its content a sequence the length of its runs, each
-    // element a run through `Run`'s own door.
+    // The list renders as its ispans in V-order: the draft's entry of the
+    // arrangements map, its content a sequence the length of its ispans, each
+    // element an ispan through `Ispan`'s own door.
     let authoritative = authoritative_tree(&grown);
     let arrangements = field(field(&authoritative, "arrangement"), "arrangements");
     let SerdeTree::Map(entries) = arrangements else {
@@ -176,29 +233,29 @@ fn a_dump_renders_each_run_list_as_its_runs_whatever_its_shape() {
         .find(|(key, _)| Address::deserialize(TreeDe(key)).ok().as_ref() == Some(&doc))
         .expect("the draft's arrangement is rendered");
     let SerdeTree::Seq(content) = field(of_doc, "content") else {
-        panic!("a content list renders as a sequence of runs")
+        panic!("a content list renders as a sequence of ispans")
     };
-    let runs: Vec<Run> = content.iter().map(|run| Run::deserialize(TreeDe(run)).expect("each element is a run")).collect();
-    assert!(grown.arrangement.content_runs(&doc).eq(runs.iter()), "the rendered sequence is the list's runs in V-order");
+    let ispans: Vec<Ispan> = content.iter().map(|ispan| Ispan::deserialize(TreeDe(ispan)).expect("each element is an ispan")).collect();
+    assert!(grown.arrangement.content_ispans(&doc).eq(ispans.iter()), "the rendered sequence is the list's ispans in V-order");
     assert!(matches!(field(of_doc, "link"), SerdeTree::Seq(links) if links.is_empty()), "an empty list renders as the empty sequence");
 }
 
-/// A dump writes whole runs and whole spans, never the number the slice
-/// gives an origin. M5 holds a run as a place in its origins — the origin's
+/// A dump writes whole ispans and whole spans, never the number the slice
+/// gives an origin. M5 holds an ispan as a place in its origins — the origin's
 /// number, an ordinal and a width — and numbers the origins in the order
-/// its records first placed a run of each; its checkpoint form writes those
-/// numbers. The dump renders M5 by its run sequences, which carry none: a
+/// its records first placed an ispan of each; its checkpoint form writes those
+/// numbers. The dump renders M5 by its ispan sequences, which carry none: a
 /// slice read back from that rendering numbers its origins in the order the
 /// reading meets them, another order, and the two worlds — equal as states
-/// — dump byte-equal. The slice here holds runs of many documents' content,
-/// placed so the two orders differ, a run wider than a machine word, which
+/// — dump byte-equal. The slice here holds ispans of many documents' content,
+/// placed so the two orders differ, an ispan wider than a machine word, which
 /// the slice holds whole and records as a whole span, and a version's
 /// named list.
 #[test]
 fn a_dump_is_the_same_whatever_numbers_the_slice_gives_its_origins() {
     use serde::Deserialize;
     use skep_address::Tumbler;
-    use skep_arrangement::{M5Rec, M5State, Run};
+    use skep_arrangement::{M5Rec, M5State, Ispan};
     use skep_kernel::Seq;
 
     use crate::canon::TreeDe;
@@ -211,31 +268,31 @@ fn a_dump_is_the_same_whatever_numbers_the_slice_gives_its_origins() {
     // No foreign crate builds an `M5Rec`, so each record is decoded from
     // its bytes as the journal decodes one: a variant's index, then its
     // fields. A placement is variant 0 — its document, its ordinal, its
-    // runs — and a version's snapshot variant 4, its source and the new
+    // ispans — and a version's snapshot variant 4, its source and the new
     // document.
-    let placement = |runs: Vec<Run>| -> M5Rec {
-        bincode::deserialize(&bincode::serialize(&(0u32, &doc, skep_address::written::Natural(&Nat::from(1u32)), runs)).expect("the fields encode")).expect("a placement decodes")
+    let placement = |ispans: Vec<Ispan>| -> M5Rec {
+        bincode::deserialize(&bincode::serialize(&(0u32, &doc, skep_address::written::Natural(&Nat::from(1u32)), ispans)).expect("the fields encode")).expect("a placement decodes")
     };
     let version = address(&[1, 0, 9, 0, 77]);
     let snapshot: M5Rec = bincode::deserialize(&bincode::serialize(&(4u32, &doc, &version)).expect("the fields encode")).expect("a snapshot decodes");
-    let of = |document: u32, ordinal: u32, width: u32| Run::new(address(&[1, 0, 9, 0, document, 0, 1, ordinal]), Nat::from(width)).expect("a run");
-    let wide = Run::new(address(&[1, 0, 9, 0, 500, 0, 1, 3]), Nat::from(1u8) << 70usize).expect("a run");
+    let of = |document: u32, ordinal: u32, width: u32| Ispan::new(address(&[1, 0, 9, 0, document, 0, 1, ordinal]), Nat::from(width)).expect("an ispan");
+    let wide = Ispan::new(address(&[1, 0, 9, 0, 500, 0, 1, 3]), Nat::from(1u8) << 70usize).expect("an ispan");
     // Twelve placements, each before everything placed so far, of
     // documents 12 down to 1: the fold numbers document 12's origin first,
-    // and the draft's V-order — the order a reading of its runs meets them
-    // — starts at document 1's. Then the version, the wide run, and runs
+    // and the draft's V-order — the order a reading of its ispans meets them
+    // — starts at document 1's. Then the version, the wide ispan, and ispans
     // of two more documents.
     let mut records: Vec<M5Rec> = (1..=12u32).rev().map(|document| placement(vec![of(document, 1, 2), of(document, 9, 1)])).collect();
     records.push(snapshot);
     records.push(placement(vec![wide.clone()]));
     records.push(placement(vec![of(40, 1, 3), of(39, 1, 3)]));
     let folded = records.iter().zip(1u64..).fold(world.arrangement.clone(), |slice, (record, at)| slice.apply_m5(Seq(1_000 + at), record));
-    assert_eq!(folded.content_run_count(&doc), 12 * 2 + 1 + 2, "the premise: every run arranged");
+    assert_eq!(folded.content_ispan_count(&doc), 12 * 2 + 1 + 2, "the premise: every ispan arranged");
     let numbered_by_the_fold = World { arrangement: folded.clone(), ..world.clone() };
 
-    // The same slice read back from its run-sequence rendering.
-    let rendered = to_tree(&folded.as_run_sequences());
-    let read_back = M5State::from_run_sequences(TreeDe(&rendered)).expect("the rendered slice reads back through M5's doors");
+    // The same slice read back from its ispan-sequence rendering.
+    let rendered = to_tree(&folded.as_ispan_sequences());
+    let read_back = M5State::from_ispan_sequences(TreeDe(&rendered)).expect("the rendered slice reads back through M5's doors");
     assert_eq!(read_back, folded, "the slice read back is the slice rendered");
     // The origins lead a slice's checkpoint form, in the order numbered:
     // their count, then each as M1 writes a component sequence. The two
@@ -259,8 +316,8 @@ fn a_dump_is_the_same_whatever_numbers_the_slice_gives_its_origins() {
         "…and so does the authoritative section alone"
     );
 
-    // What is rendered is whole: the draft's list as runs, the wide one
-    // among them, and its record as spans, the wide run's extent among
+    // What is rendered is whole: the draft's list as ispans, the wide one
+    // among them, and its record as spans, the wide ispan's extent among
     // them.
     let authoritative = authoritative_tree(&numbered_by_the_fold);
     let of_doc = |map: &SerdeTree| -> SerdeTree {
@@ -268,16 +325,16 @@ fn a_dump_is_the_same_whatever_numbers_the_slice_gives_its_origins() {
         entries.iter().find(|(key, _)| Address::deserialize(TreeDe(key)).ok().as_ref() == Some(&doc)).expect("the draft's entry").1.clone()
     };
     let SerdeTree::Seq(content) = field(&of_doc(field(field(&authoritative, "arrangement"), "arrangements")), "content").clone() else {
-        panic!("a content list renders as a sequence of runs")
+        panic!("a content list renders as a sequence of ispans")
     };
-    let runs: Vec<Run> = content.iter().map(|run| Run::deserialize(TreeDe(run)).expect("each element is a run")).collect();
-    assert!(folded.content_runs(&doc).eq(runs.iter()) && runs.contains(&wide), "the rendered sequence is the list's runs in V-order");
+    let ispans: Vec<Ispan> = content.iter().map(|ispan| Ispan::deserialize(TreeDe(ispan)).expect("each element is an ispan")).collect();
+    assert!(folded.content_ispans(&doc).eq(ispans.iter()) && ispans.contains(&wide), "the rendered sequence is the list's ispans in V-order");
     let SerdeTree::Seq(recorded) = of_doc(field(field(field(&authoritative, "arrangement"), "provenance"), "appended")) else {
         panic!("a document's record renders as a sequence of spans")
     };
     let spans: Vec<Span> = recorded.iter().map(|span| Span::deserialize(TreeDe(span)).expect("each element is a span")).collect();
-    assert_eq!(spans.len(), 12 * 2 + 1 + 2, "a span a placed run");
-    assert!(spans.contains(&wide.iextent()) && spans.contains(&of(12, 1, 2).iextent()), "each span whole, the wide run's among them");
+    assert_eq!(spans.len(), 12 * 2 + 1 + 2, "a span a placed ispan");
+    assert!(spans.contains(&wide.iextent()) && spans.contains(&of(12, 1, 2).iextent()), "each span whole, the wide ispan's among them");
 }
 
 /// The term that dominates a dump's cost, pinned where the cost is

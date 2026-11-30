@@ -19,7 +19,7 @@ use serde_json::Value;
 use skep_address::Address;
 
 use crate::address::parse_address;
-use crate::board::answers::{self, IRun, Metadata};
+use crate::board::answers::{self, ImageIspan, Metadata};
 use crate::board::{frames, guest_closed, Answer, AtAnswer, Board, Image, Rejection, Token};
 use crate::dial::{DialError, MAX_ANSWER_BYTES};
 use crate::halt::Halt;
@@ -34,7 +34,7 @@ use super::{HISTORY_BUSY_RETRIES, MAX_DELIVERY_ITEMS};
 /// One document's image, whole.
 ///
 /// It holds the document, the position it was read at, its extent and its
-/// runs as served, each run's `ordinal` the document's own V-ordinal, the
+/// ispans as served, each ispan's `ordinal` the document's own V-ordinal, the
 /// position the answers named, and whether it is the document's own
 /// arrangement.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,8 +61,8 @@ pub(crate) struct Imaged {
     pub(in crate::merge) at: Option<u64>,
     /// The content extent.
     pub(crate) extent: u64,
-    /// The runs, in V order.
-    pub(crate) runs: Vec<IRun>,
+    /// The ispans, in V order.
+    pub(crate) ispans: Vec<ImageIspan>,
     /// The highest `as_of` the extent's and the image's answers carried.
     ///
     /// It is `at` where the document was read as of a position, which the
@@ -73,10 +73,10 @@ pub(crate) struct Imaged {
 }
 
 impl Imaged {
-    /// Returns the runs as an [`Image`], each at the spelling the board served.
+    /// Returns the ispans as an [`Image`], each at the spelling the board served.
     ///
-    /// A run keeps its own prefix, a member's chain as the member's, where
-    /// the core's runs name the trunk alone ([`runs_of`]); a run holding no
+    /// An ispan keeps its own prefix, a member's chain as the member's, where
+    /// the core's ispans name the trunk alone ([`ispans_of`]); an ispan holding no
     /// address is dropped, as `whole_image` drops one, and the ordinals are
     /// the image's own from 1. It is what a write of a state the board held
     /// is mapped and spelled from: the restore's, and the take-backs'.
@@ -86,11 +86,11 @@ impl Imaged {
     /// An image whose positions reach the largest ordinal is the board's
     /// fault, faced.
     ///
-    /// [`runs_of`]: super::runs_of
+    /// [`ispans_of`]: super::ispans_of
     pub(crate) fn into_image(self) -> Result<Image, Halt> {
-        let Imaged { doc, at, runs, .. } = self;
+        let Imaged { doc, at, ispans, .. } = self;
         let pieces =
-            runs.into_iter().filter(|r| r.width > 0).map(|r| (r.prefix, r.first, r.width));
+            ispans.into_iter().filter(|r| r.width > 0).map(|r| (r.prefix, r.first, r.width));
         Image::tiled(pieces).ok_or_else(|| {
             let read = at.map_or_else(|| "at the head".to_string(), |at| format!("as of {at}"));
             Halt::face(
@@ -288,9 +288,9 @@ impl<'a> Reader<'a> {
 
     /// Images content ordinals `from ..` of `doc`, `width` of them.
     ///
-    /// The image is whole, whatever its runs: one frame where they are at or
-    /// under the board's run budget, else a page a frame, each answered
-    /// ([`Reader::image_read`]) — the runs in V order with each run's
+    /// The image is whole, whatever its ispans: one frame where they are at or
+    /// under the board's ispan budget, else a page a frame, each answered
+    /// ([`Reader::image_read`]) — the ispans in V order with each ispan's
     /// `ordinal` the document's own.
     ///
     /// # Errors
@@ -302,7 +302,7 @@ impl<'a> Reader<'a> {
         at: Option<u64>,
         from: u64,
         width: u64,
-    ) -> Result<Vec<IRun>, Refusal> {
+    ) -> Result<Vec<ImageIspan>, Refusal> {
         Ok(self.image_read(doc, at, from, width, false)?.0)
     }
 
@@ -311,7 +311,7 @@ impl<'a> Reader<'a> {
     /// answers: its one answer's, or its first page's, the position the
     /// read began at; `None` where nothing was read, or it carried none.
     ///
-    /// A document in R runs is ⌈R ÷ 4,096⌉ frames, each answered: a short
+    /// A document in R ispans is ⌈R ÷ 4,096⌉ frames, each answered: a short
     /// page is followed from its go-on, and the pages are one state's
     /// ([`paged_image`](answers::paged_image)). At the head, a continuation
     /// the board refuses because the draft changed begins the read again,
@@ -338,7 +338,7 @@ impl<'a> Reader<'a> {
         from: u64,
         width: u64,
         own: bool,
-    ) -> Result<(Vec<IRun>, Option<u64>), Refusal> {
+    ) -> Result<(Vec<ImageIspan>, Option<u64>), Refusal> {
         if width == 0 {
             return Ok((Vec::new(), None));
         }
@@ -352,11 +352,11 @@ impl<'a> Reader<'a> {
         if let Some(r) = Rejection::of(&v) {
             return Err(self.refuse(Some(doc), &r, &v));
         }
-        let mut runs = answers::i_runs(&v, width).ok_or_else(|| shape("image", &v))?;
-        for run in &mut runs {
-            run.ordinal += from - 1;
+        let mut ispans = answers::image_ispans(&v, width).ok_or_else(|| shape("image", &v))?;
+        for ispan in &mut ispans {
+            ispan.ordinal += from - 1;
         }
-        Ok((runs, answers::as_of(&v)))
+        Ok((ispans, answers::as_of(&v)))
     }
 
     /// Reads the extent and the whole image of `doc`.
@@ -369,13 +369,13 @@ impl<'a> Reader<'a> {
     /// [`Reader::span_set`]'s and [`Reader::image_read`]'s errors.
     pub(crate) fn imaged(&self, doc: &Address, at: Option<u64>) -> Result<Imaged, Refusal> {
         let (extent, as_of) = self.span_set(doc, at)?;
-        let (runs, imaged_as_of) = self.image_read(doc, at, 1, extent, false)?;
+        let (ispans, imaged_as_of) = self.image_read(doc, at, 1, extent, false)?;
         Ok(Imaged {
             doc: doc.clone(),
             own: false,
             at,
             extent,
-            runs,
+            ispans,
             as_of: as_of.max(imaged_as_of),
         })
     }
@@ -386,15 +386,15 @@ impl<'a> Reader<'a> {
     /// version, which `image` with `own` answers (PUB-2.66), its `count`
     /// positions. `count` is the `own_count` the trunk's `doc_metadata` served where
     /// this read is made; at 0 nothing is read and the image is empty. The
-    /// image is whole, in pages past the run budget, as [`Reader::image`]
+    /// image is whole, in pages past the ispan budget, as [`Reader::image`]
     /// reads one.
     ///
     /// # Errors
     ///
     /// [`Reader::image_read`]'s errors.
     pub(in crate::merge) fn imaged_own(&self, doc: &Address, at: Option<u64>, count: u64) -> Result<Imaged, Refusal> {
-        let (runs, as_of) = self.image_read(doc, at, 1, count, true)?;
-        Ok(Imaged { doc: doc.clone(), own: true, at, extent: count, runs, as_of })
+        let (ispans, as_of) = self.image_read(doc, at, 1, count, true)?;
+        Ok(Imaged { doc: doc.clone(), own: true, at, extent: count, ispans, as_of })
     }
 
     /// Reads the values at content ordinals `from ..` of `doc`, at the head.
@@ -426,9 +426,9 @@ impl<'a> Reader<'a> {
     /// # Errors
     ///
     /// A delivery holding a `withheld` item is [`Refusal::Unreadable`] naming
-    /// the item's origin: `doc` is readable, but a run it windows from a
+    /// the item's origin: `doc` is readable, but an ispan it windows from a
     /// document the reader may not read is masked at its own position
-    /// (wire.md §Value encodings), and the value rule reads such runs as it
+    /// (wire.md §Value encodings), and the value rule reads such ispans as it
     /// reads a side's own. A delivery holding another item no value can be
     /// spelled from — a reference, a hex that does not decode, a kind this
     /// client does not know — is faced, as is one short of, or past, the
@@ -451,7 +451,7 @@ impl<'a> Reader<'a> {
                 return if r.key() == "too_many_items" { Ok(Delivered::TooLarge(refusal)) } else { Err(refusal) };
             }
             let Some(items) = answers::delivery_values(&v) else {
-                // A run of `doc` whose origin the reader may not read, masked
+                // An ispan of `doc` whose origin the reader may not read, masked
                 // at its own position: `doc` stays readable, its origin does
                 // not.
                 if let Some(origin) = answers::withheld_origin(&v).and_then(parse_address) {

@@ -7,7 +7,7 @@
 //! the restore and reading the past state, as a session with no account
 //! reads it, and a hold standing at the board refusing the write before any
 //! read and stopping no read — and, against the real daemon,
-//! the read answering the state as read and as mapped, the runs a restore
+//! the read answering the state as read and as mapped, the ispans a restore
 //! would send — a member's own words under the member, as the restore then
 //! writes them (skep #1122) — the board's position and the marker with
 //! nothing written or noted, and the restore end to end: a
@@ -213,7 +213,7 @@ fn a_restore_over_the_drafts_held_line_is_refused_held_lines_and_lands_once_the_
 /// state of the draft, has its state after the first burst read by
 /// `history.past`: the answer declared, `at` the state's position, `as_of`
 /// the board's position, `state`, `sent` and `written` the first burst's
-/// one run, nothing covered, `marker` null — the board's position unmoved,
+/// one ispan, nothing covered, `marker` null — the board's position unmoved,
 /// no arrangement row, the hold's last arrangement write on the draft as it
 /// was. The draft is then restored to that state, typed at the page's
 /// state, the last burst's ack: the answer declared, `at` the state's
@@ -283,7 +283,7 @@ fn a_draft_is_restored_to_a_past_state_by_one_write_and_back_through_the_answers
     assert_eq!(g.text(&d, 14), "the cat", "{again}");
     // Either answer's way back names the state the restore replaced.
     let state_at = |at: &Value| g.call("history.past", json!({"session": g.session, "draft": d, "at": at})).unwrap_or_else(|r| panic!("{r}"))["state"].clone();
-    assert_eq!(state_at(&again["as_of"]), state_at(&restored["as_of"]), "the whole text's runs at either answer's as_of");
+    assert_eq!(state_at(&again["as_of"]), state_at(&restored["as_of"]), "the whole text's ispans at either answer's as_of");
     // The way back: the state before the write, typed at the restore's ack.
     let back = restore(&again["as_of"], &again["position"]);
     assert!(back["position"].as_u64().is_some_and(|at| at > position), "{back}");
@@ -379,7 +379,7 @@ fn the_restore_is_typed_at_the_pages_state_refused_past_another_hands_change_and
 /// `site.current` the publication's position. Typed at the page's state —
 /// the publication's acknowledged position, the page's own act on the
 /// draft — the restore to that state lands: the text "the quick brown fox",
-/// its run the TRUNK's identity by the records' mapping, never the draft's
+/// its ispan the TRUNK's identity by the records' mapping, never the draft's
 /// own words back (the mutant that sends the state unmapped is the board's
 /// `already_published`; the one that answers the read's `state` as its
 /// `sent` or its `written` names the draft's words where the trunk's come
@@ -396,10 +396,10 @@ fn a_restore_across_the_persons_own_publication_lands_and_brings_the_words_back_
     g.call("publication.open", json!({"session": g.session, "draft": d, "doc": edition, "readable_drafts": [d], "published": [edition]})).unwrap_or_else(|r| panic!("{r}"));
     let acked = g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
     let published_at = acked["at"].as_u64().expect("the publication's position");
-    let runs = |width: u64| -> Vec<(String, String)> {
-        g.op(image(&d, 1, width))["runs"].as_array().expect("runs").iter().map(|r| (r["i_start"].as_str().unwrap().to_string(), r["width"].as_str().unwrap().to_string())).collect()
+    let ispans = |width: u64| -> Vec<(String, String)> {
+        g.op(image(&d, 1, width))["ispans"].as_array().expect("ispans").iter().map(|r| (r["i_start"].as_str().unwrap().to_string(), r["width"].as_str().unwrap().to_string())).collect()
     };
-    assert_eq!(runs(25), vec![(format!("{edition}.0.1.1"), "25".to_string())], "the premise: the draft re-windowed onto the member's words");
+    assert_eq!(ispans(25), vec![(format!("{edition}.0.1.1"), "25".to_string())], "the premise: the draft re-windowed onto the member's words");
     let past = g.call("history.past", json!({"session": g.session, "draft": d, "at": before_jumps})).unwrap_or_else(|r| panic!("{r}"));
     crate::shapes::assert_declared("Past", &past);
     let the_trunks = json!([{"origin": edition, "i_start": 1, "width": 19}]);
@@ -415,7 +415,7 @@ fn a_restore_across_the_persons_own_publication_lands_and_brings_the_words_back_
     let restored = restore(published_at).unwrap_or_else(|r| panic!("typed at the publication's ack, the restore lands: {r}"));
     crate::shapes::assert_declared("Restored", &restored);
     assert_eq!(g.text(&d, 25), "the quick brown fox", "{restored}");
-    assert_eq!(runs(19), vec![(format!("{edition}.0.1.1"), "19".to_string())], "the words back as the trunk's identity");
+    assert_eq!(ispans(19), vec![(format!("{edition}.0.1.1"), "19".to_string())], "the words back as the trunk's identity");
     g.shell.shutdown();
     sd.shutdown();
 }
@@ -425,15 +425,15 @@ fn a_restore_across_the_persons_own_publication_lands_and_brings_the_words_back_
 /// Against the daemon (B3-S7; PUB-2.65; skep #1122), E.1 holds "the fox",
 /// the trunk's words, and "z", a declared deposit naming the member and so
 /// minted under the member's chain; S, staged from E.1, is typed into.
-/// `history.past` at the stage's position answers, declared, every run of
-/// its three lists declared: `state` and `sent` the core's runs, the
+/// `history.past` at the stage's position answers, declared, every ispan of
+/// its three lists declared: `state` and `sent` the core's ispans, the
 /// deposit's word spelled as the trunk's first word, and `written` that
 /// word under E.1 at its ordinal on E.1's chain, never its V-ordinal,
 /// nothing covered. The restore to that state, typed at the page's state,
-/// leaves S arranging the runs `written` named, each
+/// leaves S arranging the ispans `written` named, each
 /// `{origin}.0.1.{i_start}`, its text the stage's (the mutants that answer
 /// `written` from `sent` or from `state`, spell its origin as the trunk,
-/// answer a run's V-ordinal as its `i_start`, or leave `written` out).
+/// answer an ispan's V-ordinal as its `i_start`, or leave `written` out).
 #[test]
 fn the_past_states_read_answers_a_members_own_words_under_the_member_as_the_restore_writes_them() {
     let dir = TempDir::new().unwrap();
@@ -450,20 +450,20 @@ fn the_past_states_read_answers_a_members_own_words_under_the_member_as_the_rest
     let entry = g.shell.sessions.get(&g.session).unwrap();
     let (next, read_at) = skep_client::ceremony::deposit::next_content_ordinal(&entry.board, Some(&entry.token), &edition).unwrap();
     g.op(json!({"op": "insert", "doc": member, "at": {"subspace": "1", "ordinal": next.to_string()}, "values": ["z"], "deposit": skep_client::board::T_ENROLL, "as_of": read_at}));
-    let runs = |doc: &str| -> Vec<(String, String)> {
-        g.op(image(doc, 1, 9))["runs"].as_array().expect("runs").iter().map(|r| (r["i_start"].as_str().unwrap().to_string(), r["width"].as_str().unwrap().to_string())).collect()
+    let ispans = |doc: &str| -> Vec<(String, String)> {
+        g.op(image(doc, 1, 9))["ispans"].as_array().expect("ispans").iter().map(|r| (r["i_start"].as_str().unwrap().to_string(), r["width"].as_str().unwrap().to_string())).collect()
     };
     let theirs = vec![(format!("{edition}.0.1.1"), "7".to_string()), (format!("{member}.0.1.1"), "1".to_string())];
-    assert_eq!(runs(&member), theirs, "the premise: the deposit minted under the member's chain");
+    assert_eq!(ispans(&member), theirs, "the premise: the deposit minted under the member's chain");
     let staged = g.op(stage(&member, None));
     let s = staged["addr"].as_str().expect("an ack_addr").to_string();
-    assert_eq!(runs(&s), theirs, "the premise: the stage copies the member's words by identity");
+    assert_eq!(ispans(&s), theirs, "the premise: the stage copies the member's words by identity");
     let typed = g.op(json!({"op": "insert", "doc": s, "at": {"subspace": "1", "ordinal": "9"}, "values": ["!"], "as_of": staged["at"]}))["at"].as_u64().expect("the page's state");
     let past = g.call("history.past", json!({"session": g.session, "draft": s, "at": staged["at"]})).unwrap_or_else(|r| panic!("{r}"));
     crate::shapes::assert_declared("Past", &past);
     for list in ["state", "sent", "written"] {
-        for run in past[list].as_array().unwrap_or_else(|| panic!("`{list}` is a list: {past}")) {
-            crate::shapes::assert_declared("Run", run);
+        for ispan in past[list].as_array().unwrap_or_else(|| panic!("`{list}` is a list: {past}")) {
+            crate::shapes::assert_declared("Ispan", ispan);
         }
     }
     let the_cores = json!([{"origin": edition, "i_start": 1, "width": 7}, {"origin": edition, "i_start": 1, "width": 1}]);
@@ -471,13 +471,13 @@ fn the_past_states_read_answers_a_members_own_words_under_the_member_as_the_rest
     assert_eq!(
         (&past["at"], &past["state"], &past["sent"], &past["written"], past["covered"].as_u64()),
         (&staged["at"], &the_cores, &the_cores, &the_writes, Some(0)),
-        "the deposit's word the trunk's first in the core's runs, the member's own as written: {past}"
+        "the deposit's word the trunk's first in the core's ispans, the member's own as written: {past}"
     );
-    // The restore writes the runs the read named.
+    // The restore writes the ispans the read named.
     let restored = g.call("history.restore", json!({"session": g.session, "draft": s, "at": staged["at"], "as_of": typed})).unwrap_or_else(|r| panic!("typed at the page's state, the restore lands: {r}"));
     crate::shapes::assert_declared("Restored", &restored);
     let named: Vec<(String, String)> = past["written"].as_array().unwrap().iter().map(|r| (format!("{}.0.1.{}", r["origin"].as_str().unwrap(), r["i_start"]), r["width"].to_string())).collect();
-    assert_eq!((runs(&s), g.text(&s, 9)), (named, "the foxz".to_string()), "the stage's runs again, the member's own word among them: {restored}");
+    assert_eq!((ispans(&s), g.text(&s, 9)), (named, "the foxz".to_string()), "the stage's ispans again, the member's own word among them: {restored}");
     g.shell.shutdown();
     sd.shutdown();
 }

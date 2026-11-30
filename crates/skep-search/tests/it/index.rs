@@ -322,6 +322,6 @@ fn an_occurrences_range_runs_across_a_gap_and_a_hex_stretch_its_item_found_by_bi
             "its last byte too"
         );
     }
-    assert_eq!(unit.item_at(12), Some(1), "a position inside the withheld run");
+    assert_eq!(unit.item_at(12), Some(1), "a position inside the withheld ispan");
     assert_eq!(unit.item_at(27), None, "past the extent");
 }

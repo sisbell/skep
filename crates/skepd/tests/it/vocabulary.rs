@@ -238,10 +238,10 @@ fn a_board_seeded_under_a_smaller_table_gains_the_added_row_at_the_next_open() {
     // first open's publish and this addition's each minted one
     // correspondence record in the staging draft — read as the system
     // principal, the draft's owner — the second's `from` the addition's
-    // run, which begins right after the first seed's sections (the first
+    // ispan, which begins right after the first seed's sections (the first
     // record's `from`, from the draft's first position, as wide as those
-    // bytes), and its `to` the second member's own run; no fence met, the
-    // run fresh.
+    // bytes), and its `to` the second member's own ispan; no fence met, the
+    // ispan fresh.
     let system = open_session(port, 9_000_000_000_000_000);
     let record = |k: u64| read_link(port, Some(&system), &format!("{STAGING_DRAFT}.0.2.{k}"));
     let (first, second) = (record(1), record(2));
@@ -263,9 +263,9 @@ fn a_board_seeded_under_a_smaller_table_gains_the_added_row_at_the_next_open() {
     let (second_to, _) = span(&second, 1);
     let v = op(port, None, &format!(r#"{{"op":"image",{}}}"#, region(&format!("{REGISTRY}.2"), 1, 1)));
     assert_eq!(
-        expect_resp(&v, "runs")["runs"][0]["i_start"].as_str(),
+        expect_resp(&v, "ispans")["ispans"][0]["i_start"].as_str(),
         Some(second_to.as_str()),
-        "the second record's `to` is the second member's own run"
+        "the second record's `to` is the second member's own ispan"
     );
     assert_eq!(span(&second, 2).0, "1.1.0.1.0.1.0.3.102.1", "typed the correspondence class");
     for def in table {

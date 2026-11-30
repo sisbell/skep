@@ -46,7 +46,7 @@ use skep_content::{ContentStore, Val};
 use skep_kernel::{
     BurnedSeqPolicy, CheckpointPolicy, Durability, Kernel, KernelConfig, Reclaim, SaltSource, WorldState,
 };
-use skep_links::{enc, Caller, Endset, HasLinks, Link, LinkRec, LinkState, Pattern, SlotArg, View, FROM};
+use skep_links::{enc, Caller, Endset, HasLinks, HeldForm, Link, LinkRec, LinkState, Pattern, SlotArg, View, FROM};
 use tempfile::tempdir;
 
 use crate::common::*;
@@ -360,6 +360,10 @@ fn named(name: &str, default: &str) -> Vec<String> {
 
 // ───────────────────────────── one store, measured ─────────────────────────────
 
+/// One slot's axes as the span index holds them: how many, their distinct
+/// values, and the distinct places they stand.
+type AxesOfASlot = (u64, HashSet<Vec<String>>, HashSet<usize>);
+
 /// What a store of links holds, counted and then dropped part by part.
 ///
 /// The world is the only holder of its slices when it is handed over, so
@@ -460,6 +464,53 @@ fn measure_store(world: World, board: &str, arm: &str) {
         .n("repeated_bytes", stored - values.values().sum::<i64>())
         .say();
     drop((values, storages));
+
+    // The axes the span index holds: how many, how many distinct by value,
+    // and how many distinct allocations, a slot at a time.
+    let mut axes: BTreeMap<usize, AxesOfASlot> = BTreeMap::new();
+    links.each_held_axis(&mut |slot, axis| {
+        let (held, values, places) = axes.entry(slot).or_default();
+        *held += 1;
+        values.insert(axis.iter().map(ToString::to_string).collect());
+        places.insert(axis.as_ptr() as usize);
+    });
+    let mut row = Row::of(&format!("{board} {arm} axes"));
+    for (slot, (held, values, places)) in &axes {
+        row = row
+            .n(&format!("slot{slot}.held"), held)
+            .n(&format!("slot{slot}.distinct_by_value"), values.len())
+            .n(&format!("slot{slot}.distinct_by_pointer"), places.len());
+    }
+    row.n("held", axes.values().map(|(held, _, _)| held).sum::<u64>()).say();
+
+    // The stored ends: how many the map holds as places and how many whole,
+    // the spans of each, and where the places' axes stand — each at an
+    // allocation its slot's index holds, or apart from it.
+    let (mut placed, mut whole, mut empty) = ([0u64; 2], [0u64; 2], 0u64);
+    let mut stand: HashSet<usize> = HashSet::new();
+    let mut apart = 0u64;
+    links.each_held_end(&mut |_, slot, form| match form {
+        HeldForm::Places(places) => {
+            placed = [placed[0] + 1, placed[1] + places.len() as u64];
+            empty += u64::from(places.is_empty());
+            for (axis, _, _) in places {
+                let at = axis.as_ptr() as usize;
+                stand.insert(at);
+                apart += u64::from(!axes.get(&slot).is_some_and(|(_, _, held)| held.contains(&at)));
+            }
+        }
+        HeldForm::Whole(endset) => whole = [whole[0] + 1, whole[1] + endset.len() as u64],
+    });
+    Row::of(&format!("{board} {arm} ends"))
+        .n("held_as_places", placed[0])
+        .n("of_them_of_no_span", empty)
+        .n("places", placed[1])
+        .n("held_whole", whole[0])
+        .n("whole_spans", whole[1])
+        .n("place_axes_distinct_by_pointer", stand.len())
+        .n("places_on_an_axis_the_index_does_not_hold", apart)
+        .say();
+    drop((axes, stand));
     drop(addresses);
     drop(m3);
 
@@ -502,6 +553,10 @@ fn measure_board(shape: Shape, links: u32, name: &str, keep: Option<&Path>) {
     let written = write_board(&k, shape, links, documents);
     let segments = files_named(dir.path(), "seg-");
     let journal: u64 = segments.iter().map(|(_, bytes)| bytes).sum();
+    // The journal as it stands before the checkpoint, which reclaims its
+    // closed segments: every segment's bytes, in order.
+    let journaled: Vec<u8> = segments.iter().flat_map(|(segment, _)| std::fs::read(segment).expect("a segment reads")).collect();
+    assert_eq!(journaled.len() as u64, journal, "the segments read are the journal");
     let at = k.checkpoint().expect("the board's first checkpoint");
     let checkpoints = files_named(dir.path(), "checkpoint.");
     assert_eq!(checkpoints.len(), 1, "one checkpoint stands after the first");
@@ -514,6 +569,7 @@ fn measure_board(shape: Shape, links: u32, name: &str, keep: Option<&Path>) {
         .n("documents", documents)
         .n("journal_segments", segments.len())
         .n("journal_bytes", journal)
+        .n("journal_digest", format!("{:016x}", digest(&journaled)))
         .n("checkpoint_at", at.0)
         .n("checkpoint_bytes", file.len())
         .n("checkpoint_digest", format!("{:016x}", digest(&file)))
@@ -524,8 +580,9 @@ fn measure_board(shape: Shape, links: u32, name: &str, keep: Option<&Path>) {
         std::fs::create_dir_all(keep).expect("the directory to keep the boards' bytes in");
         std::fs::write(keep.join(format!("{name}.checkpoint")), &file).expect("the checkpoint is kept");
         std::fs::write(keep.join(format!("{name}.links-section")), &section).expect("the links section is kept");
+        std::fs::write(keep.join(format!("{name}.journal")), &journaled).expect("the journal is kept");
     }
-    drop((file, section));
+    drop((file, section, journaled));
     // BUILT: the world the only holder of its slices.
     let world: World = snap.world().clone();
     drop(snap);
@@ -834,6 +891,11 @@ fn sizes_and_blocks() {
         .n("Tumbler", std::mem::size_of::<Tumbler>())
         .n("Address", std::mem::size_of::<Address>())
         .say();
+    let mut row = Row::of("size_of, the slice's own types");
+    for (name, size) in LinkState::sizes() {
+        row = row.n(&name.replace(' ', "_"), size);
+    }
+    row.say();
     let endset = std::mem::size_of::<Endset>();
     let span = std::mem::size_of::<Span>();
     let (from, to, ty) = passage_slots();
@@ -959,23 +1021,63 @@ fn clones() {
         });
         assert!(refused.is_err());
         asked_row(&at("a staging of one deposit, refused"), &sized);
-        // The reads that clone.
+        // A checkpoint's write of the slice: what the write itself asks,
+        // no bytes gathered, and then with the bytes it writes.
+        asked_row(&at("the slice written, no byte kept"), &blocks(|| codec().serialized_size(state).expect("the slice's size")).1);
+        asked_row(&at("the slice written into its bytes"), &blocks(|| links_section(state)).1);
+        // The reads of one stored link: found, then each read a reader of
+        // a stored link makes of it.
         let first = la(1);
-        asked_row(&at("readlink(..).cloned()"), &blocks(|| state.readlink(&first).cloned()).1);
+        let probe: Tumbler = state
+            .readlink(&first)
+            .and_then(|link| link.from_slot().spans().next().map(|span| span.start()))
+            .expect("the store's first link has a FROM span");
+        asked_row(&at("readlink"), &blocks(|| state.readlink(&first).is_some()).1);
+        asked_row(
+            &at("readlink, every slot's spans walked"),
+            &blocks(|| state.readlink(&first).map(|link| link.slots().map(|end| end.spans().count()).sum::<usize>())).1,
+        );
+        asked_row(
+            &at("readlink, every span's start and width read"),
+            &blocks(|| {
+                state.readlink(&first).map(|link| {
+                    link.slots().flat_map(|end| end.spans()).map(|span| span.start().len() + span.width().len()).sum::<usize>()
+                })
+            })
+            .1,
+        );
+        asked_row(&at("readlink, FROM covers a probe"), &blocks(|| state.readlink(&first).map(|link| link.from_slot().covers(&probe))).1);
+        asked_row(&at("readlink, TO's addrs counted"), &blocks(|| state.readlink(&first).map(|link| link.to_slot().addrs().count())).1);
+        asked_row(
+            &at("readlink, TO's single denoted address"),
+            &blocks(|| state.readlink(&first).map(|link| link.to_slot().single_denoted().is_some())).1,
+        );
+        asked_row(&at("followlink FROM (a span set of the slot)"), &blocks(|| state.followlink(&first, FROM)).1);
+        asked_row(&at("readlink, kept as a whole Link"), &blocks(|| state.readlink(&first).map(|link| link.to_link())).1);
         let ty = enc([&unregistered_ta(1)]);
+        // A typed read's tuples, under each form a tuple could take: the
+        // stored end carried, which is what a tuple holds; and beside it
+        // what building each end whole, an endset a tuple, would ask more.
+        let whole_ends = |tuples: &[skep_links::Tuple]| tuples.iter().map(|tuple| (tuple.from.to_endset(), tuple.to.to_endset())).collect::<Vec<_>>();
+        let per_tuple = |bytes: u64, tuples: usize| format!("{:.1}", bytes as f64 / tuples.max(1) as f64);
         let (tuples, sized) = blocks(|| state.observe(&ty, Pattern::default(), View::Active));
+        let (built, building) = blocks(|| whole_ends(&tuples));
         Row::of(&at("observe (a typed slice's tuples)"))
             .n("tuples", tuples.len())
             .n("asked_bytes", sized.asked_bytes())
-            .n("asked_a_tuple", format!("{:.1}", sized.asked_bytes() as f64 / tuples.len().max(1) as f64))
+            .n("asked_a_tuple", per_tuple(sized.asked_bytes(), tuples.len()))
+            .n("more_with_each_end_built_whole_a_tuple", per_tuple(building.asked_bytes(), tuples.len()))
             .say();
-        drop(tuples);
+        drop((tuples, built));
         let query = Endset::from_spans([iext(1, 17)]);
         let (tuples, sized) = blocks(|| state.stab_typed(&ty, FROM, &query, View::Active));
+        let (built, building) = blocks(|| whole_ends(&tuples));
         Row::of(&at("stab_typed (a passage's tuples of one type)"))
             .n("tuples", tuples.len())
             .n("asked_bytes", sized.asked_bytes())
-            .n("asked_a_tuple", format!("{:.1}", sized.asked_bytes() as f64 / tuples.len().max(1) as f64))
+            .n("asked_a_tuple", per_tuple(sized.asked_bytes(), tuples.len()))
+            .n("more_with_each_end_built_whole_a_tuple", per_tuple(building.asked_bytes(), tuples.len()))
             .say();
+        drop(built);
     }
 }

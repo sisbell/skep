@@ -20,13 +20,13 @@ use skep_kernel::Seq;
 use crate::chain::is_birth_version;
 use crate::decode::entry_by_entry;
 use crate::provenance::{InWhole, Provenance, ProvenanceShadow, Rooted, RootedShadow};
-use crate::run::Run;
-use crate::run_list::origins::{Origins, Section};
-use crate::run_list::place::Held;
-use crate::run_list::table::{Decoded, Keyed, Root, Within, Writer};
-use crate::run_list::{InOrder, PlacedSplice, RunList, RunsRead, Splice};
+use crate::ispan::Ispan;
+use crate::ispan_list::origins::{Origins, Section};
+use crate::ispan_list::place::Held;
+use crate::ispan_list::table::{Decoded, Keyed, Root, Within, Writer};
+use crate::ispan_list::{InOrder, PlacedSplice, IspanList, IspansRead, Splice};
 
-/// One document's POOM: the content and link run-lists (§Core data model).
+/// One document's POOM: the content and link ispan-lists (§Core data model).
 ///
 /// Exactly these two subspaces exist, which is a fact about the arrangement
 /// and so is answered by [`list`](DocArrangement::list) rather than restated
@@ -36,19 +36,19 @@ use crate::run_list::{InOrder, PlacedSplice, RunList, RunsRead, Splice};
 /// replaces one.
 ///
 /// It has no written form of its own, a list being read beside its
-/// state's table: a rendering of the slice by its run sequences writes a
-/// document as its two lists, each its runs in V-order ([`Lists`], through
-/// [`M5State::as_run_sequences`]), and a checkpoint writes
+/// state's table: a rendering of the slice by its ispan sequences writes a
+/// document as its two lists, each its ispans in V-order ([`Lists`], through
+/// [`M5State::as_ispan_sequences`]), and a checkpoint writes
 /// [`ArrangementRoots`] in its place. Its equality is its two lists'
-/// (`RunList::same_runs`), asked by the slice with both states' tables.
+/// (`IspanList::same_ispans`), asked by the slice with both states' tables.
 #[derive(Clone, Default)]
 pub(crate) struct DocArrangement {
-    content: RunList,
-    link: RunList,
+    content: IspanList,
+    link: IspanList,
 }
 
-/// One document's arrangement as a rendering by run sequences writes it:
-/// its two lists, each as its runs in V-order.
+/// One document's arrangement as a rendering by ispan sequences writes it:
+/// its two lists, each as its ispans in V-order.
 #[derive(Debug, Serialize)]
 #[serde(rename = "DocArrangement")]
 struct Lists<'l> {
@@ -56,13 +56,13 @@ struct Lists<'l> {
     link: InOrder<'l>,
 }
 
-/// [`Lists`]' shadow: a document's two run sequences as read, not yet
+/// [`Lists`]' shadow: a document's two ispan sequences as read, not yet
 /// placed in a state's table.
 #[derive(Clone, Deserialize)]
 #[serde(rename = "DocArrangement")]
 struct ListsRead {
-    content: RunsRead,
-    link: RunsRead,
+    content: IspansRead,
+    link: IspansRead,
 }
 
 /// One document's arrangement as a checkpoint writes it: each of its two
@@ -76,16 +76,16 @@ struct ArrangementRoots {
 
 impl DocArrangement {
     /// Returns the document's two lists beside `origins`, the table they
-    /// are read by: each as its runs in V-order, to write or to print.
+    /// are read by: each as its ispans in V-order, to write or to print.
     fn lists<'l>(&'l self, origins: &'l Origins) -> Lists<'l> {
         Lists { content: self.content.in_order(origins), link: self.link.in_order(origins) }
     }
 
-    /// Returns the run-list `subspace` selects; `None` when it names neither.
+    /// Returns the ispan-list `subspace` selects; `None` when it names neither.
     ///
     /// `s_C` and `s_L` (M1's numerals) are the only two that exist. Every
     /// subspace-routed read folds that `None` to its own empty answer.
-    pub(crate) fn list(&self, subspace: &Nat) -> Option<&RunList> {
+    pub(crate) fn list(&self, subspace: &Nat) -> Option<&IspanList> {
         if *subspace == content_subspace() {
             Some(&self.content)
         } else if *subspace == link_subspace() {
@@ -111,8 +111,8 @@ static EMPTY_ARRANGEMENT: LazyLock<DocArrangement> = LazyLock::new(DocArrangemen
 /// append-only history housed next to it, and it is a type of its own whose
 /// methods offer no removal, so the permanence R promises holds by
 /// construction. R↾doc is kept in three parts, and a document may hold any
-/// of them: the spans appended for it, one a run a placement or an edit
-/// placed; the run-list a snapshot named for it, the list it was born
+/// of them: the spans appended for it, one an ispan a placement or an edit
+/// placed; the ispan-list a snapshot named for it, the list it was born
 /// sharing as it stood at the mint; and, for a member a shot minted, its
 /// arrangement itself, which only grows and so is its own record. The arrangement map is sparse: an absent doc reads as the
 /// empty arrangement (the eager-lazy split with M3). v1 has no derived-hint
@@ -130,14 +130,14 @@ static EMPTY_ARRANGEMENT: LazyLock<DocArrangement> = LazyLock::new(DocArrangemen
 /// recomputable hint all the same, which is why the checkpoint carries them
 /// and `rebuild_derived` has nothing to seed: while a birth version is the
 /// head a declared deposit appends to its arrangement (PUB-2.66), the
-/// run-list merges an I-adjacent deposit into the last birth run, and R keeps
+/// ispan-list merges an I-adjacent deposit into the last birth ispan, and R keeps
 /// spans and no record boundary, so nothing the arrangement holds afterwards
 /// says where the birth content ended. Nothing reads them to decide a write.
 ///
 /// **The shot terms** (`shot_terms`; signed-ops D25) are the fourth field,
 /// and the one that is journaled per member: for every version member the
 /// shot minted, the client terms of that shot which nothing else the
-/// fold keeps answers — the count the client placed (Σ width of its runs,
+/// fold keeps answers — the count the client placed (Σ width of its ispans,
 /// `placed`), the base's extent the staged copy took (`base_extent`) and the
 /// base itself (`base`), the member or memberless document the shot was made
 /// against (skep #1111), two options absent together, their absence the
@@ -146,7 +146,7 @@ static EMPTY_ARRANGEMENT: LazyLock<DocArrangement> = LazyLock::new(DocArrangemen
 /// document as its base carries `Some` of that document and of the extent
 /// that copy took, and its birth extent counts the tail carried past it —
 /// and the shot's stretch list (`stretches`), which stretches of the base
-/// its runs replaced, empty for a shot that sent its whole arrangement;
+/// its ispans replaced, empty for a shot that sent its whole arrangement;
 /// beside them the depth of the member's chain of bases (`chain_depth`),
 /// read off the base's own terms at the staging.
 /// They ride the shot's own placing record ([`ShotPlace`](M5Rec::ShotPlace)),
@@ -154,14 +154,14 @@ static EMPTY_ARRANGEMENT: LazyLock<DocArrangement> = LazyLock::new(DocArrangemen
 /// checkpoint, replayed on every replica and read off the live snapshot by
 /// anyone holding the member's address ([`shot_terms`](M5State::shot_terms))
 /// — which is what a verifier of the shot's entry signature needs beyond the
-/// member's own runs: the signature binds the runs the client placed in the
+/// member's own ispans: the signature binds the ispans the client placed in the
 /// address form, `placed` and the stretches say where in the member they
 /// lie ([`ShotTerms::images`]), and `base`, `base_extent` and the stretches
 /// are the signed base group and stretch row. The
 /// member's address does not name its base in every case: a draft begun
 /// from the memberless document `D` and published once `D.1` stands lands as
-/// `D.1`'s daughter `D.1.k`, its base `D` and never `D.1`. The run-list
-/// erases the boundary between a run the client placed and the base's run
+/// `D.1`'s daughter `D.1.k`, its base `D` and never `D.1`. The ispan-list
+/// erases the boundary between an ispan the client placed and the base's ispan
 /// beside it whenever the two are I-adjacent, and many stretch lists yield
 /// one member, so nothing the arrangement holds afterwards could re-derive
 /// the terms. Nothing reads them to decide a write.
@@ -186,13 +186,13 @@ static EMPTY_ARRANGEMENT: LazyLock<DocArrangement> = LazyLock::new(DocArrangemen
 /// arrangement a record has changed, the position of the last record that
 /// changed it — the commit position M2 hands the fold, which is the `at`
 /// that commit's write was acknowledged at. The fold notes it off the six
-/// records that touch a content run-list ([`ContentPlace`](M5Rec::ContentPlace),
+/// records that touch a content ispan-list ([`ContentPlace`](M5Rec::ContentPlace),
 /// [`ShotPlace`](M5Rec::ShotPlace), [`ContentRemove`](M5Rec::ContentRemove),
 /// [`ContentReorder`](M5Rec::ContentReorder) and
 /// [`ContentEdit`](M5Rec::ContentEdit) for their `doc`, and
 /// [`VersionSnapshot`](M5Rec::VersionSnapshot) for the `new` it mints an
 /// arrangement for) and never off a [`LinkSeat`](M5Rec::LinkSeat), which
-/// touches the link run-list alone: a link write homed in a draft is not a
+/// touches the link ispan-list alone: a link write homed in a draft is not a
 /// change to the draft's arrangement. It is what the six in-place edits ask
 /// through [`arranged_at`](M5State::arranged_at) to refuse an edit typed
 /// against an older state of the document (`Vstream`'s `AsOf`) and what the
@@ -235,7 +235,7 @@ static EMPTY_ARRANGEMENT: LazyLock<DocArrangement> = LazyLock::new(DocArrangemen
 /// and the one noted beside the fork sources by the same record: for every
 /// document a [`VersionSnapshot`](M5Rec::VersionSnapshot) minted — an owned
 /// member, a cross-owner fork and a staged draft alike — how many content
-/// positions of its source the copy took, the width of the run-list the
+/// positions of its source the copy took, the width of the ispan-list the
 /// fold shares, zero for an empty surface. A source keeps growing after the
 /// copy where it is a trunk's head or a memberless edition, by declared
 /// deposits (PUB-2.66), and once the fork is edited nothing it arranges
@@ -255,18 +255,18 @@ static EMPTY_ARRANGEMENT: LazyLock<DocArrangement> = LazyLock::new(DocArrangemen
 ///   reads, and no removal, so no fold arm can shorten any document's R↾doc
 ///   however the variant set grows (ASN-0047 P2).
 /// * **P4★ — present containment is recorded.** For every `doc`, the current
-///   content image `⋃ r.iextent()` over `content_runs(doc)` is contained in
+///   content image `⋃ r.iextent()` over `content_ispans(doc)` is contained in
 ///   what `doc` ever contained, R↾doc as the provenance reads take it
-///   (`ever_contained`): the spans appended for `doc`, the run-list a
+///   (`ever_contained`): the spans appended for `doc`, the ispan-list a
 ///   snapshot named for it, and — for a member a shot minted — its
 ///   arrangement. Established by the four arms that place:
 ///   [`ContentPlace`](M5Rec::ContentPlace) appends exactly the iextents it
 ///   splices in; [`ContentEdit`](M5Rec::ContentEdit) exactly the iextents
-///   of the runs its changes place — the values a text edit minted, the
-///   runs a landing placed by identity and the published runs a re-window
+///   of the ispans its changes place — the values a text edit minted, the
+///   ispans a landing placed by identity and the published ispans a re-window
 ///   put at a draft's kept places alike, none where its changes only
 ///   remove — while what its changes remove only contracts the image;
-///   [`VersionSnapshot`](M5Rec::VersionSnapshot) names the run-list it
+///   [`VersionSnapshot`](M5Rec::VersionSnapshot) names the ispan-list it
 ///   installs, whole, and appends no span; and
 ///   [`ShotPlace`](M5Rec::ShotPlace) appends nothing and holds by
 ///   construction, the member's arrangement being the record it is read
@@ -279,12 +279,12 @@ static EMPTY_ARRANGEMENT: LazyLock<DocArrangement> = LazyLock::new(DocArrangemen
 ///   [`ContentRemove`](M5Rec::ContentRemove) only contracts the image,
 ///   [`ContentReorder`](M5Rec::ContentReorder) permutes the same arranged
 ///   addresses, and [`LinkSeat`](M5Rec::LinkSeat) touches the link
-///   run-list, which is no part of the content image. Splitting and
-///   coalescing move the boundaries between runs and not the addresses they
+///   ispan-list, which is no part of the content image. Splitting and
+///   coalescing move the boundaries between ispans and not the addresses they
 ///   cover, so the image is stable under both. On the decode path P4★ is
 ///   M2's integrity, not the type's: a checkpoint carries the fields whole
 ///   and no door re-establishes their relation — unlike R's span shape and
-///   the run-list's maximal merge, which R's shadow and the node table's
+///   the ispan-list's maximal merge, which R's shadow and the node table's
 ///   door do — because
 ///   containment costs a per-class set difference over every document's
 ///   R↾doc at every load. A decoded state violating it faults nothing: it
@@ -293,8 +293,8 @@ static EMPTY_ARRANGEMENT: LazyLock<DocArrangement> = LazyLock::new(DocArrangemen
 /// * **D-SEQ★ — each subspace's arranged positions are the dense prefix.**
 ///   For every `doc` and each subspace `s`, the positions the arrangement
 ///   binds are exactly `{[s, k] : 1 ≤ k ≤ n_s}` — anchored at ordinal 1, no
-///   holes. Structural rather than maintained: a run-list stores no
-///   V-positions, so a run's V-start is a prefix sum (§1; ASN-0047 D-SEQ★, via
+///   holes. Structural rather than maintained: an ispan-list stores no
+///   V-positions, so an ispan's V-start is a prefix sum (§1; ASN-0047 D-SEQ★, via
 ///   contiguity D-CTG★ and minimum-position D-MIN★), and no fold arm can open
 ///   a gap because there is nothing in which to open one.
 /// * **BIRTH★ — a birth version's extent is noted once, by its mint, and
@@ -358,7 +358,7 @@ static EMPTY_ARRANGEMENT: LazyLock<DocArrangement> = LazyLock::new(DocArrangemen
 ///   its own source and no further: one hop, the fact as journaled. The
 ///   count the copy took is noted with the source, by the same record and
 ///   on the same two branches: `source_copied` gains `new`'s entry beside
-///   `fork_sources`' — the width of the run-list the record shares, zero for
+///   `fork_sources`' — the width of the ispan-list the record shares, zero for
 ///   an empty surface — and no other record writes or moves it, so a later
 ///   deposit into the source grows the source and leaves the count where
 ///   the copy ended, and [`fork_source_copied`](M5State::fork_source_copied)
@@ -452,17 +452,17 @@ static EMPTY_ARRANGEMENT: LazyLock<DocArrangement> = LazyLock::new(DocArrangemen
 ///   `1 ≤ k ≤ n_s` — the arranged positions are an interval, so one bound
 ///   settles membership;
 /// * [`content_count`](M5State::content_count) is both the width sum of
-///   [`content_runs`](M5State::content_runs) and the largest arranged content
+///   [`content_ispans`](M5State::content_ispans) and the largest arranged content
 ///   ordinal, and
-///   [`link_count`](M5State::link_count)/[`link_runs`](M5State::link_runs)
+///   [`link_count`](M5State::link_count)/[`link_ispans`](M5State::link_ispans)
 ///   likewise — a count, not a total that some hole might over-report;
-/// * the runs [`resolve`](M5State::resolve) hands back tile V contiguously,
+/// * the ispans [`resolve`](M5State::resolve) hands back tile V contiguously,
 ///   so a caller that needs their V-starts accumulates widths instead of
-///   locating each run again.
+///   locating each ispan again.
 ///
 /// **Every read here answers the address named.** `resolve`, `iter_resolve`,
-/// `point`, `content_runs`, `link_runs`, `content_count`, `link_count`,
-/// `content_run_count`, `link_run_count`, `project`, `arranges_any`,
+/// `point`, `content_ispans`, `link_ispans`, `content_count`, `link_count`,
+/// `content_ispan_count`, `link_ispan_count`, `project`, `arranges_any`,
 /// `deletions` and `recorded_span_count` never float: asked of a bare
 /// published document with members, they answer its own pre-chain
 /// arrangement, which the chain has superseded, and its own R↾doc, not the
@@ -492,14 +492,14 @@ pub struct M5State {
     // through `arrangement_of` (ARCHITECTURE.md §The arrangement, "One
     // fold").
     // The slice's serde forms are written out below the type (`TableForm`,
-    // `RunSequences`), each field under the rule stated here.
+    // `IspanSequences`), each field under the rule stated here.
     //
-    // The origins the slice's runs name, each once, by handle
-    // (`run_list::origins`): what every list of `arrangements` and every
+    // The origins the slice's ispans name, each once, by handle
+    // (`ispan_list::origins`): what every list of `arrangements` and every
     // recorded span and named list of `provenance` is read by. A
     // persistent value, as every field here is, and added to by the four
     // placing arms of the fold alone, in the order their records place
-    // runs — so a state made from another shares the table, a state whose
+    // ispans — so a state made from another shares the table, a state whose
     // record placed no new origin holds the very table it was made from,
     // and a handle's number is a function of the records folded. It leads
     // the checkpoint form, as it stands. No default in that form: a body
@@ -544,17 +544,17 @@ pub struct M5State {
 
 /// The slice's equality: what it arranges and records, never how.
 ///
-/// Two slices are equal where every document has the same two run
+/// Two slices are equal where every document has the same two ispan
 /// sequences, R records the same spans and names the same lists, and the
 /// six maps beside them are equal. It is blind to the shape of each list's
 /// tree and to the numbering of each slice's origins: a state a fold built
-/// and the same state read back from its rendering by run sequences, whose
+/// and the same state read back from its rendering by ispan sequences, whose
 /// origins are numbered in the order that reading met them, are equal, as
 /// two states either side of a record that changed nothing are. The
 /// origins themselves are no part of it. Where two slices hold one
 /// arrangement map, or one list, by identity, nothing beneath is read; a
-/// list is otherwise compared run by run through each slice's own origins
-/// (`RunList::same_runs`), as the two places stand where the slices share
+/// list is otherwise compared ispan by ispan through each slice's own origins
+/// (`IspanList::same_ispans`), as the two places stand where the slices share
 /// one table.
 impl PartialEq for M5State {
     fn eq(&self, other: &M5State) -> bool {
@@ -571,7 +571,7 @@ impl PartialEq for M5State {
 
 impl Eq for M5State {}
 
-/// Formats what the slice holds: every list as its runs, every recorded
+/// Formats what the slice holds: every list as its ispans, every recorded
 /// span whole, the six maps as they stand.
 ///
 /// A function of the slice's value, as its equality is: the origins'
@@ -608,7 +608,7 @@ impl fmt::Debug for M5State {
 /// before the slice held origins meets them where its node table began
 /// and fails to decode.
 ///
-/// `nodes` is the table ([`Writer`]): every run-list the slice holds — both
+/// `nodes` is the table ([`Writer`]): every ispan-list the slice holds — both
 /// lists of every document, and every list R names for a snapshot — as a
 /// root of it, each node the lists share written once. The fields follow in
 /// the slice's own order, each list in them the id of its root: a
@@ -628,7 +628,7 @@ impl fmt::Debug for M5State {
 /// arrangements' roots would not write it.
 ///
 /// **What writing it costs** is the distinct nodes, and for each leaf its
-/// runs: a node two lists share is opened once, so a slice of many versions
+/// ispans: a node two lists share is opened once, so a slice of many versions
 /// of one document writes the document once and each version's cut paths.
 #[derive(Serialize)]
 #[serde(rename = "M5State")]
@@ -785,19 +785,19 @@ impl<'de> Deserialize<'de> for M5State {
     }
 }
 
-/// The slice with every run-list as its runs in V-order: what
-/// [`M5State::as_run_sequences`] writes.
+/// The slice with every ispan-list as its ispans in V-order: what
+/// [`M5State::as_ispan_sequences`] writes.
 ///
 /// Every field of the slice but its origins, eight, in their order: a
-/// document's arrangement its two run sequences, R's recorded spans whole
-/// and its named lists a run sequence each. It is a function of the slice's run
+/// document's arrangement its two ispan sequences, R's recorded spans whole
+/// and its named lists an ispan sequence each. It is a function of the slice's ispan
 /// sequences alone — equal slices write equal forms whatever shapes their
 /// lists' trees have and however their origins are numbered — where the
 /// checkpoint form writes those shapes and those handles. It carries no
-/// handle and no origins: every run and every span in it is whole.
+/// handle and no origins: every ispan and every span in it is whole.
 #[derive(Serialize)]
 #[serde(rename = "M5State")]
-struct RunSequences<'l> {
+struct IspanSequences<'l> {
     arrangements: Arranged<'l>,
     provenance: InWhole<'l>,
     #[serde(serialize_with = "skep_address::written::natural_values::serialize")]
@@ -810,8 +810,8 @@ struct RunSequences<'l> {
     source_copied: &'l im::OrdMap<Address, Nat>,
 }
 
-/// The arrangement map as a rendering by run sequences writes it: each
-/// document beside its two run sequences, in address order.
+/// The arrangement map as a rendering by ispan sequences writes it: each
+/// document beside its two ispan sequences, in address order.
 struct Arranged<'l>(&'l M5State);
 
 impl Serialize for Arranged<'_> {
@@ -824,14 +824,14 @@ impl Serialize for Arranged<'_> {
     }
 }
 
-/// [`RunSequences`]' shadow: what [`M5State::from_run_sequences`] reads.
+/// [`IspanSequences`]' shadow: what [`M5State::from_ispan_sequences`] reads.
 ///
-/// Each map decodes entry by entry and each list run by run, every run
-/// whole and through `Run`'s own door; nothing is placed in a table until
+/// Each map decodes entry by entry and each list ispan by ispan, every ispan
+/// whole and through `Ispan`'s own door; nothing is placed in a table until
 /// the whole form is read.
 #[derive(Deserialize)]
 #[serde(rename = "M5State")]
-struct RunSequencesShadow {
+struct IspanSequencesShadow {
     #[serde(deserialize_with = "entry_by_entry")]
     arrangements: im::OrdMap<Address, ListsRead>,
     provenance: ProvenanceShadow,
@@ -932,7 +932,7 @@ pub struct DraftBase {
 ///
 /// Its content is the client's statement, as the shot's `base` is: the
 /// store checks that the head is a registered member of the chain and
-/// nothing against `runs`.
+/// nothing against `ispans`.
 /// `sides` are the sides merged, by address, possibly empty (the command's
 /// draft-side shape names no daughter); `head` the head the merge was
 /// composed on and `head_copied` that head's content count AS READ at the
@@ -1004,24 +1004,24 @@ impl Merge {
 ///
 /// It is one entry of the partition a shot's placing record carries
 /// ([`ShotTerms::stretches`]): `width` positions of the base from `start`
-/// on are replaced by `placed` positions of the shot's own runs. The
-/// request spells the same stretch by a count of its `runs`
+/// on are replaced by `placed` positions of the shot's own ispans. The
+/// request spells the same stretch by a count of its `ispans`
 /// ([`ShotStretch`](crate::ShotStretch)); this is that entry with the count
-/// read as the positions those runs hold, which is what the member can be
-/// read back by — its run boundaries are the run-list's, never the
+/// read as the positions those ispans hold, which is what the member can be
+/// read back by — its ispan boundaries are the ispan-list's, never the
 /// request's — and what the shot's signed body spells in its stretch row.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Stretch {
     /// The first position of the base the stretch replaces, 1-based.
     ///
-    /// Where `width` is zero it is the base position the stretch's runs are
+    /// Where `width` is zero it is the base position the stretch's ispans are
     /// placed before, the boundary past the base's extent among them.
     #[serde(with = "skep_address::written::natural")]
     pub start: Nat,
     /// How many positions of the base the stretch replaces.
     #[serde(with = "skep_address::written::natural")]
     pub width: Nat,
-    /// How many positions of the shot's runs replace them.
+    /// How many positions of the shot's ispans replace them.
     #[serde(with = "skep_address::written::natural")]
     pub placed: Nat,
 }
@@ -1030,18 +1030,18 @@ pub struct Stretch {
 /// its chain of bases.
 ///
 /// They are signed-ops D25's terms: what a verifier of the member's entry
-/// signature needs beside the member's own runs, and what nothing the
+/// signature needs beside the member's own ispans, and what nothing the
 /// arrangement holds afterwards re-derives. Journaled in the shot's placing record ([`M5Rec::ShotPlace`]),
 /// folded into [`M5State`]'s `shot_terms`, read by [`M5State::shot_terms`].
 /// `base` and `base_extent` are set together off the shot's own `base`, so
 /// both are `None` exactly in the birth shape (TERMS★ on [`M5State`]).
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ShotTerms {
-    /// The positions the client placed: Σ width of the shot's runs.
+    /// The positions the client placed: Σ width of the shot's ispans.
     ///
     /// It is the count the shot's signed body leads with. For a shot with
     /// no stretch list, positions `[1, placed]` of the member are the
-    /// client's runs; at the mint what follows them is the base's carried
+    /// client's ispans; at the mint what follows them is the base's carried
     /// tail, and a head member's later deposits land after it. For a shot
     /// with a list it is the sum of the stretches' `placed`, and the
     /// positions lie where [`images`](ShotTerms::images) says.
@@ -1072,9 +1072,9 @@ pub struct ShotTerms {
     /// that carried none.
     ///
     /// Each entry says which positions of the base its share of the shot's
-    /// runs replaced ([`Stretch`]), ascending and apart, in the base's own
+    /// ispans replaced ([`Stretch`]), ascending and apart, in the base's own
     /// coordinates. Empty is the whole form, and the one way a verifier
-    /// tells it: the shot named no list, its runs are the member's
+    /// tells it: the shot named no list, its ispans are the member's
     /// positions `[1, placed]`, and its signed body carries no stretch row
     /// — the birth shape always, and a shot with a base that sent its whole
     /// arrangement. A shot with a list names at least one stretch, so the
@@ -1099,7 +1099,7 @@ impl ShotTerms {
     /// Returns where the positions the shot placed lie in the member.
     ///
     /// One entry a stretch, in order: the first position of the member the
-    /// stretch's runs hold, and how many they hold — its `placed`. A
+    /// stretch's ispans hold, and how many they hold — its `placed`. A
     /// stretch's image opens at its `start` moved by what the stretches
     /// before it added and removed, `start + Σ placed − Σ width` over them,
     /// so the images are ascending and apart as the stretches are, and an
@@ -1140,11 +1140,11 @@ impl ShotTerms {
 /// can reach: `M5Rec` derives `Deserialize`, as M2's journal requires, so a
 /// foreign crate can decode any record and stage it, bypassing every op's
 /// checks. What such a record cannot bypass is what it carries or the fold
-/// does — each `Run` it names re-enters `Run`'s own door, the `LinkSeat`
+/// does — each `Ispan` it names re-enters `Ispan`'s own door, the `LinkSeat`
 /// fold mints through that door, and the fold keeps the M/R coupling — and
 /// it is outside the input class [`apply_m5`](M5State::apply_m5) names. The
 /// type is `#[non_exhaustive]` too, because the variant set may grow (the
-/// explicit-runs form of `VersionSnapshot`, Open decision #4, is one such
+/// explicit-ispans form of `VersionSnapshot`, Open decision #4, is one such
 /// record): a foreign `match` must carry a `_` arm, and gains one variant
 /// rather than a broken build when the set does grow. Neither seal touches
 /// M5's own crate — [`M5State::apply_m5`] matches and destructures freely —
@@ -1196,8 +1196,8 @@ impl ShotTerms {
 pub enum M5Rec {
     /// The placement INSERT, COPY and REINSTATE stage (J1★).
     ///
-    /// It splices `runs` at content ordinal `at` and R-appends each placed
-    /// run's iextent. It mints nothing, so it notes no birth extent, whatever
+    /// It splices `ispans` at content ordinal `at` and R-appends each placed
+    /// ispan's iextent. It mints nothing, so it notes no birth extent, whatever
     /// document it names (BIRTH★). The shot's placement is
     /// [`ShotPlace`](M5Rec::ShotPlace), which carries terms this record has
     /// no place for.
@@ -1206,7 +1206,7 @@ pub enum M5Rec {
         doc: Address,
         #[serde(with = "skep_address::written::natural")]
         at: Nat,
-        runs: Vec<Run>,
+        ispans: Vec<Ispan>,
     },
     /// DELETE's removal: contract + reseat (no C, no R — ASN-0117 P0/P2).
     #[non_exhaustive]
@@ -1233,7 +1233,7 @@ pub enum M5Rec {
     LinkSeat { doc: Address, link: Address },
     /// CREATENEWVERSION's snapshot (share + R-append).
     ///
-    /// `new` receives `source`'s content run-list, and `source` names the
+    /// `new` receives `source`'s content ispan-list, and `source` names the
     /// arrangement shared: for a record
     /// [`Vstream::version`](crate::Vstream::version) stages, the reading
     /// surface ([`reading_surface`](crate::reading_surface)) of the address it
@@ -1246,9 +1246,9 @@ pub enum M5Rec {
     /// value. Exact under v1's single-applier M2 realization (nothing lands
     /// between a transact's base and its commit); any future M2 concurrency
     /// realization that lets disjoint-key commits land in that window must
-    /// re-examine this record first (or move to the explicit-runs form, Open
+    /// re-examine this record first (or move to the explicit-ispans form, Open
     /// decision #4), and beside it the slice's origins, a third thing read
-    /// at the fold: every record that places a run of an origin the slice
+    /// at the fold: every record that places an ispan of an origin the slice
     /// does not hold gives it the next number, whatever document the
     /// record's keys name, so two folds at once could not both take it. The
     /// origins are one value all placing records add to, in journal order.
@@ -1258,43 +1258,43 @@ pub enum M5Rec {
     /// `new → source` in `fork_sources` (SOURCE★), beside the count it shares
     /// in `source_copied` — read at the fold, as the share is — and those
     /// maps are the one place the facts survive the reclaim floor. The
-    /// explicit-runs migration of Open decision #4 carries the runs beside
-    /// `source`, never in place of it — a record that named the runs alone
+    /// explicit-ispans migration of Open decision #4 carries the ispans beside
+    /// `source`, never in place of it — a record that named the ispans alone
     /// would leave every fork minted after it answering no source.
     #[non_exhaustive]
     VersionSnapshot { source: Address, new: Address },
     /// The publish shot's placing record (PUB-2.33; signed-ops D25).
     ///
     /// It carries the shot's change and not the member's arrangement:
-    /// `runs`, the client's runs as the store placed them — in order, the
+    /// `ispans`, the client's ispans as the store placed them — in order, the
     /// draft-native ones re-inserted — and the shot's [`ShotTerms`], which
-    /// say what of the base those runs replace and which the fold notes for
+    /// say what of the base those ispans replace and which the fold notes for
     /// the member: `terms.base` and `terms.base_extent` the base the request
     /// named and the extent its copy took, `terms.placed` the positions
-    /// `runs` hold, and `terms.stretches` the partition — each stretch of
-    /// the base the next `placed` positions of `runs` replace. A shot that
+    /// `ispans` hold, and `terms.stretches` the partition — each stretch of
+    /// the base the next `placed` positions of `ispans` replace. A shot that
     /// carried no stretch list is the one stretch over the base's positions
     /// `[1, base_extent]` — over nothing in the birth shape, which has no
     /// base — and its record spells none: `terms.stretches` is empty exactly
     /// there. So one record shape serves the whole form and the change, and
-    /// its size follows the runs the shot placed, never the member's.
+    /// its size follows the ispans the shot placed, never the member's.
     ///
     /// **The fold builds the member from its base.** The member's
-    /// arrangement is the base's content run-list with every stretch
-    /// replaced by its runs, in one walk of that list
-    /// (`RunList::spliced`) — the empty list where the shot names no base —
+    /// arrangement is the base's content ispan-list with every stretch
+    /// replaced by its ispans, in one walk of that list
+    /// (`IspanList::spliced`) — the empty list where the shot names no base —
     /// and nothing is appended to R: a published member's arrangement only
     /// grows, so what it ever contained is what it arranges (P4★). The
     /// base's positions past `base_extent` are touched by no stretch, so
     /// they stand in the member where the base holds them: the deposits the
     /// render post-dates, carried as the whole form carries them (PUB-2.42,
-    /// PUB-2.45), by the fold's read and no run of the record's.
+    /// PUB-2.45), by the fold's read and no ispan of the record's.
     ///
-    /// **Stretch by stretch.** `runs` hold each stretch's runs after the
-    /// last's, and a run never spans two stretches: the staging restarts its
-    /// run accumulator at each stretch boundary, so two I-adjacent runs of
-    /// two stretches are two runs here, and the positions each stretch
-    /// placed partition `runs` exactly. Only the fold's splice merges across
+    /// **Stretch by stretch.** `ispans` hold each stretch's ispans after the
+    /// last's, and an ispan never spans two stretches: the staging restarts its
+    /// ispan accumulator at each stretch boundary, so two I-adjacent ispans of
+    /// two stretches are two ispans here, and the positions each stretch
+    /// placed partition `ispans` exactly. Only the fold's splice merges across
     /// a boundary, at the seams it makes in the member's list.
     ///
     /// **Linearization-at-fold**: the fold reads the base's then-current
@@ -1325,7 +1325,7 @@ pub enum M5Rec {
     /// just made. `None` is a shot naming no draft, or one keeping its
     /// rendering draft's base (skep #944), which moves no base.
     #[non_exhaustive]
-    ShotPlace { doc: Address, runs: Vec<Run>, terms: ShotTerms, draft: Option<Address> },
+    ShotPlace { doc: Address, ispans: Vec<Ispan>, terms: ShotTerms, draft: Option<Address> },
     /// The record of where a draft stands: the staging operation's of where
     /// it began (B3-S10), and the landing op's of the base it moved to and
     /// the merge it carries (the landing lane; skep #764).
@@ -1384,13 +1384,13 @@ pub enum M5Rec {
     ///
     /// `changes` are in the coordinates of `doc`'s arrangement as it stood
     /// before the record — each a [`Splice`]: positions removed at an
-    /// ordinal, runs placed where they stood — ascending and apart, as the
+    /// ordinal, ispans placed where they stood — ascending and apart, as the
     /// body that stages it judged them
     /// ([`Vstream::edit`](crate::Vstream::edit), or
     /// [`stage_substitute`](crate::stage_substitute) for a publication's
     /// kept places). The fold splices every one
     /// in one build of the list, which shares every node no change reaches,
-    /// R-appends each placed run's iextent (J1★;
+    /// R-appends each placed ispan's iextent (J1★;
     /// P4★), and moves `doc`'s arranged-at entry to its commit whatever the
     /// list holds, an EMPTY list included (MOVED★): the record of a landing
     /// that changed no position — its base and marker in the base record
@@ -1398,23 +1398,23 @@ pub enum M5Rec {
     ///
     /// **What it appends to R, by surface.** One record serves two wire
     /// frames and the publication's re-window, and R gains the same thing
-    /// under all three — a span for each run
+    /// under all three — a span for each ispan
     /// a change places, and nothing for what a change removes (P2: the
     /// removed addresses keep the pairs that placed them). For a text edit
-    /// (`edit`) the placed runs are the values the call minted, one run a
+    /// (`edit`) the placed ispans are the values the call minted, one ispan a
     /// change that mints, so every minted address enters R↾doc in the
     /// commit that mints it. For a landing, an undo, a withdrawal or a
-    /// restore (`set_arrangement`) they are the runs the frame names by
+    /// restore (`set_arrangement`) they are the ispans the frame names by
     /// identity, appended whether or not R↾doc holds them already, as a
-    /// `reinstate`'s are: a run put back gains a second span, and a frame
+    /// `reinstate`'s are: an ispan put back gains a second span, and a frame
     /// that names only the stretch it changes appends only that stretch's
-    /// runs, where one replacing the whole arrangement appends every run it
+    /// ispans, where one replacing the whole arrangement appends every ispan it
     /// re-places. For a publication's re-window of a draft at its kept
     /// places ([`stage_substitute`](crate::stage_substitute)) they are the
-    /// published runs put where the draft's own words stood: a change a
-    /// place and a run a piece, never coalesced in the record, so R↾doc
+    /// published ispans put where the draft's own words stood: a change a
+    /// place and an ispan a piece, never coalesced in the record, so R↾doc
     /// gains a span a piece — in the record's order, by place — where the
-    /// run-list holds two I-adjacent pieces as one run.
+    /// ispan-list holds two I-adjacent pieces as one ispan.
     ///
     /// It mints nothing and notes no birth extent, as a
     /// [`ContentPlace`](M5Rec::ContentPlace) notes none (BIRTH★), and it
@@ -1436,24 +1436,24 @@ impl M5State {
         M5State::default()
     }
 
-    /// Returns the slice in the form that writes every run-list as its runs
+    /// Returns the slice in the form that writes every ispan-list as its ispans
     /// in V-order.
     ///
     /// The slice's own `Serialize` is its checkpoint form: one table of the
     /// nodes its lists are held as, each list a root of it. That form
     /// writes how each list's tree is grouped, which follows the records
-    /// the list was folded from and not its run sequence alone, so two
+    /// the list was folded from and not its ispan sequence alone, so two
     /// equal slices reached two ways write two tables. This form writes
     /// none of it: every field but the origins, eight, in their order, a
-    /// document's arrangement its content runs and then its link runs,
-    /// R's recorded spans whole and its named lists a run sequence each.
-    /// No handle is written, and no origins: every run and span is its
+    /// document's arrangement its content ispans and then its link ispans,
+    /// R's recorded spans whole and its named lists an ispan sequence each.
+    /// No handle is written, and no origins: every ispan and span is its
     /// whole address and width, built from the place the slice holds. It
     /// is a function of the slice's value, which is what a rendering
     /// compared across histories needs — the engine's world dump renders
     /// the slice through it.
-    pub fn as_run_sequences(&self) -> impl Serialize + '_ {
-        RunSequences {
+    pub fn as_ispan_sequences(&self) -> impl Serialize + '_ {
+        IspanSequences {
             arrangements: Arranged(self),
             provenance: self.provenance.in_whole(&self.origins),
             birth_extents: &self.birth_extents,
@@ -1465,32 +1465,32 @@ impl M5State {
         }
     }
 
-    /// Reads a slice from the form [`as_run_sequences`] writes.
+    /// Reads a slice from the form [`as_ispan_sequences`] writes.
     ///
-    /// Each map is decoded entry by entry and each list run by run, every
-    /// address, run and span through its own door; a list's runs are merged
+    /// Each map is decoded entry by entry and each list ispan by ispan, every
+    /// address, ispan and span through its own door; a list's ispans are merged
     /// as they are placed, so the slice holds the maximal merge whatever the
     /// form presented, and each list's tree comes out as a bulk build
     /// shapes it. The lists share no node with one another: this form
     /// writes each whole.
     ///
     /// **The origins are numbered as the form is read**: each document's
-    /// content runs and then its link runs, the documents in address
-    /// order, then R's recorded spans and its named lists' runs — an origin
-    /// minted where its first run stands in that order
+    /// content ispans and then its link ispans, the documents in address
+    /// order, then R's recorded spans and its named lists' ispans — an origin
+    /// minted where its first ispan stands in that order
     /// (`Origins::placing`), which is not the order a fold of the slice's
     /// records met them in. The slice read is equal to the one that wrote
     /// the form all the same: the slice's equality is of what it holds and
     /// never of that numbering.
     ///
-    /// [`as_run_sequences`]: M5State::as_run_sequences
+    /// [`as_ispan_sequences`]: M5State::as_ispan_sequences
     ///
     /// # Errors
     ///
     /// Returns `D::Error` where a field does not decode, R's span-shape
     /// clause among the refusals.
-    pub fn from_run_sequences<'de, D: Deserializer<'de>>(deserializer: D) -> Result<M5State, D::Error> {
-        let RunSequencesShadow {
+    pub fn from_ispan_sequences<'de, D: Deserializer<'de>>(deserializer: D) -> Result<M5State, D::Error> {
+        let IspanSequencesShadow {
             arrangements,
             provenance,
             birth_extents,
@@ -1499,12 +1499,12 @@ impl M5State {
             arranged_at,
             draft_bases,
             source_copied,
-        } = RunSequencesShadow::deserialize(deserializer)?;
+        } = IspanSequencesShadow::deserialize(deserializer)?;
         let mut origins = Origins::default();
-        let mut placed = |runs: &RunsRead| {
-            let (table, placed) = origins.placing(&runs.0);
+        let mut placed = |ispans: &IspansRead| {
+            let (table, placed) = origins.placing(&ispans.0);
             origins = table;
-            RunList::placed_in_order(&origins, placed)
+            IspanList::placed_in_order(&origins, placed)
         };
         let arrangements: im::OrdMap<Address, DocArrangement> = arrangements
             .into_iter()
@@ -1546,13 +1546,13 @@ impl M5State {
             .unwrap_or_else(|| &*EMPTY_ARRANGEMENT)
     }
 
-    /// Returns `doc`'s content run-list, empty for an absent document.
-    pub(crate) fn content_list(&self, doc: &Address) -> &RunList {
+    /// Returns `doc`'s content ispan-list, empty for an absent document.
+    pub(crate) fn content_list(&self, doc: &Address) -> &IspanList {
         &self.arrangement_of(doc).content
     }
 
-    /// Returns `doc`'s link run-list, empty for an absent document.
-    pub(crate) fn link_list(&self, doc: &Address) -> &RunList {
+    /// Returns `doc`'s link ispan-list, empty for an absent document.
+    pub(crate) fn link_list(&self, doc: &Address) -> &IspanList {
         &self.arrangement_of(doc).link
     }
 
@@ -1561,20 +1561,20 @@ impl M5State {
     ///
     /// A suite stands a document at a list no sequence of records it could
     /// afford builds — one at the list cap, its nodes shared
-    /// (`RunList::sharing`) — and drives the operations from there. No fold
+    /// (`IspanList::sharing`) — and drives the operations from there. No fold
     /// arm installs a list whole: every other field is left as it stands,
     /// the origins among them.
     ///
     /// **Precondition.** The two lists were built beside this state's
-    /// origins (`RunList::sharing` handed them): a place of theirs names a
+    /// origins (`IspanList::sharing` handed them): a place of theirs names a
     /// handle of this state's table. The seam adds no origin.
     #[cfg(test)]
-    pub(crate) fn holding(&self, doc: &Address, content: RunList, link: RunList) -> M5State {
+    pub(crate) fn holding(&self, doc: &Address, content: IspanList, link: IspanList) -> M5State {
         M5State { arrangements: self.arrangements.update(doc.clone(), DocArrangement { content, link }), ..self.clone() }
     }
 
     /// Returns whether this slice and `other` hold the same arrangement
-    /// map: the same documents, each with the same two run sequences.
+    /// map: the same documents, each with the same two ispan sequences.
     ///
     /// One map held twice is one map, by identity, no entry read.
     pub(crate) fn same_arrangements(&self, other: &M5State) -> bool {
@@ -1582,24 +1582,24 @@ impl M5State {
             || (self.arrangements.len() == other.arrangements.len()
                 && self.arrangements.iter().zip(other.arrangements.iter()).all(|((doc, mine), (other_doc, theirs))| {
                     doc == other_doc
-                        && mine.content.same_runs(&self.origins, &theirs.content, &other.origins)
-                        && mine.link.same_runs(&self.origins, &theirs.link, &other.origins)
+                        && mine.content.same_ispans(&self.origins, &theirs.content, &other.origins)
+                        && mine.link.same_ispans(&self.origins, &theirs.link, &other.origins)
                 }))
     }
 
     /// Returns whether `doc` is arranged alike in this state and in
-    /// `other`: the same content run sequence and the same link one.
+    /// `other`: the same content ispan sequence and the same link one.
     ///
     /// It is what comparing the two states'
-    /// [`content_runs`](M5State::content_runs) and then their
-    /// [`link_runs`](M5State::link_runs) with `Iterator::eq` answers, for
-    /// a caller that wants the answer and no run — the question a reader of
+    /// [`content_ispans`](M5State::content_ispans) and then their
+    /// [`link_ispans`](M5State::link_ispans) with `Iterator::eq` answers, for
+    /// a caller that wants the answer and no ispan — the question a reader of
     /// two states of one board asks of each document, the world before a
     /// commit and the world after it. Each list is first tested for
     /// identity: two states that hold one list for `doc`, as every state
     /// either side of a record that did not touch `doc` does, answer on a
-    /// pointer comparison and read no run. Only where the two hold
-    /// different lists are the run sequences compared, run by run, each
+    /// pointer comparison and read no ispan. Only where the two hold
+    /// different lists are the ispan sequences compared, ispan by ispan, each
     /// through its own state's origins, so the answer is the same whatever
     /// each state numbers an origin — two states rebuilt apart included.
     ///
@@ -1608,7 +1608,7 @@ impl M5State {
     /// named, and never floats to a head.
     pub fn arranged_alike(&self, other: &M5State, doc: &Address) -> bool {
         let (mine, theirs) = (self.arrangement_of(doc), other.arrangement_of(doc));
-        let alike = |a: &RunList, b: &RunList| a.same_runs(&self.origins, b, &other.origins);
+        let alike = |a: &IspanList, b: &IspanList| a.same_ispans(&self.origins, b, &other.origins);
         alike(&mine.content, &theirs.content) && alike(&mine.link, &theirs.link)
     }
 
@@ -1622,25 +1622,25 @@ impl M5State {
         &self.arrangements
     }
 
-    /// Returns the map with `doc`'s content run-list replaced by `f` of it.
+    /// Returns the map with `doc`'s content ispan-list replaced by `f` of it.
     ///
     /// An absent doc reads as the empty arrangement, asked of
     /// [`arrangement_of`](M5State::arrangement_of) as every read asks it.
     /// Stating the read-modify-write once leaves each editing fold arm showing
-    /// only what distinguishes it: which run-list operation it performs, and
+    /// only what distinguishes it: which ispan-list operation it performs, and
     /// what it does to R.
     #[must_use = "returns the updated arrangements map; it does not modify the receiver"]
     fn arrangements_with_content(
         &self,
         doc: &Address,
-        f: impl FnOnce(&RunList) -> RunList,
+        f: impl FnOnce(&IspanList) -> IspanList,
     ) -> im::OrdMap<Address, DocArrangement> {
         let mut arr = self.arrangement_of(doc).clone();
         arr.content = f(&arr.content);
         self.arrangements.update(doc.clone(), arr)
     }
 
-    /// Returns the map with `doc`'s link run-list replaced by `f` of it.
+    /// Returns the map with `doc`'s link ispan-list replaced by `f` of it.
     ///
     /// It is the link-subspace twin of
     /// [`arrangements_with_content`](M5State::arrangements_with_content).
@@ -1648,7 +1648,7 @@ impl M5State {
     fn arrangements_with_link(
         &self,
         doc: &Address,
-        f: impl FnOnce(&RunList) -> RunList,
+        f: impl FnOnce(&IspanList) -> IspanList,
     ) -> im::OrdMap<Address, DocArrangement> {
         let mut arr = self.arrangement_of(doc).clone();
         arr.link = f(&arr.link);
@@ -1699,7 +1699,7 @@ impl M5State {
     /// answers. It answers the address named, as every read here does: a
     /// caller holding a document rather than its birth version asks the chain
     /// card's [`birth_version`](crate::birth_version) for that address first.
-    /// One map lookup, reading no run; the extent is lent, as
+    /// One map lookup, reading no ispan; the extent is lent, as
     /// [`shot_terms`](M5State::shot_terms) lends the terms beside it, and a
     /// caller keeping it clones it.
     pub fn birth_extent(&self, member: &Address) -> Option<&Nat> {
@@ -1716,7 +1716,7 @@ impl M5State {
     /// member's address — or `None` for a member no shot's record names: a
     /// member an owned `version` minted, and every address that is no version
     /// member. Answers the address named — a trunk document answers `None`,
-    /// never its head's — and reads no run. One map lookup.
+    /// never its head's — and reads no ispan. One map lookup.
     pub fn shot_terms(&self, member: &Address) -> Option<&ShotTerms> {
         self.shot_terms.get(member)
     }
@@ -1743,7 +1743,7 @@ impl M5State {
     /// the surface the deposit lands in, and the doc-metadata read, which
     /// serves the entry as `arranged_at`, for the
     /// [`reading_surface`](crate::reading_surface) of the address it names.
-    /// One map lookup, reading no run; the position is `Copy`.
+    /// One map lookup, reading no ispan; the position is `Copy`.
     pub fn arranged_at(&self, doc: &Address) -> Option<Seq> {
         self.arranged_at.get(doc).copied()
     }
@@ -1766,11 +1766,11 @@ impl M5State {
     /// (every op validates before `stg.push`), or one M2 recovered with its
     /// journal/checkpoint integrity. An out-of-contract record (a
     /// `ContentPlace.at` past the append boundary, a `ContentRemove`
-    /// overrunning the run-list, a cut vector violating R-PRE, a
+    /// overrunning the ispan-list, a cut vector violating R-PRE, a
     /// `ContentEdit` whose changes overlap or run past the list) arises only
     /// from corruption or from a record staged past the ops ([`M5Rec`]'s
     /// seals say how), is outside the input class, and is not re-validated
-    /// here; the run-list clamps keep the fold panic-free regardless.
+    /// here; the ispan-list clamps keep the fold panic-free regardless.
     /// Determinism for `VersionSnapshot` holds because records replay in
     /// journal order, so `source`'s arrangement is reconstructed to its
     /// fork-point value before the snapshot reads it.
@@ -1782,7 +1782,7 @@ impl M5State {
         let moved = |doc: &Address| self.arranged_at.update(doc.clone(), at);
         match r {
             // §3/§5 fold: splice, merged at its two seams, and append each
-            // placed run's iextent to R in the same fold — one new M5State,
+            // placed ispan's iextent to R in the same fold — one new M5State,
             // one M2 root install, so a reader never observes
             // M-updated-without-R
             // (J1★ ⇒ P4★/P4a; with INSERT's composite, J0 ⇒ P7a).
@@ -1793,14 +1793,14 @@ impl M5State {
             // that names it before its mint's record — which no op stages —
             // notes nothing rather than its own count as the birth.
             //
-            // The record's runs are placed in the origins once, in the
-            // record's order (`Origins::placing`): each run looked up, an
-            // origin first met here minted, and the run then the place the
-            // list holds — or the whole run, where it fits no place. The
+            // The record's ispans are placed in the origins once, in the
+            // record's order (`Origins::placing`): each ispan looked up, an
+            // origin first met here minted, and the ispan then the place the
+            // list holds — or the whole ispan, where it fits no place. The
             // splice and R are handed those very values, so R records each
-            // span as the place its run was, with no second lookup.
-            M5Rec::ContentPlace { doc, at: ordinal, runs } => {
-                let (origins, placed) = self.origins.placing(runs);
+            // span as the place its ispan was, with no second lookup.
+            M5Rec::ContentPlace { doc, at: ordinal, ispans } => {
+                let (origins, placed) = self.origins.placing(ispans);
                 let provenance = self.provenance.append(doc, &placed);
                 M5State {
                     arrangements: self.arrangements_with_content(doc, |c| c.splice_in(&origins, ordinal, placed)),
@@ -1816,7 +1816,7 @@ impl M5State {
             }
             // The shot's placement (signed-ops D25): the member's list built
             // from its base's, read at this record's own slot, with every
-            // stretch replaced by its runs (`shot_member_list`) — the base's
+            // stretch replaced by its ispans (`shot_member_list`) — the base's
             // tree read at the stretches' ends alone and shared wherever no
             // stretch reaches — and the member's terms noted beside its
             // birth extent. Nothing
@@ -1828,7 +1828,7 @@ impl M5State {
             // since the record is pushed whatever the placement holds. The
             // count is read off the list this record leaves the member
             // holding, built once and then installed, as the snapshot arm
-            // below counts the list it shares. A list of no run leaves the
+            // below counts the list it shares. A list of no ispan leaves the
             // arrangement absent under the lazy convention (≡ empty), as the
             // snapshot arm leaves an empty source's `new`. No fork source is
             // noted: the shot mints its member off no source (SOURCE★).
@@ -1843,8 +1843,8 @@ impl M5State {
             // past the shot (skep #870); a draft the map holds no entry for
             // gains one naming the member as its source too. A record naming
             // no draft moves nothing.
-            M5Rec::ShotPlace { doc, runs, terms, draft } => {
-                let (origins, content) = self.shot_member_list(runs, terms, &mut |_| {});
+            M5Rec::ShotPlace { doc, ispans, terms, draft } => {
+                let (origins, content) = self.shot_member_list(ispans, terms, &mut |_| {});
                 let birth_extents = self.birth_extents_noting(doc, || content.total_width());
                 let shot_terms = self.shot_terms.update(doc.clone(), terms.clone());
                 let draft_bases = match draft {
@@ -1890,7 +1890,7 @@ impl M5State {
             // join the two sides, merged at their one seam. C and R untouched
             // (NonDestruction is
             // structural — M5 has no content-reclamation path; P2 keeps every
-            // R pair). A text delete never touches the link run-list (P4).
+            // R pair). A text delete never touches the link ispan-list (P4).
             M5Rec::ContentRemove { doc, from, width } => M5State {
                 origins: self.origins.clone(),
                 arrangements: self.arrangements_with_content(doc, |c| c.remove_range(&self.origins, from, width)),
@@ -1916,32 +1916,32 @@ impl M5State {
                 source_copied: self.source_copied.clone(),
             },
             // §8 fold: append `link` after the link subspace's arranged
-            // positions, coalescing with the prior link run if I-adjacent
+            // positions, coalescing with the prior link ispan if I-adjacent
             // (sequential A_L(d) allocations are — the maximally-merged link
             // list is a valid S8★ witness). No R append (J-LV).
             //
-            // The seated address becomes a Run start, so it walks `Run`'s own
+            // The seated address becomes an Ispan start, so it walks `Ispan`'s own
             // door rather than a struct literal: `stage_seat_link` establishes
             // the shape on the live path, but a record's `Address` re-enters
             // only M1's `validate` on the replay path, and T4-validity does
             // not imply a full element position. An address the door refuses
             // is a no-op here. The fold is infallible and runs inside
             // `Kernel::open`, so panicking is not the alternative; and placing
-            // it is worse than dropping it, a link run whose I-extent covered a
+            // it is worse than dropping it, a link ispan whose I-extent covered a
             // whole document or a whole subspace refusing every later link of
             // that document for good, CL-UNIQ being I-extent membership.
             //
-            // No arranged-at entry moves (MOVED★): the link run-list is no
+            // No arranged-at entry moves (MOVED★): the link ispan-list is no
             // part of the content arrangement, so a link write homed in the
             // draft never refuses an edit typed before it.
             //
-            // The seated run is placed in the origins as a placement's runs
+            // The seated ispan is placed in the origins as a placement's ispans
             // are: a home's first seat mints its link subspace's origin.
             M5Rec::LinkSeat { doc, link } => {
-                let (origins, arrangements) = match Run::new(link.clone(), Nat::one()) {
+                let (origins, arrangements) = match Ispan::new(link.clone(), Nat::one()) {
                     Ok(seated) => {
                         let (origins, placed) = self.origins.placing([&seated]);
-                        let arrangements = self.arrangements_with_link(doc, |l| placed.into_iter().fold(l.clone(), |list, run| list.append(&origins, run)));
+                        let arrangements = self.arrangements_with_link(doc, |l| placed.into_iter().fold(l.clone(), |list, ispan| list.append(&origins, ispan)));
                         (origins, arrangements)
                     }
                     Err(_) => (self.origins.clone(), self.arrangements.clone()),
@@ -1958,7 +1958,7 @@ impl M5State {
                     source_copied: self.source_copied.clone(),
                 }
             }
-            // §7 fold: share `source`'s then-current content run-list into
+            // §7 fold: share `source`'s then-current content ispan-list into
             // `new` (one more handle on its tree's root — O(1)) and NAME
             // that list in R as what `new` contained at its mint
             // (`Provenance::named`): the same root, shared a second time,
@@ -2001,9 +2001,9 @@ impl M5State {
             // a bare document, and never a reading of it made here. Beside it
             // the count the copy took, on both branches too: the width of the
             // list shared, zero for an empty surface, read once here off
-            // the list's root and by the birth extent as well — no run of
+            // the list's root and by the birth extent as well — no ispan of
             // the list it shares is read. The origins are shared as the
-            // list is: the snapshot places no run, so the state it leaves
+            // list is: the snapshot places no ispan, so the state it leaves
             // holds the very table this one does, and the three handles on
             // the one root read their places by it.
             //
@@ -2035,7 +2035,7 @@ impl M5State {
                     let provenance = self.provenance.named(new, content.clone());
                     let arr = DocArrangement {
                         content,
-                        link: RunList::default(),
+                        link: IspanList::default(),
                     };
                     M5State {
                         origins: self.origins.clone(),
@@ -2114,23 +2114,23 @@ impl M5State {
                 source_copied: self.source_copied.clone(),
             },
             // The edit's fold: every change spliced in one pass over the
-            // changes (`RunList::spliced`), the list read at their cuts
-            // alone, and each placed run's iextent appended
+            // changes (`IspanList::spliced`), the list read at their cuts
+            // alone, and each placed ispan's iextent appended
             // to R in the same fold, as the placement's arm appends them
-            // (J1★ ⇒ P4★) — the values a text edit minted, the runs a
-            // landing placed by identity and the published runs a
+            // (J1★ ⇒ P4★) — the values a text edit minted, the ispans a
+            // landing placed by identity and the published ispans a
             // re-window put at its kept places alike; what a change removes
             // leaves R as it stands (P2). A record of no change leaves the
             // arrangement map as it stands, an absent document absent, and
-            // one that places no run appends no entry to R.
+            // one that places no ispan appends no entry to R.
             //
             // The arranged-at entry moves on every branch (MOVED★): the
             // fact is the record, so an edit of no change — a landing whose
             // words already stand, its base in the record beside it —
             // refuses the next frame typed before it all the same.
             //
-            // Every run the record places is placed in the origins once,
-            // the changes in their order and each change's runs in theirs
+            // Every ispan the record places is placed in the origins once,
+            // the changes in their order and each change's ispans in theirs
             // (`Origins::placing`), and the splice and R are handed those
             // values, as the placement's arm hands them.
             M5Rec::ContentEdit { doc, changes } => {
@@ -2150,25 +2150,25 @@ impl M5State {
         }
     }
 
-    /// Returns what an edit's record leaves of `doc`'s content run-list:
-    /// the origins with every run the record places held, those runs as
+    /// Returns what an edit's record leaves of `doc`'s content ispan-list:
+    /// the origins with every ispan the record places held, those ispans as
     /// the list holds them, and the list with every change made.
     ///
-    /// The record's runs are placed in the origins once, the changes in
-    /// their order and each change's runs in theirs (`Origins::placing`),
+    /// The record's ispans are placed in the origins once, the changes in
+    /// their order and each change's ispans in theirs (`Origins::placing`),
     /// and the list is spliced with each change's share of them
-    /// ([`RunList::spliced`]): as many as the change carries, in order. The
-    /// placed runs are handed back for R, which records each as it is held.
+    /// ([`IspanList::spliced`]): as many as the change carries, in order. The
+    /// placed ispans are handed back for R, which records each as it is held.
     ///
     /// `steps` is `spliced`'s; the fold hands it a count that compiles
     /// away, and a lookup in the origins is no step.
-    pub(crate) fn content_edited(&self, doc: &Address, changes: &[Splice], steps: &mut impl FnMut(u64)) -> (Origins, Vec<Held>, RunList) {
-        let (origins, placed) = self.origins.placing(changes.iter().flat_map(|change| change.runs.iter()));
+    pub(crate) fn content_edited(&self, doc: &Address, changes: &[Splice], steps: &mut impl FnMut(u64)) -> (Origins, Vec<Held>, IspanList) {
+        let (origins, placed) = self.origins.placing(changes.iter().flat_map(|change| change.ispans.iter()));
         let mut rest = placed.as_slice();
         let shares: Vec<PlacedSplice<'_>> = changes
             .iter()
             .map(|change| {
-                let (mine, later) = rest.split_at(change.runs.len().min(rest.len()));
+                let (mine, later) = rest.split_at(change.ispans.len().min(rest.len()));
                 rest = later;
                 PlacedSplice { at: &change.at, width: &change.width, placed: mine }
             })
@@ -2178,40 +2178,40 @@ impl M5State {
     }
 
     /// Returns the arrangement a shot's placing record leaves its member
-    /// holding — its base's content run-list with every stretch replaced
-    /// by its runs — and the origins with every run the record places
+    /// holding — its base's content ispan-list with every stretch replaced
+    /// by its ispans — and the origins with every ispan the record places
     /// held.
     ///
-    /// The record's runs are placed in the origins first, in the record's
-    /// order (`Origins::placing`), which is its stretches' order, each run
-    /// then the place the list holds or the whole run. The base is
+    /// The record's ispans are placed in the origins first, in the record's
+    /// order (`Origins::placing`), which is its stretches' order, each ispan
+    /// then the place the list holds or the whole ispan. The base is
     /// `terms.base`'s list as this state holds it — the empty
     /// list in the birth shape — and the changes are the record's partition
-    /// (`shot_stretches`): each stretch of the base and the runs that replace
-    /// it, ascending and apart, made together by [`RunList::spliced`]. So a
+    /// (`shot_stretches`): each stretch of the base and the ispans that replace
+    /// it, ascending and apart, made together by [`IspanList::spliced`]. So a
     /// record of `k` stretches reads the base's tree at its stretches' ends
     /// alone, the member shares every node of its base no stretch reaches,
-    /// and the run-list's seams merge what two neighbouring stretches, or a
+    /// and the ispan-list's seams merge what two neighbouring stretches, or a
     /// stretch and the base beside it, hold I-adjacent. A record with no
     /// stretch list is one change over the base's whole extent: it opens no
-    /// node of the base, reads none of its runs and shares none of its
-    /// nodes, its member being the bulk build of the runs the record
+    /// node of the base, reads none of its ispans and shares none of its
+    /// nodes, its member being the bulk build of the ispans the record
     /// carries — with the base's tail past the extent kept after them,
-    /// where a deposit grew the base since the copy. No run of the record
-    /// is copied on the way: a run that fits is placed as three words.
+    /// where a deposit grew the base since the copy. No ispan of the record
+    /// is copied on the way: an ispan that fits is placed as three words.
     ///
-    /// `steps` is `spliced`'s: one for every stretch, one for every run
+    /// `steps` is `spliced`'s: one for every stretch, one for every ispan
     /// placed, one for every node of the base's tree opened and one for
-    /// every run of an opened leaf read. The fold hands it a count that
+    /// every ispan of an opened leaf read. The fold hands it a count that
     /// compiles away. A lookup in the origins is no step.
-    pub(crate) fn shot_member_list(&self, runs: &[Run], terms: &ShotTerms, steps: &mut impl FnMut(u64)) -> (Origins, RunList) {
-        let (origins, placed) = self.origins.placing(runs);
-        let stretches = shot_stretches(runs, terms);
+    pub(crate) fn shot_member_list(&self, ispans: &[Ispan], terms: &ShotTerms, steps: &mut impl FnMut(u64)) -> (Origins, IspanList) {
+        let (origins, placed) = self.origins.placing(ispans);
+        let stretches = shot_stretches(ispans, terms);
         let changes: Vec<PlacedSplice<'_>> =
-            stretches.iter().map(|stretch| PlacedSplice { at: &stretch.at, width: &stretch.width, placed: &placed[stretch.runs.clone()] }).collect();
+            stretches.iter().map(|stretch| PlacedSplice { at: &stretch.at, width: &stretch.width, placed: &placed[stretch.ispans.clone()] }).collect();
         let member = match &terms.base {
             Some(base) => self.content_list(base).spliced(&origins, &changes, steps),
-            None => RunList::default().spliced(&origins, &changes, steps),
+            None => IspanList::default().spliced(&origins, &changes, steps),
         };
         (origins, member)
     }
@@ -2245,34 +2245,34 @@ impl M5State {
 }
 
 /// One change a shot's placing record makes to its base's list: the
-/// positions removed, and which of the record's runs replace them.
+/// positions removed, and which of the record's ispans replace them.
 struct Stretched {
     /// The ordinal of the first position of the base removed.
     at: Nat,
     /// How many positions are removed from `at` on.
     width: Nat,
-    /// The runs placed where they stood, as a range of the record's runs.
-    runs: std::ops::Range<usize>,
+    /// The ispans placed where they stood, as a range of the record's ispans.
+    ispans: std::ops::Range<usize>,
 }
 
 /// Returns a shot's placing record as the changes its fold makes to the
-/// base's list: one a stretch, each with its share of the record's runs.
+/// base's list: one a stretch, each with its share of the record's ispans.
 ///
 /// Each stretch removes its `width` positions of the base from its `start`
-/// on and places the next runs of `runs` that hold its `placed` positions;
-/// the staging closes a run at every stretch boundary, so the positions
-/// partition `runs` exactly. A record with no stretch list is the one
-/// change over the base's positions `[1, base_extent]` placing every run —
-/// over nothing where it names no base, the birth shape. The runs are
+/// on and places the next ispans of `ispans` that hold its `placed` positions;
+/// the staging closes an ispan at every stretch boundary, so the positions
+/// partition `ispans` exactly. A record with no stretch list is the one
+/// change over the base's positions `[1, base_extent]` placing every ispan —
+/// over nothing where it names no base, the birth shape. The ispans are
 /// named by where they stand in the record and not copied.
 ///
 /// Total over records no staging wrote, as the fold's panic-free promise
-/// requires: a run that passes its stretch's count is placed whole in that
-/// stretch, and the runs left past the last stretch's count are placed with
+/// requires: an ispan that passes its stretch's count is placed whole in that
+/// stretch, and the ispans left past the last stretch's count are placed with
 /// it.
-fn shot_stretches(runs: &[Run], terms: &ShotTerms) -> Vec<Stretched> {
+fn shot_stretches(ispans: &[Ispan], terms: &ShotTerms) -> Vec<Stretched> {
     if terms.stretches.is_empty() {
-        return vec![Stretched { at: Nat::one(), width: terms.base_extent.clone().unwrap_or_default(), runs: 0..runs.len() }];
+        return vec![Stretched { at: Nat::one(), width: terms.base_extent.clone().unwrap_or_default(), ispans: 0..ispans.len() }];
     }
     let mut next = 0usize;
     let last = terms.stretches.len() - 1;
@@ -2284,14 +2284,14 @@ fn shot_stretches(runs: &[Run], terms: &ShotTerms) -> Vec<Stretched> {
             let first = next;
             let mut held = Nat::default();
             while held < stretch.placed {
-                let Some(run) = runs.get(next) else { break };
-                held += run.width();
+                let Some(ispan) = ispans.get(next) else { break };
+                held += ispan.width();
                 next += 1;
             }
             if index == last {
-                next = runs.len();
+                next = ispans.len();
             }
-            Stretched { at: stretch.start.clone(), width: stretch.width.clone(), runs: first..next }
+            Stretched { at: stretch.start.clone(), width: stretch.width.clone(), ispans: first..next }
         })
         .collect()
 }

@@ -48,7 +48,7 @@ fn h1_a_op_at_delivers_the_withheld_arm_at_every_position_to_the_outsider_and_th
     let v = op(
         port,
         Some(&signed),
-        &publish_frame(CLAIMANT_DOC1, None, None, &[run(&d, &format!("{d}.0.1.1"), 2), run(&d, &format!("{d}.0.1.4"), 2)]),
+        &publish_frame(CLAIMANT_DOC1, None, None, &[ispan(&d, &format!("{d}.0.1.1"), 2), ispan(&d, &format!("{d}.0.1.4"), 2)]),
     );
     let (m, at_m) = (acked_addr(&v), acked_at(&v));
     let at_x = acked_at(&insert_text(port, &owner, &d, 6, "f"));

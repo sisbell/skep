@@ -12,7 +12,7 @@
 //! `retrieve_v` over the document's whole content extent, in PARTS where the
 //! extent passes `MAX_DELIVERY_ITEMS` (§2.1's parts rule), each delivery's
 //! items turned into the crate's typed [`Item`]s — a `content` or `hex` item
-//! a `Text`, an atom, a withheld run or an unknown kind a `Gap` at its width
+//! a `Text`, an atom, a withheld ispan or an unknown kind a `Gap` at its width
 //! — and the parts JOINED by [`Unit::new`]. The documents are DRAFTS read
 //! under the claimant's session, so the units carry the claimant's class and
 //! `Kind::Draft`, member the draft's own address — the supplement's feed
@@ -42,7 +42,7 @@
 //! the publish class alone mints — on a claimed board an attested write from
 //! a signed session, so the board keeps the claimant's device key, opens the
 //! FULL session the client's own handshake opens, and signs each shot's
-//! entry frame as the daemon composes it (`publish_windows`), the runs
+//! entry frame as the daemon composes it (`publish_windows`), the ispans
 //! windows onto a draft's I-space so the signed body is the windows alone.
 
 // A fixture module: the rows take what they need of this surface, and a
@@ -303,7 +303,7 @@ impl DevBoard {
     }
 
     /// THE SHOT, attested: the next member of `doc`'s chain whose arrangement
-    /// is `runs`, each a WINDOW onto another document's I-space — `(i_start,
+    /// is `ispans`, each a WINDOW onto another document's I-space — `(i_start,
     /// width)`, its origin the document that minted the address — so the
     /// signed body is the windows alone; `base` the member staged from with
     /// its extent, or none for the birth version. The member's address.
@@ -312,18 +312,18 @@ impl DevBoard {
         signed: &Session<'_>,
         doc: &Address,
         base: Option<(&Address, u64)>,
-        runs: &[(Address, u64)],
+        ispans: &[(Address, u64)],
     ) -> Address {
-        let pieces = runs.iter().map(|(start, width)| ShotSegmentPiece::Window {
+        let pieces = ispans.iter().map(|(start, width)| ShotSegmentPiece::Window {
             start,
-            width: NonZeroU64::new(*width).expect("a run has width"),
+            width: NonZeroU64::new(*width).expect("an ispan has width"),
         });
         let body =
             entry_body_publish(pieces, base.map(|(member, extent)| ShotBase { member, extent }));
         let mut frame = json!({
             "op": "publish",
             "doc": doc.to_string(),
-            "runs": runs
+            "ispans": ispans
                 .iter()
                 .map(|(start, width)| {
                     let start = start.to_string();
@@ -433,7 +433,7 @@ impl DevBoard {
 
     /// `copy`: `width` positions of `source` from content ordinal `from`
     /// transcluded into `doc` at content ordinal `at` — shared identity, one
-    /// run of the destination's arrangement per call. The ack's position.
+    /// ispan of the destination's arrangement per call. The ack's position.
     pub fn copy(&self, doc: &Address, at: u64, source: &Address, from: u64, width: u64) -> u64 {
         let frame = json!({
             "op": "copy",
@@ -655,16 +655,16 @@ impl DevBoard {
             .expect("the exchange")
     }
 
-    /// `image` over content ordinals `from ..` of `doc`: the V→I runs as
+    /// `image` over content ordinals `from ..` of `doc`: the V→I ispans as
     /// `(i_start, width)`, and the round trip's time.
     pub fn image(&self, doc: &Address, from: u64, width: u64) -> (Vec<(String, u64)>, Duration) {
         let t = Instant::now();
         let v = self.op(&frames::image(&doc.to_string(), from, width));
         let took = t.elapsed();
-        assert_eq!(v["resp"].as_str(), Some("runs"), "image {doc} {from}+{width}: {v}");
-        let runs = v["runs"]
+        assert_eq!(v["resp"].as_str(), Some("ispans"), "image {doc} {from}+{width}: {v}");
+        let ispans = v["ispans"]
             .as_array()
-            .expect("runs")
+            .expect("ispans")
             .iter()
             .map(|r| {
                 (
@@ -673,7 +673,7 @@ impl DevBoard {
                 )
             })
             .collect();
-        (runs, took)
+        (ispans, took)
     }
 
     /// `compare` between `rho1` — `(doc, from, width)` — and `rho2`: the

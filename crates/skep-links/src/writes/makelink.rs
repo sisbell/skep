@@ -8,7 +8,7 @@
 
 use skep_address::{content_subspace, validate, Address, Span};
 use skep_arrangement::{
-    as_ordinal_vspan, stage_seat_link, Caller, HasM5, M5Rec, M5State, Run, SeatError, VSpec,
+    as_ordinal_vspan, stage_seat_link, Caller, HasM5, M5Rec, M5State, Ispan, SeatError, VSpec,
 };
 use skep_kernel::{Seq, Staging, TxnError};
 use skep_namespace::{M3Rec, M3State};
@@ -60,7 +60,7 @@ pub enum SlotArg {
     /// Content I-spans, deposited verbatim (W6 (a); the wire's
     /// `{"spans": […]}`).
     ///
-    /// Each span is one the read by identity names and a `Run`'s `iextent`
+    /// Each span is one the read by identity names and an `Ispan`'s `iextent`
     /// is: its start a CONTENT-subspace element position, its width the
     /// ordinal displacement `0…0.n` with `n ≥ 1` — so level-uniform, and the
     /// shape a `Resolve` slot stores — checked by [`SlotArg::ill_formed_span`]
@@ -94,10 +94,10 @@ impl SlotArg {
     ///
     /// The I-span form's one shape — THE CONTENT CLAUSE (the wire-lane
     /// decision 5) — decided on the span's own bytes and no world read: a
-    /// span is admitted iff it is the extent of a content run, M5's
-    /// [`Run::new`] admitting its start (a T4-valid element position
+    /// span is admitted iff it is the extent of a content ispan, M5's
+    /// [`Ispan::new`] admitting its start (a T4-valid element position
     /// `doc·0·subspace·ordinal`) with its width's last component as the
-    /// run's width (so `n ≥ 1`) and that run's `iextent` being the span
+    /// ispan's width (so `n ≥ 1`) and that ispan's `iextent` being the span
     /// itself (so the width is `0…0.n` at the start's own length, and the
     /// span level-uniform), and the start's subspace is the content
     /// subspace. The clause is what keeps the form off every address a
@@ -133,7 +133,7 @@ impl From<Vec<VSpec>> for SlotArg {
 /// Returns whether `span` is a content I-span — [`SlotArg::ill_formed_span`]'s
 /// per-span test.
 ///
-/// `Run::new`'s admission plus the content clause, then the extent equality
+/// `Ispan::new`'s admission plus the content clause, then the extent equality
 /// that pins the width's shape; every step is arithmetic on the span.
 fn is_content_ispan(span: &Span) -> bool {
     let Ok(start) = validate(span.start().clone()) else { return false };
@@ -143,7 +143,7 @@ fn is_content_ispan(span: &Span) -> bool {
     // The width's last component, `Tumbler::get` being 1-based.
     let width = span.width();
     let Some(count) = width.get(width.len()) else { return false };
-    Run::new(start, count.clone()).is_ok_and(|run| run.iextent() == *span)
+    Ispan::new(start, count.clone()).is_ok_and(|ispan| ispan.iextent() == *span)
 }
 
 impl From<SeatError> for MakeLinkError {
@@ -173,14 +173,14 @@ fn is_wf_content_spec(m3: &M3State, spec: &VSpec) -> bool {
 /// [`MAX_SLOT_SPANS`] spans in whichever form built it.
 ///
 /// `Resolve`: ρ as content I-extents — readable, level-uniform spans (ML1
-/// coverage-exactness by construction: the runs trace exactly allocated
-/// content, cross-origin runs arrive un-coalesced). The budget is charged
-/// as the slot is built and stops it: the spans as they are kept, pulled a
-/// run at a time off M5's lazy `iter_resolve`, so the span budget ends the
+/// coverage-exactness by construction: the ispans trace exactly allocated
+/// content, cross-origin ispans arrive un-coalesced). The budget is charged
+/// as the slot is built and stops it: the spans as they are kept, pulled an
+/// ispan at a time off M5's lazy `iter_resolve`, so the span budget ends the
 /// walk itself. It is the whole of the slot's work as well: each spec's
-/// resolution reaches its span by a descent of the source's run-list and
-/// reads from there the runs it yields, so a spec that keeps nothing reads
-/// no run, and no charge is taken for a walk to the span.
+/// resolution reaches its span by a descent of the source's ispan-list and
+/// reads from there the ispans it yields, so a spec that keeps nothing reads
+/// no ispan, and no charge is taken for a walk to the span.
 ///
 /// `Addrs`: the canonical name encoding, deposited unresolved, one span per
 /// name, counted before the encoding is built and commanding no walk.
@@ -205,11 +205,11 @@ pub fn slot_endset(m5: &M5State, arg: &SlotArg) -> Option<Endset> {
         SlotArg::Resolve(specs) => {
             let mut spans: Vec<Span> = Vec::new();
             for spec in specs {
-                for run in m5.iter_resolve(&spec.source, &spec.span) {
+                for ispan in m5.iter_resolve(&spec.source, &spec.span) {
                     if spans.len() == MAX_SLOT_SPANS {
                         return None;
                     }
-                    spans.push(run.iextent());
+                    spans.push(ispan.iextent());
                 }
             }
             Some(Endset::from_spans(spans))
@@ -322,7 +322,7 @@ where
     /// MAKELINK (ASN-0120): deposits and seats a link built from three slots.
     ///
     /// It builds three endsets — a [`SlotArg::Resolve`] slot resolves its
-    /// V-specs to content I-extents (M5 `iter_resolve` + `Run::iextent`, read
+    /// V-specs to content I-extents (M5 `iter_resolve` + `Ispan::iextent`, read
     /// off the txn base — the whole op linearizes at its commit, ASN-0134); a
     /// [`SlotArg::Addrs`] slot is `enc(addrs)`, the names verbatim (L8:
     /// matching is by address, contents never examined; ghost names valid,
@@ -347,7 +347,7 @@ where
     /// a state for a record whose signed bytes named none — the grant fold
     /// reads a record's `replaces` there ([`LinkWriter::makelink_replacing`]
     /// is that class's one writer); and a correspondence-classed one would
-    /// state that a draft run became a member's span, an identity only the
+    /// state that a draft ispan became a member's span, an identity only the
     /// publish shot computes and mints — its one writer, not yet built
     /// ([`is_correspondence_class`](crate::is_correspondence_class)).
     ///
@@ -414,7 +414,7 @@ where
     /// — at the grant, the revocation a re-share follows; typed the class.
     /// Both deposits take the Open gate — no dedup, so both are minted — and
     /// both are seated, the record and then its link, so a home that
-    /// re-shares often keeps one run in its link subspace. Under one
+    /// re-shares often keeps one ispan in its link subspace. Under one
     /// attestation: the commit marker this writer's attestation fills covers
     /// both, the entry frame having signed the body with the member
     /// (`skep_identity`'s `entry_body_make_link_replacing`).
@@ -461,8 +461,8 @@ where
             // mint takes is the record's next — the one the fold reads.
             let link = emit_core(stg, self.visibility, caller, home, pair, Gate::Open)?.minted();
             // Seated like the record: an unseated link leaves the home's
-            // link subspace one run per re-share, and every later link write
-            // into that home pays for the runs (as measured: 5.7 ms a commit
+            // link subspace one ispan per re-share, and every later link write
+            // into that home pays for the ispans (as measured: 5.7 ms a commit
             // at 1,000 re-shares, flat at 0.2 ms seated).
             let seat = stage_seat_link(stg.working().m5(), home, &link)?;
             stg.push(seat.into());

@@ -5,29 +5,29 @@ skep documents editable over immutable content.
 
 Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substrate in the Project Xanadu lineage.
 
-- **The V-stream** — per-document run lists mapping virtual positions
+- **The V-stream** — per-document ispan lists mapping virtual positions
   (what a reader sees) onto immutable content addresses (what is
-  stored); every edit is a new arrangement, never a byte change. A run
-  list is a counted tree: each node carries the width and the run count
+  stored); every edit is a new arrangement, never a byte change. An ispan
+  list is a counted tree: each node carries the width and the ispan count
   beneath it and is shared by every list that holds it. A leaf holds
-  each run as a place: the number the slice gives the run's origin —
+  each ispan as a place: the number the slice gives the ispan's origin —
   the document and subspace its addresses run in — then its first
   ordinal and its width, three machine words. The origins are numbered
-  in the order the records first place a run of each. A run whose reach
+  in the order the records first place an ispan of each. An ispan whose reach
   passes a machine word is held whole, as its start and its width, and
-  so is every run of the leaf it stands in. An edit makes anew only the
+  so is every ispan of the leaf it stands in. An edit makes anew only the
   nodes on the paths to its cuts, a position is found by a descent, and
   a checkpoint writes the origins once, ahead of the nodes, and each
-  shared node once. The walks (`content_runs`, `link_runs`) lend each
-  run as a view (`RunView`) that answers what the run answers and
+  shared node once. The walks (`content_ispans`, `link_ispans`) lend each
+  ispan as a view (`IspanView`) that answers what the ispan answers and
   allocates nothing. A list holds
-  at most `MAX_LIST_RUNS` runs (262,144), a cap on fragmentation and
+  at most `MAX_LIST_ISPANS` ispans (262,144), a cap on fragmentation and
   never on a document's size: a write that would leave a content list or
   a link list longer is refused with nothing written (`ListTooLong` on
   each op's error, carrying the document and the count the write would
   have left), a write that leaves it at the cap lands, and the
   checkpoint's decode door refuses a body whose table names a longer
-  list — so the reads that walk every run of a list are bounded by that
+  list — so the reads that walk every ispan of a list are bounded by that
   number, whatever the size of the body a state was read from.
 - **Editing composites** — insert, copy (transclusion — the transcluded
   spans keep their origin identity), delete, rearrange; each a
@@ -65,23 +65,23 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   (`M5Rec::ContentEdit`). Each change removes a width of positions at a
   place and puts content there: fresh values, minted in the changes'
   order by one range mint a call, through the staging `insert` uses
-  (`ops::allocate_values_for_placement`), or runs placed by identity, as
+  (`ops::allocate_values_for_placement`), or ispans placed by identity, as
   `reinstate` places them. Every place is a position of the SAME state
   of the draft, the one the call is typed against, so the changes ascend
   and lie apart and none moves another's positions; the gate, the
   published check, the typed state and the draft's content count are
   each read once a call, the changes judged in one walk, and the
-  record's fold splices them all into the run-list in one build
-  (`RunList::spliced`, which joins every seam its changes make as the
+  record's fold splices them all into the ispan-list in one build
+  (`IspanList::spliced`, which joins every seam its changes make as the
   one-at-a-time mutators would and shares with the list it was made
   from every node no change reaches). The record appends to the provenance
-  relation R every run it places — the values an edit mints and the runs
+  relation R every ispan it places — the values an edit mints and the ispans
   a landing places alike, nothing for what it removes — and moves the
   draft's arranged-at position to its commit whatever it holds, an empty
   list beside a base included. A call folds the draft's list twice, at
   the record's push and at the transaction's seal, however many changes
   it carries. The wire reaches the one operation under two names: `edit`,
-  whose changes mint, and `set_arrangement`, whose changes place runs —
+  whose changes mint, and `set_arrangement`, whose changes place ispans —
   the name a merge's landing, its take-backs and a restore are sent by.
   A refused change refuses the call, naming its index (`EditError`); a
   list of no change is admitted only beside a base or a merge.
@@ -114,20 +114,20 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   recorded source never made false.
 - **The substitution** — `stage_substitute` (`ops/substitute.rs`) is the
   identity-checked substitution, a staging body with no operation of its
-  own: for each place of a list, the runs a draft must arrange there and
-  the runs that take their place. The draft's gate answers first — its
+  own: for each place of a list, the ispans a draft must arrange there and
+  the ispans that take their place. The draft's gate answers first — its
   registration, its owner, `PublishedTarget`. Every place is then checked
-  by identity under ONE cursor over the draft's run-list, a descent to
-  each place and no run read between them
-  (`RunList::arranges_each`: the positions hold exactly those runs'
-  addresses, in order, whatever the run boundaries on either side), and a
+  by identity under ONE cursor over the draft's ispan-list, a descent to
+  each place and no ispan read between them
+  (`IspanList::arranges_each`: the positions hold exactly those ispans'
+  addresses, in order, whatever the ispan boundaries on either side), and a
   refusal is the earliest entry's in the order given: a place the draft
-  does not hold its runs at, a place overlapping an earlier entry's, an
+  does not hold its ispans at, a place overlapping an earlier entry's, an
   entry that came with no pieces (`SubstituteError`). Where every entry
   holds, the places are staged as ONE `M5Rec::ContentEdit` — a change a
-  place and a run a piece, never coalesced in the record, so the
-  provenance relation gains a span a piece while the run-list holds
-  adjacent pieces as one run. A publication stages it once for each draft
+  place and an ispan a piece, never coalesced in the record, so the
+  provenance relation gains a span a piece while the ispan-list holds
+  adjacent pieces as one ispan. A publication stages it once for each draft
   it re-windows at its kept places, so a re-window costs a descent a place
   that stands apart from the one before it and the pieces placed, and
   one record, however many places it has;
@@ -137,8 +137,8 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   caller that prices them ahead of the work.
 - **The publish shot** — `publish` appends the next member of a
   published document's version chain, born published, in ONE commit,
-  from CLIENT-SUPPLIED I-address runs and never from any draft's
-  arrangement at commit: the document's own runs stay by reference,
+  from CLIENT-SUPPLIED I-address ispans and never from any draft's
+  arrangement at commit: the document's own ispans stay by reference,
   the staging draft's — a document outside the chain — are re-inserted
   as fresh identity under the document's own I-space, and any other
   document's stay windows
@@ -152,15 +152,15 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   address reads as itself forever, and a declared deposit into a chain
   lands in the head member alone. A shot may name its CHANGE in place of
   its whole arrangement: `Shot::stretches` lists the stretches of the
-  base its runs replace (`ShotStretch`, held to the request by
+  base its ispans replace (`ShotStretch`, held to the request by
   `Shot::stretch_fault`), and the member is the base with them replaced
   — one member under either form. The shot's placing record
-  (`ShotPlace`) journals THE RUNS THE SHOT PLACED, never the member's
+  (`ShotPlace`) journals THE ISPANS THE SHOT PLACED, never the member's
   arrangement, and the shot's terms — the count it placed, the base it
   was made against, the extent its copy took, its stretch list in
   positions and the depth of the member's chain of bases — for every
   member it mints; the fold builds the member from its base's list with
-  every stretch spliced in one build (`RunList::spliced`), which shares
+  every stretch spliced in one build (`IspanList::spliced`), which shares
   every node of the base no stretch reaches, so a shot's journal follows
   its change and so does what the member keeps. A member the shot minted
   stores no span
@@ -168,16 +168,16 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   take R↾member off the arrangement — and a snapshot (`stage`,
   `version`) appends none either, naming the list it shares. So
   a verifier of the member's entry signature reads the terms off the state
-  beside the member's runs at the stretches' images
+  beside the member's ispans at the stretches' images
   (`ShotTerms::images`, `M5State::address_form_of`), the base as the
   shot recorded it and never
   read off the member's address, in the
-  address form the signature covers (the document's own runs by value,
+  address form the signature covers (the document's own ispans by value,
   windows by address). What the shot re-inserts is answered too —
-  `Shot::reinserted_runs`, its count, and the same runs grouped by the
-  named draft whose identity they are (`Shot::reinserted_runs_by_draft`,
+  `Shot::reinserted_ispans`, its count, and the same ispans grouped by the
+  named draft whose identity they are (`Shot::reinserted_ispans_by_draft`,
   one pass for every draft) — and held to TWO BUDGETS BY ONE COUNT,
-  `Shot::reinserted_units`: the distinct positions those runs name,
+  `Shot::reinserted_units`: the distinct positions those ispans name,
   arithmetic on the request, against `MAX_REINSERTED_VALUES`; then the
   units they come to — an atom, or a whole run of single bytes within a
   portion the shot mints at one time, two staged records each — counted
@@ -227,7 +227,7 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   ones. It is recorded, not recomputable: an arrangement that no longer holds an
   address cannot tell you it once did, which is what makes deletions
   and "who has ever contained this" answerable at all. Each recorded
-  span is held as the place its run was placed as, in the slice's
+  span is held as the place its ispan was placed as, in the slice's
   origins, in placement order and never merged; a span wider than a
   machine word is kept whole beside them.
 - **Birth extents** — per trunk, the content count its birth version
@@ -238,7 +238,7 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   which `birth_extent` answers as a zero and not as no birth) — and
   carried by checkpoints, since the arrangement cannot say afterwards
   where the birth ended.
-- **`resolve` / `project`** — the I-runs a V-region maps onto, and the
+- **`resolve` / `project`** — the ispans a V-region maps onto, and the
   V-footprint an I-address cover leaves in a document; the reads every
   query layer builds on.
 

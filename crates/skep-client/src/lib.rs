@@ -189,8 +189,8 @@
 //! Behind the default-off `merge` feature — merging versions, the editor's
 //! act on a daughter (the design's merge record):
 //!
-//! * `merge` — the merge as a library: the pure core, `compose_runs` over
-//!   the base's and the sides' run lists under the one rule; `compose`, the
+//! * `merge` — the merge as a library: the pure core, `compose_ispans` over
+//!   the base's and the sides' ispan lists under the one rule; `compose`, the
 //!   reads over a board in the record's order, writing nothing; `land` and
 //!   `resume`, the one `publish` of the merged list from the head with its
 //!   signed body, the claim's read, the record in a merge journal with its
@@ -204,7 +204,7 @@
 //!   as published; `restore`, the one `set_arrangement` of it, no base and
 //!   no merge, typed against the read. Its records and its mapping serve a
 //!   comparison by identity too, the diff's (skep #1095): `records`, one
-//!   read of the records of several images' runs, each origin's in its
+//!   read of the records of several images' ispans, each origin's in its
 //!   owner's account, and `mapped_image`, an image mapped through them at
 //!   its own spelling. Behind `merge` because it rides that module's reader
 //!   and write; the command is skep-cli's `skep restore`.

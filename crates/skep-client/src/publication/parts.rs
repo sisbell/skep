@@ -1,8 +1,8 @@
-//! THE WINDOW PARTS — the rules of a window's parts, once, over placed runs
+//! THE WINDOW PARTS — the rules of a window's parts, once, over placed ispans
 //! and their records, with no draft in them (the link-sets design §5.7;
 //! B3-S11 P2 (i); the merge record's §1.5, THE SHOT's WINDOW PARTS).
 //!
-//! A window is a run onto a document that a publication's reader would not
+//! A window is an ispan onto a document that a publication's reader would not
 //! read. It is cut into PARTS at its records' edges ([`parts_of`]): a
 //! stretch one record names as published, or a stretch none names. Each
 //! part admits its own answers ([`Part::admits`]): a part a record names is
@@ -18,7 +18,7 @@
 //! Two routes call this module, and neither holds a rule of its own. The
 //! publication family hands it the draft's placements (`windows_with`,
 //! `build_with`, `Enumeration::composed`); the merge library's shot hands it
-//! the merged list's placed runs (`merge::windows`). The same part admits
+//! the merged list's placed ispans (`merge::windows`). The same part admits
 //! the same answers and composes the same way on both.
 //!
 //! **Which windows ask** (`OriginState`). A window onto a published
@@ -37,7 +37,7 @@ use skep_address::Address;
 use crate::board::frames::{self, Slot, T_CORRESPONDENCE};
 
 use super::enumerate::{read_record_as, Record};
-use super::{Door, Fault, ISpan, Run};
+use super::{Door, Fault, StoredIspan, Ispan};
 
 /// The caller's answer at one part of a window (B3-S11 P2 (i); the link-sets
 /// design §5.7).
@@ -60,12 +60,12 @@ pub enum Answer {
     Counterpart,
 }
 
-/// A part of a window: the window's run and the part's place in it — the
+/// A part of a window: the window's ispan and the part's place in it — the
 /// key an answer is given at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PartKey {
-    /// The window's run, by its index in the list of placed runs.
-    pub run: usize,
+    /// The window's ispan, by its index in the list of placed ispans.
+    pub ispan: usize,
     /// The part, by its index in the window's parts.
     pub part: usize,
 }
@@ -75,7 +75,7 @@ pub struct PartKey {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Part {
     /// The part's words, on the origin's chain.
-    pub span: ISpan,
+    pub span: StoredIspan,
     /// The V-ordinal the placement arranges the part's first word at — the
     /// draft's own, where it is the kept place its counterpart takes, or
     /// the merged list's at the shot.
@@ -119,34 +119,34 @@ impl Part {
 
     /// Returns the published words the part's record names at the part's
     /// offset — THE COUNTERPART; `None` at a part no record names.
-    pub fn counterpart(&self) -> Option<ISpan> {
+    pub fn counterpart(&self) -> Option<StoredIspan> {
         self.record.as_ref().and_then(|r| r.map(&self.span.chain, self.span.first, self.span.reach()))
     }
 }
 
-/// One window of a list of placed runs, in its parts (the link-sets design
+/// One window of a list of placed ispans, in its parts (the link-sets design
 /// §5.7; B3-S11 P2 (i)).
 ///
-/// It is a run onto a document whose words a reader of the publication
-/// would not read, whose answers are asked. A run of a named draft, whose
+/// It is an ispan onto a document whose words a reader of the publication
+/// would not read, whose answers are asked. An ispan of a named draft, whose
 /// words are re-minted, is none, nor is one the placement does not arrange,
 /// which carries nothing and is owed no answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Window {
-    /// The run's index in the list of placed runs.
-    pub run: usize,
+    /// The ispan's index in the list of placed ispans.
+    pub ispan: usize,
     /// The origin: the person's unpublished draft, or at a merge another
     /// account's unpublished document (`Inputs::merge_landing`).
     pub origin: Address,
     /// The origin's owner account, off its address.
     pub owner: String,
-    /// Where in the origin's I-space the passage was written: the run's
+    /// Where in the origin's I-space the passage was written: the ispan's
     /// first ordinal.
     pub i_start: u64,
-    /// The run's width.
+    /// The ispan's width.
     pub width: u64,
     /// The window's parts, in the placement's order: each piece the
-    /// placement arranges of the run, cut where a record's naming starts
+    /// placement arranges of the ispan, cut where a record's naming starts
     /// or ends.
     pub parts: Vec<Part>,
 }
@@ -154,18 +154,18 @@ pub struct Window {
 impl Window {
     /// Returns the key of the window's `part`-th part.
     pub fn key(&self, part: usize) -> PartKey {
-        PartKey { run: self.run, part }
+        PartKey { ispan: self.ispan, part }
     }
 }
 
-/// Returns `piece`, a window's run as its placement places it at `ordinal`,
+/// Returns `piece`, a window's ispan as its placement places it at `ordinal`,
 /// cut into its parts — the one cut of a window at its records' edges.
 ///
 /// Each stretch the first record covering its first word names, up to the
 /// end of that record's `from`, and each stretch no record covers, up to
 /// the next record's first word. `foreign` says the words are another
 /// account's ([`Part::foreign`]).
-pub fn parts_of(piece: &Run, ordinal: u64, records: &[Record], foreign: bool) -> Vec<Part> {
+pub fn parts_of(piece: &Ispan, ordinal: u64, records: &[Record], foreign: bool) -> Vec<Part> {
     let chain = piece.chain();
     let mut out = Vec::new();
     let mut cursor = piece.i_start;
@@ -175,7 +175,7 @@ pub fn parts_of(piece: &Run, ordinal: u64, records: &[Record], foreign: bool) ->
             Some(r) => r.from.reach().min(piece.reach()),
             None => records.iter().filter_map(|r| (r.from.chain == chain && r.from.first > cursor).then_some(r.from.first)).min().unwrap_or(piece.reach()).min(piece.reach()),
         };
-        out.push(Part { span: ISpan { chain: chain.clone(), first: cursor, width: end - cursor }, ordinal: ordinal + (cursor - piece.i_start), record: covering.cloned(), foreign });
+        out.push(Part { span: StoredIspan { chain: chain.clone(), first: cursor, width: end - cursor }, ordinal: ordinal + (cursor - piece.i_start), record: covering.cloned(), foreign });
         cursor = end;
     }
     out
@@ -209,26 +209,26 @@ pub(crate) fn origin_state(door: &Door<'_>, origin: &str) -> Result<OriginState,
     }
 }
 
-/// Reads the records of a window's origin whose `from` covers part of `run`.
+/// Reads the records of a window's origin whose `from` covers part of `ispan`.
 ///
 /// One four-set read over the record class homed in the origin, `from` the
-/// run, each record read once and kept by the reader's own test, held to
+/// ispan, each record read once and kept by the reader's own test, held to
 /// `account` — the origin's own account, since only its owner's commit
 /// mints a record homed in it (the link-sets design §5.5).
 ///
 /// # Errors
 ///
 /// The reads' faults.
-pub(crate) fn window_records(door: &Door<'_>, account: &str, run: &Run) -> Result<Vec<Record>, Fault> {
+pub(crate) fn window_records(door: &Door<'_>, account: &str, ispan: &Ispan) -> Result<Vec<Record>, Fault> {
     let unit = |a: &str| frames::unit_span(a).as_array().cloned().unwrap_or_default();
-    let origin = run.origin.to_string();
+    let origin = ispan.origin.to_string();
     let home = unit(&origin);
     let subtype = unit(T_CORRESPONDENCE);
-    let span = [frames::i_span(&run.i_start_text(), run.width)];
+    let span = [frames::i_span(&ispan.i_start_text(), ispan.width)];
     let mut out: Vec<Record> = Vec::new();
     for hit in door.addrs(&origin, &frames::find_links_four(Slot::Spans(&home), Slot::Spans(&span), Slot::Any, Slot::Spans(&subtype)))? {
         if let Some(record) = read_record_as(door, account, &hit)? {
-            if record.from.overlap(&run.chain(), run.i_start, run.reach()).is_some() && !out.iter().any(|r| r.link == record.link) {
+            if record.from.overlap(&ispan.chain(), ispan.i_start, ispan.reach()).is_some() && !out.iter().any(|r| r.link == record.link) {
                 out.push(record);
             }
         }
@@ -240,10 +240,10 @@ pub(crate) fn window_records(door: &Door<'_>, account: &str, run: &Run) -> Resul
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PartComposition {
     /// The part by reference to the published words its record names.
-    ByReference(Run),
+    ByReference(Ispan),
     /// The part as a window onto its origin, no place beside it: a
     /// placeholder to readers.
-    KeptPrivate(Run),
+    KeptPrivate(Ispan),
     /// Nothing: the part's words left out.
     LeftOut,
     /// Not this request: the caller publishes the origin first.
@@ -270,11 +270,11 @@ pub fn answer_at(window: &Window, k: usize, answers: &BTreeMap<PartKey, Answer>)
 pub fn compose_part(window: &Window, k: usize, answer: Option<Answer>) -> PartComposition {
     let Some(part) = window.parts.get(k) else { return PartComposition::Owed };
     match answer {
-        Some(Answer::Counterpart) => match part.counterpart().and_then(|s| s.run()) {
+        Some(Answer::Counterpart) => match part.counterpart().and_then(|s| s.ispan()) {
             Some(published) => PartComposition::ByReference(published),
             None => PartComposition::Owed,
         },
-        Some(Answer::KeepPrivate) => PartComposition::KeptPrivate(Run::new(window.origin.clone(), part.span.first, part.span.width)),
+        Some(Answer::KeepPrivate) => PartComposition::KeptPrivate(Ispan::new(window.origin.clone(), part.span.first, part.span.width)),
         Some(Answer::Drop) => PartComposition::LeftOut,
         Some(Answer::PublishFirst) => PartComposition::PublishFirst,
         None => PartComposition::Owed,
@@ -298,11 +298,11 @@ pub struct OwedAnswer {
     /// The origin's owner account, off its address.
     pub owner: String,
     /// The part's words, on the origin's chain.
-    pub span: ISpan,
+    pub span: StoredIspan,
     /// The record naming the part, where one does.
     pub record: Option<Address>,
     /// The published words the record names, where one does.
-    pub counterpart: Option<ISpan>,
+    pub counterpart: Option<StoredIspan>,
     /// Whether the words are another account's.
     pub foreign: bool,
     /// The answers the part admits, in the panel's order.
@@ -332,13 +332,13 @@ impl OwedAnswer {
 }
 
 /// Returns the part of `windows` holding the first word of `part`, a part
-/// of the window over the placed run `run`, with its index.
-fn part_holding<'w>(windows: &'w [Window], run: usize, part: &Part) -> Option<(usize, &'w Part)> {
-    let window = windows.iter().find(|w| w.run == run)?;
+/// of the window over the placed ispan `ispan`, with its index.
+fn part_holding<'w>(windows: &'w [Window], ispan: usize, part: &Part) -> Option<(usize, &'w Part)> {
+    let window = windows.iter().find(|w| w.ispan == ispan)?;
     window.parts.iter().enumerate().find(|(_, before)| before.span.overlap(&part.span.chain, part.span.first, part.span.first + 1).is_some())
 }
 
-/// Returns each part of `now` — a later read of the same runs' windows —
+/// Returns each part of `now` — a later read of the same ispans' windows —
 /// whose naming differs from `before`'s at its first word.
 ///
 /// A part is named, un-named or named by another record since, or a part
@@ -348,7 +348,7 @@ pub fn renamed(before: &[Window], now: &[Window]) -> Vec<(PartKey, Option<Addres
     for window in now {
         for (k, part) in window.parts.iter().enumerate() {
             let naming = part.record.as_ref().map(|r| r.link.clone());
-            let held = part_holding(before, window.run, part).map(|(_, p)| p.record.as_ref().map(|r| r.link.clone()));
+            let held = part_holding(before, window.ispan, part).map(|(_, p)| p.record.as_ref().map(|r| r.link.clone()));
             if held.as_ref() != Some(&naming) {
                 out.push((window.key(k), naming));
             }
@@ -358,7 +358,7 @@ pub fn renamed(before: &[Window], now: &[Window]) -> Vec<(PartKey, Option<Addres
 }
 
 /// Returns `answers`, standing over `before`, carried onto `now`, a later
-/// read of the same runs' windows (PUB-3.108).
+/// read of the same ispans' windows (PUB-3.108).
 ///
 /// Each part of `now` takes the answer of the part `before` holds its first
 /// word at, where the two are named alike and the part admits it; where
@@ -368,8 +368,8 @@ pub fn answers_onto(before: &[Window], answers: &BTreeMap<PartKey, Answer>, now:
     let mut out = BTreeMap::new();
     for window in now {
         for (k, part) in window.parts.iter().enumerate() {
-            let Some((j, held)) = part_holding(before, window.run, part) else { continue };
-            let Some(answer) = before.iter().find(|w| w.run == window.run).and_then(|w| answer_at(w, j, answers)) else { continue };
+            let Some((j, held)) = part_holding(before, window.ispan, part) else { continue };
+            let Some(answer) = before.iter().find(|w| w.ispan == window.ispan).and_then(|w| answer_at(w, j, answers)) else { continue };
             let alike = held.record.as_ref().map(|r| &r.link) == part.record.as_ref().map(|r| &r.link);
             if (alike || answer == Answer::Drop) && part.admits(answer) {
                 out.insert(window.key(k), answer);

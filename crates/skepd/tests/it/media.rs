@@ -346,7 +346,7 @@ fn a_cell_whose_hash_the_caller_deposited_under_its_own_lease_is_admitted() {
     assert_token(&op(port, Some(&bare), &cell_frame(&owner_draft(port, &bare), 1, &short, None)), "insert", "unbound_cell");
     // The owner's shot of the draft holding the admitted cell: admitted.
     let edition = published_edition(port, &signed);
-    let m = acked_addr(&op(port, Some(&signed), &publish_frame(&edition, None, Some(&d_signed), &[run(&d_signed, &format!("{d_signed}.0.1.1"), 1)])));
+    let m = acked_addr(&op(port, Some(&signed), &publish_frame(&edition, None, Some(&d_signed), &[ispan(&d_signed, &format!("{d_signed}.0.1.1"), 1)])));
     assert_eq!(delivery(port, None, &m, 1, 1), json!([{"atom": cell}]), "the member holds the cell");
     // The base: one hash, counted once across the two drafts' cells and the
     // member's re-inserted one; the live lease on a named hash pends nothing.
@@ -363,7 +363,7 @@ fn a_cell_whose_hash_the_caller_deposited_under_its_own_lease_is_admitted() {
     assert_token(&op(port, Some(&stranger.session), &cell_frame(&d_stranger, 1, &cell, None)), "insert", "unbound_cell");
     // The owner's shot of a draft holding the cell, the lease lapsed:
     // admitted, the file whole at the cell's size.
-    let m = acked_addr(&op(port, Some(&signed), &publish_frame(&edition, Some((&m, 1)), Some(&d_bare), &[run(&d_bare, &format!("{d_bare}.0.1.1"), 1)])));
+    let m = acked_addr(&op(port, Some(&signed), &publish_frame(&edition, Some((&m, 1)), Some(&d_bare), &[ispan(&d_bare, &format!("{d_bare}.0.1.1"), 1)])));
     assert_eq!(delivery(port, None, &m, 1, 1), json!([{"atom": cell}]));
     // The file gone from under the reference: the deposit is gone.
     std::fs::remove_file(dir.path().join("blobs").join("blake3").join(blob_hex(bytes))).expect("the file removed");
@@ -425,12 +425,12 @@ fn every_value_naming_the_kind_is_judged_at_the_insert() {
 }
 
 /// M-I1 (a) — EVERY VALUE IS JUDGED AT THE SHOT: the owner's shot of a
-/// draft whose re-inserted run holds three of its cells — each admitted at
+/// draft whose re-inserted ispan holds three of its cells — each admitted at
 /// its own insert, the second's file since gone from under it — is refused
 /// by the second's own token, `lease_lapsed`, though the first is whole: the
 /// owner test once, at the first value naming the kind, then each value in
 /// placement order, the first refusal answering, and nothing commits. The
-/// twin — the run narrowed to its first value — is admitted.
+/// twin — the ispan narrowed to its first value — is admitted.
 #[test]
 fn every_value_naming_the_kind_is_judged_at_the_shot() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -447,12 +447,12 @@ fn every_value_naming_the_kind_is_judged_at_the_shot() {
     std::fs::remove_file(dir.path().join("blobs").join("blake3").join(blob_hex(&pictures[1]))).expect("the file removed");
     let edition = published_edition(port, &signed);
     let shot_frame =
-        |width: u64| publish_frame(&edition, None, Some(&draft), &[run(&draft, &format!("{draft}.0.1.1"), width)]);
+        |width: u64| publish_frame(&edition, None, Some(&draft), &[ispan(&draft, &format!("{draft}.0.1.1"), width)]);
     let before = head_position(port);
     assert_token(&op(port, Some(&signed), &shot_frame(3)), "publish", "lease_lapsed");
     assert_eq!(head_position(port), before, "nothing commits");
     assert_eq!(content_extent(port, None, &edition), 0, "the edition stays memberless");
-    // The twin: the run's first value alone, its file whole.
+    // The twin: the ispan's first value alone, its file whole.
     let m = acked_addr(&op(port, Some(&signed), &shot_frame(1)));
     assert_eq!(delivery(port, None, &m, 1, 1), json!([{"atom": cell_of(&pictures[0], 5_000)}]));
     sd.shutdown();
@@ -602,7 +602,7 @@ fn the_binding_reads_the_lease_arm_alone_until_the_walk_completes() {
     let edition = published_edition(port, &signed);
     let before = head_position(port);
     assert_rebuilding(&op(port, Some(&bare), &cell_frame(&d2, 1, &cell, None)), "insert");
-    let v = op(port, Some(&signed), &publish_frame(&edition, None, Some(&d1), &[run(&d1, &format!("{d1}.0.1.1"), 1)]));
+    let v = op(port, Some(&signed), &publish_frame(&edition, None, Some(&d1), &[ispan(&d1, &format!("{d1}.0.1.1"), 1)]));
     assert_rebuilding(&v, "publish");
     // A cell no lease covers and none of the owner's cells names: the same
     // state in the rebuild window, the permanent `unbound_cell` once the walk
@@ -616,7 +616,7 @@ fn the_binding_reads_the_lease_arm_alone_until_the_walk_completes() {
     assert_eq!(sd.daemon().index_counts(), (1, 1, 0), "the walk found d1's cell");
     assert_eq!(deposits_of(port, &bare), vec![], "no re-PUT: the lease stays lapsed");
     expect_resp(&op(port, Some(&bare), &cell_frame(&d2, 1, &cell, None)), "ack_addr");
-    let m = acked_addr(&op(port, Some(&signed), &publish_frame(&edition, None, Some(&d1), &[run(&d1, &format!("{d1}.0.1.1"), 1)])));
+    let m = acked_addr(&op(port, Some(&signed), &publish_frame(&edition, None, Some(&d1), &[ispan(&d1, &format!("{d1}.0.1.1"), 1)])));
     assert_eq!(delivery(port, None, &m, 1, 1), json!([{"atom": cell}]), "the owner's shot after the lapse, no re-PUT");
     assert_token(&op(port, Some(&bare), &cell_frame(&owner_draft(port, &bare), 1, &never, None)), "insert", "unbound_cell");
     assert_eq!(sd.daemon().index_counts(), (3, 1, 0), "the insert's and the shot's cells entered at commit");
@@ -660,7 +660,7 @@ fn the_door_answers_the_lease_arm_as_final_where_the_walk_died() {
     let edition = published_edition(port, &signed);
     let before = head_position(port);
     assert_token(&op(port, Some(&bare), &cell_frame(&d2, 1, &cell, None)), "insert", "lease_lapsed");
-    let v = op(port, Some(&signed), &publish_frame(&edition, None, Some(&d1), &[run(&d1, &format!("{d1}.0.1.1"), 1)]));
+    let v = op(port, Some(&signed), &publish_frame(&edition, None, Some(&d1), &[ispan(&d1, &format!("{d1}.0.1.1"), 1)]));
     assert_token(&v, "publish", "lease_lapsed");
     let never = cell_of(b"never deposited here", 20);
     assert_token(&op(port, Some(&bare), &cell_frame(&d2, 1, &never, None)), "insert", "unbound_cell");
@@ -851,7 +851,7 @@ fn the_base_is_one_number_across_opens_and_equals_the_journals_own_count() {
         assert_eq!(insert_cell(port, &bare, &d3, &b, 2_002), "ok");
         // `c` deposited and never placed: pending, in no base.
         let edition = published_edition(port, &signed);
-        let m = acked_addr(&op(port, Some(&signed), &publish_frame(&edition, None, Some(&d1), &[run(&d1, &format!("{d1}.0.1.1"), 1)])));
+        let m = acked_addr(&op(port, Some(&signed), &publish_frame(&edition, None, Some(&d1), &[ispan(&d1, &format!("{d1}.0.1.1"), 1)])));
         // A transclusion of the member's cell into a draft mints no cell.
         let d4 = owner_draft(port, &bare);
         expect_resp(&copy_span(port, &bare, &d4, 1, &m, 1, 1), "ack");
@@ -1213,28 +1213,28 @@ fn a_readers_shot_naming_a_draft_holding_a_cell_is_refused_not_owner_and_the_own
     deposit_grant(port, &signed, CLAIMANT_DOC1, &d_cell, Some(&grantee.account));
     let stranger = seat_stranger(port, 981);
     let stranger_signed = hire(port, &signed, CLAIMANT_DOC1, &stranger.account, 981, &distinct_key(81));
-    let cell_run = |draft: &str| vec![run(draft, &format!("{draft}.0.1.1"), 1)];
+    let cell_ispan = |draft: &str| vec![ispan(draft, &format!("{draft}.0.1.1"), 1)];
     let edition = published_edition(port, &signed);
     let before = head_position(port);
 
     // Arm 2 — the readers: a grantee, an ancestor, a descendant.
     assert_eq!(delivery(port, Some(&grantee_signed), &d_cell, 1, 1), json!([{"atom": canonical_cell()}]), "the grantee reads the draft");
-    let v = op(port, Some(&grantee_signed), &publish_frame(&grantee.doc1, None, Some(&d_cell), &cell_run(&d_cell)));
+    let v = op(port, Some(&grantee_signed), &publish_frame(&grantee.doc1, None, Some(&d_cell), &cell_ispan(&d_cell)));
     assert_not_owner(&v, "publish", &d_cell);
-    let v = op(port, Some(&signed), &publish_frame(&edition, None, Some(&d_sub), &cell_run(&d_sub)));
+    let v = op(port, Some(&signed), &publish_frame(&edition, None, Some(&d_sub), &cell_ispan(&d_sub)));
     assert_not_owner(&v, "publish", &d_sub);
-    let v = op(port, Some(&sub_signed), &publish_frame(&sub.doc1, None, Some(&d_cell), &cell_run(&d_cell)));
+    let v = op(port, Some(&sub_signed), &publish_frame(&sub.doc1, None, Some(&d_cell), &cell_ispan(&d_cell)));
     assert_not_owner(&v, "publish", &d_cell);
     // …and the unknown form from a reader: the owner test first.
-    let v = op(port, Some(&sub_signed), &publish_frame(&sub.doc1, None, Some(&d_unknown), &cell_run(&d_unknown)));
+    let v = op(port, Some(&sub_signed), &publish_frame(&sub.doc1, None, Some(&d_unknown), &cell_ispan(&d_unknown)));
     assert_not_owner(&v, "publish", &d_unknown);
 
     // Arms 5 and 4 — the owner's own shot: its own pre-fence cell names the
     // hash (the index's arm), the file is not there — the deposit is gone;
     // the unknown form halts, and stands in the index as a halt mark.
-    let v = op(port, Some(&signed), &publish_frame(&edition, None, Some(&d_cell), &cell_run(&d_cell)));
+    let v = op(port, Some(&signed), &publish_frame(&edition, None, Some(&d_cell), &cell_ispan(&d_cell)));
     assert_token(&v, "publish", "lease_lapsed");
-    let v = op(port, Some(&signed), &publish_frame(&edition, None, Some(&d_unknown), &cell_run(&d_unknown)));
+    let v = op(port, Some(&signed), &publish_frame(&edition, None, Some(&d_unknown), &cell_ispan(&d_unknown)));
     assert_token(&v, "publish", "unknown_cell_schema");
     assert_eq!(sd.daemon().index_counts(), (2, 1, 1), "the two pre-fence cells over one hash, one halt mark");
     let usage = json(&blob_deposit_read(port, Some(&bare)).2);
@@ -1246,7 +1246,7 @@ fn a_readers_shot_naming_a_draft_holding_a_cell_is_refused_not_owner_and_the_own
     // design §5.7; `withheld` until lane S1), the check's
     // `attestation_required` unattested; neither answer turns on what the
     // draft holds.
-    let frame = publish_frame(&stranger.doc1, None, Some(&d_cell), &cell_run(&d_cell));
+    let frame = publish_frame(&stranger.doc1, None, Some(&d_cell), &cell_ispan(&d_cell));
     let guess: Vec<&[u8]> = vec![b"not the cell"];
     assert_not_owner(&op_with_publish_values(port, &stranger_signed, &frame, &guess), "publish", &d_cell);
     let v = op_as_written(port, Some(&stranger_signed), &frame);
@@ -1264,18 +1264,18 @@ fn a_readers_shot_naming_a_draft_holding_a_cell_is_refused_not_owner_and_the_own
     // re-inserting prose lands, and one re-inserting a def lands — neither
     // names the kind, so neither meets the door.
     let d_prose = draft_with(port, &bare, "abc");
-    let v = op(port, Some(&sub_signed), &publish_frame(&sub.doc1, None, Some(&d_prose), &[run(&d_prose, &format!("{d_prose}.0.1.1"), 3)]));
+    let v = op(port, Some(&sub_signed), &publish_frame(&sub.doc1, None, Some(&d_prose), &[ispan(&d_prose, &format!("{d_prose}.0.1.1"), 3)]));
     assert_not_owner(&v, "publish", &d_prose);
     let sub_bare = open_session(port, 12);
     let own_prose = acked_addr(&op(port, Some(&sub_bare), &create_frame(&sub.account, None)));
     expect_resp(&insert_text(port, &sub_bare, &own_prose, 1, "abc"), "ack_addr");
-    let m = acked_addr(&op(port, Some(&sub_signed), &publish_frame(&sub.doc1, None, Some(&own_prose), &[run(&own_prose, &format!("{own_prose}.0.1.1"), 3)])));
+    let m = acked_addr(&op(port, Some(&sub_signed), &publish_frame(&sub.doc1, None, Some(&own_prose), &[ispan(&own_prose, &format!("{own_prose}.0.1.1"), 3)])));
     assert_eq!(m, format!("{}.1", sub.doc1));
     assert_eq!(text_of(port, None, &m, 1, 3), "abc");
     let d_def = acked_addr(&op(port, Some(&sub_bare), &create_frame(&sub.account, None)));
     expect_resp(&op(port, Some(&sub_bare), &atom_frame(&d_def, 1, json!({"atom_hex": DEF_HEX}), None)), "ack_addr");
     let sub_edition = acked_addr(&op(port, Some(&sub_signed), &create_frame(&sub.account, Some(true))));
-    let m = acked_addr(&op(port, Some(&sub_signed), &publish_frame(&sub_edition, None, Some(&d_def), &cell_run(&d_def))));
+    let m = acked_addr(&op(port, Some(&sub_signed), &publish_frame(&sub_edition, None, Some(&d_def), &cell_ispan(&d_def))));
     assert_eq!(delivery(port, None, &m, 1, 1), json!([{"atom_hex": DEF_HEX}]));
     sd.shutdown();
 }

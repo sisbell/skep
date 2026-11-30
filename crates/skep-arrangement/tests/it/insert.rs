@@ -1,8 +1,8 @@
-//! INSERT (§B; ASN-0116): what it mints, writes and places, the run start it
+//! INSERT (§B; ASN-0116): what it mints, writes and places, the ispan start it
 //! returns, and the order of its refusals.
 
 use skep_address::SpanSet;
-use skep_arrangement::{AsOf, Deposit, HasM5, InsertError, Run, Vstream};
+use skep_arrangement::{AsOf, Deposit, HasM5, InsertError, Ispan, Vstream};
 use skep_kernel::Seq;
 
 use crate::common::*;
@@ -55,8 +55,8 @@ fn an_insert_typed_against_an_older_arrangement_is_refused_ahead_of_the_shape_ch
 }
 
 #[test]
-fn insert_mints_writes_places_and_returns_the_run_start() {
-    // ASN-0116/§3: one composite; returns the run START (M9's predicate-def
+fn insert_mints_writes_places_and_returns_the_ispan_start() {
+    // ASN-0116/§3: one composite; returns the ispan START (M9's predicate-def
     // identity) + the commit Seq; reads compose off one snapshot.
     let k = mem_kernel();
     let vs = Vstream::new(&k);
@@ -68,14 +68,14 @@ fn insert_mints_writes_places_and_returns_the_run_start() {
     let s = k.snapshot();
     let m5 = s.world().m5();
     assert_eq!(m5.content_count(&doc1()), n(3));
-    // Held-lock mints are contiguous ⇒ exactly ONE placed run.
-    let runs: Vec<Run> = m5.content_runs(&doc1()).map(|run| run.to_run()).collect();
-    assert_eq!(runs.len(), 1);
-    assert_eq!(runs[0].i_start(), &ca(1));
-    assert_eq!(runs[0].width(), &n(3));
+    // Held-lock mints are contiguous ⇒ exactly ONE placed ispan.
+    let ispans: Vec<Ispan> = m5.content_ispans(&doc1()).map(|ispan| ispan.to_ispan()).collect();
+    assert_eq!(ispans.len(), 1);
+    assert_eq!(ispans[0].i_start(), &ca(1));
+    assert_eq!(ispans[0].width(), &n(3));
     assert_eq!(m5.point(&doc1(), &vp(1, 2)), Some(ca(2)));
     assert_eq!(read_v(&s, &doc1(), 2), b"b".to_vec());
-    // The resolution, lifted run by run through `Run::iextent`.
+    // The resolution, lifted ispan by ispan through `Ispan::iextent`.
     let cov: SpanSet = m5
         .iter_resolve(&doc1(), &vspan(1, 1, 3))
         .map(|r| r.iextent())
@@ -91,16 +91,16 @@ fn insert_mints_writes_places_and_returns_the_run_start() {
 fn insert_appends_coalesce_and_interior_inserts_shift_the_suffix() {
     let k = mem_kernel();
     let vs = insert_abc(&k);
-    // Tail append continues the frontier ⇒ I-adjacent ⇒ still one run (M12).
+    // Tail append continues the frontier ⇒ I-adjacent ⇒ still one ispan (M12).
     let (start, _) = vs
         .insert(P1, &doc1(), vp(1, 4), vec![val(b"d")], Deposit::Undeclared, now(&k))
         .expect("append commits");
     assert_eq!(start, ca(4));
     {
         let s = k.snapshot();
-        assert_eq!(s.world().m5().content_runs(&doc1()).len(), 1);
+        assert_eq!(s.world().m5().content_ispans(&doc1()).len(), 1);
     }
-    // Interior insert splits the run; the suffix shifts for free (§1).
+    // Interior insert splits the ispan; the suffix shifts for free (§1).
     let (start, _) = vs
         .insert(P1, &doc1(), vp(1, 2), vec![val(b"x")], Deposit::Undeclared, now(&k))
         .expect("interior insert commits");
@@ -108,7 +108,7 @@ fn insert_appends_coalesce_and_interior_inserts_shift_the_suffix() {
     let s = k.snapshot();
     let m5 = s.world().m5();
     assert_eq!(m5.content_count(&doc1()), n(5));
-    assert_eq!(m5.content_runs(&doc1()).len(), 3);
+    assert_eq!(m5.content_ispans(&doc1()).len(), 3);
     assert_eq!(read_v(&s, &doc1(), 1), b"a".to_vec());
     assert_eq!(read_v(&s, &doc1(), 2), b"x".to_vec());
     assert_eq!(read_v(&s, &doc1(), 3), b"b".to_vec());

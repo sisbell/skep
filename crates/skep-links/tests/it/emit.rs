@@ -38,7 +38,7 @@ fn emit_deposits_verbatim_reads_back_and_never_seats() {
     // ...which is the tuple the published builder makes — the one the daemon's
     // entry-frame composer signs over.
     assert_eq!(
-        *link,
+        link,
         emit_tuple(&pred_def_ty(), &ca(1), &[]).expect("within budget")
     );
     // Emit_K does NOT seat (MAKELINK alone seats).

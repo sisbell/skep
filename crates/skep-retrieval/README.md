@@ -8,13 +8,13 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
 - **`retrieve_v`** — deliver the content at a list of document V-spans,
   in the order asked: a maximal run of single-byte positions as one
   `Bytes` item, an atom as its own `Content` item, a link position as
-  its address; `retrieve_v_masked` withholds each run whose origin the
+  its address; `retrieve_v_masked` withholds each ispan whose origin the
   caller's predicate cannot read.
 - **`line_numbers`** — a document's line numbers, with no text moved:
   the line each listed position lies on, the position each listed line
   starts at, and the line count, counted from the content store's
-  line-break counts; `line_numbers_masked` counts no line break of a run
-  the caller's predicate cannot read, and flags each number such a run
+  line-break counts; `line_numbers_masked` counts no line break of an ispan
+  the caller's predicate cannot read, and flags each number such an ispan
   lies at or before.
 - **`doc_vspan` / `doc_vspanset`** — a document's extents: its bounding
   span, or one exact span per occupied subspace.

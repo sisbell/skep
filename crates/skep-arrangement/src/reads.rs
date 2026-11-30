@@ -1,6 +1,6 @@
 //! Arrangement reads, admission predicates and provenance reads (§D/§E).
 //!
-//! The arrangement reads (resolve/iter_resolve/point, the run decompositions
+//! The arrangement reads (resolve/iter_resolve/point, the ispan decompositions
 //! and their counts, project/arranges_any), the
 //! admission predicates the ops ask, the provenance reads
 //! (recorded_span_count/deletions/docs_ever_containing) over R's three
@@ -9,7 +9,7 @@
 //! reads (fork_source/fork_source_copied) and the draft-base read
 //! (draft_base) are pure over any M2 snapshot (§2, §9).
 //!
-//! **Level-class discipline** (§2): a SpanSet aggregated across runs — a
+//! **Level-class discipline** (§2): a SpanSet aggregated across ispans — a
 //! region image, an endset's coverage, the internal `content_image`, a
 //! document's `ever_contained` cover (R↾doc) — is in general mixed-length
 //! (transclusion mixes origin lengths), and M1's length-gated set ops fault
@@ -17,40 +17,40 @@
 //! set op inside one class: [`M5State::deletions`] partitions each operand
 //! into level-classes by endpoint length (`SpanSet::by_level_class`), runs
 //! the M1 op within each class, and unions the per-class results, while
-//! [`M5State::project`] and [`M5State::arranges_any`] ask runs about spans
-//! pair by pair, intersecting within the run's own class and searching the
-//! run's boundary across classes. Where overlap or membership alone suffices
+//! [`M5State::project`] and [`M5State::arranges_any`] ask ispans about spans
+//! pair by pair, intersecting within the ispan's own class and searching the
+//! ispan's boundary across classes. Where overlap or membership alone suffices
 //! — the R⁻¹ candidates, a link's seat — it uses the total
 //! `classify_spans`/`contains`. The discipline is encapsulated behind the
 //! query methods ([`M5State::project`], [`M5State::arranges_any`],
-//! [`M5State::deletions`]) and owed by whoever applies those set ops to run
-//! I-extents it aggregates itself — lifting the runs [`M5State::resolve`] and
-//! [`M5State::iter_resolve`] hand back through [`Run::iextent`], where the
+//! [`M5State::deletions`]) and owed by whoever applies those set ops to ispan
+//! I-extents it aggregates itself — lifting the ispans [`M5State::resolve`] and
+//! [`M5State::iter_resolve`] hand back through [`Ispan::iextent`], where the
 //! obligation is stated (Conflicts #8).
 
 use num_traits::One;
 use skep_address::{difference_sets, union, Address, Nat, Span, SpanSet};
 
 use crate::provenance::Covers;
-use crate::run::Run;
-use crate::run_list::Runs;
+use crate::ispan::Ispan;
+use crate::ispan_list::Ispans;
 use crate::state::{DraftBase, M5State};
 use crate::vspace::{as_ordinal_vspan, ordinal_vspan, VPos};
 
 impl M5State {
-    /// Resolves V→I: the I-runs covering an ordinal-level depth-2 V-span.
+    /// Resolves V→I: the ispans covering an ordinal-level depth-2 V-span.
     ///
     /// It is V→I resolution (§2; ASN-0058 C0; ASN-0118 accept-and-intersect):
-    /// the span's width is `[0, n]`, action point 2, and the runs come
+    /// the span's width is `[0, n]`, action point 2, and the ispans come
     /// V-ordered, clipped to the arranged range. The span's subspace, ordinal
     /// and count come from the one reader that establishes it has them.
     ///
-    /// **The runs tile V contiguously**, which is what lets a caller recover
-    /// each run's V-position without asking a second time: the first run
+    /// **The ispans tile V contiguously**, which is what lets a caller recover
+    /// each ispan's V-position without asking a second time: the first ispan
     /// returned holds V-ordinal `max(ord, 1)` — the clamp is load-bearing, a
     /// span opening at ordinal 0 still starting its answer at 1 — and each
-    /// next run begins where the previous one ends, so accumulating widths
-    /// from that start gives every run's V-start. There are no V-gaps to skip
+    /// next ispan begins where the previous one ends, so accumulating widths
+    /// from that start gives every ispan's V-start. There are no V-gaps to skip
     /// because there are none to have: a subspace's arranged positions are its
     /// dense prefix (D-SEQ★, stated on [`M5State`]), so a span reaching past
     /// the prefix is clipped and one opening past it binds nothing at all
@@ -60,7 +60,7 @@ impl M5State {
     /// is usable: a span the shared shape reader refuses — the same shape
     /// COPY's `NotOrdinalVSpan` rejects on — yields ⟨⟩, and so does a
     /// shape-valid span whose subspace ∉ {s_C, s_L}, a `DocArrangement` having
-    /// exactly the content and link run-lists. Absent doc ⇒ ⟨⟩ (M6/M8
+    /// exactly the content and link ispan-lists. Absent doc ⇒ ⟨⟩ (M6/M8
     /// disambiguate registered-empty vs unallocated via M3). A caller that
     /// must tell "bad request" from "genuinely empty" calls
     /// [`is_ordinal_vspan`](crate::is_ordinal_vspan) itself before asking;
@@ -68,40 +68,40 @@ impl M5State {
     /// well-formedness, `#start ≥ 2`), leaving depth compatibility to this
     /// defensive fold.
     ///
-    /// **Mixed-length hazard** for whoever aggregates the returned runs'
-    /// I-extents: see [`Run::iextent`].
-    pub fn resolve(&self, doc: &Address, span: &Span) -> Vec<Run> {
+    /// **Mixed-length hazard** for whoever aggregates the returned ispans'
+    /// I-extents: see [`Ispan::iextent`].
+    pub fn resolve(&self, doc: &Address, span: &Span) -> Vec<Ispan> {
         self.iter_resolve(doc, span).collect()
     }
 
-    /// Returns [`resolve`](M5State::resolve)'s runs lazily, as they are pulled.
+    /// Returns [`resolve`](M5State::resolve)'s ispans lazily, as they are pulled.
     ///
-    /// It is `resolve`'s lazy twin — the same runs, in the same order, under
+    /// It is `resolve`'s lazy twin — the same ispans, in the same order, under
     /// the same defensive folds, clipped as they are pulled — so every promise
-    /// `resolve` makes of its runs, the contiguous V tiling included, is made
+    /// `resolve` makes of its ispans, the contiguous V tiling included, is made
     /// of what this yields.
     ///
     /// The form for a consumer that carries a budget of its own, and the
     /// reason is what the two forms cost: a resolution's size is the source
     /// document's fragmentation, which the asking request does not choose.
-    /// Pulled a run at a time and counted as it is pulled, an over-budget
+    /// Pulled an ispan at a time and counted as it is pulled, an over-budget
     /// span stops its walk at the budget rather than materializing the
-    /// source's every run and being refused afterwards, so what the consumer
+    /// source's every ispan and being refused afterwards, so what the consumer
     /// holds live is its budget and not the resolution. COPY's accumulator
-    /// (capped at [`MAX_PLACED_RUNS`](crate::MAX_PLACED_RUNS)) consumes it so,
+    /// (capped at [`MAX_PLACED_ISPANS`](crate::MAX_PLACED_ISPANS)) consumes it so,
     /// and so do the neighbours' produced-as-they-go budgets: M6's COMPARE
     /// blocks, FINDDOCSCONTAINING coverage and RETRIEVEV delivery,
     /// skep-discovery's region images, M7's MAKELINK slot spans and M10's
     /// successor slot spans. [`resolve`](M5State::resolve) is this collected,
-    /// for a caller that hands the runs onward whole.
+    /// for a caller that hands the ispans onward whole.
     ///
     /// **The way to the span's opening ordinal is a descent**, whatever the
     /// call yields: the first pull reads one node a level of the list's tree
-    /// and the runs of one leaf, and no run left of the span, however many
+    /// and the ispans of one leaf, and no ispan left of the span, however many
     /// the list holds there; a span opening past the arranged end reads
-    /// nothing. So what a caller prices is the runs it pulls, as it pulls
-    /// them, and no charge is owed for the list's run count.
-    pub fn iter_resolve(&self, doc: &Address, span: &Span) -> impl Iterator<Item = Run> + '_ {
+    /// nothing. So what a caller prices is the ispans it pulls, as it pulls
+    /// them, and no charge is owed for the list's ispan count.
+    pub fn iter_resolve(&self, doc: &Address, span: &Span) -> impl Iterator<Item = Ispan> + '_ {
         as_ordinal_vspan(span)
             .and_then(|vspan| {
                 self.arrangement_of(doc)
@@ -114,7 +114,7 @@ impl M5State {
 
     /// Returns `M(d)(p)`, the I-address at V-position `p` (§2).
     ///
-    /// It answers `None` when `p.subspace ∉ {s_C, s_L}` (no such run-list) or
+    /// It answers `None` when `p.subspace ∉ {s_C, s_L}` (no such ispan-list) or
     /// the ordinal is unarranged — which under D-SEQ★ ([`M5State`]) is
     /// exactly `p.ordinal ∉ [1, n_s]`, a subspace's arranged positions being
     /// its dense prefix, so one bound settles membership. Every returned
@@ -125,39 +125,39 @@ impl M5State {
             .point(&self.origins, &p.ordinal)
     }
 
-    /// Returns the canonical, V-ordered content run decomposition, lent.
+    /// Returns the canonical, V-ordered content ispan decomposition, lent.
     ///
     /// It is maximally merged (ASN-0058 M12), and so unique: two content
     /// arrangements are the same V→I map exactly when their decompositions
-    /// are equal. Absent doc ⇒ yields nothing. The runs tile the whole content
+    /// are equal. Absent doc ⇒ yields nothing. The ispans tile the whole content
     /// prefix `[1, n_C]` contiguously (D-SEQ★, stated on [`M5State`]), so the
     /// first begins at V-ordinal 1 and each next where the previous ends.
     ///
-    /// **Lent as views, not built**: each item is a [`RunView`](crate::RunView)
-    /// of one run, a small plain value read off the arrangement with no
-    /// allocation, which answers the run's start, width, reach, I-extent
-    /// and addresses when asked. A caller that keeps a run asks its view
-    /// for the owned [`Run`] (`RunView::to_run`); two decompositions
+    /// **Lent as views, not built**: each item is a [`IspanView`](crate::IspanView)
+    /// of one ispan, a small plain value read off the arrangement with no
+    /// allocation, which answers the ispan's start, width, reach, I-extent
+    /// and addresses when asked. A caller that keeps an ispan asks its view
+    /// for the owned [`Ispan`] (`IspanView::to_ispan`); two decompositions
     /// compare with `Iterator::eq` without collecting either, views of two
-    /// states comparing as their runs do — though a caller that wants only
+    /// states comparing as their ispans do — though a caller that wants only
     /// whether a document is arranged alike in two states asks
-    /// [`arranged_alike`](M5State::arranged_alike), which reads no run
+    /// [`arranged_alike`](M5State::arranged_alike), which reads no ispan
     /// where the two hold one list — and `.len()` is the number
-    /// [`content_run_count`](M5State::content_run_count) answers.
-    pub fn content_runs(&self, doc: &Address) -> Runs<'_> {
+    /// [`content_ispan_count`](M5State::content_ispan_count) answers.
+    pub fn content_ispans(&self, doc: &Address) -> Ispans<'_> {
         self.content_list(doc).iter(&self.origins)
     }
 
-    /// Returns the canonical, V-ordered link run decomposition, lent.
+    /// Returns the canonical, V-ordered link ispan decomposition, lent.
     ///
     /// It is maximally merged, and so unique as
-    /// [`content_runs`](M5State::content_runs)' is: two link arrangements are
+    /// [`content_ispans`](M5State::content_ispans)' is: two link arrangements are
     /// the same V→I map exactly when their decompositions are equal. Absent
-    /// doc ⇒ yields nothing; it tiles `[1, n_L]` as `content_runs` tiles the
+    /// doc ⇒ yields nothing; it tiles `[1, n_L]` as `content_ispans` tiles the
     /// content prefix, D-SEQ★ holding per subspace. Lent as views, as
-    /// `content_runs`' runs are, and its `.len()` is
-    /// [`link_run_count`](M5State::link_run_count).
-    pub fn link_runs(&self, doc: &Address) -> Runs<'_> {
+    /// `content_ispans`' ispans are, and its `.len()` is
+    /// [`link_ispan_count`](M5State::link_ispan_count).
+    pub fn link_ispans(&self, doc: &Address) -> Ispans<'_> {
         self.link_list(doc).iter(&self.origins)
     }
 
@@ -165,7 +165,7 @@ impl M5State {
     ///
     /// Absent doc ⇒ 0. Under D-SEQ★ ([`M5State`]) it is equally the largest
     /// arranged content ordinal and the width sum of
-    /// [`content_runs`](M5State::content_runs): the content positions are
+    /// [`content_ispans`](M5State::content_ispans): the content positions are
     /// `[1, n_C]` with no holes, so a count fixes the extent (ASN-0113 W2/W4)
     /// rather than over-reporting one.
     pub fn content_count(&self, doc: &Address) -> Nat {
@@ -181,47 +181,47 @@ impl M5State {
         self.link_list(doc).total_width()
     }
 
-    /// Returns `#runs(doc)` in the content subspace.
+    /// Returns `#ispans(doc)` in the content subspace.
     ///
-    /// That is how many runs [`content_runs`](M5State::content_runs) would
+    /// That is how many ispans [`content_ispans`](M5State::content_ispans) would
     /// hand back, without handing them back — not
     /// [`content_count`](M5State::content_count), which is the positions those
-    /// runs cover. It is the quantity
+    /// ispans cover. It is the quantity
     /// [`project`](M5State::project)'s and
     /// [`arranges_any`](M5State::arranges_any)'s joins, the list a VERSION
-    /// names in R and the shot's carried-run union are priced in — the reads
-    /// that walk every run — so a caller that owns
+    /// names in R and the shot's carried-ispan union are priced in — the reads
+    /// that walk every ispan — so a caller that owns
     /// admission control for one of them reads the number here rather than
-    /// materializing the runs to count them. One map lookup and the count
-    /// the list's root carries, reading no run; absent doc ⇒ 0.
-    pub fn content_run_count(&self, doc: &Address) -> usize {
-        self.content_list(doc).run_count()
+    /// materializing the ispans to count them. One map lookup and the count
+    /// the list's root carries, reading no ispan; absent doc ⇒ 0.
+    pub fn content_ispan_count(&self, doc: &Address) -> usize {
+        self.content_list(doc).ispan_count()
     }
 
-    /// Returns `#runs(doc)` in the link subspace.
+    /// Returns `#ispans(doc)` in the link subspace.
     ///
-    /// It is what [`content_run_count`](M5State::content_run_count) is in the
-    /// content one. One map lookup, reading no run; absent doc ⇒ 0.
-    pub fn link_run_count(&self, doc: &Address) -> usize {
-        self.link_list(doc).run_count()
+    /// It is what [`content_ispan_count`](M5State::content_ispan_count) is in the
+    /// content one. One map lookup, reading no ispan; absent doc ⇒ 0.
+    pub fn link_ispan_count(&self, doc: &Address) -> usize {
+        self.link_list(doc).ispan_count()
     }
 
     /// Returns the most steps a substitution into `doc` takes, in all.
     ///
     /// It bounds from above what
     /// [`stage_substitute`](crate::stage_substitute) and the folds of its
-    /// one record read of `doc`'s content run-list, whatever the list
+    /// one record read of `doc`'s content ispan-list, whatever the list
     /// holds — what a caller that owns the refusal ahead of that work
     /// prices it at, as the publication's reads price does for each draft
     /// it re-windows. `places` are the substitution's entries in the order
     /// it is handed them, each as the ordinal its place opens at, the
     /// positions the place holds and its pieces: what a caller reads off
-    /// its own request, before any run of the list is read. Three counts
+    /// its own request, before any ispan of the list is read. Three counts
     /// are taken of them: `E`, the entries; `P`, the pieces; and `A`, the
     /// entries that stand APART — every entry that does not open at the
     /// position the entry before it ends on, the first among them. Places
     /// that touch are reached by a step along the list and joined by no
-    /// kept stretch, so a run of them costs one descent, where every place
+    /// kept stretch, so an ispan of them costs one descent, where every place
     /// apart costs its own.
     ///
     /// With `L` the list's levels, the height of its tree and one, the
@@ -233,22 +233,22 @@ impl M5State {
     ///
     /// * The check, at most `2 × E + 3 × P + ⌈P ÷ 7⌉ + A × (2 × L + 15)`:
     ///   a step an entry judged and a step its place; for a piece, its
-    ///   comparison, the one run of the list it stands in — the list holds
-    ///   no two I-adjacent runs side by side — and its probe; a node
-    ///   entered for every seven runs read on, no leaf beside the root
+    ///   comparison, the one ispan of the list it stands in — the list holds
+    ///   no two I-adjacent ispans side by side — and its probe; a node
+    ///   entered for every seven ispans read on, no leaf beside the root
     ///   holding fewer than eight; and for a place apart the descent to
-    ///   it, `L` nodes and the sixteen runs of a leaf, and the `L − 1`
+    ///   it, `L` nodes and the sixteen ispans of a leaf, and the `L − 1`
     ///   nodes the walk on from it may enter at its first leaf's edge.
-    /// * One fold, at most `E + 2 × P` — a step a change, a step a run
+    /// * One fold, at most `E + 2 × P` — a step a change, a step an ispan
     ///   placed and a span appended to R a piece — and what the kept
     ///   stretches open. Places apart are joined by `A − 1` stretches
     ///   between them, one before the first and one after the last. A
     ///   stretch between two reads at most `4 × L + 46`: the two paths to
-    ///   its ends, `2 × L − 1` nodes; the runs of the leaf each end falls
+    ///   its ends, `2 × L − 1` nodes; the ispans of the leaf each end falls
     ///   in, sixteen and sixteen; a leaf opened whole where fewer than
-    ///   eight runs wait for a leaf of their own, seventeen; and a node a
+    ///   eight ispans wait for a leaf of their own, seventeen; and a node a
     ///   level on either side where a level waits short, `2 × (L − 1)`.
-    ///   Where a stretch ends on a leaf's edge and the run placed after it
+    ///   Where a stretch ends on a leaf's edge and the ispan placed after it
     ///   joins its last, that leaf is taken back in place of the one the
     ///   end would have fallen in, by the same path and the same sixteen.
     ///   The stretch before the first place has one end, `L + 16`; the one
@@ -264,14 +264,14 @@ impl M5State {
     /// record staged. A place that does not hold leaves the walk standing
     /// where the comparison failed, so the place after it is reached by a
     /// descent though the two touch, and a place holding in part reads one
-    /// run more before it fails: at most
+    /// ispan more before it fails: at most
     /// `E × (2 × L + 18) + 3 × P + ⌈(P + E) ÷ 7⌉`. Where the places touch
     /// this is the greater of the two, and where they stand apart the
     /// commit that lands is.
     ///
     /// Saturating. It grows with the places and the pieces, and with what
-    /// the list holds only by `L`: the list's run count does not enter it,
-    /// and no run a place does not reach is charged a step. The constants
+    /// the list holds only by `L`: the list's ispan count does not enter it,
+    /// and no ispan a place does not reach is charged a step. The constants
     /// are the worst case of each part — a place at the far end of a full
     /// leaf, every stretch's ends in three leaves — so one place that
     /// falls on a leaf's edge takes under a third of what it is charged,
@@ -281,7 +281,7 @@ impl M5State {
     /// times the steps taken. No entry is no substitution: no step.
     ///
     /// One map lookup and the height the list's root carries, reading no
-    /// run; an absent doc is the empty list, of one level.
+    /// ispan; an absent doc is the empty list, of one level.
     pub fn substitution_steps<'p>(&self, doc: &Address, places: impl IntoIterator<Item = (&'p Nat, &'p Nat, usize)>) -> usize {
         let (mut entries, mut pieces, mut apart) = (0usize, 0usize, 0usize);
         // Where the entry before this one ends: an entry opening there
@@ -312,7 +312,7 @@ impl M5State {
         let fold = entries.saturating_add(pieces.saturating_mul(2)).saturating_add(stretches);
         let landed = check.saturating_add(fold.saturating_mul(2));
         // The commit that refuses: the check alone, a descent a place and
-        // one run more read where a place holds in part.
+        // one ispan more read where a place holds in part.
         let refused = judged
             .saturating_add(entries.saturating_mul(descent.saturating_add(1)))
             .saturating_add(pieces.saturating_add(entries).div_ceil(7));
@@ -322,17 +322,17 @@ impl M5State {
     /// Returns `|R↾doc|`, how many spans the provenance reads walk for `doc`.
     ///
     /// R↾doc is read from three places, and the count is theirs summed: one
-    /// per run of the list a snapshot named for `doc` — the list a `stage`,
+    /// per ispan of the list a snapshot named for `doc` — the list a `stage`,
     /// a `version` or a `fork` shared into it, as it stood at the mint; one
-    /// per run a placement or an edit has put into it since, deleted or not
-    /// (P2); and, for a member a shot minted, one per run of its
+    /// per ispan a placement or an edit has put into it since, deleted or not
+    /// (P2); and, for a member a shot minted, one per ispan of its
     /// arrangement, which is its own record. So it counts exactly what
     /// [`deletions`](M5State::deletions) walks for its historical operand,
     /// and is the term of that read's cost a document's current arrangement
     /// does not reveal: a caller pricing SHOWDELETIONS reads it here. A few
-    /// map lookups, reading no span and no run; absent doc ⇒ 0.
+    /// map lookups, reading no span and no ispan; absent doc ⇒ 0.
     pub fn recorded_span_count(&self, doc: &Address) -> usize {
-        let arranged = if self.shot_terms(doc).is_some() { self.content_run_count(doc) } else { 0 };
+        let arranged = if self.shot_terms(doc).is_some() { self.content_ispan_count(doc) } else { 0 };
         arranged + self.provenance.recorded_span_count(doc)
     }
 
@@ -350,8 +350,8 @@ impl M5State {
 
     /// Returns whether `doc` arranges no content, `n_C = 0`.
     ///
-    /// Asked of the run-list's emptiness, O(1), rather than of
-    /// [`content_count`](M5State::content_count), which sums every run's
+    /// Asked of the ispan-list's emptiness, O(1), rather than of
+    /// [`content_count`](M5State::content_count), which sums every ispan's
     /// width to learn the same bit. COPY's `EmptySource` and REARRANGE's
     /// `EmptyContentSubspace` ask it. Absent doc ⇒ `true`.
     pub(crate) fn content_is_empty(&self, doc: &Address) -> bool {
@@ -361,7 +361,7 @@ impl M5State {
     /// Returns whether `doc` arranges content ordinal `ord` (§4).
     ///
     /// That is, whether `ord` is a position holding an I-address,
-    /// `ord ∈ [1, n_C]`. Answered off the run-list's own locate, which is the
+    /// `ord ∈ [1, n_C]`. Answered off the ispan-list's own locate, which is the
     /// same descent `point` uses. One short of
     /// [`admits_content_boundary`](M5State::admits_content_boundary), which
     /// admits the append boundary as well.
@@ -415,8 +415,8 @@ impl M5State {
 
     /// Returns whether `link` is seated in `doc`'s link subspace (§8, CL-UNIQ).
     ///
-    /// It is the link run-list's own membership answer, so a link interior to
-    /// a coalesced link run counts as seated. Absent doc ⇒ not seated.
+    /// It is the link ispan-list's own membership answer, so a link interior to
+    /// a coalesced link ispan counts as seated. Absent doc ⇒ not seated.
     pub(crate) fn seats_link(&self, doc: &Address, link: &Address) -> bool {
         self.link_list(doc).holds(&self.origins, link)
     }
@@ -426,8 +426,8 @@ impl M5State {
     /// It is I→V projection (§2; ASN-0119 RA7c) over `doc`, content subspace
     /// only, by construction (link reverse-discovery is M7's BH3; there is no
     /// subspace argument). `coverage` is an I-address cover, an endset's
-    /// coverage (M8's route) or a region's runs lifted through
-    /// [`Run::iextent`] alike, possibly fragmented and mixed-length; the
+    /// coverage (M8's route) or a region's ispans lifted through
+    /// [`Ispan::iextent`] alike, possibly fragmented and mixed-length; the
     /// positions come back as depth-2 V-spans, normalized. The result is the
     /// footprint those addresses have in `doc` (ASN-0119's `project`), which
     /// is why a footprint interrupted in V-space comes back as several spans.
@@ -435,21 +435,21 @@ impl M5State {
     /// is fault-free for any coverage, including cross-length prefix/subtree
     /// spans.
     ///
-    /// Per content block × coverage span: the block's run reports which of
-    /// its offsets the span covers (the run owns both the same-level-class
+    /// Per content block × coverage span: the block's ispan reports which of
+    /// its offsets the span covers (the ispan owns both the same-level-class
     /// intersection and the cross-class boundary search that decide it), and
     /// this method turns that offset range into a V-range by adding the
     /// block's V-start to where the range opens — the range answering for how
     /// many positions it covers, so no reader subtracts its bounds. Scan of
     /// the forward content map (Open decision #2 v1 default), so the cost is
-    /// `#runs(doc) × |coverage|` — the product of two quantities this method
-    /// does not bound. `#runs(doc)` grows with `doc`'s own edit and
+    /// `#ispans(doc) × |coverage|` — the product of two quantities this method
+    /// does not bound. `#ispans(doc)` grows with `doc`'s own edit and
     /// transclusion history; `|coverage|` is the caller's — on M8's route an
     /// endset's coverage, capped at deposit (M7's `MAX_SLOT_SPANS`).
     /// Admission control is the caller's, as it is for
     /// [`docs_ever_containing`](M5State::docs_ever_containing), and both
     /// factors are cheap to read before asking:
-    /// [`content_run_count`](M5State::content_run_count) and
+    /// [`content_ispan_count`](M5State::content_ispan_count) and
     /// `coverage.len()`.
     ///
     /// **Heap**, which the work does not state: the footprint is built whole
@@ -461,14 +461,14 @@ impl M5State {
     /// [`arranges_any`](M5State::arranges_any), which builds none of it.
     pub fn project(&self, doc: &Address, coverage: &SpanSet) -> SpanSet {
         let mut vspans: Vec<Span> = Vec::new();
-        // An absent document is a case and not a path: its content run-list is
+        // An absent document is a case and not a path: its content ispan-list is
         // the empty one, which iterates no blocks and answers ⟨⟩.
         for block in self.content_list(doc).iter_blocks(&self.origins) {
-            // The run's own arithmetic is asked of the run: lent where the
+            // The ispan's own arithmetic is asked of the ispan: lent where the
             // list holds it whole, built once a block where it is a place.
-            let run = block.run.as_run();
+            let ispan = block.ispan.as_ispan();
             for cover in coverage.iter() {
-                let Some(covered) = run.offsets_covered_by(cover) else {
+                let Some(covered) = ispan.offsets_covered_by(cover) else {
                     continue;
                 };
                 let at = VPos::content(&block.v_start + covered.lo());
@@ -480,7 +480,7 @@ impl M5State {
         }
         let set: SpanSet = vspans.into_iter().collect();
         // The output V-spans are all depth-2, hence one level class — safe to
-        // normalize (fragmentation across runs/spans coalesces where ranges
+        // normalize (fragmentation across ispans/spans coalesces where ranges
         // touch).
         set.normalize()
             .expect("depth-2 V-spans share one level class")
@@ -490,7 +490,7 @@ impl M5State {
     ///
     /// That is, whether its [`project`](M5State::project) footprint is
     /// non-empty: exactly `!project(doc, coverage).is_empty()`, answered
-    /// without building the footprint — the same run-by-cover question
+    /// without building the footprint — the same ispan-by-cover question
     /// `project` asks, stopping at the first yes, so nothing is held beyond
     /// one pair's transient. The present tense of the corpus's I-side
     /// containment (FD-FIND), and the narrowing that turns
@@ -498,26 +498,26 @@ impl M5State {
     /// into present containers — what M6's FINDDOCSCONTAINING asks of each
     /// candidate its reader may read.
     ///
-    /// Total for any coverage, mixed-length included: each run is asked about
-    /// a cover through the run's own offset arithmetic
-    /// (`Run::offsets_covered_by`, both of whose branches are total), never
-    /// through the carried-run test's chain match (`RunUnion::covers`), which
-    /// is sound only between two runs — a subtree cover holds addresses of
+    /// Total for any coverage, mixed-length included: each ispan is asked about
+    /// a cover through the ispan's own offset arithmetic
+    /// (`Ispan::offsets_covered_by`, both of whose branches are total), never
+    /// through the carried-ispan test's chain match (`IspanUnion::covers`), which
+    /// is sound only between two ispans — a subtree cover holds addresses of
     /// every length beneath it. Content subspace only, as `project` is.
     ///
-    /// **Cost**: at most `#runs(doc) × |coverage|` pair tests — `project`'s
+    /// **Cost**: at most `#ispans(doc) × |coverage|` pair tests — `project`'s
     /// factors, whose admission control stays the caller's — and no heap
     /// beyond one pair's. Absent doc or empty coverage ⇒ `false`.
     pub fn arranges_any(&self, doc: &Address, coverage: &SpanSet) -> bool {
-        self.content_list(doc).iter(&self.origins).any(|run| {
-            let run = run.as_run();
+        self.content_list(doc).iter(&self.origins).any(|ispan| {
+            let ispan = ispan.as_ispan();
             coverage
                 .iter()
-                .any(|cover| run.offsets_covered_by(cover).is_some())
+                .any(|cover| ispan.offsets_covered_by(cover).is_some())
         })
     }
 
-    /// Returns the current image cover: `⋃ r.iextent()` over the content runs.
+    /// Returns the current image cover: `⋃ r.iextent()` over the content ispans.
     ///
     /// It is M5-internal — the SHOWDELETIONS operand consumed only by
     /// `deletions` (§2/§9). Union (concatenation) only; possibly mixed-length
@@ -541,7 +541,7 @@ impl M5State {
         if self.shot_terms(doc).is_none() {
             return recorded;
         }
-        self.content_list(doc).iter(&self.origins).map(|run| run.iextent()).chain(recorded.iter().cloned()).collect()
+        self.content_list(doc).iter(&self.origins).map(|ispan| ispan.iextent()).chain(recorded.iter().cloned()).collect()
     }
 
     /// Returns what `doc` has ever contained, minus its current content image.
@@ -551,7 +551,7 @@ impl M5State {
     /// level-class — both operands are iextent-covers that mix origin-lengths
     /// when `doc` transcludes across heterogeneous-depth documents, so each is
     /// partitioned by endpoint length (M1's `by_level_class`),
-    /// `difference_sets` runs within each class, and the per-class results
+    /// `difference_sets` ispans within each class, and the per-class results
     /// are unioned. Per-class is also the correct semantics:
     /// different-length addresses are distinct and cannot cancel. Classes
     /// ascend by endpoint length, the partition being ordered. M6 reads
@@ -562,16 +562,16 @@ impl M5State {
     /// the answer's size bounds none of it. Per call both operands are rebuilt
     /// and partitioned, and each per-class `difference_sets` normalizes and
     /// sorts its two operands, so the work is
-    /// `Θ(|R↾doc| log |R↾doc| + #runs(doc) log #runs(doc))` and the transient
+    /// `Θ(|R↾doc| log |R↾doc| + #ispans(doc) log #ispans(doc))` and the transient
     /// heap is several full copies of each operand. `|R↾doc|` —
     /// [`recorded_span_count`](M5State::recorded_span_count), cheap to read,
     /// which counts what this read walks: the list a snapshot named for
     /// `doc`, the spans appended since, and a shot's member's own
     /// arrangement — is not bounded here. Its appended part is monotone (P2,
-    /// R losing no member): every run `doc` has placed, grown by INSERT, by
+    /// R losing no member): every ispan `doc` has placed, grown by INSERT, by
     /// COPY, REINSTATE and an edit up to
-    /// [`MAX_PLACED_RUNS`](crate::MAX_PLACED_RUNS) per request; its named
-    /// part is the run count of the source a `stage` or a `version` shared,
+    /// [`MAX_PLACED_ISPANS`](crate::MAX_PLACED_ISPANS) per request; its named
+    /// part is the ispan count of the source a `stage` or a `version` shared,
     /// which has no ceiling
     /// ([`Vstream::version`](crate::Vstream::version)); so a document that has
     /// deleted much more than it holds costs far more here than its current
@@ -592,7 +592,7 @@ impl M5State {
             let now = image.get(&len).unwrap_or(&absent);
             let deleted = difference_sets(&ever, now).expect(
                 "per-class operands share one length class, and every span of \
-                 either is a run I-extent hence level-uniform — the gate passes",
+                 either is an ispan I-extent hence level-uniform — the gate passes",
             );
             out = union(&out, &deleted);
         }
@@ -624,7 +624,7 @@ impl M5State {
     /// Answers the address named, as every read here does: a trunk whose
     /// chain a `version` opened answers its own entry — `None` unless a
     /// `version` minted the trunk itself — never its member's source; a
-    /// member answers its own. One map lookup, reading no run; the address
+    /// member answers its own. One map lookup, reading no ispan; the address
     /// is lent, as [`shot_terms`](M5State::shot_terms) lends the terms, and a
     /// caller keeping it clones it.
     pub fn fork_source(&self, doc: &Address) -> Option<&Address> {
@@ -633,7 +633,7 @@ impl M5State {
 
     /// Returns the count of `doc`'s fork source that its copy took.
     ///
-    /// It is the width of the run-list the
+    /// It is the width of the ispan-list the
     /// [`VersionSnapshot`](crate::M5Rec::VersionSnapshot) that minted `doc`
     /// shared, noted by the fold beside the source at that record's commit
     /// (skep #1111), zero for an empty surface — which the doc-metadata read
@@ -656,7 +656,7 @@ impl M5State {
     /// stays put when the draft's publications or landings move the base.
     ///
     /// Answers the address named, as every read here does; one map lookup,
-    /// reading no run. The count is lent, as `fork_source` lends the address.
+    /// reading no ispan. The count is lent, as `fork_source` lends the address.
     pub fn fork_source_copied(&self, doc: &Address) -> Option<&Nat> {
         self.source_copied.get(doc)
     }
@@ -696,7 +696,7 @@ impl M5State {
     /// never minted.
     ///
     /// Answers the address named, as every read here does; one map lookup,
-    /// reading no run. The record is lent, as
+    /// reading no ispan. The record is lent, as
     /// [`fork_source`](M5State::fork_source) lends the address, and a caller
     /// keeping it clones it.
     pub fn draft_base(&self, draft: &Address) -> Option<&DraftBase> {
@@ -742,24 +742,24 @@ impl M5State {
     ///
     /// **Where R↾doc is read from.** The relation's own two parts — the list
     /// a snapshot named for a document, and the spans appended for it — and
-    /// then every member a shot minted, read off its arrangement, run by
-    /// run: no span is stored for such a member's mint (P4★). A run of the
-    /// arrangement is the union of the runs its shot and its deposits
+    /// then every member a shot minted, read off its arrangement, ispan by
+    /// ispan: no span is stored for such a member's mint (P4★). An ispan of the
+    /// arrangement is the union of the ispans its shot and its deposits
     /// placed, I-adjacent ones merged, and overlap-or-adjacency with a
-    /// coverage span is the same question of a merged run as of its parts,
+    /// coverage span is the same question of a merged ispan as of its parts,
     /// so a member is a candidate exactly where the spans its placements
     /// would have recorded made it one.
     ///
     /// **Cost, and who owns it.** Per call: at most one span comparison for
     /// every pair of (recorded span, coverage span) over the whole relation
-    /// and (arranged run, coverage span) over every shot's member —
+    /// and (arranged ispan, coverage span) over every shot's member —
     /// a document's walk stops at its first match — the coverage's
-    /// endpoints derived once a call, and a recorded span or a run compared
+    /// endpoints derived once a call, and a recorded span or an ispan compared
     /// on its origin's components and its two ordinals, with no span built
     /// for it. Neither factor is bounded here — R never
-    /// loses a member (P2), so it is the sum of every run ever placed by any
+    /// loses a member (P2), so it is the sum of every ispan ever placed by any
     /// document, of every list a snapshot named, and of every shot member's
-    /// run count, each member walked for itself whatever it shares with its
+    /// ispan count, each member walked for itself whatever it shares with its
     /// base; and `coverage` is as large as the caller's own aggregation
     /// (M6 builds it from region images, whose size is the source documents'
     /// fragmentation, and caps it as it is produced). There is no index over R
@@ -774,7 +774,7 @@ impl M5State {
         let covers = Covers::of(coverage);
         let mut docs = self.provenance.docs_ever_containing(&covers, &self.origins);
         for member in self.shot_members() {
-            let held = || self.content_list(member).iter(&self.origins).any(|run| covers.touch_run(&run));
+            let held = || self.content_list(member).iter(&self.origins).any(|ispan| covers.touch_ispan(&ispan));
             if !docs.contains(member) && held() {
                 docs.insert(member.clone());
             }

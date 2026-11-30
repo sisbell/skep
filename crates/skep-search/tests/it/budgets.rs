@@ -734,7 +734,7 @@ fn m2_the_keystroke_at_ten_thousand_p99_and_the_worst_cases() {
     )
     .print();
 
-    // The worst cases, each the median of seven runs.
+    // The worst cases, each the median of seven ispans.
     let mut first_letters: BTreeMap<char, usize> = BTreeMap::new();
     for (i, t) in terms.terms.iter().enumerate() {
         if let Some(ch) = t.chars().next() {
@@ -771,7 +771,7 @@ fn m2_the_keystroke_at_ten_thousand_p99_and_the_worst_cases() {
             s.push(took);
             last = Some(answer);
         }
-        let answer = last.expect("seven runs");
+        let answer = last.expect("seven ispans");
         let mut r = at_most(row, tier, FRAME, s.p50());
         r.measured = format!(
             "{} median ({} max); `{}` → total {}, more_terms {}, positions_bounded {}",
@@ -877,7 +877,7 @@ fn m2_the_fuzzy_query_at_ten_thousand() {
             all.push(took);
             last = Some(answer);
         }
-        let answer = last.expect("thirty runs");
+        let answer = last.expect("thirty ispans");
         if *row == "m2-fuzzy-twelve-words" {
             assert!(
                 answer.fuzzy_bounded,
@@ -997,7 +997,7 @@ fn m2_the_keystroke_under_a_writer_at_ten_thousand() {
 
     // The keystrokes run until the writer has merged the 1 MB unit at least
     // five times beside them (and at least 1,200 keystrokes), so the merges
-    // land among the keystrokes and not after them; a minute caps the run.
+    // land among the keystrokes and not after them; a minute caps the ispan.
     let mut rng = Rng(0x5EED_0000_0000_0002);
     let strokes = keystrokes(&terms, &mut rng, 1_200);
     let mut sample = Sample::new();
@@ -1438,12 +1438,12 @@ fn ordinal_of(i_addr: &str) -> u64 {
     i_addr.rsplit_once('.').and_then(|(_, last)| last.parse().ok()).expect("a dotted address")
 }
 
-/// The head's arrangement as the runs a shot re-supplies: its image, each
-/// run `(i_start, width)` — a window onto a draft's I-space — and its extent.
-fn head_runs(board: &DevBoard, doc: &Address) -> (Vec<(Address, u64)>, u64) {
+/// The head's arrangement as the ispans a shot re-supplies: its image, each
+/// ispan `(i_start, width)` — a window onto a draft's I-space — and its extent.
+fn head_ispans(board: &DevBoard, doc: &Address) -> (Vec<(Address, u64)>, u64) {
     let extent = board.extent(doc);
-    let (runs, _) = board.image(doc, 1, extent);
-    (runs.into_iter().map(|(i_start, w)| (parse_addr(&i_start), w)).collect(), extent)
+    let (ispans, _) = board.image(doc, 1, extent);
+    (ispans.into_iter().map(|(i_start, w)| (parse_addr(&i_start), w)).collect(), extent)
 }
 
 /// A draft holding `text`, and the window a shot places it by.
@@ -1455,9 +1455,9 @@ fn staged(board: &DevBoard, text: &[u8]) -> (Address, u64) {
 fn staged_in(board: &DevBoard, text: &[u8]) -> (Address, (Address, u64)) {
     let draft = board.create(None);
     board.insert(&draft, 1, text);
-    let (runs, _) = board.image(&draft, 1, text.len() as u64);
-    assert_eq!(runs.len(), 1, "one fresh run");
-    (draft, (parse_addr(&runs[0].0), runs[0].1))
+    let (ispans, _) = board.image(&draft, 1, text.len() as u64);
+    assert_eq!(ispans.len(), 1, "one fresh ispan");
+    (draft, (parse_addr(&ispans[0].0), ispans[0].1))
 }
 
 /// The pairs of a `compare` answer as `(u1, u2, width)`, or the refusal's code.
@@ -1487,11 +1487,11 @@ fn pairs_of(v: &serde_json::Value) -> Result<Vec<(u64, u64, u64)>, String> {
 /// §7.1 M6 THE JUMP's `compare` against the daemon: the viewport's band at a
 /// member against the head, the document moved on by 1 and by 10 members;
 /// the two-`image` form beside it; the landing where several pairs answer
-/// the band — a passage held twice, half cut, split by a run boundary; and a
+/// the band — a passage held twice, half cut, split by an ispan boundary; and a
 /// head fragmented past `MAX_COMPARE_OPERAND_BLOCKS`, the refusal — each
 /// timed over the wire against ≤ 100 ms. On a CLAIMED board, the members
 /// published by attested shots from the claimant's signed session, each
-/// shot's runs windows onto the drafts that hold the text.
+/// shot's ispans windows onto the drafts that hold the text.
 #[test]
 #[ignore = "timing test - gate-full only"]
 fn m6_the_jumps_compare_against_the_daemon() {
@@ -1507,24 +1507,24 @@ fn m6_the_jumps_compare_against_the_daemon() {
     let m1 = board.publish_windows(&signed, &d, None, &[source.clone()]);
     assert_eq!(board.extent(&m1), n, "the birth member holds the text");
     let band = (n / 2 - 200, 400u64);
-    let (band_runs, _) = board.image(&m1, band.0, band.1);
+    let (band_ispans, _) = board.image(&m1, band.0, band.1);
     assert!(
-        band_runs.len() == 1 && band_runs[0].1 >= 400,
-        "the band's I-range is one run: {band_runs:?}"
+        band_ispans.len() == 1 && band_ispans[0].1 >= 400,
+        "the band's I-range is one ispan: {band_ispans:?}"
     );
-    let band_start = parse_addr(&band_runs[0].0);
+    let band_start = parse_addr(&band_ispans[0].0);
 
-    // Moved on by one member: a paragraph prepended, the head's runs carried by reference.
+    // Moved on by one member: a paragraph prepended, the head's ispans carried by reference.
     let mut head = m1.clone();
     let mut shots = 0;
     let shot = |head: &Address, k: u64| -> Address {
-        let (mut runs, extent) = head_runs(&board, &d);
+        let (mut ispans, extent) = head_ispans(&board, &d);
         let fresh = staged(
             &board,
             format!("Paragraph {k}, added at the front of the document.\n\n").as_bytes(),
         );
-        runs.insert(0, fresh);
-        board.publish_windows(&signed, &d, Some((head, extent)), &runs)
+        ispans.insert(0, fresh);
+        board.publish_windows(&signed, &d, Some((head, extent)), &ispans)
     };
     head = shot(&head, 1);
     shots += 1;
@@ -1576,7 +1576,7 @@ fn m6_the_jumps_compare_against_the_daemon() {
         .sum();
     let mut r = at_most("m6-two-image", "-", pin, t1 + t2);
     r.measured = format!(
-        "{} (band image {} + head image {}); {} head runs, {} of the band's {} positions found in them",
+        "{} (band image {} + head image {}); {} head ispans, {} of the band's {} positions found in them",
         report::time(t1 + t2),
         report::time(t1),
         report::time(t2),
@@ -1590,7 +1590,7 @@ fn m6_the_jumps_compare_against_the_daemon() {
     let half = (band_start.clone(), 200u64);
     let p = staged(&board, b"A paragraph before the passage.\n\n");
     let q = staged(&board, b"A paragraph between the two copies.\n\n");
-    let (_, extent_before) = head_runs(&board, &d);
+    let (_, extent_before) = head_ispans(&board, &d);
     board.publish_windows(
         &signed,
         &d,
@@ -1609,11 +1609,11 @@ fn m6_the_jumps_compare_against_the_daemon() {
     );
     r.print();
 
-    // A head fragmented past MAX_COMPARE_OPERAND_BLOCKS. A shot's `runs`
+    // A head fragmented past MAX_COMPARE_OPERAND_BLOCKS. A shot's `ispans`
     // take the store's 65,536, so a shot may fragment a member that far,
     // and so may deposits appended past the extent or a transclusion-heavy
     // DRAFT. The case is built as the last: 4,100 `copy` ops, each one
-    // position of the text at an odd offset, a run apiece, and the
+    // position of the text at an odd offset, an ispan apiece, and the
     // compare's `rho2` that draft.
     let fragmented = board.create(None);
     let t = Instant::now();
@@ -1626,7 +1626,7 @@ fn m6_the_jumps_compare_against_the_daemon() {
     let pairs = pairs_of(&v);
     let mut r = at_most("m6-compare-fragmented-head", "-", pin, took);
     r.measured = format!(
-        "{} ; the head {} runs of width 1 (4,100 copies in {}) → {}",
+        "{} ; the head {} ispans of width 1 (4,100 copies in {}) → {}",
         report::time(took),
         frag_extent,
         report::time(copied),
@@ -1743,7 +1743,7 @@ fn save_at_ten_thousand_and_the_records_tier_and_the_bytes_per_hour() {
 /// index at 10⁴, the live board a fresh one fed the 10³ cut here — some
 /// eight million journal records for the chain read to verify — since a fed
 /// board is never reopened (`board`'s doc) and the 10⁴ board's own history
-/// is a half-hour feed per run.
+/// is a half-hour feed per ispan.
 #[test]
 #[ignore = "timing test - gate-full only"]
 fn the_save_paths_chain_at_beside_a_history_reader() {

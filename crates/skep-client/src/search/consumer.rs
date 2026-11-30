@@ -2126,7 +2126,7 @@ fn first_line(bytes: &[u8]) -> Option<&[u8]> {
 /// extent shrank under the read, the span within the extent being what a
 /// delivery holds (wire.md §Content values; M6's `retrieve_v`) — and never
 /// more. The unit's resident `charge` grows by each item as the index will
-/// hold it — its text, its own slot, a withheld run's origin a component at
+/// hold it — its text, its own slot, a withheld ispan's origin a component at
 /// a time — counted before the item is made, against [`CEILING_BYTES`], the
 /// most text the whole index holds (`search.md` §7.4): the item table rests
 /// resident beside the text it counts, so one read holds no more for one

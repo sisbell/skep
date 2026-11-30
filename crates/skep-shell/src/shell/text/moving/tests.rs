@@ -284,13 +284,13 @@ fn a_member_of_the_wrong_form_is_refused_before_any_call() {
     }
 }
 
-/// A block holding an atom moves whole, and a withheld run marks the rows.
+/// A block holding an atom moves whole, and a withheld ispan marks the rows.
 ///
 /// A value that is no text takes its positions and holds no line break: a
 /// line that starts with an atom is cut before the atom, which moves with
-/// its line, and a cut before a withheld run stands at the run's first
+/// its line, and a cut before a withheld ispan stands at the ispan's first
 /// position, never inside it. The rows draw each such value as `{…}`, and
-/// `masked` is set where the withheld run stands on a line they show, and
+/// `masked` is set where the withheld ispan stands on a line they show, and
 /// left off where it stands past them (the mutants that count an atom's
 /// bytes for positions, cut inside the run, or mark every answer read
 /// otherwise).
@@ -300,7 +300,7 @@ fn a_block_holding_an_atom_moves_whole_and_a_withheld_run_marks_the_rows() {
     let items = json!([{"content": "one\n"}, withheld, {"content": "two\nthree\n"}, {"atom": "a long value\n"}, {"content": "four\n"}]);
     let ack = || vec![Ok(json!({"resp": "ack", "at": LANDED_AT}))];
     let (answer, sent) = run(items.clone(), json!({"first": 4, "before": 2}), ack());
-    assert_eq!(sent, [frames::rearrange(DOC, &[5, 20, 26], READ_AT, None)], "the withheld run's first position, the atom's, and the end");
+    assert_eq!(sent, [frames::rearrange(DOC, &[5, 20, 26], READ_AT, None)], "the withheld ispan's first position, the atom's, and the end");
     let answer = answer.expect("an answer").into_value();
     crate::shapes::assert_declared("TextMoved", &answer);
     assert_eq!((&answer["lines"], &answer["masked"]), (&said(&[" 1\tone", "+2\t{…}four", " 3\t{…}two", " 4\tthree", "-\t(line 4 moved to 2)"]), &json!(true)), "{answer}");

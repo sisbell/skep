@@ -43,7 +43,7 @@
 //! p3_stands}` with the four numbers and
 //! the price over the rows as switched — the panel's request with the
 //! entries the switches add, each end spelled as the build spells it over
-//! the request's runs, and the BOARD asked what it prices that request at:
+//! the request's ispans, and the BOARD asked what it prices that request at:
 //! ONE frame, `publish_cost`, the count's only read, so a board that cannot
 //! be asked answers the call its fault and no price is guessed;
 //! `confirm` runs the re-read, the build with its own price read, the price's verdict, the send and
@@ -105,7 +105,7 @@
 //! publish first is `inert`. Every member of every call is read as
 //! UNTRUSTED input: an address by §1.6's grammar within the component
 //! budget, a switch by a row the panel holds, an answer by a window part it
-//! holds, keyed `⟨run⟩.⟨part⟩`, and one the part admits — the counterpart
+//! holds, keyed `⟨ispan⟩.⟨part⟩`, and one the part admits — the counterpart
 //! or `drop` where a record names its words, `publish_first`, `drop` or
 //! `keep_private` where none does — each refused `malformed_args` naming
 //! the member.
@@ -128,14 +128,14 @@
 //! alternatives made from it, never the notes document (Q1 (a)). The shell
 //! reads `also` as it reads every member — addresses by §1.6's grammar, a
 //! repeat or the `draft` among them `malformed_args` naming `also` — and
-//! hands the list to the library, which treats a run of any named draft as
+//! hands the list to the library, which treats an ispan of any named draft as
 //! the document's own words: no window, the rendering draft's kept place
 //! beside it and, per draft `also` names, that draft's own kept places off
 //! its image (the wire's `also_places`), so the one write re-windows every
 //! named draft at its own places (skep #739) — the shell composes nothing
 //! of it — the statement's count answered as `inherited` in its place. A
-//! named draft that moved a run since the panel is left as it stands at
-//! that run and heals at its own next publication; one that moves it
+//! named draft that moved an ispan since the panel is left as it stands at
+//! that ispan and heals at its own next publication; one that moves it
 //! between the re-read and the commit is the board's `kept_place_moved`
 //! naming it. The panel is
 //! keyed by the rendering draft alone (one standing panel per draft); a
@@ -181,9 +181,9 @@
 //! selection re-taken from the draft as it stands, since the draft's text
 //! moved under "publish all of this draft" (P4's command; PUB-3.108's "what
 //! the draft now arranges") — the re-statement's `selection` then empty, the
-//! runs' indices no longer lining up, its answers carried by word where the
-//! run index holds them and asked again where it does not, a draft emptied
-//! since keeping the held runs, each re-stated absent, so the next confirm
+//! ispans' indices no longer lining up, its answers carried by word where the
+//! ispan index holds them and asked again where it does not, a draft emptied
+//! since keeping the held ispans, each re-stated absent, so the next confirm
 //! refuses `selection_not_arranged` and no empty version lands. A selection
 //! the page passed stays held and re-stated over what is left of it. A
 //! standing moved since the panel — a sibling's shot landing while it
@@ -261,7 +261,7 @@
 //! where the re-read's `came` names a link on a private row switched on: a
 //! row ON publishes every link it holds, and that one the panel never
 //! offered, so the re-statement goes first, `selection` and `parts` empty,
-//! the runs' indices no longer lining up (PUB-3.108). A selection the page
+//! the ispans' indices no longer lining up (PUB-3.108). A selection the page
 //! passed stays held, and any difference, a moved base or standing among
 //! them, is re-stated with nothing sent. A panel read under the marker the
 //! row tested lands as the open read it.
@@ -321,7 +321,7 @@ pub(super) struct PanelState {
     pub(super) enumeration: lib::Enumeration,
     /// The panel, composed under the answers that stand.
     pub(super) panel: lib::Panel,
-    /// The request whose runs, places and body pieces the count prices.
+    /// The request whose ispans, places and body pieces the count prices.
     ///
     /// It is built with every private row off, every window part a record
     /// names taken by its counterpart and every other kept private: at the
@@ -561,17 +561,17 @@ fn addresses_arg(v: &Value) -> Option<Vec<Address>> {
     v.as_array()?.iter().map(address_arg).collect()
 }
 
-/// Returns a call argument as the selection's runs, where it is one.
+/// Returns a call argument as the selection's ispans, where it is one.
 ///
 /// Each is `{origin, i_start, width}`, the width at least one.
-fn runs_arg(v: &Value) -> Option<Vec<lib::Run>> {
+fn ispans_arg(v: &Value) -> Option<Vec<lib::Ispan>> {
     v.as_array()?
         .iter()
         .map(|r| {
             let origin = address_arg(&r["origin"])?;
             let i_start = r["i_start"].as_u64()?;
             let width = r["width"].as_u64().filter(|w| *w > 0)?;
-            Some(lib::Run::new(origin, i_start, width))
+            Some(lib::Ispan::new(origin, i_start, width))
         })
         .collect()
 }
@@ -803,7 +803,7 @@ impl Shell {
     /// `marker` does (**The landing**). The claim is composed again off the
     /// marker, the head probed as the open probes it; and where the open read
     /// the whole draft the selection is the draft's whole arrangement as it
-    /// stands, a draft emptied since keeping the held runs.
+    /// stands, a draft emptied since keeping the held ispans.
     ///
     /// # Errors
     ///
@@ -822,11 +822,11 @@ impl Shell {
         Ok(inputs)
     }
 
-    /// Returns the draft's whole arrangement as I-runs: the selection where
+    /// Returns the draft's whole arrangement as ispans: the selection where
     /// the page passes none (P1's select-all).
     ///
-    /// The image is read whole, in pages where the draft holds more runs
-    /// than one answer carries, as one state (`whole_image_read`): the runs
+    /// The image is read whole, in pages where the draft holds more ispans
+    /// than one answer carries, as one state (`whole_image_read`): the ispans
     /// are the board's, no page having cut one, and none is joined here.
     ///
     /// # Errors
@@ -834,7 +834,7 @@ impl Shell {
     /// Returns `unreadable`, `no_such_document`, the board's refusals,
     /// `unreachable`, `session_died`, and `shape` for an answer the shell
     /// cannot read.
-    pub(super) fn whole_draft(&self, session: &SessionEntry, draft: &Address) -> Result<Vec<lib::Run>, Refusal> {
+    pub(super) fn whole_draft(&self, session: &SessionEntry, draft: &Address) -> Result<Vec<lib::Ispan>, Refusal> {
         let text = draft.to_string();
         let refused = |r: &Rejection, v: &Value| -> Refusal {
             match r.key() {
@@ -848,9 +848,9 @@ impl Shell {
             return Err(refused(&r, &set));
         }
         let extent = extent_of(&set).ok_or_else(|| Refusal::shell(Name::SHAPE, json!({"op": "retrieve_doc_v_span_set", "body": clipped(&set.to_string(), 200)})))?;
-        let mut runs: Vec<lib::Run> = Vec::new();
+        let mut ispans: Vec<lib::Ispan> = Vec::new();
         if extent == 0 {
-            return Ok(runs);
+            return Ok(ispans);
         }
         let v = match whole_image_read(&session.board, Some(&session.token), &frames::image(&text, 1, extent))? {
             Answer::Closed => return Err(self.died(session)),
@@ -860,15 +860,15 @@ impl Shell {
             return Err(refused(&r, &v));
         }
         let shape = || Refusal::shell(Name::SHAPE, json!({"op": "image", "body": clipped(&v.to_string(), 200)}));
-        for run in v["runs"].as_array().ok_or_else(shape)? {
-            let i_start = run["i_start"].as_str().ok_or_else(shape)?;
-            let w: u64 = run["width"].as_str().and_then(|w| w.parse().ok()).ok_or_else(shape)?;
+        for ispan in v["ispans"].as_array().ok_or_else(shape)? {
+            let i_start = ispan["i_start"].as_str().ok_or_else(shape)?;
+            let w: u64 = ispan["width"].as_str().and_then(|w| w.parse().ok()).ok_or_else(shape)?;
             let (_, first) = i_start.rsplit_once('.').ok_or_else(shape)?;
             let first: u64 = first.parse().map_err(|_| shape())?;
             let origin = skep_client::address::document_of(i_start).and_then(|d| bounded_address(&d)).ok_or_else(shape)?;
-            runs.push(lib::Run::new(origin, first, w));
+            ispans.push(lib::Ispan::new(origin, first, w));
         }
-        Ok(runs)
+        Ok(ispans)
     }
 
     /// Returns the shell's own lists off the document index.
@@ -975,7 +975,7 @@ impl Shell {
         let doc = optional(args, "doc", address_arg)?;
         let mint = optional(args, "mint", address_arg)?;
         let claim = optional(args, "claim", Value::as_bool)?;
-        let selection = optional(args, "selection", runs_arg)?;
+        let selection = optional(args, "selection", ispans_arg)?;
         let notes = optional(args, "notes", addresses_arg)?;
         let readable_drafts = optional(args, "readable_drafts", addresses_arg)?;
         let published = optional(args, "published", addresses_arg)?;
@@ -1098,7 +1098,7 @@ impl Shell {
     /// Re-reads the windows of `state`, the open's reads run again where a
     /// part's naming changed (the module doc): the panel is re-composed
     /// from those reads alone, the answers carried onto the parts as they
-    /// stand, a run a re-statement showed at several places staying carried
+    /// stand, an ispan a re-statement showed at several places staying carried
     /// at as many.
     ///
     /// # Errors
@@ -1143,7 +1143,7 @@ impl Shell {
     /// # Errors
     ///
     /// In this order: `malformed_args` naming `answers` (a key that is no
-    /// `⟨run⟩.⟨part⟩` of a window part the panel holds, an answer the row
+    /// `⟨ispan⟩.⟨part⟩` of a window part the panel holds, an answer the row
     /// does not spell, or one the part does not admit — keep-private or
     /// publish-first where a record names the part's words, the counterpart
     /// where none does); then naming `switches.on` (a home no private row of
@@ -1184,7 +1184,7 @@ impl Shell {
     ///
     /// # Errors
     ///
-    /// `malformed_args` naming `answers`: a key that is no `⟨run⟩.⟨part⟩` of
+    /// `malformed_args` naming `answers`: a key that is no `⟨ispan⟩.⟨part⟩` of
     /// a window part the panel holds, an answer the row does not spell, or
     /// one the part does not admit — keep-private or publish-first where a
     /// record names the part's words, publish-first at another account's
@@ -1193,7 +1193,7 @@ impl Shell {
         let mut bound = BTreeMap::new();
         for (key, answer) in answers {
             let key = part_key(key).ok_or_else(|| Refusal::malformed("answers"))?;
-            let part = state.enumeration.windows.iter().find(|w| w.run == key.run).and_then(|w| w.parts.get(key.part)).ok_or_else(|| Refusal::malformed("answers"))?;
+            let part = state.enumeration.windows.iter().find(|w| w.ispan == key.ispan).and_then(|w| w.parts.get(key.part)).ok_or_else(|| Refusal::malformed("answers"))?;
             let answer = match answer.as_str() {
                 Some("publish_first") => OriginAnswer::PublishFirst,
                 Some("drop") => OriginAnswer::Drop,
@@ -1350,7 +1350,7 @@ impl Shell {
     /// landed test, a lost answer the board holds nothing of re-sent once;
     /// the outcome's event; and at the board's `kept_place_moved` — naming
     /// the draft that moved, the rendering draft or one `also` names — the
-    /// re-read run again in this call, its difference answered as the
+    /// re-read ispan again in this call, its difference answered as the
     /// re-statement with the race's key, the refusal, naming the draft,
     /// crossing only where it finds none; and at a refusal of an entry by
     /// its lineage, THE LINEAGE RE-STATEMENT (the module doc). A
@@ -1379,7 +1379,7 @@ impl Shell {
     /// as `publication.open`'s steps 4 and 6 name them); then the faults of
     /// the reads, of the re-stated panel's pricing and of the send as
     /// `publication.open` names them,
-    /// `selection_not_arranged` naming run 0 among them where the draft
+    /// `selection_not_arranged` naming ispan 0 among them where the draft
     /// arranges nothing of the held selection, the board term's read among
     /// them (`SessionEntry::signing_term`). A refusal of the composition or
     /// the board is the RESULT's third shape, never an error here.
@@ -1557,7 +1557,7 @@ impl Shell {
         // The panel composed under the answers confirmed, and the re-read
         // composed under them as they carry onto its windows: the two
         // diffed over one composition (B3-S11 P4). The re-read of a moved
-        // base or marker runs over the inputs re-keyed on it, the panel's
+        // base or marker ispans over the inputs re-keyed on it, the panel's
         // own for the next confirm.
         let confirmed = Confirmed { switches, answers, left_out: state.left_out.clone() };
         let first = confirmed.compose(inputs, &state.enumeration);
@@ -1567,7 +1567,7 @@ impl Shell {
         // A moved base, standing or marker rides the enumeration's
         // re-statement where one stands, or is re-stated alone, so a re-key
         // is always answered and never sent; a re-taken selection's own
-        // placements are no difference, its run indices the new list's.
+        // placements are no difference, its ispan indices the new list's.
         let mut restatement = rr.restatement;
         if standing != state.standing {
             restatement.get_or_insert_with(Restatement::default).standing = standing.clone();
@@ -1654,7 +1654,7 @@ impl Shell {
                 Sent::Acknowledged(ack) => return Ok(Confirmation::Acknowledged { session: current, ack }),
                 Sent::NotLanded if sends < 2 => continue,
                 Sent::NotLanded => {
-                    let face = Halt::face("the acknowledgment was lost twice and the board holds nothing of the request", "the landed test found no member holding the request's runs after each lost answer", "confirm again: nothing was published");
+                    let face = Halt::face("the acknowledgment was lost twice and the board holds nothing of the request", "the landed test found no member holding the request's ispans after each lost answer", "confirm again: nothing was published");
                     let refusal = Refusal::from(face).to_value();
                     self.publication_event(&current, &draft, "refused", json!({"arm": "other"}));
                     return Ok(Confirmation::Answered(refused_json("other", json!({"refusal": refusal}))));
@@ -1713,10 +1713,10 @@ impl Shell {
                     let dialed = std::mem::replace(&mut current, next);
                     signed = self.signed_within_call(&current, call)?;
                     let p = signed.publisher(&current);
-                    // The records base where any run is a named draft's —
+                    // The records base where any ispan is a named draft's —
                     // the rendering draft's or an `also` draft's — the
                     // library reading each draft's records in turn.
-                    let base = if request.runs.iter().any(|r| inputs.is_named_draft(&r.origin)) {
+                    let base = if request.ispans.iter().any(|r| inputs.is_named_draft(&r.origin)) {
                         Base::Records
                     } else if request.mint.is_some() {
                         Base::EditionClaims
@@ -1772,7 +1772,7 @@ pub(super) struct OpenArgs {
     /// Whether the one write carries the edition claim; not where `None`.
     pub(super) claim: Option<bool>,
     /// The selection; the whole draft where none.
-    pub(super) selection: Option<Vec<lib::Run>>,
+    pub(super) selection: Option<Vec<lib::Ispan>>,
     /// The person's notes documents; none where `None`.
     pub(super) notes: Option<Vec<Address>>,
     /// The person's drafts the page lists, which no step of the composition
@@ -1885,10 +1885,10 @@ fn admit_also(draft: &Address, also: &[Address]) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// Returns an answer's key, `⟨run⟩.⟨part⟩`, as the part it names.
+/// Returns an answer's key, `⟨ispan⟩.⟨part⟩`, as the part it names.
 fn part_key(text: &str) -> Option<PartKey> {
-    let (run, part) = text.split_once('.')?;
-    Some(PartKey { run: run.parse().ok()?, part: part.parse().ok()? })
+    let (ispan, part) = text.split_once('.')?;
+    Some(PartKey { ispan: ispan.parse().ok()?, part: part.parse().ok()? })
 }
 
 /// Returns the price of the standing panel as switched: the board's, asked
@@ -1928,7 +1928,7 @@ fn link_slots_json(v: &LinkValue) -> Value {
     json!({"from": v.from.iter().map(span_json).collect::<Vec<_>>(), "to": v.to.iter().map(span_json).collect::<Vec<_>>(), "ty": v.ty.iter().map(span_json).collect::<Vec<_>>(), "at": v.at})
 }
 
-pub(super) fn ispan_json(s: &lib::ISpan) -> Value {
+pub(super) fn stored_ispan_json(s: &lib::StoredIspan) -> Value {
     json!({"chain": s.chain, "first": s.first, "width": s.width})
 }
 
@@ -1975,7 +1975,7 @@ fn formatting_json(e: &lib::Enumeration, f: &lib::Formatting) -> Value {
                 "spent": r.spent,
                 "remake": r.remake.map(|i| e.candidates[i].link.to_string()),
                 "original": r.original.as_ref().map(|o| o.link.to_string()),
-                "rest": r.original.as_ref().map(|o| o.rest.iter().map(ispan_json).collect::<Vec<_>>()).unwrap_or_default(),
+                "rest": r.original.as_ref().map(|o| o.rest.iter().map(stored_ispan_json).collect::<Vec<_>>()).unwrap_or_default(),
             })
         })
         .collect();
@@ -1988,7 +1988,7 @@ fn count_json(c: &lib::Count) -> Value {
 
 fn term_json(t: Term) -> &'static str {
     match t {
-        Term::Runs => "runs",
+        Term::Ispans => "ispans",
         Term::Places => "places",
         Term::Links => "links",
         Term::Retract => "retract",
@@ -2030,21 +2030,21 @@ fn window_json(w: &lib::Window) -> Value {
         .enumerate()
         .map(|(k, part)| {
             let admits: Vec<&str> = [OriginAnswer::Counterpart, OriginAnswer::PublishFirst, OriginAnswer::Drop, OriginAnswer::KeepPrivate].into_iter().filter(|a| part.admits(*a)).map(answer_json).collect();
-            let mut v = json!({"part": k, "from": ispan_json(&part.span), "ordinal": part.ordinal, "admits": admits});
+            let mut v = json!({"part": k, "from": stored_ispan_json(&part.span), "ordinal": part.ordinal, "admits": admits});
             if let (Some(record), Some(to)) = (&part.record, part.counterpart()) {
                 v["record"] = json!(record.link.to_string());
-                v["to"] = ispan_json(&to);
+                v["to"] = stored_ispan_json(&to);
             }
             v
         })
         .collect();
-    json!({"run": w.run, "origin": w.origin.to_string(), "owner": w.owner, "i_start": w.i_start, "width": w.width, "parts": parts})
+    json!({"ispan": w.ispan, "origin": w.origin.to_string(), "owner": w.owner, "i_start": w.i_start, "width": w.width, "parts": parts})
 }
 
 /// Returns what one window part's answer brings, as the panel and the count
-/// answer it: `{run, part, marks, links, kept_marks}`.
+/// answer it: `{ispan, part, marks, links, kept_marks}`.
 fn part_counts_json(c: &lib::PartCounts) -> Value {
-    json!({"run": c.part.run, "part": c.part.part, "marks": c.marks, "links": c.links, "kept_marks": c.kept_marks})
+    json!({"ispan": c.part.ispan, "part": c.part.part, "marks": c.marks, "links": c.links, "kept_marks": c.kept_marks})
 }
 
 /// Returns the statement's count for one draft `also` names, as the panel
@@ -2162,10 +2162,10 @@ pub(super) fn restated_json(r: &Restatement, race: Option<&RaceKey>, lineage: Op
         "came": addresses_json(&r.came),
         "removals_undone": addresses_json(&r.removals_undone),
         "removals_came": addresses_json(&r.removals_came),
-        "selection": r.selection.iter().map(|(run, placement)| json!({"run": run, "placement": placement_json(placement)})).collect::<Vec<_>>(),
+        "selection": r.selection.iter().map(|(ispan, placement)| json!({"ispan": ispan, "placement": placement_json(placement)})).collect::<Vec<_>>(),
     });
     if !r.parts.is_empty() {
-        v["parts"] = json!(r.parts.iter().map(|(key, record)| json!({"run": key.run, "part": key.part, "record": record.as_ref().map(ToString::to_string)})).collect::<Vec<_>>());
+        v["parts"] = json!(r.parts.iter().map(|(key, record)| json!({"ispan": key.ispan, "part": key.part, "record": record.as_ref().map(ToString::to_string)})).collect::<Vec<_>>());
     }
     if let Some((entry, original, cause)) = lineage {
         v["left_out"] = json!([{"entry": entry, "original": original.to_string(), "cause": cause.token()}]);
@@ -2196,8 +2196,8 @@ pub(super) fn left_private_json(state: &PanelState, answers: &BTreeMap<PartKey, 
 
 fn inert_json(inert: &Inert) -> Value {
     match inert {
-        Inert::Unanswered(owed) => json!({"unanswered": owed.iter().map(|o| json!({"run": o.part.run, "part": o.part.part, "named": o.named})).collect::<Vec<_>>()}),
-        Inert::PublishFirst(parts) => json!({"publish_first": parts.iter().map(|k| json!({"run": k.run, "part": k.part})).collect::<Vec<_>>()}),
+        Inert::Unanswered(owed) => json!({"unanswered": owed.iter().map(|o| json!({"ispan": o.part.ispan, "part": o.part.part, "named": o.named})).collect::<Vec<_>>()}),
+        Inert::PublishFirst(parts) => json!({"publish_first": parts.iter().map(|k| json!({"ispan": k.ispan, "part": k.part})).collect::<Vec<_>>()}),
         Inert::Unchanged => json!("unchanged"),
     }
 }

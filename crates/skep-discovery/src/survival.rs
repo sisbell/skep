@@ -15,11 +15,11 @@
 
 use num_traits::{One, Zero};
 use skep_address::{Address, Nat, Span};
-use skep_arrangement::{M5State, Run, RunView, VPos};
+use skep_arrangement::{M5State, Ispan, IspanView, VPos};
 use skep_kernel::Snapshot;
 use skep_links::{LinkState, Touch, View};
 
-use crate::budget::MAX_IMAGE_RUNS;
+use crate::budget::MAX_IMAGE_ISPANS;
 use crate::home::home_admitted;
 use crate::image::content_vspan;
 use crate::sets::{distinct, extents, probes, V1_SLOTS};
@@ -119,22 +119,22 @@ impl DeletePartition {
 ///   is why the preview reads `d` and does not float.
 ///
 /// And ONE refusal is the preview's own, which DELETE has no word for
-/// because DELETE stabs nothing: `ImageTooLarge`, asked last, when the runs
-/// the two stabs below would join are past [`crate::MAX_IMAGE_RUNS`]. Every
+/// because DELETE stabs nothing: `ImageTooLarge`, asked last, when the ispans
+/// the two stabs below would join are past [`crate::MAX_IMAGE_ISPANS`]. Every
 /// stab probes M7's coverage index once per query span and takes a step per
-/// link it finds, so these runs are the side of that join the preview
+/// link it finds, so these ispans are the side of that join the preview
 /// supplies, held to the number the region family holds its image to. The
-/// runs counted are `d`'s own, content and link, plus one for each
-/// end of the range that falls INSIDE a run: M5's resolution clips a run to
+/// ispans counted are `d`'s own, content and link, plus one for each
+/// end of the range that falls INSIDE an ispan: M5's resolution clips an ispan to
 /// the span asked, so the prefix, the deleted range and the suffix each take
-/// a piece of a run the range cuts. So a `d` whose own runs are past the
-/// budget is refused every range; a `d` that one or two cut runs would carry
-/// past it — at the budget, or one run under — is refused exactly the ranges
+/// a piece of an ispan the range cuts. So a `d` whose own ispans are past the
+/// budget is refused every range; a `d` that one or two cut ispans would carry
+/// past it — at the budget, or one ispan under — is refused exactly the ranges
 /// that cut that many; and every other `d` is answered for every range. A
 /// faulty request names its own fault first.
 ///
 /// The accepted set is M5's DELETE admission minus those two gates, and minus
-/// every request whose runs, as its range splits them, are past the run
+/// every request whose ispans, as its range splits them, are past the ispan
 /// budget. Two LABELS differ within it, both where M5 would say `NotArranged`
 /// (`p ∉ [1, n_C]`): this reports `OutOfBounds` when `width ≥ 1`, and
 /// `EmptyWidth` when `width = 0`, because the width check runs ahead of the
@@ -147,10 +147,10 @@ impl DeletePartition {
 /// touch the deleted range in that order.
 ///
 /// `orphaned = findlinks(A_del) ∖ findlinks(retained)` where `retained` =
-/// the prefix + suffix content that survives plus the link runs (a text
+/// the prefix + suffix content that survives plus the link ispans (a text
 /// delete never touches links) — the last-witness condition with no per-pair
 /// reasoning. Both sides stab the ACTIVE view through the region family's
-/// lift, so a link whose coverage meets `d`'s run extents only strictly
+/// lift, so a link whose coverage meets `d`'s ispan extents only strictly
 /// beneath a deleted address is reported orphaned — the one shape the crate
 /// header states — though it has no witness in `d` in ASN-0117's sense (an
 /// arranged address its coverage contains), and ASN-0117's `D(d,Σ)`, over
@@ -159,7 +159,7 @@ impl DeletePartition {
 /// provenance R and is M6 territory; M8 stops at the per-document set.
 ///
 /// The result-set filter (PUB round 2, lane 3.3, §3; PUB-7.18): the preview
-/// is read home by home — the candidate homes of the deleted runs at every
+/// is read home by home — the candidate homes of the deleted ispans at every
 /// slot, in address order, the reader asked of each ONCE ahead of its links,
 /// and for each admitted home the identity above over that home's links
 /// alone, its deleted-side and retained-side stabs both within the home — so
@@ -188,42 +188,42 @@ pub fn delete_orphans_on<W: DiscoveryWorld>(
         prefix,
         suffix,
     } = DeletePartition::of(w.m5(), d, p, width)?;
-    // The run budget as `d` alone already settles it, off M5's own `#runs`,
-    // which reads no run: the partition's three spans cover `[1, n_C]` and
-    // every content run contributes at least one piece, so this is a LOWER
+    // The ispan budget as `d` alone already settles it, off M5's own `#ispans`,
+    // which reads no ispan: the partition's three spans cover `[1, n_C]` and
+    // every content ispan contributes at least one piece, so this is a LOWER
     // bound on the exact count taken after they resolve, and refuses nothing
     // that check would admit. What it buys is that a `d` past the budget
     // however the range falls is refused without its arrangement being
     // resolved into a vector first.
-    let link_run_count = w.m5().link_run_count(d);
-    if w.m5().content_run_count(d) + link_run_count > MAX_IMAGE_RUNS {
+    let link_ispan_count = w.m5().link_ispan_count(d);
+    if w.m5().content_ispan_count(d) + link_ispan_count > MAX_IMAGE_ISPANS {
         return Err(OrphanError::ImageTooLarge);
     }
 
     let a_del = w.m5().resolve(d, &deleted);
-    // The surviving CONTENT runs, pulled off M5's lazy resolution straight into
+    // The surviving CONTENT ispans, pulled off M5's lazy resolution straight into
     // `retained`, so no side is collected into a vector of its own only to be
-    // drained. `d`'s link runs are retained too — a text delete never touches
+    // drained. `d`'s link ispans are retained too — a text delete never touches
     // links — and are chained onto these where the query is lifted, so M5's
     // loan of them is read rather than copied.
-    let mut retained: Vec<Run> = Vec::new();
+    let mut retained: Vec<Ispan> = Vec::new();
     for span in [prefix, suffix].into_iter().flatten() {
         retained.extend(w.m5().iter_resolve(d, &span));
     }
-    // The run budget, exactly, on the side of the join the preview supplies:
-    // the runs both stabs below take as their query, after every check of the
+    // The ispan budget, exactly, on the side of the join the preview supplies:
+    // the ispans both stabs below take as their query, after every check of the
     // request. The content is counted RESOLVED because the exact count holds
-    // the pieces the range's two ends cut out of runs, which no count M5
-    // publishes shows; the link runs, which no text range cuts, are counted
-    // off M5's own `#runs` — the count the pre-check read — so they are never
+    // the pieces the range's two ends cut out of ispans, which no count M5
+    // publishes shows; the link ispans, which no text range cuts, are counted
+    // off M5's own `#ispans` — the count the pre-check read — so they are never
     // touched to be counted.
-    if a_del.len() + retained.len() + link_run_count > MAX_IMAGE_RUNS {
+    if a_del.len() + retained.len() + link_ispan_count > MAX_IMAGE_ISPANS {
         return Err(OrphanError::ImageTooLarge);
     }
     let deleted = extents(&a_del);
-    let kept = extents(retained.iter().map(RunView::from).chain(w.m5().link_runs(d)));
+    let kept = extents(retained.iter().map(IspanView::from).chain(w.m5().link_ispans(d)));
     // The candidate homes of both sides at every slot, in one walk: pairs
-    // 0..3 are the deleted runs at FROM, TO, TYPE and pairs 3..6 the
+    // 0..3 are the deleted ispans at FROM, TO, TYPE and pairs 3..6 the
     // retained. A home named by the retained side alone touches nothing the
     // delete takes, so it is passed unasked; one the deleted side names is
     // asked of the reader once and, admitted, read on both sides within the

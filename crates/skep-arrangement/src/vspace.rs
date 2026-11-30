@@ -48,7 +48,7 @@ impl VPos {
     /// The numeral is M1's (T7), and naming the classification here is what
     /// keeps the five edit ops that gate on it from each restating the
     /// comparison — the same service the arrangement's own subspace selector
-    /// performs on the run-list side, where "exactly these two subspaces
+    /// performs on the ispan-list side, where "exactly these two subspaces
     /// exist" is answered by the arrangement rather than by every read that
     /// routes on a numeral.
     ///
@@ -90,7 +90,7 @@ pub struct VSpec {
 ///
 /// `Copy` because three shared references are, and `Debug`/`Eq` because a
 /// value a test asserts about should print what it read rather than a
-/// boolean — the same baseline the run's `OffsetRange` carries.
+/// boolean — the same baseline the ispan's `OffsetRange` carries.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OrdinalVSpan<'a> {
     /// The subspace numeral, `start.get(1)`.
@@ -189,7 +189,7 @@ pub fn is_ordinal_vspan(span: &Span) -> bool {
 /// `None` iff `count == 0`: M1's T12 rejects a zero-width span outright, the
 /// empty designation being `SpanSet::empty()` rather than a degenerate span.
 /// Every other argument yields a span, `at`'s components being unconstrained
-/// naturals here — whether the subspace numeral selects a run-list is the
+/// naturals here — whether the subspace numeral selects an ispan-list is the
 /// arrangement's question, answered where it is asked.
 pub fn ordinal_vspan(at: VPos, count: Nat) -> Option<Span> {
     if count.is_zero() {

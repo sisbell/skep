@@ -15,7 +15,7 @@
 //!
 //! * [`DeliveryItem`]'s `Debug` is hand-written, because its address leaves'
 //!   derived `Debug` spells every field out: the item renders a link address
-//!   in M1's dotted decimal and a masked run as its origin and width, and a
+//!   in M1's dotted decimal and a masked ispan as its origin and width, and a
 //!   content item as its value's byte LENGTH, as `Val`'s own `Debug` does —
 //!   never a payload byte. So every caller that wants to log, `expect` or
 //!   `assert_eq!` a delivery reads it in one line.
@@ -118,23 +118,23 @@ impl From<RegionSpec> for CompareRegion {
     }
 }
 
-/// An item of a delivery. A DELIVERED run gives one `Content` item per atom
+/// An item of a delivery. A DELIVERED ispan gives one `Content` item per atom
 /// position and one `Bytes` item per maximal run of single-byte positions
 /// (ASN-0115 R3 exactness, held position for position: the wire's one
 /// renderer feeds a `Bytes` item byte by byte into the same per-byte run a
-/// one-byte `Content` item joins, and the delivery budget admits a run's
+/// one-byte `Content` item joins, and the delivery budget admits an ispan's
 /// WIDTH in positions): a content position delivers its stored value (an
-/// `Arc` clone — cheap, never a byte copy) or, inside a stretch, its run's
+/// `Arc` clone — cheap, never a byte copy) or, inside a stretch, its ispan's
 /// bytes (one allocation per piece); a link position delivers the
 /// address-as-reference and never reads M4.
 ///
 /// The WITHHELD arm (PUB round 2, lane 3.3, §4; PUB-6.41) is the one item
-/// that stands for a RUN rather than a position: a run the reading principal
+/// that stands for an ISPAN rather than a position: an ispan the reading principal
 /// may not read is emitted AT ITS OWN POSITION rather than dropped — one item
-/// per masked RUN, carrying the origin DOCUMENT and the run's width. It MUST
-/// NOT coalesce (PUB-6.58): two non-contiguous masked runs, one origin or
-/// not, are two items, never one of the summed width. The consult is per-run
-/// against the run's ORIGIN document (M1's `document_of` of the run's
+/// per masked ISPAN, carrying the origin DOCUMENT and the ispan's width. It MUST
+/// NOT coalesce (PUB-6.58): two non-contiguous masked ispans, one origin or
+/// not, are two items, never one of the summed width. The consult is per-ispan
+/// against the ispan's ORIGIN document (M1's `document_of` of the ispan's
 /// I-start, which block uniformity makes the origin of every position in it);
 /// an unregistered origin — RES-162's unheld origin — takes this arm
 /// directly, the predicate being contracted to registered documents
@@ -144,8 +144,8 @@ impl From<RegionSpec> for CompareRegion {
 pub enum DeliveryItem {
     Content(Val),
     Ref(Address),
-    /// A masked run (PUB-6.41): `origin` is the run's origin DOCUMENT and
-    /// `width` the number of positions withheld, emitted at the run's own
+    /// A masked ispan (PUB-6.41): `origin` is the ispan's origin DOCUMENT and
+    /// `width` the number of positions withheld, emitted at the ispan's own
     /// position.
     Withheld {
         origin: Address,
@@ -184,7 +184,7 @@ impl fmt::Debug for DeliveryItem {
 /// ascending-V within each spec, no merge, no dedup, no global sort
 /// (ASN-0115 R3/R5/R8); one `Content` item per delivered atom position, one
 /// `Bytes` item per maximal run of delivered single-byte positions and one
-/// item per withheld run, as [`Delivery::len`] counts. `Default` is the
+/// item per withheld ispan, as [`Delivery::len`] counts. `Default` is the
 /// empty delivery, which is the exact answer to an empty spec-set.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Delivery(pub Vec<DeliveryItem>);
@@ -197,9 +197,9 @@ impl Delivery {
     }
 
     /// How many ITEMS the delivery carries — one per atom position of each
-    /// delivered run, one per maximal run of its single-byte positions
-    /// ([`DeliveryItem::Bytes`], standing for every position of the run), and
-    /// one per withheld run, however many positions it spans. Fewer than the
+    /// delivered ispan, one per maximal ispan of its single-byte positions
+    /// ([`DeliveryItem::Bytes`], standing for every position of the ispan), and
+    /// one per withheld ispan, however many positions it spans. Fewer than the
     /// positions delivered wherever a byte-run item stands for several (R3's
     /// one-per-position exactness holds at the wire's renderer, which expands
     /// it, and in the delivery budget, which admits positions).
@@ -209,8 +209,8 @@ impl Delivery {
 
     /// Whether the delivery carries no item at all: an empty spec-set, or one
     /// whose spans all resolved empty (R6). NOT "nothing was delivered": a
-    /// delivery whose every run is masked delivers nothing and is not empty,
-    /// carrying one [`DeliveryItem::Withheld`] per masked run.
+    /// delivery whose every ispan is masked delivers nothing and is not empty,
+    /// carrying one [`DeliveryItem::Withheld`] per masked ispan.
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
@@ -262,7 +262,7 @@ pub struct Deletions {
 
 /// One COMPARE correspondence (ASN-0122): the two feet resolve to one shared
 /// I-address SEQUENCE of `width` positions (X10(c); in this per-overlap
-/// report, always one I-run) — slot 1 drawn from operand ρ₁, slot 2 from ρ₂
+/// report, always one ispan) — slot 1 drawn from operand ρ₁, slot 2 from ρ₂
 /// (X12). NOT `Serialize` (derive policy above): it carries M5's `VPos`,
 /// which is not, so M10 marshals this field-by-field.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -348,17 +348,17 @@ impl FromIterator<CorrPair> for CompareReport {
 
 /// One number the line read answers, with its flag.
 ///
-/// `masked` is true when a run withheld from the reader lies at or before
+/// `masked` is true when an ispan withheld from the reader lies at or before
 /// what `number` numbers: at or before the position asked, at or before the
 /// position a line starts at, and anywhere in the document for the line
-/// count. A withheld run counts no line break, so a flagged number is the
+/// count. A withheld ispan counts no line break, so a flagged number is the
 /// reader's own count, the one a walk of the delivery it is served would
 /// reach, and may differ from another reader's.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Flagged<T> {
     /// The number answered.
     pub number: T,
-    /// Whether a withheld run lies at or before what `number` numbers.
+    /// Whether a withheld ispan lies at or before what `number` numbers.
     pub masked: bool,
 }
 
@@ -380,7 +380,7 @@ pub struct Flagged<T> {
 pub struct LineNumbers {
     /// The line each listed position lies on, counted from one.
     ///
-    /// A position inside a withheld run is on the line that run starts on.
+    /// A position inside a withheld ispan is on the line that ispan starts on.
     /// The position one past the document's end is on the line an insert
     /// there would begin or extend: the last line, or the one after it where
     /// the document ends in a line break, and line 1 of an empty document.

@@ -331,7 +331,7 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 
 use skep_address::{is_prefix, Nat, Span, Tumbler};
-use skep_arrangement::{Run, VSpec};
+use skep_arrangement::{Ispan, VSpec};
 use skep_content::Val;
 use skep_febe::{Deposit, Op, Response, SlotArg};
 use skep_links::Endset;
@@ -809,8 +809,8 @@ impl Cx<'_> {
             return (Endset::from_spans(std::iter::empty()), notes, clamped);
         }
         match self.rig.exec(Op::Image { d, region, own: false, cur: None }) {
-            Response::Runs { runs, .. } => {
-                (Endset::from_spans(runs.iter().map(Run::iextent)), notes, clamped)
+            Response::Ispans { ispans, .. } => {
+                (Endset::from_spans(ispans.iter().map(Ispan::iextent)), notes, clamped)
             }
             r => {
                 notes.push(format!("{docid}: image {}", refusal(&r)));
@@ -827,24 +827,24 @@ impl Cx<'_> {
         let (Some(d), Some(span)) = (self.alpha.peek_exact(docid), whole.span()) else {
             return Vec::new();
         };
-        let Response::Runs { runs, .. } =
+        let Response::Ispans { ispans, .. } =
             self.rig.exec(Op::Image { d, region: vec![span], own: false, cur: None })
         else {
             return Vec::new();
         };
         let mut rows = Vec::new();
         let mut v_ord = 1u64;
-        for run in &runs {
-            if let Some(iextent) = elem_range(&run.iextent()) {
+        for ispan in &ispans {
+            if let Some(iextent) = elem_range(&ispan.iextent()) {
                 rows.push(ImageRow { iextent, v_ord });
             }
-            v_ord += u64::try_from(run.width()).unwrap_or(0);
+            v_ord += u64::try_from(ispan.width()).unwrap_or(0);
         }
         rows
     }
 
     /// A golden doc's foreign-origin (transcluded) content regions, as
-    /// golden (ordinal, width) V-ranges — a run whose I-prefix does not lie
+    /// golden (ordinal, width) V-ranges — an ispan whose I-prefix does not lie
     /// under the doc's own skep address arrived by COPY.
     fn transcluded_regions_golden(&self, docid: &str) -> Vec<(u64, u64)> {
         let Some(own) = self.alpha.peek_exact(docid) else { return Vec::new() };
@@ -879,7 +879,7 @@ fn clamp_query(r: VRegion, text_len: u64) -> (Option<VRegion>, bool) {
 
 /// A contiguous element-level span as numbers: the I-prefix its elements
 /// share, the first element's final component under it, and how many
-/// elements — the shape `Run::iextent` and recorded content endset spans
+/// elements — the shape `Ispan::iextent` and recorded content endset spans
 /// carry ([`elem_range`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ElemRange {
@@ -905,7 +905,7 @@ struct ImageRow {
 }
 
 /// `s` as an element range — sound exactly for the single-I-extent shape
-/// `Run::iextent` and recorded content endset spans carry. `None` for
+/// `Ispan::iextent` and recorded content endset spans carry. `None` for
 /// coarser spans.
 fn elem_range(s: &Span) -> Option<ElemRange> {
     let width = span_elem_width(s)?;
@@ -1096,10 +1096,10 @@ impl Cx<'_> {
         let d = self.bound(doc)?;
         let imaged = VRegion { width: removed.len() as u64, ..region };
         if let Some(span) = imaged.span() {
-            if let Response::Runs { runs, .. } =
+            if let Response::Ispans { ispans, .. } =
                 self.rig.exec(Op::Image { d: d.clone(), region: vec![span], own: false, cur: None })
             {
-                self.deletions.record(doc, removed, runs.iter().map(Run::iextent).collect());
+                self.deletions.record(doc, removed, ispans.iter().map(Ispan::iextent).collect());
             }
         }
         let p = region.at().vpos();

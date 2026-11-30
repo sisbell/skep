@@ -24,16 +24,16 @@ use common::*;
 use skep_address::{document_of, elem_addr, Address, ElemPos};
 use skep_febe::{
     Change, Deposit, Disposition, Edit, Endset, Op, OpKind, Placed, PrincipalId, PublishDeposits,
-    PublishTarget, RejectCode, Rejection, Run, Seq, SessionId, Shot, ShotRun, SlotArg,
+    PublishTarget, RejectCode, Rejection, Ispan, Seq, SessionId, Shot, ShotIspan, SlotArg,
     SuccessorSpec, VSpec, Val, MAX_SLOT_SPANS,
 };
 
 /// The content I-span of `width` positions from `doc`'s content I-ordinal
 /// `start`, as the wire's `{"spans"}` form carries one.
-fn ispan(doc: &Address, start: u32, width: u32) -> skep_address::Span {
+fn iextent(doc: &Address, start: u32, width: u32) -> skep_address::Span {
     let start = elem_addr(ElemPos { doc: doc.clone(), subspace: nat(1), ordinal: nat(start) })
         .unwrap_or_else(|_| panic!("a content position"));
-    Run::new(start, nat(width)).expect("a content run").iextent()
+    Ispan::new(start, nat(width)).expect("a content ispan").iextent()
 }
 
 /// The stranger's account and session, plus one DRAFT of its own — the
@@ -121,11 +121,11 @@ fn a_copy_is_withheld_naming_its_first_unreadable_source() {
 }
 
 /// THE WIDE REACH at the door (the replacement act's record, Q2 — the owner:
-/// "wide"; PUB-6.23 / PUB-6.4 as `copy` takes them): a `reinstate` whose run
+/// "wide"; PUB-6.23 / PUB-6.4 as `copy` takes them): a `reinstate` whose ispan
 /// names an origin the caller may not read is WITHHELD naming that origin —
-/// the FIRST unreadable one in run order — while runs of READABLE other
+/// the FIRST unreadable one in ispan order — while ispans of READABLE other
 /// documents are ADMITTED and placed by identity into the caller's own
-/// draft; the consult is asked ONCE per DISTINCT origin, in run order, and
+/// draft; the consult is asked ONCE per DISTINCT origin, in ispan order, and
 /// never about the destination's own I-space (the shot's rule); and the
 /// destination's own gate stands ahead of it, as for `copy`. The predicate
 /// here RECORDS what it is asked, so the consult's shape is read off it and
@@ -163,26 +163,26 @@ fn a_reinstate_is_withheld_naming_its_first_unreadable_origin_and_admits_a_reada
             as_of: head(&fx),
         },
     ));
-    let run = |origin: &Address, start: &Address, width: u32| ShotRun {
+    let ispan = |origin: &Address, start: &Address, width: u32| ShotIspan {
         origin: origin.clone(),
-        run: Run::new(start.clone(), nat(width)).expect("a content run"),
+        ispan: Ispan::new(start.clone(), nat(width)).expect("a content ispan"),
     };
     let reinstate =
-        |doc: &Address, at: u32, runs: Vec<ShotRun>| Op::Reinstate { doc: doc.clone(), at: vp(1, at), runs, as_of: head(&fx) };
+        |doc: &Address, at: u32, ispans: Vec<ShotIspan>| Op::Reinstate { doc: doc.clone(), at: vp(1, at), ispans, as_of: head(&fx) };
     // What the predicate was asked since the last look, on anyone's behalf
     // but USER's.
     let asked = || std::mem::take(&mut *consulted.lock().expect("no poisoning"));
     asked();
 
-    // One run, its origin unreadable: withheld, the origin named.
+    // One ispan, its origin unreadable: withheld, the origin named.
     assert_withheld(
-        ex(&fx.febe, other, reinstate(&their_draft, 2, vec![run(&unreadable_doc, &unreadable_start, 1)])),
+        ex(&fx.febe, other, reinstate(&their_draft, 2, vec![ispan(&unreadable_doc, &unreadable_start, 1)])),
         OpKind::Reinstate,
         &unreadable_doc,
     );
     assert_eq!(asked(), vec![unreadable_doc.clone()]);
-    // Three runs — readable, unreadable, readable: `site.addr` is the
-    // unreadable origin (run order, PUB-6.4), and the consult stopped there.
+    // Three ispans — readable, unreadable, readable: `site.addr` is the
+    // unreadable origin (ispan order, PUB-6.4), and the consult stopped there.
     assert_withheld(
         ex(
             &fx.febe,
@@ -191,9 +191,9 @@ fn a_reinstate_is_withheld_naming_its_first_unreadable_origin_and_admits_a_reada
                 &their_draft,
                 2,
                 vec![
-                    run(&readable_a, &a_start, 1),
-                    run(&unreadable_doc, &unreadable_start, 1),
-                    run(&readable_b, &b_start, 1),
+                    ispan(&readable_a, &a_start, 1),
+                    ispan(&unreadable_doc, &unreadable_start, 1),
+                    ispan(&readable_b, &b_start, 1),
                 ],
             ),
         ),
@@ -203,19 +203,19 @@ fn a_reinstate_is_withheld_naming_its_first_unreadable_origin_and_admits_a_reada
     assert_eq!(
         asked(),
         vec![readable_a.clone(), unreadable_doc.clone()],
-        "in run order, the first unreadable origin ending the consult"
+        "in ispan order, the first unreadable origin ending the consult"
     );
     // Nothing was placed by either refusal.
     let before = fx.febe.log_position();
-    let r = ex(&fx.febe, other, reinstate(&their_draft, 2, vec![run(&unreadable_doc, &unreadable_start, 1)]));
+    let r = ex(&fx.febe, other, reinstate(&their_draft, 2, vec![ispan(&unreadable_doc, &unreadable_start, 1)]));
     assert!(matches!(r, skep_febe::Response::Rejected(_)));
     assert_eq!(fx.febe.log_position(), before, "a withheld reinstate commits nothing");
     asked();
 
-    // THE WIDE REACH: runs of two READABLE other documents — one origin
-    // named twice — and a run of the stranger's own draft among them are
+    // THE WIDE REACH: ispans of two READABLE other documents — one origin
+    // named twice — and an ispan of the stranger's own draft among them are
     // ADMITTED and placed by identity; the consult asked once per distinct
-    // origin, in run order, and never about the destination's own.
+    // origin, in ispan order, and never about the destination's own.
     ack(ex(
         &fx.febe,
         other,
@@ -223,10 +223,10 @@ fn a_reinstate_is_withheld_naming_its_first_unreadable_origin_and_admits_a_reada
             &their_draft,
             2,
             vec![
-                run(&readable_a, &a_start, 2),
-                run(&readable_b, &b_start, 1),
-                run(&readable_a, &a_start, 1),
-                run(&their_draft, &their_start, 1),
+                ispan(&readable_a, &a_start, 2),
+                ispan(&readable_b, &b_start, 1),
+                ispan(&readable_a, &a_start, 1),
+                ispan(&their_draft, &their_start, 1),
             ],
         ),
     ));
@@ -236,7 +236,7 @@ fn a_reinstate_is_withheld_naming_its_first_unreadable_origin_and_admits_a_reada
         "once per distinct origin, the destination's own I-space excepted"
     );
     // Position by position (one region over the whole would join `a₁ a₂`,
-    // I-adjacent, into one run): every position under its ORIGIN's own
+    // I-adjacent, into one ispan): every position under its ORIGIN's own
     // address, the duplicates kept.
     let element = |doc: &Address, ordinal: u32| {
         elem_addr(ElemPos { doc: doc.clone(), subspace: nat(1), ordinal: nat(ordinal) })
@@ -244,12 +244,12 @@ fn a_reinstate_is_withheld_naming_its_first_unreadable_origin_and_admits_a_reada
     };
     let identities: Vec<Address> = (1..=6)
         .map(|o| {
-            let r = runs(ex(
+            let r = ispans(ex(
                 &fx.febe,
                 other,
                 Op::Image { d: their_draft.clone(), region: vec![vspan(1, o, 1)], own: false, cur: None },
             ));
-            assert_eq!(r.len(), 1, "one position, one run");
+            assert_eq!(r.len(), 1, "one position, one ispan");
             r[0].i_start().clone()
         })
         .collect();
@@ -271,14 +271,14 @@ fn a_reinstate_is_withheld_naming_its_first_unreadable_origin_and_admits_a_reada
     // stranger's reinstate INTO the owner's document is the store's
     // `not_owner`, and its unreadable origin is never consulted — a session
     // that may not write here is never told whether it may read there.
-    let rej = rejected(ex(&fx.febe, other, reinstate(&readable_a, 1, vec![run(&unreadable_doc, &unreadable_start, 1)])));
+    let rej = rejected(ex(&fx.febe, other, reinstate(&readable_a, 1, vec![ispan(&unreadable_doc, &unreadable_start, 1)])));
     assert_eq!(rej.op, OpKind::Reinstate);
     assert_eq!(rej.code, RejectCode::NotOwner, "slot 1 speaks first: {rej}");
     assert!(asked().is_empty(), "nothing consulted behind a destination the caller may not write");
 
-    // The OWNER reads its own document: the same run lands in its draft.
+    // The OWNER reads its own document: the same ispan lands in its draft.
     let user_draft = create_doc(&fx);
-    ack(ex(&fx.febe, fx.user, reinstate(&user_draft, 1, vec![run(&unreadable_doc, &unreadable_start, 3)])));
+    ack(ex(&fx.febe, fx.user, reinstate(&user_draft, 1, vec![ispan(&unreadable_doc, &unreadable_start, 3)])));
 }
 
 /// PUB-6.36 slot 1 ahead of slot 6 (PUB-6.38 "after the destination's
@@ -375,7 +375,7 @@ fn the_destinations_own_gate_stands_ahead_of_the_consult() {
 /// nothing M10 builds from their arrangements may speak ahead of the store's
 /// gate — M7's `editlink` asks its home gate before its own span budget for
 /// the same reason. Two private drafts differing in ARRANGEMENT alone — one
-/// region split into two runs, one contiguous — must draw one answer, or the
+/// region split into two ispans, one contiguous — must draw one answer, or the
 /// answer is an oracle on a document the caller may not read: the store's
 /// `not_owner`, and with a later spec at fault, that spec's own fault,
 /// wherever an unread source crossed the slot's budget ahead of it.
@@ -389,8 +389,8 @@ fn an_edit_refused_its_destination_answers_alike_whatever_its_unreadable_source_
     ack(ex(&fx.febe, fx.user, Op::Delete { doc: fragmented.clone(), p: vp(1, 2), width: nat(1), as_of: head(&fx) }));
     let contiguous = create_doc(&fx);
     insert3(&fx, &contiguous);
-    let runs_over = |d: &Address| {
-        runs(ex(
+    let ispans_over = |d: &Address| {
+        ispans(ex(
             &fx.febe,
             fx.user,
             Op::Image { d: d.clone(), region: vec![vspan(1, 1, 2)], own: false, cur: None },
@@ -398,7 +398,7 @@ fn an_edit_refused_its_destination_answers_alike_whatever_its_unreadable_source_
         .len()
     };
     assert_eq!(
-        (runs_over(&fragmented), runs_over(&contiguous)),
+        (ispans_over(&fragmented), ispans_over(&contiguous)),
         (2, 1),
         "premise: the two sources differ in arrangement alone"
     );
@@ -451,28 +451,28 @@ fn an_edit_refused_its_destination_answers_alike_whatever_its_unreadable_source_
 }
 
 /// The same deferral where the specs keep nothing: an edit into a
-/// destination the caller may not write is answered alike however many runs
+/// destination the caller may not write is answered alike however many ispans
 /// an unconsulted source holds. A spec opening past a source's arranged end
 /// keeps nothing over a heavily fragmented private draft and over a
-/// contiguous one alike, and reads no run of either, so nothing the build
-/// does counts the runs of a document the caller may not read: the store's
+/// contiguous one alike, and reads no ispan of either, so nothing the build
+/// does counts the ispans of a document the caller may not read: the store's
 /// `not_owner` speaks, and a later spec's own fault speaks alike over both.
 #[test]
-fn an_edit_refused_its_destination_answers_alike_however_many_runs_its_unreadable_source_holds() {
+fn an_edit_refused_its_destination_answers_alike_however_many_ispans_its_unreadable_source_holds() {
     let (fx, unreadable) = setup_with_unreadable();
     // USER's: readable to the stranger, and not the stranger's to write.
     let (user_draft, original) = linked_doc(&fx);
-    let run_count = 2048;
-    let fragmented = fragmented_doc(&fx, run_count);
+    let ispan_count = 2048;
+    let fragmented = fragmented_doc(&fx, ispan_count);
     let contiguous = create_doc(&fx);
     insert3(&fx, &contiguous);
     unreadable.lock().expect("no poisoning").extend([fragmented.clone(), contiguous.clone()]);
     let (other, _their_draft) = stranger(&fx);
     // More specs than a quarter of a million divided by the fragmented
-    // source's runs; each opens past both arranged ends, so it keeps nothing
+    // source's ispans; each opens past both arranged ends, so it keeps nothing
     // either way. `fault` appends a spec the request itself gets wrong.
     let edit = |source: &Address, fault: Option<VSpec>| {
-        let past_the_end = VSpec { source: source.clone(), span: vspan(1, run_count + 1, 1) };
+        let past_the_end = VSpec { source: source.clone(), span: vspan(1, ispan_count + 1, 1) };
         let mut from = vec![past_the_end; 129];
         from.extend(fault);
         Op::EditLink {
@@ -498,7 +498,7 @@ fn an_edit_refused_its_destination_answers_alike_however_many_runs_its_unreadabl
     assert_eq!(
         over_fragmented,
         rejected(ex(&fx.febe, other, edit(&contiguous, None))),
-        "one answer, however many runs an unreadable source holds"
+        "one answer, however many ispans an unreadable source holds"
     );
 
     let ill_formed = || Some(VSpec { source: user_draft.clone(), span: vspan(2, 1, 1) });
@@ -979,11 +979,11 @@ fn an_unregistered_destination_also_stands_ahead_of_the_consult() {
 }
 
 /// PUB-6.23 / PUB-8.1, the SHOT's source gate: the door is SILENT here
-/// (`publish` is `NotTaken`), so the only thing that can refuse a run
+/// (`publish` is `NotTaken`), so the only thing that can refuse an ispan
 /// windowing an unreadable origin is the VISIBILITY CLASS M10 lends M5 —
 /// `visible_to`, the same value the five link writes lend M7, which M5
 /// evaluates per ORIGIN over the shot's own working world. A shot supplying
-/// such a run is WITHHELD naming that origin; the owner's identical shot
+/// such an ispan is WITHHELD naming that origin; the owner's identical shot
 /// lands, so the class is the SESSION's and not a constant.
 #[test]
 fn a_shot_windowing_an_unreadable_origin_is_withheld_naming_it() {
@@ -1001,9 +1001,9 @@ fn a_shot_windowing_an_unreadable_origin_is_withheld_naming_it() {
         draft: None,
         also: vec![],
         keep_base: false,
-        runs: vec![ShotRun {
+        ispans: vec![ShotIspan {
             origin: unreadable_edition.clone(),
-            run: Run::new(edition_start.clone(), nat(3)).expect("a content run"),
+            ispan: Ispan::new(edition_start.clone(), nat(3)).expect("a content ispan"),
         }],
         stretches: Vec::new(),
     };
@@ -1066,7 +1066,7 @@ fn a_link_writes_dedup_never_hands_back_a_claim_homed_where_the_writer_cannot_re
     assert!(at > before, "minted, not a dedup hit");
 }
 
-/// THE READ CHECK's DOOR CHANNEL (W6 (a); PUB-6.24 carried to a run): an
+/// THE READ CHECK's DOOR CHANNEL (W6 (a); PUB-6.24 carried to an ispan): an
 /// I-span slot names no source, so the door consults nothing for it — a
 /// stranger's link whose `to` is an I-span INSIDE a document it may not read
 /// is admitted exactly as the address form is, never `withheld`, and the
@@ -1081,7 +1081,7 @@ fn an_ispan_slot_into_an_unreadable_document_is_not_withheld_and_is_stored_as_gi
     insert3(&fx, &unreadable_doc);
     unreadable.lock().expect("no poisoning").push(unreadable_doc.clone());
     let (other, their_draft) = stranger(&fx);
-    let inside = ispan(&unreadable_doc, 1, 3);
+    let inside = iextent(&unreadable_doc, 1, 3);
     let make = |home: &Address, ordinal: u32| Op::MakeLink {
         home: home.clone(),
         from: SlotArg::Addrs(vec![]),
@@ -1160,7 +1160,7 @@ fn an_edit_typed_against_an_older_arrangement_is_refused_with_both_positions_and
     for op in [
         Op::Insert { doc: d.clone(), at: vp(1, 1), values: vec![skep_content::Val::new(vec![b'x'])], deposit: Deposit::Undeclared, as_of: typed },
         Op::Copy { doc: d.clone(), at: vp(1, 1), specs: vec![vspec(&d, 1, 1)], as_of: typed },
-        Op::Reinstate { doc: d.clone(), at: vp(1, 1), runs: vec![ShotRun { origin: d.clone(), run: Run::new(elem_addr(ElemPos { doc: d.clone(), subspace: nat(1), ordinal: nat(1) }).expect("a content element"), nat(1)).expect("a run") }], as_of: typed },
+        Op::Reinstate { doc: d.clone(), at: vp(1, 1), ispans: vec![ShotIspan { origin: d.clone(), ispan: Ispan::new(elem_addr(ElemPos { doc: d.clone(), subspace: nat(1), ordinal: nat(1) }).expect("a content element"), nat(1)).expect("an ispan") }], as_of: typed },
         Op::Rearrange { doc: d.clone(), cuts: vec![vp(1, 1), vp(1, 2), vp(1, 3)], as_of: typed },
     ] {
         let kind = op.kind();
@@ -1227,7 +1227,7 @@ fn doc_metadata_serves_the_position_an_edit_is_checked_against_and_a_link_moves_
     // The draft's three positions removed: one change over all of them,
     // placing nothing.
     let emptying = Edit {
-        changes: vec![Change { at: vp(1, 1), width: nat(3), placed: Placed::Runs(vec![]) }],
+        changes: vec![Change { at: vp(1, 1), width: nat(3), placed: Placed::Ispans(vec![]) }],
         head: None,
         base: None,
         merge: None,

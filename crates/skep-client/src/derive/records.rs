@@ -38,7 +38,7 @@ use skep_address::Address;
 use skep_identity::{parse_record_value, signer_of, BoardTerm, CredentialRecord, Enrollment, Fingerprint, HybridBlob, PublicKey, RecordKind};
 
 use crate::address::{document_of, parent_account, parse_address, within_principal_depth};
-use crate::board::answers::IRun;
+use crate::board::answers::ImageIspan;
 use crate::board::{answers, frames, guest_closed, Answer, AtAnswer, Board, ChangeKey, KeySet, KeySetAnswer, T_CLAIM, T_ENROLL, T_RETIRE};
 use crate::halt::Halt;
 
@@ -489,8 +489,8 @@ fn set_opening_at(board: &Board, account: &str, at: u64) -> Result<Option<KeySet
 
 /// Returns a home's I→V inversion (AUTH-2.114).
 ///
-/// It is the runs its content I-addresses are arranged in, off
-/// `retrieve_doc_v_span_set` and `image` — every run the home arranges, the
+/// It is the ispans its content I-addresses are arranged in, off
+/// `retrieve_doc_v_span_set` and `image` — every ispan the home arranges, the
 /// image read in pages where it holds more than one answer carries — and
 /// none where the I-map does not read whole, so the home's records read as
 /// unreadable and never as another position's bytes.
@@ -498,7 +498,7 @@ fn set_opening_at(board: &Board, account: &str, at: u64) -> Result<Option<KeySet
 /// # Errors
 ///
 /// [`Board::guest`]'s errors, and [`answers::whole_image_read`]'s.
-fn inversion(board: &Board, home: &str) -> Result<Vec<IRun>, Halt> {
+fn inversion(board: &Board, home: &str) -> Result<Vec<ImageIspan>, Halt> {
     let extent = answers::content_extent(&board.guest(&frames::span_set(home))?);
     if extent == 0 {
         return Ok(Vec::new());
@@ -507,7 +507,7 @@ fn inversion(board: &Board, home: &str) -> Result<Vec<IRun>, Halt> {
         Answer::Document(image) => image,
         Answer::Closed => return Err(guest_closed()),
     };
-    Ok(answers::i_runs(&image, extent).unwrap_or_default())
+    Ok(answers::image_ispans(&image, extent).unwrap_or_default())
 }
 
 /// Returns the record atom's bytes at `atom` in `home`, through the inversion.
@@ -515,8 +515,8 @@ fn inversion(board: &Board, home: &str) -> Result<Vec<IRun>, Halt> {
 /// # Errors
 ///
 /// [`Board::guest`]'s errors.
-fn atom_bytes(board: &Board, home: &str, runs: &[IRun], atom: &str) -> Result<Option<Vec<u8>>, Halt> {
-    let Some(ordinal) = answers::ordinal_of(runs, atom) else { return Ok(None) };
+fn atom_bytes(board: &Board, home: &str, ispans: &[ImageIspan], atom: &str) -> Result<Option<Vec<u8>>, Halt> {
+    let Some(ordinal) = answers::ordinal_of(ispans, atom) else { return Ok(None) };
     Ok(answers::first_atom(&board.guest(&frames::retrieve_v(home, ordinal, 1))?))
 }
 
@@ -574,7 +574,7 @@ pub fn credential_records(board: &Board, account: &str, own: &[(Fingerprint, Pub
         }
     }
 
-    let mut inversions: HashMap<String, Vec<IRun>> = HashMap::new();
+    let mut inversions: HashMap<String, Vec<ImageIspan>> = HashMap::new();
     let mut owners: HashMap<String, String> = HashMap::new();
     let mut records = Vec::new();
     for kind in [Kind::Enroll, Kind::Retire] {

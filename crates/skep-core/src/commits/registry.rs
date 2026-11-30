@@ -84,8 +84,8 @@ use std::path::{Path, PathBuf};
 
 #[cfg(any(test, feature = "test-hooks"))]
 use parking_lot::Mutex;
-use skep_address::{is_prefix, Address, Nat, Span, Tumbler};
-use skep_arrangement::{trunk_head, Base, Caller, HasM5, Run, Shot, ShotRun, VPos, VSpec};
+use skep_address::{Address, Nat, Span, Tumbler};
+use skep_arrangement::{trunk_head, Base, Caller, HasM5, Ispan, Shot, ShotIspan, VPos, VSpec};
 use skep_content::{HasContent, Val};
 use skep_discovery::{findlinks_ftt_on, FourSet, SlotSpec};
 use skep_engine::World;
@@ -93,12 +93,12 @@ use skep_engine::World;
 use skep_febe::RejectCode;
 use skep_febe::{lower_txn, Op, OpKind, Rejection, SlotArg, Stores};
 use skep_kernel::Snapshot;
-use skep_links::{enc, Endset, HasLinks};
+use skep_links::{enc, EndView, HasLinks};
 use skep_namespace::{ghost_home_document, staging_draft, HasM3, SYSTEM_PRINCIPAL};
 use skep_registry::{defines_type, vocabulary, Definition};
 use skep_util::notice::Class;
 
-use super::head::{malformed_run, render_cause, Refused, SYSTEM_TESTIMONY};
+use super::head::{malformed_ispan, render_cause, Refused, SYSTEM_TESTIMONY};
 use super::{write_meta, Commits, RefusalMemo};
 use crate::serial::SerialGuard;
 
@@ -209,13 +209,13 @@ impl Commits {
             let Some(start) = seed.insert(&draft, next_ordinal, values, &refused) else {
                 return seed.cut_short(written, stood, first);
             };
-            let run = match Run::new(start, Nat::from(bytes.len())) {
-                Ok(run) => run,
+            let ispan = match Ispan::new(start, Nat::from(bytes.len())) {
+                Ok(ispan) => ispan,
                 Err(e) => {
                     // Unreachable — the insert answered a content element
                     // start — and named, as the head writer names its own:
                     // I11 (c).
-                    self.say_type_refused(first, "publish", &malformed_run(&e), standing, total);
+                    self.say_type_refused(first, "publish", &malformed_ispan(&e), standing, total);
                     return seed.cut_short(written, stood, first);
                 }
             };
@@ -228,7 +228,7 @@ impl Commits {
                 draft: Some(draft.clone()),
                 also: Vec::new(),
                 keep_base: false,
-                runs: vec![ShotRun { origin: draft, run }],
+                ispans: vec![ShotIspan { origin: draft, ispan }],
                 stretches: Vec::new(),
             };
             let Some(member) = seed.publish(registry.clone(), shot, &refused) else {
@@ -440,15 +440,15 @@ fn definition_stands(
     let world = snap.world();
     findlinks_ftt_on(snap, &q, &|_| true).iter().any(|a| {
         world.links().readlink(a).is_some_and(|link| {
-            *link.to_slot() == to && *link.type_slot() == ty && lies_in(link.from_slot(), registry)
+            link.to_slot() == to && *link.type_slot() == ty && lies_in(link.from_slot(), registry)
         })
     })
 }
 
 /// Returns whether every span of `from` lies in `doc`: non-empty, each
 /// start under the document's prefix.
-fn lies_in(from: &Endset, doc: &Address) -> bool {
-    !from.is_empty() && from.spans().all(|s| is_prefix(doc.tumbler(), s.start()))
+fn lies_in(from: EndView<'_>, doc: &Address) -> bool {
+    !from.is_empty() && from.spans().all(|s| s.starts_under(doc.tumbler()))
 }
 
 /// Returns `member`'s content as `(position, byte)` pairs, in position order.
@@ -474,7 +474,7 @@ fn content_text(world: &World, member: &Address) -> Vec<(u64, u8)> {
 ///
 /// A section begins at the text's start or just after a newline, since
 /// every section ends with one, and its positions are consecutive — the one
-/// run its insert minted, or its carried copy.
+/// ispan its insert minted, or its carried copy.
 fn find_section(text: &[(u64, u8)], section: &str) -> Option<(u64, u64)> {
     let wanted = section.as_bytes();
     let len = wanted.len();

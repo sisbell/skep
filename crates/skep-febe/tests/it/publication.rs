@@ -23,7 +23,7 @@ use common::*;
 use skep_arrangement::HasM5;
 use skep_febe::{
     Address, Base, CompareRegion, DeliveryItem, Op, PublishDeposits, PublishTarget, RegionSpec,
-    RejectCode, Run, SessionId, Shot, ShotRun, Spec, UniversalGrant, UniversalIndexRow, Val, FROM,
+    RejectCode, Ispan, SessionId, Shot, ShotIspan, Spec, UniversalGrant, UniversalIndexRow, Val, FROM,
     TO, TYPE,
 };
 use skep_namespace::{PrincipalId, BOOTSTRAP_PRINCIPAL};
@@ -33,15 +33,15 @@ use skep_namespace::{PrincipalId, BOOTSTRAP_PRINCIPAL};
 /// piece of draft identity re-inserted, one correspondence record homed in
 /// the draft, in ONE commit (the ack's `at` is the log position after it,
 /// no commit between) — the record readable through `read_link`, typed the
-/// correspondence class, `from` the draft's run and `to` the member's. A
-/// second shot naming the same run is lowered `already_published`,
+/// correspondence class, `from` the draft's ispan and `to` the member's. A
+/// second shot naming the same ispan is lowered `already_published`,
 /// permanent, `site.addr` the member, committing nothing. THE MEMO AHEAD OF
 /// THE FENCE: `execute` reads the retry memo before it dispatches, and the
 /// fence sits inside the transaction, so a retry of the committed shot
 /// under the same session and `id` replays its ack — the same member, the
 /// same position — and never meets the fence; a fresh `id` does.
 #[test]
-fn a_drafted_shot_mints_its_records_in_one_commit_and_the_fence_refuses_a_second_naming_the_run() {
+fn a_drafted_shot_mints_its_records_in_one_commit_and_the_fence_refuses_a_second_naming_the_ispan() {
     let fx = setup();
     let edition = create_edition(&fx);
     let draft = create_doc(&fx);
@@ -51,9 +51,9 @@ fn a_drafted_shot_mints_its_records_in_one_commit_and_the_fence_refuses_a_second
         draft: Some(draft.clone()),
         also: vec![],
         keep_base: false,
-        runs: vec![ShotRun {
+        ispans: vec![ShotIspan {
             origin: draft.clone(),
-            run: Run::new(draft_start.clone(), nat(width)).expect("a content run"),
+            ispan: Ispan::new(draft_start.clone(), nat(width)).expect("a content ispan"),
         }],
         stretches: Vec::new(),
     };
@@ -64,11 +64,11 @@ fn a_drafted_shot_mints_its_records_in_one_commit_and_the_fence_refuses_a_second
     // The record, in the draft's link subspace: the draft's first link.
     let record = link_value(ex(&fx.febe, fx.user, Op::ReadLink { a: under(&draft, &[0, 2, 1]) })).expect("the shot's record");
     let one_span = |slot: usize| record.slot(slot).expect("a slot").spans().next().expect("one span").clone();
-    assert_eq!(one_span(FROM), Run::new(draft_start.clone(), nat(3)).expect("a run").iextent(), "`from` the draft's run");
+    assert_eq!(one_span(FROM), Ispan::new(draft_start.clone(), nat(3)).expect("an ispan").iextent(), "`from` the draft's ispan");
     assert_eq!(
         one_span(TO),
-        Run::new(under(&edition, &[0, 1, 1]), nat(3)).expect("a run").iextent(),
-        "`to` the member's fresh run: the edition's content chain from its first address"
+        Ispan::new(under(&edition, &[0, 1, 1]), nat(3)).expect("an ispan").iextent(),
+        "`to` the member's fresh ispan: the edition's content chain from its first address"
     );
     assert_eq!(
         one_span(TYPE),
@@ -112,7 +112,7 @@ fn a_first_version_into_an_empty_edition_carries_its_claim_and_a_second_claim_is
         draft: Some(draft.clone()),
         also: vec![],
         keep_base: false,
-        runs: vec![ShotRun { origin: draft.clone(), run: Run::new(draft_start.clone(), nat(3)).expect("a content run") }],
+        ispans: vec![ShotIspan { origin: draft.clone(), ispan: Ispan::new(draft_start.clone(), nat(3)).expect("a content ispan") }],
         stretches: Vec::new(),
     };
     let claimed = PublishDeposits { claim: true, ..PublishDeposits::default() };
@@ -130,7 +130,7 @@ fn a_first_version_into_an_empty_edition_carries_its_claim_and_a_second_claim_is
     // A member stands: a claiming shot off it is refused naming the edition,
     // the cause as its detail, nothing committed; without the claim it lands.
     let before = fx.febe.log_position();
-    let off_member = Shot { base: Some(Base { member: member.clone(), extent: nat(3) }), draft: Some(draft.clone()), also: vec![], keep_base: false, runs: vec![], stretches: Vec::new() };
+    let off_member = Shot { base: Some(Base { member: member.clone(), extent: nat(3) }), draft: Some(draft.clone()), also: vec![], keep_base: false, ispans: vec![], stretches: Vec::new() };
     let rej = rejected(ex(&fx.febe, fx.user, Op::Publish { target: PublishTarget::Document(edition.clone()), shot: off_member.clone(), places: vec![], also_places: vec![], deposits: claimed }));
     assert_eq!(rej.code, RejectCode::ClaimRefused, "{rej}");
     assert_eq!(rej.disposition, skep_febe::Disposition::Permanent);
@@ -262,9 +262,9 @@ fn doc_metadata_serves_the_count_a_copy_took_and_the_base_a_shot_recorded() {
         draft: None,
         also: vec![],
         keep_base: false,
-        runs: vec![ShotRun {
+        ispans: vec![ShotIspan {
             origin: edition.clone(),
-            run: Run::new(start.clone(), nat(4)).expect("a content run"),
+            ispan: Ispan::new(start.clone(), nat(4)).expect("a content ispan"),
         }],
         stretches: Vec::new(),
     };
@@ -291,9 +291,9 @@ fn doc_metadata_serves_the_count_a_copy_took_and_the_base_a_shot_recorded() {
         draft: None,
         also: vec![],
         keep_base: false,
-        runs: vec![ShotRun {
+        ispans: vec![ShotIspan {
             origin: edition.clone(),
-            run: Run::new(start.clone(), nat(4)).expect("a content run"),
+            ispan: Ispan::new(start.clone(), nat(4)).expect("a content ispan"),
         }],
         stretches: Vec::new(),
     };
@@ -338,18 +338,18 @@ fn a_published_documents_arrangement_from_before_version_1_is_read_where_a_reque
             other => panic!("doc_metadata answers: {other:?}"),
         };
     let image = |d: &Address, own: bool| {
-        runs(ex(&fx.febe, fx.user, Op::Image { d: d.clone(), region: vec![vspan(1, 1, 3)], own, cur: None }))
+        ispans(ex(&fx.febe, fx.user, Op::Image { d: d.clone(), region: vec![vspan(1, 1, 3)], own, cur: None }))
     };
     let edition = create_edition(&fx);
     let (start, _) = deposit3(&fx, &edition);
     let (draft, _) = ack_addr(ex(&fx.febe, fx.user, Op::Stage { from: edition.clone() }));
-    let run_of = |width: u32| Run::new(start.clone(), nat(width)).expect("a content run");
+    let ispan_of = |width: u32| Ispan::new(start.clone(), nat(width)).expect("a content ispan");
     let birth = Shot {
         base: None,
         draft: None,
         also: vec![],
         keep_base: false,
-        runs: vec![ShotRun { origin: edition.clone(), run: run_of(2) }],
+        ispans: vec![ShotIspan { origin: edition.clone(), ispan: ispan_of(2) }],
         stretches: Vec::new(),
     };
     let (version, _) = ack_addr(ex(
@@ -363,8 +363,8 @@ fn a_published_documents_arrangement_from_before_version_1_is_read_where_a_reque
             deposits: PublishDeposits::default(),
         },
     ));
-    assert_eq!(image(&edition, false), vec![run_of(2)], "the head's `a b`");
-    assert_eq!(image(&edition, true), vec![run_of(3)], "the edition's own `a b c`");
+    assert_eq!(image(&edition, false), vec![ispan_of(2)], "the head's `a b`");
+    assert_eq!(image(&edition, true), vec![ispan_of(3)], "the edition's own `a b c`");
     for doc in [&version, &draft] {
         assert_eq!(image(doc, true), image(doc, false), "{doc:?} is its own reading surface");
     }
@@ -850,13 +850,13 @@ fn the_universal_index_is_enumerated_once_for_a_principal_and_never_for_the_gues
 }
 
 /// THE RE-WINDOW THROUGH THE FRONT DOOR (the link-sets design §5.7; lane
-/// S2): a drafted shot carrying, beside its runs, the place a draft-native
-/// run held in the draft has the draft re-windowed in the shot's ONE commit
+/// S2): a drafted shot carrying, beside its ispans, the place a draft-native
+/// ispan held in the draft has the draft re-windowed in the shot's ONE commit
 /// — the ack's `at` the position after it, the draft reading the same bytes
-/// and imaging the member's fresh run where its own words were, its own run
+/// and imaging the member's fresh ispan where its own words were, its own ispan
 /// before them at its own address — and a place the draft no longer
-/// honours, the run rearranged since the place was read, is lowered
-/// `kept_place_moved`, permanent, `site.index` the `runs` entry and
+/// honours, the ispan rearranged since the place was read, is lowered
+/// `kept_place_moved`, permanent, `site.index` the `ispans` entry and
 /// `site.addr` the draft that no longer honours it, committing nothing. The
 /// places pass through M10 verbatim: what is pinned here is the surface's
 /// dispatch and the lowering's shape.
@@ -865,9 +865,9 @@ fn a_shot_with_kept_places_re_windows_the_draft_and_a_moved_place_is_refused_wit
     let fx = setup();
     let edition = create_edition(&fx);
     let draft = create_doc(&fx);
-    let (draft_start, _) = insert3(&fx, &draft); // a b c at ordinals 1..3, one run
+    let (draft_start, _) = insert3(&fx, &draft); // a b c at ordinals 1..3, one ispan
     let image = |d: &skep_address::Address| {
-        runs(ex(
+        ispans(ex(
             &fx.febe,
             fx.user,
             Op::Image { d: d.clone(), region: vec![vspan(1, 1, 3)], own: false, cur: None },
@@ -885,19 +885,19 @@ fn a_shot_with_kept_places_re_windows_the_draft_and_a_moved_place_is_refused_wit
             })
             .collect()
     };
-    assert_eq!(image(&draft), vec![Run::new(draft_start.clone(), nat(3)).expect("one run")]);
+    assert_eq!(image(&draft), vec![Ispan::new(draft_start.clone(), nat(3)).expect("one ispan")]);
     // `b c`, at ordinal 2 of the draft — the client's reading.
-    let bc = Run::new(under(&draft, &[0, 1, 2]), nat(2)).expect("b c");
-    let shot = Shot { base: None, draft: Some(draft.clone()), also: vec![], keep_base: false, runs: vec![ShotRun { origin: draft.clone(), run: bc }], stretches: Vec::new() };
+    let bc = Ispan::new(under(&draft, &[0, 1, 2]), nat(2)).expect("b c");
+    let shot = Shot { base: None, draft: Some(draft.clone()), also: vec![], keep_base: false, ispans: vec![ShotIspan { origin: draft.clone(), ispan: bc }], stretches: Vec::new() };
     let before = fx.febe.log_position();
     let (member, at) = ack_addr(ex(&fx.febe, fx.user, Op::Publish { target: PublishTarget::Document(edition.clone()), shot, places: vec![Some(vp(1, 2))], also_places: vec![], deposits: PublishDeposits::default() }));
     assert_eq!(at, fx.febe.log_position(), "the ack names the one commit's position");
     assert!(at > before);
-    let fresh = Run::new(under(&edition, &[0, 1, 1]), nat(2)).expect("the member's fresh run");
-    assert_eq!(image(&member), vec![fresh.clone()], "the member's one run");
+    let fresh = Ispan::new(under(&edition, &[0, 1, 1]), nat(2)).expect("the member's fresh ispan");
+    assert_eq!(image(&member), vec![fresh.clone()], "the member's one ispan");
     assert_eq!(
         image(&draft),
-        vec![Run::new(draft_start, nat(1)).expect("a"), fresh],
+        vec![Ispan::new(draft_start, nat(1)).expect("a"), fresh],
         "the draft arranges the member's identity where b c were, its own a before it"
     );
     assert_eq!(text(&draft), b"abc", "the draft reads the same bytes");
@@ -907,13 +907,13 @@ fn a_shot_with_kept_places_re_windows_the_draft_and_a_moved_place_is_refused_wit
     insert3(&fx, &draft2);
     ack(ex(&fx.febe, fx.user, Op::Rearrange { doc: draft2.clone(), cuts: vec![vp(1, 1), vp(1, 2), vp(1, 3)], as_of: head(&fx) }));
     assert_eq!(text(&draft2), b"bac");
-    let b = Run::new(under(&draft2, &[0, 1, 2]), nat(1)).expect("b");
+    let b = Ispan::new(under(&draft2, &[0, 1, 2]), nat(1)).expect("b");
     let stale = Shot {
         base: Some(Base { member: member.clone(), extent: nat(2) }),
         draft: Some(draft2.clone()),
         also: vec![],
         keep_base: false,
-        runs: vec![ShotRun { origin: draft2.clone(), run: b }],
+        ispans: vec![ShotIspan { origin: draft2.clone(), ispan: b }],
         stretches: Vec::new(),
     };
     let before = fx.febe.log_position();
@@ -932,50 +932,50 @@ fn a_shot_with_kept_places_re_windows_the_draft_and_a_moved_place_is_refused_wit
 /// THE STRAY PLACES WITH THEM"; lane F4): a draft published with `b c` at
 /// its place, a raw `reinstate` of the draft's own `b c` after them — the
 /// record's draft words back as private text — and a second drafted shot
-/// whose `runs` re-compose them BY REFERENCE to the record's published
+/// whose `ispans` re-compose them BY REFERENCE to the record's published
 /// words, E's own identity, with their place beside: ONE commit (the ack's
 /// `at` the position after it) after which the draft images E's identity at
-/// the place and the member holds the run by reference, twice. Then
+/// the place and the member holds the ispan by reference, twice. Then
 /// identity of E minted from another draft's words, recorded there alone,
 /// re-composed from this draft with a place: the record is FOUND wherever
 /// homed (the same user's draft), and the draft does not arrange the
 /// other's words at the place — lowered `kept_place_moved`; and a window
 /// onto the other draft's own private words with a place, which no record
 /// names, is admitted by the codec and lowered `stray_place_unrecorded`,
-/// permanent, `site.index` the `runs` entry and `site.addr` the draft being
+/// permanent, `site.index` the `ispans` entry and `site.addr` the draft being
 /// re-windowed, nothing else, committing nothing. The places pass through
 /// M10 verbatim: what is pinned here is the surface's dispatch and the
 /// lowering's shape.
 #[test]
-fn a_stray_run_re_composed_by_reference_to_its_record_is_re_windowed_and_an_unrecorded_one_is_refused_with_its_entry() {
+fn a_stray_ispan_re_composed_by_reference_to_its_record_is_re_windowed_and_an_unrecorded_one_is_refused_with_its_entry() {
     let fx = setup();
     let edition = create_edition(&fx);
     let draft = create_doc(&fx);
-    let (draft_start, _) = insert3(&fx, &draft); // a b c, one run
-    // The image of `[from, from + width)`: every placement, in V-order, so a
-    // run the member holds twice is answered twice.
+    let (draft_start, _) = insert3(&fx, &draft); // a b c, one ispan
+    // The image of `[from, from + width)`: every placement, in V-order, so an
+    // ispan the member holds twice is answered twice.
     let image_at = |d: &skep_address::Address, from: u32, width: u32| {
-        runs(ex(
+        ispans(ex(
             &fx.febe,
             fx.user,
             Op::Image { d: d.clone(), region: vec![vspan(1, from, width)], own: false, cur: None },
         ))
     };
     let image = |d: &skep_address::Address, width: u32| image_at(d, 1, width);
-    let a = Run::new(draft_start.clone(), nat(1)).expect("a");
-    let bc = Run::new(under(&draft, &[0, 1, 2]), nat(2)).expect("b c");
+    let a = Ispan::new(draft_start.clone(), nat(1)).expect("a");
+    let bc = Ispan::new(under(&draft, &[0, 1, 2]), nat(2)).expect("b c");
     let into_e = PublishTarget::Document(edition.clone());
-    let first = Shot { base: None, draft: Some(draft.clone()), also: vec![], keep_base: false, runs: vec![ShotRun { origin: draft.clone(), run: bc.clone() }], stretches: Vec::new() };
+    let first = Shot { base: None, draft: Some(draft.clone()), also: vec![], keep_base: false, ispans: vec![ShotIspan { origin: draft.clone(), ispan: bc.clone() }], stretches: Vec::new() };
     let (member, _) = ack_addr(ex(&fx.febe, fx.user, Op::Publish { target: into_e.clone(), shot: first, places: vec![Some(vp(1, 2))], also_places: vec![], deposits: PublishDeposits::default() }));
-    let fresh = Run::new(under(&edition, &[0, 1, 1]), nat(2)).expect("the member's fresh run");
+    let fresh = Ispan::new(under(&edition, &[0, 1, 1]), nat(2)).expect("the member's fresh ispan");
     assert_eq!(image(&draft, 3), vec![a.clone(), fresh.clone()], "the premise: the draft re-windowed");
     // The stray act.
-    ack(ex(&fx.febe, fx.user, Op::Reinstate { doc: draft.clone(), at: vp(1, 4), runs: vec![ShotRun { origin: draft.clone(), run: bc.clone() }], as_of: head(&fx) }));
+    ack(ex(&fx.febe, fx.user, Op::Reinstate { doc: draft.clone(), at: vp(1, 4), ispans: vec![ShotIspan { origin: draft.clone(), ispan: bc.clone() }], as_of: head(&fx) }));
     assert_eq!(image(&draft, 5), vec![a.clone(), fresh.clone(), bc.clone()], "the record's draft words, back at 4");
-    // The second shot: the head's run by reference, then the stray run by
+    // The second shot: the head's ispan by reference, then the stray ispan by
     // reference to the record's `to`, its place beside it.
-    let by_reference = ShotRun { origin: edition.clone(), run: fresh.clone() };
-    let second = Shot { base: Some(Base { member: member.clone(), extent: nat(2) }), draft: Some(draft.clone()), also: vec![], keep_base: false, runs: vec![by_reference.clone(), by_reference.clone()], stretches: Vec::new() };
+    let by_reference = ShotIspan { origin: edition.clone(), ispan: fresh.clone() };
+    let second = Shot { base: Some(Base { member: member.clone(), extent: nat(2) }), draft: Some(draft.clone()), also: vec![], keep_base: false, ispans: vec![by_reference.clone(), by_reference.clone()], stretches: Vec::new() };
     let before = fx.febe.log_position();
     let (second, at) = ack_addr(ex(&fx.febe, fx.user, Op::Publish { target: into_e.clone(), shot: second, places: vec![None, Some(vp(1, 4))], also_places: vec![], deposits: PublishDeposits::default() }));
     assert_eq!(at, fx.febe.log_position(), "the ack names the one commit's position");
@@ -984,17 +984,17 @@ fn a_stray_run_re_composed_by_reference_to_its_record_is_re_windowed_and_an_unre
     assert_eq!(image_at(&draft, 4, 2), vec![fresh.clone()], "E's identity at the place");
     assert_eq!(image_at(&draft, 2, 2), vec![fresh.clone()], "and where S2 put it");
     assert_eq!(image_at(&draft, 6, 1), vec![], "five positions: the draft's own words nowhere");
-    assert_eq!(image_at(&second, 1, 4), vec![fresh.clone(), fresh.clone()], "the member holds the run by reference, twice");
+    assert_eq!(image_at(&second, 1, 4), vec![fresh.clone(), fresh.clone()], "the member holds the ispan by reference, twice");
     // Recorded elsewhere: another draft's words minted into E, recorded
     // there alone — found by the widened read, and then the draft arranges
     // its own `a` where the other's words are asked for.
     let other = create_doc(&fx);
     let (other_start, _) = insert3(&fx, &other);
-    let others = ShotRun { origin: other.clone(), run: Run::new(other_start.clone(), nat(3)).expect("x y z") };
-    let third = Shot { base: Some(Base { member: second.clone(), extent: nat(4) }), draft: Some(other.clone()), also: vec![], keep_base: false, runs: vec![by_reference.clone(), by_reference.clone(), others.clone()], stretches: Vec::new() };
+    let others = ShotIspan { origin: other.clone(), ispan: Ispan::new(other_start.clone(), nat(3)).expect("x y z") };
+    let third = Shot { base: Some(Base { member: second.clone(), extent: nat(4) }), draft: Some(other.clone()), also: vec![], keep_base: false, ispans: vec![by_reference.clone(), by_reference.clone(), others.clone()], stretches: Vec::new() };
     let (third, _) = ack_addr(ex(&fx.febe, fx.user, Op::Publish { target: into_e.clone(), shot: third, places: vec![], also_places: vec![], deposits: PublishDeposits::default() }));
-    let others_fresh = ShotRun { origin: edition.clone(), run: Run::new(under(&edition, &[0, 1, 3]), nat(3)).expect("the other's fresh run") };
-    let stale = Shot { base: Some(Base { member: third.clone(), extent: nat(7) }), draft: Some(draft.clone()), also: vec![], keep_base: false, runs: vec![by_reference.clone(), by_reference.clone(), others_fresh], stretches: Vec::new() };
+    let others_fresh = ShotIspan { origin: edition.clone(), ispan: Ispan::new(under(&edition, &[0, 1, 3]), nat(3)).expect("the other's fresh ispan") };
+    let stale = Shot { base: Some(Base { member: third.clone(), extent: nat(7) }), draft: Some(draft.clone()), also: vec![], keep_base: false, ispans: vec![by_reference.clone(), by_reference.clone(), others_fresh], stretches: Vec::new() };
     let before = fx.febe.log_position();
     let rej = rejected(ex(&fx.febe, fx.user, Op::Publish { target: into_e.clone(), shot: stale, places: vec![None, None, Some(vp(1, 1))], also_places: vec![], deposits: PublishDeposits::default() }));
     assert_eq!(rej.code, RejectCode::KeptPlaceMoved, "the other draft's record is found, and the check asks this draft for its words: {rej}");
@@ -1002,7 +1002,7 @@ fn a_stray_run_re_composed_by_reference_to_its_record_is_re_windowed_and_an_unre
     assert_eq!(fx.febe.log_position(), before, "nothing committed");
     // Unrecorded: a window onto the other draft's own private words — which
     // no record names as its `to` — with a place.
-    let window = Shot { base: Some(Base { member: third, extent: nat(7) }), draft: Some(draft.clone()), also: vec![], keep_base: false, runs: vec![by_reference.clone(), by_reference, others], stretches: Vec::new() };
+    let window = Shot { base: Some(Base { member: third, extent: nat(7) }), draft: Some(draft.clone()), also: vec![], keep_base: false, ispans: vec![by_reference.clone(), by_reference, others], stretches: Vec::new() };
     let rej = rejected(ex(&fx.febe, fx.user, Op::Publish { target: into_e, shot: window, places: vec![None, None, Some(vp(1, 1))], also_places: vec![], deposits: PublishDeposits::default() }));
     assert_eq!(rej.code, RejectCode::StrayPlaceUnrecorded, "{rej}");
     assert_eq!(rej.disposition, skep_febe::Disposition::Permanent);
@@ -1016,7 +1016,7 @@ fn a_stray_run_re_composed_by_reference_to_its_record_is_re_windowed_and_an_unre
 /// THE PRICE READ through the front door. `Op::PublishCost` carries a
 /// publication's members and answers M7's price of them over the snapshot
 /// the read pins — the one function the daemon's refusal ahead of its lock
-/// calls — whole: the draft's one run and its one placed piece, the fence's
+/// calls — whole: the draft's one ispan and its one placed piece, the fence's
 /// stab, and, where the request names daughters, an entry and a staged
 /// claim for each. It is read at the head and moves no position. The drafts
 /// it names are consulted, and the home of each original by derivation: a
@@ -1038,7 +1038,7 @@ fn the_price_read_answers_the_price_the_one_function_computes_and_writes_nothing
         draft: Some(draft.clone()),
         also: vec![],
         keep_base: false,
-        runs: vec![ShotRun { origin: draft.clone(), run: Run::new(draft_start, nat(3)).expect("a content run") }],
+        ispans: vec![ShotIspan { origin: draft.clone(), ispan: Ispan::new(draft_start, nat(3)).expect("a content ispan") }],
         stretches: Vec::new(),
     };
     let target = PublishTarget::Document(edition.clone());
@@ -1057,7 +1057,7 @@ fn the_price_read_answers_the_price_the_one_function_computes_and_writes_nothing
         assert_eq!(price, direct, "the read answers the one function's price, whole");
         assert_eq!(price.units, 1, "the draft's three typed bytes: one unit, counted off the snapshot the read pins");
         assert_eq!(as_of, before, "read at the head");
-        assert_eq!((price.rewindow, price.fence, price.by_reference, price.entries), (97, 1, 0, deposits.supersede.len()), "the draft's one place, in a list of one leaf; the fence's stab; no run placed by reference; an entry a daughter");
+        assert_eq!((price.rewindow, price.fence, price.by_reference, price.entries), (97, 1, 0, deposits.supersede.len()), "the draft's one place, in a list of one leaf; the fence's stab; no ispan placed by reference; an entry a daughter");
         staged.push(price.staged_bytes);
     }
     assert_eq!(staged[1] - staged[0], 2 * skep_links::CLAIM_BYTES, "a claim staged a daughter");
@@ -1069,7 +1069,7 @@ fn the_price_read_answers_the_price_the_one_function_computes_and_writes_nothing
     let (draft, also, notes) = (create_doc(&fx), create_doc(&fx), create_doc(&fx));
     let naming = |draft: Option<&Address>, also: Vec<Address>, originals: Vec<skep_links::OriginalEntry>| Op::PublishCost {
         target: PublishTarget::Document(edition.clone()),
-        shot: Shot { base: None, draft: draft.cloned(), also, keep_base: false, runs: vec![], stretches: Vec::new() },
+        shot: Shot { base: None, draft: draft.cloned(), also, keep_base: false, ispans: vec![], stretches: Vec::new() },
         places: vec![],
         also_places: vec![],
         deposits: PublishDeposits { originals, ..PublishDeposits::default() },

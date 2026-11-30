@@ -1,10 +1,10 @@
-//! The restore's unit suite: the core runs' mapping and `covered` over
+//! The restore's unit suite: the core ispans' mapping and `covered` over
 //! hand-built records, the mapping of images at their own spelling, and THE
 //! READS AND THE ONE WRITE over the crate's fake board — the frames in
 //! order, the position pre-check that reads nothing at a position, the
 //! published document refused at the one read, the write byte-checked, a
 //! member's own words written under the member's chain, the cap counted on
-//! the runs the write sends, a record mapping past the range faced, and the
+//! the ispans the write sends, a record mapping past the range faced, and the
 //! session's end at each of them typed. Beside them, the one records' read
 //! over several images, the diff's: each origin's records held to its own
 //! account, another account's mapped through its owner's record, and a
@@ -23,19 +23,19 @@ use skep_address::Address;
 
 use super::{covered, mapped, mapped_image, past, records, restore, Restored};
 use crate::address::parse_address;
-use crate::board::answers::MAX_IMAGE_RUNS;
+use crate::board::answers::MAX_IMAGE_ISPANS;
 use crate::board::fake::{self, Fake};
 use crate::board::frames::{self, T_CORRESPONDENCE};
 use crate::board::{whole_image, Image, Token};
 use crate::dial::{Request, Response};
 use crate::halt::Halt;
 use crate::merge::shared::OnEnd;
-use crate::merge::{Refusal, Run, SHOT_RUN_CAP};
-use crate::publication::{ISpan, Record};
+use crate::merge::{Refusal, Ispan, SHOT_ISPAN_CAP};
+use crate::publication::{StoredIspan, Record};
 
 const TOKEN: &str = "9f3a6c21d4b8e07a5c1b2d4e6f708192";
 /// The person's account; `S` their draft, `E` the trunk its words were
-/// published into, `Z` another account's document a run windows.
+/// published into, `Z` another account's document an ispan windows.
 const ACCOUNT: &str = "1.0.1";
 const S: &str = "1.0.1.0.66";
 const E: &str = "1.0.1.0.64";
@@ -45,16 +45,16 @@ fn a(text: &str) -> Address {
     parse_address(text).expect("an address")
 }
 
-fn run(doc: &str, s: u64, w: u64) -> Run {
-    Run::new(a(doc), s, w)
+fn ispan(doc: &str, s: u64, w: u64) -> Ispan {
+    Ispan::new(a(doc), s, w)
 }
 
-fn span(doc: &str, first: u64, width: u64) -> ISpan {
-    ISpan { chain: format!("{doc}.0.1"), first, width }
+fn span(doc: &str, first: u64, width: u64) -> StoredIspan {
+    StoredIspan { chain: format!("{doc}.0.1"), first, width }
 }
 
 /// A record homed in `home`, its link the `k`-th of the home.
-fn record(home: &str, k: u64, from: ISpan, to: ISpan) -> Record {
+fn record(home: &str, k: u64, from: StoredIspan, to: StoredIspan) -> Record {
     Record { link: a(&format!("{home}.0.2.{k}")), home: a(home), from, to, at: Some(15) }
 }
 
@@ -72,57 +72,57 @@ fn metadata(published: bool) -> Value {
     json!({"resp": "doc_metadata", "as_of": 20, "doc": S, "published": published, "owner": ACCOUNT, "merge": null, "own_count": HELD.to_string()})
 }
 
-/// The runs a restore's write places, read off its frame: the one change it
+/// The ispans a restore's write places, read off its frame: the one change it
 /// carries, over every position the draft held at the first read.
 fn placed_whole(write: &Value) -> &Value {
     let changes = write["changes"].as_array().expect("the write's `changes`");
     assert_eq!(changes.len(), 1, "one change: {write}");
     assert_eq!((&changes[0]["at"], &changes[0]["width"]), (&frames::place(1), &json!(HELD.to_string())), "over every position the draft held: {write}");
-    assert!(write.get("runs").is_none(), "no whole list beside the changes: {write}");
-    &changes[0]["runs"]
+    assert!(write.get("ispans").is_none(), "no whole list beside the changes: {write}");
+    &changes[0]["ispans"]
 }
 
 // ── the mapping ──────────────────────────────────────────────────────────
 
-/// A run a record covers whole comes back as the published span, its origin
+/// An ispan a record covers whole comes back as the published span, its origin
 /// the trunk; one covered at its head, its tail or its middle is split into
 /// the mapped piece and the pieces kept as read.
 #[test]
-fn a_covered_run_is_mapped_whole_or_split_at_the_records_edges() {
-    let state = vec![run(S, 1, 11)];
+fn a_covered_ispan_is_mapped_whole_or_split_at_the_records_edges() {
+    let state = vec![ispan(S, 1, 11)];
     let whole = [record(S, 1, span(S, 1, 11), span(E, 20, 11))];
-    assert_eq!(mapped(&state, &whole), vec![run(E, 20, 11)]);
+    assert_eq!(mapped(&state, &whole), vec![ispan(E, 20, 11)]);
     assert_eq!(covered(&state, &whole), 11);
     let head = [record(S, 1, span(S, 1, 4), span(E, 20, 4))];
-    assert_eq!(mapped(&state, &head), vec![run(E, 20, 4), run(S, 5, 7)]);
+    assert_eq!(mapped(&state, &head), vec![ispan(E, 20, 4), ispan(S, 5, 7)]);
     assert_eq!(covered(&state, &head), 4);
     let tail = [record(S, 1, span(S, 8, 4), span(E, 30, 4))];
-    assert_eq!(mapped(&state, &tail), vec![run(S, 1, 7), run(E, 30, 4)]);
+    assert_eq!(mapped(&state, &tail), vec![ispan(S, 1, 7), ispan(E, 30, 4)]);
     let middle = [record(S, 1, span(S, 4, 3), span(E, 40, 3))];
-    assert_eq!(mapped(&state, &middle), vec![run(S, 1, 3), run(E, 40, 3), run(S, 7, 5)]);
+    assert_eq!(mapped(&state, &middle), vec![ispan(S, 1, 3), ispan(E, 40, 3), ispan(S, 7, 5)]);
     assert_eq!(covered(&state, &middle), 3);
 }
 
 /// Two adjoining records whose published spans are I-adjacent map to one
-/// run; two whose spans lie apart map to two, in the state's order.
+/// ispan; two whose spans lie apart map to two, in the state's order.
 #[test]
 fn adjoining_records_merge_where_their_published_spans_adjoin() {
-    let state = vec![run(S, 1, 11)];
+    let state = vec![ispan(S, 1, 11)];
     let adjoining = [record(S, 1, span(S, 1, 5), span(E, 20, 5)), record(S, 2, span(S, 6, 6), span(E, 25, 6))];
-    assert_eq!(mapped(&state, &adjoining), vec![run(E, 20, 11)]);
+    assert_eq!(mapped(&state, &adjoining), vec![ispan(E, 20, 11)]);
     assert_eq!(covered(&state, &adjoining), 11);
     let apart = [record(S, 1, span(S, 1, 5), span(E, 20, 5)), record(S, 2, span(S, 6, 6), span(E, 40, 6))];
-    assert_eq!(mapped(&state, &apart), vec![run(E, 20, 5), run(E, 40, 6)]);
+    assert_eq!(mapped(&state, &apart), vec![ispan(E, 20, 5), ispan(E, 40, 6)]);
 }
 
-/// A run of an origin no record names passes through unchanged, in its
+/// An ispan of an origin no record names passes through unchanged, in its
 /// place; a record on another chain touches nothing; no records is the
 /// state itself.
 #[test]
-fn runs_no_record_names_pass_through_in_order() {
-    let state = vec![run(Z, 1, 5), run(S, 1, 3), run(S, 20, 3)];
+fn ispans_no_record_names_pass_through_in_order() {
+    let state = vec![ispan(Z, 1, 5), ispan(S, 1, 3), ispan(S, 20, 3)];
     let records = [record(S, 1, span(S, 1, 3), span(E, 7, 3)), record(E, 2, span(E, 1, 50), span(E, 60, 50))];
-    assert_eq!(mapped(&state, &records), vec![run(Z, 1, 5), run(E, 7, 3), run(S, 20, 3)]);
+    assert_eq!(mapped(&state, &records), vec![ispan(Z, 1, 5), ispan(E, 7, 3), ispan(S, 20, 3)]);
     assert_eq!(covered(&state, &records), 3);
     assert_eq!(mapped(&state, &[]), state);
     assert_eq!(covered(&state, &[]), 0);
@@ -134,25 +134,25 @@ fn runs_no_record_names_pass_through_in_order() {
 /// its chain, `M.0.1`.
 const M: &str = "1.0.1.0.64.1";
 
-/// Returns an `image` answer as of 12 holding `runs`, each an I-address
+/// Returns an `image` answer as of 12 holding `ispans`, each an I-address
 /// prefix, a first ordinal and a width, in V order.
-fn runs_at(runs: &[(&str, u64, u64)]) -> Value {
-    let runs: Vec<Value> = runs.iter().map(|(prefix, first, width)| json!({"i_start": format!("{prefix}.{first}"), "width": width.to_string()})).collect();
-    json!({"resp": "runs", "as_of": 12, "runs": runs})
+fn ispans_at(ispans: &[(&str, u64, u64)]) -> Value {
+    let ispans: Vec<Value> = ispans.iter().map(|(prefix, first, width)| json!({"i_start": format!("{prefix}.{first}"), "width": width.to_string()})).collect();
+    json!({"resp": "ispans", "as_of": 12, "ispans": ispans})
 }
 
-/// Returns the image of `runs`, as [`runs_at`] takes them, decoded as a
+/// Returns the image of `ispans`, as [`ispans_at`] takes them, decoded as a
 /// board's answer is.
-fn image(runs: &[(&str, u64, u64)]) -> Image {
-    whole_image(&runs_at(runs)).expect("an image")
+fn image(ispans: &[(&str, u64, u64)]) -> Image {
+    whole_image(&ispans_at(ispans)).expect("an image")
 }
 
-/// A draft run a record covers in part comes back as the trunk's span where
+/// A draft ispan a record covers in part comes back as the trunk's span where
 /// the record covers it and as its own words around it; a window no record
-/// names, and a run minted under a member's chain, keep their own prefixes —
-/// the member's never spelled as its trunk's, as the merge's runs spell it;
+/// names, and an ispan minted under a member's chain, keep their own prefixes —
+/// the member's never spelled as its trunk's, as the merge's ispans spell it;
 /// the ordinals are tiled again from 1, the extent unchanged (the mutants
-/// that map through the merge's runs, keep the old ordinals, or drop a run
+/// that map through the merge's ispans, keep the old ordinals, or drop an ispan
 /// answer another image).
 #[test]
 fn an_image_is_mapped_at_its_own_spelling_and_tiled_again_from_one() {
@@ -161,16 +161,16 @@ fn an_image_is_mapped_at_its_own_spelling_and_tiled_again_from_one() {
     let records = [record(S, 1, span(S, 3, 5), span(E, 20, 5))];
     let after = mapped_image(&before, &records).expect("mapped");
     assert_eq!(after, image(&[(&s, 1, 2), (&e, 20, 5), (&s, 8, 3), (&z, 1, 4), (&m, 7, 3)]));
-    assert_eq!(after.runs().iter().map(|run| run.ordinal).collect::<Vec<_>>(), [1, 3, 8, 11, 15], "tiled again from 1");
+    assert_eq!(after.ispans().iter().map(|ispan| ispan.ordinal).collect::<Vec<_>>(), [1, 3, 8, 11, 15], "tiled again from 1");
     assert_eq!((after.extent(), before.extent()), (17, 17), "the extent unchanged");
-    assert_eq!(after.runs()[4].prefix, m, "the member's own chain, never its trunk's");
+    assert_eq!(after.ispans()[4].prefix, m, "the member's own chain, never its trunk's");
 }
 
-/// Two mapped pieces I-adjacent on one chain are one run, and so are a
-/// mapped piece and a run of the trunk's words beside it; an image no record
-/// touches comes back equal (a board answers I-adjacent runs joined).
+/// Two mapped pieces I-adjacent on one chain are one ispan, and so are a
+/// mapped piece and an ispan of the trunk's words beside it; an image no record
+/// touches comes back equal (a board answers I-adjacent ispans joined).
 #[test]
-fn mapped_pieces_adjacent_on_one_chain_are_one_run_and_an_untouched_image_is_itself() {
+fn mapped_pieces_adjacent_on_one_chain_are_one_ispan_and_an_untouched_image_is_itself() {
     let (s, z, e) = (format!("{S}.0.1"), format!("{Z}.0.1"), format!("{E}.0.1"));
     let adjoining = [record(S, 1, span(S, 1, 4), span(E, 20, 4)), record(S, 2, span(S, 5, 6), span(E, 24, 6))];
     assert_eq!(mapped_image(&image(&[(&s, 1, 10)]), &adjoining), Ok(image(&[(&e, 20, 10)])));
@@ -198,10 +198,10 @@ fn a_record_mapping_past_the_largest_ordinal_is_faced_and_maps_nothing() {
 
 /// The records of several images are read at once, each span asked once.
 ///
-/// Each origin's spans of both images go in one four-set query, in run
+/// Each origin's spans of both images go in one four-set query, in ispan
 /// order, a span two images hold asked once; a hit homed in another account
 /// than the origin's is never read, one of another type is read and
-/// dropped, and a record is kept once; images holding no run read nothing;
+/// dropped, and a record is kept once; images holding no ispan read nothing;
 /// the death signal at the query and at a link's read is the typed session
 /// end (the mutants that read per image, or keep a span twice, ask another
 /// query).
@@ -219,7 +219,7 @@ fn the_records_of_several_images_are_read_at_once_each_span_asked_once() {
     assert_eq!(reads[0].2["q"]["from"], json!([frames::i_span(&format!("{s}.1"), 11), frames::i_span(&format!("{s}.20"), 3)]), "each span once");
     assert_eq!((&reads[3].2["q"]["home"], &reads[3].2["q"]["from"]), (&frames::unit_span(Z), &json!([frames::i_span(&format!("{z}.1"), 4)])), "Z's own query");
     assert_eq!(reads[4].2["a"], format!("{Z}.0.2.9"), "Z's hit read in Z's account, the person's hits not again");
-    assert_eq!(records(&fake::board(&Fake::unread()), &token(), &[&Image::default(), &Image::default()]), Ok(Vec::new()), "no run: nothing read");
+    assert_eq!(records(&fake::board(&Fake::unread()), &token(), &[&Image::default(), &Image::default()]), Ok(Vec::new()), "no ispan: nothing read");
     for n in 1..=2 {
         let dying = dying_at(n);
         let answer = records(&fake::board(&dying), &token(), &[&mark, &draft]);
@@ -284,7 +284,7 @@ fn asked(fake: &Fake) -> (Vec<Value>, Vec<Value>) {
 /// A mark holds the words of the person's draft `S` and of `Z`, a draft of
 /// the account `1.0.2`; each draft was published since, `S`'s words into `E`
 /// and `Z`'s into `F`, so the draft as it stands holds the published words.
-/// Every origin of the two images is queried once, in run order, and `Z`'s
+/// Every origin of the two images is queried once, in ispan order, and `Z`'s
 /// record — homed in `Z`, so held to `Z`'s account, never the person's — is
 /// read and kept beside `S`'s, so the two images map onto one (the mutants
 /// that read the person's origins alone, or hold `Z`'s hits to another
@@ -298,7 +298,7 @@ fn a_foreign_origins_words_map_through_its_owners_record() {
     let found = records(&fake::board(&fake), &token(), &[&mark, &draft]).expect("the records");
     assert_eq!(found, vec![record(S, 1, span(S, 1, 11), span(E, 20, 11)), record(Z, 1, span(Z, 1, 4), span(F, 30, 4))], "Z's record kept, held to Z's account");
     let (homes, links) = asked(&fake);
-    assert_eq!(homes, [S, Z, E, F].map(frames::unit_span), "one query per origin, in run order");
+    assert_eq!(homes, [S, Z, E, F].map(frames::unit_span), "one query per origin, in ispan order");
     assert_eq!(links, [json!(format!("{S}.0.2.1")), json!(format!("{Z}.0.2.1"))], "each kept hit read once");
     assert_eq!(mapped_image(&mark, &found), Ok(draft.clone()), "the mark maps onto the draft as it stands");
     assert_eq!(mapped_image(&draft, &found), Ok(draft), "the published words map to themselves");
@@ -308,7 +308,7 @@ fn a_foreign_origins_words_map_through_its_owners_record() {
 ///
 /// `Z`'s query answers a link homed in a document of a third account,
 /// `1.0.3`: judged off its address against `Z`'s account, it is never read,
-/// no record of `Z`'s is kept, and `Z`'s run maps to itself (the mutant that
+/// no record of `Z`'s is kept, and `Z`'s ispan maps to itself (the mutant that
 /// holds each hit to its own home's account reads the link and keeps it).
 #[test]
 fn a_record_not_homed_in_its_origins_account_is_not_kept() {
@@ -318,17 +318,17 @@ fn a_record_not_homed_in_its_origins_account_is_not_kept() {
     let found = records(&fake::board(&fake), &token(), &[&mark]).expect("the records");
     assert_eq!(found, vec![record(S, 1, span(S, 1, 11), span(E, 20, 11))], "S's record alone");
     assert_eq!(asked(&fake), (vec![frames::unit_span(S), frames::unit_span(Z)], vec![json!(format!("{S}.0.2.1"))]), "the third account's link never read");
-    assert_eq!(mapped_image(&mark, &found), Ok(image(&[(&e, 20, 11), (&z, 1, 4)])), "Z's run as read");
+    assert_eq!(mapped_image(&mark, &found), Ok(image(&[(&e, 20, 11), (&z, 1, 4)])), "Z's ispan as read");
 }
 
 /// Returns the fake board of a restore of `S` whose state as of 12 holds
-/// `state`, each run as [`runs_at`] takes it.
+/// `state`, each ispan as [`ispans_at`] takes it.
 ///
 /// The records' reads are [`by_home`]'s, `Z`'s query answered `z_hits`,
 /// and the write is answered `write`.
 fn holding_z(state: &[(&str, u64, u64)], z_hits: Vec<String>, write: Value) -> Arc<Fake> {
     let extent: u64 = state.iter().map(|(_, _, width)| width).sum();
-    let state = runs_at(state);
+    let state = ispans_at(state);
     Fake::new(move |req: &Request| {
         by_home(req, &z_hits).unwrap_or_else(|| match (req.path.as_str(), fake::frame(req)["op"].as_str().unwrap_or("?")) {
             ("/op", "doc_metadata") => fake::json(200, metadata(false)),
@@ -345,7 +345,7 @@ fn holding_z(state: &[(&str, u64, u64)], z_hits: Vec<String>, write: Value) -> A
 /// A state holding the words of the person's draft `S` and of `Z`, a draft
 /// of the account `1.0.2` the person reads, while each draft's record
 /// stands — `S`'s words published into `E`, and `Z`'s into `F` by `Z`'s
-/// owner — reads the records with one query per origin, in run order, `Z`'s
+/// owner — reads the records with one query per origin, in ispan order, `Z`'s
 /// hit read in `Z`'s account, and writes both as the published words they
 /// became, fifteen positions covered (the mutant that reads the person's
 /// origins alone queries `S` alone and writes `Z`'s words as the state held
@@ -365,10 +365,10 @@ fn the_restore_maps_another_accounts_words_through_its_owners_record() {
     assert_eq!(p.written, image(&[(&e, 20, 11), (&f, 30, 4)]), "Z's words written as the words its owner published");
     assert_eq!((p.covered(), p.extent()), (15, 15));
     let links = vec![json!(format!("{S}.0.2.1")), json!(format!("{Z}.0.2.1"))];
-    assert_eq!(asked(&fake), (vec![frames::unit_span(S), frames::unit_span(Z)], links), "one query per origin in run order, Z's hit read in Z's account");
+    assert_eq!(asked(&fake), (vec![frames::unit_span(S), frames::unit_span(Z)], links), "one query per origin in ispan order, Z's hit read in Z's account");
     restore(&board, &token(), &p).expect("restored");
     let (_, _, write) = served(&fake).pop().expect("the write");
-    assert_eq!(*placed_whole(&write), json!([frames::shot_run(E, &format!("{e}.20"), 11), frames::shot_run(F, &format!("{f}.30"), 4)]));
+    assert_eq!(*placed_whole(&write), json!([frames::shot_ispan(E, &format!("{e}.20"), 11), frames::shot_ispan(F, &format!("{f}.30"), 4)]));
 }
 
 /// The board's `withheld` at a restore's write, naming `Z`.
@@ -379,7 +379,7 @@ fn z_withheld() -> Value {
 /// Another account's words no record is answered for are written as read.
 ///
 /// `Z`'s query answers no hit, as the board answers a reader for a draft it
-/// may not read, every link homed there withheld from it: `Z`'s run is
+/// may not read, every link homed there withheld from it: `Z`'s ispan is
 /// written as the state held it and no link of `Z`'s is read, nothing
 /// refused at the reads. The board's `withheld` at the write, naming `Z`,
 /// is [`Refusal::WindowWithheld`] naming `Z` and its words at 12–15 of the
@@ -391,25 +391,25 @@ fn another_accounts_words_with_no_record_answered_are_written_as_read() {
     let fake = holding_z(&[(&s, 1, 11), (&z, 1, 4)], Vec::new(), z_withheld());
     let board = fake::board(&fake);
     let p = past(&board, &token(), &a(S), 12).expect("the past read");
-    assert_eq!(p.state, vec![run(S, 1, 11), run(Z, 1, 4)]);
+    assert_eq!(p.state, vec![ispan(S, 1, 11), ispan(Z, 1, 4)]);
     assert_eq!(p.written, image(&[(&e, 20, 11), (&z, 1, 4)]), "Z's words as the state held them");
     assert_eq!(asked(&fake), (vec![frames::unit_span(S), frames::unit_span(Z)], vec![json!(format!("{S}.0.2.1"))]), "Z queried, no link of Z's read");
     assert_eq!(
         restore(&board, &token(), &p),
         Err(Refusal::WindowWithheld { origin: a(Z), positions: vec![(12, 4)] })
     );
-    assert_eq!(served(&fake).pop().map(|(_, _, f)| placed_whole(&f)[1].clone()), Some(frames::shot_run(Z, &format!("{z}.1"), 4)), "the write sent Z's run as read");
+    assert_eq!(served(&fake).pop().map(|(_, _, f)| placed_whole(&f)[1].clone()), Some(frames::shot_ispan(Z, &format!("{z}.1"), 4)), "the write sent Z's ispan as read");
 }
 
 /// The words a restore's `withheld` names are the stretches of the state
-/// the write sends that the named document's runs fill.
+/// the write sends that the named document's ispans fill.
 ///
 /// The state holds `Z`'s words, no record of them answered, in two
-/// stretches with `S`'s eleven words between: the first two runs of `Z`
-/// back to back but not I-adjacent, so the image keeps them two runs, and
-/// one run after `S`'s. The refusal names `Z` at 1–5 and 17–20, counted from
+/// stretches with `S`'s eleven words between: the first two ispans of `Z`
+/// back to back but not I-adjacent, so the image keeps them two ispans, and
+/// one ispan after `S`'s. The refusal names `Z` at 1–5 and 17–20, counted from
 /// 1, `S`'s words mapped to `E`'s never among them (the mutants that count
-/// from 0, join across `S`'s run, or leave `Z`'s two runs apart answer
+/// from 0, join across `S`'s ispan, or leave `Z`'s two ispans apart answer
 /// another list).
 #[test]
 fn a_restores_withheld_names_each_stretch_of_the_documents_words_in_the_state() {
@@ -421,7 +421,7 @@ fn a_restores_withheld_names_each_stretch_of_the_documents_words_in_the_state() 
     assert_eq!(
         p.written,
         image(&[(&z, 1, 2), (&z, 10, 3), (&e, 20, 11), (&z, 5, 4)]),
-        "Z's three runs as read, S's words as E's"
+        "Z's three ispans as read, S's words as E's"
     );
     assert_eq!(
         restore(&board, &token(), &p),
@@ -466,7 +466,7 @@ fn a_restores_withheld_naming_no_document_is_the_boards_refusal_verbatim() {
 // ── the reads and the one write ──────────────────────────────────────────
 
 /// The fake board: `S` at position 20 holding fourteen positions in two
-/// runs as of 12, one record in `S` naming its first eleven as `E`'s
+/// ispans as of 12, one record in `S` naming its first eleven as `E`'s
 /// twentieth on, a hit in another account's home, a hit of another type,
 /// and the write acknowledged at 21.
 fn scripted() -> Arc<Fake> {
@@ -486,7 +486,7 @@ fn answer(req: &Request) -> Response {
     match (req.path.as_str(), f["op"].as_str().unwrap_or("?")) {
         ("/op", "doc_metadata") => fake::json(200, metadata(false)),
         ("/op-at", "retrieve_doc_v_span_set") => fake::json(200, json!({"resp": "span_set", "as_of": 12, "set": [{"start": "1.1", "width": "0.14"}]})),
-        ("/op-at", "image") => fake::json(200, json!({"resp": "runs", "as_of": 12, "runs": [{"i_start": format!("{S}.0.1.1"), "width": "11"}, {"i_start": format!("{S}.0.1.20"), "width": "3"}]})),
+        ("/op-at", "image") => fake::json(200, json!({"resp": "ispans", "as_of": 12, "ispans": [{"i_start": format!("{S}.0.1.1"), "width": "11"}, {"i_start": format!("{S}.0.1.20"), "width": "3"}]})),
         ("/op", "find_links_ftt") => fake::json(200, json!({"resp": "addrs", "as_of": 20, "addrs": [format!("{S}.0.2.1"), format!("{Z}.0.2.9"), format!("{S}.0.2.2")]})),
         ("/op", "read_link") => {
             let ty = if f["a"] == format!("{S}.0.2.1") { frames::unit_span(T_CORRESPONDENCE) } else { frames::unit_span("1.1.0.1.0.1.0.3.13") };
@@ -538,7 +538,7 @@ fn served(fake: &Fake) -> Vec<(String, Option<u64>, Value)> {
 /// as of `at`, the records at the head (one query, home-constrained, over
 /// the state's spans; the other account's hit never read; the hit of
 /// another type read and dropped) — the state, the written image and its
-/// core runs, and the count; then THE ONE WRITE: the written runs, `as_of`
+/// core ispans, and the count; then THE ONE WRITE: the written ispans, `as_of`
 /// the first read's position, no head, no base, no merge, the id naming the
 /// draft and the two positions.
 #[test]
@@ -546,9 +546,9 @@ fn the_reads_run_in_order_and_the_one_write_sends_the_mapped_state() {
     let fake = scripted();
     let board = fake::board(&fake);
     let p = past(&board, &token(), &a(S), 12).expect("the past read");
-    assert_eq!(p.state, vec![run(S, 1, 11), run(S, 20, 3)]);
+    assert_eq!(p.state, vec![ispan(S, 1, 11), ispan(S, 20, 3)]);
     assert_eq!(p.written, image(&[(&format!("{E}.0.1"), 20, 11), (&format!("{S}.0.1"), 20, 3)]), "the image the write sends, mapped");
-    assert_eq!(p.sent, vec![run(E, 20, 11), run(S, 20, 3)], "the first eleven come back as E's words, the trunk their origin");
+    assert_eq!(p.sent, vec![ispan(E, 20, 11), ispan(S, 20, 3)], "the first eleven come back as E's words, the trunk their origin");
     assert_eq!((p.at, p.as_of, p.records.len(), p.covered(), p.extent(), p.marker.is_none()), (12, 20, 1, 11, 14, true));
     assert_eq!(fake.log(), ["POST /op doc_metadata", "POST /op-at retrieve_doc_v_span_set", "POST /op-at image", "POST /op find_links_ftt", "POST /op read_link", "POST /op read_link"]);
     let reads = served(&fake);
@@ -563,60 +563,58 @@ fn the_reads_run_in_order_and_the_one_write_sends_the_mapped_state() {
     assert_eq!(restored, Restored { draft: a(S), at: 12, position: 21 });
     let (path, at, write) = served(&fake).pop().expect("the write");
     assert_eq!((path.as_str(), at), ("/op", None));
-    let runs = [frames::shot_run(E, &format!("{E}.0.1.20"), 11), frames::shot_run(S, &format!("{S}.0.1.20"), 3)];
-    let whole = frames::placed(1, HELD, &runs);
+    let ispans = [frames::shot_ispan(E, &format!("{E}.0.1.20"), 11), frames::shot_ispan(S, &format!("{S}.0.1.20"), 3)];
+    let whole = frames::placed(1, HELD, &ispans);
     assert_eq!(write, json!({"op": "set_arrangement", "doc": S, "as_of": 20, "changes": [whole], "id": format!("restore:{S}:12:20.arrangement")}), "one change over every position the draft held; no head, no base, no merge");
 }
 
 /// A member's own words are written under the member's chain.
 ///
 /// A deposit naming `M` is minted under `M`'s chain, and a draft staged
-/// from `M` holds it I-adjacent to the trunk's words: the core's runs join
-/// the two as one run of `E`, and the write sends each run as itself, its
+/// from `M` holds it I-adjacent to the trunk's words: the core's ispans join
+/// the two as one ispan of `E`, and the write sends each ispan as itself, its
 /// `origin` the document that minted it (the mutants that spell the write
-/// from the core's runs, map through them, or state the trunk as the
+/// from the core's ispans, map through them, or state the trunk as the
 /// member's origin send another frame).
 #[test]
 fn a_members_own_words_are_written_under_the_members_chain() {
     let (e, m) = (format!("{E}.0.1"), format!("{M}.0.1"));
-    let held = runs_at(&[(&e, 1, 2), (&m, 3, 1)]);
+    let held = ispans_at(&[(&e, 1, 2), (&m, 3, 1)]);
     let fake = holding(3, move |_, _| held.clone(), Vec::new(), Value::Null);
     let board = fake::board(&fake);
     let p = past(&board, &token(), &a(S), 12).expect("the past read");
-    assert_eq!((p.state.clone(), p.sent.clone()), (vec![run(E, 1, 3)], vec![run(E, 1, 3)]), "the premise: the core's runs spell the member's word as the trunk's");
-    assert_eq!(p.written, image(&[(&e, 1, 2), (&m, 3, 1)]), "each run on the chain that minted it");
+    assert_eq!((p.state.clone(), p.sent.clone()), (vec![ispan(E, 1, 3)], vec![ispan(E, 1, 3)]), "the premise: the core's ispans spell the member's word as the trunk's");
+    assert_eq!(p.written, image(&[(&e, 1, 2), (&m, 3, 1)]), "each ispan on the chain that minted it");
     restore(&board, &token(), &p).expect("restored");
     let (_, _, write) = served(&fake).pop().expect("the write");
-    assert_eq!(*placed_whole(&write), json!([frames::shot_run(E, &format!("{e}.1"), 2), frames::shot_run(M, &format!("{m}.3"), 1)]));
+    assert_eq!(*placed_whole(&write), json!([frames::shot_ispan(E, &format!("{e}.1"), 2), frames::shot_ispan(M, &format!("{m}.3"), 1)]));
 }
 
-/// A state is refused at the cap counted on the runs its write would send.
+/// A state is refused at the cap counted on the ispans its write would send.
 ///
-/// The trunk's words and a member's alternate I-adjacent, one core run of
-/// `E` and one written run more than a write may place, read whole in pages
-/// past the board's run budget, each through `/op-at`: [`Refusal::OverCap`]
+/// The trunk's words and a member's alternate I-adjacent, one core ispan of
+/// `E` and one written ispan more than a write may place, read whole in pages
+/// past the board's ispan budget, each through `/op-at`: [`Refusal::OverCap`]
 /// with the written count, nothing sent (the mutant that counts the core's
-/// runs answers the state; the one that takes the first page for the image
+/// ispans answers the state; the one that takes the first page for the image
 /// counts 4,096 and sends it).
 #[test]
-fn a_state_whose_written_runs_pass_the_cap_is_refused_however_few_its_core_runs() {
+fn a_state_whose_written_ispans_pass_the_cap_is_refused_however_few_its_core_ispans() {
     let (e, m) = (format!("{E}.0.1"), format!("{M}.0.1"));
     let region = move |from: u64, width: u64| {
-        let page = width.min(MAX_IMAGE_RUNS as u64);
-        let runs: Vec<(&str, u64, u64)> = (from..from + page).map(|p| (if p % 2 == 1 { e.as_str() } else { m.as_str() }, p, 1)).collect();
-        let mut answer = runs_at(&runs);
-        // Past the budget: the page under its own shape, and the go-on.
+        let page = width.min(MAX_IMAGE_ISPANS as u64);
+        let ispans: Vec<(&str, u64, u64)> = (from..from + page).map(|p| (if p % 2 == 1 { e.as_str() } else { m.as_str() }, p, 1)).collect();
+        let mut answer = ispans_at(&ispans);
+        // Past the budget: the page under its own `resp`, and the go-on.
         if width > page {
-            answer["ispans"] = answer["runs"].take();
             answer["resp"] = json!("image_page");
             answer["next"] = json!({"at": (from + page).to_string(), "surface": S, "arranged_at": null});
-            answer.as_object_mut().expect("an answer").remove("runs");
         }
         answer
     };
-    let fake = holding(SHOT_RUN_CAP as u64 + 1, region, Vec::new(), Value::Null);
-    assert_eq!(past(&fake::board(&fake), &token(), &a(S), 12), Err(Refusal::OverCap { runs: SHOT_RUN_CAP + 1, cap: SHOT_RUN_CAP }));
-    let pages = (SHOT_RUN_CAP + 1).div_ceil(MAX_IMAGE_RUNS);
+    let fake = holding(SHOT_ISPAN_CAP as u64 + 1, region, Vec::new(), Value::Null);
+    assert_eq!(past(&fake::board(&fake), &token(), &a(S), 12), Err(Refusal::OverCap { ispans: SHOT_ISPAN_CAP + 1, cap: SHOT_ISPAN_CAP }));
+    let pages = (SHOT_ISPAN_CAP + 1).div_ceil(MAX_IMAGE_ISPANS);
     let mut reads = vec!["POST /op doc_metadata", "POST /op-at retrieve_doc_v_span_set"];
     reads.extend(std::iter::repeat_n("POST /op-at image", pages));
     reads.push("POST /op find_links_ftt");
@@ -625,13 +623,13 @@ fn a_state_whose_written_runs_pass_the_cap_is_refused_however_few_its_core_runs(
 
 /// A board's record mapping the state past the largest ordinal is faced.
 ///
-/// It is the board's fault, faced at the read before any core run is mapped
+/// It is the board's fault, faced at the read before any core ispan is mapped
 /// through the record, never a panic or a wrapped sum (SP-19; the mutant
-/// that maps the core's runs first panics).
+/// that maps the core's ispans first panics).
 #[test]
 fn a_record_mapping_the_state_past_the_range_is_faced_at_the_read() {
     let s = format!("{S}.0.1");
-    let held = runs_at(&[(&s, 5, 3)]);
+    let held = ispans_at(&[(&s, 5, 3)]);
     let to = frames::i_span(&format!("{E}.0.1.{}", u64::MAX - 2), 11);
     let link = json!({"resp": "link_value", "as_of": 20, "at": 15, "link": {"slots": [[frames::i_span(&format!("{s}.1"), 11)], [to], frames::unit_span(T_CORRESPONDENCE)]}});
     let fake = holding(3, move |_, _| held.clone(), vec![format!("{S}.0.2.1")], link);

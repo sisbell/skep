@@ -30,7 +30,7 @@ use crate::mutilate::seg_file;
 use skep_address::{validate, Address, Nat, Span, Tumbler};
 use skep_arrangement::AsOf;
 use skep_arrangement::{
-    Base, Caller, Change, Deposit, Edit, Placed, Run, Shot, ShotRun, ShotStretch, VPos, VSpec,
+    Base, Caller, Change, Deposit, Edit, Placed, Ispan, Shot, ShotIspan, ShotStretch, VPos, VSpec,
 };
 use skep_content::Val;
 use skep_engine::dump::WorldDump;
@@ -439,10 +439,10 @@ impl Fixture {
             //     first byte is placed by identity before its fourth, so the
             //     record's changes carry a run the commit minted and one it
             //     did not.
-            let placed = ShotRun { origin: doc2.clone(), run: Run::new(xyz.clone(), n(1)).expect("one position") };
+            let placed = ShotIspan { origin: doc2.clone(), ispan: Ispan::new(xyz.clone(), n(1)).expect("one position") };
             let changes = vec![
                 Change { at: vp(1, 1), width: n(1), placed: Placed::Values(vec![Val::new(vec![b'q'])]) },
-                Change { at: vp(1, 4), width: n(0), placed: Placed::Runs(vec![placed]) },
+                Change { at: vp(1, 4), width: n(0), placed: Placed::Ispans(vec![placed]) },
             ];
             engine
                 .vstream()
@@ -461,7 +461,7 @@ impl Fixture {
                 draft: None,
                 also: vec![],
                 keep_base: false,
-                runs: vec![ShotRun { origin: doc2.clone(), run: Run::new(xyz, n(3)).expect("three positions") }],
+                ispans: vec![ShotIspan { origin: doc2.clone(), ispan: Ispan::new(xyz, n(3)).expect("three positions") }],
                 stretches: vec![],
             };
             let (member, _) = engine.vstream().publish(OWNER, &edition, &birth, &anyone).expect("the birth shot");
@@ -477,7 +477,7 @@ impl Fixture {
                 draft: None,
                 also: vec![],
                 keep_base: false,
-                runs: vec![ShotRun { origin: doc2.clone(), run: Run::new(atom, n(1)).expect("one position") }],
+                ispans: vec![ShotIspan { origin: doc2.clone(), ispan: Ispan::new(atom, n(1)).expect("one position") }],
                 stretches: vec![ShotStretch { start: n(2), width: n(1), count: 1 }],
             };
             engine.vstream().publish(OWNER, &edition, &change, &anyone).expect("the shot by its stretches");

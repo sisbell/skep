@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use skep_address::{validate, Address, Nat, Span, Tumbler};
 use skep_arrangement::AsOf;
 use skep_arrangement::{
-    deposit_class_types, Caller, Deposit, HasM5, M5State, Run, Shot, ShotRun, VPos, VSpec, Vstream,
+    deposit_class_types, Caller, Deposit, HasM5, M5State, Ispan, Shot, ShotIspan, VPos, VSpec, Vstream,
 };
 use skep_content::{ContentStore, ContentStretch, ContentWrite, HasContent, Val};
 use skep_kernel::{CheckpointPolicy, Durability, Kernel, KernelConfig, SaltSource, Seq, WorldState};
@@ -305,7 +305,7 @@ pub fn text(b: &[u8]) -> DeliveryItem {
 }
 
 /// The positions a delivery stands for — a byte-run item its width, a
-/// withheld run its width, every other item one: R3's one-per-position
+/// withheld ispan its width, every other item one: R3's one-per-position
 /// exactness read off the items, which `Delivery::len` no longer counts.
 pub fn positions(d: &Delivery) -> usize {
     d.iter()
@@ -338,10 +338,10 @@ pub fn deposit3(k: &Kernel<World>) -> Vstream<'_, World> {
 }
 
 /// doc1 = `[a, b, c]`; doc2 = `[x][ca1, ca2][ca1]` — its own content, then
-/// two transclusions of doc1. doc2's content resolves to THREE runs and one
+/// two transclusions of doc1. doc2's content resolves to THREE ispans and one
 /// address (ca1) sits at two V-positions: the multi-block document every
-/// per-run claim in the suites is about.
-pub fn three_runs(k: &Kernel<World>) -> Vstream<'_, World> {
+/// per-ispan claim in the suites is about.
+pub fn three_ispans(k: &Kernel<World>) -> Vstream<'_, World> {
     let vs = insert3(k);
     vs.insert(P1, &doc2(), vp(1, 1), vec![val(b"x")], Deposit::Undeclared, AsOf::Typed(k.current_seq()))
         .expect("insert commits");
@@ -370,7 +370,7 @@ pub fn three_runs(k: &Kernel<World>) -> Vstream<'_, World> {
     vs
 }
 
-/// doc1 = `[a, b, c]`; doc2 = 8192 one-position runs, every one holding ca1 —
+/// doc1 = `[a, b, c]`; doc2 = 8192 one-position ispans, every one holding ca1 —
 /// two COPY commits of 4096 specs, the wire's per-array cap. They never
 /// coalesce (each reaches ca2, and the next opens at ca1), so doc2 is the
 /// fragmented surface the size cells resolve spans over, built from one
@@ -388,25 +388,25 @@ pub fn fragmented_doc2(k: &Kernel<World>) -> Vstream<'_, World> {
     vs
 }
 
-/// pdoc = `[a, b, c]` — [`deposit3`]'s one run — and its birth version, the
-/// head vdoc, published by one shot of 8192 one-position runs, every one pca1
+/// pdoc = `[a, b, c]` — [`deposit3`]'s one ispan — and its birth version, the
+/// head vdoc, published by one shot of 8192 one-position ispans, every one pca1
 /// by reference. They never coalesce (each reaches pca2, and the next opens
-/// at pca1), so the bare published address reads a surface of 8192 runs
-/// while its own arrangement is one run. The published twin of
+/// at pca1), so the bare published address reads a surface of 8192 ispans
+/// while its own arrangement is one ispan. The published twin of
 /// [`fragmented_doc2`], built by a shot because COPY refuses a published
 /// target (PUB-2.11).
 pub fn fragmented_head(k: &Kernel<World>) -> Vstream<'_, World> {
     let vs = deposit3(k);
-    let pca1_run = ShotRun {
+    let pca1_ispan = ShotIspan {
         origin: pdoc(),
-        run: Run::new(pca(1), n(1)).expect("a one-position content run"),
+        ispan: Ispan::new(pca(1), n(1)).expect("a one-position content ispan"),
     };
     let shot = Shot {
         base: None,
         draft: None,
         also: vec![],
         keep_base: false,
-        runs: vec![pca1_run; 8192],
+        ispans: vec![pca1_ispan; 8192],
         stretches: Vec::new(),
     };
     let (head, _) = vs
@@ -417,32 +417,32 @@ pub fn fragmented_head(k: &Kernel<World>) -> Vstream<'_, World> {
 }
 
 /// pdoc = `[a, b, c]` — [`deposit3`] — and its birth version, the head vdoc,
-/// published by one shot of two runs: pdoc's own pca1, then two positions
+/// published by one shot of two ispans: pdoc's own pca1, then two positions
 /// `u`, `v` under [`unheld_member`], whose bytes M4's test-only
 /// `write_stretch` stores as one stretch at addresses no registration names.
-/// M5 admits both runs on their TRUNK's registration, pdoc's; M6 takes a
-/// run's origin at its document, so the second run's origin is registered
+/// M5 admits both ispans on their TRUNK's registration, pdoc's; M6 takes an
+/// ispan's origin at its document, so the second ispan's origin is registered
 /// nowhere here — one node's RES-162 unheld origin, which a guest-class
 /// mirror meets at a published window onto a draft it never held.
 pub fn unheld_origin_head(k: &Kernel<World>) -> Vstream<'_, World> {
     let vs = deposit3(k);
     skep_content::write_stretch(k, &unheld_ca(1), Arc::from(&b"uv"[..]))
         .expect("M4's test-only stretch write commits");
-    let shot_run = |start: Address, width: u32| ShotRun {
+    let shot_ispan = |start: Address, width: u32| ShotIspan {
         origin: pdoc(),
-        run: Run::new(start, n(width)).expect("a content run"),
+        ispan: Ispan::new(start, n(width)).expect("a content ispan"),
     };
     let shot = Shot {
         base: None,
         draft: None,
         also: vec![],
         keep_base: false,
-        runs: vec![shot_run(pca(1), 1), shot_run(unheld_ca(1), 2)],
+        ispans: vec![shot_ispan(pca(1), 1), shot_ispan(unheld_ca(1), 2)],
         stretches: Vec::new(),
     };
     let (head, _) = vs
         .publish(P1, &pdoc(), &shot, &|_: &World, _: &Address| true)
-        .expect("the birth shot commits: both runs' trunk is pdoc, which is registered");
+        .expect("the birth shot commits: both ispans' trunk is pdoc, which is registered");
     assert_eq!(head, vdoc(), "the shot mints pdoc's birth version");
     vs
 }

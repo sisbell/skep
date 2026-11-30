@@ -1,7 +1,7 @@
 //! The append-only content-provenance relation R (§A/§9).
 //!
 //! It records what each document has ever contained — the spans appended
-//! for it, and the run-list a snapshot named for it — and holds the
+//! for it, and the ispan-list a snapshot named for it — and holds the
 //! historical reads that answer off the two.
 
 use std::cmp::Ordering;
@@ -12,11 +12,11 @@ use serde::{Deserialize, Serialize, Serializer};
 use skep_address::{classify_spans, ordinal, validate, Address, Nat, Span, SpanRel, SpanSet, Tumbler};
 
 use crate::decode::{element_by_element, entry_by_entry};
-use crate::run::Run;
-use crate::run_list::origins::Origins;
-use crate::run_list::place::{Handle, Held, Lent, Place, Words};
-use crate::run_list::table::{Decoded, Keyed, Refused, Root, Writer};
-use crate::run_list::{RunList, RunView, RunsRead};
+use crate::ispan::Ispan;
+use crate::ispan_list::origins::Origins;
+use crate::ispan_list::place::{Handle, Held, Lent, Place, Words};
+use crate::ispan_list::table::{Decoded, Keyed, Refused, Root, Writer};
+use crate::ispan_list::{IspanList, IspanView, IspansRead};
 
 /// R, keyed by placing document: every content span a document ever contained.
 ///
@@ -34,22 +34,22 @@ use crate::run_list::{RunList, RunView, RunsRead};
 /// replay like the arrangement itself, never rebuilt.
 ///
 /// **Two parts**, per placing document. `appended` holds a span for each
-/// run a placement or an edit put into the document, in placement order.
-/// `named` holds, for a document a snapshot minted, the run-list it was
+/// ispan a placement or an edit put into the document, in placement order.
+/// `named` holds, for a document a snapshot minted, the ispan-list it was
 /// born sharing as that list stood at the mint — one handle on the tree
-/// its source held then, so naming costs the fold no run, and the list is
+/// its source held then, so naming costs the fold no ispan, and the list is
 /// kept as it stood however the document or its source move afterwards.
 /// What a document ever contained is the two together
-/// ([`ever_contained`](Provenance::ever_contained)): the named list's runs
+/// ([`ever_contained`](Provenance::ever_contained)): the named list's ispans
 /// and then the spans appended since. A member a shot minted holds neither
 /// for its mint: its arrangement never contracts, so the reads on
 /// [`M5State`](crate::M5State) take R↾member off the arrangement itself.
 ///
-/// **A recorded span is held as the place its run was.** The span of a
-/// placed run is that run again — one origin, one first ordinal, one width
+/// **A recorded span is held as the place its ispan was.** The span of a
+/// placed ispan is that ispan again — one origin, one first ordinal, one width
 /// — so R keeps it as the fold made it for the list: the place
-/// (`run_list::place`), three words, its origin named by its handle in the
-/// slice's table of origins, the table the lists read by. A run that fits
+/// (`ispan_list::place`), three words, its origin named by its handle in the
+/// slice's table of origins, the table the lists read by. An ispan that fits
 /// no place — a number past a machine word — is recorded as its whole span,
 /// in a short list of whole spans the document keeps beside its places,
 /// with a marker standing in the place's stead ([`Recorded`]). So R is
@@ -57,10 +57,10 @@ use crate::run_list::{RunList, RunView, RunsRead};
 /// builds a span only where a read answers one.
 ///
 /// **Span shape**, and there are two doors that keep it: every span the fold
-/// records is a [`Run::iextent`] — level-uniform and element-level.
-/// [`append`](Provenance::append) takes the runs a fold placed and records
+/// records is an [`Ispan::iextent`] — level-uniform and element-level.
+/// [`append`](Provenance::append) takes the ispans a fold placed and records
 /// each as it is held, so no caller can record a span of another shape. A
-/// place cannot be other than a run's extent — it is an origin, an ordinal
+/// place cannot be other than an ispan's extent — it is an origin, an ordinal
 /// and a width — so the decode door has no shape to re-check of one and
 /// holds it to the place's own invariants instead (`Words::admitted`); a
 /// whole span beside the places is still read through T12 and still held
@@ -74,8 +74,8 @@ use crate::run_list::{RunList, RunView, RunsRead};
 /// Two maps, each keyed by the placing document's `Address` — which orders
 /// and serializes as its bare tumbler, and re-validates on the way back in.
 ///
-/// **Two written forms.** A rendering of the slice by its run sequences
-/// writes R with every span whole and each named list as its runs in
+/// **Two written forms.** A rendering of the slice by its ispan sequences
+/// writes R with every span whole and each named list as its ispans in
 /// V-order ([`in_whole`](Provenance::in_whole)): the appended spans' map and
 /// then the named lists', no handle in either. A checkpoint writes the
 /// other ([`rooted`](Provenance::rooted)): the appended spans as they stand
@@ -88,18 +88,18 @@ use crate::run_list::{RunList, RunView, RunsRead};
 ///
 /// **Equality is content's** ([`same`](Provenance::same)): two relations
 /// are equal where each document's recorded spans are the same spans in the
-/// same order and its named list the same run sequence, whichever tables
+/// same order and its named list the same ispan sequence, whichever tables
 /// number their origins. The type carries no `PartialEq`, a handle being
 /// readable only beside its table.
 #[derive(Clone, Default)]
 pub(crate) struct Provenance {
     appended: im::OrdMap<Address, Recorded>,
-    named: im::OrdMap<Address, RunList>,
+    named: im::OrdMap<Address, IspanList>,
 }
 
 /// One recorded span as a document's vector holds it: three words.
 ///
-/// A place's three words where the span's run fits one — the handle, the
+/// A place's three words where the span's ispan fits one — the handle, the
 /// first ordinal, the width — and a *marker* where it does not: a width of
 /// 0, which no place has, with the ordinal's word the index of the span
 /// among the document's whole spans and the handle's word 0. Plain data,
@@ -129,14 +129,14 @@ impl Mark {
     }
 }
 
-/// One document's appended spans: a span for each run a placement or an
+/// One document's appended spans: a span for each ispan a placement or an
 /// edit put into it, in placement order, never merged.
 ///
-/// `spans` holds one entry a placed run, in order: the run's place, or a
-/// marker where the run fits none. `whole` holds the spans the markers
+/// `spans` holds one entry a placed ispan, in order: the ispan's place, or a
+/// marker where the ispan fits none. `whole` holds the spans the markers
 /// stand for, in the same order, so the `k`-th marker of `spans` names
 /// `whole[k]` — which is every entry's reading, and what the decode door
-/// holds a body to. A document none of whose runs passes a machine word
+/// holds a body to. A document none of whose ispans passes a machine word
 /// holds no whole span.
 ///
 /// Its written form is the two vectors as they stand: what a checkpoint
@@ -149,14 +149,14 @@ struct Recorded {
 }
 
 impl Recorded {
-    /// Returns the spans with one more: the span of a run the fold placed,
-    /// as the list holds the run.
+    /// Returns the spans with one more: the span of an ispan the fold placed,
+    /// as the list holds the ispan.
     fn push(&mut self, placed: &Held) {
         match placed {
             Held::Place(place) => self.spans.push_back(Mark::of(*place)),
-            Held::Whole(run) => {
+            Held::Whole(ispan) => {
                 self.spans.push_back(Mark::whole(self.whole.len()));
-                self.whole.push_back(run.iextent());
+                self.whole.push_back(ispan.iextent());
             }
         }
     }
@@ -182,7 +182,7 @@ impl Recorded {
     /// A pointer test, reading no span. A vector reaches two relations
     /// only by being handed from a state to the states made from it, whose
     /// tables hold every handle the first one's did under the same numbers
-    /// — a table is added to and never renumbered (`run_list::origins`) —
+    /// — a table is added to and never renumbered (`ispan_list::origins`) —
     /// so the same words mean the same spans in both, whether or not the
     /// two tables are one value. `false` says only that the two are not
     /// known to be one: a short vector is held inside its handle and has
@@ -218,18 +218,18 @@ impl Either<'_> {
     /// Returns the span, built from its place or cloned.
     fn span(&self, origins: &Origins) -> Option<Span> {
         match self {
-            Either::Place(place) => Some(RunView::of(Lent::Place(*place), origins).iextent()),
+            Either::Place(place) => Some(IspanView::of(Lent::Place(*place), origins).iextent()),
             Either::Whole(span) => Some((*span).clone()),
             Either::Lost => None,
         }
     }
 }
 
-/// R as a rendering by run sequences writes it, and as it prints: every
-/// recorded span whole and each named list its runs in V-order.
+/// R as a rendering by ispan sequences writes it, and as it prints: every
+/// recorded span whole and each named list its ispans in V-order.
 ///
 /// It writes a struct of the two maps, `appended` a sequence of whole
-/// spans a document and `named` a run sequence a document, with no handle
+/// spans a document and `named` an ispan sequence a document, with no handle
 /// in either, so the rendering is a function of what R records and not of
 /// how a table numbers its origins.
 pub(crate) struct InWhole<'l> {
@@ -276,7 +276,7 @@ impl Serialize for InWhole<'_> {
     }
 }
 
-/// Formats R as its whole spans and its named lists' runs.
+/// Formats R as its whole spans and its named lists' ispans.
 impl fmt::Debug for InWhole<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         struct Appended<'l>(&'l InWhole<'l>);
@@ -296,14 +296,14 @@ impl fmt::Debug for InWhole<'_> {
     }
 }
 
-/// R as a rendering by run sequences presents it, read back: the
+/// R as a rendering by ispan sequences presents it, read back: the
 /// deserialization mint path of [`InWhole`]'s form.
 ///
 /// The map is decoded entry by entry ([`entry_by_entry`]) and each
 /// document's spans element by element ([`EverContainedShadow`]) — each key
 /// re-entering `validate` and each span re-entering T12 through their own
 /// shadows, and no count the body declares, the map's or a document's,
-/// sizing a reservation — and each named list run by run, through `Run`'s
+/// sizing a reservation — and each named list ispan by ispan, through `Ispan`'s
 /// own door. Nothing here is placed yet: the slice that decodes the form
 /// places the spans and the lists in its table
 /// ([`Provenance::placed`]), which is where the span-shape clause is held.
@@ -313,7 +313,7 @@ pub(crate) struct ProvenanceShadow {
     #[serde(deserialize_with = "entry_by_entry")]
     appended: im::OrdMap<Address, EverContainedShadow>,
     #[serde(deserialize_with = "entry_by_entry")]
-    named: im::OrdMap<Address, RunsRead>,
+    named: im::OrdMap<Address, IspansRead>,
 }
 
 /// R in the table form, as a checkpoint writes it.
@@ -325,7 +325,7 @@ pub(crate) struct ProvenanceShadow {
 #[serde(rename = "Provenance")]
 pub(crate) struct Rooted<'l> {
     appended: &'l im::OrdMap<Address, Recorded>,
-    named: Keyed<'l, Address, RunList, Root>,
+    named: Keyed<'l, Address, IspanList, Root>,
 }
 
 /// R in the table form, as the decode door reads it: [`Rooted`]'s shadow.
@@ -370,7 +370,7 @@ impl RecordedShadow {
     /// the document holds a whole span no marker names: a fold's markers
     /// name its whole spans each once, in order. For a whole span, the
     /// span-shape clause, in [`Provenance`]'s words, and
-    /// [`Refused::SpanFitsAPlace`] where it is the extent of a run that
+    /// [`Refused::SpanFitsAPlace`] where it is the extent of an ispan that
     /// fits a place, which a fold records as the place.
     fn admitted(self, origins: &Origins) -> Result<Recorded, String> {
         let mut spans = im::Vector::new();
@@ -394,7 +394,7 @@ impl RecordedShadow {
             if !span.is_level_uniform() {
                 return Err(NOT_LEVEL_UNIFORM.to_owned());
             }
-            if run_of(span).is_some_and(|run| fits(&run)) {
+            if ispan_of(span).is_some_and(|ispan| fits(&ispan)) {
                 return Err(Refused::SpanFitsAPlace.to_string());
             }
         }
@@ -403,26 +403,26 @@ impl RecordedShadow {
 }
 
 /// What the span-shape clause says of a span that breaks it.
-const NOT_LEVEL_UNIFORM: &str = "provenance: every recorded span is a run I-extent (level-uniform)";
+const NOT_LEVEL_UNIFORM: &str = "provenance: every recorded span is an ispan I-extent (level-uniform)";
 
-/// Returns the run `span` is the I-extent of, where it is one.
+/// Returns the ispan `span` is the I-extent of, where it is one.
 ///
-/// `None` for a span no [`Run::iextent`] answers: a start that is no full
+/// `None` for a span no [`Ispan::iextent`] answers: a start that is no full
 /// element position, or a width that moves another component than the
 /// last.
-fn run_of(span: &Span) -> Option<Run> {
+fn ispan_of(span: &Span) -> Option<Ispan> {
     let start = validate(span.start().clone()).ok()?;
     let width = span.width();
     if width.len() != span.start().len() || width.iter().rev().skip(1).any(|component| *component != Nat::default()) {
         return None;
     }
-    let run = Run::new(start, ordinal(width).clone()).ok()?;
-    (run.iextent() == *span).then_some(run)
+    let ispan = Ispan::new(start, ordinal(width).clone()).ok()?;
+    (ispan.iextent() == *span).then_some(ispan)
 }
 
-/// Returns whether `run`'s two numbers fit a place, whatever its origin.
-fn fits(run: &Run) -> bool {
-    Place::fitting(0, ordinal(run.i_start.tumbler()), &run.width).is_some()
+/// Returns whether `ispan`'s two numbers fit a place, whatever its origin.
+fn fits(ispan: &Ispan) -> bool {
+    Place::fitting(0, ordinal(ispan.i_start.tumbler()), &ispan.width).is_some()
 }
 
 impl RootedShadow {
@@ -457,11 +457,11 @@ struct EverContainedShadow(#[serde(deserialize_with = "element_by_element")] im:
 
 /// A coverage's spans as endpoint pairs, each reach derived once.
 ///
-/// What the R⁻¹ candidates are found by: a recorded span or a run is a
+/// What the R⁻¹ candidates are found by: a recorded span or an ispan is a
 /// candidate where it is not `Separated` from some span of the coverage
 /// under M1's `classify_spans` — the two neither overlapping nor touching,
 /// `max start > min reach` in the tumbler order, total for any pair. The
-/// test is asked here of a run by its origin's components and its two
+/// test is asked here of an ispan by its origin's components and its two
 /// ordinals, read as sequences against a cover's endpoints, so a place is
 /// compared without its span being built.
 pub(crate) struct Covers<'c> {
@@ -476,10 +476,10 @@ impl<'c> Covers<'c> {
         Covers { ends: coverage.iter().map(|cover| (cover.start(), cover.reach())).collect(), coverage }
     }
 
-    /// Returns whether the run of `origin` over the ordinals
+    /// Returns whether the ispan of `origin` over the ordinals
     /// `[first, reach)` is not `Separated` from some cover.
     ///
-    /// The run's start is `origin·first` and its reach `origin·reach`, and
+    /// The ispan's start is `origin·first` and its reach `origin·reach`, and
     /// the two spans touch or overlap exactly where each starts at or
     /// before the other's reach.
     fn touch(&self, origin: &[Nat], first: &Nat, reach: &Nat) -> bool {
@@ -487,9 +487,9 @@ impl<'c> Covers<'c> {
         self.ends.iter().any(|(start, end)| *start <= end && against(first, end) != Ordering::Greater && against(reach, start) != Ordering::Less)
     }
 
-    /// Returns whether `run` is not `Separated` from some cover.
-    pub(crate) fn touch_run(&self, run: &RunView<'_>) -> bool {
-        self.touch(run.origin(), &run.ord(), &run.reach_ord())
+    /// Returns whether `ispan` is not `Separated` from some cover.
+    pub(crate) fn touch_ispan(&self, ispan: &IspanView<'_>) -> bool {
+        self.touch(ispan.origin(), &ispan.ord(), &ispan.reach_ord())
     }
 
     /// Returns whether the whole span `placed` is not `Separated` from
@@ -511,23 +511,23 @@ impl Provenance {
     }
 
     /// Returns R beside `origins`, the table its places are read by: R
-    /// with every span whole, to write in a rendering by run sequences or
+    /// with every span whole, to write in a rendering by ispan sequences or
     /// to print.
     pub(crate) fn in_whole<'l>(&'l self, origins: &'l Origins) -> InWhole<'l> {
         InWhole { relation: self, origins }
     }
 
-    /// Returns the relation a rendering by run sequences presented, placed
+    /// Returns the relation a rendering by ispan sequences presented, placed
     /// in `origins`, with the table that placing left.
     ///
     /// The decode door of [`InWhole`]'s form. Each document's spans are
-    /// taken in order, and then each named list's runs: a span that is a
-    /// run's extent is placed as that run is
+    /// taken in order, and then each named list's ispans: a span that is an
+    /// ispan's extent is placed as that ispan is
     /// (`Origins::placing`, which adds its origin where the table does not
     /// hold it), so it is held as a fold holds it — a place where it fits —
     /// and any other span is kept whole beside the places. A named list is
-    /// built from its runs, merged as they are placed
-    /// (`RunList::placed_in_order`).
+    /// built from its ispans, merged as they are placed
+    /// (`IspanList::placed_in_order`).
     ///
     /// # Errors
     ///
@@ -542,9 +542,9 @@ impl Provenance {
                 if !span.is_level_uniform() {
                     return Err(NOT_LEVEL_UNIFORM);
                 }
-                match run_of(&span) {
-                    Some(run) => {
-                        let (table, placed) = origins.placing([&run]);
+                match ispan_of(&span) {
+                    Some(ispan) => {
+                        let (table, placed) = origins.placing([&ispan]);
                         origins = table;
                         placed.iter().for_each(|held| recorded.push(held));
                     }
@@ -557,10 +557,10 @@ impl Provenance {
             appended.insert(doc, recorded);
         }
         let mut named = im::OrdMap::new();
-        for (doc, RunsRead(runs)) in shadow.named {
-            let (table, placed) = origins.placing(&runs);
+        for (doc, IspansRead(ispans)) in shadow.named {
+            let (table, placed) = origins.placing(&ispans);
             origins = table;
-            named.insert(doc, RunList::placed_in_order(&origins, placed));
+            named.insert(doc, IspanList::placed_in_order(&origins, placed));
         }
         Ok((origins, Provenance { appended, named }))
     }
@@ -569,7 +569,7 @@ impl Provenance {
     /// `theirs`, record the same: R's equality.
     ///
     /// The same documents, each with the same recorded spans in the same
-    /// order and the same named list ([`RunList::same_runs`]). Blind to the
+    /// order and the same named list ([`IspanList::same_ispans`]). Blind to the
     /// tables' numbering: two places are compared as they stand where the
     /// two tables are one value, and through their origins where not.
     ///
@@ -602,7 +602,7 @@ impl Provenance {
             || (self.appended.len() == other.appended.len() && self.appended.iter().zip(other.appended.iter()).all(|((doc, a), (other_doc, b))| doc == other_doc && spans(a, b)));
         appended
             && (self.named.ptr_eq(&other.named)
-                || (self.named.len() == other.named.len() && self.named.iter().zip(other.named.iter()).all(|((doc, a), (other_doc, b))| doc == other_doc && a.same_runs(mine, b, theirs))))
+                || (self.named.len() == other.named.len() && self.named.iter().zip(other.named.iter()).all(|((doc, a), (other_doc, b))| doc == other_doc && a.same_ispans(mine, b, theirs))))
     }
 
     /// Returns R with the spans of `placed` appended to R↾doc.
@@ -610,14 +610,14 @@ impl Provenance {
     /// It is persistent — the receiver is untouched. Called from the placing
     /// folds, co-located with the arrangement update they pair with, so one
     /// new state carries both halves of J1★. The only mutator, and it only
-    /// ever lengthens a document's sequence: one span a placed run, in the
-    /// order placed, two runs that the list merges recorded apart.
+    /// ever lengthens a document's sequence: one span a placed ispan, in the
+    /// order placed, two ispans that the list merges recorded apart.
     ///
-    /// Takes the runs as the fold placed them for the list
+    /// Takes the ispans as the fold placed them for the list
     /// (`Origins::placing`), the very values its splice is handed: a place
-    /// is recorded as it stands, three words copied, and a run held whole
+    /// is recorded as it stands, three words copied, and an ispan held whole
     /// as its I-extent. So no origin is looked up here and nothing is
-    /// built for a run that fits, and the lift is the one this type admits,
+    /// built for an ispan that fits, and the lift is the one this type admits,
     /// which makes the span-shape invariant above true at the mutator
     /// instead of owed by each caller.
     #[must_use = "append returns the extended relation; R is persistent and the receiver is untouched"]
@@ -629,14 +629,14 @@ impl Provenance {
 
     /// Returns R with `list` named as what `doc` contained at its mint.
     ///
-    /// It is the snapshot's record: the run-list `doc` was born sharing, as
+    /// It is the snapshot's record: the ispan-list `doc` was born sharing, as
     /// it stood — handed over as one more handle on the tree its source
     /// holds, so nothing is read and no span is built — in place of a span
-    /// a run. Persistent, as [`append`](Provenance::append) is. A document
+    /// an ispan. Persistent, as [`append`](Provenance::append) is. A document
     /// is minted once, so its list is named once; naming one again replaces
     /// the list, which no fold arm does.
     #[must_use = "named returns the extended relation; R is persistent and the receiver is untouched"]
-    pub(crate) fn named(&self, doc: &Address, list: RunList) -> Provenance {
+    pub(crate) fn named(&self, doc: &Address, list: IspanList) -> Provenance {
         Provenance { appended: self.appended.clone(), named: self.named.update(doc.clone(), list) }
     }
 
@@ -645,7 +645,7 @@ impl Provenance {
     ///
     /// That is every content span it was born holding or placed since,
     /// whether or not the arrangement still holds it, in that order — the
-    /// named list's runs in V-order, then the appended spans in placement
+    /// named list's ispans in V-order, then the appended spans in placement
     /// order — and the `deletions` operand (Conflicts #8). Raw and possibly
     /// mixed-length; it never crosses a module seam. Nothing of a member a
     /// shot minted is here for its mint: the reads on
@@ -653,7 +653,7 @@ impl Provenance {
     /// here, from its place and its origin read by `origins`, or cloned
     /// where it is held whole.
     pub(crate) fn ever_contained(&self, doc: &Address, origins: &Origins) -> SpanSet {
-        let named = self.named.get(doc).into_iter().flat_map(|list| list.iter(origins)).map(|run| run.iextent());
+        let named = self.named.get(doc).into_iter().flat_map(|list| list.iter(origins)).map(|ispan| ispan.iextent());
         let appended = self.appended.get(doc).into_iter().flat_map(Recorded::each).filter_map(|span| span.span(origins));
         named.chain(appended).collect()
     }
@@ -661,11 +661,11 @@ impl Provenance {
     /// Returns how many spans [`ever_contained`](Provenance::ever_contained)
     /// yields for `doc`.
     ///
-    /// That is one per run of the list a snapshot named for it and one per
-    /// run it has placed since, whether or not the arrangement still holds
+    /// That is one per ispan of the list a snapshot named for it and one per
+    /// ispan it has placed since, whether or not the arrangement still holds
     /// it. Two map lookups, reading no span; absent ⇒ 0.
     pub(crate) fn recorded_span_count(&self, doc: &Address) -> usize {
-        self.named.get(doc).map_or(0, RunList::run_count) + self.appended.get(doc).map_or(0, |recorded| recorded.spans.len())
+        self.named.get(doc).map_or(0, IspanList::ispan_count) + self.appended.get(doc).map_or(0, |recorded| recorded.spans.len())
     }
 
     /// Returns whether `doc` has any entry in R at all.
@@ -683,7 +683,7 @@ impl Provenance {
     ///
     /// For the tests that hold a named list to the tree it shares.
     #[cfg(test)]
-    pub(crate) fn named_list(&self, doc: &Address) -> Option<&RunList> {
+    pub(crate) fn named_list(&self, doc: &Address) -> Option<&IspanList> {
         self.named.get(doc)
     }
 
@@ -691,7 +691,7 @@ impl Provenance {
     ///
     /// For the tests that count the nodes a slice's lists hold between them.
     #[cfg(test)]
-    pub(crate) fn named_lists(&self) -> impl Iterator<Item = &RunList> + '_ {
+    pub(crate) fn named_lists(&self) -> impl Iterator<Item = &IspanList> + '_ {
         self.named.values()
     }
 
@@ -706,14 +706,14 @@ impl Provenance {
     /// Returns how many of `doc`'s appended spans are held whole, beside
     /// its places.
     ///
-    /// For the tests that pin where a run past a machine word is recorded.
+    /// For the tests that pin where an ispan past a machine word is recorded.
     #[cfg(test)]
     pub(crate) fn whole_span_count(&self, doc: &Address) -> usize {
         self.appended.get(doc).map_or(0, |recorded| recorded.whole.len())
     }
 
     /// Returns what the relation records, whole and owned: each document's
-    /// appended spans in placement order, and each named list's runs.
+    /// appended spans in placement order, and each named list's ispans.
     ///
     /// For the tests that compare what two states record, whichever tables
     /// number their origins.
@@ -721,14 +721,14 @@ impl Provenance {
     pub(crate) fn listed(&self, origins: &Origins) -> Listed {
         Listed {
             appended: self.appended.iter().map(|(doc, recorded)| (doc.clone(), recorded.each().filter_map(|span| span.span(origins)).collect())).collect(),
-            named: self.named.iter().map(|(doc, list)| (doc.clone(), list.iter(origins).map(|run| run.to_run()).collect())).collect(),
+            named: self.named.iter().map(|(doc, list)| (doc.clone(), list.iter(origins).map(|ispan| ispan.to_ispan()).collect())).collect(),
         }
     }
 
     /// Returns the documents with a recorded span not `Separated` from
     /// `coverage`, in tumbler order, each once.
     ///
-    /// A document's recorded spans are the runs of its named list and the
+    /// A document's recorded spans are the ispans of its named list and the
     /// spans appended for it. A span counts where it is not `Separated`
     /// from some span of `coverage` ([`Covers`]),
     /// under M1's total, length-gate-free `classify_spans` — so a mixed-length
@@ -754,7 +754,7 @@ impl Provenance {
         let by_name = self
             .named
             .iter()
-            .filter(|(_, list)| list.iter(origins).any(|run| covers.touch_run(&run)))
+            .filter(|(_, list)| list.iter(origins).any(|ispan| covers.touch_ispan(&ispan)))
             .map(|(doc, _)| doc.clone());
         let touched = |span: Either<'_>| match span {
             Either::Place(place) => covers.touch(origins.origin(place.origin()), &Nat::from(place.ord()), &Nat::from(place.reach())),
@@ -777,15 +777,15 @@ impl Provenance {
 pub(crate) struct Listed {
     /// Each document's appended spans, in placement order.
     pub(crate) appended: Vec<(Address, Vec<Span>)>,
-    /// Each document's named list, as its runs in V-order.
-    pub(crate) named: Vec<(Address, Vec<Run>)>,
+    /// Each document's named list, as its ispans in V-order.
+    pub(crate) named: Vec<(Address, Vec<Ispan>)>,
 }
 
 /// Returns whether `placed` is not `Separated` from some span of `coverage`.
 ///
 /// The test the R⁻¹ candidates are found by, asked of a whole span: M1's
 /// `classify_spans`, total for any pair, so overlap and adjacency both
-/// count. [`Covers`] asks the same of a run without its span.
+/// count. [`Covers`] asks the same of an ispan without its span.
 pub(crate) fn touches(placed: &Span, coverage: &SpanSet) -> bool {
     coverage.iter().any(|cover| classify_spans(placed, cover) != SpanRel::Separated)
 }
@@ -793,16 +793,16 @@ pub(crate) fn touches(placed: &Span, coverage: &SpanSet) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testutil::{ca, doc1, doc2, run, t, vdoc};
+    use crate::testutil::{ca, doc1, doc2, ispan, t, vdoc};
 
-    /// `runs` placed in `origins` and their spans appended for `doc`: the
+    /// `ispans` placed in `origins` and their spans appended for `doc`: the
     /// two halves of a placing fold that touch R.
-    fn appended(p: &Provenance, origins: &Origins, doc: &Address, runs: &[Run]) -> (Provenance, Origins) {
-        let (origins, placed) = origins.placing(runs);
+    fn appended(p: &Provenance, origins: &Origins, doc: &Address, ispans: &[Ispan]) -> (Provenance, Origins) {
+        let (origins, placed) = origins.placing(ispans);
         (p.append(doc, &placed), origins)
     }
 
-    /// R read from `bytes`, a rendering by run sequences, and placed in a
+    /// R read from `bytes`, a rendering by ispan sequences, and placed in a
     /// table of its own.
     fn read(bytes: &[u8]) -> Result<(Origins, Provenance), String> {
         let shadow: ProvenanceShadow = bincode::deserialize(bytes).map_err(|refused| refused.to_string())?;
@@ -814,16 +814,16 @@ mod tests {
         // §9/P2: a second append for the same document extends the sequence —
         // there is no path that shortens it, which is what SHOWDELETIONS and
         // the historical candidate read both rest on.
-        let (first, second, other) = (run(&ca(1), 2), run(&ca(5), 1), run(&ca(1), 1));
+        let (first, second, other) = (ispan(&ca(1), 2), ispan(&ca(5), 1), ispan(&ca(1), 1));
         let p = Provenance::default();
         assert!(!p.is_recorded(&doc1()));
         let (p, origins) = appended(&p, &Origins::default(), &doc1(), std::slice::from_ref(&first));
         let (p, origins) = appended(&p, &origins, &doc1(), std::slice::from_ref(&second));
         assert!(p.is_recorded(&doc1()));
         assert_eq!(p.ever_contained(&doc1(), &origins).len(), 2);
-        // The recorded spans are the runs' own I-extents — the shape the reads
+        // The recorded spans are the ispans' own I-extents — the shape the reads
         // rest on, established by the mutator rather than by these callers —
-        // each held as the place its run was, and none whole.
+        // each held as the place its ispan was, and none whole.
         let recorded: Vec<_> = p.ever_contained(&doc1(), &origins).iter().cloned().collect();
         assert_eq!(recorded, vec![first.iextent(), second.iextent()]);
         assert_eq!((p.appended_span_count(&doc1()), p.whole_span_count(&doc1())), (2, 0));
@@ -843,15 +843,15 @@ mod tests {
         // per-class `difference_sets` infallible — M1's set ops gate on
         // level-uniformity as well as on length — so the decode path holds it
         // as the mutator does. A span that is not level-uniform, which no
-        // `Run::iextent` is, is a decode failure M2 reports as corruption, not
+        // `Ispan::iextent` is, is a decode failure M2 reports as corruption, not
         // a value that panics a public read on the next SHOWDELETIONS.
         //
-        // The bytes are a rendering by run sequences: every span whole and
-        // each named list its runs, which is the form the door reads back.
+        // The bytes are a rendering by ispan sequences: every span whole and
+        // each named list its ispans, which is the form the door reads back.
         #[derive(Serialize)]
         struct Wire {
             appended: im::OrdMap<Address, im::Vector<Span>>,
-            named: im::OrdMap<Address, Vec<Run>>,
+            named: im::OrdMap<Address, Vec<Ispan>>,
         }
         let wire = |spans: Vec<Span>| {
             bincode::serialize(&Wire {
@@ -864,21 +864,21 @@ mod tests {
         // shape `iextent` cannot make and `difference_sets` faults on.
         let skew = Span::new(ca(1).tumbler().clone(), t(&[1])).expect("T12");
         assert!(!skew.is_level_uniform());
-        assert!(read(&wire(vec![skew])).is_err(), "a span no run I-extent could produce is not provenance");
+        assert!(read(&wire(vec![skew])).is_err(), "a span no ispan I-extent could produce is not provenance");
         // A well-formed relation writes exactly those bytes, and reads back
         // as itself: its span a place again, in a table of the reader's own.
-        let placed = run(&ca(1), 2);
+        let placed = ispan(&ca(1), 2);
         let (good, origins) = appended(&Provenance::default(), &Origins::default(), &doc1(), std::slice::from_ref(&placed));
         let bytes = bincode::serialize(&good.in_whole(&origins)).expect("the relation encodes");
         assert_eq!(bytes, wire(vec![placed.iextent()]));
-        let (read_by, back) = read(&bytes).expect("a run I-extent decodes");
+        let (read_by, back) = read(&bytes).expect("an ispan I-extent decodes");
         assert!(back.same(&read_by, &good, &origins));
         assert_eq!((back.appended_span_count(&doc1()), back.whole_span_count(&doc1())), (1, 0), "held as its place");
-        // A named list rides behind the appended spans as its runs, and is
-        // placed and merged as it is read: two I-adjacent runs a rendering
+        // A named list rides behind the appended spans as its ispans, and is
+        // placed and merged as it is read: two I-adjacent ispans a rendering
         // presents apart come back as one.
-        let (named_by, held) = origins.placing(&[run(&ca(1), 2), run(&ca(5), 1)]);
-        let named = good.named(&doc2(), RunList::placed_in_order(&named_by, held));
+        let (named_by, held) = origins.placing(&[ispan(&ca(1), 2), ispan(&ca(5), 1)]);
+        let named = good.named(&doc2(), IspanList::placed_in_order(&named_by, held));
         let bytes = bincode::serialize(&named.in_whole(&named_by)).expect("the relation encodes");
         let (read_by, back) = read(&bytes).expect("it decodes");
         assert!(back.same(&read_by, &named, &named_by));
@@ -886,7 +886,7 @@ mod tests {
         assert_eq!(named.recorded_span_count(&doc1()), 1);
         let apart = bincode::serialize(&Wire {
             appended: im::OrdMap::new(),
-            named: im::OrdMap::unit(doc2(), vec![run(&ca(1), 2), run(&ca(3), 1)]),
+            named: im::OrdMap::unit(doc2(), vec![ispan(&ca(1), 2), ispan(&ca(3), 1)]),
         })
         .expect("the form encodes");
         let (_, merged) = read(&apart).expect("it decodes");

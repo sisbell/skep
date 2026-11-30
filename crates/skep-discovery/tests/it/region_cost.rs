@@ -45,7 +45,7 @@ use common::*;
 use skep_address::Address;
 use skep_discovery::{
     count_v_by_home_on, count_v_on, find_links_v_history_on, findlinks_ftt_on, findlinks_v_on,
-    image_on, FourSet, Run, SlotSpec,
+    image_on, FourSet, Ispan, SlotSpec,
 };
 use skep_kernel::{Kernel, Snapshot};
 use skep_links::{enc, Endset, HasLinks, LinkWriter, View, FROM};
@@ -154,7 +154,7 @@ fn timed<T: PartialEq + std::fmt::Debug>(
     warmup: usize,
     arms: &[(&str, &dyn Fn() -> T)],
 ) -> Vec<Vec<Duration>> {
-    let first: Vec<T> = arms.iter().map(|(_, run)| run()).collect();
+    let first: Vec<T> = arms.iter().map(|(_, ispan)| ispan()).collect();
     let mut samples: Vec<Vec<Duration>> = vec![Vec::with_capacity(rounds); arms.len()];
     for round in 0..warmup + rounds {
         for k in 0..arms.len() {
@@ -178,7 +178,7 @@ fn timed<T: PartialEq + std::fmt::Debug>(
 /// read's `from` slot carries.
 fn passage_spans(snap: &Snapshot<World>, d: &Address, region: &[skep_address::Span]) -> Endset {
     let image = image_on(snap, d, region).expect("the passage images");
-    Endset::from_spans(image.iter().map(Run::iextent))
+    Endset::from_spans(image.iter().map(Ispan::iextent))
 }
 
 /// The set under the per-set measurement: ten thousand links in one home.
@@ -559,7 +559,7 @@ fn the_region_read_over_a_crowded_public_passage_reports_its_cost() {
         },
     ];
 
-    let run = |arm: &Arm, read: usize| -> (usize, Vec<Address>) {
+    let ispan = |arm: &Arm, read: usize| -> (usize, Vec<Address>) {
         match read {
             0 => {
                 let found = findlinks_v_on(&arm.snap, &doc(1), &region, &*arm.readable)
@@ -577,7 +577,7 @@ fn the_region_read_over_a_crowded_public_passage_reports_its_cost() {
     // The answers each arm must keep, round to round.
     let first: Vec<Vec<(usize, Vec<Address>)>> = arms
         .iter()
-        .map(|arm| (0..READS.len()).map(|read| run(arm, read)).collect())
+        .map(|arm| (0..READS.len()).map(|read| ispan(arm, read)).collect())
         .collect();
     for (arm, answers) in arms.iter().zip(&first) {
         for (count, found) in answers {
@@ -598,7 +598,7 @@ fn the_region_read_over_a_crowded_public_passage_reports_its_cost() {
             let i = (round + k) % arms.len();
             for read in 0..READS.len() {
                 let start = Instant::now();
-                let answer = run(&arms[i], read);
+                let answer = ispan(&arms[i], read);
                 let took = start.elapsed();
                 assert_eq!(answer, first[i][read], "{}: round {round}", arms[i].name);
                 if round >= warmup {
@@ -612,7 +612,7 @@ fn the_region_read_over_a_crowded_public_passage_reports_its_cost() {
         .iter()
         .map(|arm| {
             (0..READS.len())
-                .map(|read| settled_heap_bytes(|| run(arm, read)).1)
+                .map(|read| settled_heap_bytes(|| ispan(arm, read)).1)
                 .collect()
         })
         .collect();

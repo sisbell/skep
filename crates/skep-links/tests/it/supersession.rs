@@ -42,7 +42,7 @@ fn assert_sup_claims_dedup_across_homes_and_a_retracted_claim_leaves_the_walk() 
         // The stored claim is the one the published builder makes — the one
         // the daemon's entry-frame composer signs over.
         assert_eq!(
-            *links.readlink(&c1).expect("resident"),
+            links.readlink(&c1).expect("resident"),
             supersession_claim(&x, &y)
         );
         assert_eq!(links.succs(&sup, &x), vec![y.clone()]);
@@ -187,12 +187,12 @@ fn editlink_commits_successor_and_claim_together_and_guards_the_successor_type()
     {
         let snap = k.snapshot();
         let links = snap.world().links();
-        assert_eq!(links.readlink(&s1), Some(&successor_value)); // supplied value verbatim
+        assert_eq!(links.readlink(&s1).map(|link| link.to_link()), Some(successor_value.clone())); // supplied value verbatim
         let claim = links.readlink(&c1).expect("claim resident");
         assert_eq!(claim.from_slot(), &enc([&orig])); // F = old
         assert_eq!(claim.to_slot(), &enc([&s1])); // G = new (fresh successor)
         assert_eq!(claim.type_slot(), &sup);
-        assert_eq!(*claim, supersession_claim(&orig, &s1)); // the one claim builder's value
+        assert_eq!(claim, supersession_claim(&orig, &s1)); // the one claim builder's value
         assert_eq!(links.chain(&sup, &orig), vec![orig.clone(), s1.clone()]);
         // Successor born UNSEATED.
         assert_eq!(snap.world().m5().link_count(&doc1()), n(0));
@@ -291,7 +291,7 @@ fn editlink_deposits_the_successor_in_d_s_and_the_claim_in_d_a() {
     assert_eq!(edit.claim, la2(1), "the claim lands on d_a's");
     let snap = k.snapshot();
     let links = snap.world().links();
-    assert_eq!(links.readlink(&edit.successor), Some(&successor_value));
+    assert_eq!(links.readlink(&edit.successor).map(|link| link.to_link()), Some(successor_value.clone()));
     let claim = links.readlink(&edit.claim).expect("claim resident");
     assert_eq!(claim.from_slot(), &enc([&orig]));
     assert_eq!(claim.to_slot(), &enc([&edit.successor]));

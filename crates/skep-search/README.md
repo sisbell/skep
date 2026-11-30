@@ -25,7 +25,7 @@ parts, each under the design rule it realizes:
   and delivered in parts where it holds more than `MAX_DELIVERY_ITEMS`
   positions; the typed delivery `Item`s the crate takes — `Text`, one
   `content` item's bytes or a `hex` run's, and `Gap`, every item that is
-  not text (an atom, a withheld run with its origin, a kind the shell does
+  not text (an atom, a withheld ispan with its origin, a kind the shell does
   not know), each at its start ordinal and width; the parts JOINED in order
   into one unit, adjacent text items becoming one, so a character split at
   a part's edge is rejoined and never a `hex` run; the item table, and the

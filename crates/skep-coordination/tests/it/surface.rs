@@ -216,7 +216,7 @@ fn a_value_is_buildable_and_self_describing_through_this_crate_s_own_paths() {
 
     let addr: Address = ca(1);
     let set = Value::AddrSet(OrdSet::unit(addr.clone()));
-    let tuple = Tuple { addr: la(1), from: ReEndset::empty(), to: ReEndset::empty() };
+    let tuple = Tuple { addr: la(1), from: ReEndset::empty().into(), to: ReEndset::empty().into() };
     let shapes = [
         (Value::Bool(true), Sort::Bool),
         (Value::Addr(addr.clone()), Sort::Addr),

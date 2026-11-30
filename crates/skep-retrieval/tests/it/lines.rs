@@ -5,7 +5,7 @@
 //! refusals and their order; and the one walk a request costs.
 
 use skep_address::{Address, Nat};
-use skep_arrangement::{AsOf, Deposit, HasM5, Run, Shot, ShotRun, VPos, VSpec, Vstream};
+use skep_arrangement::{AsOf, Deposit, HasM5, Ispan, Shot, ShotIspan, VPos, VSpec, Vstream};
 use skep_kernel::Kernel;
 use skep_namespace::PrincipalId;
 use skep_retrieval::{DeliveryItem, Flagged, LineNumbers, LinesError, Query};
@@ -29,9 +29,9 @@ fn flagged<T>(number: T, masked: bool) -> Flagged<T> {
 struct Counted {
     /// Whether each content position's value is a line break, in V-order.
     ///
-    /// A position of a withheld run is none.
+    /// A position of a withheld ispan is none.
     breaks: Vec<bool>,
-    /// The first position of the first withheld run, counted from one.
+    /// The first position of the first withheld ispan, counted from one.
     hidden_from: Option<usize>,
 }
 
@@ -40,7 +40,7 @@ impl Counted {
     ///
     /// A line break is each `0x0A` byte of a `Bytes` item and each `Content`
     /// item that is exactly that one byte, and nothing of an atom or of a
-    /// withheld run.
+    /// withheld ispan.
     fn of(q: &Query<'_, World>, doc: &Address, readable: &dyn Fn(&Address) -> bool) -> Counted {
         let whole = spec(doc.clone(), vspan(1, 1, 1 << 20));
         let delivery = ok_of(q.retrieve_v_masked(&[whole], readable));
@@ -63,7 +63,7 @@ impl Counted {
         }
     }
 
-    /// Whether a withheld run lies at or before `position`.
+    /// Whether a withheld ispan lies at or before `position`.
     fn masked_at(&self, position: usize) -> bool {
         self.hidden_from.is_some_and(|from| from <= position)
     }
@@ -338,8 +338,8 @@ fn every_number_matches_a_count_over_the_delivered_text_under_random_edits() {
     // and transclusions — a document onto itself among them — over two
     // drafts, and after every edit each document's every position, every
     // line and its count held to a count over its delivered text. The line
-    // read asks M4 two counts a run and never a value, so this is the check
-    // that those counts, summed over an arrangement's runs, are the text's.
+    // read asks M4 two counts an ispan and never a value, so this is the check
+    // that those counts, summed over an arrangement's ispans, are the text's.
     for seed in 0..6u64 {
         let k = mem_kernel();
         let vs = Vstream::new(&k);
@@ -419,12 +419,12 @@ fn every_number_matches_a_count_over_the_delivered_text_under_random_edits() {
     }
 }
 
-/// Builds doc2 as a window onto doc1 between two runs of its own.
+/// Builds doc2 as a window onto doc1 between two ispans of its own.
 ///
 /// doc1 = `p\nq\n`; doc2 = `a\n`, then doc1's four positions transcluded,
-/// then `b\nc`: three runs of origins doc2, doc1, doc2, nine positions. A
+/// then `b\nc`: three ispans of origins doc2, doc1, doc2, nine positions. A
 /// reader of everything counts four line breaks; one who may not read doc1
-/// is served `a\n`, a withheld run of four, `b\nc`, and counts two.
+/// is served `a\n`, a withheld ispan of four, `b\nc`, and counts two.
 fn a_window_onto_doc1(k: &Kernel<World>) {
     insert_at(k, &doc1(), 1, bytes(b"p\nq\n"));
     insert_at(k, &doc2(), 1, bytes(b"a\n"));
@@ -433,11 +433,11 @@ fn a_window_onto_doc1(k: &Kernel<World>) {
 }
 
 #[test]
-fn a_withheld_run_counts_no_line_break_and_flags_every_number_at_or_past_it() {
-    // PUB-6.41, as RETRIEVEV applies it: a run whose origin the reader may
+fn a_withheld_ispan_counts_no_line_break_and_flags_every_number_at_or_past_it() {
+    // PUB-6.41, as RETRIEVEV applies it: an ispan whose origin the reader may
     // not read is withheld, and here it counts zero line breaks, so the
     // numbers are the ones the reader counts in its own delivery. Each
-    // number carries the flag where a withheld run lies at or before what
+    // number carries the flag where a withheld ispan lies at or before what
     // it numbers; the count carries it where one lies anywhere.
     let k = mem_kernel();
     a_window_onto_doc1(&k);
@@ -450,21 +450,21 @@ fn a_withheld_run_counts_no_line_break_and_flags_every_number_at_or_past_it() {
         Ok(LineNumbers {
             positions: vec![
                 flagged(n(1), false), // `a`
-                flagged(n(1), false), // the line break before the withheld run
-                // The withheld run's first position: flagged, since the run
-                // lies at it, and on the line the run starts on.
+                flagged(n(1), false), // the line break before the withheld ispan
+                // The withheld ispan's first position: flagged, since the ispan
+                // lies at it, and on the line the ispan starts on.
                 flagged(n(2), true),
                 flagged(n(2), true),
                 flagged(n(2), true),
                 flagged(n(2), true),
-                flagged(n(2), true), // `b`: the run's two line breaks count nothing
+                flagged(n(2), true), // `b`: the ispan's two line breaks count nothing
                 flagged(n(2), true),
                 flagged(n(3), true), // `c`
                 flagged(n(3), true), // one past the end
             ],
             lines: vec![
                 Some(flagged(vp(1, 1), false)),
-                // Line 2 opens on the withheld run's first position.
+                // Line 2 opens on the withheld ispan's first position.
                 Some(flagged(vp(1, 3), true)),
                 Some(flagged(vp(1, 9), true)),
                 None,
@@ -473,12 +473,12 @@ fn a_withheld_run_counts_no_line_break_and_flags_every_number_at_or_past_it() {
         })
     );
     assert_numbered_as_counted(&q, &doc2(), &not_doc1);
-    // A reader who may read the run counts its line breaks, and no number
+    // A reader who may read the ispan counts its line breaks, and no number
     // is flagged.
     let whole = assert_numbered_as_counted(&q, &doc2(), &|_| true);
     assert_eq!((whole.count(), whole.hidden_from), (5, None));
-    // The consult is on each run's origin, never on the document named:
-    // masking doc2 withholds its own two runs and counts doc1's.
+    // The consult is on each ispan's origin, never on the document named:
+    // masking doc2 withholds its own two ispans and counts doc1's.
     let own_hidden = assert_numbered_as_counted(&q, &doc2(), &|d| *d != doc2());
     assert_eq!((own_hidden.count(), own_hidden.hidden_from), (3, Some(1)));
     assert_eq!(
@@ -488,14 +488,14 @@ fn a_withheld_run_counts_no_line_break_and_flags_every_number_at_or_past_it() {
             lines: vec![Some(flagged(vp(1, 1), true))],
             count: flagged(n(3), true),
         }),
-        "a withheld first run flags line 1 and position 1"
+        "a withheld first ispan flags line 1 and position 1"
     );
 }
 
 #[test]
-fn a_run_of_an_unregistered_origin_is_withheld_with_the_predicate_unasked() {
+fn an_ispan_of_an_unregistered_origin_is_withheld_with_the_predicate_unasked() {
     // PUB-6.37, RES-162: the predicate is contracted to registered documents,
-    // so a run whose origin no registration names is withheld before it is
+    // so an ispan whose origin no registration names is withheld before it is
     // asked — and counts no line break, under every reader. pdoc's head is
     // `a\n`, two line breaks under a member never registered, then `c`.
     let k = mem_kernel();
@@ -511,19 +511,19 @@ fn a_run_of_an_unregistered_origin_is_withheld_with_the_predicate_unasked() {
     .expect("deposit commits");
     skep_content::write_stretch(&k, &unheld_ca(1), std::sync::Arc::from(&b"\n\n"[..]))
         .expect("M4's test-only stretch write commits");
-    let shot_run = |start: Address, width: u32| ShotRun {
+    let shot_ispan = |start: Address, width: u32| ShotIspan {
         origin: pdoc(),
-        run: Run::new(start, n(width)).expect("a content run"),
+        ispan: Ispan::new(start, n(width)).expect("a content ispan"),
     };
     let shot = Shot {
         base: None,
         draft: None,
         also: vec![],
         keep_base: false,
-        runs: vec![
-            shot_run(pca(1), 2),
-            shot_run(unheld_ca(1), 2),
-            shot_run(pca(3), 1),
+        ispans: vec![
+            shot_ispan(pca(1), 2),
+            shot_ispan(unheld_ca(1), 2),
+            shot_ispan(pca(3), 1),
         ],
         stretches: Vec::new(),
     };
@@ -548,7 +548,7 @@ fn a_run_of_an_unregistered_origin_is_withheld_with_the_predicate_unasked() {
             lines: vec![Some(flagged(vp(1, 3), true))],
             count: flagged(n(2), true),
         }),
-        "the door that reads for no principal withholds the same run"
+        "the door that reads for no principal withholds the same ispan"
     );
 }
 
@@ -667,13 +667,13 @@ fn a_published_address_numbers_its_trunk_heads_lines() {
 }
 
 #[test]
-fn a_request_at_both_list_caps_over_4096_runs_is_one_walk_and_is_answered() {
+fn a_request_at_both_list_caps_over_4096_ispans_is_one_walk_and_is_answered() {
     // Crate doc, *What M6 refuses for size*: the line read walks its
-    // document's runs once, whatever its lists hold, so its price is the
-    // surface's run count. doc2 is 4096 one-position runs — `c`, a line
+    // document's ispans once, whatever its lists hold, so its price is the
+    // surface's ispan count. doc2 is 4096 one-position ispans — `c`, a line
     // break, `a`, over and over, by reference to doc1 — and the request
     // lists 4096 positions and 4096 lines, the transport's cap on each. A
-    // walk apiece would pull 8193 × 4096 runs, past the walk budget
+    // walk apiece would pull 8193 × 4096 ispans, past the walk budget
     // of 2^24; one walk prices it at 4096, and every number matches the
     // delivery's count.
     let k = mem_kernel();
@@ -690,9 +690,9 @@ fn a_request_at_both_list_caps_over_4096_runs_is_one_walk_and_is_answered() {
     let s = k.snapshot();
     let q = Query::new(&s);
     assert_eq!(
-        s.world().m5().content_run_count(&doc2()),
+        s.world().m5().content_ispan_count(&doc2()),
         4096,
-        "the premise: no two of doc2's runs coalesce"
+        "the premise: no two of doc2's ispans coalesce"
     );
     let counted = Counted::of(&q, &doc2(), &|_| true);
     let positions: Vec<usize> = (1..=4096).collect();

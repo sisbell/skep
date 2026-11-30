@@ -267,8 +267,8 @@ fn a3_every_tool_is_listed_and_a_publish_lands_a_version() {
     let typed = mcp.position();
     mcp.acked("insert", json!({"as_of": typed, "doc": draft, "at": {"subspace": "1", "ordinal": "1"}, "values": ["abc"]}));
     let image = mcp.call_json("image", json!({"d": draft, "region": [{"start": "1.1", "width": "0.3"}]}));
-    assert_eq!(image["resp"], "runs", "{image}");
-    let run = &image["runs"][0];
+    assert_eq!(image["resp"], "ispans", "{image}");
+    let run = &image["ispans"][0];
     assert_eq!(mcp.call_json("publication_standing", json!({"draft": draft, "doc": edition})), json!({"base": edition, "standing": "first", "left_behind": []}), "the standing read alone: the base the board records, no panel composed");
     let panel = mcp.call_json("publication_open", json!({"draft": draft, "doc": edition}));
     assert_eq!((&panel["rows"], &panel["windows"], &panel["price"]["over"]), (&json!([]), &json!([]), &json!([])), "no link, no window, under every cap: {panel}");

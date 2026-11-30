@@ -18,12 +18,12 @@ use crate::address::parse_address;
 use crate::board::answers::{ArrangedAt, Metadata};
 use crate::halt::Halt;
 use crate::merge::compose::{
-    compose_asking, Composed, Item, LinePair, LineRead, Options, Run, SideIx,
+    compose_asking, Composed, Item, LinePair, LineRead, Options, Ispan, SideIx,
 };
 
 use super::addresses::{
     account_of, address_parent, comps, content_prefix, in_chain, is_trunk_member, last_component,
-    runs_of, trunk_of,
+    ispans_of, trunk_of,
 };
 use super::inputs::{Family, Side};
 use super::reader::{Imaged, Reader};
@@ -32,7 +32,7 @@ use super::{MAX_DELIVERY_ITEMS, MAX_SIDES};
 
 // ── the value mapping (the fragment model) ────────────────────────────────
 
-/// One stretch of a run's positions, where an image holds it.
+/// One stretch of an ispan's positions, where an image holds it.
 struct Stretch<'m> {
     /// The image's index among the sides' images.
     image: usize,
@@ -46,11 +46,11 @@ struct Stretch<'m> {
     width: u64,
 }
 
-/// Returns where the positions of `run` stand among the sides' images.
+/// Returns where the positions of `ispan` stand among the sides' images.
 ///
-/// Each stretch is a run of positions one image holds, with the V-ordinal it
+/// Each stretch is an ispan of positions one image holds, with the V-ordinal it
 /// begins at there and the I-address the image served it at — the image at
-/// `prefer` asked first, then the others in order — so a sub-run of a run a
+/// `prefer` asked first, then the others in order — so a sub-ispan of an ispan a
 /// side holds is read at that side's own V-ordinals (`ordinal_of`'s
 /// mapping), and a shared identity at whichever side holds it.
 ///
@@ -58,17 +58,17 @@ struct Stretch<'m> {
 ///
 /// A position no image holds is the library's own fault: the core places
 /// only positions some side gave it.
-fn locate<'m>(maps: &'m [Imaged], prefer: Option<usize>, run: &Run) -> Result<Vec<Stretch<'m>>, Halt> {
-    let prefix = content_prefix(&run.origin);
+fn locate<'m>(maps: &'m [Imaged], prefer: Option<usize>, ispan: &Ispan) -> Result<Vec<Stretch<'m>>, Halt> {
+    let prefix = content_prefix(&ispan.origin);
     let order: Vec<usize> =
         prefer.into_iter().chain((0..maps.len()).filter(|i| Some(*i) != prefer)).collect();
     let mut out = Vec::new();
-    let mut pos = run.i_start;
-    let end = run.reach();
+    let mut pos = ispan.i_start;
+    let end = ispan.reach();
     while pos < end {
         let found = order.iter().find_map(|&i| {
             maps[i]
-                .runs
+                .ispans
                 .iter()
                 .find(|r| r.prefix == prefix && r.first <= pos && pos - r.first < r.width)
                 .map(|r| (i, r))
@@ -93,9 +93,9 @@ fn locate<'m>(maps: &'m [Imaged], prefer: Option<usize>, run: &Run) -> Result<Ve
     Ok(out)
 }
 
-/// Reads the values of `run`'s positions through the sides that hold them.
+/// Reads the values of `ispan`'s positions through the sides that hold them.
 ///
-/// It is [`values_of`] of the one run.
+/// It is [`values_of`] of the one ispan.
 ///
 /// # Errors
 ///
@@ -105,14 +105,14 @@ pub(in crate::merge) fn values_for(
     doc: &Address,
     maps: &[Imaged],
     prefer: Option<usize>,
-    run: &Run,
+    ispan: &Ispan,
 ) -> Result<Vec<Item>, Refusal> {
-    Ok(values_of(reader, doc, maps, &[(prefer, run)])?.pop().unwrap_or_default())
+    Ok(values_of(reader, doc, maps, &[(prefer, ispan)])?.pop().unwrap_or_default())
 }
 
-/// Reads the values of several runs at the head, one list a run.
+/// Reads the values of several ispans at the head, one list an ispan.
 ///
-/// Each `(prefer, run)` is found among the images by [`locate`], the image at
+/// Each `(prefer, ispan)` is found among the images by [`locate`], the image at
 /// `prefer` asked first, and every stretch is read by the image that holds
 /// it, each holder's stretches in as few reads as the budgets allow: a
 /// member of `doc`'s chain — the head, a member side — by its V-ordinals
@@ -130,11 +130,11 @@ pub(in crate::merge) fn values_of(
     reader: &Reader<'_>,
     doc: &Address,
     maps: &[Imaged],
-    runs: &[(Option<usize>, &Run)],
+    ispans: &[(Option<usize>, &Ispan)],
 ) -> Result<Vec<Vec<Item>>, Refusal> {
     let located: Vec<Vec<Stretch<'_>>> =
-        runs.iter().map(|(prefer, run)| locate(maps, *prefer, run)).collect::<Result<_, _>>()?;
-    // Each holder's stretches, as (the run's place, the stretch's place).
+        ispans.iter().map(|(prefer, ispan)| locate(maps, *prefer, ispan)).collect::<Result<_, _>>()?;
+    // Each holder's stretches, as (the ispan's place, the stretch's place).
     let mut holders: BTreeMap<usize, Vec<(usize, usize)>> = BTreeMap::new();
     for (k, stretches) in located.iter().enumerate() {
         for (j, s) in stretches.iter().enumerate() {
@@ -311,7 +311,7 @@ pub(in crate::merge) struct Readings {
     pub(in crate::merge) owner: String,
     /// The core's result.
     pub(in crate::merge) composed: Composed,
-    /// Each run of M's family.
+    /// Each ispan of M's family.
     pub(in crate::merge) families: Vec<Family>,
     /// Each side's `arranged_at` at P, in side order.
     ///
@@ -412,13 +412,13 @@ pub(in crate::merge) struct Readings {
 /// - a base that is the document itself where the trunk's metadata carried
 ///   no `own_count`, [`Refusal::BareSource`] naming the first side whose
 ///   line ends there — every refusal so far decided before any `image`;
-/// - then each image and value read's own refusals — a run a readable side
+/// - then each image and value read's own refusals — an ispan a readable side
 ///   windows from a document the reader may not read, the first the walk
 ///   reads: [`Refusal::Unreadable`] naming that document where the value
 ///   rule reads its values, and [`Refusal::LineTextWithheld`] naming it and
 ///   the pair's anchors where it stands in the text that decides whether
 ///   two sides' neighbouring changes meet at a line's edge, which the line
-///   rule reads whatever the value switches — and an `image` run
+///   rule reads whatever the value switches — and an `image` ispan
 ///   that is no content I-address;
 /// - at the head, a side whose closing fence answers otherwise than its
 ///   opening one, [`Refusal::SideMoved`] naming it, the first in fence
@@ -556,14 +556,14 @@ pub(in crate::merge) fn read_shape(
         },
     };
     // Step 3: the head, the base, then each side.
-    let (head_runs, head_imaged_as_of) =
+    let (head_ispans, head_imaged_as_of) =
         reader.image_read(head, positions.changing(), 1, head_extent, false)?;
     let head_image = Imaged {
         doc: head.clone(),
         own: false,
         at: positions.changing(),
         extent: head_extent,
-        runs: head_runs,
+        ispans: head_ispans,
         as_of: head_as_of.max(head_imaged_as_of),
     };
     // The base's image: the head's own where the base is the head; at the
@@ -586,12 +586,12 @@ pub(in crate::merge) fn read_shape(
         maps.push(reader.imaged(side.address(), read_at)?);
     }
     // Steps 4 and 5: the join and the walk, the values through the sides.
-    let base_runs = runs_of(&base_image.runs)?;
-    let mut side_runs = Vec::with_capacity(maps.len());
+    let base_ispans = ispans_of(&base_image.ispans)?;
+    let mut side_ispans = Vec::with_capacity(maps.len());
     for (ix, m) in (0..=last).zip(&maps) {
-        side_runs.push((SideIx(ix), runs_of(&m.runs)?));
+        side_ispans.push((SideIx(ix), ispans_of(&m.ispans)?));
     }
-    let composed = compose_with_values(reader, doc, &maps, &base_runs, &side_runs, options)?;
+    let composed = compose_with_values(reader, doc, &maps, &base_ispans, &side_ispans, options)?;
     // The closing fences: each side that can change, read again after its
     // image and its values, must stand as it stood before them.
     for fenced in &fences {
@@ -605,7 +605,7 @@ pub(in crate::merge) fn read_shape(
             });
         }
     }
-    let families = composed.runs.iter().map(|p| family_of(&p.run.origin, doc, sides)).collect();
+    let families = composed.ispans.iter().map(|p| family_of(&p.ispan.origin, doc, sides)).collect();
     Ok(Readings {
         at,
         base,
@@ -625,29 +625,29 @@ pub(in crate::merge) fn read_shape(
 /// head through the sides that hold them ([`values_of`]).
 ///
 /// With the retype off, the dedup and the line rule alone read values,
-/// whatever the dedup's switch, and which runs each first reads is the
+/// whatever the dedup's switch, and which ispans each first reads is the
 /// walk's and never the values', save a removal's past the nearest beside
 /// an addition: the gaps the dedup compares and their groups are the same
 /// whatever bytes they hold, the neighbouring changes the line rule reads
 /// between are all found before it marks any, each pair's first reads
 /// asked before any is weighed, and every walk the core makes again under
 /// a chosen order or at a holder's defaults reads alike. So the walk is
-/// made once answering every run with no items, noting the runs it asks;
-/// those runs are read together in parts of at most `MAX_DELIVERY_ITEMS`
-/// positions, each part's holders' runs in as few reads as the budgets
-/// allow (`read_noted`), and kept — a run the value rule asked as its
+/// made once answering every ispan with no items, noting the ispans it asks;
+/// those ispans are read together in parts of at most `MAX_DELIVERY_ITEMS`
+/// positions, each part's holders' ispans in as few reads as the budgets
+/// allow (`read_noted`), and kept — an ispan the value rule asked as its
 /// items, one the line rule asked only as where its line breaks fall
 /// ([`LineRead`]), so no more than one part's items stand at a time beside
 /// the value rule's — and the walk is made again answering from them: two
-/// reads for a merge of two sides whose noted runs fit one part, whatever
-/// its shared spots and its line edges, where a read a run would make one
-/// a run. A run the second walk asks and the first did not — the line rule
+/// reads for a merge of two sides whose noted ispans fit one part, whatever
+/// its shared spots and its line edges, where a read an ispan would make one
+/// an ispan. An ispan the second walk asks and the first did not — the line rule
 /// reading on along a line longer than its first reads, or weighing a
 /// removal past the nearest beside an addition where no break parts them
 /// (skep #1176), which a walk answered no items never does — is read as it
-/// is asked, the line rule's in parts as the noted runs are (`lines_for`).
-/// A walk that asks no run is the composition. With the retype on, which
-/// runs the walk reads depends on the values read before them, so each run
+/// is asked, the line rule's in parts as the noted ispans are (`lines_for`).
+/// A walk that asks no ispan is the composition. With the retype on, which
+/// ispans the walk reads depends on the values read before them, so each ispan
 /// is read as the walk asks it, as it is where the reads together meet a
 /// withheld window.
 ///
@@ -657,8 +657,8 @@ pub(in crate::merge) fn read_shape(
 /// session's end, [`Refusal::SessionEnded`], a guest's read the board
 /// closed, any other fault — is the answer as met, nothing asked past it
 /// (skep #812). Else the value reads' first refusal in the order the walk
-/// asks them: the reads together met a withheld window, so the runs are
-/// read again one at a time and the refusal is that run's, as the rule that
+/// asks them: the reads together met a withheld window, so the ispans are
+/// read again one at a time and the refusal is that ispan's, as the rule that
 /// asked it meets it ([`met_by`]) — a window withheld in the text deciding
 /// the line rule [`Refusal::LineTextWithheld`], naming the pair the read was
 /// for, one the value rule compares [`Refusal::Unreadable`].
@@ -666,13 +666,13 @@ fn compose_with_values(
     reader: &Reader<'_>,
     doc: &Address,
     maps: &[Imaged],
-    base: &[Run],
-    sides: &[(SideIx, Vec<Run>)],
+    base: &[Ispan],
+    sides: &[(SideIx, Vec<Ispan>)],
     options: &Options,
 ) -> Result<Composed, Refusal> {
     let fault: RefCell<Option<Refusal>> = RefCell::new(None);
-    let value_read = |side: SideIx, run: &Run| -> Option<Vec<Item>> {
-        match values_for(reader, doc, maps, Some(side.0 as usize), run) {
+    let value_read = |side: SideIx, ispan: &Ispan| -> Option<Vec<Item>> {
+        match values_for(reader, doc, maps, Some(side.0 as usize), ispan) {
             Ok(items) => Some(items),
             Err(e) => {
                 fault.borrow_mut().get_or_insert(e);
@@ -680,8 +680,8 @@ fn compose_with_values(
             }
         }
     };
-    let line_read = |side: SideIx, run: &Run, pair: &LinePair| -> Option<LineRead> {
-        match lines_for(reader, doc, maps, Some(side.0 as usize), run) {
+    let line_read = |side: SideIx, ispan: &Ispan, pair: &LinePair| -> Option<LineRead> {
+        match lines_for(reader, doc, maps, Some(side.0 as usize), ispan) {
             Ok(read) => Some(read),
             Err(e) => {
                 fault.borrow_mut().get_or_insert(met_by(e, pair));
@@ -690,14 +690,14 @@ fn compose_with_values(
         }
     };
     let composed = if !options.retype {
-        // Each run asked, beside whether the line rule asked it.
-        let asked: RefCell<Vec<(SideIx, Run, bool)>> = RefCell::new(Vec::new());
-        let noting_values = |side: SideIx, run: &Run| -> Option<Vec<Item>> {
-            asked.borrow_mut().push((side, run.clone(), false));
+        // Each ispan asked, beside whether the line rule asked it.
+        let asked: RefCell<Vec<(SideIx, Ispan, bool)>> = RefCell::new(Vec::new());
+        let noting_values = |side: SideIx, ispan: &Ispan| -> Option<Vec<Item>> {
+            asked.borrow_mut().push((side, ispan.clone(), false));
             Some(Vec::new())
         };
-        let noting_lines = |side: SideIx, run: &Run, _: &LinePair| -> Option<LineRead> {
-            asked.borrow_mut().push((side, run.clone(), true));
+        let noting_lines = |side: SideIx, ispan: &Ispan, _: &LinePair| -> Option<LineRead> {
+            asked.borrow_mut().push((side, ispan.clone(), true));
             Some(LineRead::Unfit)
         };
         let first = compose_asking(base, doc, sides, None, options, &noting_values, &noting_lines);
@@ -707,14 +707,14 @@ fn compose_with_values(
         } else {
             match read_noted(reader, doc, maps, &noted) {
                 Ok(Held { values, lines }) => {
-                    let held_values = |side: SideIx, run: &Run| match values.get(&(side, run.clone())) {
+                    let held_values = |side: SideIx, ispan: &Ispan| match values.get(&(side, ispan.clone())) {
                         Some(items) => Some(items.clone()),
-                        None => value_read(side, run),
+                        None => value_read(side, ispan),
                     };
                     let held_lines =
-                        |side: SideIx, run: &Run, pair: &LinePair| match lines.get(&(side, run.clone())) {
+                        |side: SideIx, ispan: &Ispan, pair: &LinePair| match lines.get(&(side, ispan.clone())) {
                             Some(read) => Some(read.clone()),
-                            None => line_read(side, run, pair),
+                            None => line_read(side, ispan, pair),
                         };
                     compose_asking(base, doc, sides, None, options, &held_values, &held_lines)
                 }
@@ -733,10 +733,10 @@ fn compose_with_values(
     }
 }
 
-/// A run a walk asked, and which rules asked it (`compose_with_values`).
+/// An ispan a walk asked, and which rules asked it (`compose_with_values`).
 struct Noted {
     side: SideIx,
-    run: Run,
+    ispan: Ispan,
     /// The value rule asked it: its items are kept for the walk.
     value: bool,
     /// The line rule asked it: where its line breaks fall is kept for the
@@ -745,17 +745,17 @@ struct Noted {
 }
 
 impl Noted {
-    /// Returns each run of `asked` once, in the order first asked, beside
+    /// Returns each ispan of `asked` once, in the order first asked, beside
     /// the rules that asked it.
     ///
-    /// Each of `asked` is a side, the run asked of it and whether the line
+    /// Each of `asked` is a side, the ispan asked of it and whether the line
     /// rule asked it.
-    fn of(asked: Vec<(SideIx, Run, bool)>) -> Vec<Noted> {
+    fn of(asked: Vec<(SideIx, Ispan, bool)>) -> Vec<Noted> {
         let mut noted: Vec<Noted> = Vec::new();
-        let mut at: HashMap<(SideIx, Run), usize> = HashMap::new();
-        for (side, run, line) in asked {
-            let k = *at.entry((side, run.clone())).or_insert_with(|| {
-                noted.push(Noted { side, run, value: false, line: false });
+        let mut at: HashMap<(SideIx, Ispan), usize> = HashMap::new();
+        for (side, ispan, line) in asked {
+            let k = *at.entry((side, ispan.clone())).or_insert_with(|| {
+                noted.push(Noted { side, ispan, value: false, line: false });
                 noted.len() - 1
             });
             noted[k].value |= !line;
@@ -765,20 +765,20 @@ impl Noted {
     }
 }
 
-/// The runs a walk noted, as read: the value rule's as their items, the
+/// The ispans a walk noted, as read: the value rule's as their items, the
 /// line rule's as where their line breaks fall (`compose_with_values`).
 struct Held {
-    values: HashMap<(SideIx, Run), Vec<Item>>,
-    lines: HashMap<(SideIx, Run), LineRead>,
+    values: HashMap<(SideIx, Ispan), Vec<Item>>,
+    lines: HashMap<(SideIx, Ispan), LineRead>,
 }
 
 /// Reads `noted` at the head in parts of at most `MAX_DELIVERY_ITEMS`
-/// positions, keeping a run the value rule asked as its items and one the
+/// positions, keeping an ispan the value rule asked as its items and one the
 /// line rule asked only as where its line breaks fall.
 ///
-/// A part is the runs in the order noted up to the one that would take it
-/// past the budget, a run past it alone a part of its own, and each part's
-/// holders' runs are read in as few reads as the budgets allow
+/// A part is the ispans in the order noted up to the one that would take it
+/// past the budget, an ispan past it alone a part of its own, and each part's
+/// holders' ispans are read in as few reads as the budgets allow
 /// ([`values_of`]): no more than one part's items stand at a time beside
 /// the value rule's.
 ///
@@ -795,32 +795,32 @@ fn read_noted(
     let mut parts: Vec<&[Noted]> = Vec::new();
     let (mut from, mut positions) = (0, 0u64);
     for (k, n) in noted.iter().enumerate() {
-        if k > from && positions.saturating_add(n.run.width) > MAX_DELIVERY_ITEMS {
+        if k > from && positions.saturating_add(n.ispan.width) > MAX_DELIVERY_ITEMS {
             parts.push(&noted[from..k]);
             (from, positions) = (k, 0);
         }
-        positions = positions.saturating_add(n.run.width);
+        positions = positions.saturating_add(n.ispan.width);
     }
     parts.push(&noted[from..]);
     for part in parts {
-        let asked: Vec<(Option<usize>, &Run)> =
-            part.iter().map(|n| (Some(n.side.0 as usize), &n.run)).collect();
+        let asked: Vec<(Option<usize>, &Ispan)> =
+            part.iter().map(|n| (Some(n.side.0 as usize), &n.ispan)).collect();
         for (n, items) in part.iter().zip(values_of(reader, doc, maps, &asked)?) {
             if n.line {
-                held.lines.insert((n.side, n.run.clone()), LineRead::of(&items, n.run.width));
+                held.lines.insert((n.side, n.ispan.clone()), LineRead::of(&items, n.ispan.width));
             }
             if n.value {
-                held.values.insert((n.side, n.run.clone()), items);
+                held.values.insert((n.side, n.ispan.clone()), items);
             }
         }
     }
     Ok(held)
 }
 
-/// Reads where the line breaks of `run`'s positions fall, at the head
+/// Reads where the line breaks of `ispan`'s positions fall, at the head
 /// through the sides that hold them, the image at `prefer` asked first.
 ///
-/// It reads the run in parts of at most `MAX_DELIVERY_ITEMS` positions
+/// It reads the ispan in parts of at most `MAX_DELIVERY_ITEMS` positions
 /// ([`values_for`]), each taken down to its breaks as it arrives
 /// ([`LineRead::of`]), so no more than one part's items stand at a time.
 ///
@@ -832,13 +832,13 @@ fn lines_for(
     doc: &Address,
     maps: &[Imaged],
     prefer: Option<usize>,
-    run: &Run,
+    ispan: &Ispan,
 ) -> Result<LineRead, Refusal> {
     let mut breaks = Vec::new();
     let mut from = 0u64;
-    while from < run.width {
-        let width = (run.width - from).min(MAX_DELIVERY_ITEMS);
-        let part = Run::new(run.origin.clone(), run.i_start + from, width);
+    while from < ispan.width {
+        let width = (ispan.width - from).min(MAX_DELIVERY_ITEMS);
+        let part = Ispan::new(ispan.origin.clone(), ispan.i_start + from, width);
         match LineRead::of(&values_for(reader, doc, maps, prefer, &part)?, width) {
             LineRead::Breaks(at) => breaks.extend(at.into_iter().map(|k| from + k)),
             LineRead::Unfit => return Ok(LineRead::Unfit),
@@ -1128,7 +1128,7 @@ fn derived_base<'s>(head: &Address, sides: &'s [Side], ends: &'s [LineEnd]) -> D
     Derived::Member(base.clone())
 }
 
-/// Returns a run's family by its origin.
+/// Returns an ispan's family by its origin.
 ///
 /// It is the trunk's own, a draft side's, or a window.
 fn family_of(origin: &Address, doc: &Address, sides: &[Side]) -> Family {

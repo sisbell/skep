@@ -45,7 +45,7 @@ pub struct RunOutput {
 /// Why a sweep did not run to its report.
 #[derive(Debug)]
 #[non_exhaustive]
-pub enum RunError {
+pub enum IspanError {
     /// The golden tree did not load.
     Load(LoadError),
     /// The allowlist did not load.
@@ -54,46 +54,46 @@ pub enum RunError {
     Report(ReportError),
 }
 
-impl fmt::Display for RunError {
+impl fmt::Display for IspanError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            RunError::Load(_) => "the golden scenarios did not load",
-            RunError::Allowlist(_) => "the allowlist did not load",
-            RunError::Report(_) => "the report was not written",
+            IspanError::Load(_) => "the golden scenarios did not load",
+            IspanError::Allowlist(_) => "the allowlist did not load",
+            IspanError::Report(_) => "the report was not written",
         })
     }
 }
 
-impl Error for RunError {
+impl Error for IspanError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
-            RunError::Load(e) => Some(e),
-            RunError::Allowlist(e) => Some(e),
-            RunError::Report(e) => Some(e),
+            IspanError::Load(e) => Some(e),
+            IspanError::Allowlist(e) => Some(e),
+            IspanError::Report(e) => Some(e),
         }
     }
 }
 
-impl From<LoadError> for RunError {
-    fn from(e: LoadError) -> RunError {
-        RunError::Load(e)
+impl From<LoadError> for IspanError {
+    fn from(e: LoadError) -> IspanError {
+        IspanError::Load(e)
     }
 }
 
-impl From<AllowlistError> for RunError {
-    fn from(e: AllowlistError) -> RunError {
-        RunError::Allowlist(e)
+impl From<AllowlistError> for IspanError {
+    fn from(e: AllowlistError) -> IspanError {
+        IspanError::Allowlist(e)
     }
 }
 
-impl From<ReportError> for RunError {
-    fn from(e: ReportError) -> RunError {
-        RunError::Report(e)
+impl From<ReportError> for IspanError {
+    fn from(e: ReportError) -> IspanError {
+        IspanError::Report(e)
     }
 }
 
 /// Load, play, report. The library entry the gate test drives.
-pub fn run_all() -> Result<RunOutput, RunError> {
+pub fn run_all() -> Result<RunOutput, IspanError> {
     let golden = conformance_dir().join("golden");
     let allow_path = conformance_dir().join("allowlist.toml");
     let scenarios = load_all(&golden)?;

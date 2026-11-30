@@ -1456,7 +1456,7 @@ impl Commits {
             | Response::Homes { .. }
             | Response::Links { .. }
             | Response::Endsets { .. }
-            | Response::Runs { .. }
+            | Response::Ispans { .. }
             | Response::ImagePage { .. }
             | Response::Bool { .. }
             | Response::LinkValue { .. }
@@ -2213,7 +2213,7 @@ enum AffectedDocs {
     /// it (a run of its identity re-inserted: the shot mints each draft
     /// identity it meets the first time it meets it, and the twin fence
     /// refuses one a record already names), re-windowed it at a kept place
-    /// (a stray run's among them, minting nothing; the design's F4), or
+    /// (a stray ispan's among them, minting nothing; the design's F4), or
     /// wrote nothing in it, a shot that only removes or reorders published
     /// words; each `also` draft the commit WRITES — a run of its identity
     /// re-inserted (its record minted in it), or its `also_places` entry
@@ -2476,14 +2476,14 @@ pub fn write_meta(op: &Op) -> Option<FrameMeta> {
         // publication seam, consequence (b)) — nor does a `version` below: the
         // door judges neither, and the index enters neither.
         Op::Copy { doc, .. } => meta(OpKind::Copy, one(doc), absent, no_cell),
-        // A `reinstate` places the client's I-runs by identity and mints no
+        // A `reinstate` places the client's ispans by identity and mints no
         // cell, as a `copy` does not; its row names the destination and
-        // never a run's origin.
+        // never an ispan's origin.
         Op::Reinstate { doc, .. } => meta(OpKind::Reinstate, one(doc), absent, no_cell),
         Op::Rearrange { doc, .. } => meta(OpKind::Rearrange, one(doc), absent, no_cell),
         // The edit under its two names (the landing lane, skep #764; the
         // one-commit edit): one row a call, named as the frame was — `edit`
-        // or `set_arrangement` — naming the draft and never a run's origin,
+        // or `set_arrangement` — naming the draft and never an ispan's origin,
         // as `reinstate`'s does, and carrying the request's base and merge
         // as its terms under both names. The merge is the request's beside
         // its head, with the position of a marker put back where the frame
@@ -2543,7 +2543,7 @@ pub fn write_meta(op: &Op) -> Option<FrameMeta> {
         // order: a run of its identity re-inserted, or its `also_places`
         // entry carrying a place, the two writes the commit can make in it;
         // all of it request arithmetic, each named draft once
-        // (`Shot::reinserted_runs_by_draft`, the rendering draft first, its
+        // (`Shot::reinserted_ispans_by_draft`, the rendering draft first, its
         // runs grouped in one pass, and the entries' drafts projected once).
         Op::Publish { target, shot, also_places, deposits, .. } => {
             let reinserted = shot.reinserted_values();
@@ -2553,7 +2553,7 @@ pub fn write_meta(op: &Op) -> Option<FrameMeta> {
                 .map(|entry| trunk_of(&entry.draft))
                 .collect();
             let drafts: Vec<Address> = shot
-                .reinserted_runs_by_draft()
+                .reinserted_ispans_by_draft()
                 .into_iter()
                 .enumerate()
                 .filter(|(k, (draft, runs))| *k == 0 || !runs.is_empty() || rewindowed.contains(draft))

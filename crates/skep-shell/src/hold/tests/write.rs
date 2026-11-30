@@ -10,7 +10,7 @@
 //! latest arrangement write, a burst's or a `set_arrangement`'s alone, never
 //! a link's or a mint's, a landing the resend's read found, and a restore,
 //! noted as a `set_arrangement`'s ack; the refused
-//! run's `resolve(drop)`
+//! burst's `resolve(drop)`
 //! dropping it and every line held behind it on its own document alone,
 //! and a drop's `held` event saying the state of the line that stands
 //! first after it, a moved face naming the hands the session was told or,
@@ -32,11 +32,11 @@
 //! behind it before any dial, at a stopped node among them, a line a dial's
 //! answer holds, an end of a first dial's shift — saying that line's state,
 //! its hands as told or read for a session told nothing, the answer naming
-//! the line's own cause and a moved line behind a refused run owing no hands,
+//! the line's own cause and a moved line behind a refused burst owing no hands,
 //! a keep or a landing that leaves such a line first saying it too, and a
 //! line behind one a first dial is shifting saying its own face; a first
 //! dial's shift that is not exact marking its line and the lines after it
-//! alone, a line ahead keeping its state and its verdict — a refused run's
+//! alone, a line ahead keeping its state and its verdict — a refused burst's
 //! said in front and owed no hands, a holding one sent at the next probe
 //! (skep #1002); the person's `send` on a moved document raising each
 //! waiting line's base to the verdict's `site.current`, in the queue and on
@@ -309,7 +309,7 @@ fn the_arrangement_position_is_an_arrangement_writes_alone_never_a_links_or_a_mi
     let arranged = |doc: &str| g.holds.last_arranged(&g.session, doc);
     let draft = "1.0.1.0.66";
     noted(insert(DOC, json!(["x"]), 60), json!({"resp": "ack_addr", "addr": i(1), "at": 70}));
-    noted(json!({"op": "set_arrangement", "doc": draft, "runs": [], "as_of": 60}), json!({"resp": "ack", "at": 71}));
+    noted(json!({"op": "set_arrangement", "doc": draft, "ispans": [], "as_of": 60}), json!({"resp": "ack", "at": 71}));
     noted(json!({"op": "make_link", "home": DOC, "from": {"addrs": []}, "to": {"addrs": []}, "ty": {"addrs": []}}), json!({"resp": "ack_addr", "addr": "1.0.1.0.1.0.2.1", "at": 72}));
     noted(json!({"op": "create_new_document", "account": "1.0.1"}), json!({"resp": "ack_addr", "addr": "1.0.1.0.69", "at": 73}));
     noted(json!({"op": "stage", "from": DOC}), json!({"resp": "ack_addr", "addr": "1.0.1.0.70", "at": 74}));
@@ -453,9 +453,9 @@ fn a_bursts_writer_record_survives_a_call_that_committed_nothing_at_its_position
     assert_eq!(g.holds.written(&g.session, 80), burst, "the call that committed nothing leaves the burst's record");
 }
 
-/// Checks that a refused run's drop drops its `behind` lines.
+/// Checks that a refused burst's drop drops its `behind` lines.
 ///
-/// The run's line carries the board's verdict as its `refusal` (§3c.2, "for
+/// The burst's line carries the board's verdict as its `refusal` (§3c.2, "for
 /// the face") and the lines `behind` it carry none; `drop` on the refused
 /// head drops it and every line held `behind` it on that document (the
 /// mutant that leaves them standing), the `held` event naming the session
@@ -467,25 +467,25 @@ fn a_refused_run_drops_its_behind_lines() {
     let verdict = json!({"resp": "rejected", "code": "out_of_bounds", "disposition": "permanent"});
     let head = insert(DOC, json!(["a"]), g.fake.head());
     let k1 = g.hold_for(&head, Reason::refused("out_of_bounds", verdict.clone())).unwrap()["held"].as_u64().unwrap();
-    // Two more bursts on the same document arrive while the run stands
+    // Two more bursts on the same document arrive while the burst stands
     // → behind.
     let behind = |values: Value| -> Value {
-        let OpAnswer::Answered(Ok(answer)) = g.holds.send_burst(&g.session, insert(DOC, values, g.fake.head()), None) else { panic!("held behind the run") };
+        let OpAnswer::Answered(Ok(answer)) = g.holds.send_burst(&g.session, insert(DOC, values, g.fake.head()), None) else { panic!("held behind the burst") };
         answer
     };
     let k2 = behind(json!(["b"]))["held"].as_u64().unwrap();
     assert_eq!(behind(json!(["c"]))["cause"], "behind");
     let lines = g.lines();
-    assert_eq!(lines.len(), 3, "the run and its two behind lines stand");
-    assert_eq!(lines[0]["refusal"], verdict, "the refused run's line carries the board's verdict");
-    assert!(lines[1..].iter().all(|l| l.get("refusal").is_none()), "a line behind the run carries no refusal: {lines:?}");
+    assert_eq!(lines.len(), 3, "the burst and its two behind lines stand");
+    assert_eq!(lines[0]["refusal"], verdict, "the refused burst's line carries the board's verdict");
+    assert!(lines[1..].iter().all(|l| l.get("refusal").is_none()), "a line behind the burst carries no refusal: {lines:?}");
     // A holding line takes no send; an unknown ordinal is no_such_held.
     assert_eq!(g.holds.resolve(&g.session, k2, ResolveAct::Send).unwrap_err().name(), "not_resolvable");
     assert_eq!(g.holds.resolve(&g.session, 999, ResolveAct::Drop).unwrap_err().name(), "no_such_held");
-    // Drop the refused head: the whole run goes.
+    // Drop the refused head: the whole burst goes.
     let _ = g.rx.try_iter().count();
     assert_eq!(g.holds.resolve(&g.session, k1, ResolveAct::Drop).unwrap(), Resolved::dropped(&[]));
-    assert!(g.lines().is_empty(), "the run and its behind lines are dropped");
+    assert!(g.lines().is_empty(), "the burst and its behind lines are dropped");
     assert_eq!(g.fake.sends(), 0, "nothing is dialed on a drop");
     let said: Vec<Event> = g.rx.try_iter().filter(|e| e.name == EventName::Held).collect();
     assert_eq!(said.len(), 1, "{said:?}");
@@ -925,9 +925,9 @@ fn a_landing_tells_a_session_the_move_the_walk_told_another() {
 /// `holding` with why it stands off disk; the walk, under the writer, sends
 /// it and the board refuses it under a permanent code, telling the writer
 /// alone. Once the device takes copies, the probe that writes the line tells
-/// the keyless session the run's state, `refused` under its token, never the
+/// the keyless session the burst's state, `refused` under its token, never the
 /// `holding` it was told before (the mutant that repeats the face last told
-/// says a refused run waits to be sent).
+/// says a refused burst waits to be sent).
 #[test]
 fn a_landing_tells_a_session_the_refusal_the_walk_told_another() {
     let g = ground();
@@ -1073,12 +1073,12 @@ fn each_path_telling_a_moved_face_leaves_its_list_naming_the_hands_with_no_read(
     let g = ground();
     let typed = g.fake.head();
     foreign(&g);
-    *g.fake.image.lock().unwrap() = vec![run(&i(1), 1), run(&i(10), 1), run(&i(2), 2)];
+    *g.fake.image.lock().unwrap() = vec![ispan(&i(1), 1), ispan(&i(10), 1), ispan(&i(2), 2)];
     g.fake.move_arrangement(DOC, 77);
     let OpAnswer::Answered(Ok(held)) = g.holds.send_burst(&g.session, insert_at(DOC, 2, json!(["x"]), typed), Some(anchors(Some(&i(1)), Some(&i(2))))) else { panic!("held moved") };
     assert_eq!(held["cause"], "moved", "{held}");
     lists_with_no_read(&g, &g.session, &ff, "a first dial whose shift is not exact");
-    *g.fake.image.lock().unwrap() = vec![run(&i(1), 3)];
+    *g.fake.image.lock().unwrap() = vec![ispan(&i(1), 3)];
     let mut named = RowsNamed::default();
     named.note(&json!({"docs": [DOC]}));
     g.holds.note_rows("b-1", 1, &named);
@@ -1116,7 +1116,7 @@ fn each_path_telling_a_moved_face_leaves_its_list_naming_the_hands_with_no_read(
 /// `held` event says `moved`, naming the hand whose row moved the document
 /// since the burst's typed state — the rows under it alone — and no cause;
 /// and no probe sends it again, the line awaiting the person's act (the
-/// mutant that holds it a refused run faces an act whose resend meets the
+/// mutant that holds it a refused burst faces an act whose resend meets the
 /// same refusal; the one that names no hand draws the moved face with none).
 #[test]
 fn a_burst_refused_as_typed_against_an_older_state_is_held_moved_at_its_first_dial() {
@@ -1283,7 +1283,7 @@ fn hands_owed_where_no_session_may_write_over_a_reclaimed_history_are_named_unkn
 ///
 /// A line held `moved` with the board's verdict as its refusal reads `moved`
 /// — its state, the `held` event's — never `refused` for the refusal beside
-/// it (the mutant that reads the refusal first faces it a refused run), and
+/// it (the mutant that reads the refusal first faces it a refused burst), and
 /// the burst held behind it says the document `moved` still (skep #974);
 /// `resolve(send)` hands it back `behind`, its base raised to the verdict's
 /// `site.current` (§3c.4) and the burst held behind it, which awaited no
@@ -1313,7 +1313,7 @@ fn a_moved_line_with_the_boards_verdict_takes_a_moved_documents_acts() {
     assert_eq!((g.states(), g.lines().len()), (vec!["kept".to_string()], 0), "the drop of the document's one line says `kept`");
 }
 
-/// Returns the board's permanent refusal of an insert: a refused run's.
+/// Returns the board's permanent refusal of an insert: a refused burst's.
 fn out_of_bounds() -> Value {
     json!({"resp": "rejected", "code": "out_of_bounds", "disposition": "permanent", "op": "insert"})
 }
@@ -1348,16 +1348,16 @@ fn a_burst_held_behind_a_moved_document_keeps_its_face_in_front() {
     assert_eq!(changes_reads(&g), reads, "the drop names them as told, no read made");
 }
 
-/// Checks that a line entered behind a refused run keeps the run's face.
+/// Checks that a line entered behind a refused burst keeps the burst's face.
 ///
-/// It is §4b.2's `held` event (skep #974). A refused run stands on the
+/// It is §4b.2's `held` event (skep #974). A refused burst stands on the
 /// document, told `refused` under the board's token. A burst held `behind` it
 /// before any dial, and lines entered behind it as a dial's answer holds them —
 /// a lost answer, a request the board gave no answer to, and a moved hold whose
 /// read of the hands meets the death signal — each says the document `refused`
-/// under the run's token, the count counting the line, while each answer names
+/// under the burst's token, the count counting the line, while each answer names
 /// the line's own cause (the mutant that says each line's own face hides the
-/// act the run owes behind `holding`).
+/// act the burst owes behind `holding`).
 #[test]
 fn every_line_entered_behind_a_refused_run_keeps_its_face_in_front() {
     let g = ground();
@@ -1368,8 +1368,8 @@ fn every_line_entered_behind_a_refused_run_keeps_its_face_in_front() {
         (event["state"].as_str().map(str::to_owned), event["cause"].as_str().map(str::to_owned), event["held"].as_u64())
     };
     let refused = |held: u64| (Some("refused".to_string()), Some("out_of_bounds".to_string()), Some(held));
-    assert_eq!(face("the run"), refused(1));
-    let OpAnswer::Answered(Ok(behind)) = g.holds.send_burst(&g.session, insert(DOC, json!(["b"]), g.fake.head()), None) else { panic!("held behind the run") };
+    assert_eq!(face("the burst"), refused(1));
+    let OpAnswer::Answered(Ok(behind)) = g.holds.send_burst(&g.session, insert(DOC, json!(["b"]), g.fake.head()), None) else { panic!("held behind the burst") };
     assert_eq!(behind["cause"], "behind", "{behind}");
     assert_eq!(face("a burst held behind before any dial"), refused(2));
     assert_eq!(g.hold(&insert(DOC, json!(["c"]), g.fake.head()), "unreachable", true)["cause"], "unreachable");
@@ -1383,7 +1383,7 @@ fn every_line_entered_behind_a_refused_run_keeps_its_face_in_front() {
     let burst = g.burst(&insert(DOC, json!(["e"]), 40));
     let OpAnswer::Died(AtDeath::Held(_)) = g.holds.hold(&g.session, burst, moved, Some("moved".into()), g.base_of(DOC)) else { panic!("held at the death") };
     assert_eq!(face("the death at the read of the hands"), refused(5));
-    assert_eq!(g.lines().len(), 5, "every line held behind the run");
+    assert_eq!(g.lines().len(), 5, "every line held behind the burst");
 }
 
 /// Checks that a burst under a session told nothing names the hands read.
@@ -1445,11 +1445,11 @@ fn a_burst_held_at_a_stopped_node_behind_a_moved_document_keeps_its_face_in_fron
     assert_eq!((event["state"].as_str(), &event["hands"]), (Some("moved"), &hands), "{event}");
 }
 
-/// Checks that a moved line behind a refused run owes no hands of its own.
+/// Checks that a moved line behind a refused burst owes no hands of its own.
 ///
-/// It is the walk's debt (§3c.5; skep #974). A refused run stands, and a burst
+/// It is the walk's debt (§3c.5; skep #974). A refused burst stands, and a burst
 /// refused as typed against an older state is held behind it, its read of the
-/// hands unanswered: the event says the run's state, `refused`, and the
+/// hands unanswered: the event says the burst's state, `refused`, and the
 /// document owes no hands to the walk, which would read them at every pass for
 /// a line no face names (the mutant that enters the line's own debt keys the
 /// document's debt to a line behind its first, which no read pays).
@@ -1466,18 +1466,18 @@ fn a_moved_line_entered_behind_a_refused_run_owes_no_hands_of_its_own() {
     let [event] = &said[..] else { panic!("one event: {said:?}") };
     let face = (event["state"].as_str(), event["cause"].as_str(), event["held"].as_u64(), event.get("hands"));
     assert_eq!(face, (Some("refused"), Some("out_of_bounds"), Some(2), None), "{event}");
-    assert_eq!(g.holds.with_principal("b-1", 1, |ph| ph.hands_owed.contains_key(DOC)), Some(false), "no hands owed for a line behind the run");
+    assert_eq!(g.holds.with_principal("b-1", 1, |ph| ph.hands_owed.contains_key(DOC)), Some(false), "no hands owed for a line behind the burst");
 }
 
-/// Checks that a shift's end behind a refused run says the run's state.
+/// Checks that a shift's end behind a refused burst says the burst's state.
 ///
 /// It is §4b.2's `held` event (skep #974). While a stale burst's first dial is
-/// out, another call holds a refused run on its document; the burst, refused as
+/// out, another call holds a refused burst on its document; the burst, refused as
 /// typed against an older state, is entered behind it for its shift. Where the
 /// shift's image read goes unanswered, and where it meets the death signal, the
 /// line is held — the call answering `held`, or the death — and its event says
-/// the run's state, `refused` under the run's token, the count counting the
-/// line (the mutant that says the shift's own face says `holding` over the run
+/// the burst's state, `refused` under the burst's token, the count counting the
+/// line (the mutant that says the shift's own face says `holding` over the burst
 /// the person must act on).
 #[test]
 fn a_first_dials_shift_ends_behind_a_refused_run_with_the_runs_face_in_front() {
@@ -1485,7 +1485,7 @@ fn a_first_dials_shift_ends_behind_a_refused_run_with_the_runs_face_in_front() {
         let cell = if died { "the death at the image read" } else { "the image read unanswered" };
         let g = ground();
         let typed = g.fake.head();
-        *g.fake.image.lock().unwrap() = vec![run(&i(1), 3)];
+        *g.fake.image.lock().unwrap() = vec![ispan(&i(1), 3)];
         g.fake.move_arrangement(DOC, 77);
         g.fake.image_unread.store(!died, Ordering::SeqCst);
         g.fake.image_closed.store(died, Ordering::SeqCst);
@@ -1494,7 +1494,7 @@ fn a_first_dials_shift_ends_behind_a_refused_run_with_the_runs_face_in_front() {
             let Some(holds) = holds.upgrade().filter(|_| !entered.swap(true, Ordering::SeqCst)) else { return };
             let burst = Burst::admit(insert(DOC, json!(["r"]), typed), &session).unwrap();
             let held = holds.hold(&session, burst, Reason::refused("out_of_bounds", out_of_bounds()), None, session.opened_at).answered();
-            assert_eq!(held.unwrap()["cause"], "out_of_bounds", "the run held while the first dial is out");
+            assert_eq!(held.unwrap()["cause"], "out_of_bounds", "the burst held while the first dial is out");
         }));
         let answer = g.holds.send_burst(&g.session, insert_at(DOC, 2, json!(["x"]), typed), Some(anchors(Some(&i(1)), Some(&i(2)))));
         *g.fake.at_send.lock().unwrap() = None;
@@ -1509,20 +1509,20 @@ fn a_first_dials_shift_ends_behind_a_refused_run_with_the_runs_face_in_front() {
     }
 }
 
-/// Checks that a first dial's not-exact shift keeps a refused run ahead.
+/// Checks that a first dial's not-exact shift keeps a refused burst ahead.
 ///
 /// It is §3c.5's moved hold and §4b.2's `held` event (skep #1002). While a
-/// stale burst's first dial is out, another call holds a refused run on its
+/// stale burst's first dial is out, another call holds a refused burst on its
 /// document, and a burst sent while the shift's image read is out is held
 /// behind them; another writer has cut the span the burst's anchors bound.
-/// The call answers `held` under `moved`. The run keeps its cause and the
+/// The call answers `held` under `moved`. The burst keeps its cause and the
 /// board's verdict, the burst's line and the line behind it read `moved`, the
-/// verdict on the burst's alone, and no event says `moved`, the run's state
+/// verdict on the burst's alone, and no event says `moved`, the burst's state
 /// kept in front. Where the hands' read goes unanswered, the document owes no
 /// hands, and the next probe reads none (the mutant that marks every line of
-/// the document says the run moved and loses its verdict; the one that marks
+/// the document says the burst moved and loses its verdict; the one that marks
 /// the judged line alone lists the line behind it as though no write moved
-/// it; the one that says the line's own face says `moved` over the run the
+/// it; the one that says the line's own face says `moved` over the burst the
 /// person must act on; the one that owes the hands reads them at every pass
 /// for a line no face names).
 #[test]
@@ -1531,7 +1531,7 @@ fn a_first_dials_shift_that_is_not_exact_keeps_a_refused_run_ahead_with_its_verd
         let cell = if unread { "the hands' read unanswered" } else { "the hands read" };
         let g = ground();
         let typed = g.fake.head();
-        *g.fake.image.lock().unwrap() = vec![run(&i(1), 1), run(&i(10), 1), run(&i(2), 2)];
+        *g.fake.image.lock().unwrap() = vec![ispan(&i(1), 1), ispan(&i(10), 1), ispan(&i(2), 2)];
         g.fake.move_arrangement(DOC, 77);
         g.fake.changes_unanswered.store(unread, Ordering::SeqCst);
         let (holds, session, entered) = (Arc::downgrade(&g.holds), Arc::clone(&g.session), AtomicBool::new(false));
@@ -1539,7 +1539,7 @@ fn a_first_dials_shift_that_is_not_exact_keeps_a_refused_run_ahead_with_its_verd
             let Some(holds) = holds.upgrade().filter(|_| !entered.swap(true, Ordering::SeqCst)) else { return };
             let burst = Burst::admit(insert(DOC, json!(["r"]), typed), &session).unwrap();
             let held = holds.hold(&session, burst, Reason::refused("out_of_bounds", out_of_bounds()), None, session.opened_at).answered();
-            assert_eq!(held.unwrap()["cause"], "out_of_bounds", "the run held while the first dial is out");
+            assert_eq!(held.unwrap()["cause"], "out_of_bounds", "the burst held while the first dial is out");
         }));
         let (holds, session, sent) = (Arc::downgrade(&g.holds), Arc::clone(&g.session), AtomicBool::new(false));
         *g.fake.at_image.lock().unwrap() = Some(Box::new(move || {
@@ -1560,7 +1560,7 @@ fn a_first_dials_shift_that_is_not_exact_keeps_a_refused_run_ahead_with_its_verd
         let said = told_events(&g);
         let faces: Vec<(Option<&str>, Option<&str>, Option<u64>)> = said.iter().map(|e| (e["state"].as_str(), e["cause"].as_str(), e["held"].as_u64())).collect();
         assert_eq!(faces, [(Some("refused"), Some("out_of_bounds"), Some(1)), (Some("refused"), Some("out_of_bounds"), Some(3))], "{cell}: no event says `moved`: {said:?}");
-        assert_eq!(g.holds.with_principal("b-1", 1, |ph| ph.hands_owed.contains_key(DOC)), Some(false), "{cell}: no hands owed for a line behind the run");
+        assert_eq!(g.holds.with_principal("b-1", 1, |ph| ph.hands_owed.contains_key(DOC)), Some(false), "{cell}: no hands owed for a line behind the burst");
         g.fake.changes_unanswered.store(false, Ordering::SeqCst);
         let reads = changes_reads(&g);
         g.holds.probe("b-1");
@@ -1583,7 +1583,7 @@ fn a_first_dials_shift_that_is_not_exact_keeps_a_refused_run_ahead_with_its_verd
 fn a_first_dials_shift_that_is_not_exact_leaves_a_holding_line_ahead_to_be_sent() {
     let g = ground();
     let typed = g.fake.head();
-    *g.fake.image.lock().unwrap() = vec![run(&i(1), 1), run(&i(10), 1), run(&i(2), 2)];
+    *g.fake.image.lock().unwrap() = vec![ispan(&i(1), 1), ispan(&i(10), 1), ispan(&i(2), 2)];
     g.fake.move_arrangement(DOC, 77);
     let (holds, session, entered) = (Arc::downgrade(&g.holds), Arc::clone(&g.session), AtomicBool::new(false));
     *g.fake.at_send.lock().unwrap() = Some(Box::new(move || {
@@ -1626,7 +1626,7 @@ fn a_first_dials_shift_that_is_not_exact_leaves_a_holding_line_ahead_to_be_sent(
 fn a_burst_held_behind_a_line_a_first_dial_is_shifting_says_its_own_face() {
     let g = ground();
     let typed = g.fake.head();
-    *g.fake.image.lock().unwrap() = vec![run(&i(10), 2), run(&i(1), 3)];
+    *g.fake.image.lock().unwrap() = vec![ispan(&i(10), 2), ispan(&i(1), 3)];
     g.fake.move_arrangement(DOC, 77);
     let reads = changes_reads(&g);
     let behind = Arc::new(Mutex::new(None));
@@ -1647,13 +1647,13 @@ fn a_burst_held_behind_a_line_a_first_dial_is_shifting_says_its_own_face() {
     assert_eq!(changes_reads(&g), reads, "no read made");
 }
 
-/// Checks that a keep leaving a refused run first says the run's state.
+/// Checks that a keep leaving a refused burst first says the burst's state.
 ///
 /// It is §4b.2's `held` event (skep #974). A line held `unreachable` stands
-/// first on a document, a refused run behind it; the probe sends the first and
-/// keeps it, and the keep's event says the run's state, `refused` under its
+/// first on a document, a refused burst behind it; the probe sends the first and
+/// keeps it, and the keep's event says the burst's state, `refused` under its
 /// token, the one line left, naming the line kept (the mutant that says
-/// `sending` after the keep hides the act the run owes, the walk then stopping
+/// `sending` after the keep hides the act the burst owes, the walk then stopping
 /// at it and saying nothing).
 #[test]
 fn a_keep_leaving_a_refused_run_first_says_the_runs_state() {
@@ -1666,7 +1666,7 @@ fn a_keep_leaving_a_refused_run_first_says_the_runs_state() {
     let kept = said.last().expect("the keep's event");
     let face = (kept["state"].as_str(), kept["cause"].as_str(), kept["held"].as_u64(), kept["landed"][0]["held"].as_u64());
     assert_eq!(face, (Some("refused"), Some("out_of_bounds"), Some(1), Some(first)), "{said:?}");
-    assert_eq!(g.fake.sends(), 1, "the run is sent nothing");
+    assert_eq!(g.fake.sends(), 1, "the burst is sent nothing");
 }
 
 /// Checks that the person's `send` on a moved document raises its waiting
@@ -1740,15 +1740,15 @@ fn reopened(g: &Ground) -> Vec<HeldLine> {
     queue.lines().to_vec()
 }
 
-/// Checks that a drop writes its run's `done`s as one copy with one sync.
+/// Checks that a drop writes its burst's `done`s as one copy with one sync.
 ///
-/// A refused run of sixteen lines on one document — its head refused, the
+/// A refused burst of sixteen lines on one document — its head refused, the
 /// fifteen after it `behind` — and a line on another document stand on the
-/// board's file: the person's drop of the head settles the run's sixteen
+/// board's file: the person's drop of the head settles the burst's sixteen
 /// `done`s as one copy, one sync under the board's lock (skep #861), and the
 /// queue and a reopen hold the other document's line alone (the mutant that
-/// settles the run a line at a time pays sixteen syncs while every write at
-/// the board waits; the one that leaves the run's `done`s unwritten
+/// settles the burst a line at a time pays sixteen syncs while every write at
+/// the board waits; the one that leaves the burst's `done`s unwritten
 /// relaunches the lines the person dropped).
 #[test]
 fn a_drop_writes_its_runs_dones_as_one_copy_with_one_sync() {
@@ -1762,10 +1762,10 @@ fn a_drop_writes_its_runs_dones_as_one_copy_with_one_sync() {
     let copies = crate::held::tests::count_copies();
     assert_eq!(g.holds.resolve(&g.session, k, ResolveAct::Drop).unwrap(), Resolved::dropped(&[]));
     crate::held::tests::take_copies();
-    assert_eq!(copies.get(), 1, "the run's sixteen `done`s, one copy with one sync");
+    assert_eq!(copies.get(), 1, "the burst's sixteen `done`s, one copy with one sync");
     let standing: Vec<String> = g.lines().iter().map(|l| l["doc"].as_str().unwrap_or("?").to_string()).collect();
     let on_disk: Vec<String> = reopened(&g).into_iter().map(|l| l.doc).collect();
-    assert_eq!((standing, on_disk), (vec![OTHER.to_string()], vec![OTHER.to_string()]), "the run dropped, in the queue and on disk, the other document's line standing");
+    assert_eq!((standing, on_disk), (vec![OTHER.to_string()], vec![OTHER.to_string()]), "the burst dropped, in the queue and on disk, the other document's line standing");
 }
 
 /// Checks that a moved document's marks, and the person's `send` on it, are
@@ -1884,14 +1884,14 @@ fn the_remarks_of_a_run_the_writer_refuses_are_said_in_one_line() {
 /// settled within one call. An insert at the document's start, the other
 /// writer's text appended after it, moves by nothing and is sent again typed at
 /// the read's state alone (the mutants that hold the stale burst moved, that
-/// move one op's positions and not another's, that compare the span's runs
+/// move one op's positions and not another's, that compare the span's ispans
 /// unjoined, or that type the shifted frame at the page's state — refused again
 /// — each leave the page's text unplaced; the one that reads history reads what
 /// the shift never needs).
 #[test]
 fn a_stale_burst_whose_anchors_stand_with_the_span_whole_is_shifted_and_lands_within_the_call() {
-    let moved_before = || vec![run(&i(10), 2), run(&i(1), 3)];
-    let moved_after = || vec![run(&i(1), 3), run(&i(10), 2)];
+    let moved_before = || vec![ispan(&i(10), 2), ispan(&i(1), 3)];
+    let moved_after = || vec![ispan(&i(1), 3), ispan(&i(10), 2)];
     let at = |ordinal: u64| json!({"subspace": "1", "ordinal": ordinal.to_string()});
     let positions = |frame: &Value| -> Value {
         match frame["op"].as_str() {
@@ -1912,7 +1912,7 @@ fn a_stale_burst_whose_anchors_stand_with_the_span_whole_is_shifted_and_lands_wi
         ("a rearrange about b and c", moved_before(), Box::new(|typed| rearrange_at(DOC, &[2, 3, 4], typed)), spanned(Some(&i(1)), None, &[(&i(2), 2)]), json!([at(4), at(5), at(6)])),
         (
             "a rearrange about b and c, the shell's read answering them apart",
-            vec![run(&i(10), 2), run(&i(1), 1), run(&i(2), 1), run(&i(3), 1)],
+            vec![ispan(&i(10), 2), ispan(&i(1), 1), ispan(&i(2), 1), ispan(&i(3), 1)],
             Box::new(|typed| rearrange_at(DOC, &[2, 3, 4], typed)),
             spanned(Some(&i(1)), None, &[(&i(2), 2)]),
             json!([at(4), at(5), at(6)]),
@@ -1957,7 +1957,7 @@ fn a_stale_burst_whose_anchors_stand_with_the_span_whole_is_shifted_and_lands_wi
 fn no_act_takes_a_line_while_a_first_dials_shift_of_it_is_out() {
     let g = ground();
     let typed = g.fake.head();
-    *g.fake.image.lock().unwrap() = vec![run(&i(10), 2), run(&i(1), 3)];
+    *g.fake.image.lock().unwrap() = vec![ispan(&i(10), 2), ispan(&i(1), 3)];
     g.fake.move_arrangement(DOC, 77);
     let acted = Arc::new(Mutex::new(Vec::new()));
     let (holds, session, seen) = (Arc::downgrade(&g.holds), Arc::clone(&g.session), Arc::clone(&acted));
@@ -1991,7 +1991,7 @@ fn no_act_takes_a_line_while_a_first_dials_shift_of_it_is_out() {
 fn a_first_dials_shift_lets_its_line_go_before_its_face_is_told() {
     let g = ground();
     let typed = g.fake.head();
-    *g.fake.image.lock().unwrap() = vec![run(&i(10), 2), run(&i(1), 3)];
+    *g.fake.image.lock().unwrap() = vec![ispan(&i(10), 2), ispan(&i(1), 3)];
     g.fake.move_arrangement(DOC, 77);
     // The shifted dial, the one after the image read, is refused.
     let fake = Arc::downgrade(&g.fake);
@@ -2036,7 +2036,7 @@ fn a_first_dials_shift_lets_its_line_go_before_its_face_is_told() {
 fn the_shifted_frame_is_on_the_line_before_the_shifted_dial_and_a_relaunch_reads_the_landed_test_there() {
     let g = ground();
     let (typed, own) = (g.fake.head(), g.own_key());
-    *g.fake.image.lock().unwrap() = vec![run(&i(10), 2), run(&i(1), 3)];
+    *g.fake.image.lock().unwrap() = vec![ispan(&i(10), 2), ispan(&i(1), 3)];
     g.fake.move_arrangement(DOC, 77);
     let (file, at_the_dial) = (held_file(&g), Arc::new(Mutex::new(Vec::new())));
     let seen = Arc::clone(&at_the_dial);
@@ -2106,7 +2106,7 @@ fn the_shifted_frame_is_on_the_line_before_the_shifted_dial_and_a_relaunch_reads
 /// nothing after a failed read loses the burst).
 #[test]
 fn a_cut_span_a_lost_anchor_no_anchors_and_a_refused_read_each_fall_to_the_moved_hold() {
-    let whole = || vec![run(&i(10), 2), run(&i(1), 3)];
+    let whole = || vec![ispan(&i(10), 2), ispan(&i(1), 3)];
     let insert = || -> Box<dyn Fn(u64) -> Value> { Box::new(|typed| insert_at(DOC, 2, json!(["x"]), typed)) };
     let delete = || -> Box<dyn Fn(u64) -> Value> { Box::new(|typed| delete_at(DOC, 2, 2, typed)) };
     let rearrange = || -> Box<dyn Fn(u64) -> Value> { Box::new(|typed| rearrange_at(DOC, &[2, 3, 4], typed)) };
@@ -2120,12 +2120,12 @@ fn a_cut_span_a_lost_anchor_no_anchors_and_a_refused_read_each_fall_to_the_moved
     type Cell = (&'static str, Vec<Value>, Box<dyn Fn(u64) -> Value>, Option<Anchors>, bool, usize, Option<&'static str>);
     let refilled = "no longer holds the units the burst names";
     let cells: Vec<Cell> = vec![
-        ("a cut span", vec![run(&i(1), 1), run(&i(10), 1), run(&i(2), 2)], insert(), between(), false, 1, Some("the span its anchors bound holds 1 positions now, not the 0 it held")),
-        ("a delete's span refilled with as many other units", vec![run(&i(1), 1), run(&i(10), 2)], delete(), b_and_c(), false, 1, Some(refilled)),
-        ("a rearrange's span refilled with as many other units", vec![run(&i(1), 1), run(&i(10), 2)], rearrange(), b_and_c(), false, 1, Some(refilled)),
-        ("a rearrange's span rearranged", vec![run(&i(1), 1), run(&i(3), 1), run(&i(2), 1)], rearrange(), b_and_c(), false, 1, Some(refilled)),
-        ("a lost anchor", vec![run(&i(10), 2), run(&i(1), 2)], insert(), Some(anchors(Some(&i(2)), Some(&i(3)))), false, 1, Some("its after anchor is in the document no longer")),
-        ("an anchor at two places", vec![run(&i(10), 2), run(&i(1), 3), run(&i(1), 2)], insert(), between(), false, 1, Some("its before anchor stands at two places in the document")),
+        ("a cut span", vec![ispan(&i(1), 1), ispan(&i(10), 1), ispan(&i(2), 2)], insert(), between(), false, 1, Some("the span its anchors bound holds 1 positions now, not the 0 it held")),
+        ("a delete's span refilled with as many other units", vec![ispan(&i(1), 1), ispan(&i(10), 2)], delete(), b_and_c(), false, 1, Some(refilled)),
+        ("a rearrange's span refilled with as many other units", vec![ispan(&i(1), 1), ispan(&i(10), 2)], rearrange(), b_and_c(), false, 1, Some(refilled)),
+        ("a rearrange's span rearranged", vec![ispan(&i(1), 1), ispan(&i(3), 1), ispan(&i(2), 1)], rearrange(), b_and_c(), false, 1, Some(refilled)),
+        ("a lost anchor", vec![ispan(&i(10), 2), ispan(&i(1), 2)], insert(), Some(anchors(Some(&i(2)), Some(&i(3)))), false, 1, Some("its after anchor is in the document no longer")),
+        ("an anchor at two places", vec![ispan(&i(10), 2), ispan(&i(1), 3), ispan(&i(1), 2)], insert(), between(), false, 1, Some("its before anchor stands at two places in the document")),
         ("anchors at the wrong edge", whole(), insert(), Some(anchors(None, Some(&i(2)))), false, 1, Some("the anchors do not bound the span the frame names")),
         ("no anchors", whole(), insert(), None, false, 0, None),
         ("a delete with no span", whole(), delete(), Some(anchors(Some(&i(1)), None)), false, 1, Some("its anchors name no span of the units it edits")),
@@ -2188,7 +2188,7 @@ fn a_cut_span_a_lost_anchor_no_anchors_and_a_refused_read_each_fall_to_the_moved
 fn a_document_that_keeps_moving_stops_shifting_at_the_deadline_and_is_held_moved() {
     let g = ground();
     let typed = g.fake.head();
-    *g.fake.image.lock().unwrap() = vec![run(&i(1), 3)];
+    *g.fake.image.lock().unwrap() = vec![ispan(&i(1), 3)];
     let (fake, holds) = (Arc::clone(&g.fake), Arc::downgrade(&g.holds));
     *g.fake.at_send.lock().unwrap() = Some(Box::new(move || {
         let at = fake.next_at.fetch_add(1, Ordering::SeqCst);
@@ -2238,11 +2238,11 @@ fn a_held_line_lands_under_the_boards_own_directory() {
     assert!(text.lines().next().unwrap().contains("\"account\":\"1.0.1\""), "the header names the session's account: {text}");
 }
 
-/// Checks that a drop drops its own document's run and no other.
+/// Checks that a drop drops its own document's burst and no other.
 ///
-/// It acts on its own document's run (§4b.1's `resolve`): a refused run on
+/// It acts on its own document's burst (§4b.1's `resolve`): a refused burst on
 /// one document, a burst on a second held `behind` it — a standing line
-/// holds every later burst, whatever its document — and the run's drop
+/// holds every later burst, whatever its document — and the burst's drop
 /// leaves the second document's line standing, which the next probe sends
 /// and keeps (the mutant that drops every later line, whatever its
 /// document, loses the person's text on the other document).
@@ -2251,11 +2251,11 @@ fn a_drop_drops_its_own_documents_run_and_no_other() {
     let g = ground();
     let verdict = json!({"resp": "rejected", "code": "out_of_bounds", "disposition": "permanent"});
     let k1 = g.hold_for(&insert(DOC, json!(["a"]), g.fake.head()), Reason::refused("out_of_bounds", verdict)).unwrap()["held"].as_u64().unwrap();
-    let OpAnswer::Answered(Ok(behind)) = g.holds.send_burst(&g.session, insert(OTHER, json!(["z"]), g.fake.head()), None) else { panic!("held behind the run") };
+    let OpAnswer::Answered(Ok(behind)) = g.holds.send_burst(&g.session, insert(OTHER, json!(["z"]), g.fake.head()), None) else { panic!("held behind the burst") };
     assert_eq!(behind["cause"], "behind", "{behind}");
     assert_eq!(g.holds.resolve(&g.session, k1, ResolveAct::Drop).unwrap(), Resolved::dropped(&[]));
     let docs: Vec<String> = g.lines().iter().map(|l| l["doc"].as_str().unwrap_or("?").to_string()).collect();
-    assert_eq!(docs, [OTHER], "the run is dropped, the other document's line stands");
+    assert_eq!(docs, [OTHER], "the burst is dropped, the other document's line stands");
     g.holds.probe("b-1");
     assert_eq!(g.fake.sends(), 1, "the other document's line is sent");
     assert!(g.lines().is_empty() && g.states().contains(&"kept".to_string()));
@@ -2442,12 +2442,12 @@ fn the_eleven_unholdable_writes_are_refused_under_a_standing_hold_and_dialed_els
             json!({"op": "version", "d_src": DOC}),
             json!({"op": "stage", "from": DOC}),
             json!({"op": "create_well_known_document", "account": "1.0.1", "slot": 2}),
-            json!({"op": "set_arrangement", "doc": DOC, "changes": [{"at": {"subspace": "1", "ordinal": "1"}, "width": "1", "runs": [{"origin": DOC, "i_start": format!("{DOC}.0.1.1"), "width": "1"}]}], "as_of": 1}),
+            json!({"op": "set_arrangement", "doc": DOC, "changes": [{"at": {"subspace": "1", "ordinal": "1"}, "width": "1", "ispans": [{"origin": DOC, "i_start": format!("{DOC}.0.1.1"), "width": "1"}]}], "as_of": 1}),
             json!({"op": "edit", "doc": DOC, "changes": [{"at": {"subspace": "1", "ordinal": "1"}, "width": "1", "values": ["a"]}], "as_of": 1}),
             json!({"op": "make_link", "home": OTHER, "from": {"addrs": [OTHER]}, "to": {"addrs": []}, "ty": {"addrs": [citation]}}),
             json!({"op": "nullify", "home": OTHER, "target": format!("{OTHER}.0.2.1")}),
             json!({"op": "edit_link", "original": format!("{OTHER}.0.2.1"), "d_s": OTHER, "d_a": DOC, "successor": {"from": {"addrs": []}, "to": {"addrs": []}, "ty": {"addrs": [citation]}}}),
-            json!({"op": "publish", "doc": OTHER, "draft": DOC, "runs": []}),
+            json!({"op": "publish", "doc": OTHER, "draft": DOC, "ispans": []}),
         ]
     };
     let poisoned = || json!({"resp": "rejected", "code": "poisoned", "disposition": "retry", "op": "insert"});
@@ -2524,7 +2524,7 @@ fn died(g: &Ground) -> Refusal {
 /// probe sends it from the head with no read once the board takes the
 /// session's writes, two minutes on, and keeps it (the mutants that face the
 /// burst, hold it `unreachable`, start its clock and hand it over, read its
-/// refusal as a refused run's, admit the send, or hold a non-burst write).
+/// refusal as a refused burst's, admit the send, or hold a non-burst write).
 #[test]
 fn a_death_at_a_bursts_dial_holds_it_and_at_another_writes_dial_holds_nothing() {
     let g = ground();
@@ -2673,7 +2673,7 @@ fn a_first_dial_the_board_gives_no_answer_to_holds_the_next_bursts_at_once_until
 fn a_first_dials_shift_whose_image_read_goes_unanswered_is_not_tried_and_runs_when_the_board_answers() {
     let g = ground();
     let typed = g.fake.head();
-    *g.fake.image.lock().unwrap() = vec![run(&i(10), 2), run(&i(1), 3)];
+    *g.fake.image.lock().unwrap() = vec![ispan(&i(10), 2), ispan(&i(1), 3)];
     g.fake.move_arrangement(DOC, 77);
     g.fake.image_unread.store(true, Ordering::SeqCst);
     let OpAnswer::Answered(Ok(held)) = g.holds.send_burst(&g.session, insert_at(DOC, 2, json!(["x"]), typed), Some(anchors(Some(&i(1)), Some(&i(2))))) else { panic!("held") };
@@ -2707,7 +2707,7 @@ fn a_first_dials_shift_whose_image_read_goes_unanswered_is_not_tried_and_runs_wh
 fn a_death_at_a_shifted_dial_holds_the_line_and_says_it() {
     let g = ground();
     let typed = g.fake.head();
-    *g.fake.image.lock().unwrap() = vec![run(&i(10), 2), run(&i(1), 3)];
+    *g.fake.image.lock().unwrap() = vec![ispan(&i(10), 2), ispan(&i(1), 3)];
     g.fake.move_arrangement(DOC, 77);
     // The page's own dial is refused stale; the shifted one meets the death.
     let fake = Arc::clone(&g.fake);
@@ -2751,7 +2751,7 @@ fn a_death_at_a_shifted_dial_holds_the_line_and_says_it() {
 fn a_death_at_the_shifts_image_read_holds_the_burst_for_the_next_session() {
     let g = ground();
     let typed = g.fake.head();
-    *g.fake.image.lock().unwrap() = vec![run(&i(10), 2), run(&i(1), 3)];
+    *g.fake.image.lock().unwrap() = vec![ispan(&i(10), 2), ispan(&i(1), 3)];
     g.fake.move_arrangement(DOC, 77);
     g.fake.image_closed.store(true, Ordering::SeqCst);
     let page = insert_at(DOC, 2, json!(["x"]), typed);
@@ -2803,7 +2803,7 @@ fn a_death_at_the_moved_holds_read_of_the_hands_holds_the_burst_for_the_next_ses
         let g = ground();
         let typed = g.fake.head();
         *g.fake.rows.lock().unwrap() = foreign();
-        *g.fake.image.lock().unwrap() = vec![run(&i(1), 1), run(&i(10), 1), run(&i(2), 2)];
+        *g.fake.image.lock().unwrap() = vec![ispan(&i(1), 1), ispan(&i(10), 1), ispan(&i(2), 2)];
         g.fake.move_arrangement(DOC, 77);
         g.fake.changes_closed.store(true, Ordering::SeqCst);
         let page = insert_at(DOC, 2, json!(["x"]), typed);
@@ -2862,7 +2862,7 @@ fn a_death_at_the_moved_holds_read_of_the_hands_holds_the_burst_for_the_next_ses
 fn a_death_at_the_read_of_the_hands_leaves_a_burst_held_behind_the_line_as_it_stood() {
     let g = ground();
     let typed = g.fake.head();
-    *g.fake.image.lock().unwrap() = vec![run(&i(1), 1), run(&i(10), 1), run(&i(2), 2)];
+    *g.fake.image.lock().unwrap() = vec![ispan(&i(1), 1), ispan(&i(10), 1), ispan(&i(2), 2)];
     g.fake.move_arrangement(DOC, 77);
     g.fake.changes_closed.store(true, Ordering::SeqCst);
     let (holds, session) = (Arc::downgrade(&g.holds), Arc::clone(&g.session));
@@ -2883,7 +2883,7 @@ fn a_death_at_the_read_of_the_hands_leaves_a_burst_held_behind_the_line_as_it_st
 ///
 /// It hands the document back to the automatic machine and answers at once
 /// (§4b.1: "the call answers once the line is handed to the machine, never
-/// after its ack"): nothing is dialed in the act and the run's lines stand
+/// after its ack"): nothing is dialed in the act and the burst's lines stand
 /// re-marked `behind`; the probe its caller hands the board's feed thread
 /// then sends and keeps them (the mutant that probes inside the act dials
 /// the board before the call answers).
@@ -2894,7 +2894,7 @@ fn resolve_send_answers_once_the_lines_are_handed_back() {
     let k = g.hold_for(&insert(DOC, json!(["a"]), g.fake.head()), Reason::refused("out_of_bounds", verdict)).unwrap()["held"].as_u64().unwrap();
     assert_eq!(g.holds.resolve(&g.session, k, ResolveAct::Send).unwrap(), Resolved::HandedBack);
     assert_eq!((g.fake.sends(), g.fake.health_reads.load(Ordering::SeqCst)), (0, 0), "nothing is dialed in the act");
-    assert_eq!(g.lines()[0]["cause"], "behind", "the run's line re-marked `behind`");
+    assert_eq!(g.lines()[0]["cause"], "behind", "the burst's line re-marked `behind`");
     g.holds.probe("b-1");
     assert_eq!(g.fake.sends(), 1, "the handed probe sends it");
     assert!(g.lines().is_empty() && g.states().contains(&"kept".to_string()));
@@ -3525,7 +3525,7 @@ fn a_landing_whose_hands_the_board_does_not_give_names_them_not_read_and_the_wal
 /// Checks that a settled line whose `done` is owed stays counted (§3c.3).
 ///
 /// It is the owed `done` the stop must count (skep #860). A held line is
-/// resent and acked while the device refuses every copy, a refused run
+/// resent and acked while the device refuses every copy, a refused burst
 /// standing on another document so the file stays: the line has left
 /// `held(session)` and is counted `kept` by `copies_owed`, and a reopen before
 /// the retry would read it as held; the device takes copies again and the
@@ -4097,10 +4097,10 @@ fn a_burst_the_queue_has_no_room_for_is_refused_held_full() {
 
 /// Checks that a burst's anchors spend the queue's budget beside its frame.
 ///
-/// Behind one refused run, small bursts on as many documents, each carrying
+/// Behind one refused burst, small bursts on as many documents, each carrying
 /// anchors of three quarters of `held::MAX_ANCHOR_BYTES`, sent by the
 /// burst's write path, are held `behind` as many as `held::MAX_HELD_BYTES`
-/// holds beside the run; and the next — its frame a few bytes, its anchors
+/// holds beside the burst; and the next — its frame a few bytes, its anchors
 /// carrying the queue past the budget — is refused `held_full`, naming its
 /// anchors' bytes against the queue's cap: no line, no `held` event, nothing
 /// dialed (the mutant that counts frames alone holds a page's anchors without
@@ -4117,7 +4117,7 @@ fn a_bursts_anchors_spend_the_queues_budget_beside_its_frame() {
     let fits = (MAX_HELD_BYTES - json_len(&run)) / (json_len(&delete(&doc(0), g.fake.head())) + anchors.bytes());
     let send = |n: usize| g.holds.send_burst(&g.session, delete(&doc(n), g.fake.head()), Some(anchors.clone()));
     for n in 0..fits {
-        let OpAnswer::Answered(Ok(held)) = send(n) else { panic!("held behind the refused run") };
+        let OpAnswer::Answered(Ok(held)) = send(n) else { panic!("held behind the refused burst") };
         assert_eq!(held["cause"], "behind", "{held}");
     }
     let _ = g.states();
@@ -4133,7 +4133,7 @@ fn a_bursts_anchors_spend_the_queues_budget_beside_its_frame() {
 /// Checks that a burst past the queue's line budget is refused `held_full`.
 ///
 /// It is the queue's line budget at the hold: the principal's file holds a
-/// refused run and small bursts on as many documents `behind` it,
+/// refused burst and small bursts on as many documents `behind` it,
 /// `held::MAX_HELD_LINES` lines in all — written whole before the session
 /// opens, as a relaunch finds them, their bytes a few megabytes, far under
 /// the frames' budget — and the next burst sent is refused `held_full`,
@@ -4296,7 +4296,7 @@ fn a_held_file_with_no_whole_header_line_is_read_as_fresh_and_said_on_talk() {
 fn a_held_file_the_compaction_cannot_remove_is_said_on_talk_and_appended_on() {
     use std::os::unix::fs::PermissionsExt;
     let g = ground();
-    // A refused run's line: the one `resolve(drop)` settles.
+    // A refused burst's line: the one `resolve(drop)` settles.
     let verdict = json!({"resp": "rejected", "code": "out_of_bounds", "disposition": "permanent"});
     let k = g.hold_for(&insert(DOC, json!(["a"]), g.fake.head()), Reason::refused("out_of_bounds", verdict)).unwrap()["held"].as_u64().unwrap();
     let ours = Chain::parse(&"ab".repeat(32)).unwrap();

@@ -16,7 +16,7 @@ use skep_content::ContentError;
 use skep_kernel::Seq;
 use skep_namespace::MintError;
 
-use crate::run_list::MAX_LIST_RUNS;
+use crate::ispan_list::MAX_LIST_ISPANS;
 
 /// INSERT rejection (ASN-0116; §3).
 ///
@@ -47,8 +47,8 @@ use crate::run_list::MAX_LIST_RUNS;
 /// and never `OutOfBounds`.
 ///
 /// `ListTooLong` is the list cap's refusal, the same on every write that
-/// can grow a run list: the insert would leave the content list it lands in
-/// longer than [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS). It is judged last,
+/// can grow an ispan list: the insert would leave the content list it lands in
+/// longer than [`MAX_LIST_ISPANS`](crate::MAX_LIST_ISPANS). It is judged last,
 /// on the list as the placement would leave it, and nothing is written; it
 /// carries the document whose list that is — the surface the insert lands
 /// in — and the count the write would have left. An insert that leaves the
@@ -70,11 +70,11 @@ pub enum InsertError {
     OutOfBounds,
     /// `values` is empty.
     EmptyContent,
-    /// The write would leave a run list longer than
-    /// [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS): `doc` the document whose
-    /// list, its content list, and `runs` how many runs the write would leave
+    /// The write would leave an ispan list longer than
+    /// [`MAX_LIST_ISPANS`](crate::MAX_LIST_ISPANS): `doc` the document whose
+    /// list, its content list, and `ispans` how many ispans the write would leave
     /// it holding.
-    ListTooLong { doc: Address, runs: usize },
+    ListTooLong { doc: Address, ispans: usize },
     /// A content mint was refused.
     Mint(MintError),
     /// A content write was refused.
@@ -89,9 +89,9 @@ pub enum InsertError {
 /// narrowing of Conflicts #7, and named for the predicate a caller runs to
 /// pre-validate), `SourceNotContentSubspace` (content-residence,
 /// `span.start().get(1) ≠ s_C`), `EmptySource` (registered-but-content-empty
-/// source, ASN-0118 enabled(COPY)), `DanglingSource` (a resolved run start
-/// ∉ dom(C) — S3★), `TooManyRuns` (the placement exceeds
-/// [`MAX_PLACED_RUNS`](crate::MAX_PLACED_RUNS) — a run budget the caller
+/// source, ASN-0118 enabled(COPY)), `DanglingSource` (a resolved ispan start
+/// ∉ dom(C) — S3★), `TooManyIspans` (the placement exceeds
+/// [`MAX_PLACED_ISPANS`](crate::MAX_PLACED_ISPANS) — an ispan budget the caller
 /// meets by splitting the copy), and
 /// `EmptyResult` (net placement empty after clipping). `NotOwner` carries the
 /// destination document, which is the only one COPY gates.
@@ -113,11 +113,11 @@ pub enum InsertError {
 /// its arrangement's last change; the sources are not judged for it.
 ///
 /// `ListTooLong` is the list cap's refusal ([`InsertError::ListTooLong`]'s,
-/// the same on every write that can grow a run list): the paste would leave
+/// the same on every write that can grow an ispan list): the paste would leave
 /// the destination's content list longer than
-/// [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS). It is another budget than
-/// `TooManyRuns`': that one counts the runs this copy places, this one the
-/// runs the destination would hold once they are placed, and it carries the
+/// [`MAX_LIST_ISPANS`](crate::MAX_LIST_ISPANS). It is another budget than
+/// `TooManyIspans`': that one counts the ispans this copy places, this one the
+/// ispans the destination would hold once they are placed, and it carries the
 /// destination and that count. Judged last, and nothing is written.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CopyError {
@@ -142,15 +142,15 @@ pub enum CopyError {
     NotOrdinalVSpan,
     /// A spec's span does not lie in the content subspace `s_C`.
     SourceNotContentSubspace,
-    /// A resolved run's start holds no value in the content store.
+    /// A resolved ispan's start holds no value in the content store.
     DanglingSource,
     /// The placement, or the walk resolving the specs, exceeds its budget.
-    TooManyRuns,
-    /// The write would leave a run list longer than
-    /// [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS): `doc` the document whose
-    /// list, its content list, and `runs` how many runs the write would leave
+    TooManyIspans,
+    /// The write would leave an ispan list longer than
+    /// [`MAX_LIST_ISPANS`](crate::MAX_LIST_ISPANS): `doc` the document whose
+    /// list, its content list, and `ispans` how many ispans the write would leave
     /// it holding.
-    ListTooLong { doc: Address, runs: usize },
+    ListTooLong { doc: Address, ispans: usize },
     /// Nothing survives clipping: the net placement is empty.
     EmptyResult,
 }
@@ -161,15 +161,15 @@ pub enum CopyError {
 /// `retrieve_v`'s. Destination `at` gets INSERT's
 /// `NotContentSubspace`/`OutOfBounds` split and `PublishedTarget` is
 /// PUB-2.11's refusal on the destination, as COPY's; `NotOwner` carries the
-/// destination, the only document the op gates. Per run, the shot's own
-/// verdicts on a client-supplied run: `BadRun` (its start is no content
+/// destination, the only document the op gates. Per ispan, the shot's own
+/// verdicts on a client-supplied ispan: `BadIspan` (its start is no content
 /// element, or the document the client's `origin` projects to is not the
 /// trunk of the document that minted it — address arithmetic, disclosing
 /// nothing), `SourceNotRegistered` (that origin document is not registered),
-/// `DanglingSource` (an address the run names holds no value — every address
-/// probed, as the shot probes a by-reference run, the run being the client's
-/// I-extent and no arrangement's), `TooManyRuns` (the placement exceeds
-/// [`MAX_PLACED_RUNS`](crate::MAX_PLACED_RUNS)), and `EmptyResult` (`runs`
+/// `DanglingSource` (an address the ispan names holds no value — every address
+/// probed, as the shot probes a by-reference ispan, the ispan being the client's
+/// I-extent and no arrangement's), `TooManyIspans` (the placement exceeds
+/// [`MAX_PLACED_ISPANS`](crate::MAX_PLACED_ISPANS)), and `EmptyResult` (`ispans`
 /// is empty). Which wins is stated on
 /// [`Vstream::reinstate`](crate::Vstream::reinstate). No `Withheld`: the
 /// origins' readability is the caller's, as COPY's sources' is, discharged
@@ -180,8 +180,8 @@ pub enum CopyError {
 ///
 /// `ListTooLong` is the list cap's refusal ([`InsertError::ListTooLong`]'s):
 /// the placement would leave the destination's content list longer than
-/// [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS). `TooManyRuns` counts the runs
-/// this reinstate places; this one the runs the destination would hold once
+/// [`MAX_LIST_ISPANS`](crate::MAX_LIST_ISPANS). `TooManyIspans` counts the ispans
+/// this reinstate places; this one the ispans the destination would hold once
 /// they are placed, and it carries the destination and that count. Judged
 /// last, and nothing is written.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -200,20 +200,20 @@ pub enum ReinstateError {
     NotContentSubspace,
     /// `at.ordinal` is outside the destination's `[1, n_C + 1]`.
     OutOfBounds,
-    /// A supplied run is not a content run of its stated origin.
-    BadRun,
-    /// A run's origin document is not a registered document.
+    /// A supplied ispan is not a content ispan of its stated origin.
+    BadIspan,
+    /// An ispan's origin document is not a registered document.
     SourceNotRegistered,
-    /// An address a supplied run names holds no stored value.
+    /// An address a supplied ispan names holds no stored value.
     DanglingSource,
-    /// The placement exceeds [`MAX_PLACED_RUNS`](crate::MAX_PLACED_RUNS).
-    TooManyRuns,
-    /// The write would leave a run list longer than
-    /// [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS): `doc` the document whose
-    /// list, its content list, and `runs` how many runs the write would leave
+    /// The placement exceeds [`MAX_PLACED_ISPANS`](crate::MAX_PLACED_ISPANS).
+    TooManyIspans,
+    /// The write would leave an ispan list longer than
+    /// [`MAX_LIST_ISPANS`](crate::MAX_LIST_ISPANS): `doc` the document whose
+    /// list, its content list, and `ispans` how many ispans the write would leave
     /// it holding.
-    ListTooLong { doc: Address, runs: usize },
-    /// `runs` is empty.
+    ListTooLong { doc: Address, ispans: usize },
+    /// `ispans` is empty.
     EmptyResult,
 }
 
@@ -228,9 +228,9 @@ pub enum ReinstateError {
 /// contained (`ordinal + width − 1 ≤ n_C`), and `width ≥ 1`.
 ///
 /// `ListTooLong` is the list cap's refusal ([`InsertError::ListTooLong`]'s):
-/// a removal that begins and ends inside one run leaves that run two, and
+/// a removal that begins and ends inside one ispan leaves that ispan two, and
 /// where that would leave the document's content list longer than
-/// [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS) the delete is refused — judged
+/// [`MAX_LIST_ISPANS`](crate::MAX_LIST_ISPANS) the delete is refused — judged
 /// last, nothing written, carrying the document and the count the removal
 /// would have left.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -252,11 +252,11 @@ pub enum DeleteError {
     OutOfBounds,
     /// `width` is zero.
     EmptyWidth,
-    /// The write would leave a run list longer than
-    /// [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS): `doc` the document whose
-    /// list, its content list, and `runs` how many runs the write would leave
+    /// The write would leave an ispan list longer than
+    /// [`MAX_LIST_ISPANS`](crate::MAX_LIST_ISPANS): `doc` the document whose
+    /// list, its content list, and `ispans` how many ispans the write would leave
     /// it holding.
-    ListTooLong { doc: Address, runs: usize },
+    ListTooLong { doc: Address, ispans: usize },
 }
 
 /// REARRANGE rejection (ASN-0119/0084 R-PRE; §6).
@@ -274,9 +274,9 @@ pub enum DeleteError {
 /// [`Vstream::rearrange`](crate::Vstream::rearrange)'s to say.
 ///
 /// `ListTooLong` is the list cap's refusal ([`InsertError::ListTooLong`]'s):
-/// a cut inside a run leaves that run two, and where the exchange would
+/// a cut inside an ispan leaves that ispan two, and where the exchange would
 /// leave the document's content list longer than
-/// [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS) the rearrange is refused — judged
+/// [`MAX_LIST_ISPANS`](crate::MAX_LIST_ISPANS) the rearrange is refused — judged
 /// last, nothing written, carrying the document and the count the exchange
 /// would have left.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -300,11 +300,11 @@ pub enum RearrangeError {
     OutOfBounds,
     /// The content subspace is empty.
     EmptyContentSubspace,
-    /// The write would leave a run list longer than
-    /// [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS): `doc` the document whose
-    /// list, its content list, and `runs` how many runs the write would leave
+    /// The write would leave an ispan list longer than
+    /// [`MAX_LIST_ISPANS`](crate::MAX_LIST_ISPANS): `doc` the document whose
+    /// list, its content list, and `ispans` how many ispans the write would leave
     /// it holding.
-    ListTooLong { doc: Address, runs: usize },
+    ListTooLong { doc: Address, ispans: usize },
 }
 
 /// CREATENEWVERSION rejection (ASN-0123; §7).
@@ -383,7 +383,7 @@ pub enum StageError {
 /// changes to one draft in one commit.
 ///
 /// One composition answers two wire frames — `edit`, whose changes mint
-/// values, and `set_arrangement`, whose changes place runs by identity (the
+/// values, and `set_arrangement`, whose changes place ispans by identity (the
 /// landing lane; skep #764) — and these are its verdicts under both.
 /// Which one wins when several apply is stated on
 /// [`Vstream::edit`](crate::Vstream::edit) and only there. The destination's
@@ -429,10 +429,10 @@ pub enum StageError {
 /// content — `OutOfBounds` as INSERT answers a placement where it removes
 /// nothing — `at` outside `[1, n_C + 1]` — and `EmptyResult` naming the
 /// change where it removes nothing and places nothing. Then, per change and
-/// per run it places by identity, as REINSTATE judges them and naming the
-/// change: `BadRun`, `SourceNotRegistered` and `DanglingSource`, with
-/// `TooManyRuns` where the call's placed runs pass
-/// [`MAX_PLACED_RUNS`](crate::MAX_PLACED_RUNS). Last, `Mint` and `Content`,
+/// per ispan it places by identity, as REINSTATE judges them and naming the
+/// change: `BadIspan`, `SourceNotRegistered` and `DanglingSource`, with
+/// `TooManyIspans` where the call's placed ispans pass
+/// [`MAX_PLACED_ISPANS`](crate::MAX_PLACED_ISPANS). Last, `Mint` and `Content`,
 /// the content mint's and the byte write's refusals, as INSERT wraps them.
 /// No `Withheld`: the origins' readability is the caller's, discharged at
 /// M10's door.
@@ -440,11 +440,11 @@ pub enum StageError {
 /// And `ListTooLong`, the list cap's refusal
 /// ([`InsertError::ListTooLong`]'s), under both frames: the changes would
 /// leave the draft's content list longer than
-/// [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS). It is judged after every other
+/// [`MAX_LIST_ISPANS`](crate::MAX_LIST_ISPANS). It is judged after every other
 /// verdict, on the list as all the changes together would leave it, so it
 /// names no change; it carries the draft and that count, and nothing is
-/// written. `TooManyRuns` counts the runs the call places; this one the
-/// runs the draft would hold.
+/// written. `TooManyIspans` counts the ispans the call places; this one the
+/// ispans the draft would hold.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EditError {
     /// The destination `doc` is not a registered document.
@@ -474,7 +474,7 @@ pub enum EditError {
     /// A document the request names is not a registered document.
     ///
     /// `change` is `None` for the head or the base to record, and the index
-    /// of the change for the origin of a run it places.
+    /// of the change for the origin of an ispan it places.
     SourceNotRegistered { change: Option<usize> },
     /// The request would write nothing.
     ///
@@ -494,19 +494,19 @@ pub enum EditError {
     /// Its removal runs past `n_C`, or it removes nothing and its `at` is
     /// outside `[1, n_C + 1]`.
     OutOfBounds { change: usize },
-    /// A run the change `change` places is no content run of its stated
+    /// An ispan the change `change` places is no content ispan of its stated
     /// origin.
-    BadRun { change: usize },
-    /// An address a run of the change `change` names holds no stored value.
+    BadIspan { change: usize },
+    /// An address an ispan of the change `change` names holds no stored value.
     DanglingSource { change: usize },
-    /// The call's placed runs exceed
-    /// [`MAX_PLACED_RUNS`](crate::MAX_PLACED_RUNS).
-    TooManyRuns,
-    /// The write would leave a run list longer than
-    /// [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS): `doc` the document whose
-    /// list, its content list, and `runs` how many runs the write would leave
+    /// The call's placed ispans exceed
+    /// [`MAX_PLACED_ISPANS`](crate::MAX_PLACED_ISPANS).
+    TooManyIspans,
+    /// The write would leave an ispan list longer than
+    /// [`MAX_LIST_ISPANS`](crate::MAX_LIST_ISPANS): `doc` the document whose
+    /// list, its content list, and `ispans` how many ispans the write would leave
     /// it holding.
-    ListTooLong { doc: Address, runs: usize },
+    ListTooLong { doc: Address, ispans: usize },
     /// A content mint was refused.
     Mint(MintError),
     /// A content write was refused.
@@ -514,8 +514,8 @@ pub enum EditError {
 }
 
 /// SUBSTITUTE rejection: the verdicts of the identity-checked substitution,
-/// the staging body that replaces the runs a draft arranges at each place
-/// of a list by the runs given for them.
+/// the staging body that replaces the ispans a draft arranges at each place
+/// of a list by the ispans given for them.
 ///
 /// The destination's three come first, ahead of every entry, as the
 /// in-place edits judge them: `DocNotRegistered`, `NotOwner` carrying the
@@ -528,10 +528,10 @@ pub enum EditError {
 /// caller gave it ([`Substitution::index`](crate::Substitution)): the
 /// first check that entry fails, in this order — `NotContentSubspace` (its
 /// place lies outside `s_C`), `Unrecorded` (the caller handed it no
-/// pieces), `Moved` (the draft does not arrange exactly its pieces' runs at
+/// pieces), `Moved` (the draft does not arrange exactly its pieces' ispans at
 /// its place, or the place overlaps the place of an entry before it), then,
-/// per run it puts in, REINSTATE's three on a run placed by identity:
-/// `BadRun` (its start is no content element), `SourceNotRegistered` (the
+/// per ispan it puts in, REINSTATE's three on an ispan placed by identity:
+/// `BadIspan` (its start is no content element), `SourceNotRegistered` (the
 /// document that minted it is not registered) and `DanglingSource` (an
 /// address it names holds no stored value, every address probed). Which
 /// entry answers when several fail is stated on
@@ -540,7 +540,7 @@ pub enum EditError {
 /// Last, `ListTooLong`, the list cap's refusal
 /// ([`InsertError::ListTooLong`]'s), which names no entry: the substitution
 /// would leave the draft's content list longer than
-/// [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS), judged on the list as every
+/// [`MAX_LIST_ISPANS`](crate::MAX_LIST_ISPANS), judged on the list as every
 /// entry together would leave it. It carries the draft and that count.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SubstituteError {
@@ -555,22 +555,22 @@ pub enum SubstituteError {
     /// The entry `index` came with no pieces: the caller holds no record of
     /// what its place arranges.
     Unrecorded { index: usize },
-    /// The draft does not arrange exactly the runs of the entry `index` at
+    /// The draft does not arrange exactly the ispans of the entry `index` at
     /// its place, or that place overlaps the place of an entry before it.
     Moved { index: usize },
-    /// A run the entry `index` puts in starts at no content element.
-    BadRun { index: usize },
-    /// The document that minted a run the entry `index` puts in is not
+    /// An ispan the entry `index` puts in starts at no content element.
+    BadIspan { index: usize },
+    /// The document that minted an ispan the entry `index` puts in is not
     /// registered.
     SourceNotRegistered { index: usize },
-    /// An address a run the entry `index` puts in names holds no stored
+    /// An address an ispan the entry `index` puts in names holds no stored
     /// value.
     DanglingSource { index: usize },
-    /// The write would leave a run list longer than
-    /// [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS): `doc` the document whose
-    /// list, its content list, and `runs` how many runs the write would leave
+    /// The write would leave an ispan list longer than
+    /// [`MAX_LIST_ISPANS`](crate::MAX_LIST_ISPANS): `doc` the document whose
+    /// list, its content list, and `ispans` how many ispans the write would leave
     /// it holding.
-    ListTooLong { doc: Address, runs: usize },
+    ListTooLong { doc: Address, ispans: usize },
 }
 
 /// PUBLISH rejection (PUB-2.33, PUB-8.1): the shot's verdicts.
@@ -593,17 +593,17 @@ pub enum SubstituteError {
 ///   shot refuses a draft the caller does not own, readable or not, carrying
 ///   the draft at fault.
 /// * `SourceNotRegistered` — the base, the document a named draft projects
-///   to (PUB-2.15; `draft` first, then each of `also` in order), or a run's
+///   to (PUB-2.15; `draft` first, then each of `also` in order), or an ispan's
 ///   origin document is not a registered document.
 /// * `BadStretches` — the shot's stretch list is no list of stretches of
 ///   its base ([`Shot::stretch_fault`](crate::Shot::stretch_fault)): it
 ///   rides no base, an entry starts at position 0 or below the reach of the
 ///   one before it, starts or reaches past the base's stated extent, or
-///   the counts do not partition the runs. Arithmetic on the request alone,
+///   the counts do not partition the ispans. Arithmetic on the request alone,
 ///   judged ahead of every registration; it discloses nothing about what
 ///   exists. The wire's door refuses such a frame before the store sees it,
 ///   so this is the verdict of a shot handed to the store another way.
-/// * `BadRun` — a supplied run is not a content run of its stated origin:
+/// * `BadIspan` — a supplied ispan is not a content ispan of its stated origin:
 ///   its start is not a content element, or its origin document — the trunk
 ///   (PUB-2.15) of the document that minted it — is not the document the
 ///   client's `origin` projects to. Address arithmetic on the request alone;
@@ -633,28 +633,28 @@ pub enum SubstituteError {
 ///   and it is minted published-born, your draft re-windowing it; private
 ///   documents are versionless."
 /// * `Withheld(origin_doc)` — the source gate (PUB-6.23, PUB-8.1's second
-///   constraint) refused a run: the payload is the origin document
-///   (PUB-8.4's `site.addr`) of the first supplied run, in run order, that
-///   the base does not already arrange — carried-ness is judged run by run
+///   constraint) refused an ispan: the payload is the origin document
+///   (PUB-8.4's `site.addr`) of the first supplied ispan, in ispan order, that
+///   the base does not already arrange — carried-ness is judged ispan by ispan
 ///   (PUB-6.24), not per origin document — whose origin document is not the
 ///   shot's own document and which the shooter may not read.
-/// * `DanglingSource` — an I-address a run names has no stored value
-///   (S3★): a by-reference run whose I-extent M4 does not hold whole, or a
-///   draft-native run whose bytes are not all there to re-insert.
-/// * `TooManyRuns` — the shot's placement — the runs it places, each
+/// * `DanglingSource` — an I-address an ispan names has no stored value
+///   (S3★): a by-reference ispan whose I-extent M4 does not hold whole, or a
+///   draft-native ispan whose bytes are not all there to re-insert.
+/// * `TooManyIspans` — the shot's placement — the ispans it places, each
 ///   stretch's accumulated apart — exceeds
-///   [`MAX_PLACED_RUNS`](crate::MAX_PLACED_RUNS), the budget COPY, REINSTATE
+///   [`MAX_PLACED_ISPANS`](crate::MAX_PLACED_ISPANS), the budget COPY, REINSTATE
 ///   and the shot share; a shot cannot be split to meet it.
 /// * `TooManyValues` — the positions the shot re-inserts
 ///   ([`Shot::reinserted_values`](crate::Shot::reinserted_values): the
-///   distinct positions the draft-native runs name) exceed
+///   distinct positions the draft-native ispans name) exceed
 ///   [`MAX_REINSERTED_VALUES`](crate::MAX_REINSERTED_VALUES): each is
 ///   re-inserted as fresh identity, and the walks of the draft's stored
 ///   pieces are bounded by their count. Arithmetic on the request alone, it
 ///   discloses nothing about what exists; a shot cannot be split to meet
-///   it. Its own verdict and not `TooManyRuns`'s, since the re-inserted
+///   it. Its own verdict and not `TooManyIspans`'s, since the re-inserted
 ///   values are I-adjacent and coalesce: a shot refused here may place a
-///   single run.
+///   single ispan.
 /// * `TooManyUnits` — the units the shot re-inserts
 ///   ([`Shot::reinserted_units`](crate::Shot::reinserted_units): the atoms
 ///   and the maximal runs of single-byte values of its unminted portions,
@@ -670,12 +670,12 @@ pub enum SubstituteError {
 ///   shot cannot be split to meet it.
 /// * `ListTooLong` — the list cap's refusal
 ///   ([`InsertError::ListTooLong`]'s): the member the shot would mint would
-///   be born holding more runs than
-///   [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS) — its base's list with every
-///   stretch spliced in, which no count of the shot's own runs tells. It is
+///   be born holding more ispans than
+///   [`MAX_LIST_ISPANS`](crate::MAX_LIST_ISPANS) — its base's list with every
+///   stretch spliced in, which no count of the shot's own ispans tells. It is
 ///   judged last, on that list, and nothing is minted; it carries the
-///   address the shot names and the count. `TooManyRuns` is the budget on
-///   the runs the shot places, this one on the runs its member would hold.
+///   address the shot names and the count. `TooManyIspans` is the budget on
+///   the ispans the shot places, this one on the ispans its member would hold.
 /// * `Mint` / `Content` — the identity mint, a content mint, or a content
 ///   write refused (M3/M4's own boundary refusals; defensive).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -686,13 +686,13 @@ pub enum PublishError {
     /// the shot names — `draft`, or one of `also`; carries the document that
     /// failed.
     NotOwner(Address),
-    /// The base, a named draft's document or a run's origin is not
+    /// The base, a named draft's document or an ispan's origin is not
     /// registered.
     SourceNotRegistered,
     /// The stretch list is no list of stretches of the shot's base.
     BadStretches,
-    /// A supplied run is not a content run of its stated origin.
-    BadRun,
+    /// A supplied ispan is not a content ispan of its stated origin.
+    BadIspan,
     /// The base is neither the document nor a member of its chain.
     BaseNotInChain,
     /// The base is absent, and a member exists.
@@ -704,21 +704,21 @@ pub enum PublishError {
     ClaimRefused(Address),
     /// The document is private: private documents are versionless.
     PrivateSourceVersionless,
-    /// The source gate refused a run; carries that run's origin document.
+    /// The source gate refused an ispan; carries that ispan's origin document.
     Withheld(Address),
-    /// An I-address a supplied run names has no stored value.
+    /// An I-address a supplied ispan names has no stored value.
     DanglingSource,
-    /// The placement exceeds [`MAX_PLACED_RUNS`](crate::MAX_PLACED_RUNS).
-    TooManyRuns,
+    /// The placement exceeds [`MAX_PLACED_ISPANS`](crate::MAX_PLACED_ISPANS).
+    TooManyIspans,
     /// The positions the shot re-inserts exceed `MAX_REINSERTED_VALUES`.
     TooManyValues,
     /// The units the shot re-inserts exceed `MAX_REINSERTED_UNITS`.
     TooManyUnits,
-    /// The shot would mint a member holding more runs than
-    /// [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS): `doc` the address the shot
-    /// names, and `runs` how many runs the member's content list would
+    /// The shot would mint a member holding more ispans than
+    /// [`MAX_LIST_ISPANS`](crate::MAX_LIST_ISPANS): `doc` the address the shot
+    /// names, and `ispans` how many ispans the member's content list would
     /// hold.
-    ListTooLong { doc: Address, runs: usize },
+    ListTooLong { doc: Address, ispans: usize },
     /// The identity mint or a content mint was refused.
     Mint(MintError),
     /// A content write was refused.
@@ -728,13 +728,13 @@ pub enum PublishError {
 /// Link-seating rejection (ASN-0047 CL-OWN/CL-UNIQ; §8).
 ///
 /// `NotLinkAddress` — `link` is not a full element position
-/// `doc·0·s_L·ordinal`, the shape a seated run's start must have;
+/// `doc·0·s_L·ordinal`, the shape a seated ispan's start must have;
 /// `NotHomeLink` — `origin(link) ≠ doc` (via M1's `document_of`);
-/// `AlreadySeated` — the link is already inside the doc's link-run
+/// `AlreadySeated` — the link is already inside the doc's link-ispan
 /// I-extents; `ListTooLong` — the list cap's refusal
 /// ([`InsertError::ListTooLong`]'s) on the link list: seating the link would
 /// leave `doc`'s link list longer than
-/// [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS), and it carries the home and the
+/// [`MAX_LIST_ISPANS`](crate::MAX_LIST_ISPANS), and it carries the home and the
 /// count the seat would have left.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SeatError {
@@ -744,11 +744,11 @@ pub enum SeatError {
     NotHomeLink,
     /// `link` is already seated in `doc`'s link subspace.
     AlreadySeated,
-    /// The write would leave a run list longer than
-    /// [`MAX_LIST_RUNS`](crate::MAX_LIST_RUNS): `doc` the document whose
-    /// list, its link list, and `runs` how many runs the write would leave
+    /// The write would leave an ispan list longer than
+    /// [`MAX_LIST_ISPANS`](crate::MAX_LIST_ISPANS): `doc` the document whose
+    /// list, its link list, and `ispans` how many ispans the write would leave
     /// it holding.
-    ListTooLong { doc: Address, runs: usize },
+    ListTooLong { doc: Address, ispans: usize },
 }
 
 // `?`-desugaring conversions the in-closure mint/write calls depend on:
@@ -808,19 +808,19 @@ impl From<ContentError> for PublishError {
     }
 }
 
-/// Writes the list cap's refusal of `op`: the document, the runs the write
+/// Writes the list cap's refusal of `op`: the document, the ispans the write
 /// would leave its list holding, and the cap.
 ///
 /// One sentence for every operation that can grow a list, so a rendering of
 /// the refusal names the same three facts whichever write met it.
-fn list_too_long(f: &mut fmt::Formatter<'_>, op: &str, doc: &Address, runs: usize) -> fmt::Result {
-    write!(f, "{op}: the write would leave {doc}'s run list {runs} runs long, past the cap of {MAX_LIST_RUNS} runs on one list")
+fn list_too_long(f: &mut fmt::Formatter<'_>, op: &str, doc: &Address, ispans: usize) -> fmt::Result {
+    write!(f, "{op}: the write would leave {doc}'s ispan list {ispans} ispans long, past the cap of {MAX_LIST_ISPANS} ispans on one list")
 }
 
 impl fmt::Display for PublishError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            PublishError::ListTooLong { doc, runs } => list_too_long(f, "publish", doc, *runs),
+            PublishError::ListTooLong { doc, ispans } => list_too_long(f, "publish", doc, *ispans),
             PublishError::DocNotRegistered => {
                 f.write_str("publish: doc is not a registered document")
             }
@@ -828,13 +828,13 @@ impl fmt::Display for PublishError {
                 f.write_str("publish: the caller is not the document's effective owner (ω)")
             }
             PublishError::SourceNotRegistered => f.write_str(
-                "publish: the base, the draft, or a run's origin is not a registered document",
+                "publish: the base, the draft, or an ispan's origin is not a registered document",
             ),
             PublishError::BadStretches => f.write_str(
-                "publish: the stretch list is no list of stretches of the shot's base — ascending and apart, inside the base's extent, their counts the runs'",
+                "publish: the stretch list is no list of stretches of the shot's base — ascending and apart, inside the base's extent, their counts the ispans'",
             ),
-            PublishError::BadRun => f.write_str(
-                "publish: a supplied run is not a content run of its stated origin",
+            PublishError::BadIspan => f.write_str(
+                "publish: a supplied ispan is not a content ispan of its stated origin",
             ),
             PublishError::BaseNotInChain => f.write_str(
                 "publish: the base is neither the document nor a member of its chain",
@@ -852,13 +852,13 @@ impl fmt::Display for PublishError {
                 "publish: the document is private — publishing means minting a separate edition; private documents are versionless (PUB-2.9)",
             ),
             PublishError::Withheld(_) => f.write_str(
-                "publish: a supplied run windows an origin the shooter may not read (withheld)",
+                "publish: a supplied ispan windows an origin the shooter may not read (withheld)",
             ),
             PublishError::DanglingSource => f.write_str(
-                "publish: a supplied run names an I-address with no stored value (S3★)",
+                "publish: a supplied ispan names an I-address with no stored value (S3★)",
             ),
-            PublishError::TooManyRuns => {
-                f.write_str("publish: the placement exceeds the per-transaction run budget")
+            PublishError::TooManyIspans => {
+                f.write_str("publish: the placement exceeds the per-transaction ispan budget")
             }
             PublishError::TooManyValues => f.write_str(
                 "publish: the distinct positions the shot re-inserts from its drafts exceed the re-insert's position budget",
@@ -885,7 +885,7 @@ impl Error for PublishError {
 impl fmt::Display for InsertError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            InsertError::ListTooLong { doc, runs } => list_too_long(f, "insert", doc, *runs),
+            InsertError::ListTooLong { doc, ispans } => list_too_long(f, "insert", doc, *ispans),
             InsertError::DocNotRegistered => f.write_str("insert: doc is not a registered document"),
             InsertError::NotOwner(_) => {
                 f.write_str("insert: the caller is not the document's effective owner (ω)")
@@ -924,7 +924,7 @@ impl Error for InsertError {
 impl fmt::Display for CopyError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            CopyError::ListTooLong { doc, runs } => return list_too_long(f, "copy", doc, *runs),
+            CopyError::ListTooLong { doc, ispans } => return list_too_long(f, "copy", doc, *ispans),
             CopyError::DocNotRegistered => "copy: doc is not a registered document",
             CopyError::NotOwner(_) => {
                 "copy: the caller is not the destination document's effective owner (ω)"
@@ -948,10 +948,10 @@ impl fmt::Display for CopyError {
                 "copy: a spec's span does not lie in the content subspace s_C"
             }
             CopyError::DanglingSource => {
-                "copy: a resolved run start is not present in the content store (S3★)"
+                "copy: a resolved ispan start is not present in the content store (S3★)"
             }
-            CopyError::TooManyRuns => {
-                "copy: the placement exceeds the per-transaction run budget"
+            CopyError::TooManyIspans => {
+                "copy: the placement exceeds the per-transaction ispan budget"
             }
             CopyError::EmptyResult => "copy: the net placement is empty after clipping",
         })
@@ -962,7 +962,7 @@ impl Error for CopyError {}
 impl fmt::Display for ReinstateError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            ReinstateError::ListTooLong { doc, runs } => return list_too_long(f, "reinstate", doc, *runs),
+            ReinstateError::ListTooLong { doc, ispans } => return list_too_long(f, "reinstate", doc, *ispans),
             ReinstateError::DocNotRegistered => "reinstate: doc is not a registered document",
             ReinstateError::NotOwner(_) => {
                 "reinstate: the caller is not the destination document's effective owner (ω)"
@@ -971,7 +971,7 @@ impl fmt::Display for ReinstateError {
                 "reinstate: the destination document is published — it advances by versions; stage the change in a draft, then publish it as the next version"
             }
             ReinstateError::ArrangementMoved { .. } => {
-                "reinstate: typed against a state older than the destination's last arrangement change (as_of is below it); read the destination again and place the runs against what it holds now"
+                "reinstate: typed against a state older than the destination's last arrangement change (as_of is below it); read the destination again and place the ispans against what it holds now"
             }
             ReinstateError::NotContentSubspace => {
                 "reinstate: at.subspace is not the content subspace s_C"
@@ -979,19 +979,19 @@ impl fmt::Display for ReinstateError {
             ReinstateError::OutOfBounds => {
                 "reinstate: at.ordinal is outside the valid insertion range [1, n_C + 1]"
             }
-            ReinstateError::BadRun => {
-                "reinstate: a supplied run is not a content run of its stated origin"
+            ReinstateError::BadIspan => {
+                "reinstate: a supplied ispan is not a content ispan of its stated origin"
             }
             ReinstateError::SourceNotRegistered => {
-                "reinstate: a run's origin is not a registered document"
+                "reinstate: an ispan's origin is not a registered document"
             }
             ReinstateError::DanglingSource => {
-                "reinstate: a supplied run names an I-address with no stored value (S3★)"
+                "reinstate: a supplied ispan names an I-address with no stored value (S3★)"
             }
-            ReinstateError::TooManyRuns => {
-                "reinstate: the placement exceeds the per-transaction run budget"
+            ReinstateError::TooManyIspans => {
+                "reinstate: the placement exceeds the per-transaction ispan budget"
             }
-            ReinstateError::EmptyResult => "reinstate: runs is empty",
+            ReinstateError::EmptyResult => "reinstate: ispans is empty",
         })
     }
 }
@@ -1000,7 +1000,7 @@ impl Error for ReinstateError {}
 impl fmt::Display for EditError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            EditError::ListTooLong { doc, runs } => return list_too_long(f, "edit", doc, *runs),
+            EditError::ListTooLong { doc, ispans } => return list_too_long(f, "edit", doc, *ispans),
             EditError::DocNotRegistered => "edit: doc is not a registered document",
             EditError::NotOwner(_) => {
                 "edit: the caller is not the document's effective owner (ω)"
@@ -1030,7 +1030,7 @@ impl fmt::Display for EditError {
                 "edit: the head, or the base to record, is not a registered document"
             }
             EditError::SourceNotRegistered { change: Some(_) } => {
-                "edit: a run's origin is not a registered document"
+                "edit: an ispan's origin is not a registered document"
             }
             EditError::EmptyResult { change: None } => {
                 "edit: the request holds no change and names neither a base nor a merge"
@@ -1050,13 +1050,13 @@ impl fmt::Display for EditError {
             EditError::OutOfBounds { .. } => {
                 "edit: a change reaches past the arranged content (at + width − 1 > n_C, or a placement outside [1, n_C + 1])"
             }
-            EditError::BadRun { .. } => {
-                "edit: a supplied run is not a content run of its stated origin"
+            EditError::BadIspan { .. } => {
+                "edit: a supplied ispan is not a content ispan of its stated origin"
             }
             EditError::DanglingSource { .. } => {
-                "edit: a supplied run names an I-address with no stored value (S3★)"
+                "edit: a supplied ispan names an I-address with no stored value (S3★)"
             }
-            EditError::TooManyRuns => "edit: the placement exceeds the per-transaction run budget",
+            EditError::TooManyIspans => "edit: the placement exceeds the per-transaction ispan budget",
             // This layer only — the inner message is the `source`.
             EditError::Mint(_) => "edit: content mint failed",
             EditError::Content(_) => "edit: content write rejected",
@@ -1076,7 +1076,7 @@ impl Error for EditError {
 impl fmt::Display for SubstituteError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            SubstituteError::ListTooLong { doc, runs } => return list_too_long(f, "substitute", doc, *runs),
+            SubstituteError::ListTooLong { doc, ispans } => return list_too_long(f, "substitute", doc, *ispans),
             SubstituteError::DocNotRegistered => "substitute: doc is not a registered document",
             SubstituteError::NotOwner(_) => {
                 "substitute: the caller is not the document's effective owner (ω)"
@@ -1091,16 +1091,16 @@ impl fmt::Display for SubstituteError {
                 "substitute: an entry came with no pieces — no record names what its place arranges"
             }
             SubstituteError::Moved { .. } => {
-                "substitute: the document does not arrange an entry's runs at its place, or the place overlaps an earlier entry's — nothing was changed"
+                "substitute: the document does not arrange an entry's ispans at its place, or the place overlaps an earlier entry's — nothing was changed"
             }
-            SubstituteError::BadRun { .. } => {
-                "substitute: a run put in is not a content run"
+            SubstituteError::BadIspan { .. } => {
+                "substitute: an ispan put in is not a content ispan"
             }
             SubstituteError::SourceNotRegistered { .. } => {
-                "substitute: the document that minted a run put in is not registered"
+                "substitute: the document that minted an ispan put in is not registered"
             }
             SubstituteError::DanglingSource { .. } => {
-                "substitute: a run put in names an I-address with no stored value (S3★)"
+                "substitute: an ispan put in names an I-address with no stored value (S3★)"
             }
         })
     }
@@ -1110,7 +1110,7 @@ impl Error for SubstituteError {}
 impl fmt::Display for DeleteError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            DeleteError::ListTooLong { doc, runs } => return list_too_long(f, "delete", doc, *runs),
+            DeleteError::ListTooLong { doc, ispans } => return list_too_long(f, "delete", doc, *ispans),
             DeleteError::DocNotRegistered => "delete: doc is not a registered document",
             DeleteError::NotOwner(_) => {
                 "delete: the caller is not the document's effective owner (ω)"
@@ -1133,7 +1133,7 @@ impl Error for DeleteError {}
 impl fmt::Display for RearrangeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            RearrangeError::ListTooLong { doc, runs } => return list_too_long(f, "rearrange", doc, *runs),
+            RearrangeError::ListTooLong { doc, ispans } => return list_too_long(f, "rearrange", doc, *ispans),
             RearrangeError::DocNotRegistered => "rearrange: doc is not a registered document",
             RearrangeError::NotOwner(_) => {
                 "rearrange: the caller is not the document's effective owner (ω)"
@@ -1217,7 +1217,7 @@ impl Error for StageError {
 impl fmt::Display for SeatError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            SeatError::ListTooLong { doc, runs } => return list_too_long(f, "seat", doc, *runs),
+            SeatError::ListTooLong { doc, ispans } => return list_too_long(f, "seat", doc, *ispans),
             SeatError::NotLinkAddress => {
                 "seat: link is not a full element position in the link subspace s_L"
             }

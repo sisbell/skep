@@ -7,8 +7,8 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
 
 - **Links as records** — each link has a permanent address in its home
   document, so a link can name another link, and carries three endsets
-  (from / to / type), each a span sequence stored exactly as deposited.
-  Nothing stored is ever updated or removed.
+  (from / to / type), each a span sequence read back exactly as
+  deposited. Nothing stored is ever updated or removed.
 - **Typed by address** — a type is matched by the addresses its slot
   names, never by their contents, so any address can type a link. Five
   shipped types, at ghost addresses where nothing is ever minted, carry
@@ -40,9 +40,9 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   `ReadPrice`): its in-lock reads — the caller's link-holding homes × the
   entries read over them, per re-windowed draft a bound on what the
   commit reads at its places (M5's `substitution_steps`), a fence stab a
-  re-inserted run and a lookup a run placed by reference — against
+  re-inserted ispan and a lookup an ispan placed by reference — against
   `MAX_PUBLICATION_READS`, and the bytes it would stage, from a
-  worst-case table held equal to the kernel's own accounting, each run
+  worst-case table held equal to the kernel's own accounting, each ispan
   of the request at the bytes of the addresses it is journaled with,
   against
   the transaction budget — a shot's re-inserted values BY THE UNIT, an
@@ -50,8 +50,8 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   own bytes, the units the ones M5's count answers
   (`Shot::reinserted_units`), so a long run of typed bytes is priced
   near its length; and a shot that names its change against its base at
-  the runs of the change and one entry a stretch (`STRETCH_BYTES`), its
-  placing record carrying those and never the base's runs. The price
+  the ispans of the change and one entry a stretch (`STRETCH_BYTES`), its
+  placing record carrying those and never the base's ispans. The price
   carries those units too (`ReadPrice::units`,
   beside `UNIT_BUDGET` and `POSITION_BUDGET`, M5's two re-insert
   budgets), which the store refuses on and the price never does. It is
@@ -63,7 +63,7 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   correspondence records the caller may read and no other, in the
   re-window's steps and in the bytes, a shot's units are counted only
   where the class admits every draft it names, a re-windowed draft's
-  content runs only where the class admits that draft, and the stored
+  content ispans only where the class admits that draft, and the stored
   type a rest's fresh mark is priced from is read only where the class
   admits the original's home, a link homed elsewhere priced as an
   address where no link stands — a price is answered ahead of the

@@ -73,18 +73,18 @@ struct Chain {
     f: String,
 }
 
-/// P's one I-run under `E`'s own content chain — what every arrangement that
+/// P's one ispan under `E`'s own content chain — what every arrangement that
 /// holds P images, and what a V-spec over P resolves to.
-fn p_run(e: &str) -> (String, u64) {
+fn p_ispan(e: &str) -> (String, u64) {
     (format!("{e}.0.1.1"), P_LEN)
 }
 
-/// Q's one I-run, `E`'s own chain past P.
-fn q_run(e: &str) -> (String, u64) {
+/// Q's one ispan, `E`'s own chain past P.
+fn q_ispan(e: &str) -> (String, u64) {
     (format!("{e}.0.1.{}", P_LEN + 1), Q_LEN)
 }
 
-/// P's I-span as a stored slot spells it: the run's start, the count in the
+/// P's I-span as a stored slot spells it: the ispan's start, the count in the
 /// width's last component.
 fn p_slot(e: &str) -> Value {
     json!([{"start": format!("{e}.0.1.1"), "width": format!("0.0.0.0.0.0.0.{P_LEN}")}])
@@ -117,17 +117,17 @@ fn history_rows(port: u16, token: Option<&str>, d: &str, from: u64, width: u64) 
 fn chain(port: u16, signed: &str, bare: &str) -> Chain {
     let e = edition_with(port, signed, P);
     assert_eq!(e, nth_document(CLAIMANT_ACCOUNT, 2), "the claimant's second document");
-    assert_eq!(image_runs(port, None, &e, 1, P_LEN), vec![p_run(&e)]);
-    // Shot 1, the birth version: E's own runs by reference.
-    let e1 = shot(port, signed, &e, Some((&e, P_LEN)), None, &shot_runs(port, None, &e, 1, P_LEN));
+    assert_eq!(image_ispans(port, None, &e, 1, P_LEN), vec![p_ispan(&e)]);
+    // Shot 1, the birth version: E's own ispans by reference.
+    let e1 = shot(port, signed, &e, Some((&e, P_LEN)), None, &shot_ispans(port, None, &e, 1, P_LEN));
     assert_eq!(e1, format!("{e}.1"));
     // Q staged in a draft; shot 2 off E.1: P by reference, Q re-minted under
     // E's own content chain.
     let d_q = draft_with(port, bare, Q);
     assert_eq!(d_q, nth_document(CLAIMANT_ACCOUNT, 3));
-    let mut runs = shot_runs(port, None, &e1, 1, P_LEN);
-    runs.push(run(&d_q, &format!("{d_q}.0.1.1"), Q_LEN));
-    let e2 = shot(port, signed, &e, Some((&e1, P_LEN)), Some(&d_q), &runs);
+    let mut ispans = shot_ispans(port, None, &e1, 1, P_LEN);
+    ispans.push(ispan(&d_q, &format!("{d_q}.0.1.1"), Q_LEN));
+    let e2 = shot(port, signed, &e, Some((&e1, P_LEN)), Some(&d_q), &ispans);
     assert_eq!(e2, format!("{e}.2"));
     assert_eq!(content_extent(port, None, &e2), P_LEN + Q_LEN);
     assert_eq!(text_of(port, None, &e2, 1, P_LEN), P);
@@ -135,37 +135,37 @@ fn chain(port: u16, signed: &str, bare: &str) -> Chain {
     // P's bytes are ONE identity at E.1, at E.2 and at the bare E, which
     // floats to E.2 (PUB-2.49); Q's are E's own chain past P.
     for d in [e1.as_str(), e2.as_str(), e.as_str()] {
-        assert_eq!(image_runs(port, None, d, 1, P_LEN), vec![p_run(&e)], "P at {d}");
+        assert_eq!(image_ispans(port, None, d, 1, P_LEN), vec![p_ispan(&e)], "P at {d}");
     }
-    assert_eq!(image_runs(port, None, &e2, P_LEN + 1, Q_LEN), vec![q_run(&e)]);
+    assert_eq!(image_ispans(port, None, &e2, P_LEN + 1, Q_LEN), vec![q_ispan(&e)]);
     // F transcludes P from E: `copy` reads the address named — E's own
     // arrangement, which holds P (§The publish shot and head-float).
     let f = owner_draft(port, bare);
     assert_eq!(f, nth_document(CLAIMANT_ACCOUNT, 4));
     expect_resp(&copy_span(port, bare, &f, 1, &e, 1, P_LEN), "ack");
-    assert_eq!(image_runs(port, Some(bare), &f, 1, P_LEN), vec![p_run(&e)], "F holds P's identity");
+    assert_eq!(image_ispans(port, Some(bare), &f, 1, P_LEN), vec![p_ispan(&e)], "F holds P's identity");
     Chain { e, e1, e2, f }
 }
 
 /// A shot staged off `E.1` once `E.2` exists: `E.1`'s daughter `E.1.1`, in
 /// the nested form (PUB-2.55), holding P by reference.
 fn daughter(port: u16, signed: &str, c: &Chain) -> String {
-    let runs = shot_runs(port, None, &c.e1, 1, P_LEN);
-    let d = shot(port, signed, &c.e, Some((&c.e1, P_LEN)), None, &runs);
+    let ispans = shot_ispans(port, None, &c.e1, 1, P_LEN);
+    let d = shot(port, signed, &c.e, Some((&c.e1, P_LEN)), None, &ispans);
     assert_eq!(d, format!("{}.1", c.e1));
-    assert_eq!(image_runs(port, None, &d, 1, P_LEN), vec![p_run(&c.e)]);
+    assert_eq!(image_ispans(port, None, &d, 1, P_LEN), vec![p_ispan(&c.e)]);
     d
 }
 
 /// A third trunk shot, off `E.2`, re-supplying Q alone: `E.3`, holding none
 /// of P — and the bare `E` floats to it.
 fn third_member(port: u16, signed: &str, c: &Chain) -> String {
-    let runs = shot_runs(port, None, &c.e2, P_LEN + 1, Q_LEN);
-    let e3 = shot(port, signed, &c.e, Some((&c.e2, P_LEN + Q_LEN)), None, &runs);
+    let ispans = shot_ispans(port, None, &c.e2, P_LEN + 1, Q_LEN);
+    let e3 = shot(port, signed, &c.e, Some((&c.e2, P_LEN + Q_LEN)), None, &ispans);
     assert_eq!(e3, format!("{}.3", c.e));
     assert_eq!(content_extent(port, None, &e3), Q_LEN);
     assert_eq!(text_of(port, None, &e3, 1, Q_LEN), Q);
-    assert_eq!(image_runs(port, None, &e3, 1, Q_LEN), vec![q_run(&c.e)]);
+    assert_eq!(image_ispans(port, None, &e3, 1, Q_LEN), vec![q_ispan(&c.e)]);
     assert_eq!(content_extent(port, None, &c.e), Q_LEN, "the bare address floats to E.3");
     e3
 }
@@ -222,7 +222,7 @@ fn the_link_lands_in_the_members_own_subspace_and_the_members_content_does_not_g
     let bare = open_session(port, CLAIMANT_PRINCIPAL);
     let Chain { e, e1, e2, .. } = chain(port, &signed, &bare);
     let extent_before = content_extent(port, None, &e2);
-    let image_before = image_runs(port, None, &e2, 1, P_LEN + Q_LEN);
+    let image_before = image_ispans(port, None, &e2, 1, P_LEN + Q_LEN);
 
     let l1 = acked_addr(&op(port, Some(&signed), &citation(&e2, &vspec(&e2, 1, P_LEN), &vspec(&e1, 1, P_LEN))));
     assert_eq!(l1, format!("{e2}.0.2.1"), "the member's own link subspace, ordinal 1");
@@ -246,7 +246,7 @@ fn the_link_lands_in_the_members_own_subspace_and_the_members_content_does_not_g
         "the slots as stored: {link}"
     );
     assert_eq!(content_extent(port, None, &e2), extent_before, "the content arrangement does not grow");
-    assert_eq!(image_runs(port, None, &e2, 1, P_LEN + Q_LEN), image_before);
+    assert_eq!(image_ispans(port, None, &e2, 1, P_LEN + Q_LEN), image_before);
     assert_eq!(find_links_ftt_home(port, None, &e2), vec![l1, l2]);
     assert_eq!(find_links_ftt_home(port, None, &e1), Vec::<String>::new(), "E.1's subspace holds none");
     sd.shutdown();
@@ -552,7 +552,7 @@ fn the_publication_s_links_entry_lands_in_the_members_own_subspace_and_is_found_
     let bare = open_session(port, CLAIMANT_PRINCIPAL);
     let Chain { e, e1, e2, f } = chain(port, &signed, &bare);
     let head = json(&get(port, "/health").1)["log_position"].as_u64().expect("log_position");
-    let mut frame: Value = serde_json::from_str(&publish_frame(&e, Some((&e2, P_LEN + Q_LEN)), None, &shot_runs(port, None, &e2, 1, P_LEN + Q_LEN))).expect("a frame");
+    let mut frame: Value = serde_json::from_str(&publish_frame(&e, Some((&e2, P_LEN + Q_LEN)), None, &shot_ispans(port, None, &e2, 1, P_LEN + Q_LEN))).expect("a frame");
     frame["links"] = json!([{"home": "member", "from": {"member": [{"ordinal": "1", "width": P_LEN.to_string()}]}, "to": {"addrs": []}, "ty": {"addrs": [T_CITATION]}}]);
     let e3 = acked_addr(&op(port, Some(&signed), &frame.to_string()));
     assert_eq!(e3, format!("{e}.3"));

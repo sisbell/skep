@@ -118,25 +118,25 @@
 //! [`MAX_COMPARE_OPERAND_BLOCKS`]'s card says why.
 //!
 //! Those budgets are the whole of what the three refuse for size. None
-//! prices the way to a span: M5 reaches a span by a descent of the run-list —
+//! prices the way to a span: M5 reaches a span by a descent of the ispan-list —
 //! a node a level of its tree, whatever the list holds left of the span — and
-//! reads from there the runs the span yields, so what a resolution reads is
+//! reads from there the ispans the span yields, so what a resolution reads is
 //! what it produces, and each budget counts that as it is produced. A span
 //! that resolves to nothing — R6's silent degradation, X12's consulting-state
 //! window, a foreign-subspace span, a span opening past the arranged end —
-//! reads no run and counts as one span handed over, and a request of such
+//! reads no ispan and counts as one span handed over, and a request of such
 //! spans is never refused for the fragmentation of the documents it names.
 //!
-//! The line read carries a walk budget, `2^24` runs, and no other. It walks
-//! its document's content runs once, whatever its two lists hold, so its
-//! walk is priced, before the first run is pulled, at the reading surface's
-//! content run count; a step of that walk is two reads of M4's line-break
+//! The line read carries a walk budget, `2^24` ispans, and no other. It walks
+//! its document's content ispans once, whatever its two lists hold, so its
+//! walk is priced, before the first ispan is pulled, at the reading surface's
+//! content ispan count; a step of that walk is two reads of M4's line-break
 //! counts. Nothing in its request narrows that price: a caller so
-//! refused asks a version whose arrangement holds fewer runs.
+//! refused asks a version whose arrangement holds fewer ispans.
 //!
 //! The four numbers are published, so a caller sizes a request against them
 //! rather than transcribing them; the walk budget is not — as M8's join
-//! budget is not, no answer here reporting the run count it prices — and its
+//! budget is not, no answer here reporting the ispan count it prices — and its
 //! refusal renders it. All of them are refusals rather than truncations, so every request
 //! these four operations answer is answered completely. What no number here
 //! bounds is the WORLD's own size — `|R|`, a candidate's fragmentation, the
@@ -160,14 +160,14 @@
 //!   arrangements (M5);
 //! * authorization / owner resolution (`effective_owner`) — M10's. M6
 //!   DECIDES no readability and APPLIES one: the predicate M10 threads into
-//!   [`Query::retrieve_v_masked`] (per run, against the run's origin, withheld
-//!   at the run's own position), [`Query::line_numbers_masked`] (per run, by
-//!   the same test, a withheld run counting no line break) and
+//!   [`Query::retrieve_v_masked`] (per ispan, against the ispan's origin, withheld
+//!   at the ispan's own position), [`Query::line_numbers_masked`] (per ispan, by
+//!   the same test, a withheld ispan counting no line break) and
 //!   [`Query::find_docs_containing_filtered`] (per container, at its
 //!   identity, dropped). The named documents' own
 //!   readability is M10's pre-dispatch consult. The other five take no
 //!   predicate and answer WHOLE for readable arguments (PUB-6.15) — the
-//!   extents COUNT the positions a masked-origin run occupies and are never
+//!   extents COUNT the positions a masked-origin ispan occupies and are never
 //!   shrunk to the deliverable ones (PUB-6.41); SHOWORIGIN's origins,
 //!   SHOWDELETIONS' halves and COMPARE's feet come back whole, material
 //!   originating in an unreadable document INCLUDED — by the specification's

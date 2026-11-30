@@ -162,7 +162,7 @@ where
     /// one space) — inlining two `emit_core` calls (the public `assert_sup`
     /// cannot be called: M2 is non-reentrant). It allocates the fresh
     /// successor (value supplied — M10 builds it via M5 `iter_resolve` +
-    /// `Run::iextent` + `Endset::from_spans`/`enc` + `Link::triple`, off any
+    /// `Ispan::iextent` + `Endset::from_spans`/`enc` + `Link::triple`, off any
     /// prior snapshot — ML8/EL0), then asserts it supersedes `original` with
     /// [`supersession_claim`]`(original, successor)`. Successor born
     /// unseated; both writes commit atomically (EL7); `original` untouched

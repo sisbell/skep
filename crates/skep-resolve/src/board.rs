@@ -40,7 +40,7 @@
 //! The wire's spellings that both readers of the board — the mirror and the
 //! guest-reading resolve — read alike are stated here, once: a unit span;
 //! the span-set, `image` and one-position `retrieve_v` frames; a span-set
-//! answer's content extent; an `image` answer's runs, read whole or not at
+//! answer's content extent; an `image` answer's ispans, read whole or not at
 //! all, and an atom's V-ordinal among them; a one-position delivery's one
 //! atom; and a content element's ordinal in its own document, the
 //! append-only guess's V-ordinal.
@@ -412,7 +412,7 @@ impl Board {
     /// Reads the image of the `width` V-ordinals of `doc` from `from`, whole.
     ///
     /// The read is made at the head, or as of `at`. An image within the
-    /// board's run budget is one frame and its answer. One past it is a page
+    /// board's ispan budget is one frame and its answer. One past it is a page
     /// a frame, each answered ([`Board::image_pass`]), and the pages are
     /// one state's: a continuation the board refuses `page_moved` — the
     /// document changed between two pages — begins the read again from its
@@ -422,8 +422,8 @@ impl Board {
     /// and its pages are one reconstruction at the board, kept for the
     /// read.
     ///
-    /// The answer is the read's one document: a `runs` answer holding every
-    /// run, in V-order, its `as_of` the first page's ([`runs_of`]); or, where
+    /// The answer is the read's one document: an `ispans` answer holding every
+    /// ispan, in V-order, its `as_of` the first page's ([`ispans_of`]); or, where
     /// a frame answered neither a page nor an image, that frame's answer as
     /// served — a rejection, a shape this build does not read — which no
     /// reader takes for an image.
@@ -447,7 +447,7 @@ impl Board {
 
     /// Reads one pass over the pages of an image, at the head or as of `at`.
     ///
-    /// A short page — `image_page`, at most the run budget of runs under
+    /// A short page — `image_page`, at most the ispan budget of ispans under
     /// `ispans`, and `next` naming an ordinal inside the span past where
     /// the page began — is followed: the rest of the span from that
     /// ordinal, `next` sent back whole as `cur`. A page that is not the
@@ -463,23 +463,23 @@ impl Board {
             return Ok(ImagePass::Answered(answer));
         }
         let as_of = answer["as_of"].as_u64();
-        let (mut begun, mut left, mut runs) = (from, width, Vec::new());
+        let (mut begun, mut left, mut ispans) = (from, width, Vec::new());
         loop {
-            let page = answer["ispans"].as_array().filter(|page| (1..=MAX_IMAGE_RUNS).contains(&page.len()));
+            let page = answer["ispans"].as_array().filter(|page| (1..=MAX_IMAGE_ISPANS).contains(&page.len()));
             let next = answer["next"]["at"].as_str().and_then(|at| at.parse::<u64>().ok());
             let read = next.and_then(|at| at.checked_sub(begun)).filter(|read| (1..left).contains(read));
             let (Some(page), Some(read)) = (page, read) else { return Ok(ImagePass::Answered(answer)) };
-            runs.extend(page.iter().cloned());
+            ispans.extend(page.iter().cloned());
             (begun, left) = (begun + read, left - read);
             let mut frame = image_frame(doc, begun, left);
             frame["cur"] = answer["next"].clone();
             answer = send(&frame)?;
             match answer["resp"].as_str() {
                 Some("image_page") => {}
-                Some("runs") => {
-                    let Some(last) = answer["runs"].as_array() else { return Ok(ImagePass::Answered(answer)) };
-                    runs.extend(last.iter().cloned());
-                    return Ok(ImagePass::Answered(json!({ "resp": "runs", "runs": runs, "as_of": as_of })));
+                Some("ispans") => {
+                    let Some(last) = answer["ispans"].as_array() else { return Ok(ImagePass::Answered(answer)) };
+                    ispans.extend(last.iter().cloned());
+                    return Ok(ImagePass::Answered(json!({ "resp": "ispans", "ispans": ispans, "as_of": as_of })));
                 }
                 Some("rejected") if answer["code"].as_str() == Some("page_moved") => {
                     return Ok(ImagePass::Moved { refusal: answer, as_of });
@@ -724,18 +724,18 @@ pub(crate) fn span_set_frame(doc: &Address) -> Value {
     json!({ "op": "retrieve_doc_v_span_set", "doc": doc.to_string() })
 }
 
-/// The `image` frame: the runs `doc` arranges at the `width` V-ordinals from
-/// `from` ([`runs_of`]) — the first page's, which [`Board::image`] follows
+/// The `image` frame: the ispans `doc` arranges at the `width` V-ordinals from
+/// `from` ([`ispans_of`]) — the first page's, which [`Board::image`] follows
 /// to the last.
 fn image_frame(doc: &Address, from: u64, width: u64) -> Value {
     json!({ "op": "image", "d": doc.to_string(), "region": [{ "start": format!("1.{from}"), "width": format!("0.{width}") }] })
 }
 
-/// The most runs one `image` answer carries, the board's run budget
+/// The most ispans one `image` answer carries, the board's ispan budget
 /// (wire.md §The response envelope, `image_page`): a short page holds this
 /// many, and a whole image, read in pages, as many as its document
 /// arranges.
-const MAX_IMAGE_RUNS: usize = 1 << 12;
+const MAX_IMAGE_ISPANS: usize = 1 << 12;
 
 /// How many times a paged read begins again at the head before it reads at
 /// one position ([`Board::image`]): `skep-client`'s `PAGE_RESTARTS`, whose
@@ -746,9 +746,9 @@ const MAX_IMAGE_RUNS: usize = 1 << 12;
 const PAGE_RESTARTS: u32 = 3;
 
 /// A board's answer to an `image` frame over a document of `count`
-/// one-position runs, as the wire pages it: position `k` at `<d>.0.1.<2k>`,
-/// none I-adjacent to the next, the runs that fit under `image_page` with
-/// the go-on, and a `runs` answer where the region ends in them. For this
+/// one-position ispans, as the wire pages it: position `k` at `<d>.0.1.<2k>`,
+/// none I-adjacent to the next, the ispans that fit under `image_page` with
+/// the go-on, and an `ispans` answer where the region ends in them. For this
 /// crate's unit tests, whose boards answer by hand.
 #[cfg(test)]
 pub(crate) fn paged_image_of(frame: &Value, count: u64, as_of: u64) -> Value {
@@ -758,13 +758,13 @@ pub(crate) fn paged_image_of(frame: &Value, count: u64, as_of: u64) -> Value {
     let (doc, from) = (frame["d"].as_str().expect("a document"), part("start", "1."));
     assert!(frame["cur"].is_null() || frame["cur"]["at"] == from.to_string(), "a continuation begins where its go-on says: {frame}");
     let until = from.saturating_add(part("width", "0.")).min(count + 1);
-    let page = until.saturating_sub(from).min(MAX_IMAGE_RUNS as u64);
-    let runs: Vec<Value> = (from..from + page).map(|k| json!({ "i_start": format!("{doc}.0.1.{}", 2 * k), "width": "1" })).collect();
+    let page = until.saturating_sub(from).min(MAX_IMAGE_ISPANS as u64);
+    let ispans: Vec<Value> = (from..from + page).map(|k| json!({ "i_start": format!("{doc}.0.1.{}", 2 * k), "width": "1" })).collect();
     if from + page < until {
         let next = json!({ "at": (from + page).to_string(), "surface": doc, "arranged_at": 7 });
-        return json!({ "resp": "image_page", "as_of": as_of, "ispans": runs, "next": next });
+        return json!({ "resp": "image_page", "as_of": as_of, "ispans": ispans, "next": next });
     }
-    json!({ "resp": "runs", "as_of": as_of, "runs": runs })
+    json!({ "resp": "ispans", "as_of": as_of, "ispans": ispans })
 }
 
 /// One pass over an image's pages ([`Board::image_pass`]).
@@ -856,24 +856,24 @@ pub(crate) fn content_extent(answer: &Value) -> Option<u64> {
         .and_then(|s| s["width"].as_str()?.strip_prefix("0.")?.parse::<u64>().ok())
 }
 
-/// An `image` answer's runs — each its I-start and its width, in V-order —
-/// read WHOLE, or not at all: a run dropped would shift every later run's
+/// An `image` answer's ispans — each its I-start and its width, in V-order —
+/// read WHOLE, or not at all: an ispan dropped would shift every later ispan's
 /// V-ordinals, and a read at the shifted V-ordinal fetches another atom.
-pub(crate) fn runs_of(answer: &Value) -> Option<Vec<(Address, u64)>> {
-    answer["runs"]
+pub(crate) fn ispans_of(answer: &Value) -> Option<Vec<(Address, u64)>> {
+    answer["ispans"]
         .as_array()?
         .iter()
         .map(|r| Some((parse_address(r["i_start"].as_str()?)?, r["width"].as_str()?.parse::<u64>().ok()?)))
         .collect()
 }
 
-/// The V-ordinal `addr` sits at among an `image` answer's runs — each an
-/// I-start and a width, in V-order from ordinal 1 — where a run holds it.
+/// The V-ordinal `addr` sits at among an `image` answer's ispans — each an
+/// I-start and a width, in V-order from ordinal 1 — where an ispan holds it.
 /// The widths are the board's word, so they are summed checked: an image
 /// whose widths overflow places nothing.
-pub(crate) fn v_ordinal_in(runs: &[(Address, u64)], addr: &Address) -> Option<u64> {
+pub(crate) fn v_ordinal_in(ispans: &[(Address, u64)], addr: &Address) -> Option<u64> {
     let mut v_start = 1u64;
-    for (i_start, width) in runs {
+    for (i_start, width) in ispans {
         if let Some(k) = offset_within(i_start, addr, *width) {
             return v_start.checked_add(k);
         }
@@ -882,7 +882,7 @@ pub(crate) fn v_ordinal_in(runs: &[(Address, u64)], addr: &Address) -> Option<u6
     None
 }
 
-/// `addr`'s offset from `start` where it lies within a run of `width`
+/// `addr`'s offset from `start` where it lies within an ispan of `width`
 /// consecutive content ordinals from `start`, else `None`.
 fn offset_within(start: &Address, addr: &Address, width: u64) -> Option<u64> {
     let s: Vec<&Nat> = start.tumbler().iter().collect();

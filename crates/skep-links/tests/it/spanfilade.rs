@@ -79,7 +79,7 @@ fn stab_answers_exactly_what_a_scan_of_the_store_would() {
             let link = live
                 .readlink(&addr)
                 .expect("a store key names a resident link")
-                .clone();
+                .to_link();
             (addr, link)
         })
         .collect();

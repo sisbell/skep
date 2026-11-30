@@ -120,7 +120,7 @@ const REDUCED_BY_HOME: [&str; 3] = ["links.audit", "links.active", "links.nullif
 ///   keyed by an unreadable document leave: its arrangement (M5's
 ///   per-document arrangement holds content and link subspaces alike) and
 ///   both parts of its provenance, each keyed by the placing document — the
-///   spans appended for it, and the run-list a snapshot named for it, which
+///   spans appended for it, and the ispan-list a snapshot named for it, which
 ///   is the arrangement it was born holding.
 /// * `authoritative.arrangement.birth_extents` — kept whole. Every key M5's
 ///   fold writes to its birth memo (PUB-3.19) is a version member — a trunk's
@@ -139,7 +139,7 @@ const REDUCED_BY_HOME: [&str; 3] = ["links.audit", "links.active", "links.nullif
 ///   shot minted (signed-ops D25), so a published state every reader class
 ///   reads; and what an entry holds — the count the client placed, the base
 ///   the shot was made against and the extent its copy took (skep #1111),
-///   the stretches of that base its runs replaced and the depth of its chain
+///   the stretches of that base its ispans replaced and the depth of its chain
 ///   of bases —
 ///   is what the member's `doc_metadata` serves to every reader who may read
 ///   the member. The base is a member of the same chain or the memberless
@@ -429,11 +429,11 @@ fn sup_edge_claims(links: &LinkState) -> BTreeMap<Tumbler, BTreeMap<Tumbler, Vec
         let link = links
             .readlink(&claim)
             .expect("a type_slice key names a resident link (M7's postcondition)");
-        let old_ends: BTreeSet<&Tumbler> = link.from_slot().addrs().collect();
-        let new_ends: BTreeSet<&Tumbler> = link.to_slot().addrs().collect();
-        for &old in &old_ends {
-            let by_new = by_edge.entry(old.clone()).or_default();
-            for &new in &new_ends {
+        let old_ends: BTreeSet<Tumbler> = link.from_slot().addrs().collect();
+        let new_ends: BTreeSet<Tumbler> = link.to_slot().addrs().collect();
+        for old in old_ends {
+            let by_new = by_edge.entry(old).or_default();
+            for new in &new_ends {
                 by_new.entry(new.clone()).or_default().push(claim.clone());
             }
         }
@@ -506,7 +506,7 @@ fn member_tuples(links: &LinkState, ty: &Endset, view: View) -> BTreeMap<Tumbler
             .readlink(&tuple)
             .expect("a type_slice key names a resident link (M7's postcondition)");
         for member in link.from_slot().addrs() {
-            by_member.entry(member.clone()).or_default().push(tuple.clone());
+            by_member.entry(member).or_default().push(tuple.clone());
         }
     }
     by_member

@@ -12,7 +12,7 @@
 //! taken back, and when it is taken back the landing that stood when it was
 //! made stands again — none where none did. A row naming no merge that
 //! leaves the draft exactly as it stood before the standing landing — the
-//! two states mapped through one read of the records over both, each run at
+//! two states mapped through one read of the records over both, each ispan at
 //! its own spelling, as the undo maps what it sends (`owners_records`,
 //! `mapped_image`) — is that landing's take-back, and it stays taken back
 //! whatever is written after. No other row changes which landing stands: a
@@ -45,7 +45,7 @@
 //!
 //! **The past states.** [`before`] reads a draft's state before a commit,
 //! the take-backs' pre-landing read, and [`arranged_at`] its arrangement as
-//! of a position, each kept as the board served it, each run under the
+//! of a position, each kept as the board served it, each ispan under the
 //! chain that minted it; [`position_fault`] types a refusal of either at a
 //! position this library took from the board's own answers.
 
@@ -56,7 +56,7 @@ use crate::board::{Board, Image, Token};
 use crate::publication;
 
 use super::land::own_fault_face;
-use super::reads::{feed_rows, mapped_image, owners_records, runs_of, OnEnd, Reader, Refusal};
+use super::reads::{feed_rows, mapped_image, owners_records, ispans_of, OnEnd, Reader, Refusal};
 
 /// Returns the merge landing standing in a draft with no recorded base.
 ///
@@ -84,7 +84,7 @@ use super::reads::{feed_rows, mapped_image, owners_records, runs_of, OnEnd, Read
 /// [`Refusal::HistoryBusy`] past the bounded retries; a position past the
 /// board's head or inside a commit, and a draft the board did not register
 /// before its landing, as the library's own faults; the reads' other
-/// refusals; an image whose positions reach the largest ordinal, or a run
+/// refusals; an image whose positions reach the largest ordinal, or an ispan
 /// that is no content I-address, the board's fault, faced; the records'
 /// reads' refusals at the head; a record mapping a state past the largest
 /// ordinal, the board's fault, faced (SP-19). The death signal under the
@@ -209,7 +209,7 @@ impl Landings {
     ///
     /// Where a plain row follows a landing: the read of the state before
     /// that landing ([`Landings::stood_before`]); the read of the draft at
-    /// the plain row, typed by [`position_fault`]; a run of either state that
+    /// the plain row, typed by [`position_fault`]; an ispan of either state that
     /// is no content I-address, the board's fault, faced; the records' reads'
     /// refusals at the head; a record mapping either state past the largest
     /// ordinal, the board's fault, faced (SP-19).
@@ -288,7 +288,7 @@ impl Landings {
                 };
                 let what = "the position of a re-arrangement past the landing";
                 let left = arranged_at(reader, &self.draft, plain, what)?;
-                let state = [runs_of(stood.runs())?, runs_of(left.runs())?].concat();
+                let state = [ispans_of(stood.ispans())?, ispans_of(left.ispans())?].concat();
                 let records = owners_records(reader, &state)?;
                 if mapped_image(&stood, &records)? == mapped_image(&left, &records)? {
                     // Its take-back: the landing that stood when it was made
@@ -361,7 +361,7 @@ pub(super) fn before(
 /// Returns `draft`'s arrangement as of `at`, the position `what` names.
 ///
 /// The extent and the image are both read at `at` through `/op-at`, never at
-/// the head instead, and the image is kept as the board served it, each run
+/// the head instead, and the image is kept as the board served it, each ispan
 /// under the chain that minted it (the `undo` module's doc, **The
 /// mapping**).
 ///

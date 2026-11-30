@@ -18,7 +18,7 @@ use skep_namespace::{HasM3, M3Rec, M3State, Namespace, PrincipalId};
 use super::*;
 use crate::publication::birth_version;
 use crate::reject::{Disposition, Rejection};
-use crate::request::{ISpan, Op, ReqId, SuccessorSpec};
+use crate::request::{AskedIspan, Op, ReqId, SuccessorSpec};
 use crate::response::{BirthVersion, CommittedAck, IItem};
 use crate::successor::{successor_link, Judgment};
 
@@ -684,9 +684,9 @@ const DRAFT_OWNER: PrincipalId = PrincipalId(7);
 /// A draft in a delegated account, driven through `execute`: three elements
 /// with the middle one deleted, so one spec over its first two positions
 /// resolves to TWO spans — and then its whole extent copied onto its own tail
-/// `doublings` times. Each copy doubles the runs, the seam between one copy
-/// and the next joining two I-addresses no run coalesces across, so the draft
-/// ends at `2^(doublings + 1)` runs of one position each.
+/// `doublings` times. Each copy doubles the ispans, the seam between one copy
+/// and the next joining two I-addresses no ispan coalesces across, so the draft
+/// ends at `2^(doublings + 1)` ispans of one position each.
 fn fragmented_draft(febe: &OperationSurface<World>, doublings: u32) -> Address {
     let issue = |session: SessionId, op: Op| match febe.execute(session, Request::from(op)) {
         Response::Rejected(rej) => panic!("the fixture's requests are answered: {rej}"),
@@ -776,8 +776,8 @@ fn the_read_by_identity_reaches_every_minted_value_and_withholds_on_the_derived_
         })
         .expect("a content address")
     };
-    let span = |start: Address, width: u32| ISpan { start, width: Nat::from(width) };
-    let read = |spans: Vec<ISpan>| febe.execute(owner, Request::from(Op::RetrieveI { spans }));
+    let span = |start: Address, width: u32| AskedIspan { start, width: Nat::from(width) };
+    let read = |spans: Vec<AskedIspan>| febe.execute(owner, Request::from(Op::RetrieveI { spans }));
 
     let Response::IDelivery { items, as_of } = read(vec![span(elem(1), 4)]) else {
         panic!("the owner's read by identity answers")
@@ -923,12 +923,12 @@ fn an_unjudged_successor_slot_stops_one_span_past_the_budget() {
 }
 
 /// §4, a successor slot whose specs keep nothing. A spec opening past its
-/// source's arranged end reaches that end by the run-list's own sums and
-/// reads no run, so a slot of such specs costs a lookup a spec whatever the
+/// source's arranged end reaches that end by the ispan-list's own sums and
+/// reads no ispan, so a slot of such specs costs a lookup a spec whatever the
 /// source's fragmentation, and no budget prices a walk to the span: the slot
 /// is built empty, whoever answers the budget and however many specs it
-/// holds — over a source of 2,048 runs, a count whose product with those
-/// runs passes a quarter of a million, and the most a request's list
+/// holds — over a source of 2,048 ispans, a count whose product with those
+/// ispans passes a quarter of a million, and the most a request's list
 /// carries. The span budget stays the slot's one budget.
 #[test]
 fn a_successor_slot_of_specs_that_keep_nothing_is_built_empty_whatever_its_source_holds() {
@@ -936,8 +936,8 @@ fn a_successor_slot_of_specs_that_keep_nothing_is_built_empty_whatever_its_sourc
     let doc = fragmented_draft(&febe, 10);
     let snap = febe.stores.kernel().snapshot();
     let (m3, m5) = (snap.world().m3(), snap.world().m5());
-    let run_count = m5.content_run_count(&doc);
-    assert_eq!(run_count, 2048, "premise: the source holds 2048 runs");
+    let ispan_count = m5.content_ispan_count(&doc);
+    assert_eq!(ispan_count, 2048, "premise: the source holds 2048 ispans");
     let past_the_end = || VSpec {
         source: doc.clone(),
         span: Span::new(tum(&[1, 2049]), tum(&[0, 1]))
@@ -950,7 +950,7 @@ fn a_successor_slot_of_specs_that_keep_nothing_is_built_empty_whatever_its_sourc
         ty: SlotArg::Addrs(vec![doc.clone()]),
     };
     for specs in [129, MAX_SLOT_SPANS + 1] {
-        assert!(specs * run_count > 1 << 18, "premise: the specs' count times the source's runs");
+        assert!(specs * ispan_count > 1 << 18, "premise: the specs' count times the source's ispans");
         for judgment in [Judgment::Judged, Judgment::Unjudged] {
             let link = successor_link(m3, m5, &successor(specs), judgment).expect("a slot of specs that keep nothing");
             assert!(link.from_slot().is_empty(), "{specs} specs, {judgment:?}");

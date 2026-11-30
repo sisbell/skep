@@ -23,7 +23,7 @@ use crate::common::{draft_of, embedded_catalog, holds_a_token, Fixture, Launch, 
 /// A width tumbler at `addr`'s own depth: zeros with `last` in the final
 /// component. `width_of(a, 1)` is the unit subtree span width the daemon
 /// records for an address-form endset member; `width_of(a, k)` the width of
-/// a k-position I-run starting at `a`.
+/// a k-position ispan starting at `a`.
 fn width_of(addr: &str, last: u64) -> String {
     let n = addr.split('.').count();
     let mut comps = vec!["0".to_string(); n];

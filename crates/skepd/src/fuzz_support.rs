@@ -59,7 +59,7 @@ pub fn splitmix64(rng: &mut u64) -> u64 {
 /// provenance reads); `homes` the count by home's (the link-sets design §7,
 /// W10 (a)); `links` the retracted-links read's (the design's lane 7);
 /// `line_numbers` the line read's (wire.md §Content & provenance reads);
-/// `image_page` an image's page past the run budget (wire.md §Link
+/// `image_page` an image's page past the ispan budget (wire.md §Link
 /// discovery reads); `publish_cost` the price of a publication (wire.md
 /// §Arrangement).
 pub const RESP_SHAPES: &[&str] = &[
@@ -79,7 +79,7 @@ pub const RESP_SHAPES: &[&str] = &[
     "homes",
     "links",
     "endsets",
-    "runs",
+    "ispans",
     "image_page",
     "bool",
     "link_value",

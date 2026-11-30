@@ -6,7 +6,7 @@
 //! draft and a position are named; the command reads the draft's state as
 //! of that position and, at the head, the correspondence records of every
 //! draft the state holds words of, each in its owner's account, says what
-//! the draft will hold — the runs and positions, how many of its words come
+//! the draft will hold — the ispans and positions, how many of its words come
 //! back as the published words they became, and the merge marker where the
 //! draft carries one — then sends ONE `set_arrangement` typed against the
 //! read, refused whole where the draft changed since, and prints one JSON
@@ -40,7 +40,7 @@
 //! terminal.
 //!
 //! The report's members: `act` (`restore`), `draft`, `at`, `as_of`,
-//! `position` (the write's), `runs` (what the write sent, each `origin`,
+//! `position` (the write's), `ispans` (what the write sent, each `origin`,
 //! `i_start`, `width`), `extent` and `covered` (the state's positions, and
 //! how many a record re-composed), `marker` (the merge marker as it stands,
 //! `{at, head, head_copied, sides}`, else null). `--json` is every
@@ -53,7 +53,7 @@ use skep_client::board::{Board, Scope};
 use skep_client::ceremony::handshake::{handshake, Session, Site};
 use skep_client::dial::plaintext_non_loopback_warning;
 use skep_client::halt::Halt;
-use skep_client::history::{past, restore as make_current, written_runs, Past, Restored};
+use skep_client::history::{past, restore as make_current, written_ispans, Past, Restored};
 use skep_client::store::{KeySelector, KeyStore, Purpose};
 
 use super::{
@@ -154,17 +154,17 @@ fn run(board: &Board, session: &Session<'_>, asked: &Asked) -> Result<(), Stop> 
 }
 
 /// Says the statement before the write: what the draft held at the
-/// position — its positions and runs, how many come back as the published
+/// position — its positions and ispans, how many come back as the published
 /// words they became — and the merge marker where one stands, with the
 /// withdrawal named beside it.
 fn say_past(p: &Past) {
-    let (extent, runs, covered) = (p.extent(), p.written.runs().len() as u64, p.covered());
+    let (extent, ispans, covered) = (p.extent(), p.written.ispans().len() as u64, p.covered());
     talk(format!(
-        "at position {} {} held {extent} position{} in {runs} run{}{}",
+        "at position {} {} held {extent} position{} in {ispans} ispan{}{}",
         p.at,
         p.draft,
         plural(extent),
-        plural(runs),
+        plural(ispans),
         if covered > 0 {
             format!("; {covered} of them come back as the published words they became")
         } else {
@@ -199,13 +199,13 @@ fn say_restored(p: &Past, r: &Restored) {
 
 /// Returns the restore as the report carries it (the module's doc).
 ///
-/// Its `runs` are the write's own, spelled by the library's one speller of
-/// them (`written_runs`).
+/// Its `ispans` are the write's own, spelled by the library's one speller of
+/// them (`written_ispans`).
 ///
 /// # Errors
 ///
-/// A run of `p.written` that is no content I-address, the board's fault,
-/// faced: never after the write, which spelled the same runs.
+/// An ispan of `p.written` that is no content I-address, the board's fault,
+/// faced: never after the write, which spelled the same ispans.
 fn report(p: &Past, r: &Restored) -> Result<Value, Halt> {
     Ok(json!({
         "act": "restore",
@@ -213,7 +213,7 @@ fn report(p: &Past, r: &Restored) -> Result<Value, Halt> {
         "at": r.at,
         "as_of": p.as_of,
         "position": r.position,
-        "runs": written_runs(&p.written)?,
+        "ispans": written_ispans(&p.written)?,
         "extent": p.extent(),
         "covered": p.covered(),
         "marker": p.marker.as_ref().map(|m| json!({"at": m.at, "head": m.head, "head_copied": m.head_copied.map(|c| c.to_string()), "sides": m.sides})),
@@ -232,23 +232,23 @@ fn plural(n: u64) -> &'static str {
 #[cfg(test)]
 mod tests {
     use skep_client::board::whole_image;
-    use skep_client::merge::Run;
+    use skep_client::merge::Ispan;
 
     use super::*;
 
-    /// The report's runs are the ones the write sent, each under its own
+    /// The report's ispans are the ones the write sent, each under its own
     /// chain.
     ///
     /// A member's own words keep the member as their `origin` and their own
-    /// I-address, where the core's runs of the same state spell them as the
+    /// I-address, where the core's ispans of the same state spell them as the
     /// trunk's word of the same ordinal (the mutant that reports the core's
-    /// runs names one run of the trunk).
+    /// ispans names one ispan of the trunk).
     #[test]
-    fn the_reports_runs_are_the_runs_the_write_sent() {
+    fn the_reports_ispans_are_the_ispans_the_write_sent() {
         let (e, m) = ("1.0.1.0.64", "1.0.1.0.64.1");
         let a = |text: &str| parse_address(text).expect("an address");
-        let held = json!({"resp": "runs", "runs": [{"i_start": format!("{e}.0.1.1"), "width": "2"}, {"i_start": format!("{m}.0.1.3"), "width": "1"}]});
-        let state = vec![Run::new(a(e), 1, 3)];
+        let held = json!({"resp": "ispans", "ispans": [{"i_start": format!("{e}.0.1.1"), "width": "2"}, {"i_start": format!("{m}.0.1.3"), "width": "1"}]});
+        let state = vec![Ispan::new(a(e), 1, 3)];
         let written = whole_image(&held).expect("an image");
         let p = Past {
             draft: a("1.0.1.0.66"),
@@ -262,7 +262,7 @@ mod tests {
             held: Some(3),
         };
         let r = Restored { draft: a("1.0.1.0.66"), at: 12, position: 21 };
-        let runs = json!([{"origin": e, "i_start": format!("{e}.0.1.1"), "width": "2"}, {"origin": m, "i_start": format!("{m}.0.1.3"), "width": "1"}]);
-        assert_eq!(report(&p, &r).expect("the report")["runs"], runs);
+        let ispans = json!([{"origin": e, "i_start": format!("{e}.0.1.1"), "width": "2"}, {"origin": m, "i_start": format!("{m}.0.1.3"), "width": "1"}]);
+        assert_eq!(report(&p, &r).expect("the report")["ispans"], ispans);
     }
 }

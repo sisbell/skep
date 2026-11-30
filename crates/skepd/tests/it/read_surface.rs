@@ -393,13 +393,13 @@ fn a_historical_read_at_the_head_byte_equals_the_live_read_per_class() {
 }
 
 /// H1 — the DELIVERY's withheld arm (wire.md §Response shapes, v7.4): a
-/// published member that WINDOWS the owner's private draft (a run whose
+/// published member that WINDOWS the owner's private draft (an ispan whose
 /// origin is the draft, not the staging draft) delivers, to the guest, the
-/// `withheld` item at each masked run's own position — two non-contiguous
-/// runs from one origin are two items, never one of the summed width — and
+/// `withheld` item at each masked ispan's own position — two non-contiguous
+/// ispans from one origin are two items, never one of the summed width — and
 /// the extents are not shrunk. The owner reads the bytes.
 #[test]
-fn a_windowed_draft_run_is_a_withheld_item_at_its_own_position() {
+fn a_windowed_draft_ispan_is_a_withheld_item_at_its_own_position() {
     let dir = tempfile::tempdir().expect("tempdir");
     let sd = spawn(dir.path());
     let port = sd.port();
@@ -412,7 +412,7 @@ fn a_windowed_draft_run_is_a_withheld_item_at_its_own_position() {
     // the draft is an "other document", windowed by reference, not the
     // staging draft re-minted as doc 1's own identity.
     let shot = format!(
-        r#"{{"op":"publish","doc":"{CLAIMANT_DOC1}","runs":[{{"origin":"{draft}","i_start":"{draft}.0.1.1","width":"2"}},{{"origin":"{draft}","i_start":"{draft}.0.1.4","width":"2"}}]}}"#
+        r#"{{"op":"publish","doc":"{CLAIMANT_DOC1}","ispans":[{{"origin":"{draft}","i_start":"{draft}.0.1.1","width":"2"}},{{"origin":"{draft}","i_start":"{draft}.0.1.4","width":"2"}}]}}"#
     );
     let member = acked_addr(&op(port, Some(&signed), &shot));
 
@@ -433,7 +433,7 @@ fn a_windowed_draft_run_is_a_withheld_item_at_its_own_position() {
     // address and by the bare address that floats to it.
     for doc in [member.as_str(), CLAIMANT_DOC1] {
         let v = read4(None, doc);
-        assert_eq!(expect_resp(&v, "delivery")["items"], masked, "per-run masking of {doc}: {v}");
+        assert_eq!(expect_resp(&v, "delivery")["items"], masked, "per-ispan masking of {doc}: {v}");
     }
     // The owner: the bytes.
     let v = read4(Some(&owner), &member);

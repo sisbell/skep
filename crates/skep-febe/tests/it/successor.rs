@@ -15,17 +15,17 @@ use crate::common;
 use common::*;
 use skep_address::{elem_addr, subtree_of, Address, ElemPos, Span};
 use skep_febe::{
-    Disposition, Endset, Op, OpKind, RejectCode, Run, SlotArg, SuccessorSpec, FROM, TO, TYPE,
+    Disposition, Endset, Op, OpKind, RejectCode, Ispan, SlotArg, SuccessorSpec, FROM, TO, TYPE,
 };
 use skep_links::{enc, MAX_SLOT_SPANS};
 
 /// The content I-span of `width` positions from `doc`'s content I-ordinal
-/// `start` — the span `Run::iextent` yields, which the wire's `{"spans"}`
+/// `start` — the span `Ispan::iextent` yields, which the wire's `{"spans"}`
 /// form carries.
-fn ispan(doc: &Address, start: u32, width: u32) -> Span {
+fn iextent(doc: &Address, start: u32, width: u32) -> Span {
     let start = elem_addr(ElemPos { doc: doc.clone(), subspace: nat(1), ordinal: nat(start) })
         .unwrap_or_else(|_| panic!("a content position"));
-    Run::new(start, nat(width)).expect("a content run").iextent()
+    Ispan::new(start, nat(width)).expect("a content ispan").iextent()
 }
 
 /// §4: `SuccessorSpec.ty`'s other form. `SlotArg::Addrs` builds an
@@ -88,7 +88,7 @@ fn a_multi_spec_successor_slot_accumulates_every_spec() {
 
 /// §4: the successor slot's span budget, and where it is charged. A spec's
 /// expansion is the SOURCE document's fragmentation, not the request's size —
-/// one spec over a two-run region is two spans — so a short list of specs
+/// one spec over a two-ispan region is two spans — so a short list of specs
 /// names spans without bound. The slot is counted as it is built, so the
 /// owner's request past [`MAX_SLOT_SPANS`] — a write the door judges — is
 /// refused by M10 itself, naming the slot, having held one slot's worth of
@@ -102,11 +102,11 @@ fn a_successor_slot_over_the_span_budget_is_refused_before_any_transaction() {
     let fx = setup();
     let (d, original) = linked_doc(&fx);
     // Delete the middle element: the V gap closes, and what is left is two
-    // elements at non-adjacent I-addresses — a two-run arrangement.
+    // elements at non-adjacent I-addresses — a two-ispan arrangement.
     ack(ex(&fx.febe, fx.user, Op::Delete { doc: d.clone(), p: vp(1, 2), width: nat(1), as_of: head(&fx) }));
     let region = || vspan(1, 1, 2);
     assert_eq!(
-        runs(ex(&fx.febe, fx.user, Op::Image { d: d.clone(), region: vec![region()], own: false, cur: None }))
+        ispans(ex(&fx.febe, fx.user, Op::Image { d: d.clone(), region: vec![region()], own: false, cur: None }))
             .len(),
         2,
         "the fixture is fragmented: one spec over this region resolves to two spans"
@@ -183,21 +183,21 @@ fn a_successor_slot_at_the_span_budget_is_still_accepted() {
 
 /// §4: a successor slot is held to its span budget alone, as MAKELINK's
 /// `Resolve` slots are. A spec reaches its opening ordinal by a descent of
-/// its source's run-list and reads from there the runs it yields, so a span
-/// opening past the arranged end keeps nothing and reads no run, and no
+/// its source's ispan-list and reads from there the ispans it yields, so a span
+/// opening past the arranged end keeps nothing and reads no ispan, and no
 /// charge is taken for a walk to it. The owner's request of more such specs
-/// than a quarter of a million divided by the source's run count — over a
-/// source of 2,048 runs — commits the empty slot, and MAKELINK deposits the
+/// than a quarter of a million divided by the source's ispan count — over a
+/// source of 2,048 ispans — commits the empty slot, and MAKELINK deposits the
 /// same; so does one of as many specs as a request's list carries.
 #[test]
 fn a_successor_slot_of_specs_that_keep_nothing_commits_empty_as_makelinks_does() {
     let fx = setup();
     let (d, original) = linked_doc(&fx);
-    let run_count = 2048;
-    let source = fragmented_doc(&fx, run_count);
+    let ispan_count = 2048;
+    let source = fragmented_doc(&fx, ispan_count);
     // Opening past the source's arranged end: it keeps nothing.
     let past_the_end =
-        || skep_arrangement::VSpec { source: source.clone(), span: vspan(1, run_count + 1, 1) };
+        || skep_arrangement::VSpec { source: source.clone(), span: vspan(1, ispan_count + 1, 1) };
     let edit = |original: &Address, specs: usize| Op::EditLink {
         original: original.clone(),
         successor: SuccessorSpec {
@@ -218,7 +218,7 @@ fn a_successor_slot_of_specs_that_keep_nothing_commits_empty_as_makelinks_does()
 
     let mut original = original;
     for specs in [129usize, MAX_SLOT_SPANS] {
-        assert!(specs * run_count as usize > 1 << 18, "premise: the specs' count times the source's runs");
+        assert!(specs * ispan_count as usize > 1 << 18, "premise: the specs' count times the source's ispans");
         let (succ, _, _) = ack_edit(ex(&fx.febe, fx.user, edit(&original, specs)));
         let link =
             link_value(ex(&fx.febe, fx.user, Op::ReadLink { a: succ.clone() })).expect("the successor is resident");
@@ -275,7 +275,7 @@ fn the_first_offending_successor_slot_is_the_one_that_speaks() {
 /// §4: what M10's successor guard does NOT type. A source M3 has registered
 /// but M5 has not yet arranged passes both checks and resolves to ⟨⟩, so the
 /// successor commits with an empty FROM under an ordinary `AckEdit` — the
-/// same empty slot MAKELINK's `Resolve` form deposits off the same run list,
+/// same empty slot MAKELINK's `Resolve` form deposits off the same ispan list,
 /// and the boundary of what a client may conclude from a successful edit.
 #[test]
 fn an_unarranged_source_commits_an_empty_successor_slot() {
@@ -332,9 +332,9 @@ fn an_ispan_successor_end_is_deposited_verbatim_and_resolves_nothing() {
         Op::EditLink {
             original: original.clone(),
             successor: SuccessorSpec {
-                from: SlotArg::Spans(vec![ispan(&d, 2, 2)]),
+                from: SlotArg::Spans(vec![iextent(&d, 2, 2)]),
                 to: SlotArg::Spans(vec![]),
-                ty: SlotArg::Spans(vec![ispan(&d, 3, 1)]),
+                ty: SlotArg::Spans(vec![iextent(&d, 3, 1)]),
             },
             d_s: d.clone(),
             d_a: d.clone(),
@@ -342,9 +342,9 @@ fn an_ispan_successor_end_is_deposited_verbatim_and_resolves_nothing() {
     ));
     let link =
         link_value(ex(&fx.febe, fx.user, Op::ReadLink { a: succ })).expect("the successor is resident");
-    assert_eq!(link.from_slot(), &Endset::from_spans([ispan(&d, 2, 2)]), "the spans as given");
+    assert_eq!(link.from_slot(), &Endset::from_spans([iextent(&d, 2, 2)]), "the spans as given");
     assert!(link.to_slot().is_empty(), "an empty I-span slot is ⟨⟩");
-    assert_eq!(link.type_slot(), &Endset::from_spans([ispan(&d, 3, 1)]), "a content extent types the successor");
+    assert_eq!(link.type_slot(), &Endset::from_spans([iextent(&d, 3, 1)]), "a content extent types the successor");
 
     // Past the frontier — positions no mint issued — the same deposit.
     let (succ, _, _) = ack_edit(ex(
@@ -353,7 +353,7 @@ fn an_ispan_successor_end_is_deposited_verbatim_and_resolves_nothing() {
         Op::EditLink {
             original,
             successor: SuccessorSpec {
-                from: SlotArg::Spans(vec![ispan(&d, 40, 5), ispan(&d, 1, 1)]),
+                from: SlotArg::Spans(vec![iextent(&d, 40, 5), iextent(&d, 1, 1)]),
                 to: vec![vspec(&d, 2, 1)].into(),
                 ty: SlotArg::Addrs(vec![d.clone()]),
             },
@@ -365,7 +365,7 @@ fn an_ispan_successor_end_is_deposited_verbatim_and_resolves_nothing() {
         link_value(ex(&fx.febe, fx.user, Op::ReadLink { a: succ })).expect("the successor is resident");
     assert_eq!(
         link.from_slot(),
-        &Endset::from_spans([ispan(&d, 40, 5), ispan(&d, 1, 1)]),
+        &Endset::from_spans([iextent(&d, 40, 5), iextent(&d, 1, 1)]),
         "ghosts and occupied positions alike, in argument order"
     );
     assert_eq!(link.to_slot().len(), 1, "the V-spec end beside it still resolves");
@@ -396,8 +396,8 @@ fn an_ispan_successor_end_is_held_to_the_content_clause_by_slot_and_index() {
         &fx.febe,
         fx.user,
         edit(
-            SlotArg::Spans(vec![ispan(&d, 1, 1)]),
-            SlotArg::Spans(vec![ispan(&d, 1, 1), subtree_of(link_pos.tumbler())]),
+            SlotArg::Spans(vec![iextent(&d, 1, 1)]),
+            SlotArg::Spans(vec![iextent(&d, 1, 1), subtree_of(link_pos.tumbler())]),
             SlotArg::Addrs(vec![d.clone()]),
         ),
     ));
@@ -444,7 +444,7 @@ fn an_ispan_successor_end_is_held_to_the_span_budget() {
     let edit = |count: usize| Op::EditLink {
         original: original.clone(),
         successor: SuccessorSpec {
-            from: SlotArg::Spans(vec![ispan(&d, 1, 1); count]),
+            from: SlotArg::Spans(vec![iextent(&d, 1, 1); count]),
             to: vec![].into(),
             ty: SlotArg::Addrs(vec![d.clone()]),
         },

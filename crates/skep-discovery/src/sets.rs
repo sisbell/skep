@@ -1,6 +1,6 @@
 //! §Internal design — the pieces every link-set read shares, as M7's link
 //! sets are built and walked here: the v1 slot list a per-slot read is exact
-//! over, the lift of arrangement runs to the query endset M7's homes-first
+//! over, the lift of arrangement ispans to the query endset M7's homes-first
 //! reads take, one candidate home's probes at every v1 slot and the
 //! disjunction over slots that is ASN-0127's `findlinks`, and the two
 //! windowing combinators — the window over homes that pages a family's
@@ -28,7 +28,7 @@ use std::ops::Bound::{Excluded, Unbounded};
 
 use im::OrdSet;
 use skep_address::Address;
-use skep_arrangement::RunView;
+use skep_arrangement::IspanView;
 use skep_links::{Endset, FROM, TO, TYPE};
 
 use crate::home::{home_admitted, home_behind};
@@ -42,14 +42,14 @@ use crate::types::{Cursor, Window};
 /// this list.
 pub(crate) const V1_SLOTS: [usize; 3] = [FROM, TO, TYPE];
 
-/// Lifts arrangement runs to M7's query endset: each DISTINCT run's I-extent,
-/// whose coverage holds the run's addresses and every address extending one
+/// Lifts arrangement ispans to M7's query endset: each DISTINCT ispan's I-extent,
+/// whose coverage holds the ispan's addresses and every address extending one
 /// of them (the crate header's one shape).
 ///
-/// The lift reads the runs as a SET, keyed on the run itself — its start and
-/// its width, which is what a view's `Eq` and `Hash` compare, as `Run`'s do,
+/// The lift reads the ispans as a SET, keyed on the ispan itself — its start and
+/// its width, which is what a view's `Eq` and `Hash` compare, as `Ispan`'s do,
 /// whichever arrangement lent it — one probe per
-/// run: an image answers every placement (`image_on`), so a run the surface
+/// ispan: an image answers every placement (`image_on`), so an ispan the surface
 /// places twice, or two region spans resolve, comes twice and lifts once,
 /// and the directory is stepped and a home probed once for it. The set is a
 /// cost rule and never a correctness one: M7 names each candidate home once
@@ -60,25 +60,25 @@ pub(crate) const V1_SLOTS: [usize; 3] = [FROM, TO, TYPE];
 /// this reading of its I-extents. The query aggregates iextents across
 /// origin documents and is therefore MIXED-LENGTH by construction; no
 /// partition by level class is owed because its only consumer is M7's
-/// `classify_spans` overlap, which is gate-free. Empty `runs` lift to the
+/// `classify_spans` overlap, which is gate-free. Empty `ispans` lift to the
 /// empty endset, for which M7 names no candidate home, so an empty image
 /// costs no probe.
 ///
-/// The runs are passed as a SEQUENCE rather than a slice, because that is all
-/// the lift reads: a caller whose runs are already contiguous passes the
-/// `&Vec<Run>` it holds, and one whose runs come from two arrangements —
-/// the preview's surviving content beside `d`'s link runs — chains M5's loan
-/// on rather than copying it into a vector to be read once. Each run is
-/// taken as a view ([`RunView`]): M5's walk lends views, and a run the
+/// The ispans are passed as a SEQUENCE rather than a slice, because that is all
+/// the lift reads: a caller whose ispans are already contiguous passes the
+/// `&Vec<Ispan>` it holds, and one whose ispans come from two arrangements —
+/// the preview's surviving content beside `d`'s link ispans — chains M5's loan
+/// on rather than copying it into a vector to be read once. Each ispan is
+/// taken as a view ([`IspanView`]): M5's walk lends views, and an ispan the
 /// caller owns is viewed as it is taken, so the two are one sequence and
 /// neither is built or cloned to be read.
-pub(crate) fn extents<'r, V: Into<RunView<'r>>>(runs: impl IntoIterator<Item = V>) -> Endset {
-    let mut seen: HashSet<RunView<'r>> = HashSet::new();
+pub(crate) fn extents<'r, V: Into<IspanView<'r>>>(ispans: impl IntoIterator<Item = V>) -> Endset {
+    let mut seen: HashSet<IspanView<'r>> = HashSet::new();
     Endset::from_spans(
-        runs.into_iter()
+        ispans.into_iter()
             .map(Into::into)
-            .filter(|run| seen.insert(*run))
-            .map(|run| run.iextent()),
+            .filter(|ispan| seen.insert(*ispan))
+            .map(|ispan| ispan.iextent()),
     )
 }
 

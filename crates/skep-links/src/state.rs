@@ -6,12 +6,14 @@
 //! [`LinkState::apply_link`] the pure fold, and
 //! [`LinkState::rebuild_derived`] the load-time rebuild.
 //!
-//! Beneath it, `state/reads.rs` holds the read surface (§E/§F/§G) and
-//! `state/spanfilade.rs` the coverage index `stab` answers from (§6). They are
-//! this file's children so that the map, the hints and their edges stay
-//! private to the slice: the rest of the crate asks it the four questions the
-//! write surface needs — residence, the claim schema, the next link address
-//! and the dedup incumbent — and no other file reaches the map.
+//! Beneath it, `state/reads.rs` holds the read surface (§E/§F/§G),
+//! `state/spanfilade.rs` the coverage index `stab` answers from (§6), and
+//! `state/stored.rs` the form the map holds a link in — its two ends as
+//! places on that index's axes — with the views a reader of a stored link
+//! takes. They are this file's children so that the map, the hints and their
+//! edges stay private to the slice: the rest of the crate asks it the four
+//! questions the write surface needs — residence, the claim schema, the next
+//! link address and the dedup incumbent — and no other file reaches the map.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -34,10 +36,19 @@ mod reads;
 // The spanfilade, the per-slot coverage index the fold files every span into
 // and `stab` answers from, as this file's child beside the reads that ask it.
 mod spanfilade;
+// The form the map holds a link in — its `FROM` and `TO` as places on the
+// spanfilade's axes, or whole — the bytes that form writes, and the views a
+// reader of a stored link takes: `LinkView`, `EndView`, `SpanView`, and
+// `HeldEnd`, a stored end by value.
+mod stored;
 
 pub use reads::{CurrentMember, Pattern, Tip, Tuple, View};
 pub use spanfilade::Touch;
-use spanfilade::Spanfilade;
+#[cfg(feature = "test-hooks")]
+pub use stored::HeldForm;
+pub use stored::{EndView, HeldEnd, LinkView, SpanView};
+use spanfilade::{FilingScratch, Spanfilade};
+use stored::{Held, Stored};
 
 // The 1-based standard slot numerals (ASN-0043 L6: slot index is a
 // primitive). M7 owns them — it is the store whose `Link` is a positional
@@ -71,7 +82,8 @@ pub const TYPE: usize = 3;
 type LinkKey = Arc<Tumbler>;
 
 /// The map's written form: each link's address and its link, in address
-/// order — the bytes a map keyed by the tumblers themselves writes.
+/// order — the bytes a map of tumblers to links writes, whatever form the
+/// map holds a link in.
 mod keyed {
     use std::fmt;
     use std::sync::Arc;
@@ -82,34 +94,44 @@ mod keyed {
     use serde::{Deserializer, Serializer};
     use skep_address::Tumbler;
 
+    use super::stored::{Scratch, Stored};
     use super::LinkKey;
     use crate::endset::Link;
 
     /// Writes the map as its entry count, then each address and its link.
     ///
-    /// An address is written as the tumbler it holds.
+    /// An address is written as the tumbler it holds, and a stored link as
+    /// the [`Link`] it stands for, byte for byte: an end held as places
+    /// writes each span's start and width spelled whole, so the bytes are a
+    /// function of the links deposited and never of how the map holds them.
+    /// The one buffer a place's parts are gathered into is made here, for
+    /// the whole map.
     ///
     /// # Errors
     ///
     /// Answers the serializer's own refusal of the count or of an entry.
-    pub(super) fn serialize<S>(links: &OrdMap<LinkKey, Link>, serializer: S) -> Result<S::Ok, S::Error>
+    pub(super) fn serialize<S>(links: &OrdMap<LinkKey, Stored>, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: Serializer,
     {
+        let scratch = Scratch::default();
         let mut written = serializer.serialize_map(Some(links.len()))?;
         for (addr, value) in links.iter() {
-            written.serialize_entry::<Tumbler, Link>(addr, value)?;
+            written.serialize_entry::<Tumbler, _>(addr, &value.written(&scratch))?;
         }
         written.end()
     }
 
-    /// Reads the map back, each address into one allocation of its own.
+    /// Reads the map back, each address into one allocation of its own and
+    /// each link held whole.
     ///
     /// An entry is inserted as it is read, so a body naming one address
     /// twice keeps the later entry, and nothing is reserved from the count
     /// the bytes declare: a count the body does not carry runs out of input
-    /// and is refused. Nothing is shared here: the type
-    /// endsets a decoded map holds are each link's own until
+    /// and is refused. Each value is read as a [`Link`], through that
+    /// type's own door, and held with every slot whole. Nothing is shared
+    /// here and no place is made: the type endsets a decoded map holds are
+    /// each link's own, and its ends whole, until
     /// [`LinkState::rebuild_derived`](super::LinkState::rebuild_derived)
     /// folds them.
     ///
@@ -117,14 +139,14 @@ mod keyed {
     ///
     /// Answers the deserializer's refusal of a map of tumblers to links, a
     /// link below the arity floor among them.
-    pub(super) fn deserialize<'de, D>(deserializer: D) -> Result<OrdMap<LinkKey, Link>, D::Error>
+    pub(super) fn deserialize<'de, D>(deserializer: D) -> Result<OrdMap<LinkKey, Stored>, D::Error>
     where
         D: Deserializer<'de>,
     {
         struct Entries;
 
         impl<'de> Visitor<'de> for Entries {
-            type Value = OrdMap<LinkKey, Link>;
+            type Value = OrdMap<LinkKey, Stored>;
 
             fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
                 formatter.write_str("a map of link addresses to links")
@@ -136,7 +158,7 @@ mod keyed {
             {
                 let mut links = OrdMap::new();
                 while let Some((addr, value)) = entries.next_entry::<Tumbler, Link>()? {
-                    links.insert(Arc::new(addr), value);
+                    links.insert(Arc::new(addr), Stored::whole(&value));
                 }
                 Ok(links)
             }
@@ -312,7 +334,7 @@ struct Hints {
 /// * **Every slot level-uniform** — so [`coverage_class`] is total on every
 ///   stored slot, at deposit and at every replay. Gates: `emit`'s
 ///   address-denoting check on `ty` and `enc` on the rest; `editlink`'s
-///   all-slot check on a caller-supplied successor; M5's `Run::iextent` by
+///   all-slot check on a caller-supplied successor; M5's `Ispan::iextent` by
 ///   construction for a resolved slot.
 /// * **Every key T4-valid and element-level** — so `home(addr)` exists for
 ///   the frontier fold and every index key lifts to an `Address`. Gate: the
@@ -327,12 +349,16 @@ struct Hints {
 ///
 /// **What the map shares.** A link's address is one allocation
 /// (`LinkKey`): the key here, and the same block in every hint that names
-/// the link. And a link's type slot holds the one copy the hints keep of
-/// its type endset (`held_types`), so the map holds one block of spans for
-/// each distinct type endset, however many links carry it. Both are storage
-/// alone: the map orders, looks up and is written by the tumbler and by the
-/// endset's own value, a read answers the value a deposit carried, and a
-/// rebuild shares as a deposit does.
+/// the link. A link's type slot holds the one copy the hints keep of its
+/// type endset (`held_types`), so the map holds one block of spans for each
+/// distinct type endset, however many links carry it. And a link's `FROM`
+/// and `TO` are held as places (`state/stored.rs`): each span the pointer
+/// to its axis that the span index holds once a slot, and two machine
+/// words, where the span is a sibling run whose numbers fit; an end holding
+/// any other span is held whole. All three are storage alone: the map
+/// orders, looks up and is written by the tumbler and by the link's own
+/// value, a read answers the value a deposit carried, and a rebuild shares
+/// as a deposit does.
 ///
 /// `hints` is `#[serde(skip)]` recomputable state — a pure function of
 /// `links`, which is the whole of the Lampson spine's claim: on deserialize
@@ -349,10 +375,11 @@ struct Hints {
 pub struct LinkState {
     /// The authoritative map: append-only, immutable values.
     ///
-    /// Keyed by each link's one shared address ([`LinkKey`]) and written as
-    /// a map of tumblers to links (`keyed`).
+    /// Keyed by each link's one shared address ([`LinkKey`]), each value the
+    /// link in the store's own form (`Stored`), and written as a map of
+    /// tumblers to links (`keyed`).
     #[serde(with = "keyed")]
-    links: OrdMap<LinkKey, Link>,
+    links: OrdMap<LinkKey, Stored>,
     /// The recomputable hints, rebuilt from `links` under the format registry.
     #[serde(skip)]
     hints: Hints,
@@ -377,11 +404,14 @@ impl LinkState {
     /// idempotent).
     ///
     /// The address is copied once, into the one allocation the map's key and
-    /// every hint share (`LinkKey`). The value stored is the record's, its
-    /// slots shared with it — but where the store already holds a type
-    /// endset of the same value, the stored link takes a block of slots of
-    /// its own whose type slot is the held copy, and the record's own type
-    /// endset goes with the record.
+    /// every hint share (`LinkKey`). The value stored is the record's link
+    /// in the store's own form, which the fold makes as it files the link's
+    /// spans: the record is filed first and stored after, because a place
+    /// takes the pointer its filing holds. Its type slot is the held copy of
+    /// that type endset where the store holds one, and the record's own
+    /// where it does not; each of its two ends is the places its spans were
+    /// filed as, or — where a span is no place — the record's own endset,
+    /// shared.
     ///
     /// Filing the value into the spanfilade is a few `O(log n)` ordered-set
     /// inserts per stored span, and a directory lookup — an insert too at the
@@ -430,12 +460,12 @@ impl LinkState {
             LinkRec::Deposit { addr, value } => {
                 let mut next = self.clone();
                 // The link's one allocation of its address, and the value
-                // as the store holds it: the record's own, its type slot
-                // the store's held copy once the fold has met it.
+                // as the store holds it, which the fold answers once it has
+                // filed the record: its ends over the axes that filing
+                // holds, its type slot the store's held copy.
                 let key: LinkKey = Arc::new(addr.clone());
-                let mut stored = value.clone();
-                fold_hints(&mut next.hints, &key, &mut stored);
-                let displaced = next.links.insert(key, stored);
+                let held = fold_hints(&mut next.hints, &key, LinkView::from(value), &mut FilingScratch::default());
+                let displaced = next.links.insert(key, Stored::of(held));
                 assert!(
                     displaced.is_none(),
                     "apply_link: a Deposit must land at a fresh address (M3's mint never \
@@ -457,14 +487,19 @@ impl LinkState {
     /// the index and its directory once per span.
     ///
     /// It shares as a deposit does. Each hint takes the map's own key, the
-    /// one allocation the decode made for the address, and each link's type
+    /// one allocation the decode made for the address; each link's type
     /// slot is re-pointed at the one held copy of its value, so an opened
     /// board holds a type endset once where the decoded map held one a
-    /// link. The pass reaches each link through the map by its key, one
+    /// link; and each end the decode held whole is made the places its
+    /// spans are filed as, over the axes this pass's index holds, so an
+    /// opened board holds each end in the form a deposit would have left
+    /// it. The pass reaches each link through the map by its key, one
     /// `O(log n)` lookup apiece: over a map no other state holds, a link is
-    /// re-pointed where it stands and nothing is allocated for it; over a
-    /// map another state still shares, each node is copied as its first
-    /// link is reached.
+    /// re-pointed where it stands, its whole ends given back as its places
+    /// are made; over a map another state still shares, each node is copied
+    /// as its first link is reached, and a link whose stored form already
+    /// is what the pass comes to — its ends places over axes the pass's
+    /// index took from them — is left as it stands.
     ///
     /// # Panics
     ///
@@ -480,11 +515,13 @@ impl LinkState {
         // can then be reached link by link and each value re-pointed where
         // it stands.
         let keys: Vec<LinkKey> = links.keys().cloned().collect();
+        let mut scratch = FilingScratch::default();
         for addr in keys {
             let value = links
                 .get_mut(&*addr)
                 .expect("a key of the map names its value");
-            fold_hints(&mut hints, &addr, value);
+            let held = fold_hints(&mut hints, &addr, value.view(), &mut scratch);
+            value.hold(held);
         }
         LinkState { links, hints }
     }
@@ -589,7 +626,7 @@ impl LinkState {
     /// Panics if `t` is not a key of `links`: absence is corruption rather
     /// than a miss, and fail-stops here instead of reading downstream as an
     /// empty answer.
-    fn link_at(&self, t: &Tumbler) -> &Link {
+    fn link_at(&self, t: &Tumbler) -> &Stored {
         self.links
             .get(t)
             .expect("an index key names a resident link: the fold indexes only what it inserts")
@@ -704,13 +741,18 @@ fn lift(t: &Tumbler) -> Address {
 /// persistent fold. The rebuild holds the only copy of the hints it builds,
 /// so its inserts land in place and an open pays each filing once.
 ///
-/// It is the one place the slice shares storage. `addr` is the link's one
-/// allocation of its address, and every set that names the link takes that
-/// allocation, never a copy. And `value` is the link as the map is to hold
-/// it: the fold re-points its type slot at the held copy of that type
-/// endset where one is held, and holds the link's own where none is — the
-/// one place `held_types` grows, in the order the fold meets the links.
-/// The link's value does not move.
+/// It is the one place the slice shares storage, and it answers the link
+/// as the map is to hold it. `addr` is the link's one allocation of its
+/// address, and every set that names the link takes that allocation, never
+/// a copy. `value` is the link folded — a deposit's record at a live fold,
+/// the stored link itself at a rebuild — read through a view, so both are
+/// folded by this one function. The slots answered are the link's own
+/// value, span for span: the type slot the held copy of that type endset
+/// where one is held, and the link's own where none is — the one place
+/// `held_types` grows, in the order the fold meets the links; and each end
+/// as the filing of its spans made it, places over the span index's axes or
+/// whole — the one place an axis is added. `scratch` is the filing's
+/// working room.
 ///
 /// Class recognition and every write-path guard evaluate the same pure
 /// [`coverage_class`] — the shipped classes this fold recognizes are that
@@ -727,7 +769,7 @@ fn lift(t: &Tumbler) -> Address {
 /// level-uniform: the type slot always, and all three where the class is
 /// registered idem⊤. An address already present does not stop it: that is
 /// [`LinkState::apply_link`]'s to assert, of the insert it makes after.
-fn fold_hints(out: &mut Hints, addr: &LinkKey, value: &mut Link) {
+fn fold_hints(out: &mut Hints, addr: &LinkKey, value: LinkView<'_>, scratch: &mut FilingScratch) -> Held {
     let registry = registry();
 
     // held_types — one stored copy of each distinct type endset. A link
@@ -736,14 +778,15 @@ fn fold_hints(out: &mut Hints, addr: &LinkKey, value: &mut Link) {
     // hash finds the candidate and the lookup compares the endsets in full,
     // so a held copy is taken for the same spans in the same order and
     // never for an equal class.
-    match out.held_types.get_key_value(value.type_slot()) {
-        Some((held, ())) => value.hold_type(held),
+    let ty = match out.held_types.get_key_value(value.type_slot()) {
+        Some((held, ())) => held.clone(),
         None => {
-            out.held_types.insert(value.type_slot().clone(), ());
+            let own = value.type_slot().clone();
+            out.held_types.insert(own.clone(), ());
+            own
         }
-    }
-    let value = &*value;
-    let class = coverage_class(value.type_slot());
+    };
+    let class = coverage_class(&ty);
 
     // type_slices — `L_K` per coverage class (L8).
     out.type_slices
@@ -766,7 +809,7 @@ fn fold_hints(out: &mut Hints, addr: &LinkKey, value: &mut Link) {
             // under a root grows by one per distinct retraction of it and a
             // retraction of a retraction files under the retraction alone.
             out.retractions
-                .entry(root.clone())
+                .entry(root)
                 .or_default()
                 .insert(Arc::clone(addr));
         }
@@ -786,7 +829,7 @@ fn fold_hints(out: &mut Hints, addr: &LinkKey, value: &mut Link) {
     // managed surface's shape or dedup discipline.
     if registry.is_idempotent(&class) {
         out.dedup
-            .entry(DedupKey::of(value))
+            .entry(DedupKey::of_slots(&value.from_slot(), &value.to_slot(), &ty))
             .or_default()
             .insert(Arc::clone(addr));
     }
@@ -799,13 +842,13 @@ fn fold_hints(out: &mut Hints, addr: &LinkKey, value: &mut Link) {
     // every deposit and at every replay. Deduplicating first makes the
     // schema-conformant case the 1 × 1 it is.
     if class == *registry.shipped_class(ShippedType::Supersedes) {
-        let olds: BTreeSet<&Tumbler> = value.from_slot().addrs().collect();
-        let news: BTreeSet<&Tumbler> = value.to_slot().addrs().collect();
+        let olds: BTreeSet<Tumbler> = value.from_slot().addrs().collect();
+        let news: BTreeSet<Tumbler> = value.to_slot().addrs().collect();
         for old in olds {
-            let edges = out.sup_fwd.entry(old.clone()).or_default();
+            let edges = out.sup_fwd.entry(old).or_default();
             for new in &news {
                 edges.insert(SupEdge {
-                    new: (*new).clone(),
+                    new: new.clone(),
                     claim: Arc::clone(addr),
                 });
             }
@@ -822,22 +865,33 @@ fn fold_hints(out: &mut Hints, addr: &LinkKey, value: &mut Link) {
 
     // spanfilade — every span of every slot, filed under this link and its
     // home (§6), so `stab` answers from the index rather than from a walk of
-    // `links`, and home by home.
-    out.spanfilade.file(addr, home.tumbler(), value);
+    // `links`, and home by home. The filing answers the link's two ends as
+    // the map is to hold them: a place takes the axis its filing holds, so
+    // the link is filed before it is stored.
+    let (from, to) = out.spanfilade.file(addr, home.tumbler(), value, scratch);
+    Held::new(from, to, ty, value.wider())
 }
 
 // ── the slice's parts, lent to a suite ────────────────────────────────────
+//
+// The slice's test seam: every item below compiles only under the
+// `test-hooks` feature, which this crate's own suites turn on and no shipped
+// build does. Each only looks at what the fold built, or takes a slice its
+// caller alone holds apart; none adds to a structure the fold keeps.
 
-/// One structure of a slice taken apart, for a suite to weigh and give back.
+/// TEST SEAM: one structure of a slice taken apart, for a suite to weigh
+/// and give back.
 ///
 /// It is the structure's name, the slot position its index stands at —
 /// 1-based, and 0 for a structure that is no one slot's — and the structure
 /// itself.
+#[cfg(feature = "test-hooks")]
 #[doc(hidden)]
 pub type StorePart = (&'static str, usize, Box<dyn std::any::Any>);
 
 impl LinkState {
-    /// Lends `visit` every copy the slice holds of a link's own address.
+    /// TEST SEAM: lends `visit` every copy the slice holds of a link's own
+    /// address.
     ///
     /// Each comes with the name of the structure holding it: the map's key,
     /// the link's entry in its typed slice, in the records under a
@@ -847,6 +901,7 @@ impl LinkState {
     /// stands. The addresses a link names — a retraction's root, a claim's
     /// endpoints — are not a link's own and are not lent. Read-only: nothing
     /// is added to any structure.
+    #[cfg(feature = "test-hooks")]
     #[doc(hidden)]
     pub fn each_held_address(&self, visit: &mut dyn FnMut(&'static str, &Tumbler)) {
         for addr in self.links.keys() {
@@ -875,11 +930,12 @@ impl LinkState {
         self.hints.spanfilade.each_link(&mut |addr| visit("spanfilade", addr));
     }
 
-    /// Lends `visit` every type endset the slice holds for its links to
-    /// share: the entries of the index the fold adds to.
+    /// TEST SEAM: lends `visit` every type endset the slice holds for its
+    /// links to share, the entries of the index the fold adds to.
     ///
     /// A suite counts them, and tells the held copy from a link's own by
     /// where its spans stand. Read-only: nothing is added.
+    #[cfg(feature = "test-hooks")]
     #[doc(hidden)]
     pub fn each_held_type(&self, visit: &mut dyn FnMut(&Endset)) {
         for held in self.hints.held_types.keys() {
@@ -887,12 +943,57 @@ impl LinkState {
         }
     }
 
-    /// Takes the slice apart: the map, then each hint set, then the span
-    /// index part by part.
+    /// TEST SEAM: lends `visit` every axis the span index holds, each with
+    /// the 1-based slot whose index holds it and its components where they
+    /// stand in that index.
+    ///
+    /// A suite counts them, and tells the index's own allocation from an
+    /// equal copy by where the lent components stand. Read-only: no axis is
+    /// added.
+    #[cfg(feature = "test-hooks")]
+    #[doc(hidden)]
+    pub fn each_held_axis(&self, visit: &mut dyn FnMut(usize, &[Nat])) {
+        self.hints.spanfilade.each_axis(visit);
+    }
+
+    /// TEST SEAM: lends a suite the inline sizes of the slice's private
+    /// types, each by name: what `size_of` answers for it.
+    #[cfg(feature = "test-hooks")]
+    #[doc(hidden)]
+    pub fn sizes() -> Vec<(&'static str, usize)> {
+        let mut sizes = vec![
+            ("LinkState", std::mem::size_of::<LinkState>()),
+            ("Hints", std::mem::size_of::<Hints>()),
+            ("LinkKey", std::mem::size_of::<LinkKey>()),
+        ];
+        Spanfilade::sizes(&mut sizes);
+        stored::sizes(&mut sizes);
+        sizes
+    }
+
+    /// TEST SEAM: lends `visit` each stored link's `FROM` and `TO` as the
+    /// map holds them: the link's address, the slot — [`FROM`] or [`TO`] —
+    /// and the end's form.
+    ///
+    /// A suite counts the ends held as places and the ends held whole, and
+    /// tells a place's axis from an equal copy of the span index's by where
+    /// its components stand. Read-only: nothing is added.
+    #[cfg(feature = "test-hooks")]
+    #[doc(hidden)]
+    pub fn each_held_end(&self, visit: &mut dyn FnMut(&Tumbler, usize, HeldForm<'_>)) {
+        for (addr, stored) in self.links.iter() {
+            visit(addr, FROM, stored.from().form());
+            visit(addr, TO, stored.to().form());
+        }
+    }
+
+    /// TEST SEAM: takes the slice apart, the map, then each hint set, then
+    /// the span index part by part.
     ///
     /// A suite that holds the only copy of a slice drops the parts in turn
     /// and reads what each gives back. The map comes first, so what it
     /// shares with a hint is given back by the hint.
+    #[cfg(feature = "test-hooks")]
     #[doc(hidden)]
     pub fn into_parts(self) -> Vec<StorePart> {
         let LinkState { links, hints } = self;

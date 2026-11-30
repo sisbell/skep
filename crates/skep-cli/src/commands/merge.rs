@@ -87,7 +87,7 @@
 //! a document the merger may not read; a window onto one in the text the
 //! composition reads, under every switch, to tell whether two sides'
 //! changes meet at a line's edge (skep #1174, #1176); or an origin a
-//! write's run windows — names the document, the second the two changes'
+//! write's ispan windows — names the document, the second the two changes'
 //! places in the merged text and the ways on, a share of the document or
 //! its words published, the third the positions of its words in the list
 //! the write sends, and the command says beside it what the run did:
@@ -181,12 +181,12 @@
 //!
 //! The report's members take the record's §4 names where they coincide
 //! (`doc`, `base`, `sides`, `gaps`, `values`, `record`); the report adds
-//! `head`, `runs` (M as `origin`, `i_start`, `width`, `side`, `family`),
+//! `head`, `ispans` (M as `origin`, `i_start`, `width`, `side`, `family`),
 //! `counts`, `cap`, `over_cap`, `prior`, `ignored`, `deduped` (each place
 //! the merge kept once, words both sides added alike at one spot, the merge
 //! record's §5 case (g): `{gap, kept, dropped}`, the sides whose copy M
-//! holds and every other side's runs, which stay in that side with any link
-//! on them, the talk naming each; and under `values.retyped` each run
+//! holds and every other side's ispans, which stay in that side with any link
+//! on them, the talk naming each; and under `values.retyped` each ispan
 //! `--retype` took out of the merge, §5 case (f), its side's copy staying
 //! in that side, the talk naming each too), `as_of` — the one
 //! position the composition stands at, where every side that can change
@@ -651,7 +651,7 @@ fn address(flag: &str, text: &str) -> Result<Address, Usage> {
 /// Parses one `--resolve ⟨gap⟩=⟨choice⟩` in its grammar.
 ///
 /// The gap is its number as the report counts it, from 1, the same in every
-/// run, whatever the other choices; the choice is `order:⟨side⟩,⟨side⟩…`,
+/// ispan, whatever the other choices; the choice is `order:⟨side⟩,⟨side⟩…`,
 /// `after:⟨address⟩`, `before:⟨address⟩`, `keep:⟨side⟩`, `both` or `omit`, a
 /// side its index as the report numbers it.
 ///
@@ -995,7 +995,7 @@ fn withdrawn_value(withdrawn: &Withdrawn) -> Value {
 /// Says the talk after the composition.
 ///
 /// It names the base and the counts, each place the merge kept once
-/// ([`dedup_lines`]) and each retyped run it holds by the base's identity
+/// ([`dedup_lines`]) and each retyped ispan it holds by the base's identity
 /// ([`retype_lines`]); each unsettled gap in the copy's register ("⟨n⟩
 /// places need a choice"), where it stands and its default
 /// ([`choice_named`]), beside the side that stands where nothing lands; the
@@ -1005,7 +1005,7 @@ fn say_composed(merged: &Merged) {
     let gaps = &merged.composed.gaps;
     let unsettled: Vec<&Gap> = gaps.iter().filter(|g| !g.settled).collect();
     talk(format!(
-        "composed over the base {}: {} runs from the head's {} and the side's {}, {} gap{}",
+        "composed over the base {}: {} ispans from the head's {} and the side's {}, {} gap{}",
         merged.key.base,
         counts.m,
         counts.a,
@@ -1050,7 +1050,7 @@ fn say_composed(merged: &Merged) {
 ///
 /// It says what landed, or the daughter and the run that merges it with the
 /// new head ([`daughter_way_on`]); at the shot, each window part's answer,
-/// every default taken, every place kept once and every run retyped (the
+/// every default taken, every place kept once and every ispan retyped (the
 /// merge record's §1.5, the lines of §6), and the claims the shot filed by
 /// their addresses; at a draft landing,
 /// the draft — the fresh one staged where the library answers it `staged` —
@@ -1200,22 +1200,22 @@ fn side_flags(side: Option<&Side>, base: Option<&Address>) -> String {
 /// Returns the report: the merge record's §7 `Merged`.
 ///
 /// Its members are as the module's doc lists them: the record's own JSON
-/// where the names coincide, M with each run's side and family, every gap
+/// where the names coincide, M with each ispan's side and family, every gap
 /// with its `default`, each place kept once, the counts against the cap,
 /// the prior record, the unlanded record; `landed` null until a landing
 /// fills it.
 fn report_of(merged: &Merged) -> Value {
     let record = merged.record.to_value();
-    let runs: Vec<Value> = merged
+    let ispans: Vec<Value> = merged
         .composed
-        .runs
+        .ispans
         .iter()
         .zip(&merged.families)
         .map(|(placed, family)| {
             json!({
-                "origin": placed.run.origin.to_string(),
-                "i_start": placed.run.address_at(0).map(|a| a.to_string()),
-                "width": placed.run.width.to_string(),
+                "origin": placed.ispan.origin.to_string(),
+                "i_start": placed.ispan.address_at(0).map(|a| a.to_string()),
+                "width": placed.ispan.width.to_string(),
                 "side": placed.side.map(|s| s.0),
                 "family": family_name(*family),
             })
@@ -1238,7 +1238,7 @@ fn report_of(merged: &Merged) -> Value {
         "head": merged.inputs.head.to_string(),
         "base": merged.key.base.to_string(),
         "sides": record["sides"].clone(),
-        "runs": runs,
+        "ispans": ispans,
         "gaps": gaps,
         "counts": {"a": counts.a, "b": counts.b, "m": counts.m},
         "cap": merged.cap,
@@ -1561,7 +1561,7 @@ fn dedup_lines(record: &Record) -> Vec<String> {
         .collect()
 }
 
-/// Returns the lines naming each run `--retype` took out of the merge (the
+/// Returns the lines naming each ispan `--retype` took out of the merge (the
 /// merge record's §5, case (f); `ValueLog::retyped`).
 ///
 /// A side removed base words and placed equal words in their place, and
@@ -1573,13 +1573,13 @@ fn retype_lines(record: &Record) -> Vec<String> {
         .values
         .retyped
         .iter()
-        .map(|(side, run)| {
-            let at = run.address_at(0).map(|a| a.to_string()).unwrap_or_default();
+        .map(|(side, ispan)| {
+            let at = ispan.address_at(0).map(|a| a.to_string()).unwrap_or_default();
             let word = side_word(side);
             format!(
                 "retyped: {word}'s {} position{} at {at} equal the base's words it removed there — the merge holds the base's, by --retype; {word}'s copy stays in {}, and any links on it stay there, not carried into the merge",
-                run.width,
-                if run.width == 1 { "" } else { "s" },
+                ispan.width,
+                if ispan.width == 1 { "" } else { "s" },
                 side_address(record, side)
             )
         })
@@ -1606,8 +1606,8 @@ fn side_address(record: &Record, side: &SideIx) -> String {
 }
 
 /// Returns each place the merge kept once as the report carries it,
-/// `deduped`: `{gap, kept, dropped}`, each dropped run spelled as the
-/// record spells a gap's runs.
+/// `deduped`: `{gap, kept, dropped}`, each dropped ispan spelled as the
+/// record spells a gap's ispans.
 fn deduped_value(record: &Record) -> Value {
     record
         .deduped()
@@ -1616,7 +1616,7 @@ fn deduped_value(record: &Record) -> Value {
             let dropped: Vec<Value> = d
                 .dropped
                 .iter()
-                .map(|(side, run)| json!({"side": side.0, "i_start": run.address_at(0).map(|a| a.to_string()), "width": run.width.to_string()}))
+                .map(|(side, ispan)| json!({"side": side.0, "i_start": ispan.address_at(0).map(|a| a.to_string()), "width": ispan.width.to_string()}))
                 .collect();
             json!({"gap": d.gap.0, "kept": d.kept.iter().map(|s| s.0).collect::<Vec<u8>>(), "dropped": dropped})
         })
@@ -1683,7 +1683,7 @@ fn part_value(part: &WindowPart) -> Value {
 /// It is spelled as a `--resolve` choice the core takes back: the sides'
 /// order where sides were placed, `after:`/`before:` the anchor where one
 /// stands, the one side's order where the gap lies at an end of M, `omit`
-/// where nothing was placed. A gap that holds no runs — a collision no
+/// where nothing was placed. A gap that holds no ispans — a collision no
 /// side filled — at an end of M is named by its other anchor, the same
 /// place, or `omit` where it has none: an order of no side is no choice
 /// [`resolution`] takes.
@@ -1693,7 +1693,7 @@ fn default_of(gap: &Gap) -> String {
     };
     let own_sides = || {
         let mut sides: Vec<SideIx> = Vec::new();
-        for (side, _) in &gap.runs {
+        for (side, _) in &gap.ispans {
             if !sides.contains(side) {
                 sides.push(*side);
             }
@@ -1701,7 +1701,7 @@ fn default_of(gap: &Gap) -> String {
         order(&sides)
     };
     // The place by the gap's anchor on its own side; at an end of M, where
-    // it has none, its sides' order, or, where it holds no runs, its other
+    // it has none, its sides' order, or, where it holds no ispans, its other
     // anchor — the same place — else nothing.
     let (own, other) = match &gap.placed {
         Placement::Order(sides) => return order(sides),
@@ -1711,7 +1711,7 @@ fn default_of(gap: &Gap) -> String {
     };
     match (own, other) {
         ((at, Some(anchor)), _) => format!("{at}:{anchor}"),
-        _ if !gap.runs.is_empty() => own_sides(),
+        _ if !gap.ispans.is_empty() => own_sides(),
         (_, (at, Some(anchor))) => format!("{at}:{anchor}"),
         _ => "omit".to_string(),
     }
@@ -1730,7 +1730,7 @@ fn kind_name(kind: GapKind) -> &'static str {
     }
 }
 
-/// Returns a run's family as the report spells it.
+/// Returns an ispan's family as the report spells it.
 fn family_name(family: Family) -> &'static str {
     match family {
         Family::Own => "own",

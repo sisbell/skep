@@ -1,9 +1,9 @@
-//! The table of origins: each origin a slice's runs name, held once (§1).
+//! The table of origins: each origin a slice's ispans name, held once (§1).
 //!
-//! An *origin* is a run start's leading components, `doc·0·subspace`: a
+//! An *origin* is an ispan start's leading components, `doc·0·subspace`: a
 //! full element position less its ordinal ([`Address::leading`]). A slice
-//! holds every origin its runs name once, here, each under a *handle* — its
-//! place in the table, counted from 0 — and a run that fits two machine
+//! holds every origin its ispans name once, here, each under a *handle* — its
+//! place in the table, counted from 0 — and an ispan that fits two machine
 //! words is held as that handle and the two words (`place`), in a list's
 //! leaves and among R's recorded spans alike. The table is one field of
 //! the slice ([`M5State`](crate::M5State)): the lists and the relation hold
@@ -19,18 +19,18 @@
 //! snapshot was built with, and nothing here needs a lock.
 //!
 //! **Only the fold adds an origin**, and in the record stream's own order.
-//! A handle is minted the first time a record places a run of its origin —
+//! A handle is minted the first time a record places an ispan of its origin —
 //! the next integer — by the placing arms of the fold
-//! ([`Origins::placing`]), which take a record's runs in the record's
+//! ([`Origins::placing`]), which take a record's ispans in the record's
 //! order. So a handle's number is its origin's rank among first placements
 //! in journal order: a function of the records folded and nothing else, the
 //! same on the live path, at a replay and in a state rebuilt at a past
-//! position. Every read that must learn whether a list holds a run of some
+//! position. Every read that must learn whether a list holds an ispan of some
 //! origin looks it up ([`Origins::handle_of`]) and takes an absent origin
 //! for one no list holds; no read, no staging check and no decode adds one.
 //! The two decode doors rebuild a table: the checkpoint's reads the table
-//! back as written ([`Origins`]' `Deserialize`), and the run-sequence
-//! form's places the runs it reads in the order it reads them.
+//! back as written ([`Origins`]' `Deserialize`), and the ispan-sequence
+//! form's places the ispans it reads in the order it reads them.
 //!
 //! **Nothing is freed, and no handle moves.** An entry stands for as long
 //! as its table does. What bounds the table is the origins committed
@@ -69,11 +69,11 @@ use skep_address::{ordinal, Address, Nat};
 
 use super::place::{Handle, Held, Place};
 use super::table::Refused;
-use crate::run::Run;
+use crate::ispan::Ispan;
 
 #[cfg(test)]
 thread_local! {
-    /// How many runs this thread has asked a table to place or to judge:
+    /// How many ispans this thread has asked a table to place or to judge:
     /// the tests' count of the lookups an arm of the fold makes.
     pub(crate) static ASKED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// How many held origins this thread's lookups have compared in full:
@@ -84,7 +84,7 @@ thread_local! {
     pub(crate) static WRITTEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
-/// Notes one run asked of a table, for the tests' count.
+/// Notes one ispan asked of a table, for the tests' count.
 #[inline]
 fn asked() {
     #[cfg(test)]
@@ -163,7 +163,7 @@ struct Table {
 static EMPTY: LazyLock<Arc<Table>> =
     LazyLock::new(|| Arc::new(Table { entries: im::Vector::new(), index: im::OrdMap::new(), key: component_key }));
 
-/// The origins a slice's runs name, each once, by handle.
+/// The origins a slice's ispans name, each once, by handle.
 ///
 /// A handle on a persistent value (the module's card): a clone is one more
 /// handle, and [`placing`](Origins::placing), the one way an origin is
@@ -172,8 +172,8 @@ static EMPTY: LazyLock<Arc<Table>> =
 ///
 /// **What every entry is**: a full element position less its ordinal —
 /// the components of a T4-valid address whose element field is one
-/// component, the subspace. A mint takes it from a run's start
-/// ([`Run::admits_start`]) and the decode door checks it
+/// component, the subspace. A mint takes it from an ispan's start
+/// ([`Ispan::admits_start`]) and the decode door checks it
 /// ([`Refused::NotAnOrigin`]), so an address built from an entry and an
 /// ordinal of 1 or more is a full element position by construction.
 #[derive(Clone)]
@@ -248,8 +248,8 @@ impl Origins {
     /// Returns the handle of `origin`, where the table holds it.
     ///
     /// A lookup, which adds nothing: `None` is the answer for an origin no
-    /// record has placed a run of, and every read takes it for "no list of
-    /// this state holds a run of it". One hash of the components, one
+    /// record has placed an ispan of, and every read takes it for "no list of
+    /// this state holds an ispan of it". One hash of the components, one
     /// search of the index, and the origins under the key compared in
     /// full.
     pub(crate) fn handle_of(&self, origin: &[Nat]) -> Option<Handle> {
@@ -288,39 +288,39 @@ impl Origins {
         handle
     }
 
-    /// Returns the table with every origin `runs` name held, and each run
+    /// Returns the table with every origin `ispans` name held, and each ispan
     /// as a list of that table's state holds it: the placing fold's one
-    /// lookup a run, and the mint.
+    /// lookup an ispan, and the mint.
     ///
-    /// The runs are taken in the order given — a record's own — and an
-    /// origin not yet held is minted where its first run stands, so the
+    /// The ispans are taken in the order given — a record's own — and an
+    /// origin not yet held is minted where its first ispan stands, so the
     /// handles a record mints are numbered by that order and by nothing
-    /// else. Each run is then a place where it fits two words and whole
-    /// where it does not, its origin held either way: a run that does not
-    /// fit mints its origin too, so every run a list holds names an origin
-    /// of its state's table, and a part later cut from a wide run is
+    /// else. Each ispan is then a place where it fits two words and whole
+    /// where it does not, its origin held either way: an ispan that does not
+    /// fit mints its origin too, so every ispan a list holds names an origin
+    /// of its state's table, and a part later cut from a wide ispan is
     /// placed by a lookup alone ([`Held::of`]).
     ///
-    /// A run whose origin is the one the run before it named is placed on
+    /// An ispan whose origin is the one the ispan before it named is placed on
     /// one comparison of the two starts' leading components, with no
-    /// search: a record's runs mostly share an origin. Where no origin is
+    /// search: a record's ispans mostly share an origin. Where no origin is
     /// new the table answered is the receiver itself
     /// ([`same_as`](Origins::same_as)).
     ///
     /// It is what the four placing arms of the fold call, what the
-    /// run-sequence form's decode calls for the runs it reads, and what a
+    /// ispan-sequence form's decode calls for the ispans it reads, and what a
     /// suite that holds lists and no state builds them through. Nothing
     /// else adds an origin.
-    #[must_use = "placing returns the table the runs are placed in; the receiver is untouched"]
-    pub(crate) fn placing<'r>(&self, runs: impl IntoIterator<Item = &'r Run>) -> (Origins, Vec<Held>) {
+    #[must_use = "placing returns the table the ispans are placed in; the receiver is untouched"]
+    pub(crate) fn placing<'r>(&self, ispans: impl IntoIterator<Item = &'r Ispan>) -> (Origins, Vec<Held>) {
         let mut table = self.clone();
-        // The origin the last run named, and its handle.
+        // The origin the last ispan named, and its handle.
         let mut last: Option<(&'r [Nat], Handle)> = None;
-        let placed = runs
+        let placed = ispans
             .into_iter()
-            .map(|run| {
+            .map(|ispan| {
                 asked();
-                let origin = run.i_start.leading();
+                let origin = ispan.i_start.leading();
                 let handle = match last {
                     Some((same, handle)) if same == origin => handle,
                     _ => {
@@ -329,9 +329,9 @@ impl Origins {
                         handle
                     }
                 };
-                match Place::fitting(handle, ordinal(run.i_start.tumbler()), &run.width) {
+                match Place::fitting(handle, ordinal(ispan.i_start.tumbler()), &ispan.width) {
                     Some(place) => Held::Place(place),
-                    None => Held::Whole(run.clone()),
+                    None => Held::Whole(ispan.clone()),
                 }
             })
             .collect();
@@ -388,7 +388,7 @@ impl Serialize for Section<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.collect_seq(self.0.table.entries.iter().map(|origin| {
             written();
-            Sequence::new(origin).expect("an origin holds a run start's components but its ordinal: never none")
+            Sequence::new(origin).expect("an origin holds an ispan start's components but its ordinal: never none")
         }))
     }
 }
@@ -411,7 +411,7 @@ impl Serialize for Section<'_> {
 ///
 /// Returns `D::Error` where an entry does not decode as an address,
 /// including where the input runs out before the count its bytes declare;
-/// [`Refused::NotAnOrigin`] at an entry no run's start could have; and
+/// [`Refused::NotAnOrigin`] at an entry no ispan's start could have; and
 /// [`Refused::RepeatedOrigin`] at an origin the section holds twice.
 impl<'de> Deserialize<'de> for Origins {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Origins, D::Error> {
@@ -421,7 +421,7 @@ impl<'de> Deserialize<'de> for Origins {
             type Value = Origins;
 
             fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("the origins a slice's runs name")
+                f.write_str("the origins a slice's ispans name")
             }
 
             fn visit_seq<A: SeqAccess<'de>>(self, mut origins: A) -> Result<Origins, A::Error> {

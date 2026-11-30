@@ -213,7 +213,7 @@ fn a_published_picture_is_served_to_the_guest_with_every_header() {
     let member = acked_addr(&op(
         port,
         Some(&signed),
-        &publish_frame(&edition, None, Some(&draft), &[run(&draft, &i_at(&draft, 1), 1)]),
+        &publish_frame(&edition, None, Some(&draft), &[ispan(&draft, &i_at(&draft, 1), 1)]),
     ));
     let i = cell_i(port, &owner, &member);
     let fx = fixture();
@@ -362,7 +362,7 @@ fn the_fetch_pool_bounds_the_route() {
     let member = acked_addr(&op(
         port,
         Some(&signed),
-        &publish_frame(&edition, None, Some(&draft), &[run(&draft, &i_at(&draft, 1), 1)]),
+        &publish_frame(&edition, None, Some(&draft), &[ispan(&draft, &i_at(&draft, 1), 1)]),
     ));
     let i = cell_i(port, &owner, &member);
     // Prose beside the draft's cell, for the classification's own refusal.
@@ -550,7 +550,7 @@ fn a_dead_requesters_stream_of_a_published_picture_is_cut() {
     let member = acked_addr(&op(
         port,
         Some(&signed),
-        &publish_frame(&edition, None, Some(&draft), &[run(&draft, &i_at(&draft, 1), 1)]),
+        &publish_frame(&edition, None, Some(&draft), &[ispan(&draft, &i_at(&draft, 1), 1)]),
     ));
     let i = cell_i(port, &owner, &member);
     let seam = hold_the_fetch_stream();

@@ -1,24 +1,24 @@
 //! §The publish shot's values (PUB-2.33, PUB-8.1).
 //!
-//! They are its request — the client-supplied I-address runs with the origin
+//! They are its request — the client-supplied I-address ispans with the origin
 //! each windows, the base the staged draft was taken from, the stretches of
-//! that base the runs replace where the shot names its change and not its
+//! that base the ispans replace where the shot names its change and not its
 //! whole arrangement ([`ShotStretch`], judged by request arithmetic alone,
 //! [`Shot::stretch_fault`]), the drafts whose
 //! identity the shot re-mints (the rendering `draft` and the family's other
 //! drafts `also` names — THE NAMED DRAFTS, [`Shot::named_drafts`], the family
 //! rule's one spelling with [`Shot::is_draft_native`]), and the whole shot,
 //! the composite's arrangement input, taken from the client and never read
-//! off any draft's arrangement at commit — the runs it re-inserts, the
+//! off any draft's arrangement at commit — the ispans it re-inserts, the
 //! count of their distinct positions and their grouping by named draft
-//! ([`Shot::reinserted_runs`], [`Shot::reinserted_values`],
-//! [`Shot::reinserted_runs_by_draft`]; the count of the units those
+//! ([`Shot::reinserted_ispans`], [`Shot::reinserted_values`],
+//! [`Shot::reinserted_ispans_by_draft`]; the count of the units those
 //! positions are staged as reads the content store and sits with the
 //! staging it splits like, `ops/publish.rs`'s `Shot::reinserted_units`), and
 //! its address form on both sides of the commit: [`Shot::address_form`] for
 //! the
 //! request, [`M5State::address_form_of`] for the member it minted, and
-//! [`run_origin_document`], the classifier each of them asks. The two sides
+//! [`ispan_origin_document`], the classifier each of them asks. The two sides
 //! of the address form must agree as the signed body spells them — window for
 //! window, and value for value between — so they are stated in one file.
 //!
@@ -34,61 +34,61 @@ use num_traits::One;
 use skep_address::{content_subspace, document_of, Address, Nat};
 
 use crate::chain::trunk_of;
-use crate::run::Run;
-use crate::run_list::extend_or_push_run;
-use crate::run_union::RunUnion;
+use crate::ispan::Ispan;
+use crate::ispan_list::extend_or_push_ispan;
+use crate::ispan_union::IspanUnion;
 use crate::state::{M5State, Stretch};
 
-/// Returns a supplied run's origin document.
+/// Returns a supplied ispan's origin document.
 ///
-/// It is the trunk (PUB-2.15) of the document the run's addresses were
+/// It is the trunk (PUB-2.15) of the document the ispan's addresses were
 /// minted under, `document_of` of its start and then `trunk_of` — provided
 /// the start is a content element; `None` for a link element or an address
 /// with no document. What the source gate asks about and `Withheld` names
 /// (PUB-8.4's `site.addr`), what a stated `origin` must project to — a shot
-/// run's and a REINSTATE run's alike — and what classes a run, in the
+/// ispan's and a REINSTATE ispan's alike — and what classes an ispan, in the
 /// address form on both of its sides ([`Shot::address_form`],
-/// [`M5State::address_form_of`]) and among the runs a shot re-inserts
-/// ([`Shot::reinserted_runs`]). Pure address arithmetic: it reads nothing.
-pub(crate) fn run_origin_document(run: &Run) -> Option<Address> {
-    if run.i_start().subspace() != Some(&content_subspace()) {
+/// [`M5State::address_form_of`]) and among the ispans a shot re-inserts
+/// ([`Shot::reinserted_ispans`]). Pure address arithmetic: it reads nothing.
+pub(crate) fn ispan_origin_document(ispan: &Ispan) -> Option<Address> {
+    if ispan.i_start().subspace() != Some(&content_subspace()) {
         return None;
     }
-    document_of(run.i_start()).map(|d| trunk_of(&d))
+    document_of(ispan.i_start()).map(|d| trunk_of(&d))
 }
 
-/// One client-supplied run of a publish shot (PUB-2.33 as amended, PUB-8.1).
+/// One client-supplied ispan of a publish shot (PUB-2.33 as amended, PUB-8.1).
 ///
-/// The runs together are the arrangement the shooting client rendered and
-/// the person confirmed, one I-run at a time, in arrangement order.
+/// The ispans together are the arrangement the shooting client rendered and
+/// the person confirmed, one ispan at a time, in arrangement order.
 ///
-/// `origin` is the document the run windows — the document its I-addresses
+/// `origin` is the document the ispan windows — the document its I-addresses
 /// were minted under, as the client states it. Its projection to the trunk
-/// (PUB-2.15), the run's origin document, is what the source gate is asked
-/// about (PUB-6.23) and what decides the run's family in the member
+/// (PUB-2.15), the ispan's origin document, is what the source gate is asked
+/// about (PUB-6.23) and what decides the ispan's family in the member
 /// (PUB-2.40): the shot document's own I-space stays by reference, a NAMED
 /// draft's — the rendering `draft`'s, or one `also` names — is re-inserted
 /// as fresh identity, any other document's stays a window — three families,
 /// disjoint under [`Shot`]'s precondition on the named drafts. The composite
-/// checks the statement against the run's start —
-/// a run whose stated origin does not project to the origin document its
-/// start settles is refused `BadRun` (`PublishError`) — so the field is the
+/// checks the statement against the ispan's start —
+/// an ispan whose stated origin does not project to the origin document its
+/// start settles is refused `BadIspan` (`PublishError`) — so the field is the
 /// client's statement of intent, and a mistaken one is told rather than
 /// silently re-derived.
 ///
-/// `run` is the I-run: a content element start, which the composite checks
-/// (`BadRun` otherwise), and a width ≥ 1, built through [`Run::new`], the one
-/// foreign constructor — so a shot cannot name a zero-width run or a start
+/// `ispan` is the ispan: a content element start, which the composite checks
+/// (`BadIspan` otherwise), and a width ≥ 1, built through [`Ispan::new`], the one
+/// foreign constructor — so a shot cannot name a zero-width ispan or a start
 /// that is not a full element position.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct ShotRun {
-    /// The document the run windows, as the client states it.
+pub struct ShotIspan {
+    /// The document the ispan windows, as the client states it.
     ///
     /// It is a member or the document it projects to; the composite compares
     /// it projected (PUB-2.15).
     pub origin: Address,
-    /// The I-run itself.
-    pub run: Run,
+    /// The ispan itself.
+    pub ispan: Ispan,
 }
 
 /// The base a staged draft was taken from (PUB-2.37), with the extent taken.
@@ -112,7 +112,7 @@ pub struct ShotRun {
 /// **Precondition.** `extent` is exactly the count of `member`'s leading
 /// positions the staged copy took: the client's statement about its own
 /// render, which M5 cannot see. M5 refutes only an extent past the base's
-/// current count; an understated one carries positions the client's runs
+/// current count; an understated one carries positions the client's ispans
 /// already hold a second time, and an overstated one within the count drops
 /// the deposits that lie between — both silently.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -129,10 +129,10 @@ pub struct Base {
 ///
 /// The member is its base with stretches replaced: `width` positions of the
 /// base from `start` on are replaced by the next `count` entries of the
-/// shot's `runs`. A stretch of no width places its runs before `start`, the
+/// shot's `ispans`. A stretch of no width places its ispans before `start`, the
 /// boundary past the base's extent among them; one of no count only
 /// removes. The stretches of one shot are in the base's own coordinates,
-/// ascending and apart, and their counts partition `runs` in order
+/// ascending and apart, and their counts partition `ispans` in order
 /// ([`Shot::stretch_fault`] judges all of it).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ShotStretch {
@@ -140,7 +140,7 @@ pub struct ShotStretch {
     pub start: Nat,
     /// How many positions of the base it replaces.
     pub width: Nat,
-    /// How many entries of the shot's `runs`, the next in order, replace
+    /// How many entries of the shot's `ispans`, the next in order, replace
     /// them.
     pub count: usize,
 }
@@ -148,7 +148,7 @@ pub struct ShotStretch {
 /// Why a shot's stretch list is no list of stretches of its base.
 ///
 /// It is request arithmetic alone — the list, the base's stated extent and
-/// the count of `runs` — judged in this order, the first fault deciding:
+/// the count of `ispans` — judged in this order, the first fault deciding:
 /// the list as a whole, then each entry in turn, then the counts' sum.
 /// [`Shot::stretch_fault`] answers it; a door ahead of the store refuses
 /// the frame with the entry it names, and the store refuses the shot
@@ -175,7 +175,7 @@ pub enum StretchFault {
         /// The entry's position in the list.
         index: usize,
     },
-    /// The counts do not sum to `runs`' length: `index` is the entry whose
+    /// The counts do not sum to `ispans`' length: `index` is the entry whose
     /// count first carries the sum past it, or the last entry where the
     /// sum falls short.
     CountMismatch {
@@ -190,20 +190,20 @@ pub enum StretchFault {
 ///
 /// `base` absent is the birth shape (PUB-2.34), which mints the birth version
 /// — the chain's first member — and is admitted only while the chain is
-/// empty. With `stretches` empty — THE WHOLE FORM — `runs` is the whole
+/// empty. With `stretches` empty — THE WHOLE FORM — `ispans` is the whole
 /// arrangement the client rendered (PUB-2.33 as
 /// amended); the composite appends the base's post-render deposits after it
 /// (PUB-2.42, PUB-2.45) — with a base; absent, nothing is appended. With
-/// `stretches` named, `runs` is THE CHANGE: the member is the base with each
-/// stretch replaced by its share of `runs` ([`ShotStretch`]), every position
+/// `stretches` named, `ispans` is THE CHANGE: the member is the base with each
+/// stretch replaced by its share of `ispans` ([`ShotStretch`]), every position
 /// of the base no stretch names standing where the base holds it, its
 /// post-render deposits past `base.extent` among them. The whole form is the
 /// change of one stretch over the base's positions `[1, base.extent]`, so
 /// the two forms mint one member from one request's facts, and every index
-/// into `runs` — a kept place's, a pairing's, a refusal's site — counts the
-/// runs the request carries under either.
+/// into `ispans` — a kept place's, a pairing's, a refusal's site — counts the
+/// ispans the request carries under either.
 ///
-/// `draft` names the RENDERING draft — the draft whose arrangement the runs
+/// `draft` names the RENDERING draft — the draft whose arrangement the ispans
 /// render, the home of the kept places and of the records for its own
 /// identity — and `also` THE FAMILY's OTHER DRAFTS (the Nelson way, B3-S10;
 /// the link-sets design §5.7, THE REQUEST): the other private drafts of the
@@ -213,10 +213,10 @@ pub enum StretchFault {
 /// (PUB-2.15): every one must be registered
 /// ([`SourceNotRegistered`](crate::PublishError::SourceNotRegistered)) and
 /// the caller's own ([`NotOwner`](crate::PublishError::NotOwner) carrying the
-/// draft at fault, in the request's order), and a run is draft-native —
+/// draft at fault, in the request's order), and an ispan is draft-native —
 /// re-inserted as fresh identity under the document's own I-space (PUB-2.40,
 /// PUB-2.41) — exactly when its origin document is one of them
-/// ([`Shot::is_draft_native`]). `draft` absent, no run is draft-native and
+/// ([`Shot::is_draft_native`]). `draft` absent, no ispan is draft-native and
 /// `also` is empty (the codec refuses `also` without `draft`); `also` empty
 /// is the one-draft shot.
 ///
@@ -235,7 +235,7 @@ pub enum StretchFault {
 /// `doc`): each is a document the change was staged in, never that document,
 /// the base, or any other member of its chain. The composite does not check
 /// this. It takes the statement at its word, and the statement decides each
-/// run's family. A named draft inside the chain makes the document's own runs
+/// ispan's family. A named draft inside the chain makes the document's own ispans
 /// draft-native: they are re-inserted as fresh identity and counted against
 /// [`MAX_REINSERTED_VALUES`](crate::MAX_REINSERTED_VALUES) and
 /// [`MAX_REINSERTED_UNITS`](crate::MAX_REINSERTED_UNITS), where they would
@@ -248,7 +248,7 @@ pub struct Shot {
     ///
     /// It is absent in the birth shape.
     pub base: Option<Base>,
-    /// The rendering draft, whose native runs are re-inserted as fresh
+    /// The rendering draft, whose native ispans are re-inserted as fresh
     /// identity and whose kept places the request may carry.
     ///
     /// It is a document outside the shot's own chain, as the type's
@@ -268,24 +268,24 @@ pub struct Shot {
     /// `false` is a publication of the draft itself, which moves the draft's
     /// base to the member minted ([`moves_base_of`](Shot::moves_base_of)).
     /// `true` publishes the draft's words without being its publication and
-    /// changes nothing else: the draft's native runs are re-inserted, its
+    /// changes nothing else: the draft's native ispans are re-inserted, its
     /// records homed in it and its kept places re-windowed as at its own.
     /// Inert without a `draft`, which the codec refuses, and outside the
     /// signed body, as `draft` is.
     pub keep_base: bool,
-    /// The client-rendered runs, in order: the whole arrangement, or with
-    /// `stretches` the runs of the change, stretch after stretch.
-    pub runs: Vec<ShotRun>,
-    /// The stretches of the base `runs` replace, ascending and apart; empty
+    /// The client-rendered ispans, in order: the whole arrangement, or with
+    /// `stretches` the ispans of the change, stretch after stretch.
+    pub ispans: Vec<ShotIspan>,
+    /// The stretches of the base `ispans` replace, ascending and apart; empty
     /// for the whole form.
     ///
     /// **Precondition.** [`stretch_fault`](Shot::stretch_fault) answers
     /// `None`: the list rides a base, lies inside its extent and partitions
-    /// `runs`. The store refuses a shot that breaks it
+    /// `ispans`. The store refuses a shot that breaks it
     /// (`PublishError::BadStretches`); the pure reads here —
     /// [`address_form`](Shot::address_form),
     /// [`stretch_terms`](Shot::stretch_terms) — are total over one that
-    /// does, a count past the runs left taking what is left.
+    /// does, a count past the ispans left taking what is left.
     pub stretches: Vec<ShotStretch>,
 }
 
@@ -297,11 +297,11 @@ impl Shot {
     /// ([`StretchFault::NoBase`]); then each entry in order — a start at
     /// position 0 or below the reach (`start + width`) of the entry before
     /// it ([`StretchFault::NotApart`]; two stretches may touch, and two
-    /// that replace nothing may name one position, the earlier's runs then
+    /// that replace nothing may name one position, the earlier's ispans then
     /// standing before the later's), a start past `base.extent + 1`
     /// ([`StretchFault::StartPastExtent`]), a reach past it
     /// ([`StretchFault::ReachPastExtent`]), a count carrying the counts'
-    /// sum past `runs`' length ([`StretchFault::CountMismatch`]) — then a
+    /// sum past `ispans`' length ([`StretchFault::CountMismatch`]) — then a
     /// sum short of it, named at the last entry. The one spelling of the
     /// rule: the wire's door refuses a frame by it before any read, and the
     /// store a shot handed to it another way.
@@ -325,24 +325,24 @@ impl Shot {
                 return Some(StretchFault::ReachPastExtent { index });
             }
             counted = counted.saturating_add(stretch.count);
-            if counted > self.runs.len() {
+            if counted > self.ispans.len() {
                 return Some(StretchFault::CountMismatch { index });
             }
         }
-        (counted != self.runs.len()).then_some(StretchFault::CountMismatch { index: self.stretches.len() - 1 })
+        (counted != self.ispans.len()).then_some(StretchFault::CountMismatch { index: self.stretches.len() - 1 })
     }
 
-    /// Returns `runs` stretch by stretch: each stretch's share, in order.
+    /// Returns `ispans` stretch by stretch: each stretch's share, in order.
     ///
-    /// The whole form is one share, every run. With a list each stretch
-    /// takes its `count` of the runs left — what is left where the count
-    /// passes it, and the last stretch nothing past its own count, so runs
+    /// The whole form is one share, every ispan. With a list each stretch
+    /// takes its `count` of the ispans left — what is left where the count
+    /// passes it, and the last stretch nothing past its own count, so ispans
     /// no count reaches are in no share: a list
     /// [`stretch_fault`](Shot::stretch_fault) refuses, which the store
     /// never places.
-    pub(crate) fn runs_by_stretch(&self) -> impl Iterator<Item = &[ShotRun]> + '_ {
-        let whole = self.stretches.is_empty().then_some(self.runs.as_slice());
-        let mut rest = self.runs.as_slice();
+    pub(crate) fn ispans_by_stretch(&self) -> impl Iterator<Item = &[ShotIspan]> + '_ {
+        let whole = self.stretches.is_empty().then_some(self.ispans.as_slice());
+        let mut rest = self.ispans.as_slice();
         let shares = self.stretches.iter().map(move |stretch| {
             let (share, left) = rest.split_at(stretch.count.min(rest.len()));
             rest = left;
@@ -352,10 +352,10 @@ impl Shot {
     }
 
     /// Returns the stretch list in the member's terms: each stretch with
-    /// its count read as the positions its runs hold.
+    /// its count read as the positions its ispans hold.
     ///
     /// One [`Stretch`] an entry of `stretches`, `placed` the widths of its
-    /// share of `runs` summed; empty for the whole form. It is what the
+    /// share of `ispans` summed; empty for the whole form. It is what the
     /// shot's placing record keeps ([`ShotTerms`](crate::ShotTerms)), what
     /// its signed body's stretch row spells, and so what a signer composes
     /// from the request and a verifier from the member's terms alike.
@@ -366,150 +366,150 @@ impl Shot {
         }
         self.stretches
             .iter()
-            .zip(self.runs_by_stretch())
+            .zip(self.ispans_by_stretch())
             .map(|(stretch, share)| Stretch {
                 start: stretch.start.clone(),
                 width: stretch.width.clone(),
-                placed: share.iter().map(|stated| stated.run.width()).sum(),
+                placed: share.iter().map(|stated| stated.ispan.width()).sum(),
             })
             .collect()
     }
 
-    /// Returns the address form of the runs as the commit will place them.
+    /// Returns the address form of the ispans as the commit will place them.
     ///
     /// The commit is [`Vstream::publish`](crate::Vstream::publish) asked with
     /// `doc`, placing into the next member of the document `doc` projects to
     /// (PUB-2.15), a member of its chain naming the shot as the document
-    /// itself does: the runs the shot's entry signature spells, each classed
-    /// by the family the commit gives it — a run the commit copies in (the
-    /// corpus's verb) is a [`Value`](SegmentRun::Value) run, signed by value:
+    /// itself does: the ispans the shot's entry signature spells, each classed
+    /// by the family the commit gives it — an ispan the commit copies in (the
+    /// corpus's verb) is a [`Value`](SegmentIspan::Value) ispan, signed by value:
     /// the shot document's own I-space (its origin document, that
     /// projection), placed by reference, and a named draft's text (its
     /// origin document one of [`named_drafts`](Shot::named_drafts)),
     /// re-inserted as fresh identity under the document's own I-space — at
-    /// the member, both are the trunk's own; every other run is a
-    /// [`Window`](SegmentRun::Window), a reference the commit keeps to
+    /// the member, both are the trunk's own; every other ispan is a
+    /// [`Window`](SegmentIspan::Window), a reference the commit keeps to
     /// another document's I-space, signed by address.
     /// Consecutive windows that are I-adjacent become one, through the
-    /// placement's own accumulator, exactly as the member's run-list will hold
-    /// them; the value runs keep their boundaries, which the body never spells
+    /// placement's own accumulator, exactly as the member's ispan-list will hold
+    /// them; the value ispans keep their boundaries, which the body never spells
     /// — its segments are each window and each stretch of consecutive value
-    /// runs, as [`SegmentRun`] states.
+    /// ispans, as [`SegmentIspan`] states.
     ///
     /// **A stretch boundary closes a segment.** Where the shot names
-    /// `stretches`, the runs of one stretch are classed and joined as above
+    /// `stretches`, the ispans of one stretch are classed and joined as above
     /// and no window is joined across two: the accumulator restarts at each
-    /// stretch's first run, as the placement's does, so two I-adjacent
+    /// stretch's first ispan, as the placement's does, so two I-adjacent
     /// windows of two stretches stay two here — and two in the member's
-    /// form, which is read image by image. The runs come back in one list,
-    /// stretch after stretch; where each stretch's runs end is
+    /// form, which is read image by image. The ispans come back in one list,
+    /// stretch after stretch; where each stretch's ispans end is
     /// [`stretch_terms`](Shot::stretch_terms)' to say, by positions, and a
     /// composer of the signed body closes its value stretch there too.
     ///
     /// So it answers for the request what [`M5State::address_form_of`]
     /// answers for the member it mints, read back at the images of the
-    /// shot's stretches — as the signed body spells it: the same windows, run for run
+    /// shot's stretches — as the signed body spells it: the same windows, ispan for ispan
     /// and in the same V-places, and between them the same positions spelled
-    /// by value, value for value. The value runs themselves need not match —
-    /// the member holds as one run what the request may name as several, and
-    /// a draft-native run's addresses are the draft's here and fresh there —
+    /// by value, value for value. The value ispans themselves need not match —
+    /// the member holds as one ispan what the request may name as several, and
+    /// a draft-native ispan's addresses are the draft's here and fresh there —
     /// which is why the body spells a stretch by its values and never by its
-    /// runs.
+    /// ispans.
     ///
     /// Pure address arithmetic over the request, as the family test at the
-    /// commit is: the origin document is derived from each run's own start
+    /// commit is: the origin document is derived from each ispan's own start
     /// (`document_of`, then `trunk_of`, PUB-2.15) and never from the stated
-    /// `origin`, so a run the commit will refuse `BadRun` — a start that is
+    /// `origin`, so an ispan the commit will refuse `BadIspan` — a start that is
     /// no content element — classes as a window here, spelled and never
     /// read; the store's refusal answers it. Reads no world.
-    pub fn address_form(&self, doc: &Address) -> Vec<SegmentRun> {
+    pub fn address_form(&self, doc: &Address) -> Vec<SegmentIspan> {
         let trunk = trunk_of(doc);
-        let mut out: Vec<SegmentRun> = Vec::new();
-        for share in self.runs_by_stretch() {
+        let mut out: Vec<SegmentIspan> = Vec::new();
+        for share in self.ispans_by_stretch() {
             // The consecutive windows in hand, accumulated through the one
-            // run accumulator (`extend_or_push_run`), so the merge condition
-            // is the placement's own; a value run closes the group, and so
+            // ispan accumulator (`extend_or_push_ispan`), so the merge condition
+            // is the placement's own; a value ispan closes the group, and so
             // does the stretch's end.
-            let mut windows: Vec<Run> = Vec::new();
-            for ShotRun { run, .. } in share {
-                let by_value = run_origin_document(run)
+            let mut windows: Vec<Ispan> = Vec::new();
+            for ShotIspan { ispan, .. } in share {
+                let by_value = ispan_origin_document(ispan)
                     .is_some_and(|origin_doc| origin_doc == trunk || self.is_draft_native(&origin_doc));
                 if by_value {
-                    out.extend(windows.drain(..).map(SegmentRun::Window));
-                    out.push(SegmentRun::Value(run.clone()));
+                    out.extend(windows.drain(..).map(SegmentIspan::Window));
+                    out.push(SegmentIspan::Value(ispan.clone()));
                 } else {
-                    extend_or_push_run(&mut windows, run.clone());
+                    extend_or_push_ispan(&mut windows, ispan.clone());
                 }
             }
-            out.extend(windows.into_iter().map(SegmentRun::Window));
+            out.extend(windows.into_iter().map(SegmentIspan::Window));
         }
         out
     }
 
-    /// Returns the runs this shot re-inserts: its draft-native runs (PUB-2.40).
+    /// Returns the ispans this shot re-inserts: its draft-native ispans (PUB-2.40).
     ///
     /// They come in the order given: those whose origin document — derived
-    /// from the run's own start, as [`address_form`](Shot::address_form)
+    /// from the ispan's own start, as [`address_form`](Shot::address_form)
     /// derives it, and never from the stated `origin` — is one of the
     /// [`named_drafts`](Shot::named_drafts), the rendering draft's or an
     /// `also` draft's alike ([`is_draft_native`](Shot::is_draft_native));
-    /// none with no draft, and a run named twice yielded twice. Their values
+    /// none with no draft, and an ispan named twice yielded twice. Their values
     /// are the ones the commit re-inserts as fresh identity under the
     /// document's own I-space, in this order
     /// ([`Vstream::publish`](crate::Vstream::publish) states where that
     /// identity lands); the address form spells them by value beside the
-    /// document's own runs and does not tell the two apart. Request arithmetic
-    /// over the runs and the drafts as the client stated them, reading nothing
+    /// document's own ispans and does not tell the two apart. Request arithmetic
+    /// over the ispans and the drafts as the client stated them, reading nothing
     /// — so a caller judging the values a shot re-inserts asks this rather
-    /// than re-deriving each run's family; one judging them per draft asks
-    /// [`reinserted_runs_of`](Shot::reinserted_runs_of).
-    pub fn reinserted_runs(&self) -> impl Iterator<Item = &Run> + '_ {
-        self.runs
+    /// than re-deriving each ispan's family; one judging them per draft asks
+    /// [`reinserted_ispans_of`](Shot::reinserted_ispans_of).
+    pub fn reinserted_ispans(&self) -> impl Iterator<Item = &Ispan> + '_ {
+        self.ispans
             .iter()
-            .map(|stated| &stated.run)
-            .filter(move |run| run_origin_document(run).is_some_and(|d| self.is_draft_native(&d)))
+            .map(|stated| &stated.ispan)
+            .filter(move |ispan| ispan_origin_document(ispan).is_some_and(|d| self.is_draft_native(&d)))
     }
 
-    /// Returns the runs this shot re-inserts whose identity is `draft_doc`'s.
+    /// Returns the ispans this shot re-inserts whose identity is `draft_doc`'s.
     ///
-    /// They are [`reinserted_runs`](Shot::reinserted_runs) narrowed to one
+    /// They are [`reinserted_ispans`](Shot::reinserted_ispans) narrowed to one
     /// named draft — `draft_doc` as [`named_drafts`](Shot::named_drafts)
     /// yields it, the document the draft projects to — in the order given;
     /// none for a document that is no named draft, since the shot re-inserts
-    /// no run of it. Request arithmetic, reading nothing: the named drafts
-    /// are tested once per call and each run's origin once, so a caller
+    /// no ispan of it. Request arithmetic, reading nothing: the named drafts
+    /// are tested once per call and each ispan's origin once, so a caller
     /// asking of one draft pays `O(k + n)`; a caller asking of every named
-    /// draft asks [`reinserted_runs_by_draft`](Shot::reinserted_runs_by_draft)
+    /// draft asks [`reinserted_ispans_by_draft`](Shot::reinserted_ispans_by_draft)
     /// instead, which pays one pass for all of them.
-    pub fn reinserted_runs_of<'s>(&'s self, draft_doc: &'s Address) -> impl Iterator<Item = &'s Run> + 's {
+    pub fn reinserted_ispans_of<'s>(&'s self, draft_doc: &'s Address) -> impl Iterator<Item = &'s Ispan> + 's {
         let named = self.is_draft_native(draft_doc);
-        self.runs
+        self.ispans
             .iter()
-            .map(|stated| &stated.run)
-            .filter(move |run| named && run_origin_document(run).as_ref() == Some(draft_doc))
+            .map(|stated| &stated.ispan)
+            .filter(move |ispan| named && ispan_origin_document(ispan).as_ref() == Some(draft_doc))
     }
 
-    /// Returns THE NAMED DRAFTS, each once, with the runs this shot
+    /// Returns THE NAMED DRAFTS, each once, with the ispans this shot
     /// re-inserts of its identity.
     ///
     /// The drafts come as [`named_drafts`](Shot::named_drafts) yields them —
     /// the rendering draft first, then each `also` draft in the request's
     /// order — each as the document it projects to and kept at its first
     /// occurrence, so two entries projecting to one document are one draft
-    /// here; each draft's runs are [`reinserted_runs_of`](Shot::reinserted_runs_of)
-    /// of it, in the order given, a named draft no run is of holding none.
-    /// So the groups partition [`reinserted_runs`](Shot::reinserted_runs):
-    /// every re-inserted run lies in exactly one. The per-home spelling the
+    /// here; each draft's ispans are [`reinserted_ispans_of`](Shot::reinserted_ispans_of)
+    /// of it, in the order given, a named draft no ispan is of holding none.
+    /// So the groups partition [`reinserted_ispans`](Shot::reinserted_ispans):
+    /// every re-inserted ispan lies in exactly one. The per-home spelling the
     /// twin fence reads each named draft's own records by, the lock set
     /// takes each named draft's link key by, the price counts the fence's
     /// stabs by and the feed row names each named draft by. Request
     /// arithmetic, reading nothing, in one pass: the drafts indexed once,
-    /// then each run's origin looked up in the index — `O((k + n) log k)`
-    /// over `k` named drafts and `n` runs, where asking
-    /// [`reinserted_runs_of`](Shot::reinserted_runs_of) per draft would pay
+    /// then each ispan's origin looked up in the index — `O((k + n) log k)`
+    /// over `k` named drafts and `n` ispans, where asking
+    /// [`reinserted_ispans_of`](Shot::reinserted_ispans_of) per draft would pay
     /// `O(k · (k + n))`.
-    pub fn reinserted_runs_by_draft(&self) -> Vec<(Address, Vec<&Run>)> {
-        let mut groups: Vec<(Address, Vec<&Run>)> = Vec::new();
+    pub fn reinserted_ispans_by_draft(&self) -> Vec<(Address, Vec<&Ispan>)> {
+        let mut groups: Vec<(Address, Vec<&Ispan>)> = Vec::new();
         let mut index: BTreeMap<Address, usize> = BTreeMap::new();
         for draft in self.named_drafts() {
             if let Entry::Vacant(slot) = index.entry(draft.clone()) {
@@ -517,9 +517,9 @@ impl Shot {
                 groups.push((draft, Vec::new()));
             }
         }
-        for ShotRun { run, .. } in &self.runs {
-            if let Some(&k) = run_origin_document(run).as_ref().and_then(|origin| index.get(origin)) {
-                groups[k].1.push(run);
+        for ShotIspan { ispan, .. } in &self.ispans {
+            if let Some(&k) = ispan_origin_document(ispan).as_ref().and_then(|origin| index.get(origin)) {
+                groups[k].1.push(ispan);
             }
         }
         groups
@@ -527,10 +527,10 @@ impl Shot {
 
     /// Returns how many values this shot re-inserts: its positions.
     ///
-    /// It is the DISTINCT positions [`reinserted_runs`](Shot::reinserted_runs)
-    /// name — the runs' I-extents merged (the run union, the carried-run
+    /// It is the DISTINCT positions [`reinserted_ispans`](Shot::reinserted_ispans)
+    /// name — the ispans' I-extents merged (the ispan union, the carried-ispan
     /// test's own merge) and their widths
-    /// summed, a position two runs name counted once, since the commit mints
+    /// summed, a position two ispans name counted once, since the commit mints
     /// each draft identity once per shot and places every later occurrence
     /// by reference (the link-sets design §5.7;
     /// [`Vstream::publish`](crate::Vstream::publish) states where the fresh
@@ -545,9 +545,9 @@ impl Shot {
     /// two for a whole run of single-byte values however many positions it
     /// holds: those are the units, counted off the stored pieces by
     /// [`reinserted_units`](Shot::reinserted_units), which asks this first.
-    /// `O(n log n)` in the draft-native runs, the merge's sort.
+    /// `O(n log n)` in the draft-native ispans, the merge's sort.
     pub fn reinserted_values(&self) -> Nat {
-        RunUnion::of(self.reinserted_runs()).runs().map(|run| run.width().clone()).sum()
+        IspanUnion::of(self.reinserted_ispans()).ispans().map(|ispan| ispan.width().clone()).sum()
     }
 
     /// Returns the document `draft` projects to (PUB-2.15), if one is named:
@@ -562,7 +562,7 @@ impl Shot {
     /// [`named_drafts`](Shot::named_drafts) yields it first and the `also`
     /// drafts after it, and [`is_draft_native`](Shot::is_draft_native) is the
     /// test [`address_form`](Shot::address_form),
-    /// [`reinserted_runs`](Shot::reinserted_runs) and `publish`'s placement
+    /// [`reinserted_ispans`](Shot::reinserted_ispans) and `publish`'s placement
     /// ask; a caller that means the rendering draft — the re-window, the
     /// claim's origin, the kept-place test — asks this.
     pub fn draft_document(&self) -> Option<Address> {
@@ -592,7 +592,7 @@ impl Shot {
     /// The family rule [`Shot`] states, spelled once: the documents whose
     /// registration and ownership the shot checks in this order
     /// (`SourceNotRegistered`, then `NotOwner` carrying the draft at fault,
-    /// each ahead of the runs), whose identity the shot re-mints
+    /// each ahead of the ispans), whose identity the shot re-mints
     /// ([`is_draft_native`](Shot::is_draft_native)), in which it homes its
     /// correspondence records (each piece's in the draft its identity was),
     /// and which the feed row names after the member — the rendering draft
@@ -603,64 +603,64 @@ impl Shot {
         self.draft.iter().chain(&self.also).map(trunk_of)
     }
 
-    /// Returns whether `origin_doc`, a run's origin document, is a named
-    /// draft's: whether a run of that identity is DRAFT-NATIVE, re-inserted
+    /// Returns whether `origin_doc`, an ispan's origin document, is a named
+    /// draft's: whether an ispan of that identity is DRAFT-NATIVE, re-inserted
     /// as fresh identity (PUB-2.40) rather than placed by reference or kept
     /// as a window.
     ///
     /// The one test the family rule [`Shot`] states is decided by, asked by
     /// [`address_form`](Shot::address_form),
-    /// [`reinserted_runs`](Shot::reinserted_runs) and `publish`'s placement
+    /// [`reinserted_ispans`](Shot::reinserted_ispans) and `publish`'s placement
     /// alike, so the values a shot says it re-inserts are the values its
     /// commit writes over every named draft. `origin_doc` is a document
-    /// (`run_origin_document`'s projection); `O(k)` in the named drafts.
+    /// (`ispan_origin_document`'s projection); `O(k)` in the named drafts.
     pub fn is_draft_native(&self, origin_doc: &Address) -> bool {
         self.named_drafts().any(|draft| draft == *origin_doc)
     }
 }
 
-/// One run of a shot's address form, named for the body segment it lies in.
+/// One ispan of a shot's address form, named for the body segment it lies in.
 ///
-/// It is a run of the member the shot mints, classed by the family the
-/// commit gives it, the two classes the signed body spells apart. A run, and
+/// It is an ispan of the member the shot mints, classed by the family the
+/// commit gives it, the two classes the signed body spells apart. An ispan, and
 /// not a segment: the body's segments (wire.md's `publish` body, which
 /// skep-identity's `PublishBody` builds) are each window and each stretch of
-/// consecutive value runs, so two value runs side by side here lie in one
+/// consecutive value ispans, so two value ispans side by side here lie in one
 /// value stretch there, and a window is a segment of its own. Answered for
 /// the request by [`Shot::address_form`] and for the committed member by
 /// [`M5State::address_form_of`], which agree as the signed body spells them
 /// (stated on [`Shot::address_form`]): that agreement is what lets a verifier
 /// holding the member, and no request, compose the body the client signed.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum SegmentRun {
-    /// A run of a value stretch: one the commit copies in (the corpus's verb).
+pub enum SegmentIspan {
+    /// An ispan of a value stretch: one the commit copies in (the corpus's verb).
     ///
     /// It is the shot document's own I-space by reference, or a named
     /// draft's text re-inserted as fresh identity under it — signed by value,
     /// each position's value in V-order. The verb is not COPY's act: a value
-    /// run may carry fresh identity, which COPY never mints, and a run the
+    /// ispan may carry fresh identity, which COPY never mints, and an ispan the
     /// draft took by COPY from a third document is a
-    /// [`Window`](SegmentRun::Window) here. At the member every such run
-    /// is of the member's own trunk; the request's run boundaries within a
+    /// [`Window`](SegmentIspan::Window) here. At the member every such ispan
+    /// is of the member's own trunk; the request's ispan boundaries within a
     /// stretch of them are not the member's and are spelled by nothing.
-    Value(Run),
+    Value(Ispan),
     /// A window onto another document's I-space, kept as a reference.
     ///
     /// The commit keeps it so, and it is signed by address, its I-start and
-    /// its width — as the member's arrangement holds the run, maximally
+    /// its width — as the member's arrangement holds the ispan, maximally
     /// merged, and clipped to the client's placed positions.
-    Window(Run),
+    Window(Ispan),
 }
 
-impl SegmentRun {
-    /// Returns the run itself, whichever class it is.
+impl SegmentIspan {
+    /// Returns the ispan itself, whichever class it is.
     ///
-    /// That is a value run's positions or a window's I-extent. The class is
-    /// the variant; a caller after the run alone asks this rather than
+    /// That is a value ispan's positions or a window's I-extent. The class is
+    /// the variant; a caller after the ispan alone asks this rather than
     /// matching both arms.
-    pub fn run(&self) -> &Run {
+    pub fn ispan(&self) -> &Ispan {
         match self {
-            SegmentRun::Value(run) | SegmentRun::Window(run) => run,
+            SegmentIspan::Value(ispan) | SegmentIspan::Window(ispan) => ispan,
         }
     }
 }
@@ -668,23 +668,23 @@ impl SegmentRun {
 impl M5State {
     /// Returns the address form read at the positions `member`'s shot placed.
     ///
-    /// Those positions are the runs the client placed, which its entry
+    /// Those positions are the ispans the client placed, which its entry
     /// signature covers — the member's leading positions for a shot with no
     /// stretch list, ahead of the base's carried tail, and for a shot with
-    /// one the images of its stretches, each stretch's share of the runs
+    /// one the images of its stretches, each stretch's share of the ispans
     /// where the stretches before it left its start
     /// ([`ShotTerms::images`](crate::ShotTerms::images)) — answered as
-    /// [`SegmentRun`]s in V-order, image after image, each run classed by its
+    /// [`SegmentIspan`]s in V-order, image after image, each ispan classed by its
     /// origin document as
-    /// the commit left it: a run of the member's own trunk is a
-    /// [`Value`](SegmentRun::Value) run — the shot document's own I-space
+    /// the commit left it: an ispan of the member's own trunk is a
+    /// [`Value`](SegmentIspan::Value) ispan — the shot document's own I-space
     /// placed by reference, and the named drafts' text the commit
     /// re-inserted under that trunk, told apart by nothing here and signed
-    /// alike, by value — and a run of any other document is a
-    /// [`Window`](SegmentRun::Window), signed by address. The runs are the
+    /// alike, by value — and an ispan of any other document is a
+    /// [`Window`](SegmentIspan::Window), signed by address. The ispans are the
     /// arrangement's own, maximally merged within an image and clipped at
-    /// its two ends by the run-list's own clip — the range walk
-    /// every resolution takes — so a run the member holds across two images,
+    /// its two ends by the ispan-list's own clip — the range walk
+    /// every resolution takes — so an ispan the member holds across two images,
     /// or across an image and the base's positions beside it, is answered
     /// in each image's part alone, never joined across; and what this
     /// answers for a committed member is
@@ -695,17 +695,17 @@ impl M5State {
     /// shot minted answers nothing. A member with fewer positions than an
     /// image names answers what it has; an absent arrangement answers
     /// nothing.
-    pub fn address_form_of(&self, member: &Address) -> Vec<SegmentRun> {
+    pub fn address_form_of(&self, member: &Address) -> Vec<SegmentIspan> {
         let Some(terms) = self.shot_terms(member) else { return Vec::new() };
         let trunk = trunk_of(member);
         let list = self.content_list(member);
-        let mut out: Vec<SegmentRun> = Vec::new();
+        let mut out: Vec<SegmentIspan> = Vec::new();
         for (at, placed) in terms.images() {
-            out.extend(list.iter_resolve_range(&self.origins, &at, &placed).map(|run| {
-                if run_origin_document(&run).as_ref() == Some(&trunk) {
-                    SegmentRun::Value(run)
+            out.extend(list.iter_resolve_range(&self.origins, &at, &placed).map(|ispan| {
+                if ispan_origin_document(&ispan).as_ref() == Some(&trunk) {
+                    SegmentIspan::Value(ispan)
                 } else {
-                    SegmentRun::Window(run)
+                    SegmentIspan::Window(ispan)
                 }
             }));
         }

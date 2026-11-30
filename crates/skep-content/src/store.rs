@@ -163,7 +163,7 @@ impl From<StoreShadow> for ContentStore {
 /// stretch's key is its first address; the addresses inside it are reached
 /// by the ordinal arithmetic every reader of a run already owns (`shift`),
 /// and an address inside a stretch is T4-valid by the argument M5's
-/// `Run::addr_at` makes: an ordinal shift of a valid element address is
+/// `Ispan::addr_at` makes: an ordinal shift of a valid element address is
 /// valid by construction.
 ///
 /// Behind an `Arc`, as each value's bytes are: a write copies the tree nodes
@@ -265,7 +265,7 @@ impl Stored {
     /// This is the definition of "inside a stretch": the key itself, or for a
     /// stretch of N any tumbler `t` with `key ≤ t < key ⊕ N` by tumbler
     /// order, whatever `t`'s length or chain (tumbler-interval containment,
-    /// the shape M5's `RunList::holds` gives the same question of a run). A
+    /// the shape M5's `IspanList::holds` gives the same question of a run). A
     /// value covers its own key alone.
     fn covers(&self, key: &Tumbler, t: &Tumbler) -> bool {
         key == t || (matches!(self, Stored::Stretch(_)) && key < t && *t < self.reach(key))
@@ -726,7 +726,7 @@ impl ContentStore {
     /// and this counts the line breaks at the ones below `a`.
     ///
     /// Total: `0` where the chain holds none below `a`, and answered at any
-    /// tumbler, one that nothing is stored at included, as a run's reach is.
+    /// tumbler, one that nothing is stored at included, as an ispan's reach is.
     /// So the line breaks of the I-extent `[start, reach)` are
     /// `line_breaks_before(reach) − line_breaks_before(start)`, two lookups
     /// however many entries the extent spans and wherever its ends fall

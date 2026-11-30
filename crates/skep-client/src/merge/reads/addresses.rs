@@ -1,17 +1,17 @@
 //! The origin rule and the address arithmetic over a chain's members.
 //!
 //! [`origin_of`] returns the bare document a content I-address was minted
-//! under (the merge record's §1.3 step 3), and [`runs_of`] turns an `image`
-//! answer's runs into the core's by it; the rest compare and spell
+//! under (the merge record's §1.3 step 3), and [`ispans_of`] turns an `image`
+//! answer's ispans into the core's by it; the rest compare and spell
 //! addresses — a trunk, a version component, a daughter, an account, an
 //! origin's content prefix.
 
 use skep_address::{validate, Address, Level, Nat, Tumbler};
 
 use crate::address::parse_address;
-use crate::board::answers::IRun;
+use crate::board::answers::ImageIspan;
 use crate::halt::Halt;
-use crate::merge::compose::Run;
+use crate::merge::compose::Ispan;
 
 // ── the origin rule ───────────────────────────────────────────────────────
 
@@ -23,7 +23,7 @@ use crate::merge::compose::Run;
 /// `document_of` then the trunk"; the rule skep-cli's dev board states as
 /// `origin_of`).
 ///
-/// The core's `Run::origin` is this address, never a member's: a
+/// The core's `Ispan::origin` is this address, never a member's: a
 /// version-qualified origin would make every anchor and every `Choice::After`
 /// lookup answer none. `None` for a text that is no content I-address.
 pub fn origin_of(i_start: &str) -> Option<Address> {
@@ -39,23 +39,23 @@ pub(in crate::merge) fn content_prefix(origin: &Address) -> String {
     format!("{origin}.0.1")
 }
 
-/// Returns the core's runs for an `image` answer's runs.
+/// Returns the core's ispans for an `image` answer's ispans.
 ///
-/// Each origin is by [`origin_of`], I-adjacent runs of one origin coalesced
-/// — the daemon's own accumulator, `extend_or_push_run`, whose whole test is
-/// I-adjacency — so a run a part boundary cut is one run again (§8).
+/// Each origin is by [`origin_of`], I-adjacent ispans of one origin coalesced
+/// — the daemon's own accumulator, `extend_or_push_ispan`, whose whole test is
+/// I-adjacency — so an ispan a part boundary cut is one run again (§8).
 ///
 /// # Errors
 ///
-/// A run whose `i_start` is no content I-address is the board's fault,
+/// An ispan whose `i_start` is no content I-address is the board's fault,
 /// named.
-pub(crate) fn runs_of(imaged: &[IRun]) -> Result<Vec<Run>, Halt> {
-    let mut out: Vec<Run> = Vec::new();
+pub(crate) fn ispans_of(imaged: &[ImageIspan]) -> Result<Vec<Ispan>, Halt> {
+    let mut out: Vec<Ispan> = Vec::new();
     for r in imaged {
         let i_start = format!("{}.{}", r.prefix, r.first);
         let origin = origin_of(&i_start).ok_or_else(|| {
             Halt::face(
-                "an `image` run is no content I-address",
+                "an `image` ispan is no content I-address",
                 format!("`{i_start}` has no `.0.1.` content marker before its ordinal"),
                 "this is a board fault; nothing was written",
             )
@@ -66,7 +66,7 @@ pub(crate) fn runs_of(imaged: &[IRun]) -> Result<Vec<Run>, Halt> {
                 continue;
             }
         }
-        out.push(Run::new(origin, r.first, r.width));
+        out.push(Ispan::new(origin, r.first, r.width));
     }
     Ok(out)
 }

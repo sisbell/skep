@@ -5,7 +5,8 @@ use super::*;
 /// wire.md's own example answers, decoded.
 ///
 /// They are the `addrs` of a discovery, the slots of a `read_link`
-/// entry, the extent of a `span_set`; and, each the line under its
+/// entry, the extent of a `span_set`, the pairs of a `compare` and the
+/// page of one that is no report; and, each the line under its
 /// `<!-- wire: response … -->` marker in §The response envelope, the
 /// `link_value` example's entry with its age and the null form, the
 /// `homes` example, the `links` window, the `page` window, the
@@ -21,6 +22,14 @@ fn the_reads_decode_the_wires_own_examples() {
     assert_eq!(link_to(&json!({"at":null,"link":null,"time":null,"time_from":null})), None);
     assert_eq!(content_extent(&json!({"as_of":9,"resp":"span_set","set":[{"start":"1.1","width":"0.5"}]})), 5);
     assert_eq!(content_extent(&json!({"as_of":9,"resp":"span_set","set":[]})), 0);
+    // `<!-- wire: response compare -->`: the report's one pair; and
+    // `<!-- wire: response compare_page -->`, a page of one, which is no
+    // report — its pairs are read with the pages after it or not at all.
+    let pair = json!({"d1":"1.0.1.0.1","d2":"1.0.1.0.64","u1":{"ordinal":"1","subspace":"1"},"u2":{"ordinal":"3","subspace":"1"},"width":"5"});
+    let report = compare_pairs(&json!({"as_of":9,"pairs":[pair.clone()],"resp":"compare"})).expect("a compare answer");
+    assert_eq!(report, [Correspondence { d1: "1.0.1.0.1".into(), d2: "1.0.1.0.64".into(), u1: 1, u2: 3, width: 5 }]);
+    let page = json!({"as_of":9,"next":{"rho1":{"arranged_at":7,"at":"1","surface":"1.0.1.0.1"},"rho2":{"arranged_at":8,"at":"4097","surface":"1.0.1.0.64"}},"pairs":[pair],"resp":"compare_page"});
+    assert_eq!(compare_pairs(&page), None, "a short page is no report");
     // `<!-- wire: response link_value -->`: the three slots as spans with the age.
     let aged = json!({"as_of":9,"links":[{"at":7,"link":{"slots":[[{"start":"1.0.1.0.1.0.1.1","width":"0.0.0.0.0.0.0.5"}],[{"start":"1.0.1.0.64.0.1.1","width":"0.0.0.0.0.0.0.6"}],[{"start":"1.0.1.0.65.0.1.1","width":"0.0.0.0.0.0.0.1"}]]},"time":1786838400047u64,"time_from":"feed"}],"resp":"link_value"});
     let value = link_value(sole_entry(&aged).expect("a list of one")).expect("a link_value entry").expect("a link");

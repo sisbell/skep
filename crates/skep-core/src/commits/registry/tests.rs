@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use skep_arrangement::as_ordinal_vspan;
+use skep_arrangement::{as_ordinal_vspan, ordinal_vspan};
 use skep_discovery::project_on;
 use skep_engine::Engine;
 use skep_links::FROM;
@@ -51,9 +51,14 @@ fn from_text(engine: &Engine, link: &Address) -> String {
     let snap = engine.kernel().snapshot();
     let world = snap.world();
     let registry = ghost_home_document();
-    let set = project_on(&snap, link, FROM, &registry, &|doc| world.readable_guest(doc))
-        .expect("the from slot projects into the registry document");
     let surface = trunk_head(world.m3(), &registry).expect("a member stands");
+    // The registry document's whole content, one page: its records are a
+    // few ispans.
+    let whole = ordinal_vspan(VPos::content(Nat::from(1u32)), world.m5().content_count(&surface)).expect("the registry holds content");
+    let page = project_on(&snap, link, FROM, &registry, &[whole], None, &|doc| world.readable_guest(doc))
+        .expect("the from slot projects into the registry document");
+    assert_eq!(page.next, None, "the registry document is one page");
+    let set = page.set;
     let mut bytes = Vec::new();
     for span in set.iter() {
         let v = as_ordinal_vspan(span).expect("a depth-2 content span");

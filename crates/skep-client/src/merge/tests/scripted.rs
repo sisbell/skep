@@ -309,9 +309,12 @@ struct World {
     /// sets one: a composite value's item is as long as the value, so a
     /// read within the delivery budget can pass the dialer's cap.
     value_answer_cap: Option<usize>,
-    /// `compare` refuses `too_many_blocks` past this many blocks an
-    /// operand.
+    /// `compare` answers a page of this many blocks an operand, and where
+    /// the rest begins, as the board does past its operand budget.
     compare_cap: usize,
+    /// `compare` refuses `too_many_pairs` where one call's two pages report
+    /// more pairs than this.
+    pair_cap: usize,
     /// The next N acknowledgments are lost at the transport, the write
     /// applied.
     drop_acks: usize,
@@ -422,6 +425,7 @@ impl World {
             image_cap: 1 << 12,
             delivery_cap: 1 << 17,
             compare_cap: 1 << 12,
+            pair_cap: 1 << 16,
             next_doc: 72,
             claimed: true,
             head: true,
@@ -1074,20 +1078,19 @@ impl World {
                 if let Some(doc) = regions.filter_map(|r| r["doc"].as_str()).find(|d| self.withheld.contains(*d)) {
                     return Ok(masked(doc));
                 }
-                let operand = |rho: &Value| -> Result<Vec<(String, Vec<(u64, Ispan)>)>, Response> {
+                // Each operand's blocks in its own order, each with its
+                // place: the positions the operand's spans name, end to end
+                // and counted from 1 — what a go-on's `at` counts.
+                let operand = |rho: &Value| -> Result<Vec<(String, u64, Ispan, u64)>, Response> {
                     let mut out = Vec::new();
-                    let mut blocks = 0;
+                    let mut before = 0;
                     for region in rho.as_array().unwrap() {
                         let doc = region["doc"].as_str().unwrap();
                         let (from, width) = span(&region["spans"][0]);
                         let ispans = if region["own"] == true { self.own_arrangement(doc, at) } else { self.arrangement(doc, at) };
                         let Some(ispans) = ispans else { return Err(rejected("doc_not_registered")) };
-                        let clipped = clip(&ispans, from, width);
-                        blocks += clipped.len();
-                        out.push((doc.to_string(), clipped));
-                    }
-                    if blocks > self.compare_cap {
-                        return Err(rejected("too_many_blocks"));
+                        out.extend(clip(&ispans, from, width).into_iter().map(|(v, r)| (doc.to_string(), v, r, before + (v - from) + 1)));
+                        before += width;
                     }
                     Ok(out)
                 };
@@ -1099,23 +1102,64 @@ impl World {
                     Ok(r) => r,
                     Err(r) => return Ok(r),
                 };
+                // A page of each operand from the place its go-on names, the
+                // operand's first on a first page; and where its rest begins.
+                let begins = |operand: &str| frame["cur"][operand]["at"].as_str().and_then(|at| at.parse::<u64>().ok()).unwrap_or(1);
+                // One block of an operand: its document, V-start and ispan,
+                // and the place it stands at.
+                type Placed = (String, u64, Ispan, u64);
+                let page = |blocks: &[Placed], from: u64| -> (Vec<Placed>, Option<u64>) {
+                    let rest: Vec<_> = blocks.iter().filter(|b| b.3 >= from).cloned().collect();
+                    let next = rest.get(self.compare_cap).map(|b| b.3);
+                    (rest.into_iter().take(self.compare_cap).collect(), next)
+                };
+                let ((p, p_rest), (q, q_rest)) = (page(&rho1, begins("rho1")), page(&rho2, begins("rho2")));
+                // Every overlap of a block of the one page with a block of
+                // the other, a block of the first at a time and under it the
+                // second's in their order. The second page's blocks are
+                // searched by their starts, so two long pages are not walked
+                // block against block.
+                let mut by_start: Vec<usize> = (0..q.len()).collect();
+                by_start.sort_by_key(|&j| (q[j].2.origin.to_string(), q[j].2.i_start));
+                let widest = q.iter().map(|b| b.2.width).max().unwrap_or(0);
                 let mut pairs = Vec::new();
-                for (d1, runs1) in &rho1 {
-                    for (d2, runs2) in &rho2 {
-                        for (v1, r1) in runs1 {
-                            for (v2, r2) in runs2 {
-                                if r1.origin != r2.origin {
-                                    continue;
-                                }
-                                let (lo, hi) = (r1.i_start.max(r2.i_start), r1.reach().min(r2.reach()));
-                                if lo < hi {
-                                    pairs.push(json!({"d1": d1, "d2": d2, "u1": {"subspace": "1", "ordinal": (v1 + (lo - r1.i_start)).to_string()}, "u2": {"subspace": "1", "ordinal": (v2 + (lo - r2.i_start)).to_string()}, "width": (hi - lo).to_string()}));
-                                }
-                            }
-                        }
+                for (d1, v1, r1, _) in &p {
+                    let origin = r1.origin.to_string();
+                    let upper = by_start.partition_point(|&j| (q[j].2.origin.to_string(), q[j].2.i_start) < (origin.clone(), r1.reach()));
+                    let mut found: Vec<usize> = by_start[..upper]
+                        .iter()
+                        .rev()
+                        .take_while(|&&j| q[j].2.origin == r1.origin && q[j].2.i_start + widest > r1.i_start)
+                        .copied()
+                        .filter(|&j| q[j].2.reach() > r1.i_start)
+                        .collect();
+                    found.sort_unstable();
+                    for j in found {
+                        let (d2, v2, r2, _) = &q[j];
+                        let (lo, hi) = (r1.i_start.max(r2.i_start), r1.reach().min(r2.reach()));
+                        pairs.push(json!({"d1": d1, "d2": d2, "u1": {"subspace": "1", "ordinal": (v1 + (lo - r1.i_start)).to_string()}, "u2": {"subspace": "1", "ordinal": (v2 + (lo - r2.i_start)).to_string()}, "width": (hi - lo).to_string()}));
                     }
                 }
-                Ok(reply(200, json!({"resp": "compare", "as_of": position, "pairs": pairs})))
+                if pairs.len() > self.pair_cap {
+                    return Ok(rejected("too_many_pairs"));
+                }
+                // The grid's next cell: the second operand's next page
+                // against this page of the first, then the first's next
+                // against the second from its start.
+                let next = match (q_rest, p_rest) {
+                    _ if p.is_empty() || q.is_empty() => None,
+                    (Some(rest), _) => Some((begins("rho1"), rest)),
+                    (None, Some(rest)) => Some((rest, 1)),
+                    (None, None) => None,
+                };
+                let go_on = |blocks: &[(String, u64, Ispan, u64)], at: u64| {
+                    let surface = blocks.iter().find(|b| b.3 >= at).map(|b| b.0.clone());
+                    json!({"at": at.to_string(), "surface": surface, "arranged_at": null})
+                };
+                Ok(reply(200, match next {
+                    None => json!({"resp": "compare", "as_of": position, "pairs": pairs}),
+                    Some((at1, at2)) => json!({"resp": "compare_page", "as_of": position, "pairs": pairs, "next": {"rho1": go_on(&rho1, at1), "rho2": go_on(&rho2, at2)}}),
+                }))
             }
             "find_links_ftt" | "window_ftt" => {
                 let q = &frame["q"];

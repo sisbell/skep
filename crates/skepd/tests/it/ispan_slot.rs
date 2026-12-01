@@ -345,7 +345,7 @@ fn an_ispan_end_over_positions_the_writer_cannot_read_answers_as_over_its_own() 
         // span by identity, X's image — one answer per X, the link changing
         // none of it.
         for (k, (link, x)) in links.iter().zip(&cases.docs).enumerate() {
-            let project = format!(r#"{{"op":"project","a":"{link}","slot":1,"d":"{x}"}}"#);
+            let project = project_frame(link, 1, x);
             let retrieve = format!(r#"{{"op":"retrieve_i","spans":[{{"start":"{}","width":"{WIDTH}"}}]}}"#, cases.starts[k]);
             let image = image_frame(x, 1, 1);
             let answers: Vec<Vec<u8>> = [project, retrieve, image]

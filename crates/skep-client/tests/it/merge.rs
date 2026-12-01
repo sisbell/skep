@@ -317,9 +317,13 @@ pub(crate) fn shot(
 /// member from the head: 5,002 positions, the daughter's word where the
 /// merge places it, the member's terms the stretch in positions and a depth
 /// of 1; the journal grows by the change, not the document; and the record
-/// names the member. (The record's verification reads every side at the
-/// composition's position, a reconstruction a page, and is the scripted
-/// suite's to hold at this size.)
+/// names the member. THE RECORD'S VERIFICATION holds over the same file:
+/// its join's oracle, one `compare` of the base's 5,000 ispans against the
+/// head's and the daughter's, is past the board's operand budget on both
+/// operands and is read in pages at the composition's position — six
+/// frames, the base's two pages against the sides' three, every one
+/// carrying both operands as first sent, none halved — and agrees with the
+/// client's own join.
 #[test]
 fn a_one_word_merge_lands_into_a_document_of_5_000_ispans_as_one_shot_of_its_change() {
     let rig = Rig::new();
@@ -373,6 +377,23 @@ fn a_one_word_merge_lands_into_a_document_of_5_000_ispans_as_one_shot_of_its_cha
     let record = current(&rig.board, Some(&token), &kind, &merged.key).expect("the lookup").expect("the record");
     assert_eq!(record.landed, Some(skep_client::merge::RecordLanding::Member { member: member.clone(), position: landed_position(&landed) }), "the record names the member the shot minted");
     let _ = link;
+    // The verification, its `compare` read in pages.
+    let (traced, traces) = crate::common::traced_board(rig.board.dialed().clone());
+    assert_eq!(verify(&traced, Some(&token), &record), Ok(Verdict::Equal), "the client's join agrees with the board's `compare`");
+    let compares: Vec<Value> = traces
+        .lock()
+        .expect("traces")
+        .iter()
+        .filter(|trace| trace.line.ends_with(" compare"))
+        .map(|trace| serde_json::from_slice::<Value>(&trace.body).expect("a frame")["frame"].clone())
+        .collect();
+    println!("check_join over a file of {count} ispans at the daemon: {} compare frame(s)", compares.len());
+    assert_eq!(compares.len(), 6, "two pages of the base against three of the sides, each at the one position");
+    assert!(compares[0].get("cur").is_none(), "the first frame is a first page");
+    for (k, frame) in compares.iter().enumerate().skip(1) {
+        assert_eq!((&frame["rho1"], &frame["rho2"]), (&compares[0]["rho1"], &compares[0]["rho2"]), "frame {k}: both operands as first sent, no halving");
+        assert!(frame["cur"]["rho1"]["at"].is_string() && frame["cur"]["rho2"]["at"].is_string(), "frame {k}: the go-on, one an operand");
+    }
 }
 
 /// The position a member landing answers.

@@ -178,6 +178,7 @@ pub(crate) fn all_ops() -> Vec<(Op, bool)> {
                     own: true,
                 }],
                 rho2: vec![],
+                cur: None,
             },
             true,
         ),
@@ -197,8 +198,8 @@ pub(crate) fn all_ops() -> Vec<(Op, bool)> {
         (Op::CountVByHome { d: doc(), region: vec![vspan()], n: 64, except: vec![doc()] }, true),
         (Op::FindLinksVHistory { d: doc(), region: vec![vspan()], cur: None, n: 64 }, true),
         (Op::RetrieveEndsets { d: doc(), region: vec![vspan()] }, true),
-        (Op::Project { a: doc(), slot: 1, d: doc() }, true),
-        (Op::DiscoverableFrom { a: doc(), d: doc() }, true),
+        (Op::Project { a: doc(), slot: 1, d: doc(), region: Vec::new(), cur: None }, true),
+        (Op::DiscoverableFrom { a: doc(), d: doc(), region: Vec::new(), cur: None }, true),
         (Op::DeleteOrphans { d: doc(), p: vpos(), width: Nat::from(1u32) }, true),
         (Op::InClaims { y: doc(), view: View::Active }, true),
         (Op::OutClaims { x: doc(), view: View::Active }, true),
@@ -354,6 +355,7 @@ fn doc_arguments_run_in_declaration_order() {
             CompareRegion { region: RegionSpec { doc: d3.clone(), spans: vec![] }, own: true },
             RegionSpec { doc: d1.clone(), spans: vec![] }.into(),
         ],
+        cur: None,
     };
     assert_eq!(
         op.doc_arguments(),
@@ -362,7 +364,7 @@ fn doc_arguments_run_in_declaration_order() {
     );
     let op = Op::Image { d: d3.clone(), region: vec![vspan()], own: true, cur: None };
     assert_eq!(op.doc_arguments(), vec![&d3], "the image read as named consults `d`");
-    let op = Op::Project { a: d1.clone(), slot: 1, d: d3.clone() };
+    let op = Op::Project { a: d1.clone(), slot: 1, d: d3.clone(), region: Vec::new(), cur: None };
     assert_eq!(op.doc_arguments(), vec![&d3], "the dual row consults `d`, never the link");
     // The edition lookup consults its one document — the H1 row's "target
     // unreadable ⟹ withheld" — and the doc-metadata list none for the whole

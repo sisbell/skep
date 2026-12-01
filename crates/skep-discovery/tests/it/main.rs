@@ -25,6 +25,7 @@ mod home_rule;
 mod lineage;
 mod page;
 mod pointwise;
+mod reads_cost;
 mod region;
 mod region_cost;
 mod survival;

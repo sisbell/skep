@@ -31,7 +31,7 @@ use skepd::Skepd;
 
 use crate::common::{
     addrs_of, board_term, claim_board, doc_entry, expect_resp, get, head_position, json,
-    nth_document, op, open_session, read_link, region, seed_ats, spawn, spawn_unclaimed,
+    nth_document, op, open_session, project_frame, read_link, region, seed_ats, spawn, spawn_unclaimed,
     system_accounts_first_mint, BLIND_KIND, SEED_HEAD, SEED_LINK_RECORDS, SEED_PUBLISH_AT,
     SEED_TYPES,
 };
@@ -86,7 +86,7 @@ fn definition_links(port: u16, token: Option<&str>, ty: &str) -> Vec<String> {
 /// every section — and the span retrieved there; the text, whose first line
 /// is the name.
 fn from_text(port: u16, token: Option<&str>, link: &str) -> String {
-    let v = op(port, token, &format!(r#"{{"a":"{link}","d":"{REGISTRY}","op":"project","slot":1}}"#));
+    let v = op(port, token, &project_frame(link, 1, REGISTRY));
     let set = expect_resp(&v, "span_set")["set"].as_array().expect("a span set").clone();
     assert_eq!(set.len(), 1, "one section, one span: {set:?}");
     let span = set[0].clone();

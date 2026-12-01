@@ -214,14 +214,27 @@ fn run_compare_pair(
             };
             RegionSpec { doc: d.clone(), spans }
         };
-    let rho1 = vec![region_of(cx, a.doc, &da, &a.window).into()];
-    let rho2 = vec![region_of(cx, b.doc, &db, &b.window).into()];
-    let rep = match cx.rig.exec(Op::Compare { rho1, rho2 }) {
-        Response::Compare { rep, .. } => rep,
-        other => {
-            let expected = "a compare report".to_string();
-            out.disagree("correspondence", Disagreement { expected, actual: refusal(&other) });
-            return;
+    let rho1: Vec<skep_retrieval::CompareRegion> = vec![region_of(cx, a.doc, &da, &a.window).into()];
+    let rho2: Vec<skep_retrieval::CompareRegion> = vec![region_of(cx, b.doc, &db, &b.window).into()];
+    // The report, its pages followed to the last: operands past the board's
+    // operand budget answer a page of each at a time, the go-on sent back
+    // whole beside both operands as first sent.
+    let (mut pages, mut cur) = (Vec::new(), None);
+    let rep = loop {
+        match cx.rig.exec(Op::Compare { rho1: rho1.clone(), rho2: rho2.clone(), cur }) {
+            Response::Compare { rep, .. } => {
+                pages.push(rep);
+                break skep_retrieval::CompareReport::of_pages(pages);
+            }
+            Response::ComparePage { rep, next, .. } => {
+                pages.push(rep);
+                cur = Some(next);
+            }
+            other => {
+                let expected = "a compare report".to_string();
+                out.disagree("correspondence", Disagreement { expected, actual: refusal(&other) });
+                return;
+            }
         }
     };
     // Normalize skep's pairs to (ordA, ordB, width) triples, then coalesce

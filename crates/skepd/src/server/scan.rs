@@ -516,10 +516,14 @@ impl ClassScans {
 /// only grows since a retraction removes nothing from it, the window no
 /// further than the home that fills its `n`, and per row answered one lookup
 /// of M7's retractions hint and two `minted_at` lookups of M3's position
-/// map, no home named for them — and `delete_orphans` — the
-/// same over the deleted and the retained ispans, six pairs in one walk and
-/// two `stab_in_slots` per admitted home, one a side, and no owner gate, so
-/// every asker reaches it on any registered document. Each costs
+/// map, no home named for them — and `delete_orphans` — one
+/// `homes_touching` over the DELETED ispans alone at the three v1 slots, a
+/// predicate test per candidate home and one `stab_in_slots` per admitted
+/// home, each link it finds then tested against one union of the retained
+/// ispans' extents, built once and probing no index, at up to the
+/// arrangement's placing budget, `MAX_PLACED_ISPANS`, of the document's
+/// ispans, and no owner gate, so every asker reaches it on any registered
+/// document. Each costs
 /// the homes touching one document's spans and their readable links: a
 /// flooded PUBLIC page still costs its population, which satisfies the
 /// request, so the read is sized by the page the frame names (`d`), and the
@@ -552,10 +556,11 @@ impl ClassScans {
 ///   driving: the claims on the target, which its depositors choose;
 /// * `image`, `project` and `discoverable_from` walk no link store — their
 ///   work is a walk of one document's ispan-list, or a join of one link's
-///   coverage against that document's ispans, each held by M8 to a number its
-///   cost statement records: the square of [`skep_discovery::MAX_IMAGE_ISPANS`]
-///   for the walk and for the boolean touch test, and
-///   [`skep_discovery::MAX_ANSWER_SPANS`] for the projection; `read_link`
+///   coverage against that document's ispans, a page of them a frame, each
+///   page held by M8 to a number its cost statement records: the square of
+///   [`skep_discovery::MAX_IMAGE_ISPANS`] for the walk and for the boolean
+///   touch test, and [`skep_discovery::MAX_ANSWER_SPANS`] for the
+///   projection; `read_link`
 ///   and `follow_link` are lookups; the M6 family (`retrieve_v`, `compare`,
 ///   `show_deletions`, `find_docs_containing`, `show_origin`) and the M3
 ///   reads touch no link store at all.

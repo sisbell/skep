@@ -251,13 +251,20 @@ pub enum DeletionsError {
 /// instead, which locates it just as unambiguously. Per span, the
 /// content-subspace residence check runs BEFORE the well-formedness gate.
 ///
-/// The last two are the budget refusals COMPARE's superlinear join needs, and
-/// are the only rejections here that name nothing the gate faults — only the
-/// request's size. `TooManyBlocks` names the operand it refuses and the
-/// budget it refuses at — the operand budget, on either of its two counts,
-/// though not which of them this refusal crossed;
-/// `TooManyPairs` names the pair budget. So a client learns which operand, or
-/// the report, to narrow, and the numbers to size it against.
+/// `TooManyBlocks` and `TooManyPairs` are the budget refusals, and name
+/// nothing the gate faults — only the request's size. `TooManyBlocks` names
+/// the operand it refuses and the budget it refuses at — the operand budget,
+/// on either of its two counts, though not which of them this refusal
+/// crossed; `TooManyPairs` names the pair budget. So a client learns which
+/// operand, or the report, to narrow, and the numbers to size it against.
+///
+/// The last two are the paged form's own ([`Query::compare_page`]), raised
+/// of a continuation alone: `PageMoved` where the state its pages are of has
+/// moved, and `BadContinuation` where its go-on names nothing the operands
+/// hold. M8's paged reads refuse a continuation under the same two
+/// meanings, and M10 lowers each pair to one code.
+///
+/// [`Query::compare_page`]: crate::Query::compare_page
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum CompareError {
     DocNotRegistered(Address),
@@ -274,15 +281,29 @@ pub enum CompareError {
     },
     /// The operand's resolution exceeds [`MAX_COMPARE_OPERAND_BLOCKS`] on
     /// either of its two counts: more spans handed to M5 — one resolution
-    /// apiece, whatever it yields — or more blocks built, than the budget
-    /// (crate doc, *What M6 refuses for size*). The join is `|P|·|Q|`, so a
-    /// per-operand budget is what bounds it; refused as the operand resolves
-    /// and before the join runs, with ρ₁ resolved first.
+    /// apiece, whatever it yields — refused before its first span is walked,
+    /// by every form; or, at the whole forms alone, more blocks built than
+    /// one page holds (crate doc, *What M6 refuses for size*), refused as
+    /// the operand resolves and before the join runs, with ρ₁ resolved
+    /// first. The paged form is never refused for the blocks: it answers
+    /// them a page at a time.
     TooManyBlocks { operand: Operand },
     /// The join runs to more than [`MAX_COMPARE_PAIRS`] correspondences. The
     /// operand budget cannot see this one: two small operands resolving to the
-    /// same I-address fan out to their product.
+    /// same I-address fan out to their product, and no page divides it.
     TooManyPairs,
+    /// A continuation names a state its operands have left: an arrangement
+    /// one of them reads has changed since the first page — a draft written,
+    /// a version landed that a region's readers float to, a deposit on a
+    /// member — so the pages read and the page asked for would be of two
+    /// states. It carries the document whose arrangement moved. Nothing is
+    /// answered, and the same continuation never will be, a position only
+    /// rising: the read that is answered is begun again from its first page.
+    PageMoved(Address),
+    /// A continuation's go-on names no place in its operand, or an
+    /// arrangement that is not the one read there: it continues no page of
+    /// these operands.
+    BadContinuation,
 }
 
 /// FINDDOCSCONTAINING rejection (ASN-0124): every named document must be
@@ -463,6 +484,13 @@ impl fmt::Display for CompareError {
                 "compare: the join ispans past the pair budget of {MAX_COMPARE_PAIRS} \
                  correspondences (MAX_COMPARE_PAIRS); narrow the two operands"
             ),
+            CompareError::PageMoved(d) => write!(
+                f,
+                "compare: the arrangement {d} reads has changed since the continuation's first page"
+            ),
+            CompareError::BadContinuation => {
+                write!(f, "compare: the continuation's go-on names no page of these operands")
+            }
         }
     }
 }

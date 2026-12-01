@@ -100,11 +100,17 @@
 //! than anything stored, to return two halves that may be empty.
 //!
 //! Three carry budgets of their own, each for a factor no upstream cap can
-//! price. COMPARE's cost is SUPERLINEAR in its request — the join is `|P|·|Q|`
-//! over two block lists the caller sizes independently, so a byte cap on the
-//! request buys the square of what it bounds — and it carries an operand
-//! budget, [`MAX_COMPARE_OPERAND_BLOCKS`] per operand, and a pair budget,
-//! [`MAX_COMPARE_PAIRS`] per report. FINDDOCSCONTAINING's request is the
+//! price. COMPARE's operands are block lists the caller sizes independently
+//! of what it sends — one span over a fragmented document resolves to many
+//! blocks — and its report can be the product of the two, where they share
+//! one address many times over. So it carries an operand budget,
+//! [`MAX_COMPARE_OPERAND_BLOCKS`] per operand a call, and a pair budget,
+//! [`MAX_COMPARE_PAIRS`] per call's report. The operand budget is a page's
+//! size at the paged form ([`Query::compare_page`]), which answers operands
+//! past it a page of one against a page of the other and is refused only
+//! for the spans an operand NAMES; at the whole forms it is a refusal, a
+//! page being all they answer. The pair budget is a refusal at both: a
+//! fan-out is the content's repetition, which no page divides. FINDDOCSCONTAINING's request is the
 //! multiplier on two world-sized scans, and the request-to-coverage step
 //! EXPANDS: a region set nests two wire caps whose product only a body cap
 //! bounds, and one span over a fragmented document resolves to many coverage
@@ -137,7 +143,9 @@
 //! The four numbers are published, so a caller sizes a request against them
 //! rather than transcribing them; the walk budget is not — as M8's join
 //! budget is not, no answer here reporting the ispan count it prices — and its
-//! refusal renders it. All of them are refusals rather than truncations, so every request
+//! refusal renders it. All of them are refusals rather than truncations — a
+//! COMPARE page answers under a shape of its own, which says it is a page
+//! and where the rest begins — so every request
 //! these four operations answer is answered completely. What no number here
 //! bounds is the WORLD's own size — `|R|`, a candidate's fragmentation, the
 //! provenance record and the extents behind a two-address SHOWDELETIONS —
@@ -212,6 +220,7 @@ pub use error::{
 };
 pub use query::{Query, RetrievalWorld};
 pub use types::{
-    CompareRegion, CompareReport, CorrPair, Deletions, Delivery, DeliveryItem, Flagged,
+    CompareGoOn, ComparePage, CompareRegion, CompareReport, CorrPair, Deletions, Delivery, DeliveryItem,
+    Flagged, OperandGoOn,
     LineNumbers, RegionSpec, Spec,
 };

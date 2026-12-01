@@ -12,18 +12,23 @@
 //! one: it restates M5's DELETE admission, which M5 keeps private, in
 //! [`DeletePartition::of`], the one element here a change to DELETE's
 //! admission changes.
+//!
+//! The identity is computed from the DELETED side alone: M7's index is
+//! stabbed with the removed stretch's ispans, and each link they touch is
+//! tested against one union of the kept ispans' I-extents (`sets`'
+//! `ExtentUnion`), so the document's kept ispans cost the preview one sort
+//! and no probe of the index.
 
 use num_traits::{One, Zero};
 use skep_address::{Address, Nat, Span};
-use skep_arrangement::{M5State, Ispan, IspanView, VPos};
+use skep_arrangement::{M5State, Ispan, VPos, MAX_PLACED_ISPANS};
 use skep_kernel::Snapshot;
 use skep_links::{LinkState, Touch, View};
 
-use crate::budget::MAX_IMAGE_ISPANS;
 use crate::home::home_admitted;
 use crate::image::content_vspan;
-use crate::sets::{distinct, extents, probes, V1_SLOTS};
-use crate::types::{OrphanError, OrphanReport};
+use crate::sets::{distinct, extents, probes, ExtentUnion, V1_SLOTS};
+use crate::types::{OrphanError, OrphanReport, PreviewWork};
 use crate::DiscoveryWorld;
 
 /// `d`'s content as a requested DELETE `[p, p + width)` partitions it —
@@ -119,23 +124,28 @@ impl DeletePartition {
 ///   is why the preview reads `d` and does not float.
 ///
 /// And ONE refusal is the preview's own, which DELETE has no word for
-/// because DELETE stabs nothing: `ImageTooLarge`, asked last, when the ispans
-/// the two stabs below would join are past [`crate::MAX_IMAGE_ISPANS`]. Every
-/// stab probes M7's coverage index once per query span and takes a step per
-/// link it finds, so these ispans are the side of that join the preview
-/// supplies, held to the number the region family holds its image to. The
-/// ispans counted are `d`'s own, content and link, plus one for each
-/// end of the range that falls INSIDE an ispan: M5's resolution clips an ispan to
-/// the span asked, so the prefix, the deleted range and the suffix each take
-/// a piece of an ispan the range cuts. So a `d` whose own ispans are past the
-/// budget is refused every range; a `d` that one or two cut ispans would carry
-/// past it — at the budget, or one ispan under — is refused exactly the ranges
-/// that cut that many; and every other `d` is answered for every range. A
-/// faulty request names its own fault first.
+/// because DELETE holds no ispan live: `ImageTooLarge`, asked last, when the
+/// ispans the preview would hold are past M5's `MAX_PLACED_ISPANS`, the
+/// store's number for the ispans one request commands. The preview resolves
+/// the removed stretch's ispans, which it stabs M7's index with, and the
+/// kept ones — the content the delete leaves and `d`'s link ispans — which
+/// it sorts and merges into one union, so these ispans are what one request
+/// makes it hold, and the count is taken where they are held. It has NO
+/// PAGE: the union is whole or it answers nothing, a link's last witness
+/// being anywhere in it, so past the number the preview is refused, as a
+/// placing request past it is. The ispans counted are `d`'s own, content and
+/// link, plus one for each end of the range that falls INSIDE an ispan:
+/// M5's resolution clips an ispan to the span asked, so the prefix, the
+/// deleted range and the suffix each take a piece of an ispan the range
+/// cuts. So a `d` whose own ispans are past the number is refused every
+/// range; a `d` that one or two cut ispans would carry past it — at the
+/// number, or one ispan under — is refused exactly the ranges that cut that
+/// many; and every other `d` is answered for every range. A faulty request
+/// names its own fault first.
 ///
 /// The accepted set is M5's DELETE admission minus those two gates, and minus
-/// every request whose ispans, as its range splits them, are past the ispan
-/// budget. Two LABELS differ within it, both where M5 would say `NotArranged`
+/// every request whose ispans, as its range splits them, are past the
+/// number. Two LABELS differ within it, both where M5 would say `NotArranged`
 /// (`p ∉ [1, n_C]`): this reports `OutOfBounds` when `width ≥ 1`, and
 /// `EmptyWidth` when `width = 0`, because the width check runs ahead of the
 /// bounds check here and behind it in M5. A caller relaying a refusal
@@ -149,27 +159,33 @@ impl DeletePartition {
 /// `orphaned = findlinks(A_del) ∖ findlinks(retained)` where `retained` =
 /// the prefix + suffix content that survives plus the link ispans (a text
 /// delete never touches links) — the last-witness condition with no per-pair
-/// reasoning. Both sides stab the ACTIVE view through the region family's
-/// lift, so a link whose coverage meets `d`'s ispan extents only strictly
-/// beneath a deleted address is reported orphaned — the one shape the crate
-/// header states — though it has no witness in `d` in ASN-0117's sense (an
-/// arranged address its coverage contains), and ASN-0117's `D(d,Σ)`, over
-/// ASN-0098's membership, never counted it discoverable from `d`. The
-/// global-ghost determination (LP17 — discoverable from NO document) reaches
-/// provenance R and is M6 territory; M8 stops at the per-document set.
+/// reasoning. The deleted side stabs the ACTIVE view through the region
+/// family's lift, and each link it finds is asked whether it touches the
+/// retained side by M7's own overlap, over its v1 slots, against the union
+/// of the retained ispans' I-extents — the answer a stab of the retained
+/// side gives for that link, without the stab. So a link whose coverage
+/// meets `d`'s ispan extents only strictly beneath a deleted address is
+/// reported orphaned — the one shape the crate header states — though it
+/// has no witness in `d` in ASN-0117's sense (an arranged address its
+/// coverage contains), and ASN-0117's `D(d,Σ)`, over ASN-0098's membership,
+/// never counted it discoverable from `d`. The global-ghost determination
+/// (LP17 — discoverable from NO document) reaches provenance R and is M6
+/// territory; M8 stops at the per-document set.
 ///
 /// The result-set filter (PUB round 2, lane 3.3, §3; PUB-7.18): the preview
 /// is read home by home — the candidate homes of the deleted ispans at every
 /// slot, in address order, the reader asked of each ONCE ahead of its links,
 /// and for each admitted home the identity above over that home's links
-/// alone, its deleted-side and retained-side stabs both within the home — so
-/// a home the reader may not read costs one test and none of its links are
-/// read, and a home none of whose links touch the deleted range is never
-/// asked. A `d` argument's own readability is the caller's doc-argument
-/// consult (pre-dispatch), not this preview's. Membership in the identity is
-/// per link, so the per-home identities concatenated are the filtered
-/// identity: the rule changes which orphans are reported and never which
-/// links are orphaned.
+/// alone — so a home the reader may not read costs one test and none of its
+/// links are read, and a home none of whose links touch the deleted range is
+/// never named. A `d` argument's own readability is the caller's
+/// doc-argument consult (pre-dispatch), not this preview's. Membership in
+/// the identity is per link, so the per-home identities concatenated are the
+/// filtered identity: the rule changes which orphans are reported and never
+/// which links are orphaned.
+///
+/// [`delete_orphans_counted_on`] is this read with its work beside the
+/// report.
 pub fn delete_orphans_on<W: DiscoveryWorld>(
     s: &Snapshot<W>,
     d: &Address,
@@ -177,6 +193,28 @@ pub fn delete_orphans_on<W: DiscoveryWorld>(
     width: &Nat,
     readable: &dyn Fn(&Address) -> bool,
 ) -> Result<OrphanReport, OrphanError> {
+    delete_orphans_counted_on(s, d, p, width, readable).map(|(report, _)| report)
+}
+
+/// Returns [`delete_orphans_on`]'s report beside the work it took.
+///
+/// The one body both run, so the report is the same and the count is of the
+/// read that made it: the spans handed to M7's index, the ispans the kept
+/// union was built of and the pieces it holds, the links tested against it
+/// and the span tests they took ([`PreviewWork`]). What a caller pricing a
+/// preview reads: the index probes follow the removed stretch, the union
+/// the document, and the tests the links the stretch touches.
+///
+/// # Errors
+///
+/// [`delete_orphans_on`]'s, in its order.
+pub fn delete_orphans_counted_on<W: DiscoveryWorld>(
+    s: &Snapshot<W>,
+    d: &Address,
+    p: &VPos,
+    width: &Nat,
+    readable: &dyn Fn(&Address) -> bool,
+) -> Result<(OrphanReport, PreviewWork), OrphanError> {
     let w = s.world();
     if !w.m3().is_registered_document(d) {
         return Err(OrphanError::DocNotRegistered);
@@ -188,79 +226,90 @@ pub fn delete_orphans_on<W: DiscoveryWorld>(
         prefix,
         suffix,
     } = DeletePartition::of(w.m5(), d, p, width)?;
-    // The ispan budget as `d` alone already settles it, off M5's own `#ispans`,
-    // which reads no ispan: the partition's three spans cover `[1, n_C]` and
-    // every content ispan contributes at least one piece, so this is a LOWER
-    // bound on the exact count taken after they resolve, and refuses nothing
-    // that check would admit. What it buys is that a `d` past the budget
-    // however the range falls is refused without its arrangement being
-    // resolved into a vector first.
+    // The placing budget as `d` alone already settles it, off M5's own
+    // `#ispans`, which reads no ispan: the partition's three spans cover
+    // `[1, n_C]` and every content ispan contributes at least one piece, so
+    // this is a LOWER bound on the exact count taken after they resolve, and
+    // refuses nothing that check would admit. What it buys is that a `d`
+    // past the budget however the range falls is refused without its
+    // arrangement being resolved into a vector first.
     let link_ispan_count = w.m5().link_ispan_count(d);
-    if w.m5().content_ispan_count(d) + link_ispan_count > MAX_IMAGE_ISPANS {
+    if w.m5().content_ispan_count(d) + link_ispan_count > MAX_PLACED_ISPANS {
         return Err(OrphanError::ImageTooLarge);
     }
 
     let a_del = w.m5().resolve(d, &deleted);
-    // The surviving CONTENT ispans, pulled off M5's lazy resolution straight into
-    // `retained`, so no side is collected into a vector of its own only to be
-    // drained. `d`'s link ispans are retained too — a text delete never touches
-    // links — and are chained onto these where the query is lifted, so M5's
-    // loan of them is read rather than copied.
+    // The surviving ispans, owned, for the union to sort: the CONTENT ones
+    // pulled off M5's lazy resolution, and `d`'s link ispans after them — a
+    // text delete never touches links — each built from M5's loan.
     let mut retained: Vec<Ispan> = Vec::new();
     for span in [prefix, suffix].into_iter().flatten() {
         retained.extend(w.m5().iter_resolve(d, &span));
     }
-    // The ispan budget, exactly, on the side of the join the preview supplies:
-    // the ispans both stabs below take as their query, after every check of the
-    // request. The content is counted RESOLVED because the exact count holds
-    // the pieces the range's two ends cut out of ispans, which no count M5
-    // publishes shows; the link ispans, which no text range cuts, are counted
-    // off M5's own `#ispans` — the count the pre-check read — so they are never
-    // touched to be counted.
-    if a_del.len() + retained.len() + link_ispan_count > MAX_IMAGE_ISPANS {
+    // The placing budget, exactly, on the ispans the preview holds: the
+    // deleted range's and the retained, after every check of the request.
+    // The content is counted RESOLVED because the exact count holds the
+    // pieces the range's two ends cut out of ispans, which no count M5
+    // publishes shows; the link ispans, which no text range cuts, are
+    // counted off M5's own `#ispans` — the count the pre-check read — before
+    // one of them is built.
+    if a_del.len() + retained.len() + link_ispan_count > MAX_PLACED_ISPANS {
         return Err(OrphanError::ImageTooLarge);
     }
+    retained.extend(w.m5().link_ispans(d).map(|ispan| ispan.to_ispan()));
+    let mut work = PreviewWork { kept: retained.len(), ..PreviewWork::default() };
     let deleted = extents(&a_del);
-    let kept = extents(retained.iter().map(IspanView::from).chain(w.m5().link_ispans(d)));
-    // The candidate homes of both sides at every slot, in one walk: pairs
-    // 0..3 are the deleted ispans at FROM, TO, TYPE and pairs 3..6 the
-    // retained. A home named by the retained side alone touches nothing the
-    // delete takes, so it is passed unasked; one the deleted side names is
-    // asked of the reader once and, admitted, read on both sides within the
-    // home.
+    let kept = ExtentUnion::of(retained);
+    work.pieces = kept.pieces();
+    // The candidate homes of the DELETED side at every slot, in one walk:
+    // the three pairs are the deleted ispans at FROM, TO, TYPE. A home they
+    // name is asked of the reader once and, admitted, read within the home;
+    // a home only the retained side would name touches nothing the delete
+    // takes, and no probe names it.
     let l = w.links();
-    let pairs = V1_SLOTS
-        .map(|slot| (slot, &deleted))
-        .into_iter()
-        .chain(V1_SLOTS.map(|slot| (slot, &kept)));
+    work.probes = V1_SLOTS.len() * deleted.spans().count();
     let mut orphaned = Vec::new();
-    for touch in l.homes_touching(pairs) {
-        if (0..V1_SLOTS.len()).all(|i| touch.spans(i).next().is_none()) {
-            continue; // named by the retained side alone: nothing of it is orphaned
-        }
+    for touch in l.homes_touching(V1_SLOTS.map(|slot| (slot, &deleted))) {
         if !home_admitted(readable, touch.home()) {
             continue; // PUB-6.13 — an unreadable home's orphans are never read
         }
-        let touching_deleted = touching_side(l, &touch, 0);
-        let touching_retained = touching_side(l, &touch, V1_SLOTS.len());
         // The relative complement is walked from the DELETED side — a link
-        // touching what goes is kept unless the retained side also holds it,
-        // which one binary search over the retained side's sorted share
-        // answers — never a symmetric difference, which would fold in the
-        // plainly-surviving links.
-        orphaned.extend(
-            touching_deleted
-                .into_iter()
-                .filter(|a| touching_retained.binary_search(a).is_err()), // the relative complement, from the deleted side
-        );
+        // touching what goes is kept unless the retained side also holds
+        // it, which the union answers — never a symmetric difference, which
+        // would fold in the plainly-surviving links.
+        for a in touching_deleted(l, &touch) {
+            work.candidates += 1;
+            if !touches_kept(l, &a, &kept, &mut work.tests) {
+                orphaned.push(a);
+            }
+        }
     }
-    Ok(OrphanReport { orphaned })
+    Ok((OrphanReport { orphaned }, work))
 }
 
-/// One home's links touching one side of the preview's identity — the
-/// disjunction over the v1 slots of the per-home stab, each slot over the
-/// spans that named the home at pair `first + slot index`, at the parts that
+/// One home's links touching the deleted side of the preview's identity —
+/// the disjunction over the v1 slots of the per-home stab, each slot over
+/// the spans that named the home at that slot's pair, at the parts that
 /// named them — each link once, in address order.
-fn touching_side(l: &LinkState, touch: &Touch<'_>, first: usize) -> Vec<Address> {
-    distinct(l.stab_in_slots(touch, probes(first), View::Active)).collect()
+fn touching_deleted(l: &LinkState, touch: &Touch<'_>) -> Vec<Address> {
+    distinct(l.stab_in_slots(touch, probes(0), View::Active)).collect()
+}
+
+/// Returns whether link `a` touches the retained side: whether a span of
+/// one of its v1 slots overlaps an I-extent `kept` holds — the answer M7's
+/// stab of the retained ispans gives for the link, slot by slot and by the
+/// same relation.
+///
+/// `tests` counts the spans asked of the union, the test stopping at the
+/// first the union meets.
+///
+/// **Precondition.** `a` is a resident link: one a stab of this state found.
+fn touches_kept(l: &LinkState, a: &Address, kept: &ExtentUnion, tests: &mut usize) -> bool {
+    let link = l.readlink(a).expect("a link the stab found is resident");
+    V1_SLOTS.into_iter().filter_map(|slot| link.slot(slot)).any(|end| {
+        end.spans().any(|span| {
+            *tests += 1;
+            kept.touches(&span.start(), &span.reach())
+        })
+    })
 }

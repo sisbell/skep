@@ -691,15 +691,15 @@ fn a_public_link_into_a_draft_is_visible_whole_and_the_draft_s_bytes_are_withhel
         let v = op(port, token, &format!(r#"{{"op":"image","d":"{member}","region":[{{"start":"1.1","width":"0.2"}}]}}"#));
         assert_eq!(expect_resp(&v, "ispans")["ispans"], json!([{"i_start": i_start, "width": "2"}]), "{v}");
         // project and discoverable_from on the READABLE home: answered whole.
-        let v = op(port, token, &format!(r#"{{"op":"project","a":"{plink}","slot":2,"d":"{member}"}}"#));
+        let v = op(port, token, &project_frame(&plink, 2, &member));
         assert!(!expect_resp(&v, "span_set")["set"].as_array().expect("set").is_empty(), "{v}");
-        let v = op(port, token, &format!(r#"{{"op":"discoverable_from","a":"{plink}","d":"{member}"}}"#));
+        let v = op(port, token, &discoverable_from_frame(&plink, &member));
         assert_eq!(expect_resp(&v, "bool")["val"], json!(true), "{v}");
 
         // The absence half: a link homed IN the draft, by address.
-        let v = op(port, token, &format!(r#"{{"op":"project","a":"{dlink}","slot":1,"d":"{member}"}}"#));
+        let v = op(port, token, &project_frame(&dlink, 1, &member));
         assert_eq!(code(&v), "not_a_link", "{v}");
-        let v = op(port, token, &format!(r#"{{"op":"discoverable_from","a":"{dlink}","d":"{member}"}}"#));
+        let v = op(port, token, &discoverable_from_frame(&dlink, &member));
         assert_eq!(code(&v), "not_a_link", "{v}");
         // And the draft itself, by address: withheld (the doc-argument row).
         assert_withheld(&op(port, token, &read1_frame(&draft)), &draft);

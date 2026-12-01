@@ -366,6 +366,13 @@ fn guest(board: &Board, frame: &Value) -> Value {
     board.guest(frame).expect("the exchange")
 }
 
+/// A document's whole content as a `project`'s `region`: one content span
+/// from the first position, past any this suite seeds, which the board
+/// clips to what the document arranges.
+fn whole_content() -> Value {
+    serde_json::json!([{"start": "1.1", "width": "0.16777216"}])
+}
+
 fn under(board: &Board, token: &Token, frame: &Value) -> Value {
     match board.op(Some(token), frame).expect("the exchange") {
         Answer::Document(v) => v,
@@ -923,7 +930,7 @@ fn the_seed_lands_every_shape_and_a_guest_reads_them() {
             );
         }
         let projected =
-            guest(&board, &serde_json::json!({"op": "project", "a": a, "slot": 2, "d": to}));
+            guest(&board, &serde_json::json!({"op": "project", "a": a, "slot": 2, "d": to, "region": whole_content()}));
         assert_eq!(projected["resp"].as_str(), Some("span_set"), "{projected}");
         assert!(
             !projected["set"].as_array().unwrap().is_empty(),
@@ -1024,7 +1031,7 @@ fn the_seed_lands_every_shape_and_a_guest_reads_them() {
     assert!(!in_dropped.is_empty(), "the dropped paragraph holds a cite");
     for l in &in_dropped {
         let projected =
-            guest(&board, &serde_json::json!({"op": "project", "a": l["addr"], "slot": 1, "d": e}));
+            guest(&board, &serde_json::json!({"op": "project", "a": l["addr"], "slot": 1, "d": e, "region": whole_content()}));
         assert_eq!(projected["resp"].as_str(), Some("span_set"), "{projected}");
         assert!(
             projected["set"].as_array().unwrap().is_empty(),
@@ -1037,7 +1044,7 @@ fn the_seed_lands_every_shape_and_a_guest_reads_them() {
         .collect();
     for l in kept {
         let projected =
-            guest(&board, &serde_json::json!({"op": "project", "a": l["addr"], "slot": 1, "d": e}));
+            guest(&board, &serde_json::json!({"op": "project", "a": l["addr"], "slot": 1, "d": e, "region": whole_content()}));
         assert!(
             !projected["set"].as_array().unwrap().is_empty(),
             "a link outside the dropped paragraph stands: {projected}"

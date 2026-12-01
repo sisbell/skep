@@ -106,8 +106,8 @@ fn a_class_scan_is_a_shape_and_a_region_read_names_its_document() {
         r#"{"op":"edition_claims","target":"1.0.1.0.1"}"#.to_string(),
         // M5's resolve and one `readlink`: no store walk.
         format!(r#"{{"d":"1.0.1.0.1","op":"image","region":{REGION}}}"#),
-        r#"{"a":"1.0.1.0.1.0.2.1","d":"1.0.1.0.1","op":"project","slot":1}"#.to_string(),
-        r#"{"a":"1.0.1.0.1.0.2.1","d":"1.0.1.0.1","op":"discoverable_from"}"#.to_string(),
+        r#"{"a":"1.0.1.0.1.0.2.1","d":"1.0.1.0.1","op":"project","region":[{"start":"1.1","width":"0.5"}],"slot":1}"#.to_string(),
+        r#"{"a":"1.0.1.0.1.0.2.1","d":"1.0.1.0.1","op":"discoverable_from","region":[{"start":"1.1","width":"0.5"},{"start":"2.1","width":"0.5"}]}"#.to_string(),
         r#"{"op":"read_link","links":["1.0.1.0.1.0.2.1"]}"#.to_string(),
         r#"{"op":"follow_link","a":"1.0.1.0.1.0.2.1","slot":1}"#.to_string(),
         // The M6 and M3 reads touch no link store at all.

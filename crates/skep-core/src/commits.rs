@@ -1458,11 +1458,14 @@ impl Commits {
             | Response::Endsets { .. }
             | Response::Ispans { .. }
             | Response::ImagePage { .. }
+            | Response::ProjectPage { .. }
             | Response::Bool { .. }
+            | Response::DiscoverablePage { .. }
             | Response::LinkValue { .. }
             | Response::Follow { .. }
             | Response::Deletions { .. }
             | Response::Compare { .. }
+            | Response::ComparePage { .. }
             | Response::Orphans { .. }
             | Response::Claims { .. }
             | Response::DocMetadata { .. }

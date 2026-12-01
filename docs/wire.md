@@ -1108,8 +1108,9 @@ iterator.
 
 **Go-ons** (a paged read) are `{"at": <nat>, "surface": <address>,
 "arranged_at": <position or null>}`: where a read cut short at a budget
-goes on, and the ONE STATE its pages are of. `at` is the next page's
-first content ordinal; `surface` the arrangement the page was answered
+goes on, and the ONE STATE its pages are of. `at` is where the next page
+begins — the ordinal the first position not read sits at, in the span of
+the region the page stopped in; `surface` the arrangement the page was answered
 from — the address the read named, or the trunk head a bare published
 document's readers floated to when the first page was read; and
 `arranged_at` that arrangement's position as the page read it
@@ -1124,8 +1125,19 @@ place, a draft's or a private document's, only while its `arranged_at`
 is still the one sent, else refused with the page-moved code
 (§Rejection codes), nothing answered. A published document's arrangement
 and a version's take no in-place edit, only a deposit past their end, so
-their continuation is answered whatever has landed since. `image` is the
-read that pages so (§Link discovery reads); a page read at a past
+their continuation is answered whatever has landed since. THREE READS of
+one document page so (§Link discovery reads) — `image`, `project` and
+`discoverable_from` — each under a short page's own `resp`,
+`image_page`, `project_page` and `discoverable_from_page`, beside the
+`resp` it answers whole. `compare` pages over TWO OPERANDS (§Content &
+provenance reads): its short page, `compare_page`, hands back one go-on
+an operand, `{"rho1": <go-on>, "rho2": <go-on>}`, sent back whole under
+`cur` as the others are. There `at` is a PLACE in the operand — the
+positions its spans name, end to end in the order sent and counted from
+1 — `surface` the arrangement read at that place, and `arranged_at` the
+latest position among the arrangements the operand reads, so that
+continuation is answered only while EVERY one of them stands as the
+first page read it, a published one's among them. A page read at a past
 position is the one place the board keeps something between two frames,
 the position's reconstruction (§Reading history).
 
@@ -1305,11 +1317,28 @@ numbers agree, and it lies before every one of them, so each is flagged:
 {"as_of":9,"count":{"masked":true,"n":"2"},"lines":[{"masked":true,"start":{"ordinal":"3","subspace":"1"}},null],"positions":[{"line":"2","masked":true}],"resp":"line_numbers"}
 ```
 
-**`span_set`** — retrieve_doc_v_span / retrieve_doc_v_span_set / project.
+**`span_set`** — retrieve_doc_v_span / retrieve_doc_v_span_set / project,
+and the last page of a projection read in pages.
 
 <!-- wire: response span_set -->
 ```json
 {"as_of":9,"resp":"span_set","set":[{"start":"1.0.1.0.1.0.1.1","width":"0.0.0.0.0.0.0.5"}]}
+```
+
+**`project_page`** — project, cut short: the region resolves more ispans
+than one page joins against the slot, and this is the page that fits.
+`set` is the slot's footprint among the ispans the page read, in the
+form the whole projection carries, EVERY ISPAN READ WHOLE — a page ends
+at an ispan's reach, never inside one. `next` is the go-on (§Value
+encodings, **Go-ons**): `at` the content ordinal the first ispan not
+read sits at. The whole projection and a page carry the one member,
+`set`, and are told apart by `resp` alone: a reader takes an answer for
+the projection over its whole region only where its `resp` is
+`span_set`, so it cannot take a first page for it.
+
+<!-- wire: response project_page -->
+```json
+{"as_of":9,"next":{"arranged_at":7,"at":"6","surface":"1.0.1.0.64"},"resp":"project_page","set":[{"start":"1.1","width":"0.5"}]}
 ```
 
 **`addrs`** — show_origin / find_docs_containing / find_links_v /
@@ -1431,11 +1460,26 @@ image only where its `resp` is `ispans`, so it cannot take a first page —
 {"as_of":9,"ispans":[{"i_start":"1.0.1.0.1.0.1.1","width":"5"}],"next":{"arranged_at":7,"at":"6","surface":"1.0.1.0.1"},"resp":"image_page"}
 ```
 
-**`bool`** — discoverable_from.
+**`bool`** — discoverable_from: the read's answer, `true` from the page
+that finds a touch and `false` from the page that reads the region's
+last ispan and finds none.
 
 <!-- wire: response bool -->
 ```json
 {"as_of":9,"resp":"bool","val":true}
+```
+
+**`discoverable_from_page`** — discoverable_from, cut short: the page
+found no touch and the region holds more. It carries NO `val` — nothing
+is found yet, and `false` is the last page's to say — so a reader cannot
+take a page for the answer: only `next`, the go-on (§Value encodings,
+**Go-ons**), `at` the ordinal the first ispan not read sits at, in the
+content span or the link span the rest begins in (§Link discovery
+reads).
+
+<!-- wire: response discoverable_from_page -->
+```json
+{"as_of":9,"next":{"arranged_at":7,"at":"4097","surface":"1.0.1.0.1"},"resp":"discoverable_from_page"}
 ```
 
 **`link_value`** — read_link: `links`, one entry an address the request
@@ -1506,11 +1550,29 @@ deleted from one document yet current in the other.
 ```
 
 **`compare`** — compare: correspondences; each pair names a shared ispan of
-`width` positions at `u1` in `d1` and `u2` in `d2`.
+`width` positions at `u1` in `d1` and `u2` in `d2`. The pairs stand in
+ONE ORDER: by `d1`, `u1`, `d2`, `u2` and then `width` — addresses in
+tumbler order, a position by its subspace and then its ordinal — the
+pair's own five members, so two pairs the order does not separate are
+the same pair. Also the last page of a compare read in pages.
 
 <!-- wire: response compare -->
 ```json
 {"as_of":9,"pairs":[{"d1":"1.0.1.0.1","d2":"1.0.1.0.64","u1":{"ordinal":"1","subspace":"1"},"u2":{"ordinal":"3","subspace":"1"},"width":"5"}],"resp":"compare"}
+```
+
+**`compare_page`** — compare, cut short: an operand resolves more than
+`MAX_COMPARE_OPERAND_BLOCKS` = 4096 ispans, and this is one page of each
+operand joined. `pairs` is that page's correspondences, each in the form
+the whole report carries and in its order; `next` is one go-on an
+operand (§Value encodings, **Go-ons**). The report and a page carry the
+one member, `pairs`, and are told apart by `resp` alone: a reader takes
+an answer for the whole report only where its `resp` is `compare`, so it
+cannot take a first page for it.
+
+<!-- wire: response compare_page -->
+```json
+{"as_of":9,"next":{"rho1":{"arranged_at":7,"at":"1","surface":"1.0.1.0.1"},"rho2":{"arranged_at":8,"at":"4097","surface":"1.0.1.0.64"}},"pairs":[{"d1":"1.0.1.0.1","d2":"1.0.1.0.64","u1":{"ordinal":"1","subspace":"1"},"u2":{"ordinal":"3","subspace":"1"},"width":"5"}],"resp":"compare_page"}
 ```
 
 **`orphans`** — delete_orphans: the links the proposed delete would orphan
@@ -2318,12 +2380,15 @@ clipped — `site.index` its place in the request's list of positions, as
 it is for the arrangement's `not_content_subspace`, which a line read
 answers for a listed position outside the content subspace),
 `malformed_span`, and M6's
-four budget refusals — `too_many_blocks` (a compare operand passes
-`MAX_COMPARE_OPERAND_BLOCKS` = 4096 on either of its two counts: more
-spans handed to the arrangement, one resolution apiece whatever it
-yields, or more blocks resolved; refused as the operand resolves, ρ₁
-first, and before the join runs), `too_many_pairs` (the report would
-exceed `MAX_COMPARE_PAIRS` = 65536 correspondences), `too_much_coverage`
+four budget refusals — `too_many_blocks` (a compare operand NAMES more
+than `MAX_COMPARE_OPERAND_BLOCKS` = 4096 spans, one resolution apiece
+whatever it yields; refused before a span is walked, ρ₁ counted first.
+NO operand is refused for the ispans it RESOLVES: past 4096 of them the
+read answers in pages, §Content & provenance reads), `too_many_pairs`
+(one answer of a compare — the report, or one page of it — would exceed
+`MAX_COMPARE_PAIRS` = 65536 correspondences: a fan-out is the content's
+own repetition, which no page of ispans divides, so it stays a refusal
+and the reader asks narrower operands), `too_much_coverage`
 (the find family's request passes `MAX_FIND_COVERAGE_SPANS` = 4096 on
 either of its two counts: more region spans handed to the arrangement or
 more coverage spans produced; refused as the request resolves, before
@@ -2343,7 +2408,10 @@ arrangement reaches a span by a descent, whatever the document holds
 left of it, and reads from there the ispans the span yields, so a request
 of spans that each resolve to nothing — one opening past the arranged
 end, a depth-incompatible one — is answered, empty, however fragmented
-the documents it names. One read is priced by its document's
+the documents it names. A compare's CONTINUATION answers two codes of
+the link-discovery reads' continuations, below: `page_moved`, and
+`bad_region` for a go-on that names no place in its operand or an
+arrangement that is not the one read there. One read is priced by its document's
 fragmentation, at `MAX_COMPARE_OPERAND_BLOCKS`² = 16777216 ispans: a line
 read answers `too_many_items`
 where its document holds more content ispans than that. It walks them once,
@@ -2351,39 +2419,50 @@ whatever its two lists hold, so its price is the document's ispan count and
 no narrower request passes — the act is a version of fewer ispans.
 All permanent — no retry shrinks the request.
 
-Link-discovery reads: `not_a_link`, `bad_region` (also the image read's
-continuation naming an arrangement that is not its document's own nor a
-version its readers floated to, or whose region does not begin where its
-go-on says the rest does), `page_moved` (the image read's continuation
+Link-discovery reads: `not_a_link`, `bad_region` (also a paged read's
+continuation — the image read's, the project read's, the
+discoverable-from read's — naming an arrangement that is not its
+document's own nor a version its readers floated to, or whose region
+does not begin where its go-on says the rest does; and a
+discoverable-from region that names a content span after a link span),
+`page_moved` (a paged read's continuation — the image read's, the
+project read's, the discoverable-from read's, the compare's —
 of a draft or a private document written since its page was read: the
 go-on names the arrangement's position, that position has moved, and
 the pages read and the page asked for would be of two states — nothing
 is answered, the site naming the document. Permanent: a position only
 rises, so the same continuation is never answered, and the read that is
-answered is begun again from its first page), `image_too_large` (a
-read past M8's ispan budget `MAX_IMAGE_ISPANS` = 4096, or past the product
-its own join is held to — each read counting the ispans its own work
-multiplies: on the region family — find-links-v, count-v, window-v,
-retrieve-endsets — the ispans its spans
+answered is begun again from its first page. A compare's continuation
+answers it for ANY arrangement an operand reads that has changed since
+the first page, a published one's among them: a deposit on it, or a
+version landed that a region's readers now float to), `image_too_large` (a
+read past the ispan budget its own work is held to — each read counting
+the ispans that work multiplies: on the region family — find-links-v,
+count-v, window-v, retrieve-endsets — the ispans its spans
 resolve, summed across the spans and counted as M5's lazy resolution
 pulls them — the ispan past the budget refused as it is pulled, before the
 next is built, so no region materializes a fragmented surface whole —
-past 4096, where the image read, never refused for those ispans, ends its
-page and names where the rest begins (§Link discovery reads), and
-neither is refused for how far along its document a region lies, the
+past M8's `MAX_IMAGE_ISPANS` = 4096, where the image read, the project
+read and the discoverable-from read, never refused for those ispans, end
+a page and name where the rest begins (§Link discovery reads), and
+none is refused for how far along its document a region lies, the
 arrangement reaching each span by a descent; on the
-project read, the reading surface's content ispans past 4096,
-or the coverage × ispan product — the answer's pre-normalization size —
-past `MAX_ANSWER_SPANS` = 65536; on the discoverable-from read, the
-reading surface's content and link ispans past 4096, or the link's whole
-coverage × ispan product past `MAX_IMAGE_ISPANS`²; and on the delete-orphans
+project read and the discoverable-from read, only a link whose OWN
+coverage is past the product one ispan's page is held to — a slot of
+more than `MAX_ANSWER_SPANS` = 65536 spans projected, or a link of more
+than `MAX_IMAGE_ISPANS`² = 16777216 spans over its slots — which no
+deposit the link store admits holds (`slot_too_large`, at 4096 spans a
+slot), so no request reaches it today; and on the delete-orphans
 preview, the document's own ispans as the range splits them — content and
-link, plus a piece for each ispan an end of the range cuts — past 4096,
-the preview's own refusal lowered to this code), `endsets_too_large` (a
+link, plus a piece for each ispan an end of the range cuts — past
+`MAX_PLACED_ISPANS` = 65536, the number one placement is held to
+(`too_many_ispans`, above), the preview's own refusal lowered to this
+code: the preview is ONE answer and has no page, and a document within
+that number is previewed whatever its fragmentation), `endsets_too_large` (a
 retrieve-endsets answer would carry more than M8's `MAX_ANSWER_SPANS` =
 65536 spans — the answer budget, priced on what the store hands back
-rather than on what the request names; the project read's join product
-is held at the same number and answers `image_too_large`).
+rather than on what the request names; a page of the project read is
+sized to the same number and is never refused for it).
 
 The supersession-class fence — M7's `[K_sup]` sole-writer rule, a
 make-link or emit whose resolved type lands in the supersession
@@ -6680,7 +6759,11 @@ directions. → `deletions`.
 ```
 
 **`compare`** — the shared-content correspondence between two region sets.
-→ `compare`.
+→ `compare`; or, where an operand resolves more than
+`MAX_COMPARE_OPERAND_BLOCKS` = 4096 ispans, `compare_page`: one page of
+each operand joined, and `next`, where the rest begins. NEVER REFUSED
+FOR THE ISPANS ITS OPERANDS RESOLVE: two operands of R₁ and R₂ ispans
+are read whole in ⌈R₁ ÷ 4096⌉ × ⌈R₂ ÷ 4096⌉ frames, each answered.
 
 <!-- wire: request compare -->
 ```json
@@ -6705,6 +6788,58 @@ arrangement is compared with a draft's:
 ```json
 {"op":"compare","rho1":[{"doc":"1.0.1.0.1","own":true,"spans":[{"start":"1.1","width":"0.3"}]}],"rho2":[{"doc":"1.0.1.0.64","spans":[{"start":"1.1","width":"0.3"}]}]}
 ```
+
+THE PAGES. Each operand is read in its own order — its regions as sent,
+each region's spans in order, each span's ispans in V-order — 4096
+ispans a page, EVERY ISPAN WHOLE. One frame joins one page of `rho1`
+against one page of `rho2`, and the frames walk the grid of them: every
+page of `rho2` against a page of `rho1`, then `rho2` from its start
+against the next page of `rho1`. An operand within one page is read
+whole at every frame, and two operands within one are the one frame,
+answered `compare`. THE CONTINUATION is the SAME FRAME — both operands
+as first sent, the reader cutting nothing — with the page's `next` sent
+back whole as `cur` (§Value encodings, **Go-ons**): one go-on an
+operand, its `at` the place in the operand its next page begins at. It
+answers the next page: `compare_page` again, or `compare`, the last.
+
+<!-- wire: request compare -->
+```json
+{"cur":{"rho1":{"arranged_at":7,"at":"1","surface":"1.0.1.0.1"},"rho2":{"arranged_at":8,"at":"4097","surface":"1.0.1.0.64"}},"op":"compare","rho1":[{"doc":"1.0.1.0.1","spans":[{"start":"1.1","width":"0.5000"}]}],"rho2":[{"doc":"1.0.1.0.64","spans":[{"start":"1.1","width":"0.5000"}]}]}
+```
+
+THE PAGES ARE THE REPORT. No pair is answered on two pages, a frame
+being one cell of the grid, and each page's pairs stand in the report's
+own order (§The response envelope, **`compare`**), which orders pairs
+by their five members. So a reader that wants the report takes every
+page's pairs together and sorts them by that order: the listing is the
+one a single answer of the same operands would carry, whatever pages it
+was read in.
+
+A PAGE SET IS ONE STATE. Each region is read from the arrangement its
+readers see, or the one it names under `own`, settled at each frame, and
+a continuation is answered only while EVERY arrangement its operands
+read stands as the first page read it: each go-on carries the latest
+`arranged_at` among its operand's arrangements, and a draft written
+since, a deposit on a member an operand reads, or a version landed that
+a region's readers now float to moves it. The continuation is then
+refused `page_moved` — `site.addr` the document named by the first
+region found changed, `permanent` — with NOTHING answered, and the
+reader begins again from its first frame; one that keeps meeting it
+reads at one position (§Reading history), where no state moves. That is
+stricter than `image`, which answers a published document's
+continuation across a landing: a compare reads many arrangements under
+one go-on an operand, so it holds them all still. A `cur` whose go-on
+names no place in its operand — `at` zero, or past the positions its
+spans name — or whose `surface` is not the arrangement read at that
+place, is `bad_region`.
+
+TWO REFUSALS FOR SIZE REMAIN (§Rejection codes). `too_many_blocks`: an
+operand that NAMES more than 4096 spans, refused before a span is
+walked. `too_many_pairs`: a frame whose two pages report more than
+`MAX_COMPARE_PAIRS` = 65536 pairs — the first frame's or a later one's,
+the read ending there. A fan-out is the content's own repetition — one
+passage each operand holds many times over — and no page of ispans
+divides it; the reader asks narrower operands.
 
 **`find_docs_containing`** — the documents whose arrangements contain the
 given regions' content. Its regions read the address named and carry no
@@ -7083,24 +7218,110 @@ the region, per slot. → `endsets`. It draws on the per-document pool as
 ```
 
 **`project`** — the I→V projection of link `a`'s slot `slot` into document
-`d` (where that endset content sits in `d` now). → `span_set`.
+`d` (where that endset content sits in `d` now), over the content
+positions `region` names. → `span_set`; or, where the region resolves
+more ispans than one page joins against the slot, `project_page`: the
+footprint among the page's ispans, and `next`, where the rest begins.
+NEVER REFUSED FOR THE ISPANS ITS REGION RESOLVES. `region` is REQUIRED:
+content V-spans of `d`, as `image`'s, and a region from the first
+position reaching past the last asks the whole content, a span being
+clipped to what `d` arranges.
 
 <!-- wire: request project -->
 ```json
-{"a":"1.0.1.0.1.0.2.1","d":"1.0.1.0.64","op":"project","slot":2}
+{"a":"1.0.1.0.1.0.2.1","d":"1.0.1.0.64","op":"project","region":[{"start":"1.1","width":"0.5"}],"slot":2}
 ```
 
+A PAGE is the ispans whose join with the slot stays inside the answer
+budget: at most `MAX_IMAGE_ISPANS` = 4096 of them, and at most
+⌊`MAX_ANSWER_SPANS` ÷ S⌋ where the slot holds S spans — 65536 ÷ S, so
+4096 ispans a page up to a slot of sixteen spans and 16 at a slot of
+4096 — EVERY ISPAN WHOLE. THE CONTINUATION is `image`'s (above): the
+same frame with the rest of the region, its first span beginning at
+`cur.at`, and the page's `next` sent back whole as `cur`. It answers
+the next page: `project_page` again, or `span_set`, the last. The
+pages' sets together are the slot's footprint in the region; where it
+runs across a page's end the two pages hold two spans that abut, which
+a reader joins.
+
+<!-- wire: request project -->
+```json
+{"a":"1.0.1.0.1.0.2.1","cur":{"arranged_at":7,"at":"4097","surface":"1.0.1.0.64"},"d":"1.0.1.0.64","op":"project","region":[{"start":"1.4097","width":"0.904"}],"slot":2}
+```
+
+A PAGE SET IS ONE STATE, held as an image's is: the continuation is read
+from `cur.surface`, answered across a landing where that is a published
+document's member, and where it is a draft or a private document only
+while its `arranged_at` is still `cur.arranged_at` — written since, the
+continuation is refused `page_moved`, NOTHING answered, and the reader
+begins again from its first page, or reads at one position (§Reading
+history). Another `cur.surface`, and a `region` that does not begin at
+`cur.at`, is `bad_region`. The link is consulted at every page, after
+the document: an `a` that names no link the reader may read answers a
+continuation `not_a_link` as it answers a first page. A slot of no span
+projects nothing and answers the empty `span_set` at once.
+
 **`discoverable_from`** — is link `a` arrangement-reachable AND active
-from `d`? → `bool`.
+from `d`, over the positions `region` names? → `bool`; or, where the
+region resolves more ispans than one page tests and the page found no
+touch, `discoverable_from_page`: `next` alone, where the rest begins.
+NEVER REFUSED FOR THE ISPANS ITS REGION RESOLVES. `region` is REQUIRED:
+content V-spans of `d` and then LINK V-spans of it (subspace `2`), each
+the shape `image`'s region carries in its own subspace — link spans
+after content spans, a content span after a link span refused
+`bad_region`. A link reaches a document through either subspace, so the
+whole question is a region of both: the content from its first position
+and the link positions from theirs, each reaching past the last, a span
+being clipped to what `d` arranges.
 
 <!-- wire: request discoverable_from -->
 ```json
-{"a":"1.0.1.0.1.0.2.1","d":"1.0.1.0.1","op":"discoverable_from"}
+{"a":"1.0.1.0.1.0.2.1","d":"1.0.1.0.1","op":"discoverable_from","region":[{"start":"1.1","width":"0.5"},{"start":"2.1","width":"0.1"}]}
 ```
+
+THE READ STOPS AT ITS FIRST TOUCH. A page tests the link's every span
+against its ispans: at most `MAX_IMAGE_ISPANS` = 4096 of them, and at
+most ⌊`MAX_IMAGE_ISPANS`² ÷ S⌋ where the link's slots hold S spans in
+all, every ispan whole. A page that finds a touch answers `bool` `true`,
+whatever the region still holds. A page that finds none and has read
+the region's last ispan answers `bool` `false` — the read's one
+`false`. A page that finds none with more to read answers
+`discoverable_from_page`. A retracted link, and a link of no span,
+answer `bool` `false` at the first frame with no ispan read.
+
+A region one page holds is ONE page, both subspaces together; one it
+cannot is read a subspace at a time. The page of a region that opens
+with a content span ends among its content ispans or with the last of
+them, never inside a link span, and past the content its `next.at` is
+the first link span's own START. So `next.at` names the link span where
+it is that span's start, and otherwise the content span it lies in — a
+reader of the whole surface, whose two spans both open at ordinal 1,
+reads `at` 1 as the link span and any other as the content's — and a
+page that opens with a link span ends inside it. A reader whose link
+span opens at an ordinal a content span of its region also holds past
+its start, or opens at behind another, cannot tell the two, and asks one
+subspace a frame. THE CONTINUATION is `image`'s: the
+rest of the region — the rest of the span `next.at` names, then the
+spans after it — with the page's `next` sent back whole as `cur`.
+
+<!-- wire: request discoverable_from -->
+```json
+{"a":"1.0.1.0.1.0.2.1","cur":{"arranged_at":7,"at":"4097","surface":"1.0.1.0.1"},"d":"1.0.1.0.1","op":"discoverable_from","region":[{"start":"1.4097","width":"0.904"},{"start":"2.1","width":"0.1"}]}
+```
+
+A PAGE SET IS ONE STATE, held as `project`'s is, by the same two
+refusals. The position a go-on carries is the CONTENT arrangement's: a
+link seated in `d` between two pages lands past the last link position,
+moves none already read, and is read where the region reaches it.
 
 **`delete_orphans`** — preview: which links would the delete of `width`
 positions at `p` in `d` orphan? Nothing is written. → `orphans`. It draws
 on the per-document pool above as `find_links_v` does, keyed by `d`.
+ONE ANSWER, never a page: the link index is asked about the REMOVED
+stretch alone, and each link found there is tested against what `d`
+keeps, so the preview's work follows the stretch and the links it
+touches. It is refused `image_too_large` only where `d`'s ispans as the
+range splits them pass `MAX_PLACED_ISPANS` = 65536 (§Rejection codes).
 
 <!-- wire: request delete_orphans -->
 ```json
@@ -7313,22 +7534,31 @@ fresh token is the same class). A freshly started daemon answers
 positions committed long before it started. `/op-at` at the current head
 is byte-identical to the same frame on `/op`.
 
-**A paged read is one reconstruction.** An `image` at a position that
-answers `image_page` (§Link discovery reads) keeps the state it was
+**A paged read is one reconstruction.** A read at a position that
+answers a short page — an `image`'s `image_page`, a `project`'s
+`project_page`, a `discoverable_from`'s `discoverable_from_page` (§Link
+discovery reads) or a `compare`'s `compare_page` (§Content & provenance
+reads) — keeps the state it was
 answered from, and its slot of the pool below, for the continuation: the
-frame that sends that page's `next` back as `cur` — of the same `d`,
-with the same `own`, at the same `at`, under the same reader — is
-answered from the kept state, and so on to the last page. It rebuilds
-nothing and asks no slot, so it is never refused `history_busy`. A
-document in R ispans read whole at a position is therefore ONE
+frame that sends that page's `next` back as `cur` — of the SAME READ,
+at the same `at`, under the same reader — is
+answered from the kept state, and so on to the last page. The same read
+is the same question, its page apart: an `image` of the same `d` with
+the same `own`; a `project` of the same `a`, `slot` and `d`; a
+`discoverable_from` of the same `a` and `d`; a `compare` of the same two
+operands, as first sent. It rebuilds
+nothing and asks no slot, so it is never refused `history_busy`. An
+image of a document in R ispans read whole at a position is therefore ONE
 reconstruction and ⌈R ÷ 4096⌉ frames, and holds one of the pool's slots
-from its first page to its last. Each page's `as_of` is `at`, and each is
+from its first page to its last; a compare of two operands past a page
+is one reconstruction for every frame of its grid. Each page's `as_of` is `at`, and each is
 byte-identical to the page a reconstruction of its own answers, the state
 being the position's either way: a continuation that joins no kept read —
 another position, another document, another reader, a `next` no kept
 read handed back, or a read let go — is rebuilt as every other
 historical read is, and answered the same page. The kept state is let go
-when the read ends — its last page, whose `resp` is `ispans`, or a rejection
+when the read ends — its last page, whose `resp` is the read's whole
+answer (`ispans`, `span_set`, `bool`, `compare`), or a rejection
 the read itself answers; `withheld`, decided ahead of the read (§The read predicate),
 reaches no kept state — when its reader sends that read's first page
 again, and when no page has been asked of it for
@@ -7343,7 +7573,7 @@ each frame's own, the head's as it then stands.
 folding the journal forward from the nearest retained checkpoint at or
 below it — held in memory where the daemon wrote or started from it, and
 otherwise read from disk — per request, with no answer kept, a paged
-`image`'s reconstruction aside (above). This is an
+read's reconstruction aside (above). This is an
 observation surface, not a
 serving path: fine for history panes and diff tooling, wrong for a hot
 loop — and never the "as published" switch, whose retracted half is the
@@ -8288,7 +8518,8 @@ POST /op               {"op": "find_links_ftt", "q": {"from": "any", "home": "an
                         "to": [{"start": "1.1.0.1.0.1.0.3.13", "width": "0.0.0.0.0.0.0.0.1"}],
                         "ty": [{"start": "1.1.0.1.0.1.0.3.50", "width": "0.0.0.0.0.0.0.0.1"}]}}
                                                                   # → {"addrs": ["1.1.0.1.0.1.0.2.<k>"]}: citation's one defines link
-POST /op               {"op": "project", "a": "1.1.0.1.0.1.0.2.<k>", "slot": 1, "d": "1.1.0.1.0.1"}
+POST /op               {"op": "project", "a": "1.1.0.1.0.1.0.2.<k>", "slot": 1, "d": "1.1.0.1.0.1",
+                        "region": [{"start": "1.1", "width": "0.<any width past the document's end>"}]}
                                                                   # → its from span in the registry document's latest member
 POST /op               {"op": "retrieve_v", "specs": [{"doc": "1.1.0.1.0.1", "span": <that>}]}
                                                                   # → the section: "citation" on its first line

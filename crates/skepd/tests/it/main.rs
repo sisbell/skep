@@ -60,6 +60,7 @@ mod pruner;
 mod publication_reads;
 mod publish;
 mod read_surface;
+mod reads_page;
 mod readme_doc;
 mod register;
 mod registration;

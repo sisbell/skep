@@ -69,6 +69,6 @@ pub use consumer::{
     events, Consumer, Events, Orphan, Poll, Stop, MAX_DELIVERY_ITEMS, SAVE_EVERY, SAVE_EVERY_UNITS,
 };
 pub use directory::{BoardDir, SearchDir, LOCK_NAME};
-pub use jump::{land, landing_of, Correspondence, Landing};
+pub use jump::{land, landed, landing_of, Correspondence, Landing};
 pub use places::{PlaceRecord, Places, PlacesError};
 pub use state::{Lost, Newer, Range, State};

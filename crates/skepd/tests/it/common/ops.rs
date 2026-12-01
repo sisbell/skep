@@ -783,11 +783,27 @@ pub fn read_link(port: u16, token: Option<&str>, a: &str) -> Value {
     sole(expect_resp(&v, "link_value"))["link"].clone()
 }
 
-/// The pointwise read `discoverable_from` (wire.md §Link discovery reads):
-/// is link `a` arrangement-reachable AND active from `d`? The document is
+/// A document's whole content as a `region`: one content span from its
+/// first position past any these suites arrange, which the read clips.
+pub const WHOLE_CONTENT: &str = r#"[{"start":"1.1","width":"0.16777216"}]"#;
+
+/// A document's whole surface as `discoverable_from`'s `region`: its content
+/// positions and then its link positions, each span reaching past any these
+/// suites arrange.
+pub const WHOLE_SURFACE: &str = r#"[{"start":"1.1","width":"0.16777216"},{"start":"2.1","width":"0.16777216"}]"#;
+
+/// The pointwise read `project` (wire.md §Link discovery reads) over the
+/// whole of `d`'s content: where link `a`'s slot `slot` sits in `d` now.
+pub fn project_frame(a: &str, slot: u64, d: &str) -> String {
+    format!(r#"{{"op":"project","a":"{a}","slot":{slot},"d":"{d}","region":{WHOLE_CONTENT}}}"#)
+}
+
+/// The pointwise read `discoverable_from` (wire.md §Link discovery reads)
+/// over the whole of `d`'s surface, content and then link positions: is
+/// link `a` arrangement-reachable AND active from `d`? The document is
 /// consulted first, then the link.
 pub fn discoverable_from_frame(a: &str, d: &str) -> String {
-    format!(r#"{{"op":"discoverable_from","a":"{a}","d":"{d}"}}"#)
+    format!(r#"{{"op":"discoverable_from","a":"{a}","d":"{d}","region":{WHOLE_SURFACE}}}"#)
 }
 
 /// [`discoverable_from_frame`] asked as `token`: the `bool` answer's value.

@@ -123,10 +123,11 @@ fn compare_takes_each_blocks_v_start_from_the_span_that_named_it() {
 
 #[test]
 fn compare_presents_pairs_in_lexicographic_d1_u1_d2_u2_order() {
-    // ASN-0122 X12 R3: the presentation is the FOUR-component lexicographic
-    // key. The operand below is listed in exactly the reverse of the
-    // presentation, and the pairs differ in `d1` and in `u1` as well as in
-    // the tail, so no proper prefix of the key reproduces the answer.
+    // ASN-0122 X12 R3: the presentation is lexicographic on the two feet,
+    // `(d1, u1, d2, u2)`, the width after them. The operand below is listed
+    // in exactly the reverse of the presentation, and the pairs differ in
+    // `d1` and in `u1` as well as in the tail, so no proper prefix of the
+    // feet reproduces the answer.
     let k = mem_kernel();
     three_ispans(&k);
     let s = k.snapshot();
@@ -447,13 +448,15 @@ fn compare_lists_a_repeated_window_of_one_operand_twice() {
 }
 
 #[test]
-fn compare_lists_two_pairs_that_share_a_presentation_key_in_emission_order() {
+fn compare_lists_two_pairs_that_share_both_feet_narrower_first() {
     // Two NESTED windows of ρ₁ resolve to two blocks with ONE V-start, so
-    // their pairs share ALL FOUR key components and differ only in `width`,
-    // which is not in the key. Both are reported (the report is
+    // their pairs share ALL FOUR foot components and differ only in
+    // `width`, the key's last component. Both are reported (the report is
     // finer-than-maximal, and `fold_adjacent` is the identity), each carries
-    // its own window's width, and the tie is broken by emission order — the
-    // wider window was submitted first.
+    // its own window's width, and the narrower is listed first whichever
+    // window was submitted first: the presentation orders pairs totally, so
+    // the listing is one however the join found them and whatever pages it
+    // was read in.
     let k = mem_kernel();
     let vs = insert3(&k);
     vs.copy(
@@ -469,17 +472,13 @@ fn compare_lists_two_pairs_that_share_a_presentation_key_in_emission_order() {
     .expect("copy commits"); // doc2 = [ca1, ca2, ca3], ONE ispan
     let s = k.snapshot();
     let q = Query::new(&s);
-    let rep = ok_of(q.compare(
-        &[region_spec(doc1(), vec![vspan(1, 1, 3), vspan(1, 1, 2)])],
-        &[region_spec(doc2(), vec![vspan(1, 1, 3)])],
-    ));
     let key = |c: &CorrPair| (c.d1.clone(), c.u1.clone(), c.d2.clone(), c.u2.clone());
-    assert_eq!(rep.len(), 2);
-    assert_eq!(key(&rep.as_slice()[0]), key(&rep.as_slice()[1]));
-    assert_eq!(
-        rep.iter().map(|c| c.width.clone()).collect::<Vec<_>>(),
-        vec![n(3), n(2)]
-    );
+    for windows in [vec![vspan(1, 1, 3), vspan(1, 1, 2)], vec![vspan(1, 1, 2), vspan(1, 1, 3)]] {
+        let rep = ok_of(q.compare(&[region_spec(doc1(), windows)], &[region_spec(doc2(), vec![vspan(1, 1, 3)])]));
+        assert_eq!(rep.len(), 2);
+        assert_eq!(key(&rep.as_slice()[0]), key(&rep.as_slice()[1]));
+        assert_eq!(rep.iter().map(|c| c.width.clone()).collect::<Vec<_>>(), vec![n(2), n(3)]);
+    }
 }
 
 #[test]

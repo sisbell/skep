@@ -165,8 +165,8 @@ impl fmt::Debug for Op {
             Op::ShowDeletions { d_a, d_b } => {
                 f.debug_struct("ShowDeletions").field("d_a", d_a).field("d_b", d_b).finish()
             }
-            Op::Compare { rho1, rho2 } => {
-                f.debug_struct("Compare").field("rho1", rho1).field("rho2", rho2).finish()
+            Op::Compare { rho1, rho2, cur } => {
+                f.debug_struct("Compare").field("rho1", rho1).field("rho2", rho2).field("cur", cur).finish()
             }
             Op::FindDocsContaining { regions } => {
                 f.debug_struct("FindDocsContaining").field("regions", regions).finish()
@@ -213,12 +213,21 @@ impl fmt::Debug for Op {
             Op::RetrieveEndsets { d, region } => {
                 f.debug_struct("RetrieveEndsets").field("d", d).field("region", region).finish()
             }
-            Op::Project { a, slot, d } => {
-                f.debug_struct("Project").field("a", a).field("slot", slot).field("d", d).finish()
-            }
-            Op::DiscoverableFrom { a, d } => {
-                f.debug_struct("DiscoverableFrom").field("a", a).field("d", d).finish()
-            }
+            Op::Project { a, slot, d, region, cur } => f
+                .debug_struct("Project")
+                .field("a", a)
+                .field("slot", slot)
+                .field("d", d)
+                .field("region", region)
+                .field("cur", cur)
+                .finish(),
+            Op::DiscoverableFrom { a, d, region, cur } => f
+                .debug_struct("DiscoverableFrom")
+                .field("a", a)
+                .field("d", d)
+                .field("region", region)
+                .field("cur", cur)
+                .finish(),
             Op::DeleteOrphans { d, p, width } => f
                 .debug_struct("DeleteOrphans")
                 .field("d", d)

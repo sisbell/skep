@@ -15,7 +15,10 @@ use skep_arrangement::{
 use skep_content::{ContentStore, ContentStretch, ContentWrite, HasContent, Val};
 use skep_kernel::{CheckpointPolicy, Durability, Kernel, KernelConfig, SaltSource, Seq, WorldState};
 use skep_namespace::{HasM3, M3Rec, M3State, PrincipalId, FIRST_ORDINARY_DOCUMENT};
-use skep_retrieval::{Delivery, DeliveryItem, RegionSpec, Spec};
+use skep_retrieval::{
+    CompareError, CompareGoOn, ComparePage, CompareRegion, CompareReport, Delivery, DeliveryItem, Query,
+    RegionSpec, Spec,
+};
 
 // ---- the minimal engine assembly (composition contract) ----
 
@@ -477,4 +480,92 @@ pub fn fanout_doc2(k: &Kernel<World>) -> Vstream<'_, World> {
     vs.insert(P1, &doc2(), vp(1, 3), vec![val(b"a")], Deposit::Undeclared, AsOf::Typed(k.current_seq()))
         .expect("insert commits");
     vs
+}
+
+// ---- the paged COMPARE ----
+
+/// One whole COMPARE of `rho1` against `rho2`, read in pages off `snap`:
+/// every page in the order it was answered, each continuation sending the
+/// page before's go-on back whole beside the operands as first sent.
+///
+/// # Panics
+///
+/// Where the read answers more pages than any grid of these suites holds: a
+/// go-on that does not advance.
+pub fn compare_pages(
+    snap: &skep_kernel::Snapshot<World>,
+    rho1: &[CompareRegion],
+    rho2: &[CompareRegion],
+) -> Result<Vec<ComparePage>, CompareError> {
+    compare_pages_of(snap, rho1, rho2, skep_retrieval::MAX_COMPARE_OPERAND_BLOCKS)
+}
+
+/// [`compare_pages`] at a page of `blocks` blocks an operand: a small
+/// surface read in many pages.
+pub fn compare_pages_of(
+    snap: &skep_kernel::Snapshot<World>,
+    rho1: &[CompareRegion],
+    rho2: &[CompareRegion],
+    blocks: usize,
+) -> Result<Vec<ComparePage>, CompareError> {
+    let q = Query::new(snap);
+    let mut pages: Vec<ComparePage> = Vec::new();
+    let mut cur: Option<CompareGoOn> = None;
+    loop {
+        let page = q.compare_page_within(rho1, rho2, cur.as_ref(), blocks)?;
+        cur = page.next.clone();
+        pages.push(page);
+        if cur.is_none() {
+            return Ok(pages);
+        }
+        assert!(pages.len() <= 1 << 14, "a go-on advances: {cur:?}");
+    }
+}
+
+/// The report the pages of one paged COMPARE make together.
+pub fn report_of(pages: Vec<ComparePage>) -> CompareReport {
+    CompareReport::of_pages(pages.into_iter().map(|page| page.rep))
+}
+
+/// Stands doc1 at `count` positions of its own, one ispan, and doc2 at the
+/// same positions an ispan apiece — the odd ones and then the even, so no
+/// ispan continues into the next and no address stands twice. One COPY
+/// places up to the store's cap of ispans, so a document of any count is a
+/// few commits.
+pub fn scattered(k: &Kernel<World>, count: u32) {
+    let vs = Vstream::new(k);
+    vs.insert(P1, &doc1(), vp(1, 1), vec![val(b"a"); count as usize], Deposit::Undeclared, AsOf::Typed(k.current_seq()))
+        .expect("insert commits");
+    let order: Vec<u32> = (1..=count).step_by(2).chain((2..=count).step_by(2)).collect();
+    let mut at = 1;
+    for part in order.chunks(1 << 16) {
+        let specs: Vec<VSpec> = part.iter().map(|&p| VSpec { source: doc1(), span: vspan(1, p, 1) }).collect();
+        vs.copy(P1, &doc2(), vp(1, at), &specs, AsOf::Typed(k.current_seq())).expect("copy commits");
+        at += part.len() as u32;
+    }
+    assert_eq!(k.snapshot().world().m5().content_ispan_count(&doc2()), count as usize);
+}
+
+/// A private document of principal `by`'s account born sharing `source`'s
+/// arrangement: another account's document, versioned across owners.
+pub fn version_of(k: &Kernel<World>, source: &Address, by: u64) -> Address {
+    Vstream::new(k).version(PrincipalId(by), source, Some(false)).expect("the other account versions it").0
+}
+
+/// The whole of `doc`'s first `count` positions as a COMPARE operand.
+pub fn whole(doc: &Address, count: u32) -> Vec<CompareRegion> {
+    vec![region_spec(doc.clone(), vec![vspan(1, 1, count)]).into()]
+}
+
+/// The world `snap` holds, read back from its checkpoint form into a kernel
+/// of its own: what an open stands on.
+pub fn reopened(snap: &skep_kernel::Snapshot<World>) -> Kernel<World> {
+    let bytes = bincode::serialize(snap.world()).expect("the world encodes");
+    let world: World = bincode::deserialize(&bytes).expect("the world decodes");
+    let cfg = KernelConfig {
+        durability: Durability::InMemory,
+        checkpoint: CheckpointPolicy::Manual,
+        salt: SaltSource::Seeded(0),
+    };
+    Kernel::open(cfg, world).expect("in-memory open")
 }

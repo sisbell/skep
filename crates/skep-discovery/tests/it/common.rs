@@ -18,16 +18,16 @@ use serde::{Deserialize, Serialize};
 use skep_address::{validate, Address, Nat, Span, SpanSet, Tumbler};
 use skep_arrangement::AsOf;
 use skep_arrangement::{
-    deposit_class_types, reading_surface, Deposit, HasM5, M5Rec, M5State, Ispan, Shot, ShotIspan, VPos,
-    VSpec,
+    as_ordinal_vspan, deposit_class_types, reading_surface, Deposit, HasM5, M5Rec, M5State, Ispan, Shot,
+    ShotIspan, VPos, VSpec,
 };
 use skep_content::{ContentStore, ContentStretch, ContentWrite, HasContent, Val};
 use skep_discovery::{
     addressably_discoverable_from_on, count_ftt_on, count_v_by_home_on, count_v_on,
     delete_orphans_on, find_links_v_history_on, findlinks_ftt_on, findlinks_v_on, image_on,
     image_page_on, in_claims_on, out_claims_on, project_on, retrieve_endsets_on, window_ftt_on,
-    window_v_on, Cursor, FourSet, GoOn, HomeCounts, ImagePage, LinkRows, OrphanError,
-    OrphanReport, QueryError, SupClaim, Window, MAX_IMAGE_ISPANS,
+    window_v_on, Cursor, DiscoverablePage, FourSet, GoOn, HomeCounts, ImagePage, LinkRows,
+    OrphanError, OrphanReport, ProjectPage, QueryError, SupClaim, Window, MAX_IMAGE_ISPANS,
 };
 use skep_kernel::{
     CheckpointPolicy, Durability, Kernel, KernelConfig, SaltSource, Seq, Snapshot, WorldState,
@@ -629,6 +629,36 @@ pub fn doc2_past_the_ispan_budget_at_two_ispan_counts(
     (fewer, more)
 }
 
+/// Stands doc1 at `count` positions of its own, one ispan, and doc2 at the
+/// same positions an ispan apiece — the odd ones and then the even, so no
+/// ispan continues into the next and no address stands twice. Position `v`
+/// of doc2 holds `ca(2v − 1)` through the odd ones and `ca(2(v − o))` after
+/// them, `o` their number. One COPY places up to the store's cap of ispans,
+/// so a document of any count is a few commits.
+pub fn scattered(k: &Kernel<World>, count: u32) {
+    seed_content(k, &doc1(), count);
+    let order: Vec<u32> = (1..=count).step_by(2).chain((2..=count).step_by(2)).collect();
+    let vstream = skep_arrangement::Vstream::new(k);
+    let mut at = 1;
+    for part in order.chunks(1 << 16) {
+        let specs: Vec<_> = part.iter().map(|&p| spec(&doc1(), 1, p, 1)).collect();
+        vstream.copy(SYS, &doc2(), vp(1, at), &specs, AsOf::Typed(k.current_seq())).expect("copy succeeds");
+        at += part.len() as u32;
+    }
+    assert_eq!(k.snapshot().world().m5().content_ispan_count(&doc2()), count as usize);
+}
+
+/// The address doc2's position `v` holds in a [`scattered`] world of `count`
+/// positions.
+pub fn scattered_at(count: u32, v: u32) -> Address {
+    let odd = count.div_ceil(2);
+    if v <= odd {
+        ca(2 * v - 1)
+    } else {
+        ca(2 * (v - odd))
+    }
+}
+
 // ───────────────────────────── the suite's reads ────────────────────────────
 
 /// The suite's reads of the kernel's CURRENT state under the total
@@ -712,16 +742,19 @@ impl Reads<'_> {
         window_ftt_on(&self.0.snapshot(), q, cur, n, &every_home)
     }
 
+    /// The whole projection into `d`, read in pages ([`project_all_on`]).
     pub fn project(&self, a: &Address, slot: usize, d: &Address) -> Result<SpanSet, QueryError> {
-        project_on(&self.0.snapshot(), a, slot, d, &every_home)
+        project_all_on(&self.0.snapshot(), a, slot, d, &every_home)
     }
 
+    /// The whole discoverability read from `d`, read in pages
+    /// ([`discoverable_all_on`]).
     pub fn addressably_discoverable_from(
         &self,
         a: &Address,
         d: &Address,
     ) -> Result<bool, QueryError> {
-        addressably_discoverable_from_on(&self.0.snapshot(), a, d, &every_home)
+        discoverable_all_on(&self.0.snapshot(), a, d, &every_home)
     }
 
     pub fn delete_orphans(
@@ -740,6 +773,132 @@ impl Reads<'_> {
     pub fn out_claims(&self, x: &Address, view: View) -> Vec<SupClaim> {
         out_claims_on(&self.0.snapshot(), x, view, &every_home)
     }
+}
+
+// ───────────────────────── the paged pointwise reads ────────────────────────
+
+/// The whole of `d`'s reading surface as a projection's region: one span
+/// over its content positions, none where it arranges no content.
+pub fn content_of(snap: &Snapshot<World>, d: &Address) -> Vec<Span> {
+    let w = snap.world();
+    let count = w.m5().content_count(&reading_surface(w.m3(), d));
+    u32::try_from(&count).ok().filter(|count| *count > 0).map(|count| vspan(1, 1, count)).into_iter().collect()
+}
+
+/// The whole of `d`'s reading surface as the discoverability read's region:
+/// its content positions and then its link positions, a span for each
+/// subspace that arranges any.
+pub fn surface_of(snap: &Snapshot<World>, d: &Address) -> Vec<Span> {
+    let w = snap.world();
+    let links = w.m5().link_count(&reading_surface(w.m3(), d));
+    let links = u32::try_from(&links).ok().filter(|count| *count > 0).map(|count| vspan(2, 1, count));
+    content_of(snap, d).into_iter().chain(links).collect()
+}
+
+/// The rest of `region` the go-on `next` names: the rest of the span the
+/// page stopped in from `next.at`, and the spans after it — the span whose
+/// positions hold `next.at` past its start, or, where the page ended with
+/// the span before it, the first later span opening there.
+///
+/// # Panics
+///
+/// Where no span of `region` holds the ordinal: no continuation of it
+/// begins there.
+pub fn rest_of_region(region: &[Span], next: &GoOn) -> Vec<Span> {
+    let parts = |span: &Span| {
+        let v = as_ordinal_vspan(span).expect("an ordinal span");
+        (v.subspace.clone(), v.ordinal.clone(), v.ordinal + v.count)
+    };
+    let inside = region.iter().position(|span| {
+        let (_, start, reach) = parts(span);
+        start < next.at && next.at < reach
+    });
+    let opening = region.iter().skip(1).position(|span| parts(span).1 == next.at).map(|at| at + 1);
+    let index = inside.or(opening).unwrap_or_else(|| panic!("no span of {region:?} holds {:?}", next.at));
+    let (subspace, _, reach) = parts(&region[index]);
+    let start = Tumbler::new([subspace, next.at.clone()]).expect("two components");
+    let width = Tumbler::new([n(0), reach - &next.at]).expect("two components");
+    let rest = Span::new(start, width).expect("the rest of a span is T12-valid");
+    std::iter::once(rest).chain(region[index + 1..].iter().cloned()).collect()
+}
+
+/// One projection of `a`'s `slot` over `region` of `d`, read to its last
+/// page off `snap`: the pages' sets joined and normalized, and the pages.
+///
+/// # Panics
+///
+/// Where a go-on names no ordinal past the one its page began at: a read
+/// that follows it would never end.
+pub fn project_pages_on(
+    snap: &Snapshot<World>,
+    a: &Address,
+    slot: usize,
+    d: &Address,
+    region: &[Span],
+    readable: &dyn Fn(&Address) -> bool,
+) -> Result<(SpanSet, Vec<ProjectPage>), QueryError> {
+    let mut region = region.to_vec();
+    let mut page = project_on(snap, a, slot, d, &region, None, readable)?;
+    let (mut joined, mut pages) = (SpanSet::empty(), Vec::new());
+    loop {
+        joined = skep_address::union(&joined, &page.set);
+        let next = page.next.clone();
+        pages.push(page);
+        let Some(next) = next else {
+            let set = joined.normalize().expect("depth-2 V-spans share one level class");
+            return Ok((set, pages));
+        };
+        assert!(pages.len() <= 1 << 16, "a go-on advances: {next:?}");
+        region = rest_of_region(&region, &next);
+        page = project_on(snap, a, slot, d, &region, Some(&next), readable)?;
+    }
+}
+
+/// The whole projection of `a`'s `slot` into `d`'s reading surface, read in
+/// pages under `readable`: what a caller asking the whole surface is
+/// answered.
+pub fn project_all_on(
+    snap: &Snapshot<World>,
+    a: &Address,
+    slot: usize,
+    d: &Address,
+    readable: &dyn Fn(&Address) -> bool,
+) -> Result<SpanSet, QueryError> {
+    project_pages_on(snap, a, slot, d, &content_of(snap, d), readable).map(|(set, _)| set)
+}
+
+/// One discoverability read of `a` over `region` of `d`, read to the page
+/// that answers it off `snap`: the answer, and the pages.
+pub fn discoverable_pages_on(
+    snap: &Snapshot<World>,
+    a: &Address,
+    d: &Address,
+    region: &[Span],
+    readable: &dyn Fn(&Address) -> bool,
+) -> Result<(bool, Vec<DiscoverablePage>), QueryError> {
+    let mut region = region.to_vec();
+    let mut page = addressably_discoverable_from_on(snap, a, d, &region, None, readable)?;
+    let mut pages = Vec::new();
+    loop {
+        let (val, next) = (page.val, page.next.clone());
+        pages.push(page);
+        let Some(next) = next else { return Ok((val, pages)) };
+        assert!(!val, "a page that finds a touch names no rest");
+        assert!(pages.len() <= 1 << 16, "a go-on advances: {next:?}");
+        region = rest_of_region(&region, &next);
+        page = addressably_discoverable_from_on(snap, a, d, &region, Some(&next), readable)?;
+    }
+}
+
+/// The whole discoverability read of `a` from `d`'s reading surface, both
+/// subspaces, read in pages under `readable`.
+pub fn discoverable_all_on(
+    snap: &Snapshot<World>,
+    a: &Address,
+    d: &Address,
+    readable: &dyn Fn(&Address) -> bool,
+) -> Result<bool, QueryError> {
+    discoverable_pages_on(snap, a, d, &surface_of(snap, d), readable).map(|(val, _)| val)
 }
 
 /// The claim addresses of a lineage answer, in the order the read returned

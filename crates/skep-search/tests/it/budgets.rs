@@ -1488,7 +1488,7 @@ fn pairs_of(v: &serde_json::Value) -> Result<Vec<(u64, u64, u64)>, String> {
 /// member against the head, the document moved on by 1 and by 10 members;
 /// the two-`image` form beside it; the landing where several pairs answer
 /// the band — a passage held twice, half cut, split by an ispan boundary; and a
-/// head fragmented past `MAX_COMPARE_OPERAND_BLOCKS`, the refusal — each
+/// head fragmented past `MAX_COMPARE_OPERAND_BLOCKS`, read in pages — each
 /// timed over the wire against ≤ 100 ms. On a CLAIMED board, the members
 /// published by attested shots from the claimant's signed session, each
 /// shot's ispans windows onto the drafts that hold the text.
@@ -1614,7 +1614,9 @@ fn m6_the_jumps_compare_against_the_daemon() {
     // and so may deposits appended past the extent or a transclusion-heavy
     // DRAFT. The case is built as the last: 4,100 `copy` ops, each one
     // position of the text at an odd offset, an ispan apiece, and the
-    // compare's `rho2` that draft.
+    // compare's `rho2` that draft. The board answers it in pages, which the
+    // jump's reader follows to the whole report (`paged_compare`): the
+    // time is the frames' together.
     let fragmented = board.create(None);
     let t = Instant::now();
     for i in 0..4_100u64 {
@@ -1622,7 +1624,19 @@ fn m6_the_jumps_compare_against_the_daemon() {
     }
     let copied = t.elapsed();
     let frag_extent = board.extent(&fragmented);
-    let (v, took) = board.compare((&m1, band.0, band.1), (&fragmented, 1, frag_extent));
+    let first = skep_client::board::frames::compare(
+        &[skep_client::board::frames::region(&m1.to_string(), band.0, band.1)],
+        &[skep_client::board::frames::region(&fragmented.to_string(), 1, frag_extent)],
+    );
+    let mut sent = 0;
+    let t = Instant::now();
+    let v = skep_client::board::paged_compare(&first, |frame, at| {
+        assert_eq!(at, None, "nothing is written beside this read, so no page set is begun again");
+        sent += 1;
+        Ok::<_, std::convert::Infallible>(board.op(frame))
+    })
+    .unwrap_or_else(|never| match never {});
+    let took = t.elapsed();
     let pairs = pairs_of(&v);
     let mut r = at_most("m6-compare-fragmented-head", "-", pin, took);
     r.measured = format!(
@@ -1631,7 +1645,7 @@ fn m6_the_jumps_compare_against_the_daemon() {
         frag_extent,
         report::time(copied),
         match &pairs {
-            Ok(p) => format!("{} pairs", p.len()),
+            Ok(p) => format!("{} pairs in {sent} frames", p.len()),
             Err(code) => format!("refused `{code}`, the pinned member the landing"),
         }
     );

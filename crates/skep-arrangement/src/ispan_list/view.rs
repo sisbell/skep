@@ -6,6 +6,7 @@
 //! the ispan and answers what a reader asks of one.
 
 use std::borrow::Cow;
+use std::cmp::Ordering;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 
@@ -58,6 +59,13 @@ use crate::ispan_union::Chained;
 /// for as long as that borrow.
 #[derive(Clone, Copy)]
 pub struct IspanView<'a>(Seen<'a>);
+
+#[cfg(test)]
+thread_local! {
+    /// The owned ispans this thread's views have built for
+    /// [`IspanView::as_ispan`], counted for the suites.
+    static BUILT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
 
 /// What a view holds: a place beside the table that names its origin, or
 /// a whole ispan.
@@ -212,13 +220,49 @@ impl<'a> IspanView<'a> {
         }
     }
 
+    /// Returns whether the ispan's I-extent overlaps the tumbler interval
+    /// `[start, reach)`: whether the ispan starts below `reach` and `start`
+    /// lies below the ispan's reach.
+    ///
+    /// The two bounds of the ispan are compared as its origin's components
+    /// and an ordinal, in the tumbler order and across lengths, so nothing
+    /// is built for the answer whichever form the ispan is held in. It is
+    /// the test a walk makes of a block before it asks the block's own
+    /// arithmetic: a span that holds an address of the ispan overlaps its
+    /// I-extent, so a block this refuses holds none of the span's addresses.
+    /// The converse does not hold — a span lying strictly beneath one
+    /// address of the ispan overlaps the extent and holds no address of it —
+    /// so a block this admits is still asked.
+    pub(crate) fn meets(&self, start: &Tumbler, reach: &Tumbler) -> bool {
+        let origin = self.origin();
+        let (first, past) = (self.ord(), self.reach_ord());
+        origin.iter().chain([&*first]).cmp(reach.iter()) == Ordering::Less
+            && start.iter().cmp(origin.iter().chain([&past])) == Ordering::Less
+    }
+
     /// Returns the ispan as an [`Ispan`], lent where the view is of a whole
     /// ispan and built where it is of a place.
+    ///
+    /// A walk that asks each block's arithmetic asks [`meets`](IspanView::meets)
+    /// first, and this only of a block a span reaches: an ispan held as a
+    /// place has no [`Ispan`] to lend, so one is built for it here.
     pub(crate) fn as_ispan(&self) -> Cow<'a, Ispan> {
         match self.0 {
-            Seen::Place(..) => Cow::Owned(self.to_ispan()),
+            Seen::Place(..) => {
+                #[cfg(test)]
+                BUILT.with(|built| built.set(built.get() + 1));
+                Cow::Owned(self.to_ispan())
+            }
             Seen::Whole(ispan) => Cow::Borrowed(ispan),
         }
+    }
+
+    /// Returns how many owned ispans this thread's views have built to
+    /// answer [`as_ispan`](IspanView::as_ispan): the count a suite takes of
+    /// a walk that asks each block's arithmetic.
+    #[cfg(test)]
+    pub(crate) fn owned_built() -> u64 {
+        BUILT.with(std::cell::Cell::get)
     }
 
     /// Returns whether `other` lies in this ispan's content chain: whether

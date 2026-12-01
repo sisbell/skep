@@ -270,11 +270,12 @@ pub fn image(doc: &str, from: u64, width: u64) -> Value {
 /// `cur`, whole as the board handed it back (wire.md §Link discovery reads,
 /// `image`): the board reads the page from the arrangement the go-on names,
 /// and refuses it where a draft has changed since. `own` and every other
-/// member ride as they stood.
+/// member ride as they stood. A [`project`] frame continues the same way,
+/// its region one content span and its go-on the image's.
 ///
-/// `None` where `page` is no `image` frame of one content span in this
-/// crate's spelling, or `next` names no ordinal inside that span past its
-/// start: no continuation of this frame begins there.
+/// `None` where `page` is no frame of one content span in this crate's
+/// spelling, or `next` names no ordinal inside that span past its start: no
+/// continuation of this frame begins there.
 pub fn image_continued(page: &Value, next: &Value) -> Option<Value> {
     let natural = |text: &str| text.parse::<u64>().ok().filter(|n| n.to_string() == text);
     let [span] = page["region"].as_array()?.as_slice() else { return None };
@@ -405,12 +406,16 @@ pub fn find_links_v_history(d: &str, region: &[(u64, u64)], cur: Option<&str>, n
     json!({"op": "find_links_v_history", "d": d, "region": region_of(region), "cur": cur, "n": n})
 }
 
-/// Builds `{"op":"project","a":…,"slot":…,"d":…}`.
+/// Builds `{"op":"project","a":…,"slot":…,"d":…,"region":[…]}` over content
+/// ordinals `from ..` of `d`, `width` of them.
 ///
 /// wire.md §Link discovery reads: the I→V projection of link `a`'s slot
-/// (1 from, 2 to, 3 type) into document `d` → `span_set`.
-pub fn project(a: &str, slot: u8, d: &str) -> Value {
-    json!({"op": "project", "a": a, "slot": slot, "d": d})
+/// (1 from, 2 to, 3 type) into that stretch of document `d` → `span_set`,
+/// or, where the stretch holds more ispans than one page of the read,
+/// `project_page`: the page's set and where the rest begins, continued as
+/// an image's page is ([`image_continued`]).
+pub fn project(a: &str, slot: u8, d: &str, from: u64, width: u64) -> Value {
+    json!({"op": "project", "a": a, "slot": slot, "d": d, "region": [v_span(from, width)]})
 }
 
 /// Builds `{"op":"edition_claims","target":…}` (wire.md §Link discovery
@@ -558,9 +563,25 @@ pub fn region_own(doc: &str, from: u64, width: u64) -> Value {
 /// It reads the shared-content correspondence between two region sets
 /// (wire.md §Content & provenance reads), each a list of [`region`]s — the
 /// jump's one read (`search.md` §3.4), its `rho1` the band the page
-/// composes and never the hit's span.
+/// composes and never the hit's span. Operands past the board's operand
+/// budget answer in pages (`compare_page`), which a reader follows with
+/// [`compare_continued`]; `answers::paged_compare` reads the whole report.
 pub fn compare(rho1: &[Value], rho2: &[Value]) -> Value {
     json!({"op": "compare", "rho1": rho1, "rho2": rho2})
+}
+
+/// Builds the continuation of the paged `compare` frame `first`.
+///
+/// It is `first` — both operands as first sent, cut nowhere — with `next`
+/// beside it as `cur`, whole as the board handed it back (wire.md §Content
+/// & provenance reads, `compare`): one go-on an operand, naming where each
+/// operand's next page begins and the state the pages are of. The board
+/// refuses it where an arrangement either operand reads has changed since
+/// the first page.
+pub fn compare_continued(first: &Value, next: &Value) -> Value {
+    let mut frame = first.clone();
+    frame["cur"] = next.clone();
+    frame
 }
 
 /// Builds a declared deposit of one atom into `doc` at `ordinal`.

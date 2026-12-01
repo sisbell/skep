@@ -23,7 +23,8 @@ use skep_links::{
     EndArg, Endset, Invalid, Link, LinkEntry, NamedAddress, OriginalEntry, PublishTarget, ReadPrice, View,
 };
 use skep_retrieval::{
-    CompareRegion, CorrPair, Deletions, DeliveryItem, Flagged, Operand, RegionSpec, SpanFault, Spec,
+    CompareGoOn, CompareRegion, CorrPair, Deletions, DeliveryItem, Flagged, Operand, OperandGoOn, RegionSpec,
+    SpanFault, Spec,
 };
 use skep_util::json::{hex_string, obj};
 
@@ -547,10 +548,15 @@ pub(super) fn req_pairs(op: &Op) -> (&'static str, Vec<(&'static str, Value)>) {
         Op::ShowDeletions { d_a, d_b } => {
             (op_name(OpKind::ShowDeletions), vec![("d_a", j_addr(d_a)), ("d_b", j_addr(d_b))])
         }
-        Op::Compare { rho1, rho2 } => (
-            op_name(OpKind::Compare),
-            vec![("rho1", j_compare_regions(rho1)), ("rho2", j_compare_regions(rho2))],
-        ),
+        // `cur` is written only where the frame carries one, as `image`'s
+        // is: a first page keeps the canonical form it had without it.
+        Op::Compare { rho1, rho2, cur } => {
+            let mut pairs = vec![("rho1", j_compare_regions(rho1)), ("rho2", j_compare_regions(rho2))];
+            if let Some(cur) = cur {
+                pairs.push(("cur", j_compare_go_on(cur)));
+            }
+            (op_name(OpKind::Compare), pairs)
+        }
         Op::FindDocsContaining { regions } => {
             (op_name(OpKind::FindDocsContaining), vec![("regions", j_regions(regions))])
         }
@@ -613,12 +619,21 @@ pub(super) fn req_pairs(op: &Op) -> (&'static str, Vec<(&'static str, Value)>) {
         Op::RetrieveEndsets { d, region } => {
             (op_name(OpKind::RetrieveEndsets), vec![("d", j_addr(d)), ("region", j_spans(region))])
         }
-        Op::Project { a, slot, d } => (
-            op_name(OpKind::Project),
-            vec![("a", j_addr(a)), ("slot", j_usize(*slot)), ("d", j_addr(d))],
-        ),
-        Op::DiscoverableFrom { a, d } => {
-            (op_name(OpKind::DiscoverableFrom), vec![("a", j_addr(a)), ("d", j_addr(d))])
+        // The pointwise pair's `region` rides always, as `image`'s does,
+        // and `cur` only where the frame carries one.
+        Op::Project { a, slot, d, region, cur } => {
+            let mut pairs = vec![("a", j_addr(a)), ("slot", j_usize(*slot)), ("d", j_addr(d)), ("region", j_spans(region))];
+            if let Some(cur) = cur {
+                pairs.push(("cur", j_go_on(cur)));
+            }
+            (op_name(OpKind::Project), pairs)
+        }
+        Op::DiscoverableFrom { a, d, region, cur } => {
+            let mut pairs = vec![("a", j_addr(a)), ("d", j_addr(d)), ("region", j_spans(region))];
+            if let Some(cur) = cur {
+                pairs.push(("cur", j_go_on(cur)));
+            }
+            (op_name(OpKind::DiscoverableFrom), pairs)
         }
         Op::DeleteOrphans { d, p, width } => (
             op_name(OpKind::DeleteOrphans),
@@ -780,8 +795,21 @@ pub(super) fn j_response(r: &Response) -> Value {
             "image_page",
             vec![("ispans", j_ispans(ispans)), ("next", j_go_on(next)), ("as_of", j_seq(*as_of))],
         ),
+        // A page of a projection: the page's footprint under the member the
+        // whole projection carries, `set`, told from it by `resp` alone, and
+        // the go-on beside it.
+        Response::ProjectPage { set, next, as_of } => (
+            "project_page",
+            vec![("set", j_spanset(set)), ("next", j_go_on(next)), ("as_of", j_seq(*as_of))],
+        ),
         Response::Bool { val, as_of } => {
             ("bool", vec![("val", Value::Bool(*val)), ("as_of", j_seq(*as_of))])
+        }
+        // A page of a discoverability read that found no touch: its go-on
+        // alone, under its own `resp`, never a `bool` with a member beside
+        // it — nothing is found yet, and `false` is a later page's to say.
+        Response::DiscoverablePage { next, as_of } => {
+            ("discoverable_from_page", vec![("next", j_go_on(next)), ("as_of", j_seq(*as_of))])
         }
         // The link list (wire.md §Links (raw reads)): one entry an address
         // asked, in the request's order, each the link a read of it alone
@@ -802,6 +830,13 @@ pub(super) fn j_response(r: &Response) -> Value {
         Response::Compare { rep, as_of } => {
             ("compare", vec![("pairs", j_corrs(&rep.0)), ("as_of", j_seq(*as_of))])
         }
+        // A page of a compare: the call's pairs under the member the whole
+        // report carries, `pairs`, told from it by `resp` alone, and the
+        // go-on beside it — one go-on an operand.
+        Response::ComparePage { rep, next, as_of } => (
+            "compare_page",
+            vec![("pairs", j_corrs(&rep.0)), ("next", j_compare_go_on(next)), ("as_of", j_seq(*as_of))],
+        ),
         Response::Orphans { report, as_of } => {
             ("orphans", vec![("orphaned", j_addrs(&report.orphaned)), ("as_of", j_seq(*as_of))])
         }
@@ -1499,6 +1534,21 @@ fn j_go_on(g: &GoOn) -> Value {
         ("surface", j_addr(&g.surface)),
         ("arranged_at", g.arranged_at.map(j_seq).unwrap_or(Value::Null)),
     ])
+}
+
+/// Renders a paged compare's go-on, M6's [`CompareGoOn`]: `{rho1, rho2}`,
+/// each operand's go-on in the one shape ([`j_go_on`]'s) — `at` the place
+/// in the operand its next page begins at, `surface` the arrangement read
+/// there, `arranged_at` the operand's position.
+fn j_compare_go_on(g: &CompareGoOn) -> Value {
+    let operand = |o: &OperandGoOn| {
+        obj(vec![
+            ("at", j_nat(&o.at)),
+            ("surface", j_addr(&o.surface)),
+            ("arranged_at", o.arranged_at.map(j_seq).unwrap_or(Value::Null)),
+        ])
+    };
+    obj(vec![("rho1", operand(&g.rho1)), ("rho2", operand(&g.rho2))])
 }
 
 fn j_cursor(c: &Option<Address>) -> Value {

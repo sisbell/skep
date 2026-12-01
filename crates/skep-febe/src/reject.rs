@@ -709,7 +709,7 @@ pub enum RejectCode {
     // ── M8 link discovery read (the last two are M8's own budget refusals —
     //    one for the arrangement ispans a request materializes or joins
     //    against, one for the spans a RETRIEVEENDSETS answer carries; the
-    //    one before them is the paged image's, a continuation of a moved
+    //    one before them is a paged read's, a continuation of a moved
     //    draft) ──
     /// No visible link occupies the address, or the slot is past its arity.
     NotALink,
@@ -717,7 +717,12 @@ pub enum RejectCode {
     ///
     /// Also a paged read's continuation that names an arrangement other
     /// than its document's own or the member it floated to, or whose region
-    /// does not begin where its go-on says the rest does.
+    /// does not begin where its go-on says the rest does — the image's, the
+    /// projection's and the discoverability read's — and a paged COMPARE's
+    /// whose go-on names no place its operands hold, or an arrangement that
+    /// is not the one read there. On the discoverability read the shape is
+    /// asked in either subspace: its region may name link V-spans after its
+    /// content ones.
     BadRegion,
     /// A paged read's continuation names a state its arrangement has left.
     ///
@@ -725,16 +730,24 @@ pub enum RejectCode {
     /// from and that arrangement's `arranged_at`; where the arrangement
     /// takes in-place edits — a draft's, a private document's — and its
     /// `arranged_at` has moved, the continuation is refused, nothing
-    /// answered, so no page set holds two states. Carries `site.addr`, the
-    /// document read. Permanent by the catch-all: a position only rises, so
+    /// answered, so no page set holds two states: the image's, the
+    /// projection's and the discoverability read's. A paged COMPARE's is
+    /// refused where any arrangement either operand reads has changed since
+    /// its first page. Carries `site.addr`, the
+    /// document read, or of a COMPARE the one that moved. Permanent by the catch-all: a position only rises, so
     /// the same continuation is never answered, and the act that is
     /// answered is another request, the read begun again from its first
     /// page.
     PageMoved,
-    /// A read would materialize or join more arrangement ispans than its budget.
+    /// A read would materialize or hold more arrangement ispans than its budget.
     ///
-    /// Never an `image`'s, which answers the ispans its region resolves in
-    /// pages and reaches each span by a descent of the ispan-list.
+    /// The region family's, past M8's ispan budget over the ispans its region
+    /// resolves, and the delete preview's, past M5's placing budget over the
+    /// ispans it holds in one request. Never an `image`'s, a `project`'s or a
+    /// `discoverable_from`'s for the ispans its region resolves: each answers
+    /// them in pages and reaches each span by a descent of the ispan-list.
+    /// The pointwise pair raises it only for a link whose own coverage is
+    /// past the read's join budget against one ispan.
     ImageTooLarge,
     /// A RETRIEVEENDSETS answer would carry more spans than its budget.
     EndsetsTooLarge,

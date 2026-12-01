@@ -203,23 +203,30 @@
 //!
 //! ## Budgets
 //!
-//! Two, both REFUSALS rather than truncations — a short answer silently drops
-//! links, and no caller can tell one from a true answer.
-//! [`MAX_IMAGE_ISPANS`] is one constant held at the four reads of a document's
-//! ispans, each over the ispan count its own work multiplies; the constant states
-//! the four counts and how their refusals relate. The one read it cuts
-//! short is [`image_page_on`], whose answer names no link and says, on
-//! itself, that it is a page and where the rest begins. Its SQUARE holds the one
-//! join an ispan count alone does not price — the touch test of a link's whole
-//! coverage behind
-//! [`addressably_discoverable_from_on`]. [`MAX_ANSWER_SPANS`] bounds what an
-//! answer built of spans carries: a RETRIEVEENDSETS pair set, and the V-spans
-//! [`project_on`] makes M5 build, whose count is that read's join product —
-//! the quantities here the store supplies rather than the request.
+//! Two, both REFUSALS rather than truncations where a read's answer names a
+//! link — a short answer silently drops links, and no caller can tell one
+//! from a true answer. [`MAX_IMAGE_ISPANS`] is one constant held at the
+//! reads of a document's ispans, each over the ispan count its own work
+//! multiplies; the constant states the counts and what each does past it.
+//! The region family is refused. Three reads it cuts short, each answering
+//! under a page of its own that says, on itself, that it is a page and
+//! where the rest begins ([`GoOn`]), and none of them names a link:
+//! [`image_page_on`], [`project_on`] and
+//! [`addressably_discoverable_from_on`]. Its SQUARE holds the one join an
+//! ispan count alone does not price — the touch test of a link's whole
+//! coverage behind [`addressably_discoverable_from_on`], whose page is the
+//! ispans that keep the product inside it. [`MAX_ANSWER_SPANS`] bounds what
+//! an answer built of spans carries: a RETRIEVEENDSETS pair set, and the
+//! V-spans [`project_on`] makes M5 build a page, whose count is that page's
+//! join product — the quantities here the store supplies rather than the
+//! request.
 //!
 //! [`delete_orphans_on`] refuses under a word of its own,
 //! [`OrphanError::ImageTooLarge`]: its other verdicts are drawn from M5's
-//! `DeleteError`, and DELETE, which stabs nothing, has no word for a budget.
+//! `DeleteError`, and DELETE, which holds no ispan live, has no word for a
+//! budget. Its number is not M8's: the preview holds `d`'s ispans in one
+//! request and has no page, so it is held to M5's `MAX_PLACED_ISPANS`, the
+//! store's number for the ispans one request commands.
 //!
 //! What no number here reaches: `|links|`, `#ispans(d)` and any one link's
 //! endset size are the WORLD's, so they stay with request rate and
@@ -261,13 +268,15 @@
 //! heading (`skep_discovery#cost`), an anchor no build checks, so the heading
 //! is part of the interface as well. `tests/it/tidy.rs` holds the heading, and holds
 //! this list to naming every read the crate publishes. Of what a line says a
-//! read walks, a test holds only what the heap shows: that the touch test
-//! builds nothing per pair, that `image_on`'s ispan budget,
-//! both pointwise budgets and the preview's refusal of a `d` whose own ispans
-//! are past the budget each refuse before the work they exist to refuse, and
-//! that a region read, a descriptor, a window and the lineage pair pay
-//! nothing for the links of an unreadable home, the window nothing past the
-//! homes it passes. The rest, no test can check.
+//! read walks, a test holds only what the heap shows and what the preview
+//! counts of itself: that the touch test builds nothing per pair, that
+//! `image_on`'s ispan budget and the preview's refusal of a `d` whose own
+//! ispans are past its budget each refuse before the work they exist to
+//! refuse, that a page of either pointwise read reads no ispan past the one
+//! that ends it, that the preview hands M7's index the removed stretch's
+//! ispans and no kept one, and that a region read, a descriptor, a window
+//! and the lineage pair pay nothing for the links of an unreadable home, the
+//! window nothing past the homes it passes. The rest, no test can check.
 //!
 //! * [`image_on`] — no link-store read; per region span, one M5
 //!   `iter_resolve` pulled lazily — a descent of the reading surface's
@@ -341,18 +350,22 @@
 //!   class scans, grouped by home. The window walks the homes from its
 //!   cursor's own home to the one that fills its `n`. None when the
 //!   descriptor is unsatisfiable.
-//! * [`delete_orphans_on`] — one `homes_touching` over the deleted and the
-//!   retained ispans at the three v1 slots, six pairs in one walk, then, per
-//!   home the deleted side names, one test of the reader's predicate and,
-//!   admitted, two `stab_in_slots`, one a side over the spans and the parts
-//!   that named it at each slot, and one binary search per deleted-side link
-//!   against the retained side's; a home the retained side alone names is
-//!   passed, and none at all for a request past the ispan budget. Ahead of
-//!   every one, each request past the width check reads M5's `n_C` for its
-//!   bounds check — a sum over `d`'s content ispans, reading each — and a
-//!   request past the ispan budget has paid, beside it, two reads of M5's
-//!   `#ispans` when `d` alone is past it and the resolution of `d`'s content
-//!   otherwise.
+//! * [`delete_orphans_on`], and [`delete_orphans_counted_on`], the same
+//!   read with its work counted beside the report — the resolution of `d`'s
+//!   content, the deleted range's ispans and the retained ones, each built,
+//!   and `d`'s link ispans built beside them; one sort of the retained ispans
+//!   and one pass that merges them into a union; one `homes_touching` over
+//!   the DELETED ispans at the three v1 slots, and no probe for a retained
+//!   one; then, per home the deleted side names, one test of the reader's
+//!   predicate and, admitted, one `stab_in_slots` over the spans and the
+//!   parts that named it at each slot, and for each link it finds one
+//!   `readlink` and one binary search of the union a span of its v1 slots,
+//!   stopping at the first the union meets; none at all for a request past
+//!   the placing budget. Ahead of every one, each request past the width
+//!   check reads M5's `n_C` for its bounds check — a sum over `d`'s content
+//!   ispans, reading each — and a request past the budget has paid, beside
+//!   it, two reads of M5's `#ispans` when `d` alone is past it and the
+//!   resolution of `d`'s content otherwise.
 //! * the lineage pair ([`in_claims_on`], [`out_claims_on`]) — one
 //!   `homes_touching` at the key's own span on the claim's slot, then, per
 //!   candidate home, one test of the reader's predicate and, for each home it
@@ -365,17 +378,23 @@
 //!   there, one M3 registration lookup of it as a version member, then, per
 //!   claim whose `old` and `new` are defined, one `is_active` and one
 //!   comparison of the probed endpoint with the key.
-//! * the pointwise pair — no store walk: one `followlink` ([`project_on`]),
-//!   or one `readlink` and one `is_active`
-//!   ([`addressably_discoverable_from_on`]), plus M5's `#ispans` for the
-//!   reading surface — one read for its content ispans ([`project_on`]), two
-//!   for its content and link ispans ([`addressably_discoverable_from_on`]),
-//!   neither reading an ispan — and then, for a read the budget admits, those
-//!   ispans and ONE JOIN of the link's coverage against them: for the touch
-//!   test, at most two tumbler comparisons a test over each span's bounds,
-//!   derived once; for the projection, M5's `project`. The touch test's
-//!   product is held at the square of [`MAX_IMAGE_ISPANS`] and the projection's
-//!   at [`MAX_ANSWER_SPANS`], for the reasons those constants state.
+//! * the pointwise pair — no store walk, a page at a time: one `followlink`
+//!   ([`project_on`]), or one `readlink` and one `is_active`
+//!   ([`addressably_discoverable_from_on`]); a continuation's check, as
+//!   [`image_page_on`]'s; and then the page's ispans and ONE JOIN of the
+//!   link's coverage against them — for the projection, M5's
+//!   `project_stretch` over the region's content blocks, each reached by a
+//!   descent of the ispan-list a span and asked by its two bounds a
+//!   coverage span, an ispan built only for a block a span overlaps; for the
+//!   touch test, one lazy `iter_resolve` a region span, the pull stopped at
+//!   the ispan past the page, a reach derived an ispan, and at most two
+//!   tumbler comparisons a test, stopping at the first touch. A page is at
+//!   most [`MAX_IMAGE_ISPANS`] ispans, and as many as hold the touch test's
+//!   product at that constant's square and the projection's at
+//!   [`MAX_ANSWER_SPANS`], for the reasons those constants state; a short
+//!   page adds one lookup of M5's `arranged_at`. A whole read is its
+//!   region's ispans over the page's count in calls, the touch test's
+//!   ending at its first touch.
 //!
 //! A window pays for the links it returns and the homes it passes: the
 //! cursor names the home to resume in and the position within it, the homes
@@ -444,18 +463,21 @@ mod budget;
 // answers once per home, and the cursor's home a window resumes in.
 mod home;
 // The plain values the reads take and return — the window pair, the paged
-// image's go-on and page, the count by home, the lineage claim, the orphan
-// report — and the two typed rejections.
+// reads' go-on and their pages, the count by home, the lineage claim, the
+// orphan report and the preview's counted work — and the two typed
+// rejections.
 mod types;
 // M7's link sets as the reads build and walk them: the v1 slot list, the
-// extents' lift, a home's probes and the disjunction over its slots, the
-// window over homes with the key-cut within one, and the rule every read
-// walks a set by.
+// extents' lift, the union of many ispans' extents one link is tested
+// against, a home's probes and the disjunction over its slots, the window
+// over homes with the key-cut within one, and the rule every read walks a
+// set by.
 mod sets;
 // A region's shape — its constructor and its gate — and `image_on`, its V→I
 // resolution: the region resolver every region-family read chains into M7's
 // matcher; and `image_page_on`, the same resolution answered in pages, with
-// the one check a paged read's continuation passes.
+// the gates, the walk and the one continuation check every paged read
+// shares.
 mod image;
 // The region family: `findlinks_v`, `count_v`, `window_v`, the count by
 // home and RETRIEVEENDSETS, read out of one selection index home by home —
@@ -483,10 +505,10 @@ pub use region::{
     count_v_by_home_on, count_v_on, find_links_v_history_on, findlinks_v_on,
     retrieve_endsets_on, window_v_on,
 };
-pub use survival::delete_orphans_on;
+pub use survival::{delete_orphans_counted_on, delete_orphans_on};
 pub use types::{
-    Cursor, GoOn, HomeCounts, ImagePage, LinkRow, LinkRows, OrphanError, OrphanReport, QueryError,
-    SupClaim, Window,
+    Cursor, DiscoverablePage, GoOn, HomeCounts, ImagePage, LinkRow, LinkRows, OrphanError,
+    OrphanReport, PreviewWork, ProjectPage, QueryError, SupClaim, Window,
 };
 // The 1-based standard slot numerals every query here indexes by, and the two
 // M7 types M8's own surface is written in: a descriptor slot's `Endset` (with

@@ -54,6 +54,11 @@ skep-content = { path = "../skep-content" }
 # M3 again with `test-hooks` on: the suite seeds M3 state by folding records
 # built with `M3Rec`'s test constructors, its variants being sealed.
 skep-namespace = { path = "../skep-namespace", features = ["test-hooks"] }
+# M5 again with `test-hooks` on: the paged discoverability suite seats links
+# through `seat_link`, the test-only twin M5 compiles under that feature
+# alone, to stand a document at more link ispans than a page holds — a
+# home's own links seat one after another and join into one ispan.
+skep-arrangement = { path = "../skep-arrangement", features = ["test-hooks"] }
 
 [lints.clippy]
 # A test that asserts a result succeeded unwraps it — `expect`, or `err()`

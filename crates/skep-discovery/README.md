@@ -27,9 +27,19 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   begins; a continuation is answered from the arrangement its first
   page read, and refused where a draft has changed since, so a page
   set is never two states.
+- **A projection and a reach in pages** — `project_on` answers where
+  a link's end sits in a stretch of a document, and
+  `addressably_discoverable_from_on` whether a live link reaches one,
+  over content and then link positions. Neither is refused for the
+  document's ispans: each answers the page its own join's budget
+  holds and where the rest begins, under the image's go-on, and the
+  reach stops at its first touch.
 - **Orphan preview and lineage** — what a proposed delete would
-  strand from a document; the supersession claims naming a link
-  (one hop — the walks are the link store's).
+  strand from a document, found by probing the link store with the
+  removed stretch alone and testing each link it touches against one
+  union of what the delete keeps, for a document of up to 65,536
+  ispans; the supersession claims naming a link (one hop — the walks
+  are the link store's).
 - **Answers for a reader** — every link read takes the caller's
   reader predicate and returns no link homed where that reader may
   not read. What a surviving link contributes — its endsets, a

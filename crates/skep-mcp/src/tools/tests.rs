@@ -1050,6 +1050,75 @@ fn the_catalog_spells_an_edit_with_no_landing_and_an_image_with_its_page() {
     }
 }
 
+/// The other three reads that answer in pages are spelled as `image` is.
+///
+/// `project` and `discoverable_from` take the stretch they are asked over,
+/// `region`, REQUIRED and spelled as `image`'s is, and the continuation,
+/// `cur`, the go-on's three members; `compare` takes `cur` as one go-on a
+/// region set, under `rho1` and `rho2`, and no stretch of its own. Each
+/// card names its page's response, the go-on, the refusal of a moved
+/// draft's and the two ways past it — the first page again, or every page
+/// at one position — and each keeps the position every read takes.
+/// `discoverable_from`'s says a page carries no `val` and where `false`
+/// comes from; `compare`'s says how the pages make the report and that the
+/// pair budget stays a refusal. The READING AT A POSITION topic names all
+/// four as the reads whose pages share one rebuild.
+#[test]
+fn the_catalog_spells_the_other_paged_reads_with_their_pages() {
+    let catalog = Catalog::load(EMBEDDED).expect("embedded tools.json must validate");
+    let entry = |name: &str| catalog.tools.iter().find(|t| t["name"] == name).unwrap_or_else(|| panic!("the {name} card"));
+    let members = |schema: &Value| -> BTreeSet<String> { schema["properties"].as_object().expect("a schema's properties").keys().cloned().collect() };
+    let go_on = BTreeSet::from(["at", "surface", "arranged_at"].map(String::from));
+    let image = &entry("image")["inputSchema"];
+    for (name, own, required) in [("project", vec!["a", "slot", "d"], json!(["a", "slot", "d", "region"])), ("discoverable_from", vec!["a", "d"], json!(["a", "d", "region"]))] {
+        let schema = &entry(name)["inputSchema"];
+        let expected: BTreeSet<String> = own.into_iter().chain(["region", "cur", "as_of"]).map(String::from).collect();
+        assert_eq!(members(schema), expected, "{name}: the stretch, the continuation and the position a read takes");
+        assert_eq!(schema["required"], required, "{name}: the stretch is required");
+        assert_eq!(schema["additionalProperties"], false, "{name}: closed");
+        let region = &schema["properties"]["region"];
+        assert_eq!((&region["type"], &region["items"]["required"], &region["items"]["properties"]["start"]), (&json!("array"), &json!(["start", "width"]), &image["properties"]["region"]["items"]["properties"]["start"]), "{name}: a span is spelled as image's");
+        let cur = &schema["properties"]["cur"];
+        assert_eq!(members(cur), go_on, "{name}: the go-on, whole");
+        assert_eq!((&cur["required"], &cur["additionalProperties"]), (&json!(["at", "surface"]), &json!(false)), "{name}");
+        assert_eq!(schema["properties"]["as_of"], image["properties"]["as_of"], "{name}: the position every read takes");
+    }
+    let compare = &entry("compare")["inputSchema"];
+    assert_eq!(members(compare), BTreeSet::from(["rho1", "rho2", "cur", "as_of"].map(String::from)));
+    assert_eq!(compare["required"], json!(["rho1", "rho2"]), "both region sets ride every page");
+    let cur = &compare["properties"]["cur"];
+    assert_eq!(members(cur), BTreeSet::from(["rho1", "rho2"].map(String::from)), "one go-on a region set");
+    assert_eq!((&cur["required"], &cur["additionalProperties"]), (&json!(["rho1", "rho2"]), &json!(false)));
+    for operand in ["rho1", "rho2"] {
+        let one = &cur["properties"][operand];
+        assert_eq!(members(one), go_on, "{operand}: the go-on's three members");
+        assert_eq!((&one["required"], &one["additionalProperties"]), (&json!(["at", "surface"]), &json!(false)), "{operand}");
+    }
+    assert_eq!(compare["properties"]["as_of"], image["properties"]["as_of"], "the position every read takes");
+    let past = ["page_moved", "begin again from the first", "send every page as_of", "(READING AT A POSITION)", "cur: next sent back whole"];
+    for (name, tokens) in [
+        ("project", vec!["project_page", "span_set", "region is required", "next: {at, surface, arranged_at}", "region cut to start at next.at", "the pages' sets together", "bad_region"]),
+        ("discoverable_from", vec!["discoverable_from_page", "bool", "region is required", "link V-spans (subspace 2)", "next: {at, surface, arranged_at} and no val", "false only from the last page", "region cut to start at next.at", "bad_region"]),
+        ("compare", vec!["compare_page", "4096 ispans", "next: {rho1, rho2}, each {at, surface, arranged_at}", "both region sets unchanged", "by d1, u1, d2, u2, then width", "every page's pairs together, sorted by that order", "too_many_pairs, 65536 a call, stays a refusal"]),
+    ] {
+        let said = card(&catalog, name);
+        for token in tokens.into_iter().chain(past) {
+            assert!(said.contains(token), "{name}'s card says `{token}`: {said}");
+        }
+    }
+    let said = topic(&catalog, "READING AT A POSITION");
+    for promised in [
+        "an image, a project, a discoverable_from or a compare over more ispans than one answer covers is read in pages",
+        "a paged read aside (image, project, discoverable_from, compare), whose pages share one rebuild",
+    ] {
+        assert!(said.contains(promised), "the topic says `{promised}`: {said}");
+    }
+    let texts = catalog.tools.iter().filter_map(|t| t["description"].as_str()).chain(catalog.help.iter().map(|(_, text)| text.as_str()));
+    for text in texts {
+        assert!(!text.contains("a paged image aside") && !text.contains("A LONG IMAGE UNDER A WRITER"), "image is one of four paged reads: {text}");
+    }
+}
+
 /// Every card and the instructions are short.
 ///
 /// A client cuts a tool's description, and the server instructions, past a

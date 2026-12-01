@@ -15,8 +15,11 @@
 //! Nothing but module declarations belongs here.
 
 mod common;
+mod heap;
 
 mod compare;
+mod compare_cost;
+mod compare_pages;
 mod compare_refusals;
 mod deletions;
 mod extent;

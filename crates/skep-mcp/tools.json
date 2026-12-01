@@ -1629,7 +1629,7 @@
     },
     {
       "name": "compare",
-      "description": "The shared-content correspondence between two region sets. Response: compare — pairs, each naming a shared ispan of width positions at u1 in d1 and u2 in d2.",
+      "description": "The shared-content correspondence between two region sets. Response: compare — pairs, each naming a shared ispan of width positions at u1 in d1 and u2 in d2, in one order: by d1, u1, d2, u2, then width. Operands in more than 4096 ispans answer compare_page — one page of each joined, its pairs under pairs, told from the whole report by the response's name alone — with next: {rho1, rho2}, each {at, surface, arranged_at}. Go on with the same call, both region sets unchanged, and cur: next sent back whole; the last page answers compare. The report is every page's pairs together, sorted by that order. A page set is one state: any document an operand reads changed since the first page refuses the continuation page_moved, nothing answered: begin again from the first call, or where that recurs send every page as_of, the first page's (READING AT A POSITION). too_many_pairs, 65536 a call, stays a refusal: ask narrower regions.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1716,6 +1716,58 @@
               "required": ["doc", "spans"],
               "additionalProperties": false
             }
+          },
+          "cur": {
+            "type": "object",
+            "description": "The continuation of a paged compare: the next of the compare_page before, sent back whole, beside rho1 and rho2 as first sent. Absent on a first page.",
+            "properties": {
+            "rho1": {
+              "type": "object",
+              "description": "rho1's go-on: where its next page begins.",
+              "properties": {
+                "at": {
+                  "type": ["string", "integer"],
+                  "description": "The place in the region set its next page begins at — the positions its spans name, end to end and counted from 1 — an unbounded natural: decimal string canonically."
+                },
+                "surface": {
+                  "type": "string",
+                  "pattern": "^[0-9]+(\\.[0-9]+)*$",
+                  "description": "The address read at that place."
+                },
+                "arranged_at": {
+                  "type": ["integer", "null"],
+                  "minimum": 0,
+                  "description": "The latest arranged_at among the addresses the region set reads, as the first page read them, null where the board keeps none."
+                }
+              },
+              "required": ["at", "surface"],
+              "additionalProperties": false
+            },
+            "rho2": {
+              "type": "object",
+              "description": "rho2's go-on: where its next page begins.",
+              "properties": {
+                "at": {
+                  "type": ["string", "integer"],
+                  "description": "The place in the region set its next page begins at — the positions its spans name, end to end and counted from 1 — an unbounded natural: decimal string canonically."
+                },
+                "surface": {
+                  "type": "string",
+                  "pattern": "^[0-9]+(\\.[0-9]+)*$",
+                  "description": "The address read at that place."
+                },
+                "arranged_at": {
+                  "type": ["integer", "null"],
+                  "minimum": 0,
+                  "description": "The latest arranged_at among the addresses the region set reads, as the first page read them, null where the board keeps none."
+                }
+              },
+              "required": ["at", "surface"],
+              "additionalProperties": false
+            }
+            },
+            "required": ["rho1", "rho2"],
+            "additionalProperties": false
           },
           "as_of": {
             "type": "integer",
@@ -2586,7 +2638,7 @@
     },
     {
       "name": "project",
-      "description": "The I→V projection of link a's slot slot into document d: where that endset content sits in d now. Response: span_set.",
+      "description": "The I→V projection of link a's slot slot into document d: where that endset content sits in d now, over region. Response: span_set. region is required: content V-spans of d; one from 1.1 with a width past d's end asks the whole content. A region in more ispans than one page joins answers project_page — the page's part under set, as the whole projection carries it, the two told apart by the response's name alone — with next: {at, surface, arranged_at}. Go on with the same call: region cut to start at next.at, and cur: next sent back whole; the last page answers span_set, and the projection is the pages' sets together. A page set is one state: a draft changed since its page was read refuses the continuation page_moved, nothing answered: begin again from the first page, or where that recurs send every page as_of, the first page's (READING AT A POSITION). A cur naming another document's arrangement, or a region not starting at cur.at, is refused bad_region.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2605,19 +2657,63 @@
             "pattern": "^[0-9]+(\\.[0-9]+)*$",
             "description": "The document projected into."
           },
+          "region": {
+            "type": "array",
+            "description": "Depth-2 content V-spans in d: the stretch projected into. A span is clipped to what d arranges.",
+            "items": {
+              "type": "object",
+              "description": "Depth-2 content V-span: {\"start\": \"1.1\", \"width\": \"0.5\"} = subspace 1, ordinal 1, five positions.",
+              "properties": {
+                "start": {
+                  "type": "string",
+                  "pattern": "^[0-9]+(\\.[0-9]+)*$",
+                  "description": "Start tumbler."
+                },
+                "width": {
+                  "type": "string",
+                  "pattern": "^[0-9]+(\\.[0-9]+)*$",
+                  "description": "Width tumbler."
+                }
+              },
+              "required": ["start", "width"],
+              "additionalProperties": false
+            }
+          },
+          "cur": {
+            "type": "object",
+            "description": "The continuation of a paged projection: the next of the project_page before, sent back whole, with region starting at its at. Absent on a first page.",
+            "properties": {
+              "at": {
+                "type": ["string", "integer"],
+                "description": "The next page's first content ordinal, an unbounded natural: decimal string canonically. region's first span starts here."
+              },
+              "surface": {
+                "type": "string",
+                "pattern": "^[0-9]+(\\.[0-9]+)*$",
+                "description": "The address the page was answered from: d itself, or the version a published d's readers floated to when the first page was read."
+              },
+              "arranged_at": {
+                "type": ["integer", "null"],
+                "minimum": 0,
+                "description": "That address's arranged_at as the page read it, null where the board keeps none."
+              }
+            },
+            "required": ["at", "surface"],
+            "additionalProperties": false
+          },
           "as_of": {
             "type": "integer",
             "minimum": 0,
             "description": "A position to read at, in place of the head: an at or as_of an earlier answer carried. The board answers as it stood then, and every page of a page set read at one position is of that one state; it rebuilds the state for the read, so ask it where the head will not do (READING AT A POSITION). Absent, the head."
           }
         },
-        "required": ["a", "slot", "d"],
+        "required": ["a", "slot", "d", "region"],
         "additionalProperties": false
       }
     },
     {
       "name": "discoverable_from",
-      "description": "Is link a arrangement-reachable AND active from d? Response: bool.",
+      "description": "Is link a arrangement-reachable AND active from d, over region? Response: bool. region is required: content V-spans of d, then link V-spans (subspace 2); the whole question is one from 1.1 and one from 2.1, each with a width past d's end. true comes from the page that finds a touch, false only from the last page. A region in more ispans than one page tests, no touch found yet, answers discoverable_from_page — next: {at, surface, arranged_at} and no val. Go on with the same call: region cut to start at next.at — in the link span where next.at is that span's start, else in the content span holding it — and cur: next sent back whole. A page set is one state: a draft changed since its page was read refuses the continuation page_moved, nothing answered: begin again from the first page, or where that recurs send every page as_of, the first page's (READING AT A POSITION). A region not starting at cur.at is refused bad_region.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2631,13 +2727,57 @@
             "pattern": "^[0-9]+(\\.[0-9]+)*$",
             "description": "Document address."
           },
+          "region": {
+            "type": "array",
+            "description": "Depth-2 V-spans in d: content spans (subspace 1), then link spans (subspace 2). A span is clipped to what d arranges.",
+            "items": {
+              "type": "object",
+              "description": "Depth-2 V-span: {\"start\": \"1.1\", \"width\": \"0.5\"} = subspace 1 (content), ordinal 1, five positions; {\"start\": \"2.1\", \"width\": \"0.3\"} = the first three link positions.",
+              "properties": {
+                "start": {
+                  "type": "string",
+                  "pattern": "^[0-9]+(\\.[0-9]+)*$",
+                  "description": "Start tumbler."
+                },
+                "width": {
+                  "type": "string",
+                  "pattern": "^[0-9]+(\\.[0-9]+)*$",
+                  "description": "Width tumbler."
+                }
+              },
+              "required": ["start", "width"],
+              "additionalProperties": false
+            }
+          },
+          "cur": {
+            "type": "object",
+            "description": "The continuation of a paged read: the next of the discoverable_from_page before, sent back whole, with region starting at its at. Absent on a first page.",
+            "properties": {
+              "at": {
+                "type": ["string", "integer"],
+                "description": "The next page's first ordinal, of the content span or the link span the rest begins in, an unbounded natural: decimal string canonically. region's first span starts here."
+              },
+              "surface": {
+                "type": "string",
+                "pattern": "^[0-9]+(\\.[0-9]+)*$",
+                "description": "The address the page was answered from: d itself, or the version a published d's readers floated to when the first page was read."
+              },
+              "arranged_at": {
+                "type": ["integer", "null"],
+                "minimum": 0,
+                "description": "That address's arranged_at as the page read it, null where the board keeps none."
+              }
+            },
+            "required": ["at", "surface"],
+            "additionalProperties": false
+          },
           "as_of": {
             "type": "integer",
             "minimum": 0,
             "description": "A position to read at, in place of the head: an at or as_of an earlier answer carried. The board answers as it stood then, and every page of a page set read at one position is of that one state; it rebuilds the state for the read, so ask it where the head will not do (READING AT A POSITION). Absent, the head."
           }
         },
-        "required": ["a", "d"],
+        "required": ["a", "d", "region"],
         "additionalProperties": false
       }
     },
@@ -3715,7 +3855,7 @@
     },
     {
       "topic": "READING AT A POSITION",
-      "text": "READING AT A POSITION. Every answer names where it sits in the board's one log: at on a write's ack, as_of on a read. Those numbers are positions, and every read tool takes one as as_of: the read is then answered from the board as it stood at that position, its own as_of reporting it. Ask it where the head will not do. A LONG IMAGE UNDER A WRITER: an image in more ispans than one answer carries is read in pages, and at the head a draft changed since its page was read refuses the continuation page_moved. Refused that a few times over, send the first page again with as_of — the as_of your first page answered — and every continuation with the same as_of and cur: next. A past state does not move, so no page is refused page_moved, every page is of the one state, and the read ends in a call a page. WHAT A PAST STATE READS: the content is the position's; what you may read is decided as the board stands now — a grant made since opens a draft at every position, a revocation closes it at every one. A read the position would have refused is refused the same way: a document asked at a position before its creation answers doc_not_registered. WHAT IT COSTS THE BOARD: a read at a position rebuilds that state by folding the journal forward from the nearest checkpoint the board keeps, for that call alone, with no answer kept — a paged image aside, whose pages share one rebuild while they follow one another without a long pause. Only a few rebuilds run at once: a call that finds them all taken answers history_busy at once, never queued — call again shortly. It is a read for what the head cannot give, never one for a loop. THE REFUSALS, as data (REJECTIONS ARE DATA), each named under body.error: history_busy; history_reclaimed with floor, the oldest position the board still rebuilds — the journal below it is gone and no call reads there; beyond_head with head, for a number past the newest position; not_a_position with nearest, for a number inside a commit — read at nearest. WRITES TAKE NONE: a position names a past state, which is read and never written. A write tool given as_of is refused by the adapter before anything is sent (invalid arguments) — save the bursts and edit, whose own member as_of is: there it is the state the write was typed against (THE TYPED STATE), and the write lands at the head."
+      "text": "READING AT A POSITION. Every answer names where it sits in the board's one log: at on a write's ack, as_of on a read. Those numbers are positions, and every read tool takes one as as_of: the read is then answered from the board as it stood at that position, its own as_of reporting it. Ask it where the head will not do. A LONG READ UNDER A WRITER: an image, a project, a discoverable_from or a compare over more ispans than one answer covers is read in pages, and at the head a draft changed since its page was read refuses the continuation page_moved. Refused that a few times over, send the first page again with as_of — the as_of your first page answered — and every continuation with the same as_of and cur: next. A past state does not move, so no page is refused page_moved, every page is of the one state, and the read ends in a call a page. WHAT A PAST STATE READS: the content is the position's; what you may read is decided as the board stands now — a grant made since opens a draft at every position, a revocation closes it at every one. A read the position would have refused is refused the same way: a document asked at a position before its creation answers doc_not_registered. WHAT IT COSTS THE BOARD: a read at a position rebuilds that state by folding the journal forward from the nearest checkpoint the board keeps, for that call alone, with no answer kept — a paged read aside (image, project, discoverable_from, compare), whose pages share one rebuild while they follow one another without a long pause. Only a few rebuilds run at once: a call that finds them all taken answers history_busy at once, never queued — call again shortly. It is a read for what the head cannot give, never one for a loop. THE REFUSALS, as data (REJECTIONS ARE DATA), each named under body.error: history_busy; history_reclaimed with floor, the oldest position the board still rebuilds — the journal below it is gone and no call reads there; beyond_head with head, for a number past the newest position; not_a_position with nearest, for a number inside a commit — read at nearest. WRITES TAKE NONE: a position names a past state, which is read and never written. A write tool given as_of is refused by the adapter before anything is sent (invalid arguments) — save the bursts and edit, whose own member as_of is: there it is the state the write was typed against (THE TYPED STATE), and the write lands at the head."
     },
     {
       "topic": "HELD BURSTS",

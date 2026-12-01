@@ -92,8 +92,11 @@ pub(crate) fn lower_read<E: Lower>(kind: OpKind, e: E) -> Rejection {
 /// It is [`lower_read`], save that `PageMoved` carries `site.addr`, the
 /// document `doc` the read named: M8's refusals are fieldless, and the
 /// document is the dispatch arm's to hand in. The one lowering for every
-/// read that answers in pages, so a moved continuation is told to its
-/// reader one way whichever read it continues.
+/// read of M8's that answers in pages — the image, the projection, the
+/// discoverability read — so a moved continuation is told to its reader
+/// one way whichever read it continues; M6's paged COMPARE, whose operands
+/// name several documents, carries the one that moved in its own refusal
+/// and lowers to the same code and site.
 pub(crate) fn lower_paged_read(kind: OpKind, e: QueryError, doc: &Address) -> Rejection {
     let (code, site) = e.lower();
     let site = match code {
@@ -1030,6 +1033,16 @@ impl Lower for CompareError {
                 Some(FaultSite { operand: Some(operand), ..FaultSite::default() }),
             ),
             CompareError::TooManyPairs => (RejectCode::TooManyPairs, None),
+            // The paged form's two: a moved continuation carries the
+            // document whose arrangement moved in `site.addr`, as M8's
+            // paged reads' does through `lower_paged_read`; one that
+            // continues no page of its operands is a bad region, the code
+            // M8's continuations answer the same fault under.
+            CompareError::PageMoved(a) => (
+                RejectCode::PageMoved,
+                Some(FaultSite { addr: Some(a), ..FaultSite::default() }),
+            ),
+            CompareError::BadContinuation => (RejectCode::BadRegion, None),
         }
     }
 }

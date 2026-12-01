@@ -724,10 +724,12 @@ each ceremony:
   in `dial/tests.rs`; `halt.rs` the one error family and its exit codes;
   `board.rs` the wire's endpoints over a dialer, `board/frames.rs`, which
   spells every frame the crate sends, and `board/answers.rs`, which
-  decodes every read answer it reads and holds the one paged read — an
-  image followed page by page as one state, with its restart bound —
+  decodes every read answer it reads and holds the paged reads — an
+  image followed page by page as one state, with its restart bound,
   that every image reader of this crate, of `skep-shell` and of the dev
-  binary goes through, its own unit suite in `board/answers/tests.rs` —
+  binary goes through, and a `compare` followed the same way, that the
+  merge's join check and the jump go through — its own unit suite in
+  `board/answers/tests.rs` —
   its unit suite in `board/tests.rs`,
   and under `cfg(test)` `board/fake.rs`, the fake board the crate's unit
   suites dial; `derive.rs` the pure derivations over board reads;
@@ -787,7 +789,8 @@ each ceremony:
   `search/state.rs` the state event's ten arms as a typed enum;
   `search/bridge.rs` the bridge's two calls, the search and the document
   index's listing; `search/jump.rs` the landing rule over a `compare`
-  answer's pairs — its unit suite in `search/tests.rs` over a scripted
+  answer's pairs, and the read of that answer whole where the board pages
+  it — its unit suite in `search/tests.rs` over a scripted
   board, its daemon suites in `tests/it/search/`.
 - Under `merge` (default off) — MERGING VERSIONS, the editor's act on a
   daughter: `merge.rs` the module and the one rule; `merge/compose.rs` the
@@ -1613,9 +1616,10 @@ Rules that hold across its files:
 Its integration suite is one binary, `tests/it/`: one file per query
 surface over the shared `common` world — `retrieve`, `lines`, `extent`,
 `origin`, `deletions`, `compare` with its refusals in `compare_refusals`,
+its pages in `compare_pages` and its counted cost in `compare_cost`,
 and `find`; `query`, `head_float`, `traits` and `walk_budget`, what crosses the
-queries; and `tidy`, which checks the module map, the first rule and the
-third.
+queries; `heap`, the binary's byte-counting allocator; and `tidy`, which
+checks the module map, the first rule and the third.
 
 Its rules of mechanism: SP-22, SP-23, SP-24, SP-29.
 
@@ -1637,7 +1641,8 @@ and an item by its home module, never through the root's re-exports.
 are what the reads share; `image.rs` is the region resolver every
 region-family read chains into the link store's matcher, and beside it
 the image answered in pages with the one check a paged read's
-continuation passes, whichever read it continues; `region.rs`,
+continuation passes, whichever read it continues, and the paged resolver
+the pointwise pair's pages go through; `region.rs`,
 `descriptor.rs`, `pointwise.rs`, `survival.rs` and `lineage.rs` each hold
 one family, pair or read.
 
@@ -1673,7 +1678,8 @@ Rules that hold across its files:
 
 Its integration suite is one binary, `tests/it/`: one file per part of the
 read surface over the shared `common` world; `heap`, the binary's
-byte-counting allocator; `home_rule`, `head_float` and `consumer`, the laws
+byte-counting allocator; `reads_cost`, the counted cost of the pointwise
+pair's pages and the preview; `home_rule`, `head_float` and `consumer`, the laws
 that cross them; and `tidy`, which holds every check that reads the crate's
 own source: the module map, the first two rules, and the `## Cost` section's
 heading and its naming of every read.

@@ -266,6 +266,19 @@ pub fn vspan(subspace: u32, ordinal: u32, width: u32) -> Span {
         .unwrap_or_else(|_| panic!("well-formed test span"))
 }
 
+/// A document's whole content as a projection's region: one span from its
+/// first position past any these suites arrange, which the read clips.
+pub fn whole_content() -> Vec<Span> {
+    vec![vspan(1, 1, 1 << 20)]
+}
+
+/// A document's whole surface as the discoverability read's region: its
+/// content positions and then its link positions, each span reaching past
+/// any these suites arrange.
+pub fn whole_surface() -> Vec<Span> {
+    vec![vspan(1, 1, 1 << 20), vspan(2, 1, 1 << 20)]
+}
+
 /// A content V-spec over `doc`.
 pub fn vspec(doc: &Address, ordinal: u32, width: u32) -> VSpec {
     VSpec { source: doc.clone(), span: vspan(1, ordinal, width) }

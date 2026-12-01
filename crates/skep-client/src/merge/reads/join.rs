@@ -107,13 +107,18 @@ pub(in crate::merge) fn first_word_difference(
 ///
 /// It is the merge record's §1.3 step 4: one `compare` of the base's whole
 /// content against every side's — the second operand a region per side —
-/// asked in parts past its budgets (`too_many_blocks`, `too_many_pairs`:
-/// the sides asked one at a time, then the larger operand halved and
-/// re-asked), and for each side the base positions the pairs name as shared
-/// must be exactly the base positions that side's image holds. A base that
-/// is the document's own arrangement is compared as its image was read,
-/// its region carrying `own` (PUB-2.66); a base of no positions shares
-/// none, and nothing is asked.
+/// read in pages where an operand passes the board's operand budget, a
+/// frame a page of the base against a page of the sides, to the last
+/// (`answers::compare_pass`), and for each side the base positions the pairs
+/// name as shared must be exactly the base positions that side's image
+/// holds. The read is at the one position the verification reads every
+/// image at, where no state moves, so no page set is begun again. Past the
+/// board's pair budget (`too_many_pairs`: content one operand holds many
+/// times over, which no page divides) it is asked in parts — the sides one
+/// at a time, then the larger operand halved and re-asked. A base that is
+/// the document's own arrangement is compared as its image was read, its
+/// region carrying `own` (PUB-2.66); a base of no positions shares none,
+/// and nothing is asked.
 ///
 /// # Errors
 ///
@@ -169,22 +174,24 @@ fn coalesced(ranges: &mut Vec<(u64, u64)>) -> Vec<(u64, u64)> {
     out
 }
 
-/// Asks one `compare` of the base region against the side regions.
+/// Asks one `compare` of the base region against the side regions, its
+/// pages read to the last.
 ///
 /// The base region is `base`'s positions `from ..`, `width` of them,
-/// carrying `own` where `base` is the document's own arrangement. On a
-/// budget refusal it asks the sides one at a time, then halves the larger
-/// operand, until each part answers.
+/// carrying `own` where `base` is the document's own arrangement. Operands
+/// past the board's operand budget answer in pages, which this follows; on
+/// the pair budget's refusal it asks the sides one at a time, then halves
+/// the larger operand, until each part answers.
 ///
 /// # Errors
 ///
-/// A refusal other than a budget's, mapped by [`Reader::refuse`] as a read
-/// of several documents — a `withheld` or `doc_not_registered` naming the
-/// region's document the board refused, the base's or a side's, and one
-/// naming no document this client parses the board's refusal verbatim,
-/// never the base (SP-18); a budget refusal down to one position each,
-/// faced; an answer that is no `compare` answer, faced; [`Reader::read`]'s
-/// errors.
+/// A refusal other than the pair budget's, mapped by [`Reader::refuse`] as
+/// a read of several documents — a `withheld` or `doc_not_registered`
+/// naming the region's document the board refused, the base's or a side's,
+/// and one naming no document this client parses the board's refusal
+/// verbatim, never the base (SP-18); the pair budget's refusal down to one
+/// position each, faced; an answer that is no `compare` answer — a page
+/// that is not the wire's among them — faced; [`Reader::read`]'s errors.
 fn compare_parts(
     reader: &Reader<'_>,
     base: &Imaged,
@@ -208,9 +215,14 @@ fn compare_parts(
         .filter(|(_, _, w)| *w > 0)
         .map(|(d, f, w)| frames::region(&d.to_string(), *f, *w))
         .collect();
-    let v = reader.read(&frames::compare(&rho1, &rho2), at)?;
+    // At a position no state moves, so a pass refused `page_moved` is the
+    // board's refusal, faced as any other.
+    let v = match answers::compare_pass(&frames::compare(&rho1, &rho2), |frame| reader.read(frame, at))? {
+        answers::Pass::Answered(v) => v,
+        answers::Pass::Moved { refusal, .. } => refusal,
+    };
     if let Some(r) = Rejection::of(&v) {
-        if !matches!(r.key(), "too_many_blocks" | "too_many_pairs") {
+        if r.key() != "too_many_pairs" {
             // A read of the base and every side: the one the board names,
             // or its refusal.
             return Err(reader.refuse(None, &r, &v));
@@ -242,7 +254,7 @@ fn compare_parts(
         }
         return Err(Halt::face(
             format!("`compare` refuses {} against {side} down to one position", base.doc),
-            format!("{}: the board's compare budget refuses operands of one position", r.token()),
+            format!("{}: the board's pair budget refuses operands of one position", r.token()),
             "this board is not speaking the wire this client expects; nothing was written",
         )
         .into());

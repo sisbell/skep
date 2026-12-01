@@ -10,9 +10,9 @@ use crate::heap::settled_heap_bytes;
 use common::*;
 use skep_address::{document_of, Address};
 use skep_discovery::{
-    addressably_discoverable_from_on, count_ftt_on, count_v_by_home_on, count_v_on,
+    count_ftt_on, count_v_by_home_on, count_v_on,
     delete_orphans_on, find_links_v_history_on, findlinks_ftt_on, findlinks_v_on, in_claims_on,
-    out_claims_on, project_on, retrieve_endsets_on, window_ftt_on, window_v_on, FourSet,
+    out_claims_on, retrieve_endsets_on, window_ftt_on, window_v_on, FourSet,
     QueryError, SlotSpec, SupClaim, FROM, MAX_ANSWER_SPANS, TO,
 };
 use skep_kernel::Kernel;
@@ -425,10 +425,10 @@ fn the_home_rule_asks_its_predicate_once_per_candidate_and_only_of_homes() {
     );
     assert_eq!(asked.take(), vec![doc2()]);
     // The pointwise pair asks `a`'s home once, and of a homeless `a` nothing.
-    project_on(&snap, &la2(1), FROM, &doc1(), &recorder).expect("project");
+    project_all_on(&snap, &la2(1), FROM, &doc1(), &recorder).expect("project");
     assert_eq!(asked.take(), vec![doc2()]);
     assert_eq!(
-        addressably_discoverable_from_on(&snap, &a(&[1, 0, 1]), &doc1(), &recorder),
+        discoverable_all_on(&snap, &a(&[1, 0, 1]), &doc1(), &recorder),
         Err(QueryError::NotALink)
     );
     assert_eq!(asked.take(), vec![]);
@@ -860,11 +860,11 @@ fn the_lineage_pair_asks_the_home_rule_of_the_claim_and_reads_its_endpoints_as_r
         vec![kept.clone()]
     );
     assert_eq!(
-        addressably_discoverable_from_on(&snap, &theirs, &doc1(), &every_home),
+        discoverable_all_on(&snap, &theirs, &doc1(), &every_home),
         Ok(true)
     );
     assert_eq!(
-        addressably_discoverable_from_on(&snap, &theirs, &doc1(), &cannot_read_doc2),
+        discoverable_all_on(&snap, &theirs, &doc1(), &cannot_read_doc2),
         Err(QueryError::NotALink)
     );
     assert_eq!(

@@ -62,6 +62,9 @@ fn a_request_is_built_spelling_one_crate() {
         ty: SlotSpec::Any,
     };
     let cur: Cursor = None;
+    // A paged compare's go-on, one an operand: what its continuation
+    // carries.
+    let operand_go_on = OperandGoOn { at: Nat::from(1u32), surface: doc.clone(), arranged_at: Some(Seq(7)) };
 
     // The slot numbering `Op::FollowLink` and `Op::Project` index into,
     // and `FaultSite::slot` reports an EDITLINK successor fault back in.
@@ -84,10 +87,11 @@ fn a_request_is_built_spelling_one_crate() {
         Op::RetrieveV { specs: vec![Spec { doc: doc.clone(), span: span.clone() }] },       // M6
         Op::Compare {
             rho1: vec![CompareRegion {
-                region: RegionSpec { doc: doc.clone(), spans: vec![span] },
+                region: RegionSpec { doc: doc.clone(), spans: vec![span.clone()] },
                 own: true,
             }], // M6
             rho2: vec![],
+            cur: Some(CompareGoOn { rho1: operand_go_on.clone(), rho2: operand_go_on }),
         },
         Op::FindLinksFtt { q: q.clone() }, // M8
         Op::WindowFtt { q, cur, n: 1 },
@@ -101,7 +105,7 @@ fn a_request_is_built_spelling_one_crate() {
         Op::Emit { home: doc.clone(), ty: Endset::empty(), from: doc.clone(), to: vec![] },
         Op::InClaims { y: doc.clone(), view: View::Active },
         Op::FollowLink { a: doc.clone(), slot: FROM },
-        Op::Project { a: doc.clone(), slot: TYPE, d: doc.clone() },
+        Op::Project { a: doc.clone(), slot: TYPE, d: doc.clone(), region: vec![span], cur: None },
         Op::Delegate { new_prefix: doc.tumbler().clone(), new_id: PrincipalId(1) }, // M3
         Op::EditLink {
             original: doc.clone(),

@@ -3,15 +3,17 @@
 //!
 //! Every M6-owned request/result type here is a plain all-`pub`-field value
 //! carrying **`Clone + Debug + PartialEq + Eq`**, plus `Serialize` wherever
-//! its leaves carry it. The three REQUEST types add `Hash`, as M5's `VSpec` —
-//! the same shape one seam over — does, and for the reason the fault
-//! vocabularies give: a consumer keying by a request cannot supply the impl
-//! (both the trait and the type are foreign to it), and a caller collapsing
-//! COMPARE's redundant repeated windows before sending is one. The result
-//! types do not: no consumer keys by an answer, and [`DeliveryItem`] could
-//! not follow (M4's `Val` has no `Hash`), so deriving on some answers and not
-//! others would read as accident. Two departures from the plain derive, each
-//! for a reason its own leaf gives:
+//! its leaves carry it. The REQUEST types add `Hash` — [`Spec`],
+//! [`RegionSpec`], [`CompareRegion`], and the paged COMPARE's go-ons
+//! ([`OperandGoOn`], [`CompareGoOn`]), which a continuation hands in — as
+//! M5's `VSpec` — the same shape one seam over — does, and for the reason the
+//! fault vocabularies give: a consumer keying by a request cannot supply the
+//! impl (both the trait and the type are foreign to it), and a caller
+//! collapsing COMPARE's redundant repeated windows before sending is one. The
+//! result types do not: no consumer keys by an answer, and [`DeliveryItem`]
+//! could not follow (M4's `Val` has no `Hash`), so deriving on some answers
+//! and not others would read as accident. Two departures from the plain
+//! derive, each for a reason its own leaf gives:
 //!
 //! * [`DeliveryItem`]'s `Debug` is hand-written, because its address leaves'
 //!   derived `Debug` spells every field out: the item renders a link address
@@ -19,8 +21,9 @@
 //!   content item as its value's byte LENGTH, as `Val`'s own `Debug` does —
 //!   never a payload byte. So every caller that wants to log, `expect` or
 //!   `assert_eq!` a delivery reads it in one line.
-//! * [`CorrPair`]/[`CompareReport`] have no `Serialize`, because M5's `VPos`
-//!   has none. They are destructure-and-marshal values M10 writes out
+//! * [`CorrPair`]/[`CompareReport`], and [`ComparePage`] with them, have no
+//!   `Serialize`, because M5's `VPos` has none; a go-on has none because its
+//!   place is a `Nat`. They are destructure-and-marshal values M10 writes out
 //!   **field-by-field** — every leaf serializes individually, an address as
 //!   itself and a `Nat`, `VPos`'s `pub` fields among them, in M1's written
 //!   form of a natural (`skep_address::written::Natural`): ℕ has no serde of
@@ -49,6 +52,7 @@ use serde::Serialize;
 use skep_address::{Address, Nat, Span};
 use skep_arrangement::VPos;
 use skep_content::Val;
+use skep_kernel::Seq;
 
 /// One document + one ordinal-level V-span of depth ≥ 2 — RETRIEVEV's
 /// ordered, single-span idiom (ASN-0115: the spec-set is the ORDERED
@@ -344,6 +348,80 @@ impl FromIterator<CorrPair> for CompareReport {
     fn from_iter<I: IntoIterator<Item = CorrPair>>(it: I) -> CompareReport {
         CompareReport(it.into_iter().collect())
     }
+}
+
+/// Where one operand of a paged COMPARE goes on, and the state its pages
+/// are of ([`Query::compare_page`]).
+///
+/// It is the go-on every paged read hands back (M8's `GoOn`: the next page's
+/// first ordinal, the arrangement read there, and a position that says the
+/// state has not moved), its three members restated for an operand, which is
+/// a list of regions over several documents where an image's region is
+/// spans of one. M6 names no M8 type, so the shape is restated here and the
+/// two cards name each other; M10 marshals both as one wire object.
+///
+/// A plain record: its fields are public and independent, and the relations
+/// below are postconditions of the read that returns one.
+///
+/// [`Query::compare_page`]: crate::Query::compare_page
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct OperandGoOn {
+    /// The place in the operand the next page begins at.
+    ///
+    /// The operand's places are the positions its spans name, end to end in
+    /// its own order — its regions as submitted, each region's spans in
+    /// order — counted from 1, a span naming its `count` positions whatever
+    /// its document arranges of them. So one number names a region, a span
+    /// of it and an ordinal in that span, and a continuation sends the
+    /// operand as first sent, cut nowhere. A page ends at a block's reach,
+    /// never inside one, so this is the place of the first block not read.
+    pub at: Nat,
+    /// The arrangement read at that place: the reading surface of the
+    /// region it falls in, or the address that region names where its flag
+    /// is set.
+    pub surface: Address,
+    /// The latest `arranged_at` among the arrangements the operand's
+    /// regions read, as the page read them.
+    ///
+    /// `None` where none of them has one. For an operand of one region it
+    /// is that arrangement's own, as an image's go-on carries; for one of
+    /// several it is the operand's state in one position: a write to any of
+    /// its arrangements, and a landing that moves any region's readers to a
+    /// new member, carries a position past every one before it.
+    pub arranged_at: Option<Seq>,
+}
+
+/// Where a paged COMPARE goes on: one go-on an operand.
+///
+/// A short page hands it back as its `next`, and the continuation hands it
+/// in whole beside both operands as first sent. `rho1` names where the page
+/// of the first operand the next call joins begins — the same page, while
+/// the second operand has pages left against it, or the one after — and
+/// `rho2` where the second's begins: its next page, or its first place
+/// again at each new page of the first.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct CompareGoOn {
+    pub rho1: OperandGoOn,
+    pub rho2: OperandGoOn,
+}
+
+/// One page of a COMPARE ([`Query::compare_page`]): a plain record.
+///
+/// [`Query::compare_page`]: crate::Query::compare_page
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ComparePage {
+    /// The correspondences between the call's page of each operand, in the
+    /// one presentation.
+    ///
+    /// The pages' reports together are the whole report
+    /// ([`CompareReport::of_pages`]).
+    pub rep: CompareReport,
+    /// Where the rest begins, or `None` where the page ends the report.
+    ///
+    /// It is the one way a caller tells a short page from the whole: `Some`
+    /// exactly where an operand resolves a block past the pages joined so
+    /// far, and both operands resolve a block at all.
+    pub next: Option<CompareGoOn>,
 }
 
 /// One number the line read answers, with its flag.

@@ -12,7 +12,7 @@ use skep_discovery::{Cursor, GoOn, LinkRow, OrphanReport, SupClaim, Window};
 use skep_kernel::Seq;
 use skep_links::{Endset, Invalid, Link, ReadPrice};
 use skep_namespace::PrincipalId;
-use skep_retrieval::{CompareReport, Deletions, Delivery, LineNumbers};
+use skep_retrieval::{CompareGoOn, CompareReport, Deletions, Delivery, LineNumbers};
 
 use crate::reject::Rejection;
 
@@ -521,8 +521,31 @@ pub enum Response {
     /// `Ispans` for the whole image cannot take a page for one. An image that
     /// fits, and a paged image's last page, answer `Ispans`.
     ImagePage { ispans: Vec<Ispan>, next: GoOn, as_of: Seq },
+    /// One page of a projection, and where the rest begins.
+    ///
+    /// It is the answer of a `project` whose region resolves more ispans
+    /// than one page of its join holds: `set` the footprint among the
+    /// page's ispans, normalized, and `next` M8's [`GoOn`], which the
+    /// continuation hands back whole. A shape of its own, never
+    /// [`Response::SpanSet`] with a member beside it, for
+    /// [`Response::ImagePage`]'s reason: a reader that takes `SpanSet` for
+    /// the whole projection cannot take a page for one. A projection that
+    /// fits, and a paged one's last page, answer `SpanSet`.
+    ProjectPage { set: SpanSet, next: GoOn, as_of: Seq },
     /// discoverable_from.
     Bool { val: bool, as_of: Seq },
+    /// One page of a discoverability read that found no touch, and where
+    /// the rest begins.
+    ///
+    /// It is the answer of a `discoverable_from` whose region resolves more
+    /// ispans than one page of its join holds, where the page found none:
+    /// `next` is M8's [`GoOn`], which the continuation hands back whole. It
+    /// carries no value: nothing is found yet, and the read's answer —
+    /// [`Response::Bool`], `true` at the page that finds a touch and `false`
+    /// after the last — is a later page's. A shape of its own, so a reader
+    /// that takes `Bool` for the read's answer cannot take "nothing found
+    /// yet" for `false`.
+    DiscoverablePage { next: GoOn, as_of: Seq },
     /// readlink over a list: one [`LinkRead`] an address, in the request's
     /// order, each the answer a read of that address alone answers.
     ///
@@ -541,6 +564,19 @@ pub enum Response {
     Deletions { rep: Deletions, as_of: Seq },
     /// COMPARE report.
     Compare { rep: CompareReport, as_of: Seq },
+    /// One page of a COMPARE, and where the rest begins.
+    ///
+    /// It is the answer of a `compare` an operand of which resolves more
+    /// blocks than M6's operand budget: `rep` the correspondences between
+    /// the call's page of each operand, in the one presentation, and `next`
+    /// M6's [`CompareGoOn`] — one go-on an operand — which the continuation
+    /// hands back whole beside both operands as first sent. The pages'
+    /// pairs together, sorted by the presentation's key — the pair's five
+    /// members — are the whole report. A shape of its own, never [`Response::Compare`]
+    /// with a member beside it: a reader that takes `Compare` for the whole
+    /// report cannot take a page for one. A compare that fits, and a paged
+    /// one's last page, answer `Compare`.
+    ComparePage { rep: CompareReport, next: CompareGoOn, as_of: Seq },
     /// delete_orphans preview.
     Orphans { report: OrphanReport, as_of: Seq },
     /// in_claims / out_claims: supersession claims on one link's lineage.
@@ -666,10 +702,11 @@ impl Response {
     pub fn as_of(&self) -> Option<Seq> {
         // One catalogue, written here and in `as_of_mut`: the coordinate law
         // (`every_read_reports_the_committed_head_as_its_as_of`) asks both of
-        // twenty-two of the twenty-five read shapes — every one but the
-        // read by identity's, the content frontier's and the image's page —
-        // and counts the shapes it visits, so the two cannot come to
-        // classify one of those twenty-two differently.
+        // twenty-two of the twenty-eight read shapes — every one but the
+        // read by identity's, the content frontier's and the four pages, the
+        // image's, the projection's, the discoverability read's and
+        // COMPARE's — and counts the shapes it visits, so the two cannot
+        // come to classify one of those twenty-two differently.
         match self {
             Response::Delivery { as_of, .. }
             | Response::IDelivery { as_of, .. }
@@ -686,11 +723,14 @@ impl Response {
             | Response::Endsets { as_of, .. }
             | Response::Ispans { as_of, .. }
             | Response::ImagePage { as_of, .. }
+            | Response::ProjectPage { as_of, .. }
             | Response::Bool { as_of, .. }
+            | Response::DiscoverablePage { as_of, .. }
             | Response::LinkValue { as_of, .. }
             | Response::Follow { as_of, .. }
             | Response::Deletions { as_of, .. }
             | Response::Compare { as_of, .. }
+            | Response::ComparePage { as_of, .. }
             | Response::Orphans { as_of, .. }
             | Response::Claims { as_of, .. }
             | Response::DocMetadata { as_of, .. }
@@ -727,11 +767,14 @@ impl Response {
             | Response::Endsets { as_of, .. }
             | Response::Ispans { as_of, .. }
             | Response::ImagePage { as_of, .. }
+            | Response::ProjectPage { as_of, .. }
             | Response::Bool { as_of, .. }
+            | Response::DiscoverablePage { as_of, .. }
             | Response::LinkValue { as_of, .. }
             | Response::Follow { as_of, .. }
             | Response::Deletions { as_of, .. }
             | Response::Compare { as_of, .. }
+            | Response::ComparePage { as_of, .. }
             | Response::Orphans { as_of, .. }
             | Response::Claims { as_of, .. }
             | Response::DocMetadata { as_of, .. }
@@ -816,11 +859,14 @@ impl Response {
             | Response::Endsets { .. }
             | Response::Ispans { .. }
             | Response::ImagePage { .. }
+            | Response::ProjectPage { .. }
             | Response::Bool { .. }
+            | Response::DiscoverablePage { .. }
             | Response::LinkValue { .. }
             | Response::Follow { .. }
             | Response::Deletions { .. }
             | Response::Compare { .. }
+            | Response::ComparePage { .. }
             | Response::Orphans { .. }
             | Response::Claims { .. }
             | Response::DocMetadata { .. }

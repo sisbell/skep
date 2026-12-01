@@ -699,6 +699,50 @@ fn ispan_part(ispan: &Lent<'_>, from: &Nat, to: &Nat, origins: &Origins) -> Ispa
     }
 }
 
+/// The walk of a list's blocks from one position on: each stored ispan lent
+/// whole at its V-start, the first the one that holds the position.
+///
+/// Nothing is read before the first pull, which descends to the position;
+/// each later pull reads the next ispan of the list's own order.
+struct BlocksFrom<'l> {
+    /// The table the list's places are read by.
+    origins: &'l Origins,
+    state: Clip<'l>,
+    /// The offset of the position the first block holds.
+    from: Nat,
+}
+
+impl<'l> Iterator for BlocksFrom<'l> {
+    type Item = Block<'l>;
+
+    fn next(&mut self) -> Option<Block<'l>> {
+        let (ispan, at) = match &mut self.state {
+            Clip::Done => return None,
+            Clip::Unopened(root) => match Walk::seek(root, &self.from, &mut |_| {}) {
+                Some((walk, ispan, at)) => {
+                    self.state = Clip::Open { walk, at: ispan.past(&at) };
+                    (ispan, at)
+                }
+                None => {
+                    self.state = Clip::Done;
+                    return None;
+                }
+            },
+            Clip::Open { walk, at } => match walk.next(&mut |_| {}) {
+                Some(ispan) => {
+                    let stood = std::mem::replace(at, ispan.past(at));
+                    (ispan, stood)
+                }
+                None => {
+                    self.state = Clip::Done;
+                    return None;
+                }
+            },
+        };
+        Some(Block { v_start: at + Nat::one(), ispan: IspanView::of(ispan, self.origins) })
+    }
+}
+
 /// Returns whether an ispan opening at `start` would be I-adjacent to `last`:
 /// whether `start` is the address `last` reaches.
 ///
@@ -1387,6 +1431,27 @@ impl IspanList {
     /// than summing widths for itself.
     pub(crate) fn iter_blocks<'l>(&'l self, origins: &'l Origins) -> impl Iterator<Item = Block<'l>> + 'l {
         blocks_of(self.iter(origins))
+    }
+
+    /// Returns the mapping blocks from the one holding ordinal `ord` on, in
+    /// V-order, each lent whole.
+    ///
+    /// It is [`iter_blocks`](IspanList::iter_blocks) entered part-way, for a
+    /// read that answers off the blocks of a stretch: the first pull descends
+    /// to the block that holds `ord` — a node a level of the tree and the
+    /// ispans of one leaf, whatever the list holds left of it — and each
+    /// later pull reads the next ispan of the list's own order, so a caller
+    /// that stops pays for the blocks it pulled. Ordinal 0 reads as ordinal
+    /// 1, as the range walk clamps it; a list that ends before `ord` yields
+    /// nothing. No block is clipped: the first stands at its own V-start,
+    /// which may lie before `ord`, and a caller asking a stretch reads of
+    /// each block the positions its stretch holds.
+    pub(crate) fn iter_blocks_from<'l>(&'l self, origins: &'l Origins, ord: &Nat) -> impl Iterator<Item = Block<'l>> + 'l {
+        let state = match self.root.as_deref() {
+            Some(root) => Clip::Unopened(root),
+            None => Clip::Done,
+        };
+        BlocksFrom { origins, state, from: offset_before(ord) }
     }
 
     /// Returns the canonical ispan decomposition, lent (maximally merged — M12).

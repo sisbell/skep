@@ -24,7 +24,7 @@ use skep_kernel::Seq;
 use skep_links::{Endset, Invalid, Link};
 use skep_namespace::PrincipalId;
 use skep_retrieval::{
-    CompareReport, CorrPair, Deletions, Delivery, DeliveryItem, Flagged, LineNumbers, SpanFault,
+    CompareGoOn, CompareReport, CorrPair, Deletions, Delivery, DeliveryItem, Flagged, LineNumbers, OperandGoOn, SpanFault,
 };
 use skep_core::codec::{doc_metadata_reply, EntryReply};
 use skepd::JsonCodec;
@@ -287,6 +287,13 @@ fn fixture(name: &str) -> Response {
         "span_set" => {
             Response::SpanSet { set: [ispan()].into_iter().collect::<SpanSet>(), as_of: Seq(9) }
         }
+        // A projection cut short at its page: the footprint among the
+        // ispans the page read, in V-coordinates, and the go-on beside it.
+        "project_page" => Response::ProjectPage {
+            set: [sp(&[1, 1], &[0, 5])].into_iter().collect::<SpanSet>(),
+            next: GoOn { at: n(6), surface: a(&[1, 0, 1, 0, 64]), arranged_at: Some(Seq(7)) },
+            as_of: Seq(9),
+        },
         "addrs" => Response::Addrs { addrs: vec![link1()], as_of: Seq(9) },
         "maybe_addr" => Response::MaybeAddr { addr: Some(a(&[1, 0, 2])), as_of: Seq(9) },
         "maybe_addr_none" => Response::MaybeAddr { addr: None, as_of: Seq(9) },
@@ -342,6 +349,12 @@ fn fixture(name: &str) -> Response {
             as_of: Seq(9),
         },
         "bool" => Response::Bool { val: true, as_of: Seq(9) },
+        // A discoverability read's page that found no touch: its go-on, and
+        // no `val`.
+        "discoverable_from_page" => Response::DiscoverablePage {
+            next: GoOn { at: n(4097), surface: a(&[1, 0, 1, 0, 1]), arranged_at: Some(Seq(7)) },
+            as_of: Seq(9),
+        },
         "link_value" => Response::LinkValue { links: vec![link_read()], as_of: Seq(9) },
         "link_value_null" => Response::LinkValue { links: vec![LinkRead { link: None, at: None, time: None }], as_of: Seq(9) },
         // A list of two: the link above, and an address no link the reader
@@ -370,6 +383,22 @@ fn fixture(name: &str) -> Response {
                 u2: VPos { subspace: n(1), ordinal: n(3) },
                 width: n(5),
             }]),
+            as_of: Seq(9),
+        },
+        // One page of a compare: the page's pairs, and one go-on an
+        // operand — the first operand's page again, the second's next.
+        "compare_page" => Response::ComparePage {
+            rep: CompareReport(vec![CorrPair {
+                d1: a(&[1, 0, 1, 0, 1]),
+                u1: VPos { subspace: n(1), ordinal: n(1) },
+                d2: a(&[1, 0, 1, 0, 64]),
+                u2: VPos { subspace: n(1), ordinal: n(3) },
+                width: n(5),
+            }]),
+            next: CompareGoOn {
+                rho1: OperandGoOn { at: n(1), surface: a(&[1, 0, 1, 0, 1]), arranged_at: Some(Seq(7)) },
+                rho2: OperandGoOn { at: n(4097), surface: a(&[1, 0, 1, 0, 64]), arranged_at: Some(Seq(8)) },
+            },
             as_of: Seq(9),
         },
         "orphans" => {
@@ -628,9 +657,9 @@ fn daemon_list(name: &str) -> Option<Vec<u8>> {
     Some(doc_metadata_reply(Seq(9), &[EntryReply::Rejected(&withheld), EntryReply::Refused { code, members }]))
 }
 
-/// The 30 response shapes every client must decode; each must appear as a
+/// The 33 response shapes every client must decode; each must appear as a
 /// doc marker (variant markers like `follow_invalid` are extra coverage).
-const REQUIRED_SHAPES: [&str; 30] = [
+const REQUIRED_SHAPES: [&str; 33] = [
     "ack",
     "ack_addr",
     "ack_edit",
@@ -639,6 +668,7 @@ const REQUIRED_SHAPES: [&str; 30] = [
     "frontier",
     "line_numbers",
     "span_set",
+    "project_page",
     "addrs",
     "maybe_addr",
     "effective_owner",
@@ -650,10 +680,12 @@ const REQUIRED_SHAPES: [&str; 30] = [
     "ispans",
     "image_page",
     "bool",
+    "discoverable_from_page",
     "link_value",
     "follow",
     "deletions",
     "compare",
+    "compare_page",
     "orphans",
     "claims",
     "doc_metadata",
@@ -1661,11 +1693,14 @@ fn doc_states_one_cause_each_for_the_ispan_and_slot_refusals_and_prices_no_way_t
         "A copy's spec reaches its span by a descent of its source's arrangement, whatever the source holds, so a spec aimed past its source's arranged end places nothing and is never refused for the source's fragmentation".to_string(),
         format!("`slot_too_large` (a slot past M7's per-slot budget, its one cause: more than `MAX_SLOT_SPANS` = {spans} spans, in any of the three forms"),
         "The spans a slot keeps are all it counts: a V-spec reaches its span by a descent of its source's arrangement, whatever the source holds, so a spec aimed past its source's arranged end keeps no span and is never refused for the source's fragmentation".to_string(),
-        "more spans handed to the arrangement, one resolution apiece whatever it yields, or more blocks resolved".to_string(),
+        format!(
+            "a compare operand NAMES more than `MAX_COMPARE_OPERAND_BLOCKS` = {} spans, one resolution apiece whatever it yields; refused before a span is walked",
+            skep_retrieval::MAX_COMPARE_OPERAND_BLOCKS
+        ),
         "None of the three operations is refused for the way to its spans".to_string(),
         "a request of spans that each resolve to nothing — one opening past the arranged end, a depth-incompatible one — is answered, empty, however fragmented the documents it names".to_string(),
         format!("One read is priced by its document's fragmentation, at `MAX_COMPARE_OPERAND_BLOCKS`² = {walked} ispans: a line read answers `too_many_items`"),
-        "neither is refused for how far along its document a region lies, the arrangement reaching each span by a descent".to_string(),
+        "none is refused for how far along its document a region lies, the arrangement reaching each span by a descent".to_string(),
     ] {
         assert!(codes.contains(&fact), "§Rejection codes says {fact:?}");
     }
@@ -2821,8 +2856,9 @@ fn doc_states_the_largest_single_answer_the_three_deadlines_and_the_head_cap() {
 /// version its first page read, another arrangement or another place
 /// `bad_region`; §Value encodings states the go-on's three members;
 /// §The response envelope states the page's shape and why it is no `ispans`;
-/// and §Rejection codes lists `page_moved` and says the image read is not
-/// refused for the ispans its region resolves. The examples are held to the
+/// and §Rejection codes lists `page_moved` for every paged read and says
+/// the image read is not refused for the ispans its region resolves. The
+/// examples are held to the
 /// codec by the marker tests; the continuation's parses to the go-on it
 /// spells.
 #[test]
@@ -2862,8 +2898,8 @@ fn doc_states_the_image_in_pages_its_continuation_and_the_one_state_of_a_page_se
     }
     let codes = prose("\n### Rejection codes", &["\n### ", "\n## "]);
     for fact in [
-        "`page_moved` (the image read's continuation of a draft or a private document written since its page was read",
-        "where the image read, never refused for those ispans, ends its page and names where the rest begins",
+        "`page_moved` (a paged read's continuation — the image read's, the project read's, the discoverable-from read's, the compare's — of a draft or a private document written since its page was read",
+        "where the image read, the project read and the discoverable-from read, never refused for those ispans, end a page and name where the rest begins",
     ] {
         assert!(codes.contains(fact), "§Rejection codes says {fact:?}");
     }
@@ -2876,6 +2912,144 @@ fn doc_states_the_image_in_pages_its_continuation_and_the_one_state_of_a_page_se
     let cur = cur.expect("the go-on");
     assert_eq!((cur.at.clone(), cur.arranged_at), (n(4097), Some(Seq(7))));
     assert_eq!(region[0].start().iter().nth(1), Some(&cur.at), "the region begins where the go-on says");
+}
+
+/// **The other reads in pages, and the preview's number, as the document
+/// states them.** §Link discovery reads' `project` and `discoverable_from`
+/// rows say each takes a required `region`, is never refused for the ispans
+/// it resolves, answers its own short page past one page's ispans — sized
+/// by the budget its join multiplies, the figures the crates' own — and is
+/// continued as an image is; the `discoverable_from` row says the read
+/// stops at its first touch, that a page carries no `val`, and where a
+/// page of both subspaces ends; §Content & provenance reads' `compare` row
+/// says the frames walk the grid of the two operands' pages with both
+/// operands as first sent, that the pages sorted are the report, the state
+/// a page set is held to and the two refusals for size that remain; the
+/// `delete_orphans` row and §Rejection codes say the preview is one answer
+/// held to the placement's number, never the image's; §Value encodings
+/// names every paged read and the compare's go-on; and §The response
+/// envelope says why each page is a shape of its own. Each continuation's
+/// example parses to the go-on it spells, its region beginning there.
+#[test]
+fn doc_states_the_other_reads_in_pages_and_the_previews_number() {
+    use skep_arrangement::MAX_PLACED_ISPANS;
+    use skep_discovery::{MAX_ANSWER_SPANS, MAX_IMAGE_ISPANS};
+    use skep_retrieval::{MAX_COMPARE_OPERAND_BLOCKS, MAX_COMPARE_PAIRS};
+
+    let project = op_row("project");
+    for fact in [
+        "→ `span_set`; or, where the region resolves more ispans than one page joins against the slot, `project_page`".to_string(),
+        "NEVER REFUSED FOR THE ISPANS ITS REGION RESOLVES. `region` is REQUIRED".to_string(),
+        "a region from the first position reaching past the last asks the whole content".to_string(),
+        format!("at most `MAX_IMAGE_ISPANS` = {MAX_IMAGE_ISPANS} of them, and at most ⌊`MAX_ANSWER_SPANS` ÷ S⌋ where the slot holds S spans — {MAX_ANSWER_SPANS} ÷ S"),
+        "EVERY ISPAN WHOLE".to_string(),
+        "It answers the next page: `project_page` again, or `span_set`, the last".to_string(),
+        "the continuation is refused `page_moved`, NOTHING answered".to_string(),
+        "a `region` that does not begin at `cur.at`, is `bad_region`".to_string(),
+        "answers a continuation `not_a_link` as it answers a first page".to_string(),
+    ] {
+        assert!(project.contains(&fact), "the project row says {fact:?}: {project}");
+    }
+    let discoverable = op_row("discoverable_from");
+    for fact in [
+        "→ `bool`; or, where the region resolves more ispans than one page tests and the page found no touch, `discoverable_from_page`: `next` alone".to_string(),
+        "NEVER REFUSED FOR THE ISPANS ITS REGION RESOLVES. `region` is REQUIRED".to_string(),
+        "content V-spans of `d` and then LINK V-spans of it (subspace `2`)".to_string(),
+        "a content span after a link span refused `bad_region`".to_string(),
+        "THE READ STOPS AT ITS FIRST TOUCH".to_string(),
+        format!("at most `MAX_IMAGE_ISPANS` = {MAX_IMAGE_ISPANS} of them, and at most ⌊`MAX_IMAGE_ISPANS`² ÷ S⌋ where the link's slots hold S spans in all"),
+        "answers `bool` `false` — the read's one `false`".to_string(),
+        "A region one page holds is ONE page, both subspaces together".to_string(),
+        "never inside a link span, and past the content its `next.at` is the first link span's own START".to_string(),
+        "asks one subspace a frame".to_string(),
+        "The position a go-on carries is the CONTENT arrangement's".to_string(),
+    ] {
+        assert!(discoverable.contains(&fact), "the discoverable_from row says {fact:?}: {discoverable}");
+    }
+    let compare = op_row("compare");
+    for fact in [
+        format!("→ `compare`; or, where an operand resolves more than `MAX_COMPARE_OPERAND_BLOCKS` = {MAX_COMPARE_OPERAND_BLOCKS} ispans, `compare_page`"),
+        "NEVER REFUSED FOR THE ISPANS ITS OPERANDS RESOLVE".to_string(),
+        format!("⌈R₁ ÷ {MAX_COMPARE_OPERAND_BLOCKS}⌉ × ⌈R₂ ÷ {MAX_COMPARE_OPERAND_BLOCKS}⌉ frames"),
+        "every page of `rho2` against a page of `rho1`, then `rho2` from its start against the next page of `rho1`".to_string(),
+        "THE CONTINUATION is the SAME FRAME — both operands as first sent, the reader cutting nothing".to_string(),
+        "THE PAGES ARE THE REPORT. No pair is answered on two pages".to_string(),
+        "takes every page's pairs together and sorts them by that order".to_string(),
+        "a continuation is answered only while EVERY arrangement its operands read stands as the first page read it".to_string(),
+        "refused `page_moved` — `site.addr` the document named by the first region found changed, `permanent`".to_string(),
+        "or whose `surface` is not the arrangement read at that place, is `bad_region`".to_string(),
+        format!("`too_many_blocks`: an operand that NAMES more than {MAX_COMPARE_OPERAND_BLOCKS} spans"),
+        format!("`too_many_pairs`: a frame whose two pages report more than `MAX_COMPARE_PAIRS` = {MAX_COMPARE_PAIRS} pairs"),
+    ] {
+        assert!(compare.contains(&fact), "the compare row says {fact:?}: {compare}");
+    }
+    let preview = op_row("delete_orphans");
+    for fact in [
+        "ONE ANSWER, never a page".to_string(),
+        "the link index is asked about the REMOVED stretch alone".to_string(),
+        format!("pass `MAX_PLACED_ISPANS` = {MAX_PLACED_ISPANS}"),
+    ] {
+        assert!(preview.contains(&fact), "the delete_orphans row says {fact:?}: {preview}");
+    }
+    let codes = prose("\n### Rejection codes", &["\n### ", "\n## "]);
+    for fact in [
+        format!("`too_many_blocks` (a compare operand NAMES more than `MAX_COMPARE_OPERAND_BLOCKS` = {MAX_COMPARE_OPERAND_BLOCKS} spans"),
+        "NO operand is refused for the ispans it RESOLVES".to_string(),
+        "`too_many_pairs` (one answer of a compare — the report, or one page of it — would exceed".to_string(),
+        "A compare's continuation answers it for ANY arrangement an operand reads that has changed since the first page".to_string(),
+        "which no deposit the link store admits holds (`slot_too_large`, at 4096 spans a slot), so no request reaches it today".to_string(),
+        format!(
+            "plus a piece for each ispan an end of the range cuts — past `MAX_PLACED_ISPANS` = {MAX_PLACED_ISPANS}, the number one placement is held to"
+        ),
+        "the preview is ONE answer and has no page".to_string(),
+    ] {
+        assert!(codes.contains(&fact), "§Rejection codes says {fact:?}");
+    }
+    assert!(
+        !codes.contains(&format!("an end of the range cuts — past {MAX_IMAGE_ISPANS}")),
+        "the preview is held to the placement's number, never the image's"
+    );
+    let encodings = prose("\n## Value encodings", &["\n## The request envelope"]);
+    for fact in [
+        "THREE READS of one document page so (§Link discovery reads) — `image`, `project` and `discoverable_from`",
+        "`compare` pages over TWO OPERANDS",
+        "hands back one go-on an operand, `{\"rho1\": <go-on>, \"rho2\": <go-on>}`",
+        "There `at` is a PLACE in the operand — the positions its spans name, end to end in the order sent and counted from 1",
+    ] {
+        assert!(encodings.contains(fact), "§Value encodings says {fact:?}");
+    }
+    let envelope = prose("\n## The response envelope", &["\n## Rejections"]);
+    for fact in [
+        "a reader takes an answer for the projection over its whole region only where its `resp` is `span_set`",
+        "It carries NO `val` — nothing is found yet, and `false` is the last page's to say",
+        "by `d1`, `u1`, `d2`, `u2` and then `width`",
+        "a reader takes an answer for the whole report only where its `resp` is `compare`",
+    ] {
+        assert!(envelope.contains(fact), "§The response envelope says {fact:?}");
+    }
+    // Each continuation's example carries a go-on in the one form, and its
+    // region begins where the go-on says.
+    let codec = JsonCodec;
+    let continued = |name: &str| {
+        let body = blocks()
+            .into_iter()
+            .find(|(kind, op, body)| kind == "request" && op == name && body.contains("\"cur\""))
+            .unwrap_or_else(|| panic!("the {name} continuation's example"))
+            .2;
+        codec.parse(body.as_bytes()).unwrap_or_else(|e| panic!("the {name} continuation parses: {e}")).op
+    };
+    let skep_febe::Op::Project { cur, region, .. } = continued("project") else { panic!("a project") };
+    let cur = cur.expect("the go-on");
+    assert_eq!((cur.at.clone(), cur.arranged_at), (n(4097), Some(Seq(7))));
+    assert_eq!(region[0].start().iter().nth(1), Some(&cur.at), "the region begins where the go-on says");
+    let skep_febe::Op::DiscoverableFrom { cur, region, .. } = continued("discoverable_from") else { panic!("a discoverable_from") };
+    let cur = cur.expect("the go-on");
+    assert_eq!(region[0].start().iter().nth(1), Some(&cur.at), "the region begins where the go-on says");
+    assert_eq!(region[1].start().iter().next(), Some(&n(2)), "the link span rides behind the content's rest");
+    let skep_febe::Op::Compare { cur, rho1, rho2 } = continued("compare") else { panic!("a compare") };
+    let cur = cur.expect("one go-on an operand");
+    assert_eq!((cur.rho1.at.clone(), cur.rho2.at.clone()), (n(1), n(4097)));
+    assert_eq!((rho1.len(), rho2.len()), (1, 1), "both operands ride the continuation as first sent");
 }
 
 /// **An edit carries no landing, as the document states it.** §Arrangement's
@@ -2927,7 +3101,8 @@ fn doc_states_an_edit_carries_no_landing_and_the_codec_refuses_one() {
 }
 
 /// **A paged past read is one reconstruction, and when it is let go.** §Reading
-/// history says an `image` at a position that answers a page keeps the
+/// history says a read at a position that answers a short page — an
+/// `image`, a `project`, a `discoverable_from`, a `compare` — keeps the
 /// state and its slot for the continuation, which rebuilds nothing and is
 /// never refused `history_busy`; that the kept state is let go at the
 /// read's end, when its reader begins that read again, and after
@@ -2949,12 +3124,14 @@ fn doc_states_a_paged_past_read_is_one_reconstruction_and_when_it_is_let_go() {
         "ONE reconstruction and ⌈R ÷ 4096⌉ frames",
         "holds one of the pool's slots from its first page to its last",
         "is rebuilt as every other historical read is, and answered the same page",
-        "when the read ends — its last page, whose `resp` is `ispans`, or a rejection the read itself answers",
+        "when the read ends — its last page, whose `resp` is the read's whole answer (`ispans`, `span_set`, `bool`, `compare`), or a rejection the read itself answers",
+        "an `image` of the same `d` with the same `own`; a `project` of the same `a`, `slot` and `d`; a `discoverable_from` of the same `a` and `d`; a `compare` of the same two operands, as first sent",
+        "a compare of two operands past a page is one reconstruction for every frame of its grid",
         "`withheld`, decided ahead of the read (§The read predicate), reaches no kept state — when its reader sends that read's first page again",
         "**`KEPT_READ_IDLE` = 10 s**",
         "the next historical request lets an idle read go before it asks for a slot",
         "A past state does not move, so a read at a position meets no `page_moved`",
-        "per request, with no answer kept, a paged `image`'s reconstruction aside (above)",
+        "per request, with no answer kept, a paged read's reconstruction aside (above)",
     ] {
         assert!(history.contains(fact), "§Reading history says {fact:?}");
     }

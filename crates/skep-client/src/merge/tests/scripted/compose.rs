@@ -2144,3 +2144,57 @@ fn a_removal_at_a_lines_edge_is_asked_recorded_and_verified() {
     record.landed = Some(RecordLanding::Member { member: a(&format!("{D}.3")), position: 0 });
     assert_eq!(verify(&board, Some(&token()), &record), Ok(Verdict::Equal));
 }
+
+/// The world of a file of `count` ispans: the base `D.1` holds the trunk's
+/// words at every second address, no ispan I-adjacent to the next; the head
+/// `D.2` holds them and one word more at its end; the daughter `D.1.1` holds
+/// the base with one word placed before its middle.
+fn file_of(count: u64) -> World {
+    let mut w = World::new();
+    w.text(D, 1, &"x".repeat(2 * count as usize + 10));
+    let base: Vec<Ispan> = (1..=count).map(|k| ispan(D, 2 * k, 1)).collect();
+    let mut head = base.clone();
+    head.push(ispan(D, 2 * count + 3, 1));
+    let mut daughter = base.clone();
+    daughter.insert(count as usize / 2 - 1, ispan(D, 1, 1));
+    w.doc(D, true, ACCOUNT, head.clone());
+    w.member(&format!("{D}.1"), base, None);
+    w.member(&format!("{D}.2"), head, Some(count));
+    w.member(&format!("{D}.1.1"), daughter, Some(count));
+    w.trunk_head.insert(D.to_string(), format!("{D}.2"));
+    w
+}
+
+/// THE JOIN'S ORACLE READS `compare` IN PAGES. Over a file past the board's
+/// operand budget — a base of 4,200 ispans, and of 5,000, against the head
+/// and the daughter — one verification's `compare` is six frames: the
+/// base's two pages against the sides' three. Every frame carries both
+/// operands as first sent, none cut and none halved; each after the first
+/// sends the page before's go-on back as `cur`; and the pages' pairs
+/// together agree with the client's own join, so the verdict stands.
+#[test]
+fn the_joins_oracle_over_a_file_past_the_operand_budget_reads_its_pages() {
+    for count in [4_200u64, 5_000] {
+        let (dialer, board, signer) = open(file_of(count));
+        let session = sign_in(&board, &signer);
+        let merged = compose(&board, Some(session.token()), &race_inputs()).expect("composed");
+        assert_eq!(merged.composed.counts.m as u64, count + 2);
+        land(&board, &merged, shot(&session, &signer)).expect("landed");
+        let record = current(&board, Some(&token()), &a(K), &merged.key).expect("the lookup").expect("the record");
+        dialer.clear();
+        assert_eq!(verify(&board, Some(&token()), &record), Ok(Verdict::Equal), "{count} ispans: the join agrees with the board's");
+        let frames = dialer.frames("compare");
+        println!("M5 check_join over a file of {count} ispans: {} compare frame(s)", frames.len());
+        assert_eq!(frames.len(), 6, "{count} ispans: two pages of the base against three of the sides");
+        assert_eq!(frames[0].get("cur"), None, "the first frame is a first page");
+        for (k, frame) in frames.iter().enumerate().skip(1) {
+            assert_eq!((&frame["rho1"], &frame["rho2"]), (&frames[0]["rho1"], &frames[0]["rho2"]), "frame {k}: both operands as first sent, no halving");
+            let cur = &frame["cur"];
+            assert!(cur["rho1"]["at"].is_string() && cur["rho2"]["at"].is_string(), "frame {k}: one go-on an operand: {cur}");
+        }
+        let places: Vec<(&str, &str)> = frames[1..].iter().map(|f| (f["cur"]["rho1"]["at"].as_str().expect("a place"), f["cur"]["rho2"]["at"].as_str().expect("a place"))).collect();
+        let (second, third) = ((1u64 << 12) + 1, (1u64 << 13) + 1);
+        let want = [(1, second), (1, third), (second, 1), (second, second), (second, third)].map(|(p, q)| (p.to_string(), q.to_string()));
+        assert_eq!(places, want.iter().map(|(p, q)| (p.as_str(), q.as_str())).collect::<Vec<_>>(), "{count} ispans: the grid, the sides begun again at the base's second page");
+    }
+}

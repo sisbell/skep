@@ -21,7 +21,15 @@
 //! `too_many_blocks`, `too_many_pairs`, `image_too_large`, each permanent —
 //! "the leap lands on the hit's own span at the pinned member … with no
 //! read": [`Landing::Pinned`], which [`landing_of`] answers off the refusal.
-//! A scan of the answered pairs, bounded by `MAX_COMPARE_PAIRS`, and no read.
+//! Of the three the board still answers a `compare` one for its size alone:
+//! `too_many_pairs`, where the band and the head share one address many
+//! times over (and `too_many_blocks` only for an operand naming more spans
+//! than the board's operand budget, which no band does). A band or a head
+//! of more blocks than that budget is no refusal: the board answers the
+//! read in pages, and the embedder reads them whole — [`landed`] makes the
+//! read through `answers::paged_compare` — so the rule lands over the whole
+//! report or over none, never over a first page.
+//! A scan of the answered pairs and no read.
 //! The faces are the UX's; this module names the states.
 
 use serde_json::Value;
@@ -129,11 +137,30 @@ pub fn land(span: Span, pairs: &[Correspondence]) -> Landing {
 /// `too_many_blocks`, `too_many_pairs`, `image_too_large` — is
 /// [`Landing::Pinned`]; any other document is `None`, the refusal the
 /// caller's to face (a `withheld` at the jump is PUB-5.115's departure
-/// face, the page's).
+/// face, the page's). A short page (`compare_page`) is such a document: it
+/// is no report, and the rule never lands over a part of one — [`landed`]
+/// reads the pages whole.
 pub fn landing_of(answer: &Value, span: Span) -> Option<Landing> {
     if let Some(rejection) = Rejection::of(answer) {
         return matches!(rejection.key(), "too_many_blocks" | "too_many_pairs" | "image_too_large")
             .then_some(Landing::Pinned);
     }
     answers::compare_pairs(answer).map(|pairs| land(span, &pairs))
+}
+
+/// Reads the jump's `compare` whole and returns its landing.
+///
+/// `first` is the jump's one `compare` frame (`frames::compare`), and
+/// `send(frame, at)` dials one frame, at the head where `at` is `None` and
+/// as of the position otherwise. Where the band or the head holds more
+/// blocks than the board's operand budget the report comes in pages, which
+/// this follows to the last as one state (`answers::paged_compare`), and
+/// the landing is [`landing_of`] over the whole report: the same landing a
+/// report that fit one answer gives.
+///
+/// # Errors
+///
+/// `send`'s, as they stand.
+pub fn landed<E>(first: &Value, span: Span, send: impl FnMut(&Value, Option<u64>) -> Result<Value, E>) -> Result<Option<Landing>, E> {
+    answers::paged_compare(first, send).map(|answer| landing_of(&answer, span))
 }

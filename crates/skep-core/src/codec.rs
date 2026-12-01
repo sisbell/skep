@@ -78,7 +78,7 @@ use skep_links::{
     OriginalEntry, PositionImage, PublishDeposits, PublishTarget, View, MAX_SLOT_SPANS,
 };
 use skep_namespace::{PrincipalId, WellKnownSlot};
-use skep_retrieval::{CompareRegion, RegionSpec, Spec};
+use skep_retrieval::{CompareGoOn, CompareRegion, OperandGoOn, RegionSpec, Spec};
 use skep_util::json::{hex_nibble, obj};
 
 pub use marshal::{credential_refused_reply, doc_metadata_reply, key_set_reply, op_name, registry_refused_reply, EntryReply};
@@ -859,10 +859,14 @@ fn parse_op(name: &str, fields: &mut Fields) -> Result<Op, Refusal> {
         }
         // Each `compare` region may carry `own`, read as named where set
         // (wire.md §Content & provenance reads); `find_docs_containing`'s
-        // regions take no such member.
+        // regions take no such member. `cur` is the continuation of a paged
+        // compare: the go-on the page before handed back, whole — one go-on
+        // an operand — beside both operands as first sent; absent and `null`
+        // alike a first page.
         "compare" => Op::Compare {
             rho1: fields.compare_regions("rho1")?,
             rho2: fields.compare_regions("rho2")?,
+            cur: fields.compare_go_on("cur")?,
         },
         "find_docs_containing" => Op::FindDocsContaining { regions: fields.regions("regions")? },
         // `image`'s `own` reads `d`'s own arrangement where set (wire.md §Link
@@ -911,10 +915,25 @@ fn parse_op(name: &str, fields: &mut Fields) -> Result<Op, Refusal> {
         "retrieve_endsets" => {
             Op::RetrieveEndsets { d: fields.addr("d")?, region: fields.spans("region")? }
         }
-        "project" => {
-            Op::Project { a: fields.addr("a")?, slot: fields.usize("slot")?, d: fields.addr("d")? }
-        }
-        "discoverable_from" => Op::DiscoverableFrom { a: fields.addr("a")?, d: fields.addr("d")? },
+        // The pointwise pair reads a stretch of `d`, in pages, as `image`
+        // does (wire.md §Link discovery reads): `region`, the spans asked —
+        // content V-spans, and for `discoverable_from` link V-spans after
+        // them, which the read's own gate judges — and `cur`, the
+        // continuation, the go-on the page before handed back, whole;
+        // absent and `null` alike a first page.
+        "project" => Op::Project {
+            a: fields.addr("a")?,
+            slot: fields.usize("slot")?,
+            d: fields.addr("d")?,
+            region: fields.spans("region")?,
+            cur: fields.go_on("cur")?,
+        },
+        "discoverable_from" => Op::DiscoverableFrom {
+            a: fields.addr("a")?,
+            d: fields.addr("d")?,
+            region: fields.spans("region")?,
+            cur: fields.go_on("cur")?,
+        },
         "delete_orphans" => Op::DeleteOrphans {
             d: fields.addr("d")?,
             p: fields.vpos("p")?,
@@ -1428,6 +1447,21 @@ impl Fields {
         match self.take_opt(k) {
             None => Ok(None),
             Some(v) => p_go_on(&v).map(Some).map_err(|e| PErr(format!("field '{k}': {e}"))),
+        }
+    }
+
+    /// Takes a paged compare's continuation `k`: one go-on an operand.
+    ///
+    /// Absent and explicit `null` alike read `None`, a first page.
+    ///
+    /// # Errors
+    ///
+    /// A [`PErr`] where the member is present and no pair of go-ons
+    /// ([`p_compare_go_on`]).
+    fn compare_go_on(&mut self, k: &'static str) -> PResult<Option<CompareGoOn>> {
+        match self.take_opt(k) {
+            None => Ok(None),
+            Some(v) => p_compare_go_on(&v).map(Some).map_err(|e| PErr(format!("field '{k}': {e}"))),
         }
     }
 
@@ -2430,6 +2464,28 @@ fn p_go_on(v: &Value) -> PResult<GoOn> {
         Some(v) => Some(Seq(p_u64(v).map_err(|e| PErr(format!("arranged_at: {e}")))?)),
     };
     Ok(GoOn { at: field(m, "at", p_nat)?, surface: field(m, "surface", p_addr)?, arranged_at })
+}
+
+/// Parses a paged compare's go-on (wire.md §Value encodings, **Go-ons**):
+/// M6's [`CompareGoOn`].
+///
+/// It is the object a `compare_page` hands back as `next` and a
+/// continuation sends whole as `cur`: `rho1` and `rho2`, each a go-on in
+/// the one shape ([`p_go_on`]) — `at` the place in that operand its next
+/// page begins at, `surface` the arrangement read there, `arranged_at` the
+/// operand's position.
+///
+/// # Errors
+///
+/// A [`PErr`] where `v` is no object of the two members alone, or either
+/// is missing or no go-on.
+fn p_compare_go_on(v: &Value) -> PResult<CompareGoOn> {
+    let m = p_obj(v, &["rho1", "rho2"])?;
+    let operand = |k: &'static str| -> PResult<OperandGoOn> {
+        let GoOn { at, surface, arranged_at } = field(m, k, p_go_on)?;
+        Ok(OperandGoOn { at, surface, arranged_at })
+    };
+    Ok(CompareGoOn { rho1: operand("rho1")?, rho2: operand("rho2")? })
 }
 
 /// Guards which keys a sub-object may carry.

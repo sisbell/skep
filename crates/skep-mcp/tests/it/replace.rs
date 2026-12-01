@@ -169,10 +169,17 @@ fn link_on(mcp: &mut Mcp, doc: &str, text: &str, word: &str) -> String {
     mcp.acked("make_link", json!({"home": doc, "from_": from, "to": {"addrs": [doc]}, "ty": {"addrs": [format!("{doc}.0.3.6.1")]}}))["addr"].as_str().expect("the link's address").to_string()
 }
 
+/// A document's whole content as `project`'s `region`: one content span
+/// from the first position, past any these cells arrange, which the board
+/// clips to what the document holds.
+fn whole_content() -> Value {
+    json!([{"start": "1.1", "width": "0.16777216"}])
+}
+
 /// The text `link`'s FROM end projects onto in `doc` now: each span the
 /// projection answers, read back, in order.
 fn projected(mcp: &mut Mcp, link: &str, doc: &str) -> Vec<String> {
-    let set = mcp.call_json("project", json!({"a": link, "slot": 1, "d": doc}));
+    let set = mcp.call_json("project", json!({"a": link, "slot": 1, "d": doc, "region": whole_content()}));
     let spans = set["set"].as_array().unwrap_or_else(|| panic!("a projection: {set}")).clone();
     spans
         .iter()
@@ -246,7 +253,7 @@ fn a_link_on_an_unchanged_word_of_the_edited_line_still_follows() {
     assert_eq!(text_of(&mut mcp, &doc), edited);
     for (word, link) in words.iter().zip(&links) {
         assert_eq!(projected(&mut mcp, link, &doc), [*word], "the link on `{word}` follows its word");
-        let set = mcp.call_json("project", json!({"a": link, "slot": 1, "d": doc}));
+        let set = mcp.call_json("project", json!({"a": link, "slot": 1, "d": doc, "region": whole_content()}));
         assert_eq!(set["set"], json!([{"start": format!("1.{}", ordinal_of(&edited, word)), "width": format!("0.{}", word.len())}]), "at the word's place in the edited text: {set}");
     }
     assert!(projected(&mut mcp, &replaced_word, &doc).is_empty(), "the replaced word's bytes left the draft");
@@ -326,7 +333,7 @@ fn a_line_moved_keeps_its_identity_and_a_link_on_it_still_finds_it() {
     assert_eq!(minted(&mut mcp, &doc), CODE.len() as u64, "no value minted");
     for (word, link) in words.iter().zip(&links) {
         assert_eq!(projected(&mut mcp, link, &doc), [*word], "the link on `{word}` follows its word");
-        let set = mcp.call_json("project", json!({"a": link, "slot": 1, "d": doc}));
+        let set = mcp.call_json("project", json!({"a": link, "slot": 1, "d": doc, "region": whole_content()}));
         assert_eq!(set["set"], json!([{"start": format!("1.{}", ordinal_of(moved, word)), "width": format!("0.{}", word.len())}]), "at the word's place in the text as moved: {set}");
     }
     let numbered = mcp.call_json("line_numbers", json!({"doc": doc, "positions": [{"subspace": "1", "ordinal": ordinal_of(moved, "println").to_string()}]}));

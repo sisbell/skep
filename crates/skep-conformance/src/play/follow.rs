@@ -117,10 +117,7 @@ pub(super) fn h_follow_link(
             if !spans.is_empty() {
                 if let Some(d) = cx.alpha.peek_translate(&docid) {
                     let nonempty = |cx: &mut Cx, s: usize| -> bool {
-                        matches!(
-                            cx.rig.exec(Op::Project { a: link.clone(), slot: s, d: d.clone() }),
-                            Response::SpanSet { set, .. } if set.iter().next().is_some()
-                        )
+                        project_whole(cx, &link, s, &d).is_ok_and(|set| set.iter().next().is_some())
                     };
                     if !nonempty(cx, 1) && nonempty(cx, 2) {
                         slot = 2;
@@ -144,10 +141,7 @@ fn follow_compare(
     expected: &Value,
 ) {
     let project = |cx: &mut Cx, d: &skep_address::Address| -> Result<skep_address::SpanSet, String> {
-        match cx.rig.exec(Op::Project { a: link.clone(), slot, d: d.clone() }) {
-            Response::SpanSet { set, .. } => Ok(set),
-            r => Err(refusal(&r)),
-        }
+        project_whole(cx, link, slot, d).map_err(|r| refusal(&r))
     };
 
     // Shape 1: vspec dicts (possibly several docs) — compare spans per doc.
@@ -552,5 +546,35 @@ fn find_links_at(cx: &mut Cx, doc: &str, reverse: bool) -> Vec<skep_address::Add
             addrs.into_iter().filter(|a| !cx.rig.is_infra_addr(a)).collect()
         }
         _ => Vec::new(),
+    }
+}
+
+/// Projects `link`'s `slot` into the whole of `d`'s content, the read's
+/// pages followed to the last: the pages' sets together, or the answer
+/// that was no projection.
+///
+/// A projection that fits answers `span_set` at once; one cut short answers
+/// a page and its go-on, which the next frame sends back with the rest of
+/// the region from where it names.
+fn project_whole(
+    cx: &mut Cx,
+    link: &skep_address::Address,
+    slot: usize,
+    d: &skep_address::Address,
+) -> Result<skep_address::SpanSet, Box<Response>> {
+    // Every content position: the read clips the span to what `d` arranges.
+    let reach = u64::from(u32::MAX);
+    let (mut from, mut cur, mut found) = (1u64, None, skep_address::SpanSet::empty());
+    loop {
+        let region = VPoint::content(from).region(reach - from).span().into_iter().collect();
+        match cx.rig.exec(Op::Project { a: link.clone(), slot, d: d.clone(), region, cur }) {
+            Response::SpanSet { set, .. } => return Ok(skep_address::union(&found, &set)),
+            Response::ProjectPage { set, next, .. } => {
+                found = skep_address::union(&found, &set);
+                let Ok(at) = u64::try_from(&next.at) else { return Ok(found) };
+                (from, cur) = (at, Some(next));
+            }
+            r => return Err(Box::new(r)),
+        }
     }
 }

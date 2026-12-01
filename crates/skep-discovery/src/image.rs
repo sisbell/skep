@@ -12,14 +12,16 @@
 //! begins, and it reads `d`'s own arrangement where asked, the one image
 //! that does not float. Its continuation is held to one state here
 //! (`continued_surface`), the one check every paged read's continuation
-//! passes.
+//! passes: the paged image's, and the pointwise pair's, which read their
+//! pages through the same gates (`paged_surface`) and, where they pull
+//! ispans, the same walk (`pull`).
 //!
 //! The shape a request must have lives here too, as the constructor/gate pair
 //! [`content_vspan`]/`check_region` — the module that judges a region is the
 //! module that publishes how to build one.
 
 use num_traits::One;
-use skep_address::{Address, Level, Nat, Span};
+use skep_address::{link_subspace, Address, Level, Nat, Span};
 use skep_arrangement::{
     as_ordinal_vspan, ordinal_vspan, published_target, reading_surface, trunk_of, Ispan, VPos,
 };
@@ -48,6 +50,17 @@ pub fn content_vspan(at: &VPos, count: &Nat) -> Option<Span> {
     ordinal_vspan(at.clone(), count.clone())
 }
 
+/// Which subspaces a read's region may name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Stretch {
+    /// Content V-spans alone: every region read but one.
+    Content,
+    /// Content V-spans and then link V-spans, every content span ahead of
+    /// every link span: the discoverability read's, which ranges over both
+    /// subspaces.
+    ContentThenLink,
+}
+
 /// Region gate: each span must be an ordinal-level depth-2 V-span — M5's
 /// `as_ordinal_vspan`, the reading its `resolve` folds on, asked with its
 /// content clause — restricted to the CONTENT subspace, else `BadRegion`.
@@ -58,9 +71,23 @@ pub fn content_vspan(at: &VPos, count: &Nat) -> Option<Span> {
 /// ⟨⟩ by `resolve` instead of refused, which would turn the request into a
 /// different query (ASN-0127 F-IMG/F-V; the decomposition seam). An empty
 /// region trivially passes.
-fn check_region(region: &[Span]) -> Result<(), QueryError> {
+///
+/// Under [`Stretch::ContentThenLink`] a span of the link subspace passes
+/// too, in the same shape, and a content span after one does not: the
+/// region is read in its order, the content spans and then the link spans.
+fn check_region(region: &[Span], stretch: Stretch) -> Result<(), QueryError> {
+    let mut link_spans_begun = false;
     for span in region {
-        if !as_ordinal_vspan(span).is_some_and(|v| v.is_content()) {
+        let Some(v) = as_ordinal_vspan(span) else {
+            return Err(QueryError::BadRegion);
+        };
+        if v.is_content() {
+            if link_spans_begun {
+                return Err(QueryError::BadRegion);
+            }
+        } else if stretch == Stretch::ContentThenLink && *v.subspace == link_subspace() {
+            link_spans_begun = true;
+        } else {
             return Err(QueryError::BadRegion);
         }
     }
@@ -134,8 +161,9 @@ pub fn image_on<W: DiscoveryWorld>(
     d: &Address,
     region: &[Span],
 ) -> Result<Vec<Ispan>, QueryError> {
-    let surface = |w: &W| Ok(reading_surface(w.m3(), d));
-    image_of(s.world(), d, region, surface, PastBudget::Refused).map(|image| image.ispans)
+    let w = s.world();
+    let surface = gated_surface(w, d, region, Stretch::Content, |w| Ok(reading_surface(w.m3(), d)))?;
+    pull(w, surface, region, MAX_IMAGE_ISPANS, PastBudget::Refused).map(|image| image.ispans)
 }
 
 /// Returns one page of the V→I image of `region`: what fits, and the go-on.
@@ -212,26 +240,57 @@ pub fn image_page_on<W: DiscoveryWorld>(
     cur: Option<&GoOn>,
 ) -> Result<ImagePage, QueryError> {
     let w = s.world();
-    let surface = |w: &W| match cur {
+    let surface = paged_surface(w, d, region, own, cur, Stretch::Content)?;
+    let Resolved { ispans, surface, rest } = pull(w, surface, region, MAX_IMAGE_ISPANS, PastBudget::Paged)?;
+    Ok(ImagePage { ispans, next: rest.map(|at| next_from(w, at, surface)) })
+}
+
+/// Returns the go-on of a page read from `surface` whose rest begins at
+/// the ordinal `at`: the one value every paged read hands back.
+pub(crate) fn next_from<W: DiscoveryWorld>(w: &W, at: Nat, surface: Address) -> GoOn {
+    let arranged_at = w.m5().arranged_at(&surface);
+    GoOn { at, surface, arranged_at }
+}
+
+/// Returns the arrangement a page of a read of `d` is answered from, behind
+/// the gates every paged read runs.
+///
+/// The document gate, then the region gate under `stretch`, then the
+/// arrangement: with no `cur`, `d`'s reading surface, or `d` itself under
+/// `own`; with `cur`, the arrangement it names, held to the one check
+/// ([`continued_surface`]). One body, so the paged reads cannot come apart
+/// in what they refuse ahead of their own work or in which order.
+///
+/// # Errors
+///
+/// [`QueryError::DocNotRegistered`], then [`QueryError::BadRegion`] for the
+/// region's shape, then [`continued_surface`]'s refusals.
+pub(crate) fn paged_surface<W: DiscoveryWorld>(
+    w: &W,
+    d: &Address,
+    region: &[Span],
+    own: bool,
+    cur: Option<&GoOn>,
+    stretch: Stretch,
+) -> Result<Address, QueryError> {
+    gated_surface(w, d, region, stretch, |w| match cur {
         Some(cur) => continued_surface(w, d, region, own, cur),
         None if own => Ok(d.clone()),
         None => Ok(reading_surface(w.m3(), d)),
-    };
-    let Resolved { ispans, surface, rest } = image_of(w, d, region, surface, PastBudget::Paged)?;
-    let next = rest.map(|at| {
-        let arranged_at = w.m5().arranged_at(&surface);
-        GoOn { at, surface, arranged_at }
-    });
-    Ok(ImagePage { ispans, next })
+    })
 }
 
 /// Returns the arrangement the continuation `cur` of a read of `d` reads.
 ///
 /// It is the one check a paged read's continuation passes, whichever read
-/// it continues: the arrangement `cur` names is one a first page of the
-/// read is answered from, `region` goes on where `cur` says the rest
-/// begins, and the arrangement is still in the state `cur` names where it
-/// can leave it. [`image_page_on`] states each clause.
+/// it continues — the image, the projection, the discoverability read: the
+/// arrangement `cur` names is one a first page of the read is answered
+/// from, `region` goes on where `cur` says the rest begins, and the
+/// arrangement is still in the state `cur` names where it can leave it.
+/// [`image_page_on`] states each clause. The region's first span begins at
+/// `cur.at` whichever subspace it is of: the discoverability read's rest may
+/// open in the link subspace, whose ispans take a seat past their end
+/// alone, so no state of theirs is there to leave.
 ///
 /// **Precondition.** `d` is a registered document and every span of
 /// `region` an ordinal V-span: the document gate and the region gate have
@@ -282,7 +341,7 @@ pub(crate) fn continued_surface<W: DiscoveryWorld>(
 
 /// What the ispans a region resolves past the ispan budget do to its read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PastBudget {
+pub(crate) enum PastBudget {
     /// The read is refused `ImageTooLarge`: the region family's resolver.
     Refused,
     /// The read ends its page at the budget and says where the rest begins.
@@ -290,61 +349,108 @@ enum PastBudget {
 }
 
 /// A region's image over one arrangement, as far as the budget let it run.
-struct Resolved {
+pub(crate) struct Resolved {
     /// The ispans, in region-span order and V-order within each span.
-    ispans: Vec<Ispan>,
+    pub(crate) ispans: Vec<Ispan>,
     /// The arrangement they were read from.
-    surface: Address,
+    pub(crate) surface: Address,
     /// The V-ordinal the first ispan not answered sits at.
     ///
-    /// `Some` exactly where the region resolves an ispan past the budget and
-    /// the read is paged.
-    rest: Option<Nat>,
+    /// `Some` exactly where the read is paged and its page ended before the
+    /// region did.
+    pub(crate) rest: Option<Nat>,
 }
 
-/// Returns the image of `region` over the arrangement `surface` picks.
+/// Returns the arrangement `surface` picks for a read of `region`, behind
+/// the two gates every region read runs.
 ///
-/// It is the gates and the resolution every image runs: the document gate,
-/// then the region gate, then `surface` asked — after both gates, so it is
-/// asked of a registered document and a well-shaped region alone (PUB-6.37)
-/// — then the ispan budget over what that arrangement
-/// holds, `past` saying what an ispan past the budget does. One body, so the
-/// images cannot come apart in what they refuse or in which order.
+/// The document gate, then the region gate, then `surface` asked — after
+/// both gates, so it is asked of a registered document and a well-shaped
+/// region alone (PUB-6.37).
 ///
 /// # Errors
 ///
 /// [`QueryError::DocNotRegistered`], then [`QueryError::BadRegion`], then
-/// `surface`'s own refusal, then [`QueryError::ImageTooLarge`] for ispans past
-/// the budget under [`PastBudget::Refused`].
-fn image_of<W: DiscoveryWorld>(
+/// `surface`'s own refusal.
+fn gated_surface<W: DiscoveryWorld>(
     w: &W,
     d: &Address,
     region: &[Span],
+    stretch: Stretch,
     surface: impl FnOnce(&W) -> Result<Address, QueryError>,
-    past: PastBudget,
-) -> Result<Resolved, QueryError> {
+) -> Result<Address, QueryError> {
     if !w.m3().is_registered_document(d) {
         return Err(QueryError::DocNotRegistered);
     }
-    check_region(region)?;
-    let surface = surface(w)?;
+    check_region(region, stretch)?;
+    surface(w)
+}
+
+/// Returns the ispans `region` resolves over `surface`, at most `most` of
+/// them, `past` saying what an ispan past that count does.
+///
+/// It is the walk every image runs, and the discoverability read's page:
+/// the region's spans in order, each ispan pulled from M5's lazy resolution
+/// and counted as it is pulled, so the read holds at most `most` ispans and
+/// the one that ends it.
+///
+/// **A page that cannot hold the rest holds one subspace's ispans.** Under
+/// [`PastBudget::Paged`], where the count is reached among the link spans
+/// of a region that opens with a content span, the page is cut back to its
+/// content ispans — none, where the content spans resolved none — and the
+/// rest begins with the link spans: at the first link span's own start. So
+/// a go-on names an ordinal inside a link span only where its page's region
+/// opens with one, and a reader following its own region tells which span
+/// a go-on is of: the link span, where it names that span's start, and the
+/// content span it lies in otherwise. The link ispans let go are read again
+/// by the next page, fewer than a page of them. A region the count holds
+/// whole is one page, whatever subspaces it names.
+///
+/// **Precondition.** `region` passed the region gate, and `surface` is the
+/// arrangement its read is answered from ([`paged_surface`]).
+///
+/// # Errors
+///
+/// [`QueryError::ImageTooLarge`] for an ispan past `most` under
+/// [`PastBudget::Refused`].
+pub(crate) fn pull<W: DiscoveryWorld>(
+    w: &W,
+    surface: Address,
+    region: &[Span],
+    most: usize,
+    past: PastBudget,
+) -> Result<Resolved, QueryError> {
     let mut ispans: Vec<Ispan> = Vec::new();
+    // Whether the region opens with a content span: the page of such a
+    // region ends among its link spans only where it holds them all.
+    let opens_in_content = region.first().and_then(as_ordinal_vspan).is_some_and(|v| v.is_content());
+    // Where the page's link ispans begin: how many content ispans stand
+    // ahead of them, and the ordinal the first of them sits at.
+    let mut links_from: Option<(usize, Nat)> = None;
     for span in region {
+        let shape = as_ordinal_vspan(span);
+        let of_links = shape.is_some_and(|v| !v.is_content());
         // The V-ordinal the next ispan pulled sits at: M5 clips a span to the
         // positions from 1, and the ispans it yields tile them from there
         // (D-SEQ★), so each ispan begins where the one before it ends.
-        let mut at = as_ordinal_vspan(span)
-            .map_or_else(Nat::one, |v| std::cmp::max(v.ordinal.clone(), Nat::one()));
+        let mut at = shape.map_or_else(Nat::one, |v| std::cmp::max(v.ordinal.clone(), Nat::one()));
         // Pulled, and counted as it is pulled: M5's `iter_resolve` builds each
         // ispan only when asked for it, so the ispan past the budget is met
         // before the next exists, and M8 holds at most the budget and the ispan
         // that trips it. Every ispan pulled before it is answered, so the
         // answer's length is the count.
         for r in w.m5().iter_resolve(&surface, span) {
-            if ispans.len() == MAX_IMAGE_ISPANS {
-                return match past {
-                    PastBudget::Refused => Err(QueryError::ImageTooLarge),
-                    PastBudget::Paged => Ok(Resolved { ispans, surface, rest: Some(at) }),
+            if of_links && links_from.is_none() {
+                links_from = Some((ispans.len(), at.clone()));
+            }
+            if ispans.len() == most {
+                return match (past, links_from) {
+                    (PastBudget::Refused, _) => Err(QueryError::ImageTooLarge),
+                    (PastBudget::Paged, Some((content, begin))) if opens_in_content => {
+                        ispans.truncate(content);
+                        Ok(Resolved { ispans, surface, rest: Some(begin) })
+                    }
+                    (PastBudget::Paged, _) => Ok(Resolved { ispans, surface, rest: Some(at) }),
                 };
             }
             at += r.width();

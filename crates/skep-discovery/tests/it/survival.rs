@@ -1,18 +1,28 @@
 //! §6 — the delete-orphan preview, measured against the DELETE it previews:
 //! its orphan set, its admission, the two gates where preview and DELETE
-//! part, and its ispan budget, asked of `d`'s own ispans before any is resolved.
+//! part, its stab — the removed stretch's ispans alone, the kept ones one
+//! union each link is tested against — held to the answer two stabs give,
+//! and its budget, the store's placing number, asked of `d`'s own ispans
+//! before any is resolved.
 
 use crate::common;
 use crate::heap::settled_heap_bytes;
 
 use common::*;
-use skep_address::Address;
+use skep_address::{Address, Nat};
 use skep_arrangement::AsOf;
-use skep_arrangement::{Caller, DeleteError, HasM5, Vstream};
-use skep_discovery::{delete_orphans_on, FourSet, OrphanError, OrphanReport, MAX_IMAGE_ISPANS};
+use skep_arrangement::{Caller, DeleteError, HasM5, Vstream, MAX_PLACED_ISPANS};
+use skep_discovery::{
+    delete_orphans_counted_on, delete_orphans_on, FourSet, OrphanError, OrphanReport, PreviewWork,
+    FROM, TO, TYPE,
+};
 use skep_kernel::{Kernel, Snapshot, TxnError};
-use skep_links::LinkWriter;
+use skep_links::{Endset, HasLinks, LinkWriter, SlotArg, View};
 use skep_namespace::PrincipalId;
+
+/// The store's placing number as a count of positions, ispans or spans in a
+/// `u32`: the most ispans one preview holds.
+const MAX: u32 = MAX_PLACED_ISPANS as u32;
 
 #[test]
 fn delete_orphans_mirrors_delete_preconditions() {
@@ -364,21 +374,166 @@ fn the_preview_answers_a_published_target_the_delete_refuses() {
     );
 }
 
-/// §6 — the one refusal the preview holds and DELETE does not: the ispan budget,
-/// on the preview's own work. Its two stabs take the deleted range's ispans and
-/// the retained as their query — `d`'s own arrangement split at most twice —
-/// and each probes M7's coverage index once per span, where DELETE stabs
-/// nothing. At the budget the preview answers; one ispan past it, it refuses
-/// every range, the whole document included, while the DELETE it previews still
-/// admits the request. The request's own faults are named first, on a document
-/// the budget refuses.
+/// The orphans of a delete as two stabs of M7's index give them — the links
+/// touching the removed stretch's ispans at some v1 slot, less those
+/// touching a kept one, under the active view and the reader of every home:
+/// the identity read off the stores directly, sharing no step with the
+/// preview's union.
+fn orphans_by_two_stabs(snap: &Snapshot<World>, d: &Address, p: u32, width: u32) -> Vec<Address> {
+    let w = snap.world();
+    let extent = u32::try_from(&w.m5().content_count(d)).expect("a small extent");
+    let lift = |spans: &[(u32, u32)]| {
+        let resolved = spans.iter().filter(|(_, count)| *count > 0).flat_map(|&(from, count)| w.m5().resolve(d, &vspan(1, from, count)));
+        Endset::from_spans(resolved.map(|ispan| ispan.iextent()).chain(std::iter::empty()))
+    };
+    let deleted = lift(&[(p, width)]);
+    let kept = Endset::from_spans(
+        [(1, p - 1), (p + width, extent + 1 - p - width)]
+            .iter()
+            .filter(|(_, count)| *count > 0)
+            .flat_map(|&(from, count)| w.m5().resolve(d, &vspan(1, from, count)))
+            .map(|ispan| ispan.iextent())
+            .chain(w.m5().link_ispans(d).map(|ispan| ispan.iextent())),
+    );
+    let touching = |query: &Endset| -> Vec<Address> {
+        let mut found: Vec<Address> = [FROM, TO, TYPE].iter().flat_map(|slot| w.links().stab(*slot, query, View::Active)).collect();
+        found.sort();
+        found.dedup();
+        found
+    };
+    let retained = touching(&kept);
+    touching(&deleted).into_iter().filter(|a| retained.binary_search(a).is_err()).collect()
+}
+
+/// §6 — THE PREVIEW STABS WITH THE REMOVED STRETCH ALONE. In a draft of
+/// 5,000 ispans, M7's index is handed the removed stretch's ispans, once a
+/// v1 slot, and no kept ispan: three probes for one ispan removed, three
+/// thousand for a thousand, whatever the draft keeps. The kept ispans — the
+/// content left and the draft's one link ispan — go into one union, which
+/// each link the stretch touches is tested against; and the orphans are the
+/// two stabs' own.
 #[test]
-fn delete_orphans_refuses_a_document_past_the_ispan_budget() {
+fn the_preview_stabs_with_the_removed_stretch_alone() {
+    let count = 5_000u32;
     let k = kernel();
-    seed_content(&k, &doc1(), 1);
+    scattered(&k, count);
+    let store = LinkWriter::new(&k, &EVERYONE);
+    // Sixty-four links, link `i` reaching doc2's position `i`: the odd ones
+    // nothing else doc2 arranges, the even ones a position 2,000 on too.
+    for i in 1..=64u32 {
+        let to = if i % 2 == 0 { scattered_at(count, i + 2_000) } else { ca(count + 200 + i) };
+        link(&store, &doc1(), &[scattered_at(count, i)], &[to]);
+    }
+    // One link doc2 seats, reaching nothing it arranges: a kept link ispan.
+    link(&store, &doc2(), &[ca(count + 301)], &[ca(count + 302)]);
+    let snap = k.snapshot();
+    for (width, candidates, orphaned) in [(1u32, 1usize, 1usize), (1_000, 64, 32)] {
+        let (report, work) = delete_orphans_counted_on(&snap, &doc2(), &vp(1, 1), &n(width), &every_home).expect("a preview");
+        assert_eq!(
+            work,
+            PreviewWork {
+                probes: 3 * width as usize,
+                kept: (count - width) as usize + 1,
+                pieces: work.pieces,
+                candidates,
+                tests: work.tests,
+            },
+            "removing {width}: the index is asked the removed ispans, and no kept one"
+        );
+        assert!(work.pieces <= work.kept && work.tests >= candidates && work.tests <= 3 * candidates, "{work:?}");
+        assert_eq!(report.orphaned.len(), orphaned);
+        assert_eq!(report.orphaned, orphans_by_two_stabs(&snap, &doc2(), 1, width), "removing {width}");
+        assert_eq!(delete_orphans_on(&snap, &doc2(), &vp(1, 1), &n(width), &every_home), Ok(report));
+    }
+}
+
+/// §6 — THE PREVIEW ANSWERS AS TWO STABS DO, over every range of a document
+/// and over links whose coverages are of every length: a position, a wide
+/// I-span, an address strictly beneath a position, a document's whole
+/// subtree and an account's, a link the document seats, a link naming a
+/// position twice, a type the document arranges, a retracted link, and
+/// links homed in three documents. The union the preview tests a link
+/// against must meet a span of any length exactly where a kept ispan's
+/// I-extent does, and this grid is what holds it there.
+#[test]
+fn the_preview_answers_as_two_stabs_do_over_every_range_and_mixed_length_coverages() {
+    let k = kernel();
+    seed_content(&k, &doc1(), 12); // ca(1..12), one ispan
     let vstream = Vstream::new(&k);
-    let specs = vec![spec(&doc1(), 1, 1, 1); MAX_IMAGE_ISPANS];
+    // doc2: ca(3..5), ca(9), ca(1..2), ca(9) again, ca(11..12) — nine
+    // positions, five ispans, one address held twice.
+    let specs = [spec(&doc1(), 1, 3, 3), spec(&doc1(), 1, 9, 1), spec(&doc1(), 1, 1, 2), spec(&doc1(), 1, 9, 1), spec(&doc1(), 1, 11, 2)];
     vstream.copy(SYS, &doc2(), vp(1, 1), &specs, AsOf::Typed(k.current_seq())).expect("copy succeeds");
+    let store = LinkWriter::new(&k, &EVERYONE);
+    let beneath = a(&[1, 0, 1, 0, 1, 0, 1, 4, 7]); // extends ca(4); no mint produces it
+    let seated = link(&store, &doc2(), &[ca(4)], &[ca(101)]); // doc2 seats it: a kept link ispan
+    link(&store, &doc2(), &[ca(9)], &[ca(9)]); // a position held twice
+    link(&store, &doc1(), &[ca(1)], &[ca(102)]);
+    link(&store, &doc1(), &[ca(2)], &[ca(11)]); // two positions apart
+    link(&store, &doc1(), std::slice::from_ref(&beneath), &[ca(103)]);
+    link(&store, &doc1(), &[doc1()], &[ca(104)]); // a document's whole subtree
+    link(&store, &doc1(), &[a(&[1, 0, 1])], &[ca(105)]); // an account's
+    link(&store, &doc1(), &[ca(5)], std::slice::from_ref(&seated)); // witnessed by the seated link too
+    link(&store, &pdoc(), &[ca(12)], &[ca(106)]);
+    typed_link(&store, &doc1(), &[ca(107)], &[ca(108)], &ca(3)); // its TYPE is a position
+    store
+        .makelink(SYS, &doc1(), SlotArg::Resolve(vec![spec(&doc1(), 1, 4, 6)]), SlotArg::Addrs(vec![ca(109)]), SlotArg::Addrs(vec![rel()]))
+        .expect("a wide I-span slot");
+    let retracted = link(&store, &doc1(), &[ca(3)], &[ca(110)]);
+    store.nullify(SYS, &doc1(), &retracted).expect("nullify succeeds");
+    let snap = k.snapshot();
+    assert_eq!(snap.world().m5().content_ispan_count(&doc2()), 5);
+    let (mut asked, mut orphaning) = (0, 0);
+    for p in 1..=9u32 {
+        for width in 1..=(10 - p) {
+            let want = orphans_by_two_stabs(&snap, &doc2(), p, width);
+            let got = delete_orphans_on(&snap, &doc2(), &vp(1, p), &n(width), &every_home).expect("the accepted domain");
+            assert_eq!(got.orphaned, want, "DELETE [{p}, {p}+{width}) of doc2");
+            asked += 1;
+            orphaning += usize::from(!want.is_empty());
+        }
+    }
+    assert_eq!(asked, 45);
+    assert!(orphaning > 10 && orphaning < asked, "the grid orphans on some ranges and not on others: {orphaning}");
+}
+
+/// A kernel whose doc2 holds `ispans` content ispans: the first three
+/// positions wide where `wide_first`, every other one position, none
+/// continuing into the next — copies of doc1's first positions.
+fn draft_of(ispans: u32, wide_first: bool) -> Kernel<World> {
+    let k = kernel();
+    seed_content(&k, &doc1(), 3); // one ispan: ca(1..3)
+    let mut specs = vec![spec(&doc1(), 1, 1, 1); ispans as usize];
+    if wide_first {
+        specs[0] = spec(&doc1(), 1, 1, 3);
+    }
+    let vstream = Vstream::new(&k);
+    let mut at = Nat::from(1u32);
+    for part in specs.chunks(MAX_PLACED_ISPANS) {
+        let placed: Nat = part.iter().map(|spec| skep_arrangement::as_ordinal_vspan(&spec.span).expect("an ordinal span").count.clone()).sum();
+        vstream
+            .copy(SYS, &doc2(), skep_arrangement::VPos::content(at.clone()), part, AsOf::Typed(k.current_seq()))
+            .expect("copy succeeds");
+        at += placed;
+    }
+    assert_eq!(k.snapshot().world().m5().content_ispans(&doc2()).len(), ispans as usize);
+    k
+}
+
+/// §6 — the one refusal the preview holds and DELETE does not: the placing
+/// budget, on the preview's own work. It resolves the deleted range's ispans
+/// and the retained — `d`'s own arrangement split at most twice — and holds
+/// them for its stab and its union, where DELETE holds nothing. A draft of
+/// 5,000 ispans, past the image's budget, is answered; at the placing budget
+/// the preview answers; one ispan past it, it refuses every range, the whole
+/// document included, while the DELETE it previews still admits the request.
+/// The request's own faults are named first, on a document the budget
+/// refuses.
+#[test]
+fn delete_orphans_refuses_a_document_past_the_placing_budget() {
+    Reads(&draft_of(5_000, false)).delete_orphans(&doc2(), &vp(1, 1), &n(1)).expect("past the image's budget, within the store's");
+    let k = draft_of(MAX, false);
+    let vstream = Vstream::new(&k);
     let reads = Reads(&k);
 
     // At the budget: one ispan deleted and every other retained, `MAX` in all.
@@ -390,9 +545,9 @@ fn delete_orphans_refuses_a_document_past_the_ispan_budget() {
         .expect("copy succeeds");
     assert_eq!(
         k.snapshot().world().m5().content_ispans(&doc2()).len(),
-        MAX_IMAGE_ISPANS + 1
+        MAX_PLACED_ISPANS + 1
     );
-    let whole = n(MAX_IMAGE_ISPANS as u32 + 1);
+    let whole = n(MAX + 1);
     for (p, width) in [(vp(1, 1), n(1)), (vp(1, 2), n(1)), (vp(1, 1), whole)] {
         assert_eq!(
             reads.delete_orphans(&doc2(), &p, &width),
@@ -413,7 +568,7 @@ fn delete_orphans_refuses_a_document_past_the_ispan_budget() {
         reads.delete_orphans(&doc2(), &vp(1, 0), &n(1)),
         Err(OrphanError::OutOfBounds)
     );
-    // And the DELETE it previews, which stabs nothing, admits the request.
+    // And the DELETE it previews, which holds nothing, admits the request.
     vstream
         .delete(SYS, &doc2(), vp(1, 1), n(1), AsOf::Typed(k.current_seq()))
         .expect("the DELETE admits it");
@@ -422,18 +577,21 @@ fn delete_orphans_refuses_a_document_past_the_ispan_budget() {
 /// §6 — the preview's PRE-CHECK refuses a `d` whose own ispans are past the
 /// budget before resolving any of them: "a `d` past the budget however the
 /// range falls is refused without its arrangement being resolved into a
-/// vector first" (`delete_orphans_on`), and the `## Cost` section prices that
-/// refusal at two reads of M5's `#ispans`. No verdict shows it — the pre-check
+/// vector first" (`delete_orphans_on`). No verdict shows it — the pre-check
 /// is a lower bound on the exact count taken after the resolution and refuses
 /// nothing that count admits — so a preview without it refuses the same
 /// requests, having resolved all of `d` to do it. The heap shows it: over doc2
 /// at two ispan counts past the budget, the refusal costs the same heap bytes at
 /// both.
 #[test]
-fn the_preview_refuses_a_document_past_the_ispan_budget_without_resolving_it() {
-    let k = kernel();
-    seed_content(&k, &doc1(), 1);
-    let (fewer, more) = doc2_past_the_ispan_budget_at_two_ispan_counts(&k);
+fn the_preview_refuses_a_document_past_the_placing_budget_without_resolving_it() {
+    let k = draft_of(MAX + 1, false);
+    let fewer = k.snapshot();
+    Vstream::new(&k)
+        .copy(SYS, &doc2(), vp(1, 1), &vec![spec(&doc1(), 1, 1, 1); 1_000], AsOf::Typed(k.current_seq()))
+        .expect("copy succeeds");
+    let more = k.snapshot();
+    assert_eq!(more.world().m5().content_ispans(&doc2()).len(), MAX_PLACED_ISPANS + 1_001);
     let (d, p, width) = (doc2(), vp(1, 1), n(1));
     let heap_of = |snap: &Snapshot<World>| -> u64 {
         let (answer, bytes) =
@@ -441,7 +599,7 @@ fn the_preview_refuses_a_document_past_the_ispan_budget_without_resolving_it() {
         assert_eq!(
             answer,
             Err(OrphanError::ImageTooLarge),
-            "past the ispan budget"
+            "past the placing budget"
         );
         bytes
     };
@@ -453,35 +611,27 @@ fn the_preview_refuses_a_document_past_the_ispan_budget_without_resolving_it() {
 }
 
 /// §6 — the preview's budget counts `d`'s LINK ispans too, which no text range
-/// splits and which the second stab therefore takes whole — and it is the
+/// splits and which the union therefore takes whole — and it is the
 /// EXACT count, taken after the range's cut ends resolve, that must hold
 /// them. `d` holds `MAX − 1` content ispans, the first of them three positions
 /// wide; seating one link makes `d`'s own `#ispans` the budget exactly, which
 /// the pre-check ahead of the resolution admits, so each verdict after the
-/// seat is the exact count's. A range cutting the wide ispan at one end stabs
+/// seat is the exact count's. A range cutting the wide ispan at one end holds
 /// `MAX` content pieces: the budget itself with no link ispan, one past it with
-/// one. A range taking a width-1 ispan whole stabs `MAX − 1` pieces and the
+/// one. A range taking a width-1 ispan whole holds `MAX − 1` pieces and the
 /// link ispan, and is answered. A `d` whose own `#ispans` were already past the
 /// budget would be refused by the pre-check first, where an exact count that
 /// forgot the link ispan answers alike.
 #[test]
-fn the_preview_budget_counts_the_link_ispans_the_second_stab_takes() {
-    let k = kernel();
-    seed_content(&k, &doc1(), 3); // one ispan: ca(1..3)
-
+fn the_preview_budget_counts_the_link_ispans_the_union_takes() {
     // doc2: one width-3 ispan, then `MAX − 2` width-1 ispans, none abutting the
     // next — `MAX − 1` in all.
-    let mut specs = vec![spec(&doc1(), 1, 1, 3)];
-    specs.extend(vec![spec(&doc1(), 1, 1, 1); MAX_IMAGE_ISPANS - 2]);
-    Vstream::new(&k)
-        .copy(SYS, &doc2(), vp(1, 1), &specs, AsOf::Typed(k.current_seq()))
-        .expect("copy succeeds");
+    let k = draft_of(MAX - 1, true);
     let reads = Reads(&k);
 
     // No link ispan yet: position 1 cuts the wide ispan at one end — `MAX`
     // pieces, the budget itself.
     let snap = k.snapshot();
-    assert_eq!(snap.world().m5().content_ispans(&doc2()).len(), MAX_IMAGE_ISPANS - 1);
     assert_eq!(snap.world().m5().link_ispans(&doc2()).len(), 0);
     reads
         .delete_orphans(&doc2(), &vp(1, 1), &n(1))
@@ -492,7 +642,7 @@ fn the_preview_budget_counts_the_link_ispans_the_second_stab_takes() {
     let store = LinkWriter::new(&k, &EVERYONE);
     link(&store, &doc2(), &[ca(1)], &[ca(101)]);
     let snap = k.snapshot();
-    assert_eq!(snap.world().m5().content_ispans(&doc2()).len(), MAX_IMAGE_ISPANS - 1);
+    assert_eq!(snap.world().m5().content_ispans(&doc2()).len(), MAX_PLACED_ISPANS - 1);
     assert_eq!(snap.world().m5().link_ispans(&doc2()).len(), 1);
     // Position 4, a width-1 ispan taken whole: `MAX − 1` pieces and the link ispan.
     reads
@@ -512,23 +662,13 @@ fn the_preview_budget_counts_the_link_ispans_the_second_stab_takes() {
 /// answered — the budget is a fact about the request, not about `d` alone.
 #[test]
 fn the_preview_budget_counts_the_ispans_the_range_splits() {
-    let k = kernel();
-    seed_content(&k, &doc1(), 3); // one ispan: ca(1..3)
     // doc2: one width-3 ispan, then `MAX − 2` width-1 ispans, none abutting the
     // next — `MAX − 1` in all.
-    let mut specs = vec![spec(&doc1(), 1, 1, 3)];
-    specs.extend(vec![spec(&doc1(), 1, 1, 1); MAX_IMAGE_ISPANS - 2]);
-    Vstream::new(&k)
-        .copy(SYS, &doc2(), vp(1, 1), &specs, AsOf::Typed(k.current_seq()))
-        .expect("copy succeeds");
-    assert_eq!(
-        k.snapshot().world().m5().content_ispans(&doc2()).len(),
-        MAX_IMAGE_ISPANS - 1
-    );
+    let k = draft_of(MAX - 1, true);
     let reads = Reads(&k);
 
     // Position 2 is the width-3 ispan's middle: both ends cut it, so `MAX + 1`
-    // ispans to stab.
+    // ispans to hold.
     assert_eq!(
         reads.delete_orphans(&doc2(), &vp(1, 2), &n(1)),
         Err(OrphanError::ImageTooLarge)

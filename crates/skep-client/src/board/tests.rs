@@ -158,7 +158,10 @@ fn the_builders_spell_the_wires_own_examples() {
     assert_eq!(frames::retrieve_i(&[("1.0.1.0.1.0.1.1", 5), ("1.0.1.0.64.0.1.9", 2)])["spans"][1], json!({"start":"1.0.1.0.64.0.1.9","width":"2"}));
     assert_eq!(frames::find_links_v_history("1.0.1.0.1", &[(1, 5)], None, 16), json!({"cur":null,"d":"1.0.1.0.1","n":16,"op":"find_links_v_history","region":[{"start":"1.1","width":"0.5"}]}));
     assert_eq!(frames::find_links_v_history("1.0.1.0.1", &[(1, 5)], Some("1.0.1.0.1.0.2.2"), 16)["cur"], "1.0.1.0.1.0.2.2");
-    assert_eq!(frames::project("1.0.1.0.1.0.2.1", 2, "1.0.1.0.64"), json!({"a":"1.0.1.0.1.0.2.1","d":"1.0.1.0.64","op":"project","slot":2}));
+    assert_eq!(
+        frames::project("1.0.1.0.1.0.2.1", 2, "1.0.1.0.64", 1, 5),
+        json!({"a":"1.0.1.0.1.0.2.1","d":"1.0.1.0.64","op":"project","region":[{"start":"1.1","width":"0.5"}],"slot":2})
+    );
     assert_eq!(frames::edition_claims("1.0.1.0.1"), json!({"op":"edition_claims","target":"1.0.1.0.1"}));
     let out = frames::out_claims("1.0.1.0.1.0.2.2");
     assert_eq!((out["op"].as_str(), out["x"].as_str(), out["view"].as_str()), (Some("out_claims"), Some("1.0.1.0.1.0.2.2"), Some("active")));
@@ -938,6 +941,141 @@ fn a_page_that_is_not_the_wires_is_no_image() {
     assert_eq!((answer, sent), (moved.clone(), 2 * (PAGE_RESTARTS + 1)));
     let answer = paged_image(&first, |frame, _| Ok::<_, ()>(if frame["cur"].is_null() { page(4_096, "4097") } else { moved.clone() })).expect("answered");
     assert_eq!(answer, moved, "refused at the position too: the board's refusal");
+}
+
+/// One pair of a `compare` answer over two documents' content.
+fn compared(u1: u64, u2: u64, width: u64) -> Value {
+    json!({"d1": "1.0.1.0.1", "d2": "1.0.1.0.64", "u1": {"ordinal": u1.to_string(), "subspace": "1"}, "u2": {"ordinal": u2.to_string(), "subspace": "1"}, "width": width.to_string()})
+}
+
+/// A short page of a `compare`: its pairs, and the places its go-on names.
+fn compare_page(pairs: Vec<Value>, rho1_at: u64, rho2_at: u64) -> Value {
+    let go_on = |at: u64, surface: &str| json!({"arranged_at": 7, "at": at.to_string(), "surface": surface});
+    json!({"resp": "compare_page", "as_of": 9, "pairs": pairs, "next": {"rho1": go_on(rho1_at, "1.0.1.0.1"), "rho2": go_on(rho2_at, "1.0.1.0.64")}})
+}
+
+/// A `compare` past the board's operand budget is read whole, a frame a
+/// page: every continuation is the first frame — both operands as first
+/// sent — with the page before's go-on beside it as `cur`, whole; the
+/// pages' pairs stand in one `compare` document in the report's one order,
+/// by `d1`, `u1`, `d2`, `u2` and then `width`, so two pairs of one pair of
+/// feet that came on two pages either way round are listed narrower first;
+/// its `as_of` is the first page's. A compare within one page is one frame,
+/// its answer the board's own, and `compare_pairs` reads no short page.
+#[test]
+fn a_paged_compare_is_one_frame_a_page_and_answers_the_report_in_its_order() {
+    let first = frames::compare(&[frames::region("1.0.1.0.1", 1, 9_000)], &[frames::region("1.0.1.0.64", 1, 9_000)]);
+    // wire.md's own page, `<!-- wire: response compare_page -->`: no report.
+    let example = json!({"as_of":9,"next":{"rho1":{"arranged_at":7,"at":"1","surface":"1.0.1.0.1"},"rho2":{"arranged_at":8,"at":"4097","surface":"1.0.1.0.64"}},"pairs":[{"d1":"1.0.1.0.1","d2":"1.0.1.0.64","u1":{"ordinal":"1","subspace":"1"},"u2":{"ordinal":"3","subspace":"1"},"width":"5"}],"resp":"compare_page"});
+    assert_eq!(answers::compare_pairs(&example), None, "a short page is no report");
+    for wide_first in [true, false] {
+        // Two pairs of one pair of feet, three wide and two, on two pages.
+        let (early, late) = if wide_first { (3, 2) } else { (2, 3) };
+        let pages = [
+            compare_page(vec![compared(40, 1, 1), compared(7, 7, early)], 1, 4_097),
+            compare_page(vec![compared(7, 7, late), compared(9, 2, 4)], 4_097, 1),
+            compare_page(Vec::new(), 4_097, 4_097),
+            json!({"resp": "compare", "as_of": 12, "pairs": [compared(5, 90, 1)]}),
+        ];
+        let mut sent: Vec<Value> = Vec::new();
+        let answer = paged_compare(&first, |frame, at| {
+            assert_eq!(at, None, "read at the head");
+            sent.push(frame.clone());
+            Ok::<_, ()>(pages[sent.len() - 1].clone())
+        })
+        .expect("answered");
+        let listed = json!([compared(5, 90, 1), compared(7, 7, 2), compared(7, 7, 3), compared(9, 2, 4), compared(40, 1, 1)]);
+        assert_eq!(answer, json!({"resp": "compare", "as_of": 9, "pairs": listed}), "wide first {wide_first}: the report's order, the first page's position");
+        assert_eq!(answers::compare_pairs(&answer).map(|pairs| pairs.len()), Some(5));
+        assert_eq!(sent.len(), 4, "a frame a page");
+        assert_eq!(sent[0], first);
+        for (k, frame) in sent.iter().enumerate().skip(1) {
+            assert_eq!(*frame, frames::compare_continued(&first, &pages[k - 1]["next"]), "frame {k}: the first frame, and the go-on whole");
+            assert_eq!((&frame["rho1"], &frame["rho2"]), (&first["rho1"], &first["rho2"]));
+        }
+    }
+    // Within one page: one frame, the board's own answer.
+    let whole = json!({"resp": "compare", "as_of": 9, "pairs": [compared(2, 2, 1), compared(1, 1, 1)]});
+    let mut sent = 0;
+    let answer = paged_compare(&first, |_, _| {
+        sent += 1;
+        Ok::<_, ()>(whole.clone())
+    })
+    .expect("answered");
+    assert_eq!((answer, sent), (whole, 1));
+}
+
+/// A `compare` refused `page_moved` begins again from its first frame, at
+/// most [`PAGE_RESTARTS`] times; past them every frame is read as of the
+/// last first page's position, where no state moves. A page that is not
+/// the wire's — a go-on that does not advance, one naming no place, a
+/// continuation answered another shape — ends the read with that page's
+/// document, which no reader takes for a report; and a refusal other than
+/// `page_moved` is the board's as it answered.
+#[test]
+fn a_moved_compare_begins_again_and_a_page_that_is_not_the_wires_is_no_report() {
+    let first = frames::compare(&[frames::region("1.0.1.0.1", 1, 9_000)], &[frames::region("1.0.1.0.64", 1, 9_000)]);
+    let moved = json!({"resp": "rejected", "code": "page_moved", "disposition": "permanent", "op": "compare", "site": {"addr": "1.0.1.0.64"}});
+    let last = json!({"resp": "compare", "as_of": 9, "pairs": [compared(2, 2, 1)]});
+    // The board moves under the first `moves` readings' second frames.
+    let read = |moves: u32| {
+        let (mut readings, mut sent) = (0u32, Vec::new());
+        let answer = paged_compare(&first, |frame, at| {
+            sent.push((at, !frame["cur"].is_null()));
+            Ok::<_, ()>(if frame["cur"].is_null() {
+                readings += 1;
+                let mut page = compare_page(vec![compared(1, 1, 1)], 1, 4_097);
+                page["as_of"] = json!(100 + readings);
+                page
+            } else if at.is_none() && readings <= moves {
+                moved.clone()
+            } else {
+                last.clone()
+            })
+        })
+        .expect("answered");
+        (answer, sent)
+    };
+    let (answer, sent) = read(1);
+    assert_eq!(sent, [(None, false), (None, true), (None, false), (None, true)], "begun again from its first frame");
+    assert_eq!(answer, json!({"resp": "compare", "as_of": 102, "pairs": [compared(1, 1, 1), compared(2, 2, 1)]}), "the new state, whole");
+    let (_, sent) = read(PAGE_RESTARTS);
+    assert!(sent.iter().all(|(at, _)| at.is_none()) && sent.len() as u32 == 2 * (PAGE_RESTARTS + 1), "as many restarts as the bound, none at a position: {sent:?}");
+    let (answer, sent) = read(PAGE_RESTARTS + 1);
+    let stood = u64::from(100 + PAGE_RESTARTS + 1);
+    assert_eq!(sent[sent.len() - 2..], [(Some(stood), false), (Some(stood), true)], "then every frame at the last first page's position");
+    assert_eq!(sent.iter().filter(|(at, _)| at.is_none()).count() as u32, 2 * (PAGE_RESTARTS + 1));
+    assert_eq!(answers::compare_pairs(&answer).map(|pairs| pairs.len()), Some(2));
+
+    // Pages that are not the wire's: no report.
+    let unread = |answers: Vec<Value>| {
+        let mut answers = answers.into_iter();
+        let answer = paged_compare(&first, |_, _| Ok::<_, ()>(answers.next().expect("a frame no answer was scripted for"))).expect("answered");
+        assert_eq!(answers::compare_pairs(&answer), None, "no report: {answer}");
+        answer
+    };
+    unread(vec![compare_page(vec![compared(1, 1, 1)], 1, 1)]);
+    unread(vec![compare_page(vec![compared(1, 1, 1)], 1, 4_097), compare_page(Vec::new(), 1, 4_097)]);
+    unread(vec![compare_page(vec![compared(1, 1, 1)], 4_097, 1), compare_page(Vec::new(), 1, 4_097)]);
+    let mut placeless = compare_page(vec![compared(1, 1, 1)], 1, 4_097);
+    placeless["next"]["rho2"]["at"] = json!("04097");
+    unread(vec![placeless]);
+    unread(vec![compare_page(vec![compared(1, 1, 1)], 1, 4_097), json!({"resp": "span_set", "as_of": 9, "set": []})]);
+    // A pair that does not parse ends the read at its own page: a short
+    // page's, with no frame after it; and the last page's, which is then a
+    // document no reader decodes — never the pages before it read whole,
+    // and never that page read for the report.
+    for member in ["width", "d1"] {
+        let mut unparsed = compare_page(vec![compared(1, 1, 1)], 1, 4_097);
+        unparsed["pairs"][0][member] = json!("x");
+        assert_eq!(unread(vec![unparsed.clone()]), unparsed, "{member}: the short page itself");
+        let mut last_unparsed = last.clone();
+        last_unparsed["pairs"][0][member] = json!("x");
+        assert_eq!(unread(vec![compare_page(vec![compared(1, 1, 1)], 1, 4_097), last_unparsed.clone()]), last_unparsed, "{member}: the last page itself");
+    }
+    let withheld = json!({"resp": "rejected", "code": "withheld", "disposition": "reorder", "op": "compare", "site": {"addr": "1.0.1.0.64"}});
+    assert_eq!(unread(vec![compare_page(vec![compared(1, 1, 1)], 1, 4_097), withheld.clone()]), withheld, "the board's refusal, as it answered");
+    assert_eq!(unread(vec![withheld.clone()]), withheld);
 }
 
 /// The continuation frame is the page's own with its span cut to the rest

@@ -29,13 +29,87 @@
 //! obligation is stated (Conflicts #8).
 
 use num_traits::One;
-use skep_address::{difference_sets, union, Address, Nat, Span, SpanSet};
+use skep_address::{difference_sets, union, Address, Nat, Span, SpanSet, Tumbler};
 
 use crate::provenance::Covers;
 use crate::ispan::Ispan;
-use crate::ispan_list::Ispans;
+use crate::ispan_list::{Block, IspanView, Ispans};
 use crate::state::{DraftBase, M5State};
 use crate::vspace::{as_ordinal_vspan, ordinal_vspan, VPos};
+
+/// A coverage as the projection's walk asks blocks about it: each span
+/// beside its reach, taken once.
+///
+/// A span's reach is derived, an addition and a tumbler of its own, and the
+/// walk compares it with every block, so it is taken here once a span
+/// rather than once a pair.
+struct Covered<'c>(Vec<(&'c Span, Tumbler)>);
+
+impl<'c> Covered<'c> {
+    /// Returns `coverage`'s spans, each with its reach.
+    fn of(coverage: &'c SpanSet) -> Covered<'c> {
+        Covered(coverage.iter().map(|cover| (cover, cover.reach())).collect())
+    }
+
+    /// Returns whether some span of the coverage holds an address of
+    /// `ispan`.
+    ///
+    /// Each span is asked of the view by its two bounds first, which builds
+    /// nothing, and the ispan's own offset arithmetic
+    /// (`Ispan::offsets_covered_by`) answers for a span that overlaps its
+    /// I-extent: the ispan is lent where the list holds it whole and built
+    /// once, at the first such span, where it is a place.
+    fn reaches(&self, ispan: &IspanView<'_>) -> bool {
+        let mut owned = None;
+        self.0.iter().any(|(cover, reach)| {
+            ispan.meets(cover.start(), reach)
+                && owned.get_or_insert_with(|| ispan.as_ispan()).offsets_covered_by(cover).is_some()
+        })
+    }
+
+    /// Pushes onto `vspans` the V-range of each run of `block`'s positions
+    /// a span of the coverage holds, one a (block, span) pair that has any,
+    /// cut to the ordinals `[lo, hi)` of `within` where it is given.
+    ///
+    /// The block's ispan reports which of its offsets a span covers (the
+    /// ispan owns both the same-level-class intersection and the
+    /// cross-class boundary search that decide it), and the offset range
+    /// becomes a V-range by adding the block's V-start to where it opens.
+    /// A block no span overlaps is tested by its bounds alone and builds no
+    /// ispan, as [`Covered::reaches`] states.
+    fn footprint_in(&self, block: &Block<'_>, within: Option<(&Nat, &Nat)>, vspans: &mut Vec<Span>) {
+        let mut owned = None;
+        for (cover, reach) in &self.0 {
+            if !block.ispan.meets(cover.start(), reach) {
+                continue;
+            }
+            let ispan = owned.get_or_insert_with(|| block.ispan.as_ispan());
+            let Some(covered) = ispan.offsets_covered_by(cover) else {
+                continue;
+            };
+            let mut from = &block.v_start + covered.lo();
+            let mut to = &from + covered.width();
+            if let Some((lo, hi)) = within {
+                from = std::cmp::max(from, lo.clone());
+                to = std::cmp::min(to, hi.clone());
+                if from >= to {
+                    continue;
+                }
+            }
+            let width = to - &from;
+            vspans.push(ordinal_vspan(VPos::content(from), width).expect("a covered range inside its stretch holds a position or more"));
+        }
+    }
+}
+
+/// Returns `vspans` as one normalized set.
+///
+/// The V-spans are all depth-2, hence one level class — safe to normalize
+/// (fragmentation across ispans and spans coalesces where ranges touch).
+fn footprint(vspans: Vec<Span>) -> SpanSet {
+    let set: SpanSet = vspans.into_iter().collect();
+    set.normalize().expect("depth-2 V-spans share one level class")
+}
 
 impl M5State {
     /// Resolves V→I: the ispans covering an ordinal-level depth-2 V-span.
@@ -461,34 +535,76 @@ impl M5State {
     /// before it is normalized — one V-span per overlapping (block, cover)
     /// pair, held live — so the transient reaches that product itself where a
     /// coverage repeats an address the arrangement repeats. A caller pricing
-    /// this read prices that vector, as M8's answer budget does; a caller that
-    /// needs only whether the footprint is empty asks
+    /// this read prices that vector; one that holds it to a budget asks
+    /// [`project_stretch`](M5State::project_stretch), the same projection a
+    /// bounded count of blocks at a time, as M8's projection does; and a
+    /// caller that needs only whether the footprint is empty asks
     /// [`arranges_any`](M5State::arranges_any), which builds none of it.
+    /// Beside the footprint the walk holds each span's reach, taken once,
+    /// and builds an ispan only for a block some span overlaps: a block is
+    /// asked by its two bounds first, which the list lends.
     pub fn project(&self, doc: &Address, coverage: &SpanSet) -> SpanSet {
+        let covers = Covered::of(coverage);
         let mut vspans: Vec<Span> = Vec::new();
         // An absent document is a case and not a path: its content ispan-list is
         // the empty one, which iterates no blocks and answers ⟨⟩.
         for block in self.content_list(doc).iter_blocks(&self.origins) {
-            // The ispan's own arithmetic is asked of the ispan: lent where the
-            // list holds it whole, built once a block where it is a place.
-            let ispan = block.ispan.as_ispan();
-            for cover in coverage.iter() {
-                let Some(covered) = ispan.offsets_covered_by(cover) else {
-                    continue;
-                };
-                let at = VPos::content(&block.v_start + covered.lo());
-                vspans.push(
-                    ordinal_vspan(at, covered.width())
-                        .expect("an OffsetRange is nonempty, so its width is ≥ 1"),
-                );
+            covers.footprint_in(&block, None, &mut vspans);
+        }
+        footprint(vspans)
+    }
+
+    /// Returns the I→V projection over a stretch of `doc`'s content, a page
+    /// of it: the footprint `coverage` has among the blocks `region`
+    /// resolves, at most `most` of them, and the V-ordinal the first block
+    /// not read sits at.
+    ///
+    /// It is [`project`](M5State::project) asked of part of the
+    /// arrangement, for a caller that prices the join a page at a time. The
+    /// blocks are read in region-span order and V-order within each span,
+    /// each reached by a descent of the list as
+    /// [`iter_resolve`](M5State::iter_resolve) reaches a span, and each
+    /// answers for the positions its span holds of it: a block an end of a
+    /// span cuts is one block, read for the part inside the span. The
+    /// footprint is those blocks' alone, normalized, in `doc`'s
+    /// V-coordinates; a span that is no ordinal-level depth-2 content
+    /// V-span resolves no block, as it resolves no ispan.
+    ///
+    /// The second answer is `None` where every block the region resolves
+    /// was read, and otherwise where the rest begins: the V-ordinal, within
+    /// the span it belongs to, of the first block past the `most` read —
+    /// the span's own start where that block opens before it. A page so
+    /// ends at a block's reach and never inside one. With `most` at zero
+    /// nothing is read, and the rest begins at the region's first block.
+    ///
+    /// **Cost**: a descent a span, then `blocks read × |coverage|` pair
+    /// tests, at most `most × |coverage|`, and the footprint built before
+    /// it is normalized is at most as many V-spans; a block no span of the
+    /// coverage reaches is tested by its two bounds and builds nothing.
+    /// Admission control is the caller's, as `project`'s is.
+    pub fn project_stretch(&self, doc: &Address, region: &[Span], coverage: &SpanSet, most: usize) -> (SpanSet, Option<Nat>) {
+        let covers = Covered::of(coverage);
+        let list = self.content_list(doc);
+        let mut vspans: Vec<Span> = Vec::new();
+        let mut read = 0usize;
+        for span in region {
+            let Some(vspan) = as_ordinal_vspan(span).filter(|vspan| vspan.is_content()) else {
+                continue;
+            };
+            let lo = std::cmp::max(vspan.ordinal.clone(), Nat::one());
+            let hi = vspan.ordinal + vspan.count;
+            for block in list.iter_blocks_from(&self.origins, &lo) {
+                if block.v_start >= hi {
+                    break;
+                }
+                if read == most {
+                    return (footprint(vspans), Some(std::cmp::max(block.v_start, lo)));
+                }
+                read += 1;
+                covers.footprint_in(&block, Some((&lo, &hi)), &mut vspans);
             }
         }
-        let set: SpanSet = vspans.into_iter().collect();
-        // The output V-spans are all depth-2, hence one level class — safe to
-        // normalize (fragmentation across ispans/spans coalesces where ranges
-        // touch).
-        set.normalize()
-            .expect("depth-2 V-spans share one level class")
+        (footprint(vspans), None)
     }
 
     /// Returns whether `doc`'s content holds any address `coverage` contains.
@@ -512,14 +628,12 @@ impl M5State {
     ///
     /// **Cost**: at most `#ispans(doc) × |coverage|` pair tests — `project`'s
     /// factors, whose admission control stays the caller's — and no heap
-    /// beyond one pair's. Absent doc or empty coverage ⇒ `false`.
+    /// beyond the coverage's reaches, taken once a span, and one ispan for
+    /// a block some span overlaps: a block is asked by its two bounds
+    /// first. Absent doc or empty coverage ⇒ `false`.
     pub fn arranges_any(&self, doc: &Address, coverage: &SpanSet) -> bool {
-        self.content_list(doc).iter(&self.origins).any(|ispan| {
-            let ispan = ispan.as_ispan();
-            coverage
-                .iter()
-                .any(|cover| ispan.offsets_covered_by(cover).is_some())
-        })
+        let covers = Covered::of(coverage);
+        self.content_list(doc).iter(&self.origins).any(|ispan| covers.reaches(&ispan))
     }
 
     /// Returns the current image cover: `⋃ r.iextent()` over the content ispans.

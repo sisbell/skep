@@ -446,8 +446,8 @@ fn m2_10_the_doc_consult_runs_ahead_of_every_shape_check() {
     // The dual row (PUB-6.8) for a STRANGER: the document first (the guest's
     // cells are `read_surface.rs`'s).
     for (what, frame) in [
-        ("project onto the draft", format!(r#"{{"op":"project","a":"{pub_l}","slot":1,"d":"{d}"}}"#)),
-        ("discoverable_from the draft", format!(r#"{{"op":"discoverable_from","a":"{pub_l}","d":"{d}"}}"#)),
+        ("project onto the draft", project_frame(&pub_l, 1, &d)),
+        ("discoverable_from the draft", discoverable_from_frame(&pub_l, &d)),
     ] {
         withheld_for(what, Some(&s.session), &frame);
         assert_ne!(verdict(&op(port, Some(&owner), &frame)), "withheld", "{what}: the owner is answered");

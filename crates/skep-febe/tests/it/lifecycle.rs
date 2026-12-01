@@ -213,6 +213,7 @@ fn the_document_family_answers_end_to_end() {
         Op::Compare {
             rho1: vec![RegionSpec { doc: edition.clone(), spans: vec![vspan(1, 1, 2)] }.into()],
             rho2: vec![RegionSpec { doc: version.clone(), spans: vec![vspan(1, 1, 2)] }.into()],
+            cur: None,
         },
     ));
     assert!(!rep.0.is_empty(), "the edition and its version share address-equal content");
@@ -484,10 +485,10 @@ fn the_link_family_answers_end_to_end() {
     assert_eq!(w.batch.len(), 1);
 
     // Pointwise projection & discoverability.
-    let (proj, _) = spanset(ex(&fx.febe, fx.user, Op::Project { a: l1.clone(), slot: FROM, d: d.clone() }));
+    let (proj, _) = spanset(ex(&fx.febe, fx.user, Op::Project { a: l1.clone(), slot: FROM, d: d.clone(), region: whole_content(), cur: None }));
     assert_ne!(proj, SpanSet::empty());
     assert!(
-        bool_val(ex(&fx.febe, fx.user, Op::DiscoverableFrom { a: l1.clone(), d: d.clone() })),
+        bool_val(ex(&fx.febe, fx.user, Op::DiscoverableFrom { a: l1.clone(), d: d.clone(), region: whole_surface(), cur: None })),
         "an active link over d's arrangement is discoverable from d"
     );
 
@@ -553,7 +554,7 @@ fn the_link_family_answers_end_to_end() {
     let (retraction, _) =
         ack_addr(ex(&fx.febe, fx.user, Op::Nullify { home: d.clone(), target: l2.clone() }));
     assert!(
-        !bool_val(ex(&fx.febe, fx.user, Op::DiscoverableFrom { a: l2.clone(), d: d.clone() })),
+        !bool_val(ex(&fx.febe, fx.user, Op::DiscoverableFrom { a: l2.clone(), d: d.clone(), region: whole_surface(), cur: None })),
         "a retracted link is no longer discoverable: the compound is reachable AND active"
     );
     let found = addrs(ex(&fx.febe, fx.user, Op::FindLinksV { d: d.clone(), region: region.clone() }));
@@ -584,7 +585,7 @@ fn a_slot_index_at_either_extreme_is_answered_never_faulted() {
         let rej = rejected(ex(
             &fx.febe,
             SessionId::GUEST,
-            Op::Project { a: l.clone(), slot, d: d.clone() },
+            Op::Project { a: l.clone(), slot, d: d.clone(), region: whole_content(), cur: None },
         ));
         assert_eq!(rej.code, RejectCode::NotALink, "slot {slot}");
     }
@@ -723,7 +724,7 @@ fn refusals_arrive_typed_classified_and_localized() {
 
     // Contrast with FOLLOWLINK's in-band Invalid: Project's non-link IS a
     // precondition failure and IS lowered (§2).
-    let rej = rejected(ex(&fx.febe, fx.user, Op::Project { a: start, slot: FROM, d: d.clone() }));
+    let rej = rejected(ex(&fx.febe, fx.user, Op::Project { a: start, slot: FROM, d: d.clone(), region: whole_content(), cur: None }));
     assert_eq!(rej.code, RejectCode::NotALink);
     assert_eq!(rej.disposition, Disposition::Permanent);
 

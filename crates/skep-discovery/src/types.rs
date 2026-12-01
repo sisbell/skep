@@ -1,9 +1,11 @@
 //! §Public interface — the plain values the reads take and return: the
-//! windowing pair ([`Cursor`]/[`Window`]), the paged image's pair
-//! ([`GoOn`]/[`ImagePage`]), the count by home
+//! windowing pair ([`Cursor`]/[`Window`]), the paged reads' go-on and their
+//! pages ([`GoOn`]; [`ImagePage`], [`ProjectPage`], [`DiscoverablePage`]),
+//! the count by home
 //! ([`HomeCounts`]), the retracted-links read's rows ([`LinkRow`]/
 //! [`LinkRows`]), the lineage and survival reports
-//! ([`SupClaim`]/[`OrphanReport`]), and the two typed rejections
+//! ([`SupClaim`]/[`OrphanReport`]) with the preview's counted work
+//! ([`PreviewWork`]), and the two typed rejections
 //! ([`QueryError`] for the query surface, [`OrphanError`] for the
 //! delete-orphan preview). M8 journals nothing, so none of these serialize.
 //! The four-set request, whose slots carry the descriptor family's logic,
@@ -12,7 +14,7 @@
 use std::error::Error;
 use std::fmt;
 
-use skep_address::{Address, Nat};
+use skep_address::{Address, Nat, SpanSet};
 use skep_arrangement::Ispan;
 use skep_kernel::Seq;
 
@@ -73,16 +75,20 @@ pub struct Window {
 /// never moves (PUB-2.43) and their continuation is answered whatever has
 /// landed since.
 ///
-/// One value for every paged read: [`crate::image_page_on`] states the rule
-/// a continuation is held to. A plain record, its fields public and
-/// independent as [`Window`]'s are.
+/// One value for every paged read — the image ([`crate::image_page_on`]),
+/// the projection ([`crate::project_on`]) and the discoverability read
+/// ([`crate::addressably_discoverable_from_on`]): `image_page_on` states the
+/// rule a continuation is held to, and each read what its page holds. A
+/// plain record, its fields public and independent as [`Window`]'s are.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct GoOn {
-    /// The next page's first content ordinal.
+    /// The next page's first ordinal.
     ///
-    /// It is the V-ordinal the first ispan not answered sits at. A page ends
-    /// at an ispan's reach, never inside one, so within one span it is the
-    /// reach of the last ispan answered.
+    /// It is the V-ordinal the first ispan not answered sits at, in the
+    /// subspace of the span that ispan belongs to: a content ordinal, or —
+    /// for the discoverability read alone, whose region may name link spans
+    /// — a link ordinal. A page ends at an ispan's reach, never inside one,
+    /// so within one span it is the reach of the last ispan answered.
     pub at: Nat,
     /// The arrangement the page was answered from.
     ///
@@ -107,6 +113,39 @@ pub struct ImagePage {
     ///
     /// It is the one way a caller tells a short page from the whole: `Some`
     /// exactly where the region resolves an ispan past the page's last.
+    pub next: Option<GoOn>,
+}
+
+/// One page of a projection ([`crate::project_on`]): a plain record.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProjectPage {
+    /// The page's footprint: the positions, among the ispans the page read,
+    /// whose address the link's coverage contains.
+    ///
+    /// A normalized set of depth-2 content V-spans. The pages' sets, unioned
+    /// and normalized, are the projection over the region asked.
+    pub set: SpanSet,
+    /// Where the rest begins, or `None` where the page ends the projection.
+    ///
+    /// `Some` exactly where the region resolves an ispan past the page's
+    /// last.
+    pub next: Option<GoOn>,
+}
+
+/// One page of the discoverability read
+/// ([`crate::addressably_discoverable_from_on`]): a plain record.
+///
+/// A page RETURNED by that read is one of three: `val` true and no `next` —
+/// the page found a touch, and the read's answer is true; `val` false and no
+/// `next` — the read's answer is false, every ispan of the region read, or
+/// the link retracted; `val` false and a `next` — nothing found yet, and the
+/// rest begins there. They are postconditions of the read, not properties
+/// of this type.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DiscoverablePage {
+    /// Whether the page found a touch.
+    pub val: bool,
+    /// Where the rest begins, or `None` where the page ends the read.
     pub next: Option<GoOn>,
 }
 
@@ -234,6 +273,34 @@ pub struct OrphanReport {
     pub orphaned: Vec<Address>,
 }
 
+/// The preview's work, counted: what
+/// [`crate::delete_orphans_counted_on`] tallies beside its report. A plain
+/// record.
+///
+/// The preview's cost is the document once and then the links the removed
+/// stretch touches, and each figure here is one factor of it as the read
+/// met it:
+///
+/// * `probes` — the spans handed to M7's coverage index: the removed
+///   stretch's distinct ispans, once a v1 slot. No kept ispan is among
+///   them;
+/// * `kept` — the ispans read into the kept union: the content the delete
+///   leaves, as the range's ends cut it, and the document's link ispans;
+/// * `pieces` — the pieces the union holds once the kept ispans are merged,
+///   at most `kept`;
+/// * `candidates` — the links of admitted homes the removed stretch
+///   touches, each tested against the union;
+/// * `tests` — the spans of those links asked of the union, one search
+///   each, a link's test stopping at its first span the union meets.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct PreviewWork {
+    pub probes: usize,
+    pub kept: usize,
+    pub pieces: usize,
+    pub candidates: usize,
+    pub tests: usize,
+}
+
 /// The typed rejection of the QUERY surface — the region resolver
 /// [`crate::image_on`], the region family that reads through it, the paged
 /// image and the pointwise pair. Exactly these six arise on the surface as a
@@ -257,9 +324,11 @@ pub struct OrphanReport {
 ///   position resolves one ispan and is never refused. The paged image
 ///   ([`crate::image_page_on`]) never raises it: the
 ///   ispans its region resolves past the budget it answers in pages;
-/// * a pointwise `ImageTooLarge` — a fact about `d`'s ispans and `a`'s
-///   coverage — and an `EndsetsTooLarge` over one position do not: those
-///   questions cannot be answered through this surface at this state.
+/// * a pointwise `ImageTooLarge` — a fact about `a`'s coverage alone, a
+///   stored slot of more spans than the read's own budget, the pair
+///   answering in pages whatever `d` holds — and an `EndsetsTooLarge` over
+///   one position do not: those questions cannot be answered through this
+///   surface at this state.
 ///
 /// **The exhaustiveness is promised, not merely current.** A downstream match
 /// over these variants is a COMPLETENESS check — M10 must give every refusal
@@ -287,14 +356,20 @@ pub enum QueryError {
     /// request into a different query. A caller that builds its region
     /// through that constructor cannot provoke this.
     ///
-    /// Also a continuation the paged image cannot be continued by
-    /// ([`crate::image_page_on`]): one naming an arrangement that is not the
-    /// document's own nor a member its readers floated to, or one whose
+    /// On the discoverability read the shape is asked in either subspace:
+    /// a span of the link subspace passes there, after every content span
+    /// ([`crate::addressably_discoverable_from_on`]).
+    ///
+    /// Also a continuation a paged read cannot be continued by
+    /// ([`crate::image_page_on`] states the check, the paged image's and
+    /// the pointwise pair's alike): one naming an arrangement that is not
+    /// the document's own nor a member its readers floated to, or one whose
     /// region does not begin where its go-on says the rest does.
     BadRegion,
     /// A continuation names a state its arrangement has left.
     ///
-    /// The paged image's alone ([`crate::image_page_on`]): the go-on's
+    /// A paged read's — the image's, the projection's, the discoverability
+    /// read's ([`crate::image_page_on`] states the check): the go-on's
     /// arrangement can change in place — a draft's, a private document's —
     /// and its `arranged_at` is no longer the one the go-on names, so the
     /// pages read so far and the page asked for would be of two states.
@@ -302,12 +377,14 @@ pub enum QueryError {
     /// will, a position only rising: the read that is answered is begun again
     /// from its first page.
     PageMoved,
-    /// The read would materialize or join more arrangement ispans than
-    /// [`crate::MAX_IMAGE_ISPANS`] admits, or exceed the product its own join is
-    /// held to: the square for the touch test of a link's whole coverage, and
-    /// [`crate::MAX_ANSWER_SPANS`] for the projection. Each of the three reads
-    /// that hold it counts the ispans its own work multiplies, which the
-    /// constant states. The ispans are the side of a join the request supplies;
+    /// The read would materialize more arrangement ispans than
+    /// [`crate::MAX_IMAGE_ISPANS`] admits — the region family's, over the
+    /// ispans its region resolves — or its join is past its product against
+    /// a single ispan: a link whose whole coverage is more spans than the
+    /// square, at the touch test, or a slot of more spans than
+    /// [`crate::MAX_ANSWER_SPANS`], at the projection. The pointwise pair
+    /// answers in pages and is never refused for the ispans its region
+    /// resolves. The ispans are the side of a join the request supplies;
     /// what they are joined against is the world's.
     ImageTooLarge,
     /// The RETRIEVEENDSETS answer would carry more spans than
@@ -325,7 +402,7 @@ impl fmt::Display for QueryError {
             QueryError::DocNotRegistered => "query: d is not a registered document",
             QueryError::NotALink => "query: the address is not a resident link (or the slot is out of range)",
             QueryError::BadRegion => {
-                "query: the region is not content-subspace ordinal-level depth-2 V-spans"
+                "query: the region is not ordinal-level depth-2 V-spans of the subspaces its read takes, or does not continue its go-on"
             }
             QueryError::PageMoved => {
                 "query: the arrangement a continuation names has changed since its page was read"
@@ -350,8 +427,8 @@ impl Error for QueryError {}
 /// `Caller`, so ownership is not its word to speak — and `PublishedTarget` is
 /// absent and OPEN: a published `d` is one M5 refuses and the preview answers
 /// about, a gap [`crate::delete_orphans_on`] states rather than a rule it
-/// keeps. `ImageTooLarge` is the one M5 has no word for, because DELETE stabs
-/// nothing: what it prices is the preview's own work.
+/// keeps. `ImageTooLarge` is the one M5 has no word for, because DELETE holds
+/// nothing live: what it prices is the preview's own work.
 ///
 /// Exhaustively matchable from outside the crate, and promised so, for the
 /// reason [`QueryError`] states.
@@ -371,11 +448,13 @@ pub enum OrphanError {
     /// Out-of-range `(p, width)` — folds M5's `NotArranged` (start outside
     /// the arranged content) and `OutOfBounds` (range overrun).
     OutOfBounds,
-    /// The ispans the preview's two stabs would join are past
-    /// [`crate::MAX_IMAGE_ISPANS`] — the query surface's ispan budget
-    /// ([`QueryError::ImageTooLarge`]), held on the preview's own work and named
-    /// as the query surface names it. [`crate::delete_orphans_on`] states which
-    /// ispans it counts, and so which documents and ranges it refuses.
+    /// The ispans the preview would hold live — the removed stretch's, which
+    /// it stabs with, and the kept ones, which it merges into one union —
+    /// are past M5's `MAX_PLACED_ISPANS`, the store's number for the ispans
+    /// one request commands. Named as the query surface names its own
+    /// refusal for size ([`QueryError::ImageTooLarge`]), and lowered to the
+    /// same code. [`crate::delete_orphans_on`] states which ispans it counts,
+    /// and so which documents and ranges it refuses.
     ImageTooLarge,
 }
 
@@ -391,7 +470,7 @@ impl fmt::Display for OrphanError {
                 "delete-orphans: the range is outside the arranged content (p < 1 or p + width > n_C + 1)"
             }
             OrphanError::ImageTooLarge => {
-                "delete-orphans: the ispans the preview would stab are past the ispan budget"
+                "delete-orphans: the ispans the preview would hold are past the store's placing budget"
             }
         })
     }

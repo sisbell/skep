@@ -450,7 +450,7 @@ fn every_read_shape_stamps_the_position_it_is_of() {
         ),
         ("endsets", format!(r#"{{"op":"retrieve_endsets","d":"{d1}","region":{region}}}"#)),
         ("ispans", format!(r#"{{"op":"image","d":"{d1}","region":{region}}}"#)),
-        ("bool", format!(r#"{{"op":"discoverable_from","a":"{link}","d":"{d1}"}}"#)),
+        ("bool", discoverable_from_frame(link, d1)),
         ("link_value", read_link(link)),
         ("follow", format!(r#"{{"op":"follow_link","a":"{link}","slot":1}}"#)),
         ("deletions", format!(r#"{{"op":"show_deletions","d_a":"{d1}","d_b":"{d2}"}}"#)),

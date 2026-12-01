@@ -26,8 +26,8 @@ use skep_links::{
 };
 use skep_namespace::{PrincipalId, WellKnownSlot};
 use skep_retrieval::{
-    CompareRegion, CompareReport, CorrPair, Deletions, Delivery, DeliveryItem, Flagged,
-    LineNumbers, RegionSpec, SpanFault, Spec,
+    CompareGoOn, CompareRegion, CompareReport, CorrPair, Deletions, Delivery, DeliveryItem, Flagged,
+    LineNumbers, OperandGoOn, RegionSpec, SpanFault, Spec,
 };
 use skep_core::codec::JsonCodec;
 
@@ -75,6 +75,11 @@ fn link2() -> Address {
 
 fn cspan(ord: u64, w: u64) -> Span {
     sp(&[1, ord], &[0, w])
+}
+
+/// A link V-span: `w` positions from ordinal `ord` of the link subspace.
+fn lspan(ord: u64, w: u64) -> Span {
+    sp(&[2, ord], &[0, w])
 }
 
 fn vs(source: Address, ord: u64, w: u64) -> VSpec {
@@ -627,6 +632,21 @@ fn all_requests() -> Vec<Request> {
             Op::Compare {
                 rho1: vec![RegionSpec { doc: d1(), spans: vec![cspan(1, 5)] }.into()],
                 rho2: vec![RegionSpec { doc: d2(), spans: vec![cspan(1, 5)] }.into()],
+                cur: None,
+            },
+        ),
+        // A paged compare's continuation: both operands as first sent, and
+        // the go-on of the page before, one an operand — a draft's, and an
+        // arrangement the board keeps no position for.
+        rq(
+            None,
+            Op::Compare {
+                rho1: vec![RegionSpec { doc: d1(), spans: vec![cspan(1, 9000)] }.into()],
+                rho2: vec![RegionSpec { doc: d2(), spans: vec![cspan(1, 9000)] }.into()],
+                cur: Some(CompareGoOn {
+                    rho1: OperandGoOn { at: n(1), surface: d1(), arranged_at: Some(Seq(7)) },
+                    rho2: OperandGoOn { at: n(4097), surface: d2(), arranged_at: None },
+                }),
             },
         ),
         // A region read as named beside one that floats, in one operand.
@@ -641,6 +661,7 @@ fn all_requests() -> Vec<Request> {
                     RegionSpec { doc: d2(), spans: vec![cspan(1, 2)] }.into(),
                 ],
                 rho2: vec![RegionSpec { doc: d3(), spans: vec![cspan(1, 5)] }.into()],
+                cur: None,
             },
         ),
         rq(
@@ -708,8 +729,31 @@ fn all_requests() -> Vec<Request> {
             Op::FindLinksVHistory { d: d1(), region: vec![cspan(1, 5)], cur: Some(link1()), n: 1 },
         ),
         rq(None, Op::RetrieveEndsets { d: d1(), region: vec![cspan(1, 5)] }),
-        rq(None, Op::Project { a: link1(), slot: 2, d: d2() }),
-        rq(None, Op::DiscoverableFrom { a: link1(), d: d1() }),
+        rq(None, Op::Project { a: link1(), slot: 2, d: d2(), region: vec![cspan(1, 5)], cur: None }),
+        // A paged projection's continuation: the rest of the region, and
+        // the go-on of the page before.
+        rq(
+            None,
+            Op::Project {
+                a: link1(),
+                slot: 2,
+                d: d2(),
+                region: vec![cspan(4097, 904)],
+                cur: Some(GoOn { at: n(4097), surface: d2(), arranged_at: Some(Seq(7)) }),
+            },
+        ),
+        rq(None, Op::DiscoverableFrom { a: link1(), d: d1(), region: vec![cspan(1, 5), lspan(1, 2)], cur: None }),
+        // A paged discoverability read's continuation, its rest opening in
+        // the link subspace.
+        rq(
+            None,
+            Op::DiscoverableFrom {
+                a: link1(),
+                d: d1(),
+                region: vec![lspan(4097, 904)],
+                cur: Some(GoOn { at: n(4097), surface: d1(), arranged_at: None }),
+            },
+        ),
         rq(None, Op::DeleteOrphans { d: d1(), p: vp(1, 3), width: n(2) }),
         rq(None, Op::InClaims { y: link1(), view: View::Active }),
         rq(None, Op::OutClaims { x: link2(), view: View::Audit }),
@@ -1846,13 +1890,13 @@ fn the_read_as_named_member_rides_image_and_each_compare_region_and_nothing_else
         region("1.0.1.0.64", r#","own":false"#),
         region("1.0.1.0.65", ""),
     );
-    let Op::Compare { rho1, rho2 } = parse_ok(&codec, frame.as_bytes()).op else {
+    let Op::Compare { rho1, rho2, cur: None } = parse_ok(&codec, frame.as_bytes()).op else {
         panic!("expected a compare");
     };
     let flags: Vec<bool> = rho1.iter().chain(&rho2).map(|r| r.own).collect();
     assert_eq!(flags, [true, false, false], "region by region");
     let canonical: Value =
-        serde_json::from_slice(&codec.marshal_request(&rq(None, Op::Compare { rho1, rho2 })))
+        serde_json::from_slice(&codec.marshal_request(&rq(None, Op::Compare { rho1, rho2, cur: None })))
             .expect("canonical is JSON");
     assert_eq!(canonical["rho1"][0]["own"], Value::Bool(true));
     assert!(
@@ -2007,6 +2051,32 @@ fn all_responses() -> Vec<(&'static str, Response)> {
             },
         ),
         ("bool", Response::Bool { val: true, as_of: Seq(9) }),
+        (
+            "discoverable_from_page",
+            Response::DiscoverablePage {
+                next: GoOn { at: n(4097), surface: d1(), arranged_at: Some(Seq(7)) },
+                as_of: Seq(9),
+            },
+        ),
+        (
+            "project_page",
+            Response::ProjectPage {
+                set: [cspan(1, 5)].into_iter().collect::<SpanSet>(),
+                next: GoOn { at: n(6), surface: d2(), arranged_at: Some(Seq(7)) },
+                as_of: Seq(9),
+            },
+        ),
+        (
+            "compare_page",
+            Response::ComparePage {
+                rep: CompareReport(vec![CorrPair { d1: d1(), u1: vp(1, 1), d2: d2(), u2: vp(1, 3), width: n(5) }]),
+                next: CompareGoOn {
+                    rho1: OperandGoOn { at: n(1), surface: d1(), arranged_at: Some(Seq(7)) },
+                    rho2: OperandGoOn { at: n(4097), surface: d2(), arranged_at: None },
+                },
+                as_of: Seq(9),
+            },
+        ),
         (
             "link_value",
             Response::LinkValue {
@@ -2709,6 +2779,120 @@ fn an_images_continuation_and_its_page_carry_the_go_on_whole() {
         String::from_utf8(codec.marshal(&fits)).expect("utf-8"),
         r#"{"as_of":9,"ispans":[{"i_start":"1.0.1.0.1.0.1.1","width":"5"}],"resp":"ispans"}"#,
         "an image that fits answers as it did, no go-on beside it"
+    );
+}
+
+/// The other three paged reads' frames and pages (wire.md §Link discovery
+/// reads, `project` and `discoverable_from`; §Content & provenance reads,
+/// `compare`; §The response envelope, their pages): `project` and
+/// `discoverable_from` carry the stretch asked, `region`, REQUIRED — a
+/// frame without it is refused at the parse, a link span admitted behind a
+/// content span on the second — and `cur`, the go-on an image's
+/// continuation carries, read and written the same way; `compare` carries
+/// `cur` as one go-on an operand, `rho1` and `rho2` both required in it;
+/// the canonical frame carries `cur` only where set; and each page
+/// marshals under a `resp` of its own beside the go-on in the form its
+/// continuation sends back — `discoverable_from_page` with no `val`.
+#[test]
+fn the_other_paged_reads_carry_their_stretch_and_their_go_on_whole() {
+    let codec = JsonCodec;
+    let canonical = |frame: &str| {
+        String::from_utf8(codec.marshal_request(&parse_ok(&codec, frame.as_bytes()))).expect("utf-8")
+    };
+    let refused = |frame: &str| -> String {
+        let refused = codec.parse(frame.as_bytes()).err().unwrap_or_else(|| panic!("{frame} must not parse"));
+        refused.detail.expect("a parse failure names what failed")
+    };
+    let go_on = GoOn { at: n(4097), surface: d2(), arranged_at: Some(Seq(7)) };
+    let whole = r#","cur":{"arranged_at":7,"at":"4097","surface":"1.0.1.0.64"}"#;
+
+    // project: the stretch, and the go-on.
+    let project = |members: &str| format!(r#"{{"a":"1.0.1.0.1.0.2.1","d":"1.0.1.0.64","op":"project","slot":2{members}}}"#);
+    let stretch = r#","region":[{"start":"1.4097","width":"0.904"}]"#;
+    let projected = |frame: &str| match parse_ok(&codec, frame.as_bytes()).op {
+        Op::Project { region, cur, .. } => (region, cur),
+        other => panic!("expected a project, got {other:?}"),
+    };
+    assert_eq!(projected(&project(stretch)), (vec![cspan(4097, 904)], None));
+    assert_eq!(projected(&project(&format!(r#"{stretch},"cur":null"#))).1, None);
+    assert_eq!(projected(&project(&format!("{stretch}{whole}"))), (vec![cspan(4097, 904)], Some(go_on.clone())));
+    assert!(refused(&project("")).contains("missing field 'region'"), "the stretch is required");
+    assert!(refused(&project(&format!(r#"{stretch},"cur":{{"at":"4097"}}"#))).contains("missing field 'surface'"));
+    assert!(refused(&project(&format!(r#"{stretch},"own":true"#))).contains("unknown field 'own'"), "no `own` rides a projection");
+    assert_eq!(
+        canonical(&project(&format!("{stretch}{whole}"))),
+        r#"{"a":"1.0.1.0.1.0.2.1","cur":{"arranged_at":7,"at":"4097","surface":"1.0.1.0.64"},"d":"1.0.1.0.64","op":"project","region":[{"start":"1.4097","width":"0.904"}],"slot":2}"#
+    );
+    assert_eq!(canonical(&project(&format!(r#"{stretch},"cur":null"#))), canonical(&project(stretch)), "written only where set");
+
+    // discoverable_from: content spans and then link spans, and the go-on.
+    let discoverable = |members: &str| format!(r#"{{"a":"1.0.1.0.1.0.2.1","d":"1.0.1.0.64","op":"discoverable_from"{members}}}"#);
+    let surface = r#","region":[{"start":"1.4097","width":"0.904"},{"start":"2.1","width":"0.3"}]"#;
+    let asked = |frame: &str| match parse_ok(&codec, frame.as_bytes()).op {
+        Op::DiscoverableFrom { region, cur, .. } => (region, cur),
+        other => panic!("expected a discoverable_from, got {other:?}"),
+    };
+    assert_eq!(asked(&discoverable(surface)), (vec![cspan(4097, 904), lspan(1, 3)], None));
+    assert_eq!(asked(&discoverable(&format!("{surface}{whole}"))).1, Some(go_on.clone()));
+    assert!(refused(&discoverable("")).contains("missing field 'region'"), "the stretch is required");
+    assert_eq!(
+        canonical(&discoverable(&format!("{surface}{whole}"))),
+        r#"{"a":"1.0.1.0.1.0.2.1","cur":{"arranged_at":7,"at":"4097","surface":"1.0.1.0.64"},"d":"1.0.1.0.64","op":"discoverable_from","region":[{"start":"1.4097","width":"0.904"},{"start":"2.1","width":"0.3"}]}"#
+    );
+
+    // compare: one go-on an operand, both required.
+    let region = |doc: &str| format!(r#"[{{"doc":"{doc}","spans":[{{"start":"1.1","width":"0.5000"}}]}}]"#);
+    let compare = |cur: &str| format!(r#"{{"op":"compare","rho1":{},"rho2":{}{cur}}}"#, region("1.0.1.0.1"), region("1.0.1.0.64"));
+    let cur_of = |frame: &str| match parse_ok(&codec, frame.as_bytes()).op {
+        Op::Compare { cur, .. } => cur,
+        other => panic!("expected a compare, got {other:?}"),
+    };
+    assert_eq!(cur_of(&compare("")), None);
+    assert_eq!(cur_of(&compare(r#","cur":null"#)), None);
+    let operands = CompareGoOn {
+        rho1: OperandGoOn { at: n(1), surface: d1(), arranged_at: Some(Seq(7)) },
+        rho2: OperandGoOn { at: n(4097), surface: d2(), arranged_at: None },
+    };
+    let both = r#","cur":{"rho1":{"arranged_at":7,"at":"1","surface":"1.0.1.0.1"},"rho2":{"arranged_at":null,"at":"4097","surface":"1.0.1.0.64"}}"#;
+    assert_eq!(cur_of(&compare(both)), Some(operands.clone()));
+    assert_eq!(cur_of(&compare(r#","cur":{"rho1":{"arranged_at":7,"at":1,"surface":"1.0.1.0.1"},"rho2":{"at":"4097","surface":"1.0.1.0.64"}}"#)), Some(operands.clone()), "an absent position reads as `null`");
+    assert_eq!(
+        canonical(&compare(both)),
+        format!(r#"{{"cur":{{"rho1":{{"arranged_at":7,"at":"1","surface":"1.0.1.0.1"}},"rho2":{{"arranged_at":null,"at":"4097","surface":"1.0.1.0.64"}}}},"op":"compare","rho1":{},"rho2":{}}}"#, region("1.0.1.0.1"), region("1.0.1.0.64"))
+    );
+    assert_eq!(canonical(&compare(r#","cur":null"#)), canonical(&compare("")), "written only where set");
+    for (bad, named) in [
+        (r#","cur":"1.0.1.0.1""#, "field 'cur': expected a JSON object"),
+        (r#","cur":{"rho1":{"at":"1","surface":"1.0.1.0.1"}}"#, "missing field 'rho2'"),
+        (r#","cur":{"rho2":{"at":"1","surface":"1.0.1.0.1"}}"#, "missing field 'rho1'"),
+        (r#","cur":{"rho1":{"at":"1","surface":"1.0.1.0.1"},"rho2":{"at":"1"}}"#, "missing field 'surface'"),
+        (r#","cur":{"rho1":{"at":"1","surface":"1.0.1.0.1"},"rho2":{"at":"1","surface":"1.0.1.0.64"},"region":0}"#, "unknown field 'region'"),
+        (r#","cur":{"at":"1","surface":"1.0.1.0.1"}"#, "unknown field"),
+    ] {
+        let detail = refused(&compare(bad));
+        assert!(detail.contains(named), "{bad}: {detail}");
+    }
+
+    // The pages: each its own `resp`, the go-on beside what the page holds.
+    let marshaled = |response: &Response| String::from_utf8(codec.marshal(response)).expect("utf-8");
+    assert_eq!(
+        marshaled(&Response::ProjectPage { set: [cspan(1, 5)].into_iter().collect::<SpanSet>(), next: go_on.clone(), as_of: Seq(9) }),
+        r#"{"as_of":9,"next":{"arranged_at":7,"at":"4097","surface":"1.0.1.0.64"},"resp":"project_page","set":[{"start":"1.1","width":"0.5"}]}"#
+    );
+    assert_eq!(
+        marshaled(&Response::DiscoverablePage { next: go_on, as_of: Seq(9) }),
+        r#"{"as_of":9,"next":{"arranged_at":7,"at":"4097","surface":"1.0.1.0.64"},"resp":"discoverable_from_page"}"#,
+        "a page that found no touch carries no `val`"
+    );
+    let pairs = || CompareReport(vec![CorrPair { d1: d1(), u1: vp(1, 1), d2: d2(), u2: vp(1, 3), width: n(5) }]);
+    assert_eq!(
+        marshaled(&Response::ComparePage { rep: pairs(), next: operands, as_of: Seq(9) }),
+        r#"{"as_of":9,"next":{"rho1":{"arranged_at":7,"at":"1","surface":"1.0.1.0.1"},"rho2":{"arranged_at":null,"at":"4097","surface":"1.0.1.0.64"}},"pairs":[{"d1":"1.0.1.0.1","d2":"1.0.1.0.64","u1":{"ordinal":"1","subspace":"1"},"u2":{"ordinal":"3","subspace":"1"},"width":"5"}],"resp":"compare_page"}"#
+    );
+    assert_eq!(
+        marshaled(&Response::Compare { rep: pairs(), as_of: Seq(9) }),
+        r#"{"as_of":9,"pairs":[{"d1":"1.0.1.0.1","d2":"1.0.1.0.64","u1":{"ordinal":"1","subspace":"1"},"u2":{"ordinal":"3","subspace":"1"},"width":"5"}],"resp":"compare"}"#,
+        "a compare that fits answers as it did, no go-on beside it"
     );
 }
 

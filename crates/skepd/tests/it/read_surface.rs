@@ -303,34 +303,34 @@ fn a_draft_homed_link_is_dropped_from_the_guest_s_result_sets_and_absent_by_addr
     let v = op(
         port,
         None,
-        &format!(r#"{{"op":"discoverable_from","a":"{link}","d":"{CLAIMANT_DOC1}"}}"#),
+        &discoverable_from_frame(&link, CLAIMANT_DOC1),
     );
     assert_eq!(
         expect_resp(&v, "rejected")["code"].as_str(),
         Some("not_a_link"),
         "absent ⟹ the answer a non-link gets, never `false`: {v}"
     );
-    let v = op(port, None, &format!(r#"{{"op":"project","a":"{link}","slot":1,"d":"{CLAIMANT_DOC1}"}}"#));
+    let v = op(port, None, &project_frame(&link, 1, CLAIMANT_DOC1));
     assert_eq!(
         expect_resp(&v, "rejected")["code"].as_str(),
         Some("not_a_link"),
         "absent ⟹ the answer a non-link gets: {v}"
     );
-    let v = op(port, Some(&owner), &format!(r#"{{"op":"project","a":"{link}","slot":1,"d":"{CLAIMANT_DOC1}"}}"#));
+    let v = op(port, Some(&owner), &project_frame(&link, 1, CLAIMANT_DOC1));
     expect_resp(&v, "span_set");
 
     // THE DUAL ROW (PUB-6.8): `d` is consulted FIRST — a draft `d` answers
     // `withheld` naming it, ahead of the link's own absence; the owner gets
     // the answer.
-    let v = op(port, None, &format!(r#"{{"op":"discoverable_from","a":"{link}","d":"{draft}"}}"#));
+    let v = op(port, None, &discoverable_from_frame(&link, &draft));
     assert_withheld(&v, &draft);
-    let v = op(port, Some(&owner), &format!(r#"{{"op":"discoverable_from","a":"{link}","d":"{draft}"}}"#));
+    let v = op(port, Some(&owner), &discoverable_from_frame(&link, &draft));
     assert_eq!(
         expect_resp(&v, "bool")["val"],
         serde_json::json!(true),
         "its TO endpoint reaches its home's content, so the owner discovers it: {v}"
     );
-    let v = op(port, None, &format!(r#"{{"op":"project","a":"{link}","slot":1,"d":"{draft}"}}"#));
+    let v = op(port, None, &project_frame(&link, 1, &draft));
     assert_withheld(&v, &draft);
 
     sd.shutdown();

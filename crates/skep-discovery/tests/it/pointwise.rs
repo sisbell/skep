@@ -2,23 +2,27 @@
 //! overlap discoverability shares with the region family's stab, the one
 //! shape where it parts from the projection and the coarse one where they
 //! agree, the order their refusals speak in, the absence rule both apply, and
-//! the ispan budget and join square that hold them — the ispans counted on a
-//! published address's trunk head, both budgets asked before an ispan is read,
-//! and the square at a step that builds nothing per pair. Which arrangement
-//! the pair reads is `head_float`'s.
+//! their pages — a document past the ispan budget answered in pages whose
+//! answers joined are the whole read's, each page sized by the budget its
+//! own join multiplies and ending at an ispan's reach, the discoverability
+//! read stopping at its first touch and ranging over both subspaces, a
+//! continuation held to the arrangement and the state its first page read,
+//! the pages read off a published address's trunk head, no ispan read past
+//! the one that ends a page, and the touch test at a step that builds
+//! nothing per pair. Which arrangement the pair reads is `head_float`'s.
 
 use crate::common;
 use crate::heap::{heap_bytes, settled_heap_bytes};
 
 use common::*;
-use skep_address::{classify_spans, is_prefix, Address, Span, SpanRel};
+use skep_address::{classify_spans, is_prefix, Address, Nat, Span, SpanRel, SpanSet};
 use skep_arrangement::AsOf;
-use skep_arrangement::{HasM5, Vstream};
+use skep_arrangement::{seat_link, HasM5, Ispan, Vstream};
 use skep_discovery::{
-    addressably_discoverable_from_on, project_on, OrphanReport, QueryError, FROM, MAX_ANSWER_SPANS,
-    MAX_IMAGE_ISPANS, TO, TYPE,
+    addressably_discoverable_from_on, project_on, DiscoverablePage, GoOn, OrphanReport,
+    ProjectPage, QueryError, FROM, MAX_ANSWER_SPANS, MAX_IMAGE_ISPANS, TO, TYPE,
 };
-use skep_kernel::Snapshot;
+use skep_kernel::{Kernel, Snapshot};
 use skep_links::{enc, HasLinks, LinkWriter, SlotArg};
 
 #[test]
@@ -434,46 +438,46 @@ fn the_pointwise_reads_apply_the_absence_rule_after_the_document_and_before_resi
 
     // Admitted, the link answers as a link, the retracted link as present and
     // not active, and the non-link as a non-link …
-    assert!(project_on(&snap, &doc2_link, FROM, &doc1(), &every_home)
+    assert!(project_all_on(&snap, &doc2_link, FROM, &doc1(), &every_home)
         .expect("project")
         .denotes(&t(&[1, 1])));
     assert_eq!(
-        addressably_discoverable_from_on(&snap, &doc2_link, &doc1(), &every_home),
+        discoverable_all_on(&snap, &doc2_link, &doc1(), &every_home),
         Ok(true)
     );
     assert_eq!(
-        addressably_discoverable_from_on(&snap, &retracted, &doc1(), &every_home),
+        discoverable_all_on(&snap, &retracted, &doc1(), &every_home),
         Ok(false)
     );
     assert_eq!(
-        project_on(&snap, &nothing, FROM, &doc1(), &every_home),
+        project_all_on(&snap, &nothing, FROM, &doc1(), &every_home),
         Err(QueryError::NotALink)
     );
     assert_eq!(
-        addressably_discoverable_from_on(&snap, &nothing, &doc1(), &every_home),
+        discoverable_all_on(&snap, &nothing, &doc1(), &every_home),
         Err(QueryError::NotALink)
     );
     // … and refused, the three cannot be told apart — the retracted link
     // included.
     for addr in [&doc2_link, &retracted, &nothing] {
         assert_eq!(
-            project_on(&snap, addr, FROM, &doc1(), &cannot_read_doc2),
+            project_all_on(&snap, addr, FROM, &doc1(), &cannot_read_doc2),
             Err(QueryError::NotALink),
             "{addr:?} is absent to project"
         );
         assert_eq!(
-            addressably_discoverable_from_on(&snap, addr, &doc1(), &cannot_read_doc2),
+            discoverable_all_on(&snap, addr, &doc1(), &cannot_read_doc2),
             Err(QueryError::NotALink),
             "{addr:?} is absent to addressably_discoverable_from"
         );
     }
     // After the document gate: the document fault still speaks first.
     assert_eq!(
-        project_on(&snap, &doc2_link, FROM, &unregistered_doc(), &cannot_read_doc2),
+        project_all_on(&snap, &doc2_link, FROM, &unregistered_doc(), &cannot_read_doc2),
         Err(QueryError::DocNotRegistered)
     );
     assert_eq!(
-        addressably_discoverable_from_on(&snap, &doc2_link, &unregistered_doc(), &cannot_read_doc2),
+        discoverable_all_on(&snap, &doc2_link, &unregistered_doc(), &cannot_read_doc2),
         Err(QueryError::DocNotRegistered)
     );
     // A NODE or an ACCOUNT address has no home: nothing to withhold, even
@@ -484,12 +488,12 @@ fn the_pointwise_reads_apply_the_absence_rule_after_the_document_and_before_resi
     for homeless in [a(&[1]), a(&[1, 0, 1])] {
         for reader in [&every_home as &dyn Fn(&Address) -> bool, &no_one] {
             assert_eq!(
-                project_on(&snap, &homeless, FROM, &doc1(), reader),
+                project_all_on(&snap, &homeless, FROM, &doc1(), reader),
                 Err(QueryError::NotALink),
                 "project, {homeless:?}"
             );
             assert_eq!(
-                addressably_discoverable_from_on(&snap, &homeless, &doc1(), reader),
+                discoverable_all_on(&snap, &homeless, &doc1(), reader),
                 Err(QueryError::NotALink),
                 "addressably_discoverable_from, {homeless:?}"
             );
@@ -502,7 +506,7 @@ fn the_pointwise_reads_apply_the_absence_rule_after_the_document_and_before_resi
     let asked = Asked::default();
     let recorder = asked.recorder();
     assert_eq!(
-        project_on(&snap, &nothing, FROM, &doc1(), &recorder),
+        project_all_on(&snap, &nothing, FROM, &doc1(), &recorder),
         Err(QueryError::NotALink)
     );
     assert_eq!(
@@ -511,7 +515,7 @@ fn the_pointwise_reads_apply_the_absence_rule_after_the_document_and_before_resi
         "project asks before the resident-link read"
     );
     assert_eq!(
-        addressably_discoverable_from_on(&snap, &nothing, &doc1(), &recorder),
+        discoverable_all_on(&snap, &nothing, &doc1(), &recorder),
         Err(QueryError::NotALink)
     );
     assert_eq!(
@@ -521,239 +525,423 @@ fn the_pointwise_reads_apply_the_absence_rule_after_the_document_and_before_resi
     );
 }
 
-/// §5 — the same ispan CONSTANT at both pointwise reads, over the two
-/// different quantities each of them multiplies: `project` prices `d`'s
-/// content ispans, which is what M5's join reads, and
-/// `addressably_discoverable_from` prices content plus link ispans, which is
-/// what LP12 ranges over. So the two do not refuse the same documents, and
-/// the last case here is the one link that separates them — without it the
-/// fixture seats every link in doc1, leaving doc2's link ispans at zero, where
-/// the two quantities coincide and the wrong rule passes. Once `d` is past
-/// the budget it also shows each read's refusal ORDER, which no in-budget
-/// `d` can: every argument about `a` is refused ahead of the budget, and a
-/// retracted `a` gets its answer from `addressably_discoverable_from` before
-/// the budget, while `project`, which no retraction narrows, still meets it.
-#[test]
-fn the_pointwise_pair_holds_one_ispan_constant_over_two_quantities() {
-    let k = kernel();
-    let store = LinkWriter::new(&k, &EVERYONE);
-    seed_content(&k, &doc1(), 1);
-    let e1 = link(&store, &doc1(), &[ca(1)], &[ca(101)]);
-    let reads = Reads(&k);
+/// The budget as a count of positions, ispans or spans in a `u32`.
+const MAX: u32 = MAX_IMAGE_ISPANS as u32;
 
-    // Well under the budget, both answer.
-    reads
-        .project(&e1, FROM, &doc1())
-        .expect("well under the budget");
-    assert_eq!(reads.addressably_discoverable_from(&e1, &doc1()), Ok(true));
-
-    // Fragment doc2 to exactly the budget: one COPY placing the SAME source
-    // position many times — each placement is a width-1 ispan that abuts
-    // nothing, so the arrangement holds one ispan per spec rather than
-    // coalescing them. This is the world quantity the budget prices, and a
-    // caller can build it far faster than a reader can pay for it.
-    let vstream = Vstream::new(&k);
-    let specs = vec![spec(&doc1(), 1, 1, 1); MAX_IMAGE_ISPANS];
-    vstream.copy(SYS, &doc2(), vp(1, 1), &specs, AsOf::Typed(k.current_seq())).expect("copy succeeds");
-    let snap = k.snapshot();
-    assert_eq!(snap.world().m5().content_ispans(&doc2()).len(), MAX_IMAGE_ISPANS);
-    assert_eq!(snap.world().m5().link_ispans(&doc2()).len(), 0);
-    reads
-        .project(&e1, FROM, &doc2())
-        .expect("MAX content ispans");
-    reads
-        .addressably_discoverable_from(&e1, &doc2())
-        .expect("MAX ispans over both subspaces");
-
-    // ONE link ispan seated in doc2 — and the two counts part company. The
-    // content ispans are untouched, so `project` still answers; the LINK ispans
-    // put `addressably_discoverable_from` one over, because LP12 ranges over
-    // both subspaces and it must price both.
-    link(&store, &doc2(), &[ca(1)], &[ca(103)]);
-    let snap = k.snapshot();
-    assert_eq!(snap.world().m5().content_ispans(&doc2()).len(), MAX_IMAGE_ISPANS);
-    assert_eq!(snap.world().m5().link_ispans(&doc2()).len(), 1);
-    reads
-        .project(&e1, FROM, &doc2())
-        .expect("its content ispans are still MAX");
-    assert_eq!(
-        reads.addressably_discoverable_from(&e1, &doc2()),
-        Err(QueryError::ImageTooLarge)
-    );
-
-    // One CONTENT ispan past it, and both refuse — the quantities differ, the
-    // constant does not.
-    vstream.copy(SYS, &doc2(), vp(1, 1), &[spec(&doc1(), 1, 1, 1)], AsOf::Typed(k.current_seq()))
-        .expect("copy succeeds");
-    assert_eq!(
-        reads.project(&e1, FROM, &doc2()),
-        Err(QueryError::ImageTooLarge)
-    );
-    assert_eq!(
-        reads.addressably_discoverable_from(&e1, &doc2()),
-        Err(QueryError::ImageTooLarge)
-    );
-    // The unregistered `d` shows the document gate's own verdict, and no
-    // order: an unregistered document carries no ispans, so it has no budget to
-    // be refused ahead of. The order is shown by the arguments about `a`,
-    // asked of a `d` PAST the budget — a non-link, and an `a` absent to the
-    // reader, are each refused ahead of it, on both reads.
-    assert_eq!(
-        reads.project(&e1, FROM, &unregistered_doc()),
-        Err(QueryError::DocNotRegistered)
-    );
-    assert_eq!(reads.project(&ca(1), FROM, &doc2()), Err(QueryError::NotALink));
-    assert_eq!(
-        reads.addressably_discoverable_from(&ca(1), &doc2()),
-        Err(QueryError::NotALink)
-    );
-    let cannot_read_doc1 = |d: &Address| *d != doc1();
-    let snap = k.snapshot();
-    assert_eq!(
-        addressably_discoverable_from_on(&snap, &e1, &doc2(), &cannot_read_doc1),
-        Err(QueryError::NotALink)
-    );
-    assert_eq!(
-        project_on(&snap, &e1, FROM, &doc2(), &cannot_read_doc1),
-        Err(QueryError::NotALink)
-    );
-    // A RETRACTED `a` answers `addressably_discoverable_from` between its
-    // `NotALink` and its budget, so it never meets the budget; `project`,
-    // which no retraction narrows, still does.
-    store.nullify(SYS, &doc2(), &e1).expect("nullify succeeds");
-    assert_eq!(reads.addressably_discoverable_from(&e1, &doc2()), Ok(false));
-    assert_eq!(
-        reads.project(&e1, FROM, &doc2()),
-        Err(QueryError::ImageTooLarge)
-    );
+/// The ordinals at which the pages of a read of `region` began: the
+/// region's first, and each go-on's.
+fn page_starts<P>(pages: &[P], next: impl Fn(&P) -> Option<&GoOn>) -> Vec<u32> {
+    pages.iter().filter_map(next).map(|next| u32::try_from(&next.at).expect("a small ordinal")).collect()
 }
 
-/// §5 — both pointwise budgets count the ispans of `d`'s READING SURFACE, the
-/// arrangement each read joins against, never the document named
-/// (HEAD-FLOAT, PUB-2.53). The test above holds the ispan constant on a private
-/// document, where the two are one arrangement, and `published_world` holds
-/// one ispan on either side, so a count taken off the address named — the count
-/// the delete preview takes, which reads `d` because the preview does not
-/// float — passes every other test. Here pdoc's own arrangement holds one
-/// ispan and its head `MAX`, and the steps are that test's: at `MAX` content
-/// ispans both reads answer; one link seated in the head puts
-/// `addressably_discoverable_from`, which counts both subspaces, past its
-/// budget while `project`, which counts content alone, answers; one declared
-/// deposit on the head puts both past it. Each verdict is asked of pdoc and
-/// of the head, which must agree. These are reads the daemon runs with no
-/// scan permit, on documents a guest may read.
+/// The coverage `a`'s FROM end names, as M7 stores it.
+fn coverage_of(snap: &Snapshot<World>, a: &Address) -> SpanSet {
+    snap.world().links().followlink(a, FROM).expect("a deposited link's slot")
+}
+
+/// Whether some span of `a`'s slots overlaps an ispan of doc2's reading
+/// surface, either subspace, by M1's classification: the discoverability
+/// read's answer over the whole surface, asked of the stores directly.
+fn touches_doc2(snap: &Snapshot<World>, a: &Address) -> bool {
+    let w = snap.world();
+    let link = w.links().readlink(a).expect("a deposited link");
+    let spans: Vec<Span> = link.slots().flat_map(|end| end.spans().map(|span| span.to_span()).collect::<Vec<_>>()).collect();
+    w.m5().content_ispans(&doc2()).chain(w.m5().link_ispans(&doc2())).any(|ispan| {
+        let extent = ispan.iextent();
+        spans.iter().any(|span| matches!(classify_spans(span, &extent), SpanRel::ProperOverlap | SpanRel::Containment | SpanRel::Equal))
+    })
+}
+
+/// §5 — A PROJECTION IS ANSWERED IN PAGES OVER THE WHOLE SURFACE. A link end
+/// projected into a document of 4,097 and of 65,536 ispans is never refused
+/// for the ispans: it answers the page that fits and where the rest begins,
+/// and the pages' sets, unioned and normalized, are M5's projection of the
+/// coverage over the whole surface, asked of M5 directly. A page holds at
+/// most `⌊MAX_ANSWER_SPANS ÷ |coverage|⌋` ispans and at most the ispan
+/// budget — so a coverage of one span and of sixteen page by the budget,
+/// one of 256 spans by 256 ispans, and one at the slot's cap, 4,096 spans,
+/// by sixteen — and the whole read is as many pages as that count divides
+/// the surface into.
 #[test]
-fn the_pointwise_budgets_count_the_trunk_heads_ispans_not_the_address_named() {
-    let k = fragmented_head_world(MAX_IMAGE_ISPANS);
+fn a_projection_past_the_ispan_budget_is_answered_in_pages_over_the_whole_surface() {
+    // The widest coverages are asked of the smaller documents: a page's
+    // work is its ispans by the coverage's spans, whatever the document.
+    for (count, coverages) in [(MAX + 1, &[1u32, 16, 256][..]), (1 << 16, &[1, 16]), (400, &[MAX])] {
+        let k = kernel();
+        scattered(&k, count);
+        let store = LinkWriter::new(&k, &EVERYONE);
+        let snap_region = |k: &Kernel<World>| {
+            let snap = k.snapshot();
+            let region = content_of(&snap, &doc2());
+            (snap, region)
+        };
+        for &spans in coverages {
+            // Addresses spread over the document where it holds as many, so
+            // every page holds a position that answers.
+            let step = (count / spans).max(1);
+            let from: Vec<Address> = (0..spans).map(|i| ca(1 + i * step)).collect();
+            let a = link(&store, &doc1(), &from, &[ca(count + 4_200)]);
+            let (snap, region) = snap_region(&k);
+            let coverage = coverage_of(&snap, &a);
+            assert_eq!(coverage.len(), spans as usize);
+            let most = (MAX_ANSWER_SPANS as u32 / spans).min(MAX);
+            let (set, pages) = project_pages_on(&snap, &a, FROM, &doc2(), &region, &every_home).expect("never refused for the ispans");
+            assert_eq!(set, snap.world().m5().project(&doc2(), &coverage), "{count} ispans, {spans} spans: the pages joined are the whole projection");
+            assert!(!set.is_empty());
+            assert_eq!(pages.len() as u32, count.div_ceil(most), "{count} ispans in pages of {most}");
+            // Each ispan is one position here, so a page's ispans are the
+            // ordinals between two go-ons.
+            let starts: Vec<u32> = std::iter::once(1).chain(page_starts(&pages, |page| page.next.as_ref())).collect();
+            assert!(starts.windows(2).all(|pair| pair[1] - pair[0] == most), "every page but the last holds {most} ispans: {starts:?}");
+            assert!(pages.iter().all(|page| page.next.as_ref().is_none_or(|next| next.surface == doc2())));
+            // A page answers inside its own ispans.
+            for (page, from) in pages.iter().zip(&starts) {
+                assert!(page.set.iter().all(|span| page_holds(span, *from, most)), "a page's set lies in its own ispans");
+            }
+        }
+    }
+}
+
+/// Whether the content V-span `span` lies within the `most` positions from
+/// ordinal `from`.
+fn page_holds(span: &Span, from: u32, most: u32) -> bool {
+    let (start, reach) = (span.start().clone(), span.reach());
+    t(&[1, from]) <= start && reach <= t(&[1, from + most])
+}
+
+/// §5 — A PROJECTION THAT FITS ONE PAGE ANSWERS IT WHOLE, and over the
+/// stretch asked alone: at the budget's ispans and under it the page names
+/// no rest and is M5's projection; a region of part of the document answers
+/// the footprint inside that part, a region of several spans each span's,
+/// an empty region nothing; and a slot of no span answers the empty set.
+#[test]
+fn a_projection_within_one_page_answers_whole_over_the_stretch_asked() {
+    let k = kernel();
+    scattered(&k, MAX);
+    let store = LinkWriter::new(&k, &EVERYONE);
+    // doc2's positions 1 to 3 and 2,049 to 2,051: its first three odd and
+    // its first three even addresses.
+    let a = link(&store, &doc1(), &[ca(1), ca(3), ca(5), ca(2), ca(4), ca(6)], &[ca(MAX + 101)]);
+    let empty = store
+        .makelink(SYS, &doc1(), SlotArg::Addrs(vec![]), SlotArg::Addrs(vec![ca(MAX + 102)]), SlotArg::Addrs(vec![rel()]))
+        .expect("an empty FROM is admitted")
+        .0;
+    let snap = k.snapshot();
+    let whole = content_of(&snap, &doc2());
+    let footprint: SpanSet = [vspan(1, 1, 3), vspan(1, MAX / 2 + 1, 3)].into_iter().collect();
+    let page = |region: &[Span]| project_on(&snap, &a, FROM, &doc2(), region, None, &every_home);
+    assert_eq!(page(&whole), Ok(ProjectPage { set: footprint.clone(), next: None }));
+    assert_eq!(snap.world().m5().project(&doc2(), &coverage_of(&snap, &a)), footprint);
+    // Part of the document: the footprint inside it, clipped at its edges.
+    assert_eq!(page(&[vspan(1, 2, 2_050)]), Ok(ProjectPage { set: [vspan(1, 2, 2), vspan(1, 2_049, 3)].into_iter().collect(), next: None }));
+    assert_eq!(page(&[vspan(1, 10, 100)]), Ok(ProjectPage { set: SpanSet::empty(), next: None }));
+    // Several spans, each its own part; a span past the end resolves none.
+    assert_eq!(
+        page(&[vspan(1, 2_050, 1), vspan(1, 3, 1), vspan(1, MAX + 5, 9)]),
+        Ok(ProjectPage { set: [vspan(1, 3, 1), vspan(1, 2_050, 1)].into_iter().collect(), next: None })
+    );
+    assert_eq!(page(&[]), Ok(ProjectPage { set: SpanSet::empty(), next: None }));
+    assert_eq!(
+        project_on(&snap, &empty, FROM, &doc2(), &whole, None, &every_home),
+        Ok(ProjectPage { set: SpanSet::empty(), next: None }),
+        "a slot of no span joins nothing"
+    );
+    // The region gate, as the image's: a span of the link subspace, and one
+    // that is no ordinal span.
+    assert_eq!(page(&[vspan(2, 1, 1)]), Err(QueryError::BadRegion));
+    assert_eq!(page(&[vspan(1, 1, 1), Span::new(t(&[1, 1, 1]), t(&[0, 0, 1])).expect("T12")]), Err(QueryError::BadRegion));
+}
+
+/// §5 — NO PAGE OF A PROJECTION CUTS AN ISPAN, and a page's size follows
+/// the coverage: over ispans of widths 1 to 9, every go-on is the ordinal
+/// an ispan opens at, and the continuation reads the next ispan whole. A
+/// slot of 17 spans pages by `⌊MAX_ANSWER_SPANS ÷ 17⌋` = 3,855 ispans, where
+/// one of 16 pages by the ispan budget.
+#[test]
+fn no_page_of_a_projection_cuts_an_ispan_and_its_size_follows_the_coverage() {
+    let k = kernel();
+    seed_content(&k, &doc1(), 9);
+    let specs: Vec<_> = (0..5_000u32).map(|i| spec(&doc1(), 1, 1, 1 + i % 9)).collect();
+    Vstream::new(&k).copy(SYS, &doc2(), vp(1, 1), &specs, AsOf::Typed(k.current_seq())).expect("copy succeeds");
+    let store = LinkWriter::new(&k, &EVERYONE);
+    let sixteen = link(&store, &doc1(), &vec![ca(1); 16], &[ca(101)]);
+    let seventeen = link(&store, &doc1(), &vec![ca(1); 17], &[ca(101)]);
+    let snap = k.snapshot();
+    // Each ispan's first ordinal, and one past the last.
+    let mut opens = vec![1u32];
+    for held in snap.world().m5().content_ispans(&doc2()) {
+        opens.push(opens.last().expect("nonempty") + u32::try_from(&held.width()).expect("a small width"));
+    }
+    let region = content_of(&snap, &doc2());
+    for (a, most) in [(&sixteen, MAX), (&seventeen, MAX_ANSWER_SPANS as u32 / 17)] {
+        let coverage = coverage_of(&snap, a);
+        let (set, pages) = project_pages_on(&snap, a, FROM, &doc2(), &region, &every_home).expect("answered in pages");
+        assert_eq!(set, snap.world().m5().project(&doc2(), &coverage));
+        let starts = page_starts(&pages, |page| page.next.as_ref());
+        assert_eq!(pages.len() as u32, 5_000u32.div_ceil(most));
+        let expected: Vec<u32> = (1..pages.len() as u32).map(|page| opens[(page * most) as usize]).collect();
+        assert_eq!(starts, expected, "each go-on is the ordinal ispan {most}, {} … opens at", 2 * most);
+    }
+}
+
+/// §5 — ONE STATE A PAGE SET. A draft read one page and then written
+/// refuses the continuation of either read `PageMoved`, nothing answered;
+/// another document's write moves the board and not the draft; the read
+/// begun again answers the new state whole. A continuation is held to its
+/// go-on as the image's is: an arrangement that is not the document's, and
+/// a region that does not begin where the go-on says, are `BadRegion`.
+#[test]
+fn a_pointwise_continuation_is_refused_once_the_draft_is_written() {
+    let k = kernel();
+    scattered(&k, 5_000);
+    let store = LinkWriter::new(&k, &EVERYONE);
+    let a = link(&store, &doc1(), &[scattered_at(5_000, 4_500)], &[ca(9_001)]);
+    let nowhere = link(&store, &doc1(), &[ca(9_002)], &[ca(9_003)]);
+    let snap = k.snapshot();
+    let whole = content_of(&snap, &doc2());
+    let projected = project_on(&snap, &a, FROM, &doc2(), &whole, None, &every_home).expect("a first page");
+    let reached = addressably_discoverable_from_on(&snap, &nowhere, &doc2(), &whole, None, &every_home).expect("a first page");
+    assert_eq!((projected.set.is_empty(), reached.val), (true, false), "the first page finds nothing");
+    let (next, reach_next) = (projected.next.expect("a go-on"), reached.next.expect("a go-on"));
+    assert_eq!(next, GoOn { at: n(MAX + 1), surface: doc2(), arranged_at: snap.world().m5().arranged_at(&doc2()) });
+    assert_eq!(reach_next, next, "one go-on for every paged read");
+    let rest = rest_of_region(&whole, &next);
+    let continued = |k: &Kernel<World>| {
+        let snap = k.snapshot();
+        (
+            project_on(&snap, &a, FROM, &doc2(), &rest, Some(&next), &every_home),
+            addressably_discoverable_from_on(&snap, &nowhere, &doc2(), &rest, Some(&next), &every_home),
+        )
+    };
+
+    // Another document's write moves the board and not the draft.
+    seed_content(&k, &doc1(), 1);
+    let (projected, reached) = continued(&k);
+    assert_eq!(projected, Ok(ProjectPage { set: SpanSet::singleton(vspan(1, 4_500, 1)), next: None }));
+    assert_eq!(reached, Ok(DiscoverablePage { val: false, next: None }));
+
+    // Held to the go-on: another arrangement, a region that begins elsewhere.
+    let snap = k.snapshot();
+    let elsewhere = GoOn { surface: doc1(), ..next.clone() };
+    assert_eq!(project_on(&snap, &a, FROM, &doc2(), &rest, Some(&elsewhere), &every_home), Err(QueryError::BadRegion));
+    assert_eq!(addressably_discoverable_from_on(&snap, &a, &doc2(), &whole, Some(&next), &every_home), Err(QueryError::BadRegion));
+    assert_eq!(project_on(&snap, &a, FROM, &doc2(), &[], Some(&next), &every_home), Err(QueryError::BadRegion));
+
+    // The draft's own write: one position placed at its front.
+    seed_content(&k, &doc2(), 1);
+    assert_eq!(continued(&k), (Err(QueryError::PageMoved), Err(QueryError::PageMoved)), "nothing answered");
+    // The gates of `d` speak first, and then the continuation's, ahead of
+    // every argument about the link.
+    let snap = k.snapshot();
+    assert_eq!(project_on(&snap, &ca(1), FROM, &doc2(), &rest, Some(&next), &every_home), Err(QueryError::PageMoved));
+    assert_eq!(project_on(&snap, &ca(1), FROM, &unregistered_doc(), &rest, Some(&next), &every_home), Err(QueryError::DocNotRegistered));
+    // Begun again: the new state, whole.
+    let (set, pages) = project_pages_on(&snap, &a, FROM, &doc2(), &content_of(&snap, &doc2()), &every_home).expect("read again");
+    assert_eq!((set, pages.len()), (SpanSet::singleton(vspan(1, 4_501, 1)), 2));
+}
+
+/// §5 — DISCOVERABILITY PAST THE ISPAN BUDGET IS READ IN PAGES AND STOPS AT
+/// ITS FIRST TOUCH. Over a document of 4,097 and of 65,536 content ispans
+/// and one link ispan: a link whose one witness is on the first page
+/// answers true on that page; one whose witness is the last content ispan,
+/// on the last content page; one whose witness is a link `d` seats, on the
+/// page that reads the link ispan — the last content page where it has
+/// room, the page after where it has none; a link with none answers false
+/// after every page of both subspaces; and a retracted link answers false
+/// with no ispan read. Each answer is the one the stores give over the
+/// whole surface.
+#[test]
+fn discoverability_past_the_ispan_budget_is_read_in_pages_and_stops_at_its_first_touch() {
+    for count in [MAX + 1, 1 << 16] {
+        let k = kernel();
+        scattered(&k, count);
+        let store = LinkWriter::new(&k, &EVERYONE);
+        let seated = link(&store, &doc2(), &[ca(count + 201)], &[ca(count + 202)]);
+        let first = link(&store, &doc1(), &[scattered_at(count, 1)], &[ca(count + 101)]);
+        let last = link(&store, &doc1(), &[scattered_at(count, count)], &[ca(count + 102)]);
+        let in_links = link(&store, &doc1(), &[ca(count + 103)], std::slice::from_ref(&seated));
+        let none = link(&store, &doc1(), &[ca(count + 104)], &[ca(count + 105)]);
+        let retracted = link(&store, &doc1(), &[scattered_at(count, 1)], &[ca(count + 106)]);
+        store.nullify(SYS, &doc1(), &retracted).expect("nullify succeeds");
+        let snap = k.snapshot();
+        assert_eq!(snap.world().m5().link_ispan_count(&doc2()), 1);
+        let region = surface_of(&snap, &doc2());
+        let content_pages = (count as usize).div_ceil(MAX_IMAGE_ISPANS);
+        let every_page = (count as usize + 1).div_ceil(MAX_IMAGE_ISPANS);
+        for (case, a, pages_expected) in [
+            ("the first page", &first, 1),
+            ("the last content page", &last, content_pages),
+            ("the link subspace alone", &in_links, every_page),
+            ("no witness", &none, every_page),
+        ] {
+            let (val, pages) = discoverable_pages_on(&snap, a, &doc2(), &region, &every_home).expect("never refused for the ispans");
+            assert_eq!(val, touches_doc2(&snap, a), "{count} ispans, {case}");
+            assert_eq!(val, case != "no witness");
+            assert_eq!(pages.len(), pages_expected, "{count} ispans, {case}: the read stops at the page that answers it");
+            assert!(pages[..pages.len() - 1].iter().all(|page| !page.val && page.next.is_some()), "{case}: a page before the last finds nothing and names a rest");
+        }
+        // Where the last content page has no room for the link ispan, its
+        // rest begins at the link span's own start.
+        let (_, pages) = discoverable_pages_on(&snap, &none, &doc2(), &region, &every_home).expect("answered");
+        assert_eq!(pages[content_pages - 1].next.as_ref().map(|next| next.at.clone()), (every_page > content_pages).then(|| n(1)));
+        // A retracted link: false, and no page.
+        assert_eq!(
+            addressably_discoverable_from_on(&snap, &retracted, &doc2(), &region, None, &every_home),
+            Ok(DiscoverablePage { val: false, next: None })
+        );
+        // The content alone, asked alone: the link-subspace witness is not
+        // in the stretch, and the read says so.
+        let content = content_of(&snap, &doc2());
+        assert_eq!(discoverable_pages_on(&snap, &in_links, &doc2(), &content, &every_home).map(|(val, pages)| (val, pages.len())), Ok((false, content_pages)));
+    }
+}
+
+/// §5 — THE DISCOVERABILITY READ PAGES THE LINK SUBSPACE TOO, in region
+/// order after the content: a document of 100 content ispans and 5,000
+/// link ispans, more than one page holds, is one page of its content,
+/// ending where the link spans begin, and two of its link ispans; a
+/// continuation's region opens in the link subspace at the ordinal its
+/// go-on names; and a witness among the link ispans of the last page is
+/// found there. With 3,000 link ispans the region is one page, both
+/// subspaces together. The region gate admits link spans after content
+/// spans and nothing else.
+#[test]
+fn the_discoverability_read_pages_the_link_subspace_after_the_content() {
+    let k = kernel();
+    scattered(&k, 100);
+    for ordinal in 1..=5_000u32 {
+        seat_link(&k, &doc2(), &la2(2 * ordinal)).expect("a home link seats");
+    }
+    let store = LinkWriter::new(&k, &EVERYONE);
+    let witnessed = link(&store, &doc1(), &[ca(301)], &[la2(9_000)]); // the 4,500th link ispan
+    let none = link(&store, &doc1(), &[ca(302)], &[ca(303)]);
+    let snap = k.snapshot();
+    assert_eq!((snap.world().m5().content_ispan_count(&doc2()), snap.world().m5().link_ispan_count(&doc2())), (100, 5_000));
+    let region = surface_of(&snap, &doc2());
+    assert_eq!(region, vec![vspan(1, 1, 100), vspan(2, 1, 5_000)]);
+
+    let (val, pages) = discoverable_pages_on(&snap, &none, &doc2(), &region, &every_home).expect("answered");
+    assert_eq!((val, pages.len()), (false, 3), "the content, then two pages of link ispans");
+    let starts = page_starts(&pages, |page| page.next.as_ref());
+    assert_eq!(starts, [1, MAX + 1], "the link span's start, then a link ordinal inside it");
+    let (val, pages) = discoverable_pages_on(&snap, &witnessed, &doc2(), &region, &every_home).expect("answered");
+    assert_eq!((val, pages.len()), (true, 3), "found on the page that holds its ispan");
+    assert!(touches_doc2(&snap, &witnessed) && !touches_doc2(&snap, &none));
+
+    // A continuation inside the link span: its region's first span begins at
+    // the go-on's ordinal, in the link subspace.
+    let inside = GoOn { at: n(MAX + 1), surface: doc2(), arranged_at: snap.world().m5().arranged_at(&doc2()) };
+    let page = |region: &[Span], cur: Option<&GoOn>| addressably_discoverable_from_on(&snap, &witnessed, &doc2(), region, cur, &every_home);
+    assert_eq!(page(&[vspan(2, MAX + 1, 904)], Some(&inside)), Ok(DiscoverablePage { val: true, next: None }));
+    assert_eq!(page(&[vspan(2, MAX, 905)], Some(&inside)), Err(QueryError::BadRegion), "a region that begins elsewhere");
+    // The link spans alone, as a first page: the same ispans, the same answer.
+    assert_eq!(discoverable_pages_on(&snap, &witnessed, &doc2(), &[vspan(2, 1, 5_000)], &every_home).map(|(val, pages)| (val, pages.len())), Ok((true, 2)));
+    // A stretch one page holds whole is one page, content and link ispans
+    // together.
+    let fits = [vspan(1, 1, 100), vspan(2, 1, 3_000)];
+    assert_eq!(page(&fits, None), Ok(DiscoverablePage { val: false, next: None }));
+    assert_eq!(page(&[vspan(1, 1, 100), vspan(2, 4_400, 200)], None), Ok(DiscoverablePage { val: true, next: None }));
+    // The region gate: link spans after content spans, and nothing else.
+    assert_eq!(page(&[vspan(2, 1, 5), vspan(1, 1, 5)], None), Err(QueryError::BadRegion), "a content span after a link span");
+    assert_eq!(page(&[vspan(3, 1, 5)], None), Err(QueryError::BadRegion), "a third subspace");
+    assert_eq!(page(&[], None), Ok(DiscoverablePage { val: false, next: None }), "an empty region reaches nothing");
+}
+
+/// §5 — A REGION THAT OPENS WITH A CONTENT SPAN IS NEVER LEFT INSIDE A LINK
+/// SPAN, even where its content spans resolve nothing: a document of no
+/// content and 5,000 link ispans, asked over a content span and then the
+/// link span, answers a first page that read no ispan and names the link
+/// span's own start, and its link ispans in the two pages after — so a
+/// reader composing each continuation from the region it sent reads on to
+/// the end, where a go-on naming a link ordinal for it would be read as a
+/// content ordinal and asked again without end. The link span asked alone
+/// opens with a link span, and its page ends inside it.
+#[test]
+fn a_discoverability_page_over_no_content_ends_where_the_link_spans_begin() {
+    let k = kernel();
+    for ordinal in 1..=5_000u32 {
+        seat_link(&k, &doc2(), &la2(2 * ordinal)).expect("a home link seats");
+    }
+    let store = LinkWriter::new(&k, &EVERYONE);
+    let witnessed = link(&store, &doc1(), &[ca(301)], &[la2(9_000)]); // the 4,500th link ispan
+    let none = link(&store, &doc1(), &[ca(302)], &[ca(303)]);
+    let snap = k.snapshot();
+    assert_eq!((snap.world().m5().content_ispan_count(&doc2()), snap.world().m5().link_ispan_count(&doc2())), (0, 5_000));
+    let region = [vspan(1, 1, 100), vspan(2, 1, 5_000)];
+
+    let first = addressably_discoverable_from_on(&snap, &none, &doc2(), &region, None, &every_home).expect("answered");
+    assert_eq!((first.val, first.next.as_ref().map(|next| next.at.clone())), (false, Some(n(1))), "no ispan read, the rest at the link span's start");
+    assert_eq!(rest_of_region(&region, first.next.as_ref().expect("a rest")), [vspan(2, 1, 5_000)]);
+    let (val, pages) = discoverable_pages_on(&snap, &none, &doc2(), &region, &every_home).expect("answered");
+    assert_eq!((val, pages.len()), (false, 3), "the empty content, then two pages of link ispans");
+    assert_eq!(page_starts(&pages, |page| page.next.as_ref()), [1, MAX + 1]);
+    let (val, pages) = discoverable_pages_on(&snap, &witnessed, &doc2(), &region, &every_home).expect("answered");
+    assert_eq!((val, pages.len()), (true, 3), "found on the page that holds its ispan");
+    // The link span alone: a page of it ends inside it.
+    let (val, pages) = discoverable_pages_on(&snap, &none, &doc2(), &[vspan(2, 1, 5_000)], &every_home).expect("answered");
+    assert_eq!((val, pages.len(), page_starts(&pages, |page| page.next.as_ref())), (false, 2, vec![MAX + 1]));
+}
+
+/// §5 — the touch test's page follows the link's WHOLE coverage: every span
+/// of every slot is tested against every ispan of a page, so the page is
+/// `⌊MAX_IMAGE_ISPANS² ÷ Σᵢ|eᵢ|⌋` ispans where that is under the ispan
+/// budget. With `M` the budget, a link `M + 1` spans wide pages by `M − 1`:
+/// over `M` ispans it is two pages, the first ending at ispan `M − 1`,
+/// where a link three spans wide is one.
+#[test]
+fn the_discoverability_page_follows_the_links_whole_coverage() {
+    let k = kernel();
+    seed_content(&k, &doc1(), 1);
+    let store = LinkWriter::new(&k, &EVERYONE);
+    // Each FROM is spans of unarranged addresses alone, so no page touches.
+    let narrow = link(&store, &doc1(), &[ca(10_000)], &[ca(101)]);
+    // A FROM of `M − 1` spans beside a one-span TO and TYPE: `M + 1` in all.
+    let unarranged: Vec<Address> = (0..MAX - 1).map(|j| ca(20_000 + j)).collect();
+    let wider = link(&store, &doc1(), &unarranged, &[ca(101)]);
+    Vstream::new(&k)
+        .copy(SYS, &doc2(), vp(1, 1), &vec![spec(&doc1(), 1, 1, 1); MAX_IMAGE_ISPANS], AsOf::Typed(k.current_seq()))
+        .expect("copy succeeds");
+    let snap = k.snapshot();
+    let region = surface_of(&snap, &doc2());
+    let (val, pages) = discoverable_pages_on(&snap, &narrow, &doc2(), &region, &every_home).expect("answered");
+    assert_eq!((val, pages.len()), (false, 1), "three spans against M ispans: one page");
+    let (val, pages) = discoverable_pages_on(&snap, &wider, &doc2(), &region, &every_home).expect("answered");
+    assert_eq!((val, pages.len()), (false, 2), "M + 1 spans: a page of M − 1 ispans");
+    assert_eq!(page_starts(&pages, |page| page.next.as_ref()), [MAX], "the first page ends at ispan M − 1");
+}
+
+/// §5 — the pages are of `d`'s READING SURFACE, the arrangement each read
+/// joins against, never the document named (HEAD-FLOAT, PUB-2.53): pdoc's
+/// own arrangement holds one ispan and its head 5,000, and both reads of
+/// the bare address answer in pages of the head's ispans, the go-on naming
+/// the head, each the answer the head named itself gives. A version landed
+/// between two pages moves where pdoc's readers float and not the page set,
+/// which the continuation answers from the member its first page read.
+#[test]
+fn the_pointwise_pages_are_of_the_trunk_heads_ispans_not_the_address_named() {
+    let k = fragmented_head_world(5_000);
     let store = LinkWriter::new(&k, &EVERYONE);
     let e1 = link(&store, &doc1(), &[pca(1)], &[ca(101)]); // touches every ispan of the head
-    let reads = Reads(&k);
+    let nowhere = link(&store, &doc1(), &[ca(102)], &[ca(103)]);
     let snap = k.snapshot();
-    assert_eq!(
-        snap.world().m5().content_ispans(&phead()).len(),
-        MAX_IMAGE_ISPANS
-    );
-    assert_eq!(snap.world().m5().content_ispans(&pdoc()).len(), 1);
+    assert_eq!((snap.world().m5().content_ispans(&phead()).len(), snap.world().m5().content_ispans(&pdoc()).len()), (5_000, 1));
+    let whole = [vspan(1, 1, 5_001)];
     for d in [pdoc(), phead()] {
-        assert_eq!(
-            reads.project(&e1, FROM, &d).err(),
-            None,
-            "{d:?}: MAX content ispans"
-        );
-        assert_eq!(
-            reads.addressably_discoverable_from(&e1, &d),
-            Ok(true),
-            "{d:?}"
-        );
+        let (set, pages) = project_pages_on(&snap, &e1, FROM, &d, &whole, &every_home).expect("answered in pages");
+        assert_eq!((set, pages.len()), (SpanSet::singleton(vspan(1, 1, 5_000)), 2), "{d:?}: the head's every position");
+        assert_eq!(pages[0].next.as_ref().map(|next| &next.surface), Some(&phead()), "{d:?}: the head the address floated to");
+        assert_eq!(discoverable_pages_on(&snap, &e1, &d, &whole, &every_home).map(|(val, pages)| (val, pages.len())), Ok((true, 1)));
+        assert_eq!(discoverable_pages_on(&snap, &nowhere, &d, &whole, &every_home).map(|(val, pages)| (val, pages.len())), Ok((false, 2)));
     }
-
-    // One link HOMED in the head, so seated in the head's own link subspace
-    // (ASN-0047 CL-OWN), and in none of pdoc's.
-    link(&store, &phead(), &[pca(1)], &[ca(102)]);
-    let snap = k.snapshot();
-    assert_eq!(snap.world().m5().link_ispans(&phead()).len(), 1);
-    assert_eq!(snap.world().m5().link_ispans(&pdoc()).len(), 0);
-    for d in [pdoc(), phead()] {
-        assert_eq!(
-            reads.project(&e1, FROM, &d).err(),
-            None,
-            "{d:?}: content alone, still MAX"
-        );
-        assert_eq!(
-            reads.addressably_discoverable_from(&e1, &d),
-            Err(QueryError::ImageTooLarge),
-            "{d:?}: both subspaces, MAX + 1"
-        );
-    }
-
-    // One declared deposit, which lands on the head as an ispan of its own.
-    seed_published_content(&k, &pdoc(), 1);
-    assert_eq!(
-        k.snapshot().world().m5().content_ispans(&phead()).len(),
-        MAX_IMAGE_ISPANS + 1
-    );
-    for d in [pdoc(), phead()] {
-        assert_eq!(
-            reads.project(&e1, FROM, &d),
-            Err(QueryError::ImageTooLarge),
-            "{d:?}"
-        );
-        assert_eq!(
-            reads.addressably_discoverable_from(&e1, &d),
-            Err(QueryError::ImageTooLarge),
-            "{d:?}"
-        );
-    }
-}
-
-/// §5 — the touch test's JOIN, which the ispan count cannot see:
-/// `addressably_discoverable_from` tests every span of a link's WHOLE
-/// coverage against every ispan of `d`'s surface, and each of a link's three
-/// slots may carry M7's `MAX_SLOT_SPANS`. So the product is held to the
-/// square of the ispan budget beside the ispan count. With `M` the budget, a
-/// link `M + 1` spans wide is answered against `M − 1` ispans, where the
-/// product is `M² − 1`, and refused against exactly `M`, which the ispan count
-/// admits and the product does not; a link `M` spans wide is answered there,
-/// at the square itself. Every one of these links opens its FROM with the one
-/// position each of doc2's ispans holds, so an admitted case touches at its
-/// first test and the suite never pays the join it prices.
-#[test]
-fn addressably_discoverable_from_holds_its_join_to_the_square_of_the_ispan_budget() {
-    let k = kernel();
-    seed_content(&k, &doc1(), 1);
-    let store = LinkWriter::new(&k, &EVERYONE);
-    let m = MAX_IMAGE_ISPANS as u32;
-    // A FROM of `M − 1` spans beside a one-span TO and TYPE: `M + 1` in all.
-    let wider = link(&store, &doc1(), &wide_from(1, m - 1), &[ca(101)]);
-    // A FROM of `M − 2`: `M` in all.
-    let exact = link(&store, &doc1(), &wide_from(0, m - 2), &[ca(101)]);
-    let vstream = Vstream::new(&k);
-    let specs = vec![spec(&doc1(), 1, 1, 1); MAX_IMAGE_ISPANS - 1];
-    vstream.copy(SYS, &doc2(), vp(1, 1), &specs, AsOf::Typed(k.current_seq())).expect("copy succeeds");
-    let reads = Reads(&k);
-    assert_eq!(
-        k.snapshot().world().m5().link_ispans(&doc2()).len(),
-        0,
-        "both links are seated in doc1, so doc2's ispans are its content alone"
-    );
-
-    // (M + 1)(M − 1) = M² − 1: inside the square.
-    assert_eq!(reads.addressably_discoverable_from(&wider, &doc2()), Ok(true));
-
-    // One ispan more. The ispan count is AT the budget, which admits it; the
-    // product is (M + 1)M, past the square.
-    vstream.copy(SYS, &doc2(), vp(1, 1), &[spec(&doc1(), 1, 1, 1)], AsOf::Typed(k.current_seq()))
-        .expect("copy succeeds");
-    assert_eq!(
-        k.snapshot().world().m5().content_ispans(&doc2()).len(),
-        MAX_IMAGE_ISPANS
-    );
-    assert_eq!(
-        reads.addressably_discoverable_from(&wider, &doc2()),
-        Err(QueryError::ImageTooLarge)
-    );
-    // M × M: the square itself is admitted.
-    assert_eq!(reads.addressably_discoverable_from(&exact, &doc2()), Ok(true));
+    // A landing between two pages: the continuation reads the member the
+    // first page read.
+    let first = project_on(&snap, &e1, FROM, &pdoc(), &whole, None, &every_home).expect("a first page");
+    let next = first.next.expect("a go-on");
+    Vstream::new(&k).version(skep_namespace::PrincipalId(1), &pdoc(), None).expect("the owner versions its published document again");
+    seed_published_content(&k, &pdoc(), 1); // one more ispan, on the new head alone
+    let landed = k.snapshot();
+    let second = project_on(&landed, &e1, FROM, &pdoc(), &rest_of_region(&whole, &next), Some(&next), &every_home).expect("answered across the landing");
+    assert_eq!(second, ProjectPage { set: SpanSet::singleton(vspan(1, MAX + 1, 904)), next: None }, "the first page's member, to its end");
 }
 
 /// §5 — the touch test BUILDS NOTHING PER PAIR. Its join is held to the
@@ -767,7 +955,7 @@ fn addressably_discoverable_from_holds_its_join_to_the_square_of_the_ispan_budge
 /// past doc2's one arranged position, so no pair touches, `any` never stops
 /// early, and every pair is tested — and thirty-two ispans more then cost a
 /// link three spans wide exactly the heap bytes they cost a link forty-two
-/// spans wide: their extents and a reach apiece, and nothing per span they
+/// spans wide: their ispans and a reach apiece, and nothing per span they
 /// meet.
 #[test]
 fn the_touch_test_builds_nothing_per_pair() {
@@ -793,12 +981,13 @@ fn the_touch_test_builds_nothing_per_pair() {
     assert_eq!(more.world().m5().link_ispans(&doc2()).len(), 0);
 
     let d = doc2();
+    let region = [vspan(1, 1, 64)];
     let heap_of = |snap: &Snapshot<World>, a: &Address| -> u64 {
         let (answer, bytes) =
-            heap_bytes(|| addressably_discoverable_from_on(snap, a, &d, &every_home));
+            heap_bytes(|| addressably_discoverable_from_on(snap, a, &d, &region, None, &every_home));
         assert_eq!(
             answer,
-            Ok(false),
+            Ok(DiscoverablePage { val: false, next: None }),
             "{a:?}: every pair is tested, and none touches"
         );
         bytes
@@ -811,111 +1000,49 @@ fn the_touch_test_builds_nothing_per_pair() {
     );
 }
 
-/// §5 — both pointwise budgets are asked BEFORE An ISPAN IS READ: each prices
-/// `d` off M5's own `#ispans`, "both BEFORE the lift, so an over-budget `d`
-/// costs the count and not the span set" (`addressably_discoverable_from_on`),
-/// and "for a read the budget admits, those ispans and ONE JOIN" (the `## Cost`
-/// section). No verdict shows the order: asked after the work, either budget
-/// refuses the same calls once the extents are lifted or M5's footprint is
-/// built — a span apiece for every ispan of a `d` past the budget, on reads the
-/// daemon runs with no scan permit. The heap shows it: over doc2 at two ispan
-/// counts past the budget, each read's refusal costs the same heap bytes at
-/// both, and the `MAX − 1` ispans `more` adds are never read.
+/// §5 — A PAGE READS NO ISPAN PAST THE ONE THAT ENDS IT: each read sizes
+/// its page off the link's own count before an ispan is read, and its walk
+/// stops at the ispan past the page. No verdict shows it — a read that
+/// resolved the whole surface and cut its page afterwards answers the same
+/// page. The heap shows it: over doc2 at two ispan counts past the budget,
+/// each read's first page costs the same heap bytes at both, and the
+/// `MAX − 1` ispans `more` adds are never read.
 #[test]
-fn the_pointwise_budgets_are_asked_before_an_ispan_is_read() {
+fn a_pointwise_page_reads_no_ispan_past_the_one_that_ends_it() {
     let k = kernel();
     seed_content(&k, &doc1(), 1);
     let store = LinkWriter::new(&k, &EVERYONE);
     // Homed, and so seated, in doc1, so doc2's ispans are its content alone.
     let e1 = link(&store, &doc1(), &[ca(1)], &[ca(101)]); // touches every ispan of doc2
+    let nowhere = link(&store, &doc1(), &[ca(102)], &[ca(103)]);
     let (fewer, more) = doc2_past_the_ispan_budget_at_two_ispan_counts(&k);
     let d = doc2();
+    let region = [vspan(1, 1, 2 * MAX)];
     let project_heap = |snap: &Snapshot<World>| -> u64 {
-        let (answer, bytes) = settled_heap_bytes(|| project_on(snap, &e1, FROM, &d, &every_home));
-        assert_eq!(
-            answer,
-            Err(QueryError::ImageTooLarge),
-            "project, past the ispan budget"
-        );
+        let (page, bytes) = settled_heap_bytes(|| project_on(snap, &e1, FROM, &d, &region, None, &every_home));
+        let page = page.expect("a first page");
+        assert_eq!((page.set, page.next.map(|next| next.at)), (SpanSet::singleton(vspan(1, 1, MAX)), Some(n(MAX + 1))));
         bytes
     };
-    assert_eq!(
-        project_heap(&more),
-        project_heap(&fewer),
-        "project builds no footprint ahead of its budget"
-    );
+    assert_eq!(project_heap(&more), project_heap(&fewer), "a projection's page reads its own ispans alone");
     let discoverable_heap = |snap: &Snapshot<World>| -> u64 {
-        let (answer, bytes) =
-            settled_heap_bytes(|| addressably_discoverable_from_on(snap, &e1, &d, &every_home));
-        assert_eq!(
-            answer,
-            Err(QueryError::ImageTooLarge),
-            "addressably_discoverable_from, past the ispan budget"
-        );
+        let (page, bytes) =
+            settled_heap_bytes(|| addressably_discoverable_from_on(snap, &nowhere, &d, &region, None, &every_home));
+        assert_eq!(page.map(|page| (page.val, page.next.map(|next| next.at))), Ok((false, Some(n(MAX + 1)))));
         bytes
     };
-    assert_eq!(
-        discoverable_heap(&more),
-        discoverable_heap(&fewer),
-        "addressably_discoverable_from lifts no extent ahead of its budget"
-    );
+    assert_eq!(discoverable_heap(&more), discoverable_heap(&fewer), "a discoverability page lifts its own ispans alone");
 }
 
-/// §5 — `project`'s join product is the ANSWER it builds and not merely the
-/// work it does: M5 pushes one V-span per overlapping (ispan, coverage span)
-/// pair into one vector before it normalizes. A coverage of REPEATED spans —
-/// `enc` maps a repeated address to a repeated span, so the count is the
-/// depositor's to choose up to M7's slot cap — over a document whose ispans all
-/// sit at one address realizes that product in full, for an answer that
-/// normalizes to a single span. So it is held at the ANSWER budget, where the
-/// touch test beside it, whose join is a boolean that builds nothing per
-/// pair, keeps the square: the same link the projection refuses is answered
-/// there, which is what shows the two products are two numbers for a reason.
-#[test]
-fn project_holds_its_product_to_the_answer_budget() {
-    let k = kernel();
-    seed_content(&k, &doc1(), 1);
-    let store = LinkWriter::new(&k, &EVERYONE);
-    // Every ispan of doc2 at ONE address, so every coverage span covers every
-    // ispan and no (ispan, span) pair is skipped.
-    Vstream::new(&k)
-        .copy(
-            SYS,
-            &doc2(),
-            vp(1, 1),
-            &vec![spec(&doc1(), 1, 1, 1); MAX_IMAGE_ISPANS],
-            AsOf::Typed(k.current_seq()),
-        )
-        .expect("copy succeeds");
-    assert_eq!(
-        k.snapshot().world().m5().content_ispans(&doc2()).len(),
-        MAX_IMAGE_ISPANS
-    );
-    let spans = MAX_ANSWER_SPANS / MAX_IMAGE_ISPANS; // 16: the answer budget exactly
-    let at_budget = link(&store, &doc1(), &vec![ca(1); spans], &[ca(101)]);
-    let past = link(&store, &doc1(), &vec![ca(1); spans + 1], &[ca(101)]);
-    let reads = Reads(&k);
+/// The ispans a kernel's doc2 arranges, owned: what a cell compares a page
+/// set against.
+#[allow(dead_code)]
+fn arranged(snap: &Snapshot<World>) -> Vec<Ispan> {
+    snap.world().m5().content_ispans(&doc2()).map(|ispan| ispan.to_ispan()).collect()
+}
 
-    // At the budget the product is realized in full and normalizes to doc2's
-    // whole content — one span out of the 2^16 M5 built to find it.
-    let proj = reads
-        .project(&at_budget, FROM, &doc2())
-        .expect("at the answer budget");
-    assert_eq!(
-        proj.len(),
-        1,
-        "normalized — the 2^16 spans M5 built are one"
-    );
-    assert!(proj.denotes(&t(&[1, 1])));
-    assert!(proj.denotes(&t(&[1, MAX_IMAGE_ISPANS as u32])));
-    assert!(!proj.denotes(&t(&[1, MAX_IMAGE_ISPANS as u32 + 1])));
-    // One span more in the slot, and the product is past it. The ispan count is
-    // unchanged and still within its own budget, so this refusal is the
-    // product's alone.
-    assert_eq!(
-        reads.project(&past, FROM, &doc2()),
-        Err(QueryError::ImageTooLarge)
-    );
-    // The touch test keeps the square, so the same link answers there.
-    assert_eq!(reads.addressably_discoverable_from(&past, &doc2()), Ok(true));
+/// A natural as the suite's small counts are compared.
+#[allow(dead_code)]
+fn small(nat: &Nat) -> u32 {
+    u32::try_from(nat).expect("a small count")
 }

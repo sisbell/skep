@@ -23,7 +23,12 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
 - **`show_deletions`** — what one document deleted that another still
   holds, both ways.
 - **`compare`** — the content two document regions share, as
-  address-equal correspondences — never a comparison of bytes.
+  address-equal correspondences — never a comparison of bytes. The
+  join sorts the two sides' blocks and sweeps them once, so its work
+  follows the blocks and the pairs it reports, never their product;
+  `compare_page` answers operands past 4,096 blocks a side a page of
+  one against a page of the other, each page set held to one state,
+  the pages' pairs together the whole report.
 - **`find_docs_containing`** — the documents that hold some of a
   region's content now; `find_docs_containing_filtered` drops each one
   the caller's predicate cannot read.
@@ -31,7 +36,8 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
 Read-only by construction: no transaction, no lock, no write path —
 every query pins one immutable snapshot. `retrieve_v`, `line_numbers`,
 `compare` and `find_docs_containing` refuse a request past their budgets
-rather than answer part of it.
+rather than answer part of it; a page of `compare_page` says on itself
+that it is a page, and where the rest begins.
 
 ## License
 

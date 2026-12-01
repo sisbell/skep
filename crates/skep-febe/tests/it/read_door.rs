@@ -30,11 +30,11 @@ use crate::common;
 
 use common::*;
 use skep_febe::{
-    consult_entries, consult_read, enc, validate, Address, CompareRegion, DeliveryItem, Deposit, Disposition,
-    DocumentMetadata, EditionClaim, Flagged, FourSet, GoOn, LineNumbers, LinkRead, Op, OpKind, RegionSpec, RejectCode,
+    consult_entries, consult_read, enc, validate, Address, CompareGoOn, CompareRegion, DeliveryItem, Deposit, Disposition,
+    DocumentMetadata, EditionClaim, Flagged, FourSet, GoOn, LineNumbers, LinkRead, Op, OpKind, OperandGoOn, RegionSpec, RejectCode,
     Rejection, Response, SlotArg, SlotSpec, Span, SpanSet, Spec, Tumbler, Val, View, FROM, TO,
 };
-use skep_retrieval::MAX_DELIVERY_ITEMS;
+use skep_retrieval::{CompareReport, MAX_DELIVERY_ITEMS};
 
 /// One link whose endsets cover `covered`'s content, homed in `home` — the
 /// shape both the absence rule and the result-set filter turn on, since the
@@ -122,6 +122,7 @@ fn a_read_is_withheld_naming_its_first_unreadable_document() {
             Op::Compare {
                 rho1: vec![RegionSpec { doc: d2.clone(), spans: vec![first_span()] }.into()],
                 rho2: vec![RegionSpec { doc: d1.clone(), spans: vec![first_span()] }.into()],
+                cur: None,
             },
             &d2,
         ),
@@ -134,6 +135,7 @@ fn a_read_is_withheld_naming_its_first_unreadable_document() {
                     own: true,
                 }],
                 rho2: vec![RegionSpec { doc: d2.clone(), spans: vec![first_span()] }.into()],
+                cur: None,
             },
             &d1,
         ),
@@ -276,12 +278,12 @@ fn the_dual_row_consults_the_document_and_never_the_link() {
     let other = fx.febe.open_session(OTHER);
 
     assert_withheld(
-        ex(&fx.febe, other, Op::Project { a: link.clone(), slot: FROM, d: target.clone() }),
+        ex(&fx.febe, other, Op::Project { a: link.clone(), slot: FROM, d: target.clone(), region: whole_content(), cur: None }),
         OpKind::Project,
         &target,
     );
     assert_withheld(
-        ex(&fx.febe, other, Op::DiscoverableFrom { a: link.clone(), d: target.clone() }),
+        ex(&fx.febe, other, Op::DiscoverableFrom { a: link.clone(), d: target.clone(), region: whole_surface(), cur: None }),
         OpKind::DiscoverableFrom,
         &target,
     );
@@ -299,14 +301,14 @@ fn the_dual_row_consults_the_document_and_never_the_link() {
     // The owner's answers first, so the stranger's below are the absence rule
     // and not an empty world.
     let (mine, _) =
-        spanset(ex(&fx.febe, fx.user, Op::Project { a: over_d.clone(), slot: FROM, d: d.clone() }));
+        spanset(ex(&fx.febe, fx.user, Op::Project { a: over_d.clone(), slot: FROM, d: d.clone(), region: whole_content(), cur: None }));
     assert_ne!(mine, SpanSet::empty(), "the link really does project into `d`");
-    assert!(bool_val(ex(&fx.febe, fx.user, Op::DiscoverableFrom { a: over_d.clone(), d: d.clone() })));
+    assert!(bool_val(ex(&fx.febe, fx.user, Op::DiscoverableFrom { a: over_d.clone(), d: d.clone(), region: whole_surface(), cur: None })));
 
     unreadable.lock().expect("no poisoning").push(home);
 
     let rej =
-        rejected(ex(&fx.febe, other, Op::Project { a: over_d.clone(), slot: FROM, d: d.clone() }));
+        rejected(ex(&fx.febe, other, Op::Project { a: over_d.clone(), slot: FROM, d: d.clone(), region: whole_content(), cur: None }));
     assert_eq!(
         rej.code,
         RejectCode::NotALink,
@@ -317,11 +319,11 @@ fn the_dual_row_consults_the_document_and_never_the_link() {
     // PUB-6.6's table pins `not_a_link` for this op, so a `false` here would
     // tell this caller that a link occupies the address.
     assert_eq!(
-        rejected(ex(&fx.febe, other, Op::DiscoverableFrom { a: d.clone(), d: d.clone() })).code,
+        rejected(ex(&fx.febe, other, Op::DiscoverableFrom { a: d.clone(), d: d.clone(), region: whole_surface(), cur: None })).code,
         RejectCode::NotALink,
         "an unoccupied address is the answer a draft-homed link must match"
     );
-    let rej = rejected(ex(&fx.febe, other, Op::DiscoverableFrom { a: over_d, d }));
+    let rej = rejected(ex(&fx.febe, other, Op::DiscoverableFrom { a: over_d, d, region: whole_surface(), cur: None }));
     assert_eq!(
         rej.code,
         RejectCode::NotALink,
@@ -365,13 +367,13 @@ fn discoverable_from_answers_an_unreadable_home_exactly_as_an_unoccupied_address
         bool_val(ex(
             &fx.febe,
             fx.user,
-            Op::DiscoverableFrom { a: unreadable_l.clone(), d: d.clone() }
+            Op::DiscoverableFrom { a: unreadable_l.clone(), d: d.clone(), region: whole_surface(), cur: None }
         )),
         "to its owner the link is discoverable from `d`"
     );
 
     let code_for = |a: &Address| {
-        rejected(ex(&fx.febe, other, Op::DiscoverableFrom { a: a.clone(), d: d.clone() })).code
+        rejected(ex(&fx.febe, other, Op::DiscoverableFrom { a: a.clone(), d: d.clone(), region: whole_surface(), cur: None })).code
     };
     assert_eq!(code_for(&unoccupied), RejectCode::NotALink, "an address no link occupies");
     assert_eq!(
@@ -380,7 +382,7 @@ fn discoverable_from_answers_an_unreadable_home_exactly_as_an_unoccupied_address
         "a link homed where the caller cannot read answers exactly as an address no link occupies"
     );
     assert!(
-        !bool_val(ex(&fx.febe, other, Op::DiscoverableFrom { a: retracted, d })),
+        !bool_val(ex(&fx.febe, other, Op::DiscoverableFrom { a: retracted, d, region: whole_surface(), cur: None })),
         "a retracted link in a readable home is present and not active: `false`, not a rejection"
     );
 }
@@ -1077,6 +1079,116 @@ fn an_image_past_the_ispan_budget_is_answered_in_pages_through_the_door() {
     assert_eq!(moved.disposition, Disposition::Permanent);
     assert_eq!(moved.site.expect("the document rides the site").addr, Some(d));
     assert!(moved.detail.is_none());
+}
+
+/// The two pointwise reads past one page's ispans are answered in pages
+/// through the door, never refused: `project` a page's footprint under its
+/// own shape beside the go-on, the last under `SpanSet`, the pages' sets
+/// the projection over the halves they read; `discoverable_from` a page
+/// that found nothing under its own shape with the go-on alone, a region of
+/// content and then link positions read a subspace at a time where one page
+/// cannot hold it, `Bool` from the page that finds a touch and from the
+/// last. A continuation whose region begins elsewhere is `BadRegion`, and
+/// one of a draft written since `PageMoved`, permanent, naming it.
+#[test]
+fn the_pointwise_reads_past_a_page_are_answered_in_pages_through_the_door() {
+    let fx = setup();
+    let at_budget: u32 = 1 << 12;
+    let d = fragmented_doc(&fx, at_budget);
+    let doubled = Op::Copy { doc: d.clone(), at: vp(1, at_budget + 1), specs: vec![vspec(&d, 1, at_budget)], as_of: head(&fx) };
+    let copied_at = ack(ex(&fx.febe, fx.user, doubled));
+    // One link over `d`'s first address, which every odd position holds,
+    // homed in `d`; and one over another document's words alone.
+    let over = link_over(&fx, &d, &d);
+    let elsewhere = create_doc(&fx);
+    insert3(&fx, &elsewhere);
+    let apart = link_over(&fx, &elsewhere, &elsewhere);
+    let rest = |subspace: u32, from: u32| vspan(subspace, from, (1 << 20) - (from - 1));
+    let go_on = |at: u32| GoOn { at: nat(at), surface: d.clone(), arranged_at: Some(copied_at) };
+
+    // project: two pages of 4,096 ispans, half of each covered.
+    let project = |region: Vec<Span>, cur: Option<GoOn>| ex(&fx.febe, fx.user, Op::Project { a: over.clone(), slot: 1, d: d.clone(), region, cur });
+    let Response::ProjectPage { set: first, next, as_of } = project(whole_content(), None) else {
+        panic!("a region past one page of ispans answers a page");
+    };
+    assert_eq!((first.len(), next.clone(), as_of), (at_budget as usize / 2, go_on(at_budget + 1), head(&fx)));
+    let (second, _) = spanset(project(vec![rest(1, at_budget + 1)], Some(next.clone())));
+    assert_eq!(second.len(), at_budget as usize / 2, "the rest, and no go-on");
+    let half = |from: u32| spanset(project(vec![vspan(1, from, at_budget)], None)).0;
+    assert_eq!((first, second), (half(1), half(at_budget + 1)), "each page is the projection over the ispans it read");
+    let refused = rejected(project(vec![rest(1, at_budget)], Some(next.clone())));
+    assert_eq!((refused.op, refused.code), (OpKind::Project, RejectCode::BadRegion), "a region that begins elsewhere");
+
+    // discoverable_from: true at the first touch; false only after the
+    // content's two pages and the link positions' one.
+    let reachable = |a: &Address, region: Vec<Span>, cur: Option<GoOn>| ex(&fx.febe, fx.user, Op::DiscoverableFrom { a: a.clone(), d: d.clone(), region, cur });
+    assert!(bool_val(reachable(&over, whole_surface(), None)), "found on the first page");
+    let page = |r: Response| match r {
+        Response::DiscoverablePage { next, .. } => next,
+        other => panic!("expected a page that found nothing, got {other:?}"),
+    };
+    let first = page(reachable(&apart, whole_surface(), None));
+    assert_eq!(first, go_on(at_budget + 1));
+    let second = page(reachable(&apart, vec![rest(1, at_budget + 1), vspan(2, 1, 1 << 20)], Some(first)));
+    assert_eq!(second, go_on(1), "the content read, the rest begins at the link span's own start");
+    assert!(!bool_val(reachable(&apart, vec![vspan(2, 1, 1 << 20)], Some(second.clone()))), "the last page says false");
+    let refused = rejected(reachable(&apart, vec![vspan(2, 2, 5)], Some(second)));
+    assert_eq!((refused.op, refused.code), (OpKind::DiscoverableFrom, RejectCode::BadRegion));
+
+    // The draft written: each continuation names a state it has left.
+    insert3(&fx, &d);
+    for (moved, kind) in [
+        (rejected(project(vec![rest(1, at_budget + 1)], Some(next.clone()))), OpKind::Project),
+        (rejected(reachable(&apart, vec![rest(1, at_budget + 1), vspan(2, 1, 1 << 20)], Some(next))), OpKind::DiscoverableFrom),
+    ] {
+        assert_eq!((moved.op, moved.code, moved.disposition), (kind, RejectCode::PageMoved, Disposition::Permanent));
+        assert_eq!(moved.site.expect("the document rides the site").addr, Some(d.clone()));
+        assert!(moved.detail.is_none());
+    }
+}
+
+/// A `compare` whose operand resolves more blocks than M6's operand budget
+/// is answered in pages through the door: a page of each operand joined
+/// under its own shape, one go-on an operand beside it, the last page under
+/// `Compare`, and the pages' pairs together the report. A continuation
+/// whose go-on names no place of its operand is `BadRegion`; one after an
+/// operand's draft is written is `PageMoved`, permanent, naming that draft.
+#[test]
+fn a_compare_past_the_operand_budget_is_answered_in_pages_through_the_door() {
+    let fx = setup();
+    let blocks: u32 = (1 << 12) + 4;
+    // A source of one ispan, and a draft holding every second position of
+    // it: 4,100 ispans, no address twice.
+    let source = create_doc(&fx);
+    let values = (0..2 * blocks).map(|_| Val::new(vec![b'w'])).collect();
+    ack_addr(ex(&fx.febe, fx.user, Op::Insert { doc: source.clone(), at: vp(1, 1), values, deposit: Deposit::Undeclared, as_of: head(&fx) }));
+    let scattered = create_doc(&fx);
+    let specs = (0..blocks).map(|k| vspec(&source, 2 * k + 1, 1)).collect();
+    let placed_at = ack(ex(&fx.febe, fx.user, Op::Copy { doc: scattered.clone(), at: vp(1, 1), specs, as_of: head(&fx) }));
+    let operand = |doc: &Address, width: u32| vec![CompareRegion { region: RegionSpec { doc: doc.clone(), spans: vec![vspan(1, 1, width)] }, own: false }];
+    let (rho1, rho2) = (operand(&source, 2 * blocks), operand(&scattered, blocks));
+    let ask = |cur: Option<CompareGoOn>| ex(&fx.febe, fx.user, Op::Compare { rho1: rho1.clone(), rho2: rho2.clone(), cur });
+
+    let Response::ComparePage { rep: first, next, as_of } = ask(None) else {
+        panic!("an operand past the operand budget answers a page");
+    };
+    assert_eq!((first.len(), as_of), (1 << 12, head(&fx)), "the first page of the draft, joined");
+    assert_eq!((next.rho1.at.clone(), next.rho2.at.clone()), (nat(1), nat((1 << 12) + 1)), "the source's one block again, the draft's next page");
+    assert_eq!((next.rho2.surface.clone(), next.rho2.arranged_at), (scattered.clone(), Some(placed_at)));
+    let last = compare(ask(Some(next.clone())));
+    assert_eq!(last.len(), 4, "the rest, and no go-on");
+    let report = CompareReport::of_pages([first, last]);
+    assert_eq!(report.len(), blocks as usize);
+    assert!(report.iter().enumerate().all(|(k, pair)| pair.u1.ordinal == nat(2 * k as u32 + 1) && pair.u2.ordinal == nat(k as u32 + 1)), "every position of the draft against its place in the source");
+
+    let nowhere = CompareGoOn { rho2: OperandGoOn { at: nat(blocks + 1), ..next.rho2.clone() }, ..next.clone() };
+    let refused = rejected(ask(Some(nowhere)));
+    assert_eq!((refused.op, refused.code), (OpKind::Compare, RejectCode::BadRegion), "a place past the positions the operand names");
+
+    insert3(&fx, &scattered);
+    let moved = rejected(ask(Some(next)));
+    assert_eq!((moved.op, moved.code, moved.disposition), (OpKind::Compare, RejectCode::PageMoved, Disposition::Permanent));
+    assert_eq!(moved.site.expect("the document rides the site").addr, Some(scattered));
 }
 
 // ───────────────────────────── 7. the list reads ────────────────────────────

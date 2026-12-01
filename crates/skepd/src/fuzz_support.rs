@@ -48,7 +48,7 @@ pub fn splitmix64(rng: &mut u64) -> u64 {
     z ^ (z >> 31)
 }
 
-/// The 28 response shapes every client must decode.
+/// The 33 response shapes every client must decode.
 ///
 /// wire.md documents them (§The response envelope + §Rejections); every
 /// `200` answer on `/op` carries one of these in `resp`. `doc_metadata` and
@@ -59,9 +59,11 @@ pub fn splitmix64(rng: &mut u64) -> u64 {
 /// provenance reads); `homes` the count by home's (the link-sets design §7,
 /// W10 (a)); `links` the retracted-links read's (the design's lane 7);
 /// `line_numbers` the line read's (wire.md §Content & provenance reads);
-/// `image_page` an image's page past the ispan budget (wire.md §Link
-/// discovery reads); `publish_cost` the price of a publication (wire.md
-/// §Arrangement).
+/// `image_page` an image's page past the ispan budget, `project_page` and
+/// `discoverable_from_page` the two pointwise reads' pages (wire.md §Link
+/// discovery reads); `compare_page` a compare's page past the operand
+/// budget (wire.md §Content & provenance reads); `publish_cost` the price
+/// of a publication (wire.md §Arrangement).
 pub const RESP_SHAPES: &[&str] = &[
     "ack",
     "ack_addr",
@@ -71,6 +73,7 @@ pub const RESP_SHAPES: &[&str] = &[
     "frontier",
     "line_numbers",
     "span_set",
+    "project_page",
     "addrs",
     "maybe_addr",
     "effective_owner",
@@ -82,10 +85,12 @@ pub const RESP_SHAPES: &[&str] = &[
     "ispans",
     "image_page",
     "bool",
+    "discoverable_from_page",
     "link_value",
     "follow",
     "deletions",
     "compare",
+    "compare_page",
     "orphans",
     "claims",
     "doc_metadata",

@@ -18,12 +18,12 @@ use skep_discovery::{
     addressably_discoverable_from_on, count_ftt_on, count_v_by_home_on, count_v_on,
     delete_orphans_on, find_links_v_history_on, findlinks_ftt_on, findlinks_v_on, image_page_on,
     in_claims_on, out_claims_on, project_on, retrieve_endsets_on, window_ftt_on, window_v_on,
-    HomeCounts, ImagePage, LinkRows,
+    DiscoverablePage, HomeCounts, ImagePage, LinkRows, ProjectPage,
 };
 use skep_kernel::{Attestation, Seq};
 use skep_links::{price_publication_reads, Deposited, Invalid, LinkRec};
 use skep_namespace::{M3Rec, PrincipalId, WellKnown};
-use skep_retrieval::{Query, MAX_DELIVERY_ITEMS};
+use skep_retrieval::{ComparePage, Query, MAX_DELIVERY_ITEMS};
 
 use super::door::{consult_entries, consult_read, home_readable};
 use super::{OperationSurface, WriteCtx};
@@ -671,11 +671,18 @@ where
             // Each region reads where its flag says: its reading surface, or
             // the address it names. Every region's document was consulted
             // above, whichever arrangement it reads.
-            Op::Compare { rho1, rho2 } => {
-                let rep = Query::new(&snap)
-                    .compare_named(&rho1, &rho2)
+            // In pages: a compare that fits one page of each operand is
+            // `Compare`; one cut short at the operand budget is the page
+            // under its own shape, the go-on beside it. A continuation is
+            // held by M6 to the state its first page read.
+            Op::Compare { rho1, rho2, cur } => {
+                let ComparePage { rep, next } = Query::new(&snap)
+                    .compare_page(&rho1, &rho2, cur.as_ref())
                     .map_err(|e| lower_read(kind, e))?;
-                Ok(Response::Compare { rep, as_of })
+                Ok(match next {
+                    None => Response::Compare { rep, as_of },
+                    Some(next) => Response::ComparePage { rep, next, as_of },
+                })
             }
             Op::FindDocsContaining { regions } => {
                 // The container filter: a candidate the reader may not read is
@@ -763,16 +770,30 @@ where
             // each gives for an address no link occupies, so the two are
             // indistinguishable as the rule requires. An admitted `project`
             // is unfiltered at origin (PUB-6.15); an admitted `a` that is
-            // retracted answers `discoverable_from` `false`.
-            Op::Project { a, slot, d } => {
-                let set =
-                    project_on(&snap, &a, slot, &d, &readable).map_err(|e| lower_read(kind, e))?;
-                Ok(Response::SpanSet { set, as_of })
+            // retracted answers `discoverable_from` `false`. Both answer in
+            // pages over the region asked, as `image` does: a continuation
+            // names the arrangement its first page read, which M8 holds to
+            // `d`'s own or a member of `d`'s chain, so `d`, consulted above,
+            // is the one document read. A projection that fits is `SpanSet`
+            // and a discoverability read's answer `Bool`; a page that ends
+            // neither is its own shape, the go-on beside it.
+            Op::Project { a, slot, d, region, cur } => {
+                let ProjectPage { set, next } =
+                    project_on(&snap, &a, slot, &d, &region, cur.as_ref(), &readable)
+                        .map_err(|e| lower_paged_read(kind, e, &d))?;
+                Ok(match next {
+                    None => Response::SpanSet { set, as_of },
+                    Some(next) => Response::ProjectPage { set, next, as_of },
+                })
             }
-            Op::DiscoverableFrom { a, d } => {
-                let val = addressably_discoverable_from_on(&snap, &a, &d, &readable)
-                    .map_err(|e| lower_read(kind, e))?;
-                Ok(Response::Bool { val, as_of })
+            Op::DiscoverableFrom { a, d, region, cur } => {
+                let DiscoverablePage { val, next } =
+                    addressably_discoverable_from_on(&snap, &a, &d, &region, cur.as_ref(), &readable)
+                        .map_err(|e| lower_paged_read(kind, e, &d))?;
+                Ok(match next {
+                    None => Response::Bool { val, as_of },
+                    Some(next) => Response::DiscoverablePage { next, as_of },
+                })
             }
             Op::DeleteOrphans { d, p, width } => {
                 let report = delete_orphans_on(&snap, &d, &p, &width, &readable)

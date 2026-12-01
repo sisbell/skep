@@ -21,7 +21,8 @@
 //! full copy of its memory, so the budget bounds live reconstructions rather
 //! than concurrent replays.
 //!
-//! One answer is longer than one call: an image read in pages. Each page is
+//! One answer is longer than one call: a read in pages — an image, a
+//! projection, a discoverability read, a compare. Each page is
 //! a request of its own, and a page of one past state rebuilt per request
 //! would rebuild that state once a page. So a paged read's world is kept
 //! between its pages (`KeptRead`), with the permit that licenses it: the
@@ -52,7 +53,7 @@ use std::time::{Duration, Instant};
 use skep_engine::dump::WorldDump;
 use skep_address::Address;
 use skep_engine::{Engine, EngineStores, HistoryError, World};
-use skep_febe::{GoOn, Op, OperationSurface, Request, Response, SessionId};
+use skep_febe::{CompareGoOn, CompareRegion, GoOn, Op, OperationSurface, Request, Response, SessionId};
 use skep_kernel::{CheckpointPolicy, Durability, Kernel, KernelConfig, SaltSource, Seq, Snapshot};
 use skep_namespace::PrincipalId;
 #[cfg(any(test, feature = "test-hooks"))]
@@ -94,7 +95,8 @@ pub(crate) const MAX_CONCURRENT_RECONSTRUCTIONS: usize = 2;
 ///
 /// A paged read's reconstruction is kept between its pages, with its permit
 /// ([`History::read_at`]). A reader between two pages is one round trip
-/// away: a page is at most 4,096 runs, about 200 KB of JSON. Ten seconds is
+/// away: a page is at most 4,096 ispans, about 200 KB of JSON, or a compare's
+/// eight thousand pairs, about a megabyte. Ten seconds is
 /// far past any such round trip, and no longer than the whole read it
 /// reclaims a permit from can itself take — one reconstruction of a
 /// position a checkpoint cadence above its base ran 11 s on a small world.
@@ -165,31 +167,81 @@ impl Unavailable {
 
 /// Which paged read a page belongs to.
 ///
-/// It is the position read, the reader, the document named and whether its
-/// own arrangement was asked: a page of another position, another reader or
-/// another document is another read, and never answered from this one's
-/// world.
+/// It is the position read, the reader, and what the frame asks apart from
+/// where its page begins ([`Asked`]): a page of another position, another
+/// reader or another question is another read, and never answered from this
+/// one's world.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct PagedRead {
     /// The position the read is as of.
     at: Seq,
     /// The reader: the presented session's principal, `None` the guest.
     principal: Option<PrincipalId>,
-    /// The document the frame names.
-    doc: Address,
-    /// Whether the frame asks the document's own arrangement.
-    own: bool,
+    /// The question, its page's place apart.
+    asked: Asked,
+}
+
+/// What a paged read asks, apart from where its page begins: every member
+/// of its frame but the region a continuation cuts and the go-on it sends.
+///
+/// A read of one document is keyed by that document and what is asked of
+/// it. A `compare` names many: its continuation sends both operands as
+/// first sent, so the two operands, whole, are the read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Asked {
+    /// `image` of a document, its own arrangement or the one its readers
+    /// float to.
+    Image { doc: Address, own: bool },
+    /// `project` of a link's slot into a document.
+    Project { a: Address, slot: usize, doc: Address },
+    /// `discoverable_from` of a link from a document.
+    Discoverable { a: Address, doc: Address },
+    /// `compare` of two operands.
+    Compare { rho1: Vec<CompareRegion>, rho2: Vec<CompareRegion> },
+}
+
+/// The go-on a paged read's page hands back, and its continuation sends:
+/// one arrangement's for a read of one document, and one an operand for a
+/// `compare`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Next {
+    Surface(GoOn),
+    Operands(CompareGoOn),
 }
 
 impl PagedRead {
     /// Returns the paged read `op` is a page of at `at`, and its go-on.
     ///
-    /// `Some` for the one read that answers in pages, `image`: the read, and
-    /// the continuation the frame carries — `None` on a first page. `None`
-    /// for every other op, which is one answer and one reconstruction.
-    fn of(at: Seq, principal: Option<PrincipalId>, op: &Op) -> Option<(PagedRead, Option<&GoOn>)> {
-        let Op::Image { d, own, cur, .. } = op else { return None };
-        Some((PagedRead { at, principal, doc: d.clone(), own: *own }, cur.as_ref()))
+    /// `Some` for the four reads that answer in pages — `image`, `project`,
+    /// `discoverable_from` and `compare`: the read, and the continuation the
+    /// frame carries — `None` on a first page. `None` for every other op,
+    /// which is one answer and one reconstruction.
+    fn of(at: Seq, principal: Option<PrincipalId>, op: &Op) -> Option<(PagedRead, Option<Next>)> {
+        let surface = |cur: &Option<GoOn>| cur.clone().map(Next::Surface);
+        let (asked, cur) = match op {
+            Op::Image { d, own, cur, .. } => (Asked::Image { doc: d.clone(), own: *own }, surface(cur)),
+            Op::Project { a, slot, d, cur, .. } => {
+                (Asked::Project { a: a.clone(), slot: *slot, doc: d.clone() }, surface(cur))
+            }
+            Op::DiscoverableFrom { a, d, cur, .. } => (Asked::Discoverable { a: a.clone(), doc: d.clone() }, surface(cur)),
+            Op::Compare { rho1, rho2, cur } => {
+                (Asked::Compare { rho1: rho1.clone(), rho2: rho2.clone() }, cur.clone().map(Next::Operands))
+            }
+            _ => return None,
+        };
+        Some((PagedRead { at, principal, asked }, cur))
+    }
+
+    /// Returns the go-on `resp` hands back, where it is a short page: what
+    /// the read's next page will send.
+    fn next_of(resp: &Response) -> Option<Next> {
+        match resp {
+            Response::ImagePage { next, .. }
+            | Response::ProjectPage { next, .. }
+            | Response::DiscoverablePage { next, .. } => Some(Next::Surface(next.clone())),
+            Response::ComparePage { next, .. } => Some(Next::Operands(next.clone())),
+            _ => None,
+        }
     }
 }
 
@@ -198,7 +250,7 @@ struct KeptRead {
     /// The read it is kept for.
     read: PagedRead,
     /// The go-on its last page handed back: the `cur` its next page sends.
-    next: GoOn,
+    next: Next,
     /// The world as of the read's position.
     world: World,
     /// The permit that licenses the world, held for as long as it is kept.
@@ -349,11 +401,11 @@ impl History {
     ///
     /// A continuation joins the kept read of its own read whose last page
     /// handed back the go-on it carries, whole: the position, the reader,
-    /// the document, the arrangement asked and the go-on all agree, or
+    /// the question asked and the go-on all agree, or
     /// nothing is taken. A first page — no `cur` — joins none, and lets go
     /// of every kept read of the same read: its reader has begun that read
     /// again, so the one it left is nobody's.
-    fn take_kept(&self, read: &PagedRead, cur: Option<&GoOn>) -> Option<KeptRead> {
+    fn take_kept(&self, read: &PagedRead, cur: Option<&Next>) -> Option<KeptRead> {
         let mut kept = self.kept();
         let Some(cur) = cur else {
             let left: Vec<KeptRead> = kept.extract_if(.., |k| k.read == *read).collect();
@@ -455,15 +507,20 @@ impl History {
     /// N-world's registration behind the head's verdict — through the same
     /// predicate.
     ///
-    /// **A paged read is one reconstruction.** An `image` answered a short
-    /// page keeps the world it was answered from, and the permit, for the
+    /// **A paged read is one reconstruction.** A read answered a short
+    /// page — an `image`, a `project`, a `discoverable_from`, a `compare` —
+    /// keeps the world it was answered from, and the permit, for the
     /// continuation: the page that sends that page's go-on back, of the
-    /// same document at the same position by the same reader, is answered
+    /// same question at the same position by the same reader, is answered
     /// from the kept world and asks the pool nothing, so it is never
-    /// refused `Busy`. Each page is stamped the position asked, and is the
-    /// page a fresh reconstruction answers, the world being that position's
-    /// either way; the predicate is each request's own, the head's as it
-    /// then stands. The world and the permit are let go when the read ends
+    /// refused `Busy`. The question is the frame's members apart from where
+    /// its page begins: the document and what is asked of it, and for a
+    /// `compare`, whose operands name many documents, both operands as
+    /// first sent, which every continuation of it carries. Each page is
+    /// stamped the position asked, and is the page a fresh reconstruction
+    /// answers, the world being that position's either way; the predicate
+    /// is each request's own, the head's as it then stands. The world and
+    /// the permit are let go when the read ends
     /// — a page that names no rest, or a refusal — and when it is
     /// abandoned: the same reader beginning that read again from its first
     /// page, or no page asked of it for [`KEPT_READ_IDLE`]
@@ -491,16 +548,16 @@ impl History {
             stamp_as_of(&mut resp, at);
             return Ok(resp);
         };
-        let (permit, world) = match self.take_kept(&read, cur) {
+        let (permit, world) = match self.take_kept(&read, cur.as_ref()) {
             Some(kept) => (kept.permit, kept.world),
             None => self.reconstruct(engine, at)?,
         };
         // One root clone: the world may be kept for the page after this one.
         let mut resp = execute_read_on(world.clone(), frame, principal, head.world());
         stamp_as_of(&mut resp, at);
-        if let Response::ImagePage { next, .. } = &resp {
+        if let Some(next) = PagedRead::next_of(&resp) {
             let last_page = edge_clock_now();
-            self.keep(KeptRead { read, next: next.clone(), world, permit, last_page });
+            self.keep(KeptRead { read, next, world, permit, last_page });
         }
         Ok(resp)
     }
@@ -681,201 +738,4 @@ fn stamp_as_of(resp: &mut Response, at: Seq) {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::thread;
-
-    use super::*;
-
-    /// Checks that the reconstruction permits' counter is exact.
-    ///
-    /// [`MAX_CONCURRENT_RECONSTRUCTIONS`] acquires succeed, the next fails,
-    /// and a drop returns exactly one slot.
-    #[test]
-    fn reconstruction_permits_account_exactly() {
-        let permits = Permits::new(MAX_CONCURRENT_RECONSTRUCTIONS);
-        let first = permits.try_acquire().expect("permit 1 of 2");
-        let second = permits.try_acquire().expect("permit 2 of 2");
-        assert!(
-            permits.try_acquire().is_none(),
-            "the cap is exactly {MAX_CONCURRENT_RECONSTRUCTIONS} reconstructions"
-        );
-        drop(first);
-        let third = permits.try_acquire().expect("a dropped permit reopens its slot");
-        assert!(permits.try_acquire().is_none(), "still exactly one slot came back");
-        drop(second);
-        drop(third);
-        let a = permits.try_acquire().expect("all slots return");
-        let b = permits.try_acquire().expect("all slots return");
-        drop((a, b));
-    }
-
-    /// Checks that real threads never hold more permits than the budget.
-    ///
-    /// Under real threads, at most [`MAX_CONCURRENT_RECONSTRUCTIONS`]
-    /// holders exist at any instant — the invariant is asserted inside the
-    /// hold, so any overshoot fails loudly regardless of scheduling.
-    #[test]
-    fn reconstruction_permits_bound_concurrent_holders() {
-        let permits = Permits::new(MAX_CONCURRENT_RECONSTRUCTIONS);
-        let holding = AtomicUsize::new(0);
-        let granted = AtomicUsize::new(0);
-        thread::scope(|s| {
-            for _ in 0..8 {
-                s.spawn(|| {
-                    for _ in 0..200 {
-                        let Some(permit) = permits.try_acquire() else { continue };
-                        let holders = holding.fetch_add(1, Ordering::AcqRel) + 1;
-                        assert!(
-                            holders <= MAX_CONCURRENT_RECONSTRUCTIONS,
-                            "{holders} concurrent holders exceeds the budget of \
-                             {MAX_CONCURRENT_RECONSTRUCTIONS}"
-                        );
-                        granted.fetch_add(1, Ordering::Relaxed);
-                        std::hint::spin_loop();
-                        holding.fetch_sub(1, Ordering::AcqRel);
-                        drop(permit);
-                    }
-                });
-            }
-        });
-        assert!(granted.load(Ordering::Relaxed) > 0, "some acquires must have succeeded");
-    }
-
-    /// Checks that `History`'s budget is the permits' budget.
-    ///
-    /// Exhausting it through its test hook leaves the next hold `None`, and
-    /// releasing the held permits returns them to the budget.
-    #[test]
-    fn history_hands_out_exactly_the_reconstruction_budget() {
-        let history = History::new();
-        let held: Vec<_> = (0..MAX_CONCURRENT_RECONSTRUCTIONS)
-            .map(|_| history.try_hold_permit().expect("a permit"))
-            .collect();
-        assert!(
-            history.try_hold_permit().is_none(),
-            "the budget is exactly {MAX_CONCURRENT_RECONSTRUCTIONS} reconstructions"
-        );
-        drop(held);
-        assert!(history.try_hold_permit().is_some(), "released permits return to the budget");
-    }
-
-    /// Checks that `Busy` precedes the journal's verdict for every question.
-    ///
-    /// [`History::admit`] stands ahead of every question that spends a
-    /// permit: with the budget exhausted, the reconstruction and the chain
-    /// read both answer `Busy` for a position the journal refuses on its own
-    /// — an in-memory kernel keeps no journal, so any position is
-    /// `Unjournaled` — and once a permit returns, the same question reaches
-    /// that verdict. A question that consulted the journal first would answer
-    /// the journal's verdict under saturation, the order the one door exists
-    /// to prevent.
-    #[test]
-    fn busy_precedes_the_journals_verdict_for_every_question() {
-        let engine = Engine::open(KernelConfig {
-            durability: Durability::InMemory,
-            checkpoint: CheckpointPolicy::Manual,
-            salt: SaltSource::Seeded(0),
-        })
-        .expect("in-memory genesis cannot fail");
-        let history = History::new();
-        let at = Seq(1_000);
-        let held: Vec<_> = (0..MAX_CONCURRENT_RECONSTRUCTIONS)
-            .map(|_| history.try_hold_permit().expect("a permit"))
-            .collect();
-        assert!(
-            matches!(history.reconstruct(&engine, at), Err(Unavailable::Busy)),
-            "a saturated reconstruction is Busy before the journal is asked"
-        );
-        assert!(
-            matches!(history.chain_at(&engine, at), Err(Unavailable::Busy)),
-            "a saturated chain read is Busy before the journal is asked"
-        );
-        drop(held);
-        assert!(
-            matches!(
-                history.reconstruct(&engine, at),
-                Err(Unavailable::Journal(HistoryError::Unjournaled))
-            ),
-            "admitted, the reconstruction meets the journal's own verdict"
-        );
-        assert!(
-            matches!(
-                history.chain_at(&engine, at),
-                Err(Unavailable::Journal(HistoryError::Unjournaled))
-            ),
-            "admitted, the chain read meets the journal's own verdict"
-        );
-    }
-
-    /// Checks which page joins a kept read, and what lets one go.
-    ///
-    /// A continuation joins the read kept for its own position, reader,
-    /// document, arrangement and go-on, and no other; a first page joins
-    /// none and lets go of its own read's; and a read idle for
-    /// [`KEPT_READ_IDLE`] is let go, its permit with it.
-    #[test]
-    fn a_page_joins_its_own_kept_read_and_an_idle_one_is_let_go() {
-        let history = History::new();
-        let d = |n: u32| {
-            let tumbler = skep_address::Tumbler::new([1, 0, 1, 0, n].map(Into::into));
-            skep_address::validate(tumbler.expect("nonempty")).expect("a document address")
-        };
-        let read = PagedRead { at: Seq(7), principal: Some(PrincipalId(1)), doc: d(1), own: false };
-        let next = GoOn { at: 4097u32.into(), surface: d(1), arranged_at: Some(Seq(5)) };
-        let now = Instant::now();
-        let keep = || {
-            let permit = history.permits.try_acquire_owned().expect("a permit");
-            let (read, next, world) = (read.clone(), next.clone(), World::genesis());
-            history.keep(KeptRead { read, next, world, permit, last_page: now });
-        };
-        keep();
-        for other in [
-            PagedRead { at: Seq(8), ..read.clone() },
-            PagedRead { principal: None, ..read.clone() },
-            PagedRead { doc: d(2), ..read.clone() },
-            PagedRead { own: true, ..read.clone() },
-        ] {
-            assert!(history.take_kept(&other, Some(&next)).is_none(), "{other:?}: another read");
-        }
-        let later = GoOn { at: 8193u32.into(), ..next.clone() };
-        assert!(history.take_kept(&read, Some(&later)).is_none(), "a go-on no page handed back");
-        assert_eq!(history.kept().len(), 1, "kept through them all");
-        assert!(history.take_kept(&read, Some(&next)).is_some(), "its own continuation");
-        keep();
-        assert!(history.take_kept(&read, None).is_none() && history.kept().is_empty(), "let go");
-        keep();
-        history.let_go_of_idle_reads(now + KEPT_READ_IDLE - Duration::from_millis(1));
-        assert_eq!(history.kept().len(), 1, "short of the bound it stands, a permit held");
-        history.let_go_of_idle_reads(now + KEPT_READ_IDLE);
-        let free: Vec<_> = std::iter::from_fn(|| history.try_hold_permit()).collect();
-        assert_eq!((history.kept().len(), free.len()), (0, MAX_CONCURRENT_RECONSTRUCTIONS));
-    }
-
-    /// Checks which refusals are the journal's damage (RUNBOOK §2).
-    ///
-    /// At-rest corruption is, and so is an I/O failure reading the journal,
-    /// save `NotFound` — the segment a concurrent reclamation removed, which
-    /// a retry clears. The saturation is not, nor is any verdict on the
-    /// position asked.
-    #[test]
-    fn corruption_and_every_io_failure_but_a_removed_segment_are_the_journals_damage() {
-        let journal = Unavailable::Journal;
-        for damage in [
-            journal(HistoryError::Corruption { at: Seq(9), cause: None }),
-            journal(HistoryError::Io(std::io::Error::other("seg-3.wal: read: EIO"))),
-        ] {
-            assert!(damage.journal_damage().is_some(), "{damage:?}");
-        }
-        for refusal in [
-            Unavailable::Busy,
-            journal(HistoryError::Io(std::io::Error::from(std::io::ErrorKind::NotFound))),
-            journal(HistoryError::BeyondHead { head: Seq(3) }),
-            journal(HistoryError::NotABoundary { nearest: Seq(2) }),
-            journal(HistoryError::Reclaimed { floor: Some(Seq(1)), cause: None }),
-            journal(HistoryError::Unjournaled),
-        ] {
-            assert!(refusal.journal_damage().is_none(), "{refusal:?}");
-        }
-    }
-}
+mod tests;

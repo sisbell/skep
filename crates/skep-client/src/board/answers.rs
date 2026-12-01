@@ -20,12 +20,13 @@
 //! `claims` answer's rows and an answer's `as_of`. Pure functions of a
 //! document the caller already
 //! holds: the dial stays the caller's — under its token or as a guest — and
-//! with it what the death signal means. One answer comes in several
-//! documents, an image past the board's ispan budget, and the module reads
-//! it whole through a dial its caller hands in ([`paged_image`], with
-//! [`whole_image_read`] over a [`Board`]'s own two): the pages followed,
-//! begun again where the board refuses a moved draft's, and past
-//! [`PAGE_RESTARTS`] read at one position. The ack and refusal readers
+//! with it what the death signal means. Two answers come in several
+//! documents — an image past the board's ispan budget, and a compare whose
+//! operands pass its operand budget — and the module reads each whole
+//! through a dial its caller hands in ([`paged_image`], with
+//! [`whole_image_read`] over a [`Board`]'s own two; [`paged_compare`]): the
+//! pages followed, begun again where the board refuses a moved draft's, and
+//! past [`PAGE_RESTARTS`] read at one position. The ack and refusal readers
 //! (`acked_at`, `acked_addr`, [`Rejection`](super::Rejection)) and the
 //! registry reads' decoding stay at `board`'s root, where `Board` itself
 //! and the suites read them, and a caller reads an envelope member such as
@@ -727,29 +728,48 @@ pub struct Correspondence {
 /// Returns a `compare` answer's pairs, in the order served.
 ///
 /// Each is over the content subspace; `None` for a document that is no such
-/// answer, or one whose pair names another subspace or does not parse — the
-/// landing rule reads a whole answer or none.
+/// answer — a short page among them, `compare_page`, which is never read as
+/// the report it begins ([`paged_compare`] reads the pages) — or one whose
+/// pair names another subspace or does not parse ([`pair_key`], the one
+/// reading of a pair, which the pages' merge sorts by too) — the landing
+/// rule reads a whole answer or none.
 #[cfg_attr(not(feature = "search"), allow(dead_code))]
 pub(crate) fn compare_pairs(v: &Value) -> Option<Vec<Correspondence>> {
     if v["resp"].as_str() != Some("compare") {
         return None;
     }
-    let ordinal = |p: &Value| -> Option<u64> {
-        (p["subspace"].as_str() == Some("1")).then(|| p["ordinal"].as_str()?.parse().ok()).flatten()
-    };
     v["pairs"]
         .as_array()?
         .iter()
         .map(|pair| {
-            Some(Correspondence {
-                d1: pair["d1"].as_str()?.to_string(),
-                d2: pair["d2"].as_str()?.to_string(),
-                u1: ordinal(&pair["u1"])?,
-                u2: ordinal(&pair["u2"])?,
-                width: pair["width"].as_str()?.parse().ok()?,
-            })
+            let ((_, s1, u1), (_, s2, u2), width) = pair_key(pair)?;
+            (s1 == 1 && s2 == 1).then(|| Some(Correspondence { d1: pair["d1"].as_str()?.to_string(), d2: pair["d2"].as_str()?.to_string(), u1, u2, width }))?
         })
         .collect()
+}
+
+/// One foot of a `compare` pair as the report orders it: its document's
+/// address, component by component, then its subspace and its ordinal.
+type Foot = (Vec<u64>, u64, u64);
+
+/// A `compare` pair beside its key ([`pair_key`]): what the pages' merge
+/// sorts.
+type Keyed = ((Foot, Foot, u64), Value);
+
+/// Returns a `compare` pair's key in the report's one order: its first
+/// foot, its second, and its width — the pair's five members, addresses in
+/// tumbler order. `None` where a member is absent or no canonical natural,
+/// or an address is no dotted list of them.
+///
+/// It is the one reading of a pair: [`compare_pairs`] decodes by it and
+/// the pages' merge ([`compare_pass`]) sorts by it, so a pair the merge
+/// cannot place is a pair no reader decodes.
+fn pair_key(pair: &Value) -> Option<(Foot, Foot, u64)> {
+    let foot = |d: &str, u: &str| -> Option<Foot> {
+        let address = pair[d].as_str()?.split('.').map(natural).collect::<Option<Vec<u64>>>()?;
+        Some((address, natural(pair[u]["subspace"].as_str()?)?, natural(pair[u]["ordinal"].as_str()?)?))
+    };
+    Some((foot("d1", "u1")?, foot("d2", "u2")?, natural(pair["width"].as_str()?)?))
 }
 
 /// Returns a `delivery`'s items as the value at each position, in order.
@@ -1322,21 +1342,22 @@ pub fn whole_image(v: &Value) -> Option<Image> {
     )
 }
 
-/// One pass over an image's pages: what its frames answered.
+/// One pass over a paged read's pages: what its frames answered.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Pass {
     /// The read's answer.
     ///
-    /// It is the image whole as one document of `resp` `ispans` — the board's
-    /// own where the image fit one answer, else the pages' ispans in order
-    /// under `ispans` with the first page's `as_of` — or, where a frame answered neither a
-    /// page nor an image, that frame's document as the board gave it: a
-    /// rejection, or a shape this client does not read. The caller reads
-    /// it as it reads any `image` answer.
+    /// It is the whole answer as one document of the read's own `resp` —
+    /// an image's `ispans`, a compare's `compare`: the board's own where
+    /// the read fit one answer, else the pages' entries together under the
+    /// whole answer's member with the first page's `as_of` — or, where a
+    /// frame answered neither a page nor the whole, that frame's document
+    /// as the board gave it: a rejection, or a shape this client does not
+    /// read. The caller reads it as it reads any answer of that read.
     Answered(Value),
     /// A continuation was refused `page_moved`: the draft changed.
     ///
-    /// The pages read are of a state the draft has left and are no image.
+    /// The pages read are of a state the draft has left and are no answer.
     Moved {
         /// The board's rejection, whole.
         refusal: Value,
@@ -1450,6 +1471,94 @@ pub fn in_one_state<E>(mut pass: impl FnMut(Option<u64>) -> Result<Pass, E>) -> 
 /// `send`'s, as they stand.
 pub fn paged_image<E>(first: &Value, mut send: impl FnMut(&Value, Option<u64>) -> Result<Value, E>) -> Result<Value, E> {
     in_one_state(|at| image_pass(first, |frame| send(frame, at)))
+}
+
+/// Reads one pass over the pages of the `compare` frame `first`.
+///
+/// `send` dials one frame and answers its document. The first frame's
+/// answer is the read's where it is no short page. A short page — `resp`
+/// `compare_page`, the call's pairs under `pairs`, and `next` naming where
+/// each operand's next page begins — is followed: the continuation
+/// ([`frames::compare_continued`]) sends `next` back whole beside both
+/// operands as first sent, until a frame answers the last page, whose
+/// `resp` is `compare`. The pages' pairs then stand in one document of
+/// `resp` `compare`, in the one presentation: sorted by `d1`, `u1`, `d2`,
+/// `u2` and then `width` — the pair's own five members, a total order —
+/// which is the report one whole `compare` answers, pair for pair; its
+/// `as_of` is the first page's.
+///
+/// A page that is not the wire's — a go-on that names no place past the
+/// one its page began at, a pair that does not parse — ends the pass AT
+/// THAT PAGE with its document for the answer, which no reader takes for a
+/// report: a short page is none, and a last page holding a pair that does
+/// not parse is one the pairs' decoder reads as none. A part is never read
+/// as the whole (SP-14).
+///
+/// # Errors
+///
+/// `send`'s, as they stand.
+pub fn compare_pass<E>(first: &Value, mut send: impl FnMut(&Value) -> Result<Value, E>) -> Result<Pass, E> {
+    let mut answer = send(first)?;
+    if answer["resp"].as_str() != Some("compare_page") {
+        return Ok(Pass::Answered(answer));
+    }
+    let as_of = answer["as_of"].as_u64();
+    let place = |go_on: &Value| -> Option<(u64, u64)> { Some((natural(go_on["rho1"]["at"].as_str()?)?, natural(go_on["rho2"]["at"].as_str()?)?)) };
+    // Each page's pairs beside their keys, read as the page arrives: a
+    // pair that does not parse ends the pass at its own page.
+    let keyed = |page: &Value| -> Option<Vec<Keyed>> {
+        page["pairs"].as_array()?.iter().map(|pair| Some((pair_key(pair)?, pair.clone()))).collect()
+    };
+    let (mut pairs, mut at) = (Vec::new(), (1u64, 1u64));
+    loop {
+        // The grid's next cell lies past this one: the first operand's page
+        // on, or the same page of it against the second's next.
+        let (Some(page), Some(next)) = (keyed(&answer), place(&answer["next"]).filter(|next| *next > at)) else {
+            return Ok(Pass::Answered(answer));
+        };
+        pairs.extend(page);
+        at = next;
+        let frame = frames::compare_continued(first, &answer["next"]);
+        answer = send(&frame)?;
+        match answer["resp"].as_str() {
+            Some("compare_page") => {}
+            Some("compare") => {
+                let Some(last) = keyed(&answer) else { return Ok(Pass::Answered(answer)) };
+                pairs.extend(last);
+                // The report's one order: the key orders pairs totally, so
+                // the listing is the same whatever pages handed them over.
+                pairs.sort_by(|a, b| a.0.cmp(&b.0));
+                let pairs: Vec<Value> = pairs.into_iter().map(|(_, pair)| pair).collect();
+                return Ok(Pass::Answered(json!({"resp": "compare", "pairs": pairs, "as_of": as_of})));
+            }
+            _ if Rejection::of(&answer).is_some_and(|r| r.key() == "page_moved") => {
+                return Ok(Pass::Moved { refusal: answer, as_of });
+            }
+            _ => return Ok(Pass::Answered(answer)),
+        }
+    }
+}
+
+/// Reads the report the `compare` frame `first` asks for whole, as one
+/// state.
+///
+/// `send(frame, at)` dials one frame, at the head where `at` is `None` and
+/// as of the position otherwise. Operands within the board's operand budget
+/// are one frame and its answer; past it the read is a page of the one
+/// operand against a page of the other, a frame each ([`compare_pass`]),
+/// begun again where the board refuses a continuation for an operand that
+/// has moved and past [`PAGE_RESTARTS`] read at one position
+/// ([`in_one_state`]), as an image's pages are.
+///
+/// The answer is the read's one document ([`Pass::Answered`]): a `compare`
+/// document holding the whole report, which the pairs' decoder reads, or
+/// the board's own where it answered no report.
+///
+/// # Errors
+///
+/// `send`'s, as they stand.
+pub fn paged_compare<E>(first: &Value, mut send: impl FnMut(&Value, Option<u64>) -> Result<Value, E>) -> Result<Value, E> {
+    in_one_state(|at| compare_pass(first, |frame| send(frame, at)))
 }
 
 /// Reads an image whole over `board` under `token`: [`Board::op`]'s answer.

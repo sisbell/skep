@@ -1,6 +1,7 @@
-//! The request budgets, each a REFUSAL rather than a truncation: COMPARE's
-//! operand budget, [`MAX_COMPARE_OPERAND_BLOCKS`] per operand, and pair
-//! budget, [`MAX_COMPARE_PAIRS`] per report; FINDDOCSCONTAINING's coverage
+//! The request budgets, each a REFUSAL rather than a truncation — save one,
+//! which the paged COMPARE holds as its page's size: COMPARE's
+//! operand budget, [`MAX_COMPARE_OPERAND_BLOCKS`] per operand a call, and pair
+//! budget, [`MAX_COMPARE_PAIRS`] per call's report; FINDDOCSCONTAINING's coverage
 //! budget, [`MAX_FIND_COVERAGE_SPANS`]; RETRIEVEV's delivery budget,
 //! [`MAX_DELIVERY_ITEMS`] per spec-set; and the line read's walk budget,
 //! [`MAX_WALK_STEPS`], on the ispans its one walk of a document pulls — and
@@ -20,18 +21,36 @@
 //!
 //! [`walk_price`]: crate::vspan::walk_price
 
-/// The most blocks one COMPARE operand may resolve to, and the most spans it
-/// may hand to M5 — ONE budget on an operand's resolution, counted twice, on
-/// the spans handed and on the blocks built — and so the ceiling on the join's
-/// two factors and on how many resolutions an operand asks of M5.
+/// The most blocks of one COMPARE operand one call resolves, and the most
+/// spans an operand may hand to M5 — ONE budget on an operand's resolution,
+/// counted twice, on the spans handed and on the blocks built — and so the
+/// ceiling on what one call reads, holds and joins of each operand, and on
+/// how many resolutions an operand asks of M5.
 ///
-/// The budget: the join is `|P|·|Q|` candidate tests, so an operand budget
-/// SQUARES — `2^12` bounds one query at `2^24` ≈ 1.7×10⁷ tests, each two
-/// `Tumbler` comparisons over element addresses, which is order a second of
-/// one worker. The number is also M10's own per-array wire cap, so an operand
-/// that is a FLAT list of 4096 single-ispan spans — the largest flat span list
-/// the transport admits — passes this budget unchanged, however many ispans
-/// the surface holds and wherever along it the spans reach.
+/// The budget: a call resolves a page of each operand, holds the two block
+/// lists, sorts each by I-start and sweeps them once, so its work is
+/// `(|P| + |Q|) log (|P| + |Q|)` comparisons and a step a pair it reports —
+/// at `2^12` a side, some tens of thousands of comparisons and at most
+/// `2^13 − 1` pairs where no address stands twice in an operand, a few
+/// milliseconds of one worker and about a megabyte of answer. No square
+/// stands behind the number, the sweep testing no rectangle: it is the
+/// PAGE, what one call holds live — two block lists, each block an ispan
+/// and its reach — and the most pairs a call reports without a fan-out,
+/// which the pair budget and the transport's answer cap both stand well
+/// past. A larger page would
+/// be fewer calls for two long operands, each call re-resolving a page of
+/// each; it stays at the number the other reads page by (M8's ispan budget)
+/// and the wire lists cap at, so one page of blocks is one list a client
+/// already holds. The number is also M10's own per-array wire cap, so an
+/// operand that is a FLAT list of 4096 single-ispan spans — the largest flat
+/// span list the transport admits — is one page, however many ispans the
+/// surface holds and wherever along it the spans reach.
+///
+/// A PAGE'S SIZE AT THE PAGED FORM, A REFUSAL AT THE WHOLE FORMS. The
+/// paged COMPARE resolves this many blocks of an operand a call and says
+/// where the rest begins, so no operand is refused it for its blocks; the
+/// whole forms answer one page, and refuse an operand past it
+/// (`TooManyBlocks`). The SPAN count is a refusal at every form.
 ///
 /// ONE NUMBER, THREE BUDGETS. FINDDOCSCONTAINING's coverage budget,
 /// [`MAX_FIND_COVERAGE_SPANS`], is this number by definition, and the walk
@@ -45,8 +64,8 @@
 /// walk tests, which size their requests from this constant, would follow
 /// it unremarked.
 ///
-/// What it refuses is the two shapes no wire cap prices, and the two counts
-/// are what refuse them. The NESTED region×span product, whose region-set
+/// What it refuses is the shape no wire cap prices, and the span count is
+/// what refuses it. The NESTED region×span product, whose region-set
 /// cost model the transport leaves to M6, is refused by the SPAN count: every
 /// span handed to M5 is one resolution whether or not it yields a block — a
 /// span opening past the arranged extent yields none — so a block count alone
@@ -56,8 +75,9 @@
 /// of its tree, whatever the list holds left of the span, so a span costs
 /// that descent and the ispans it yields. The multi-ispan expansion, where one
 /// span over a fragmented document resolves to many blocks from a single
-/// span on the wire, is refused by the BLOCK count, which a span count
-/// cannot see.
+/// span on the wire, is what the BLOCK count meets, which a span count
+/// cannot see: the paged form ends its page there, and the whole forms
+/// refuse.
 ///
 /// COUNTED ON THE SPANS HANDED TO M5, not on the resolutions M5 performs: a
 /// span M5 folds to nothing at once (wrong depth, foreign subspace) is
@@ -70,14 +90,14 @@
 /// count at FINDDOCSCONTAINING — so a span over a heavily fragmented document
 /// stops its walk at the budget, and what one span makes M6 hold live exceeds
 /// the budget by at most the ispan that trips it: each count bounds the LIST —
-/// the join's factor, the scans' multiplier — and the peak heap of building
+/// a call's page, the scans' multiplier — and the peak heap of building
 /// it. Neither bounds the way to a span's opening ordinal, and none needs
 /// to: it is a descent of the ispan-list's tree, a node a level, whatever the
 /// document's fragmentation and whatever the span yields.
 pub const MAX_COMPARE_OPERAND_BLOCKS: usize = 1 << 12;
 
-/// The most correspondences one COMPARE may report, and so the ceiling on what
-/// the REPORT makes M6 hold live.
+/// The most correspondences one COMPARE call may report, and so the ceiling
+/// on what a call's REPORT makes M6 hold live.
 ///
 /// The budget: a [`CorrPair`] is two `Address`es, two `VPos`es and a `Nat` —
 /// order a kilobyte of live heap once the `BigUint` digit vectors are counted
@@ -86,13 +106,17 @@ pub const MAX_COMPARE_OPERAND_BLOCKS: usize = 1 << 12;
 /// order 64 MiB of report; it is also M5's `MAX_PLACED_ISPANS`, the substrate's
 /// existing answer to how many ispans one operation may materialize.
 ///
-/// With [`MAX_COMPARE_OPERAND_BLOCKS`] it bounds what the query holds live —
-/// the two operands' block lists and this report; that card says what the
+/// With [`MAX_COMPARE_OPERAND_BLOCKS`] it bounds what a call holds live —
+/// its two pages' block lists and this report; that card says what the
 /// operand counts stop within one span.
 ///
-/// [`MAX_COMPARE_OPERAND_BLOCKS`] cannot stand in for it: two operands at that
-/// budget whose spans all resolve to ONE shared I-address report the SQUARE of
+/// [`MAX_COMPARE_OPERAND_BLOCKS`] cannot stand in for it: two pages at that
+/// budget whose blocks all hold ONE shared I-address report the SQUARE of
 /// it in pairs, so fan-out is bounded only by counting the pairs themselves.
+/// Nor does a page divide it: a fan-out is the content's own repetition, not
+/// a document's fragmentation, so the paged form refuses a call past this
+/// number as the whole forms do, and two pages of blocks no address of which
+/// repeats report at most `2^13 − 1` pairs, an eighth of it.
 ///
 /// [`CorrPair`]: crate::CorrPair
 pub const MAX_COMPARE_PAIRS: usize = 1 << 16;
@@ -183,9 +207,8 @@ pub const MAX_DELIVERY_ITEMS: usize = 1 << 17;
 /// over. The line read alone reads every ispan of a surface for an answer of
 /// a few numbers.
 ///
-/// The budget is the operand budget's square, `2^24` — the bound
-/// [`MAX_COMPARE_OPERAND_BLOCKS`]' card prices COMPARE's join at, order a
-/// second of one worker at a comparison a step. A step of the line read's
+/// The budget is the operand budget's square, `2^24` — order a second of
+/// one worker at a comparison a step. A step of the line read's
 /// walk is two reads of M4's line-break counts for an ispan it may read,
 /// each a predecessor lookup and a scan of less than one block of a stretch,
 /// so a line read of a surface at the budget runs longer than that second.
@@ -277,8 +300,7 @@ mod tests {
     #[test]
     fn a_count_refuses_a_batch_that_would_exceed_its_budget_whole() {
         // Two counts admit batches today — a delivered ispan's positions, as one
-        // batch, and the line read's priced walk — and `interval_join`'s successor
-        // would too: a guard comparing the accumulator to the budget before a
+        // batch, and the line read's priced walk: a guard comparing the accumulator to the budget before a
         // batch lands admits the batch that crosses it; a count refuses it
         // before it lands. No integration test ends a count on a batch that
         // crosses its budget from below, so this is the test that tells the

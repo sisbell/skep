@@ -140,6 +140,7 @@ fn every_read_reports_the_committed_head_as_its_as_of() {
         Op::Compare {
             rho1: vec![RegionSpec { doc: draft.clone(), spans: vec![vspan(1, 1, 2)] }.into()],
             rho2: vec![RegionSpec { doc: version, spans: vec![vspan(1, 1, 2)] }.into()],
+            cur: None,
         },
         Op::FindDocsContaining {
             regions: vec![RegionSpec { doc: draft.clone(), spans: vec![vspan(1, 1, 1)] }],
@@ -154,8 +155,8 @@ fn every_read_reports_the_committed_head_as_its_as_of() {
         Op::CountVByHome { d: draft.clone(), region: region(), n: 1, except: vec![] },
         Op::FindLinksVHistory { d: draft.clone(), region: region(), cur: None, n: 1 },
         Op::RetrieveEndsets { d: draft.clone(), region: region() },
-        Op::Project { a: l1.clone(), slot: FROM, d: draft.clone() },
-        Op::DiscoverableFrom { a: l1.clone(), d: draft.clone() },
+        Op::Project { a: l1.clone(), slot: FROM, d: draft.clone(), region: whole_content(), cur: None },
+        Op::DiscoverableFrom { a: l1.clone(), d: draft.clone(), region: whole_surface(), cur: None },
         Op::DeleteOrphans { d: draft.clone(), p: vp(1, 1), width: nat(1) },
         Op::InClaims { y: l1, view: View::Active },
         Op::OutClaims { x: l2, view: View::Active },

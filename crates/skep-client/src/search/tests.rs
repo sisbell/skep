@@ -27,7 +27,7 @@ use crate::origin::Origin;
 
 use super::consumer::{EVENT_LINE_BOUND, MAX_DELIVERY_ITEMS, RESUME_RETRIES};
 use super::directory::{BoardDir, SearchDir};
-use super::jump::{land, landing_of, Correspondence, Landing};
+use super::jump::{land, landed, landing_of, Correspondence, Landing};
 use super::places::{PlaceRecord, Places};
 use super::state::{Facts, Lost, Newer, Part, Range, State};
 use super::{events, Consumer, Place, PlacesAnswer, QueryTooLong, SearchDir as _SearchDir, SearchOpts, SessionRef, Who, QUERY_BOUND};
@@ -1629,6 +1629,49 @@ fn the_three_budget_refusals_land_pinned_and_a_compare_answer_lands_by_the_rule(
     assert_eq!(landing_of(&withheld, span), None, "the departure face is the page's");
     let answer = json!({"as_of": 9, "resp": "compare", "pairs": [{"d1": "1.0.1.0.1", "d2": "1.0.1.0.64", "u1": {"ordinal": "1", "subspace": "1"}, "u2": {"ordinal": "3", "subspace": "1"}, "width": "5"}]});
     assert_eq!(landing_of(&answer, span), Some(Landing::Carried { at: 5 }));
+}
+
+/// §3.4 over a report the board answers in pages: the jump's read follows
+/// the pages to the whole report and lands as over one answer — CARRIED
+/// where the pages together carry the span whole though no one page does,
+/// the frames it sent the first and its continuation, both operands as
+/// first sent. A short page alone is no report and lands nothing (the
+/// mutant that takes a first page for the report lands PARTIAL here); a
+/// budget refusal met on a later page lands PINNED as on a first.
+#[test]
+fn the_jump_lands_over_a_report_read_in_pages_as_over_one_answer() {
+    let span = Span { start: 10, width: 6 };
+    let wire = |u1: u64, u2: u64, width: u64| json!({"d1": "1.0.1.0.1.1", "d2": "1.0.1.0.1.2", "u1": {"ordinal": u1.to_string(), "subspace": "1"}, "u2": {"ordinal": u2.to_string(), "subspace": "1"}, "width": width.to_string()});
+    let go_on = |at: u64, surface: &str| json!({"arranged_at": 7, "at": at.to_string(), "surface": surface});
+    let page = json!({"resp": "compare_page", "as_of": 9, "pairs": [wire(8, 58, 4)], "next": {"rho1": go_on(1, "1.0.1.0.1.1"), "rho2": go_on(4_097, "1.0.1.0.1.2")}});
+    let last = json!({"resp": "compare", "as_of": 9, "pairs": [wire(12, 62, 10)]});
+    let whole = json!({"resp": "compare", "as_of": 9, "pairs": [wire(8, 58, 4), wire(12, 62, 10)]});
+    assert_eq!(landing_of(&whole, span), Some(Landing::Carried { at: 60 }), "one answer holding both pairs");
+    assert_eq!(landing_of(&page, span), None, "a short page is no report");
+    assert_eq!(land(span, &[pair(8, 58, 4)]), Landing::Partial { at: 60 }, "what the first page alone would land");
+
+    let first = crate::board::frames::compare(&[crate::board::frames::region("1.0.1.0.1.1", 8, 14)], &[crate::board::frames::region("1.0.1.0.1.2", 1, 9_000)]);
+    let mut sent: Vec<Value> = Vec::new();
+    let landing = landed(&first, span, |frame, at| {
+        assert_eq!(at, None, "read at the head");
+        sent.push(frame.clone());
+        Ok::<_, ()>(if frame["cur"].is_null() { page.clone() } else { last.clone() })
+    });
+    assert_eq!(landing, Ok(Some(Landing::Carried { at: 60 })), "the pages' pairs together carry the span");
+    assert_eq!(sent.len(), 2, "a frame a page");
+    assert_eq!((&sent[1]["cur"], &sent[1]["rho1"], &sent[1]["rho2"]), (&page["next"], &first["rho1"], &first["rho2"]), "the go-on whole, both operands as first sent");
+
+    // Within one page: one frame, the landing of its answer.
+    let mut frames_sent = 0;
+    let landing = landed(&first, span, |_, _| {
+        frames_sent += 1;
+        Ok::<_, ()>(whole.clone())
+    });
+    assert_eq!((landing, frames_sent), (Ok(Some(Landing::Carried { at: 60 })), 1));
+    // The pair budget's refusal on a later page: pinned, as on a first.
+    let refusal = json!({"resp": "rejected", "code": "too_many_pairs", "disposition": "permanent", "op": "compare"});
+    let landing = landed(&first, span, |frame, _| Ok::<_, ()>(if frame["cur"].is_null() { page.clone() } else { refusal.clone() }));
+    assert_eq!(landing, Ok(Some(Landing::Pinned)));
 }
 
 // ── THE DOCUMENT INDEX ───────────────────────────────────────────────────

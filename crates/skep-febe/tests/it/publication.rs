@@ -368,7 +368,7 @@ fn a_published_documents_arrangement_from_before_version_1_is_read_where_a_reque
         compare(ex(
             &fx.febe,
             fx.user,
-            Op::Compare { rho1: vec![edition], rho2: vec![draft.into()] },
+            Op::Compare { rho1: vec![edition], rho2: vec![draft.into()], cur: None },
         ))
         .iter()
         .fold(nat(0), |sum, pair| sum + &pair.width)

@@ -795,7 +795,7 @@ fn the_pointwise_pair_floats_to_the_trunk_head_and_delete_orphans_reads_the_addr
 
     // `project`: the FROM slot's footprint in `d`, read as the guest.
     let project = |link: &str, d: &str| -> Vec<(String, String)> {
-        let v = op(port, None, &format!(r#"{{"a":"{link}","d":"{d}","op":"project","slot":1}}"#));
+        let v = op(port, None, &project_frame(link, 1, d));
         expect_resp(&v, "span_set")["set"]
             .as_array()
             .expect("set")
@@ -823,7 +823,7 @@ fn the_pointwise_pair_floats_to_the_trunk_head_and_delete_orphans_reads_the_addr
 
     // `discoverable_from`: the same float, as a bool.
     let discoverable = |link: &str, d: &str| -> bool {
-        let v = op(port, None, &format!(r#"{{"a":"{link}","d":"{d}","op":"discoverable_from"}}"#));
+        let v = op(port, None, &discoverable_from_frame(link, d));
         expect_resp(&v, "bool")["val"].as_bool().expect("val")
     };
     assert!(discoverable(&l_b, CLAIMANT_DOC1), "reachable from the head");

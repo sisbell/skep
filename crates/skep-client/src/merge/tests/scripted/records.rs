@@ -692,13 +692,27 @@ fn verify_answers_equal_differs_and_unreadable() {
     let mut question = record.clone();
     question.landed = None;
     assert!(matches!(verify(&board, Some(&token()), &question), Err(Refusal::Halt(_))));
-    // The oracle in parts: a compare budget of one block is halved until
-    // each part answers, and the join still agrees.
+    // The oracle in pages: a board whose page is one block an operand
+    // answers a frame a page of the base against a page of the sides, each
+    // continuation sending the go-on back beside both operands as first
+    // sent, and the join still agrees.
     dialer.world().withheld.clear();
     dialer.world().compare_cap = 1;
     dialer.clear();
     assert_eq!(verify(&board, Some(&token()), &record), Ok(Verdict::Equal));
+    let frames = dialer.frames("compare");
+    assert!(frames.len() > 1, "{:?}", dialer.ops());
+    assert!(frames[1..].iter().all(|f| f["cur"].is_object() && (&f["rho1"], &f["rho2"]) == (&frames[0]["rho1"], &frames[0]["rho2"])), "each continuation carries the go-on and the operands as first sent");
+    assert!(frames[0].get("cur").is_none(), "a first page carries none");
+    // The oracle in parts: a pair budget of one pair a call is no page's to
+    // divide, so the read is asked a side at a time and then by halves
+    // until each part answers, and the join still agrees.
+    dialer.world().compare_cap = 1 << 12;
+    dialer.world().pair_cap = 1;
+    dialer.clear();
+    assert_eq!(verify(&board, Some(&token()), &record), Ok(Verdict::Equal));
     assert!(dialer.frames("compare").len() > 1, "{:?}", dialer.ops());
+    assert!(dialer.frames("compare").iter().all(|f| f.get("cur").is_none()), "parts within the operand budget are one page each");
 }
 
 /// A withheld input withholds the verdict; an unregistered one is refused.

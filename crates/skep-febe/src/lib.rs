@@ -275,10 +275,13 @@ pub use skep_namespace::PrincipalId; // M3
                                      // the three answers means naming the
                                      // element it yields; and
                                      // `CompareRegion`, without which
-                                     // `Op::Compare` is unbuildable.
+                                     // `Op::Compare` is unbuildable, with
+                                     // the paged COMPARE's go-on, one
+                                     // `OperandGoOn` an operand, which
+                                     // its continuation carries.
 pub use skep_retrieval::{
-    CompareRegion, CompareReport, CorrPair, Deletions, Delivery, DeliveryItem, Flagged,
-    LineNumbers, Operand, RegionSpec, SpanFault, Spec,
+    CompareGoOn, CompareRegion, CompareReport, CorrPair, Deletions, Delivery, DeliveryItem, Flagged,
+    LineNumbers, Operand, OperandGoOn, RegionSpec, SpanFault, Spec,
 };
 // M7, whose slot vocabulary the request model uses directly: `SlotArg` is the
 // two-form endset slot naming `Op::MakeLink`'s three slots and

@@ -16,6 +16,13 @@
 //! Each read states its own refusal order, since a call can be faulty in `d`
 //! and in `a` at once and only one verdict speaks.
 //!
+//! Both answer IN PAGES over the stretch of `d` they are asked about: a
+//! region, as the image's, and where the join past it would outrun its
+//! budget, the page that fits and the go-on every paged read hands back
+//! ([`crate::GoOn`]), its continuation held to the one check
+//! ([`crate::image_page_on`] states it). Neither is refused for `d`'s
+//! ispans: each page is sized by the budget its own join multiplies.
+//!
 //! Both read `d`'s READING SURFACE (HEAD-FLOAT — PUB-2.49, PUB-2.50,
 //! PUB-2.53): M5's `reading_surface`, the one place the float is decided,
 //! which [`crate::image_on`] routes the whole region family through as well.
@@ -40,29 +47,41 @@
 use std::borrow::Cow;
 
 use skep_address::{Address, Span, SpanSet, Tumbler};
-use skep_arrangement::reading_surface;
+use skep_arrangement::Ispan;
 use skep_kernel::Snapshot;
 use skep_links::{EndView, SpanView};
 
 use crate::budget::{MAX_ANSWER_SPANS, MAX_IMAGE_ISPANS, MAX_JOIN_STEPS};
 use crate::home::home_readable;
-use crate::types::QueryError;
+use crate::image::{next_from, paged_surface, pull, PastBudget, Resolved, Stretch};
+use crate::types::{DiscoverablePage, GoOn, ProjectPage, QueryError};
 use crate::DiscoveryWorld;
 
-/// May a join of `span_count` coverage spans against `ispan_count` arrangement
-/// ispans go ahead? The pair's one budget rule, held at both reads: the ispans at
-/// [`MAX_IMAGE_ISPANS`], since they are read whole and joined before any test
-/// answers, and the product — one per (ispan, coverage span) pair — at
-/// `max_product`, since the coverage side is the link's and an ispan count does
-/// not reach it.
+/// Returns the most ispans one page of a join of `span_count` coverage
+/// spans may read, or `None` where a single ispan's share is past
+/// `max_product`.
+///
+/// The pair's one budget rule, held at both reads: a page is at most
+/// [`MAX_IMAGE_ISPANS`] ispans, the number every page of ispans is held to,
+/// and its product with the coverage — one step per (ispan, coverage span)
+/// pair — at most `max_product`, since the coverage side is the link's and
+/// an ispan count does not reach it. So the page is the lesser of the two,
+/// `⌊max_product ÷ span_count⌋` where the coverage is the wider, and a
+/// read is never refused for the ispans its region resolves: more of them
+/// are more pages.
 ///
 /// The two reads pass different caps: [`addressably_discoverable_from_on`]
 /// the square, [`MAX_JOIN_STEPS`], and [`project_on`] the answer budget,
 /// [`MAX_ANSWER_SPANS`]. [`MAX_IMAGE_ISPANS`] states why the square holds the
 /// touch test, and [`MAX_ANSWER_SPANS`] why the answer budget holds the
-/// projection.
-fn join_within_budget(span_count: usize, ispan_count: usize, max_product: usize) -> bool {
-    ispan_count <= MAX_IMAGE_ISPANS && span_count.saturating_mul(ispan_count) <= max_product
+/// projection. `None` is the one refusal left: a coverage of more spans
+/// than the cap is past it against one ispan, and no page of it fits.
+///
+/// **Precondition.** `span_count ≥ 1`: a coverage of no span joins nothing,
+/// and each read answers it before it asks for a page.
+fn page_ispans(span_count: usize, max_product: usize) -> Option<usize> {
+    let most = max_product / span_count;
+    (most > 0).then(|| most.min(MAX_IMAGE_ISPANS))
 }
 
 /// I→V projection of link `a`'s `slot` into the CONTENT subspace of the
@@ -97,56 +116,79 @@ fn join_within_budget(span_count: usize, ispan_count: usize, max_product: usize)
 /// the result is in the V-coordinates [`crate::image_on`] resolves for the
 /// same `d`.
 ///
+/// IN PAGES, OVER A STRETCH. `region` names the content V-spans of `d` the
+/// projection is asked about, as [`crate::image_page_on`]'s does, and the
+/// answer is the footprint among the ispans the region resolves: a region
+/// reaching from the first position past the last asks the whole surface.
+/// A page reads the region's ispans in region order and V-order within each
+/// span, at most `⌊MAX_ANSWER_SPANS ÷ |coverage|⌋` of them and at most
+/// [`crate::MAX_IMAGE_ISPANS`], each whole — a page ends at an ispan's reach
+/// — and `next` names where the rest begins ([`GoOn`]), `None` where the
+/// page read the region's last ispan. `cur` is the continuation: the `next`
+/// of the page before, whole, with `region` the rest of the region from the
+/// ordinal it names, held to the arrangement and the state that page read
+/// ([`crate::image_page_on`] states the check, the one every paged read's
+/// continuation passes). The pages' sets, unioned and normalized, are the
+/// footprint the coverage has in the region.
+///
 /// The ABSENCE RULE (PUB round 2, lane 3.3, §2; PUB-6.6) — the home rule
 /// asked of the ARGUMENT `a`, because the answer names no link: a link whose
 /// home `readable` refuses is ABSENT, and answers `Err(NotALink)` — exactly
-/// what an address naming no link gets. The rule runs after the document gate
-/// and AHEAD of the resident-link read. After, so the pair's precedence
-/// holds: an unregistered `d` names the document fault, whatever `a` is.
-/// Ahead, so a refused link and an address naming nothing under the same
-/// unreadable document answer alike, and the answer says nothing about that
-/// document's link chain. `d`'s own readability is the caller's doc-argument
-/// consult (pre-dispatch), not this read's; an `a` with no document field has
-/// no home to withhold, and the store answers for it.
+/// what an address naming no link gets. The rule runs after every argument
+/// about `d` and AHEAD of the resident-link read. After, so the pair's
+/// precedence holds: an unregistered `d` names the document fault, whatever
+/// `a` is. Ahead, so a refused link and an address naming nothing under the
+/// same unreadable document answer alike, and the answer says nothing about
+/// that document's link chain. `d`'s own readability is the caller's
+/// doc-argument consult (pre-dispatch), not this read's; an `a` with no
+/// document field has no home to withhold, and the store answers for it.
 ///
 /// REFUSES, IN THIS ORDER: `DocNotRegistered` (`d` is not M3-registered);
-/// `NotALink` for an absent `a`, then for an `a` that names no link or a
-/// `slot` out of range; then `ImageTooLarge`. The order is the pair's, not
-/// this function's — every argument about `d` is settled before any argument
-/// about `a` — so a call that is faulty in two ways names the document fault.
-/// `NotALink` subsumes BOTH `a ∉ dom(L)` AND an out-of-range `slot` (M7's
-/// `followlink` conflates them; a `BadSlot` split is deferred — it would cost
-/// an extra `readlink` to read arity).
+/// `BadRegion` for a span of `region` that is not the shape
+/// [`crate::content_vspan`] builds; for a continuation, `BadRegion` and then
+/// `PageMoved` as [`crate::image_page_on`] refuses one; `NotALink` for an
+/// absent `a`, then for an `a` that names no link or a `slot` out of range;
+/// then `ImageTooLarge`. The order is the pair's, not this function's —
+/// every argument about `d` is settled before any argument about `a` — so a
+/// call that is faulty in two ways names the document fault. `NotALink`
+/// subsumes BOTH `a ∉ dom(L)` AND an out-of-range `slot` (M7's `followlink`
+/// conflates them; a `BadSlot` split is deferred — it would cost an extra
+/// `readlink` to read arity).
 ///
-/// The result is a NORMALIZED set of depth-2 content V-spans
+/// Each page's set is a NORMALIZED set of depth-2 content V-spans
 /// (`[s_C, ordinal] × [0, count]`) in the reading surface's V-coordinates,
-/// M5's `project` guarantee handed back verbatim — so a caller reads the
-/// covered positions straight off the spans. The two probe routes are
-/// `SpanSet` membership (`denotes(&[s_C, k])` over the surface's content
-/// positions, cross-checkable via M5's `point`) and `SpanSet::is_empty`,
-/// which is total where the level-gated set comparisons can fault.
+/// M5's projection handed back verbatim — so a caller reads the covered
+/// positions straight off the spans. The two probe routes are `SpanSet`
+/// membership (`denotes(&[s_C, k])` over the surface's content positions,
+/// cross-checkable via M5's `point`) and `SpanSet::is_empty`, which is
+/// total where the level-gated set comparisons can fault.
 ///
-/// COST, IN TWO FACTORS: M5 states the work as `#ispans(d) × |coverage|` and
-/// leaves admission control to its caller, which is this function, and both
-/// are held here (`ImageTooLarge`): the reading surface's CONTENT ispans — the
-/// ispans M5's `project` joins against, so the factor priced is the factor
-/// multiplied — at [`crate::MAX_IMAGE_ISPANS`], which sets that count beside
-/// the others it holds; and their product with the slot's spans at
-/// [`crate::MAX_ANSWER_SPANS`], which states why the answer's budget and not
-/// the ispan budget's square holds this join. So a large-slot projection into
-/// a heavily fragmented document is refused, and a pointwise refusal has no
-/// split axis ([`crate::QueryError`]).
+/// COST, A PAGE AT A TIME: M5 states the work as the blocks read ×
+/// `|coverage|` and leaves admission control to its caller, which is this
+/// function: a page reads at most [`crate::MAX_IMAGE_ISPANS`] CONTENT ispans
+/// — the ispans M5's projection joins against, so the factor priced is the
+/// factor multiplied — and at most as many as hold their product with the
+/// slot's spans at [`crate::MAX_ANSWER_SPANS`], which states why the
+/// answer's budget and not the ispan budget's square holds this join. So a
+/// large-slot projection into a heavily fragmented document is more pages,
+/// never a refusal: `ImageTooLarge` is left for a slot of more spans than
+/// the answer budget itself, whose product is past it against one ispan —
+/// a fact about the stored link, which no deposit M7 admits produces. A
+/// slot of no span joins nothing and answers the empty set with no page
+/// read.
 pub fn project_on<W: DiscoveryWorld>(
     s: &Snapshot<W>,
     a: &Address,
     slot: usize,
     d: &Address,
+    region: &[Span],
+    cur: Option<&GoOn>,
     readable: &dyn Fn(&Address) -> bool,
-) -> Result<SpanSet, QueryError> {
+) -> Result<ProjectPage, QueryError> {
     let w = s.world();
-    if !w.m3().is_registered_document(d) {
-        return Err(QueryError::DocNotRegistered);
-    }
+    // The document gate, the region gate and the continuation's check: every
+    // argument about `d`, on the registered `d`, head-float decided inside.
+    let surface = paged_surface(w, d, region, false, cur, Stretch::Content)?;
     if !home_readable(readable, a) {
         return Err(QueryError::NotALink); // absent (PUB-6.6), ahead of the resident-link read
     }
@@ -154,14 +196,15 @@ pub fn project_on<W: DiscoveryWorld>(
         .links()
         .followlink(a, slot)
         .map_err(|_| QueryError::NotALink)?; // Err(Invalid) ⇒ NotALink (a ∉ dom(L) OR slot OOB)
-    let surface = reading_surface(w.m3(), d); // head-float, on the registered `d`
-    // CONTENT ispans, the ones M5's `project` joins against, off M5's own
-    // `#ispans`, so no ispan is touched to be counted.
-    let ispan_count = w.m5().content_ispan_count(&surface);
-    if !join_within_budget(coverage.len(), ispan_count, MAX_ANSWER_SPANS) {
-        return Err(QueryError::ImageTooLarge);
+    if coverage.is_empty() {
+        return Ok(ProjectPage { set: SpanSet::empty(), next: None });
     }
-    Ok(w.m5().project(&surface, &coverage)) // I→V, content subspace, level-class-safe inside M5
+    // The page's ispans, off the request's own count: no ispan is read to
+    // size it.
+    let most = page_ispans(coverage.len(), MAX_ANSWER_SPANS).ok_or(QueryError::ImageTooLarge)?;
+    // I→V, content subspace, level-class-safe inside M5.
+    let (set, rest) = w.m5().project_stretch(&surface, region, &coverage, most);
+    Ok(ProjectPage { set, next: rest.map(|at| next_from(w, at, surface)) })
 }
 
 /// One span as the two bounds the touch test compares: its start, borrowed,
@@ -180,10 +223,21 @@ struct SpanBounds<'s> {
 }
 
 impl<'s> SpanBounds<'s> {
+    /// The bounds of a span a caller holds, for the overlap's own test.
+    #[cfg(test)]
     fn of(span: &'s Span) -> SpanBounds<'s> {
         SpanBounds {
             start: Cow::Borrowed(span.start()),
             reach: span.reach(),
+        }
+    }
+
+    /// The bounds of an ispan's I-extent: its start, borrowed, and its
+    /// reach, taken once.
+    fn of_ispan(ispan: &'s Ispan) -> SpanBounds<'s> {
+        SpanBounds {
+            start: Cow::Borrowed(ispan.i_start().tumbler()),
+            reach: ispan.reach(),
         }
     }
 
@@ -261,6 +315,33 @@ fn touches(e: EndView<'_>, extent_bounds: &[SpanBounds<'_>]) -> bool {
 /// reading surface — the arrangement the region family resolves for the same
 /// `d`, which is what keeps the two agreeing that a link reaches `d`.
 ///
+/// IN PAGES, OVER A STRETCH OF BOTH SUBSPACES. `region` names the V-spans
+/// of `d` the read ranges over: content spans and then link spans, each the
+/// shape [`crate::content_vspan`] builds in its own subspace, so a region
+/// of the whole content extent and then the whole link extent asks LP12's
+/// own question. A page reads the region's ispans in region order, at most
+/// `⌊MAX_JOIN_STEPS ÷ Σᵢ|eᵢ|⌋` of them and at most
+/// [`crate::MAX_IMAGE_ISPANS`], each whole. A region the page holds whole is
+/// one page, both subspaces together; one it cannot is read a subspace at a
+/// time — the page of a region that opens with a content span ends among
+/// its content ispans or with the last of them, never among its link
+/// spans, and past the content the rest begins at the first link span's
+/// own start — so a go-on names an ordinal inside a link span only for a
+/// page whose region opens with one, and a reader tells the two apart by
+/// the region it sent: the link span where the go-on names that span's
+/// start, the content span it lies in otherwise. The read STOPS AT ITS
+/// FIRST TOUCH:
+/// the page that finds one answers `val: true` and names no rest, whatever
+/// the region still holds. A page that finds none, with more to read,
+/// answers `val: false` beside `next` ([`GoOn`]); the page that reads the
+/// region's last ispan and finds none answers `val: false` and no `next` —
+/// the read's `false`. `cur` is the continuation, as [`project_on`]'s is:
+/// the `next` of the page before, whole, with `region` the rest from the
+/// ordinal it names — the rest of the span that page stopped in, of
+/// whichever subspace, and the spans after it. A document's link ispans
+/// take a seat past their end alone, so the state a continuation is held to
+/// is the content arrangement's ([`crate::image_page_on`]).
+///
 /// The ABSENCE RULE (PUB round 2, lane 3.3, §2; PUB-6.6) — the home rule
 /// asked of the ARGUMENT `a`, because the answer names no link: a link whose
 /// home `readable` refuses is ABSENT, and answers `Err(NotALink)` — exactly
@@ -271,71 +352,75 @@ fn touches(e: EndView<'_>, extent_bounds: &[SpanBounds<'_>]) -> bool {
 /// rule runs AHEAD of the resident-link read, so every address under an
 /// unreadable document answers `Err(NotALink)`, a refused link and a
 /// non-link alike, and the answer says nothing about that document's link
-/// chain. It runs after the document gate, so an unregistered `d` names the
-/// document fault whatever `a` is; `d`'s own readability is the caller's
-/// doc-argument consult (pre-dispatch); an `a` with no document field has no
-/// home to withhold, and the store answers for it.
+/// chain. It runs after every argument about `d`, so an unregistered `d`
+/// names the document fault whatever `a` is; `d`'s own readability is the
+/// caller's doc-argument consult (pre-dispatch); an `a` with no document
+/// field has no home to withhold, and the store answers for it.
 ///
-/// REFUSES, IN THIS ORDER: `DocNotRegistered`; then `NotALink`, for an
-/// absent `a` first and then for an admitted `a` that names no link; then
-/// `ImageTooLarge`. A retracted `a` — resident, so admitted, in a home the
-/// reader may read — answers `Ok(false)` between `NotALink` and the budget,
-/// and never reaches the budget: the addressable half is settled before any
-/// ispan of `d` is read. Every argument about `d` is settled before any
-/// argument about `a`, so an unregistered `d` with a non-link `a` names the
-/// document fault. Given the document gate passes and `a` is admitted,
-/// `Err(NotALink)` iff `a ∉ dom(L)` (aligned with `project`'s non-link
-/// handling).
+/// REFUSES, IN THIS ORDER: `DocNotRegistered`; `BadRegion` for a span of
+/// `region` that is no ordinal V-span of the content or the link subspace,
+/// or a content span after a link span; for a continuation, `BadRegion` and
+/// then `PageMoved` as [`crate::image_page_on`] refuses one; then
+/// `NotALink`, for an absent `a` first and then for an admitted `a` that
+/// names no link; then `ImageTooLarge`. A retracted `a` — resident, so
+/// admitted, in a home the reader may read — answers `val: false` with no
+/// `next` between `NotALink` and the budget, and never reaches a page: the
+/// addressable half is settled before any ispan of `d` is read. Every
+/// argument about `d` is settled before any argument about `a`, so an
+/// unregistered `d` with a non-link `a` names the document fault. Given the
+/// document's gates pass and `a` is admitted, `Err(NotALink)` iff
+/// `a ∉ dom(L)` (aligned with `project`'s non-link handling).
 ///
-/// A registered `d` whose reading surface arranges nothing yields
-/// `Ok(false)` — nothing is reachable — and never `DocNotRegistered`, which
-/// is the distinction the document gate exists to draw.
+/// A registered `d` whose reading surface arranges nothing yields `val:
+/// false` — nothing is reachable — and never `DocNotRegistered`, which is
+/// the distinction the document gate exists to draw.
 ///
-/// `Err(ImageTooLarge)` when the join is past budget: the ispans of
-/// `ran(M(reading_surface(d)))` are lifted into an I-extent apiece and every
-/// one of them is tested against every span of every slot. Two factors are
-/// held, both BEFORE the lift, so an over-budget `d` costs the count and not
-/// the span set: the ispan count — `#content_ispans + #link_ispans` of the reading
-/// surface, because LP12 ranges over both subspaces and every extent is
-/// tested — at [`crate::MAX_IMAGE_ISPANS`], and its product with the link's
-/// WHOLE coverage, `Σᵢ|eᵢ|`, at that constant's square.
-/// [`crate::MAX_IMAGE_ISPANS`] states why the square holds this join, and sets
-/// the ispan count beside the others it holds.
+/// COST, A PAGE AT A TIME: the page's ispans are lifted into their I-extent
+/// bounds, one reach apiece and for that page alone, and each is tested
+/// against every span of every slot until one touches. Both factors are
+/// held before the lift: the page's ispans at [`crate::MAX_IMAGE_ISPANS`],
+/// and their product with the link's WHOLE coverage, `Σᵢ|eᵢ|`, at that
+/// constant's square — [`crate::MAX_IMAGE_ISPANS`] states why the square
+/// holds this join. So a document past the ispan budget, or a wide link
+/// over a fragmented one, is more pages and never a refusal:
+/// `ImageTooLarge` is left for a link whose own coverage is more spans than
+/// the square, which no deposit M7 admits produces. A link of no span
+/// touches nothing and answers `val: false` with no page read.
 pub fn addressably_discoverable_from_on<W: DiscoveryWorld>(
     s: &Snapshot<W>,
     a: &Address,
     d: &Address,
+    region: &[Span],
+    cur: Option<&GoOn>,
     readable: &dyn Fn(&Address) -> bool,
-) -> Result<bool, QueryError> {
+) -> Result<DiscoverablePage, QueryError> {
     let w = s.world();
-    if !w.m3().is_registered_document(d) {
-        return Err(QueryError::DocNotRegistered);
-    }
+    // The document gate, the region gate and the continuation's check: every
+    // argument about `d`, on the registered `d`, head-float decided inside.
+    let surface = paged_surface(w, d, region, false, cur, Stretch::ContentThenLink)?;
     if !home_readable(readable, a) {
         return Err(QueryError::NotALink); // absent (PUB-6.6), ahead of the resident-link read
     }
     let link = w.links().readlink(a).ok_or(QueryError::NotALink)?;
+    let unreached = DiscoverablePage { val: false, next: None };
     if !w.links().is_active(a) {
-        return Ok(false); // the ADDRESSABLE half (Conflicts #8)
+        return Ok(unreached); // the ADDRESSABLE half (Conflicts #8)
     }
-    let surface = reading_surface(w.m3(), d); // head-float, on the registered `d`
     let span_count = link.slots().map(|e| e.len()).sum::<usize>(); // Σᵢ|eᵢ|, the side the link supplies
-    // Both counts off M5's own `#ispans`, so the budget is asked before an ispan is
-    // read.
-    let ispan_count = w.m5().content_ispan_count(&surface) + w.m5().link_ispan_count(&surface);
-    if !join_within_budget(span_count, ispan_count, MAX_JOIN_STEPS) {
-        return Err(QueryError::ImageTooLarge);
+    if span_count == 0 {
+        return Ok(unreached);
     }
-    // LP12's characterisation tested directly, per link — never the F-FULL
-    // whole-document-stab membership route.
-    let extents: Vec<Span> = w
-        .m5()
-        .content_ispans(&surface)
-        .chain(w.m5().link_ispans(&surface))
-        .map(|r| r.iextent())
-        .collect(); // ran(M(reading_surface(d))) as I-extents, BOTH subspaces (LP12)
-    let extent_bounds: Vec<SpanBounds<'_>> = extents.iter().map(SpanBounds::of).collect();
-    Ok(link.slots().any(|e| touches(e, &extent_bounds)))
+    // The page's ispans, off the link's own count, so the budget is asked
+    // before an ispan is read.
+    let most = page_ispans(span_count, MAX_JOIN_STEPS).ok_or(QueryError::ImageTooLarge)?;
+    // LP12's characterisation tested directly, per link, over the page's
+    // ispans alone — never the F-FULL whole-document-stab membership route.
+    let Resolved { ispans, surface, rest } = pull(w, surface, region, most, PastBudget::Paged)?;
+    let extent_bounds: Vec<SpanBounds<'_>> = ispans.iter().map(SpanBounds::of_ispan).collect();
+    if link.slots().any(|e| touches(e, &extent_bounds)) {
+        return Ok(DiscoverablePage { val: true, next: None });
+    }
+    Ok(DiscoverablePage { val: false, next: rest.map(|at| next_from(w, at, surface)) })
 }
 
 #[cfg(test)]
@@ -394,5 +479,22 @@ mod tests {
             }
         }
         assert_eq!(met.len(), 5, "every relation is met: {met:?}");
+    }
+
+    /// A page is the ispans that hold its join's product at the cap, and at
+    /// most the ispan budget: the projection's against the answer budget,
+    /// the touch test's against the square. A coverage of more spans than
+    /// the cap has no page — its product is past it against one ispan —
+    /// and is the one refusal either read has left for size.
+    #[test]
+    fn a_page_is_the_ispans_that_hold_its_product_and_at_most_the_ispan_budget() {
+        for (spans, page) in [(1, MAX_IMAGE_ISPANS), (16, 4_096), (17, 3_855), (4_096, 16), (MAX_ANSWER_SPANS, 1)] {
+            assert_eq!(page_ispans(spans, MAX_ANSWER_SPANS), Some(page), "a slot of {spans} spans");
+        }
+        assert_eq!(page_ispans(MAX_ANSWER_SPANS + 1, MAX_ANSWER_SPANS), None);
+        for (spans, page) in [(3, MAX_IMAGE_ISPANS), (4_096, 4_096), (4_097, 4_095), (3 * 4_096, 1_365), (MAX_JOIN_STEPS, 1)] {
+            assert_eq!(page_ispans(spans, MAX_JOIN_STEPS), Some(page), "a link of {spans} spans");
+        }
+        assert_eq!(page_ispans(MAX_JOIN_STEPS + 1, MAX_JOIN_STEPS), None);
     }
 }

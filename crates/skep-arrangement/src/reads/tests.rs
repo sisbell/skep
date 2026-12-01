@@ -627,3 +627,182 @@ fn ever_containing_keeps_a_ghost_whose_footprint_is_now_empty() {
     assert!(s.project(&doc1(), &cov).is_empty()); // the ghost
     assert!(!s.project(&doc2(), &cov).is_empty()); // the live container
 }
+
+/// A document of `count` content ispans, every one a place, its tree's nodes
+/// shared: sixteen ispans of one origin, none continuing into the next, as
+/// many times as the count asks.
+fn fragmented(count: usize) -> (M5State, [Ispan; 16]) {
+    use crate::ispan_list::IspanList;
+    let spaced: [Ispan; 16] = std::array::from_fn(|k| ispan(&a(&[1, 0, 1, 0, 40, 0, 1, 1 + 4 * k as u32]), 3));
+    // The ispans' origin placed once by a fold, into a document the cells
+    // ask nothing of, so the long list's ispans are places, as a fold's are.
+    let seeded = M5State::genesis().apply_m5(Seq(0), &M5Rec::ContentPlace { doc: a(&[1, 0, 1, 1, 0, 1]), at: n(1), ispans: vec![spaced[0].clone()] });
+    let s = seeded.holding(&doc2(), IspanList::sharing(count, &spaced, &seeded.origins), IspanList::default());
+    assert_eq!((s.content_ispan_count(&doc2()), s.content_list(&doc2()).held_whole()), (count, 0), "every ispan a place");
+    (s, spaced)
+}
+
+/// The owned ispans one projection builds, counted over documents of 4,096
+/// to 262,144 ispans, every one held as a place: none for a block no span
+/// of the coverage reaches, and one for each block one does. A projection
+/// that built an ispan a block would build the document's count each time.
+#[test]
+fn a_projection_builds_an_owned_ispan_only_for_a_block_its_coverage_reaches() {
+    use crate::ispan_list::IspanView;
+    for count in [4_096usize, 4_097, 65_536, 262_144] {
+        let (s, spaced) = fragmented(count);
+        // A coverage of another origin's addresses: it reaches no block.
+        let elsewhere = SpanSet::singleton(ispan(&a(&[1, 0, 1, 0, 41, 0, 1, 1]), 64).iextent());
+        // One reaching the first of the sixteen ispans, wherever it stands.
+        let one_of_sixteen = SpanSet::singleton(spaced[0].iextent());
+        let reached = s.content_ispans(&doc2()).filter(|held| *held == spaced[0]).count();
+        let built = |read: &dyn Fn()| {
+            let before = IspanView::owned_built();
+            read();
+            IspanView::owned_built() - before
+        };
+        let (none, some) = (built(&|| assert!(s.project(&doc2(), &elsewhere).is_empty())), built(&|| assert!(!s.project(&doc2(), &one_of_sixteen).is_empty())));
+        println!("project over {count} ispans: {none} owned ispans built for a coverage reaching no block, {some} for one reaching {reached} blocks");
+        assert_eq!((none, some), (0, reached as u64), "{count} ispans");
+        let whole = [vspan(1, 1, 3 * count as u32)];
+        assert_eq!(built(&|| assert!(s.project_stretch(&doc2(), &whole, &elsewhere, count).0.is_empty())), 0, "{count} ispans, as a stretch");
+        // The emptiness read stops at the first block reached, and builds
+        // that block's ispan alone.
+        assert_eq!(built(&|| assert!(s.arranges_any(&doc2(), &one_of_sixteen))), 1);
+        assert_eq!(built(&|| assert!(!s.arranges_any(&doc2(), &elsewhere))), 0);
+    }
+}
+
+/// A document of ispans of two origin lengths and several widths, none
+/// continuing into the next: doc1's own and a version's, placed in turn.
+fn mixed() -> M5State {
+    let ispans = vec![
+        ispan(&ca(1), 3),
+        ispan(&vca(1), 2),
+        ispan(&ca(10), 2),
+        ispan(&ca(20), 1),
+        ispan(&vca(7), 4),
+        ispan(&ca(1), 2),
+        ispan(&ca(30), 5),
+    ];
+    place(&M5State::genesis(), &doc1(), 1, ispans)
+}
+
+/// The coverages the projection cells ask: spans of the ispans' own length,
+/// subtrees above them, one strictly beneath an address, one that is not
+/// level-uniform, a link address, and several together.
+fn coverages() -> Vec<SpanSet> {
+    let beneath = Span::new(t(&[1, 0, 1, 0, 1, 0, 1, 2, 5]), t(&[0, 0, 0, 0, 0, 0, 0, 0, 3])).expect("T12");
+    let skew = Span::new(ca(3).tumbler().clone(), t(&[1])).expect("T12: action point 1 ≤ 8");
+    let singles = vec![
+        ispan(&ca(2), 1).iextent(),
+        ispan(&ca(1), 12).iextent(),
+        ispan(&vca(2), 6).iextent(),
+        subtree_of(&t(&[1, 0, 1, 0, 1, 0, 1])),
+        subtree_of(&t(&[1, 0, 1])),
+        subtree_of(ca(20).tumbler()),
+        subtree_of(la(1).tumbler()),
+        beneath,
+        skew,
+    ];
+    let mut sets: Vec<SpanSet> = singles.iter().cloned().map(SpanSet::singleton).collect();
+    sets.push(singles.iter().cloned().collect());
+    sets.push([ispan(&ca(2), 1).iextent(), ispan(&ca(2), 1).iextent(), ispan(&ca(31), 2).iextent()].into_iter().collect());
+    sets.push(SpanSet::empty());
+    sets
+}
+
+/// The content positions of `s`'s doc1 a set denotes, as ordinals.
+fn positions_of(s: &M5State, set: &SpanSet) -> BTreeSet<u32> {
+    let extent = u32::try_from(&s.content_count(&doc1())).expect("a small extent");
+    (1..=extent).filter(|k| set.denotes(&t(&[1, *k]))).collect()
+}
+
+/// The projection answers as each block's own arithmetic does, over every
+/// coverage of the grid: the walk asks a block by its two bounds before it
+/// asks the ispan, and a bounds test that turned a covered block away would
+/// drop its positions here.
+#[test]
+fn the_projection_answers_as_each_blocks_own_arithmetic_does() {
+    let s = mixed();
+    for coverage in coverages() {
+        let mut at = 1u32;
+        let mut want = BTreeSet::new();
+        for held in s.content_ispans(&doc1()) {
+            let owned = held.to_ispan();
+            let width = u32::try_from(owned.width()).expect("a small width");
+            for cover in coverage.iter() {
+                if let Some(covered) = owned.offsets_covered_by(cover) {
+                    let lo = u32::try_from(covered.lo()).expect("a small offset");
+                    let count = u32::try_from(&covered.width()).expect("a small width");
+                    want.extend(at + lo..at + lo + count);
+                }
+            }
+            at += width;
+        }
+        assert_eq!(positions_of(&s, &s.project(&doc1(), &coverage)), want, "{coverage:?}");
+        assert_eq!(s.arranges_any(&doc1(), &coverage), !want.is_empty(), "{coverage:?}");
+    }
+}
+
+/// A projection read a stretch at a time is the whole projection: over
+/// every window of the document and every block count, the pages' positions
+/// together are the whole footprint's inside the window, each page reads at
+/// most the count of blocks, and its rest is the ordinal the first block
+/// not read sits at — a block's own start, or the window's where the window
+/// opens inside it.
+#[test]
+fn a_projection_read_a_stretch_at_a_time_is_the_whole_projection() {
+    let s = mixed();
+    let extent = u32::try_from(&s.content_count(&doc1())).expect("a small extent");
+    // Each block's first ordinal, and one past the last.
+    let mut starts = vec![1u32];
+    for held in s.content_ispans(&doc1()) {
+        starts.push(starts.last().expect("nonempty") + u32::try_from(&held.width()).expect("a small width"));
+    }
+    for coverage in coverages() {
+        let whole = positions_of(&s, &s.project(&doc1(), &coverage));
+        for from in 0..=extent + 1 {
+            for width in 1..=extent + 2 {
+                let window: BTreeSet<u32> = (from.max(1)..from + width).collect();
+                for most in 1..=4usize {
+                    let (mut read, mut at, mut pages) = (BTreeSet::new(), from, 0);
+                    loop {
+                        let region = [vspan(1, at, from + width - at)];
+                        let (set, rest) = s.project_stretch(&doc1(), &region, &coverage, most);
+                        pages += 1;
+                        let page = positions_of(&s, &set);
+                        // The blocks the page read: those opening in
+                        // `[at, rest)`, and the one `at` opens inside.
+                        let end = rest.as_ref().map_or(from + width, |rest| u32::try_from(rest).expect("a small ordinal"));
+                        let blocks = starts.windows(2).filter(|b| b[0] < end.min(extent + 1) && b[1] > at.max(1)).count();
+                        assert!(blocks <= most, "{blocks} blocks in a page of {most}: [{at}, {end})");
+                        assert!(page.iter().all(|k| (at.max(1)..end).contains(k)), "a page answers inside its own blocks: {page:?} in [{at}, {end})");
+                        read.extend(page);
+                        let Some(rest) = rest else { break };
+                        let rest = u32::try_from(&rest).expect("a small ordinal");
+                        assert!(rest > at.max(1) || (rest == at.max(1) && most == 0), "a page reads a block or more");
+                        assert!(starts.contains(&rest), "a page ends at a block's reach: {rest}");
+                        at = rest;
+                    }
+                    let want: BTreeSet<u32> = whole.intersection(&window).copied().collect();
+                    assert_eq!(read, want, "{coverage:?} over [{from}, {from}+{width}) in pages of {most}");
+                    let held = starts.windows(2).filter(|b| b[0] < (from + width).min(extent + 1) && b[1] > from.max(1)).count();
+                    assert_eq!(pages, held.div_ceil(most).max(1), "the pages a window of {held} blocks takes at {most} a page");
+                }
+            }
+        }
+    }
+    // Several spans: read in region order, the rest an ordinal of the span
+    // the first block not read belongs to; a span of the link subspace, and
+    // one no ordinal span, resolve no block.
+    let everything = SpanSet::singleton(subtree_of(&t(&[1])));
+    let region = [vspan(1, 1, 5), vspan(2, 1, 5), vspan(1, 4, 7)];
+    let (set, rest) = s.project_stretch(&doc1(), &region, &everything, 3);
+    assert_eq!((positions_of(&s, &set), rest), ((1..=5).chain(4..=5).collect(), Some(n(6))), "two blocks of the first span, one of the third");
+    let (set, rest) = s.project_stretch(&doc1(), &[vspan(1, 6, 5)], &everything, 3);
+    assert_eq!((positions_of(&s, &set), rest), ((6..=10).collect(), None));
+    let (set, rest) = s.project_stretch(&doc1(), &region, &everything, 0);
+    assert_eq!((set.is_empty(), rest), (true, Some(n(1))), "nothing read: the rest is the region's first block");
+    assert_eq!(s.project_stretch(&doc2(), &region, &everything, 3), (SpanSet::empty(), None), "an absent document");
+}

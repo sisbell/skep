@@ -11,7 +11,7 @@ use skep_discovery::{Cursor, FourSet, GoOn};
 use skep_kernel::{Attestation, Seq};
 use skep_links::{AlsoPlaces, Endset, PublishDeposits, PublishTarget, SlotArg, View};
 use skep_namespace::{PrincipalId, WellKnownSlot};
-use skep_retrieval::{CompareRegion, RegionSpec, Spec};
+use skep_retrieval::{CompareGoOn, CompareRegion, RegionSpec, Spec};
 
 /// One parsed FEBE request: its operation, idempotency key and attestation.
 ///
@@ -639,7 +639,17 @@ pub enum Op {
     /// so it cannot name a region the operand does not hold. Each region's
     /// document is consulted whichever arrangement it reads
     /// ([`Op::doc_arguments`]): whoever may read the document reads either.
-    Compare { rho1: Vec<CompareRegion>, rho2: Vec<CompareRegion> },
+    ///
+    /// **In pages.** An operand resolving more blocks than M6's operand
+    /// budget is read a page at a time, a call joining one page of each
+    /// operand, and the answer is the call's pairs and where the rest begins
+    /// ([`Response::ComparePage`](crate::Response::ComparePage)), never a
+    /// refusal for the blocks. `cur` is the continuation: the go-on of the
+    /// page before, whole — one go-on an operand — with both operands as
+    /// first sent. It is refused `PageMoved` where an arrangement either
+    /// operand reads has changed since the first page, so a page set is one
+    /// state's (M6's `compare_page`).
+    Compare { rho1: Vec<CompareRegion>, rho2: Vec<CompareRegion>, cur: Option<CompareGoOn> },
     /// FINDDOCSCONTAINING (ASN-0124).
     FindDocsContaining { regions: Vec<RegionSpec> },
     // ── link discovery reads (→ M8) ──
@@ -712,7 +722,19 @@ pub enum Op {
     /// `slot` is numbered as [`Op::FollowLink`]'s, and a slot outside the
     /// link's arity answers `NotALink`, as an absent link does — M8 answers
     /// the two alike.
-    Project { a: Address, slot: usize, d: Address },
+    ///
+    /// **Over a stretch, in pages.** `region` names the content V-spans of
+    /// `d` the projection is asked about, as [`Op::Image`]'s does, and the
+    /// answer is the footprint among the ispans it resolves. Where the
+    /// region resolves more ispans than one page of the join holds — M8's
+    /// ispan budget, or fewer for a wide slot — the answer is the page's
+    /// footprint and where the rest begins
+    /// ([`Response::ProjectPage`](crate::Response::ProjectPage)), never a
+    /// refusal for the ispans. `cur` is the continuation, as `Op::Image`'s
+    /// is: the go-on of the page before, whole, with `region` the rest from
+    /// where it names, held to the arrangement and the state that page read
+    /// (M8's `project_on`).
+    Project { a: Address, slot: usize, d: Address, region: Vec<Span>, cur: Option<GoOn> },
     /// Compound "arrangement-reachable and active".
     ///
     /// The dual row, as [`Op::Project`]'s: `d` is the doc-argument and an
@@ -728,7 +750,16 @@ pub enum Op {
     /// which is the retracted link's answer and would tell the caller that a
     /// link occupies the address. A retracted link in a home the caller *may*
     /// read is present to them, and still answers `false`.
-    DiscoverableFrom { a: Address, d: Address },
+    ///
+    /// **Over a stretch of both subspaces, in pages.** `region` names the
+    /// V-spans of `d` the read ranges over: content spans and then link
+    /// spans. It answers `true` at the first page that finds a touch and
+    /// `false` after the region's last ispan; a page that finds none with
+    /// more to read answers where the rest begins
+    /// ([`Response::DiscoverablePage`](crate::Response::DiscoverablePage)).
+    /// `cur` is the continuation, as [`Op::Project`]'s is (M8's
+    /// `addressably_discoverable_from_on`).
+    DiscoverableFrom { a: Address, d: Address, region: Vec<Span>, cur: Option<GoOn> },
     /// Pre-edit link-survival what-if (ASN-0117 preview).
     DeleteOrphans { d: Address, p: VPos, width: Nat },
     /// Archival supersession lineage: claims with `old = y`.
@@ -1337,7 +1368,7 @@ impl Op {
             | Op::LineNumbers { doc, .. } => vec![doc],
             Op::ShowOrigin { doc, .. } => vec![doc],
             Op::ShowDeletions { d_a, d_b } => vec![d_a, d_b],
-            Op::Compare { rho1, rho2 } => rho1.iter().chain(rho2).map(|r| &r.region.doc).collect(),
+            Op::Compare { rho1, rho2, .. } => rho1.iter().chain(rho2).map(|r| &r.region.doc).collect(),
             Op::FindDocsContaining { regions } => regions.iter().map(|r| &r.doc).collect(),
             Op::Image { d, .. }
             | Op::FindLinksV { d, .. }

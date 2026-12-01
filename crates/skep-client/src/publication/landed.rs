@@ -72,7 +72,7 @@ use skep_address::Address;
 use crate::address::parse_address;
 use crate::board::answers::{ImageIspan, LinkValue};
 use crate::board::frames::{self, Slot, T_CORRESPONDENCE, T_EDITION};
-use crate::board::{ChangesAnswer, ChangesQuery, T_RETRACTION};
+use crate::board::{ChangesAnswer, ChangesQuery};
 
 use super::enumerate::{read_record, Record};
 use super::request::{AlsoPlaces, End, EntryHome, Request};
@@ -705,11 +705,11 @@ fn test_member(door: &Door<'_>, inputs: &Inputs, request: &Request, member: &Add
             return Ok(Verdict::Anothers { member: member.clone(), missing: Missing::Copy(index) });
         }
     }
-    for (index, mark) in request.retract.iter().enumerate() {
-        let mark = mark.to_string();
-        if door.addrs(&mark, &frames::find_links_ftt(T_RETRACTION, &mark))?.is_empty() {
-            return Ok(Verdict::Anothers { member: member.clone(), missing: Missing::Retraction(index) });
-        }
+    // Each mark's state, the board's own, read now and in one list: a kept
+    // value would answer for the board as it stood before this publication.
+    let marks: Vec<String> = request.retract.iter().map(ToString::to_string).collect();
+    if let Some(index) = door.retracted(&marks)?.iter().position(|retracted| !retracted) {
+        return Ok(Verdict::Anothers { member: member.clone(), missing: Missing::Retraction(index) });
     }
     Ok(Verdict::Passed(Ack { member: member.clone(), at, edition, via, claim: request.claim, supersede: request.supersede.clone() }))
 }

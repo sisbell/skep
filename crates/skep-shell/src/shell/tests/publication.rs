@@ -2785,3 +2785,158 @@ fn a_publication_given_as_its_own_frame_is_priced_by_one_read_and_mints_nothing(
     g.shell.shutdown();
     sd.shutdown();
 }
+
+/// Checks a new module's frame is priced as the draft its publication mints.
+///
+/// Against the daemon. A new module is published through a draft: the draft
+/// is minted, then its publication mints the edition. Its frame — the mint
+/// form with its account and ispans of words already on the board, no draft
+/// standing — is priced before that draft exists, and the price answers the
+/// bytes, and
+/// every figure but `body`, that the publication is priced at once the
+/// draft is minted and named: by the same frame naming it, and by the
+/// draft's own form where a panel composes that frame. So the board prices
+/// the draft the account's chain hands out next, and the edition after it.
+/// `body` is the one figure the two forms count apart: a frame's is the
+/// frame's own bytes as written, the read's request body, where a draft's is
+/// the signed body composed of it. A frame that names its draft is priced
+/// with no address predicted. Each price is said before any is judged
+/// (`D-MEASURE`).
+#[test]
+fn a_new_modules_frame_is_priced_as_the_draft_its_publication_mints() {
+    let dir = TempDir::new().unwrap();
+    let (sd, g, relay) = relayed_ground(&dir);
+    let x = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
+    g.op(json!({"op": "insert", "doc": x, "at": {"subspace": "1", "ordinal": "1"}, "values": ["words of a published document"], "deposit": skep_client::board::T_ENROLL, "as_of": g.position()}));
+    let set = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
+    let with = |frame: &Value, members: Value| {
+        let mut args = frame.clone();
+        for (member, value) in members.as_object().unwrap() {
+            args[member] = value.clone();
+        }
+        args
+    };
+    let price = |args: Value| g.call("publication.price", args).unwrap_or_else(|r| panic!("{r}"));
+    // What the board answers of a price, `body` apart.
+    let figures = |priced: &Value| {
+        let p = &priced["price"];
+        json!({"lists": p["lists"], "values": p["values"], "units": p["units"], "reads": p["reads"], "entry_reads": p["entry_reads"], "bytes": p["bytes"], "over": p["over"], "budgets": priced_figures(priced).1})
+    };
+    // The modules: one ispan; several; and several with a link of the
+    // member's own and a set it is read with, which no panel composes.
+    let one = vec![frames::shot_ispan(&x, &format!("{x}.0.1.1"), 5)];
+    let several = vec![frames::shot_ispan(&x, &format!("{x}.0.1.1"), 5), frames::shot_ispan(&x, &format!("{x}.0.1.9"), 3), frames::shot_ispan(&x, &format!("{x}.0.1.20"), 4)];
+    let linked = json!({
+        "mint": true, "account": "1.0.1", "ispans": several,
+        "links": [frames::link_entry("member", json!({"member": [{"ordinal": "2", "width": "3"}]}), frames::addrs_end(&[&x]), frames::addrs_end(&["1.1.0.1.0.1.0.3.13"]), None)],
+        "read_with": [set],
+    });
+    let modules = [
+        ("one ispan", json!({"mint": true, "account": "1.0.1", "ispans": one}), true),
+        ("several ispans", json!({"mint": true, "account": "1.0.1", "ispans": several}), true),
+        ("several ispans, a link and a read-with", linked, false),
+    ];
+    let mut judged = Vec::new();
+    for (module, frame, composable) in modules {
+        // The frame, priced before its draft exists: one read, nothing minted.
+        let head = g.position();
+        let from = relay.ops().len();
+        let framed = price(with(&frame, json!({"session": g.session})));
+        let asked: Vec<Value> = relay.frames().split_off(from).into_iter().filter(|sent| sent["op"] == "publish_cost").collect();
+        assert_eq!(asked.len(), 1, "{module}: the frame is priced by one read: {asked:?}");
+        assert_eq!(g.position(), head, "{module}: the frame's price minted nothing");
+        let sent = asked.into_iter().next().expect("the frame");
+        // The draft the module's publication mints, holding the frame's
+        // words by identity.
+        let draft = g.addr(json!({"op": "create_new_document", "account": "1.0.1"}));
+        let mut at = 1u64;
+        for ispan in frame["ispans"].as_array().unwrap() {
+            let (first, width): (u64, u64) = (ispan["i_start"].as_str().unwrap().rsplit('.').next().unwrap().parse().unwrap(), ispan["width"].as_str().unwrap().parse().unwrap());
+            g.op(json!({"op": "copy", "doc": draft, "at": {"subspace": "1", "ordinal": at.to_string()}, "specs": [{"source": x, "span": {"start": format!("1.{first}"), "width": format!("0.{width}")}}], "as_of": g.position()}));
+            at += width;
+        }
+        // The same frame naming its draft, and the draft's own form.
+        let named = price(with(&frame, json!({"session": g.session, "draft": draft})));
+        eprintln!("D-MEASURE price of a new module of {module}, its frame before the draft: {}", framed["price"]);
+        eprintln!("D-MEASURE price of a new module of {module}, its frame naming the draft: {}", named["price"]);
+        let mut by_the_draft = None;
+        if composable {
+            let from = relay.ops().len();
+            let drafted = price(json!({"session": g.session, "draft": draft, "mint": "1.0.1", "readable_drafts": [draft], "published": []}));
+            let composed = relay.frames().split_off(from).into_iter().rfind(|sent| sent["op"] == "publish_cost").expect("the draft's price asked");
+            eprintln!("D-MEASURE price of a new module of {module}, its draft's own form: {}", drafted["price"]);
+            by_the_draft = Some((drafted, composed));
+        }
+        judged.push((module, frame, sent, framed, named, draft, by_the_draft));
+    }
+    for (module, frame, sent, framed, named, draft, by_the_draft) in judged {
+        assert_eq!(figures(&framed), figures(&named), "{module}: the frame's price before its draft exists is its price once the draft is minted and named");
+        assert_eq!(framed["price"]["body"].as_u64(), Some(sent.to_string().len() as u64), "{module}: a frame's `body` is the frame's own bytes as written, the read's request body");
+        if let Some((drafted, composed)) = by_the_draft {
+            assert_eq!(composed, frames::publish_cost(with(&frame, json!({"draft": draft}))), "{module}: the premise: the draft's form composes the frame with its draft named");
+            assert_eq!(figures(&framed), figures(&drafted), "{module}: and it is the price of the draft's own form");
+            assert_ne!(framed["price"]["body"], drafted["price"]["body"], "{module}: `body` alone counts another thing in each form: {} and {}", framed["price"], drafted["price"]);
+        }
+    }
+    g.shell.shutdown();
+    sd.shutdown();
+}
+
+/// Checks a publication decides "already retracted" as the board does.
+///
+/// Through the shell, against the daemon. After a first version, two marks
+/// of the member's own stand with their held removals in the draft. One is active,
+/// and a look-alike stands aimed at it — a link typed by the registry
+/// document, an ancestor of the retraction type, homed in the published
+/// member — which the four-set search over the retraction type answers. The
+/// other was retracted and its retraction retracted since, so that search
+/// answers nothing for it while its tombstone stands. The panel lists the
+/// first removal and leaves the second off its job list as spent, by each
+/// mark's own state; the confirm sends one `retract` entry, the frame signed over the
+/// body the board composes, and lands at the first send with the active
+/// mark's retraction. Decided by the search, the panel would show the first
+/// spent and send the second's entry, which the board's plan skips: a body
+/// it does not compose, refused `attestation_invalid:signature`.
+#[test]
+fn a_publication_takes_a_mark_off_past_a_look_alike_and_spends_one_whose_retraction_was_retracted() {
+    use skep_client::board::frames::{find_links_ftt, read_link, T_HELD_REMOVAL};
+    use skep_client::board::T_RETRACTION;
+    let dir = TempDir::new().unwrap();
+    let sd = spawn(&dir.path().join("board"), true);
+    let g = ground(&dir, &sd);
+    let edition = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
+    let draft = g.staged(&edition, "the quick brown fox");
+    let inputs = json!({"session": g.session, "draft": draft, "doc": edition, "readable_drafts": [draft], "published": [edition]});
+    g.call("publication.open", inputs.clone()).unwrap_or_else(|r| panic!("{r}"));
+    let first = g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
+    let member = format!("{edition}.1");
+    assert_eq!(first["member"].as_str(), Some(member.as_str()), "{first}");
+    let strong = "1.1.0.1.0.1.0.3.23.2";
+    let mark = |at: u64| g.addr(json!({"op": "make_link", "home": member, "from": {"addrs": []}, "to": [{"source": member, "span": {"start": format!("1.{at}"), "width": "0.5"}}], "ty": {"addrs": [strong]}}));
+    let (kept, undone) = (mark(5), mark(11));
+    for held in [&kept, &undone] {
+        g.addr(json!({"op": "make_link", "home": draft, "from": {"addrs": []}, "to": {"addrs": [held]}, "ty": {"addrs": [T_HELD_REMOVAL]}}));
+    }
+    // The look-alike, aimed at the active mark from a published home.
+    g.addr(json!({"op": "make_link", "home": member, "from": {"addrs": []}, "to": {"addrs": [kept]}, "ty": {"addrs": ["1.1.0.1.0.1"]}}));
+    // The other mark retracted, and its retraction retracted.
+    let record = g.addr(json!({"op": "nullify", "home": member, "target": undone}));
+    g.addr(json!({"op": "nullify", "home": member, "target": record}));
+    let searched = |link: &str| g.call("op", json!({"session": g.session, "frame": find_links_ftt(T_RETRACTION, link)})).unwrap()["addrs"].as_array().map(Vec::len);
+    let state = |link: &str| g.call("op", json!({"session": g.session, "frame": read_link(&[link])})).unwrap()["links"][0]["retracted_at"].as_u64();
+    assert_eq!((searched(&kept), searched(&undone)), (Some(1), Some(0)), "the premise: the search answers the look-alike, and no retraction of the mark whose retraction was retracted");
+    assert!(state(&kept).is_none() && state(&undone).is_some(), "the premise: the board's own state of each mark");
+
+    let panel = g.call("publication.open", inputs).unwrap_or_else(|r| panic!("{r}"));
+    // The job list holds the removals not spent: the active mark's alone.
+    let listed: Vec<(Option<&str>, Option<bool>)> = panel["formatting"]["removals"].as_array().unwrap().iter().map(|r| (r["mark"].as_str(), r["spent"].as_bool())).collect();
+    assert_eq!(listed, [(Some(kept.as_str()), Some(false))], "each removal by its mark's state, the spent one off the list: {}", panel["formatting"]);
+    assert_eq!(panel["count"]["r"], json!(1), "one mark to take off: {}", panel["count"]);
+    let before = g.position();
+    let acked = g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("the frame is signed over the body the board composes: {r}"));
+    assert_eq!((acked["outcome"].as_str(), acked["member"].as_str()), (Some("acknowledged"), Some(format!("{edition}.2").as_str())), "{acked}");
+    let at = acked["at"].as_u64().unwrap();
+    assert!(at > before);
+    assert_eq!(state(&kept), Some(at), "the publication landed with the mark's retraction, at its own position");
+    assert!(state(&undone).is_some_and(|retracted| retracted < before), "and the other mark's tombstone stands where it stood");
+}

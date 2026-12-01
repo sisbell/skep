@@ -27,6 +27,40 @@ const MEMBER: &str = r#"[{"start":"1.0.1.0.1.1","width":"0.0.0.0.0.1"}]"#;
 const ACCOUNT: &str = r#"[{"start":"1.0.1","width":"0.0.1"}]"#;
 /// A `home` span at the node.
 const NODE: &str = r#"[{"start":"1","width":"1"}]"#;
+/// A `home` span from that document across its siblings.
+///
+/// Documents 1 to 64 of the account.
+const DOC_ACROSS_SIBLINGS: &str = r#"[{"start":"1.0.1.0.1","width":"0.0.0.0.64"}]"#;
+/// A `home` span from that document into the next account.
+const DOC_PAST_ITS_ACCOUNT: &str = r#"[{"start":"1.0.1.0.1","width":"0.0.1"}]"#;
+/// A `home` span from the document's member across the document's siblings.
+const MEMBER_PAST_ITS_DOCUMENT: &str = r#"[{"start":"1.0.1.0.1.1","width":"0.0.0.0.64"}]"#;
+/// `home` spans from inside the document across its siblings.
+///
+/// One starts at a link position of the document, one at a content
+/// position of it.
+const LINK_POSITION_ACROSS_SIBLINGS: &str = r#"[{"start":"1.0.1.0.1.0.2.1","width":"0.0.0.0.64"}]"#;
+const CONTENT_POSITION_ACROSS_SIBLINGS: &str = r#"[{"start":"1.0.1.0.1.0.1.1","width":"0.0.0.0.64"}]"#;
+/// A `home` span whose start is no address, over an account's documents.
+///
+/// The start is the account and a trailing separator; every document of
+/// the account lies between it and its reach.
+const EVERY_DOCUMENT_OF_THE_ACCOUNT: &str = r#"[{"start":"1.0.1.0","width":"0.0.0.1"}]"#;
+/// `home` spans inside the one document.
+///
+/// Five of its link positions; its members 1 to 3; and from a link position
+/// of it to the end of its subtree.
+const LINK_POSITIONS_OF_THE_DOC: &str = r#"[{"start":"1.0.1.0.1.0.2.1","width":"0.0.0.0.0.0.0.5"}]"#;
+const MEMBERS_OF_THE_DOC: &str = r#"[{"start":"1.0.1.0.1.1","width":"0.0.0.0.0.3"}]"#;
+const TO_THE_END_OF_THE_DOC: &str = r#"[{"start":"1.0.1.0.1.0.2.1","width":"0.0.0.0.1"}]"#;
+/// The three slots of a type's name lookup.
+///
+/// The registry document's unit span, its `home`, and its two link slots:
+/// the type's unit span and the meta-type's (wire.md §Link discovery reads,
+/// the name of a type).
+const REGISTRY_DOC: &str = r#"[{"start":"1.1.0.1.0.1","width":"0.0.0.0.0.1"}]"#;
+const A_TYPE: &str = r#"[{"start":"1.1.0.1.0.1.0.3.13","width":"0.0.0.0.0.0.0.0.1"}]"#;
+const META_TYPE: &str = r#"[{"start":"1.1.0.1.0.1.0.3.50","width":"0.0.0.0.0.0.0.0.1"}]"#;
 const REGION: &str = r#"[{"start":"1.1","width":"0.1"}]"#;
 
 /// Checks the class-scan test over the query's SHAPE, and the region
@@ -64,6 +98,29 @@ fn a_class_scan_is_a_shape_and_a_region_read_names_its_document() {
         ftt("find_links_ftt", NODE, ANY, ANY, ANY),
         ftt("find_links_ftt", ACCOUNT, ANY, ANY, TY),
         ftt("count_ftt", NODE, CONTENT, ANY, ANY),
+        // A `home` span that reaches past the one document its start lies
+        // at or under: the walk admits every home from the start to the
+        // reach, so it is the siblings' homes too, wherever in the document
+        // the span starts and whatever the other slots hold.
+        ftt("find_links_ftt", DOC_ACROSS_SIBLINGS, ANY, ANY, ANY),
+        ftt("find_links_ftt", DOC_PAST_ITS_ACCOUNT, ANY, ANY, ANY),
+        ftt("find_links_ftt", MEMBER_PAST_ITS_DOCUMENT, ANY, ANY, ANY),
+        ftt("find_links_ftt", LINK_POSITION_ACROSS_SIBLINGS, ANY, ANY, ANY),
+        ftt("count_ftt", CONTENT_POSITION_ACROSS_SIBLINGS, ANY, ANY, TY),
+        format!(
+            r#"{{"cur":null,"n":16,"op":"window_ftt","q":{{"from":"any","home":{DOC_ACROSS_SIBLINGS},"to":"any","ty":{TY}}}}}"#
+        ),
+        // …and one whose start is no address at all, an account's every
+        // document between it and its reach.
+        ftt("find_links_ftt", EVERY_DOCUMENT_OF_THE_ACCOUNT, ANY, ANY, ANY),
+        // One wide span beside a document's own is enough.
+        ftt(
+            "find_links_ftt",
+            r#"[{"start":"1.0.1.0.1","width":"0.0.0.0.1"},{"start":"1.0.1.0.2","width":"0.0.0.0.64"}]"#,
+            ANY,
+            ANY,
+            ANY,
+        ),
     ];
     let region = [
         format!(r#"{{"d":"1.0.1.0.1","op":"find_links_v","region":{REGION}}}"#),
@@ -92,6 +149,15 @@ fn a_class_scan_is_a_shape_and_a_region_read_names_its_document() {
         ftt("find_links_ftt", MEMBER, ANY, ANY, ANY),
         ftt("find_links_ftt", DOC, ANY, ANY, TY),
         ftt("count_ftt", DOC, CONTENT, ANY, TY),
+        // A `home` span that stays inside one document's subtree: its link
+        // positions, which name no home; its members; and a span from
+        // inside it to the end of its subtree, its reach the document's own.
+        ftt("find_links_ftt", LINK_POSITIONS_OF_THE_DOC, ANY, ANY, ANY),
+        ftt("find_links_ftt", MEMBERS_OF_THE_DOC, ANY, ANY, ANY),
+        ftt("count_ftt", TO_THE_END_OF_THE_DOC, ANY, ANY, TY),
+        // The name of a type: the registry document's own span as `home`,
+        // the type in `to` and the meta-type in `ty`.
+        ftt("find_links_ftt", REGISTRY_DOC, ANY, A_TYPE, META_TYPE),
         // A link slot beside `ty`, or alone: the directory drives.
         ftt("find_links_ftt", ANY, CONTENT, ANY, TY),
         ftt("count_ftt", ANY, ANY, CONTENT, TY),

@@ -16,7 +16,7 @@ use common::*;
 use im::OrdSet;
 use skep_address::{classify_spans, document_of, subtree_of, Address, Span, SpanRel, Tumbler};
 use skep_kernel::{Kernel, WorldState};
-use skep_links::{enc, Endset, HasLinks, Link, View, FROM};
+use skep_links::{enc, Caller, Endset, HasLinks, Link, LinkState, SlotArg, View, FROM};
 
 #[test]
 fn stab_does_not_pay_for_the_links_it_cannot_match() {
@@ -170,6 +170,11 @@ fn the_directory_at_its_block_grain_reports_its_candidates_against_its_hits() {
         let candidates = links.homes_touching([(FROM, query)]).count();
         let hits = links.stab(FROM, query, View::Active).len();
         eprintln!("B-MEASURE {label}: candidates {candidates}, links visited {hits}");
+        // The same read as a reader of every home makes it, counted: the
+        // walk, and each candidate stabbed at the parts that named it.
+        let cost = read_cost(links, query, None);
+        assert_eq!((cost.candidates, cost.links), (candidates, hits), "{label}: the counted read is the read");
+        eprintln!("D-MEASURE readable homes, {label}: {}", cost.said());
     };
     // (A) the popular document: home i links FROM position i.
     const HOMES: u32 = 10_000;
@@ -223,6 +228,212 @@ fn the_directory_at_its_block_grain_reports_its_candidates_against_its_hits() {
         &notes,
         &Endset::from_spans([iext(1, 41)]),
     );
+    // A short read of each: one position and ten.
+    report("ordinary passage, one position", &ordinary, &enc(&[ca(55)]));
+    report("a thousand notes, one position", &notes, &enc(&[ca(20)]));
+    report("a thousand notes, ten positions", &notes, &Endset::from_spans([iext(15, 25)]));
+    // The three boards again with every link's end a short run of positions
+    // in place of one position — three, at each board's own places — so the
+    // runs are filed at levels above the lowest, where the containing half
+    // of a read at a position looks.
+    const RUN: u32 = 3;
+    let popular_runs = kernel_with_documents(HOMES);
+    for i in 1..=HOMES {
+        deposit_run(&popular_runs, &doc(i), i, i + RUN);
+    }
+    report("popular document of runs, ten positions", &popular_runs, &Endset::from_spans([iext(5_001, 5_011)]));
+    report("popular document of runs, one position", &popular_runs, &enc(&[ca(5_005)]));
+    report("popular document of runs, a thousand positions", &popular_runs, &Endset::from_spans([iext(5_001, 6_001)]));
+    let ordinary_runs = kernel_with_documents(100);
+    for h in 1..=100 {
+        for j in 0..10 {
+            deposit_run(&ordinary_runs, &doc(h), h + j, h + j + RUN);
+        }
+    }
+    report("ordinary passage of runs, whole", &ordinary_runs, &Endset::from_spans([iext(1, 113)]));
+    report("ordinary passage of runs, ten positions", &ordinary_runs, &Endset::from_spans([iext(50, 60)]));
+    report("ordinary passage of runs, one position", &ordinary_runs, &enc(&[ca(55)]));
+    let notes_runs = kernel_with_documents(2);
+    deposit_run(&notes_runs, &doc(1), 1, 1 + RUN);
+    deposit_run(&notes_runs, &doc(1), 20, 20 + RUN);
+    for i in 0..1_000 {
+        deposit_run(&notes_runs, &doc(2), 1 + i % 40, 1 + i % 40 + RUN);
+    }
+    report("a thousand notes of runs over forty positions", &notes_runs, &Endset::from_spans([iext(1, 41)]));
+    report("a thousand notes of runs, ten positions", &notes_runs, &Endset::from_spans([iext(15, 25)]));
+    report("a thousand notes of runs, one position", &notes_runs, &enc(&[ca(20)]));
+}
+
+/// Deposits into `home` one link FROM a run of doc1's content positions.
+///
+/// A system-caller deposit; the run is `lo..hi` as one I-span.
+fn deposit_run(k: &Kernel<World>, home: &Address, lo: u32, hi: u32) -> Address {
+    writer(k)
+        .makelink(Caller::System, home, SlotArg::Spans(vec![iext(lo, hi)]), SlotArg::Addrs(Vec::new()), SlotArg::Addrs(vec![unregistered_ta(1)]))
+        .expect("a system deposit of a content run into a registered home")
+        .0
+}
+
+/// What one read at `FROM` cost, counted.
+///
+/// The candidate homes its walk named, how many of them were the hidden
+/// home, the links its stabs answered, and the index's own figures of it
+/// (`LinkState::counted`).
+struct ReadCost {
+    candidates: usize,
+    hidden: usize,
+    links: usize,
+    figures: Vec<(&'static str, u64)>,
+}
+
+impl ReadCost {
+    /// The figure named `name`.
+    fn figure(&self, name: &str) -> u64 {
+        self.figures.iter().find(|(figure, _)| *figure == name).map(|(_, n)| *n).unwrap_or_else(|| panic!("no figure named {name}"))
+    }
+
+    /// The cost on one line.
+    fn said(&self) -> String {
+        let figures: Vec<String> = self.figures.iter().map(|(name, n)| format!("{name} {n}")).collect();
+        format!("candidates {}, of them the hidden home {}, links answered {}, {}", self.candidates, self.hidden, self.links, figures.join(", "))
+    }
+}
+
+/// Reads `query` at `FROM` as a reader of every home but `hidden`, counted.
+///
+/// The read is the walk, the predicate asked of each candidate, and each
+/// readable candidate stabbed at the parts that named it; the answer is
+/// what it cost, the steps naming `hidden` counted apart.
+fn read_cost(links: &LinkState, query: &Endset, hidden: Option<&Address>) -> ReadCost {
+    let ((candidates, tests, found), figures) = LinkState::counted(hidden, || {
+        let (mut candidates, mut tests, mut found) = (0, 0, 0);
+        for touch in links.homes_touching([(FROM, query)]) {
+            candidates += 1;
+            if Some(touch.home()) == hidden {
+                tests += 1;
+                continue;
+            }
+            found += links.stab_in_slots(&touch, [(FROM, 0)], View::Active).len();
+        }
+        (candidates, tests, found)
+    });
+    ReadCost { candidates, hidden: tests, links: found, figures }
+}
+
+/// Checks a home its reader may not read costs a read its block alone.
+///
+/// Nothing of what the home holds in the block is told. Four boards differ
+/// only by the short runs one hidden home holds FROM positions of one block
+/// of sixty-four — one run;
+/// two; eight; thirty-two, of one position and of two, at distinct nodes of
+/// the axis index below the block's own level — and are read by a reader
+/// who may not read that home: one span starting inside the block, the same
+/// span sixty-four times and 4,096 times, 4,096 one-position spans over the
+/// block's passage, and a span beneath one position of it.
+///
+/// The directory entries naming the hidden home that a read steps do not
+/// grow with the home's runs. A read at a position steps two — one of the
+/// block its runs start in, and exactly one for the containing half below
+/// the block, where the home's short runs are filed by block — and a read
+/// beneath a position at most two, one for each of the two level slots a
+/// block keeps: its runs of one position, and every longer run short of a
+/// block. A span repeated costs what it costs once: the request of 4,096
+/// equal spans opens the ranges, steps the entries and probes the stabs of
+/// the one span, and sixty-four distinct spans in one block open that
+/// block's two ranges. The predicate is asked of the hidden home once a
+/// read. And every read answers what a scan of the store answers the same
+/// reader.
+///
+/// Each figure is said before any is judged (`D-MEASURE`), so a run that
+/// fails here still reports them all.
+#[test]
+fn a_hidden_home_costs_a_read_its_block_whatever_runs_it_holds_and_whatever_spans_repeat() {
+    let hidden = doc(2);
+    let cannot_read_hidden = |home: &Address| *home != hidden;
+    // The hidden home's runs, each board's a prefix of the next: around
+    // position 80 one run at each of the levels 1 to 5, then runs of one
+    // position, then runs of two at even positions — every one inside the
+    // block of positions 64 to 127 and filed below level 6.
+    let around_80 = [(80, 82), (81, 83), (83, 85), (87, 89), (79, 81)];
+    let single = [70u32, 90, 100, 105, 107, 109, 111, 113, 115, 117, 119, 121, 123, 125, 127];
+    let pairs = [64u32, 66, 68, 72, 74, 76, 92, 94, 96, 98, 102, 104];
+    let mut all: Vec<(u32, u32)> = around_80.to_vec();
+    all.extend(single[..3].iter().map(|&at| (at, at + 1)));
+    all.extend(pairs.iter().map(|&at| (at, at + 2)));
+    all.extend(single[3..].iter().map(|&at| (at, at + 1)));
+    assert_eq!(all.len(), 32, "the widest board's runs");
+    let boards: Vec<(&str, Kernel<World>)> = [("one run", 1usize), ("two runs", 2), ("eight runs", 8), ("thirty-two runs", 32)]
+        .into_iter()
+        .map(|(label, runs)| {
+            let k = kernel_with_documents(3);
+            // A readable home's runs in the block, the same on every board.
+            deposit_run(&k, &doc(3), 70, 75);
+            deposit_run(&k, &doc(3), 100, 101);
+            deposit_run(&k, &doc(3), 80, 82);
+            for &(lo, hi) in &all[..runs] {
+                deposit_run(&k, &hidden, lo, hi);
+            }
+            (label, k)
+        })
+        .collect();
+    let one = iext(80, 90);
+    let beneath = subtree_of(&t(&[1, 0, 1, 0, 1, 0, 1, 80, 5]));
+    let requests: Vec<(&str, Endset)> = vec![
+        ("one span", Endset::from_spans([one.clone()])),
+        ("the span 64 times", Endset::from_spans(std::iter::repeat_n(one.clone(), 64))),
+        ("the span 4,096 times", Endset::from_spans(std::iter::repeat_n(one.clone(), 4_096))),
+        ("4,096 one-position spans over the block", Endset::from_spans((0..4_096u32).map(|i| iext(64 + i % 64, 65 + i % 64)))),
+        ("one span beneath a position", Endset::from_spans([beneath])),
+    ];
+    const NAMING: &str = "entries stepped naming the watched home";
+    let mut costs: Vec<Vec<ReadCost>> = Vec::new();
+    for (board, k) in &boards {
+        let snap = k.snapshot();
+        let links = snap.world().links();
+        let every: Vec<(Address, Link)> = links
+            .match_links(&[], View::Audit)
+            .into_iter()
+            .map(|addr| {
+                let link = links.readlink(&addr).expect("a store key names a resident link").to_link();
+                (addr, link)
+            })
+            .collect();
+        let mut row = Vec::new();
+        for (request, query) in &requests {
+            let cost = read_cost(links, query, Some(&hidden));
+            eprintln!("D-MEASURE hidden home of {board}, {request}: {}", cost.said());
+            // The answer is the scan's, under the same reader.
+            let scan: Vec<Address> = scanned(&every, FROM, query).into_iter().filter(|a| document_of(a).as_ref() != Some(&hidden)).collect();
+            assert_eq!(under_reader_by_parts(links, FROM, query, View::Active, &cannot_read_hidden), scan, "{board}, {request}: the reader's stab is the scan");
+            assert_eq!(cost.links, scan.len(), "{board}, {request}: the counted read answers the scan's links");
+            row.push(cost);
+        }
+        costs.push(row);
+    }
+    for (r, (request, _)) in requests.iter().enumerate() {
+        let steps: Vec<u64> = costs.iter().map(|row| row[r].figure(NAMING)).collect();
+        let at_a_position = r < 4;
+        if at_a_position {
+            assert_eq!(steps, [2, 2, 2, 2], "{request}: one step of the block the hidden home starts runs in and one of its short runs' slot, whatever it holds there");
+        } else {
+            assert!(steps.iter().all(|&n| n <= 2), "{request}: at most one step a level slot below the block: {steps:?}");
+        }
+        for row in &costs {
+            assert_eq!(row[r].hidden, 1, "{request}: the predicate is asked of the hidden home once");
+        }
+    }
+    // A span repeated costs what it costs once: the walk, and the stab of
+    // the home the reader does read.
+    for (row, (board, _)) in costs.iter().zip(&boards) {
+        for repeated in [1, 2] {
+            for figure in ["ranges opened", "entries stepped", NAMING, "stab ranges probed", "filings handed over"] {
+                assert_eq!(row[repeated].figure(figure), row[0].figure(figure), "{board}, {}: {figure} as the one span's", requests[repeated].0);
+            }
+        }
+        // …and sixty-four distinct spans in one block open the block's two
+        // ranges, never two a span.
+        assert_eq!(row[3].figure("ranges opened"), 2, "{board}, {}: one range of the block's starts and one of its short runs", requests[3].0);
+    }
 }
 
 /// The stab a reader composes: the candidate homes of `query` at `slot`,

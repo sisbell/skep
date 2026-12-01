@@ -117,8 +117,13 @@
 //! window onto its own unpublished origin and the originals a lineage
 //! refusal left out; nothing here asks a person anything. Every read goes
 //! through one door, `Door`, under the caller's token, which counts its
-//! frames per step and caches each link's value — links never change — so
-//! the report can say what each step costs.
+//! frames per step and keeps each link's value for the one call it lives —
+//! a link's slots and its age never change — so the report can say what
+//! each step costs. A link's state can: whether it is retracted already is
+//! asked of the board's own word on it, `read_link`'s `retracted_at`, and
+//! never of a search for links of the retraction type; and the send, the
+//! one step that writes between its reads, asks it again each time it
+//! decides by it (`Door::retracted`), never of a value the door kept.
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -132,6 +137,7 @@ use skep_address::Address;
 use crate::address::{account_of, document_of, parse_address};
 use crate::board::answers::{self, ImageIspan, LinkValue, Metadata};
 use crate::board::{frames, Answer, AtAnswer, Board, Rejection, Token};
+use crate::dial::DialError;
 use crate::halt::Halt;
 use crate::sign::Signer;
 
@@ -552,7 +558,10 @@ pub(crate) fn is_busy(code: &str) -> bool {
 }
 
 /// The door of every read this module makes: the board under the caller's
-/// token, the frames counted per step, each link's value cached.
+/// token, the frames counted per step, each link's value kept.
+///
+/// A door lives one call of a step — an enumeration, a panel, a build, a
+/// send, a landed test — and what it keeps it keeps for that call alone.
 pub(crate) struct Door<'a> {
     board: &'a Board,
     token: &'a Token,
@@ -688,7 +697,17 @@ impl<'a> Door<'a> {
     }
 
     /// Reads a link's value once — `None` for an absent address or one in a
-    /// home the reader may not read — and keeps it: links never change.
+    /// home the reader may not read — and keeps it for the door's life: a
+    /// link's slots and its `at` never change.
+    ///
+    /// **Its state is the read's.** The value's `retracted_at` is the link's
+    /// state when it was read: final where it names a position, a
+    /// retraction never being undone, and where it names none, "active
+    /// then". A step that only reads decides by it — the panel's removals
+    /// do, each a mark read a moment before in the same call. A step that
+    /// writes between its reads does not: after its own publication a kept
+    /// `None` is stale, so the send asks [`Door::retracted`], which reads
+    /// the board each time.
     pub(crate) fn link(&self, a: &str) -> Result<Option<LinkValue>, Fault> {
         if let Some(cached) = self.links.borrow().get(a) {
             return Ok(cached.clone());
@@ -698,6 +717,62 @@ impl<'a> Door<'a> {
         let value = answers::sole_entry(&v).and_then(answers::link_value).ok_or_else(|| shape(&frame, &v))?;
         self.links.borrow_mut().insert(a.to_string(), value.clone());
         Ok(value)
+    }
+
+    /// Reads whether each link of `marks` is retracted already, in order.
+    ///
+    /// It is the board's own state of each, read now, by one `read_link`
+    /// list of the marks, a list a wire list's worth: a
+    /// mark is retracted where its link reads and its `retracted_at` names
+    /// a position — the test the board's plan makes of a `retract` entry's
+    /// target, its tombstone — and is not where it is active, where no link
+    /// stands at it, or where its home is not the reader's to read. No
+    /// kept value answers it, and every value read here replaces the one
+    /// kept ([`Door::link`]), so a mark this door's own publication
+    /// retracted is read as retracted. No mark, no frame.
+    ///
+    /// The board refuses a list whose values carry too many spans whole
+    /// (`too_many_items`), and this client reads no answer past its own
+    /// cap; a list refused either way is read again as its two halves, in
+    /// order, down to a list of one, whose refusal is the read's.
+    ///
+    /// # Errors
+    ///
+    /// The read's faults ([`Door::read`]); the board's refusal of a list
+    /// that cannot be halved, mapped by [`Door::refuse`]; and an answer
+    /// that is no list of as many entries as marks asked, faced.
+    pub(crate) fn retracted(&self, marks: &[String]) -> Result<Vec<bool>, Fault> {
+        let mut states = Vec::with_capacity(marks.len());
+        // The lists still to read, the next one last.
+        let mut lists: Vec<&[String]> = marks.chunks(MAX_WIRE_LIST).rev().collect();
+        while let Some(list) = lists.pop() {
+            let halves = || {
+                let (first, second) = list.split_at(list.len() / 2);
+                [second, first]
+            };
+            let frame = frames::read_link(list);
+            let v = match self.read(&frame) {
+                Err(Fault::Halt(Halt::Dial(DialError::TooLarge { .. }))) if list.len() > 1 => {
+                    lists.extend(halves());
+                    continue;
+                }
+                read => read?,
+            };
+            if let Some(r) = Rejection::of(&v) {
+                if r.key() == "too_many_items" && list.len() > 1 {
+                    lists.extend(halves());
+                    continue;
+                }
+                return Err(self.refuse(&list[0], &r, &v));
+            }
+            let entries = answers::list_entries(&v).filter(|entries| entries.len() == list.len()).ok_or_else(|| shape(&frame, &v))?;
+            for (mark, entry) in list.iter().zip(entries) {
+                let value = answers::link_value(entry).ok_or_else(|| shape(&frame, &v))?;
+                states.push(value.as_ref().is_some_and(|link| link.retracted_at.is_some()));
+                self.links.borrow_mut().insert(mark.clone(), value);
+            }
+        }
+        Ok(states)
     }
 
     /// Reads `doc_metadata(doc)` once per document and keeps it.

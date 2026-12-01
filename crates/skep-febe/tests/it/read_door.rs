@@ -1257,6 +1257,89 @@ fn a_link_list_answers_each_address_in_its_place_as_a_list_of_one_does() {
     assert_eq!(owners[1].link, link_value(ex(&fx.febe, fx.user, Op::ReadLink { links: vec![hidden] })));
 }
 
+/// Checks a `read_link` entry carries its link's earliest retraction.
+///
+/// It is served for the links its reader may read: the link's own state,
+/// the tombstone the store's plan reads, by the link's address. An active
+/// link answers none.
+/// A link retracted from two homes answers the earlier commit's position,
+/// whichever home that retraction sits in. A retraction that was itself
+/// retracted leaves its target's answer where it stood, and answers its own
+/// retraction's position. A link typed by an ancestor of the retraction
+/// type — the type's document, its account, its node — and aimed at an
+/// active link retracts nothing, though the four-set search over the
+/// retraction type answers it. A retracted link homed where the reader may
+/// not read answers every member `None`, the entry of an address no link
+/// was ever deposited at, so the state is asked past the home rule and says
+/// nothing a link's presence would; its owner reads its state. And over
+/// every link of the board, as their owner reads them, the member is `Some`
+/// exactly where the store's own test, `is_active`, is false.
+#[test]
+fn a_link_reads_entry_carries_its_earliest_retraction_for_the_links_its_reader_may_read() {
+    use skep_links::HasLinks;
+    let k = kernel();
+    let unreadable: Unreadable = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let predicate = {
+        let unreadable = std::sync::Arc::clone(&unreadable);
+        move |principal: Option<skep_namespace::PrincipalId>, doc: &Address| principal == Some(USER) || !unreadable.lock().expect("no poisoning").contains(doc)
+    };
+    let fx = fixture_on(surface_over(std::sync::Arc::clone(&k)).with_read_predicate(predicate));
+    let shown = create_doc(&fx);
+    insert3(&fx, &shown);
+    let second_home = create_doc(&fx);
+    let hidden_home = create_doc(&fx);
+    let active = link_over(&fx, &shown, &shown);
+    let target = link_over(&fx, &shown, &shown);
+    let aimed_at = link_over(&fx, &shown, &shown);
+    let hidden = link_over(&fx, &hidden_home, &shown);
+    let never = child(&shown, &[0, 2, 99]);
+    let retract = |home: &Address, target: &Address| ack_addr(ex(&fx.febe, fx.user, Op::Nullify { home: home.clone(), target: target.clone() }));
+    // Two homes retract the one target, the second home first.
+    let (first_record, first_at) = retract(&second_home, &target);
+    let (_, second_at) = retract(&shown, &target);
+    assert!(first_at < second_at, "the premise: two retractions, two commits");
+    retract(&hidden_home, &hidden);
+    // The look-alikes: typed by each ancestor of the retraction type and
+    // aimed at an active link, homed where every reader reads.
+    let retraction_type = validate(Tumbler::new([1, 1, 0, 1, 0, 1, 0, 1, 5].map(nat)).expect("nonempty")).expect("the retraction type's address");
+    for ancestor in [&[1, 1, 0, 1, 0, 1][..], &[1, 1, 0, 1], &[1, 1]] {
+        let ty = validate(Tumbler::new(ancestor.iter().map(|&c| nat(c))).expect("nonempty")).expect("an ancestor's address");
+        ack_addr(ex(&fx.febe, fx.user, Op::MakeLink { home: shown.clone(), from: SlotArg::Addrs(vec![]), to: SlotArg::Addrs(vec![aimed_at.clone()]), ty: SlotArg::Addrs(vec![ty]), replaces: None }));
+    }
+    unreadable.lock().expect("no poisoning").push(hidden_home);
+    let other = fx.febe.open_session(OTHER);
+    let read = |session, a: &Address| {
+        let mut one = link_reads(ex(&fx.febe, session, Op::ReadLink { links: vec![a.clone()] }));
+        assert_eq!(one.len(), 1, "a list of one answers one entry");
+        one.pop().expect("the entry")
+    };
+    assert_eq!(read(other, &active).retracted_at, None, "an active link");
+    assert_eq!(read(other, &target).retracted_at, Some(first_at), "the earliest of two homes' retractions");
+    let search = FourSet { to: SlotSpec::Spans(enc([&aimed_at])), ty: SlotSpec::Spans(enc([&retraction_type])), ..FourSet::any() };
+    assert_eq!(addrs(ex(&fx.febe, other, Op::FindLinksFtt { q: search })).len(), 3, "the premise: the search over the retraction type answers each look-alike");
+    assert_eq!(read(other, &aimed_at).retracted_at, None, "a link typed by an ancestor of the retraction type retracts nothing");
+    // Hidden: one absence with a never-deposited address, in every member.
+    assert_eq!(read(other, &hidden), LinkRead { link: None, at: None, time: None, retracted_at: None }, "a retracted link the reader may not read");
+    assert_eq!(read(other, &hidden), read(other, &never), "…is an address no link holds");
+    assert!(read(fx.user, &hidden).retracted_at.is_some(), "…and its owner reads its state");
+    // A retracted retraction restores nothing, and has a state of its own.
+    let (_, undone_at) = retract(&second_home, &first_record);
+    assert_eq!(read(fx.user, &first_record).retracted_at, Some(undone_at), "the retraction record, itself retracted");
+    assert_eq!(read(other, &target).retracted_at, Some(first_at), "its target's tombstone stands where it stood");
+    // The oracle: the store's own test, over every link, as the owner reads.
+    let snap = k.snapshot();
+    let links = snap.world().links();
+    let every = links.match_links(&[], View::Audit);
+    let listed = link_reads(ex(&fx.febe, fx.user, Op::ReadLink { links: every.iter().cloned().collect() }));
+    let (mut retracted, mut standing) = (0, 0);
+    for (a, entry) in every.iter().zip(&listed) {
+        assert!(entry.link.is_some(), "the owner reads every link: {a:?}");
+        assert_eq!(entry.retracted_at.is_some(), !links.is_active(a), "retracted exactly where the store's `is_active` is false: {a:?}");
+        if entry.retracted_at.is_some() { retracted += 1 } else { standing += 1 }
+    }
+    assert_eq!((retracted, standing), (3, every.len() - 3), "the target, the hidden link and the first retraction record; every other link stands");
+}
+
 /// A `doc_metadata` list answers each document in its place: a list mixing
 /// a document the stranger may read, one it may not and an address no
 /// document holds answers, entry for entry and in the request's order, what

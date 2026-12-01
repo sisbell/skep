@@ -24,7 +24,11 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   the name space's position map, and a slot for the transport's testimony
   of when it committed (`MintTime`, `TimeSource`), every slot handed out
   by `Response::mint_mut` and filled by the daemon that holds the change
-  feed — never by this crate. One read
+  feed — never by this crate. A `LinkRead` carries its link's state too,
+  `retracted_at`: the position of its earliest retraction, read by the
+  link's address off the link store's own tombstone
+  (skep-discovery's `retracted_at_on`) past the home rule, so `None`
+  wherever the link reads as absent. One read
   carries a write's members: `Op::PublishCost` holds a `publish`'s five
   and answers what the board prices that publication at
   (`Response::PublishCost`, the link store's `ReadPrice` whole) — the

@@ -17,8 +17,8 @@ use skep_content::{ContentStore, ContentStretch, ContentWrite, Piece};
 use skep_discovery::{
     addressably_discoverable_from_on, count_ftt_on, count_v_by_home_on, count_v_on,
     delete_orphans_on, find_links_v_history_on, findlinks_ftt_on, findlinks_v_on, image_page_on,
-    in_claims_on, out_claims_on, project_on, retrieve_endsets_on, window_ftt_on, window_v_on,
-    DiscoverablePage, HomeCounts, ImagePage, LinkRows, ProjectPage,
+    in_claims_on, out_claims_on, project_on, retracted_at_on, retrieve_endsets_on, window_ftt_on,
+    window_v_on, DiscoverablePage, HomeCounts, ImagePage, LinkRows, ProjectPage,
 };
 use skep_kernel::{Attestation, Seq};
 use skep_links::{price_publication_reads, Deposited, Invalid, LinkRec};
@@ -562,14 +562,20 @@ where
                 // map keeps for its mint (D6: the position in the world,
                 // never an index over the feed), `None` for a link a build
                 // before the map minted; the time is the transport's to add
-                // (`Response::mint_mut`).
+                // (`Response::mint_mut`). Its state beside it: the position
+                // of its earliest retraction, M8's lookup by the link's own
+                // address — asked only for a link read, so past the home
+                // rule above, and `None` wherever `link` is: an address this
+                // reader may not read answers nothing of a link's state, as
+                // it answers nothing of its age.
                 let links = links
                     .iter()
                     .zip(views)
                     .map(|(a, view)| {
                         let link = view.map(|view| view.to_link());
                         let at = link.as_ref().and_then(|_| world.m3().minted_at(a));
-                        LinkRead { link, at, time: None }
+                        let retracted_at = link.as_ref().and_then(|_| retracted_at_on(&snap, a));
+                        LinkRead { link, at, time: None, retracted_at }
                     })
                     .collect();
                 Ok(Response::LinkValue { links, as_of })

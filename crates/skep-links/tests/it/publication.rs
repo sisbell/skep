@@ -4643,14 +4643,16 @@ fn flat_kinds_over(board: NumberedBoard) -> FlatKinds {
     typed(4, "d");
     kind("a re-inserted unit", less(commit(&into, &off_head(vec![shot_ispan(&draft, &word(&draft, 4), 1)]), &none), alone));
     // The mint form: the edition's mint over a birth into the set, and the
-    // claim over the mint form without one.
-    let birth = Shot { base: None, draft: None, also: vec![], keep_base: false, ispans: vec![], stretches: Vec::new() };
+    // claim over the mint form without one — each shot naming its draft, so
+    // each commit is priced at the addresses it writes: a mint form naming
+    // none is priced as a new module's, a draft minted ahead of its edition
+    // (`a_mint_form_naming_no_draft_is_priced_as_the_draft_and_edition_its_publication_mints`).
+    let birth = Shot { base: None, draft: Some(draft.clone()), also: vec![], keep_base: false, ispans: vec![], stretches: Vec::new() };
     let into_the_set = commit(&PublishTarget::Document(set.clone()), &birth, &none);
     let minting = PublishTarget::Mint { account: account.clone() };
     let minted = commit(&minting, &birth, &none);
     kind("the edition's mint", less(minted, into_the_set));
-    let drafted_birth = Shot { base: None, draft: Some(draft.clone()), also: vec![], keep_base: false, ispans: vec![], stretches: Vec::new() };
-    let claimed = commit(&minting, &drafted_birth, &PublishDeposits { claim: true, ..PublishDeposits::default() });
+    let claimed = commit(&minting, &birth, &PublishDeposits { claim: true, ..PublishDeposits::default() });
     kind("the edition's claim", less(claimed, commit(&minting, &birth, &none)));
     kinds
 }
@@ -4685,5 +4687,67 @@ fn a_flat_kinds_price_holds_its_record_at_any_document_number() {
     // What each kind's records hold of their home's numbers, read off the
     // journal: the bytes a second byte of every document number adds.
     let at_128: Vec<u64> = (0..first.len()).map(|kind| grown(2, kind)).collect();
-    assert_eq!(at_128, [4, 4, 4, 6, 10, 1, 7], "a copy, a claim, a retraction, a read-with, a unit with its ispan and its record, the edition's mint, and its claim with the draft's address");
+    assert_eq!(at_128, [4, 4, 4, 6, 10, 1, 6], "a copy, a claim, a retraction, a read-with, a unit with its ispan and its record, the edition's mint, and its claim");
+}
+
+/// Checks a mint form naming no draft is priced as a new module's.
+///
+/// A new document is published through a draft: the draft is minted, then
+/// its publication mints the edition and names the draft. The frame of that
+/// publication, held before the draft exists, names none — and is priced at
+/// the bytes the same frame is priced at once the draft is minted where the
+/// account's chain hands out its next document, and named: the draft's
+/// address in the placing record's slot, and the edition at the number
+/// after it, wherever its address stands. Over boards whose next document
+/// is numbered in one byte, at the last number of one byte — the edition
+/// then written in two — and in two and three bytes, a board under a deep
+/// account, and with the edition's claim, whose `to` is the draft; a frame
+/// that names its draft is priced with no number looked ahead; and a
+/// publication sent with no draft at all stages no more than it was priced.
+#[test]
+fn a_mint_form_naming_no_draft_is_priced_as_the_draft_and_edition_its_publication_mints() {
+    use skep_links::price_staged_bytes;
+    let boards: [(&str, &[u32], u32); 5] =
+        [("the account's first documents", &[1, 0, 1], 1), ("its last under 128", &[1, 0, 1], 123), ("from 128", &[1, 0, 1], 128), ("from 16,384", &[1, 0, 1], 16_380), ("a node and an account past 127", &[1, 200, 0, 300], 1)];
+    for (board, account, first) in boards {
+        let NumberedBoard { account, draft: standing_draft, edition: published, set, world, .. } = NumberedBoard::at(account, first);
+        let minting = PublishTarget::Mint { account: account.clone() };
+        // Three words of a published document, placed by reference.
+        let words = vec![shot_ispan(&published, &NumberedBoard::element(&published, 1, 1), 3)];
+        let framed = |draft: Option<Address>| Shot { base: None, draft, also: vec![], keep_base: false, ispans: words.clone(), stretches: Vec::new() };
+        for claim in [false, true] {
+            let deposits = PublishDeposits { claim, ..PublishDeposits::default() };
+            let price = |world: &World, shot: &Shot| price_staged_bytes(world, &ALL_VISIBLE, &minting, shot, &[], &[], &deposits);
+            // The frame, before its draft exists.
+            let before = price(&world, &framed(None));
+            // The draft minted where the chain hands out its next document.
+            let (draft, minted) = world.m3.mint_document(&account, false).expect("the account's next document");
+            let with_the_draft = World { m3: world.m3.apply_m3(Seq(1), &minted), content: world.content.clone(), m5: world.m5.clone(), links: world.links.clone() };
+            let named = price(&with_the_draft, &framed(Some(draft.clone())));
+            assert_eq!(before, named, "{board}, claim {claim}: the frame's bytes before its draft exists are its bytes once {draft:?} is minted and named");
+            // Naming a draft that stands already, the frame is priced at
+            // the chain's next number alone, the edition's: an address no
+            // longer than the one after it.
+            let standing = price(&world, &framed(Some(standing_draft.clone())));
+            assert!(standing <= named, "{board}, claim {claim}: a frame naming a draft looks no number ahead: {standing} against {named}");
+        }
+        // Sent with no draft at all — a birth of no word, the board's
+        // documents holding none to place — the mint form stages no more
+        // than it was priced at: measured, as each kind of the table is,
+        // over the same birth into a standing document, the journal's
+        // growth and the price each less that commit's own.
+        let k = journaled_over(world);
+        let birth = Shot { base: None, draft: None, also: vec![], keep_base: false, ispans: vec![], stretches: Vec::new() };
+        let commit = |target: &PublishTarget| -> (u64, u64) {
+            let priced = price_staged_bytes(k.snapshot().world(), &ALL_VISIBLE, target, &birth, &[], &[], &PublishDeposits::default());
+            let stood = k.journal_bytes();
+            writer(&k).publication(P1, target, &birth, &[], &[], &PublishDeposits::default()).expect("the commit");
+            (k.journal_bytes() - stood, priced)
+        };
+        let (staged_into, priced_into) = commit(&PublishTarget::Document(set.clone()));
+        let (staged_minting, priced_minting) = commit(&minting);
+        let (staged, priced) = (staged_minting - staged_into, priced_minting - priced_into);
+        assert!(staged <= priced, "{board}: the mint of a publication naming no draft stages {staged} bytes, past the {priced} its frame was priced at");
+        assert!(priced > staged, "{board}: …and its frame is priced the draft's address above it, the draft a new module's publication mints first: {priced} against {staged}");
+    }
 }

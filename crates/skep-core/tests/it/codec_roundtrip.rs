@@ -2097,13 +2097,14 @@ fn all_responses() -> Vec<(&'static str, Response)> {
                     ),
                     at: Some(Seq(7)),
                     time: Some(MintTime { millis: 1_786_838_400_047, source: TimeSource::Feed }),
+                    retracted_at: None,
                 }],
                 as_of: Seq(9),
             },
         ),
-        ("link_value_null", Response::LinkValue { links: vec![LinkRead { link: None, at: None, time: None }], as_of: Seq(9) }),
+        ("link_value_null", Response::LinkValue { links: vec![LinkRead { link: None, at: None, time: None, retracted_at: None }], as_of: Seq(9) }),
         // A list of two: a link read beside an address no link holds, the
-        // absent one answered in its place.
+        // absent one answered in its place; the link retracted at 8.
         (
             "link_value_two",
             Response::LinkValue {
@@ -2112,8 +2113,9 @@ fn all_responses() -> Vec<(&'static str, Response)> {
                         link: Some(Link::new([Endset::from_spans([iextent()]), Endset::empty(), Endset::empty()]).expect("arity-3 link fixture")),
                         at: Some(Seq(7)),
                         time: None,
+                        retracted_at: Some(Seq(8)),
                     },
-                    LinkRead { link: None, at: None, time: None },
+                    LinkRead { link: None, at: None, time: None, retracted_at: None },
                 ],
                 as_of: Seq(9),
             },
@@ -4119,7 +4121,9 @@ fn a_frames_ispan_list_is_read_under_its_one_name_and_no_other() {
 /// replaced form is read; a list at the wire's list cap parses, and one past
 /// it is refused as every wire list is, the field named. Their answers
 /// marshal each entry in its place under the request's own name, `as_of`
-/// once: a link read beside an absent one, `link` null in its place; a
+/// once: a link read beside an absent one, `link` null in its place, each
+/// entry's `retracted_at` beside its age — a position for the retracted
+/// link, null with `link` for the absent one; a
 /// document read beside a refused one, the refusal less `resp` and `op`.
 #[test]
 fn the_link_and_metadata_reads_take_their_lists_alone_and_answer_each_entry_in_place() {
@@ -4161,7 +4165,7 @@ fn the_link_and_metadata_reads_take_their_lists_alone_and_answer_each_entry_in_p
     };
     assert_eq!(
         marshaled("link_value_two"),
-        r#"{"as_of":9,"links":[{"at":7,"link":{"slots":[[{"start":"1.0.1.0.1.0.1.1","width":"0.0.0.0.0.0.0.5"}],[],[]]},"time":null,"time_from":null},{"at":null,"link":null,"time":null,"time_from":null}],"resp":"link_value"}"#
+        r#"{"as_of":9,"links":[{"at":7,"link":{"slots":[[{"start":"1.0.1.0.1.0.1.1","width":"0.0.0.0.0.0.0.5"}],[],[]]},"retracted_at":8,"time":null,"time_from":null},{"at":null,"link":null,"retracted_at":null,"time":null,"time_from":null}],"resp":"link_value"}"#
     );
     assert_eq!(marshaled("link_value_empty"), r#"{"as_of":9,"links":[],"resp":"link_value"}"#);
     let withheld: Value = serde_json::from_str(&marshaled("doc_metadata_withheld")).expect("JSON");

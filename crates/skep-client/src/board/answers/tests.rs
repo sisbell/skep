@@ -30,15 +30,24 @@ fn the_reads_decode_the_wires_own_examples() {
     assert_eq!(report, [Correspondence { d1: "1.0.1.0.1".into(), d2: "1.0.1.0.64".into(), u1: 1, u2: 3, width: 5 }]);
     let page = json!({"as_of":9,"next":{"rho1":{"arranged_at":7,"at":"1","surface":"1.0.1.0.1"},"rho2":{"arranged_at":8,"at":"4097","surface":"1.0.1.0.64"}},"pairs":[pair],"resp":"compare_page"});
     assert_eq!(compare_pairs(&page), None, "a short page is no report");
-    // `<!-- wire: response link_value -->`: the three slots as spans with the age.
-    let aged = json!({"as_of":9,"links":[{"at":7,"link":{"slots":[[{"start":"1.0.1.0.1.0.1.1","width":"0.0.0.0.0.0.0.5"}],[{"start":"1.0.1.0.64.0.1.1","width":"0.0.0.0.0.0.0.6"}],[{"start":"1.0.1.0.65.0.1.1","width":"0.0.0.0.0.0.0.1"}]]},"time":1786838400047u64,"time_from":"feed"}],"resp":"link_value"});
+    // `<!-- wire: response link_value -->`: the three slots as spans with
+    // the age and the state, an active link's.
+    let aged = json!({"as_of":9,"links":[{"at":7,"link":{"slots":[[{"start":"1.0.1.0.1.0.1.1","width":"0.0.0.0.0.0.0.5"}],[{"start":"1.0.1.0.64.0.1.1","width":"0.0.0.0.0.0.0.6"}],[{"start":"1.0.1.0.65.0.1.1","width":"0.0.0.0.0.0.0.1"}]]},"retracted_at":null,"time":1786838400047u64,"time_from":"feed"}],"resp":"link_value"});
     let value = link_value(sole_entry(&aged).expect("a list of one")).expect("a link_value entry").expect("a link");
-    assert_eq!((value.from.len(), value.to.len(), value.ty.len(), value.at), (1, 1, 1, Some(7)));
+    assert_eq!((value.from.len(), value.to.len(), value.ty.len(), value.at, value.retracted_at), (1, 1, 1, Some(7), None));
+    // `<!-- wire: response link_value_two -->`: the same link retracted at
+    // 8, beside an absent address, each in its place.
+    let two = json!({"as_of":9,"links":[{"at":7,"link":{"slots":[[{"start":"1.0.1.0.1.0.1.1","width":"0.0.0.0.0.0.0.5"}],[{"start":"1.0.1.0.64.0.1.1","width":"0.0.0.0.0.0.0.6"}],[{"start":"1.0.1.0.65.0.1.1","width":"0.0.0.0.0.0.0.1"}]]},"retracted_at":8,"time":1786838400047u64,"time_from":"feed"},{"at":null,"link":null,"retracted_at":null,"time":null,"time_from":null}],"resp":"link_value"});
+    let entries: Vec<Option<LinkValue>> = list_entries(&two).expect("a list of two").iter().map(|entry| link_value(entry).expect("an entry")).collect();
+    assert_eq!(entries.iter().map(|entry| entry.as_ref().map(|link| (link.at, link.retracted_at))).collect::<Vec<_>>(), [Some((Some(7), Some(8))), None], "the retracted link's state, and the absent address's none");
+    let to = |addrs: &[&str]| self::link(addrs, &[]);
+    assert!(!value.to_exactly("1.0.1.0.64.0.1.1"), "a span of six positions is no address's unit span");
+    assert!(to(&["1.0.1.0.64.0.2.1"]).to_exactly("1.0.1.0.64.0.2.1") && !to(&["1.0.1.0.64"]).to_exactly("1.0.1.0.64.0.2.1") && !to(&["1.0.1.0.64.0.2.1", "1.0.1.0.64.0.2.2"]).to_exactly("1.0.1.0.64.0.2.1"), "a `to` is exactly an address where it is that one unit span, not one containing it and not two");
     assert_eq!((value.from[0].count(), value.to[0].count(), value.ty[0].is_unit()), (Some(5), Some(6), true));
     assert_eq!(value.type_address(), Some("1.0.1.0.65.0.1.1"));
     assert!(value.typed_exactly("1.0.1.0.65.0.1.1") && !value.typed_exactly("1.0.1.0.65.0.1"));
     // `<!-- wire: response link_value_null -->`: the absent address's answer.
-    assert_eq!(link_value(&json!({"at":null,"link":null,"time":null,"time_from":null})), Some(None));
+    assert_eq!(link_value(&json!({"at":null,"link":null,"retracted_at":null,"time":null,"time_from":null})), Some(None));
     assert_eq!(list_entries(&json!({"as_of":9,"n":2,"resp":"count"})), None, "no list answer");
     // `<!-- wire: response homes -->`.
     let (rows, exhausted) = homes(&json!({"as_of":9,"exhausted":true,"homes":[{"home":"1.0.1.0.1","n":2},{"home":"1.0.1.0.64","n":1}],"resp":"homes"})).expect("a homes answer");
@@ -209,7 +218,7 @@ fn the_i_map_is_bounded_by_its_ispans_and_the_extent_asked() {
 /// A link whose `to` and type slots hold the unit span at each address.
 fn link(to: &[&str], ty: &[&str]) -> LinkValue {
     let unit = |a: &&str| LinkSpan { start: a.to_string(), width: format!("{}1", "0.".repeat(a.split('.').count() - 1)) };
-    LinkValue { from: Vec::new(), to: to.iter().map(unit).collect(), ty: ty.iter().map(unit).collect(), at: None }
+    LinkValue { from: Vec::new(), to: to.iter().map(unit).collect(), ty: ty.iter().map(unit).collect(), at: None, retracted_at: None }
 }
 
 /// The default keeps a link only where its `to` is at or under the address.

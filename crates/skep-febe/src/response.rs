@@ -190,7 +190,7 @@ pub enum TimeSource {
 }
 
 /// One address of a `read_link` list, answered in its place: Σ.L(a)
-/// verbatim (`None` = ⊥), with the link's age.
+/// verbatim (`None` = ⊥), with the link's age and its state.
 ///
 /// It is an entry of [`Response::LinkValue`], the answer a read of the one
 /// address answers. `at` is the position of the commit that minted the link,
@@ -201,6 +201,22 @@ pub enum TimeSource {
 /// when that position committed ([`MintTime`]), filled through
 /// [`Response::mint_mut`] and `None` until it is, or where no testimony
 /// holds a reading.
+///
+/// `retracted_at` is the link's state: the position of its earliest
+/// retraction, across every home that retracted it, and `None` for an
+/// active link — the store's own tombstone read by the link's address (M8's
+/// `retracted_at_on`), which is what the board's plan decides "already
+/// retracted" by, so a reader asks it of this member and never of a search
+/// for links of the retraction type. It is `None` wherever `link` is: the
+/// home rule is asked of the link first and the state is read only for a
+/// link that reader may read, so an entry for a retracted link homed where
+/// the caller may not read is an absent address's in every member, and the
+/// member says nothing a link's presence would (PUB-6.6). The position
+/// crosses whatever home the retraction sits in; the retraction record's
+/// address, its home and its bytes never do (PUB-6.47). It is a position
+/// and is never dated: the transport's testimony is of `at` alone. `None`
+/// too where a build before the position map minted every retraction of
+/// the link.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LinkRead {
     /// The link at the address, `None` where none reads there.
@@ -209,6 +225,9 @@ pub struct LinkRead {
     pub at: Option<Seq>,
     /// The transport's testimony of when `at` committed.
     pub time: Option<MintTime>,
+    /// The position of the link's earliest retraction; `None` where it is
+    /// active, and wherever `link` is `None`.
+    pub retracted_at: Option<Seq>,
 }
 
 /// One document of a `doc_metadata` list, answered in its place (PUB-8.12):
@@ -550,8 +569,8 @@ pub enum Response {
     /// order, each the answer a read of that address alone answers.
     ///
     /// Every address is answered in its place and none fails the list: one
-    /// the caller may not see answers absent there, `link` and its age
-    /// `None` (PUB-6.6), exactly as an address no link occupies. One
+    /// the caller may not see answers absent there, `link`, its age and its
+    /// state `None` (PUB-6.6), exactly as an address no link occupies. One
     /// `as_of` for all of them, the one snapshot the list was read at.
     LinkValue { links: Vec<LinkRead>, as_of: Seq },
     /// followlink, the one response carrying a `Result` in-band, by design.

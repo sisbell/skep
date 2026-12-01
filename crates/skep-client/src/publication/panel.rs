@@ -115,7 +115,6 @@ use skep_address::Address;
 use crate::address::{document_of, parse_address};
 use crate::board::answers::{self, LinkValue};
 use crate::board::frames::{self, Slot, REGISTRY_DOCUMENT, T_HELD_REMOVAL, T_READ_WITH};
-use crate::board::T_RETRACTION;
 
 use super::enumerate::{is_formatting, is_formatting_type, is_record_class, merged, selected_ranges, touches, Candidate, EndPiece, Enumeration, Record, RecordWalk, RegionBound, Via};
 use super::parts::{Answer, PartKey};
@@ -511,7 +510,8 @@ pub struct Count {
 /// One `out_claims` at the mark: the first active claim homed in a private
 /// document of the person's — owned by the account, not among the
 /// published documents — names the original as its `old`. One `read_link`
-/// of it: gone, or a retraction of it standing, is no entry. The rest is
+/// of it: gone, or retracted already by the board's own state of it
+/// (`retracted_at`), is no entry. The rest is
 /// the original's content spans less every span a copy covers: one
 /// `in_claims` at the original, each active claim's `new` read once, its
 /// content spans and the draft words they stand for through `records`
@@ -525,7 +525,7 @@ fn original_of(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, mark: &str, 
     let claims = answers::claims(&door.answered(mark, &frames::out_claims(mark))?);
     let Some(claim) = claims.iter().find(|c| c.active && c.new == mark && private(&c.home)) else { return Ok(None) };
     let Some(value) = door.link(&claim.old)? else { return Ok(None) };
-    if !door.addrs(&claim.old, &frames::find_links_ftt(T_RETRACTION, &claim.old))?.is_empty() {
+    if value.retracted_at.is_some() {
         return Ok(None); // already retracted: nothing to end
     }
     let Some(link) = parse_address(&claim.old) else { return Ok(None) };
@@ -634,9 +634,10 @@ pub(crate) fn panel_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, e:
     // Prepared once, for the stored-endset test of every mark read below.
     let publishable_image = MemberImage::of(&publishable);
 
-    // The held removals: D's 3.24 records, the mark read, the retraction
-    // read, and for a mark of the formatting types some composition can
-    // list its original read from its own accept claim.
+    // The held removals: D's 3.24 records, the mark read — its value and,
+    // in the same entry, whether it is retracted already — and for a mark
+    // of the formatting types some composition can list its original read
+    // from its own accept claim.
     door.step("removals");
     let unit = |a: &str| frames::unit_span(a).as_array().cloned().unwrap_or_default();
     let mut removals = Vec::new();
@@ -651,7 +652,7 @@ pub(crate) fn panel_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, e:
             continue;
         }
         let Some(mark_value) = door.link(&mark)? else { continue };
-        let spent = !door.addrs(&mark, &frames::find_links_ftt(T_RETRACTION, &mark))?.is_empty();
+        let spent = mark_value.retracted_at.is_some();
         let (Some(record), Some(mark_addr)) = (parse_address(&hit), parse_address(&mark)) else { continue };
         let listable = !spent && touches(&mark_value, &publishable_image) && is_formatting_type(&mark_value);
         let original = if listable { original_of(door, p, inputs, &mark, &e.records)? } else { None };

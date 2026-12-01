@@ -191,6 +191,23 @@ fn under_any<'a>(roots: impl IntoIterator<Item = &'a Tumbler>, probe: &Tumbler) 
     roots.into_iter().any(|root| is_prefix(root, probe))
 }
 
+/// Returns `query`'s distinct spans, in the query's order.
+///
+/// Each stands at its first occurrence. An endset is kept verbatim, repeats too, and a wire slot carries up to
+/// the list cap of them. A repeated span meets exactly the filings its
+/// first occurrence meets, so the walk of the candidate homes and the stab
+/// of each read a query over its distinct spans: a request that repeats one
+/// span costs what it costs once, and steps a home it does not read no
+/// more for the repeating. A query of one span is its one span, with
+/// nothing hashed.
+fn distinct_spans(query: &Endset) -> Vec<&Span> {
+    if query.len() < 2 {
+        return query.spans().collect();
+    }
+    let mut seen = std::collections::HashSet::with_capacity(query.len());
+    query.spans().filter(|span| seen.insert(*span)).collect()
+}
+
 /// Maps `Default` to `Active`, for the surfaces where `Default` is undefined.
 fn default_to_active(view: View) -> View {
     match view {
@@ -1126,8 +1143,9 @@ impl LinkState {
     /// answer is a superset of the homes of the hits: a home some filing of
     /// which the directory names for the query — one with a run starting in
     /// a block the query's coordinates cross on its axis, or filed at a node
-    /// of the axis index the query's start meets, or holding a span the
-    /// index tests whole — and, at [`TYPE`] with an address-denoting query,
+    /// of the axis index the query's start meets — on a content axis, for a
+    /// run shorter than a block, anywhere in the start's block — or holding
+    /// a span the index tests whole — and, at [`TYPE`] with an address-denoting query,
     /// every home holding a link of a class the query's addresses stand in
     /// the prefix relation with (the named types, the subtypes beneath them
     /// and the wider types above), a class denoting no address counted
@@ -1139,23 +1157,33 @@ impl LinkState {
     /// the residue test — and [`stab_in_slots`](LinkState::stab_in_slots)
     /// probes the span at those parts alone.
     ///
-    /// **What this costs.** The ranges the queries open — per span, one per
-    /// block its coordinates cross on each axis holding a start inside it
-    /// and one per `(axis, level, node)` the containing probe set visits;
-    /// per typed slice in the relation, one seek per home it holds — and
+    /// **What this costs.** The ranges the queries open — per query, one
+    /// per distinct block its spans' coordinates cross on each axis holding
+    /// a start inside one and one per distinct `(axis, slot, node)` the
+    /// containing probe sets of its spans come to, a range two spans need
+    /// opened once and a span the query repeats walked once; per typed
+    /// slice in the relation, one seek per home it holds — and
     /// then one step per directory entry stepped and one lift per home
     /// yielded, the entries of one home across its ranges drained together.
-    /// Lazy: a caller that stops early steps no entry past the homes it
+    /// So a home is stepped once for each of the query's blocks and nodes it
+    /// has a filing in: not once a filing, and not once a span. A touch
+    /// lists the spans that named its home only when it is asked them, so a
+    /// home its caller passes over costs those steps and nothing more
+    /// (PUB-7.18). Lazy: a caller that stops early steps no entry past the homes it
     /// took, so a window pays for the homes it passes and a caller choosing
     /// which of two queries to drive walks both until the first exhausts.
     /// Never a step per link. `tests/it/discovery.rs` holds the walk to
-    /// name every home of every hit, once, ascending.
+    /// name every home of every hit, once, ascending, and
+    /// `tests/it/spanfilade.rs` holds the steps a home costs to its blocks.
     pub fn homes_touching<'q>(
         &'q self,
         queries: impl IntoIterator<Item = (usize, &'q Endset)>,
     ) -> impl Iterator<Item = Touch<'q>> + 'q {
         let queries: Vec<(usize, &'q Endset)> = queries.into_iter().collect();
-        let spans: Vec<Vec<&'q Span>> = queries.iter().map(|(_, q)| q.spans().collect()).collect();
+        // Each query's distinct spans, in its order: a span a query repeats
+        // meets the homes its first occurrence meets and no other, so it is
+        // walked, and named to a touch, once.
+        let spans: Vec<Vec<&'q Span>> = queries.iter().map(|(_, q)| distinct_spans(q)).collect();
         let mut streams = Vec::new();
         for (pair, &(slot, query)) in queries.iter().enumerate() {
             if slot == TYPE && query.is_address_denoting() {
@@ -1167,12 +1195,25 @@ impl LinkState {
             let Some(index) = self.hints.spanfilade.slot(slot) else {
                 continue;
             };
-            for (i, span) in spans[pair].iter().enumerate() {
-                index.streams(span, pair, i, &mut streams);
-            }
+            index.streams(&spans[pair], pair, &mut streams);
             streams.extend(index.residue_stream(pair));
         }
         Touching::open(spans, streams)
+    }
+
+    /// TEST SEAM: runs `read` and answers what its walks and stabs cost.
+    ///
+    /// The cost is of the directory walks and the per-home stabs `read`
+    /// made on this thread, each figure named: the directory ranges opened,
+    /// the entries stepped, those of them that name `watched`, the ranges
+    /// of a home's filings a stab probed, and the filings those ranges
+    /// handed over. A count and no clock, for the suites that hold a read's cost to what
+    /// the index's cards say of it. Nothing is counted outside the closure,
+    /// or on another thread.
+    #[cfg(feature = "test-hooks")]
+    #[doc(hidden)]
+    pub fn counted<R>(watched: Option<&Address>, read: impl FnOnce() -> R) -> (R, Vec<(&'static str, u64)>) {
+        super::spanfilade::tally::counted(watched.map(Address::tumbler), read)
     }
 
     /// Returns the links homed in `home` whose `slot` overlaps some span of

@@ -391,10 +391,18 @@ impl World {
         n
     }
 
-    /// The entry a `read_link` list answers for the link `l`, in its place.
+    /// The entry a `read_link` list answers for the link `l`, in its place:
+    /// its value, its age and its state — `retracted_at` the position of
+    /// the earliest retraction record naming it exactly, a record that was
+    /// itself retracted among them, and `null` while it stands. The state is
+    /// the link's own flag, which a publish sets beside the record it
+    /// deposits: a link typed by an ancestor of the retraction type and
+    /// aimed at `l` sets none.
     fn link_read(&self, l: &LinkRow) -> Value {
         let slot = |spans: &[(String, String)]| spans.iter().map(|(s, w)| json!({"start": s, "width": w})).collect::<Vec<_>>();
-        json!({"at": l.at, "link": {"slots": [slot(&l.from), slot(&l.to), slot(&l.ty)]}, "time": null, "time_from": null})
+        let records = self.links.iter().filter(|r| r.ty == vec![unit(T_RETRACTION)] && r.to == vec![unit(&l.addr)]).map(|r| r.at);
+        let retracted_at = l.retracted.then(|| records.min().unwrap_or(self.position));
+        json!({"at": l.at, "link": {"slots": [slot(&l.from), slot(&l.to), slot(&l.ty)]}, "retracted_at": retracted_at, "time": null, "time_from": null})
     }
 
     /// The addresses at V-positions `region` of `doc`'s arrangement.
@@ -690,7 +698,7 @@ impl World {
                 // where none stands or its home is not the reader's to read.
                 let entry = |addr: &str| match self.links.iter().find(|l| l.addr == addr && self.readable(&l.home)) {
                     Some(l) => self.link_read(l),
-                    None => json!({"at": null, "link": null, "time": null, "time_from": null}),
+                    None => json!({"at": null, "link": null, "retracted_at": null, "time": null, "time_from": null}),
                 };
                 let links: Vec<Value> = frame["links"].as_array().into_iter().flatten().filter_map(Value::as_str).map(entry).collect();
                 Ok(reply(200, json!({"resp": "link_value", "as_of": position, "links": links})))
@@ -4294,6 +4302,260 @@ fn the_landed_test_passes_or_names_what_the_member_lacks() {
     assert_eq!(landed(&p, &inputs(), &other, Base::Member(ack.member.clone())).unwrap(), Verdict::NotFound);
 }
 
+/// Deposits a link that looks like a retraction of `target`, and is none.
+///
+/// It is typed by an ancestor of the retraction type — the registry
+/// document's own address — aimed at `target` and homed in the published
+/// `S`: the four-set search over the retraction type answers it, by
+/// overlap, and it retracts nothing.
+fn look_alike(world: &mut World, target: &str) -> String {
+    world.typed(S, vec![], vec![unit(target)], "1.1.0.1.0.1")
+}
+
+/// Returns what the search over the retraction type aimed at `target` finds.
+///
+/// It is the four-set search a reader deciding by a search would send.
+fn retraction_search(world: &mut World, target: &str) -> Vec<String> {
+    let answer = world.op(&frames::find_links_ftt(T_RETRACTION, target)).expect("answered");
+    let v: Value = serde_json::from_slice(&answer.body).expect("JSON");
+    v["addrs"].as_array().expect("addrs").iter().filter_map(Value::as_str).map(str::to_string).collect()
+}
+
+fn signature_refused() -> Value {
+    json!({"resp": "rejected", "code": "credential_refused", "detail": "attestation_invalid:signature", "disposition": "permanent", "op": "publish"})
+}
+
+/// Checks a look-alike of a retraction retracts nothing, at every reader.
+///
+/// A link typed by an ancestor of the retraction type stands aimed at a
+/// held removal's mark,
+/// and another at the mark's original — each answered by the search over
+/// the retraction type. The mark is active by the board's own state, so:
+/// the panel shows its removal not spent and its original still to end;
+/// the request carries its `retract` entry and the original's rider; a
+/// frame refused `attestation_invalid:signature` drops no entry for it —
+/// the one re-sign is not made, and the entry still rides — and sent, its
+/// answer lost, the publication lands with the mark's retraction, the
+/// landed test passing on it.
+#[test]
+fn a_look_alike_of_a_retraction_spends_no_mark_and_drops_no_entry() {
+    let (mut world, named) = World::base();
+    let orig = world.typed(D, vec![], vec![iextent(E, 5, 5)], T_STRONG);
+    world.claim(D, &orig, &named.mpub);
+    look_alike(&mut world, &named.mpub);
+    look_alike(&mut world, &orig);
+    assert_eq!((retraction_search(&mut world, &named.mpub).len(), retraction_search(&mut world, &orig).len()), (1, 1), "the premise: the search answers each look-alike");
+    let (dialer, board, signer) = open(world);
+    let tok = token();
+    let p = publisher(&board, &tok, &signer);
+    let (_, panel, mut request) = built(&dialer, &board, &tok, &signer, &switched(None));
+    let removal = panel.formatting.removals.iter().find(|r| r.mark.to_string() == named.mpub).expect("the mark's removal");
+    assert!(!removal.spent, "an active mark is not spent, whatever is aimed at it");
+    assert_eq!(removal.original.as_ref().map(|o| o.link.to_string()), Some(orig.clone()), "its original is not already retracted");
+    assert!(request.retract.contains(&a(&named.mpub)) && request.originals.iter().any(|o| o.old.to_string() == orig), "the entry and the rider ride: {request:?}");
+    // A signature refusal, whatever raised it: the mark's entry is not one
+    // the board's plan skips, so nothing is dropped and nothing re-signed.
+    dialer.world().refuse_next = Some(signature_refused());
+    dialer.clear();
+    let sent = send(&p, &inputs(), &mut request).unwrap();
+    assert_eq!(sent, Sent::Refused(Refusal::OwnFault(OwnFault::Attest { detail: Some("attestation_invalid:signature".into()) })), "no entry dropped by a look-alike");
+    assert!(request.retract.contains(&a(&named.mpub)), "the mark's entry still rides: {:?}", request.retract);
+    assert_eq!((dialer.frames("publish").len(), retraction_reads(&dialer, &[named.mpub.clone()])), (1, (0, 1)), "one frame, the marks' states read in one list and no search");
+    // Sent, its answer lost: landed with the retraction, and read back so.
+    dialer.world().drop_acks = 2;
+    let sent = send(&p, &inputs(), &mut request).unwrap();
+    let Sent::Acknowledged(ack) = sent else { panic!("{sent:?}") };
+    let w = dialer.world();
+    assert!(w.links.iter().find(|l| l.addr == named.mpub).unwrap().retracted && w.links.iter().find(|l| l.addr == orig).unwrap().retracted, "the publication landed with its retraction, and its original's");
+    drop(w);
+    assert!(matches!(landed(&p, &inputs(), &request, Base::Member(ack.member.clone())).unwrap(), Verdict::Passed(_)), "the landed test passes on the landed retraction");
+}
+
+/// Checks a mark whose only retraction was itself retracted is retracted.
+///
+/// The tombstone outlives the record: the search over the retraction type
+/// finds no retraction of the mark, the record being off the active view,
+/// and the board's state of the mark says retracted. So the panel shows its
+/// removal spent and builds no entry for it; and a request built before the
+/// retraction, refused `attestation_invalid:signature`, names its entry
+/// among the skipped, drops it and lands re-signed once.
+#[test]
+fn a_mark_whose_retraction_was_itself_retracted_is_spent_and_its_entry_is_skipped() {
+    let e1 = format!("{E}.1");
+    let undone = |world: &mut World, mark: &str| {
+        let record = world.retract(&e1, mark);
+        world.retract(&e1, &record);
+    };
+    // The panel, over a board where it has happened already.
+    let (mut world, named) = World::base();
+    undone(&mut world, &named.mpub3);
+    assert!(retraction_search(&mut world, &named.mpub3).is_empty(), "the premise: the search finds no retraction of the mark");
+    let (dialer, board, signer) = open(world);
+    let tok = token();
+    let (_, panel, request) = built(&dialer, &board, &tok, &signer, &switched(None));
+    let removal = panel.formatting.removals.iter().find(|r| r.mark.to_string() == named.mpub3).expect("the mark's removal");
+    assert!(removal.spent, "retracted by the board's state, whatever became of its retraction");
+    assert_eq!(request.retract, vec![a(&named.mpub)], "no entry for a spent mark");
+    // The re-sign, where it happens between the build and the send.
+    let (world, named) = World::base();
+    let (dialer, board, signer) = open(world);
+    let p = publisher(&board, &tok, &signer);
+    let (_, _, mut request) = built(&dialer, &board, &tok, &signer, &switched(None));
+    assert_eq!(request.retract, vec![a(&named.mpub), a(&named.mpub3)], "the premise: both marks ride");
+    undone(&mut dialer.world(), &named.mpub3);
+    dialer.world().refuse_next = Some(signature_refused());
+    dialer.clear();
+    let sent = send(&p, &inputs(), &mut request).unwrap();
+    assert!(matches!(sent, Sent::Acknowledged(_)), "{sent:?}");
+    assert_eq!(request.retract, vec![a(&named.mpub)], "the retracted mark's entry skipped");
+    assert_eq!(dialer.frames("publish").len(), 2, "re-signed once");
+}
+
+/// Checks the race behind a lineage refusal is an exact retraction record's.
+///
+/// A lineage refusal `retracted` is explained by the retraction of the entry's original made
+/// after the request's reads, found by the search over the retraction type
+/// and kept only where its stored type is exactly that type and its stored
+/// `to` exactly the original. A look-alike made after the reads — typed by
+/// an ancestor of the type and aimed at the original — is answered by the
+/// same search and is no race: with it alone no race is named, and beside
+/// the true retraction the race is the retraction's own position.
+#[test]
+fn a_look_alike_is_no_race_behind_a_lineage_refusal() {
+    let (world, named) = World::base();
+    let (dialer, board, signer) = open(world);
+    let tok = token();
+    let p = publisher(&board, &tok, &signer);
+    let (_, _, mut request) = built(&dialer, &board, &tok, &signer, &switched(None));
+    let index = request.entries.iter().position(|en| en.old == Some(a(&named.l1_n))).expect("the note's entry");
+    let refusal = || json!({"resp": "rejected", "code": "old_refused", "detail": "retracted", "disposition": "permanent", "op": "publish", "site": {"index": index}});
+    // The look-alike alone, after the request's reads.
+    look_alike(&mut dialer.world(), &named.l1_n);
+    assert_eq!(retraction_search(&mut dialer.world(), &named.l1_n).len(), 1, "the premise: the search answers the look-alike");
+    dialer.world().refuse_next = Some(refusal());
+    let sent = send(&p, &inputs(), &mut request).unwrap();
+    assert_eq!(sent, Sent::Refused(Refusal::Lineage { index: index as u64, original: a(&named.l1_n), cause: LineageCause::Retracted, race: None }), "a look-alike is no retraction of the original");
+    // Beside the true retraction, made later still: the race is its own.
+    let retraction_at = {
+        let mut w = dialer.world();
+        w.retract(N, &named.l1_n);
+        w.position
+    };
+    dialer.world().refuse_next = Some(refusal());
+    let sent = send(&p, &inputs(), &mut request).unwrap();
+    assert!(matches!(&sent, Sent::Refused(Refusal::Lineage { cause: LineageCause::Retracted, race: Some(r), .. }) if r.at == retraction_at), "{sent:?}");
+}
+
+/// Checks the send asks a mark's state of the board each time it decides.
+///
+/// One send, one door: the first frame is refused
+/// `attestation_invalid:signature` and the re-sign reads both marks' states
+/// — one retracted meanwhile, dropped; the other active, kept — and the
+/// re-signed frame's answer is lost, so the landed test reads the kept
+/// mark's state again. The publication retracted it between the two reads:
+/// the second read answers retracted, and the send is acknowledged. A state
+/// answered from the value the door kept at the first read would say the
+/// mark still stands, and take the publication for another's.
+#[test]
+fn the_landed_test_reads_a_marks_state_again_after_the_re_sign_read_it() {
+    let (world, named) = World::base();
+    let (dialer, board, signer) = open(world);
+    let tok = token();
+    let p = publisher(&board, &tok, &signer);
+    let (_, _, mut request) = built(&dialer, &board, &tok, &signer, &switched(None));
+    dialer.world().retract(&format!("{E}.1"), &named.mpub3);
+    dialer.world().refuse_next = Some(signature_refused());
+    dialer.world().drop_acks = 2;
+    dialer.clear();
+    let sent = send(&p, &inputs(), &mut request).unwrap();
+    let Sent::Acknowledged(ack) = sent else { panic!("the publication landed and is read back as this request's: {sent:?}") };
+    assert_eq!((request.retract.clone(), ack.via), (vec![a(&named.mpub)], AckVia::Records));
+    let lists: Vec<Value> = dialer.frames("read_link").into_iter().filter(|f| f["links"].as_array().is_some_and(|links| links.iter().any(|l| l == named.mpub.as_str()))).map(|f| f["links"].clone()).collect();
+    assert_eq!(lists, [json!([named.mpub, named.mpub3]), json!([named.mpub])], "the mark's state read at the re-sign, and again at the landed test");
+}
+
+/// Counts the frames sent to learn whether `marks` are retracted.
+///
+/// The four-set searches over the retraction type, and the `read_link`
+/// lists naming a mark.
+fn retraction_reads(dialer: &Scripted, marks: &[String]) -> (usize, usize) {
+    let finds = dialer.frames("find_links_ftt").iter().filter(|f| f["q"]["ty"][0]["start"] == T_RETRACTION).count();
+    let names_a_mark = |f: &Value| f["links"].as_array().is_some_and(|links| links.iter().filter_map(Value::as_str).any(|a| marks.iter().any(|m| m == a)));
+    let lists = dialer.frames("read_link").iter().filter(|f| names_a_mark(f)).count();
+    (finds, lists)
+}
+
+/// Counts the requests the retraction test of many marks sends.
+///
+/// A publication taking 1, 16 and 256 marks off asks the board whether each
+/// is retracted already at three places — the panel's held removals, the re-sign's skips after
+/// `attestation_invalid:signature`, and the landed test after a lost answer
+/// — and sends no search over the retraction type at any: the panel reads
+/// it off the one `read_link` of each mark it already makes, and the send
+/// asks every mark's state in one list at each place, however many marks
+/// ride. Each figure is said (`D-MEASURE`).
+#[test]
+fn the_retraction_test_of_many_marks_is_counted() {
+    let tok = token();
+    let refused = || json!({"resp": "rejected", "code": "credential_refused", "detail": "attestation_invalid:signature", "disposition": "permanent", "op": "publish"});
+    for n in [1usize, 16, 256] {
+        let e1 = format!("{E}.1");
+        let marked = |held: bool| {
+            let (mut world, _) = World::base();
+            let marks: Vec<String> = (0..n)
+                .map(|_| {
+                    let mark = world.typed(&e1, vec![], vec![iextent(E, 5, 5)], T_STRONG);
+                    if held {
+                        world.typed(D, vec![], vec![unit(&mark)], T_HELD_REMOVAL);
+                    }
+                    mark
+                })
+                .collect();
+            (world, marks)
+        };
+        // The panel: every mark a held removal of the draft's.
+        let (world, marks) = marked(true);
+        let (dialer, board, signer) = open(world);
+        let p = publisher(&board, &tok, &signer);
+        let e = enumerate(&p, &inputs()).expect("enumerated");
+        dialer.clear();
+        let shown = panel(&p, &inputs(), &e).expect("the panel");
+        let removals = shown.formatting.removals.iter().filter(|r| marks.contains(&r.mark.to_string())).count();
+        assert_eq!(removals, n, "every mark a held removal");
+        let at_the_panel = retraction_reads(&dialer, &marks);
+        // The re-sign's skips: the request's `retract` the marks, refused
+        // once by its signature.
+        let (world, marks) = marked(false);
+        let (dialer, board, signer) = open(world);
+        let p = publisher(&board, &tok, &signer);
+        let (_, _, mut request) = built(&dialer, &board, &tok, &signer, &switched(None));
+        request.retract = marks.iter().map(|m| a(m)).collect();
+        dialer.world().refuse_next = Some(refused());
+        dialer.clear();
+        let sent = send(&p, &inputs(), &mut request).expect("sent");
+        assert!(matches!(sent, Sent::Refused(Refusal::OwnFault(OwnFault::Attest { .. }))), "no mark is retracted, so nothing is dropped: {sent:?}");
+        let at_the_resign = retraction_reads(&dialer, &marks);
+        // The landed test: the same request, its answer lost.
+        let (world, marks) = marked(false);
+        let (dialer, board, signer) = open(world);
+        let p = publisher(&board, &tok, &signer);
+        let (_, _, mut request) = built(&dialer, &board, &tok, &signer, &switched(None));
+        request.retract = marks.iter().map(|m| a(m)).collect();
+        dialer.world().drop_acks = 2;
+        dialer.clear();
+        let sent = send(&p, &inputs(), &mut request).expect("sent");
+        assert!(matches!(sent, Sent::Acknowledged(_)), "landed, and read back: {sent:?}");
+        let at_the_landed_test = retraction_reads(&dialer, &marks);
+        for (place, (finds, lists)) in [("the panel's held removals", at_the_panel), ("the re-sign's skips", at_the_resign), ("the landed test", at_the_landed_test)] {
+            eprintln!("D-MEASURE retraction test of {n} marks, {place}: searches over the retraction type {finds}, read_link lists naming a mark {lists}");
+        }
+        // No search at any of the three; the panel reads each mark's value
+        // once, its state in the same entry, and the send asks every
+        // mark's state in one list at each place it decides by it.
+        assert_eq!((at_the_panel, at_the_resign, at_the_landed_test), ((0, n), (0, 1), (0, 1)), "{n} marks");
+    }
+}
+
 /// THE MINT FORM: `account` with `mint` and `claim`, no `doc`; the edition
 /// minted with its member and its claim, the acknowledgment naming the
 /// edition; and the lost answer read back through `edition_claims(D)`.
@@ -7326,7 +7588,7 @@ fn the_panels_span_readings_judge_by_search_at_the_ispan_count_one_request_carri
 /// bounds).
 #[test]
 fn the_opens_walks_judge_by_search_at_the_ispan_count_one_request_carries() {
-    let value_of = |spans: &[StoredIspan]| LinkValue { from: spans.iter().map(|s| stored_span(s.chain.strip_suffix(".0.1").expect("a content chain"), s.first, s.width)).collect(), to: Vec::new(), ty: Vec::new(), at: None };
+    let value_of = |spans: &[StoredIspan]| LinkValue { from: spans.iter().map(|s| stored_span(s.chain.strip_suffix(".0.1").expect("a content chain"), s.first, s.width)).collect(), to: Vec::new(), ty: Vec::new(), at: None, retracted_at: None };
     let chain = format!("{O}.0.1");
     for n in [4_096u64, 1 << 16] {
         let search = u64::from((n + 2).next_power_of_two().trailing_zeros());

@@ -10,7 +10,9 @@
 //! stab of today's two halves within that home's keys alone. So a read costs
 //! the directory entries it steps, one lift per candidate home, and the hits
 //! of the homes it stabs; a home it leaves unstabbed — one its reader may not
-//! read — costs it one directory step and nothing of that home's links, and
+//! read — costs it a directory step for each of the query's blocks and
+//! nodes that home has a filing in, never one for each filing and never one
+//! for each span of the request, and nothing of that home's links; and
 //! the store's size enters only as the logarithm inside each ordered-set
 //! range (PUB-7.18, at every slot).
 //!
@@ -57,14 +59,22 @@
 //! for every home with a run starting in that block of its axis, a block
 //! being `2^BLOCK_BITS` coordinates on a content axis ([`BLOCK_BITS`]) and
 //! one coordinate on any other; for the half that contains the query start,
-//! `containing_homes` holds `(axis, level, node, home)` once for every home
-//! with a run filed at that node of the axis index. Each entry is written at a home's first filing in its key, a
+//! `containing_homes` holds `(axis, slot, node, home)` once for every home
+//! with a run the slot and node stand for (`containing_node`): the level
+//! and node the axis index files the run at, except on a content axis below
+//! level `BLOCK_BITS`, where a node is narrower than a block and the entry
+//! is held at the run's block instead, under one of two slots — a run of
+//! one position, and every level from 1 up to the block's together — so no
+//! entry of either half says where inside a block a home's filings lie.
+//! Each entry is written at a home's first filing in its key, a
 //! `contains` then an insert, as `levels` is kept. The enumeration for a
 //! query span `[s, r)` is one range per block its coordinates cross on each
 //! axis holding starts inside it — the axes that are prefixes of `s`, over
 //! the coordinates between `s` and `r`, and every axis between `s` and `r`
-//! in T1 order, whole — and one range per `(axis, level, node)` of the
-//! containing probe set, which is today's; every home holding residue is a
+//! in T1 order, whole — and one range per `(axis, slot, node)` the
+//! containing probe set comes to; and across the spans of one query a
+//! range is opened once, naming every span that needs it, a span the query
+//! repeats walked once. Every home holding residue is a
 //! candidate for every query. A directory range names a home with a run in
 //! the block or at the node, which may yet miss the span: the candidate set
 //! over-includes at block grain, and the per-home stab is exact.
@@ -90,19 +100,22 @@
 //! yields the least next home across them, and the ranges naming one home are
 //! drained together. Each range stands for one part of the stab ([`Parts`]) —
 //! a block range for the starting half, a node range for the containing half,
-//! the residue range for the residue test — and a span carries the parts of
-//! the ranges that named it. A caller stabs a home over the spans that named
-//! it, at those parts, and no other, so the probes a read runs are the
-//! directory entries it stepped, not the product of its homes, its spans and
-//! the parts of a stab; and a caller that stops early — a window past its `n`
-//! — steps no entry past the homes it passed.
+//! the residue range for the residue test — and for the spans that need it,
+//! and a span carries the parts of the ranges that named it. A touch keeps
+//! the ranges that named its home and lists their spans only when a reader
+//! asks, so a home a reader passes over costs the ranges and nothing that
+//! grows with the request's spans. A caller stabs a home over the spans
+//! that named it, at those parts, and no other, so the probes a read runs
+//! follow the directory entries it stepped, not the product of its homes,
+//! its spans and the parts of a stab; and a caller that stops early — a
+//! window past its `n` — steps no entry past the homes it passed.
 
 use std::borrow::Borrow;
 use std::cmp::{Ordering, Reverse};
-use std::collections::BinaryHeap;
+use std::collections::{BTreeMap, BinaryHeap};
 use std::iter::Peekable;
 use std::ops::Bound::{Excluded, Included, Unbounded};
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, OnceLock};
 
 use im::{OrdMap, OrdSet};
 use skep_address::{
@@ -375,6 +388,22 @@ impl<'a> Borrow<dyn StartKey + 'a> for Start {
 /// cost this index exists to close. Sixty-four positions is the grain at
 /// which a passage's links in one home collapse to one or two entries while
 /// a ten-position read over-includes at most the block's other homes.
+///
+/// **Both halves keep it.** The starting half files every start by its
+/// block. The containing half files a run at the node of the axis index it
+/// sits at, and below this level a node is narrower than a block — two to
+/// thirty-two positions — so there an entry is held at the run's block too
+/// (`containing_node`): no directory entry of a content axis is keyed finer
+/// than `2^BLOCK_BITS` positions, and a home a reader may not read is
+/// stepped for the blocks it has filings in and for nothing inside one.
+/// A reader of the homes it may read pays for that in probes, not in
+/// candidates: the starting half names every home that starts a run in the
+/// block a read starts in, and the containing half's entry there names,
+/// among them, every home with a short run anywhere in that block — not
+/// only those with a run at one of the start's own nodes — so each of
+/// those is probed by the containing half as well as the starting half.
+/// `tests/it/spanfilade.rs` reports both halves' figures over the boards
+/// above and their twins of three-position runs.
 pub(super) const BLOCK_BITS: u64 = 6;
 
 /// `[0]`, the least tumbler and so below every link address.
@@ -400,11 +429,52 @@ fn below_every_link() -> Arc<Tumbler> {
 /// probe at an address no claim names would then cost what its block holds,
 /// and tell a reader that claims lie nearby.
 fn block_of(axis: &[Nat], c: &Nat) -> Nat {
-    match axis {
-        [.., separator, subspace] if separator.bits() == 0 && *subspace == content_subspace() => {
-            c >> BLOCK_BITS
-        }
-        _ => c.clone(),
+    if is_content_axis(axis) {
+        c >> BLOCK_BITS
+    } else {
+        c.clone()
+    }
+}
+
+/// Returns whether `axis` is a content axis.
+///
+/// A content axis is one whose last two components are `0 · s_C`, the
+/// content subspace of a document or a member.
+fn is_content_axis(axis: &[Nat]) -> bool {
+    matches!(axis, [.., separator, subspace] if separator.bits() == 0 && *subspace == content_subspace())
+}
+
+/// Returns the slot and node the containing half holds a run at.
+///
+/// The run is one filed at `level` whose coordinates include `c` on `axis`;
+/// the answer is the level slot of its directory entry and its node there.
+///
+/// **The grain is never finer than a block.** A run is filed in the axis
+/// index at its own node, `c >> level`, and at a level below
+/// [`BLOCK_BITS`] that node is two to thirty-two positions wide: a
+/// directory keyed by it names a home for the small node its short run
+/// sits at, and a read that starts there steps the home once a level it
+/// holds a run at — which tells a reader who may not read that home where
+/// inside a block its links lie, and how they are shaped (PUB-7.18). So on
+/// a content axis a run filed below `BLOCK_BITS` is held at its block,
+/// `c >> BLOCK_BITS`, as the starting half holds every start, under one of
+/// two slots: `0` for a run of one
+/// position, which contains a point only beneath it, and `1` for every
+/// level from 1 to `BLOCK_BITS − 1` together. One entry a home a block a
+/// slot, whatever the home holds there; a run below `BLOCK_BITS` lies
+/// inside one block, so its block is every coordinate's it holds. At
+/// `BLOCK_BITS` and above a node is a block or wider and is the key as it
+/// stands, and so is every node of an axis that is no content axis, where
+/// a coordinate is a name and not a position ([`block_of`]).
+///
+/// The one statement of the key, which the filing and the walk both read:
+/// a run is found by the walk because both ask this of its level and of a
+/// coordinate it holds.
+fn containing_node(axis: &[Nat], level: u64, c: &Nat) -> (u64, Nat) {
+    if level < BLOCK_BITS && is_content_axis(axis) {
+        (level.min(1), c >> BLOCK_BITS)
+    } else {
+        (level, c >> level)
     }
 }
 
@@ -414,6 +484,113 @@ fn block_of(axis: &[Nat], c: &Nat) -> Nat {
 /// is T4-valid; the `expect` restates that where it leaves the index.
 fn lift_home(home: &Home) -> Address {
     validate((**home).clone()).expect("a filed home is document_of a T4-valid link key")
+}
+
+/// TEST SEAM: counts what this thread's directory walks and stabs cost.
+///
+/// The figures are the ranges a walk opens, the entries it steps, the
+/// ranges a stab probes and the filings it is handed. A count stands only
+/// while [`tally::counted`] runs its closure, on the
+/// thread that runs it, so a read outside one pays a thread-local's test
+/// and counts nothing. Each site counts through one of the four functions
+/// below, which without the seam are empty.
+#[cfg(feature = "test-hooks")]
+pub(super) mod tally {
+    use std::cell::RefCell;
+
+    use skep_address::Tumbler;
+
+    /// The counts of one counted read, and the home whose steps are told
+    /// apart.
+    #[derive(Default)]
+    struct Tally {
+        watched: Option<Tumbler>,
+        ranges: u64,
+        steps: u64,
+        watched_steps: u64,
+        probes: u64,
+        filings: u64,
+    }
+
+    thread_local! {
+        static TALLY: RefCell<Option<Tally>> = const { RefCell::new(None) };
+    }
+
+    fn count(add: impl FnOnce(&mut Tally)) {
+        TALLY.with(|tally| {
+            if let Some(tally) = tally.borrow_mut().as_mut() {
+                add(tally);
+            }
+        });
+    }
+
+    /// One directory range opened.
+    pub(in super::super) fn range() {
+        count(|tally| tally.ranges += 1);
+    }
+
+    /// One directory entry stepped, naming `home`.
+    pub(in super::super) fn step(home: &Tumbler) {
+        count(|tally| {
+            tally.steps += 1;
+            if tally.watched.as_ref() == Some(home) {
+                tally.watched_steps += 1;
+            }
+        });
+    }
+
+    /// One range of a home's filings probed by a stab.
+    pub(in super::super) fn probe() {
+        count(|tally| tally.probes += 1);
+    }
+
+    /// One filing a stab's range handed over.
+    pub(in super::super) fn filing() {
+        count(|tally| tally.filings += 1);
+    }
+
+    /// Runs `read` and answers it with what the walks and stabs it made on
+    /// this thread cost, each figure named; `watched` is the home whose
+    /// steps are counted apart.
+    pub(in super::super) fn counted<R>(watched: Option<&Tumbler>, read: impl FnOnce() -> R) -> (R, Vec<(&'static str, u64)>) {
+        TALLY.with(|tally| *tally.borrow_mut() = Some(Tally { watched: watched.cloned(), ..Tally::default() }));
+        let answer = read();
+        let tally = TALLY.with(|tally| tally.borrow_mut().take()).unwrap_or_default();
+        let figures = vec![
+            ("ranges opened", tally.ranges),
+            ("entries stepped", tally.steps),
+            ("entries stepped naming the watched home", tally.watched_steps),
+            ("stab ranges probed", tally.probes),
+            ("filings handed over", tally.filings),
+        ];
+        (answer, figures)
+    }
+}
+
+/// Counts one directory range opened; nothing without the test seam.
+fn count_range() {
+    #[cfg(feature = "test-hooks")]
+    tally::range();
+}
+
+/// Counts one directory entry stepped; nothing without the test seam.
+fn count_step(home: &Home) {
+    #[cfg(feature = "test-hooks")]
+    tally::step(home);
+    #[cfg(not(feature = "test-hooks"))]
+    let _ = home;
+}
+
+/// Counts one range a stab probes; nothing without the test seam.
+fn count_probe() {
+    #[cfg(feature = "test-hooks")]
+    tally::probe();
+}
+
+/// Counts one filing a stab is handed; nothing without the test seam.
+fn count_filing() {
+    #[cfg(feature = "test-hooks")]
+    tally::filing();
 }
 
 /// How many slot positions the index holds inline: the three every stored
@@ -663,8 +840,10 @@ pub(super) struct SlotIndex {
     /// The directory's starting half: `(axis, block, home)` once per home
     /// with a run starting in the block.
     starting_homes: OrdSet<(Axis, Nat, Home)>,
-    /// The directory's containing half: `(axis, level, node, home)` once per
-    /// home with a run filed at the node.
+    /// The directory's containing half: `(axis, slot, node, home)` once per
+    /// home with a run the slot and node stand for ([`containing_node`]) —
+    /// a run's own level and node, and on a content axis below
+    /// [`BLOCK_BITS`] one of two slots at the run's block.
     containing_homes: OrdSet<(Axis, u64, Nat, Home)>,
 }
 
@@ -769,7 +948,8 @@ impl SlotIndex {
         if !self.starting_homes.contains(&in_block) {
             self.starting_homes.insert(in_block);
         }
-        let at_node = (Arc::clone(&axis), level, &first >> level, Arc::clone(home));
+        let (slot, node) = containing_node(&axis, level, &first);
+        let at_node = (Arc::clone(&axis), slot, node, Arc::clone(home));
         if !self.containing_homes.contains(&at_node) {
             self.containing_homes.insert(at_node);
         }
@@ -833,10 +1013,12 @@ impl SlotIndex {
         }
         if parts.has(Parts::RESIDUE) {
             let from = (Arc::clone(home), below_every_link(), 0);
+            count_probe();
             for ((at, link, _), span) in self.residue.range((Included(from), Unbounded)) {
                 if at != home {
                     break; // the home's residue is one key range
                 }
+                count_filing();
                 if overlaps(q, span) {
                     hit(link);
                 }
@@ -856,7 +1038,9 @@ impl SlotIndex {
         let from = StartBound { home, at: q.start(), link: least };
         let to = StartBound { home, at: &reach, link: least };
         let between: (std::ops::Bound<&dyn StartKey>, std::ops::Bound<&dyn StartKey>) = (Included(&from), Excluded(&to));
+        count_probe();
         for start in self.starts.range::<_, dyn StartKey>(between) {
+            count_filing();
             hit(&start.link);
         }
     }
@@ -899,25 +1083,59 @@ impl SlotIndex {
         self.levels.range(levels).map(|&(_, level)| level)
     }
 
-    /// Opens the directory ranges that name the homes with a filing that
-    /// could meet `q`, as streams tagged `(pair, Some(span))`, onto `out`.
+    /// Opens the directory ranges a query's spans need, as streams.
     ///
-    /// For the starting half, one stream per block of each axis that holds
-    /// a start inside `[s, r)` — the axes that are proper prefixes of `s`,
-    /// over the coordinates that keep `a·c` inside the span, and the axes
-    /// between `s` and `r` in T1 order, whole — found by seeking the blocks
-    /// the axis actually holds, each standing for [`Parts::STARTING`]. For
-    /// the containing half, one stream per `(axis, level, node)` of the
-    /// probe set [`SlotIndex::containing`] walks, each standing for
-    /// [`Parts::CONTAINING`]. Residue is the slot's, not the span's:
-    /// [`SlotIndex::residue_stream`] opens it once per query.
-    pub(super) fn streams<'a>(
-        &'a self,
-        q: &Span,
-        pair: usize,
-        span: usize,
-        out: &mut Vec<Stream<'a>>,
-    ) {
+    /// The ranges name the homes with a filing that could meet a span of
+    /// `spans`, the spans of one query; each stream pushed onto `out` is
+    /// tagged `pair` and the spans it names.
+    ///
+    /// **One range a distinct block or node**, whatever the spans repeat.
+    /// Each span says which ranges it needs ([`SlotIndex::ranges_of`]); a range
+    /// two spans need is opened once and names both, so the walk steps a
+    /// home once for each block and node its filings hold among the
+    /// query's, never once for each span that reaches it. For the starting
+    /// half, one stream per block of each axis that holds a start inside a
+    /// span, standing for [`Parts::STARTING`]; for the containing half, one
+    /// stream per `(axis, slot, node)` the probe set
+    /// [`SlotIndex::containing`] walks comes to ([`containing_node`]),
+    /// standing for [`Parts::CONTAINING`]. Residue is the slot's, not the
+    /// span's: [`SlotIndex::residue_stream`] opens it once per query.
+    pub(super) fn streams<'a>(&'a self, spans: &[&Span], pair: usize, out: &mut Vec<Stream<'a>>) {
+        let mut ranges = Ranges::default();
+        for (span, q) in spans.iter().enumerate() {
+            self.ranges_of(q, span, &mut ranges);
+        }
+        for ((axis, block), named) in ranges.starting {
+            let from = (Arc::clone(&axis), block.clone(), below_every_link());
+            let to = (axis, block + 1u32, below_every_link());
+            let homes = self
+                .starting_homes
+                .range((Included(from), Excluded(to)))
+                .map(|(_, _, home)| Arc::clone(home));
+            count_range();
+            out.push(Stream::new(pair, Some(named), Parts::STARTING, homes));
+        }
+        for ((axis, slot, node), named) in ranges.containing {
+            let from = (Arc::clone(&axis), slot, node.clone(), below_every_link());
+            let to = (axis, slot, node + 1u32, below_every_link());
+            let homes = self
+                .containing_homes
+                .range((Included(from), Excluded(to)))
+                .map(|(_, _, _, home)| Arc::clone(home));
+            count_range();
+            out.push(Stream::new(pair, Some(named), Parts::CONTAINING, homes));
+        }
+    }
+
+    /// Names onto `ranges` the directory ranges the span `q` needs.
+    ///
+    /// `span` is the span's index among its query's. For the starting half, the blocks holding a start inside `[s, r)` —
+    /// on the axes that are proper prefixes of `s`, over the coordinates
+    /// that keep `a·c` inside the span, and on the axes between `s` and `r`
+    /// in T1 order, whole — found by seeking the blocks each axis actually
+    /// holds. For the containing half, the `(axis, slot, node)` of every
+    /// level the probe set [`SlotIndex::containing`] walks.
+    fn ranges_of(&self, q: &Span, span: usize, ranges: &mut Ranges) {
         let s: Vec<Nat> = q.start().iter().cloned().collect();
         let r: Vec<Nat> = q.reach().iter().cloned().collect();
         // The starting half: the axes that are proper prefixes of `s`, each
@@ -935,7 +1153,7 @@ impl SlotIndex {
                 &s[depth] + 1u32
             };
             if let Some(past) = coordinates_below(&s[..depth], &r) {
-                self.block_streams(axis, lowest, past, pair, span, out);
+                self.held_blocks(axis, lowest, past, span, ranges);
             }
         }
         // …and every axis between `s` and `r`: on each, every coordinate is
@@ -944,7 +1162,7 @@ impl SlotIndex {
             (Included(&s[..]), Excluded(&r[..]));
         for (axis, ()) in self.axes.range::<_, [Nat]>(between) {
             if let Some(past) = coordinates_below(axis, &r) {
-                self.block_streams(axis, Nat::from(0u32), past, pair, span, out);
+                self.held_blocks(axis, Nat::from(0u32), past, span, ranges);
             }
         }
         // The containing half: the nodes the probe set visits.
@@ -957,29 +1175,17 @@ impl SlotIndex {
                 if level == 0 && own_axis {
                     continue; // a run starting at `s` is the starting half's
                 }
-                let node = c >> level;
-                let from = (Arc::clone(axis), level, node.clone(), below_every_link());
-                let to = (Arc::clone(axis), level, node + 1u32, below_every_link());
-                let homes = self
-                    .containing_homes
-                    .range((Included(from), Excluded(to)))
-                    .map(|(_, _, _, home)| Arc::clone(home));
-                out.push(Stream::new(pair, Some(span), Parts::CONTAINING, homes));
+                let (slot, node) = containing_node(axis, level, c);
+                Ranges::name(ranges.containing.entry((Arc::clone(axis), slot, node)).or_default(), span);
             }
         }
     }
 
-    /// Opens one stream per block of `axis` holding a start, from the block
-    /// of `lowest` to the block of the coordinate before `past`, onto `out`.
-    fn block_streams<'a>(
-        &'a self,
-        axis: &Axis,
-        lowest: Nat,
-        past: Past,
-        pair: usize,
-        span: usize,
-        out: &mut Vec<Stream<'a>>,
-    ) {
+    /// Names onto `ranges` each block of `axis` that holds a start.
+    ///
+    /// The blocks run from the block of `lowest` to the block of the
+    /// coordinate before `past`, and each is named for the span `span`.
+    fn held_blocks(&self, axis: &Axis, lowest: Nat, past: Past, span: usize, ranges: &mut Ranges) {
         let last_block = match &past {
             Past::Every => None,
             Past::At(past) if *past <= lowest => return,
@@ -988,7 +1194,7 @@ impl SlotIndex {
         let mut block = block_of(axis, &lowest);
         loop {
             // Seek the first held block at or past `block`: a block no home
-            // starts in opens no stream and costs one seek.
+            // starts in names no range and costs one seek.
             let from = (Arc::clone(axis), block.clone(), below_every_link());
             let Some((at, held, _)) = self
                 .starting_homes
@@ -1000,13 +1206,7 @@ impl SlotIndex {
             if at != axis || last_block.as_ref().is_some_and(|last| held > last) {
                 return;
             }
-            let from = (Arc::clone(axis), held.clone(), below_every_link());
-            let to = (Arc::clone(axis), held + 1u32, below_every_link());
-            let homes = self
-                .starting_homes
-                .range((Included(from), Excluded(to)))
-                .map(|(_, _, home)| Arc::clone(home));
-            out.push(Stream::new(pair, Some(span), Parts::STARTING, homes));
+            Ranges::name(ranges.starting.entry((Arc::clone(axis), held.clone())).or_default(), span);
             block = held + 1u32;
         }
     }
@@ -1020,7 +1220,32 @@ impl SlotIndex {
             return None;
         }
         let homes = self.residue.keys().map(|(home, _, _)| Arc::clone(home));
+        count_range();
         Some(Stream::new(pair, None, Parts::RESIDUE, homes))
+    }
+}
+
+/// The directory ranges the spans of one query need, each with its spans.
+///
+/// A range is a block of an axis for the starting half, and a slot and node
+/// of an axis for the containing half ([`containing_node`]); beside each,
+/// the indices of the spans that need it, ascending. Gathered ahead of any range being opened, so two spans that need one
+/// range open it once ([`SlotIndex::streams`]).
+#[derive(Default)]
+struct Ranges {
+    starting: BTreeMap<(Axis, Nat), Vec<usize>>,
+    containing: BTreeMap<(Axis, u64, Nat), Vec<usize>>,
+}
+
+impl Ranges {
+    /// Adds `span` to the spans `named` holds, once.
+    ///
+    /// The spans of a query are walked in order, so a span already there is
+    /// the last.
+    fn name(named: &mut Vec<usize>, span: usize) {
+        if named.last() != Some(&span) {
+            named.push(span);
+        }
     }
 }
 
@@ -1037,7 +1262,9 @@ fn collect<'a>(
 ) {
     let from = (Arc::clone(home), Arc::clone(axis), level, from, below_every_link());
     let to = (Arc::clone(home), Arc::clone(axis), level, to, below_every_link());
+    count_probe();
     for (_, _, _, _, link) in filings.range((Included(from), Excluded(to))) {
+        count_filing();
         hit(link);
     }
 }
@@ -1113,31 +1340,94 @@ impl Parts {
     }
 }
 
-/// One directory range, or one typed slice's homes: the homes it names,
-/// ascending, which query it was opened for — `span` the index of the span
-/// within the query's endset, or `None` where it names a home for the whole
+/// One directory range, or one typed slice's homes, with what it names.
+///
+/// It holds the homes it names, ascending, which query it was opened for —
+/// `spans` the indices, within the query's spans, of the spans that need
+/// the range, ascending, or `None` where it names a home for the whole
 /// query — and the parts of a stab it stands for.
 pub(super) struct Stream<'a> {
-    pair: usize,
-    span: Option<usize>,
-    parts: Parts,
+    tag: Tag,
     homes: Box<dyn Iterator<Item = Home> + 'a>,
+}
+
+/// What a stream names a home for: a query, spans of it, parts of a stab.
+///
+/// Kept by the walk for as long as a touch it yielded lives, so a touch
+/// names its spans by the streams that named its home.
+#[derive(Debug)]
+struct Tag {
+    pair: usize,
+    spans: Option<Vec<usize>>,
+    parts: Parts,
 }
 
 impl<'a> Stream<'a> {
     /// Wraps `homes`, which yields its homes ascending, under its tag.
     pub(super) fn new(
         pair: usize,
-        span: Option<usize>,
+        spans: Option<Vec<usize>>,
         parts: Parts,
         homes: impl Iterator<Item = Home> + 'a,
     ) -> Stream<'a> {
         Stream {
-            pair,
-            span,
-            parts,
+            tag: Tag { pair, spans, parts },
             homes: Box::new(homes),
         }
+    }
+}
+
+/// What every touch of one walk shares.
+///
+/// Per pair, the query's spans by index; and each stream's tag by the
+/// stream's index.
+#[derive(Debug)]
+struct Named<'q> {
+    spans: Vec<Vec<&'q Span>>,
+    tags: Vec<Tag>,
+}
+
+impl<'q> Named<'q> {
+    /// Returns the spans the streams `naming` name, each once.
+    ///
+    /// Each span carries the parts of the streams that named it, joined;
+    /// the spans are grouped by pair, each pair's in its query's order. A
+    /// pair named for its whole query carries every span of it, at the
+    /// whole query's parts and the span's own ranges'.
+    fn spans_of(&self, naming: &[usize]) -> Vec<(usize, Parts, &'q Span)> {
+        // Each naming as `(pair, span, parts)`, the whole-query namings —
+        // `None` — ahead of the per-span ones of their pair.
+        let mut each: Vec<(usize, Option<usize>, Parts)> = Vec::new();
+        for tag in naming.iter().map(|&i| &self.tags[i]) {
+            match &tag.spans {
+                None => each.push((tag.pair, None, tag.parts)),
+                Some(spans) => each.extend(spans.iter().map(|&span| (tag.pair, Some(span), tag.parts))),
+            }
+        }
+        each.sort_unstable_by_key(|&(pair, span, _)| (pair, span));
+        let mut named = Vec::new();
+        let mut at = each.iter().peekable();
+        while let Some(&&(pair, _, _)) = at.peek() {
+            let whole = join_parts(&mut at, pair, None, Parts::NONE);
+            if whole == Parts::NONE {
+                // Named by its spans alone: each span a range named, once,
+                // at the parts its ranges stand for.
+                while let Some(&&(next, Some(span), _)) = at.peek() {
+                    if next != pair {
+                        break;
+                    }
+                    let parts = join_parts(&mut at, pair, Some(span), Parts::NONE);
+                    named.push((pair, parts, self.spans[pair][span]));
+                }
+            } else {
+                // Named for the whole query: every span of it, at the whole
+                // query's parts and its own ranges'.
+                for (span, &q) in self.spans[pair].iter().enumerate() {
+                    named.push((pair, join_parts(&mut at, pair, Some(span), whole), q));
+                }
+            }
+        }
+        named
     }
 }
 
@@ -1152,16 +1442,27 @@ impl<'a> Stream<'a> {
 /// home for it, the parts `LinkState::stab_in_slots` probes the span at. The
 /// touch holds the home as the index holds it, so that stab looks the home
 /// up nowhere.
+///
+/// **A touch costs its home's ranges until its spans are asked.** It holds
+/// the streams that named the home, one for each directory range and no
+/// more, and lists the spans they stand for only when a reader asks
+/// ([`Touch::spans`], `Touch::named_at`): a home passed over — one its
+/// reader may not read — costs the walk's steps and nothing that grows with
+/// the spans of the request (PUB-7.18).
 #[derive(Debug)]
 pub struct Touch<'q> {
     /// The candidate home.
     home: Address,
     /// The candidate home as the index holds it.
     held: Home,
+    /// The walk's spans and its streams' tags.
+    walk: Arc<Named<'q>>,
+    /// The streams that named the home, by index.
+    naming: Vec<usize>,
     /// Per span named: its query's index in the walk, the parts of the stab
     /// whose ranges named the home for it, and the span — grouped by query,
-    /// each query's spans in its order.
-    named: Vec<(usize, Parts, &'q Span)>,
+    /// each query's spans in its order. Made at its first asking.
+    named: OnceLock<Vec<(usize, Parts, &'q Span)>>,
 }
 
 impl<'q> Touch<'q> {
@@ -1177,6 +1478,10 @@ impl<'q> Touch<'q> {
 
     /// Returns the spans of query `query` — its index in the list the walk
     /// was opened over — whose ranges named this home, in the query's order.
+    ///
+    /// Each distinct span once: a query that repeats a span is walked over
+    /// the span's first occurrence, the repeats adding nothing to any
+    /// answer, so no repeat is named.
     pub fn spans(&self, query: usize) -> impl Iterator<Item = &'q Span> + '_ {
         self.named_at(query).map(|(span, _)| span)
     }
@@ -1186,6 +1491,7 @@ impl<'q> Touch<'q> {
     /// order.
     pub(super) fn named_at(&self, query: usize) -> impl Iterator<Item = (&'q Span, Parts)> + '_ {
         self.named
+            .get_or_init(|| self.walk.spans_of(&self.naming))
             .iter()
             .filter(move |(pair, _, _)| *pair == query)
             .map(|&(_, parts, span)| (span, parts))
@@ -1202,40 +1508,44 @@ impl<'q> Touch<'q> {
 /// A heap of the streams every pair opened — the directory ranges, and the
 /// typed slices' homes for a type query — ordered by each stream's next home,
 /// so the least home across them comes first; every stream that names it is
-/// drained together and advanced, and the spans those streams were opened for
-/// are the touch's, each with the parts of the streams that named it. Lazy: a
-/// stream is stepped only as far as the homes yielded, so a caller that stops
-/// steps no entry past them.
+/// drained together and advanced, and the touch keeps which streams those
+/// were, from which its spans are read when a reader asks them
+/// ([`Touch`]). Lazy: a stream is stepped only as far as the homes yielded,
+/// so a caller that stops steps no entry past them.
 pub(super) struct Touching<'q> {
-    /// Per pair, the query's spans by index, for the touches to name.
-    spans: Vec<Vec<&'q Span>>,
-    streams: Vec<Stream<'q>>,
+    /// What the touches share: per pair the query's spans by index, and the
+    /// streams' tags.
+    walk: Arc<Named<'q>>,
+    /// Each stream's homes, by the stream's index.
+    homes: Vec<Box<dyn Iterator<Item = Home> + 'q>>,
     heap: BinaryHeap<Reverse<(Home, usize)>>,
-    /// The streams that named the home last yielded, kept from yield to
-    /// yield so a touch allocates its named spans and nothing more.
-    naming: Vec<usize>,
 }
 
 impl<'q> Touching<'q> {
-    /// Opens the walk over `streams`, each tagged with a pair of `spans`.
-    pub(super) fn open(spans: Vec<Vec<&'q Span>>, mut streams: Vec<Stream<'q>>) -> Touching<'q> {
+    /// Opens the walk over `streams`, each tagged with a pair of `spans` and
+    /// the indices of the spans it names there.
+    pub(super) fn open(spans: Vec<Vec<&'q Span>>, streams: Vec<Stream<'q>>) -> Touching<'q> {
         let mut heap = BinaryHeap::with_capacity(streams.len());
-        for (i, stream) in streams.iter_mut().enumerate() {
+        let (mut tags, mut homes) = (Vec::with_capacity(streams.len()), Vec::with_capacity(streams.len()));
+        for (i, mut stream) in streams.into_iter().enumerate() {
             if let Some(home) = stream.homes.next() {
+                count_step(&home);
                 heap.push(Reverse((home, i)));
             }
+            tags.push(stream.tag);
+            homes.push(stream.homes);
         }
         Touching {
-            spans,
-            streams,
+            walk: Arc::new(Named { spans, tags }),
+            homes,
             heap,
-            naming: Vec::new(),
         }
     }
 
     /// Pushes stream `i`'s next home, if it has one.
     fn advance(&mut self, i: usize) {
-        if let Some(home) = self.streams[i].homes.next() {
+        if let Some(home) = self.homes[i].next() {
+            count_step(&home);
             self.heap.push(Reverse((home, i)));
         }
     }
@@ -1246,9 +1556,7 @@ impl<'q> Iterator for Touching<'q> {
 
     fn next(&mut self) -> Option<Touch<'q>> {
         let Reverse((home, first)) = self.heap.pop()?;
-        let mut naming = std::mem::take(&mut self.naming);
-        naming.clear();
-        naming.push(first);
+        let mut naming = vec![first];
         self.advance(first);
         while let Some(Reverse((next, _))) = self.heap.peek() {
             if *next != home {
@@ -1258,56 +1566,26 @@ impl<'q> Iterator for Touching<'q> {
             naming.push(i);
             self.advance(i);
         }
-        // Grouped by pair, and within a pair by span, the whole-query streams
-        // — `None` — ahead of the per-span ones.
-        let streams = &self.streams;
-        naming.sort_unstable_by_key(|&i| (streams[i].pair, streams[i].span));
-        let mut named = Vec::new();
-        let mut at = naming.iter().map(|&i| &streams[i]).peekable();
-        while let Some(&&Stream { pair, .. }) = at.peek() {
-            let whole = join_parts(&mut at, pair, None, Parts::NONE);
-            if whole == Parts::NONE {
-                // Named by its spans alone: each span a range named, once,
-                // at the parts its ranges stand for.
-                while let Some(&&Stream {
-                    pair: next,
-                    span: Some(span),
-                    ..
-                }) = at.peek()
-                {
-                    if next != pair {
-                        break;
-                    }
-                    let parts = join_parts(&mut at, pair, Some(span), Parts::NONE);
-                    named.push((pair, parts, self.spans[pair][span]));
-                }
-            } else {
-                // Named for the whole query: every span of it, at the whole
-                // query's parts and its own ranges'.
-                for (span, &q) in self.spans[pair].iter().enumerate() {
-                    named.push((pair, join_parts(&mut at, pair, Some(span), whole), q));
-                }
-            }
-        }
-        self.naming = naming;
         Some(Touch {
             home: lift_home(&home),
             held: home,
-            named,
+            walk: Arc::clone(&self.walk),
+            naming,
+            named: OnceLock::new(),
         })
     }
 }
 
-/// Returns `parts` joined with the parts of the streams heading `at` that
-/// were opened for span `span` of pair `pair`, consuming those streams.
-fn join_parts<'s, 'q: 's>(
-    at: &mut Peekable<impl Iterator<Item = &'s Stream<'q>>>,
+/// Returns `parts` joined with the parts of the namings heading `at` that
+/// stand for span `span` of pair `pair`, consuming those namings.
+fn join_parts<'s>(
+    at: &mut Peekable<impl Iterator<Item = &'s (usize, Option<usize>, Parts)>>,
     pair: usize,
     span: Option<usize>,
     mut parts: Parts,
 ) -> Parts {
-    while let Some(stream) = at.next_if(|s| s.pair == pair && s.span == span) {
-        parts = parts.with(stream.parts);
+    while let Some(&(_, _, named)) = at.next_if(|&&(p, s, _)| p == pair && s == span) {
+        parts = parts.with(named);
     }
     parts
 }

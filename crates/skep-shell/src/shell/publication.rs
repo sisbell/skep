@@ -1026,7 +1026,15 @@ impl Shell {
     /// mint form's target, the shot, its places, its deposits — and the
     /// frame is priced as it is given by one `publish_cost` read
     /// ([`Shell::frame_price`]). Nothing is composed, no draft need stand,
-    /// and the board judges the frame's form.
+    /// and the board judges the frame's form. A new document's frame — the
+    /// mint form naming no `draft`, held before the draft its publication
+    /// is made through exists — answers the `bytes`, and every figure but
+    /// `body`, that the publication is priced at once that draft is minted
+    /// and named: the board prices the draft where the account's chain
+    /// hands out its next document and the edition after it. `body` alone
+    /// is the form's own: a frame's is the frame's bytes as written, the
+    /// price read's request body, where a draft's is the signed body
+    /// composed of it (`Shape::of_frame`).
     ///
     /// In both, `price` is the object a panel's `price` is, and the five
     /// budgets are the board's own, as its `publish_cost` answered them —
@@ -1089,10 +1097,11 @@ impl Shell {
     /// Prices a publication given as its own frame: `args`' members but
     /// `session`, sent as they stand under `publish_cost` in ONE read.
     ///
-    /// The frame's shape is read off it (`Shape::of_frame`): where a list or
-    /// its bytes pass a cap a frame must be inside to parse, the board is
-    /// not asked and the price names those terms alone, as a composed
-    /// request's does. Else the board prices the frame — its `id` and
+    /// The frame's shape is read off it (`Shape::of_frame`), its `body` the
+    /// frame's own bytes as written and never a publish body's: where a
+    /// list or its bytes pass a cap a frame must be inside to parse, the
+    /// board is not asked and the price names those terms alone, as a
+    /// composed request's does. Else the board prices the frame — its `id` and
     /// `attest`, were any passed, left out, a read carrying neither — and
     /// its figures are judged against the budgets it answers beside them
     /// (`Price::of`), no figure summed here.

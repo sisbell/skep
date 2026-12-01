@@ -640,15 +640,15 @@ fn lost(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, request: &Request) 
 
 /// Re-reads presence for every `retract`, `read_with` and `supersede`
 /// entry: the indices the board's plan would skip.
+///
+/// A `retract` entry is skipped where its mark is retracted already, by the
+/// board's own state of the mark read now in one list
+/// ([`Door::retracted`]) — the tombstone the plan itself reads, so the
+/// entries dropped here are the ones the plan composes no row for.
 fn skipped(door: &Door<'_>, p: &Publisher<'_>, request: &Request) -> Result<(Vec<usize>, Vec<usize>, Vec<usize>), Fault> {
     door.step("resign");
-    let mut retract = Vec::new();
-    for (i, mark) in request.retract.iter().enumerate() {
-        let mark = mark.to_string();
-        if !door.addrs(&mark, &frames::find_links_ftt(T_RETRACTION, &mark))?.is_empty() {
-            retract.push(i);
-        }
-    }
+    let marks: Vec<String> = request.retract.iter().map(ToString::to_string).collect();
+    let retract: Vec<usize> = door.retracted(&marks)?.into_iter().enumerate().filter(|(_, retracted)| *retracted).map(|(i, _)| i).collect();
     let mut read_with = Vec::new();
     if let Some(trunk) = &request.doc {
         let trunk = trunk.to_string();
@@ -674,6 +674,15 @@ fn skipped(door: &Door<'_>, p: &Publisher<'_>, request: &Request) -> Result<(Vec
 /// under that change's home since then ([`race_key`]), at the change's own
 /// position where the feed tells none.
 ///
+/// The retraction is wanted as a record — its address, for its home and
+/// its position — which the original's state does not name, so it is found
+/// by the four-set search and each hit is read: one is the retraction of
+/// `original` only where its stored type is exactly the retraction type's
+/// unit span and its stored `to` exactly the original's. The search
+/// matches by overlap, so it answers as well a link typed by an ancestor of
+/// that type, or aimed at the original's home; such a hit is no retraction
+/// and no race.
+///
 /// # Errors
 ///
 /// The reads' faults.
@@ -685,7 +694,11 @@ fn lineage_race(door: &Door<'_>, p: &Publisher<'_>, original: &Address, cause: L
         LineageCause::Retracted => door.addrs(&old, &frames::find_links_ftt(T_RETRACTION, &old))?,
     };
     for change in changes {
-        let Some(at) = door.link(&change)?.and_then(|v| v.at) else { continue };
+        let Some(value) = door.link(&change)? else { continue };
+        if cause == LineageCause::Retracted && !(value.typed_exactly(T_RETRACTION) && value.to_exactly(&old)) {
+            continue; // the search's overlap, no retraction of the original
+        }
+        let Some(at) = value.at else { continue };
         if at <= since {
             continue;
         }

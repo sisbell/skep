@@ -68,8 +68,8 @@ use std::ops::Range;
 use serde_json::{json, Value};
 use skep_address::{Address, Nat, Span, Tumbler};
 use skep_client::address::{document_of, well_known_of, WELL_KNOWN_SLOTS};
-use skep_client::board::{frames, publish_cost, sole_entry, whole_image_read, Answer, Board, PublishCost, Rejection, Token, T_SUPERSEDES};
-use skep_client::dial::MAX_ANSWER_BYTES;
+use skep_client::board::{frames, list_entries, publish_cost, sole_entry, whole_image_read, Answer, Board, PublishCost, Rejection, Token, T_SUPERSEDES};
+use skep_client::dial::{DialError, MAX_ANSWER_BYTES};
 use skep_client::halt::Halt;
 use skep_client::sign::{sig_hex, Signer};
 use skep_identity::{
@@ -1097,16 +1097,60 @@ impl Composer<'_> {
         publish_cost(&v).ok_or_else(|| fault("the board's answer to the shot's price is no price", v.to_string()).into())
     }
 
-    /// Returns whether a retraction of `target` stands on the board — the
-    /// skip the board's plan decides for a `retract` entry: a tuple of the
-    /// retraction class whose `to` names the target, read by `find_links_ftt`.
+    /// Returns whether each link of `targets` is retracted already, in order.
+    ///
+    /// It is the skip the board's plan decides for a `retract` entry, by
+    /// the fact the plan decides it by: the link's own state, its
+    /// tombstone, which `read_link` serves as `retracted_at`. One
+    /// `read_link` list of the targets, a list a wire list's worth: a
+    /// target is retracted where its link reads and its `retracted_at`
+    /// names a position. Never a search for links of the retraction class
+    /// aimed at the target: the board matches a four-set by overlap, so
+    /// that search answers a link typed by an ancestor of the class too —
+    /// one such link aimed at the node answers it for every link of the
+    /// board — and answers nothing for a target whose retraction was itself
+    /// retracted, while the plan, reading the tombstone, composes the row
+    /// in the first case and none in the second. A target that reads as no
+    /// link is not retracted: the plan refuses its entry, and the row
+    /// spelled for it is signed over nothing that lands. No target, no
+    /// read.
+    ///
+    /// The board refuses a list whose values carry too many spans whole
+    /// (`too_many_items`), and the client reads no answer past its own cap;
+    /// a list refused either way is read again as its two halves, in order,
+    /// down to a list of one, whose refusal is the read's.
     ///
     /// # Errors
     ///
-    /// Returns whatever the read refuses ([`Composer::read`]).
-    fn retraction_stands(&self, target: &str) -> Result<bool, Unattested> {
-        let v = self.read(&frames::find_links_ftt(T_RETRACTION, target))?;
-        Ok(v["addrs"].as_array().is_some_and(|hits| !hits.is_empty()))
+    /// Returns whatever a read refuses ([`Composer::read`]), and a halt
+    /// where the answer is no list of as many entries as targets asked.
+    fn retraction_stands(&self, targets: &[&str]) -> Result<Vec<bool>, Unattested> {
+        let mut stands = Vec::with_capacity(targets.len());
+        // The lists still to read, the next one last.
+        let mut lists: Vec<&[&str]> = targets.chunks(MAX_WIRE_LIST).rev().collect();
+        while let Some(list) = lists.pop() {
+            let halves = || {
+                let (first, second) = list.split_at(list.len() / 2);
+                [second, first]
+            };
+            let answer = match self.board.op(Some(self.token), &frames::read_link(list)) {
+                Err(Halt::Dial(DialError::TooLarge { .. })) if list.len() > 1 => {
+                    lists.extend(halves());
+                    continue;
+                }
+                answer => answer?,
+            };
+            if let Answer::Document(v) = &answer {
+                if list.len() > 1 && Rejection::of(v).is_some_and(|r| r.key() == "too_many_items") {
+                    lists.extend(halves());
+                    continue;
+                }
+            }
+            let v = Self::document(answer)?;
+            let entries = list_entries(&v).filter(|entries| entries.len() == list.len()).ok_or_else(|| fault("the board's answer to a link list is no list of its links", v.to_string()))?;
+            stands.extend(entries.iter().map(|entry| !entry["link"].is_null() && !entry["retracted_at"].is_null()));
+        }
+        Ok(stands)
     }
 
     /// Returns whether a read-with from `edition` to `set` stands in a
@@ -1211,9 +1255,13 @@ impl Composer<'_> {
             };
             push(home, DepositKind::Copy, deposit_end(&entry["ty"], "links[].ty")?, deposit_end(&entry["from"], "links[].from")?, deposit_end(&entry["to"], "links[].to")?);
         }
-        for target in list("retract")? {
-            let target = target.as_str().ok_or_else(|| fault("the frame's `retract` names an entry that is no address", target.to_string()))?;
-            if self.retraction_stands(target)? {
+        // The targets' states in one read, ahead of their rows.
+        let targets: Vec<&str> = list("retract")?
+            .iter()
+            .map(|target| target.as_str().ok_or_else(|| fault("the frame's `retract` names an entry that is no address", target.to_string())))
+            .collect::<Result<_, _>>()?;
+        for (target, retracted) in targets.iter().copied().zip(self.retraction_stands(&targets)?) {
+            if retracted {
                 continue;
             }
             let home = home_of_link(target).ok_or_else(|| fault(format!("the frame's `retract` entry is no link address: `{target}`"), "a link address lies in its home's link subspace, `<home>.0.2.<n>`"))?;

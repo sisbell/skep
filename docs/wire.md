@@ -937,7 +937,7 @@ Non-200 statuses are transport-level failures with a body of the shape
 | 503    | `upload_busy`               | all upload permits are in use — the blob upload's creation or resume past the upload pool, before any body byte; retry shortly (§Media, THE PERMIT) |
 | 410    | `history_reclaimed`         | the position (`/op-at`) predates retained history — never where the journal is kept whole (`--reclaim-journal never`) — or the `since` fence (`/changes`) lies below the first line the change feed's files hold — a hole an earlier build's compaction or an un-re-coverable lost region left, never the journal's reclamation, which the feed outlives (carries `floor` when known); an `/op-at` `doc_metadata` list is never refused so: each document it needed the position for answers the code in its entry's place, the list `200` (§Reading history) |
 | 503    | `history_busy`              | all historical-reconstruction permits (`/op-at`, `/dump?at`, `/chain?at`) are in use; retry shortly; an `/op-at` `doc_metadata` list is never refused so: each document it needed the position for answers the code in its entry's place, the list `200` (§Reading history) |
-| 503    | `scan_busy`                 | the class-scan bound refused the read — a `find_links_ftt`/`count_ftt`/`window_ftt` on `/op` whose four-set is a class scan (`ty` alone, all-`"any"`, or a `home` at an account or the node) with every class-scan permit in use, or a `find_links_v`/`count_v`/`window_v`/`retrieve_endsets`/`delete_orphans` whose document still holds its two region reads after a bounded wait (2 ms at most) or whose board holds its six (§Link discovery reads); `detail` names the bound that refused — the class pool, the document's width or the ceiling — in one fixed sentence each, the three §Link discovery reads quotes; carries `op`; retry shortly |
+| 503    | `scan_busy`                 | the class-scan bound refused the read — a `find_links_ftt`/`count_ftt`/`window_ftt` on `/op` whose four-set is a class scan (`ty` alone, all-`"any"`, or a `home` span that does not lie inside one document: at an account or the node, or reaching past the document it starts at or under) with every class-scan permit in use, or a `find_links_v`/`count_v`/`window_v`/`retrieve_endsets`/`delete_orphans` whose document still holds its two region reads after a bounded wait (2 ms at most) or whose board holds its six (§Link discovery reads); `detail` names the bound that refused — the class pool, the document's width or the ceiling — in one fixed sentence each, the three §Link discovery reads quotes; carries `op`; retry shortly |
 | 503    | `write_busy`                | all write permits are in use — a write on `/op` past the write permit pool, refused before the credential lock and the guard are taken, nothing committed (§The model); carries `op`; retry shortly |
 | 500    | `internal_panic`            | a handler bug; the daemon stays up. On `POST /op` the `500` is no verdict on a write, only its lost answer: the write may have committed before the panic — its position then on the change feed as a bare entry, its testimony lost (§The change feed) — or reached the journal with the kernel halting its write paths (`writes.halted` true, §The other endpoints), a restart then replaying it; or it committed nothing. Read the feed before reissuing it: its acknowledgment may never have reached the idempotency memo (§Correlation and idempotency) |
 | 500    | `history_io` / `history_corrupt` | reading the journal for a historical position failed / found at-rest corruption; a history read's `history_io` carries one fixed `detail`, naming nothing on the daemon's host — no path, no file, no OS words |
@@ -1506,25 +1506,49 @@ younger than an hour whose feed line is gone — and all three are `null`
 where `link` is: a never-deposited address and a link homed where you
 may not read are one absence (§The read predicate), and so is a link a
 build before the position map minted. Served to whoever may read the
-link, as the link is. The example's link was minted at 7, the row still
-in the feed, read as a list of one:
+link, as the link is. And THE LINK'S STATE, a fifth member always
+present: `retracted_at` is the POSITION of the link's EARLIEST
+retraction — the least position among every record that retracted it,
+whatever home each sits in, as `find_links_v_history`'s rows carry it
+(§Link discovery reads) — and `null` for a link that stands. It is the
+board's own word on the link, the tombstone a `publish` judges a
+`retract` entry's target by, so IT IS HOW A CLIENT ASKS "ALREADY
+RETRACTED", and never by a search: a `find_links_ftt` over the retraction
+type aimed at the link matches by overlap, so it answers a link typed by
+an ancestor of that type too — one such link aimed at the node answers it
+for every link on the board — and it answers nothing for a link whose
+retraction was itself retracted, which is retracted still, a retraction
+restoring nothing. `retracted_at` is `null` wherever `link` is: a
+retracted link homed where you may not read answers every member `null`,
+the entry of an address no link was ever deposited at, so the member says
+nothing a link's presence would. PUB-6.47's bound holds here as at the
+history read: what crosses of a retraction homed where you may not read
+— a draft-homed `nullify` of a public link, which the write admits — is
+its commit position, on the link's own entry, and never its home, its
+record or a byte of it, the record itself findable by `read_link` only
+where you may read its home. A position and no time: how old a
+retraction is stays its own record's `time`, where you may read it.
+`null` too where every retraction of the link was minted by a build
+before the position map; an entry so served cannot be told from an
+active link's. The example's link was minted at 7, the row still
+in the feed, and stands, read as a list of one:
 
 <!-- wire: response link_value -->
 ```json
-{"as_of":9,"links":[{"at":7,"link":{"slots":[[{"start":"1.0.1.0.1.0.1.1","width":"0.0.0.0.0.0.0.5"}],[{"start":"1.0.1.0.64.0.1.1","width":"0.0.0.0.0.0.0.6"}],[{"start":"1.0.1.0.65.0.1.1","width":"0.0.0.0.0.0.0.1"}]]},"time":1786838400047,"time_from":"feed"}],"resp":"link_value"}
+{"as_of":9,"links":[{"at":7,"link":{"slots":[[{"start":"1.0.1.0.1.0.1.1","width":"0.0.0.0.0.0.0.5"}],[{"start":"1.0.1.0.64.0.1.1","width":"0.0.0.0.0.0.0.6"}],[{"start":"1.0.1.0.65.0.1.1","width":"0.0.0.0.0.0.0.1"}]]},"retracted_at":null,"time":1786838400047,"time_from":"feed"}],"resp":"link_value"}
 ```
 
 <!-- wire: response link_value_null -->
 ```json
-{"as_of":9,"links":[{"at":null,"link":null,"time":null,"time_from":null}],"resp":"link_value"}
+{"as_of":9,"links":[{"at":null,"link":null,"retracted_at":null,"time":null,"time_from":null}],"resp":"link_value"}
 ```
 
-A list of two — the link above, and an address no link you may read
-holds, answered in its place:
+A list of two — the link above read after its retraction at 8, and an
+address no link you may read holds, answered in its place:
 
 <!-- wire: response link_value_two -->
 ```json
-{"as_of":9,"links":[{"at":7,"link":{"slots":[[{"start":"1.0.1.0.1.0.1.1","width":"0.0.0.0.0.0.0.5"}],[{"start":"1.0.1.0.64.0.1.1","width":"0.0.0.0.0.0.0.6"}],[{"start":"1.0.1.0.65.0.1.1","width":"0.0.0.0.0.0.0.1"}]]},"time":1786838400047,"time_from":"feed"},{"at":null,"link":null,"time":null,"time_from":null}],"resp":"link_value"}
+{"as_of":9,"links":[{"at":7,"link":{"slots":[[{"start":"1.0.1.0.1.0.1.1","width":"0.0.0.0.0.0.0.5"}],[{"start":"1.0.1.0.64.0.1.1","width":"0.0.0.0.0.0.0.6"}],[{"start":"1.0.1.0.65.0.1.1","width":"0.0.0.0.0.0.0.1"}]]},"retracted_at":8,"time":1786838400047,"time_from":"feed"},{"at":null,"link":null,"retracted_at":null,"time":null,"time_from":null}],"resp":"link_value"}
 ```
 
 **`follow`** — follow_link. The result is in-band because "empty endset"
@@ -5183,7 +5207,16 @@ published words counts the correspondence records you may read that name
 them, and a record homed in a document you may not read counts for
 nothing, in any figure. The named drafts' stored values are read for
 `units`, by the count the store refuses a shot on, and nothing of a
-shot past `position_budget` is read at all.
+shot past `position_budget` is read at all. A MINT FORM NAMING NO `draft`
+is priced as a NEW DOCUMENT's publication is written: such a document is
+published through a draft — the draft minted first, its publication then
+minting the edition and naming the draft — and its frame, held before the
+draft exists, cannot name it. So `staged_bytes` counts the draft at the
+number the account's chain hands out next, in the slot a named draft's
+address takes, and the edition at the number after it: the bytes the same
+frame answers once the draft is minted there and named, a mint landing
+between the price and that mint moving both numbers on. A `publish` sent
+with no draft at all stages no more than this.
 → `publish_cost` (§The response envelope): `homes`, `entries`,
 `rewindow`, `fence`, `by_reference`, `staged_bytes`, `units`, the
 budgets `read_budget`, `entry_budget`,
@@ -6589,10 +6622,21 @@ wire's list cap) — verbatim, with the
 link's age: the position of the commit that minted it, kept in the
 board's state and answered at any age, and the daemon's testimony of when
 that position committed — the `/changes` row's own `time` where the feed
-holds the row, the hour record's where it does not (§The response
-envelope, `link_value`). Read at one position, each address answered in
+holds the row, the hour record's where it does not — and with the link's
+STATE, `retracted_at`: the position of its earliest retraction, `null`
+while it stands (§The response
+envelope, `link_value`). The state is the board's own, the tombstone a
+`publish` judges a `retract` entry by: ask "is this link retracted
+already" of this member, never of a `find_links_ftt` over the retraction
+type, which a look-alike link answers for every link it is aimed at and
+which misses a retraction that was itself retracted. Read at one position, each address answered in
 the request's order as a read of it alone answers it: a link you may not
-read, and an address no link holds, answer `link: null` in their places
+read, and an address no link holds, answer `link: null` in their places,
+their age and their `retracted_at` `null` with it — a retracted link you
+may not read is one absence with an address no link holds, and
+PUB-6.47's bound stands: of a retraction homed where you may not read,
+its position crosses on the entry of a link you may read, and its
+address, its home and its bytes never do
 (§The read predicate), and no entry fails the list. An address named twice
 is answered twice, and an empty list answers an empty `links`. A list
 whose link values would carry more than `MAX_DELIVERY_ITEMS` = 131072
@@ -6961,9 +7005,12 @@ by a bounded walk of the directory. So a read's cost is its candidate homes
 and the readable homes' links, and an unreadable home's links are never
 read, whatever the board or the class holds: a `home` slot naming a
 document or a version member reads that home's links alone — its hits on
-a link slot constrained beside, never its whole chain — one naming
-an account or the node still walks every home under it, one test apiece,
-and a `ty`-only or all-`"any"` four-set still walks every home of the
+a link slot constrained beside, never its whole chain — one whose span
+holds more than one document's homes still walks every home between the
+span's start and its reach, one test apiece — an account's or the node's
+span every home under it, and so a span that starts at a document, at a
+member or at a position inside one and reaches across the document's
+siblings — and a `ty`-only or all-`"any"` four-set still walks every home of the
 class or the board, one test apiece. A window pays for the links it
 returns and the homes it passes, its cursor naming the home it resumes
 in. The residual an answer's timing carries is the count of homes the
@@ -6979,9 +7026,18 @@ board: `ty` constrained and `home`, `from` and `to` all `"any"` (the
 design's directory shape, `{ty: T_grant, home/from/to: any}`, PUB-6.54,
 and its siblings, PUB-6.55, PUB-6.56; a `ty` of `"empty"` is the same
 shape, answered off its own slots); the all-`"any"` four-set, the whole
-store, that shape's superset; and a four-set whose `home` slot names an
-ACCOUNT or the NODE, which walks every home under it whatever its other
-slots hold, since the `home` slot drives wherever it is constrained. A
+store, that shape's superset; and a four-set whose `home` slot holds a
+span that DOES NOT LIE INSIDE ONE DOCUMENT, which walks every home
+between the span's start and its reach whatever its other slots hold,
+since the `home` slot drives wherever it is constrained. A `home` span is
+judged by its START AND ITS REACH, never by its start alone: it lies
+inside one document where its start is at or under a document — the
+document, a version member of it, or any position beneath either — and
+its reach is no further than the end of that document's subtree, its
+members included. So a span at an ACCOUNT or the NODE is a class scan,
+its start under no document; so is one that starts at a document, at a
+member or at a link or content position and reaches across the
+document's siblings; and so is one whose start is no address at all. A
 class scan is a SHAPE, not a type list: any class queried that way is
 one, and the cursor and `n` of a `window_ftt` narrow the page, never the
 population. `/op` admits at most
@@ -7007,8 +7063,10 @@ the pools cannot multiply past the workers, the ceiling and the waiting
 slots below being the terms the worker minimum counts. Every other link
 read takes NO permit: a four-set constraining a `from` or a `to`, with or
 without `ty` — the narrowest-slot pins bound it, the constraint naming
-fewer homes driving — or a `home` naming a document or a version member,
-which reads one chain; `in_claims` and `out_claims`, answered off the
+fewer homes driving — or a `home` whose every span lies inside one
+document — a document's unit span, which reads its chain and its
+members', a member's, which reads one chain, a span beneath a document,
+which names no home; `in_claims` and `out_claims`, answered off the
 index at the key's own span; `edition_claims`; and `image`, `project`,
 `discoverable_from`, `read_link` and `follow_link`, which walk no link
 store.
@@ -7061,9 +7119,11 @@ the build knows has one `defines` link in the registry document
 `1.1.0.1.0.1`, typed `1.1.0.1.0.1.0.3.50` — `defines`, the meta-type, the
 first type seeded and the type of its own definition — FROM the type's
 section in that document's latest member TO the type's address. A client
-resolves a type `T` by one `find_links_ftt` constrained in TWO slots — the
-type's unit span in `to` and the meta-type's in `ty`, `home` and `from`
-`"any"` — served from the coverage index and no class scan, then reads the
+resolves a type `T` by one `find_links_ftt` constrained in THREE slots —
+the registry document's unit span in `home`, the type's unit span in `to`
+and the meta-type's in `ty`, `from` `"any"` — served from the registry
+document's own links and no class scan, a document's unit span lying
+inside one document, then reads the
 answered link's `from` span: `project` the link's slot 1 into
 `1.1.0.1.0.1` and `retrieve_v` the span there, or `read_link` and
 `retrieve_i` the I-span as stored; the first line of the text is the name
@@ -7071,12 +7131,19 @@ answered link's `from` span: `project` the link's slot 1 into
 and a width of as many components, zeros then `1`; a type's span covers
 its subtypes' (L10: hierarchy is prefix), so the answer for a type with
 subtypes carries their links too, and the client keeps the link whose
-stored `to` is `T`'s own span. Both reads answer a guest. The lookup for
-`3.13`:
+stored `to` is `T`'s own span AND whose home is the registry document —
+the home of every `defines` link the daemon writes, which the lookup's
+`home` slot holds every answered link to. THE HOME IS NAMED BECAUSE
+`defines` HAS NO SOLE WRITER: any account may deposit a link of the
+meta-type aimed at a type, homed in a document of its own, and a lookup
+with `home` `"any"` answers that look-alike beside the registry's link,
+its `to` the same span; the registry document's links are the system's
+own, and no other account's link is homed there. Both reads answer a
+guest. The lookup for `3.13`:
 
 <!-- wire: request find_links_ftt -->
 ```json
-{"op":"find_links_ftt","q":{"from":"any","home":"any","to":[{"start":"1.1.0.1.0.1.0.3.13","width":"0.0.0.0.0.0.0.0.1"}],"ty":[{"start":"1.1.0.1.0.1.0.3.50","width":"0.0.0.0.0.0.0.0.1"}]}}
+{"op":"find_links_ftt","q":{"from":"any","home":[{"start":"1.1.0.1.0.1","width":"0.0.0.0.0.1"}],"to":[{"start":"1.1.0.1.0.1.0.3.13","width":"0.0.0.0.0.0.0.0.1"}],"ty":[{"start":"1.1.0.1.0.1.0.3.50","width":"0.0.0.0.0.0.0.0.1"}]}}
 ```
 
 Routed, not yet in the protocol: a POSITION FENCE on this query —
@@ -8514,7 +8581,8 @@ And the board names its link types to anyone, from its first open
 (§Registry; §Link discovery reads) — a guest, no session:
 
 ```
-POST /op               {"op": "find_links_ftt", "q": {"from": "any", "home": "any",
+POST /op               {"op": "find_links_ftt", "q": {"from": "any",
+                        "home": [{"start": "1.1.0.1.0.1", "width": "0.0.0.0.0.1"}],  # the registry document's own links
                         "to": [{"start": "1.1.0.1.0.1.0.3.13", "width": "0.0.0.0.0.0.0.0.1"}],
                         "ty": [{"start": "1.1.0.1.0.1.0.3.50", "width": "0.0.0.0.0.0.0.0.1"}]}}
                                                                   # → {"addrs": ["1.1.0.1.0.1.0.2.<k>"]}: citation's one defines link

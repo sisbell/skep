@@ -156,9 +156,17 @@ struct Fake {
     /// fake answers as the board pages one: the ispans that fit under
     /// `image_page` with the go-on, and the rest to its continuation.
     paged: HashMap<&'static str, u64>,
-    /// The links a retraction tuple stands for: `find_links_ftt` over the
-    /// retraction class and one of these as `to` answers one hit.
+    /// The links retracted already, by the board's own state of each:
+    /// `read_link` answers one of these with a `retracted_at`, and every
+    /// other link with none.
     retracted: Vec<&'static str>,
+    /// The links a four-set search over the retraction class answers a hit
+    /// for — a look-alike, typed by an ancestor of the class and aimed at
+    /// the link, or a retraction that still stands. It says nothing of the
+    /// link's state: a link here and not in `retracted` is active, and one
+    /// in `retracted` and not here is retracted by a record that was itself
+    /// retracted.
+    searched: Vec<&'static str>,
     /// The active supersession claims standing, `(old, home)`: `in_claims`
     /// at `old` answers each as a claim homed in `home`, whose owner
     /// `effective_owner` answers as the home's account prefix.
@@ -257,8 +265,20 @@ impl Dialer for Fake {
             "find_links_ftt" => {
                 let to = frame["q"]["to"][0]["start"].as_str().unwrap_or("");
                 let ty = frame["q"]["ty"][0]["start"].as_str().unwrap_or("");
-                let hits: Vec<String> = if ty == T_RETRACTION && self.retracted.contains(&to) { vec![format!("{}.0.2.9", to.rsplit_once(".0.2.").map_or(to, |(home, _)| home))] } else { Vec::new() };
+                let hits: Vec<String> = if ty == T_RETRACTION && self.searched.contains(&to) { vec![format!("{}.0.2.9", to.rsplit_once(".0.2.").map_or(to, |(home, _)| home))] } else { Vec::new() };
                 ok(json!({"resp": "addrs", "addrs": hits, "as_of": 1}))
+            }
+            // One entry an address, each a link of three unit spans minted
+            // at 5; a link a retraction tuple stands for retracted at 8.
+            "read_link" => {
+                let entry = |a: &str| {
+                    let home = a.rsplit_once(".0.2.").map_or(a, |(home, _)| home);
+                    let unit = |addr: &str| json!([{"start": addr, "width": format!("{}1", "0.".repeat(addr.split('.').count() - 1))}]);
+                    let retracted_at = if self.retracted.contains(&a) { json!(8) } else { Value::Null };
+                    json!({"at": 5, "link": {"slots": [unit(home), unit(home), unit("1.1.0.1.0.1.0.3.13")]}, "retracted_at": retracted_at, "time": null, "time_from": null})
+                };
+                let links: Vec<Value> = frame["links"].as_array().into_iter().flatten().filter_map(Value::as_str).map(entry).collect();
+                ok(json!({"resp": "link_value", "links": links, "as_of": 1}))
             }
             "in_claims" => {
                 let y = frame["y"].as_str().unwrap_or("");
@@ -740,8 +760,9 @@ fn a_publications_naturals_read_in_either_of_the_wire_spellings() {
 /// (an address as its unit span, a tag as the tag, an I-span verbatim, a
 /// member-position row as given), a retraction `from` its home `to` its
 /// target under the retraction class, a read-with `from` the trunk `to` the
-/// set under the read-with class; a `retract` of a link whose retraction
-/// stands on the board is read as skipped and spells no row, exactly as the
+/// set under the read-with class; a `retract` of a link the board's own
+/// state says is retracted already — every target's state read in one
+/// `read_link` list — is skipped and spells no row, exactly as the
 /// signer's own builder spells the same rows. The mint form's term is the
 /// account, its claim row homed in the edition by tag, `from` the edition,
 /// `to` the draft; `claim` at the document form (skep #692) is the claim
@@ -809,7 +830,8 @@ fn a_publications_deposit_rows_follow_the_signed_order_and_a_standing_retraction
     let shot = entry_body_publish([ShotSegmentPiece::Value(b"a"), ShotSegmentPiece::Value(b"b"), ShotSegmentPiece::Value(b"c")], None);
     assert_eq!(body.as_bytes(), entry_body_publication(shot, &rows).as_bytes(), "the rows in the signed order, the standing retraction skipped");
     let reads = g.fake.dialed();
-    assert_eq!(reads.iter().filter(|op| *op == "find_links_ftt").count(), 3, "two retract skips and one read-with skip read: {reads:?}");
+    let count = |op: &str| reads.iter().filter(|dialed| *dialed == op).count();
+    assert_eq!((count("read_link"), count("find_links_ftt")), (1, 1), "the two retract targets' states in one list, and one read-with skip searched: {reads:?}");
     // The mint form: the account as the term, the claim's row in the edition.
     let mint = json!({"op": "publish", "account": "1.0.1", "mint": true, "claim": true, "draft": "1.0.1.0.64", "ispans": [ispan("1.0.1.0.64", "1.0.1.0.64.0.1.1", 3)], "read_with": ["1.0.1.0.65"]});
     let (term, body) = c.doc_term_and_body(CheckedKind::Publish, &mint).unwrap();
@@ -859,6 +881,65 @@ fn a_publications_deposit_rows_follow_the_signed_order_and_a_standing_retraction
     ];
     let shot = entry_body_publish([ShotSegmentPiece::Value(b"a"), ShotSegmentPiece::Value(b"b"), ShotSegmentPiece::Value(b"c")], None);
     assert_eq!(body.as_bytes(), entry_body_publication(shot, &rows).as_bytes(), "the claim first in doc's group, by address; the read-with from the edition's unit span");
+}
+
+/// Checks the composer decides "already retracted" as the board does.
+///
+/// It decides by the link's own state, never by a search for links of the
+/// retraction class aimed at it. Two marks ride a frame's `retract`. The first is active,
+/// and a look-alike stands — a link typed by an ancestor of the retraction
+/// class and aimed at it, which the four-set search over the class answers
+/// as a hit: the composer keeps the mark's row, as the board's plan, which
+/// finds the mark active, composes it. The second is retracted, by a
+/// retraction that was itself retracted since — the search finds nothing,
+/// the active view holding no retraction of it — and the composer leaves
+/// its row out, as the plan skips an entry whose target's tombstone stands.
+/// So the body signed is the one the board composes: the signer's own
+/// builder over the first mark's row alone. No search is sent for either.
+#[test]
+fn the_composer_skips_a_retract_entry_by_the_links_state_and_never_by_a_search() {
+    let (active, undone) = ("1.0.1.0.65.0.2.1", "1.0.1.0.65.0.2.2");
+    let mut fake = Fake::default().text("1.0.1.0.64", "1.0.1.0.64.0.1", 1, "abc");
+    fake.searched.push(active);
+    fake.retracted.push(undone);
+    let g = Ground::over(fake);
+    let c = g.composer();
+    let frame = json!({"op": "publish", "doc": "1.0.1.0.1", "draft": "1.0.1.0.64", "ispans": [ispan("1.0.1.0.64", "1.0.1.0.64.0.1.1", 3)], "retract": [active, undone]});
+    let (_, body) = c.doc_term_and_body(CheckedKind::Publish, &frame).unwrap();
+    let a = |text: &str| parse_address(text).unwrap();
+    let (home, target, retraction_ty) = (unit_span(&a("1.0.1.0.65")), unit_span(&a(active)), unit_span(&a(T_RETRACTION)));
+    let rows = [DepositRow {
+        home: DepositHome::Address(&a("1.0.1.0.65")),
+        kind: DepositKind::Retraction,
+        ty: DepositSlot::Stored(vec![SlotElement::Span(&retraction_ty)]),
+        from: DepositSlot::Stored(vec![SlotElement::Span(&home)]),
+        to: DepositSlot::Stored(vec![SlotElement::Span(&target)]),
+    }];
+    let shot = entry_body_publish([ShotSegmentPiece::Value(b"a"), ShotSegmentPiece::Value(b"b"), ShotSegmentPiece::Value(b"c")], None);
+    assert_eq!(body.as_bytes(), entry_body_publication(shot, &rows).as_bytes(), "the active mark's row kept beside its look-alike, the retracted mark's left out");
+    let reads = g.fake.dialed();
+    let count = |op: &str| reads.iter().filter(|dialed| *dialed == op).count();
+    assert_eq!((count("read_link"), count("find_links_ftt")), (1, 0), "both marks' states in one list, and no search: {reads:?}");
+}
+
+/// Counts the reads the composer's retraction test of many marks makes.
+///
+/// A `publish` frame taking 1, 16 and 256 marks off asks the board whether
+/// each is retracted already in one `read_link` list, however many they
+/// are, and sends no search; the reads it makes are said (`D-MEASURE`).
+#[test]
+fn the_composers_retraction_test_of_many_marks_is_counted() {
+    for n in [1usize, 16, 256] {
+        let g = Ground::over(Fake::default().text("1.0.1.0.64", "1.0.1.0.64.0.1", 1, "abc"));
+        let c = g.composer();
+        let marks: Vec<String> = (1..=n).map(|k| format!("1.0.1.0.65.0.2.{k}")).collect();
+        let frame = json!({"op": "publish", "doc": "1.0.1.0.1", "draft": "1.0.1.0.64", "ispans": [ispan("1.0.1.0.64", "1.0.1.0.64.0.1.1", 3)], "retract": marks});
+        c.doc_term_and_body(CheckedKind::Publish, &frame).expect("composed");
+        let reads = g.fake.dialed();
+        let count = |op: &str| reads.iter().filter(|dialed| *dialed == op).count();
+        eprintln!("D-MEASURE retraction test of {n} marks, the composer: searches {}, read_link lists {}", count("find_links_ftt"), count("read_link"));
+        assert_eq!((count("find_links_ftt"), count("read_link")), (0, 1), "{n} marks: one list, no search");
+    }
 }
 
 /// THE SUPERSESSION CLAIMS' GROUPS (the merge bridge lane): a `publish`

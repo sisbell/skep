@@ -191,6 +191,7 @@ fn link_read() -> LinkRead {
         ),
         at: Some(Seq(7)),
         time: Some(MintTime { millis: 1_786_838_400_047, source: TimeSource::Feed }),
+        retracted_at: None,
     }
 }
 
@@ -356,11 +357,11 @@ fn fixture(name: &str) -> Response {
             as_of: Seq(9),
         },
         "link_value" => Response::LinkValue { links: vec![link_read()], as_of: Seq(9) },
-        "link_value_null" => Response::LinkValue { links: vec![LinkRead { link: None, at: None, time: None }], as_of: Seq(9) },
-        // A list of two: the link above, and an address no link the reader
-        // may read holds, answered in its place.
+        "link_value_null" => Response::LinkValue { links: vec![LinkRead { link: None, at: None, time: None, retracted_at: None }], as_of: Seq(9) },
+        // A list of two: the link above, retracted at 8, and an address no
+        // link the reader may read holds, answered in its place.
         "link_value_two" => Response::LinkValue {
-            links: vec![link_read(), LinkRead { link: None, at: None, time: None }],
+            links: vec![LinkRead { retracted_at: Some(Seq(8)), ..link_read() }, LinkRead { link: None, at: None, time: None, retracted_at: None }],
             as_of: Seq(9),
         },
         "follow" => Response::Follow {
@@ -4014,4 +4015,73 @@ fn the_identity_span_has_one_name_in_the_document_the_codec_and_the_source() {
         }
     }
     assert!(ispan_helpers >= 2 && asked_helpers >= 2, "the codec's helpers of both kinds are found: {ispan_helpers} of the ispan, {asked_helpers} of the asked span");
+}
+
+/// Checks the doc states a link read's state and the type lookup's home.
+///
+/// §The response envelope, `link_value`; §Links (raw reads); §Link
+/// discovery reads, the name of a type; §A first board. Every
+/// `link_value` example's every entry carries `retracted_at`, a position or
+/// `null`, and `null` wherever its `link` is; one example shows a retracted
+/// link; and each parses and marshals to itself through the codec's own
+/// fixtures (`doc_response_examples…`). The prose says that a client asks
+/// "already retracted" of the member and never of a search, and restates
+/// what crosses of a retraction homed where the reader may not read. The
+/// lookup of a type's name — the `find_links_ftt` example whose `ty` is the
+/// meta-type, and the first board's frame — names the registry document's
+/// unit span as its `home`, and no example or frame of it leaves `home`
+/// `"any"`.
+#[test]
+fn doc_states_a_link_reads_state_and_the_type_lookups_home() {
+    let examples: Vec<(String, serde_json::Value)> = blocks()
+        .into_iter()
+        .filter(|(kind, name, _)| kind == "response" && name.starts_with("link_value"))
+        .map(|(_, name, body)| (name, serde_json::from_str(&body).expect("a link_value example is JSON")))
+        .collect();
+    assert_eq!(examples.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["link_value", "link_value_null", "link_value_two"], "the three examples");
+    let mut retracted = 0;
+    for (name, example) in &examples {
+        for entry in example["links"].as_array().unwrap_or_else(|| panic!("{name}: entries")) {
+            let state = entry.get("retracted_at").unwrap_or_else(|| panic!("{name}: every entry carries `retracted_at`: {entry}"));
+            assert!(state.is_null() || state.is_u64(), "{name}: a position or null: {entry}");
+            assert!(!entry["link"].is_null() || state.is_null(), "{name}: null wherever `link` is: {entry}");
+            retracted += usize::from(state.is_u64());
+        }
+        assert_eq!(String::from_utf8(JsonCodec.marshal(&fixture(name))).expect("UTF-8"), serde_json::to_string(example).expect("JSON"), "{name}: the example is what the codec marshals");
+    }
+    assert_eq!(retracted, 1, "one example shows a retracted link");
+    let entry = prose_after("\n## The response envelope", "\n**`link_value`** —", &["\n**`follow`**"]);
+    for said in [
+        "`retracted_at` is the POSITION of the link's EARLIEST retraction",
+        "IT IS HOW A CLIENT ASKS \"ALREADY RETRACTED\", and never by a search",
+        "`retracted_at` is `null` wherever `link` is",
+        "its commit position, on the link's own entry, and never its home, its record or a byte of it",
+    ] {
+        assert!(entry.contains(said), "the `link_value` entry says `{said}`: {entry}");
+    }
+    let read = op_row("read_link");
+    for said in ["ask \"is this link retracted already\" of this member, never of a `find_links_ftt` over the retraction type", "its position crosses on the entry of a link you may read, and its address, its home and its bytes never do"] {
+        assert!(read.contains(said), "the `read_link` row says `{said}`: {read}");
+    }
+    // The type lookup: the example whose `ty` is the meta-type, and the
+    // first board's frame.
+    const META_TYPE: &str = "1.1.0.1.0.1.0.3.50";
+    let registry = serde_json::json!([{"start": "1.1.0.1.0.1", "width": "0.0.0.0.0.1"}]);
+    let lookups: Vec<serde_json::Value> = blocks()
+        .into_iter()
+        .filter(|(kind, name, _)| kind == "request" && name == "find_links_ftt")
+        .map(|(_, _, body)| serde_json::from_str::<serde_json::Value>(&body).expect("a request example is JSON"))
+        .filter(|frame| frame["q"]["ty"][0]["start"] == META_TYPE)
+        .collect();
+    assert_eq!(lookups.len(), 1, "the type lookup's one example");
+    assert_eq!(lookups[0]["q"]["home"], registry, "the lookup names the registry document's unit span as its home");
+    let lookup = prose("\n**The name of a type**", &["\nRouted, not yet in the protocol"]);
+    for said in ["the registry document's unit span in `home`", "whose home is the registry document", "THE HOME IS NAMED BECAUSE `defines` HAS NO SOLE WRITER"] {
+        assert!(lookup.contains(said), "the name of a type says `{said}`: {lookup}");
+    }
+    let first_board = prose("\n## A first board, end to end", &[]);
+    assert!(first_board.contains(r#""home": [{"start": "1.1.0.1.0.1", "width": "0.0.0.0.0.1"}]"#), "the first board's lookup names the registry document's home");
+    let whole = wire_md().split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(!whole.contains(&format!(r#""home":"any","to":[{{"start":"1.1.0.1.0.1.0.3.13","width":"0.0.0.0.0.0.0.0.1"}}],"ty":[{{"start":"{META_TYPE}""#)), "no example of the lookup leaves its home `any`");
+    assert!(!first_board.contains(r#""from": "any", "home": "any", "to": [{"start": "1.1.0.1.0.1.0.3.13""#), "no frame of the first board's lookup leaves its home `any`");
 }

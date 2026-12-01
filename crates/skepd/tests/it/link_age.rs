@@ -688,3 +688,98 @@ fn a_link_list_answers_each_link_in_its_place_dated_as_a_list_of_one_is() {
     assert_eq!(entries(&past), Value::Array(alone), "and as at the head: no link moved since");
     sd.shutdown();
 }
+
+// ── THE LINK'S RETRACTION: ITS EARLIEST, FOR THE LINKS ITS READER MAY READ ──
+
+/// Retracts `target` from `home`, as `session`.
+///
+/// Answers the retraction record's own address and the position its commit
+/// acknowledged.
+fn retract_from(port: u16, session: &str, home: &str, target: &str) -> (String, u64) {
+    let v = op(port, Some(session), &format!(r#"{{"op":"nullify","home":"{home}","target":"{target}"}}"#));
+    (acked_addr(&v), acked_at(&v))
+}
+
+/// Checks a `read_link` entry carries its link's earliest retraction.
+///
+/// `retracted_at` is the position of the link's earliest retraction, for
+/// the links its reader may read — the board's own state of the link,
+/// served beside its age. An active link answers `null`.
+/// A link retracted from two homes answers the earlier commit's position,
+/// whichever home that retraction sits in. A retraction that is itself
+/// retracted keeps its target retracted at the same position, and answers
+/// its own retraction's. A link typed by an ancestor of the retraction type
+/// — the registry document, its account, its node — and aimed at an active
+/// link is no retraction: the four-set search over the retraction type
+/// answers it, and the target's `retracted_at` stays `null`. A retracted
+/// link homed where the reader may not read answers every member `null`,
+/// byte for byte the entry of an address no link was ever deposited at, so
+/// the member says nothing a link's presence would. At a position before
+/// the retraction the link answers `null` there. The entry's bytes with the
+/// member, for an active link and a retracted one, are said (`D-MEASURE`).
+#[test]
+fn a_read_links_entry_carries_its_earliest_retraction_for_the_links_its_reader_may_read() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let sd = spawn(dir.path());
+    let port = sd.port();
+    let owner = open_session(port, CLAIMANT_PRINCIPAL);
+    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let draft = create_doc(port, &owner, CLAIMANT_ACCOUNT);
+    let (active, _) = link_in(port, &signed, CLAIMANT_DOC1, 21);
+    let (target, _) = link_in(port, &signed, CLAIMANT_DOC1, 22);
+    let (aimed_at, _) = link_in(port, &signed, CLAIMANT_DOC1, 23);
+    let (hidden, _) = link_in(port, &owner, &draft, 24);
+    let never = format!("{draft}.0.2.99");
+    // Two homes retract the one target: the draft first, then doc 1.
+    let before = commit(port, &owner);
+    let (first_record, first_at) = retract_from(port, &signed, &draft, &target);
+    let (_, second_at) = retract_from(port, &signed, CLAIMANT_DOC1, &target);
+    assert!(first_at < second_at, "the premise: two retractions, two commits");
+    // The hidden link retracted in its own home; a look-alike aimed at an
+    // active link from the published home, typed by each ancestor of the
+    // retraction type.
+    retract_from(port, &signed, &draft, &hidden);
+    for ancestor in ["1.1.0.1.0.1", "1.1.0.1", "1.1"] {
+        expect_resp(&common::typed_link(port, &signed, CLAIMANT_DOC1, &[], &[&aimed_at], ancestor), "ack_addr");
+    }
+    let entry = |token: Option<&str>, a: &str| link_value(port, token, a);
+    let said = |entry: &Value| entry.to_string().len();
+    eprintln!("D-MEASURE read_link entry bytes: an active link {}, a retracted link {}", said(&entry(None, &active)), said(&entry(None, &target)));
+
+    let state = |entry: &Value| {
+        assert!(entry.get("retracted_at").is_some(), "`retracted_at` is always present: {entry}");
+        entry["retracted_at"].as_u64()
+    };
+    assert_eq!(state(&entry(None, &active)), None, "an active link");
+    assert_eq!(state(&entry(None, &target)), Some(first_at), "the earliest retraction's position, of two homes'");
+    // The look-alike: the search the state replaces answers it; the state
+    // does not.
+    let search = format!(
+        r#"{{"op":"find_links_ftt","q":{{"from":"any","home":"any","to":{},"ty":{}}}}}"#,
+        common::unit_span(&aimed_at),
+        common::unit_span(common::T_RETRACTION)
+    );
+    let hits = expect_resp(&op(port, None, &search), "addrs")["addrs"].as_array().map_or(0, Vec::len);
+    assert_eq!(hits, 3, "the premise: the search over the retraction type answers each look-alike");
+    assert_eq!(state(&entry(None, &aimed_at)), None, "a link typed by an ancestor of the retraction type retracts nothing");
+    // Hidden: every member null, as an address no link holds.
+    let unread = entry(None, &hidden);
+    assert_eq!(unread, entry(None, &never), "a retracted link the reader may not read is an absent address, byte for byte");
+    assert_eq!(unread, serde_json::json!({"at": null, "link": null, "retracted_at": null, "time": null, "time_from": null}));
+    assert!(state(&entry(Some(&owner), &hidden)).is_some(), "…and its owner reads its state");
+    // A retracted retraction: the target's tombstone stands at the same
+    // position, and the record answers its own retraction's.
+    let (_, undone_at) = retract_from(port, &signed, &draft, &first_record);
+    assert_eq!(state(&entry(Some(&owner), &first_record)), Some(undone_at), "the retraction record, itself retracted");
+    assert_eq!(state(&entry(None, &target)), Some(first_at), "retracting a retraction restores nothing");
+    // At a position before the retraction the link was active.
+    let (st, past) = op_at(port, None, before, &common::read_link_frame(&target));
+    assert_eq!(st, 200, "{past}");
+    assert_eq!(state(&sole(&past)), None, "active at the position before its first retraction");
+    // A list answers each entry's state in its place.
+    let list = [active.as_str(), target.as_str(), hidden.as_str(), aimed_at.as_str()];
+    let listed = expect_resp(&op(port, None, &link_list(&list)), "link_value")["links"].clone();
+    let states: Vec<Option<u64>> = listed.as_array().expect("entries").iter().map(state).collect();
+    assert_eq!(states, [None, Some(first_at), None, None]);
+    sd.shutdown();
+}

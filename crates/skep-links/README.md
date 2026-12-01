@@ -49,7 +49,9 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   each record that carries none — a copy, a claim, a retraction, a
   read-with, the edition's mint and claim, a re-inserted unit — at the
   bytes its home's own addresses write, the edition a mint form mints at
-  the number its account's chain hands out next,
+  the number its account's chain hands out next — and a mint form naming
+  no draft as a new document's publication is written, through a draft
+  minted first: the draft at that number, the edition at the one after —
   against
   the transaction budget — a shot's re-inserted values BY THE UNIT, an
   atom or a whole run of single bytes at `REINSERTED_UNIT_BYTES` and its

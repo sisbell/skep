@@ -1130,7 +1130,15 @@ pub fn unit_span(addr: &str) -> Value {
 /// Builds `find_links_ftt` over `ty` and `to`.
 ///
 /// Two slots are constrained, so it is no class scan and takes no permit
-/// (wire.md §Link discovery reads).
+/// (wire.md §Link discovery reads). The board matches both slots by
+/// overlap, so a hit is a link whose stored slots overlap the two asked — a
+/// link typed by an ancestor of `ty`, or aimed at an address that only
+/// contains `to`, among them — and a reader keeps a record by its stored
+/// slots ([`LinkValue::typed_exactly`](super::LinkValue::typed_exactly),
+/// [`LinkValue::to_exactly`](super::LinkValue::to_exactly)). It is no test
+/// of a link's state: whether a link is retracted already is its own
+/// `retracted_at`, read by `read_link`, never a hit of this search over the
+/// retraction type.
 pub fn find_links_ftt(ty: &str, to: &str) -> Value {
     json!({"op": "find_links_ftt", "q": {"home": "any", "from": "any", "to": unit_span(to), "ty": unit_span(ty)}})
 }

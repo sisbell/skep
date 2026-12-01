@@ -63,7 +63,13 @@
 //! (`widened`) — so a figure states its kind at the shallow end and grows
 //! with the addresses, never under what the commit stages and never under
 //! the constant. The edition a mint form mints is priced at the number the
-//! account's chain hands out next, read off M3 (`edition_of`).
+//! account's chain hands out next, read off M3 (`minted_of`); and a mint
+//! form that names no draft is priced as a new module's publication is
+//! written — through a draft minted first, the edition after it: the draft
+//! at the number the chain hands out next, in the slot a named draft's
+//! address takes, and the edition at the number after that — so a frame
+//! priced before its draft exists answers the bytes the publication is
+//! priced at once the draft is minted and named.
 //!
 //! What a panel prices from it (M6), and what [`price_staged_bytes`]
 //! prices: a correspondence record per piece the shot mints
@@ -94,6 +100,7 @@
 use skep_address::written::{natural_len, sequence_len};
 use skep_address::{document_of, link_subspace, ordinal, subtree_of, Address, Nat, Span, Tumbler};
 use skep_arrangement::{trunk_head, trunk_of, ReinsertWorld, Ispan, Shot, UnitTally, VPos};
+use skep_namespace::FIRST_ORDINARY_DOCUMENT;
 
 use super::plan::{EndArg, NamedAddress, PublishDeposits, PublishTarget};
 use super::{also_places_by_draft, rewindows, stray, AlsoPlaces, Rewindow};
@@ -239,7 +246,7 @@ pub const SHOT_BYTES: u64 = 156;
 /// The bytes the mint form adds: the edition's mint under the account, the
 /// edition's number a byte, as the shallow end's document's is. The mint is
 /// priced at the address the account's chain hands out next
-/// (`edition_mint_bytes`, `edition_of`), which the record holds once.
+/// (`edition_mint_bytes`, `minted_of`), which the record holds once.
 pub const EDITION_MINT_BYTES: u64 = 55;
 
 /// The bytes the edition claim stages: its mint, its deposit — `from` the
@@ -492,15 +499,17 @@ fn edition_mint_bytes(edition: &Tumbler) -> u64 {
 ///
 /// The claim is homed in the edition, its link's address in its mint, its
 /// deposit and its seat and the edition's as the seat's document; its
-/// `from` is the edition's unit span and its `to` the draft's. Where the
-/// shot names no draft, which the parse refuses beside a claim, the draft's
-/// span is the constant's.
-fn edition_claim_bytes(edition: &Tumbler, draft: Option<&Address>) -> u64 {
+/// `from` is the edition's unit span and its `to` the draft's — the draft
+/// the shot names, or the one a mint form naming none is priced as minting
+/// first ([`minted_of`]). Where there is neither — the document form with
+/// no draft, which the parse refuses beside a claim — the draft's span is
+/// the constant's.
+fn edition_claim_bytes(edition: &Tumbler, draft: Option<&Tumbler>) -> u64 {
     EDITION_CLAIM_BYTES
         .saturating_add(past(link_bytes(edition), SHALLOW_LINK_BYTES).saturating_mul(3))
         .saturating_add(past(stored_tumbler_bytes(edition), SHALLOW_DOCUMENT_BYTES))
         .saturating_add(past(unit_span_bytes(edition), SHALLOW_DOCUMENT_SPAN_BYTES))
-        .saturating_add(draft.map_or(0, |draft| past(unit_span_bytes(draft.tumbler()), SHALLOW_DOCUMENT_SPAN_BYTES)))
+        .saturating_add(draft.map_or(0, |draft| past(unit_span_bytes(draft), SHALLOW_DOCUMENT_SPAN_BYTES)))
 }
 
 /// Returns the bytes one unit of the re-insert stages past its own bytes:
@@ -512,11 +521,15 @@ fn unit_bytes(first: &Tumbler) -> u64 {
     REINSERTED_UNIT_BYTES.saturating_add(past(stored_tumbler_bytes(first), SHALLOW_LINK_BYTES).saturating_mul(2))
 }
 
-/// Returns the address of the edition the publication writes under: the
-/// trunk of the document it names, or, at the mint form, the document the
-/// account's chain hands out next.
+/// Returns the edition a publication writes under, and a new module's draft.
 ///
-/// THE ONE READ. The mint form's edition is minted by the commit, and its
+/// The edition is the trunk of the document the publication names; at the
+/// mint form, the document the account's chain hands out next; and at the
+/// mint form naming no draft, the edition at the number after that, with
+/// the draft priced as minted ahead of it at that number — `None` at every
+/// other form.
+///
+/// **The one read.** The mint form's edition is minted by the commit, and its
 /// number is whatever the account's count has reached: no figure can hold
 /// it at a byte. It is peeked off M3 as the mint itself computes it
 /// (`M3State::mint_document`, which stages nothing), so every address the
@@ -530,14 +543,47 @@ fn unit_bytes(first: &Tumbler) -> u64 {
 /// and the commit moves the number on, and at the turn of a byte the
 /// commit writes one more than priced wherever the edition's address
 /// stands.
-fn edition_of<W: LinkWorld>(world: &W, target: &PublishTarget) -> Tumbler {
-    match target {
-        PublishTarget::Document(_) => target.term().tumbler().clone(),
-        PublishTarget::Mint { account } => match world.m3().mint_document(account, true) {
-            Ok((edition, _)) => edition.tumbler().clone(),
-            Err(_) => Tumbler::new(account.tumbler().iter().cloned().chain([Nat::from(0u32), Nat::from(1u32)])).expect("an account is nonempty"),
-        },
+///
+/// **A new module's frame.** A document's first publication is made
+/// through a draft: the draft is minted, then its publication mints the
+/// edition and names the draft, whose address the shot's placing record
+/// holds ([`Shot::moves_base_of`]) and an edition claim's `to` names. A
+/// mint form that names no draft is the frame of such a publication held before its
+/// draft exists, which cannot name it, so it is priced at the addresses
+/// that publication writes: the draft at the number the chain hands out
+/// next — minted first — and the edition at the number after it
+/// (`next_document_after`). The same frame naming the draft, once it is
+/// minted there, and the draft's own publication priced from a panel then
+/// answer these bytes, a mint landing between as above. A publication sent
+/// with no draft at all — the commit mints the edition alone, at the
+/// earlier number, and stages no draft's address — stages no more than
+/// this: the price stays a bound, an address's bytes and at most a
+/// number's turn of a byte above what such a commit writes.
+fn minted_of<W: LinkWorld>(world: &W, target: &PublishTarget, shot: &Shot) -> (Tumbler, Option<Tumbler>) {
+    let PublishTarget::Mint { account } = target else {
+        return (target.term().tumbler().clone(), None);
+    };
+    let next = match world.m3().mint_document(account, true) {
+        Ok((next, _)) => next.tumbler().clone(),
+        Err(_) => Tumbler::new(account.tumbler().iter().cloned().chain([Nat::from(0u32), Nat::from(1u32)])).expect("an account is nonempty"),
+    };
+    if shot.draft.is_some() {
+        return (next, None);
     }
+    (next_document_after(&next), Some(next))
+}
+
+/// Returns the document an account's chain hands out after `document`.
+///
+/// It is `document`'s address with the last component the next ordinary
+/// document's number. An account's documents are numbered densely from
+/// [`FIRST_ORDINARY_DOCUMENT`] on, past its first document and the block of
+/// well-known slots M3 reserves between the two, so the number after `n` is
+/// `n + 1`, and after the first document's it is the first ordinary one.
+fn next_document_after(document: &Tumbler) -> Tumbler {
+    let last = document.len() - 1;
+    let number = |n: &Nat| (n + 1u32).max(Nat::from(FIRST_ORDINARY_DOCUMENT));
+    Tumbler::new(document.iter().enumerate().map(|(at, component)| if at == last { number(component) } else { component.clone() })).expect("a document's address is nonempty")
 }
 
 /// Returns the bytes one correspondence record of a piece of `ispan`, a
@@ -724,7 +770,7 @@ pub(super) fn reinsert_tally<W: ReinsertWorld>(
 /// original's home, one read of the head of the chain published into,
 /// made only where that class admits the document, and, at the mint form,
 /// one peek of the number the account's chain hands out next
-/// (`edition_of`).
+/// (`minted_of`).
 ///
 /// The terms, each at the table's figure, and those that carry an ispan of
 /// the request or the member's address at the bytes of that ispan or address:
@@ -742,7 +788,7 @@ pub(super) fn reinsert_tally<W: ReinsertWorld>(
 ///   moves where it moves one ([`stored_tumbler_bytes`] of
 ///   [`Shot::moves_base_of`], in the placing record's own slot), the
 ///   edition's mint at the mint form (`edition_mint_bytes`, at the address
-///   the account's chain hands out next, `edition_of`),
+///   the account's chain hands out next, `minted_of`),
 ///   and the edition claim where the deposits claim, at either form
 ///   (`edition_claim_bytes`, at the edition's and the draft's addresses);
 /// * per draft the commit re-windows — the rendering draft where `places`
@@ -835,7 +881,7 @@ pub(super) fn reinsert_tally<W: ReinsertWorld>(
 /// and linear in the lists — plus the stray stabs, one `readlink` per rest
 /// whose original's home the class admits, the head of the chain published
 /// into where the class admits it, the next number of the account's chain
-/// at the mint form (`edition_of`), and the count's walk of the
+/// at the mint form (`minted_of`), and the count's walk of the
 /// draft-native ispans' stored pieces, at most
 /// M5's `MAX_REINSERTED_VALUES` of them and none past that budget;
 /// saturating, so an absurd request prices at `u64::MAX`.
@@ -915,14 +961,19 @@ pub(super) fn staged_bytes<W: LinkWorld>(
 ) -> u64 {
     // The shot's two fixed records, the member's address in each at the
     // bytes of the address it is minted at.
-    let edition = edition_of(world, target);
+    let (edition, new_draft) = minted_of(world, target, shot);
     let member = member_address(world, readable, target, &edition, shot);
     let mut bytes = (SHOT_BYTES - 2 * SHALLOW_MEMBER_BYTES).saturating_add(stored_tumbler_bytes(&member).saturating_mul(2));
     if let Some(base) = &shot.base {
         bytes = bytes.saturating_add(stored_tumbler_bytes(base.member.tumbler()));
     }
+    // The draft whose base the shot moves, in the placing record's own
+    // slot: the one it names, or the one a new module's frame is priced as
+    // minting first.
     if let Some(rendering) = shot.moves_base_of() {
         bytes = bytes.saturating_add(stored_tumbler_bytes(rendering.tumbler()));
+    } else if let Some(draft) = &new_draft {
+        bytes = bytes.saturating_add(stored_tumbler_bytes(draft));
     }
     // The partition a shot that names its change journals beside its ispans.
     bytes = bytes.saturating_add((shot.stretches.len() as u64).saturating_mul(STRETCH_BYTES));
@@ -930,7 +981,7 @@ pub(super) fn staged_bytes<W: LinkWorld>(
         bytes = bytes.saturating_add(edition_mint_bytes(&edition));
     }
     if deposits.claim {
-        bytes = bytes.saturating_add(edition_claim_bytes(&edition, shot.draft.as_ref()));
+        bytes = bytes.saturating_add(edition_claim_bytes(&edition, shot.draft.as_ref().map(Address::tumbler).or(new_draft.as_ref())));
     }
     // Per re-windowed draft its one record, past its places.
     for (draft, _) in rewindows {
@@ -1037,7 +1088,7 @@ pub(super) fn staged_bytes<W: LinkWorld>(
 /// Returns a content I-span of the chain of `edition`, as the
 /// member-position form resolves to and as a draft's words are minted: the
 /// edition's components then `0 · 1 · k` — the trunk's at the document
-/// form, the minted edition's at the mint form ([`edition_of`]) — the depth
+/// form, the minted edition's at the mint form ([`minted_of`]) — the depth
 /// and the numbers the span's bytes turn on, the ordinal `k` and the span's
 /// width the widest under 2³².
 fn content_span_of(edition: &Tumbler) -> Span {
@@ -1060,7 +1111,7 @@ fn content_span_of(edition: &Tumbler) -> Span {
 /// the base's components and one ordinal, for a base the head has moved
 /// past. At the mint form it is the first member of the edition the commit
 /// mints, one ordinal past the edition's own address (`edition`,
-/// [`edition_of`]).
+/// [`minted_of`]).
 ///
 /// THE CLASS, for the one read. Whether a member stands, and which is the
 /// head, are read off M3 (`trunk_head`) only where `readable` admits the
@@ -1096,6 +1147,28 @@ fn member_address<W: LinkWorld>(world: &W, readable: &Visibility<'_, W>, target:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Checks the document after one is its account's next ordinary one.
+    ///
+    /// That is the number after it, and after an account's first document
+    /// the first ordinary one, past the block of well-known slots; every
+    /// component above the last stands, at any depth of account. It is the
+    /// edition a mint form naming no draft is priced at, the draft priced
+    /// where the chain hands out its next document.
+    #[test]
+    fn the_document_after_one_is_the_accounts_next_ordinary_document() {
+        let t = |comps: &[u32]| Tumbler::new(comps.iter().map(|&c| Nat::from(c))).expect("nonempty");
+        for (document, after) in [
+            (&[1, 0, 1, 0, 1][..], &[1, 0, 1, 0, FIRST_ORDINARY_DOCUMENT][..]),
+            (&[1, 0, 1, 0, FIRST_ORDINARY_DOCUMENT], &[1, 0, 1, 0, FIRST_ORDINARY_DOCUMENT + 1]),
+            (&[1, 0, 1, 0, 127], &[1, 0, 1, 0, 128]),
+            (&[1, 200, 0, 300, 2, 0, 16_383], &[1, 200, 0, 300, 2, 0, 16_384]),
+        ] {
+            assert_eq!(next_document_after(&t(document)), t(after), "{document:?}");
+        }
+        let (at_127, at_128) = (t(&[1, 0, 1, 0, 127]), next_document_after(&t(&[1, 0, 1, 0, 127])));
+        assert_eq!(stored_tumbler_bytes(&at_128), stored_tumbler_bytes(&at_127) + 1, "the turn of a byte is the edition's, where the draft takes the last number of one");
+    }
 
     /// THE STORED BYTES ARE THE WRITTEN LENGTH. A tumbler's and a span's
     /// stored bytes are what the codec writes for them — at zero, at the
@@ -1179,7 +1252,7 @@ mod tests {
             assert_eq!(retraction_bytes(&member_link), RETRACTION_BYTES + 4 * grown + 2 * deeper, "{account:?}, document {number}: a retraction");
             assert_eq!(read_with_bytes(&document, document.tumbler()), READ_WITH_BYTES + 6 * grown + 2 * deeper, "{account:?}, document {number}: a read-with");
             assert_eq!(edition_mint_bytes(document.tumbler()), EDITION_MINT_BYTES + grown, "{account:?}, document {number}: the edition's mint");
-            assert_eq!(edition_claim_bytes(document.tumbler(), Some(&document)), EDITION_CLAIM_BYTES + 6 * grown + 2 * deeper, "{account:?}, document {number}: the edition's claim");
+            assert_eq!(edition_claim_bytes(document.tumbler(), Some(document.tumbler())), EDITION_CLAIM_BYTES + 6 * grown + 2 * deeper, "{account:?}, document {number}: the edition's claim");
             assert_eq!(unit_bytes(content_span_of(document.tumbler()).start()), REINSERTED_UNIT_BYTES + 2 * grown, "{account:?}, document {number}: a unit");
         }
         // An ordinal beneath a document: five bytes for any under 2³², its

@@ -111,8 +111,9 @@
 //! card, [`ClassScans`]. The class pool admits at most
 //! [`MAX_CONCURRENT_CLASS_SCANS`](scan::MAX_CONCURRENT_CLASS_SCANS)
 //! class-scan-SHAPED reads at once — the four-sets whose shape is
-//! world-sized: `ty` alone, nothing at all, or a `home` at an account or the
-//! node (`scan::is_class_scan` states the shapes and what each walks). The
+//! world-sized: `ty` alone, nothing at all, or a `home` span that does not
+//! lie inside one document, judged by its start and its reach
+//! (`scan::is_class_scan` states the shapes and what each walks). The
 //! per-document pool admits at most
 //! [`MAX_REGION_READS_PER_DOCUMENT`](scan::MAX_REGION_READS_PER_DOCUMENT)
 //! region reads of one document at once — the region family and

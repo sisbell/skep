@@ -2,7 +2,9 @@
 //! PUB-8.37; the home-index record's D3 and D4; skep #651): `/op` bounds the
 //! link-discovery reads by two pools. The CLASS pool admits at most two
 //! class scans at once — the four-sets whose SHAPE is world-sized: `ty`
-//! alone, nothing at all, or a `home` at an account or the node — and the
+//! alone, nothing at all, or a `home` span that does not lie inside one
+//! document, at an account or the node or reaching past the document it
+//! starts at or under — and the
 //! PER-DOCUMENT pool admits at most two region reads of one document at once
 //! — the region family and `delete_orphans`, keyed by the `d` their frame
 //! names — inside a ceiling of six across every document. Every other link
@@ -484,6 +486,143 @@ fn a_third_class_scan_is_refused_and_the_two_pools_are_disjoint() {
     assert_eq!(json(&body)["error"].as_str(), Some("history_busy"), "the other pool's own code");
     drop(held);
 
+    sd.shutdown();
+}
+
+/// Checks a `home` span is judged by its reach, never by its start alone.
+///
+/// The homes a span walks are those between its start and its reach. One
+/// that starts at a document and reaches across its siblings answers what
+/// the account's own span answers — every home under the account, one seek
+/// and one test apiece — and so does one whose start is no address, the
+/// account and a trailing separator; one that starts at a member of the
+/// document, or at a link position inside it, and reaches across the
+/// siblings answers the siblings' links. With both class permits held each
+/// is refused `scan_busy`, as the account's span is, on `find_links_ftt`,
+/// `count_ftt` and `window_ftt` alike. A span that stays inside the one
+/// document — its unit span, a member's, its link positions, a span from
+/// inside it to the end of its subtree — and the name-of-a-type lookup,
+/// whose `home` is the registry document's unit span, take no permit and
+/// answer under the hold what they answer free.
+#[test]
+fn a_home_span_reaching_past_one_document_takes_a_class_permit() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let sd = spawn(dir.path());
+    let port = sd.port();
+    let board = seed(port);
+    let owner = Some(board.owner.as_str());
+    // A second home under the account: one link homed in the claimant's
+    // draft, beside doc 1's own.
+    const T_CITATION: &str = "1.1.0.1.0.1.0.3.13";
+    let draft = &board.draft;
+    let cite = acked_addr(&op(
+        port,
+        owner,
+        &format!(
+            r#"{{"op":"make_link","home":"{draft}","from":{{"addrs":["{CLAIMANT_DOC1}.0.1.1"]}},"to":{{"addrs":["{draft}"]}},"ty":{{"addrs":["{T_CITATION}"]}}}}"#
+        ),
+    ));
+    // A span from `start` across four thousand documents of the account.
+    let across = |start: &str| format!(r#"[{{"start":"{start}","width":"0.0.0.0.4096"}}]"#);
+    let span = |start: &str, width: &str| format!(r#"[{{"start":"{start}","width":"{width}"}}]"#);
+    let from_the_document = across(CLAIMANT_DOC1);
+    let from_no_address = span(&format!("{CLAIMANT_ACCOUNT}.0"), "0.0.0.1");
+    let from_a_member = across(&format!("{CLAIMANT_DOC1}.1"));
+    let from_a_link_position = across(&format!("{CLAIMANT_DOC1}.0.2.1"));
+    let window = |home: &str| format!(r#"{{"cur":null,"n":4096,"op":"window_ftt","q":{{"from":"any","home":{home},"to":"any","ty":"any"}}}}"#);
+    let wide: Vec<(&str, String)> = vec![
+        ("find_links_ftt", find_links_ftt(&from_the_document, ANY, ANY, ANY)),
+        ("find_links_ftt", find_links_ftt(&from_no_address, ANY, ANY, ANY)),
+        ("find_links_ftt", find_links_ftt(&from_a_member, ANY, ANY, ANY)),
+        ("find_links_ftt", find_links_ftt(&from_a_link_position, ANY, ANY, ANY)),
+        ("find_links_ftt", find_links_ftt(&from_the_document, ANY, ANY, &unit_span(T_GRANT))),
+        ("count_ftt", count_ftt_slots(&from_the_document, ANY, ANY, ANY)),
+        ("window_ftt", window(&from_a_link_position)),
+    ];
+    let narrow: Vec<(&str, String)> = vec![
+        ("find_links_ftt", find_links_ftt(&unit_span(CLAIMANT_DOC1), ANY, ANY, ANY)),
+        ("find_links_ftt", find_links_ftt(&unit_span(&format!("{CLAIMANT_DOC1}.1")), ANY, ANY, ANY)),
+        ("find_links_ftt", find_links_ftt(&span(&format!("{CLAIMANT_DOC1}.0.2.1"), "0.0.0.0.0.0.0.5"), ANY, ANY, ANY)),
+        ("count_ftt", count_ftt_slots(&span(&format!("{CLAIMANT_DOC1}.0.2.1"), "0.0.0.0.1"), ANY, ANY, ANY)),
+        // The name of a type (§Link discovery reads): the registry
+        // document's unit span as `home`, the type in `to`, the meta-type
+        // in `ty`.
+        ("find_links_ftt", find_links_ftt(&unit_span("1.1.0.1.0.1"), ANY, &unit_span(T_CITATION), &unit_span("1.1.0.1.0.1.0.3.50"))),
+    ];
+
+    // Free: what each wide span walks. The account's own span is the
+    // measure — both homes' links, the grant's and the draft's.
+    let (st, v) = post(port, owner, &find_links_ftt(&unit_span(CLAIMANT_ACCOUNT), ANY, ANY, ANY));
+    assert_serves(st, &v, "the account's span with the pool free");
+    let under_the_account = addrs_of(&v);
+    assert!(under_the_account.contains(&board.grant) && under_the_account.contains(&cite), "two homes under the account: {under_the_account:?}");
+    let past_doc_1: Vec<String> = under_the_account.iter().filter(|a| !a.starts_with(&format!("{CLAIMANT_DOC1}.0.2."))).cloned().collect();
+    for (frame, expected, what) in [
+        (&wide[0].1, &under_the_account, "from the document: every home under the account"),
+        (&wide[1].1, &under_the_account, "from no address: every home under the account"),
+        (&wide[2].1, &past_doc_1, "from a member: every home past the document's own"),
+        (&wide[3].1, &past_doc_1, "from a link position: every home past the document's own"),
+    ] {
+        let (st, v) = post(port, owner, frame);
+        assert_serves(st, &v, what);
+        assert_eq!(&addrs_of(&v), expected, "{what}");
+    }
+    assert!(past_doc_1.contains(&cite), "a sibling's link, reached from inside doc 1: {past_doc_1:?}");
+    let free: Vec<Value> = narrow
+        .iter()
+        .map(|(name, frame)| {
+            let (st, v) = post(port, owner, frame);
+            assert_serves(st, &v, &format!("{name} inside one document serves with the pool free"));
+            v
+        })
+        .collect();
+
+    // Both class permits held: the wide spans are class scans, the narrow
+    // ones are not.
+    let daemon = sd.daemon();
+    let p1 = daemon.try_hold_scan_permit().expect("scan permit 1 of 2");
+    let p2 = daemon.try_hold_scan_permit().expect("scan permit 2 of 2");
+    assert!(daemon.try_hold_scan_permit().is_none(), "the class pool is exactly 2");
+    let (st, v) = post(port, owner, &find_links_ftt(&unit_span(CLAIMANT_ACCOUNT), ANY, ANY, ANY));
+    assert_scan_busy(st, &v, "find_links_ftt", CLASS_BUSY);
+    // Every frame's answer under the hold, said before any is judged, so a
+    // run that fails at the first still reports them all.
+    let held: Vec<(u16, Value)> = wide.iter().chain(&narrow).map(|(_, frame)| post(port, owner, frame)).collect();
+    for ((name, frame), (st, _)) in wide.iter().chain(&narrow).zip(&held) {
+        eprintln!("D-MEASURE class permits held, {name} {frame}: {st}");
+    }
+    for ((name, _), (st, v)) in wide.iter().zip(&held) {
+        assert_scan_busy(*st, v, name, CLASS_BUSY);
+    }
+    for ((name, frame), free) in narrow.iter().zip(&free) {
+        let (st, v) = post(port, owner, frame);
+        assert_serves(st, &v, &format!("{name} inside one document takes no class permit"));
+        assert_eq!(v["addrs"], free["addrs"], "and its answer is the unbounded one: {frame}");
+        assert_eq!(v["n"], free["n"], "and its count is the unbounded one: {frame}");
+    }
+    drop(p1);
+    drop(p2);
+    for (name, frame) in &wide {
+        let (st, v) = post(port, owner, frame);
+        assert_serves(st, &v, &format!("{name} serves once the class permits are released"));
+    }
+
+    // The name of a type is the registry's to give: the lookup names the
+    // registry document as its `home`. A link of the meta-type aimed at the
+    // type and homed elsewhere — any account may deposit one — is answered
+    // by the same two slots with `home` left `"any"`, and never by the
+    // lookup that names its home.
+    const META_TYPE: &str = "1.1.0.1.0.1.0.3.50";
+    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let look_alike = acked_addr(&op(
+        port,
+        Some(&signed),
+        &format!(r#"{{"op":"make_link","home":"{CLAIMANT_DOC1}","from":{{"addrs":["{CLAIMANT_DOC1}.0.1.1"]}},"to":{{"addrs":["{T_CITATION}"]}},"ty":{{"addrs":["{META_TYPE}"]}}}}"#),
+    ));
+    let lookup = |home: &str| addrs_of(&post(port, None, &find_links_ftt(home, ANY, &unit_span(T_CITATION), &unit_span(META_TYPE))).1);
+    let (anywhere, in_the_registry) = (lookup(ANY), lookup(&unit_span("1.1.0.1.0.1")));
+    assert!(anywhere.contains(&look_alike) && anywhere.len() == in_the_registry.len() + 1, "with no home named, a stranger's link of the meta-type answers beside the registry's: {anywhere:?}");
+    assert!(!in_the_registry.is_empty() && in_the_registry.iter().all(|a| a.starts_with("1.1.0.1.0.1.0.2.")), "the lookup that names the registry answers the registry's own links alone: {in_the_registry:?}");
     sd.shutdown();
 }
 

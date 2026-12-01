@@ -813,7 +813,8 @@ pub(super) fn j_response(r: &Response) -> Value {
         }
         // The link list (wire.md §Links (raw reads)): one entry an address
         // asked, in the request's order, each the link a read of it alone
-        // answers with the link's age ([`j_link_read`]), and one `as_of`.
+        // answers with the link's age and its state ([`j_link_read`]), and
+        // one `as_of`.
         Response::LinkValue { links, as_of } => (
             "link_value",
             vec![
@@ -1062,20 +1063,24 @@ fn j_document_metadata(m: &DocumentMetadata) -> Value {
 }
 
 /// Renders one entry of a `link_value` list: the link a read of the one
-/// address answers, and the link's age (wire.md §Links (raw reads)).
+/// address answers, the link's age and its state (wire.md §Links (raw
+/// reads)).
 ///
 /// `link` is the payload option, null = ⊥ (no link at that address, or one
 /// homed where the reader may not read). Beside it `at`, the position of
 /// the commit that minted the link, and `time` with `time_from` — three
 /// wire keys over two optional values, `time` and `time_from` null together
 /// where no testimony holds a reading, all three null where the position is
-/// unknown or the link reads as absent.
+/// unknown or the link reads as absent. And `retracted_at`, a fifth key
+/// always present: the position of the link's earliest retraction, null for
+/// an active link and null wherever `link` is.
 fn j_link_read(read: &LinkRead) -> Value {
     obj(vec![
         ("link", read.link.as_ref().map(j_link).unwrap_or(Value::Null)),
         ("at", read.at.map(j_seq).unwrap_or(Value::Null)),
         ("time", read.time.map(j_mint_time).unwrap_or(Value::Null)),
         ("time_from", read.time.map(j_time_from).unwrap_or(Value::Null)),
+        ("retracted_at", read.retracted_at.map(j_seq).unwrap_or(Value::Null)),
     ])
 }
 

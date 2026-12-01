@@ -103,12 +103,22 @@ impl Shape {
     ///
     /// Each list's length is the frame's own array's — the places counted
     /// where one is carried — a member absent, or no array, an empty list;
-    /// `body` is the frame's bytes as written, no signed body being composed
-    /// of a frame the caller holds whole; and `values` the distinct
-    /// positions its ispans name in the frame's `draft` and the drafts its
-    /// `also` names, an ispan that reads as none naming none. No member's
-    /// form is judged: a frame the board cannot parse is the board's to
-    /// refuse, where it is asked.
+    /// and `values` the distinct positions its ispans name in the frame's
+    /// `draft` and the drafts its `also` names, an ispan that reads as none
+    /// naming none. No member's form is judged: a frame the board cannot
+    /// parse is the board's to refuse, where it is asked.
+    ///
+    /// **`body` is the frame's own size, not the publish body's.** It is
+    /// the bytes of `frame` as written — the body of the request that asks
+    /// its price, which is what the request-body cap is held against here:
+    /// a frame past it cannot be sent to be priced. It is not the signed
+    /// body a `publish` of the frame carries, which a composed request's
+    /// `body` counts ([`Shape`] of a request built from a panel): that is
+    /// composed of the shot's values and its deposit rows, and no body is
+    /// composed of a frame the caller holds whole. So a frame's `body` and
+    /// the `body` of the same publication priced from its draft are two
+    /// figures of two things and differ, in either direction; every other
+    /// figure of the two prices is the board's, and agrees.
     pub fn of_frame(frame: &Value) -> Shape {
         let list = |member: &str| frame[member].as_array().map_or(&[][..], Vec::as_slice);
         let address = |v: &Value| v.as_str().and_then(parse_address);

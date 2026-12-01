@@ -308,8 +308,37 @@ fn touched_audit(l: &LinkState, touch: &Touch<'_>) -> Vec<Address> {
 /// predicate is asked, so the one-address home rule stands and PUB-6.47's
 /// bound is met by construction — a retraction homed where the reader may
 /// not read crosses as its position, and its address never leaves here.
+///
+/// The one computation of it: the retracted-links read's rows
+/// ([`find_links_v_history_on`]) and the state a link read answers by
+/// address ([`retracted_at_on`]) both read it here.
 fn retracted_at(l: &LinkState, m3: &M3State, a: &Address) -> Option<Seq> {
     l.retractions_of(a).filter_map(|record| m3.minted_at(&record)).min()
+}
+
+/// Returns the position of the earliest retraction of the link at `a`.
+///
+/// `None` where the link is active. It is the link's state as the store
+/// holds it, the tombstone, read by the link's address and never a search
+/// for links of the retraction type aimed at it. It is `Some` exactly where M7's
+/// `is_active` is false of a resident link whose retraction the position
+/// map dates: a link typed by an ancestor of the retraction type and aimed
+/// at `a` is no retraction and leaves it `None`, and a retraction that was
+/// itself retracted leaves its target's answer standing, the tombstone being
+/// monotone. The earliest across every home that retracted it, as a row of
+/// [`find_links_v_history_on`] carries it; `None` too where every retraction
+/// of the link was minted by a build before the position map.
+///
+/// **The home rule is the caller's, and it is asked first.** This read
+/// takes no predicate: it reads a hint by the link's own address and names
+/// no home. So a caller answering a reader asks its predicate of `a`'s home
+/// before it asks this, and makes no call at all for a link that reader may
+/// not read; served past that test the position would say that an address
+/// holds a retracted link (PUB-6.6). The position crosses whatever home the
+/// retraction sits in; the retraction record's address, its home and its
+/// bytes never do (PUB-6.47).
+pub fn retracted_at_on<W: DiscoveryWorld>(s: &Snapshot<W>, a: &Address) -> Option<Seq> {
+    retracted_at(s.world().links(), s.world().m3(), a)
 }
 
 /// The retracted-links read's row for `a`: its own commit position, and its

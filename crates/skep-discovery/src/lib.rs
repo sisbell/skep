@@ -4,7 +4,8 @@
 //! a content region it answers *which links touch here*; given a four-set
 //! descriptor it answers *which links match*; and it counts — by home too,
 //! to a budget, lifting no link — paginates, projects, retrieves endsets,
-//! answers a region's links retracted since with their positions, previews
+//! answers a region's links retracted since with their positions and one
+//! link's earliest retraction by its address, previews
 //! delete-orphaning, and traces supersession lineage — all by
 //! composing M7's homes-first spanfilade reads, home-range and typed reads
 //! (`homes_touching`/`stab_in_slots`/`count_in_slots`/
@@ -145,6 +146,14 @@
 //!   the document gate, and ahead of the resident-link read, so that under
 //!   one unreadable document a refused link and an address naming nothing
 //!   answer alike.
+//!
+//! One read takes no predicate, and the rule is its caller's:
+//! [`retracted_at_on`] answers a link's earliest retraction off a hint by
+//! the link's own address, naming no home, so its caller asks the rule of
+//! that link's home first and makes no call for a link it refuses — the
+//! absence rule, applied where the link itself is read. A link read by
+//! address does so (`read_link`, whose entry for a link its reader may not
+//! read is an absent address's in every member).
 //!
 //! Neither is the PER-ISPAN MASK (PUB-6.41, M6's `retrieve_v_masked`), which
 //! withholds in place; nothing here applies it. [`image_on`] and
@@ -329,6 +338,14 @@
 //!   homes it passes, never by the audit population, and an unreadable
 //!   home costs a step and nothing of its links; none when the image is
 //!   empty.
+//! * the link's retraction by its address ([`retracted_at_on`]) — one
+//!   lookup of M7's retractions hint by the link's address and one
+//!   `minted_at` lookup of M3's position map per retraction record it
+//!   holds, the least kept: the lookup a row of the retracted-links read
+//!   makes, by itself. No home is named, no link is read and no index is
+//!   walked, so it costs the link's own retractions — one for nearly every
+//!   retracted link, one a home that retracted it — and nothing for an
+//!   active one.
 //! * the descriptor family ([`findlinks_ftt_on`], [`count_ftt_on`],
 //!   [`window_ftt_on`]) — with the home slot constrained: one `homes_under`,
 //!   a seek per home holding links under the slot's spans, then one test of
@@ -502,7 +519,7 @@ pub use image::{content_vspan, image_on, image_page_on};
 pub use lineage::{in_claims_on, out_claims_on};
 pub use pointwise::{addressably_discoverable_from_on, project_on};
 pub use region::{
-    count_v_by_home_on, count_v_on, find_links_v_history_on, findlinks_v_on,
+    count_v_by_home_on, count_v_on, find_links_v_history_on, findlinks_v_on, retracted_at_on,
     retrieve_endsets_on, window_v_on,
 };
 pub use survival::{delete_orphans_counted_on, delete_orphans_on};

@@ -30,7 +30,7 @@ fn file(index: &mut SlotIndex, home: &Home, link: &Arc<Tumbler>, at: usize, span
 /// merged as a read merges them.
 fn walk<'q>(index: &'q SlotIndex, query: &'q Span) -> Touching<'q> {
     let mut streams = Vec::new();
-    index.streams(query, 0, 0, &mut streams);
+    index.streams(&[query], 0, &mut streams);
     streams.extend(index.residue_stream(0));
     Touching::open(vec![vec![query]], streams)
 }

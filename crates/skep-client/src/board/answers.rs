@@ -171,8 +171,19 @@ impl LinkSpan {
     }
 }
 
-/// A `read_link` answer's value: the three slots as spans, and the link's age
-/// (wire.md §The response envelope, `link_value`).
+/// A `read_link` answer's value: the three slots as spans, the link's age
+/// and its state (wire.md §The response envelope, `link_value`).
+///
+/// The slots and `at` never change once a link is read. `retracted_at` is
+/// the link's state as of the read that answered it: it moves once, from
+/// `None` to a position, and never back, since a retraction is never
+/// undone. So a value that names a position says so for good, and one that
+/// names none says the link was active when it was read. It is the board's
+/// own word on "already retracted" — the tombstone its plan reads — and a
+/// reader decides that by this member, never by a search for links of the
+/// retraction type aimed at the link: such a search answers a link typed by
+/// an ancestor of that type as well, and misses a retraction that was
+/// itself retracted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkValue {
     /// The `from` slot, in the order served.
@@ -184,6 +195,11 @@ pub struct LinkValue {
     /// The position of the commit that minted the link; `None` where the
     /// board serves `null` — a link a build before the position map minted.
     pub at: Option<u64>,
+    /// The position of the link's earliest retraction, across every home
+    /// that retracted it; `None` where the board serves `null` — an active
+    /// link, or one whose every retraction a build before the position map
+    /// minted.
+    pub retracted_at: Option<u64>,
 }
 
 impl LinkValue {
@@ -215,6 +231,17 @@ impl LinkValue {
     /// span and a `ty` that is no address.
     pub fn typed_at_or_under(&self, ty: &str) -> bool {
         self.ty.len() == 1 && subtree_ends(ty).is_some_and(|sub| lies_within(&self.ty[0], &sub))
+    }
+
+    /// Returns whether the stored `to` is exactly `addr`'s unit span.
+    ///
+    /// One span, the address's own. The wire matches a `to` by overlap, so a search for an address also
+    /// answers a link whose stored `to` only contains it, and one whose `to`
+    /// lies beneath it. A record that names one link as its whole `to` — a
+    /// retraction's target — is kept only where its stored slot is that one
+    /// address, as [`typed_exactly`](Self::typed_exactly) keeps a type.
+    pub fn to_exactly(&self, addr: &str) -> bool {
+        self.to.len() == 1 && self.to[0].start == addr && self.to[0].is_unit()
     }
 
     /// Returns whether some span of the stored `to` lies at or under `addr`.
@@ -297,8 +324,10 @@ impl ToFilter {
 
 /// Decodes one entry of a `read_link` answer ([`list_entries`]):
 /// `Some(None)` for `link: null`, the absent address's answer (wire.md §The
-/// read predicate), `Some(Some(value))` for a link, `None` for an entry
-/// whose slots do not read as three lists of spans.
+/// read predicate), `Some(Some(value))` for a link — its slots, its `at`
+/// and its `retracted_at`, each position `None` where the board serves
+/// `null` — and `None` for an entry whose slots do not read as three lists
+/// of spans.
 pub fn link_value(v: &Value) -> Option<Option<LinkValue>> {
     if v["link"].is_null() {
         return Some(None);
@@ -314,7 +343,7 @@ pub fn link_value(v: &Value) -> Option<Option<LinkValue>> {
             .map(|s| Some(LinkSpan { start: s["start"].as_str()?.to_string(), width: s["width"].as_str()?.to_string() }))
             .collect()
     };
-    Some(Some(LinkValue { from: slot(0)?, to: slot(1)?, ty: slot(2)?, at: v["at"].as_u64() }))
+    Some(Some(LinkValue { from: slot(0)?, to: slot(1)?, ty: slot(2)?, at: v["at"].as_u64(), retracted_at: v["retracted_at"].as_u64() }))
 }
 
 /// The board's price of a publication: a `publish_cost` answer (wire.md

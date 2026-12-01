@@ -10,7 +10,7 @@ use std::fmt;
 use std::time::{Duration, Instant};
 
 use parking_lot::{Condvar, Mutex};
-use skep_address::{document_of, validate, Address, Tumbler};
+use skep_address::{is_prefix, validate, Address, Level, Span, Tumbler};
 use skep_discovery::{FourSet, SlotSpec};
 use skep_febe::Op;
 use skep_util::permits::{edge_clock_now, EdgeTracker, Permit, Permits};
@@ -21,8 +21,9 @@ use skep_core::limits::EDGE_HOLD_DOWN;
 ///
 /// Class scans (wire v7.9) are the link-discovery reads whose SHAPE is
 /// world-sized — [`is_class_scan`] states the shapes: a four-set that walks
-/// a whole type class or the whole board, or every home under an account or
-/// the node — each costing one home test per home the class or the board
+/// a whole type class or the whole board, or the homes of more than one
+/// document, every home between a `home` span's start and its reach — each
+/// costing one home test per home the class, the board or the span
 /// holds, whatever the request's own size, and each repeatable at will from
 /// any unauthenticated peer.
 ///
@@ -468,7 +469,8 @@ impl ClassScans {
 /// same commit). So a read's cost is its candidate homes and the readable
 /// homes' links, and what the WORLD sets, rather than the request, is the
 /// count of homes a shape must visit: a type class's or the board's, or
-/// every home under an account or the node.
+/// every home a `home` span holds between its start and its reach, where
+/// that is more than one document's.
 ///
 /// **The class scans**, each a four-set shape of `find_links_ftt`,
 /// `count_ftt` or `window_ftt`, bounded whatever `cur` and `n` say and
@@ -484,19 +486,28 @@ impl ClassScans {
 /// * the all-`"any"` four-set — M8's `homes`, a seek per home the store
 ///   holds, one test apiece and the admitted homes' chains: the whole
 ///   board, that shape's superset;
-/// * a `home` slot some span of which names an ACCOUNT or the NODE — M8's
-///   `homes_under`, a seek per home under the span and one test apiece,
-///   each admitted home's chain read as one key range, or stabbed within
-///   the home on the cheapest link slot where one is constrained beside.
-///   The home slot drives wherever it is constrained, so
-///   this shape walks every home under the account or the board whatever
+/// * a `home` slot some span of which does not lie inside one document — M8's
+///   `homes_under`, a seek per home between the span's start and its reach
+///   and one test apiece, each admitted home's chain read as one key
+///   range, or stabbed within the home on the cheapest link slot where one
+///   is constrained beside. The home slot drives wherever it is
+///   constrained, so this shape walks every home the span holds whatever
 ///   its other slots hold: a `ty` or a `from` beside it narrows each home's
-///   read to its hits on that slot, never the homes walked. The one place a slot's
-///   VALUE is read at admission: the span's start, projected by M1's
-///   `document_of` — `None` for an account or the node, which lie under no
-///   document — the projection M8's own home rule uses, so the bound and the
-///   reads agree on what a home is. A start that is no address names no
-///   account.
+///   read to its hits on that slot, never the homes walked. The walk
+///   admits every home from the span's start to its reach, so the span is
+///   judged by both, the one place a slot's value is read at admission
+///   (`lies_inside_one_document`): a span is inside one document where its
+///   start lies at or under a document — the document itself, a version
+///   member of it, or any position beneath either — and its reach is no
+///   further than the end of that document's subtree, members and all. So
+///   a span at an account or the node is a class scan, its start under no
+///   document; so is one that starts at a document, at a member or at a
+///   position inside one and reaches across the document's siblings; and
+///   so is one whose start is no address at all — an account and a
+///   trailing separator spell every document under it. A document is M1's:
+///   the start's own components through the first of its document field,
+///   read by `validate`, so the bound and the reads agree on what a home
+///   is.
 ///
 /// **The region reads** draw on the per-document pool and not on this one
 /// ([`region_document`]): `find_links_v`, `count_v`, `window_v`,
@@ -534,11 +545,13 @@ impl ClassScans {
 /// **Every other link read takes no permit**, each absence a fact about the
 /// read rather than a judgement:
 ///
-/// * the FTT family's other shapes — a `home` naming a document or a version
-///   member, whatever else is constrained, reads that home's links alone
-///   (`homes_under` at one seek, then `homed_in` over one key range, or
-///   `match_links_in`, the stab within the home on the cheapest link slot,
-///   where one is constrained beside); a `from` or
+/// * the FTT family's other shapes — a `home` whose every span lies inside
+///   one document, whatever else is constrained, reads the homes of that
+///   document alone: its unit span the document and its members, a member's
+///   that member, a span beneath a document no home at all
+///   (`homes_under` at a seek a home it names, then `homed_in` over one key
+///   range apiece, or `match_links_in`, the stab within the home on the
+///   cheapest link slot, where one is constrained beside); a `from` or
 ///   a `to` constrained, with or without `ty`, drives from the directory of
 ///   homes with a filing in the span's blocks, the constraint with the
 ///   fewest candidate homes driving (`fewest_homes`, a bounded walk of
@@ -569,8 +582,9 @@ impl ClassScans {
 /// every other op answers `false`, so a new read that walks a whole class
 /// must be added here by hand — `write_meta`'s table, which the compiler
 /// does force, reaches writes alone. Of a query, the slots' constrainedness
-/// and the home slot's tier are read, and nothing else: not the class, not
-/// the cursor, not whether M8 would answer it off its own descriptor.
+/// and the home slot's spans — each one's start and reach — are read, and
+/// nothing else: not the class, not the cursor, not whether M8 would
+/// answer it off its own descriptor.
 pub(super) fn is_class_scan(op: &Op) -> bool {
     match op {
         Op::FindLinksFtt { q } | Op::CountFtt { q } | Op::WindowFtt { q, .. } => class_scan_shape(q),
@@ -579,12 +593,12 @@ pub(super) fn is_class_scan(op: &Op) -> bool {
 }
 
 /// Whether the four-set `q` is a class-scan shape: `ty` alone or nothing
-/// constrained, or a `home` span at an account or the node.
+/// constrained, or a `home` span that does not lie inside one document.
 fn class_scan_shape(q: &FourSet) -> bool {
     match &q.home {
-        // The home slot drives: every home under the span, whatever else
-        // the four-set holds.
-        SlotSpec::Spans(h) => h.spans().any(|span| names_an_account_or_the_node(span.start())),
+        // The home slot drives: every home between a span's start and its
+        // reach, whatever else the four-set holds.
+        SlotSpec::Spans(h) => h.spans().any(|span| !lies_inside_one_document(span)),
         // The zero: unsatisfiable, answered off the slots.
         SlotSpec::Empty => false,
         // No home: the class (`ty` alone) or the board (nothing at all).
@@ -592,10 +606,51 @@ fn class_scan_shape(q: &FourSet) -> bool {
     }
 }
 
-/// Whether `start` is an address with no document field — an account or the
-/// node — so a `home` span starting there covers every home beneath it.
-fn names_an_account_or_the_node(start: &Tumbler) -> bool {
-    validate(start.clone()).is_ok_and(|a| document_of(&a).is_none())
+/// Returns whether a `home` span lies inside one document's subtree.
+///
+/// The homes such a span holds are that document's own: the document and
+/// its version members. The walk a `home` span drives admits every home from the span's start
+/// to its reach, so both are judged. The start must lie at or under a
+/// document (`document_at_or_over`): at an account or the node, or where it
+/// is no address, the span lies under no one document. The reach must then
+/// be no further than the end of that document's subtree, which holds in
+/// two cases and no other: the reach still lies under the document, or it
+/// is the document's own address with its last component one more — the
+/// address the subtree ends at. Both are read off the reach's components
+/// against the document's; no span of the document is built to compare.
+fn lies_inside_one_document(span: &Span) -> bool {
+    let Some(document) = document_at_or_over(span.start()) else {
+        return false;
+    };
+    let reach = span.reach();
+    if is_prefix(&document, &reach) {
+        return true; // the reach itself lies under the document
+    }
+    let last = document.len() - 1;
+    reach.len() == document.len()
+        && reach.iter().zip(document.iter()).enumerate().all(|(at, (theirs, ours))| if at == last { *theirs == ours + 1u32 } else { theirs == ours })
+}
+
+/// Returns the document `start` lies at or under, or `None` for none.
+///
+/// The document is the trunk, version components cut off. It is `start`'s
+/// own components through the first of its document field,
+/// the one past its second separator, where M1 reads them as a document's
+/// address (`validate`). An account or the node has no second separator;
+/// a start that is no address may still lie under a document — a document
+/// and a trailing separator do — and is read the same way, by its prefix.
+/// A version member, a position beneath a document or beneath a member, and
+/// the document itself all answer the one document, whose subtree holds
+/// them.
+fn document_at_or_over(start: &Tumbler) -> Option<Tumbler> {
+    let zero = skep_address::Nat::from(0u32);
+    let second_separator = start.iter().enumerate().filter(|(_, component)| **component == zero).map(|(at, _)| at).nth(1)?;
+    let len = second_separator + 2;
+    if start.len() < len {
+        return None; // the separator ends it: no document component follows
+    }
+    let document = Tumbler::new(start.iter().take(len).cloned()).ok()?;
+    validate(document.clone()).is_ok_and(|a| a.level() == Level::Document).then_some(document)
 }
 
 /// Returns the document a region read names, the key of the per-document

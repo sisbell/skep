@@ -130,7 +130,7 @@ mod state;
 // deposit, and the publication's with the staging functions it composes.
 mod writes;
 
-pub use budget::{MAX_PUBLICATION_READS, MAX_SLOT_SPANS};
+pub use budget::{MAX_PUBLICATION_ENTRY_READS, MAX_PUBLICATION_READS, MAX_SLOT_SPANS};
 pub use class::{coverage_class, CoverageClass};
 pub use endset::{enc, Endset, IntoSpans, Link, Spans};
 // The one caller-identity type of the write-surface ownership gate —

@@ -37,7 +37,7 @@ use crate::common::{base64_decode, draft_of, seeded_bytes, stage_of, stamped, Fe
 /// reach, the three calls the adapter makes of the shell itself (`op`,
 /// `session`, `close`), and the wire's `publish`, which the shell runs as its
 /// `publication` family.
-const NOT_OFFERED: [&str; 16] = ["keygen", "fingerprint", "claim", "enroll", "bind", "recover", "rotate", "retire", "handoff", "accept", "upload", "restore", "op", "session", "close", "publish"];
+const NOT_OFFERED: [&str; 17] = ["keygen", "fingerprint", "claim", "enroll", "bind", "recover", "rotate", "retire", "handoff", "accept", "upload", "restore", "op", "session", "close", "publish", "publish_cost"];
 
 /// The six wire ops the first catalog lacked, `publish` aside.
 const ADDED_OPS: [&str; 6] = ["effective_owner", "key_set", "retrieve_i", "content_frontier", "edition_claims", "universal_grants"];
@@ -45,11 +45,12 @@ const ADDED_OPS: [&str; 6] = ["effective_owner", "key_set", "retrieve_i", "conte
 /// The shell's calls and the apparatus, as tools.
 ///
 /// The shell's calls take the publication family's four among them, the
-/// read of a draft's standing beside them, and the merge family's four; the
+/// read of a draft's standing and the price with no panel stood beside
+/// them, and the merge family's four; the
 /// apparatus is ten, the two text edits, the move of whole lines, the mark
 /// of a draft, the diff since one, the restore of a draft's past state and
 /// the catalog's help among them.
-const ADAPTER_TOOLS: [&str; 26] = [
+const ADAPTER_TOOLS: [&str; 27] = [
     "boards",
     "health",
     "probe",
@@ -62,6 +63,7 @@ const ADAPTER_TOOLS: [&str; 26] = [
     "publication_confirm",
     "publication_cancel",
     "publication_standing",
+    "publication_price",
     "merge_compose",
     "merge_land",
     "merge_undo",
@@ -291,6 +293,79 @@ fn a3_every_tool_is_listed_and_a_publish_lands_a_version() {
     assert_eq!(frontier["resp"], "frontier", "{frontier}");
     let by_identity = mcp.call_json("retrieve_i", json!({"spans": [{"start": run["i_start"], "width": "3"}]}));
     assert_eq!(by_identity["resp"], "i_delivery", "{by_identity}");
+    assert!(mcp.finish().success());
+}
+
+/// A3: the price with no panel, through the adapter, in both its forms.
+///
+/// A draft staged from an edition and written: `publication_price` answers
+/// its price and the board's five budgets with no panel stood —
+/// `publication_count` after it answers `no_panel` — and the price is the
+/// one `publication_open` then answers for the same members. With that
+/// panel standing, a price of the same draft over another selection leaves
+/// it as it stood: its next count answers as before. The draft published,
+/// a new edition's own frame — the mint form with its account, ispans of
+/// the published words and a set it is read with, no draft named — is
+/// priced by one call: the figures and the budgets a `publish_cost` of the
+/// same members answers the same principal, the board's head where it
+/// stood and no document minted (the mutants that stand the price's panel,
+/// answer a figure of the adapter's own, leave a budget out or mint a draft
+/// to price the frame answer otherwise).
+#[test]
+fn a3_the_price_with_no_panel_answers_the_opens_price_and_a_frames_with_nothing_minted() {
+    let fixture = Fixture::new("a3-price");
+    let mut mcp = Launch::over(&fixture, 1).spawn();
+    mcp.initialize();
+    let racer = fixture.racer(1);
+    let edition = mcp.acked("create_new_document", json!({"account": CLAIMANT_ACCOUNT, "published": true}))["addr"].as_str().expect("the edition").to_string();
+    let draft = stage_of(&mut mcp, &edition);
+    let typed = mcp.position();
+    let minted = mcp.acked("insert", json!({"as_of": typed, "doc": draft, "at": {"subspace": "1", "ordinal": "1"}, "values": ["abc def"]}));
+    let budgets = ["read_budget", "entry_budget", "byte_budget", "unit_budget", "position_budget"];
+
+    // THE DRAFT's FORM: the open's price, and no panel.
+    let members = json!({"draft": draft, "doc": edition});
+    let priced = mcp.call_json("publication_price", members.clone());
+    assert!(budgets.iter().all(|budget| priced[budget].as_u64().is_some_and(|n| n > 0)) && priced["price"]["over"] == json!([]), "a price and the board's five budgets: {priced}");
+    assert_eq!(mcp.call_error("publication_count", json!({}))["name"], "no_panel", "the price stood no panel");
+    let panel = mcp.call_json("publication_open", members.clone());
+    assert_eq!(priced["price"], panel["price"], "the price publication_open answers for the same members");
+    let counted = mcp.call_json("publication_count", json!({}));
+    let first = minted["addr"].as_str().and_then(|addr| addr.rsplit('.').next()).and_then(|n| n.parse::<u64>().ok()).expect("the first byte's ordinal");
+    let part = mcp.call_json("publication_price", json!({"draft": draft, "doc": edition, "selection": [{"origin": draft, "i_start": first, "width": 3}]}));
+    assert_eq!((part["price"]["values"].as_u64(), priced["price"]["values"].as_u64()), (Some(3), Some(7)), "a part priced beside the panel: {part}");
+    assert_eq!(mcp.call_json("publication_count", json!({})), counted, "the standing panel answers its next count as before");
+    let acked = mcp.call_json("publication_confirm", json!({}));
+    assert_eq!(acked["outcome"], "acknowledged", "{acked}");
+
+    // THE FRAME's FORM: a new edition's own frame, no draft standing.
+    let frame = json!({
+        "mint": true, "account": CLAIMANT_ACCOUNT,
+        "ispans": [{"origin": edition, "i_start": format!("{edition}.0.1.1"), "width": "3"}, {"origin": edition, "i_start": format!("{edition}.0.1.5"), "width": "3"}],
+        "read_with": [edition],
+    });
+    let (head, listed) = (racer.head(), mcp.call_json("places", json!({}))["docs"].as_array().map(Vec::len));
+    let priced = mcp.call_json("publication_price", frame.clone());
+    let mut asked = frame.clone();
+    asked["op"] = json!("publish_cost");
+    let raw = racer.op(&asked);
+    assert_eq!(raw["resp"], "publish_cost", "the premise: {raw}");
+    let n = |member: &str| raw[member].as_u64().unwrap_or_else(|| panic!("`{member}`: {raw}"));
+    let entry_reads = n("homes") * n("entries");
+    assert_eq!(
+        (priced["price"]["units"].as_u64(), priced["price"]["reads"].as_u64(), priced["price"]["entry_reads"].as_u64(), priced["price"]["bytes"].as_u64()),
+        (Some(n("units")), Some(entry_reads + n("rewindow") + n("fence") + n("by_reference")), Some(entry_reads), Some(n("staged_bytes"))),
+        "the board's figures, as a publish_cost of the same members answers them: {priced} against {raw}"
+    );
+    for budget in budgets {
+        assert_eq!(priced[budget], raw[budget], "{budget} is the board's own");
+    }
+    assert_eq!((&priced["price"]["lists"], &priced["price"]["over"]), (&json!([2, 0, 0, 0, 1, 0]), &json!([])), "the lists read off the frame: {priced}");
+    assert_eq!((racer.head(), mcp.call_json("places", json!({}))["docs"].as_array().map(Vec::len)), (head, listed), "the head unmoved, nothing minted");
+    assert_eq!(mcp.call_error("publication_count", json!({}))["name"], "no_panel", "and no panel stood");
+    // The raw read is no tool of the adapter's: the price serves it.
+    let v = mcp.request("tools/call", json!({"name": "publish_cost", "arguments": frame}));
+    assert!(v["error"]["code"] == json!(-32602) && v["error"]["message"].as_str().is_some_and(|m| m.contains("'publish_cost'")), "{v}");
     assert!(mcp.finish().success());
 }
 

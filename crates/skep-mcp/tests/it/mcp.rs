@@ -660,9 +660,11 @@ fn a_log_no_one_reads_fails_no_work() {
 /// withholds from an agent, and a `doc` to `restore_text` or
 /// `merge_withdraw`, whose draft is `draft`; a member of an `edit_text`
 /// pair the shell would ignore, a pair's own `doc` among them, named with
-/// its pair's index; and a wire op's arguments of the shape the shell reads
+/// its pair's index; a wire op's arguments of the shape the shell reads
 /// as its `/op-at` form, whose inner frame it would send to the board's
-/// history. A wire op's other arguments pass through unread: the board's
+/// history; a read's position, `as_of`, of no form; and a position on a
+/// write whose frame carries none — a link write, a mint — nothing sent,
+/// the board's head where it stood. A wire op's other arguments pass through unread: the board's
 /// verdict on a stranger member is data. A member of the wrong form, or
 /// missing, reaches the shell — `fetch`'s `i`, `changes_since`'s `under`, an
 /// adapter tool's `opts` or an option in it, which the door passes on
@@ -690,6 +692,9 @@ fn a_call_the_adapter_will_not_run_is_invalid_params_and_one_of_the_wrong_form_t
         (json!({"name": "places", "arguments": {"opts": {"undr": "1.0.1"}}}), "'undr'"),
         (json!({"name": "search", "arguments": {"query": "x", "opts": {"reindex": true}}}), "'reindex'"),
         (json!({"name": "doc_metadata", "arguments": {"at": 1, "frame": {"op": "retrieve_v", "specs": []}}}), "'frame'"),
+        (json!({"name": "doc_metadata", "arguments": {"docs": [CLAIMANT_DOC1], "as_of": "1"}}), "'as_of'"),
+        (json!({"name": "make_link", "arguments": {"home": CLAIMANT_DOC1, "from_": {"addrs": []}, "to": {"addrs": [CLAIMANT_DOC1]}, "ty": {"addrs": ["1.1.0.1.0.1.0.3.13"]}, "as_of": 1}}), "'as_of'"),
+        (json!({"name": "create_new_document", "arguments": {"account": CLAIMANT_ACCOUNT, "as_of": 1}}), "'as_of'"),
         (json!({"name": "edit_text", "arguments": {"doc": CLAIMANT_DOC1, "edits": [{"old": "a", "new": "b"}, {"old": "c", "new": "d", "doc": CLAIMANT_DOC1}]}}), "'edits[1].doc'"),
         (json!({"name": "move_lines", "arguments": {"doc": CLAIMANT_DOC1, "from": 2, "before": 1}}), "'from'"),
         (json!({"name": "restore_text", "arguments": {"doc": CLAIMANT_DOC1, "at": 1, "as_of": 2}}), "'doc'"),
@@ -702,6 +707,14 @@ fn a_call_the_adapter_will_not_run_is_invalid_params_and_one_of_the_wrong_form_t
     }
     let v = mcp.call_json("doc_metadata", json!({"docs": [CLAIMANT_DOC1], "stranger": 1}));
     assert_eq!((v["kind"].as_str(), v["body"]["op"].as_str()), (Some("refused"), Some("unparseable")), "a wire op's stranger member is the board's to refuse: {v}");
+    // A read at a position is answered from that position, its `as_of` the
+    // position asked; one past the head is the board's verdict, as data.
+    let head = mcp.position();
+    let at = mcp.call_json("doc_metadata", json!({"docs": [CLAIMANT_DOC1], "as_of": head}));
+    assert_eq!((at["resp"].as_str(), at["as_of"].as_u64()), (Some("doc_metadata"), Some(head)), "a read at a position: {at}");
+    let past = mcp.call_json("doc_metadata", json!({"docs": [CLAIMANT_DOC1], "as_of": head + 1_000_000}));
+    assert_eq!((past["kind"].as_str(), past["name"].as_str(), past["body"]["error"].as_str()), (Some("refused"), Some("beyond_head"), Some("beyond_head")), "a position past the head: {past}");
+    assert_eq!(mcp.position(), head, "nothing of the refused writes was sent");
     for (tool, args, what) in [
         ("fetch", json!({}), "i"),
         ("fetch", json!({"i": 7}), "i"),
@@ -772,4 +785,101 @@ fn a_closed_stdout_ends_the_adapter() {
     assert!(log[said..].contains(": the harness reads no more answers"), "{log}");
     let stopping = log.find("stopping: closing the session at the board, saving the index").unwrap_or_else(|| panic!("the clean stop ran, its session closed at the board:\n{log}"));
     assert!(said < stopping, "the end's cause before the stop's line:\n{log}");
+}
+
+/// A long image is read whole at one position, a writer between its pages.
+///
+/// A draft in more ispans than one image answer carries — 4,097, and 8,200
+/// — is read in pages while another writer writes to it between every two
+/// pages. At the head the continuation is refused `page_moved`, the first
+/// page read again three times over and each time the same. Read with
+/// `as_of`, the position the last first page answered, every page is
+/// answered though the writer still writes between every two: ⌈R ÷ 4,096⌉
+/// calls for the R ispans that state holds, each page's `as_of` the
+/// position, and the pages' ispans joined are that state's image as the
+/// suite reads it whole at the position off the board itself. A write
+/// given the position is refused -32602 naming the member, the board's
+/// head where it stood (the mutant that drops the position reads at the
+/// head and meets `page_moved`; the one that admits a position on a write
+/// sends it).
+#[test]
+fn a_long_image_is_read_whole_at_one_position_under_a_writer_between_every_two_pages() {
+    use skep_client::board::{frames, paged_image, AtAnswer, Board};
+    const PAGE: u64 = 4_096;
+    const WIDE: u64 = 1_000_000;
+    let fixture = Fixture::new("position");
+    let mut mcp = Launch::over(&fixture, 1).spawn();
+    mcp.initialize();
+    let racer = fixture.racer(1);
+    let token = fixture.bare_session(1);
+    let board = Board::new(skep_client::Origin::parse(&fixture.origin()).expect("a canonical origin"), skep_client::PlainHttp::new());
+    // A page of the image from the content ordinal `from` on: the first,
+    // or the continuation of the page whose `next` is `cur`.
+    let page = |mcp: &mut crate::common::Mcp, doc: &str, cur: Option<&serde_json::Value>, as_of: Option<u64>| {
+        let from = cur.map_or(1, |cur| cur["at"].as_str().and_then(|at| at.parse::<u64>().ok()).or(cur["at"].as_u64()).expect("the next page's first ordinal"));
+        let mut args = json!({"d": doc, "region": [{"start": format!("1.{from}"), "width": format!("0.{}", WIDE - from)}]});
+        if let Some(cur) = cur {
+            args["cur"] = cur.clone();
+        }
+        if let Some(as_of) = as_of {
+            args["as_of"] = json!(as_of);
+        }
+        mcp.call_json("image", args)
+    };
+    for ispans in [PAGE + 1, 2 * PAGE + 8] {
+        // The draft: twice as many bytes typed as it keeps ispans, then
+        // every second kept by one edit, no two I-adjacent.
+        let doc = draft_of(&mut mcp, CLAIMANT_ACCOUNT);
+        let typed = mcp.position();
+        let minted = mcp.acked("insert", json!({"as_of": typed, "doc": doc, "at": {"subspace": "1", "ordinal": "1"}, "values": ["w".repeat(2 * ispans as usize)]}));
+        let (chain, start) = minted["addr"].as_str().and_then(|addr| addr.rsplit_once('.')).expect("the first byte's address");
+        let start: u64 = start.parse().expect("an ordinal");
+        let kept: Vec<serde_json::Value> = (0..ispans).map(|k| json!({"origin": doc, "i_start": format!("{chain}.{}", start + 2 * k), "width": "1"})).collect();
+        mcp.acked("edit", json!({"doc": doc, "as_of": minted["at"], "changes": [{"at": {"subspace": "1", "ordinal": "1"}, "width": (2 * ispans).to_string(), "ispans": kept}]}));
+
+        // AT THE HEAD: the first page, the writer, the continuation.
+        let mut first = json!(null);
+        for attempt in 0..3 {
+            first = page(&mut mcp, &doc, None, None);
+            assert_eq!((first["resp"].as_str(), first["ispans"].as_array().map(Vec::len)), (Some("image_page"), Some(PAGE as usize)), "{ispans}, attempt {attempt}: a first page: {first}");
+            racer.insert(&doc, 1, "!");
+            let moved = page(&mut mcp, &doc, Some(&first["next"]), None);
+            assert_eq!((moved["kind"].as_str(), moved["name"].as_str()), (Some("refused"), Some("page_moved")), "{ispans}, attempt {attempt}: at the head a moved draft's continuation is refused: {moved}");
+        }
+
+        // AT ONE POSITION: the state the last first page read.
+        let at = first["as_of"].as_u64().expect("the first page's position");
+        let whole = paged_image(&frames::image(&doc, 1, WIDE), |frame, _| match board.op_at(Some(&token), at, frame) {
+            Ok(AtAnswer::Document(v)) => Ok(v),
+            other => Err(format!("{other:?}")),
+        })
+        .unwrap_or_else(|e| panic!("the state's image at {at}: {e}"));
+        let state = whole["ispans"].as_array().expect("the state's image").clone();
+        assert_eq!((whole["resp"].as_str(), state.len() as u64), (Some("ispans"), ispans + 2), "the premise: the draft's ispans and the writer's two bytes before the position: {}", state.len());
+        let head = racer.head();
+        let (mut joined, mut calls, mut cur) = (Vec::new(), 0u64, None);
+        loop {
+            let answered = page(&mut mcp, &doc, cur.as_ref(), Some(at));
+            calls += 1;
+            assert_eq!(answered["as_of"].as_u64(), Some(at), "{ispans}: page {calls} is the position's: {answered}");
+            joined.extend(answered["ispans"].as_array().unwrap_or_else(|| panic!("{ispans}: page {calls} answers ispans, never page_moved: {answered}")).iter().cloned());
+            match answered["resp"].as_str() {
+                Some("image_page") => {
+                    racer.insert(&doc, 1, "!");
+                    cur = Some(answered["next"].clone());
+                }
+                Some("ispans") => break,
+                other => panic!("{ispans}: page {calls} answered {other:?}: {answered}"),
+            }
+        }
+        assert_eq!((calls, joined.len()), (state.len().div_ceil(PAGE as usize) as u64, state.len()), "{ispans}: every page of the one state, a call a page");
+        assert_eq!(joined, state, "{ispans}: the pages joined are the state's image, read whole at the position");
+        assert!(calls >= 2 && racer.head() > head, "the premise: more than one page, the writer's commits between them");
+        // A write is never sent at a position.
+        let before = racer.head();
+        let v = mcp.request("tools/call", json!({"name": "nullify", "arguments": {"home": doc, "target": format!("{doc}.0.2.1"), "as_of": at}}));
+        assert!(v["error"]["code"] == json!(-32602) && v["error"]["message"].as_str().is_some_and(|m| m.contains("nullify is a write and takes no 'as_of'")), "{v}");
+        assert_eq!(racer.head(), before, "nothing sent");
+    }
+    assert!(mcp.finish().success());
 }

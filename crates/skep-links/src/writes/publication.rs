@@ -60,8 +60,9 @@
 //! into, which both terms read, and over the UNITS its re-insert comes to,
 //! M5's own count of them, which the price carries as a figure of its own —
 //! which a transport asks of a snapshot ahead
-//! of its lock and refuses past [`MAX_PUBLICATION_READS`] or past the
-//! kernel's transaction budget. Everything it counts of a document is
+//! of its lock and refuses past [`MAX_PUBLICATION_READS`], past the hold on
+//! the entries' own reads inside it ([`MAX_PUBLICATION_ENTRY_READS`]) or
+//! past the kernel's transaction budget. Everything it counts of a document is
 //! counted at the caller's visibility class, the class the commit reads at.
 //! The composite reads and stages as it did; the price merely bounds it.
 
@@ -83,7 +84,7 @@ use super::{
     correspondence_type, emit_core, is_correspondence_class, EmitCoreError, Gate, HomeFault,
     LinkWriter, Visibility,
 };
-use crate::budget::{MAX_PUBLICATION_READS, MAX_SLOT_SPANS};
+use crate::budget::{MAX_PUBLICATION_ENTRY_READS, MAX_PUBLICATION_READS, MAX_SLOT_SPANS};
 use crate::endset::{enc, Endset, Link};
 use crate::error::{PlanFault, PublicationError};
 use crate::state::{EndView, LinkRec, View, FROM, TYPE};
@@ -220,9 +221,10 @@ fn rewindows<'a>(
 /// It is what [`price_publication_reads`] answers and a transport refuses
 /// on ([`ReadPrice::over_budget`]), carried whole so the refusal can name
 /// each term: the caller's link-holding home count, the entries that read
-/// per home, the re-window's steps, the twin fence's stabs, the existence
-/// walk's lookups of the ispans placed by reference, and the staged
-/// bytes against the transaction budget. The units are no term of that
+/// per home — their product held to a budget of its own inside the reads'
+/// ([`ReadPrice::ENTRY_BUDGET`]) — the re-window's steps, the twin fence's
+/// stabs, the existence walk's lookups of the ispans placed by reference,
+/// and the staged bytes against the transaction budget. The units are no term of that
 /// refusal: a shot past their budget is the store's own to refuse, and the
 /// figure rides here so a caller pricing a request ahead of the act reads
 /// it, and the two budgets the store holds a re-insert to, off the price
@@ -249,7 +251,7 @@ pub struct ReadPrice {
     /// one document one term. A document's term is an upper bound on what
     /// the commit reads of it, whatever it holds: the check of every place
     /// on one cursor, which descends to each place that stands apart and
-    /// reads no ispan between two, and the two folds of the one record that
+    /// reads no ispan between two, and the one fold of the one record that
     /// puts every piece in — or, where a place has moved and the commit
     /// refuses, the check alone, a descent a place — bounded off the places
     /// as the request states them, their pieces and the height of the
@@ -325,14 +327,32 @@ impl ReadPrice {
     /// to, for the reason [`ReadPrice::UNIT_BUDGET`] is stated.
     pub const POSITION_BUDGET: u64 = MAX_REINSERTED_VALUES as u64;
 
+    /// The budget the entries' reads are held to, inside the reads' own:
+    /// [`MAX_PUBLICATION_ENTRY_READS`].
+    pub const ENTRY_BUDGET: usize = MAX_PUBLICATION_ENTRY_READS;
+
+    /// Returns the entries' reads: `homes × entries`, saturating.
+    ///
+    /// It is the first term of [`ReadPrice::total`] — the probes the plan
+    /// makes per own home per entry — and the one term held to a budget of
+    /// its own ([`ReadPrice::ENTRY_BUDGET`]).
+    pub fn entry_reads(&self) -> usize {
+        self.homes.saturating_mul(self.entries)
+    }
+
     /// Returns the reads' price:
     /// `homes × entries + rewindow + fence + by_reference`, saturating.
     pub fn total(&self) -> usize {
-        self.homes
-            .saturating_mul(self.entries)
+        self.entry_reads()
             .saturating_add(self.rewindow)
             .saturating_add(self.fence)
             .saturating_add(self.by_reference)
+    }
+
+    /// Returns whether the entries' reads are priced past
+    /// [`ReadPrice::ENTRY_BUDGET`].
+    pub fn entries_over_budget(&self) -> bool {
+        self.entry_reads() > Self::ENTRY_BUDGET
     }
 
     /// Returns whether the reads are priced past [`ReadPrice::BUDGET`].
@@ -346,17 +366,20 @@ impl ReadPrice {
         self.staged_bytes > Self::BYTE_BUDGET
     }
 
-    /// Returns whether the price is past either budget.
+    /// Returns whether the price is past a budget.
     ///
     /// The one comparison against the budgets (PATTERNS SP-23): a transport
     /// refuses where this answers `true` and reads the terms off the price
-    /// — and which bound was passed, [`ReadPrice::reads_over_budget`] and
+    /// — and which bound was passed, [`ReadPrice::entries_over_budget`],
+    /// [`ReadPrice::reads_over_budget`] and
     /// [`ReadPrice::bytes_over_budget`] — for its refusal's detail. The
+    /// entries' reads are held twice, by their own budget and as a term of
+    /// the reads', so a request inside the one may be past the other. The
     /// units are not judged here: past their budget the shot is refused by
     /// the store under its own code, before it stages a record, and a
     /// refusal ahead of the lock would answer another.
     pub fn over_budget(&self) -> bool {
-        self.reads_over_budget() || self.bytes_over_budget()
+        self.entries_over_budget() || self.reads_over_budget() || self.bytes_over_budget()
     }
 }
 
@@ -508,8 +531,9 @@ pub fn price_publication_reads<W: LinkWorld + HasM5 + ReinsertWorld>(
 /// own width — the positions the place holds, its pieces tiling the ispan —
 /// and its pieces ([`sizes::IspanPieces::pieces`]). It holds the check, which
 /// descends to each place that stands apart from the one before it and
-/// reads no ispan between two, and the record's two folds, which splice the
-/// list at the places' cuts alone; and the check of a commit that refuses,
+/// reads no ispan between two, and the record's one fold, at its push,
+/// which splices the list at the places' cuts alone — a board's world
+/// answers the seal itself and folds no record again; and the check of a commit that refuses,
 /// a place having moved, which no fold follows. It charges no step for an
 /// ispan no place reaches, and grows with what the document holds only by
 /// the height of its ispan-list's tree. The commit takes at most this,

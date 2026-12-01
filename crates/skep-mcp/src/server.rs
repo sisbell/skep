@@ -38,7 +38,7 @@ use skep_shell::Refusal;
 
 use crate::media::{base64, read_whole, sniff_image, FetchAnswer, MAX_FETCH_BYTES};
 use crate::shell::Backend;
-use crate::tools::{wire_frame, Catalog, Tool};
+use crate::tools::{op_frame, Catalog, Tool};
 
 /// The revision `initialize` answers where the client names none.
 ///
@@ -395,14 +395,16 @@ impl Server {
     ///
     /// The refusal of a call the adapter will not run, `Tool::admit`'s — a
     /// name outside the catalog, a wire op's arguments of the shell's `/op-at`
-    /// shape, or a member an adapter tool's row or its `opts` does not take —
+    /// shape, a read's position of no form or a position on a write that
+    /// takes none, or a member an adapter tool's row or its `opts` does not
+    /// take —
     /// which `respond` answers -32602, the channel `call_params`' faults take
     /// (MCP 2025-06-18, Tools §Error Handling: unknown tools and invalid
     /// arguments are protocol errors).
     fn call(&self, name: &str, args: Map<String, Value>) -> Result<Value, String> {
         let tool = Tool::admit(name, &args)?;
         let answer = match tool {
-            Tool::Op(op) => self.backend.session_call("op", Map::from_iter([(String::from("frame"), wire_frame(op, args))])),
+            Tool::Op(op) => self.backend.session_call("op", Map::from_iter([(String::from("frame"), op_frame(op, args))])),
             Tool::Boards => self.backend.boards(),
             Tool::Health => self.backend.health(),
             Tool::Probe => self.backend.probe(),
@@ -415,6 +417,7 @@ impl Server {
             Tool::PublicationConfirm => self.backend.session_call("publication.confirm", args),
             Tool::PublicationCancel => self.backend.session_call("publication.cancel", args),
             Tool::PublicationStanding => self.backend.session_call("publication.standing", args),
+            Tool::PublicationPrice => self.backend.session_call("publication.price", args),
             Tool::MergeCompose => self.backend.session_call("merge.compose", args),
             Tool::MergeLand => self.backend.session_call("merge.land", args),
             Tool::MergeUndo => self.backend.session_call("merge.undo", args),

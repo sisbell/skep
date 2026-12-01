@@ -1695,11 +1695,9 @@ fn stored_up_to_within(ispans: usize, spans: usize, most: usize) -> u64 {
 /// in the steps its card states. An end the commit admits resolves as it
 /// did: at the budget's 4,096 pieces whole, and over every seeded shape
 /// the first spans of the whole answer up to any count, with whether it
-/// runs on. THE PLAN's TWO READS of an entry naming an original are made
-/// whole still, over the request's image, for the plan judges the original
-/// by every span the entry publishes: 65,536 pieces each, where an entry
-/// naming none builds nothing ahead of the commit. THE PRICE is as it was:
-/// such an end is charged a slot's spans.
+/// runs on. THE PLAN builds nothing of the end for an entry naming no
+/// original, and nothing for one whose original does not stand. THE PRICE
+/// is as it was: such an end is charged a slot's spans.
 #[test]
 fn a_member_end_past_a_slot_is_resolved_no_further_than_its_refusal_needs() {
     use crate::budget::MAX_SLOT_SPANS;
@@ -1757,8 +1755,8 @@ fn a_member_end_past_a_slot_is_resolved_no_further_than_its_refusal_needs() {
     assert!(cuts > 500, "the shapes reach ends that run on past the count: {cuts}");
     drop(built_since());
     // THE PLAN: an entry naming no original builds nothing of its end
-    // ahead of the commit; one naming an original resolves each end whole,
-    // twice, over the request's image.
+    // ahead of the commit; one naming an original that does not stand
+    // builds nothing either — the original is judged first.
     let world = chain_world();
     let shot = Shot { ispans: alternating.iter().map(|ispan| ShotIspan { origin: trunk(), ispan: ispan.clone() }).collect(), ..off(&member(2)) };
     let entry = |old: Option<Address>| LinkEntry { home: NamedAddress::Member, from: EndArg::Member(over_all.clone()), to: EndArg::Addrs(Vec::new()), ty: EndArg::Addrs(vec![NamedAddress::Address(citation())]), old };
@@ -1767,7 +1765,7 @@ fn a_member_end_past_a_slot_is_resolved_no_further_than_its_refusal_needs() {
     assert!(planned(None).is_ok() && built_since().is_empty(), "no original named: the plan keeps the end as positions and resolves nothing");
     let absent = link_in(&a(&[1, 0, 1, 0, 1]), 9);
     assert_eq!(planned(Some(absent)).map(|_| ()), Err(PlanFault::Old { index: 0, cause: OldCause::Absent }), "the original judged as it was, by the entry's index");
-    assert_eq!(built_since(), vec![ispans, ispans], "an original named: the end resolved whole for the spans it publishes, and again for its new words");
+    assert_eq!(built_since(), Vec::<usize>::new(), "an original that does not stand: no piece of the entry's end built");
     // THE PRICE, as it was: the end charged a slot's spans, the fewer of its
     // width, the request's ispans and the budget — each a span of the
     // identity the commit mints, priced the widest a shallow one is
@@ -1779,3 +1777,135 @@ fn a_member_end_past_a_slot_is_resolved_no_further_than_its_refusal_needs() {
     assert_eq!(price(vec![entry(None)]) - price(Vec::new()), super::super::COPY_FIXED_BYTES + MAX_SLOT_SPANS as u64 * content_span + type_span, "a copy, its end at one slot's content spans, and its type");
 }
 
+/// The whole resolution's spans less the ones `native` marks by their
+/// chain, and whether it marks one: what the plan read of an end before it
+/// was bounded, kept as the oracle the bounded walk is held to.
+fn published_whole(image: &PositionImage, spans: &[MemberSpan], marked: impl Fn(&Tumbler) -> bool) -> Option<(Vec<Span>, bool)> {
+    let stored = image.stored(spans)?;
+    Some((stored.spans().filter(|s| !marked(s.start())).cloned().collect(), stored.spans().any(|s| marked(s.start()))))
+}
+
+/// AN ENTRY NAMING AN ORIGINAL RESOLVES NO PIECE PAST ITS REFUSAL. A shot of
+/// 65,536 ispans of published words, no two of them I-adjacent, and a
+/// `links` entry whose `from` names member positions, beside each kind of
+/// original. An original that does not stand — no link at its address,
+/// another account's, one homed in a published document, a retracted one —
+/// is refused by its own cause with no piece of the end built, by the
+/// composer's plan and by the commit's. Beside an original that stands, an
+/// end over every position resolves to sixteen times the spans a slot
+/// holds: the plan builds a slot's spans, 4,096, and refuses the entry
+/// `slot_too_large`, as the commit's own resolution of the end would; an end
+/// at the budget is planned, its 4,096 spans built once by the plan and
+/// once more by the commit's resolution. An end on a named draft's own
+/// words — 65,536 ispans of them, which the commit mints as one run — builds
+/// no piece at the plan and is refused by no count there. And over every
+/// seeded shape the bounded walk answers the whole resolution's spans, the
+/// marked chains' left out, in its order and up to any count, with whether
+/// a marked piece was met.
+#[test]
+fn an_entry_naming_an_original_resolves_no_piece_past_its_refusal() {
+    use crate::budget::MAX_SLOT_SPANS;
+    const ISPANS: u32 = 65_536;
+    let draft = a(&[1, 0, 1, 0, 1]);
+    let on_words = |start: &Address, width: u32| Endset::from_spans([iextent(start, width)]);
+    // The originals: one that stands, in the owner's draft; one of the
+    // sibling account's; one homed in the published edition; one retracted.
+    let stands = link_in(&draft, 1);
+    let (theirs_link, public, retracted) = (link_in(&theirs(), 1), link_in(&trunk(), 1), link_in(&draft, 2));
+    let mark = |world: World, home: &Address, k: u32| with_link(world, home, k, Link::triple(on_words(&pca(1), 5), Endset::empty(), enc([&citation()])));
+    let world = mark(mark(mark(mark(chain_world(), &draft, 1), &theirs(), 1), &trunk(), 1), &draft, 2);
+    let world = world.apply(Seq(2), &LinkRec::Deposit { addr: link_in(&draft, 3).tumbler().clone(), value: super::super::super::nullify::retraction_tuple(&draft, &retracted) });
+    assert!(!world.links.is_active(&retracted) && world.links.is_active(&stands), "premise: one original retracted, one standing");
+    let alternating: Vec<Ispan> = (0..ISPANS).map(|j| ispan(&pca(1 + 2 * j), 1)).collect();
+    let shot = Shot { ispans: alternating.iter().map(|ispan| ShotIspan { origin: trunk(), ispan: ispan.clone() }).collect(), ..off(&member(2)) };
+    let target = PublishTarget::Document(trunk());
+    let entry = |positions: u64, old: &Address| LinkEntry { home: NamedAddress::Member, from: EndArg::Member(vec![span(1, positions)]), to: EndArg::Addrs(Vec::new()), ty: EndArg::Addrs(vec![NamedAddress::Address(citation())]), old: Some(old.clone()) };
+    // The composer plans once; the commit plans again and then resolves
+    // each end of a planned copy over the member's image, which for words
+    // placed by reference is the request's.
+    let composed = |shot: &Shot, links: Vec<LinkEntry>| {
+        drop(built_since());
+        let plan = plan_deposits(&world, P1, &target, shot, &PublishDeposits { links, ..PublishDeposits::default() });
+        (plan.map(|_| ()), built_since())
+    };
+    let committed = |shot: &Shot, links: Vec<LinkEntry>| {
+        drop(built_since());
+        let plan = plan_deposits(&world, P1, &target, shot, &PublishDeposits { links, ..PublishDeposits::default() });
+        if let Ok(plan) = &plan {
+            let image = PositionImage::of(request_image(shot));
+            for deposit in plan.homes.iter().flat_map(|home| &home.deposits) {
+                if let PlannedDeposit::Copy { from, to, .. } = deposit {
+                    for end in [from, to] {
+                        resolve_end(end, &member(3), None, &image).expect("an end the plan holds resolves");
+                    }
+                }
+            }
+        }
+        (plan.map(|_| ()), built_since())
+    };
+    let over_all = u64::from(ISPANS);
+    // An original that does not stand: its own cause, and no piece built.
+    for (old, cause) in [(link_in(&draft, 9), OldCause::Absent), (theirs_link, OldCause::NotOwner), (public, OldCause::Public), (retracted, OldCause::Retracted)] {
+        let refused = Err(PlanFault::Old { index: 0, cause });
+        assert_eq!(composed(&shot, vec![entry(over_all, &old)]), (refused.clone(), Vec::new()), "{cause:?}: the composer's plan builds no piece");
+        assert_eq!(committed(&shot, vec![entry(over_all, &old)]), (refused, Vec::new()), "{cause:?}: nor does the commit's");
+    }
+    // An original that stands, an end past a slot: a slot's spans built, and
+    // the entry refused as the commit's resolution would refuse it.
+    let too_large = Err(PlanFault::SlotTooLarge { index: 0 });
+    assert_eq!(composed(&shot, vec![entry(over_all, &stands)]), (too_large.clone(), vec![MAX_SLOT_SPANS]), "past the budget: 4,096 pieces built of the 65,536, and refused");
+    assert_eq!(committed(&shot, vec![entry(over_all, &stands)]), (too_large.clone(), vec![MAX_SLOT_SPANS]), "the commit's plan the same, before any record is staged");
+    assert_eq!(composed(&shot, vec![entry(MAX_SLOT_SPANS as u64 + 1, &stands)]).0, too_large, "one span past the budget");
+    // The same end beside an original that does not stand keeps the
+    // original's cause: the end is not resolved to be counted.
+    assert_eq!(composed(&shot, vec![entry(over_all, &link_in(&draft, 9))]).0, Err(PlanFault::Old { index: 0, cause: OldCause::Absent }));
+    // At the budget: planned, its spans built once by the plan and once by
+    // the commit's resolution.
+    let at_budget = MAX_SLOT_SPANS as u64;
+    assert_eq!(composed(&shot, vec![entry(at_budget, &stands)]), (Ok(()), vec![MAX_SLOT_SPANS]), "at the budget: planned");
+    assert_eq!(committed(&shot, vec![entry(at_budget, &stands)]), (Ok(()), vec![MAX_SLOT_SPANS, MAX_SLOT_SPANS]), "and resolved once more by the commit");
+    // A named draft's own words: no piece built at the plan, whatever their
+    // count, and no count refused there — the commit mints them as one run.
+    let own: Vec<Ispan> = (0..ISPANS).map(|j| ispan(&ca(1 + 2 * j), 1)).collect();
+    let drafted = Shot { draft: Some(draft.clone()), ispans: own.iter().map(|ispan| ShotIspan { origin: draft.clone(), ispan: ispan.clone() }).collect(), ..off(&member(2)) };
+    assert_eq!(composed(&drafted, vec![entry(over_all, &stands)]), (Ok(()), vec![0]), "65,536 ispans of the draft's own words: a walk, and no piece built");
+    drop(built_since());
+
+    // Over every seeded shape: the whole resolution's spans less the marked
+    // chains', up to any count, and whether a marked piece was met.
+    let mut seed = Seeded(0x51ed_270b_9a3c_e115);
+    let (mut asked, mut marked_met, mut cut) = (0u32, 0u32, 0u32);
+    for _ in 0..600 {
+        let ispans = seeded_image(&mut seed);
+        let placed: u64 = ispans.iter().map(|r| u64::try_from(r.width()).expect("a small width")).sum();
+        let image = PositionImage::of(ispans.clone());
+        // Which chains are marked: none, every one, or those of doc1's
+        // account alone, by the address.
+        let rule = seed.below(3);
+        let marked = |start: &Tumbler| match rule {
+            0 => false,
+            1 => true,
+            _ => start.iter().nth(2).is_some_and(|account| *account == Nat::from(1u32)) && start.iter().nth(4).is_some_and(|doc| *doc == Nat::from(1u32)),
+        };
+        let native = image.chains_where(marked);
+        for _ in 0..4 {
+            let spans = seeded_spans(&mut seed, placed);
+            let Some((whole, met)) = published_whole(&image, &spans, marked) else {
+                assert_eq!(image.published_up_to(&spans, 3, &native), None, "no end, bounded or whole: {ispans:?} {spans:?}");
+                continue;
+            };
+            for most in [0usize, 1, 2, 5, usize::MAX] {
+                let answered = image.published_up_to(&spans, most, &native).expect("the whole resolves");
+                assert_eq!(answered.spans, whole.iter().take(most).cloned().collect::<Vec<_>>(), "the first {most} unmarked spans of {whole:?}: {ispans:?} {spans:?}");
+                assert_eq!(answered.more, whole.len() > most, "whether they run on past {most}: {ispans:?} {spans:?}");
+                if !answered.more {
+                    assert_eq!(answered.new_words, met, "whether a marked piece was met: {ispans:?} {spans:?}");
+                }
+                cut += u32::from(answered.more);
+            }
+            asked += 1;
+            marked_met += u32::from(met && !whole.is_empty());
+        }
+    }
+    assert!(asked > 1_500 && marked_met > 100 && cut > 300, "the shapes reach ends of marked and unmarked pieces both, and ends that run on: {asked} asked, {marked_met} mixed, {cut} cut");
+}

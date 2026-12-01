@@ -202,7 +202,7 @@ struct World {
     /// `/health` names a claimant and `H.1` answers its record.
     claim_at_publish: bool,
     key: Option<PublicKey>,
-    /// What `publish_cost` answers: the price's eleven figures as the test
+    /// What `publish_cost` answers: the price's twelve figures as the test
     /// scripts them, or [`World::admitted`]'s where it scripts none.
     cost: Option<Value>,
     /// Every `publish_cost` answers `503 history_busy`, past every reissue:
@@ -216,7 +216,7 @@ impl World {
     fn admitted() -> Value {
         json!({
             "homes": 3, "entries": 2, "rewindow": 40, "fence": 1, "by_reference": 2, "staged_bytes": 9_000, "units": 1,
-            "read_budget": 708_608, "byte_budget": 67_108_864,
+            "read_budget": 708_608, "entry_budget": 65_536, "byte_budget": 67_108_864,
             "unit_budget": skep_arrangement::MAX_REINSERTED_UNITS, "position_budget": skep_arrangement::MAX_REINSERTED_VALUES,
         })
     }
@@ -2498,7 +2498,7 @@ fn the_build_asks_the_board_its_price_once_and_takes_the_answers_figures() {
     let (mut world, _) = World::base();
     // Figures no sum of this library's could reach, and budgets that are
     // no constant of it.
-    world.cost = Some(json!({"homes": 7, "entries": 3, "rewindow": 1_234, "fence": 5, "by_reference": 6, "staged_bytes": 4_242, "units": 77, "read_budget": 2_000, "byte_budget": 5_000, "unit_budget": 100, "position_budget": 10}));
+    world.cost = Some(json!({"homes": 7, "entries": 3, "rewindow": 1_234, "fence": 5, "by_reference": 6, "staged_bytes": 4_242, "units": 77, "read_budget": 2_000, "entry_budget": 21, "byte_budget": 5_000, "unit_budget": 100, "position_budget": 10}));
     let (dialer, board, signer) = open(world);
     let tok = token();
     let (_, _, request) = built(&dialer, &board, &tok, &signer, &switched(None));
@@ -2511,19 +2511,22 @@ fn the_build_asks_the_board_its_price_once_and_takes_the_answers_figures() {
     assert!(asked[0].get("attest").is_none() && asked[0].get("id").is_none());
     assert_eq!((request.price.reads, request.price.bytes), (7 * 3 + 1_234 + 5 + 6, 4_242), "the board's figures, the reads summed as the board sums them: its homes' entries, the re-window's steps, the fence's stabs and the ispans placed by reference");
     assert_eq!(request.price.units, 77, "the units are the board's count, taken as answered");
-    assert!(request.price.admits(), "inside every budget as answered — its ten positions at a positions budget of ten: {:?}", request.price);
+    assert_eq!(request.price.entry_reads, 7 * 3, "the entries' reads over the homes, multiplied as the board multiplies them");
+    assert_eq!(request.price.budgets, Some(Budgets { reads: 2_000, entries: 21, bytes: 5_000, units: 100, positions: 10 }), "the five budgets, kept as the board answered them");
+    assert!(request.price.admits(), "inside every budget as answered — its ten positions at a positions budget of ten, its twenty-one entry reads at an entries' budget of twenty-one: {:?}", request.price);
     assert_eq!(request.price.lists[0], request.ispans.len(), "the shape beside them");
     assert!(request.price.body > 0 && request.price.values == 10, "{:?}", request.price);
     // Past the budgets the board answers, by the answer's own numbers: the
-    // same request, the same figures, four other budgets.
-    dialer.world().cost = Some(json!({"homes": 7, "entries": 3, "rewindow": 1_234, "fence": 5, "by_reference": 6, "staged_bytes": 4_242, "units": 77, "read_budget": 1_000, "byte_budget": 4_000, "unit_budget": 70, "position_budget": 9}));
+    // same request, the same figures, five other budgets.
+    dialer.world().cost = Some(json!({"homes": 7, "entries": 3, "rewindow": 1_234, "fence": 5, "by_reference": 6, "staged_bytes": 4_242, "units": 77, "read_budget": 1_000, "entry_budget": 16, "byte_budget": 4_000, "unit_budget": 70, "position_budget": 9}));
     let p = publisher(&board, &tok, &signer);
     let over = price(&p, &request).unwrap();
-    assert_eq!(over.over, vec![(Term::Values, 1), (Term::Units, 7), (Term::Reads, 266), (Term::Bytes, 242)], "{over:?}");
+    assert_eq!(over.over, vec![(Term::Values, 1), (Term::Units, 7), (Term::Reads, 266), (Term::Entries, 5), (Term::Bytes, 242)], "{over:?}");
+    assert_eq!(over.budgets.map(|budgets| budgets.entries), Some(16), "and the budget it was judged against beside it");
     assert_eq!(dialer.frames("publish_cost").len(), 2, "a price is one read");
     // The ispans placed by reference alone take a request past the reads'
     // budget: the figure is in the sum the budget is held against.
-    dialer.world().cost = Some(json!({"homes": 7, "entries": 3, "rewindow": 1_234, "fence": 5, "by_reference": 6, "staged_bytes": 4_242, "units": 77, "read_budget": 1_260, "byte_budget": 5_000, "unit_budget": 100, "position_budget": 10}));
+    dialer.world().cost = Some(json!({"homes": 7, "entries": 3, "rewindow": 1_234, "fence": 5, "by_reference": 6, "staged_bytes": 4_242, "units": 77, "read_budget": 1_260, "entry_budget": 21, "byte_budget": 5_000, "unit_budget": 100, "position_budget": 10}));
     assert_eq!(price(&p, &request).unwrap().over, vec![(Term::Reads, 6)], "inside the budget without the ispans placed by reference, six past it with them");
     assert_eq!(dialer.frames("publish_cost").len(), 3, "each price one read");
 }
@@ -2560,7 +2563,7 @@ fn the_reinsert_is_held_to_the_budgets_the_board_answers_and_to_no_number_of_thi
         priced
     };
     let answering = |units: u64, unit_budget: u64, position_budget: u64| {
-        json!({"homes": 1, "entries": 0, "rewindow": 97, "fence": 1, "by_reference": 0, "staged_bytes": 132_000, "units": units, "read_budget": 708_608, "byte_budget": 67_108_864, "unit_budget": unit_budget, "position_budget": position_budget})
+        json!({"homes": 1, "entries": 0, "rewindow": 97, "fence": 1, "by_reference": 0, "staged_bytes": 132_000, "units": units, "read_budget": 708_608, "entry_budget": 65_536, "byte_budget": 67_108_864, "unit_budget": unit_budget, "position_budget": position_budget})
     };
     // The budgets a board of this build answers: admitted.
     let admitted = asked(World::admitted());
@@ -2582,7 +2585,7 @@ fn a_request_naming_daughters_is_priced_by_the_board_with_its_supersede_list() {
     let (mut world, _) = World::base();
     let e11 = format!("{E}.1.1");
     world.doc(&e11, true, ACCOUNT, vec![ispan(E, 1, 19)]);
-    world.cost = Some(json!({"homes": 4, "entries": 1, "rewindow": 0, "fence": 1, "by_reference": 1, "staged_bytes": 3_000, "units": 1, "read_budget": 708_608, "byte_budget": 67_108_864, "unit_budget": 131_072, "position_budget": 1_048_576}));
+    world.cost = Some(json!({"homes": 4, "entries": 1, "rewindow": 0, "fence": 1, "by_reference": 1, "staged_bytes": 3_000, "units": 1, "read_budget": 708_608, "entry_budget": 65_536, "byte_budget": 67_108_864, "unit_budget": 131_072, "position_budget": 1_048_576}));
     let (dialer, board, signer) = open(world);
     let tok = token();
     let p = publisher(&board, &tok, &signer);
@@ -6828,6 +6831,30 @@ mod first_spelling {
         at.is_some()
     }
 
+    /// Whether `value`'s ends touch `ispans`, as the open's walk asked it of
+    /// every link: each content span of the two ends in turn, a step an
+    /// ispan to the first that holds a position of it, to the first span
+    /// that touches.
+    pub(super) fn value_touches(value: &super::LinkValue, ispans: &[Ispan], steps: &mut impl FnMut(u64)) -> bool {
+        value.from.iter().chain(&value.to).filter_map(StoredIspan::of).any(|span| touches(&span, ispans, steps))
+    }
+
+    /// The positions of `spans` that lie in `ispans`, as the open's walk
+    /// read them for every candidate: every ispan looked at for every span,
+    /// a step each.
+    pub(super) fn selected_ranges(spans: &[StoredIspan], ispans: &[Ispan], steps: &mut impl FnMut(u64)) -> Vec<(String, u64, u64)> {
+        let mut out = Vec::new();
+        for s in spans {
+            steps(ispans.len() as u64);
+            for r in ispans {
+                if let Some((lo, hi)) = r.overlap(&s.chain, s.first, s.reach()) {
+                    out.push((s.chain.clone(), lo, hi));
+                }
+            }
+        }
+        out
+    }
+
     /// The parts of `p` that `ispans` hold, as the spelling walked them for
     /// every piece: the ispans of the piece's chain gathered, a step an ispan;
     /// then from each position the first of them holding it, a step for
@@ -7283,3 +7310,78 @@ fn the_panels_span_readings_judge_by_search_at_the_ispan_count_one_request_carri
     }
 }
 
+/// THE OPEN'S WALKS JUDGE BY SEARCH. A selection of 4,096 ispans and of
+/// 65,536, every other address of one chain, prepared once: the
+/// stored-endset test of a value and the ranges of its spans that lie in
+/// the selection are read by search — a span touching nothing, a span
+/// touching one ispan, and a value of 64 spans, each touching one — where
+/// the walk looked at an ispan after another for every span: a search and
+/// two steps a span for the test, and for the ranges no more than three
+/// searches and a few steps for a span and for each ispan it meets,
+/// whatever the ispans number. And over every shape of selection and span —
+/// ispans that overlap, one placed twice, several chains, a span over many
+/// ispans, of no position, on a chain the selection holds nothing of — the
+/// two answer exactly what the walks answer, the ranges in the selection's
+/// own order (the mutants that walk the ispans for either pass the steps'
+/// bounds).
+#[test]
+fn the_opens_walks_judge_by_search_at_the_ispan_count_one_request_carries() {
+    let value_of = |spans: &[StoredIspan]| LinkValue { from: spans.iter().map(|s| stored_span(s.chain.strip_suffix(".0.1").expect("a content chain"), s.first, s.width)).collect(), to: Vec::new(), ty: Vec::new(), at: None };
+    let chain = format!("{O}.0.1");
+    for n in [4_096u64, 1 << 16] {
+        let search = u64::from((n + 2).next_power_of_two().trailing_zeros());
+        let selection: Vec<Ispan> = (0..n).map(|k| ispan(O, 1 + 2 * k, 1)).collect();
+        let prepared = MemberImage::of(&selection);
+        let nothing = [StoredIspan { chain: chain.clone(), first: 2 * n, width: 1 }];
+        let one = [StoredIspan { chain: chain.clone(), first: 2 * n - 1, width: 1 }];
+        let many: Vec<StoredIspan> = (0..64).map(|k| StoredIspan { chain: chain.clone(), first: 2 * n - 1 - 2 * (n / 64) * k, width: 1 }).collect();
+        let missing: Vec<StoredIspan> = many.iter().map(|s| StoredIspan { first: s.first + 1, ..s.clone() }).collect();
+        for (shape, spans, touching, ranges) in [("a span touching nothing", &nothing[..], false, 0usize), ("a span touching one ispan", &one[..], true, 1), ("64 spans, each touching one", &many[..], true, 64), ("64 spans touching nothing", &missing[..], false, 0)] {
+            let value = value_of(spans);
+            let (mut tested, mut walked_test, mut read, mut walked_read) = (0u64, 0u64, 0u64, 0u64);
+            let answer = enumerate::touches_stepped(&value, &prepared, &mut |charged| tested += charged);
+            assert_eq!(answer, first_spelling::value_touches(&value, &selection, &mut |charged| walked_test += charged), "{n} ispans, {shape}: the test's answer");
+            let on = enumerate::selected_ranges_stepped(spans, &prepared, &mut |charged| read += charged);
+            assert_eq!(on, first_spelling::selected_ranges(spans, &selection, &mut |charged| walked_read += charged), "{n} ispans, {shape}: the ranges");
+            assert_eq!((answer, on.len()), (touching, ranges), "{n} ispans, {shape}: the premise");
+            // The test stops at the first span that touches; the ranges read
+            // every span, and each ispan a span meets.
+            let asked = if touching { 1 } else { spans.len() as u64 };
+            assert!(tested <= asked * (search + 2), "{n} ispans, {shape}: tested in {tested} steps, past a search and two steps a span asked");
+            assert!(read <= (3 * (ranges + spans.len()) as u64) * (search + 2), "{n} ispans, {shape}: its ranges read in {read} steps, past three searches a span and an ispan met");
+            // Beside the walk's count for the same asks: a step an ispan a
+            // span, to the first holding a position for the test.
+            assert_eq!(walked_read, spans.len() as u64 * n, "{n} ispans, {shape}: the walk read every ispan for every span");
+            assert!(walked_test >= if touching { 1 } else { spans.len() as u64 * n }, "{n} ispans, {shape}: the walk's test in {walked_test} steps");
+            assert!(read * 16 < walked_read, "{n} ispans, {shape}: the ranges' {read} steps stay far under the walk's {walked_read}");
+        }
+    }
+    // Every shape, against the walks: ispans that overlap and repeat over
+    // three chains, and spans of every width at every place.
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    let mut next = |bound: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed % bound
+    };
+    let docs = [O, D, Z];
+    let (mut asked, mut touched, mut met_several, mut repeated) = (0u32, 0u32, 0u32, 0u32);
+    for _ in 0..400 {
+        let selection: Vec<Ispan> = (0..next(24)).map(|_| ispan(docs[next(3) as usize], 1 + next(40), next(9))).collect();
+        let prepared = MemberImage::of(&selection);
+        for _ in 0..24 {
+            let spans: Vec<StoredIspan> = (0..1 + next(3)).map(|_| StoredIspan { chain: format!("{}.0.1", docs[next(3) as usize]), first: 1 + next(48), width: next(12) }).collect();
+            let on = enumerate::selected_ranges(&spans, &prepared);
+            assert_eq!(on, first_spelling::selected_ranges(&spans, &selection, &mut |_| {}), "the ranges of {spans:?} in {selection:?}");
+            let value = value_of(&spans.iter().filter(|s| s.width > 0).cloned().collect::<Vec<_>>());
+            let touching = enumerate::touches(&value, &prepared);
+            assert_eq!(touching, first_spelling::value_touches(&value, &selection, &mut |_| {}), "whether {spans:?} touch {selection:?}");
+            asked += 1;
+            touched += u32::from(touching);
+            met_several += u32::from(on.len() > spans.len());
+            repeated += u32::from(on.windows(2).any(|pair| pair[0] == pair[1]));
+        }
+    }
+    assert!(touched > 1_000 && touched < asked - 1_000 && met_several > 1_000 && repeated > 10, "the shapes reach every answer: of {asked} asks {touched} touching, {met_several} meeting more ispans than spans, {repeated} a range read twice over");
+}

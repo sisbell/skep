@@ -108,14 +108,21 @@ pub trait Codec {
     ///
     /// The FTT descriptor family ([`Op::FindLinksFtt`] and its two siblings)
     /// has no field to cap. A four-set of `Any` slots constrains nothing M7
-    /// can index, so the matcher materializes an address per active link in
-    /// the store: the frame is minimal and uniform and its cost is wholly
-    /// stored state. M7 and M8 each document and accept that walk, so a
-    /// parser is not being asked to refuse it — only to know that for this
-    /// shape it has nothing to measure, and that paging does not avoid it,
-    /// since every page re-materializes the candidate set. The response is
-    /// what a transport can still bound: `find_links_ftt` returns the whole
-    /// matched set where `window_ftt` pages it.
+    /// can index, so [`Op::FindLinksFtt`] and [`Op::CountFtt`] walk every
+    /// active link of every home the reader may read, the first
+    /// materializing an address a link: the frame is minimal and uniform
+    /// and its cost is wholly stored state. M7 and M8 each document and
+    /// accept that walk, so a parser is not being asked to refuse it — only
+    /// to know that for this shape it has nothing to measure. Paging does
+    /// avoid it: a [`Op::WindowFtt`] page reads the homes it passes — an
+    /// address a link-holding home of the candidate set, named whole each
+    /// page — and of the links only its own, from the cursor on, a home
+    /// under no link-slot constraint read as its key range and no further.
+    /// Where a link slot is constrained a page looks at every hit of its
+    /// home on the driving slot, a comparison apiece, and holds its own
+    /// links alone. The response is what a transport can still bound:
+    /// `find_links_ftt` returns the whole matched set where `window_ftt`
+    /// pages it.
     ///
     /// [`Op::UniversalGrants`] has that shape unconditionally. It takes no
     /// argument at all, so its frame is the bare op name, and its cost for a
@@ -165,6 +172,8 @@ pub trait Codec {
     /// [`Op::RetrieveV`]: crate::Op::RetrieveV
     /// [`Op::LineNumbers`]: crate::Op::LineNumbers
     /// [`Op::FindLinksFtt`]: crate::Op::FindLinksFtt
+    /// [`Op::CountFtt`]: crate::Op::CountFtt
+    /// [`Op::WindowFtt`]: crate::Op::WindowFtt
     /// [`Op::UniversalGrants`]: crate::Op::UniversalGrants
     /// [`MAX_REQ_ID_BYTES`]: crate::MAX_REQ_ID_BYTES
     fn parse(&self, frame: &[u8]) -> Result<Request, ParseError>;

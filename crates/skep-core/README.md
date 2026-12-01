@@ -46,10 +46,13 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   be); `precheck` with `RecordSig`, `DepositSpans` (`of`,
   `deposit`) and `op_shape_refusal`; `publication_read_refusal`
   (`PublicationReadRefusal`: the price's five read terms, their total and
-  budget, and the staged bytes with the transaction budget; `reads_over`
-  and `bytes_over`, which bound was passed) — a publication's in-lock
-  reads priced past M7's `MAX_PUBLICATION_READS`, or its staged bytes past
-  the kernel's `MAX_TXN_BYTES`, asked of a lock-free snapshot ahead of the
+  budget, the budget its homes × entries are held to alone, and the staged
+  bytes with the transaction budget; `entry_reads`, that product;
+  `entries_over`, `reads_over` and
+  `bytes_over`, which bound was passed, each the price's own judgment) — a
+  publication's in-lock reads priced past M7's `MAX_PUBLICATION_READS`, its
+  homes × entries past M7's `MAX_PUBLICATION_ENTRY_READS`, or its staged
+  bytes past the kernel's `MAX_TXN_BYTES`, asked of a lock-free snapshot ahead of the
   plain sequence's permit and locks, by the function the read door's
   `publish_cost` answers whole to a client that asks first, and which the
   codec parses a `publish`'s members for under either name; `publication_base`, off the same

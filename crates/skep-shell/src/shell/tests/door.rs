@@ -67,7 +67,7 @@ fn an_op_at_refusal_is_the_boards_verdict_under_the_wires_status() {
 /// Every call parses back from its own spelling, so no two calls share one;
 /// `CALLS` is those spellings in §4b.1's order — `node.start`, `node.stop` and
 /// `node.restart` after `probe`, whose answer each gives, the publication
-/// family after `op`, the merge family after it, `history.past` and
+/// family after `op`, its two reads closing it, the merge family after it, `history.past` and
 /// `history.restore` closing the merge row ahead of the media rows, the read
 /// before the write, `held.show` after `held`, `text.replace`, `text.edit`,
 /// `text.move`, `text.mark` and `text.diff` after the rows they are made of
@@ -82,19 +82,23 @@ fn every_call_is_named_by_its_own_spelling() {
         assert_eq!(Call::named(call.as_str()), Some(call));
     }
     assert_eq!(CALLS.map(Call::named), Call::ALL.map(Some));
-    assert_eq!((CALLS.len(), CALLS[0], CALLS[43]), (44, "boards", "changes"));
+    assert_eq!((CALLS.len(), CALLS[0], CALLS[44]), (45, "boards", "changes"));
     assert_eq!(&CALLS[14..19], ["probe", "node.start", "node.stop", "node.restart", "op"], "the notebook's three acts stand after `probe`, whose answer each gives");
-    assert_eq!((CALLS[33], CALLS[34]), ("search", "places"));
-    assert_eq!(&CALLS[35..38], ["held", "held.show", "resolve"], "`held.show` stands after `held`, whose row owes it");
+    assert_eq!((CALLS[34], CALLS[35]), ("search", "places"));
+    assert_eq!(&CALLS[36..39], ["held", "held.show", "resolve"], "`held.show` stands after `held`, whose row owes it");
     assert_eq!(
-        &CALLS[38..43],
+        &CALLS[39..44],
         ["text.replace", "text.edit", "text.move", "text.mark", "text.diff"],
         "the text family stands after the rows it is made of, its one edit before its several, its move after them, then the mark and the diff since one, the change feed's page last"
     );
-    assert_eq!(&CALLS[19..24], ["publication.open", "publication.count", "publication.confirm", "publication.cancel", "publication.standing"], "the publication family stands after `op`, whose publish arm it carries, its read of a draft's standing closing it");
-    assert_eq!(&CALLS[24..28], ["merge.compose", "merge.land", "merge.undo", "merge.withdraw"], "the merge family stands after the publication family, whose shot its landing rides");
     assert_eq!(
-        &CALLS[28..33],
+        &CALLS[19..25],
+        ["publication.open", "publication.count", "publication.confirm", "publication.cancel", "publication.standing", "publication.price"],
+        "the publication family stands after `op`, whose publish arm it carries, its two reads closing it: a draft's standing, and a price with no panel stood"
+    );
+    assert_eq!(&CALLS[25..29], ["merge.compose", "merge.land", "merge.undo", "merge.withdraw"], "the merge family stands after the publication family, whose shot its landing rides");
+    assert_eq!(
+        &CALLS[29..34],
         ["history.past", "history.restore", "upload", "fetch", "restore"],
         "the past state's read and its restore close the merge row, the read first, apart from the media rows' `restore`"
     );
@@ -391,6 +395,34 @@ fn a_present_argument_of_another_form_is_refused_never_read_as_absent() {
         ("changes", json!({"guest": true, "origin": listener, "since": 0, "limit": "5"}), "limit"),
         ("changes", json!({"guest": true, "origin": listener, "since": 0, "under": "1..2"}), "under"),
         ("changes", json!({"guest": true, "board": 7, "since": 0}), "board"),
+        // `text.diff`'s two forms: `stat` and `hunk` of another form beside
+        // a draft and beside I-spans, and `ispans` of no form — no list, an
+        // ispan of a numeric width — each read before the session is looked
+        // up.
+        ("text.diff", json!({"session": "s-x", "doc": "1.0.1.0.64", "since": "1.0.1.0.65", "stat": "x"}), "stat"),
+        ("text.diff", json!({"session": "s-x", "doc": "1.0.1.0.64", "since": "1.0.1.0.65", "hunk": "x"}), "hunk"),
+        ("text.diff", json!({"session": "s-x", "ispans": [], "since": "1.0.1.0.65", "stat": "x"}), "stat"),
+        ("text.diff", json!({"session": "s-x", "ispans": [], "since": "1.0.1.0.65", "hunk": "x"}), "hunk"),
+        ("text.diff", json!({"session": "s-x", "ispans": "x", "since": "1.0.1.0.65"}), "ispans"),
+        ("text.diff", json!({"session": "s-x", "ispans": [{"i_start": "1.0.1.0.64.0.1.1", "width": 1}], "since": "1.0.1.0.65"}), "ispans"),
+        // `publication.price`'s panel form: each optional member of
+        // `publication.open`'s and of `publication.count`'s of another form,
+        // read before the session is looked up. Its frame form's members are
+        // the board's to read: the shell hands them on as they stand.
+        ("publication.price", json!({"session": "s-x", "draft": "1.0.1.0.64", "doc": 7}), "doc"),
+        ("publication.price", json!({"session": "s-x", "draft": "1.0.1.0.64", "doc": "1.0.1.0.65", "mint": 7}), "mint"),
+        ("publication.price", json!({"session": "s-x", "draft": "1.0.1.0.64", "doc": "1.0.1.0.65", "claim": "x"}), "claim"),
+        ("publication.price", json!({"session": "s-x", "draft": "1.0.1.0.64", "doc": "1.0.1.0.65", "selection": "x"}), "selection"),
+        ("publication.price", json!({"session": "s-x", "draft": "1.0.1.0.64", "doc": "1.0.1.0.65", "notes": [7]}), "notes"),
+        ("publication.price", json!({"session": "s-x", "draft": "1.0.1.0.64", "doc": "1.0.1.0.65", "readable_drafts": [7]}), "readable_drafts"),
+        ("publication.price", json!({"session": "s-x", "draft": "1.0.1.0.64", "doc": "1.0.1.0.65", "published": [7]}), "published"),
+        ("publication.price", json!({"session": "s-x", "draft": "1.0.1.0.64", "doc": "1.0.1.0.65", "also": [7]}), "also"),
+        ("publication.price", json!({"session": "s-x", "draft": "1.0.1.0.64", "doc": "1.0.1.0.65", "switches": "x"}), "switches"),
+        ("publication.price", json!({"session": "s-x", "draft": "1.0.1.0.64", "doc": "1.0.1.0.65", "switches": {"on": "x"}}), "switches.on"),
+        ("publication.price", json!({"session": "s-x", "draft": "1.0.1.0.64", "doc": "1.0.1.0.65", "answers": "x"}), "answers"),
+        ("publication.price", json!({"session": "s-x", "draft": 7, "doc": "1.0.1.0.65"}), "draft"),
+        ("publication.price", json!({"session": "s-x", "draft": "1.0.1.0.64"}), "doc or mint"),
+        ("publication.price", json!({"session": "s-x", "draft": "1.0.1.0.64", "doc": "1.0.1.0.65", "mint": "1.0.1"}), "mint"),
     ];
     for (call, args, member) in cases {
         let refused = shell.call(call, &args).unwrap_err();
@@ -453,7 +485,7 @@ fn every_declared_optional_argument_is_read_in_its_form() {
             asked += 1;
         }
     }
-    assert_eq!(asked, 46, "the optional members of the nineteen rows of one form that declare any: the publication family's thirteen and the merge family's six among them, `publication.open`'s and `publication.standing`'s `also`, `merge.compose`'s `fork` and `into`, `merge.land`'s `answers`, `close`'s `after` and `frames`, `text.move`'s `last` and `before` and `text.diff`'s `stat` and `hunk` included");
+    assert_eq!(asked, 44, "the optional members of the eighteen rows of one form that declare any: the publication family's thirteen and the merge family's six among them, `publication.open`'s and `publication.standing`'s `also`, `merge.compose`'s `fork` and `into`, `merge.land`'s `answers`, `close`'s `after` and `frames` and `text.move`'s `last` and `before` included");
 }
 
 /// Checks that a close's list of another form is refused, nothing sent.
@@ -840,6 +872,107 @@ pub(super) fn recording_listener() -> (String, Arc<Mutex<Vec<Value>>>) {
         }
     });
     (origin, frames)
+}
+
+/// A pass-through to a daemon that keeps what was asked of it.
+///
+/// It is bound before the daemon it relays to starts, so the daemon is
+/// configured with its origin beside the daemon's own ([`Relay::bind`],
+/// [`Relay::origins`]) and a session signed at the relay's origin is one the
+/// daemon admits; [`Relay::to`] then carries every connection's bytes both
+/// ways unchanged, and keeps each request's path and JSON body in the order
+/// the requests arrived. A count of a call's frames is a difference of two
+/// readings ([`Relay::ops`]), the shell's own reads on its feed thread's
+/// clock — `/health`, `/changes` — being no op.
+pub(super) struct Relay {
+    /// The listener, until the relay starts.
+    listener: Option<std::net::TcpListener>,
+    /// The origin a client dials to reach the daemon through the relay.
+    pub(super) origin: String,
+    /// Every request's path and body, in order.
+    asked: Arc<Mutex<Vec<(String, Value)>>>,
+}
+
+impl Relay {
+    /// Returns a relay bound at a port of its own, relaying nothing yet.
+    pub(super) fn bind() -> Relay {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let origin = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        Relay { listener: Some(listener), origin, asked: Arc::new(Mutex::new(Vec::new())) }
+    }
+
+    /// Returns the origins a daemon at `port` behind the relay is configured
+    /// with: its own, and the relay's.
+    pub(super) fn origins(&self, port: u16) -> Vec<skepd::Origin> {
+        vec![skepd::Origin::parse(&format!("http://127.0.0.1:{port}")).unwrap(), skepd::Origin::parse(&self.origin).unwrap()]
+    }
+
+    /// Starts relaying to the daemon at `port`.
+    pub(super) fn to(&mut self, port: u16) {
+        let listener = self.listener.take().expect("a relay starts once");
+        let asked = Arc::clone(&self.asked);
+        thread::spawn(move || {
+            for client in listener.incoming().flatten() {
+                let Ok(daemon) = std::net::TcpStream::connect(("127.0.0.1", port)) else { continue };
+                let (Ok(mut answers_from), Ok(mut answers_to)) = (daemon.try_clone(), client.try_clone()) else { continue };
+                thread::spawn(move || {
+                    let _ = std::io::copy(&mut answers_from, &mut answers_to);
+                    let _ = answers_to.shutdown(std::net::Shutdown::Write);
+                });
+                let asked = Arc::clone(&asked);
+                let (mut client, mut daemon) = (client, daemon);
+                thread::spawn(move || {
+                    let (mut seen, mut chunk) = (Vec::new(), [0u8; 16 * 1024]);
+                    loop {
+                        let read = match client.read(&mut chunk) {
+                            Ok(read) if read > 0 => read,
+                            _ => break,
+                        };
+                        if std::io::Write::write_all(&mut daemon, &chunk[..read]).is_err() {
+                            break;
+                        }
+                        seen.extend_from_slice(&chunk[..read]);
+                        // Every request the bytes so far hold whole: its
+                        // head through the blank line, its body as long as
+                        // its `Content-Length` says.
+                        while let Some(head_end) = seen.windows(4).position(|window| window == b"\r\n\r\n").map(|at| at + 4) {
+                            let head = String::from_utf8_lossy(&seen[..head_end]).into_owned();
+                            let declared: usize =
+                                head.lines().filter_map(|line| line.split_once(':')).find(|(name, _)| name.eq_ignore_ascii_case("content-length")).and_then(|(_, n)| n.trim().parse().ok()).unwrap_or(0);
+                            if seen.len() < head_end + declared {
+                                break;
+                            }
+                            let path = head.split_whitespace().nth(1).unwrap_or_default().to_string();
+                            let body = serde_json::from_slice::<Value>(&seen[head_end..head_end + declared]).unwrap_or(Value::Null);
+                            asked.lock().unwrap().push((path, body));
+                            seen.drain(..head_end + declared);
+                        }
+                    }
+                    let _ = daemon.shutdown(std::net::Shutdown::Write);
+                });
+            }
+        });
+    }
+
+    /// Returns the kind of every board op asked so far, in order: a frame
+    /// at the head by its `op`, one at a position by its frame's, marked
+    /// `@`.
+    pub(super) fn ops(&self) -> Vec<String> {
+        let asked = self.asked.lock().unwrap();
+        asked
+            .iter()
+            .filter_map(|(path, body)| match path.as_str() {
+                "/op" => Some(body["op"].as_str().unwrap_or("?").to_string()),
+                "/op-at" => Some(format!("{}@", body["frame"]["op"].as_str().unwrap_or("?"))),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Returns every board op asked so far, each frame as it was sent.
+    pub(super) fn frames(&self) -> Vec<Value> {
+        self.asked.lock().unwrap().iter().filter(|(path, _)| path == "/op" || path == "/op-at").map(|(_, body)| body.clone()).collect()
+    }
 }
 
 /// Checks that a bare session's write is refused before any dial.

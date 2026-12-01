@@ -5,6 +5,8 @@
 //! family's fifth call, compares the draft `doc` with `since`, a document
 //! whose content the draft holds by identity — a mark (`text.mark`), the
 //! version member the draft was staged from, a document it copied from —
+//! or, in place of `doc`, an arrangement given as its I-spans, `ispans`, a
+//! change the caller holds as spans and no document arranges —
 //! and answers the lines that went and came as a unified diff does, with
 //! what a diff of two texts cannot say: a block moved by a `rearrange` is
 //! the same bytes at another place and is shown as moved, and a block
@@ -21,7 +23,14 @@
 //! draft changed between its parts, the three are made again —
 //! [`DIFF_TRIES`] times at most, then the call is refused
 //! `arrangement_moved`. `stat: true` reads no text: one image of each
-//! document, and the counts alone.
+//! document, and the counts alone. THE NOW SIDE AS I-SPANS is no document's
+//! arrangement: nothing of it is imaged, and its text is the values at the
+//! spans' I-addresses, read by identity as the spans gone from a draft are,
+//! a span a stretch of the text in the spans' order; the answers name
+//! `since` under `doc`, the one document such a call names, and `as_of`
+//! where `since` was imaged. Everything after — the mapping, the pairs, the
+//! plan, the rows — is the draft's path unchanged, so the rows are the ones
+//! a draft arranging those spans is answered.
 //!
 //! **The mapping.** A publication between the two documents re-mints the
 //! draft's words — its shot leaves a draft arranging the member's
@@ -112,12 +121,23 @@ const DIFF_TRIES: usize = 3;
 /// the call (the module doc's *The mapping*).
 pub(super) type Mapping<'m> = dyn Fn(&Image, &Image) -> Result<(Image, Image), Refusal> + 'm;
 
-/// What the call is asked: the two documents, and how much of the answer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The *now* side of a diff, as the call names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum NowSide<'a> {
+    /// A draft, an address in its one spelling: imaged and read as it
+    /// stands.
+    Doc(&'a str),
+    /// An arrangement given as its I-spans, in order: a change the caller
+    /// holds as spans, which no document arranges.
+    Ispans(Image),
+}
+
+/// What the call is asked: the two sides, and how much of the answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Asked<'a> {
-    /// The draft, an address in its one spelling.
-    doc: &'a str,
-    /// The document the draft is compared with, an address likewise.
+    /// The side compared: a draft, or an arrangement given as I-spans.
+    now: NowSide<'a>,
+    /// The document that side is compared with, an address likewise.
     since: &'a str,
     /// Whether the counts alone are asked, no text read.
     stat: bool,
@@ -128,21 +148,41 @@ pub(super) struct Asked<'a> {
 impl<'a> Asked<'a> {
     /// Reads `text.diff`'s members off `args`, each in its form.
     ///
-    /// `stat` absent is false and `hunk` absent the first, a `null` read as
-    /// absent.
+    /// The *now* side is `doc`, a draft, or `ispans`, an arrangement as its
+    /// I-spans in order, each `{i_start, width}` as an `image` answers one
+    /// — one of the two. `stat` absent is false and `hunk` absent the
+    /// first, a `null` read as absent.
     ///
     /// # Errors
     ///
     /// `malformed_args` naming the first member not of its form, in this
-    /// order: `doc`, then `since`, where it is no address in its one
-    /// spelling; `stat` where it is present and no boolean; `hunk` where it
-    /// is present and no whole number from 1.
+    /// order: `ispans` where it is present and no list of I-spans — each an
+    /// `i_start`, an address in its one spelling, and a `width`, a decimal
+    /// string of at least one, the positions together within the range an
+    /// image holds — or is given beside `doc`; `doc or ispans` where
+    /// neither is given, `doc` where it is no address in its one spelling;
+    /// then `since` where it is no address in its one spelling; `stat`
+    /// where it is present and no boolean; `hunk` where it is present and
+    /// no whole number from 1.
     pub(super) fn read(args: &'a Value) -> Result<Asked<'a>, Refusal> {
         let address = |member: &str| args[member].as_str().filter(|address| is_address_text(address)).ok_or_else(|| Refusal::malformed(member));
-        let (doc, since) = (address("doc")?, address("since")?);
+        let ispans = optional(args, "ispans", |ispans| {
+            let listed = ispans.as_array()?;
+            let spelled = listed.iter().all(|ispan| ispan["i_start"].as_str().is_some_and(is_address_text));
+            // The image drops an ispan of no width, so one stands for each
+            // listed only where every width is at least one.
+            whole_image(&json!({"resp": "ispans", "ispans": ispans})).filter(|image| spelled && image.ispans().len() == listed.len())
+        })?;
+        let now = match (ispans, args["doc"].is_null()) {
+            (Some(_), false) => return Err(Refusal::malformed("ispans")),
+            (Some(image), true) => NowSide::Ispans(image),
+            (None, true) => return Err(Refusal::malformed("doc or ispans")),
+            (None, false) => NowSide::Doc(address("doc")?),
+        };
+        let since = address("since")?;
         let stat = optional(args, "stat", Value::as_bool)?.unwrap_or(false);
         let hunk = optional(args, "hunk", |hunk| hunk.as_u64().filter(|hunk| *hunk >= 1))?.unwrap_or(1);
-        Ok(Asked { doc, since, stat, hunk })
+        Ok(Asked { now, since, stat, hunk })
     }
 }
 
@@ -233,6 +273,43 @@ fn read_now(calls: &impl Calls, doc: &str, stat: bool) -> Result<Result<Now, Ans
     Ok(Err(refused(doc, "arrangement_moved", json!({"reads": DIFF_TRIES}))))
 }
 
+/// Reads the now side given as I-spans: the image they are, and their text
+/// unless `stat`.
+///
+/// The spans are an arrangement no document holds, so there is nothing to
+/// image and nothing that moves under the read: the text is the values at
+/// the spans' I-addresses, read by identity ([`read_gone`], each span a
+/// stretch of its own) and set side by side in the spans' order — a span
+/// of a document the session may not read told as one withheld value of its
+/// width, as a draft's read tells a withheld ispan. The position answered
+/// is `at`, where the other side was imaged.
+///
+/// # Errors
+///
+/// The inner error is the call's own answer: `too_large` naming `ispans`
+/// where their positions pass the cap a draft's text is held to, and the
+/// read by identity's (`unread`, `unknown_item`) — a position the board
+/// holds no value at among them, which is never text (SP-14). The outer one
+/// is the board's or the shell's refusal of a read.
+fn read_ispans(calls: &impl Calls, doc: &str, given: &Image, stat: bool, at: u64) -> Result<Result<Now, Answer>, Refusal> {
+    if stat {
+        return Ok(Ok(Now { image: given.clone(), text: Text::default(), as_of: at }));
+    }
+    if given.extent() > MAX_DRAFT_POSITIONS {
+        return Ok(Err(refused(doc, "too_large", json!({"what": "ispans", "positions": given.extent().to_string(), "cap": MAX_DRAFT_POSITIONS.to_string()}))));
+    }
+    let spans: Vec<Gone> = given.ispans().iter().map(|ispan| Gone { before: ispan.ordinal, prefix: ispan.prefix.clone(), first: ispan.first, width: ispan.width }).collect();
+    let read = match read_gone(calls, doc, &spans)? {
+        Ok(read) => read,
+        Err(answer) => return Ok(Err(answer)),
+    };
+    let mut text = Text::default();
+    for (span, values) in spans.iter().zip(&read) {
+        Tiles::of(values).copy(1, span.width.saturating_add(1), &mut text);
+    }
+    Ok(Ok(Now { image: given.clone(), text, as_of: at }))
+}
+
 /// One span a part of the gone read asks: positions of one gone span.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Asking {
@@ -249,9 +326,11 @@ struct Asking {
 /// Each span is read from `read` positions into it on. A part is one
 /// `retrieve_i`: at most the delivery budget's positions
 /// ([`READ_POSITIONS`]), at most a wire list's spans ([`MAX_WIRE_LIST`]),
-/// and no more positions than the dialer's answer cap holds at the room one
-/// takes under its span's longest address, its last, so a part's answer of
-/// per-byte values is read whole. A span past a part goes on in the next; a
+/// and no more positions than the dialer's answer cap holds at the most
+/// room one takes under its span's longest address, its last — an item of
+/// its own a position, where the values do not run on — so a part's answer
+/// of per-byte values is read whole, however they are stored. A span past a
+/// part goes on in the next; a
 /// span marked in `withheld`, and one read to its end, is in none.
 fn parts(gone: &[Gone], read: &[u64], withheld: &[bool]) -> Vec<Vec<Asking>> {
     let budget = MAX_ANSWER_BYTES.saturating_sub(frames::I_DELIVERY_ENVELOPE) as u64;
@@ -290,8 +369,9 @@ fn withheld_origin(refusal: &Refusal) -> Option<&str> {
 
 /// Reads the values of the gone spans by identity, each as a text.
 ///
-/// The spans are read in parts ([`parts`]), each position's value pushed as
-/// a text read pushes a delivery item. Where the board refuses a part
+/// The spans are read in parts ([`parts`]), each item of the answer — a
+/// stretch of a span's positions — pushed as a text read pushes a delivery
+/// item. Where the board refuses a part
 /// `withheld`, naming a document, every span of that document's content is
 /// told as one withheld value of its width and the parts are made again
 /// without them — once for each document, a refusal naming one a second
@@ -300,10 +380,11 @@ fn withheld_origin(refusal: &Refusal) -> Option<&str> {
 /// # Errors
 ///
 /// The inner error is the call's own answer: `unread` naming `retrieve_i`
-/// for an answer that is no delivery of the positions asked, or that holds
-/// no value at one of them, and `unknown_item` for a value whose positions
-/// cannot be counted. The outer one is the board's or the shell's refusal of
-/// a read.
+/// for an answer that is no delivery of the positions asked — an item of
+/// another width than it states, one running past its span, items short of
+/// the positions or past them — or that holds no value at one of them, and
+/// `unknown_item` for a value whose positions cannot be counted. The outer
+/// one is the board's or the shell's refusal of a read.
 fn read_gone(calls: &impl Calls, doc: &str, gone: &[Gone]) -> Result<Result<Vec<Text>, Answer>, Refusal> {
     let mut texts: Vec<Text> = gone.iter().map(|_| Text::default()).collect();
     let (mut read, mut withheld) = (vec![0u64; gone.len()], vec![false; gone.len()]);
@@ -330,27 +411,40 @@ fn read_gone(calls: &impl Calls, doc: &str, gone: &[Gone]) -> Result<Result<Vec<
                     continue 'again;
                 }
             };
-            let asked: u64 = part.iter().map(|asking| asking.width).sum();
-            let Some(items) = delivery["items"].as_array().filter(|items| items.len() as u64 == asked) else {
+            let Some(items) = delivery["items"].as_array() else {
                 return Ok(Err(unread(doc, "retrieve_i")));
             };
             let mut items = items.iter();
             for asking in &part {
-                for item in items.by_ref().take(asking.width as usize) {
+                // The span's items, each a stretch of its positions, until
+                // they are all read.
+                let mut left = asking.width;
+                while left > 0 {
+                    let Some(item) = items.next() else {
+                        return Ok(Err(unread(doc, "retrieve_i")));
+                    };
                     let value = &item["value"];
                     if value.is_null() {
                         return Ok(Err(unread(doc, "retrieve_i")));
                     }
+                    let before = texts[asking.span].positions();
                     if let Err(Uncounted { kind }) = texts[asking.span].push(value) {
                         return Ok(Err(refused(doc, "unknown_item", json!({"kind": kind}))));
                     }
+                    // An item is as wide as it says and lies within one
+                    // span: one of another width, or one that runs past the
+                    // positions asked, is no answer to them.
+                    let took = texts[asking.span].positions() - before;
+                    if took == 0 || took > left || item["width"].as_str().and_then(|width| width.parse::<u64>().ok()) != Some(took) {
+                        return Ok(Err(unread(doc, "retrieve_i")));
+                    }
+                    left -= took;
                 }
                 read[asking.span] = asking.into + asking.width;
-                // One value a position: a value of another width is no
-                // answer to the positions asked.
-                if texts[asking.span].positions() != read[asking.span] {
-                    return Ok(Err(unread(doc, "retrieve_i")));
-                }
+            }
+            // An item past the positions asked answers none of them.
+            if items.next().is_some() {
+                return Ok(Err(unread(doc, "retrieve_i")));
             }
         }
         return Ok(Ok(texts));
@@ -406,15 +500,26 @@ fn note(note: &Note) -> Value {
 /// The board's verdict on a read, or the shell's refusal of it; `map`'s
 /// refusal. Every other outcome is an [`Answer`].
 pub(super) fn diff(calls: &impl Calls, asked: &Asked<'_>, map: &Mapping<'_>) -> Result<Answer, Refusal> {
-    let Asked { doc, since, stat, hunk } = *asked;
-    let before = match image(calls, doc, since)? {
-        Ok((before, _)) => before,
+    let Asked { now: side, since, stat, hunk } = asked;
+    let (since, stat, hunk) = (*since, *stat, *hunk);
+    // The document an answer names: the draft, or — the now side given as
+    // I-spans — the one document the call names, `since`.
+    let doc = match side {
+        NowSide::Doc(doc) => doc,
+        NowSide::Ispans(_) => since,
+    };
+    let (before, read_at) = match image(calls, doc, since)? {
+        Ok(read) => read,
         Err(answer) => return Ok(answer),
     };
     if !stat && before.extent() > MAX_DRAFT_POSITIONS {
         return Ok(refused(doc, "too_large", json!({"what": "since", "positions": before.extent().to_string(), "cap": MAX_DRAFT_POSITIONS.to_string()})));
     }
-    let Now { image: now, text, as_of } = match read_now(calls, doc, stat)? {
+    let read = match side {
+        NowSide::Doc(doc) => read_now(calls, doc, stat)?,
+        NowSide::Ispans(given) => read_ispans(calls, doc, given, stat, read_at)?,
+    };
+    let Now { image: now, text, as_of } = match read {
         Ok(now) => now,
         Err(answer) => return Ok(answer),
     };

@@ -17,10 +17,13 @@
 //! has two kinds of tool ([`Tool`]): the *wire ops*, each spelled as the wire
 //! spells it, whose arguments are the frame and which the adapter sends as
 //! `op(session, frame)` through the shell — every op of wire.md §Operations
-//! but `publish`, which the shell runs as its `publication` call family; and
+//! but `publish`, which the shell runs as its `publication` call family, and
+//! `publish_cost`, which its `publication.price` serves — a read among them
+//! sent at a position where its call names one (`as_of`; `op_frame`); and
 //! the *adapter tools* — the shell's calls (`boards`, `health`, `probe`,
 //! `search`, `places`, `held`, `resolve`, the read of a draft's standing,
-//! `publication_standing`, the `publication` family's four,
+//! `publication_standing`, the price of a publication with no panel stood,
+//! `publication_price`, the `publication` family's four,
 //! `publication_open`, `publication_count`, `publication_confirm` and
 //! `publication_cancel`, and the `merge` family's four, `merge_compose`,
 //! `merge_land`, `merge_undo` and `merge_withdraw`) and the apparatus
@@ -48,12 +51,13 @@
 
 use std::fmt;
 
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 
 /// The shipped catalog (`tools.json` beside `Cargo.toml`).
 pub const EMBEDDED: &str = include_str!("../tools.json");
 
-/// The wire operations this adapter maps: every op of wire.md but `publish`.
+/// The wire operations this adapter maps: every op of wire.md but `publish`
+/// and `publish_cost`.
 ///
 /// They are the ops of wire.md §Operations, each spelled exactly as the wire
 /// spells it, since the tool name *is* the frame's `op`. No general `op` tool
@@ -61,9 +65,17 @@ pub const EMBEDDED: &str = include_str!("../tools.json");
 /// refuses a `publish` frame through its `op` row (`publish_is_a_call`) and
 /// runs a publication itself, composing the one request from the panel it
 /// holds: its `publication` family's four rows are adapter tools (`client.md`
-/// §4b.1's `op` row). `set_arrangement` has none either: it is `edit`'s
+/// §4b.1's `op` row). `publish_cost`, the read that prices a publication,
+/// has none either: it is served through `publication_price`, the shell's
+/// `publication.price`, which composes the request an open would and asks
+/// its price, or prices a publication's own frame as it is given.
+/// `set_arrangement` has none: it is `edit`'s
 /// operation under the name a frame placing ispans by identity is sent as, and
 /// `edit` takes that form (`EditForm`), so one tool is the one operation.
+///
+/// AN OP IS A READ OR A WRITE by one list, the shell's
+/// (`skep_shell::WRITE_KINDS`): an op outside it is a read ([`is_read`]),
+/// and a read takes a position ([`POSITION`]).
 const DISPATCH_OPS: &[&str] = &[
     // Namespace.
     "create_new_document",
@@ -127,6 +139,36 @@ const DISPATCH_OPS: &[&str] = &[
     "universal_grants",
 ];
 
+/// The member a wire read takes to be read at a position: `as_of`.
+///
+/// Its value is a position of the board's log, a non-negative integer some
+/// answer's `at` or `as_of` carried. A read given one is sent in the shell's
+/// `/op-at` form ([`op_frame`]) and answers the board as it stood there: a
+/// past state does not move, so every page of a page set read at one
+/// position is of one state, whatever a writer does meanwhile (wire.md
+/// §Reading history).
+pub(crate) const POSITION: &str = "as_of";
+
+/// The wire writes whose own frame carries [`POSITION`]'s name: the typed
+/// writes, each of which names the state of the document it was typed
+/// against (wire.md §Arrangement, the typed state).
+///
+/// On these the member is the write's own and is sent as it stands, at the
+/// head: it types the write and reads nothing. Every other write takes no
+/// such member, and the door refuses it one ([`Tool::admit`]). The suite
+/// holds the list to the catalog: these are the wire writes whose schema
+/// names the member.
+pub(crate) const TYPED_WRITES: &[&str] = &["insert", "delete", "copy", "reinstate", "rearrange", "edit"];
+
+/// Returns whether the wire op `op` is a read.
+///
+/// The shell's list of the wire's write kinds decides
+/// (`skep_shell::WRITE_KINDS`), the list its own `op` row refuses a write at
+/// a position by: an op outside it writes nothing.
+pub(crate) fn is_read(op: &str) -> bool {
+    !skep_shell::WRITE_KINDS.contains(&op)
+}
+
 /// One tool the dispatch answers: a wire op by its name, or an adapter tool.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tool {
@@ -171,6 +213,13 @@ pub enum Tool {
     /// The session is supplied; the shell reads where the draft stands and
     /// holds nothing.
     PublicationStanding,
+    /// `publication.price(session, …)`, the shell's, in either of its forms.
+    ///
+    /// The session is supplied; the shell answers what the board prices a
+    /// publication at and the budgets it holds it to — the request an open
+    /// of the same members would compose, or a publication's own frame as it
+    /// is given — and stands no panel.
+    PublicationPrice,
     /// `merge.compose(session, doc, alternative? | draft? | fork?, into?)`,
     /// the shell's.
     ///
@@ -230,9 +279,10 @@ pub enum Tool {
     /// It makes a private copy of a draft's content by identity, to diff
     /// against later. Its answer is rendered as `replace_text`'s.
     MarkText,
-    /// `text.diff(session, doc, since, stat?, hunk?)`, the shell's.
+    /// `text.diff(session, doc | ispans, since, stat?, hunk?)`, the shell's.
     ///
-    /// It tells what changed in a draft since a document that holds its
+    /// It tells what changed in a draft — or in an arrangement given as its
+    /// I-spans — since a document that holds its
     /// content by identity, the session supplied, and writes nothing. Its
     /// answer is rendered as `edit_text`'s, the hunks' rows following it one
     /// row a line.
@@ -272,6 +322,36 @@ const ADAPTER_TOOLS: &[(&str, Tool, &[&str])] = &[
     ("publication_confirm", Tool::PublicationConfirm, &["switches", "answers"]),
     ("publication_cancel", Tool::PublicationCancel, &[]),
     ("publication_standing", Tool::PublicationStanding, &["draft", "doc", "also"]),
+    (
+        "publication_price",
+        Tool::PublicationPrice,
+        &[
+            "draft",
+            "also",
+            "doc",
+            "mint",
+            "claim",
+            "selection",
+            "notes",
+            "readable_drafts",
+            "published",
+            "switches",
+            "answers",
+            "ispans",
+            "account",
+            "base",
+            "base_extent",
+            "keep_base",
+            "stretches",
+            "places",
+            "also_places",
+            "links",
+            "retract",
+            "originals",
+            "read_with",
+            "supersede",
+        ],
+    ),
     ("merge_compose", Tool::MergeCompose, &["doc", "alternative", "draft", "fork", "into"]),
     ("merge_land", Tool::MergeLand, &["resolutions", "answers"]),
     ("merge_undo", Tool::MergeUndo, &["draft", "withdrawal"]),
@@ -283,7 +363,7 @@ const ADAPTER_TOOLS: &[(&str, Tool, &[&str])] = &[
     ("edit_text", Tool::EditText, &["doc", "edits"]),
     ("move_lines", Tool::MoveLines, &["doc", "first", "last", "before"]),
     ("mark_text", Tool::MarkText, &["doc"]),
-    ("diff_text", Tool::DiffText, &["doc", "since", "stat", "hunk"]),
+    ("diff_text", Tool::DiffText, &["doc", "ispans", "since", "stat", "hunk"]),
     ("restore_text", Tool::RestoreText, &["draft", "at", "as_of"]),
     ("help", Tool::Help, &["topic"]),
 ];
@@ -324,7 +404,10 @@ impl Tool {
     /// or holds, then the daemon's strict parse, their validators (*every tool
     /// is one call of the shell*) — save one shape: a non-negative integer
     /// `at` beside an object `frame`, which skep-shell's `op` row reads as its
-    /// `/op-at` form and would send as another frame; and save `edit`, whose
+    /// `/op-at` form and would send as another frame; save the position, a
+    /// read's `as_of` ([`POSITION`]), which the adapter reads and sends the
+    /// read at ([`op_frame`]) and which no write takes but the typed writes,
+    /// whose own member it is ([`TYPED_WRITES`]); and save `edit`, whose
     /// changes say which of the board's two names its frame is sent under
     /// (`EditForm`): a call whose changes carry both members is no one
     /// frame, and a call placing ispans carries no landing — `base` and
@@ -341,7 +424,9 @@ impl Tool {
     /// `Server::respond` answers -32602, in this order:
     ///
     /// 1. a name the dispatch does not answer;
-    /// 2. for a wire op, arguments of the `/op-at` shape; then, for `edit`,
+    /// 2. for a wire op, arguments of the `/op-at` shape; then a read's
+    ///    `as_of` that is no non-negative integer, and an `as_of` on a write
+    ///    whose frame carries none, each naming the member; then, for `edit`,
     ///    changes carrying `values` in one place and `ispans` in another, named
     ///    by the first change of each, and a `base` or a `merge` beside
     ///    changes that place ispans;
@@ -359,8 +444,23 @@ impl Tool {
             // the refusal narrows no frame the daemon's parse admits.
             if args.get("at").is_some_and(Value::is_u64) && args.get("frame").is_some_and(Value::is_object) {
                 return Err(format!(
-                    "{name}'s arguments carry a numeric 'at' beside an object 'frame', which the shell would send as another frame to the board's history: no wire op takes a 'frame', and history reads are not offered here"
+                    "{name}'s arguments carry a numeric 'at' beside an object 'frame', which the shell would send as another frame to the board's history: no wire op takes a 'frame', and a read at a position is asked by '{POSITION}' on the read's own tool"
                 ));
+            }
+            // The position: a read's, read here and sent as the read's
+            // position; a typed write's own member; no other write's.
+            if let Some(position) = args.get(POSITION) {
+                if is_read(name) {
+                    if !position.is_u64() {
+                        return Err(format!(
+                            "{name}'s '{POSITION}' is the position to read at, a non-negative integer some answer's 'at' or 'as_of' carried; got {position}"
+                        ));
+                    }
+                } else if !TYPED_WRITES.contains(&name) {
+                    return Err(format!(
+                        "{name} is a write and takes no '{POSITION}': a position names a past state, which is read and never written; send the write without it"
+                    ));
+                }
             }
             if tool == Tool::Op("edit") && EditForm::of(args)? == EditForm::Placed {
                 // Sent as `set_arrangement`, which takes a landing's terms
@@ -528,6 +628,24 @@ pub fn wire_frame(op: &str, mut args: Map<String, Value>) -> Value {
     };
     args.insert("op".to_string(), Value::String(op.to_string()));
     Value::Object(args)
+}
+
+/// Returns the `frame` argument of the shell's `op` row for a wire op's call.
+///
+/// It is the call's frame ([`wire_frame`]) — or, for a read whose arguments
+/// carry a position ([`POSITION`]), the row's `/op-at` form, `{at, frame}`:
+/// the position taken out of the arguments and the rest the frame, which
+/// the shell sends to the board's history at that position. A write's
+/// arguments are its frame as they stand, a typed write's own `as_of` among
+/// them: no write is sent at a position, and [`Tool::admit`] refused every
+/// other write that named one.
+pub fn op_frame(op: &str, mut args: Map<String, Value>) -> Value {
+    let at = if is_read(op) { args.remove(POSITION) } else { None };
+    let frame = wire_frame(op, args);
+    match at {
+        Some(at) => json!({"at": at, "frame": frame}),
+        None => frame,
+    }
 }
 
 /// The substitution point in `commons_instructions`.

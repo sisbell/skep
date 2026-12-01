@@ -327,9 +327,10 @@ pub fn retract_class_refusal(
 /// A publication priced past a budget ahead of the lock (the link-sets
 /// design §5.7, EVERY IN-LOCK READ IS BOUNDED BY A REFUSAL AHEAD OF THE
 /// LOCK; §5.6, M6): the price's five read terms, their total and budget,
-/// and the staged bytes with the transaction budget — for
+/// the budget the entries' reads are held to by themselves, and the staged
+/// bytes with the transaction budget — for
 /// the daemon's `publication_over_budget` refusal and its detail, which
-/// names the bound passed.
+/// names each bound passed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PublicationReadRefusal {
     /// The caller's link-holding homes: the documents under its seat that
@@ -356,6 +357,9 @@ pub struct PublicationReadRefusal {
     pub total: usize,
     /// The reads' budget, M7's `MAX_PUBLICATION_READS`.
     pub budget: usize,
+    /// The budget `homes × entries` is held to by itself, inside the reads':
+    /// M7's `MAX_PUBLICATION_ENTRY_READS`.
+    pub entry_budget: usize,
     /// The bytes the commit would stage, priced from M7's worst-case table.
     pub staged_bytes: u64,
     /// The staged bytes' budget, the kernel's `MAX_TXN_BYTES`.
@@ -363,14 +367,36 @@ pub struct PublicationReadRefusal {
 }
 
 impl PublicationReadRefusal {
-    /// Returns whether the reads passed their budget.
-    pub fn reads_over(&self) -> bool {
-        self.total > self.budget
+    /// Returns the refusal's terms as the price they are.
+    ///
+    /// The units are no term of the refusal, and none of the judgments
+    /// below reads them.
+    fn price(&self) -> ReadPrice {
+        let PublicationReadRefusal { homes, entries, rewindow, fence, by_reference, staged_bytes, .. } = *self;
+        ReadPrice { homes, entries, rewindow, fence, by_reference, staged_bytes, units: 0 }
     }
 
-    /// Returns whether the staged bytes passed the transaction budget.
+    /// Returns `homes × entries`, the entries' reads the hold bounds.
+    pub fn entry_reads(&self) -> usize {
+        self.price().entry_reads()
+    }
+
+    /// Returns whether the entries' reads passed their hold, as the price
+    /// judges it ([`ReadPrice::entries_over_budget`]).
+    pub fn entries_over(&self) -> bool {
+        self.price().entries_over_budget()
+    }
+
+    /// Returns whether the reads passed their budget, as the price judges it
+    /// ([`ReadPrice::reads_over_budget`]).
+    pub fn reads_over(&self) -> bool {
+        self.price().reads_over_budget()
+    }
+
+    /// Returns whether the staged bytes passed the transaction budget, as
+    /// the price judges it ([`ReadPrice::bytes_over_budget`]).
     pub fn bytes_over(&self) -> bool {
-        self.staged_bytes > self.byte_budget
+        self.price().bytes_over_budget()
     }
 }
 
@@ -386,14 +412,15 @@ impl PublicationReadRefusal {
 /// twin fence's stab per re-inserted ispan and the existence walk's lookup
 /// per ispan placed by reference,
 /// the work of the composite's in-lock reads counted before any is made,
-/// against M7's one reads budget; and the bytes the commit would stage,
+/// against M7's reads budget, the first of them — the homes × the entries —
+/// against the hold M7 sets on it alone; and the bytes the commit would stage,
 /// priced from M7's worst-case table off the request and the units its
 /// re-insert comes to, against the kernel's
 /// transaction budget, so no request reaches the kernel's `txn_over_budget`
 /// with its records staged — [`ReadPrice::over_budget`], the one comparison,
-/// answered with every term where either bound is passed. `None` for an op
-/// that is no `publish`, or one inside both budgets. The units themselves
-/// are no term of it: a shot past M5's units budget is inside both budgets
+/// answered with every term where a bound is passed. `None` for an op
+/// that is no `publish`, or one inside every budget. The units themselves
+/// are no term of it: a shot past M5's units budget is inside the budgets
 /// here unless its bytes say otherwise, and is the store's own to refuse
 /// `too_many_values`.
 ///
@@ -476,6 +503,7 @@ pub fn publication_read_refusal(
         by_reference,
         total: price.total(),
         budget: ReadPrice::BUDGET,
+        entry_budget: ReadPrice::ENTRY_BUDGET,
         staged_bytes,
         byte_budget: ReadPrice::BYTE_BUDGET,
     })

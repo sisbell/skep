@@ -572,6 +572,72 @@ fn a_dead_requesters_stream_of_a_published_picture_is_cut() {
     sd.shutdown();
 }
 
+/// THE READ BY IDENTITY's ITEMS, over the wire (wire.md §The response
+/// envelope, `i_delivery`). A draft holds two typed bytes, a composite
+/// value, two bytes that are no UTF-8 and a third beside them, typed in one
+/// write, then two bytes typed in a second. One read of its first twelve
+/// I-positions answers four items: the two bytes as `content`; the composite
+/// value alone as `atom`; the five bytes after it as one `hex` stretch — the
+/// bytes of both writes, the run judged UTF-8 as a whole; and the four
+/// positions never minted as one `null` — each with its first address and
+/// its width, the widths summing to the positions asked. A read of each
+/// position alone answers that position's own item, and the items of the
+/// one read, expanded by their widths, are those twelve.
+#[test]
+fn retrieve_i_answers_one_item_a_stretch_and_its_positions_are_the_single_reads() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let sd = spawn(dir.path());
+    let port = sd.port();
+    let owner = open_session(port, CLAIMANT_PRINCIPAL);
+    let draft = acked_addr(&op(port, Some(&owner), &format!(r#"{{"op":"create_new_document","account":"{CLAIMANT_ACCOUNT}"}}"#)));
+    let typed = |at: u64, values: &str| {
+        let v = op(port, Some(&owner), &format!(r#"{{"op":"insert","doc":"{draft}","at":{{"subspace":"1","ordinal":"{at}"}},"values":{values},"as_of":{}}}"#, head_position(port)));
+        expect_resp(&v, "ack_addr");
+    };
+    typed(1, r#"["ab",{"atom":"chunk"},{"hex":"e228"},"c"]"#);
+    typed(7, r#"["de"]"#);
+    let read = |first: u64, width: u64| -> Vec<Value> {
+        let v = op(port, Some(&owner), &format!(r#"{{"op":"retrieve_i","spans":[{{"start":"{}","width":"{width}"}}]}}"#, i_at(&draft, first)));
+        expect_resp(&v, "i_delivery")["items"].as_array().expect("items").clone()
+    };
+    let whole = read(1, 12);
+    assert_eq!(
+        Value::Array(whole.clone()),
+        serde_json::json!([
+            {"at": i_at(&draft, 1), "value": {"content": "ab"}, "width": "2"},
+            {"at": i_at(&draft, 3), "value": {"atom": "chunk"}, "width": "1"},
+            {"at": i_at(&draft, 4), "value": {"hex": "e228636465"}, "width": "5"},
+            {"at": i_at(&draft, 9), "value": null, "width": "4"},
+        ]),
+        "one item a stretch"
+    );
+    // Each position alone, and the one read's items expanded by their widths.
+    let singly: Vec<Value> = (1..=12).flat_map(|at| read(at, 1)).collect();
+    assert_eq!(singly.len(), 12, "one item a position asked alone");
+    let mut expanded: Vec<Value> = Vec::new();
+    for item in &whole {
+        let width: u64 = item["width"].as_str().and_then(|w| w.parse().ok()).expect("a width");
+        let (chain, first) = item["at"].as_str().and_then(|at| at.rsplit_once('.')).expect("an address");
+        let first: u64 = first.parse().expect("an ordinal");
+        let bytes: Option<Vec<u8>> = item["value"]["content"].as_str().map(|text| text.as_bytes().to_vec()).or_else(|| {
+            item["value"]["hex"].as_str().map(|hex| (0..hex.len() / 2).map(|k| u8::from_str_radix(&hex[2 * k..2 * k + 2], 16).expect("hex")).collect())
+        });
+        for k in 0..width {
+            let value = match &bytes {
+                // A byte alone is `content` where it is UTF-8 by itself.
+                Some(bytes) => match std::str::from_utf8(&bytes[k as usize..=k as usize]) {
+                    Ok(text) => serde_json::json!({"content": text}),
+                    Err(_) => serde_json::json!({"hex": format!("{:02x}", bytes[k as usize])}),
+                },
+                None => item["value"].clone(),
+            };
+            expanded.push(serde_json::json!({"at": format!("{chain}.{}", first + k), "value": value, "width": "1"}));
+        }
+    }
+    assert_eq!(expanded, singly, "the stretches' positions are the positions' own reads");
+    sd.shutdown();
+}
+
 /// THE FETCH's OPS ON `/op-at` (wire.md §Reading history): `retrieve_i` and
 /// `content_frontier` are reads, so each answers as of a committed position —
 /// the live answer on `/op` and the historical one at the head agree — and
@@ -592,8 +658,8 @@ fn retrieve_i_and_content_frontier_live_and_as_of_a_position() {
         &format!(r#"{{"op":"retrieve_i","spans":[{{"start":"{i}","width":"3"}}]}}"#),
     );
     let items = expect_resp(&live, "i_delivery")["items"].as_array().expect("items").clone();
-    assert_eq!(items.len(), 3, "one item per position");
-    assert_eq!(items[0]["value"]["content"].as_str(), Some("a"), "the first byte: {live}");
+    assert_eq!(items.len(), 1, "one item the stretch of three bytes");
+    assert_eq!((items[0]["value"]["content"].as_str(), items[0]["width"].as_str()), (Some("abc"), Some("3")), "the three bytes: {live}");
     assert_eq!(items[0]["at"].as_str(), Some(i.as_str()));
     // content_frontier, live: three values placed, the frontier is four.
     let fr = op(port, Some(&owner), &format!(r#"{{"doc":"{draft}","op":"content_frontier"}}"#));

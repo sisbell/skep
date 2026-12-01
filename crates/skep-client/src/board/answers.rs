@@ -321,15 +321,18 @@ pub fn link_value(v: &Value) -> Option<Option<LinkValue>> {
 ///
 /// The first six figures are the terms of the price the board refuses a
 /// `publish` on ahead of its lock, each as the board counted it, and
-/// `read_budget` and `byte_budget` the two budgets it holds them to. The
+/// `read_budget`, `entry_budget` and `byte_budget` the three budgets it
+/// holds them to: the reads in all, the homes × the entries among them by
+/// themselves, and the staged bytes. The
 /// seventh, `units`, is the shot's re-insert as the store would stage it,
 /// with the two budgets the store itself refuses a shot past
 /// (`too_many_values`): `unit_budget` for the units and `position_budget`
 /// for the distinct positions the draft-native ispans name, which the board
 /// does not answer and a reader counts off its own request. They are read
-/// here and summed nowhere but in [`PublishCost::reads`], the one total the
-/// answer leaves to its reader; no budget is known to this library but by
-/// this answer.
+/// here and summed nowhere but in [`PublishCost::reads`] and
+/// [`PublishCost::entry_reads`], the total and the product the answer
+/// leaves to its reader; no budget is known to this library but by this
+/// answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PublishCost {
     /// The caller's link-holding homes.
@@ -353,6 +356,9 @@ pub struct PublishCost {
     pub units: u64,
     /// The budget the reads are held to.
     pub read_budget: u64,
+    /// The budget `homes × entries`, the entries' reads over the homes, is
+    /// held to by itself, inside the reads'.
+    pub entry_budget: u64,
     /// The budget the staged bytes are held to.
     pub byte_budget: u64,
     /// The budget the store holds the units to.
@@ -363,12 +369,17 @@ pub struct PublishCost {
 }
 
 impl PublishCost {
+    /// Returns the entries' reads over the homes: `homes × entries`,
+    /// saturating — the product the board holds to `entry_budget`.
+    pub fn entry_reads(&self) -> u64 {
+        self.homes.saturating_mul(self.entries)
+    }
+
     /// Returns the in-lock reads:
     /// `homes × entries + rewindow + fence + by_reference`, saturating —
     /// the total the board holds to `read_budget`.
     pub fn reads(&self) -> u64 {
-        self.homes
-            .saturating_mul(self.entries)
+        self.entry_reads()
             .saturating_add(self.rewindow)
             .saturating_add(self.fence)
             .saturating_add(self.by_reference)
@@ -376,7 +387,7 @@ impl PublishCost {
 }
 
 /// Decodes a `publish_cost` answer; `None` for a document that is no
-/// `publish_cost` answer or lacks one of its eleven figures as a
+/// `publish_cost` answer or lacks one of its twelve figures as a
 /// non-negative integer.
 pub fn publish_cost(v: &Value) -> Option<PublishCost> {
     if v["resp"].as_str() != Some("publish_cost") {
@@ -392,6 +403,7 @@ pub fn publish_cost(v: &Value) -> Option<PublishCost> {
         staged_bytes: figure("staged_bytes")?,
         units: figure("units")?,
         read_budget: figure("read_budget")?,
+        entry_budget: figure("entry_budget")?,
         byte_budget: figure("byte_budget")?,
         unit_budget: figure("unit_budget")?,
         position_budget: figure("position_budget")?,
@@ -773,15 +785,20 @@ pub(crate) fn delivery_values(v: &Value) -> Option<Vec<Vec<u8>>> {
 
 /// Returns an `i_delivery`'s items as the value at each position, in order.
 ///
-/// The answer is `retrieve_i`'s, the read by identity: one item a position,
-/// never coalesced (wire.md §The response envelope, `i_delivery`), each
-/// value spelled as [`delivery_values`] spells one — a `content` or `hex`
-/// item one byte, an `atom` or `atom_hex` item the one composite value —
-/// and `None` in its place where the item's value is `null`, a position the
-/// document never minted or a link position. `None` for a document that is
-/// no `i_delivery`, and for an item that spells no one value: a per-byte
-/// item of another length than one byte, a hex that does not decode, a kind
-/// this crate does not know.
+/// The answer is `retrieve_i`'s, the read by identity: one item a stretch
+/// of the positions asked, each with its first address and its `width`
+/// (wire.md §The response envelope, `i_delivery`) — a `content` or `hex`
+/// item a maximal stretch of single-byte values, a byte a position; an
+/// `atom` or `atom_hex` item the one composite value, at its one position;
+/// and a `null` `value` a stretch of positions the document never minted, or
+/// link positions. Each item is expanded here by its width, so the answer
+/// is one value a position asked — a per-byte value its one byte — and
+/// `None` in the place of each position that holds none. `None` for a
+/// document that is no `i_delivery`, and for an item that spells no values
+/// for its positions: no `value` or no `width`, a width of zero, a stretch
+/// of bytes of another length than its width, a composite value wider than
+/// one position, a hex that does not decode, a kind this crate does not
+/// know.
 #[cfg_attr(not(feature = "merge"), allow(dead_code))]
 pub(crate) fn i_delivery_values(v: &Value) -> Option<Vec<Option<Vec<u8>>>> {
     if v["resp"].as_str() != Some("i_delivery") {
@@ -790,20 +807,33 @@ pub(crate) fn i_delivery_values(v: &Value) -> Option<Vec<Option<Vec<u8>>>> {
     let mut out = Vec::new();
     for item in v["items"].as_array()? {
         let value = item.get("value")?;
+        let width = usize::try_from(natural(item["width"].as_str()?)?).ok().filter(|width| *width > 0)?;
         if value.is_null() {
-            out.push(None);
+            out.extend(std::iter::repeat_n(None, width));
             continue;
         }
-        let one = if let Some(text) = value["content"].as_str() {
-            Some(text.as_bytes().to_vec()).filter(|b| b.len() == 1)?
-        } else if let Some(hex) = value["hex"].as_str() {
-            Some(crate::hex::decode(hex)?).filter(|b| b.len() == 1)?
-        } else if let Some(text) = value["atom"].as_str() {
-            text.as_bytes().to_vec()
-        } else {
-            crate::hex::decode(value["atom_hex"].as_str()?)?
+        let stretch = match (value["content"].as_str(), value["hex"].as_str()) {
+            (Some(text), _) => Some(text.as_bytes().to_vec()),
+            (None, Some(hex)) => Some(crate::hex::decode(hex)?),
+            (None, None) => None,
         };
-        out.push(Some(one));
+        if let Some(bytes) = stretch {
+            // A byte a position: a stretch of another length is no answer
+            // to the positions it claims.
+            if bytes.len() != width {
+                return None;
+            }
+            out.extend(bytes.into_iter().map(|byte| Some(vec![byte])));
+            continue;
+        }
+        let atom = match value["atom"].as_str() {
+            Some(text) => text.as_bytes().to_vec(),
+            None => crate::hex::decode(value["atom_hex"].as_str()?)?,
+        };
+        if width != 1 {
+            return None;
+        }
+        out.push(Some(atom));
     }
     Some(out)
 }
@@ -1609,256 +1639,4 @@ pub(crate) mod paging {
 }
 
 #[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    use super::*;
-
-    /// wire.md's own example answers, decoded.
-    ///
-    /// They are the `addrs` of a discovery, the slots of a `read_link`
-    /// entry, the extent of a `span_set`; and, each the line under its
-    /// `<!-- wire: response … -->` marker in §The response envelope, the
-    /// `link_value` example's entry with its age and the null form, the
-    /// `homes` example, the `links` window, the `page` window, the
-    /// `edition_claims` row, the `doc_metadata` example entry's `at`, and
-    /// the `line_numbers` example with its masked twin.
-    #[test]
-    fn the_reads_decode_the_wires_own_examples() {
-        assert_eq!(addrs(&json!({"addrs":["1.0.1.0.1.0.2.1"],"as_of":9,"resp":"addrs"})), ["1.0.1.0.1.0.2.1"]);
-        assert!(addrs(&json!({"as_of":9,"n":2,"resp":"count"})).is_empty());
-        let link = json!({"as_of":9,"links":[{"at":null,"link":{"slots":[[{"start":"1.0.1.0.1.0.1.1","width":"0.0.0.0.0.0.0.5"}],[{"start":"1.0.1.0.64.0.1.1","width":"0.0.0.0.0.0.0.6"}],[{"start":"1.0.1.0.65.0.1.1","width":"0.0.0.0.0.0.0.1"}]]},"time":null,"time_from":null}],"resp":"link_value"});
-        let entry = sole_entry(&link).expect("a list of one");
-        assert_eq!((link_from(entry), link_to(entry)), (Some("1.0.1.0.1.0.1.1"), Some("1.0.1.0.64.0.1.1")));
-        assert_eq!(link_to(&json!({"at":null,"link":null,"time":null,"time_from":null})), None);
-        assert_eq!(content_extent(&json!({"as_of":9,"resp":"span_set","set":[{"start":"1.1","width":"0.5"}]})), 5);
-        assert_eq!(content_extent(&json!({"as_of":9,"resp":"span_set","set":[]})), 0);
-        // `<!-- wire: response link_value -->`: the three slots as spans with the age.
-        let aged = json!({"as_of":9,"links":[{"at":7,"link":{"slots":[[{"start":"1.0.1.0.1.0.1.1","width":"0.0.0.0.0.0.0.5"}],[{"start":"1.0.1.0.64.0.1.1","width":"0.0.0.0.0.0.0.6"}],[{"start":"1.0.1.0.65.0.1.1","width":"0.0.0.0.0.0.0.1"}]]},"time":1786838400047u64,"time_from":"feed"}],"resp":"link_value"});
-        let value = link_value(sole_entry(&aged).expect("a list of one")).expect("a link_value entry").expect("a link");
-        assert_eq!((value.from.len(), value.to.len(), value.ty.len(), value.at), (1, 1, 1, Some(7)));
-        assert_eq!((value.from[0].count(), value.to[0].count(), value.ty[0].is_unit()), (Some(5), Some(6), true));
-        assert_eq!(value.type_address(), Some("1.0.1.0.65.0.1.1"));
-        assert!(value.typed_exactly("1.0.1.0.65.0.1.1") && !value.typed_exactly("1.0.1.0.65.0.1"));
-        // `<!-- wire: response link_value_null -->`: the absent address's answer.
-        assert_eq!(link_value(&json!({"at":null,"link":null,"time":null,"time_from":null})), Some(None));
-        assert_eq!(list_entries(&json!({"as_of":9,"n":2,"resp":"count"})), None, "no list answer");
-        // `<!-- wire: response homes -->`.
-        let (rows, exhausted) = homes(&json!({"as_of":9,"exhausted":true,"homes":[{"home":"1.0.1.0.1","n":2},{"home":"1.0.1.0.64","n":1}],"resp":"homes"})).expect("a homes answer");
-        assert_eq!((rows, exhausted), (vec![HomeCount { home: "1.0.1.0.1".into(), n: 2 }, HomeCount { home: "1.0.1.0.64".into(), n: 1 }], true));
-        // `<!-- wire: response links -->`: an active link beside one retracted at 8.
-        let window = history(&json!({"as_of":9,"exhausted":false,"links":[{"a":"1.0.1.0.1.0.2.1","at":5,"retracted_at":null},{"a":"1.0.1.0.1.0.2.2","at":6,"retracted_at":8}],"next":"1.0.1.0.1.0.2.2","resp":"links"})).expect("a links answer");
-        assert_eq!(window.links, vec![HistoryRow { a: "1.0.1.0.1.0.2.1".into(), at: Some(5), retracted_at: None }, HistoryRow { a: "1.0.1.0.1.0.2.2".into(), at: Some(6), retracted_at: Some(8) }]);
-        assert_eq!((window.next.as_deref(), window.exhausted), (Some("1.0.1.0.1.0.2.2"), false));
-        // `<!-- wire: response page -->`; an empty window keeps its cursor.
-        let page = link_page(&json!({"as_of":9,"resp":"page","window":{"batch":["1.0.1.0.1.0.2.1"],"exhausted":true,"next":"1.0.1.0.1.0.2.1"}})).expect("a page answer");
-        assert_eq!(page, LinkPage { batch: vec!["1.0.1.0.1.0.2.1".into()], next: Some("1.0.1.0.1.0.2.1".into()), exhausted: true });
-        let paged = |window: Value| link_page(&json!({"as_of":9,"resp":"page","window":window}));
-        assert_eq!(paged(json!({"batch":[],"exhausted":true,"next":null})), Some(LinkPage { batch: Vec::new(), next: None, exhausted: true }), "an empty window at the start");
-        assert_eq!(paged(json!({"batch":[],"exhausted":true,"next":"1.0.1.0.1.0.2.9"})).and_then(|p| p.next).as_deref(), Some("1.0.1.0.1.0.2.9"), "an empty window past a cursor");
-        assert_eq!(paged(json!({"batch":["1.0.1.0.1.0.2.1"],"exhausted":false,"next":null})).map(|p| p.next), Some(None), "`next` is the answer's own member");
-        assert_eq!((paged(json!({"batch":[],"next":null})), link_page(&json!({"as_of":9,"n":2,"resp":"count"}))), (None, None), "no `exhausted`; no page answer");
-        // `<!-- wire: response edition_claims -->`.
-        let claims = edition_claims(&json!({"as_of":9,"claims":[{"active":true,"claim":"1.0.1.0.67.0.2.1","home":"1.0.1.0.67","to":[{"start":"1.0.1.0.1","width":"0.0.0.0.1"}]}],"resp":"edition_claims"}));
-        assert_eq!(claims, vec![EditionClaim { claim: "1.0.1.0.67.0.2.1".into(), home: "1.0.1.0.67".into(), to: vec![LinkSpan { start: "1.0.1.0.1".into(), width: "0.0.0.0.1".into() }], active: true }]);
-        assert!(claims[0].to[0].is_unit(), "a unit span at the document");
-        // `<!-- wire: response doc_metadata -->`: the member's own mint at 7,
-        // its shot made against the memberless document.
-        let answer = json!({"as_of":9,"docs":[{"arranged_at":7,"at":7,"base":null,"base_copied":null,"base_extent":"3","birth":"1.0.1.0.1.1","birth_extent":"5","doc":"1.0.1.0.1","merge":null,"own_count":"5","owner":"1.0.1","placed":"5","published":true,"shot_base":"1.0.1.0.1","source":null,"source_copied":null,"time":1786838400047u64,"time_from":"feed"}],"resp":"doc_metadata"});
-        let meta = metadata(sole_entry(&answer).expect("a list of one")).expect("a doc_metadata entry");
-        assert_eq!((meta.at, meta.placed, meta.base_extent, meta.published, meta.owner.as_str()), (Some(7), Some(5), Some(3), true, "1.0.1"));
-        assert_eq!(meta.arranged_at, ArrangedAt::At(7), "the shot's own arrangement");
-        assert_eq!(meta.shot_base.as_deref(), Some("1.0.1.0.1"), "the shot's recorded base");
-        assert_eq!(meta.own_count, Some(5), "the member's own count");
-        assert_eq!(
-            (meta.base, meta.base_copied, meta.source, meta.source_copied),
-            (None, None, None, None),
-            "a member records no base"
-        );
-        // `<!-- wire: response doc_metadata_unborn -->`: a staged draft, its
-        // base the member copied and `base_copied` what the copy took, its
-        // `source_copied` the same five.
-        let staged = metadata(&json!({"arranged_at":8,"at":8,"base":"1.0.1.0.1.1","base_copied":"5","base_extent":null,"birth":null,"birth_extent":null,"doc":"1.0.1.0.64","merge":null,"own_count":"5","owner":"1.0.1","placed":null,"published":false,"shot_base":null,"source":"1.0.1.0.1.1","source_copied":"5","time":1786838400052u64,"time_from":"anchor"})).expect("a doc_metadata entry");
-        assert_eq!((staged.base.as_deref(), staged.base_copied, staged.source.as_deref(), staged.placed), (Some("1.0.1.0.1.1"), Some(5), Some("1.0.1.0.1.1"), None));
-        assert_eq!((staged.source_copied, staged.shot_base), (Some(5), None), "the copy's count; no shot minted it");
-        assert_eq!(staged.arranged_at, ArrangedAt::At(8), "arranged last by the stage that minted it");
-        // `<!-- wire: response doc_metadata_fork -->`: a fork minted before
-        // the position map, its `arranged_at` `null`; an older board's
-        // entry, carrying no such member, is another answer, though
-        // neither serves a position (the mutant that reads the two alike
-        // lets a merge's fence pass over a board that keeps no position).
-        let mut fork = json!({"arranged_at":null,"at":null,"base":null,"base_copied":null,"base_extent":null,"birth":null,"birth_extent":null,"doc":"1.0.2.0.1","merge":null,"own_count":"5","owner":"1.0.2","placed":null,"published":false,"shot_base":null,"source":"1.0.1.0.1.1","source_copied":"5","time":null,"time_from":null});
-        let never = metadata(&fork).expect("a doc_metadata entry").arranged_at;
-        assert_eq!((never, never.position()), (ArrangedAt::Unarranged, None), "never arranged since its mint");
-        fork.as_object_mut().expect("an object").remove("arranged_at");
-        let unserved = metadata(&fork).expect("a doc_metadata entry").arranged_at;
-        assert_eq!((unserved, unserved.position()), (ArrangedAt::Unserved, None), "no member served");
-        // An entry without `own_count` — a board that serves no such count —
-        // reads it as `None`, and everything else as before.
-        let mut older = json!({"at":8,"base":"1.0.1.0.1.1","base_copied":"5","base_extent":null,"birth":null,"birth_extent":null,"doc":"1.0.1.0.64","merge":null,"own_count":"5","owner":"1.0.1","placed":null,"published":false,"shot_base":null,"source":"1.0.1.0.1.1","source_copied":"5","time":1786838400052u64,"time_from":"anchor"});
-        let served = metadata(&older).expect("a doc_metadata entry");
-        older.as_object_mut().expect("an object").remove("own_count");
-        let older = metadata(&older).expect("a doc_metadata entry without the member");
-        assert_eq!(older.own_count, None, "no count served");
-        assert_eq!(
-            Metadata { own_count: Some(5), ..older },
-            served,
-            "the member is the only difference"
-        );
-        // `<!-- wire: response line_numbers -->` and `line_numbers_masked`:
-        // a line, a start beside a line that names none, the count.
-        let numbered = |masked: bool| json!({"as_of":9,"count":{"masked":masked,"n":"2"},"lines":[{"masked":masked,"start":{"ordinal":"3","subspace":"1"}},null],"positions":[{"line":"2","masked":masked}],"resp":"line_numbers"});
-        for masked in [false, true] {
-            let numbers = line_numbers(&numbered(masked)).expect("a line_numbers answer");
-            assert_eq!(numbers, LineNumbers { positions: vec![Flagged { number: 2, masked }], lines: vec![Some(Flagged { number: 3, masked }), None], count: Flagged { number: 2, masked } });
-        }
-        assert_eq!(line_numbers(&json!({"as_of":9,"n":2,"resp":"count"})), None, "no line_numbers answer");
-        let mut in_links = numbered(false);
-        in_links["lines"][0]["start"]["subspace"] = json!("2");
-        assert_eq!(line_numbers(&in_links), None, "a start outside the content subspace is no line's");
-        let mut unflagged = numbered(false);
-        unflagged["count"].as_object_mut().expect("the count").remove("masked");
-        assert_eq!(line_numbers(&unflagged), None, "a number without its flag");
-    }
-
-    /// A record's value is a delivery's composite item, `atom` or `atom_hex`.
-    ///
-    /// It is never a run of per-byte values, whatever it spells.
-    #[test]
-    fn the_first_atom_is_a_composite_value_and_never_an_ispan() {
-        assert_eq!(first_atom(&json!({"as_of":9,"items":[{"content":"hi"},{"atom":"chunk"}],"resp":"delivery"})), None, "a run is first");
-        assert_eq!(first_atom(&json!({"as_of":9,"items":[{"atom":"chunk"}],"resp":"delivery"})).as_deref(), Some(&b"chunk"[..]));
-        assert_eq!(first_atom(&json!({"as_of":9,"items":[{"atom_hex":"00ff"}],"resp":"delivery"})).as_deref(), Some(&[0x00, 0xff][..]));
-        assert_eq!(first_atom(&json!({"as_of":9,"items":[{"ref":"1.0.1.0.1.0.2.1"}],"resp":"delivery"})), None);
-        assert_eq!(first_atom(&json!({"code":"withheld","op":"retrieve_v","resp":"rejected"})), None);
-    }
-
-    /// A delivery's atoms are its composite items at their offsets.
-    ///
-    /// An ispan's bytes count one position each and are kept nowhere; a
-    /// `withheld` ispan or a `ref` spells no atom list, as it spells no values.
-    #[test]
-    fn a_deliverys_atoms_are_its_composite_items_at_their_offsets() {
-        let items = json!({"as_of":9,"items":[{"content":"hi"},{"atom":"chunk"},{"hex":"00ff"},{"atom_hex":"01"}],"resp":"delivery"});
-        assert_eq!(delivery_atoms(&items), Some((6, vec![(2, b"chunk".to_vec()), (5, vec![0x01])])));
-        assert_eq!(delivery_atoms(&json!({"as_of":9,"items":[{"content":"plain"}],"resp":"delivery"})), Some((5, vec![])));
-        assert_eq!(delivery_atoms(&json!({"as_of":9,"items":[{"ref":"1.0.1.0.1.0.2.1"}],"resp":"delivery"})), None);
-        assert_eq!(delivery_atoms(&json!({"code":"withheld","op":"retrieve_v","resp":"rejected"})), None);
-    }
-
-    /// A `withheld` item spells no value, and its origin is read off it.
-    ///
-    /// The examples are wire.md's own, `<!-- wire: response
-    /// delivery_withheld -->` and `<!-- wire: response delivery -->`: a
-    /// `ref` spells no value either, and names no origin, nor does a
-    /// `withheld` rejection, which is no delivery.
-    #[test]
-    fn a_withheld_item_spells_no_value_and_names_its_origin() {
-        let masked = json!({"as_of":9,"items":[{"content":"a"},{"withheld":{"origin":"1.0.1.0.64","width":"3"}}],"resp":"delivery"});
-        assert_eq!((delivery_values(&masked), withheld_origin(&masked)), (None, Some("1.0.1.0.64")));
-        let with_ref = json!({"as_of":9,"items":[{"content":"hello"},{"ref":"1.0.1.0.1.0.2.1"}],"resp":"delivery"});
-        assert_eq!((delivery_values(&with_ref), withheld_origin(&with_ref)), (None, None));
-        assert_eq!(withheld_origin(&json!({"code":"withheld","op":"retrieve_v","resp":"rejected","site":{"addr":"1.0.1.0.64"}})), None);
-        let readable = json!({"as_of":9,"items":[{"content":"hi"},{"atom":"chunk"}],"resp":"delivery"});
-        assert_eq!(delivery_values(&readable).map(|v| v.len()), Some(3), "two bytes and one atom");
-        assert_eq!(withheld_origin(&readable), None);
-    }
-
-    /// The `ispans` example maps its five I-positions to ordinals 1–5.
-    ///
-    /// A second ispan continues the count; one ispan that does not parse leaves
-    /// no map, never a shifted one.
-    #[test]
-    fn the_i_map_is_whole_or_absent() {
-        let one = json!({"as_of":9,"resp":"ispans","ispans":[{"i_start":"1.0.1.0.1.0.1.1","width":"5"}]});
-        let ispans = image_ispans(&one, 5).expect("a whole map");
-        assert_eq!((ordinal_of(&ispans, "1.0.1.0.1.0.1.1"), ordinal_of(&ispans, "1.0.1.0.1.0.1.5")), (Some(1), Some(5)));
-        assert_eq!((ordinal_of(&ispans, "1.0.1.0.1.0.1.6"), ordinal_of(&ispans, "1.0.1.0.1.0.2.1")), (None, None));
-        let two = json!({"resp":"ispans","ispans":[{"i_start":"1.0.1.0.1.0.1.4","width":"1"},{"i_start":"1.0.1.0.1.0.1.9","width":"2"}]});
-        let ispans = image_ispans(&two, 3).expect("a whole map");
-        let ordinals: Vec<Option<u64>> = ["1.0.1.0.1.0.1.4", "1.0.1.0.1.0.1.9", "1.0.1.0.1.0.1.10", "1.0.1.0.1.0.1.5"].iter().map(|a| ordinal_of(&ispans, a)).collect();
-        assert_eq!(ordinals, [Some(1), Some(2), Some(3), None]);
-        let broken = json!({"resp":"ispans","ispans":[{"i_start":"1.0.1.0.1.0.1.1","width":"x"},{"i_start":"1.0.1.0.1.0.1.9","width":"1"}]});
-        assert_eq!(image_ispans(&broken, 5), None);
-        assert_eq!(image_ispans(&json!({"resp":"ispans","ispans":[]}), 5), Some(Vec::new()));
-    }
-
-    /// The map's size is its ispans' and never the widths' a board names.
-    ///
-    /// An ispan past the extent asked, an ispan whose last I-address passes the
-    /// range, a short page and a refusal each answer no map, an ispan as wide
-    /// as the range answers its ordinal at once, and an image of more ispans
-    /// than one answer carries, read in pages, answers every one.
-    #[test]
-    fn the_i_map_is_bounded_by_its_ispans_and_the_extent_asked() {
-        let wide = json!({"resp":"ispans","ispans":[{"i_start":"1.0.1.0.1.0.1.1","width":"18446744073709551615"}]});
-        assert_eq!(image_ispans(&wide, 5), None, "an ispan past the extent asked");
-        let ispans = image_ispans(&wide, u64::MAX).expect("one ispan");
-        assert_eq!(ispans.len(), 1);
-        assert_eq!(ordinal_of(&ispans, "1.0.1.0.1.0.1.3"), Some(3));
-        let top = json!({"resp":"ispans","ispans":[{"i_start":"1.0.1.0.1.0.1.18446744073709551615","width":"2"}]});
-        assert_eq!(image_ispans(&top, 5), None, "the ispan's last I-address past the range");
-        let many: Vec<Value> = (1..=MAX_IMAGE_ISPANS as u64 + 1).map(|k| json!({"i_start": format!("1.0.1.0.1.0.1.{}", 2 * k), "width": "1"})).collect();
-        let whole = image_ispans(&json!({"resp":"ispans","ispans":many.clone()}), u64::MAX).expect("a whole image, as its pages answered it");
-        assert_eq!((whole.len(), whole[MAX_IMAGE_ISPANS].ordinal), (MAX_IMAGE_ISPANS + 1, MAX_IMAGE_ISPANS as u64 + 1), "past one answer's ispans");
-        let next = json!({"arranged_at": 7, "at": "4097", "surface": "1.0.1.0.1"});
-        let page = json!({"resp":"image_page","as_of":9,"ispans":many[..MAX_IMAGE_ISPANS],"next":next});
-        assert_eq!(image_ispans(&page, u64::MAX), None, "a short page is no image, never its first ispans as the whole");
-        assert_eq!(image_ispans(&json!({"code":"image_too_large","op":"image","resp":"rejected"}), 5), None);
-        let padded = json!({"resp":"ispans","ispans":[{"i_start":"1.0.1.0.1.0.1.01","width":"1"}]});
-        assert_eq!(image_ispans(&padded, 5), None, "a component off its one spelling");
-    }
-
-    /// A link whose `to` and type slots hold the unit span at each address.
-    fn link(to: &[&str], ty: &[&str]) -> LinkValue {
-        let unit = |a: &&str| LinkSpan { start: a.to_string(), width: format!("{}1", "0.".repeat(a.split('.').count() - 1)) };
-        LinkValue { from: Vec::new(), to: to.iter().map(unit).collect(), ty: ty.iter().map(unit).collect(), at: None }
-    }
-
-    /// The default keeps a link only where its `to` is at or under the address.
-    ///
-    /// One whose `to` only contains the address is left out, and kept when
-    /// asked for; a span that runs on past the subtree, or no span, is outside.
-    #[test]
-    fn a_link_is_kept_by_default_only_where_its_to_lies_at_or_under_the_address() {
-        let mailbox = "1.0.5.0.2";
-        let spanned = |start: &str, width: &str| LinkValue { to: vec![LinkSpan { start: start.into(), width: width.into() }], ..link(&[], &[]) };
-        assert_eq!(ToFilter::default(), ToFilter::AtOrUnder);
-        assert!([mailbox, "1.0.5.0.2.0.2.1", "1.0.5.0.2.1"].iter().all(|at| ToFilter::default().keeps(&link(&[at], &[]), mailbox)), "the mailbox, a link in it and a member of it");
-        for around in ["1.0.5", "1"] {
-            assert!(!ToFilter::default().keeps(&link(&[around], &[]), mailbox), "{around} only contains the mailbox");
-            assert!(ToFilter::Overlapping.keeps(&link(&[around], &[]), mailbox), "{around} is kept when asked for");
-        }
-        assert!(!spanned(mailbox, "0.0.0.0.2").to_at_or_under(mailbox), "a span from the mailbox that runs on past its subtree");
-        for outside in ["1.0.5.0.1", "1.0.5.0.64", "1.0.5.0.200", "1.0.6.0.2", "1.0.5.1.0.2"] {
-            assert!(!link(&[outside], &[]).to_at_or_under(mailbox), "{outside} lies outside the mailbox");
-        }
-        for (start, width) in [(mailbox, "0.0.0.0.0"), (mailbox, "0.0.0.0.0.0.1"), (mailbox, "0.0.0.0.01"), (mailbox, "x"), ("1..5", "0.0.1"), ("", "")] {
-            assert!(!spanned(start, width).to_at_or_under(mailbox), "{start:?} with {width:?} is no span");
-        }
-        assert!(!link(&[mailbox], &[]).to_at_or_under("1.x") && !link(&[], &[]).to_at_or_under(mailbox), "no address; an empty `to`");
-    }
-
-    /// A `to` naming many addresses lies at or under each of them and no other.
-    #[test]
-    fn a_to_naming_many_addresses_lies_at_or_under_each_and_no_other() {
-        let three = ["1.0.5.0.2", "1.0.6.0.2", "1.0.7.0.2"];
-        let many = link(&three, &[]);
-        assert!(three.iter().all(|mailbox| many.to_at_or_under(mailbox)), "each of the three mailboxes");
-        assert!(!many.to_at_or_under("1.0.8.0.2"), "a fourth, which the slot does not name");
-        let passage = LinkSpan { start: "1.0.6.0.64.0.1.3".into(), width: "0.0.0.0.0.0.0.4".into() };
-        let reply = LinkValue { to: vec![passage, many.to[0].clone()], ..link(&[], &[]) };
-        assert!(reply.to_at_or_under("1.0.5.0.2") && reply.to_at_or_under("1.0.6.0.64"), "a reply's `to`: the mailbox, and the letter a passage of which it answers");
-        assert!(!reply.to_at_or_under("1.0.6.0.2") && !reply.to_at_or_under("1.0.6.0.65"), "another mailbox; another letter");
-    }
-
-    /// A type slot lies at or under a type only as one span inside its subtree.
-    #[test]
-    fn a_type_slot_lies_at_or_under_a_type_only_as_one_span_inside_its_subtree() {
-        let (mail, urgent) = (crate::board::frames::T_MAIL, "1.1.0.1.0.1.0.3.15.1");
-        let typed = |ty: &[&str]| link(&[], ty).typed_at_or_under(mail);
-        assert!(typed(&[mail]) && typed(&[urgent]), "`mail`, and `urgent` under it");
-        assert!(!typed(&[crate::board::frames::REGISTRY_DOCUMENT]) && !typed(&["1"]), "the registry document and the node only contain it");
-        assert!(!typed(&[mail, urgent]) && !typed(&[]) && !link(&[], &[mail]).typed_at_or_under("1.x"), "two spans; none; a type that is no address");
-    }
-}
+mod tests;

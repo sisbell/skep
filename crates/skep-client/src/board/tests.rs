@@ -310,29 +310,31 @@ fn the_type_constants_are_the_wires_spellings() {
     assert_eq!(frames::end_span("1.0.1.0.1.0.1.4", 2), json!({"start":"1.0.1.0.1.0.1.4","width":"2"}), "a request end's span: the width a natural");
 }
 
-/// The room a position of a read by identity takes is the constant's.
+/// The most room a position of a read by identity takes is the constant's.
 ///
 /// An `i_delivery` item is spelled as the board marshals one, a comma after
-/// it: beside its address a byte spelled as itself takes 34 bytes, a control
-/// byte, which JSON spells in six, the constant's 39, and no single-byte
-/// text value, `hex` item or `null` takes more; the wire's own example item
-/// takes the first figure (the mutant that sizes a read by a smaller room
-/// asks parts whose answers pass the dialer's cap).
+/// it: an item of one position's own, beside its address, takes 46 bytes
+/// where its byte is spelled as itself and the constant's 51 where it is a
+/// control byte, which JSON spells in six, and no single-byte text value,
+/// `hex` item or `null` of one position takes more; a position inside a
+/// stretch takes its own bytes, six at the most (the mutant that sizes a
+/// read by a smaller room asks parts whose answers pass the dialer's cap).
 #[test]
 fn a_position_of_a_read_by_identity_takes_its_room_at_most() {
     let addr = "1.0.1.0.1.0.1.1";
-    let room = |value: Value| json!({"at": addr, "value": value}).to_string().len() + ",".len() - addr.len();
-    assert_eq!(room(json!({"content": "h"})), 34);
+    let room = |value: Value| json!({"at": addr, "value": value, "width": "1"}).to_string().len() + ",".len() - addr.len();
+    assert_eq!(room(json!({"content": "h"})), 46);
     assert_eq!(room(json!({"content": char::from(1u8).to_string()})), frames::I_ITEM_ROOM, "a control byte, in six");
-    assert_eq!(frames::I_ITEM_ROOM, 39);
+    assert_eq!(frames::I_ITEM_ROOM, 51);
     for byte in 0u8..0x80 {
         assert!(room(json!({"content": char::from(byte).to_string()})) <= frames::I_ITEM_ROOM, "the byte {byte:#04x}");
     }
     assert!(room(json!({"hex": "e2"})) < frames::I_ITEM_ROOM && room(Value::Null) < frames::I_ITEM_ROOM);
-    // `<!-- wire: response i_delivery -->`: the example's first item.
-    let example = r#"{"as_of":9,"items":[{"at":"1.0.1.0.1.0.1.1","value":{"content":"h"}},{"at":"1.0.1.0.1.0.1.2","value":null}],"resp":"i_delivery"}"#;
-    let first = r#"{"at":"1.0.1.0.1.0.1.1","value":{"content":"h"}},"#;
-    assert!(example.contains(first) && first.len() == 34 + addr.len());
+    // `<!-- wire: response i_delivery -->`: the example's first item, a
+    // stretch of two bytes: its room and a byte a position past the first.
+    let example = r#"{"as_of":9,"items":[{"at":"1.0.1.0.1.0.1.1","value":{"content":"hi"},"width":"2"},{"at":"1.0.1.0.1.0.1.3","value":{"atom":"chunk"},"width":"1"},{"at":"1.0.1.0.1.0.1.4","value":null,"width":"3"}],"resp":"i_delivery"}"#;
+    let first = r#"{"at":"1.0.1.0.1.0.1.1","value":{"content":"hi"},"width":"2"},"#;
+    assert!(example.contains(first) && first.len() == 46 + 1 + addr.len());
     // The answer's envelope at its widest — the largest `as_of` — takes the
     // room the constant gives it.
     let widest = json!({"as_of": u64::MAX, "items": [], "resp": "i_delivery"}).to_string();
@@ -342,35 +344,49 @@ fn a_position_of_a_read_by_identity_takes_its_room_at_most() {
     // its parts by the room.
     let budget = 1usize << 17;
     let envelope = frames::I_DELIVERY_ENVELOPE;
-    assert!(budget * (frames::I_ITEM_ROOM + 22) + envelope <= crate::dial::MAX_ANSWER_BYTES);
-    assert!(budget * (frames::I_ITEM_ROOM + 31) + envelope > crate::dial::MAX_ANSWER_BYTES);
+    assert!(budget * (frames::I_ITEM_ROOM + 13) + envelope <= crate::dial::MAX_ANSWER_BYTES);
+    assert!(budget * (frames::I_ITEM_ROOM + 22) + envelope > crate::dial::MAX_ANSWER_BYTES);
 }
 
 /// A read by identity answers one value a position, `null` in its place.
 ///
-/// The wire's own `i_delivery` example decodes to `h` and a position the
-/// document never minted; a `hex` per-byte value is its one byte and a
-/// composite its whole bytes. A per-byte item spelling other than one byte,
-/// a hex that does not decode, a kind this crate does not know and an item
-/// with no `value` spell no answer, and neither does a `delivery` or a
-/// rejection (the mutant that reads `null` as an empty value lets a word
-/// the board never minted be signed as nothing). A several-span
-/// `retrieve_v` is one spec a span, in order, and one span its one spec.
+/// The wire's own `i_delivery` example — a stretch of two bytes, a
+/// composite value and three positions the document never minted — decodes
+/// to a value a position: `h`, `i`, the atom, and three `None`. A `hex`
+/// stretch is a byte a position and a composite its whole bytes. An item
+/// whose stretch holds another count of bytes than its width, a composite
+/// wider than one position, a width of zero or none, a hex that does not
+/// decode, a kind this crate does not know and an item with no `value`
+/// spell no answer, and neither does a `delivery` or a rejection (the
+/// mutant that reads `null` as an empty value lets a word the board never
+/// minted be signed as nothing). A several-span `retrieve_v` is one spec a
+/// span, in order, and one span its one spec.
 #[test]
 fn a_read_by_identity_decodes_one_value_a_position_and_keeps_null_in_its_place() {
     // `<!-- wire: response i_delivery -->`.
-    let example: Value = serde_json::from_str(r#"{"as_of":9,"items":[{"at":"1.0.1.0.1.0.1.1","value":{"content":"h"}},{"at":"1.0.1.0.1.0.1.2","value":null}],"resp":"i_delivery"}"#).unwrap();
-    assert_eq!(answers::i_delivery_values(&example), Some(vec![Some(b"h".to_vec()), None]));
-    let one = |value: Value| {
-        answers::i_delivery_values(&json!({"as_of": 9, "items": [{"at": "1.0.1.0.1.0.1.1", "value": value}], "resp": "i_delivery"}))
-    };
-    assert_eq!(one(json!({"hex": "e2"})), Some(vec![Some(vec![0xe2])]));
-    assert_eq!(one(json!({"atom": "chunk"})), Some(vec![Some(b"chunk".to_vec())]));
-    assert_eq!(one(json!({"atom_hex": "00ff"})), Some(vec![Some(vec![0x00, 0xff])]));
-    for spells_none in [json!({"content": "hi"}), json!({"content": ""}), json!({"hex": "e2e2"}), json!({"hex": "zz"}), json!({"ref": "1.0.1.0.1.0.2.1"})] {
-        assert_eq!(one(spells_none.clone()), None, "{spells_none}");
+    let example: Value = serde_json::from_str(r#"{"as_of":9,"items":[{"at":"1.0.1.0.1.0.1.1","value":{"content":"hi"},"width":"2"},{"at":"1.0.1.0.1.0.1.3","value":{"atom":"chunk"},"width":"1"},{"at":"1.0.1.0.1.0.1.4","value":null,"width":"3"}],"resp":"i_delivery"}"#).unwrap();
+    assert_eq!(answers::i_delivery_values(&example), Some(vec![Some(b"h".to_vec()), Some(b"i".to_vec()), Some(b"chunk".to_vec()), None, None, None]));
+    let one = |value: Value, width: &str| answers::i_delivery_values(&json!({"as_of": 9, "items": [{"at": "1.0.1.0.1.0.1.1", "value": value, "width": width}], "resp": "i_delivery"}));
+    assert_eq!(one(json!({"hex": "e2"}), "1"), Some(vec![Some(vec![0xe2])]));
+    assert_eq!(one(json!({"hex": "e282"}), "2"), Some(vec![Some(vec![0xe2]), Some(vec![0x82])]), "a stretch that is no UTF-8: a byte a position");
+    assert_eq!(one(json!({"atom": "chunk"}), "1"), Some(vec![Some(b"chunk".to_vec())]));
+    assert_eq!(one(json!({"atom_hex": "00ff"}), "1"), Some(vec![Some(vec![0x00, 0xff])]));
+    assert_eq!(one(json!({"atom": ""}), "1"), Some(vec![Some(Vec::new())]), "an atom of no byte is a value still");
+    for (spells_none, width) in [
+        (json!({"content": "hi"}), "1"),
+        (json!({"content": "h"}), "2"),
+        (json!({"content": ""}), "1"),
+        (json!({"content": "h"}), "0"),
+        (json!({"hex": "e2e2"}), "1"),
+        (json!({"hex": "zz"}), "1"),
+        (json!({"atom": "chunk"}), "2"),
+        (Value::Null, "0"),
+        (json!({"ref": "1.0.1.0.1.0.2.1"}), "1"),
+    ] {
+        assert_eq!(one(spells_none.clone(), width), None, "{spells_none} over {width}");
     }
-    assert_eq!(answers::i_delivery_values(&json!({"as_of": 9, "items": [{"at": "1.0.1.0.1.0.1.1"}], "resp": "i_delivery"})), None, "an item with no value");
+    assert_eq!(answers::i_delivery_values(&json!({"as_of": 9, "items": [{"at": "1.0.1.0.1.0.1.1", "width": "1"}], "resp": "i_delivery"})), None, "an item with no value");
+    assert_eq!(answers::i_delivery_values(&json!({"as_of": 9, "items": [{"at": "1.0.1.0.1.0.1.1", "value": {"content": "h"}}], "resp": "i_delivery"})), None, "an item with no width");
     assert_eq!(answers::i_delivery_values(&json!({"as_of": 9, "items": [{"content": "h"}], "resp": "delivery"})), None, "a delivery is no read by identity");
     assert_eq!(answers::i_delivery_values(&json!({"code": "withheld", "op": "retrieve_i", "resp": "rejected", "site": {"addr": "1.0.1.0.64"}})), None);
     assert_eq!(
@@ -974,7 +990,7 @@ fn the_whole_image_read_answers_as_op_does_and_names_a_positions_refusal() {
 /// The frame is the `publish` frame under the read's own name, its `id` and
 /// its `attest` left out and every other member as it stood, so what is
 /// priced is what is sent. The answer is decoded by its ten figures — the
-/// seven the board counted and the four budgets, the wire's own example
+/// seven the board counted and the five budgets, the wire's own example
 /// among them — and its reads are the one sum it leaves
 /// to its reader, `homes × entries + rewindow + fence + by_reference`,
 /// saturating. A
@@ -983,7 +999,7 @@ fn the_whole_image_read_answers_as_op_does_and_names_a_positions_refusal() {
 /// that reads a missing figure as zero prices an unanswered request at
 /// nothing, which admits it).
 #[test]
-fn the_price_read_carries_the_publications_members_and_its_answer_is_eleven_figures() {
+fn the_price_read_carries_the_publications_members_and_its_answer_is_twelve_figures() {
     let ispans = json!([{"i_start": "1.0.1.0.69.0.1.1", "origin": "1.0.1.0.69", "width": "3"}]);
     let publication = json!({"attest": {"sig": "00"}, "base": "1.0.1.0.1.2", "base_extent": "3", "doc": "1.0.1.0.1", "draft": "1.0.1.0.69", "id": "k", "op": "publish", "places": [{"ordinal": "1", "subspace": "1"}], "ispans": ispans, "supersede": ["1.0.1.0.1.2.1"]});
     assert_eq!(
@@ -991,16 +1007,17 @@ fn the_price_read_carries_the_publications_members_and_its_answer_is_eleven_figu
         json!({"base": "1.0.1.0.1.2", "base_extent": "3", "doc": "1.0.1.0.1", "draft": "1.0.1.0.69", "op": "publish_cost", "places": [{"ordinal": "1", "subspace": "1"}], "ispans": ispans, "supersede": ["1.0.1.0.1.2.1"]})
     );
     // `<!-- wire: response publish_cost -->`.
-    let example = json!({"as_of":9,"by_reference":2554,"byte_budget":67108864,"entries":4,"fence":1613,"homes":3,"position_budget":1048576,"read_budget":708608,"resp":"publish_cost","rewindow":255127,"staged_bytes":2471033,"unit_budget":131072,"units":1613});
+    let example = json!({"as_of":9,"by_reference":2554,"byte_budget":67108864,"entries":4,"entry_budget":65536,"fence":1613,"homes":3,"position_budget":1048576,"read_budget":708608,"resp":"publish_cost","rewindow":150261,"staged_bytes":2471033,"unit_budget":131072,"units":1613});
     let cost = answers::publish_cost(&example).expect("a price");
     assert_eq!(
         cost,
-        answers::PublishCost { homes: 3, entries: 4, rewindow: 255_127, fence: 1_613, by_reference: 2_554, staged_bytes: 2_471_033, units: 1_613, read_budget: 708_608, byte_budget: 67_108_864, unit_budget: 131_072, position_budget: 1_048_576 }
+        answers::PublishCost { homes: 3, entries: 4, rewindow: 150_261, fence: 1_613, by_reference: 2_554, staged_bytes: 2_471_033, units: 1_613, read_budget: 708_608, entry_budget: 65_536, byte_budget: 67_108_864, unit_budget: 131_072, position_budget: 1_048_576 }
     );
-    assert_eq!(cost.reads(), 3 * 4 + 255_127 + 1_613 + 2_554, "the home term beside the three the board counted whole");
+    assert_eq!(cost.reads(), 3 * 4 + 150_261 + 1_613 + 2_554, "the home term beside the three the board counted whole");
+    assert_eq!((cost.entry_reads(), answers::PublishCost { homes: u64::MAX, entries: 2, ..cost }.entry_reads()), (3 * 4, u64::MAX), "the home term alone, which the entries' budget holds, saturating as the sum does");
     assert_eq!(cost.reads() - answers::PublishCost { by_reference: 0, ..cost }.reads(), 2_554, "the ispans placed by reference are in the sum");
     assert_eq!(answers::PublishCost { homes: u64::MAX, entries: 2, ..cost }.reads(), u64::MAX, "a sum past the integer saturates, never wraps");
-    for figure in ["homes", "entries", "rewindow", "fence", "by_reference", "staged_bytes", "units", "read_budget", "byte_budget", "unit_budget", "position_budget"] {
+    for figure in ["homes", "entries", "rewindow", "fence", "by_reference", "staged_bytes", "units", "read_budget", "entry_budget", "byte_budget", "unit_budget", "position_budget"] {
         let mut lacking = example.clone();
         lacking.as_object_mut().expect("an object").remove(figure);
         assert_eq!(answers::publish_cost(&lacking), None, "no {figure}: no price");

@@ -17,7 +17,7 @@ use skep_arrangement::{Ispan, VPos};
 use skep_content::Val;
 use skep_discovery::{GoOn, LinkRow, OrphanReport, SupClaim, Window};
 use skep_febe::{
-    BirthVersion, Codec, Disposition, DocumentMetadata, EditionClaim, FaultSite, IItem, LinkRead, Marker, MintTime, OpKind,
+    BirthVersion, Codec, Disposition, DocumentMetadata, EditionClaim, FaultSite, IItem, IValue, LinkRead, Marker, MintTime, OpKind,
     ParseError, RejectCode, Rejection, Response, ShotTerms, TimeSource, UniversalGrant,
 };
 use skep_kernel::Seq;
@@ -261,13 +261,15 @@ fn fixture(name: &str) -> Response {
             ]),
             as_of: Seq(9),
         },
-        // The read by identity (AUTH-6.38–6.40): one item per I-position
-        // asked — a content value at the first, and the null a position the
-        // document never minted takes — never coalesced across positions.
+        // The read by identity (AUTH-6.38–6.40): one item per stretch of
+        // the positions asked — two per-byte values, a composite value on
+        // its own, and three positions the document never minted, `null` —
+        // each with its first address and its width.
         "i_delivery" => Response::IDelivery {
             items: vec![
-                IItem { at: a(&[1, 0, 1, 0, 1, 0, 1, 1]), value: Some(Val::new(vec![b'h'])) },
-                IItem { at: a(&[1, 0, 1, 0, 1, 0, 1, 2]), value: None },
+                IItem { at: a(&[1, 0, 1, 0, 1, 0, 1, 1]), width: n(2), value: IValue::Bytes(b"hi".to_vec()) },
+                IItem { at: a(&[1, 0, 1, 0, 1, 0, 1, 3]), width: n(1), value: IValue::Atom(Val::new(b"chunk".to_vec())) },
+                IItem { at: a(&[1, 0, 1, 0, 1, 0, 1, 4]), width: n(3), value: IValue::Absent },
             ],
             as_of: Seq(9),
         },
@@ -559,9 +561,9 @@ fn fixture(name: &str) -> Response {
         },
         "universal_grants_empty" => Response::UniversalGrants { rows: Vec::new(), as_of: Seq(9) },
         // The price of a publication: the seven figures, a member each, the
-        // four budgets beside them.
+        // five budgets beside them.
         "publish_cost" => Response::PublishCost {
-            price: skep_links::ReadPrice { homes: 3, entries: 4, rewindow: 255_127, fence: 1_613, by_reference: 2_554, staged_bytes: 2_471_033, units: 1_613 },
+            price: skep_links::ReadPrice { homes: 3, entries: 4, rewindow: 150_261, fence: 1_613, by_reference: 2_554, staged_bytes: 2_471_033, units: 1_613 },
             as_of: Seq(9),
         },
         "rejected" => Response::Rejected(Rejection {
@@ -1555,7 +1557,7 @@ fn doc_states_the_staged_bytes_term_of_the_publication_price() {
         "priced from the worst-case table off the request".to_string(),
         format!("against the kernel's transaction budget, `MAX_TXN_BYTES` = {} (64 MiB)", skep_links::ReadPrice::BYTE_BUDGET),
         "so the kernel's own `txn_over_budget` is met only by a bug or a race".to_string(),
-        "`detail` naming the bound passed with its figures".to_string(),
+        "`detail` naming each bound passed with its figures".to_string(),
         "a `links` entry's member-position slot is up to 4096 stored spans for 36 bytes of body".to_string(),
         "a stored span is about ten times its spelling".to_string(),
     ] {
@@ -1913,10 +1915,10 @@ fn doc_states_the_stretch_list_its_signed_row_and_the_terms_a_member_serves() {
 /// homes; the class the price is taken at, which counts no record of a
 /// document the caller may not read; and the rule a client admits a request
 /// by. The entry: the six figures the refusal names with what each counts,
-/// the two budgets they are held to, the units of the re-insert with the
+/// the three budgets they are held to, the units of the re-insert with the
 /// two budgets the store holds it to, and that the read never answers
 /// either refusal. The entry's example is a price a client admits by that
-/// rule, its four budgets the daemon's own, its units a unit a re-inserted
+/// rule, its five budgets the daemon's own, its units a unit a re-inserted
 /// ispan and its re-window the budget paragraph's worked figure — a draft's
 /// ispans and the pieces placed, summed — and the budget paragraph points a
 /// client at the read. The daemon's answers are pinned in `publication_reads.rs`;
@@ -1944,9 +1946,9 @@ fn doc_states_the_price_read_whose_figures_it_answers_and_how_a_client_admits() 
         "The price is taken at your own read rights, the ones a `publish` of the same members would be committed at",
         "a record homed in a document you may not read counts for nothing, in any figure",
         "nothing of a shot past `position_budget` is read at all",
-        "`homes`, `entries`, `rewindow`, `fence`, `by_reference`, `staged_bytes`, `units`, the budgets `read_budget`, `byte_budget`, `unit_budget` and `position_budget`, and `as_of`",
-        "A client admits a request where `homes × entries + rewindow + fence + by_reference` is at most `read_budget` and `staged_bytes` at most `byte_budget`, `units` at most `unit_budget` and the distinct positions its draft-native ispans name — which it counts itself — at most `position_budget`",
-        "keeps no copy of any of the four budgets",
+        "`homes`, `entries`, `rewindow`, `fence`, `by_reference`, `staged_bytes`, `units`, the budgets `read_budget`, `entry_budget`, `byte_budget`, `unit_budget` and `position_budget`, and `as_of`",
+        "A client admits a request where `homes × entries + rewindow + fence + by_reference` is at most `read_budget`, `homes × entries` at most `entry_budget` and `staged_bytes` at most `byte_budget`, `units` at most `unit_budget` and the distinct positions its draft-native ispans name — which it counts itself — at most `position_budget`",
+        "keeps no copy of any of the five budgets",
     ] {
         assert!(row.contains(fact), "the publish_cost row says {fact:?}: {row}");
     }
@@ -1960,6 +1962,7 @@ fn doc_states_the_price_read_whose_figures_it_answers_and_how_a_client_admits() 
         "`by_reference`, one per ispan placed by reference, each ispan the shot does not re-insert",
         "`staged_bytes`, the bytes the commit would stage",
         "`read_budget`, which `homes × entries + rewindow + fence + by_reference` is held to",
+        "`entry_budget`, which `homes × entries` is held to by itself, inside the reads', so a request may be past it with reads to spare",
         "`byte_budget`, which `staged_bytes` is",
         "`units`, the units the shot's draft-native ispans would be staged as — an atom, or a whole run of single bytes, two records each",
         "`unit_budget`, which `units` is held to",
@@ -1976,21 +1979,25 @@ fn doc_states_the_price_read_whose_figures_it_answers_and_how_a_client_admits() 
     let example = blocks().into_iter().find(|(kind, name, _)| kind == "response" && name == "publish_cost").map(|(_, _, body)| body).expect("the entry's example");
     let example: serde_json::Value = serde_json::from_str(&example).expect("the example is JSON");
     let figure = |member: &str| example[member].as_u64().unwrap_or_else(|| panic!("`{member}` an integer: {example}"));
-    assert_eq!((figure("read_budget"), figure("byte_budget")), (skep_links::ReadPrice::BUDGET as u64, skep_links::ReadPrice::BYTE_BUDGET), "the example's budgets are the daemon's");
+    assert_eq!(
+        (figure("read_budget"), figure("entry_budget"), figure("byte_budget")),
+        (skep_links::ReadPrice::BUDGET as u64, skep_links::ReadPrice::ENTRY_BUDGET as u64, skep_links::ReadPrice::BYTE_BUDGET),
+        "the example's budgets are the daemon's"
+    );
     assert_eq!(
         (figure("unit_budget"), figure("position_budget")),
         (skep_arrangement::MAX_REINSERTED_UNITS as u64, skep_arrangement::MAX_REINSERTED_VALUES as u64),
         "and the two the store holds a re-insert to are M5's own"
     );
     let reads = figure("homes") * figure("entries") + figure("rewindow") + figure("fence") + figure("by_reference");
-    assert!(reads <= figure("read_budget") && figure("staged_bytes") <= figure("byte_budget"), "the example is a price a client admits: {reads} reads");
+    assert!(reads <= figure("read_budget") && figure("homes") * figure("entries") <= figure("entry_budget") && figure("staged_bytes") <= figure("byte_budget"), "the example is a price a client admits: {reads} reads");
     assert!(figure("units") <= figure("unit_budget"), "its units among them");
     assert_eq!(figure("units"), figure("fence"), "the example's units: a unit a re-inserted ispan");
     let shot = prose("\n### The publish shot and head-float", &["\n### Credential refusals"]);
-    assert_eq!((figure("rewindow"), figure("fence"), figure("by_reference")), (255_127, 1_613, 4_167 - 1_613), "the example's re-window and fence are the budget paragraph's worked figure, the draft's other ispans placed by reference");
+    assert_eq!((figure("rewindow"), figure("fence"), figure("by_reference")), (150_261, 1_613, 4_167 - 1_613), "the example's re-window and fence are the budget paragraph's worked figure, the draft's other ispans placed by reference");
     for fact in [
-        "1,613 placed pieces in a draft of 4,167 ispans, at 255,127 steps and 1,613 fence stabs",
-        "`publish_cost` (§Arrangement) answers a request's six figures and the two budgets, by the function this refusal reads, to a client that asks before it sends",
+        "1,613 placed pieces in a draft of 4,167 ispans, at 150,261 steps and 1,613 fence stabs",
+        "`publish_cost` (§Arrangement) answers a request's six figures and the three budgets, by the function this refusal reads, to a client that asks before it sends",
         "the units its re-insert comes to and the two budgets the store holds that to",
     ] {
         assert!(shot.contains(fact), "§The publish shot and head-float says {fact:?}");
@@ -3464,12 +3471,13 @@ fn doc_states_the_received_frame_the_pending_frame_the_reads_budget_and_the_fenc
         "the shot's lookup of each ispan placed by reference, that every address it names holds a value".to_string(),
         "A BOUND ON WHAT THE COMMIT READS AT ITS PLACES, whatever the draft holds and wherever the places fall".to_string(),
         "The check descends to each kept place that stands apart from the one before it and steps along the list to one that opens where the one before it ends, reading no ispan between two".to_string(),
-        "the commit that lands takes at most `4 × E + 7 × P + ⌈P ÷ 7⌉ + A × (2 × L + 15) + 2 × ((A − 1) × (4 × L + 46) + 5 × L + 63)` steps".to_string(),
-        "`2 × 17 × (A + 1)` for the last term where the draft's list is one leaf".to_string(),
+        "the record's one fold splices the list where the places cut it, at its push — the board answers a transaction's seal itself and folds no record again".to_string(),
+        "the commit that lands takes at most `3 × E + 5 × P + ⌈P ÷ 7⌉ + A × (2 × L + 15) + (A − 1) × (4 × L + 46) + 5 × L + 63` steps".to_string(),
+        "`17 × (A + 1)` in place of the kept stretches' last two terms where the draft's list is one leaf".to_string(),
         "the commit that refuses, a place having moved, `E × (2 × L + 18) + 3 × P + ⌈(P + E) ÷ 7⌉` for its check alone, every place found by a descent; the term is the greater".to_string(),
         "the places are priced at the places, few or many, with no step for an ispan no place reaches, and the charge is within four times what the commit takes in a draft past one leaf".to_string(),
-        "one typed word — one placed ispan — in a draft of any length, at its place: 97 steps in a draft of one leaf, 189 in a draft of 4,096 ispans and 201 in one of 65,536, their leaves full, twelve steps a level where a draft built by edits stands taller".to_string(),
-        "4,066 typed words, a place each, among the windows of a draft of 65,536 ispans, 158 steps a word, its fence stab and a lookup a window".to_string(),
+        "one typed word — one placed ispan — in a draft of any length, at its place: 60 steps in a draft of one leaf, 108 in a draft of 4,096 ispans and 115 in one of 65,536, their leaves full, seven steps a level where a draft built by edits stands taller".to_string(),
+        "6,903 typed words, a place each, among the windows of a draft of 65,536 ispans, 93 steps a word, its fence stab and a lookup a window".to_string(),
         "a first publication placed ispan for ispan of a draft of up to 21,948 ispans at five levels, 32 2/7 steps an ispan with its fence stab".to_string(),
         "and of up to 23,397 at four levels, two steps fewer an ispan".to_string(),
         "every ispan one request carries placed by reference, 65,536 lookups".to_string(),
@@ -3477,13 +3485,19 @@ fn doc_states_the_received_frame_the_pending_frame_the_reads_budget_and_the_fenc
         "the walk under a lookup, a step a stored piece of the words the ispan windows, is priced by no term".to_string(),
         "an ispan no list places costs the re-window nothing".to_string(),
         format!("`MAX_PUBLICATION_READS` = {} (173 × `MAX_SLOT_SPANS`)", skep_links::MAX_PUBLICATION_READS),
+        format!("THE FIRST TERM HELD BESIDES BY ITSELF: the home count × the entries against `MAX_PUBLICATION_ENTRY_READS` = {} (16 × `MAX_SLOT_SPANS`)", skep_links::MAX_PUBLICATION_ENTRY_READS),
         "The budget is the 65536 reads were first held to, raised by what the re-window's term rose by when it became a bound".to_string(),
         "with its fence stab 32 2/7 at five levels, the tallest a draft of 21,845 ispans stands and what one typed in order does: 10.76 times, and sixteen times that is 172.2, so 173, the least that admits those ispans still".to_string(),
-        format!("4096 entries over {} link-holding homes, 1024 over {}, 256 over {}", skep_links::MAX_PUBLICATION_READS / 4096, skep_links::MAX_PUBLICATION_READS / 1024, "2,768"),
+        format!(
+            "What the entries' budget admits: 4096 entries over {} link-holding homes, 1024 over {}, 16384 — four lists at their cap — over {}",
+            skep_links::MAX_PUBLICATION_ENTRY_READS / 4096,
+            skep_links::MAX_PUBLICATION_ENTRY_READS / 1024,
+            skep_links::MAX_PUBLICATION_ENTRY_READS / 16384
+        ),
         "an ispan placed by reference at its own start and width as the request spells them, 104 bytes at eight components and some three kilobytes at the 256 an address may have".to_string(),
         "the member's own address in its mint and in that record, a daughter's a component longer than a trunk member's, twelve bytes in each".to_string(),
         "the commit resolves such an end no further than one span past a slot's budget before it refuses it `slot_too_large`".to_string(),
-        "`detail` naming the bound passed with its figures: the five read terms, their total and budget, or the bytes and the transaction budget".to_string(),
+        "`detail` naming each bound passed with its figures: the entries' reads and their budget, the five read terms, their total and budget, the bytes and the transaction budget".to_string(),
         "ahead of the write permit, both locks and every other refusal of a publication's".to_string(),
         "the budget is conservative by design".to_string(),
         "| `publication_over_budget` | permanent | — |".to_string(),

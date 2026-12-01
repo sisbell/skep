@@ -39,11 +39,17 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   commit is priced before any lock is taken (`price_publication_reads`,
   `ReadPrice`): its in-lock reads — the caller's link-holding homes × the
   entries read over them, per re-windowed draft a bound on what the
-  commit reads at its places (M5's `substitution_steps`), a fence stab a
+  commit reads at its places (M5's `substitution_steps`: the check and
+  the one fold of the draft's record), a fence stab a
   re-inserted ispan and a lookup an ispan placed by reference — against
-  `MAX_PUBLICATION_READS`, and the bytes it would stage, from a
+  `MAX_PUBLICATION_READS`, the homes × the entries by themselves against
+  `MAX_PUBLICATION_ENTRY_READS` inside it, and the bytes it would stage, from a
   worst-case table held equal to the kernel's own accounting, each ispan
-  of the request at the bytes of the addresses it is journaled with,
+  of the request at the bytes of the addresses it is journaled with and
+  each record that carries none — a copy, a claim, a retraction, a
+  read-with, the edition's mint and claim, a re-inserted unit — at the
+  bytes its home's own addresses write, the edition a mint form mints at
+  the number its account's chain hands out next,
   against
   the transaction budget — a shot's re-inserted values BY THE UNIT, an
   atom or a whole run of single bytes at `REINSERTED_UNIT_BYTES` and its

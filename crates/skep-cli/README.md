@@ -328,12 +328,13 @@ recorded.
 
 `skep-dev serve` is THE DEV PROVIDER: the shell's core (`skep-shell`)
 served to a page in a browser over loopback HTTP and server-sent events —
-`POST /bridge/<call>` for the forty-four calls of `skep-shell`'s
+`POST /bridge/<call>` for the forty-five calls of `skep-shell`'s
 `CALLS`, `client.md` §4b.1's thirty-two — the publication family's four,
 the merge family's four, `history.restore` and `held.show` among them —
 the notebook's three acts, `node.start` (the door's act), `node.stop` and
 `node.restart`, `publication.standing`, the read
-of a draft's standing, `history.past`,
+of a draft's standing, `publication.price`, the board's price of a
+publication with no panel stood, `history.past`,
 the read of a draft's past state, `places`, the document index's listing,
 `text.replace`, the text edit of a draft, `text.edit`, several of them
 in one call, `text.move`, whole lines of a draft moved by identity,

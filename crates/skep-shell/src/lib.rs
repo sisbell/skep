@@ -47,7 +47,10 @@
 //!   board's frame cap and a frame's compact bytes, the tumbler component
 //!   budget and an address read within it, the document address in its one
 //!   spelling, a natural in either of the spellings the board's parse takes,
-//!   and the wire's value forms both ways with the insert's value budget.
+//!   and the wire's value forms both ways with the insert's value budget;
+//!   and the wire's write kinds, the one list that says which ops write,
+//!   which the root hands a transport too ([`WRITE_KINDS`]): an op outside
+//!   it is a read.
 //! * `attest` — the attest a signed session composes for the checked set
 //!   (the shell signs where signed ops requires): the entry frame over the
 //!   eleven kinds that have one, each axis composed by the shell from its own
@@ -152,8 +155,9 @@
 //!   one private method per §4b.1 row, per `places` and per `changes`,
 //!   behind [`Shell::call`], whose dispatch the compiler holds to one arm
 //!   per call — the ten ceremonial rows in its child `ceremony`, the four
-//!   `publication` rows, the panels they stand on and the read of a
-//!   draft's standing, `publication.standing`, beside them in
+//!   `publication` rows, the panels they stand on, the read of a
+//!   draft's standing, `publication.standing`, and the price of a
+//!   publication with no panel stood, `publication.price`, beside them in
 //!   its child `publication`, the four `merge` rows and the compositions
 //!   they stand on in its child `merge`, and a draft's past state read and
 //!   mapped with nothing written, `history.past`, and made current by one write
@@ -215,6 +219,7 @@ pub use held::CopiesOwed;
 pub use log::{CallOutcome, Log};
 pub use refusal::{Name, Refusal};
 pub use shell::{ArmConfig, Fetched, NodeControl, NodeState, SessionMode, Shell, ShellOptions, CALLS, MAX_DRAFT_POSITIONS, MAX_NEW_BYTES, ROWS_CONTEXT_LINES, ROWS_MAX_BYTES, ROWS_MAX_LINE_CHARS, ROWS_MAX_RUN, ROWS_RUN_HEAD, ROWS_RUN_TAIL};
+pub use wire::WRITE_KINDS;
 
 /// Where the shell's talk lines go: the verb's stderr, a suite's vector.
 pub type Talk = Arc<dyn Fn(&str) + Send + Sync>;

@@ -292,7 +292,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::{json, Map, Value};
 use skep_address::Address;
 use skep_client::address::{account_of, is_address_text};
-use skep_client::board::{frames, merge_marker, sole_entry, whole_image_read, Answer, LinkSpan, LinkValue, MergeMarker, Rejection};
+use skep_client::board::{frames, merge_marker, publish_cost, sole_entry, whole_image_read, Answer, LinkSpan, LinkValue, MergeMarker, Rejection};
 use skep_client::halt::Halt;
 use skep_client::publication::{self as lib, Ack, AckVia, Base, Built, Confirmed, Destination, Fault, Inert, LineageCause, Missing, OriginAnswer, OwedAnswer, OwnFault, PartKey, Placement, Publisher, RaceKey, Refusal as PubRefusal, Restatement, RowKind, Sent, Standing, SupersedeCause, Switches, Term, Unrecorded, Verdict};
 use skep_client::sheet::render_inert;
@@ -1000,6 +1000,127 @@ impl Shell {
         Ok(answer)
     }
 
+    /// Answers `publication.price` with `{price, read_budget, entry_budget,
+    /// byte_budget, unit_budget, position_budget}`: what the board prices a
+    /// publication at, and the budgets it holds it to, with no panel stood.
+    ///
+    /// The call has two forms, told apart by `ispans`, the list a
+    /// publication's own frame carries and a panel's members never do.
+    ///
+    /// THE PANEL FORM is `publication.price(session, {draft, also?, doc?,
+    /// mint?, claim?, selection?, notes?, readable_drafts?, published?,
+    /// switches?, answers?})`: `publication.open`'s members, and
+    /// `publication.count`'s. The panel is composed afresh for the members
+    /// passed, as an open with no panel of the draft composes it
+    /// ([`Shell::composed_afresh`], the family left behind unread), keyed by
+    /// `switches` and `answers` as a count keys the standing panel, and
+    /// priced as the count prices it (`panel_price`): the widest request the
+    /// defaults make, its switched lists taken again, asked of the board in
+    /// ONE read. So the price is the one `publication.open` answers for the
+    /// same members, and `publication.count`'s under the same switches and
+    /// answers.
+    ///
+    /// THE FRAME FORM is `publication.price(session, {ispans, …})`: every
+    /// member but `session` is a member of a publication's own frame, by its
+    /// wire name (wire.md §Arrangement, `publish_cost`) — the document or the
+    /// mint form's target, the shot, its places, its deposits — and the
+    /// frame is priced as it is given by one `publish_cost` read
+    /// ([`Shell::frame_price`]). Nothing is composed, no draft need stand,
+    /// and the board judges the frame's form.
+    ///
+    /// In both, `price` is the object a panel's `price` is, and the five
+    /// budgets are the board's own, as its `publish_cost` answered them —
+    /// each `null` where the board was not asked: a request past a cap a
+    /// frame must be inside to parse, or a panel whose request is inert.
+    /// The call writes nothing, stands no panel, and reads no panel: a
+    /// standing or a held panel of the session's stays exactly as it was,
+    /// its draft's among them. It asks the door a read does, as
+    /// `publication.standing` asks it: it holds nothing the write door
+    /// judges — no line, no panel a confirm follows — so a second window,
+    /// which reads alone, prices too.
+    ///
+    /// # Errors
+    ///
+    /// At the panel form, in this order: steps 1 of
+    /// [`Shell::publication_open`]'s, then the form of `switches` and
+    /// `answers` (`confirmed_form`); `malformed_args` naming `session`, then
+    /// `session_died` or `session_ended`; [`Shell::signed_within_call`]'s;
+    /// steps 4 to 6 of the open's, naming this call; `switches` and
+    /// `answers` against the panel composed (`confirmed_args`); then the
+    /// price read's fault, as the open maps a read's. At the frame form:
+    /// `malformed_args` naming `session`, then `session_died` or
+    /// `session_ended`; [`Shell::signed_within_call`]'s; then
+    /// [`Shell::frame_price`]'s.
+    pub(super) fn publication_price(&self, args: &Value) -> Result<Value, Refusal> {
+        const CALL: &str = "publication.price";
+        if !args["ispans"].is_null() {
+            let session = self.session(&args["session"])?;
+            self.signed_within_call(&session, CALL)?;
+            return Ok(priced_json(&self.frame_price(&session, CALL, args)?));
+        }
+        let doc = optional(args, "doc", address_arg)?;
+        let mint = optional(args, "mint", address_arg)?;
+        let claim = optional(args, "claim", Value::as_bool)?;
+        let selection = optional(args, "selection", ispans_arg)?;
+        let notes = optional(args, "notes", addresses_arg)?;
+        let readable_drafts = optional(args, "readable_drafts", addresses_arg)?;
+        let published = optional(args, "published", addresses_arg)?;
+        let also = optional(args, "also", addresses_arg)?;
+        let draft = address_arg(&args["draft"]).ok_or_else(|| Refusal::malformed("draft"))?;
+        admit_also(&draft, also.as_deref().unwrap_or_default())?;
+        match (&doc, &mint) {
+            (None, None) => return Err(Refusal::malformed("doc or mint")),
+            (Some(_), Some(_)) => return Err(Refusal::malformed("mint")),
+            _ => {}
+        }
+        let (on, destinations, raw_answers) = Self::confirmed_form(args)?;
+        let session = self.session(&args["session"])?;
+        let signed = self.signed_within_call(&session, CALL)?;
+        let mut state = self.composed_afresh(&session, &signed, OpenArgs { draft, also, doc, mint, claim, selection, notes, readable_drafts, published, merge_landing: false }, CALL, false)?;
+        let (switches, answers) = Self::confirmed_args(&state, on, &destinations, &raw_answers)?;
+        state.switches = switches;
+        state.answers = answers;
+        state.enumeration = state.enumeration.composed(&state.inputs, &state.answers, &state.left_out);
+        state.panel = state.panel.composed(&state.inputs, &state.enumeration);
+        let price = panel_price(&signed.publisher(&session), &state).map_err(|f| self.fault(&session, CALL, f))?;
+        Ok(priced_json(&price))
+    }
+
+    /// Prices a publication given as its own frame: `args`' members but
+    /// `session`, sent as they stand under `publish_cost` in ONE read.
+    ///
+    /// The frame's shape is read off it (`Shape::of_frame`): where a list or
+    /// its bytes pass a cap a frame must be inside to parse, the board is
+    /// not asked and the price names those terms alone, as a composed
+    /// request's does. Else the board prices the frame — its `id` and
+    /// `attest`, were any passed, left out, a read carrying neither — and
+    /// its figures are judged against the budgets it answers beside them
+    /// (`Price::of`), no figure summed here.
+    ///
+    /// # Errors
+    ///
+    /// The read's: the board's refusal of the frame verbatim — a member of
+    /// no form, an unknown member, a target the caller may not publish
+    /// into — `unreachable`, `session_died` where the read met the death
+    /// signal, and `shape` where the answer is no `publish_cost`.
+    fn frame_price(&self, session: &SessionEntry, call: &str, args: &Value) -> Result<lib::Price, Refusal> {
+        let mut frame = args.clone();
+        if let Some(members) = frame.as_object_mut() {
+            members.remove("session");
+        }
+        let frame = frames::publish_cost(frame);
+        let shape = lib::Shape::of_frame(&frame);
+        if !shape.over().is_empty() {
+            return Ok(lib::Price::of(&shape, None));
+        }
+        let v = self.family_read(session, &frame)?;
+        if let Some(refused) = Rejection::of(&v) {
+            return Err(self.fault(session, call, Fault::Halt(refused.refused(&v))));
+        }
+        let cost = publish_cost(&v).ok_or_else(|| Refusal::shell(Name::SHAPE, json!({"op": "publish_cost", "body": clipped(&v.to_string(), 200)})))?;
+        Ok(lib::Price::of(&shape, Some(&cost)))
+    }
+
     /// Opens the panel of `args.draft` under `session`, the open's own work
     /// past its arguments: the panel of the draft re-opened as it stands
     /// where the family holds one and the selection is none or the one it
@@ -1048,6 +1169,28 @@ impl Shell {
             // A differing selection ends the hold: the held answers lost.
             self.publications.drop_draft(&key, &args.draft);
         }
+        Ok((self.composed_afresh(session, signed, args, "publication.open", true)?, None))
+    }
+
+    /// Composes the panel of `args.draft` afresh under `session`, for the
+    /// call `call`: the composition's first steps over the session's board,
+    /// with no panel of the family read, stood or dropped.
+    ///
+    /// In order: the draft's base read off the board and its standing typed,
+    /// and the claim composed off its marker (the document form); the
+    /// shell's own lists where the caller passes none; the selection, the
+    /// whole draft where none is passed; the enumeration; the panel; and the
+    /// widest request the defaults make. `family` says whether the family
+    /// the publication would leave behind is read too: an open's, which
+    /// answers it; a price reads none of it, a request holding nothing of
+    /// it, and its panel's `left_behind` is empty.
+    ///
+    /// # Errors
+    ///
+    /// Steps 4 to 6 of [`Shell::publication_open`]'s, naming `call`.
+    fn composed_afresh(&self, session: &Arc<SessionEntry>, signed: &Signed, args: OpenArgs, call: &str, family: bool) -> Result<PanelState, Refusal> {
+        let p = signed.publisher(session);
+        let fault = |f: Fault| self.fault(session, call, f);
         let OpenArgs { draft, also, doc, mint, claim, selection, notes, readable_drafts, published, merge_landing } = args;
         // The base: the draft's own, read off the board and typed against
         // the chain's head — never the head where nothing names it; the
@@ -1056,7 +1199,7 @@ impl Shell {
         // marker's head is the trunk's head (the module doc, **The claim**).
         let (base, standing, supersede, merge_landing, marker) = match &doc {
             Some(trunk) => {
-                let (base, standing) = self.typed_base(session, &p, "publication.open", trunk, &draft)?;
+                let (base, standing) = self.typed_base(session, &p, call, trunk, &draft)?;
                 let marker = self.draft_marker(session, &draft)?;
                 let supersede = self.marker_claim(session, trunk, marker.as_ref())?;
                 (Some(base), Some(standing), supersede, merge_landing || marker.is_some(), marker)
@@ -1065,7 +1208,7 @@ impl Shell {
         };
         // The shell's own lists: where the page passes none, and for the
         // family this publication leaves behind where it becomes the head.
-        let heads = matches!(standing, Some(Standing::AtHead | Standing::First));
+        let heads = family && matches!(standing, Some(Standing::AtHead | Standing::First));
         let (own_drafts, own_published) = if readable_drafts.is_none() || published.is_none() || heads { self.own_lists(session, signed)? } else { (Vec::new(), Vec::new()) };
         let whole = selection.is_none();
         let selection = match selection {
@@ -1088,14 +1231,13 @@ impl Shell {
             merge_landing,
         };
         let left_behind = match (&inputs.doc, &inputs.base, &standing) {
-            (Some(trunk), Some((base, _)), Some(standing)) => lib::left_behind(&p, trunk, base, &inputs.draft, &inputs.also, standing, &own_drafts).map_err(fault)?,
+            (Some(trunk), Some((base, _)), Some(standing)) if family => lib::left_behind(&p, trunk, base, &inputs.draft, &inputs.also, standing, &own_drafts).map_err(fault)?,
             _ => Vec::new(),
         };
         let enumeration = lib::enumerate(&p, &inputs).map_err(fault)?;
         let panel = lib::panel(&p, &inputs, &enumeration).map_err(fault)?;
         let base = widest(&p, &inputs, &enumeration, &panel).map_err(fault)?;
-        let state = PanelState { board: session.board_reference.clone(), session: session.reference.clone(), inputs, enumeration, panel, base, switches: Switches::default(), answers: BTreeMap::new(), left_out: BTreeSet::new(), since: None, standing, left_behind, whole, marker };
-        Ok((state, None))
+        Ok(PanelState { board: session.board_reference.clone(), session: session.reference.clone(), inputs, enumeration, panel, base, switches: Switches::default(), answers: BTreeMap::new(), left_out: BTreeSet::new(), since: None, standing, left_behind, whole, marker })
     }
 
     /// Re-reads the windows of `state`, the open's reads run again where a
@@ -2001,6 +2143,7 @@ fn term_json(t: Term) -> &'static str {
         Term::Values => "values",
         Term::Units => "units",
         Term::Reads => "reads",
+        Term::Entries => "entries",
         Term::Bytes => "bytes",
     }
 }
@@ -2010,7 +2153,23 @@ fn over_json(p: &lib::Price) -> Value {
 }
 
 fn price_json(p: &lib::Price) -> Value {
-    json!({"lists": p.lists, "body": p.body, "values": p.values, "units": p.units, "reads": p.reads, "bytes": p.bytes, "over": over_json(p)})
+    json!({"lists": p.lists, "body": p.body, "values": p.values, "units": p.units, "reads": p.reads, "entry_reads": p.entry_reads, "bytes": p.bytes, "over": over_json(p)})
+}
+
+/// Returns `publication.price`'s answer: the price as a panel answers it,
+/// and beside it the board's five budgets under the wire's own names — each
+/// as the board's `publish_cost` answered it, `null` where the board was
+/// not asked.
+fn priced_json(p: &lib::Price) -> Value {
+    let budget = |of: fn(&lib::Budgets) -> u64| p.budgets.as_ref().map(of);
+    json!({
+        "price": price_json(p),
+        "read_budget": budget(|b| b.reads),
+        "entry_budget": budget(|b| b.entries),
+        "byte_budget": budget(|b| b.bytes),
+        "unit_budget": budget(|b| b.units),
+        "position_budget": budget(|b| b.positions),
+    })
 }
 
 /// Returns an answer as the page spells it.

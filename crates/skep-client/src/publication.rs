@@ -152,7 +152,7 @@ pub use enumerate::{enumerate, enumerate_again, is_formatting, is_formatting_typ
 pub use landed::{landed, twin_precheck, Base, Missing, Recomposed, Verdict};
 pub use parts::{answers_onto, compose_part, parts_of, renamed, Answer as OriginAnswer, OwedAnswer, Part, PartComposition, PartKey, Window};
 pub use panel::{count, inherited, panel, Count, Destination, FoldCounts, Formatting, Inherited, LineCounts, MergeRecords, Original, Panel, PartCounts, Removal, Row, RowKind, Switches, TypeFold};
-pub use price::{Price, Shape, Term};
+pub use price::{Budgets, Price, Shape, Term};
 pub use request::{build, build_unpriced, originals_of, price, reread, AlsoPlaces, Built, Confirmed, End, Entry, EntryHome, Inert, OriginalEntry, Piece, Reread, Request, Restatement, Stretch, Unspellable, WHOLE_FORM_EVERY};
 pub use send::{send, Ack, AckVia, LineageCause, OwnFault, RaceKey, Refusal, Sent, SupersedeCause};
 
@@ -932,6 +932,36 @@ struct Extent {
     holders: Vec<Holder>,
 }
 
+/// One content chain's ispans of a [`MemberImage`] by their first ordinal,
+/// prepared for the read of every ispan a span meets
+/// ([`MemberImage::met_stepped`]).
+#[derive(Debug, Default)]
+struct Met {
+    /// Each ispan of the chain — its first ordinal, the ordinal one past its
+    /// last, its index in the ispans' own order — by first ordinal.
+    by_start: Vec<(u64, u64, usize)>,
+    /// The greatest reach under each node of a binary tree over `by_start`:
+    /// the root at 1, a node's two halves at twice its index and one more,
+    /// the leaves the ispans in `by_start`'s order, padded to a power of two
+    /// with reaches of 0, which reach past nothing.
+    reach: Vec<u64>,
+}
+
+impl Met {
+    /// Returns the chain's ispans, `by_start` in first-ordinal order.
+    fn of(by_start: Vec<(u64, u64, usize)>) -> Met {
+        let leaves = by_start.len().next_power_of_two();
+        let mut reach = vec![0u64; 2 * leaves];
+        for (i, &(_, end, _)) in by_start.iter().enumerate() {
+            reach[leaves + i] = end;
+        }
+        for node in (1..leaves).rev() {
+            reach[node] = reach[2 * node].max(reach[2 * node + 1]);
+        }
+        Met { by_start, reach }
+    }
+}
+
 /// A member's ispans prepared for the reads of its positions and of what its
 /// ispans hold.
 ///
@@ -941,8 +971,10 @@ struct Extent {
 /// end's pieces ([`MemberImage::canonical_spans`]), the words a
 /// spelling's positions hold ([`MemberImage::resolve_spans`]), whether the
 /// ispans hold a span whole or any position of it
-/// ([`MemberImage::holds_stepped`], [`MemberImage::touches_stepped`]) and
-/// the parts of a span they hold ([`MemberImage::held_pieces_stepped`]) —
+/// ([`MemberImage::holds_stepped`], [`MemberImage::touches_stepped`]),
+/// the parts of a span they hold ([`MemberImage::held_pieces_stepped`]) and
+/// each ispan that meets a span with the positions the two share
+/// ([`MemberImage::met_stepped`]) —
 /// where
 /// reading the ispans again for every piece of every end costs a step an ispan
 /// squared for one wide end, and a step an ispan for every piece of every end
@@ -961,12 +993,17 @@ struct Extent {
 /// not touch, and those addresses cut where the first ispan to hold them
 /// changes (`Extent`): the ispan of least position at an address is the
 /// earliest in the ispans' order that holds it, the positions rising ispan by
-/// ispan.
+/// ispan. And each chain's ispans by their first ordinal, under a tree of
+/// the greatest reach of each half (`Met`): the ispans opening before a
+/// span's end are a prefix of that order, and of those the ones reaching
+/// past its first position are found down the tree, a branch holding none
+/// left at its root.
 ///
 /// **Cost.** With `n` ispans and `L = ⌈log₂(n + 2)⌉`, the preparation is at
 /// most `8 × (n + 1) × (L + 1)` steps: a step an ispan, the sort of each
-/// chain's ends, a search for each end as it opens and closes, and a step a
-/// stretch marked, of which there are fewer than two an ispan. A step is
+/// chain's ends, a search for each end as it opens and closes, a step a
+/// stretch marked, of which there are fewer than two an ispan, and three
+/// steps an ispan for the chains' ispans by first ordinal and their trees. A step is
 /// counted through `steps`, the plain forms handing a count that compiles
 /// away.
 pub(crate) struct MemberImage<'r> {
@@ -979,6 +1016,8 @@ pub(crate) struct MemberImage<'r> {
     lowest: BTreeMap<String, Vec<Lowest>>,
     /// What each chain's ispans hold, merged and by its first holder.
     extents: BTreeMap<String, Extent>,
+    /// Each chain's ispans by first ordinal, under their tree of reaches.
+    met: BTreeMap<String, Met>,
     /// `⌈log₂(n + 2)⌉`: what one search of the image is charged.
     search: u64,
 }
@@ -1017,9 +1056,15 @@ impl<'r> MemberImage<'r> {
         }
         let mut lowest: BTreeMap<String, Vec<Lowest>> = BTreeMap::new();
         let mut extents: BTreeMap<String, Extent> = BTreeMap::new();
+        let mut met: BTreeMap<String, Met> = BTreeMap::new();
         for (chain, mut list) in ends {
             steps(list.len() as u64 * (search + 1));
             list.sort_unstable();
+            // The chain's ispans by first ordinal: its opening ends, in the
+            // order just sorted, and the tree over their reaches.
+            let by_start: Vec<(u64, u64, usize)> = list.iter().filter(|end| end.1).map(|&(start, _, (_, k))| (start, ispans[k].reach(), k)).collect();
+            steps(3 * by_start.len() as u64);
+            met.insert(chain.clone(), Met::of(by_start));
             let mut open: std::collections::BTreeSet<(i128, usize)> = std::collections::BTreeSet::new();
             let mut marks: Vec<Lowest> = Vec::new();
             let mut extent = Extent::default();
@@ -1066,7 +1111,48 @@ impl<'r> MemberImage<'r> {
             lowest.insert(chain.clone(), marks);
             extents.insert(chain, extent);
         }
-        MemberImage { ispans, positions, placed, lowest, extents, search }
+        MemberImage { ispans, positions, placed, lowest, extents, met, search }
+    }
+
+    /// Returns the positions of `span` each ispan holds — for every ispan
+    /// that holds any, its overlap with the span ([`Ispan::overlap`]) — in
+    /// the ispans' own order: an ispan placed twice, or two ispans holding
+    /// one address, each answer for themselves.
+    ///
+    /// The ispans of the span's chain that open before the span ends are a
+    /// prefix of the chain's ispans by first ordinal, found by one search;
+    /// of those, the ones that reach past the span's first position are
+    /// found down the tree of reaches, a half none of whose ispans reaches
+    /// that far left at its root; and the found are put back in the ispans'
+    /// order. `steps` is charged the search and two steps, a step a node of
+    /// the tree looked at — at most `2 × (L + 1)` for each ispan found, and
+    /// as many where none is — and a search an ispan found for the order:
+    /// at most `(3 × found + 3) × (L + 2)`, whatever the ispans number. A
+    /// span of no position meets none.
+    pub(crate) fn met_stepped(&self, span: &StoredIspan, steps: &mut impl FnMut(u64)) -> Vec<(u64, u64)> {
+        steps(self.search + 2);
+        let (first, reach) = (span.first, span.reach());
+        let Some(met) = self.met.get(&span.chain).filter(|met| first < reach && !met.by_start.is_empty()) else { return Vec::new() };
+        let open = met.by_start.partition_point(|&(start, ..)| start < reach);
+        let mut found: Vec<(usize, u64, u64)> = Vec::new();
+        let mut branches = vec![(1usize, 0usize, met.reach.len() / 2)];
+        while let Some((node, lo, hi)) = branches.pop() {
+            steps(1);
+            if lo >= open || met.reach[node] <= first {
+                continue;
+            }
+            if hi - lo == 1 {
+                let (start, end, k) = met.by_start[lo];
+                found.push((k, start.max(first), end.min(reach)));
+                continue;
+            }
+            let mid = lo + (hi - lo) / 2;
+            branches.push((2 * node + 1, mid, hi));
+            branches.push((2 * node, lo, mid));
+        }
+        steps(found.len() as u64 * self.search);
+        found.sort_unstable();
+        found.into_iter().map(|(_, lo, hi)| (lo, hi)).collect()
     }
 
     /// Returns whether every position of `span` lies in the ispans:

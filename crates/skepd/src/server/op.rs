@@ -401,14 +401,16 @@ impl Daemon {
     /// places, plus the twin fence's stab per
     /// re-inserted ispan and the existence walk's lookup per ispan placed by
     /// reference — the work of the reads the composite makes under the
-    /// lock — against M7's `MAX_PUBLICATION_READS`; and, beside the
+    /// lock — against M7's `MAX_PUBLICATION_READS`, the home count × the
+    /// entries alone against M7's `MAX_PUBLICATION_ENTRY_READS` inside it;
+    /// and, beside the
     /// reads, the bytes the commit would stage, priced from M7's worst-case
     /// table off the request and the units its re-insert comes to — M5's
     /// own count of them off the named drafts' stored values, nothing read
     /// past its positions budget — against the kernel's `MAX_TXN_BYTES` — so
     /// the kernel's own `txn_over_budget` is met only by a bug or a race;
-    /// past either, refused `publication_over_budget` with the bound passed
-    /// and its terms in the detail: a refusal that costs no permit, takes no
+    /// past any of the three, refused `publication_over_budget` with each
+    /// bound passed and its terms in the detail: a refusal that costs no permit, takes no
     /// lock and commits nothing. THE CLASS it is priced at is the caller's
     /// own, the visibility class the commit itself reads at
     /// (`publication_read_refusal` takes the principal and asks the engine's

@@ -1285,20 +1285,25 @@ impl Shell {
     /// Answers `text.diff`: what changed in a draft, told by identity.
     ///
     /// The call is `text.diff(session, {doc, since, stat?, hunk?})` (skep
-    /// #1091). The members are read (`diffing::Asked::read`), and the diff
-    /// is made as a text call that writes nothing is ([`Shell::text_read`]),
-    /// by the child module `diffing`: the two documents imaged, the draft's
-    /// text read, the two images mapped through the correspondence records
-    /// the publications left, each origin's read in its owner's account
-    /// ([`Shell::through_records`], under the session the call stands under
-    /// when the mapping runs; skep #1095), the spans the draft no longer
-    /// holds read by identity, and the lines planned and drawn.
+    /// #1091), or — the now side an arrangement given as its I-spans, a
+    /// change no document arranges — `text.diff(session, {ispans, since,
+    /// stat?, hunk?})`. The members are read (`diffing::Asked::read`), and
+    /// the diff is made as a text call that writes nothing is
+    /// ([`Shell::text_read`]), by the child module `diffing`: the two
+    /// documents imaged, the draft's text read — or `since` alone imaged,
+    /// and the spans' text read by identity — the two images mapped through
+    /// the correspondence records the publications left, each origin's read
+    /// in its owner's account ([`Shell::through_records`], under the
+    /// session the call stands under when the mapping runs; skep #1095),
+    /// the spans the now side no longer holds read by identity, and the
+    /// lines planned and drawn.
     ///
     /// # Errors
     ///
     /// In this order, the first that holds answering:
     ///
-    /// 1. `malformed_args` naming `doc`, `since`, `stat`, then `hunk`
+    /// 1. `malformed_args` naming `ispans`, `doc` — `doc or ispans` where
+    ///    neither is given — `since`, `stat`, then `hunk`
     ///    (`diffing::Asked::read`);
     /// 2. `malformed_args` naming `session`, then `session_died` or
     ///    `session_ended` ([`Shell::session`]);

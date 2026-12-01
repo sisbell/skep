@@ -2,12 +2,12 @@
 //! head-float, the in-lock reads' budget): the request priced against every
 //! cap BEFORE the act.
 //!
-//! Six terms, each a [`Term`] with how far it passes its cap. Two are the
+//! Seven terms, each a [`Term`] with how far it passes its cap. Two are the
 //! request's own shape, judged here with no read, since a frame past
 //! either does not parse and so cannot be priced: THE LISTS — `ispans`,
 //! `places`, `links`, `retract`, `read_with` and the `originals` rider,
 //! each against the codec's wire-list cap, 4,096 — and THE BODY — the
-//! signed body against the frame routes' request-body cap, 8 MiB. Four are
+//! signed body against the frame routes' request-body cap, 8 MiB. Five are
 //! judged against THE BOARD's numbers, and the board is asked for them
 //! (`publish_cost`, wire.md §Arrangement, answered as [`PublishCost`]):
 //! THE VALUES — the distinct draft-native positions, counted here off the
@@ -15,12 +15,14 @@
 //! and whole runs of single bytes those positions would be staged as,
 //! which only the stored values tell and so the board counts, against its
 //! `unit_budget`, the two the store refuses a shot `too_many_values` past;
-//! and THE IN-LOCK READS and THE STAGED BYTES, what the board prices the
-//! request at by the function its own `publication_over_budget` refusal
-//! reads, against the `read_budget` and `byte_budget` it answers beside
-//! them. This library sums neither figure and keeps no copy of any of the
-//! four budgets: a price costs one read of the board, and where the board
-//! cannot be asked there is no price.
+//! and THE IN-LOCK READS, THE ENTRIES' READS among them and THE STAGED
+//! BYTES, what the board prices the request at by the function its own
+//! `publication_over_budget` refusal reads, against the `read_budget`, the
+//! `entry_budget` and the `byte_budget` it answers beside them. This
+//! library sums no figure of its own and keeps no copy of any of the five
+//! budgets: it carries them as the board answered them ([`Budgets`]), a
+//! price costs one read of the board, and where the board cannot be asked
+//! there is no price and no budget.
 //!
 //! The verdict is DATA — which term, by how much — and the caller refuses
 //! the act on it with the caps' lines, which are the copy's; past a cap the
@@ -33,10 +35,12 @@
 //! move between it and the send: a refusal the board answers after its own
 //! price admitted the request is a race, and the send's budget arm says so.
 
+use serde_json::Value;
 use skep_address::Address;
 
 use super::enumerate::{MAX_WIRE_LIST, MAX_WIRE_ISPANS};
 use super::Ispan;
+use crate::address::parse_address;
 use crate::board::PublishCost;
 
 /// The frame routes' request-body cap, 8 MiB, the parity the daemon holds a
@@ -70,6 +74,11 @@ pub enum Term {
     Units,
     /// The in-lock reads against the board's reads budget.
     Reads,
+    /// The entries' reads over the homes — the caller's link-holding homes
+    /// × the `links`, `originals`, `read_with` and `supersede` entries, a
+    /// term of the reads — against the budget the board holds that product
+    /// to by itself.
+    Entries,
     /// The staged bytes against the board's transaction budget.
     Bytes,
 }
@@ -88,6 +97,36 @@ pub struct Shape {
 }
 
 impl Shape {
+    /// Returns the shape of a publication given as its own frame: `frame`
+    /// holds the members a `publish` carries and a `publish_cost` prices, as
+    /// the wire spells them (wire.md §Arrangement).
+    ///
+    /// Each list's length is the frame's own array's — the places counted
+    /// where one is carried — a member absent, or no array, an empty list;
+    /// `body` is the frame's bytes as written, no signed body being composed
+    /// of a frame the caller holds whole; and `values` the distinct
+    /// positions its ispans name in the frame's `draft` and the drafts its
+    /// `also` names, an ispan that reads as none naming none. No member's
+    /// form is judged: a frame the board cannot parse is the board's to
+    /// refuse, where it is asked.
+    pub fn of_frame(frame: &Value) -> Shape {
+        let list = |member: &str| frame[member].as_array().map_or(&[][..], Vec::as_slice);
+        let address = |v: &Value| v.as_str().and_then(parse_address);
+        let drafts: Vec<Address> = std::iter::once(&frame["draft"]).chain(list("also")).filter_map(address).collect();
+        let ispans: Vec<Ispan> = list("ispans")
+            .iter()
+            .filter_map(|ispan| {
+                let i_start = ispan["i_start"].as_str()?.rsplit('.').next()?.parse().ok()?;
+                Some(Ispan::new(address(&ispan["origin"])?, i_start, ispan["width"].as_str()?.parse().ok()?))
+            })
+            .collect();
+        Shape {
+            lists: [list("ispans").len(), list("places").iter().filter(|place| !place.is_null()).count(), list("links").len(), list("retract").len(), list("read_with").len(), list("originals").len()],
+            body: frame.to_string().len(),
+            values: distinct_draft_positions(&ispans, &drafts),
+        }
+    }
+
     /// Returns every term the shape passes with no read of the board — a
     /// list or the body past the cap a frame must be inside to parse — with
     /// how far past.
@@ -111,6 +150,32 @@ impl Shape {
     }
 }
 
+/// The five budgets the board holds a publication to, as one `publish_cost`
+/// answer states them: the numbers a price is judged against, kept as
+/// answered and restated nowhere.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Budgets {
+    /// `read_budget`: what the in-lock reads are held to.
+    pub reads: u64,
+    /// `entry_budget`: what the entries' reads over the homes are held to
+    /// by themselves, inside the reads'.
+    pub entries: u64,
+    /// `byte_budget`: what the staged bytes are held to.
+    pub bytes: u64,
+    /// `unit_budget`: what the store holds a shot's units to.
+    pub units: u64,
+    /// `position_budget`: what the store holds the distinct positions a
+    /// shot's draft-native ispans name to.
+    pub positions: u64,
+}
+
+impl Budgets {
+    /// Returns the budgets `cost` answers.
+    pub fn of(cost: &PublishCost) -> Budgets {
+        Budgets { reads: cost.read_budget, entries: cost.entry_budget, bytes: cost.byte_budget, units: cost.unit_budget, positions: cost.position_budget }
+    }
+}
+
 /// The price.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Price {
@@ -127,9 +192,15 @@ pub struct Price {
     /// The in-lock reads, as the board priced them; zero where the board
     /// was not asked.
     pub reads: usize,
+    /// The entries' reads over the homes, as the board priced them, a term
+    /// of `reads`; zero where the board was not asked.
+    pub entry_reads: u64,
     /// The staged bytes, as the board priced them; zero where the board was
     /// not asked.
     pub bytes: u64,
+    /// The budgets the board answered beside its figures; none where the
+    /// board was not asked.
+    pub budgets: Option<Budgets>,
     /// Every term past its cap, with how far past.
     pub over: Vec<(Term, u64)>,
 }
@@ -146,20 +217,23 @@ impl Price {
     /// and every other term against the budget the board answered for it,
     /// whatever number that is: the shape's distinct positions against
     /// `position_budget`, the board's units against `unit_budget`, its
-    /// reads ([`PublishCost::reads`]) against `read_budget`, its staged
-    /// bytes against `byte_budget`. `None` is a request the board was not
-    /// asked about, a list or its body already past a cap: its values and
-    /// its units are judged against nothing, there being no budget to hold
-    /// them to.
+    /// reads ([`PublishCost::reads`]) against `read_budget`, the entries'
+    /// reads among them ([`PublishCost::entry_reads`]) against
+    /// `entry_budget`, its staged bytes against `byte_budget`. The budgets
+    /// are kept beside the figures as answered ([`Price::budgets`]). `None`
+    /// is a request the board was not asked about, a list or its body
+    /// already past a cap: its values and its units are judged against
+    /// nothing, there being no budget to hold them to, and it carries none.
     pub fn of(shape: &Shape, cost: Option<&PublishCost>) -> Price {
         let mut over = shape.over();
-        let (mut units, mut reads, mut bytes) = (0u64, 0u64, 0u64);
+        let (mut units, mut reads, mut entry_reads, mut bytes) = (0u64, 0u64, 0u64, 0u64);
         if let Some(cost) = cost {
-            (units, reads, bytes) = (cost.units, cost.reads(), cost.staged_bytes);
+            (units, reads, entry_reads, bytes) = (cost.units, cost.reads(), cost.entry_reads(), cost.staged_bytes);
             for (term, figure, budget) in [
                 (Term::Values, shape.values, cost.position_budget),
                 (Term::Units, units, cost.unit_budget),
                 (Term::Reads, reads, cost.read_budget),
+                (Term::Entries, entry_reads, cost.entry_budget),
                 (Term::Bytes, bytes, cost.byte_budget),
             ] {
                 if figure > budget {
@@ -167,7 +241,7 @@ impl Price {
                 }
             }
         }
-        Price { lists: shape.lists, body: shape.body, values: shape.values, units, reads: usize::try_from(reads).unwrap_or(usize::MAX), bytes, over }
+        Price { lists: shape.lists, body: shape.body, values: shape.values, units, reads: usize::try_from(reads).unwrap_or(usize::MAX), entry_reads, bytes, budgets: cost.map(Budgets::of), over }
     }
 }
 

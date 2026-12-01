@@ -19,7 +19,7 @@ use super::*;
 use crate::publication::birth_version;
 use crate::reject::{Disposition, Rejection};
 use crate::request::{AskedIspan, Op, ReqId, SuccessorSpec};
-use crate::response::{BirthVersion, CommittedAck, IItem};
+use crate::response::{BirthVersion, CommittedAck, IItem, IValue};
 use crate::successor::{successor_link, Judgment};
 
 // ── a minimal assembled world (the composition contract in miniature) ──
@@ -752,8 +752,8 @@ fn fragmented_draft(febe: &OperationSurface<World>, doublings: u32) -> Address {
 /// middle one DELETED from the arrangement. The owner's read by identity
 /// over the draft's first four I-positions answers every value the draft
 /// minted — the un-arranged middle one included, the reach ruled under no
-/// floor — and `None` at the fourth, never minted; a link position answers
-/// `None` too; the frontier is the mint count plus one, and one past a copy
+/// floor — as one stretch, and nothing at the fourth, never minted; a link
+/// position holds nothing too; the frontier is the mint count plus one, and one past a copy
 /// (which mints nothing) still. THE SHAPE REFUSAL names the span's index
 /// before any consult (a document's own address, a zero width); THE BUDGET
 /// refuses a span past `MAX_DELIVERY_ITEMS` whole, before any address is
@@ -783,16 +783,13 @@ fn the_read_by_identity_reaches_every_minted_value_and_withholds_on_the_derived_
         panic!("the owner's read by identity answers")
     };
     assert_eq!(as_of, head, "the snapshot's coordinate");
-    let values: Vec<Option<Vec<u8>>> =
-        items.iter().map(|i| i.value.as_ref().map(|v| v.as_bytes().to_vec())).collect();
     assert_eq!(
-        values,
-        vec![Some(b"a".to_vec()), Some(b"b".to_vec()), Some(b"c".to_vec()), None],
-        "every minted value, the deleted `b` included; the fourth never minted"
-    );
-    assert_eq!(
-        items.iter().map(|i| i.at.clone()).collect::<Vec<_>>(),
-        (1..=4).map(elem).collect::<Vec<_>>()
+        items,
+        vec![
+            IItem { at: elem(1), width: Nat::from(3u32), value: IValue::Bytes(b"abc".to_vec()) },
+            IItem { at: elem(4), width: Nat::from(1u32), value: IValue::Absent },
+        ],
+        "every minted value in one stretch, the deleted `b` included; the fourth never minted"
     );
     // Two spans concatenate in span order; a link position is `None`.
     let link = skep_address::elem_addr(skep_address::ElemPos {
@@ -806,10 +803,10 @@ fn the_read_by_identity_reaches_every_minted_value_and_withholds_on_the_derived_
         panic!("two spans answer")
     };
     assert_eq!(items.len(), 2);
-    assert_eq!(items[0].value.as_ref().map(|v| v.as_bytes().to_vec()), Some(b"c".to_vec()));
+    assert_eq!(items[0], IItem { at: elem(3), width: Nat::from(1u32), value: IValue::Bytes(b"c".to_vec()) });
     assert_eq!(
         items[1],
-        IItem { at: link, value: None },
+        IItem { at: link, width: Nat::from(1u32), value: IValue::Absent },
         "M4 holds content-subspace elements alone"
     );
 
@@ -1019,4 +1016,125 @@ fn a_version_member_answers_its_trunks_birth_version() {
     );
     assert_eq!(birth_version(m3, m5, &draft), None, "a chain with no member has no birth version");
     assert_eq!(birth_version(m3, m5, &account), None, "no tier but a document's anchors a chain");
+}
+
+/// The positions an answer's items hold, each as an item one position wide:
+/// a byte of a stretch at the stretch's address and its offset, a composite
+/// value at its one address, and each position of a stretch holding nothing.
+fn by_position(items: &[IItem]) -> Vec<IItem> {
+    let one = Nat::from(1u32);
+    let mut out = Vec::new();
+    for item in items {
+        let width = u64::try_from(&item.width).expect("a small width");
+        if let IValue::Bytes(bytes) = &item.value {
+            assert_eq!(bytes.len() as u64, width, "a stretch of bytes is a byte a position: {item:?}");
+        }
+        if let IValue::Atom(_) = &item.value {
+            assert_eq!(width, 1, "a composite value is one position: {item:?}");
+        }
+        assert!(width > 0, "an item of no position: {item:?}");
+        for k in 0..width {
+            let at = skep_address::validate(skep_address::shift(item.at.tumbler(), &Nat::from(k))).expect("an address of the stretch");
+            let value = match &item.value {
+                IValue::Bytes(bytes) => IValue::Bytes(vec![bytes[k as usize]]),
+                other => other.clone(),
+            };
+            out.push(IItem { at, width: one.clone(), value });
+        }
+    }
+    out
+}
+
+/// A READ BY IDENTITY ANSWERS STRETCHES, AND ITS POSITIONS ARE THE
+/// PER-POSITION READS (AUTH-6.38–6.40). A draft minted two bytes, a
+/// composite value, two bytes that are no UTF-8 and a byte, in one write,
+/// then two bytes in a second, and nothing after them. Over every span of
+/// its first twelve I-positions — the last four never minted — and over
+/// two-span reads of them, the answer's items, each expanded by its width,
+/// are the items reads of one position apiece answer, in order: an oracle
+/// no stretch enters. And the items are maximal: the bytes that follow one
+/// another are one item, whichever write stored them, the composite value
+/// is an item of its own between them, the positions holding nothing are
+/// one item, and no item runs from one span into the next. A link position
+/// holds nothing, in its own item, and a read past the budget's positions
+/// is refused whole.
+#[test]
+fn a_read_by_identity_answers_stretches_whose_positions_are_the_per_position_reads() {
+    let febe = surface();
+    let issue = |session: SessionId, op: Op| match febe.execute(session, Request::from(op)) {
+        Response::Rejected(rej) => panic!("the fixture's requests are answered: {rej}"),
+        answered => answered,
+    };
+    let boot = febe.bootstrap_session();
+    let Response::MaybeAddr { addr: Some(prefix), .. } = issue(boot, Op::NextAccountPrefix { parent: addr(&[1]) }) else { panic!("a delegable prefix") };
+    let Response::AckAddr { addr: account, .. } = issue(boot, Op::Delegate { new_prefix: prefix.tumbler().clone(), new_id: DRAFT_OWNER }) else { panic!("delegated") };
+    let owner = febe.open_session(DRAFT_OWNER);
+    let Response::AckAddr { addr: doc, at: typed, .. } = issue(owner, Op::CreateNewDocument { account, published: Some(false) }) else { panic!("a draft") };
+    let byte = |b: u8| Val::new(vec![b]);
+    let first = vec![byte(b'a'), byte(b'b'), Val::new(b"chunk".to_vec()), byte(0xe2), byte(0x28), byte(b'c')];
+    let Response::AckAddr { at: typed, .. } = issue(owner, Op::Insert { doc: doc.clone(), at: VPos::content(Nat::from(1u32)), values: first, deposit: Deposit::Undeclared, as_of: typed }) else { panic!("the first write") };
+    let second = Op::Insert { doc: doc.clone(), at: VPos::content(Nat::from(7u32)), values: vec![byte(b'd'), byte(b'e')], deposit: Deposit::Undeclared, as_of: typed };
+    assert!(matches!(issue(owner, second), Response::AckAddr { .. }), "the second write");
+    let elem = |subspace: Nat, ordinal: u32| skep_address::elem_addr(skep_address::ElemPos { doc: doc.clone(), subspace, ordinal: Nat::from(ordinal) }).expect("an element address");
+    let content = |ordinal: u32| elem(skep_address::content_subspace(), ordinal);
+    let span = |start: Address, width: u32| AskedIspan { start, width: Nat::from(width) };
+    let read = |spans: Vec<AskedIspan>| match febe.execute(owner, Request::from(Op::RetrieveI { spans })) {
+        Response::IDelivery { items, .. } => items,
+        other => panic!("the owner's read by identity answers: {other:?}"),
+    };
+    // The whole of it, pinned: two bytes; the composite value; the three
+    // bytes of the first write and the two of the second, one stretch; and
+    // the four positions never minted.
+    let w = |n: u32| Nat::from(n);
+    assert_eq!(
+        read(vec![span(content(1), 12)]),
+        vec![
+            IItem { at: content(1), width: w(2), value: IValue::Bytes(b"ab".to_vec()) },
+            IItem { at: content(3), width: w(1), value: IValue::Atom(Val::new(b"chunk".to_vec())) },
+            IItem { at: content(4), width: w(5), value: IValue::Bytes(vec![0xe2, 0x28, b'c', b'd', b'e']) },
+            IItem { at: content(9), width: w(4), value: IValue::Absent },
+        ],
+        "one item a stretch: bytes, the composite value alone, the bytes of two writes joined, and the positions holding nothing"
+    );
+    // The oracle: a read of one position apiece.
+    let one_by_one = |start: u32, width: u32| -> Vec<IItem> { (start..start + width).flat_map(|ordinal| read(vec![span(content(ordinal), 1)])).collect() };
+    for at in 1..=12u32 {
+        assert_eq!(one_by_one(at, 1).len(), 1, "one position, one item");
+    }
+    let maximal = |items: &[IItem]| {
+        for pair in items.windows(2) {
+            let follows = skep_address::shift(pair[0].at.tumbler(), &pair[0].width) == *pair[1].at.tumbler();
+            let alike = matches!((&pair[0].value, &pair[1].value), (IValue::Bytes(_), IValue::Bytes(_)) | (IValue::Absent, IValue::Absent));
+            assert!(!(follows && alike), "two items one stretch would hold: {pair:?}");
+        }
+    };
+    let mut asked = 0u32;
+    for start in 1..=12u32 {
+        for width in 1..=13 - start {
+            let items = read(vec![span(content(start), width)]);
+            assert_eq!(by_position(&items), one_by_one(start, width), "the span of {width} from {start}");
+            maximal(&items);
+            asked += 1;
+            // Beside a second span: each span's items its own, none joined
+            // across the two, though the second runs on from the first.
+            let second = (start + width, 12u32.saturating_sub(start + width - 1).min(3));
+            if second.1 > 0 {
+                let both = read(vec![span(content(start), width), span(content(second.0), second.1)]);
+                let (of_first, of_second) = (read(vec![span(content(start), width)]), read(vec![span(content(second.0), second.1)]));
+                assert_eq!(both, [of_first, of_second].concat(), "two spans: each one's items, in span order");
+            }
+        }
+    }
+    assert_eq!(asked, 78, "every span of the twelve positions");
+    // A link position holds nothing, in an item of its own beside content.
+    let link = elem(skep_address::link_subspace(), 1);
+    assert_eq!(
+        read(vec![span(content(8), 1), span(link.clone(), 2)]),
+        vec![IItem { at: content(8), width: w(1), value: IValue::Bytes(b"e".to_vec()) }, IItem { at: link, width: w(2), value: IValue::Absent }]
+    );
+    // The budget is the positions read, whatever the items would number.
+    let budget = skep_retrieval::MAX_DELIVERY_ITEMS as u32;
+    assert_eq!(read(vec![span(content(1), budget)]).len(), 4, "the budget's positions: four items");
+    let past = rejected(febe.execute(owner, Request::from(Op::RetrieveI { spans: vec![span(content(1), budget), span(content(1), 1)] })));
+    assert_eq!((past.code, past.site), (RejectCode::TooManyItems, None), "one position past the budget, in two spans: refused whole");
 }

@@ -2235,10 +2235,11 @@ fn pending_then_re_ask(sd: &skepd::Skepd, b: &DepositBoard, frame: &str) -> Valu
 /// THE PRICE AHEAD OF THE LOCK over the wire (the link-sets design §5.7, W8
 /// (1)): the claimant holding forty link-holding homes and more, the
 /// draft fragmented into eighteen content ispans by seventeen inserts at its
-/// first position — its list two levels tall — and a shot of 4096 ispans of
-/// it, every one carrying a kept place, beside a `read_with` list and a few
+/// first position — its list two levels tall — and a shot of 7,500 ispans of
+/// it, every one carrying a kept place, beside a `read_with` list at the
+/// entries' hold and the
 /// windows placed by reference that bring the price to its edge. Each term
-/// is the price's own: the homes' entries; the 4096 places, none touching
+/// is the price's own: the homes' entries; the 7,500 places, none touching
 /// another, at the bound on what the commit reads at them; a fence stab an
 /// ispan of the draft; and a lookup a window. With the windows that reach the
 /// budget exactly the price admits, and with ONE more it is one read past
@@ -2250,7 +2251,7 @@ fn pending_then_re_ask(sd: &skepd::Skepd, b: &DepositBoard, frame: &str) -> Valu
 /// answers before the signature is asked for); nothing committed. THE PRICE
 /// READ answers the same frame's figures under its own name, the refusal's
 /// own and with the permits still held, writing nothing. Every one of the
-/// 4096 ispans placed, with no `read_with` and no window beside it, is priced
+/// 7,500 ispans placed, with no `read_with` and no window beside it, is priced
 /// at its places and passes, the admission then answering for the unsigned
 /// frame; and an ordinary one-ispan shot off the fragmented draft lands.
 #[test]
@@ -2267,8 +2268,9 @@ fn a_publication_priced_past_the_reads_budget_is_refused_ahead_of_the_write_pool
         let home = draft(port, &b.bare);
         expect_resp(&op(port, Some(&b.bare), &link_frame(&home, &addrs_slot(&[&b.d_text]), &addrs_slot(&[]), &ghost_ty(&home, 1))), "ack_addr");
     }
-    let own: Vec<String> = (0..4096).map(|_| ispan(&b.d, &b.d_text, 1)).collect();
-    // The shot: the draft's 4096 ispans, then `windows` ispans of the set's
+    let own: Vec<String> = (0..7_500).map(|_| ispan(&b.d, &b.d_text, 1)).collect();
+    let placed_ispans = own.len() as u64;
+    // The shot: the draft's 7,500 ispans, then `windows` ispans of the set's
     // own words, placed by reference.
     let shot = |windows: usize| -> String {
         let window = ispan(&b.set, &format!("{}.0.1.1", b.set), 1);
@@ -2287,22 +2289,24 @@ fn a_publication_priced_past_the_reads_budget_is_refused_ahead_of_the_write_pool
         v["op"] = Value::from("publish_cost");
         op(port, Some(&b.signed), &v.to_string())
     };
-    // The 4096 places in a list of two levels, each apart from the one
+    // The 7,500 places in a list of two levels, each apart from the one
     // before it: a step an entry, its place and three a piece, a descent a
-    // place, and the record's two folds, a kept stretch between each two.
+    // place, and the record's one fold, a kept stretch between each two.
     let all = placed(&shot(0));
     let cost = priced(&all);
     let steps = expect_resp(&cost, "publish_cost")["rewindow"].as_u64().expect("rewindow");
-    assert_eq!(steps, 565_872, "{cost}");
+    assert_eq!(steps, 81 * placed_ispans + placed_ispans.div_ceil(7) + 19, "{cost}");
+    assert_eq!(steps, 608_591, "{cost}");
     // The claimant's link-holding homes, as the board counts them, the
-    // `read_with` list that leaves the price short of its budget by fewer
-    // reads than there are homes, and the windows that fill it exactly.
-    let budget = skep_links::MAX_PUBLICATION_READS as u64;
+    // `read_with` list that brings the homes' entries as near their own
+    // hold as whole lists come, and the windows that fill the reads'
+    // budget exactly beside them.
+    let (budget, hold) = (skep_links::MAX_PUBLICATION_READS as u64, skep_links::MAX_PUBLICATION_ENTRY_READS as u64);
     let homes = expect_resp(&cost, "publish_cost")["homes"].as_u64().expect("homes");
     assert!((40..=4096).contains(&homes), "the homes the cell stands on: {homes}");
-    let room = budget - steps - 4096;
-    let (entries, at_budget) = (room / homes, (room % homes) as usize);
-    assert!(entries <= 4096, "a list the wire carries: {entries}");
+    let entries = hold / homes;
+    let at_budget = (budget - steps - placed_ispans - homes * entries) as usize;
+    assert!(entries <= 4096 && own.len() + at_budget < 65_536, "a list and a shot the wire carries: {entries} entries, {at_budget} windows");
     let beside = |frame: &str| with_members(frame, serde_json::json!({"read_with": vec![b.set.clone(); entries as usize]}));
     let over = beside(&placed(&shot(at_budget + 1)));
     let before = head(port);
@@ -2321,21 +2325,21 @@ fn a_publication_priced_past_the_reads_budget_is_refused_ahead_of_the_write_pool
         rej["detail"].as_str(),
         Some(
             format!(
-                "{} in-lock reads priced over the budget of {budget}: {homes} link-holding homes × {entries} links, originals, read-with and supersede entries + {steps} re-window steps + 4096 re-inserted ispans + {by_reference} ispans placed by reference; narrow the request",
+                "{} in-lock reads priced over the budget of {budget}: {homes} link-holding homes × {entries} links, originals, read-with and supersede entries + {steps} re-window steps + {placed_ispans} re-inserted ispans + {by_reference} ispans placed by reference; narrow the request",
                 budget + 1
             )
             .as_str()
         ),
         "{v}"
     );
-    assert!(homes * entries + steps + 4096 <= budget, "inside the budget without the ispans placed by reference: their term is what passes it");
+    assert!(homes * entries + steps + placed_ispans <= budget && homes * entries <= hold, "inside the budget without the ispans placed by reference, the entries inside their hold: the windows' term is what passes it");
     // The price read: the refusal's own figures for the same members, with
     // every permit still held — it takes none — and nothing written.
     let cost = priced(&over);
     let cost = expect_resp(&cost, "publish_cost");
     assert_eq!(
         (cost["homes"].as_u64(), cost["entries"].as_u64(), cost["rewindow"].as_u64(), cost["fence"].as_u64(), cost["by_reference"].as_u64(), cost["read_budget"].as_u64()),
-        (Some(homes), Some(entries), Some(steps), Some(4096), Some(by_reference), Some(budget)),
+        (Some(homes), Some(entries), Some(steps), Some(placed_ispans), Some(by_reference), Some(budget)),
         "{cost}"
     );
     assert_eq!(cost["as_of"].as_u64(), Some(before), "read at the head: {cost}");
@@ -2347,13 +2351,13 @@ fn a_publication_priced_past_the_reads_budget_is_refused_ahead_of_the_write_pool
     let rej = expect_resp(&v, "rejected");
     assert_ne!(rej["code"].as_str(), Some("publication_over_budget"), "at the budget the price admits: {v}");
     assert_eq!(head(port), before);
-    // Every ispan placed, no list and no window beside it: the 4096 places
-    // and 4096 fence stabs, and the price admits.
+    // Every ispan placed, no list and no window beside it: the 7,500 places
+    // and as many fence stabs, and the price admits.
     let v = op_as_written(port, Some(&b.signed), &all);
     let rej = expect_resp(&v, "rejected");
     assert_ne!(rej["code"].as_str(), Some("publication_over_budget"), "every ispan placed: priced at its places, and the price admits: {v}");
     assert_eq!(head(port), before);
-    // No place: nothing re-windowed, and the price admits the same 4096 ispans.
+    // No place: nothing re-windowed, and the price admits the same 7,500 ispans.
     let whole = shot(0);
     assert_eq!(expect_resp(&priced(&whole), "publish_cost")["rewindow"].as_u64(), Some(0));
     let v = op_as_written(port, Some(&b.signed), &whole);

@@ -200,7 +200,8 @@ fn a_record_mapping_past_the_largest_ordinal_is_faced_and_maps_nothing() {
 ///
 /// Each origin's spans of both images go in one four-set query, in ispan
 /// order, a span two images hold asked once; a hit homed in another account
-/// than the origin's is never read, one of another type is read and
+/// than the origin's is never read, the origin's own hits are read in one
+/// list, one of another type is read and
 /// dropped, and a record is kept once; images holding no ispan read nothing;
 /// the death signal at the query and at a link's read is the typed session
 /// end (the mutants that read per image, or keep a span twice, ask another
@@ -212,13 +213,14 @@ fn the_records_of_several_images_are_read_at_once_each_span_asked_once() {
     let fake = scripted();
     let found = records(&fake::board(&fake), &token(), &[&mark, &draft]).expect("the records");
     assert_eq!(found, vec![record(S, 1, span(S, 1, 11), span(E, 20, 11))]);
-    let log = ["POST /op find_links_ftt", "POST /op read_link", "POST /op read_link", "POST /op find_links_ftt", "POST /op read_link"];
-    assert_eq!(fake.log(), log, "one query per origin, each hit of the origin's account read once");
+    let log = ["POST /op find_links_ftt", "POST /op read_link", "POST /op find_links_ftt", "POST /op read_link"];
+    assert_eq!(fake.log(), log, "one query per origin, and its hits of the origin's account read in one list");
     let reads = served(&fake);
     assert_eq!(reads[0].2["q"]["home"], frames::unit_span(S));
     assert_eq!(reads[0].2["q"]["from"], json!([frames::i_span(&format!("{s}.1"), 11), frames::i_span(&format!("{s}.20"), 3)]), "each span once");
-    assert_eq!((&reads[3].2["q"]["home"], &reads[3].2["q"]["from"]), (&frames::unit_span(Z), &json!([frames::i_span(&format!("{z}.1"), 4)])), "Z's own query");
-    assert_eq!(reads[4].2["links"][0], format!("{Z}.0.2.9"), "Z's hit read in Z's account, the person's hits not again");
+    assert_eq!(reads[1].2["links"], json!([format!("{S}.0.2.1"), format!("{S}.0.2.2")]), "S's hits in one list, the other account's hit judged off its address and never read");
+    assert_eq!((&reads[2].2["q"]["home"], &reads[2].2["q"]["from"]), (&frames::unit_span(Z), &json!([frames::i_span(&format!("{z}.1"), 4)])), "Z's own query");
+    assert_eq!(reads[3].2["links"], json!([format!("{Z}.0.2.9")]), "Z's hit read in Z's account, the person's hits not again");
     assert_eq!(records(&fake::board(&Fake::unread()), &token(), &[&Image::default(), &Image::default()]), Ok(Vec::new()), "no ispan: nothing read");
     for n in 1..=2 {
         let dying = dying_at(n);
@@ -253,12 +255,19 @@ fn by_home(req: &Request, z_hits: &[String]) -> Option<Response> {
             Some(fake::json(200, json!({"resp": "addrs", "as_of": 20, "addrs": hits})))
         }
         "read_link" => {
-            let (from, to, width) = match f["links"][0].as_str() {
-                Some(a) if a.starts_with(S) => (format!("{S}.0.1.1"), format!("{E}.0.1.20"), 11),
-                _ => (format!("{Z}.0.1.1"), format!("{F}.0.1.30"), 4),
-            };
-            let slots = json!([[frames::i_span(&from, width)], [frames::i_span(&to, width)], frames::unit_span(T_CORRESPONDENCE)]);
-            Some(fake::json(200, json!({"resp": "link_value", "as_of": 20, "links": [{"at": 15, "link": {"slots": slots}, "time": null, "time_from": null}]})))
+            let entries: Vec<Value> = f["links"]
+                .as_array()?
+                .iter()
+                .map(|link| {
+                    let (from, to, width) = match link.as_str() {
+                        Some(a) if a.starts_with(S) => (format!("{S}.0.1.1"), format!("{E}.0.1.20"), 11),
+                        _ => (format!("{Z}.0.1.1"), format!("{F}.0.1.30"), 4),
+                    };
+                    let slots = json!([[frames::i_span(&from, width)], [frames::i_span(&to, width)], frames::unit_span(T_CORRESPONDENCE)]);
+                    json!({"at": 15, "link": {"slots": slots}, "time": null, "time_from": null})
+                })
+                .collect();
+            Some(fake::json(200, json!({"resp": "link_value", "as_of": 20, "links": entries})))
         }
         _ => None,
     }
@@ -275,7 +284,7 @@ fn homed(z_hits: Vec<String>) -> Arc<Fake> {
 fn asked(fake: &Fake) -> (Vec<Value>, Vec<Value>) {
     let reads = served(fake);
     let homes = reads.iter().filter(|(_, _, f)| f["op"] == "find_links_ftt").map(|(_, _, f)| f["q"]["home"].clone()).collect();
-    let links = reads.iter().filter(|(_, _, f)| f["op"] == "read_link").map(|(_, _, f)| f["links"][0].clone()).collect();
+    let links = reads.iter().filter(|(_, _, f)| f["op"] == "read_link").flat_map(|(_, _, f)| f["links"].as_array().cloned().unwrap_or_default()).collect();
     (homes, links)
 }
 
@@ -489,8 +498,16 @@ fn answer(req: &Request) -> Response {
         ("/op-at", "image") => fake::json(200, json!({"resp": "ispans", "as_of": 12, "ispans": [{"i_start": format!("{S}.0.1.1"), "width": "11"}, {"i_start": format!("{S}.0.1.20"), "width": "3"}]})),
         ("/op", "find_links_ftt") => fake::json(200, json!({"resp": "addrs", "as_of": 20, "addrs": [format!("{S}.0.2.1"), format!("{Z}.0.2.9"), format!("{S}.0.2.2")]})),
         ("/op", "read_link") => {
-            let ty = if f["links"][0] == format!("{S}.0.2.1") { frames::unit_span(T_CORRESPONDENCE) } else { frames::unit_span("1.1.0.1.0.1.0.3.13") };
-            fake::json(200, json!({"resp": "link_value", "as_of": 20, "links": [{"at": 15, "link": {"slots": [[frames::i_span(&format!("{S}.0.1.1"), 11)], [frames::i_span(&format!("{E}.0.1.20"), 11)], ty]}, "time": null, "time_from": null}]}))
+            let entries: Vec<Value> = f["links"]
+                .as_array()
+                .expect("a list of links")
+                .iter()
+                .map(|link| {
+                    let ty = if *link == format!("{S}.0.2.1") { frames::unit_span(T_CORRESPONDENCE) } else { frames::unit_span("1.1.0.1.0.1.0.3.13") };
+                    json!({"at": 15, "link": {"slots": [[frames::i_span(&format!("{S}.0.1.1"), 11)], [frames::i_span(&format!("{E}.0.1.20"), 11)], ty]}, "time": null, "time_from": null})
+                })
+                .collect();
+            fake::json(200, json!({"resp": "link_value", "as_of": 20, "links": entries}))
         }
         ("/op", "set_arrangement") => fake::json(200, json!({"resp": "ack", "at": 21})),
         other => panic!("the restore sent a frame the fake does not answer: {other:?}"),
@@ -550,15 +567,14 @@ fn the_reads_run_in_order_and_the_one_write_sends_the_mapped_state() {
     assert_eq!(p.written, image(&[(&format!("{E}.0.1"), 20, 11), (&format!("{S}.0.1"), 20, 3)]), "the image the write sends, mapped");
     assert_eq!(p.sent, vec![ispan(E, 20, 11), ispan(S, 20, 3)], "the first eleven come back as E's words, the trunk their origin");
     assert_eq!((p.at, p.as_of, p.records.len(), p.covered(), p.extent(), p.marker.is_none()), (12, 20, 1, 11, 14, true));
-    assert_eq!(fake.log(), ["POST /op doc_metadata", "POST /op-at retrieve_doc_v_span_set", "POST /op-at image", "POST /op find_links_ftt", "POST /op read_link", "POST /op read_link"]);
+    assert_eq!(fake.log(), ["POST /op doc_metadata", "POST /op-at retrieve_doc_v_span_set", "POST /op-at image", "POST /op find_links_ftt", "POST /op read_link"]);
     let reads = served(&fake);
     assert_eq!(reads.iter().filter_map(|(_, at, _)| *at).collect::<Vec<_>>(), [12, 12], "the state read as of `at`, nothing else at a position");
     let query = &reads[3].2["q"];
     assert_eq!(query["home"], frames::unit_span(S));
     assert_eq!(query["from"], json!([frames::i_span(&format!("{S}.0.1.1"), 11), frames::i_span(&format!("{S}.0.1.20"), 3)]));
     assert_eq!((query["to"].as_str(), query["ty"].clone()), (Some("any"), frames::unit_span(T_CORRESPONDENCE)));
-    assert_eq!(reads[4].2["links"][0], format!("{S}.0.2.1"));
-    assert_eq!(reads[5].2["links"][0], format!("{S}.0.2.2"), "the other account's hit is judged off its address and never read");
+    assert_eq!(reads[4].2["links"], json!([format!("{S}.0.2.1"), format!("{S}.0.2.2")]), "the draft's own hits in one list; the other account's hit is judged off its address and never read");
     let restored = restore(&board, &token(), &p).expect("restored");
     assert_eq!(restored, Restored { draft: a(S), at: 12, position: 21 });
     let (path, at, write) = served(&fake).pop().expect("the write");
@@ -671,7 +687,7 @@ fn a_published_document_is_refused_at_the_one_read() {
 
 /// THE SESSION'S END (skep #812): the death signal at each of the reads —
 /// the metadata at the head, the extent and the image at the position, the
-/// records' find and its two link reads — and at the one write is
+/// records' find and the one list its links are read in — and at the one write is
 /// `Refusal::SessionEnded`, nothing asked past it, its face naming the
 /// session's end and saying to run this again: nothing was restored.
 #[test]
@@ -679,14 +695,14 @@ fn a_death_at_any_read_or_at_the_write_is_the_typed_session_end() {
     let ended = |answer: &Result<(), Refusal>| matches!(answer, Err(Refusal::SessionEnded(Halt::Halt(face))) if face.state.starts_with("the session ended while") && face.act == OnEnd::Rerun.act());
     let reads = scripted();
     past(&fake::board(&reads), &token(), &a(S), 12).expect("the past read");
-    assert_eq!(reads.log().len(), 6, "the premise: six reads");
-    for n in 1..=6 {
+    assert_eq!(reads.log().len(), 5, "the premise: five reads");
+    for n in 1..=5 {
         let fake = dying_at(n);
         let answer = past(&fake::board(&fake), &token(), &a(S), 12).map(drop);
         assert!(ended(&answer), "the death at read {n}, {}: {answer:?}", fake.log()[n - 1]);
         assert_eq!(fake.log().len(), n, "nothing asked past it");
     }
-    let fake = dying_at(7);
+    let fake = dying_at(6);
     let board = fake::board(&fake);
     let p = past(&board, &token(), &a(S), 12).expect("the past read");
     let answer = restore(&board, &token(), &p).map(drop);
@@ -719,4 +735,82 @@ fn a_restore_on_a_board_serving_no_count_is_faced_with_nothing_written() {
     let Err(Refusal::Halt(Halt::Halt(face))) = restore(&board, &token(), &p) else { panic!("a board serving no count was written to") };
     assert!(face.state.contains("own_count") && face.act.contains("nothing was written"), "{face:?}");
     assert!(!fake.log().iter().any(|line| line.ends_with("set_arrangement")), "no write sent: {:?}", fake.log());
+}
+
+// ── a draft's records, read in lists ─────────────────────────────────────
+
+/// The spans a `read_link` list's link values may carry in all, as the board
+/// counts them before it builds one: past them the list is refused whole.
+const LIST_SPANS: u64 = 1 << 17;
+
+/// The fake board of a draft `S` holding `count` records, record `k` naming
+/// `S`'s position `2k − 1` as `E`'s `100 + k`: the records' query answers
+/// every record's link, and a `read_link` list answers each link it names in
+/// its place — its record, with `wide` more spans in its `from` — or is
+/// refused whole `too_many_items` where the values asked carry more spans
+/// than one list answers.
+fn recorded(count: u64, wide: u64) -> Arc<Fake> {
+    Fake::new(move |req: &Request| {
+        let f = fake::frame(req);
+        match f["op"].as_str().unwrap_or("?") {
+            "find_links_ftt" => fake::json(200, json!({"resp": "addrs", "as_of": 20, "addrs": (1..=count).map(|k| format!("{S}.0.2.{k}")).collect::<Vec<_>>()})),
+            "read_link" => {
+                let asked = f["links"].as_array().expect("a list of links");
+                if asked.len() as u64 * (3 + wide) > LIST_SPANS {
+                    return fake::json(200, json!({"resp": "rejected", "op": "read_link", "code": "too_many_items"}));
+                }
+                let entries: Vec<Value> = asked
+                    .iter()
+                    .map(|link| {
+                        let k: u64 = link.as_str().and_then(|a| a.rsplit('.').next()?.parse().ok()).expect("a link of S");
+                        let mut from = vec![frames::i_span(&format!("{S}.0.1.{}", 2 * k - 1), 1)];
+                        from.extend((0..wide).map(|w| frames::i_span(&format!("{S}.0.1.{}", 1_000_000 + 2 * w), 1)));
+                        json!({"at": 15, "link": {"slots": [from, [frames::i_span(&format!("{E}.0.1.{}", 100 + k), 1)], frames::unit_span(T_CORRESPONDENCE)]}, "time": null, "time_from": null})
+                    })
+                    .collect();
+                fake::json(200, json!({"resp": "link_value", "as_of": 20, "links": entries}))
+            }
+            other => panic!("the records' read sent another frame: {other}"),
+        }
+    })
+}
+
+/// A DRAFT's RECORDS ARE READ IN LISTS. A draft of 1, of 100 and of 1,613
+/// records — the pieces a publication minted of it — is read by one query
+/// and one `read_link` list of every hit, where a read a hit made 2, 101 and
+/// 1,614 frames; the records are the ones a list of one a hit answers, in
+/// the hits' order. And a list the board refuses for the spans its values
+/// carry is halved until each part is answered: records whose `from` holds
+/// the most spans a slot may are read whole, none refused, in more lists.
+#[test]
+fn a_drafts_records_are_read_one_list_a_chunk_of_hits() {
+    let s = format!("{S}.0.1");
+    for count in [1u64, 100, 1_613] {
+        let draft = Image::tiled((1..=count).map(|k| (s.clone(), 2 * k - 1, 1))).expect("an image");
+        let fake = recorded(count, 0);
+        let board = fake::board(&fake);
+        let found = records(&board, &token(), &[&draft]).expect("the records");
+        let frames_made = fake.log().len();
+        // The oracle: a list of one a hit, each read as one entry.
+        let one_by_one: Vec<Record> = (1..=count)
+            .map(|k| {
+                let hit = format!("{S}.0.2.{k}");
+                let crate::board::Answer::Document(v) = board.op(Some(&token()), &frames::read_link(&[&hit])).expect("a read") else { panic!("the session stands") };
+                let value = crate::board::answers::sole_entry(&v).and_then(crate::board::answers::link_value).flatten().expect("a link");
+                Record::of(&hit, &value, ACCOUNT).expect("a record")
+            })
+            .collect();
+        assert_eq!(found, one_by_one, "{count} records: the ones a read a hit answers, in the hits' order");
+        println!("{count} records: {frames_made} frames");
+        assert_eq!(frames_made, 2, "{count} records: one query and one list");
+    }
+    // Records each carrying the most spans a slot may: a list of all of them
+    // is past what one list answers, and is read in halves.
+    let (count, wide) = (64u64, crate::publication::MAX_WIRE_LIST as u64 - 1);
+    let draft = Image::tiled((1..=count).map(|k| (s.clone(), 2 * k - 1, 1))).expect("an image");
+    let fake = recorded(count, wide);
+    let found = records(&fake::board(&fake), &token(), &[&draft]).expect("no list is the call's refusal");
+    assert_eq!(found.len() as u64, count, "every record read");
+    let lists = served(&fake).iter().filter(|(_, _, f)| f["op"] == "read_link").map(|(_, _, f)| f["links"].as_array().map_or(0, Vec::len) as u64).collect::<Vec<_>>();
+    assert!(lists.iter().any(|asked| asked * (3 + wide) > LIST_SPANS) && lists.iter().filter(|asked| **asked * (3 + wide) <= LIST_SPANS).sum::<u64>() == count, "refused lists halved, and every hit read once in a list the board answers: {lists:?}");
 }

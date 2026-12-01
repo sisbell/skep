@@ -234,10 +234,13 @@ foundation and on the stores above it.
   — two subcommands of the one binary, run with no server.
 - `skep-mcp` — a stdio adapter for agent harnesses over the shell's core
   (`skep-shell`): one signed session for the process's life, every wire
-  op but `publish` a tool of its name, the shell's calls — the
-  publication family's four and its two text edits of a draft,
-  `replace_text` and `edit_text`, among them — and a change pull and a
-  blob fetch beside them. One
+  op but `publish` and the read that prices one a tool of its name — a
+  read among them made at a position of the board's log where its call
+  names one, by the shell's list of the wire's write kinds — the shell's
+  calls — the publication family's four, its price of a publication with
+  no panel stood, which serves that read, and its two text edits of a
+  draft, `replace_text` and `edit_text`, among them — and a change pull
+  and a blob fetch beside them. One
   binary: of the skep crates it depends on
   `skep-shell` and `skep-client` — the latter for the types the shell's
   surface names, the inert rendering a key's label and every log line
@@ -724,7 +727,8 @@ each ceremony:
   decodes every read answer it reads and holds the one paged read — an
   image followed page by page as one state, with its restart bound —
   that every image reader of this crate, of `skep-shell` and of the dev
-  binary goes through — its unit suite in `board/tests.rs`,
+  binary goes through, its own unit suite in `board/answers/tests.rs` —
+  its unit suite in `board/tests.rs`,
   and under `cfg(test)` `board/fake.rs`, the fake board the crate's unit
   suites dial; `derive.rs` the pure derivations over board reads;
   `text.rs` the minimal changes that make one text into another, a
@@ -846,9 +850,10 @@ each ceremony:
   window's parts that this family and the merge library's shot both call;
   `publication/panel.rs` the panel's data and the count;
   `publication/price.rs` the price — the request's own shape against its
-  two caps, and the re-insert, the reads and the staged bytes against the
-  budgets the board answers, asked of the board (`publish_cost`), summed
-  nowhere here and no budget of the board's copied here;
+  two caps, and the re-insert, the reads, the entries' reads among them
+  and the staged bytes against the budgets the board answers, asked of
+  the board (`publish_cost`), summed nowhere here and no budget of the
+  board's copied here, each carried as answered;
   `publication/request.rs` the re-read and the request, the windows taken
   as given; `publication/send.rs` the send and the refusal family;
   `publication/landed.rs` the twin pre-check and the landed test — its unit
@@ -1509,7 +1514,8 @@ it, `writes/publication/plan.rs` holds the request members and the
 deposit plan, the one function the composite stages from and the
 daemon's composer signs from, `writes/publication/sizes.rs` the
 worst-case table, the staged bytes per entry kind as the kernel prices
-them, and the price of a request's staged bytes from it — a shot's
+them, and the price of a request's staged bytes from it, each kind at
+the bytes its own addresses write — a shot's
 re-inserted values by the units `skep-arrangement`'s count answers,
 asked through its exported re-insert bound, so this crate names no
 content store — and

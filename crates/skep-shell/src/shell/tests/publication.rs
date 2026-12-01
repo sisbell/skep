@@ -310,7 +310,8 @@ fn a_confirm_over_a_held_line_of_the_rendering_draft_or_of_a_draft_also_names_is
 /// `draft` missing, neither `doc` nor `mint`, both — each `malformed_args`
 /// naming the member, and a bare session is refused `write_in_bare_session`
 /// naming the call, since a publication is a write and the keyless session
-/// reads alone.
+/// reads alone. `standing` and `price`, which write nothing, read their
+/// members first likewise and refuse the keyless session by their own names.
 #[test]
 fn no_panel_cancel_is_idempotent_and_the_rows_read_their_members_first() {
     let dir = TempDir::new().unwrap();
@@ -359,6 +360,29 @@ fn no_panel_cancel_is_idempotent_and_the_rows_read_their_members_first() {
     let keyless = shell.call("publication.standing", &json!({"session": bare, "draft": "1.0.1.0.64", "doc": "1.0.1.0.1"})).unwrap_err();
     assert_eq!((keyless.name(), keyless.to_value()["call"].as_str()), ("write_in_bare_session", Some("publication.standing")), "{keyless}");
     assert!(rx.try_iter().all(|e| e.name != EventName::Publication), "a refused standing read says nothing");
+    // The price's own members before the session, in both its forms, and
+    // its bare session refused by name: the read's door, as the standing's.
+    let what = |args: Value| {
+        let refused = shell.call("publication.price", &args).unwrap_err();
+        let v = refused.to_value();
+        assert_eq!(refused.name(), "malformed_args", "{args}: {v}");
+        v["what"].as_str().unwrap().to_string()
+    };
+    assert_eq!(what(json!({"session": signed, "doc": "1.0.2.0.1"})), "draft");
+    assert_eq!(what(json!({"session": signed, "draft": "1.0.2.0.64"})), "doc or mint");
+    assert_eq!(what(json!({"session": "s-gone", "draft": "1.0.2.0.64", "doc": "1.0.2.0.1", "answers": {"0.0": 7}})), "answers", "the count's members before the session");
+    assert_eq!(what(json!({"session": "s-gone", "draft": "1.0.2.0.64", "doc": "1.0.2.0.1", "switches": {"destinations": 7}})), "switches.destinations");
+    for form in [json!({"draft": "1.0.2.0.64", "doc": "1.0.2.0.1"}), json!({"ispans": [], "doc": "1.0.2.0.1"})] {
+        let with = |session: &str| {
+            let mut args = form.clone();
+            args["session"] = Value::from(session);
+            shell.call("publication.price", &args).unwrap_err()
+        };
+        assert_eq!(with("s-gone").name(), "session_ended", "{form}");
+        let keyless = with(&bare);
+        assert_eq!((keyless.name(), keyless.to_value()["call"].as_str()), ("write_in_bare_session", Some("publication.price")), "{form}: {keyless}");
+    }
+    assert!(rx.try_iter().all(|e| e.name != EventName::Publication), "a refused price says nothing");
 }
 
 /// The signed shell over a claimed board, its own node the board: the
@@ -452,14 +476,42 @@ fn op_dials(shell: &Shell) -> usize {
     shell.log().entries().iter().filter(|e| e["kind"] == "dial" && (e["path"] == "/op" || e["path"] == "/op-at")).count()
 }
 
+/// A claimed board behind a relay that keeps every frame asked of it, and
+/// the signed ground of a shell that dials the board through the relay.
+///
+/// The daemon is started over `dir`'s `board`, configured with the relay's
+/// origin beside its own, and the board is claimed and the session signed
+/// at the relay's origin, so every dial of the ground's shell is one the
+/// relay keeps.
+pub(super) fn relayed_ground(dir: &TempDir) -> (Skepd, Ground, super::door::Relay) {
+    let mut relay = super::door::Relay::bind();
+    let configured = |port: u16| {
+        let mut opts = AuthOptions::default();
+        opts.local_trust = true;
+        opts.configured = relay.origins(port);
+        opts
+    };
+    let sd = embed(dir.path().join("board"), 0, configured, MediaOptions::default(), DEFAULT_WORKERS).expect("the daemon starts");
+    sd.wait_for_the_index(Duration::from_secs(60)).unwrap_or_else(|e| panic!("{e}"));
+    relay.to(sd.port());
+    let store = dir.path().join("store");
+    claim_board(&relay.origin, &store);
+    let ground = open_ground_at(&relay.origin, &store, ArmConfig::default(), 1);
+    (sd, ground, relay)
+}
+
 /// A fresh signed shell over the board `ground` claimed, over the data
 /// directory `store`, its own node the board, opened under `arm` as
 /// `principal`.
 fn open_ground(sd: &Skepd, store: &Path, arm: ArmConfig, principal: u64) -> Ground {
-    let origin = format!("http://127.0.0.1:{}", sd.port());
+    open_ground_at(&format!("http://127.0.0.1:{}", sd.port()), store, arm, principal)
+}
+
+/// [`open_ground`] over the board dialed at `origin`.
+fn open_ground_at(origin: &str, store: &Path, arm: ArmConfig, principal: u64) -> Ground {
     let (talk, _) = talk();
-    let mut opts = ShellOptions::new(vec![Origin::parse(&origin).unwrap()], store.to_path_buf(), SessionMode::Signed { principal }, talk);
-    opts.own_node = Some(Origin::parse(&origin).unwrap());
+    let mut opts = ShellOptions::new(vec![Origin::parse(origin).unwrap()], store.to_path_buf(), SessionMode::Signed { principal }, talk);
+    opts.own_node = Some(Origin::parse(origin).unwrap());
     opts.arm = arm;
     let shell = Shell::open(opts);
     let seen = Arc::new(Mutex::new(Vec::new()));
@@ -2352,10 +2404,10 @@ fn interleaved(g: &Ground, x: &str, draft: &str, own: u64, ispans: u64) -> Strin
 /// piece, and its fence stab. A draft of 65,536 ispans — a typed word among
 /// 65,535 windows onto a published document — at both forms, and a
 /// selection of 4,097 of its ispans: each priced, the one word re-windowed at
-/// its place, 201 steps and its fence stab, and a lookup for each window
+/// its place, 115 steps and its fence stab, and a lookup for each window
 /// placed by reference. A draft of 65,536 ispans holding three hundred typed
 /// words is priced at its three hundred places and admitted. The reads'
-/// budget holds 4,066 such words among so many windows; a draft holding one
+/// budget holds 6,903 such words among so many windows; a draft holding one
 /// more is past it, and the price says so — `over` names `reads` and by how
 /// much — where the open answered a refusal.
 /// `publication.count` answers each panel its price again.
@@ -2403,7 +2455,7 @@ fn the_open_and_the_count_answer_a_panel_and_a_price_for_a_draft_past_the_ispan_
     let panel = opened("mint, 65,536 ispans", json!({"session": g.session, "draft": free, "mint": "1.0.1", "claim": true, "readable_drafts": [free], "published": [x]}));
     // One place in a tree of four levels, its fence stab, and a lookup a
     // window.
-    let word = 201 + 1;
+    let word = 115 + 1;
     assert_eq!(price(&panel), (Some(longest), Some(1), Some(word + longest - 1), json!([])), "the one word re-windowed at its place: {}", panel["price"]);
     let second = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
     let staged = g.addr(frames::stage(&second, None));
@@ -2416,14 +2468,14 @@ fn the_open_and_the_count_answer_a_panel_and_a_price_for_a_draft_past_the_ispan_
     let panel = opened("document, 4,097 ispans selected of 65,536", json!({"session": g.session, "draft": staged, "doc": second, "selection": selection, "readable_drafts": [staged], "published": [second, x]}));
     assert_eq!(price(&panel), (Some(budget + 1), Some(1), Some(word + budget), json!([])), "{}", panel["price"]);
     // MANY TYPED WORDS in a draft of 65,536 ispans, each a place apart from
-    // the others among the windows: priced at the places, 158 steps a word
+    // the others among the windows: priced at the places, 93 steps a word
     // in a tree of four levels and its fence stab, and a lookup a window.
-    // Three hundred are far inside the reads' budget; 4,066 are the most it
+    // Three hundred are far inside the reads' budget; 6,903 are the most it
     // holds, by the price's own arithmetic; a draft of one more is past it.
     let reads_budget = 708_608u64;
-    let words = |own: u64| 158 * own + own.div_ceil(7) + 42 + own + (longest - own);
-    assert_eq!((words(300), reads_budget - words(4_066), words(4_067) - reads_budget), (113_021, 21, 137), "the premise: the three counts against the budget");
-    for (own, over) in [(300u64, json!([])), (4_067, json!([{"term": "reads", "by": 137}]))] {
+    let words = |own: u64| 93 * own + own.div_ceil(7) + 21 + own + (longest - own);
+    assert_eq!((words(300), reads_budget - words(6_903), words(6_904) - reads_budget), (93_500, 85, 8), "the premise: the three counts against the budget");
+    for (own, over) in [(300u64, json!([])), (6_904, json!([{"term": "reads", "by": 8}]))] {
         let many = g.addr(json!({"op": "create_new_document", "account": "1.0.1"}));
         long(&many, own);
         let panel = opened("mint, typed words in 65,536 ispans", json!({"session": g.session, "draft": many, "mint": "1.0.1", "claim": true, "readable_drafts": [many], "published": [x]}));
@@ -2500,10 +2552,236 @@ fn the_open_counts_the_documents_own_links_on_re_inserted_words_past_the_ispan_b
     assert_eq!(refused["name"].as_str(), Some("malformed"), "the premise: the words' places are more spans than one frame carries: {refused}");
     let panel = g.call("publication.open", json!({"session": g.session, "draft": draft, "doc": edition, "readable_drafts": [draft], "published": [edition, x]})).unwrap_or_else(|r| panic!("{r}"));
     assert_eq!((panel["edition_links"].as_u64(), panel["p3_stands"].as_bool(), panel["price"]["units"].as_u64()), (Some(3), Some(true), Some(own)), "the member's three links on the scattered words: {}", panel["price"]);
-    // Five thousand places apart in a tree of five levels, 168 steps a
-    // word, their fence stabs and a lookup a window: past the reads' budget.
-    let reads = 168 * own + own.div_ceil(7) + 44 + own + (longest - own);
-    assert_eq!((panel["price"]["reads"].as_u64(), &panel["price"]["over"]), (Some(reads), &json!([{"term": "reads", "by": reads - 708_608}])), "and the price, past the reads' budget at the words' places: {}", panel["price"]);
+    // Five thousand places apart in a tree of five levels, 99 steps a
+    // word, their fence stabs and a lookup a window: inside the reads'
+    // budget, which holds 6,486 such words among so many windows.
+    let reads = 99 * own + own.div_ceil(7) + 22 + own + (longest - own);
+    assert_eq!((panel["price"]["reads"].as_u64(), &panel["price"]["over"]), (Some(reads), &json!([])), "and the price, inside the reads' budget at the words' places: {}", panel["price"]);
+    assert!(reads < 708_608 && 99 * 6_487 + 6_487u64.div_ceil(7) + 22 + longest > 708_608, "the premise: 5,000 words inside the budget, 6,487 past it");
+    g.shell.shutdown();
+    sd.shutdown();
+}
+
+/// Returns what a raw `publish_cost` answer prices its request at, as the
+/// price spells it: the units, the in-lock reads, the entries' reads among
+/// them and the staged bytes, and its five budgets.
+fn priced_raw(cost: &Value) -> (Value, Value) {
+    let n = |member: &str| cost[member].as_u64().unwrap_or_else(|| panic!("`{member}` of a publish_cost answer: {cost}"));
+    let entry_reads = n("homes") * n("entries");
+    (
+        json!({"units": n("units"), "reads": entry_reads + n("rewindow") + n("fence") + n("by_reference"), "entry_reads": entry_reads, "bytes": n("staged_bytes")}),
+        json!({"read_budget": n("read_budget"), "entry_budget": n("entry_budget"), "byte_budget": n("byte_budget"), "unit_budget": n("unit_budget"), "position_budget": n("position_budget")}),
+    )
+}
+
+/// Returns the figures of `priced`'s price the board answers, and its
+/// budgets, as [`priced_raw`] spells a raw answer's.
+fn priced_figures(priced: &Value) -> (Value, Value) {
+    let price = &priced["price"];
+    (
+        json!({"units": price["units"], "reads": price["reads"], "entry_reads": price["entry_reads"], "bytes": price["bytes"]}),
+        json!({"read_budget": priced["read_budget"], "entry_budget": priced["entry_budget"], "byte_budget": priced["byte_budget"], "unit_budget": priced["unit_budget"], "position_budget": priced["position_budget"]}),
+    )
+}
+
+/// THE PRICE WITH NO PANEL, against the daemon, at a thousand ispans, at
+/// 4,097 and at 65,536. For the members an open takes, `publication.price`
+/// answers the price the open's panel answers, the figures and the five
+/// budgets a `publish_cost` sent raw answers for the request the open
+/// composes — the one frame of that kind the call sends is that request's —
+/// and it stands no panel: a `count` after it finds none. It asks the board
+/// fewer frames than the open, the count and the cancel an agent priced a
+/// part by, the price asked once where they asked it twice, and it sends no
+/// write (the mutants that stand the panel, answer a figure of the shell's
+/// own, or leave a budget out answer otherwise).
+#[test]
+fn a_price_with_no_panel_is_the_boards_price_of_the_request_an_open_composes() {
+    let dir = TempDir::new().unwrap();
+    let (sd, g, relay) = relayed_ground(&dir);
+    let budget = 1u64 << 12;
+    let longest = 1u64 << 16;
+    // A thousand ispans of a new module's own words, at the mint form.
+    let module = g.addr(json!({"op": "create_new_document", "account": "1.0.1"}));
+    fragmented_own(&g, &module, 1_000);
+    // 4,097 of a draft's own, staged from an edition: the document form.
+    let edition = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
+    let staged = g.addr(frames::stage(&edition, None));
+    fragmented_own(&g, &staged, budget + 1);
+    // 65,536: a typed word among windows onto a published document's words.
+    let x = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
+    g.op(json!({"op": "insert", "doc": x, "at": {"subspace": "1", "ordinal": "1"}, "values": ["x".repeat(2 * longest as usize)], "deposit": skep_client::board::T_ENROLL, "as_of": g.position()}));
+    let long = g.addr(json!({"op": "create_new_document", "account": "1.0.1"}));
+    interleaved(&g, &x, &long, 1, longest);
+    let cases = [
+        (1_000, json!({"session": g.session, "draft": module, "mint": "1.0.1", "claim": true, "readable_drafts": [module], "published": []})),
+        (budget + 1, json!({"session": g.session, "draft": staged, "doc": edition, "readable_drafts": [staged], "published": [edition]})),
+        (longest, json!({"session": g.session, "draft": long, "mint": "1.0.1", "claim": true, "readable_drafts": [long], "published": [x]})),
+    ];
+    let writes = ["publish", "set_arrangement", "insert", "delete", "copy", "rearrange", "make_link", "create_new_document", "create_new_version"];
+    for (ispans, args) in cases {
+        // An agent's price by a panel: open, count, cancel.
+        let from = relay.ops().len();
+        let panel = g.call("publication.open", args.clone()).unwrap_or_else(|r| panic!("{ispans}: {r}"));
+        g.call("publication.count", json!({"session": g.session})).unwrap_or_else(|r| panic!("{ispans}: {r}"));
+        g.call("publication.cancel", json!({"session": g.session})).unwrap_or_else(|r| panic!("{ispans}: {r}"));
+        let by_a_panel = relay.ops().split_off(from);
+        let composed = relay.frames().split_off(from).into_iter().rfind(|frame| frame["op"] == "publish_cost").unwrap_or_else(|| panic!("{ispans}: the open's price asked: {by_a_panel:?}"));
+        assert_eq!(panel["price"]["lists"][0].as_u64(), Some(ispans), "the premise: {}", panel["price"]);
+        // The price with no panel: one call.
+        let from = relay.ops().len();
+        let priced = g.call("publication.price", args).unwrap_or_else(|r| panic!("{ispans}: {r}"));
+        let alone = relay.ops().split_off(from);
+        let asked: Vec<Value> = relay.frames().split_off(from).into_iter().filter(|frame| frame["op"] == "publish_cost").collect();
+        crate::shapes::assert_declared("PublicationPriced", &priced);
+        assert_eq!(priced["price"], panel["price"], "{ispans}: the open's price");
+        assert_eq!(asked, std::slice::from_ref(&composed), "{ispans}: one price asked of the board, of the request the open composes");
+        let raw = g.op(composed);
+        assert_eq!(priced_figures(&priced), priced_raw(&raw), "{ispans}: the board's figures and its budgets, as a raw `publish_cost` answers them: {raw}");
+        let count = |ops: &[String], kind: &str| ops.iter().filter(|op| *op == kind).count();
+        assert_eq!((count(&by_a_panel, "publish_cost"), count(&alone, "publish_cost")), (2, 1), "{ispans}: the price asked once, where the open and the count each asked it");
+        assert!(alone.len() < by_a_panel.len() && alone.iter().all(|op| !writes.contains(&op.as_str())), "{ispans}: fewer frames than the panel's three calls, and no write: {alone:?} against {by_a_panel:?}");
+        // No panel stands.
+        let none = g.call("publication.count", json!({"session": g.session})).unwrap_err();
+        assert_eq!(none.name(), "no_panel", "{ispans}: the price stood no panel: {none}");
+    }
+    g.shell.shutdown();
+    sd.shutdown();
+}
+
+/// THE PRICE WITH NO PANEL, keyed as the count keys a panel, and every panel
+/// left as it stood, against the daemon. Over a draft with a window part and
+/// a note on its words: with `switches` and `answers` the price is the one
+/// `publication.count` answers the standing panel under them, and with none
+/// the open's. The standing panel is not read and not touched: its next
+/// `count` answers as it did, a price of its own draft over another
+/// selection — which an open takes to end the panel — among the calls
+/// between; and a panel held behind another's answers its re-open as held,
+/// its answers kept (the mutant that composes through the open's own path
+/// drops the panel a differing selection names).
+#[test]
+fn a_price_with_no_panel_keys_as_the_count_does_and_leaves_every_panel_as_it_stood() {
+    let dir = TempDir::new().unwrap();
+    let sd = spawn(&dir.path().join("board"), true);
+    let g = ground(&dir, &sd);
+    let edition = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
+    let draft = g.staged(&edition, "the quick brown fox");
+    let origin = g.draft("quote");
+    let notes = g.draft("notes here");
+    let citation = "1.1.0.1.0.1.0.3.13";
+    g.op(json!({"op": "copy", "doc": draft, "at": {"subspace": "1", "ordinal": "20"}, "specs": [{"source": origin, "span": {"start": "1.1", "width": "0.5"}}], "as_of": g.position()}));
+    g.addr(json!({"op": "make_link", "home": notes, "from": [{"source": origin, "span": {"start": "1.2", "width": "0.2"}}], "to": {"addrs": []}, "ty": {"addrs": [citation]}}));
+    g.call("publication.open", json!({"session": g.session, "draft": origin, "mint": "1.0.1", "readable_drafts": [origin], "published": [edition]})).unwrap_or_else(|r| panic!("{r}"));
+    let minted = g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
+    let published = minted["edition"].as_str().unwrap_or_else(|| panic!("an edition minted: {minted}")).to_string();
+    let inputs = json!({"session": g.session, "draft": draft, "doc": edition, "notes": [notes], "readable_drafts": [draft, notes, origin], "published": [edition, published]});
+    let with = |members: Value| {
+        let mut args = inputs.clone();
+        for (member, value) in members.as_object().unwrap() {
+            args[member] = value.clone();
+        }
+        args
+    };
+    let keyed = json!({"switches": {"on": [notes]}, "answers": {"1.0": "counterpart"}});
+    let price = |args: Value| g.call("publication.price", args).unwrap_or_else(|r| panic!("{r}"));
+
+    // No panel stands: the price is composed afresh, and stands none.
+    let unkeyed = price(inputs.clone());
+    let under = price(with(keyed.clone()));
+    assert_eq!(g.call("publication.count", json!({"session": g.session})).unwrap_err().name(), "no_panel", "two prices stood no panel");
+    assert_ne!(unkeyed["price"], under["price"], "the premise: the switch and the answer move the price: {under}");
+    let refused = g.call("publication.price", with(json!({"answers": {"1.0": "keep_private"}}))).unwrap_err();
+    assert_eq!((refused.name(), refused.to_value()["what"].as_str()), ("malformed_args", Some("answers")), "an answer the part does not admit, as the count refuses it");
+
+    // The panel opened and counted: the prices are its own.
+    let panel = g.call("publication.open", inputs.clone()).unwrap_or_else(|r| panic!("{r}"));
+    assert_eq!(unkeyed["price"], panel["price"], "with no switch and no answer, the open's price");
+    let count = || {
+        let mut args = keyed.clone();
+        args["session"] = json!(g.session);
+        g.call("publication.count", args).unwrap_or_else(|r| panic!("{r}"))
+    };
+    let counted = count();
+    assert_eq!(under["price"], counted["price"], "under the switches and the answers, the count's price");
+    assert_eq!((under["price"]["lists"][2].as_u64(), counted["count"]["l"].as_u64()), (Some(1), Some(1)), "the premise: the note's link priced and counted: {counted}");
+
+    // The standing panel as it stood, whatever is priced beside it.
+    assert_eq!(price(inputs.clone())["price"], unkeyed["price"], "the price reads no panel: the standing one's switches are not its own");
+    let part = json!([{"origin": draft, "i_start": 1, "width": 3}]);
+    price(with(json!({"selection": part})));
+    price(json!({"session": g.session, "draft": notes, "mint": "1.0.1", "readable_drafts": [notes], "published": []}));
+    assert_eq!(count(), counted, "the standing panel answers its next count as before");
+
+    // Held behind another draft's panel: as it stood there too.
+    let other = g.draft("another module");
+    g.call("publication.open", json!({"session": g.session, "draft": other, "mint": "1.0.1", "readable_drafts": [other], "published": []})).unwrap_or_else(|r| panic!("{r}"));
+    let standing = g.call("publication.count", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
+    price(with(json!({"selection": part})));
+    price(with(keyed.clone()));
+    assert_eq!(g.call("publication.count", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}")), standing, "the panel standing before the held one answers as before");
+    let reopened = g.call("publication.open", inputs.clone()).unwrap_or_else(|r| panic!("{r}"));
+    assert!(reopened["hold"]["since"].is_u64(), "the held panel re-opened as held, never composed afresh: {reopened}");
+    assert!(reopened["rows"].as_array().unwrap().iter().any(|row| row["home"] == notes), "its answers kept, the counterpart still offering the note's row: {}", reopened["rows"]);
+    assert_eq!(count(), counted, "and its next count as before");
+    g.shell.shutdown();
+    sd.shutdown();
+}
+
+/// THE PRICE OF A PUBLICATION GIVEN AS ITS OWN FRAME, against the daemon. A
+/// new edition's frame — the mint form with its account, ispans of a
+/// published document's words, a link of the member's own and a set it is
+/// read with — no draft standing: `publication.price` sends the one frame,
+/// a `publish_cost` of those members, and answers the figures and the five
+/// budgets the same frame sent raw answers, the lists counted off the
+/// frame. The head is where it stood and no document was minted. A frame
+/// the board refuses is the call's refusal; one past a cap a frame must be
+/// inside to parse is priced with nothing asked, the term named and the
+/// budgets none (the mutant that mints a draft to price the frame moves the
+/// head).
+#[test]
+fn a_publication_given_as_its_own_frame_is_priced_by_one_read_and_mints_nothing() {
+    let dir = TempDir::new().unwrap();
+    let (sd, g, relay) = relayed_ground(&dir);
+    let x = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
+    g.op(json!({"op": "insert", "doc": x, "at": {"subspace": "1", "ordinal": "1"}, "values": ["words of a published document"], "deposit": skep_client::board::T_ENROLL, "as_of": g.position()}));
+    let set = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
+    let frame = json!({
+        "mint": true, "account": "1.0.1",
+        "ispans": [frames::shot_ispan(&x, &format!("{x}.0.1.1"), 5), frames::shot_ispan(&x, &format!("{x}.0.1.9"), 3)],
+        "links": [frames::link_entry("member", json!({"member": [{"ordinal": "2", "width": "3"}]}), frames::addrs_end(&[&x]), frames::addrs_end(&["1.1.0.1.0.1.0.3.13"]), None)],
+        "read_with": [set],
+    });
+    let with_session = |frame: &Value| {
+        let mut args = frame.clone();
+        args["session"] = json!(g.session);
+        args
+    };
+    let (head, listed) = (g.position(), g.call("places", json!({"session": g.session})).unwrap()["docs"].as_array().map(Vec::len));
+    let from = relay.ops().len();
+    let priced = g.call("publication.price", with_session(&frame)).unwrap_or_else(|r| panic!("{r}"));
+    assert_eq!(relay.ops().split_off(from), ["publish_cost"], "one read, and nothing else asked of the board");
+    let sent = relay.frames().pop().expect("the frame");
+    assert_eq!(sent, frames::publish_cost(frame.clone()), "the members as they were given, under the price's own op");
+    crate::shapes::assert_declared("PublicationPriced", &priced);
+    let raw = g.op(frames::publish_cost(frame.clone()));
+    assert_eq!(raw["resp"], "publish_cost", "the premise: {raw}");
+    assert_eq!(priced_figures(&priced), priced_raw(&raw), "the figures and the budgets the frame sent raw answers: {raw}");
+    assert_eq!((&priced["price"]["lists"], priced["price"]["body"].as_u64(), &priced["price"]["over"]), (&json!([2, 0, 1, 0, 1, 0]), Some(sent.to_string().len() as u64), &json!([])), "the lists and the bytes read off the frame: {priced}");
+    assert_eq!((g.position(), g.call("places", json!({"session": g.session})).unwrap()["docs"].as_array().map(Vec::len)), (head, listed), "the head unmoved, nothing minted");
+    assert_eq!(g.call("publication.count", json!({"session": g.session})).unwrap_err().name(), "no_panel", "and no panel stood");
+
+    // A frame the board refuses: a member no publication carries.
+    let mut unknown = frame.clone();
+    unknown["selection"] = json!([]);
+    let refused = g.call("publication.price", with_session(&unknown)).unwrap_err();
+    assert!(refused.name() == "malformed" && refused.to_string().contains("unknown field 'selection'"), "the board's own refusal of the frame: {refused}");
+    // A frame past the cap on what one frame places: nothing asked.
+    let mut wide = frame.clone();
+    wide["ispans"] = Value::Array((0..=1u64 << 16).map(|k| frames::shot_ispan(&x, &format!("{x}.0.1.{}", 1 + 2 * k), 1)).collect());
+    let from = relay.ops().len();
+    let over = g.call("publication.price", with_session(&wide)).unwrap_or_else(|r| panic!("{r}"));
+    crate::shapes::assert_declared("PublicationPriced", &over);
+    assert_eq!((relay.ops().len(), &over["price"]["over"], &over["read_budget"], &over["entry_budget"]), (from, &json!([{"term": "ispans", "by": 1}]), &Value::Null, &Value::Null), "priced with no read: {over}");
+    assert_eq!(g.position(), head, "the head where it stood");
     g.shell.shutdown();
     sd.shutdown();
 }

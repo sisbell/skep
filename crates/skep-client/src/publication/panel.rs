@@ -631,6 +631,8 @@ pub(crate) fn panel_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, e:
     let draft = inputs.draft.to_string();
     let trunk = inputs.doc.as_ref().map(ToString::to_string);
     let publishable = e.publishable(inputs);
+    // Prepared once, for the stored-endset test of every mark read below.
+    let publishable_image = MemberImage::of(&publishable);
 
     // The held removals: D's 3.24 records, the mark read, the retraction
     // read, and for a mark of the formatting types some composition can
@@ -651,7 +653,7 @@ pub(crate) fn panel_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, e:
         let Some(mark_value) = door.link(&mark)? else { continue };
         let spent = !door.addrs(&mark, &frames::find_links_ftt(T_RETRACTION, &mark))?.is_empty();
         let (Some(record), Some(mark_addr)) = (parse_address(&hit), parse_address(&mark)) else { continue };
-        let listable = !spent && touches(&mark_value, &publishable) && is_formatting_type(&mark_value);
+        let listable = !spent && touches(&mark_value, &publishable_image) && is_formatting_type(&mark_value);
         let original = if listable { original_of(door, p, inputs, &mark, &e.records)? } else { None };
         removals.push(Removal { record, mark: mark_addr, mark_value, on_selection: false, spent, remake: None, original });
     }
@@ -721,6 +723,8 @@ fn edition_links(door: &Door<'_>, inputs: &Inputs, e: &Enumeration) -> Result<us
     let reinserted = e.reinserted(inputs);
     let places = reinserted.iter().map(|(ispan, ordinal)| (*ordinal, ispan.width)).collect();
     let ispans: Vec<Ispan> = reinserted.into_iter().map(|(ispan, _)| ispan).collect();
+    // The re-inserted words prepared once, for the test of every hit.
+    let reinserted_image = MemberImage::of(&ispans);
     let draft = inputs.draft.to_string();
     // The words' places, merged where adjacent, read in the parts the
     // draft's image cuts them into: a region can pass a frame's spans where
@@ -730,7 +734,7 @@ fn edition_links(door: &Door<'_>, inputs: &Inputs, e: &Enumeration) -> Result<us
     let hits = door.region_addrs(&draft, &e.image, &merged(places), RegionBound::BOARD)?;
     let mut n = 0;
     for hit in hits.iter().filter(|hit| home_of_link(hit).and_then(trunk_of).as_deref() == Some(trunk.as_str())) {
-        if door.link(hit)?.is_some_and(|value| !is_record_class(&value) && touches(&value, &ispans)) {
+        if door.link(hit)?.is_some_and(|value| !is_record_class(&value) && touches(&value, &reinserted_image)) {
             n += 1;
         }
     }
@@ -797,15 +801,15 @@ fn compose(inputs: &Inputs, e: &Enumeration, reads: &PanelReads, frames: Vec<(&'
         .removals
         .iter()
         .map(|read| {
-            let on_selection = touches(&read.mark_value, &e.selection);
+            let on_selection = touches(&read.mark_value, &judged.selection);
             let listed = on_selection && !read.spent;
             let remake = listed
                 .then(|| {
                     let mark_spans: Vec<StoredIspan> = read.mark_value.from.iter().chain(&read.mark_value.to).filter_map(StoredIspan::of).collect();
-                    let mark_on = selected_ranges(&mark_spans, &e.selection);
+                    let mark_on = selected_ranges(&mark_spans, &judged.selection);
                     marks.iter().copied().find(|&i| {
                         let c = &e.candidates[i];
-                        c.value.type_address() == read.mark_value.type_address() && ranges_overlap(&selected_ranges(&walk.spans(c), &e.selection), &mark_on)
+                        c.value.type_address() == read.mark_value.type_address() && ranges_overlap(&selected_ranges(&walk.spans(c), &judged.selection), &mark_on)
                     })
                 })
                 .flatten();
@@ -934,7 +938,7 @@ fn compose(inputs: &Inputs, e: &Enumeration, reads: &PanelReads, frames: Vec<(&'
     // re-offered original — one a public successor of the person's does not
     // drop — a public row's link on words this version publishes as new, or
     // `E`'s own line holding a link.
-    let on_new_words = |c: &Candidate| selected_ranges(&walk.spans(c), e.judged(c)).iter().any(|(chain, ..)| walk.is_named_chain(chain));
+    let on_new_words = |c: &Candidate| selected_ranges(&walk.spans(c), judged.ispans(c)).iter().any(|(chain, ..)| walk.is_named_chain(chain));
     let p3_stands = rows.iter().any(|r| !matches!(r.kind, RowKind::Public { .. }) && r.fold.changed > 0)
         || !marks.is_empty()
         || removals.iter().any(Removal::listed)

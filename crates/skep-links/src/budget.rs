@@ -112,14 +112,16 @@ pub const MAX_SLOT_SPANS: usize = 4096;
 /// priced in ispan-list steps. The draft's list is held as a tree, so the
 /// check by identity descends to each kept place that stands apart from
 /// the one before it, steps along the list to one that touches it, and
-/// each fold of the one record of those places reads the list at the
-/// places' cuts alone. M5's `substitution_steps` bounds the check and the
-/// two folds together off the places as the request states them and the
+/// the fold of the one record of those places reads the list at the
+/// places' cuts alone, once, at its push: a board's world answers the
+/// transaction's seal itself and folds no record again. M5's
+/// `substitution_steps` bounds the check and that one fold together off the
+/// places as the request states them and the
 /// height of the draft's tree, which is all of the draft that enters it:
 /// with `E` the places, `P` their pieces, `A` the places that stand apart
 /// and `L` the tree's levels, the commit that lands takes at most
-/// `4 × E + 7 × P + ⌈P ÷ 7⌉ + A × (2 × L + 15)` steps and two folds' kept
-/// stretches, `2 × ((A − 1) × (4 × L + 46) + 5 × L + 63)`, and the commit
+/// `3 × E + 5 × P + ⌈P ÷ 7⌉ + A × (2 × L + 15)` steps and the fold's kept
+/// stretches, `(A − 1) × (4 × L + 46) + 5 × L + 63`, and the commit
 /// that refuses, a place having
 /// moved, `E × (2 × L + 18) + 3 × P + ⌈(P + E) ÷ 7⌉` for its check alone;
 /// the term is the greater. So the places are charged at the places, few
@@ -160,20 +162,22 @@ pub const MAX_SLOT_SPANS: usize = 4096;
 /// to a few microseconds, or looks up M4's index of stored values. What
 /// holds the lock longest is neither: the
 /// writes the commit stages — a correspondence record a minted piece, the
-/// re-insert's records, every record folded again at the seal — are priced
+/// re-insert's records, every record folded as it is pushed — are priced
 /// by no read. This budget bounds the reads; the staged bytes, held to the
 /// transaction budget by the same price (`ReadPrice::BYTE_BUDGET`), bound
 /// the writes. What it
-/// admits: the wire's 4096 entries over 173 link-holding homes, 1024 over
-/// 692, 256 over 2,768; one typed word — one placed ispan — in a draft of any
-/// length, at its place: 97 steps in a draft of one leaf, 189 in one of
-/// three levels and 201 in one of four, twelve a level of the tree — the
+/// admits, of the entries' probes, no more than their own hold inside it
+/// does ([`MAX_PUBLICATION_ENTRY_READS`]: the wire's 4096 entries over
+/// sixteen link-holding homes, where this budget alone would admit them
+/// over 173); one typed word — one placed ispan — in a draft of any
+/// length, at its place: 60 steps in a draft of one leaf, 108 in one of
+/// three levels and 115 in one of four, seven a level of the tree — the
 /// levels drafts of 4,096 and of 65,536 ispans stand at with their leaves
 /// full, where one built by edits may stand taller —
-/// and its one fence stab; 4,066 typed words, a place each, among the
-/// windows of a draft of 65,536 ispans at four levels, 158 steps a word, its
+/// and its one fence stab; 6,903 typed words, a place each, among the
+/// windows of a draft of 65,536 ispans at four levels, 93 steps a word, its
 /// fence stab and a lookup a window; a change of 1,613 pieces into a draft of
-/// 4,167 ispans, 255,127 steps and its 1,613 fence stabs; a first
+/// 4,167 ispans, 150,261 steps and its 1,613 fence stabs; a first
 /// publication placed ispan for ispan of a draft of up to 21,948 ispans at five
 /// levels, 32 2/7 an ispan with its fence stab, and of up to 23,397 at four,
 /// two steps fewer an ispan; which is inside what one
@@ -185,3 +189,32 @@ pub const MAX_SLOT_SPANS: usize = 4096;
 /// request as sent — the same board prices it the same — and the act that
 /// exists is a narrower one: fewer entries, or fewer places.
 pub const MAX_PUBLICATION_READS: usize = 173 * MAX_SLOT_SPANS;
+
+/// The most reads one publication's entries may command over the caller's
+/// homes (the link-sets design §5.7, EVERY IN-LOCK READ IS BOUNDED BY A
+/// REFUSAL AHEAD OF THE LOCK).
+///
+/// It holds the first term of the price `price_publication_reads` computes,
+/// by itself: the caller's link-holding home count × the `links`,
+/// `originals`, `read_with` and `supersede` entries together, the probes
+/// the plan makes per own home per entry — `stab_typed_in` of the supersession class twice a
+/// `links` entry and once an `originals` entry, `read_with_in`'s probe a
+/// `read_with` entry, the claim read a `supersede` entry. A publication is
+/// refused past it whatever room the reads' budget leaves
+/// ([`MAX_PUBLICATION_READS`], which the same product is a term of): the
+/// two are judged together, by one comparison.
+///
+/// `16 × MAX_SLOT_SPANS`, 65,536: the wire's 4,096 entries over sixteen
+/// link-holding homes, 1,024 over sixty-four, 16,384 — four lists at their
+/// cap — over four. It is held apart from the reads' budget because a probe
+/// and an ispan-list step are not one unit: the reads' budget is sized in
+/// the steps of a re-window, 173 × `MAX_SLOT_SPANS`, and that many probes
+/// hold the serialization lock far longer than that many steps — the wire's
+/// 4,096 `links` entries, each naming an original, over 173 homes hold it
+/// for nearly two seconds on a release build, and over sixteen for about
+/// one, most of that the records the entries stage. So the entries are
+/// held to the product they were first admitted at, sixteen homes at the
+/// wire's list cap, inside the budget the steps are held to. A refusal is
+/// permanent for the request as sent, and the act that exists is the
+/// entries sent in fewer a request.
+pub const MAX_PUBLICATION_ENTRY_READS: usize = 16 * MAX_SLOT_SPANS;

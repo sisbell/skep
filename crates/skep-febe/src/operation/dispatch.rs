@@ -13,7 +13,7 @@
 // accessor trait is imported here by name.
 use skep_address::{ordinal, shift, validate, Address, Nat};
 use skep_arrangement::{published_target, reading_surface, trunk_of, AsOf, Caller, Edited, M5Rec};
-use skep_content::{ContentStretch, ContentWrite};
+use skep_content::{ContentStore, ContentStretch, ContentWrite, Piece};
 use skep_discovery::{
     addressably_discoverable_from_on, count_ftt_on, count_v_by_home_on, count_v_on,
     delete_orphans_on, find_links_v_history_on, findlinks_ftt_on, findlinks_v_on, image_page_on,
@@ -30,8 +30,8 @@ use super::{OperationSurface, WriteCtx};
 use crate::lower::{lower_paged_read, lower_read, lower_txn};
 use crate::publication::{birth_version, covered_universal_grants, require_registered_document};
 use crate::reject::{rejection, RejectCode, Rejection};
-use crate::request::Op;
-use crate::response::{DocumentMetadata, IItem, LinkRead, Response};
+use crate::request::{AskedIspan, Op};
+use crate::response::{DocumentMetadata, IItem, IValue, LinkRead, Response};
 use crate::successor::successor_link;
 use crate::world::FebeWorld;
 
@@ -604,11 +604,11 @@ where
             // The read by identity (AUTH-6.38–6.40; M-I2 (a), (h)): every
             // span's derived document passed the consult above — its shape
             // too, so each start is an element position and each width at
-            // least one — and what remains is M4's point read per position,
+            // least one — and what remains is M4's read of each span,
             // keyed by I-address and blind to arrangement. The budget first
-            // (P29): the widths summed are the delivery's size, request
+            // (P29): the widths summed are the positions read, request
             // arithmetic, refused whole past `MAX_DELIVERY_ITEMS` before the
-            // first address is expanded, as RETRIEVEV's delivery is held to the
+            // first address is read, as RETRIEVEV's delivery is held to the
             // same number.
             Op::RetrieveI { spans } => {
                 let total = spans.iter().try_fold(0u64, |sum, span| {
@@ -617,30 +617,9 @@ where
                 if total.is_none_or(|n| n > MAX_DELIVERY_ITEMS as u64) {
                     return Err(rejection(kind, RejectCode::TooManyItems));
                 }
-                let content = world.content();
-                let one = Nat::from(1u32);
                 let mut items = Vec::new();
                 for span in &spans {
-                    let mut at = span.start.tumbler().clone();
-                    let mut left = span.width.clone();
-                    while left > Nat::from(0u32) {
-                        // The ordinal advanced keeps the address T4-valid: an
-                        // element position's last component is at least one
-                        // and only grows, and the document prefix is untouched.
-                        let addr = validate(at.clone())
-                            .expect("a shifted element ordinal stays a T4-valid address");
-                        // M4's point read lends a piece — a value, or the one
-                        // byte at a position inside a stretch — and the item
-                        // owns a `Val`: `to_val` is the one allocation a
-                        // position inside a stretch costs here, beside the
-                        // address the item carries anyway.
-                        items.push(IItem {
-                            at: addr,
-                            value: content.value_at(&at).map(|piece| piece.to_val()),
-                        });
-                        at = shift(&at, &one);
-                        left -= &one;
-                    }
+                    identity_items(world.content(), span, &mut items);
                 }
                 Ok(Response::IDelivery { items, as_of })
             }
@@ -974,4 +953,87 @@ where
 fn deposit_ack((deposited, at): (Deposited, Seq)) -> Response {
     let committed = matches!(deposited, Deposited::Fresh(_));
     Response::AckAddr { addr: deposited.into_address(), at, committed, head_moved: None }
+}
+
+/// Reads the positions of one span of a read by identity onto `items`, as
+/// M4 holds them, coalesced (AUTH-6.38–6.40).
+///
+/// The span's addresses are walked from its start by M4's range read
+/// (`ContentStore::pieces`): a run of single bytes inside a stored stretch
+/// and a one-byte value join the stretch of bytes being gathered, whichever
+/// stored entries hold them; a value of any other length ends that stretch
+/// and is an item of its own; and where the walk stops short of the span,
+/// no entry holding the next address, the positions are counted on, one
+/// point read each, to the next that holds a value or to the span's end,
+/// and are one item holding nothing. Every item's `at` is the address its
+/// first position has in the span and its `width` its positions, so the
+/// widths pushed sum to the span's. No item joins a position of another
+/// span: a stretch is gathered and pushed within the one call.
+///
+/// **Precondition.** `span`'s start is an element position and its width at
+/// least one, which the consult's shape check holds; an element position's
+/// last component only grows as the walk advances, so each address formed
+/// is T4-valid.
+fn identity_items(content: &ContentStore, span: &AskedIspan, items: &mut Vec<IItem>) {
+    let (zero, one) = (Nat::from(0u32), Nat::from(1u32));
+    // The address of the next position to read, and the positions left.
+    let mut at = span.start.tumbler().clone();
+    let mut left = span.width.clone();
+    // The stretch of single bytes being gathered, and where it began.
+    let mut bytes: Vec<u8> = Vec::new();
+    let mut began = at.clone();
+    let address = |t: &skep_address::Tumbler| validate(t.clone()).expect("a shifted element ordinal stays a T4-valid address");
+    let flush = |bytes: &mut Vec<u8>, began: &skep_address::Tumbler, items: &mut Vec<IItem>| {
+        if !bytes.is_empty() {
+            let width = Nat::from(bytes.len() as u64);
+            items.push(IItem { at: address(began), width, value: IValue::Bytes(std::mem::take(bytes)) });
+        }
+    };
+    while left > zero {
+        // The entries that hold the span from here on, piece by piece.
+        let mut reached = Nat::from(0u32);
+        for piece in content.pieces(&at, &left) {
+            let here = shift(&at, &reached);
+            match piece {
+                Piece::Bytes(run) => {
+                    if bytes.is_empty() {
+                        began = here;
+                    }
+                    bytes.extend_from_slice(run);
+                    reached += Nat::from(run.len() as u64);
+                }
+                Piece::Value(value) => {
+                    if let [byte] = value.as_bytes() {
+                        if bytes.is_empty() {
+                            began = here;
+                        }
+                        bytes.push(*byte);
+                    } else {
+                        flush(&mut bytes, &began, items);
+                        items.push(IItem { at: address(&here), width: one.clone(), value: IValue::Atom(value.clone()) });
+                    }
+                    reached += &one;
+                }
+            }
+        }
+        at = shift(&at, &reached);
+        left -= &reached;
+        if left == zero {
+            break;
+        }
+        // Nothing holds `at`, the walk having stopped there: it, and the
+        // positions on from it that hold nothing.
+        flush(&mut bytes, &began, items);
+        let (gap_at, mut gap) = (at.clone(), Nat::from(0u32));
+        loop {
+            gap += &one;
+            left -= &one;
+            at = shift(&at, &one);
+            if left == zero || content.value_at(&at).is_some() {
+                break;
+            }
+        }
+        items.push(IItem { at: address(&gap_at), width: gap, value: IValue::Absent });
+    }
+    flush(&mut bytes, &began, items);
 }

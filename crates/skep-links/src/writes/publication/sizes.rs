@@ -22,7 +22,7 @@
 //! (`1.0.1.0.65`, five components), its content elements at eight, its
 //! links at eight, its members at six — the depth `budget.rs`'s span
 //! argument prices from — the node's, the account's and the document's own
-//! number each under 128, a byte, as an edition's is that the commit mints.
+//! number each under 128, a byte.
 //! UNDER 2³² is everything beneath a document: every ordinal a figure
 //! holds — a member's, a link's, a content position's, minted by the commit
 //! or named by the request — and every count, width, extent and position
@@ -49,6 +49,21 @@
 //! addresses of 256 components and components of thousands of digits, where
 //! one placed ispan stores kilobytes: a figure held at the shallow end would
 //! price it at eighteen bytes.
+//!
+//! So is every record that carries NO ispan — THE FLAT KINDS: a copy past
+//! its spans, a claim, a retraction, a read-with, the edition's mint and
+//! claim, and a re-inserted unit. Each holds its home's address, and its
+//! ends', some number of times over, and a number has no upper bound: a
+//! document numbered 128 writes a byte more than one numbered 65 wherever a
+//! record carries its address, an account or a node numbered so a byte more
+//! again, a deeper account a component more. Each kind is priced at its
+//! constant and the bytes its own addresses write PAST the shallow end's
+//! (`past`), address by address — the home the request names or the commit
+//! mints under, each ordinal beneath a document at no fewer than five bytes
+//! (`widened`) — so a figure states its kind at the shallow end and grows
+//! with the addresses, never under what the commit stages and never under
+//! the constant. The edition a mint form mints is priced at the number the
+//! account's chain hands out next, read off M3 (`edition_of`).
 //!
 //! What a panel prices from it (M6), and what [`price_staged_bytes`]
 //! prices: a correspondence record per piece the shot mints
@@ -113,7 +128,10 @@ pub const COPY_BYTES: u64 = COPY_FIXED_BYTES + 3 * MAX_SLOT_SPANS as u64 * SHALL
 /// member of the shallow end, the member's ordinal and the link's each
 /// under 2³². A copy is this plus [`stored_span_bytes`] of every span of
 /// its three slots, so a slot is priced at the spans the request spells;
-/// [`COPY_BYTES`] is this at every slot's cap.
+/// [`COPY_BYTES`] is this at every slot's cap. A copy is priced at its
+/// home's own bytes (`copy_fixed_bytes`): the link's address three times
+/// over, in its mint, its deposit and its seat, and the home's once, as the
+/// seat's document.
 pub const COPY_FIXED_BYTES: u64 = 242;
 
 /// The bytes one `links` entry's claim stages where the entry names an
@@ -121,7 +139,8 @@ pub const COPY_FIXED_BYTES: u64 = 242;
 /// span, `to` the copy's, the supersession class — unseated, as every claim
 /// is, and homed beside the original; the claim's own ordinal, in both
 /// records, the original's, and the copy's with its member's each under
-/// 2³².
+/// 2³². A claim is priced at its own addresses' bytes (`claim_bytes`): its
+/// link's twice, in its mint and its deposit, and its two ends' unit spans.
 pub const CLAIM_BYTES: u64 = 225;
 
 /// The bytes one `retract` entry stages: the retraction tuple's mint and
@@ -129,12 +148,17 @@ pub const CLAIM_BYTES: u64 = 225;
 /// class — unseated, as `nullify` leaves it; homed in the trunk member its
 /// target lies in, the member's ordinal — in the tuple's address in both
 /// records, in the home's span and in the target's — the tuple's own, in
-/// both, and the target's each under 2³².
+/// both, and the target's each under 2³². A retraction is priced at its
+/// target's own bytes (`retraction_bytes`): the tuple's address twice, the
+/// home's unit span and the target's.
 pub const RETRACTION_BYTES: u64 = 231;
 
 /// The bytes one `read_with` entry stages: the link's mint, its deposit —
 /// `from` the edition's unit span, `to` the set's, the read-with type — and
-/// its seat in the set's link subspace, the link's ordinal under 2³².
+/// its seat in the set's link subspace, the link's ordinal under 2³². A
+/// read-with is priced at the set's and the edition's own bytes
+/// (`read_with_bytes`): the link's address three times, the set's as the
+/// seat's document, and the two unit spans.
 pub const READ_WITH_BYTES: u64 = 266;
 
 /// The bytes the re-window stages per piece at a kept place: one change of
@@ -188,7 +212,9 @@ pub const STRETCH_BYTES: u64 = 3 * WORD_BYTES;
 /// carrying a flag where a range's carries its count. So a unit holding `n`
 /// bytes is priced `this + n`: an upper bound, within a few bytes a unit,
 /// for every shot whose ordinals and counts are under 2³², and a megabyte
-/// of typed text in one ispan costs this once.
+/// of typed text in one ispan costs this once. The unit's first address, in
+/// its two records, is a content element of the document published into,
+/// and is priced at that address's own bytes (`unit_bytes`).
 pub const REINSERTED_UNIT_BYTES: u64 = 131;
 
 /// The bytes the shot stages whatever it places: the member's mint and the
@@ -211,7 +237,9 @@ pub const REINSERTED_UNIT_BYTES: u64 = 131;
 pub const SHOT_BYTES: u64 = 156;
 
 /// The bytes the mint form adds: the edition's mint under the account, the
-/// edition's number a byte, as the shallow end's document's is.
+/// edition's number a byte, as the shallow end's document's is. The mint is
+/// priced at the address the account's chain hands out next
+/// (`edition_mint_bytes`, `edition_of`), which the record holds once.
 pub const EDITION_MINT_BYTES: u64 = 55;
 
 /// The bytes the edition claim stages: its mint, its deposit — `from` the
@@ -220,7 +248,10 @@ pub const EDITION_MINT_BYTES: u64 = 55;
 /// edition the document form names lie at one depth under the account, so
 /// the claim's rows weigh the same (measured at both by
 /// `tests/it/publication.rs`); the claim is homed in the edition, its
-/// ordinal, in each of the three records, under 2³².
+/// ordinal, in each of the three records, under 2³². The claim is priced at
+/// the edition's and the draft's own bytes (`edition_claim_bytes`): its
+/// link's address three times, the edition's as the seat's document, and
+/// the two unit spans.
 pub const EDITION_CLAIM_BYTES: u64 = 266;
 
 /// The request-body cap of the frame routes, 8 MiB, as this crate states
@@ -325,6 +356,188 @@ fn piece_span_bytes(ispan: &Ispan) -> u64 {
 fn link_bytes(home: &Tumbler) -> u64 {
     let tail = [Nat::default(), link_subspace(), Nat::from(u32::MAX)];
     sequence_len(home.iter().chain(&tail))
+}
+
+/// The bytes a link's address stores homed in a trunk member of the shallow
+/// end, nine components, the member's ordinal and the link's each under
+/// 2³²: what [`COPY_FIXED_BYTES`] holds three times over and
+/// [`RETRACTION_BYTES`] twice.
+const SHALLOW_MEMBER_LINK_BYTES: u64 = 18;
+
+/// The bytes a document's unit span stores at the shallow end: its address
+/// and a width as deep. What [`READ_WITH_BYTES`] and
+/// [`EDITION_CLAIM_BYTES`] each hold twice.
+const SHALLOW_DOCUMENT_SPAN_BYTES: u64 = 12;
+
+/// The bytes a trunk member's unit span stores at the shallow end, its
+/// ordinal under 2³²: what [`RETRACTION_BYTES`] holds once, its `from`.
+const SHALLOW_MEMBER_SPAN_BYTES: u64 = 18;
+
+/// The bytes the unit span of a link homed in a document of the shallow end
+/// stores, its ordinal under 2³²: what [`CLAIM_BYTES`] holds once, the
+/// original's.
+const SHALLOW_LINK_SPAN_BYTES: u64 = 22;
+
+/// The bytes the unit span of a link homed in a trunk member of the shallow
+/// end stores, the member's ordinal and the link's each under 2³²: what
+/// [`CLAIM_BYTES`] holds once, the copy's, and [`RETRACTION_BYTES`] once,
+/// the target's.
+const SHALLOW_MEMBER_LINK_SPAN_BYTES: u64 = 28;
+
+/// Returns the bytes `real` stores past the `shallow` ones a figure of the
+/// table holds for the same address: none where it stores no more.
+///
+/// A flat kind's price is its constant and this for each address its
+/// records carry, so the figure is the constant at the shallow end, grows
+/// by exactly what a longer address writes, and is never under the
+/// constant.
+fn past(real: u64, shallow: u64) -> u64 {
+    real.saturating_sub(shallow)
+}
+
+/// Returns `address` with each ordinal it holds beneath its document — a
+/// version member's and a daughter's past the trunk, and an element's own —
+/// no smaller than the widest natural under 2³², as the table prices every
+/// such ordinal: the address a flat kind's figure is priced at for a home
+/// or an end the request names.
+///
+/// A component above the document — the node's, the account's, the
+/// document's own — stands as it is, at the bytes it writes; so do an
+/// element's separator and its subspace, and an address of no document.
+fn widened(address: &Address) -> Tumbler {
+    let tumbler = address.tumbler();
+    let Some(version) = document_of(address) else { return tumbler.clone() };
+    let (trunk, version) = (trunk_of(&version).tumbler().len(), version.tumbler().len());
+    let last = tumbler.len() - 1;
+    let widest = Nat::from(u32::MAX);
+    Tumbler::new(tumbler.iter().enumerate().map(|(at, component)| {
+        let ordinal = (trunk..version).contains(&at) || (last >= version && at == last);
+        if ordinal && *component < widest { widest.clone() } else { component.clone() }
+    }))
+    .expect("an address is nonempty")
+}
+
+/// Returns the bytes the unit span of `address` stores: the address and a
+/// width as deep ([`stored_span_bytes`] of [`subtree_of`]).
+fn unit_span_bytes(address: &Tumbler) -> u64 {
+    stored_span_bytes(&subtree_of(address))
+}
+
+/// Returns the bytes a copy homed in `home` stages past its spans:
+/// [`COPY_FIXED_BYTES`] at the home's own bytes.
+///
+/// The link's address stands in its mint, its deposit and its seat, and the
+/// home's once, as the seat's document. `home` is the address the copy is
+/// seated under as the commit writes it: the member's as minted, the
+/// edition's, or a document's the request names.
+fn copy_fixed_bytes(home: &Tumbler) -> u64 {
+    COPY_FIXED_BYTES
+        .saturating_add(past(link_bytes(home), SHALLOW_MEMBER_LINK_BYTES).saturating_mul(3))
+        .saturating_add(past(stored_tumbler_bytes(home), SHALLOW_MEMBER_BYTES))
+}
+
+/// Returns the bytes a claim homed in `home` stages, `from` and `to` the
+/// addresses its two ends name: [`CLAIM_BYTES`] at their own bytes.
+///
+/// The claim's link stands in its mint and its deposit, unseated, and each
+/// end is a unit span. The constant's ends are two links' — an original
+/// homed in a document and its copy homed in a member — so a claim between
+/// two version members, a supersession's, spells shorter spans and is
+/// priced at the constant until its members' addresses pass those.
+fn claim_bytes(home: &Tumbler, from: &Tumbler, to: &Tumbler) -> u64 {
+    CLAIM_BYTES
+        .saturating_add(past(link_bytes(home), SHALLOW_LINK_BYTES).saturating_mul(2))
+        .saturating_add(past(unit_span_bytes(from), SHALLOW_LINK_SPAN_BYTES))
+        .saturating_add(past(unit_span_bytes(to), SHALLOW_MEMBER_LINK_SPAN_BYTES))
+}
+
+/// Returns the bytes the retraction of the link at `target` stages:
+/// [`RETRACTION_BYTES`] at the target's own bytes.
+///
+/// The tuple is homed where its target is — the target's document, read off
+/// the address — its address standing in its mint and its deposit, its
+/// `from` the home's unit span and its `to` the target's. A target that
+/// derives no document, which the plan refuses, is priced at the constant.
+fn retraction_bytes(target: &Address) -> u64 {
+    let Some(home) = document_of(target).map(|home| widened(&home)) else { return RETRACTION_BYTES };
+    RETRACTION_BYTES
+        .saturating_add(past(link_bytes(&home), SHALLOW_MEMBER_LINK_BYTES).saturating_mul(2))
+        .saturating_add(past(unit_span_bytes(&home), SHALLOW_MEMBER_SPAN_BYTES))
+        .saturating_add(past(unit_span_bytes(&widened(target)), SHALLOW_MEMBER_LINK_SPAN_BYTES))
+}
+
+/// Returns the bytes a read-with of `edition` with `set` stages:
+/// [`READ_WITH_BYTES`] at the two documents' own bytes.
+///
+/// The link is homed in the set, its address in its mint, its deposit and
+/// its seat and the set's as the seat's document; its `from` is the
+/// edition's unit span and its `to` the set's.
+fn read_with_bytes(set: &Address, edition: &Tumbler) -> u64 {
+    let set = widened(set);
+    READ_WITH_BYTES
+        .saturating_add(past(link_bytes(&set), SHALLOW_LINK_BYTES).saturating_mul(3))
+        .saturating_add(past(stored_tumbler_bytes(&set), SHALLOW_DOCUMENT_BYTES))
+        .saturating_add(past(unit_span_bytes(edition), SHALLOW_DOCUMENT_SPAN_BYTES))
+        .saturating_add(past(unit_span_bytes(&set), SHALLOW_DOCUMENT_SPAN_BYTES))
+}
+
+/// Returns the bytes the mint of `edition` stages: [`EDITION_MINT_BYTES`]
+/// at the edition's own bytes, which the record holds once.
+fn edition_mint_bytes(edition: &Tumbler) -> u64 {
+    EDITION_MINT_BYTES.saturating_add(past(stored_tumbler_bytes(edition), SHALLOW_DOCUMENT_BYTES))
+}
+
+/// Returns the bytes the edition claim of `edition` over `draft` stages:
+/// [`EDITION_CLAIM_BYTES`] at the two documents' own bytes.
+///
+/// The claim is homed in the edition, its link's address in its mint, its
+/// deposit and its seat and the edition's as the seat's document; its
+/// `from` is the edition's unit span and its `to` the draft's. Where the
+/// shot names no draft, which the parse refuses beside a claim, the draft's
+/// span is the constant's.
+fn edition_claim_bytes(edition: &Tumbler, draft: Option<&Address>) -> u64 {
+    EDITION_CLAIM_BYTES
+        .saturating_add(past(link_bytes(edition), SHALLOW_LINK_BYTES).saturating_mul(3))
+        .saturating_add(past(stored_tumbler_bytes(edition), SHALLOW_DOCUMENT_BYTES))
+        .saturating_add(past(unit_span_bytes(edition), SHALLOW_DOCUMENT_SPAN_BYTES))
+        .saturating_add(draft.map_or(0, |draft| past(unit_span_bytes(draft.tumbler()), SHALLOW_DOCUMENT_SPAN_BYTES)))
+}
+
+/// Returns the bytes one unit of the re-insert stages past its own bytes:
+/// [`REINSERTED_UNIT_BYTES`] at the bytes of `first`, the content element
+/// the unit's first value is minted at, which its range mint and its
+/// stretch each hold — an element of the document published into, its
+/// ordinal priced under 2³².
+fn unit_bytes(first: &Tumbler) -> u64 {
+    REINSERTED_UNIT_BYTES.saturating_add(past(stored_tumbler_bytes(first), SHALLOW_LINK_BYTES).saturating_mul(2))
+}
+
+/// Returns the address of the edition the publication writes under: the
+/// trunk of the document it names, or, at the mint form, the document the
+/// account's chain hands out next.
+///
+/// THE ONE READ. The mint form's edition is minted by the commit, and its
+/// number is whatever the account's count has reached: no figure can hold
+/// it at a byte. It is peeked off M3 as the mint itself computes it
+/// (`M3State::mint_document`, which stages nothing), so every address the
+/// commit writes under the edition — the member's, each fresh word's, each
+/// record's — is priced at that number's own bytes. The peek tells a caller
+/// nothing a probe does not: that a document stands at an address is
+/// visible to every caller (PUB-1.14), and so is the next number of a
+/// chain. Where the account is none — a mint the commit refuses — the
+/// edition is priced as an account's first document. Read ahead of the
+/// lock, as every figure of a price is: a mint landing between the read
+/// and the commit moves the number on, and at the turn of a byte the
+/// commit writes one more than priced wherever the edition's address
+/// stands.
+fn edition_of<W: LinkWorld>(world: &W, target: &PublishTarget) -> Tumbler {
+    match target {
+        PublishTarget::Document(_) => target.term().tumbler().clone(),
+        PublishTarget::Mint { account } => match world.m3().mint_document(account, true) {
+            Ok((edition, _)) => edition.tumbler().clone(),
+            Err(_) => Tumbler::new(account.tumbler().iter().cloned().chain([Nat::from(0u32), Nat::from(1u32)])).expect("an account is nonempty"),
+        },
+    }
 }
 
 /// Returns the bytes one correspondence record of a piece of `ispan`, a
@@ -508,8 +721,10 @@ pub(super) fn reinsert_tally<W: ReinsertWorld>(
 /// re-insert reads (M5's count of its units), made only where that class
 /// admits every draft the shot names, one read of the stored type of
 /// each original a rest is named of, made only where that class admits the
-/// original's home, and one read of the head of the chain published into,
-/// made only where that class admits the document.
+/// original's home, one read of the head of the chain published into,
+/// made only where that class admits the document, and, at the mint form,
+/// one peek of the number the account's chain hands out next
+/// (`edition_of`).
 ///
 /// The terms, each at the table's figure, and those that carry an ispan of
 /// the request or the member's address at the bytes of that ispan or address:
@@ -526,8 +741,10 @@ pub(super) fn reinsert_tally<W: ReinsertWorld>(
 ///   ispan of it), the address of the draft whose base the shot
 ///   moves where it moves one ([`stored_tumbler_bytes`] of
 ///   [`Shot::moves_base_of`], in the placing record's own slot), the
-///   edition's mint at the mint form,
-///   and the edition claim where the deposits claim, at either form;
+///   edition's mint at the mint form (`edition_mint_bytes`, at the address
+///   the account's chain hands out next, `edition_of`),
+///   and the edition claim where the deposits claim, at either form
+///   (`edition_claim_bytes`, at the edition's and the draft's addresses);
 /// * per draft the commit re-windows — the rendering draft where `places`
 ///   carries a place, each `also` draft where its `also_places` entry does
 ///   — [`REWINDOWED_DRAFT_BYTES`] and [`stored_tumbler_bytes`] of the
@@ -549,7 +766,8 @@ pub(super) fn reinsert_tally<W: ReinsertWorld>(
 /// * the re-insert, per UNIT the commit would stage
 ///   ([`Shot::reinserted_units`], M5's one count of them over this world's
 ///   stored content — an atom, or a maximal run of single-byte values of an
-///   unminted portion) [`REINSERTED_UNIT_BYTES`] and the unit's own bytes: a
+///   unminted portion) [`REINSERTED_UNIT_BYTES`], at the bytes of the fresh
+///   address it is minted at (`unit_bytes`), and the unit's own bytes: a
 ///   byte-run's its width, an atom's its length. A megabyte of typed text
 ///   in one run is one unit and its bytes; an atom of any length is priced
 ///   at its own. Where the store would refuse the re-insert the term prices
@@ -569,18 +787,24 @@ pub(super) fn reinsert_tally<W: ReinsertWorld>(
 ///   overlapping it that the caller may read (`IspanPieces::Stray`, one
 ///   stab), × a kept place putting in a piece of that ispan
 ///   ([`KEPT_PLACE_BYTES`] at the same eight components);
-/// * per `links` entry [`COPY_FIXED_BYTES`] + [`stored_span_bytes`] of
+/// * per `links` entry [`COPY_FIXED_BYTES`] at its home's own bytes
+///   (`copy_fixed_bytes`: the member as minted, the edition, or the
+///   document the entry names) + [`stored_span_bytes`] of
 ///   every span its three slots spell — an `addrs` element as its unit
-///   span, a tag as a unit span at the member's depth, a `spans` element as
-///   itself, and a member-position span as the fewer of its width, the
-///   request's ispans and `MAX_SLOT_SPANS` content spans of the edition's
-///   chain — and [`CLAIM_BYTES`] where it names an original;
-/// * per `retract` entry [`RETRACTION_BYTES`], per `read_with` entry
-///   [`READ_WITH_BYTES`], per `supersede` entry [`CLAIM_BYTES`] — the
-///   daughter's claim, its two member-ended spans shorter than the
-///   link-ended figure's;
-/// * per `originals` entry [`RETRACTION_BYTES`] and, where it names a rest,
-///   the fresh mark: [`COPY_FIXED_BYTES`] + [`stored_span_bytes`] of every
+///   span, a tag as the unit span of the member as minted, a `spans`
+///   element as itself, and a member-position span as the fewer of its
+///   width, the request's ispans and `MAX_SLOT_SPANS` content spans of the
+///   edition's chain — and [`CLAIM_BYTES`] where it names an original, at
+///   the original's address and the copy's (`claim_bytes`);
+/// * per `retract` entry [`RETRACTION_BYTES`] at its target's address
+///   (`retraction_bytes`), per `read_with` entry [`READ_WITH_BYTES`] at the
+///   set's and the edition's (`read_with_bytes`), per `supersede` entry
+///   [`CLAIM_BYTES`] — the daughter's claim, its two member-ended spans
+///   shorter than the link-ended figure's until the members' own addresses
+///   pass them;
+/// * per `originals` entry [`RETRACTION_BYTES`], at the original's address,
+///   and, where it names a rest, the fresh mark: [`COPY_FIXED_BYTES`], at
+///   the original's home, + [`stored_span_bytes`] of every
 ///   rest span the request spells + [`stored_span_bytes`] of every span of
 ///   the original's type slot as stored, read by one `readlink` where
 ///   `readable` admits the original's home (`original_type_bytes`) — and
@@ -597,20 +821,21 @@ pub(super) fn reinsert_tally<W: ReinsertWorld>(
 /// an atom, stages a few bytes under the unit's figure. A bound for every
 /// address of the request's ispans, of its named drafts and of its base,
 /// whatever their depth, with each ordinal the commit mints priced under
-/// 2³². The figures that carry no ispan of the request stay at the depth
-/// and the magnitudes they were measured at, each ordinal the commit mints
-/// under 2³² and every other component a byte: a unit's two records and the
-/// edition's mint and claim under a document of five components, a copy
-/// homed in a trunk member of six, a claim, a retraction and a read-with
-/// between links and documents of the shallow end — so a member minted as a
-/// daughter stages an ordinal's bytes more than priced for each place a
-/// copy homed in it, or a tag naming it, carries its address, a document
-/// published into under a deeper account more for each fresh address, and
-/// a document or an account numbered 128 or more a byte more for each place
-/// such a figure carries its number. Request arithmetic — `ispan_pieces`'s,
+/// 2³². The figures that carry no ispan of the request are priced at the
+/// addresses their records carry too, each at the bytes it writes past the
+/// shallow end's (`past`): a unit's two records and the edition's mint and
+/// claim under the document published into, a copy in the home it is
+/// seated under — a member minted as a daughter among them, an ordinal
+/// longer in each place the copy or a tag carries its address — a claim, a
+/// retraction and a read-with between the links and the documents they
+/// name; so a document, an account or a node numbered 128 or more, and an
+/// account of any depth, is priced the byte or the component it adds
+/// wherever a record carries it, each ordinal the request names beneath a
+/// document at no fewer than five bytes. Request arithmetic — `ispan_pieces`'s,
 /// and linear in the lists — plus the stray stabs, one `readlink` per rest
 /// whose original's home the class admits, the head of the chain published
-/// into where the class admits it, and the count's walk of the
+/// into where the class admits it, the next number of the account's chain
+/// at the mint form (`edition_of`), and the count's walk of the
 /// draft-native ispans' stored pieces, at most
 /// M5's `MAX_REINSERTED_VALUES` of them and none past that budget;
 /// saturating, so an absurd request prices at `u64::MAX`.
@@ -690,7 +915,8 @@ pub(super) fn staged_bytes<W: LinkWorld>(
 ) -> u64 {
     // The shot's two fixed records, the member's address in each at the
     // bytes of the address it is minted at.
-    let member = member_address(world, readable, target, shot);
+    let edition = edition_of(world, target);
+    let member = member_address(world, readable, target, &edition, shot);
     let mut bytes = (SHOT_BYTES - 2 * SHALLOW_MEMBER_BYTES).saturating_add(stored_tumbler_bytes(&member).saturating_mul(2));
     if let Some(base) = &shot.base {
         bytes = bytes.saturating_add(stored_tumbler_bytes(base.member.tumbler()));
@@ -701,10 +927,10 @@ pub(super) fn staged_bytes<W: LinkWorld>(
     // The partition a shot that names its change journals beside its ispans.
     bytes = bytes.saturating_add((shot.stretches.len() as u64).saturating_mul(STRETCH_BYTES));
     if target.mints() {
-        bytes += EDITION_MINT_BYTES;
+        bytes = bytes.saturating_add(edition_mint_bytes(&edition));
     }
     if deposits.claim {
-        bytes += EDITION_CLAIM_BYTES;
+        bytes = bytes.saturating_add(edition_claim_bytes(&edition, shot.draft.as_ref()));
     }
     // Per re-windowed draft its one record, past its places.
     for (draft, _) in rewindows {
@@ -716,7 +942,7 @@ pub(super) fn staged_bytes<W: LinkWorld>(
     // draft's words are placed, recorded and re-windowed as the fresh
     // identity they become, under the document published into; an ispan
     // placed by reference as the request spells it.
-    let fresh = content_span_of(target);
+    let fresh = content_span_of(&edition);
     let content_span = stored_span_bytes(&fresh);
     let fresh_ispan = stored_tumbler_bytes(fresh.start()).saturating_add(WORD_BYTES);
     let change = KEPT_PLACE_BYTES - PLACED_ISPAN_BYTES;
@@ -734,10 +960,18 @@ pub(super) fn staged_bytes<W: LinkWorld>(
             IspanPieces::Unplaced => bytes = bytes.saturating_add(stored_ispan_bytes(ispan)),
         }
     }
-    // The re-insert: each unit's two records, and its own bytes.
-    bytes = bytes.saturating_add(units.units.saturating_mul(REINSERTED_UNIT_BYTES)).saturating_add(units.bytes);
-    // The copies: their spans at the depth the request spells them at.
-    let tag_span = stored_span_bytes(&subtree_of(&tag_depth_of(target)));
+    // The re-insert: each unit's two records, at the bytes of the fresh
+    // address it is minted at, and its own bytes.
+    bytes = bytes.saturating_add(units.units.saturating_mul(unit_bytes(fresh.start()))).saturating_add(units.bytes);
+    // The copies: their spans at the depth the request spells them at, a
+    // tag's at the member's as the commit mints it.
+    let tag_span = unit_span_bytes(&member);
+    // The home a copy is seated under, as the commit writes it.
+    let home_of = |named: &NamedAddress| match named {
+        NamedAddress::Member => member.clone(),
+        NamedAddress::Edition => edition.clone(),
+        NamedAddress::Address(home) => widened(home),
+    };
     let ispans = shot.ispans.len() as u64;
     let end_bytes = |end: &EndArg| -> u64 {
         match end {
@@ -756,70 +990,61 @@ pub(super) fn staged_bytes<W: LinkWorld>(
         }
     };
     for entry in &deposits.links {
+        let home = home_of(&entry.home);
         bytes = bytes
-            .saturating_add(COPY_FIXED_BYTES)
+            .saturating_add(copy_fixed_bytes(&home))
             .saturating_add(end_bytes(&entry.from))
             .saturating_add(end_bytes(&entry.to))
             .saturating_add(end_bytes(&entry.ty));
-        if entry.old.is_some() {
-            bytes = bytes.saturating_add(CLAIM_BYTES);
+        if let Some(old) = &entry.old {
+            // The claim, homed beside the original: the original's unit
+            // span, and the copy's, a link of the copy's home.
+            let beside = document_of(old).map_or_else(|| old.tumbler().clone(), |home| widened(&home));
+            let copy = Tumbler::new(home.iter().cloned().chain([Nat::default(), link_subspace(), Nat::from(u32::MAX)])).expect("a home is nonempty");
+            bytes = bytes.saturating_add(claim_bytes(&beside, &widened(old), &copy));
         }
     }
-    bytes = bytes.saturating_add((deposits.retract.len() as u64).saturating_mul(RETRACTION_BYTES));
-    bytes = bytes.saturating_add((deposits.read_with.len() as u64).saturating_mul(READ_WITH_BYTES));
-    bytes = bytes.saturating_add((deposits.supersede.len() as u64).saturating_mul(CLAIM_BYTES));
+    for target in &deposits.retract {
+        bytes = bytes.saturating_add(retraction_bytes(target));
+    }
+    for set in &deposits.read_with {
+        bytes = bytes.saturating_add(read_with_bytes(set, &edition));
+    }
+    // A daughter's claim: homed in the document, from the daughter to the
+    // member the commit mints.
+    for daughter in &deposits.supersede {
+        bytes = bytes.saturating_add(claim_bytes(&edition, &widened(daughter), &member));
+    }
     // The rider: a retraction per original and, over a rest, the fresh mark
     // — the rest's spans as spelled and the original's type as stored, read
     // at the caller's class and priced as an absent link's where that class
     // does not admit the original's home.
     for entry in &deposits.originals {
-        bytes = bytes.saturating_add(RETRACTION_BYTES);
+        bytes = bytes.saturating_add(retraction_bytes(&entry.old));
         if entry.rest.is_empty() {
             continue;
         }
+        // The fresh mark stands where the original does.
+        let beside = document_of(&entry.old).map_or_else(|| entry.old.tumbler().clone(), |home| widened(&home));
         bytes = bytes
-            .saturating_add(COPY_FIXED_BYTES)
+            .saturating_add(copy_fixed_bytes(&beside))
             .saturating_add(entry.rest.iter().map(stored_span_bytes).fold(0u64, u64::saturating_add))
             .saturating_add(original_type_bytes(world, readable, &entry.old));
     }
     bytes
 }
 
-/// Returns a content I-span of the edition's chain, as the member-position
-/// form resolves to and as a draft's words are minted: the trunk's
-/// components then `0 · 1 · k` at the document form, the account's then
-/// `0 · d · 0 · 1 · k` at the mint form — the depth the span's bytes turn
-/// on — the ordinal `k` and the span's width the widest under 2³², and the
-/// number `d` of the edition the commit mints a byte, as the shallow end's
-/// document's is.
-fn content_span_of(target: &PublishTarget) -> Span {
+/// Returns a content I-span of the chain of `edition`, as the
+/// member-position form resolves to and as a draft's words are minted: the
+/// edition's components then `0 · 1 · k` — the trunk's at the document
+/// form, the minted edition's at the mint form ([`edition_of`]) — the depth
+/// and the numbers the span's bytes turn on, the ordinal `k` and the span's
+/// width the widest under 2³².
+fn content_span_of(edition: &Tumbler) -> Span {
     const WIDEST: u32 = u32::MAX;
-    let tail: &[u32] = match target {
-        PublishTarget::Document(_) => &[0, 1, WIDEST],
-        PublishTarget::Mint { .. } => &[0, MINTED_EDITION, 0, 1, WIDEST],
-    };
-    let start = Tumbler::new(target.term().tumbler().iter().cloned().chain(tail.iter().map(|&c| Nat::from(c))))
-        .expect("a term is nonempty");
+    let start = Tumbler::new(edition.iter().cloned().chain([0, 1, WIDEST].map(Nat::from))).expect("an edition's address is nonempty");
     let width = Tumbler::new(std::iter::repeat_n(Nat::from(0u32), start.len() - 1).chain([Nat::from(WIDEST)])).expect("nonempty");
     Span::new(start, width).expect("a displacement at the start's last component is T12-valid")
-}
-
-/// The number an edition the commit mints is priced at, in each address
-/// built here that it stands in: one of a byte, as the shallow end's
-/// document's own number is.
-const MINTED_EDITION: u32 = 1;
-
-/// Returns a tumbler at the depth a tag resolves to: the member's address,
-/// the trunk's components and one ordinal at the document form, the
-/// account's and `0 · d · k` at the mint form — the edition's own address,
-/// one shorter, priced at the member's — the member's ordinal `k` the
-/// widest under 2³² and the minted edition's `d` a byte.
-fn tag_depth_of(target: &PublishTarget) -> Tumbler {
-    let tail: &[u32] = match target {
-        PublishTarget::Document(_) => &[u32::MAX],
-        PublishTarget::Mint { .. } => &[0, MINTED_EDITION, u32::MAX],
-    };
-    Tumbler::new(target.term().tumbler().iter().cloned().chain(tail.iter().map(|&c| Nat::from(c)))).expect("a term is nonempty")
 }
 
 /// Returns a tumbler as long as the address the commit mints the member
@@ -834,7 +1059,8 @@ fn tag_depth_of(target: &PublishTarget) -> Tumbler {
 /// for the bare document once a member stands; and THE BASE's OWN DAUGHTER,
 /// the base's components and one ordinal, for a base the head has moved
 /// past. At the mint form it is the first member of the edition the commit
-/// mints, three components past the account.
+/// mints, one ordinal past the edition's own address (`edition`,
+/// [`edition_of`]).
 ///
 /// THE CLASS, for the one read. Whether a member stands, and which is the
 /// head, are read off M3 (`trunk_head`) only where `readable` admits the
@@ -845,11 +1071,11 @@ fn tag_depth_of(target: &PublishTarget) -> Tumbler {
 /// Where the head moves between this read and the commit the member may be
 /// minted a component deeper than priced, an ordinal's bytes in each of its
 /// two records, as every figure read ahead of the lock may move.
-fn member_address<W: LinkWorld>(world: &W, readable: &Visibility<'_, W>, target: &PublishTarget, shot: &Shot) -> Tumbler {
+fn member_address<W: LinkWorld>(world: &W, readable: &Visibility<'_, W>, target: &PublishTarget, edition: &Tumbler, shot: &Shot) -> Tumbler {
     let under = |anchor: &Tumbler, ordinals: usize| {
         Tumbler::new(anchor.iter().cloned().chain(std::iter::repeat_n(Nat::from(u32::MAX), ordinals))).expect("an anchor is nonempty")
     };
-    let PublishTarget::Document(doc) = target else { return tag_depth_of(target) };
+    let PublishTarget::Document(doc) = target else { return under(edition, 1) };
     let trunk = trunk_of(doc);
     let Some(base) = &shot.base else { return under(trunk.tumbler(), 1) };
     // `Some(head)` where the chain may be read: the head, or none standing.
@@ -910,6 +1136,61 @@ mod tests {
         assert_eq!(stored_tumbler_bytes(shallow.start()) + WORD_BYTES, PLACED_ISPAN_BYTES, "an ispan of the shallow end");
         assert_eq!(stored_span_bytes(&subtree_of(&t(&[1, 1, 0, 1, 0, 1, 0, 3, 23, 1]))), SHALLOW_TYPE_SPAN_BYTES);
         assert_eq!(STRETCH_BYTES, 15);
+        // The flat kinds' shallow addresses: a link of a trunk member, and
+        // the unit spans of a document, a member and a link of each.
+        let (document, member) = (t(&[1, 0, 1, 0, 65]), t(&[1, 0, 1, 0, 65, WIDEST]));
+        assert_eq!(link_bytes(&member), SHALLOW_MEMBER_LINK_BYTES);
+        assert_eq!(unit_span_bytes(&document), SHALLOW_DOCUMENT_SPAN_BYTES);
+        assert_eq!(unit_span_bytes(&member), SHALLOW_MEMBER_SPAN_BYTES);
+        assert_eq!(unit_span_bytes(&t(&[1, 0, 1, 0, 65, 0, 2, WIDEST])), SHALLOW_LINK_SPAN_BYTES);
+        assert_eq!(unit_span_bytes(&t(&[1, 0, 1, 0, 65, WIDEST, 0, 2, WIDEST])), SHALLOW_MEMBER_LINK_SPAN_BYTES);
+    }
+
+    /// A FLAT KIND IS ITS CONSTANT AT THE SHALLOW END, AND GROWS WITH ITS
+    /// ADDRESSES ALONE. Each kind priced at the shallow end's addresses —
+    /// a document numbered under 128 beneath a node and an account
+    /// numbered so, its ordinals whatever they are — is its constant; a
+    /// document numbered 128, an account numbered so and a deeper account
+    /// each add what the address writes, once for each place the kind's
+    /// records carry it; and an address shorter than the constant's — a
+    /// copy homed in a document where the figure's is a member — is priced
+    /// at the constant, never under it. An ordinal the request names
+    /// beneath a document is priced at five bytes, and at its own past
+    /// 2³².
+    #[test]
+    fn a_flat_kind_is_its_constant_at_the_shallow_end_and_grows_with_its_addresses() {
+        let at = |comps: &[u32]| skep_address::validate(Tumbler::new(comps.iter().map(|&c| Nat::from(c))).expect("nonempty")).expect("an address");
+        const WIDEST: u32 = u32::MAX;
+        // The numbers of a home — its node's, its account's and its
+        // document's — and the bytes its address writes past the shallow
+        // end's: one for a number of two bytes, and a sub-node numbered so
+        // its component and two.
+        let homes: [(&[u32], u32, u64); 6] = [(&[1, 0, 1], 65, 0), (&[1, 0, 1], 127, 0), (&[1, 0, 1], 128, 1), (&[1, 0, 1], 16_384, 2), (&[1, 0, 300], 65, 1), (&[1, 200, 0, 300], 65, 3)];
+        for (account, number, grown) in homes {
+            let under = |tail: &[u32]| at(&[account, &[0, number], tail].concat());
+            let (document, member, link, member_link) = (under(&[]), under(&[3]), under(&[0, 2, 7]), under(&[3, 0, 2, 7]));
+            let wide_member = widened(&member);
+            // A unit span's width is as deep as its start: a component of
+            // the node's adds a byte to it too.
+            let deeper = (account.len() - 3) as u64;
+            assert_eq!(copy_fixed_bytes(&wide_member), COPY_FIXED_BYTES + 4 * grown, "{account:?}, document {number}: a copy");
+            assert_eq!(copy_fixed_bytes(document.tumbler()), COPY_FIXED_BYTES + (4 * grown).saturating_sub(4 * WORD_BYTES), "{account:?}, document {number}: a copy homed in a document is never under the constant");
+            assert_eq!(claim_bytes(document.tumbler(), &widened(&link), &widened(&member_link)), CLAIM_BYTES + 4 * grown + 2 * deeper, "{account:?}, document {number}: a claim");
+            assert_eq!(retraction_bytes(&member_link), RETRACTION_BYTES + 4 * grown + 2 * deeper, "{account:?}, document {number}: a retraction");
+            assert_eq!(read_with_bytes(&document, document.tumbler()), READ_WITH_BYTES + 6 * grown + 2 * deeper, "{account:?}, document {number}: a read-with");
+            assert_eq!(edition_mint_bytes(document.tumbler()), EDITION_MINT_BYTES + grown, "{account:?}, document {number}: the edition's mint");
+            assert_eq!(edition_claim_bytes(document.tumbler(), Some(&document)), EDITION_CLAIM_BYTES + 6 * grown + 2 * deeper, "{account:?}, document {number}: the edition's claim");
+            assert_eq!(unit_bytes(content_span_of(document.tumbler()).start()), REINSERTED_UNIT_BYTES + 2 * grown, "{account:?}, document {number}: a unit");
+        }
+        // An ordinal beneath a document: five bytes for any under 2³², its
+        // own past that; the numbers above the document as they are.
+        let member = at(&[1, 0, 1, 0, 128, 3]);
+        assert_eq!(widened(&member), Tumbler::new([1, 0, 1, 0, 128, WIDEST].map(Nat::from)).expect("nonempty"));
+        assert_eq!(widened(&at(&[1, 0, 1, 0, 128, 3, 9, 0, 2, 7])), Tumbler::new([1, 0, 1, 0, 128, WIDEST, WIDEST, 0, 2, WIDEST].map(Nat::from)).expect("nonempty"), "a daughter's link: both version ordinals and the link's");
+        let huge: Nat = Nat::from(1u32) << 40u32;
+        let far = skep_address::validate(Tumbler::new([1u32, 0, 1, 0, 65, 0, 2].map(Nat::from).into_iter().chain([huge.clone()])).expect("nonempty")).expect("an address");
+        assert_eq!(widened(&far).iter().next_back(), Some(&huge), "an ordinal past 2³² at its own bytes");
+        assert_eq!(widened(&at(&[1, 0, 300])), at(&[1, 0, 300]).tumbler().clone(), "an address of no document as it is");
     }
 
     /// What the codec writes for a value, in bytes.

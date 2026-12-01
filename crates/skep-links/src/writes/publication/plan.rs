@@ -579,7 +579,12 @@ impl DepositPlan {
 ///    the tag `member` or a published trunk document; the slot forms — the
 ///    I-span form's content clause by slot, the budget, an empty type —
 ///    and the class fences on `ty`; a type naming the read-with refused;
-///    then `old` where present — resident, private, active and owned;
+///    then `old` where present — resident, owned, private and active,
+///    judged before any span of the entry is resolved; then a
+///    member-position end that resolves to more published spans than a
+///    slot holds, refused `SlotTooLarge` here as the commit's own
+///    resolution would refuse it, each end resolved once and no further
+///    than a slot's budget and one (`published_words`); then `old`
 ///    standing on the words the shot publishes through a content span (an
 ///    original reaching them through a whole-work end alone — a unit span
 ///    at a document's address or an ancestor's — is the corner's link, no
@@ -684,6 +689,9 @@ pub fn plan_deposits<W: LinkWorld + HasM5>(
     let image = PositionImage::of(request_image(shot));
     let base_words = BaseWords::of(&deposits.base_ispans);
     let mut originals: BTreeSet<&Address> = BTreeSet::new();
+    // Which of the image's chains are a named draft's, read at the first
+    // entry that names an original beside a member-position end.
+    let mut native_chains: Option<Vec<bool>> = None;
     // (3) each link.
     for (index, entry) in deposits.links.iter().enumerate() {
         match &entry.home {
@@ -713,9 +721,19 @@ pub fn plan_deposits<W: LinkWorld + HasM5>(
                 if !originals.insert(old) {
                     return Err(PlanFault::DuplicateOriginal { index });
                 }
-                let spans = published_spans(&from, &to, &image, shot);
-                let new_words = holds_new_words(&from, &to, &image, shot);
-                let home = check_old(world, caller, old, image.ispans(), &spans, new_words, &base_words)
+                // The original's own standing first, which reads no span of
+                // the entry: an entry naming no link, another's, a public
+                // or a retracted one resolves nothing of its ends.
+                let (link, home) = standing_old(world, caller, old).map_err(|cause| PlanFault::Old { index, cause })?;
+                // Then the words the entry publishes, each end resolved
+                // once and no further than a slot's budget and one: an end
+                // of more published spans than a slot holds is refused here
+                // as the commit would refuse it.
+                let native = native_chains.get_or_insert_with(|| image.chains_where(|start| starts_on_named_draft(start, shot)));
+                let Some(words) = published_words(&from, &to, &image, native, shot) else {
+                    return Err(PlanFault::SlotTooLarge { index });
+                };
+                check_old(world, caller, old, link, image.ispans(), &words.spans, words.new_words, &base_words)
                     .map_err(|cause| PlanFault::Old { index, cause })?;
                 Some(PlannedClaim { old: old.clone(), home })
             }
@@ -1070,61 +1088,90 @@ fn planned_end(end: &EndArg, image: &PositionImage, index: usize, slot: usize) -
     })
 }
 
-/// Returns the content spans of an entry's two ends that lie on published
-/// identity — the spans a standing successor could cover.
+/// The words an entry's two ends publish, as (3) reads them against an
+/// original: its published content spans, and whether an end lies on the
+/// shot's own new words.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct PublishedWords {
+    /// The content spans of the two ends that lie on published identity —
+    /// the spans a standing successor could cover — `from`'s then `to`'s,
+    /// each end's in its own order.
+    spans: Vec<Span>,
+    /// Whether a member-position end lies on the shot's own new words:
+    /// some piece it resolves to through the request's image lies on a
+    /// named draft.
+    new_words: bool,
+}
+
+/// Returns the words an entry's two ends publish, or `None` where a
+/// member-position end resolves to more published spans than a slot holds.
 ///
-/// An I-span end's spans as given, any named draft's own left out
-/// ([`on_named_draft`]), the shot re-minting every one of them, its
-/// member-position form the entry's spelling; a member-position end's spans
-/// at positions the shot places by reference, resolved through the request's
-/// image, where a span at a draft-native position — the shot's own new
-/// words, fresh at the commit — is left out, nothing standing before the
+/// THE SPANS. An I-span end's spans as given, any named draft's own left
+/// out ([`starts_on_named_draft`]), the shot re-minting every one of them,
+/// its member-position form the entry's spelling; a member-position end's
+/// spans at positions the shot places by reference, resolved through the
+/// request's image, where a span at a draft-native position — the shot's own
+/// new words, fresh at the commit — is left out, nothing standing before the
 /// commit could cover it (the request's image maps such a position to the
 /// draft's own address, which names a named draft). An address-form end
-/// names no content span. Whether an end lies on new words at all is
-/// [`holds_new_words`]'s answer, which (3) reads beside these spans.
-fn published_spans(from: &PlannedEnd, to: &PlannedEnd, image: &PositionImage, shot: &Shot) -> Vec<Span> {
-    let mut out = Vec::new();
+/// names no content span.
+///
+/// THE NEW WORDS. Some piece a member-position end resolves to lies on a
+/// named draft: a draft-native position, which the commit mints fresh and
+/// no successor standing before it covers (§5.1's key (iii)). The
+/// member-position form alone, the form an end on the shot's new words
+/// takes (§5.7): an I-span end on a named draft's words is stored as the
+/// draft's own identity, the far end of an original on words the shot
+/// leaves out.
+///
+/// **A member-position end is resolved once, and no further than its
+/// refusal needs.** One walk of the rows under the end's spans answers
+/// both: it builds the pieces on published identity alone, and stops at the
+/// one that would be a slot's budget and one
+/// (`PositionImage::published_up_to` of [`MAX_SLOT_SPANS`]). Such an end
+/// is refused: the member the commit mints holds every by-reference
+/// position at the address the request names, and no two of the end's
+/// published pieces can join there — a piece is joined to the one before it
+/// only where their addresses run on, which the request's image has joined
+/// already, and no fresh word's address runs on into words that stood
+/// before the commit — so the commit would resolve the end to more spans
+/// than a slot holds and refuse it too ([`resolve_end`]). The pieces on a
+/// named draft are counted toward no budget here and built by no one: the
+/// commit mints them as one run of fresh addresses or as many, which only
+/// the commit's own resolution can tell.
+///
+/// `native` answers, by chain of the image, whether the chain is a named
+/// draft's ([`PositionImage::chains_where`] of [`starts_on_named_draft`]).
+fn published_words(from: &PlannedEnd, to: &PlannedEnd, image: &PositionImage, native: &[bool], shot: &Shot) -> Option<PublishedWords> {
+    let mut words = PublishedWords::default();
     for end in [from, to] {
         match end {
             PlannedEnd::Stored(endset) => {
-                out.extend(endset.spans().filter(|s| !is_unit_depth(s) && !on_named_draft(s, shot)).cloned());
+                words.spans.extend(endset.spans().filter(|s| !is_unit_depth(s) && !starts_on_named_draft(s.start(), shot)).cloned());
             }
             PlannedEnd::Named(_) => {}
             PlannedEnd::Member(spans) => {
-                if let Some(stored) = image.stored(spans) {
-                    out.extend(stored.spans().filter(|s| !on_named_draft(s, shot)).cloned());
+                // An end the plan holds resolves: its canonical spelling was
+                // checked over this image. One that does not publishes
+                // nothing here, as the whole resolution answered none.
+                let Some(published) = image.published_up_to(spans, MAX_SLOT_SPANS, native) else { continue };
+                if published.more {
+                    return None;
                 }
+                words.new_words |= published.new_words;
+                words.spans.extend(published.spans);
             }
         }
     }
-    out
+    Some(words)
 }
 
-/// Returns whether a member-position end lies on the shot's own new words.
-///
-/// Some piece the end resolves to through the request's image lies on a
-/// named draft ([`on_named_draft`]): a draft-native position, which the
-/// commit mints fresh and no successor standing before it covers (§5.1's key
-/// (iii)). The member-position form alone, the form an end on the shot's new
-/// words takes (§5.7): an I-span end on a named draft's words is stored as
-/// the draft's own identity, the far end of an original on words the shot
-/// leaves out.
-fn holds_new_words(from: &PlannedEnd, to: &PlannedEnd, image: &PositionImage, shot: &Shot) -> bool {
-    [from, to].into_iter().any(|end| match end {
-        PlannedEnd::Member(spans) => {
-            image.stored(spans).is_some_and(|stored| stored.spans().any(|s| on_named_draft(s, shot)))
-        }
-        PlannedEnd::Stored(_) | PlannedEnd::Named(_) => false,
-    })
-}
-
-/// Returns whether `s` starts on a named draft's own words.
+/// Returns whether the address `start` lies on a named draft's own words.
 ///
 /// The rendering draft's or an `also` draft's alike (`Shot::is_draft_native`):
 /// the words the shot re-mints wherever it places them.
-fn on_named_draft(s: &Span, shot: &Shot) -> bool {
-    validate(s.start().clone())
+fn starts_on_named_draft(start: &Tumbler, shot: &Shot) -> bool {
+    validate(start.clone())
         .ok()
         .and_then(|a| document_of(&a))
         .map(|d| trunk_of(&d))
@@ -1136,30 +1183,18 @@ fn is_unit_depth(s: &Span) -> bool {
     *s == subtree_of(s.start())
 }
 
-/// Checks a `links` entry's `old` by the panel filter's rule (PUB-3.9).
+/// Checks that a `links` entry's `old` stands as an original of the
+/// caller's: THE VALIDATION's (3), the part that reads the original alone
+/// and no span of the entry.
 ///
-/// THE VALIDATION's (3), read at the commit's position. Answers `old`'s
-/// home, the claim's. `image` is the shot's ispans as the request states them
-/// ([`request_image`]), the words the publication publishes; `spans` are
-/// the entry's published content spans ([`published_spans`]); `new_words`
-/// is whether a member-position end lies on the shot's own new words
-/// ([`holds_new_words`]); `base` the words version ⟨k⟩ holds
-/// ([`PublishDeposits::base_ispans`]). A claim naming `old` supersedes it
-/// only where `new_words` is false, no successor covering fresh words, and
-/// then by covering every span of `spans` the base does not hold (§5.1's
-/// key (iii), the panel filter's rule as E4 2.1 re-says it); where `old` is
-/// a revision, a claim naming its original supersedes it over `spans`
-/// whole, whatever new words the entry holds — the panel offers no revision
-/// of a published original at all (W17).
-fn check_old<W: LinkWorld + HasM5>(
-    world: &W,
-    caller: Caller,
-    old: &Address,
-    image: &[Ispan],
-    spans: &[Span],
-    new_words: bool,
-    base: &BaseWords,
-) -> Result<Address, OldCause> {
+/// Answers the stored link and its home, the claim's.
+///
+/// # Errors
+///
+/// In order: `Absent` where no link stands at `old`, or it derives no
+/// home; `NotOwner` where the caller does not own it; `Public` where its
+/// home is published; `Retracted` where it is off the active view.
+fn standing_old<'w, W: LinkWorld>(world: &'w W, caller: Caller, old: &Address) -> Result<(LinkView<'w>, Address), OldCause> {
     let (m3, links) = (world.m3(), world.links());
     let Some(link) = links.readlink(old) else {
         return Err(OldCause::Absent);
@@ -1174,6 +1209,42 @@ fn check_old<W: LinkWorld + HasM5>(
     if !links.is_active(old) {
         return Err(OldCause::Retracted);
     }
+    Ok((link, home))
+}
+
+/// Checks a `links` entry's `old` against the words the entry publishes, by
+/// the panel filter's rule (PUB-3.9).
+///
+/// THE VALIDATION's (3), read at the commit's position, past the original's
+/// own standing ([`standing_old`], which answered `link`). `image` is the
+/// shot's ispans as the request states them ([`request_image`]), the words
+/// the publication publishes; `spans` are the entry's published content
+/// spans and `new_words` whether a member-position end lies on the shot's
+/// own new words (`published_words`); `base` the words version ⟨k⟩ holds
+/// ([`PublishDeposits::base_ispans`]). A claim naming `old` supersedes it
+/// only where `new_words` is false, no successor covering fresh words, and
+/// then by covering every span of `spans` the base does not hold (§5.1's
+/// key (iii), the panel filter's rule as E4 2.1 re-says it); where `old` is
+/// a revision, a claim naming its original supersedes it over `spans`
+/// whole, whatever new words the entry holds — the panel offers no revision
+/// of a published original at all (W17).
+///
+/// # Errors
+///
+/// In order: `WholeWork` where the original reaches the published words
+/// through a whole-work end alone; `Superseded` by the rule above.
+#[allow(clippy::too_many_arguments)]
+fn check_old<W: LinkWorld + HasM5>(
+    world: &W,
+    caller: Caller,
+    old: &Address,
+    link: LinkView<'_>,
+    image: &[Ispan],
+    spans: &[Span],
+    new_words: bool,
+    base: &BaseWords,
+) -> Result<(), OldCause> {
+    let (m3, links) = (world.m3(), world.links());
     if reaches_by_whole_work_end_alone(link, image) {
         return Err(OldCause::WholeWork);
     }
@@ -1189,7 +1260,7 @@ fn check_old<W: LinkWorld + HasM5>(
             return Err(OldCause::Superseded);
         }
     }
-    Ok(home)
+    Ok(())
 }
 
 /// Returns whether `link`'s stored endset reaches the published words
@@ -1612,9 +1683,11 @@ pub fn canonical_member_spans(image: &[Ispan], stored: &Endset) -> Option<Vec<Me
 /// far as it must read to refuse an end too large for a slot: an end the
 /// price charged at one slot's spans costs it no more than that to build,
 /// though a span can resolve to as many pieces as the image has ispans. The
-/// plan asks [`PositionImage::stored`] whole, of the two ends of a `links`
-/// entry that names an original: it judges the original by every span the
-/// entry publishes, so it pays those pieces, twice an end.
+/// plan asks `PositionImage::published_up_to` of the two ends of a `links`
+/// entry that names an original, once an end and only once the original
+/// stands: it judges the original by the spans the entry publishes, which
+/// are a slot's budget at the most — an end of more is refused as the
+/// commit would refuse it — so it builds that many spans and no more.
 /// The check's first spelling
 /// looked at every row for each span, at every row again for each piece,
 /// and at every row holding a piece for each cut of it — a step a row
@@ -1627,6 +1700,20 @@ pub struct PositionImage {
     /// The image prepared, at the first end that asks: `None` where it
     /// holds no member-position end at all.
     rows: OnceLock<Option<Rows>>,
+}
+
+/// What `PositionImage::published_up_to` answers of a member-position
+/// end: its spans on chains its caller did not mark, as far as it was
+/// asked, and what the walk saw beside them.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct PublishedPieces {
+    /// The spans on unmarked chains, in the end's order, up to the count
+    /// asked.
+    pub(super) spans: Vec<Span>,
+    /// Whether some piece of the end lies on a marked chain.
+    pub(super) new_words: bool,
+    /// Whether the unmarked spans run on past the count asked.
+    pub(super) more: bool,
 }
 
 impl PositionImage {
@@ -1669,6 +1756,51 @@ impl PositionImage {
     /// budget is past it, whatever the end would have come to.
     pub fn stored_up_to(&self, spans: &[MemberSpan], most: usize) -> Option<(Endset, bool)> {
         self.stored_up_to_counted(spans, most, &mut |_| {})
+    }
+
+    /// Returns, for each content chain the image's ispans lie on, whether
+    /// `test` answers for the chain's first address: the chains in the
+    /// order `PositionImage::published_up_to` reads them by. Empty for an
+    /// image no member-position end is read over.
+    ///
+    /// A chain is one document's content addresses, so what `test` answers
+    /// of one of them it answers of all: a caller that sorts an end's
+    /// pieces by the document they lie in asks it once a chain, and never
+    /// once a piece.
+    pub(super) fn chains_where(&self, test: impl Fn(&Tumbler) -> bool) -> Vec<bool> {
+        let Some(rows) = self.rows(&mut |_| {}) else { return Vec::new() };
+        rows.chains
+            .iter()
+            .map(|chain| Tumbler::new(chain.iter().cloned().chain([Nat::from(1u32)])).is_ok_and(|first| test(&first)))
+            .collect()
+    }
+
+    /// Returns the spans [`stored`](PositionImage::stored) answers that lie
+    /// on no chain `native` marks, in their order, up to the first `most`
+    /// of them — with whether they run on past those, and whether some
+    /// piece of the end lies on a chain `native` marks. `None` where
+    /// [`member_end`] answers `None`.
+    ///
+    /// One walk of the rows under `spans` answers the three. A piece on a
+    /// marked chain is noted and built by no one; a piece on any other is
+    /// one span of the answer, joined to the one before it exactly where
+    /// the whole resolution joins the two — the piece before it in the
+    /// end's order running on into it — so the spans are the whole
+    /// answer's, the marked chains' left out. The walk stops at the piece
+    /// that would be span `most + 1`: what a caller holding the end's
+    /// unmarked spans to a budget asks, with the budget.
+    ///
+    /// **Cost**: a search a span and two steps a row under it, as
+    /// [`stored`](PositionImage::stored) costs, and no more than `most`
+    /// spans built whatever the end resolves to.
+    pub(super) fn published_up_to(&self, spans: &[MemberSpan], most: usize, native: &[bool]) -> Option<PublishedPieces> {
+        let steps = &mut |_: u64| {};
+        let rows = self.rows(steps)?;
+        if !rows.holds(spans, steps) {
+            return None;
+        }
+        let (pieces, new_words, more) = rows.unmarked(spans, most, native, steps);
+        Some(PublishedPieces { spans: pieces.iter().map(|piece| piece.span(&rows.chains)).collect(), new_words, more })
     }
 
     /// Returns whether `spans` is its own canonical spelling — whether
@@ -2149,6 +2281,50 @@ impl Rows {
         }
         built(pieces.len());
         (pieces, false)
+    }
+
+    /// Returns the pieces `spans` resolve to on chains `native` does not
+    /// mark, up to the first `most` of them; whether some piece lies on a
+    /// chain it marks; and whether the unmarked pieces run on past `most`.
+    /// `spans` are spans of the positions ([`Rows::holds`]).
+    ///
+    /// [`Rows::pieces`]' walk, with a piece on a marked chain noted and not
+    /// kept. A piece is folded into the kept piece before it only where
+    /// that piece is the one before it in the end's order — a marked piece
+    /// between two unmarked ones keeps them two, as the whole resolution
+    /// does — so the kept pieces are the whole answer's unmarked ones. The
+    /// walk stops at the row that would cut kept piece `most + 1`.
+    fn unmarked(&self, spans: &[MemberSpan], most: usize, native: &[bool], steps: &mut impl FnMut(u64)) -> (Vec<Piece>, bool, bool) {
+        let mut kept: Vec<Piece> = Vec::new();
+        let (mut new_words, mut before_was_kept) = (false, false);
+        for span in spans {
+            let reach = span.ordinal + span.width;
+            let from = self.rows.partition_point(|row| {
+                steps(1);
+                row.end() <= span.ordinal
+            });
+            for row in self.rows[from..].iter().take_while(|row| row.position < reach) {
+                steps(2);
+                if native.get(row.chain).copied().unwrap_or(false) {
+                    (new_words, before_was_kept) = (true, false);
+                    continue;
+                }
+                let (lo, hi) = (span.ordinal.max(row.position), reach.min(row.end()));
+                let first = u128::from(row.first) + u128::from(lo - row.position);
+                let piece = Piece { chain: row.chain, first, width: hi - lo };
+                if let Some(last) = kept.last_mut().filter(|last| before_was_kept && last.chain == piece.chain && last.reach() == piece.first) {
+                    last.width += piece.width;
+                } else if kept.len() == most {
+                    built(kept.len());
+                    return (kept, new_words, true);
+                } else {
+                    kept.push(piece);
+                }
+                before_was_kept = true;
+            }
+        }
+        built(kept.len());
+        (kept, new_words, false)
     }
 
     /// Returns whether `spans` is its own canonical row

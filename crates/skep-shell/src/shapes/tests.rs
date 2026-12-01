@@ -119,7 +119,7 @@ fn samples() -> Vec<(&'static str, Value)> {
         ("PublicationStanding", json!({"base": "1.0.1.0.64.1", "standing": "behind", "head": "1.0.1.0.64.3", "left_behind": ["1.0.1.0.71"]})),
         (
             "PublicationPanel",
-            json!({"rows": [], "formatting": {"marks": [], "cut": 0, "removals": []}, "read_with": {"1.0.1.0.65": true}, "count": {"l": 0, "n": 0, "r": 0, "e": 0, "claim": false, "read_with": []}, "price": {"lists": [0, 0, 0, 0, 0, 0], "body": 0, "values": 0, "units": 0, "reads": 0, "bytes": 0, "over": []}, "windows": [], "parts": [], "inherited": [{"draft": "1.0.1.0.71", "passages": 2}], "merge_records": [{"draft": "1.0.1.0.73", "n": 2}], "edition_links": 1, "p3_stands": true, "standing": "behind", "head": "1.0.1.0.64.3", "left_behind": ["1.0.1.0.71"], "hold": {"since": 1}}),
+            json!({"rows": [], "formatting": {"marks": [], "cut": 0, "removals": []}, "read_with": {"1.0.1.0.65": true}, "count": {"l": 0, "n": 0, "r": 0, "e": 0, "claim": false, "read_with": []}, "price": {"lists": [0, 0, 0, 0, 0, 0], "body": 0, "values": 0, "units": 0, "reads": 0, "entry_reads": 0, "bytes": 0, "over": []}, "windows": [], "parts": [], "inherited": [{"draft": "1.0.1.0.71", "passages": 2}], "merge_records": [{"draft": "1.0.1.0.73", "n": 2}], "edition_links": 1, "p3_stands": true, "standing": "behind", "head": "1.0.1.0.64.3", "left_behind": ["1.0.1.0.71"], "hold": {"since": 1}}),
         ),
         ("PublicationRow", json!({"home": "1.0.1.0.67", "kind": {"public": {"read_with": false}}, "label": "notes here", "links": ["1.0.1.0.67.0.2.1"], "types": [], "line": {"p": 0, "d": 0, "c": 0, "t": 0, "u": 0}, "read_through": 0, "unchanged": ["1.0.1.0.67.0.2.1"], "fold": {"unchanged": 1, "changed": 0}, "changed_types": [], "unchanged_types": []})),
         ("TypeFold", json!({"ty": "1.1.0.1.0.1.0.3.13", "n": 1, "far": ["1.0.1.0.70"]})),
@@ -130,8 +130,15 @@ fn samples() -> Vec<(&'static str, Value)> {
         ("LinkValue", json!({"from": [{"start": "1.0.1.0.64.0.1.5", "width": "0.0.0.0.0.0.0.5"}], "to": [], "ty": [{"start": "1.1.0.1.0.1.0.3.13", "width": "0.0.0.0.0.0.0.0.1"}], "at": 7})),
         ("LinkSpan", json!({"start": "1.0.1.0.64.0.1.5", "width": "0.0.0.0.0.0.0.5"})),
         ("Count", json!({"l": 3, "n": 2, "r": 1, "e": 0, "claim": false, "read_with": ["1.0.1.0.66"], "supersede": ["1.0.1.0.64.1.1"]})),
-        ("Price", json!({"lists": [3, 1, 4, 1, 1, 0], "body": 120, "values": 10, "units": 2, "reads": 20, "bytes": 5000, "over": [{"term": "lists", "by": 1}]})),
+        ("Price", json!({"lists": [3, 1, 4, 1, 1, 0], "body": 120, "values": 10, "units": 2, "reads": 20, "entry_reads": 12, "bytes": 5000, "over": [{"term": "lists", "by": 1}]})),
         ("PriceOver", json!({"term": "links", "by": 4})),
+        (
+            "PublicationPriced",
+            json!({
+                "price": {"lists": [3, 1, 4, 1, 1, 0], "body": 120, "values": 10, "units": 2, "reads": 20, "entry_reads": 12, "bytes": 5000, "over": []},
+                "read_budget": 708608, "entry_budget": 65536, "byte_budget": 67108864, "unit_budget": 131072, "position_budget": null
+            }),
+        ),
         ("Window", json!({"ispan": 2, "origin": "1.0.1.0.69", "owner": "1.0.1", "i_start": 1, "width": 5, "parts": [{"part": 0, "from": {"chain": "1.0.1.0.69.0.1", "first": 1, "width": 4}, "ordinal": 30, "admits": ["counterpart", "drop"], "record": "1.0.1.0.69.0.2.1", "to": {"chain": "1.0.1.0.64.0.1", "first": 16, "width": 4}}]})),
         ("PartCounts", json!({"ispan": 2, "part": 0, "marks": 1, "links": 1, "kept_marks": 0})),
         ("Part", json!({"part": 1, "from": {"chain": "1.0.1.0.69.0.1", "first": 5, "width": 1}, "ordinal": 34, "admits": ["publish_first", "drop", "keep_private"]})),
@@ -207,6 +214,7 @@ fn samples() -> Vec<(&'static str, Value)> {
             "TextMarkPartial",
             json!({"outcome": "partial", "doc": "1.0.1.0.64", "mark": "1.0.1.0.65", "at": 44, "cause": "slot_too_large", "refusal": {"kind": "refused", "name": "slot_too_large"}, "op": "make_link", "error": true}),
         ),
+        ("ImageIspan", json!({"i_start": "1.0.1.0.64.0.1.7", "width": "3"})),
         (
             "TextDiffed",
             json!({
@@ -267,8 +275,8 @@ fn the_file_names_every_shape_call_and_event() {
     }
     assert_eq!(
         CALL_ROWS.len(),
-        44,
-        "the forty-four calls: §4b.1's with the publication family's four, the merge family's four, `history.restore` and `held.show`, the notebook's three acts, the read of a draft's standing, the read of a draft's past state, the document index's listing, the text family's five and the change feed's page"
+        45,
+        "the forty-five calls: §4b.1's with the publication family's four, the merge family's four, `history.restore` and `held.show`, the notebook's three acts, the read of a draft's standing, the price of a publication with no panel stood, the read of a draft's past state, the document index's listing, the text family's five and the change feed's page"
     );
     assert_eq!(CALL_ROWS.iter().map(|row| row.name).collect::<Vec<_>>(), crate::CALLS, "the declared rows are the dispatch's calls, in its order");
     for line in [
@@ -285,6 +293,8 @@ fn the_file_names_every_shape_call_and_event() {
         "  'publication.cancel'(args: { session: string }): Promise<Outcome<Empty>>;\n",
         "  'publication.standing'(args: { session: string; draft: string; doc: string; also?: string[] }): Promise<Outcome<PublicationStanding>>;\n",
         "export interface PublicationStanding {\n  base: string;\n  standing: BaseStanding;\n  head?: string;\n  left_behind: string[];\n}\n",
+        "  'publication.price'(args: { session: string; draft: string; also?: string[]; doc?: string; mint?: string; claim?: boolean; selection?: Ispan[]; notes?: string[]; readable_drafts?: string[]; published?: string[]; switches?: Switches; answers?: Record<string, OriginAnswer> } | { session: string; ispans: unknown[]; doc?: string; mint?: true; account?: string; claim?: boolean; base?: string; base_extent?: string; draft?: string; also?: string[]; keep_base?: boolean; stretches?: unknown[]; places?: unknown[]; also_places?: unknown[]; links?: unknown[]; retract?: string[]; originals?: unknown[]; read_with?: string[]; supersede?: string[] }): Promise<Outcome<PublicationPriced>>;\n",
+        "export interface PublicationPriced {\n  price: Price;\n  read_budget: number | null;\n  entry_budget: number | null;\n  byte_budget: number | null;\n  unit_budget: number | null;\n  position_budget: number | null;\n}\n",
         "  'merge.compose'(args: { session: string; doc: string; alternative?: string; draft?: string; fork?: string; into?: string }): Promise<Outcome<MergeReport>>;\n",
         "  'merge.land'(args: { session: string; resolutions?: Record<string, MergeChoice>; answers?: Record<string, OriginAnswer> }): Promise<Outcome<MergeLanded | Restated | PublicationRefused>>;\n",
         "  'merge.undo'(args: { session: string } | { session: string; draft: string; withdrawal: number }): Promise<Outcome<Undone>>;\n",
@@ -310,7 +320,8 @@ fn the_file_names_every_shape_call_and_event() {
         "export interface TextMarked {\n  outcome: 'marked';\n  doc: string;\n  mark: string;\n  link: string;\n  at: number;\n}\n",
         "export interface TextMarkHeld {\n  outcome: 'held';\n  doc: string;\n  mark: string;\n  held: number;\n  cause: string;\n  write: 'copy';\n  error: true;\n}\n",
         "export interface TextMarkPartial {\n  outcome: 'partial';\n  doc: string;\n  mark: string;\n  at?: number;\n  cause: string;\n  refusal?: unknown;\n  op?: string;\n  error: true;\n}\n",
-        "  'text.diff'(args: { session: string; doc: string; since: string; stat?: boolean; hunk?: number }): Promise<Outcome<TextDiffed | TextDiffUnchanged | TextRefused>>;\n",
+        "  'text.diff'(args: { session: string; doc: string; since: string; stat?: boolean; hunk?: number } | { session: string; ispans: ImageIspan[]; since: string; stat?: boolean; hunk?: number }): Promise<Outcome<TextDiffed | TextDiffUnchanged | TextRefused>>;\n",
+        "export interface ImageIspan {\n  i_start: string;\n  width: string;\n}\n",
         "export interface TextDiffed {\n  outcome: 'diffed';\n  doc: string;\n  since: string;\n  as_of: number;\n  shared: string;\n  bytes: { new: string; gone: string; moved: string };\n  lines?: { added: string; removed: string; moved: string };\n  rows?: string[];\n  notes?: TextDiffNote[];\n  masked?: true;\n  next_hunk?: number;\n}\n",
         "export interface TextDiffNote {\n  kind: 'moved' | 'placed_twice' | 'retyped' | 'moved_within_lines';\n  before?: [number, number];\n  now?: [number, number];\n  bytes?: string;\n}\n",
         "export interface TextDiffUnchanged {\n  outcome: 'unchanged';\n  doc: string;\n  since: string;\n  as_of: number;\n}\n",
@@ -503,4 +514,74 @@ fn the_boards_site_crosses_with_every_member_the_wire_names() {
     }
     let mistyped = Refusal::Board(Refused { status: 200, code: "x".into(), detail: None, op: None, body: json!({"site": {"addr": 7, "index": "2", "as_of": "7"}}) }).to_value();
     assert_eq!(mistyped["site"], json!({}), "a member of another type crosses not at all: {mistyped}");
+}
+
+/// Returns `n` as a card writes a figure: its digits grouped in threes.
+fn grouped(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (k, digit) in digits.chars().enumerate() {
+        if k > 0 && (digits.len() - k).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
+/// THE PRICE's CARD STATES THE BOARD's NUMBERS. Every figure the `Price`
+/// shape's card states is the constant the board, or the client's shape
+/// check, holds the term to, read back here: the two list caps, the body's
+/// cap, and the five budgets a `publish_cost` answers — the positions', the
+/// units', the reads', the entries' reads' and the bytes' — so a budget
+/// that moves moves its card, and the card tells no caller a number the
+/// board no longer holds (the mutant that leaves one figure stale names a
+/// budget the board has left).
+#[test]
+fn the_prices_card_states_each_figure_as_its_constant_holds_it() {
+    use skep_client::publication::{MAX_WIRE_ISPANS, MAX_WIRE_LIST};
+    use skep_links::REQUEST_BODY_BYTES;
+    const MIB: u64 = 1024 * 1024;
+    let card = shape("Price").expect("the Price shape").doc;
+    assert_eq!(MAX_WIRE_ISPANS, skep_arrangement::MAX_PLACED_ISPANS, "the premise: the client's cap on what one frame places is the board's");
+    let stated = [
+        format!("`ispans` and the `places` beside them, {} each, the board's number for what one frame places", grouped(MAX_WIRE_ISPANS as u64)),
+        format!("`links`, `retract`, `read_with`, `originals`, {} each", grouped(MAX_WIRE_LIST as u64)),
+        format!("`body` the signed body ({} MiB)", REQUEST_BODY_BYTES / MIB),
+        format!("held to the positions budget the board answers ({})", grouped(skep_arrangement::MAX_REINSERTED_VALUES as u64)),
+        format!("held to the units budget it answers ({})", grouped(skep_arrangement::MAX_REINSERTED_UNITS as u64)),
+        format!("each held to the budget the board answers beside it ({} reads, {} MiB)", grouped(skep_links::MAX_PUBLICATION_READS as u64), skep_links::ReadPrice::BYTE_BUDGET / MIB),
+        format!("which the board holds by itself to the entries' budget it answers ({} entry reads)", grouped(skep_links::MAX_PUBLICATION_ENTRY_READS as u64)),
+    ];
+    for figure in &stated {
+        assert!(card.contains(figure.as_str()), "the Price card states `{figure}`: {card}");
+    }
+    assert_eq!(REQUEST_BODY_BYTES % MIB, 0, "the premise: the body's cap is whole mebibytes");
+    assert_eq!(skep_links::ReadPrice::BYTE_BUDGET % MIB, 0, "the premise: the bytes' budget is whole mebibytes");
+    // And no figure stands in the card but those: every count it writes —
+    // a number grouped in threes, or one of mebibytes — is one of the seven
+    // read back above.
+    let read_back: BTreeSet<String> = stated.iter().flat_map(|figure| figures_of(figure)).collect();
+    let written: BTreeSet<String> = figures_of(card).into_iter().collect();
+    assert_eq!(written, read_back, "every figure of the card is read back from its constant");
+    assert_eq!(read_back.len(), 7, "the premise: seven figures, no two alike but the two caps of 65,536, and the mebibytes: {read_back:?}");
+}
+
+/// Returns the figures `text` states: each number it writes grouped in
+/// threes, and each it writes of mebibytes, with its unit.
+fn figures_of(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(start) = rest.find(|c: char| c.is_ascii_digit()) {
+        let run = &rest[start..];
+        let end = run.find(|c: char| !(c.is_ascii_digit() || c == ',')).unwrap_or(run.len());
+        let number = run[..end].trim_end_matches(',');
+        if number.contains(',') {
+            out.push(number.to_string());
+        } else if run[number.len()..].starts_with(" MiB") {
+            out.push(format!("{number} MiB"));
+        }
+        rest = &run[end.max(1)..];
+    }
+    out
 }

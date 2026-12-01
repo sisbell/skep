@@ -2,9 +2,10 @@
 //! sets are built and walked here: the v1 slot list a per-slot read is exact
 //! over, the lift of arrangement ispans to the query endset M7's homes-first
 //! reads take, one candidate home's probes at every v1 slot and the
-//! disjunction over slots that is ASN-0127's `findlinks`, and the two
+//! disjunction over slots that is ASN-0127's `findlinks`, and the
 //! windowing combinators — the window over homes that pages a family's
 //! candidate homes in address order, paying for `n` and the homes it passes,
+//! each home asked its page or its whole share,
 //! and the key-cut within one home's share. All pure over borrowed state;
 //! nothing here snapshots (callers thread ONE snapshot per operation).
 //!
@@ -141,20 +142,26 @@ impl Share for Vec<Address> {
 ///
 /// `homes` yields the candidate homes in address order — a `Touch`, or a
 /// home the home slot or the store names — `home` reads the address off one
-/// and `links` reads a home's own answer, in address order, which the walk
-/// asks of the homes it admits alone and no further than it pages. A home
+/// and `page` reads a home's own answer past a cursor: its first links in
+/// address order strictly past the cursor, no more than the count it is
+/// asked for, which the walk asks of the homes it admits alone. A home
 /// behind the cursor ([`home_behind`]) is passed unasked and unread; the
-/// cursor's own home is cut strictly past the cursor by [`window_over`], and
-/// every later home is taken whole, until `n` links are in hand — so resume
-/// is a key-cut and never a lookup of the cursor (W8), no
-/// continuously-matching link is duplicated or skipped (W4/W5), `n` is
-/// clamped to ≥ 1 (W9), `exhausted = batch.len() < n` and `next` is the
-/// ≺-max of the batch, else the cursor unchanged. A home the reader refuses
-/// is passed before the slice and never counted against `n` (PUB-6.14).
-pub(crate) fn window_homes<H, S: Share>(
+/// cursor's own home is cut strictly past the cursor, and every later home
+/// is taken from its first link — each handed the cursor, which sorts
+/// before all its links — until `n` links are in hand — so resume is a
+/// key-cut and never a lookup of the cursor (W8), no continuously-matching
+/// link is duplicated or skipped (W4/W5), `n` is clamped to ≥ 1 (W9),
+/// `exhausted = batch.len() < n` and `next` is the ≺-max of the batch, else
+/// the cursor unchanged. A home the reader refuses is passed before the
+/// slice and never counted against `n` (PUB-6.14).
+///
+/// WHAT A PAGE COSTS is `page`'s to keep: a home read no further than the
+/// links asked of it costs the window its page, whatever the home holds,
+/// and one whose whole answer is built before it is cut costs the home.
+pub(crate) fn window_pages<H>(
     homes: impl Iterator<Item = H>,
     home: impl Fn(&H) -> &Address,
-    links: impl Fn(H) -> S,
+    page: impl Fn(H, Option<&Address>, usize) -> Vec<Address>,
     readable: &dyn Fn(&Address) -> bool,
     cur: Cursor,
     n: usize,
@@ -168,9 +175,8 @@ pub(crate) fn window_homes<H, S: Share>(
         if !home_admitted(readable, home(&candidate)) {
             continue;
         }
-        let page = window_over(&links(candidate), cur.clone(), n - batch.len(), |_| true);
-        batch.extend(page.batch);
-        if batch.len() == n {
+        batch.extend(page(candidate, cur.as_ref(), n - batch.len()));
+        if batch.len() >= n {
             break;
         }
     }
@@ -181,6 +187,23 @@ pub(crate) fn window_homes<H, S: Share>(
         next,
         exhausted,
     }
+}
+
+/// [`window_pages`] over homes whose answers come whole: `links` reads a
+/// home's own answer, in address order, and the page is cut from it
+/// ([`window_over`], under the total filter). The home's whole share is
+/// built before its page is cut, so a page costs the homes it reads their
+/// answers: the form for a share that is read out of the index in one
+/// sorted pass, as the region family's is.
+pub(crate) fn window_homes<H, S: Share>(
+    homes: impl Iterator<Item = H>,
+    home: impl Fn(&H) -> &Address,
+    links: impl Fn(H) -> S,
+    readable: &dyn Fn(&Address) -> bool,
+    cur: Cursor,
+    n: usize,
+) -> Window {
+    window_pages(homes, home, |candidate, cursor, n| window_over(&links(candidate), cursor.cloned(), n, |_| true).batch, readable, cur, n)
 }
 
 /// THE KEY-CUT WITHIN ONE HOME (ASN-0108): a stateless cut over
@@ -197,7 +220,8 @@ pub(crate) fn window_homes<H, S: Share>(
 /// * `keep` is a post-filter over the candidate set, applied LAZILY during
 ///   the cut walk: a link it refuses is skipped BEFORE the slice and never
 ///   counted against `n`, and a narrow filter never materializes the
-///   filtered set. The window over homes passes the total filter: the home
+///   filtered set — the share itself is its caller's, built before this
+///   cut. The window over homes passes the total filter: the home
 ///   rule is asked of a home ahead of its links (PUB-6.14), so within an
 ///   admitted home nothing is refused.
 /// * `exhausted = batch.len() < n` (a short window, zero included, W9);

@@ -369,13 +369,13 @@ fn places(n: usize, named: &[(usize, u32)]) -> Vec<Option<VPos>> {
 /// (`substitution_steps`' card), spelled here once more so each cell pins
 /// the figure the card states and not only what the function answers. The
 /// greater of the commit that lands — the check, a descent a place apart,
-/// and the record's two folds — and of the commit that refuses, its check
+/// and the record's one fold — and of the commit that refuses, its check
 /// alone with a descent a place.
 fn charged(levels: usize, entries: usize, pieces: usize, apart: usize) -> usize {
     let descent = 2 * levels + 15;
     let judged = 2 * entries + 3 * pieces;
     let stretches = if levels == 1 { 17 * (apart + 1) } else { (apart - 1) * (4 * levels + 46) + 5 * levels + 63 };
-    let landed = judged + pieces.div_ceil(7) + apart * descent + 2 * (entries + 2 * pieces + stretches);
+    let landed = judged + pieces.div_ceil(7) + apart * descent + entries + 2 * pieces + stretches;
     let refused = judged + entries * (descent + 1) + (pieces + entries).div_ceil(7);
     landed.max(refused)
 }
@@ -1876,9 +1876,14 @@ fn a_homes_link_ordinals_rise_with_commit_position_across_commits() {
 /// a request at the budget is inside it, one past it is over on whichever
 /// term, the system
 /// caller prices no homes, and a shot naming no draft re-windows nothing and
-/// re-inserts nothing. THE ISPANS' TERMS decide at the edge: beside three
-/// homes' read-with entries that leave the budget room for a few ispans, the
-/// shot's carried ispan, its windows and its two re-inserted ispans stand at
+/// re-inserts nothing. THE ENTRIES' HOLD is judged in that comparison, the
+/// first term against `MAX_PUBLICATION_ENTRY_READS` by itself: sixteen homes
+/// at the wire's 4,096 entries and four at 16,384 are at it, a seventeenth
+/// home or one entry more is past it with the reads inside their budget.
+/// THE ISPANS' TERMS decide at the edge: beside three
+/// homes' read-with entries at the hold and the steps that bring the price
+/// to the reads' budget, the
+/// shot's carried ispan and its two re-inserted ispans stand at
 /// the budget, and one ispan more is past it, re-inserted or placed by
 /// reference. AND THE
 /// STAGED BYTES (lane F4), priced
@@ -1895,8 +1900,8 @@ fn a_homes_link_ordinals_rise_with_commit_position_across_commits() {
 fn the_price_of_a_publications_reads_is_its_five_terms_against_the_one_budget() {
     use skep_links::{
         price_publication_reads, stored_span_bytes, ReadPrice, CLAIM_BYTES, COPY_FIXED_BYTES, CORRESPONDENCE_RECORD_BYTES,
-        KEPT_PLACE_BYTES, MAX_PUBLICATION_READS, PLACED_ISPAN_BYTES, READ_WITH_BYTES, REINSERTED_UNIT_BYTES, RETRACTION_BYTES, REWINDOWED_DRAFT_BYTES,
-        SHOT_BYTES,
+        KEPT_PLACE_BYTES, MAX_PUBLICATION_ENTRY_READS, MAX_PUBLICATION_READS, PLACED_ISPAN_BYTES, READ_WITH_BYTES, REINSERTED_UNIT_BYTES, RETRACTION_BYTES,
+        REWINDOWED_DRAFT_BYTES, SHOT_BYTES,
     };
 
     let k = kernel_over(deposits_world());
@@ -1959,62 +1964,80 @@ fn the_price_of_a_publications_reads_is_its_five_terms_against_the_one_budget() 
         ReadPrice { homes: 3, entries: 3, rewindow: charged(1, 1, 1, 1), fence: 1, by_reference: 1, staged_bytes: staged + rewindowed, units: 1 },
         "three link-holding homes under the account; one links entry and two read-withs; the one place of one piece in doc1, at M5's bound for a draft of one leaf; one re-inserted ispan; one ispan placed by reference; the staged bytes from the table with the draft's one record and its one kept place; the draft's three typed bytes one unit"
     );
-    assert_eq!(price.rewindow, 97, "one place in a draft of one leaf");
+    assert_eq!(price.rewindow, 60, "one place in a draft of one leaf");
     assert_eq!(unplaced, ReadPrice { rewindow: 0, staged_bytes: staged, ..price }, "unplaced: no re-window term, no record of kept places staged");
     assert_eq!((staged, rewindowed), (1_933, 98), "the figures, at the shallow depth");
-    assert_eq!(price.total(), 3 * 3 + 97 + 1 + 1, "homes × entries + the re-window's steps + the fence's stabs + the ispans placed by reference");
+    assert_eq!(price.total(), 3 * 3 + 60 + 1 + 1, "homes × entries + the re-window's steps + the fence's stabs + the ispans placed by reference");
+    assert_eq!(price.entry_reads(), 3 * 3, "the entries' reads over the homes, the first term by itself");
     assert!(!price.over_budget());
     assert_eq!(ReadPrice::BUDGET, MAX_PUBLICATION_READS);
+    assert_eq!(ReadPrice::ENTRY_BUDGET, MAX_PUBLICATION_ENTRY_READS);
     assert_eq!(ReadPrice::BYTE_BUDGET, skep_kernel::MAX_TXN_BYTES);
     assert_eq!((ReadPrice::UNIT_BUDGET, ReadPrice::POSITION_BUDGET), (skep_arrangement::MAX_REINSERTED_UNITS as u64, skep_arrangement::MAX_REINSERTED_VALUES as u64), "the store's own two");
-    let at_budget = ReadPrice { homes: 1, entries: MAX_PUBLICATION_READS, rewindow: 0, fence: 0, by_reference: 0, staged_bytes: ReadPrice::BYTE_BUDGET, units: 0 };
-    assert!(!at_budget.over_budget(), "at both budgets is inside them");
+    // At every budget at once: sixteen homes' entries at the wire's list cap,
+    // the steps that bring the reads to their budget, the bytes at theirs.
+    let beside = MAX_PUBLICATION_READS - MAX_PUBLICATION_ENTRY_READS;
+    let at_budget = ReadPrice { homes: 16, entries: 4_096, rewindow: beside, fence: 0, by_reference: 0, staged_bytes: ReadPrice::BYTE_BUDGET, units: 0 };
+    assert!(at_budget.entry_reads() == ReadPrice::ENTRY_BUDGET && at_budget.total() == ReadPrice::BUDGET && !at_budget.over_budget(), "at the three budgets is inside them");
     let many_units = ReadPrice { units: ReadPrice::UNIT_BUDGET + 1, ..at_budget };
     assert!(!many_units.over_budget(), "the units are no term of this refusal: past their budget the store refuses the shot itself");
-    let past = ReadPrice { homes: 1, entries: MAX_PUBLICATION_READS, rewindow: 1, fence: 0, by_reference: 0, staged_bytes: 0, units: 0 };
-    assert!(past.over_budget() && past.reads_over_budget() && !past.bytes_over_budget(), "one read past the budget is over");
-    let stabbed = ReadPrice { rewindow: 0, fence: 1, ..past };
+    let past = ReadPrice { rewindow: beside + 1, staged_bytes: 0, ..at_budget };
+    assert!(past.over_budget() && past.reads_over_budget() && !past.entries_over_budget() && !past.bytes_over_budget(), "one read past the budget is over");
+    let stabbed = ReadPrice { rewindow: beside, fence: 1, ..past };
     assert!(stabbed.reads_over_budget(), "one fence stab past the budget is over");
-    let looked_up = ReadPrice { rewindow: 0, by_reference: 1, ..past };
+    let looked_up = ReadPrice { rewindow: beside, by_reference: 1, ..past };
     assert!(looked_up.reads_over_budget() && looked_up.total() == MAX_PUBLICATION_READS + 1, "one ispan placed by reference past the budget is over: the term is in the total");
     let heavy = ReadPrice { homes: 0, entries: 0, rewindow: 0, fence: 0, by_reference: 0, staged_bytes: ReadPrice::BYTE_BUDGET + 1, units: 0 };
-    assert!(heavy.over_budget() && heavy.bytes_over_budget() && !heavy.reads_over_budget(), "one byte past the transaction budget is over");
+    assert!(heavy.over_budget() && heavy.bytes_over_budget() && !heavy.reads_over_budget() && !heavy.entries_over_budget(), "one byte past the transaction budget is over");
     let huge = ReadPrice { homes: usize::MAX, entries: 2, rewindow: usize::MAX, fence: 2, by_reference: 2, staged_bytes: 0, units: 0 };
-    assert_eq!(huge.total(), usize::MAX, "the price saturates");
+    assert_eq!((huge.total(), huge.entry_reads()), (usize::MAX, usize::MAX), "the price saturates, and so does its first term");
+    // THE ENTRIES' HOLD, the first term judged by itself inside the reads'
+    // budget: sixteen homes at the wire's list cap, and four lists at their
+    // cap over four homes, are the hold exactly; a seventeenth home, or one
+    // entry more, is past it with the reads far inside theirs.
+    let held = |homes: usize, entries: usize| ReadPrice { homes, entries, rewindow: 0, fence: 0, by_reference: 0, staged_bytes: 0, units: 0 };
+    for (homes, entries) in [(16, 4_096), (4, 16_384), (1, 65_536), (64, 1_024)] {
+        assert!(held(homes, entries).entry_reads() == MAX_PUBLICATION_ENTRY_READS && !held(homes, entries).over_budget(), "{homes} homes × {entries} entries: at the hold");
+    }
+    for (homes, entries) in [(17, 4_096), (16, 4_097), (5, 16_384), (173, 4_096), (43, 16_384)] {
+        let over = held(homes, entries);
+        assert!(over.over_budget() && over.entries_over_budget() && !over.reads_over_budget() && !over.bytes_over_budget(), "{homes} homes × {entries} entries: past the hold, inside the reads' budget of which they are {}", over.total());
+    }
+    assert!(held(174, 4_096).entries_over_budget() && held(174, 4_096).reads_over_budget(), "174 homes at the list cap: past both");
     assert_eq!(price_publication_reads(world, Caller::System, &ALL_VISIBLE, &target, &the_shot, &[], &[], &deposits, &mut |_| {}).homes, 0, "no account, no homes");
     let draftless = Shot { draft: None, ..the_shot.clone() };
     let undrafted = price_publication_reads(world, P1, &ALL_VISIBLE, &target, &draftless, &places(2, &[(1, 1)]), &[], &deposits, &mut |_| {});
     assert_eq!((undrafted.rewindow, undrafted.fence, undrafted.by_reference), (0, 0, 2), "no draft: nothing re-windowed, no ispan re-inserted, both ispans placed by reference");
-    // The ispans' terms at the edge: three homes' read-with entries that
-    // leave the budget room for three ispans, and for the reads three homes
-    // cannot divide, which as many windows placed by reference fill.
-    let entries = (MAX_PUBLICATION_READS - 3) / 3;
-    let spare = MAX_PUBLICATION_READS - 3 * entries - 3;
-    assert!(spare < 3, "the premise: the budget is three homes' entries, three ispans and {spare} windows");
+    // The ispans' terms at the edge: three homes' read-with entries, as many
+    // as the entries' hold admits over three homes, and a shot of the head's
+    // carried ispan and two re-inserted ispans. Beside the steps that bring
+    // that price to the reads' budget, one ispan more is past it by its own
+    // term, re-inserted or placed by reference.
+    let entries = MAX_PUBLICATION_ENTRY_READS / 3;
     let read_withs = PublishDeposits { read_with: vec![set_s(); entries], ..PublishDeposits::default() };
-    let priced = |fresh: Vec<ShotIspan>| {
-        let windows = (0..spare as u32).map(|j| shot_ispan(&pdoc(), &pca(4 + 2 * j), 1));
-        price_publication_reads(world, P1, &ALL_VISIBLE, &target, &shot_off_head(&k, fresh.into_iter().chain(windows).collect()), &[], &[], &read_withs, &mut |_| {})
-    };
+    let priced = |fresh: Vec<ShotIspan>| price_publication_reads(world, P1, &ALL_VISIBLE, &target, &shot_off_head(&k, fresh), &[], &[], &read_withs, &mut |_| {});
     let two_ispans = priced(vec![shot_ispan(&doc1(), &ca(1), 3), shot_ispan(&doc1(), &ca(2), 1)]);
-    assert_eq!((two_ispans.homes * two_ispans.entries, two_ispans.rewindow, two_ispans.fence, two_ispans.by_reference), (MAX_PUBLICATION_READS - 3 - spare, 0, 2, 1 + spare));
-    assert!(!two_ispans.reads_over_budget() && two_ispans.total() == MAX_PUBLICATION_READS, "the carried ispan, the windows and two re-inserted ispans: at the budget");
-    let over = priced(vec![shot_ispan(&doc1(), &ca(1), 3), shot_ispan(&doc1(), &ca(2), 1), shot_ispan(&doc1(), &ca(3), 1)]);
-    assert_eq!((over.rewindow, over.fence, over.by_reference, over.total()), (0, 3, 1 + spare, MAX_PUBLICATION_READS + 1));
-    assert!(over.reads_over_budget(), "a third re-inserted ispan, placed nowhere, is past the budget on the fence's stab");
+    assert_eq!((two_ispans.entry_reads(), two_ispans.rewindow, two_ispans.fence, two_ispans.by_reference), (3 * entries, 0, 2, 1));
+    assert!(!two_ispans.over_budget(), "three homes' read-withs at the hold, and three ispans: inside every budget");
+    let room = MAX_PUBLICATION_READS - two_ispans.total();
+    let at_the_edge = |price: ReadPrice| ReadPrice { rewindow: room, ..price };
+    assert!(!at_the_edge(two_ispans).over_budget() && at_the_edge(two_ispans).total() == MAX_PUBLICATION_READS, "the carried ispan and two re-inserted ispans beside the steps the budget leaves: at the budget");
+    let over = at_the_edge(priced(vec![shot_ispan(&doc1(), &ca(1), 3), shot_ispan(&doc1(), &ca(2), 1), shot_ispan(&doc1(), &ca(3), 1)]));
+    assert_eq!((over.fence, over.by_reference, over.total()), (3, 1, MAX_PUBLICATION_READS + 1));
+    assert!(over.reads_over_budget() && !over.entries_over_budget(), "a third re-inserted ispan, placed nowhere, is past the budget on the fence's stab");
     // And one more ispan placed by reference is past it on its lookup.
-    let over = priced(vec![shot_ispan(&doc1(), &ca(1), 3), shot_ispan(&doc1(), &ca(2), 1), shot_ispan(&pdoc(), &pca(2), 1)]);
-    assert_eq!((over.fence, over.by_reference, over.total()), (2, 2 + spare, MAX_PUBLICATION_READS + 1));
+    let over = at_the_edge(priced(vec![shot_ispan(&doc1(), &ca(1), 3), shot_ispan(&doc1(), &ca(2), 1), shot_ispan(&pdoc(), &pca(2), 1)]));
+    assert_eq!((over.fence, over.by_reference, over.total()), (2, 2, MAX_PUBLICATION_READS + 1));
     assert!(over.reads_over_budget(), "one more ispan placed by reference is past the budget on its lookup");
-    // So many read-withs stage inside one transaction, within a tenth of
-    // its budget at the table's figure: the reads' budget is the bound a
-    // request of read-withs meets first, and the bytes' stands beside it,
-    // each judged against its own, for a request that stages more than it
-    // reads.
+    // The hold is the bound a request of read-withs meets first: one more of
+    // them over the three homes is past it, with the reads a tenth of theirs
+    // and the bytes they stage a tenth of the transaction's.
+    let one_more = PublishDeposits { read_with: vec![set_s(); entries + 1], ..PublishDeposits::default() };
+    let held_first = price_publication_reads(world, P1, &ALL_VISIBLE, &target, &shot_off_head(&k, vec![]), &[], &[], &one_more, &mut |_| {});
+    assert!(held_first.over_budget() && held_first.entries_over_budget() && !held_first.reads_over_budget() && !held_first.bytes_over_budget(), "{held_first:?}");
     let read_with_bytes = entries as u64 * READ_WITH_BYTES;
     assert!(two_ispans.staged_bytes > read_with_bytes, "the read-withs' bytes are among the staged: {read_with_bytes}");
-    assert!(read_with_bytes > ReadPrice::BYTE_BUDGET / 10 * 9 && read_with_bytes < ReadPrice::BYTE_BUDGET, "the read-withs' bytes: {read_with_bytes}");
-    assert!(!two_ispans.bytes_over_budget() && !two_ispans.over_budget(), "so many read-withs stage inside one transaction");
+    assert!(10 * held_first.total() < ReadPrice::BUDGET && 10 * read_with_bytes < ReadPrice::BYTE_BUDGET, "the reads {} and the read-withs' bytes {read_with_bytes}", held_first.total());
 }
 
 /// THE STAGED BYTES' SHAPES (lane F4): what the bytes' term prices off the
@@ -3494,11 +3517,11 @@ fn the_re_windows_term_is_each_drafts_bound_at_its_places_summed() {
     let s = k.snapshot();
     let pieces = PIECES as usize;
     let price = price_publication_reads(s.world(), P1, &ALL_VISIBLE, &into, &the_shot, &in_doc1, &[], &none, &mut |_| {});
-    assert_eq!((price.rewindow, charged(4, pieces, pieces, pieces)), (255_127, 255_127), "the places' bound in a tree of four levels");
+    assert_eq!((price.rewindow, charged(4, pieces, pieces, pieces)), (150_261, 150_261), "the places' bound in a tree of four levels");
     assert_eq!((price.fence, price.by_reference), (pieces, 0));
     assert!(!price.over_budget(), "{price:?}");
     let both = price_publication_reads(s.world(), P1, &ALL_VISIBLE, &into, &the_shot, &in_doc1, &in_doc2, &none, &mut |_| {});
-    assert_eq!(both.rewindow, 255_127 + charged(1, pieces, pieces, pieces), "doc2's bound at its own places, one leaf, beside doc1's");
+    assert_eq!(both.rewindow, 150_261 + charged(1, pieces, pieces, pieces), "doc2's bound at its own places, one leaf, beside doc1's");
     assert!(!both.over_budget(), "{both:?}");
     let counts = |k: &Kernel<World>| (k.snapshot().world().m5().content_count(&doc1()), k.snapshot().world().m5().content_count(&doc2()));
     let counts_before = counts(&k);
@@ -3554,7 +3577,7 @@ fn a_publications_kept_places_are_one_record_a_draft_whatever_the_pieces() {
     assert_eq!((of(&log, "edit", &doc1()), log.len()), (2, 2));
     let k = kernel_over(world.clone());
     let price = skep_links::price_publication_reads(k.snapshot().world(), P1, &ALL_VISIBLE, &into, &named_twice, &split(0), &second_list, &none, &mut |_| {});
-    assert_eq!((price.rewindow, charged(4, 16, 16, 16)), (2_573, 2_573), "and priced once, at the sixteen places of both lists, each apart from the one before it");
+    assert_eq!((price.rewindow, charged(4, 16, 16, 16)), (1_512, 1_512), "and priced once, at the sixteen places of both lists, each apart from the one before it");
 }
 
 /// The check's steps of the commit's re-window of doc1, counted: the shot
@@ -3598,7 +3621,7 @@ fn ispan_for_ispan(ispans: u32) -> (Shot, Vec<Option<VPos>>) {
 /// THE RE-WINDOW's TERM IS A BOUND ON WHAT THE COMMIT READS, WHEREVER ITS
 /// PLACES FALL. One placed ispan — a typed word — re-windowed in drafts of 1,
 /// 4,096 and 65,536 ispans is charged what the commit may read at the place:
-/// 97 steps in the draft of one leaf, 189 and 201 in the long ones, twelve
+/// 60 steps in the draft of one leaf, 108 and 115 in the long ones, seven
 /// a level of the draft's tree and no step for an ispan; the longest lands.
 /// Over one place, sixteen and 1,613 places in 4,167 ispans, and a place an
 /// ispan at 4,096 and at 21,845 ispans — a first publication placed ispan for
@@ -3641,8 +3664,8 @@ fn the_re_window_is_priced_at_a_bound_on_what_the_commit_reads_at_its_places() {
         priced(ispans, levels, &the_shot, &in_doc1, 1)
     };
     let word = [parts(1, 1, 1), parts(4_096, 3, 1), parts(65_536, 4, 1)];
-    assert_eq!(word.map(|(term, before, _)| (term, before)), [(97, 2), (189, 431), (201, 457)], "one typed word: the term, and the term as it was");
-    assert_eq!(word[2].0 - word[1].0, 12, "sixteen times the ispans: one level of the tree, twelve steps");
+    assert_eq!(word.map(|(term, before, _)| (term, before)), [(60, 2), (108, 431), (115, 457)], "one typed word: the term, and the term as it was");
+    assert_eq!(word[2].0 - word[1].0, 7, "sixteen times the ispans: one level of the tree, seven steps");
     for (term, _, check) in word {
         assert!(check <= term as u64, "the check's own steps, {check}, inside the term {term}");
     }
@@ -3650,12 +3673,12 @@ fn the_re_window_is_priced_at_a_bound_on_what_the_commit_reads_at_its_places() {
     // Sixteen places apart: both terms hold the check, and the bound is the
     // lesser now.
     let sixteen = parts(4_167, 4, 16);
-    assert_eq!((sixteen.0, sixteen.1), (2_573, 4_162));
+    assert_eq!((sixteen.0, sixteen.1), (1_512, 4_162));
     assert!(sixteen.2 <= sixteen.0 as u64, "{sixteen:?}");
     // Many places beside the ispans: the bound holds the check, where the
     // term as it was — the walk — stood under the check alone.
     let many = [parts(4_167, 4, 1_613), whole(4_096, 3), whole(21_845, 4)];
-    assert_eq!(many.map(|(term, before, _)| (term, before)), [(255_127, 5_780), (111_763, 8_192), (639_747, 43_690)], "the term, and the term as it was");
+    assert_eq!(many.map(|(term, before, _)| (term, before)), [(150_261, 5_780), (111_763, 8_192), (639_747, 43_690)], "the term, and the term as it was");
     for (term, before, check) in many {
         assert!(check <= term as u64 && check > before as u64, "the check's {check} steps: inside the term {term}, and past the {before} it was");
     }
@@ -3702,7 +3725,7 @@ fn the_re_windows_term_is_the_pieces_alone_for_a_draft_the_class_does_not_admit(
     let all_but_doc1: &Visibility<'_, World> = &|_, doc| *doc != doc1();
     let (the_shot, in_doc1, _) = parts_of_the_family(1);
     let term = |ispans: u32, readable: &Visibility<'_, World>| price_publication_reads(&fragmented_family(ispans), P1, readable, &into, &the_shot, &in_doc1, &[], &none, &mut |_| {}).rewindow;
-    assert_eq!((term(65_536, &ALL_VISIBLE), term(1, &ALL_VISIBLE)), (201, 97), "admitted: the place in a tree of four levels, and in one of one leaf");
+    assert_eq!((term(65_536, &ALL_VISIBLE), term(1, &ALL_VISIBLE)), (115, 60), "admitted: the place in a tree of four levels, and in one of one leaf");
     assert_eq!((term(65_536, all_but_doc1), term(1, all_but_doc1)), (1, 1), "not admitted: the one piece, whatever the draft holds");
 }
 
@@ -4161,7 +4184,7 @@ fn a_re_windowed_draft_the_class_does_not_admit_is_counted_no_ispan() {
     };
     // The class that reads doc1: the one place, at the height of its tree.
     let a_place = [charged(1, 1, 1, 1), charged(2, 1, 1, 1)];
-    assert_eq!(a_place, [97, 177]);
+    assert_eq!(a_place, [60, 101]);
     let read: Vec<_> = worlds.iter().map(|world| priced(world, P2, &ALL_VISIBLE, &rendering, &one_place, &[])).collect();
     assert_eq!(read.iter().map(|price| price.rewindow).collect::<Vec<_>>(), a_place, "the one place: in a list of one leaf, and of two levels");
     assert_eq!(read[1].staged_bytes, read[0].staged_bytes, "premise: the bytes do not turn on the draft's ispans");
@@ -4496,4 +4519,171 @@ fn a_stretch_shots_journal_follows_its_change_and_never_the_file() {
         (1_001..=5_000u32).map(|i| spelled::placed(&ispan(&ca2(2 * i), 1))).sum::<u64>(),
         "the whole form journals an ispan's bytes for every ispan of the file"
     );
+}
+
+/// The board a flat kind is measured on, its four documents at chosen
+/// numbers: the staging draft, the notes, the edition and the set, in that
+/// order from `first` under `account` — or, where `first` is 1, the
+/// account's first four documents — every document of the account before
+/// them registered too, as M3's fold requires.
+struct NumberedBoard {
+    account: Address,
+    draft: Address,
+    notes: Address,
+    edition: Address,
+    set: Address,
+    world: World,
+}
+
+impl NumberedBoard {
+    /// Registers `account` — each node and account on the way to it at its
+    /// chain's next number — with principal 1 seated on it, and its
+    /// documents through the four the board names.
+    fn at(account: &[u32], first: u32) -> NumberedBoard {
+        use skep_namespace::FIRST_ORDINARY_DOCUMENT;
+        let mut m3 = M3State::genesis();
+        let split = account.iter().position(|c| *c == 0).expect("an account's address holds its node, a separator and its own field");
+        // Each sub-node on the way, then each account under the node, at
+        // its chain's next number.
+        for depth in 2..=split {
+            for number in 1..=account[depth - 1] {
+                m3 = m3.apply_m3(Seq(0), &M3Rec::allocate(a(&[&account[..depth - 1], &[number]].concat()), false));
+            }
+        }
+        for depth in split + 2..=account.len() {
+            for number in 1..=account[depth - 1] {
+                m3 = m3.apply_m3(Seq(0), &M3Rec::allocate(a(&[&account[..depth - 1], &[number]].concat()), false));
+            }
+        }
+        let account_addr = a(account);
+        m3 = m3.apply_m3(Seq(0), &M3Rec::register_principal(account_addr.clone(), PrincipalId(1)));
+        let under = |number: u32| a(&[account, &[0, number]].concat());
+        let numbers: [u32; 4] = if first == 1 { [1, FIRST_ORDINARY_DOCUMENT, FIRST_ORDINARY_DOCUMENT + 1, FIRST_ORDINARY_DOCUMENT + 2] } else { [first, first + 1, first + 2, first + 3] };
+        let published = |number: u32| number == numbers[2] || number == numbers[3];
+        for number in std::iter::once(1).chain(FIRST_ORDINARY_DOCUMENT..=numbers[3]).filter(|number| *number <= numbers[3]) {
+            m3 = m3.apply_m3(Seq(0), &M3Rec::allocate(under(number), published(number)));
+        }
+        let [draft, notes, edition, set] = numbers.map(under);
+        let world = World { m3, content: skep_content::ContentStore::default(), m5: skep_arrangement::M5State::genesis(), links: skep_links::LinkState::genesis() };
+        NumberedBoard { account: account_addr, draft, notes, edition, set, world }
+    }
+
+    /// The element `number` of `doc`'s subspace `subspace`.
+    fn element(doc: &Address, subspace: u32, number: u32) -> Address {
+        let comps: Vec<u32> = doc.tumbler().iter().map(|c| u32::try_from(c).expect("a small component")).chain([0, subspace, number]).collect();
+        a(&comps)
+    }
+}
+
+/// Each flat kind measured over one board: its name, the bytes its records
+/// staged and the bytes they were priced at.
+type FlatKinds = Vec<(&'static str, u64, u64)>;
+
+/// What one flat kind's records stage and are priced at over `board`: for
+/// each kind, the journal's growth across a commit carrying it less that of
+/// the same commit without it, and the price of the first request less the
+/// second's, read off the world each commit is made over.
+fn flat_kinds_over(board: NumberedBoard) -> FlatKinds {
+    use skep_links::price_staged_bytes;
+    let NumberedBoard { account, draft, notes, edition, set, world } = board;
+    let k = journaled_over(world);
+    let word = |doc: &Address, number: u32| NumberedBoard::element(doc, 1, number);
+    let vs = Vstream::new(&k);
+    let typed = |at: u32, text: &str| {
+        let vals: Vec<Val> = text.bytes().map(|b| Val::new([b])).collect();
+        vs.insert(P1, &draft, vp(1, at), vals, Deposit::Undeclared, AsOf::Typed(k.current_seq())).expect("the draft's insert commits");
+    };
+    // The commit of one request: what it stages, and what it was priced at.
+    let commit = |target: &PublishTarget, the_shot: &Shot, deposits: &PublishDeposits| -> (u64, u64) {
+        let priced = price_staged_bytes(k.snapshot().world(), &ALL_VISIBLE, target, the_shot, &[], &[], deposits);
+        let before = k.journal_bytes();
+        writer(&k).publication(P1, target, the_shot, &[], &[], deposits).expect("the commit");
+        (k.journal_bytes() - before, priced)
+    };
+    let into = PublishTarget::Document(edition.clone());
+    let none = PublishDeposits::default();
+    // The board: the draft's three words published once as the edition's
+    // first version, the original in the notes and the mark in that version.
+    typed(1, "abc");
+    let born = Shot { base: None, draft: Some(draft.clone()), also: vec![], keep_base: false, ispans: vec![shot_ispan(&draft, &word(&draft, 1), 3)], stretches: Vec::new() };
+    commit(&into, &born, &none);
+    let member = a(&edition.tumbler().iter().map(|c| u32::try_from(c).expect("small")).chain([1]).collect::<Vec<u32>>());
+    let w = writer(&k);
+    let original = w
+        .makelink(P1, &notes, SlotArg::Spans(vec![ispan(&word(&draft, 1), 3).iextent()]), SlotArg::Addrs(vec![notes.clone()]), SlotArg::Addrs(vec![citation()]))
+        .expect("the original in the notes")
+        .0;
+    let mark = w
+        .makelink(P1, &member, SlotArg::Spans(vec![ispan(&word(&edition, 1), 3).iextent()]), SlotArg::Addrs(vec![]), SlotArg::Addrs(vec![a(&[1, 1, 0, 1, 0, 1, 0, 3, 23, 2])]))
+        .expect("the mark in the version")
+        .0;
+    let off_head = |fresh: Vec<ShotIspan>| {
+        let s = k.snapshot();
+        let head = trunk_head(s.world().m3(), &edition).expect("a head");
+        let extent = s.world().m5().content_count(&head);
+        Shot { base: Some(skep_arrangement::Base { member: head, extent }), draft: (!fresh.is_empty()).then(|| draft.clone()), also: vec![], keep_base: false, ispans: fresh, stretches: Vec::new() }
+    };
+    let with = |links: Vec<LinkEntry>, retract: Vec<Address>, read_with: Vec<Address>| PublishDeposits { claim: false, links, retract, read_with, supersede: vec![], originals: vec![], base_ispans: vec![] };
+    let less = |with: (u64, u64), without: (u64, u64)| (with.0 - without.0, with.1 - without.1);
+    let mut kinds: Vec<(&'static str, u64, u64)> = Vec::new();
+    let mut kind = |name: &'static str, (staged, priced): (u64, u64)| kinds.push((name, staged, priced));
+    // The shot alone, off a head of three positions and off an empty one:
+    // each later commit is measured against the one of its own shape.
+    commit(&into, &off_head(vec![]), &none);
+    let alone = commit(&into, &off_head(vec![]), &none);
+    kind("a copy", less(commit(&into, &off_head(vec![]), &with(vec![entry(NamedAddress::Member, EndArg::Spans(vec![]), addrs(&[]), addrs(&[&citation()]), None)], vec![], vec![])), alone));
+    let small = |old: Option<Address>| entry(NamedAddress::Member, EndArg::Spans(vec![ispan(&word(&edition, 1), 3).iextent()]), addrs(&[&notes]), addrs(&[&citation()]), old);
+    let unclaimed = commit(&into, &off_head(vec![]), &with(vec![small(None)], vec![], vec![]));
+    kind("a claim", less(commit(&into, &off_head(vec![]), &with(vec![small(Some(original.clone()))], vec![], vec![])), unclaimed));
+    kind("a retraction", less(commit(&into, &off_head(vec![]), &with(vec![], vec![mark.clone()], vec![])), alone));
+    kind("a read-with", less(commit(&into, &off_head(vec![]), &with(vec![], vec![], vec![set.clone()])), alone));
+    // A unit: one byte of the draft's own, re-inserted — with the ispan it
+    // is placed as and its correspondence record, each priced at its own
+    // addresses already.
+    typed(4, "d");
+    kind("a re-inserted unit", less(commit(&into, &off_head(vec![shot_ispan(&draft, &word(&draft, 4), 1)]), &none), alone));
+    // The mint form: the edition's mint over a birth into the set, and the
+    // claim over the mint form without one.
+    let birth = Shot { base: None, draft: None, also: vec![], keep_base: false, ispans: vec![], stretches: Vec::new() };
+    let into_the_set = commit(&PublishTarget::Document(set.clone()), &birth, &none);
+    let minting = PublishTarget::Mint { account: account.clone() };
+    let minted = commit(&minting, &birth, &none);
+    kind("the edition's mint", less(minted, into_the_set));
+    let drafted_birth = Shot { base: None, draft: Some(draft.clone()), also: vec![], keep_base: false, ispans: vec![], stretches: Vec::new() };
+    let claimed = commit(&minting, &drafted_birth, &PublishDeposits { claim: true, ..PublishDeposits::default() });
+    kind("the edition's claim", less(claimed, commit(&minting, &birth, &none)));
+    kinds
+}
+
+/// A FLAT KIND's PRICE HOLDS ITS RECORD AT ANY DOCUMENT NUMBER. A copy, a
+/// claim, a retraction, a read-with, a re-inserted unit and the edition's
+/// mint and claim, each measured on a journaled kernel as the worst-case
+/// table measures it, over boards whose documents are numbered in one byte
+/// — the account's first, and its last under 128 — in two, from 128, and in
+/// three, from 16,384, and over a board under a node and an account each
+/// numbered past 127: no kind stages more than it is priced, and from the
+/// first board to each other its price grows by exactly the bytes its
+/// journal's growth does (the mutant that holds one figure's numbers at a
+/// byte leaves its price where it stood as its staged bytes rise).
+#[test]
+fn a_flat_kinds_price_holds_its_record_at_any_document_number() {
+    let boards: [(&str, &[u32], u32); 5] =
+        [("the account's first documents", &[1, 0, 1], 1), ("its last under 128", &[1, 0, 1], 121), ("from 128", &[1, 0, 1], 128), ("from 16,384", &[1, 0, 1], 16_384), ("a node and an account past 127", &[1, 200, 0, 300], 1)];
+    let measured: Vec<(&str, FlatKinds)> = boards.iter().map(|(name, account, first)| (*name, flat_kinds_over(NumberedBoard::at(account, *first)))).collect();
+    let (_, first) = &measured[0];
+    for (board, kinds) in &measured {
+        for ((kind, staged, priced), (_, staged_first, priced_first)) in kinds.iter().zip(first) {
+            assert!(staged <= priced, "{board}: {kind} stages {staged} bytes, past the {priced} it is priced at");
+            assert_eq!(*priced as i64 - *priced_first as i64, *staged as i64 - *staged_first as i64, "{board}: {kind}'s price grows from the first board's as its journal does: staged {staged} against {staged_first}, priced {priced} against {priced_first}");
+        }
+    }
+    let grown = |board: usize, kind: usize| measured[board].1[kind].1 - first[kind].1;
+    assert!(
+        (0..first.len()).all(|kind| grown(1, kind) == 0 && grown(2, kind) > 0 && grown(3, kind) > grown(2, kind) && grown(4, kind) > 0),
+        "the premise: a number under 128 is a byte wherever it stands, and each kind's records hold its home's numbers: {measured:?}"
+    );
+    // What each kind's records hold of their home's numbers, read off the
+    // journal: the bytes a second byte of every document number adds.
+    let at_128: Vec<u64> = (0..first.len()).map(|kind| grown(2, kind)).collect();
+    assert_eq!(at_128, [4, 4, 4, 6, 10, 1, 7], "a copy, a claim, a retraction, a read-with, a unit with its ispan and its record, the edition's mint, and its claim with the draft's address");
 }

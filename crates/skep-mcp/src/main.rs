@@ -7,7 +7,8 @@
 //!
 //! * **Every tool is one call of the shell**, under that session where the
 //!   call takes one, save `help`, which reads the catalog alone and calls
-//!   nothing, so it answers with no board. Every wire op but `publish` is a
+//!   nothing, so it answers with no board. Every wire op but `publish` and
+//!   the read that prices one, `publish_cost`, is a
 //!   tool whose name *is* the frame's `op` and whose arguments *are* the
 //!   frame (the one mapping is
 //!   `from_` → `from` on make_link/emit, when the arguments carry no `from`
@@ -22,7 +23,11 @@
 //!   one request itself from the panel it holds (`client.md` §4b.1's `op`
 //!   row). The shell's own calls — `boards`, `health`, `probe`, `search`,
 //!   `places`, `held`, `resolve`, `publication_standing`, the read of a
-//!   draft's standing, that family's four, each named as its row with `_`
+//!   draft's standing, `publication_price`, the board's price of a
+//!   publication and its budgets with no panel stood — of the request an
+//!   open would compose, or of a publication's own frame as it is given,
+//!   the one way the price read `publish_cost` is served — that family's
+//!   four, each named as its row with `_`
 //!   for `.` (`publication_open`, `publication_count`,
 //!   `publication_confirm`, `publication_cancel`), and the `merge` family's
 //!   four, named so (`merge_compose`, `merge_land`, `merge_undo`,
@@ -51,7 +56,8 @@
 //!   `mark_text` (the shell's `text.mark`, a private copy of a draft's whole
 //!   content by identity, with one link typed `marks` that says which draft
 //!   it marks, to diff against later), `diff_text` (the shell's `text.diff`,
-//!   what changed in a draft since a document that holds its content by
+//!   what changed in a draft, or in an arrangement given as its I-spans,
+//!   since a document that holds its content by
 //!   identity — a mark, the version it was staged from — told by identity
 //!   and written nowhere, a moved block shown as moved and a re-typed one
 //!   said so, its answer followed by the hunks' rows, one row a line),
@@ -61,9 +67,17 @@
 //!   and `help` (the catalog's help store read by topic: each rule's whole
 //!   text under its heading, and the whole reference of each tool whose
 //!   short card ends naming it). The adapter
-//!   passes a wire op's arguments through unread, save the one shape the
-//!   shell's `op` row reads as its `/op-at` form, a non-negative integer `at`
-//!   beside an object `frame`, which no wire op takes. Before the board
+//!   passes a wire op's arguments through unread, save two things. The one
+//!   shape the shell's `op` row reads as its `/op-at` form, a non-negative
+//!   integer `at` beside an object `frame`, which no wire op takes, it
+//!   refuses. And THE POSITION, `as_of`, it reads: a wire read given one is
+//!   sent at that position of the board's log — the row's `/op-at` form,
+//!   made here, the member taken out of the frame — so the read answers the
+//!   board as it stood there and a page set read at one position is of one
+//!   state, whatever a writer does meanwhile; a write is never sent so, the
+//!   typed writes' own `as_of` going with their frame to the head, and any
+//!   other write given one refused before a frame is made. Which ops read is
+//!   the shell's one list of the wire's write kinds. Before the board
 //!   sees a frame, the shell refuses one it cannot send or hold whole, nothing
 //!   sent, each refusal `isError`: a burst whose `doc` is no document address
 //!   in its one spelling (`malformed_args` naming `frame.doc`), whose `id`
@@ -98,8 +112,9 @@
 //!   `500 internal_panic` past its commit — each the board's verdict, and so
 //!   data. A call the adapter will not run — a tool outside the catalog, a
 //!   member an adapter tool's row or its `opts` does not take, a wire op's
-//!   arguments of the shell's `/op-at` shape, a member of an `edit_text` pair
-//!   the shell would ignore — is no tool result at all: it is refused -32602,
+//!   arguments of the shell's `/op-at` shape, a read's position of no form
+//!   or a position on a write that takes none, a member of an `edit_text`
+//!   pair the shell would ignore — is no tool result at all: it is refused -32602,
 //!   as malformed `tools/call` params are; a member of the wrong form is the
 //!   shell's `malformed_args`. A request whose line holds a
 //!   lone surrogate escape — a `\uD800` to `\uDFFF` with no partner, which

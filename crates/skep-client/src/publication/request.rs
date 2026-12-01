@@ -468,9 +468,17 @@ pub struct Stretch {
 ///
 /// 64, weighed from both ends. The whole form costs its file — an ispan's
 /// bytes journaled for each ispan of it, and each copied word read for the
-/// signature — where a change costs its own ispans; paid once in 64
-/// landings, a file of 4,096 ispans adds under 7 KB a landing to the journal
-/// its changes write anyway, and one at the store's 65,536 about 107 KB.
+/// signature — where a change costs its own ispans. An ispan is journaled
+/// at the bytes its start and its width are written in: at the shallow end
+/// a start of eight components, nine bytes and one more for each further
+/// byte of its ordinal, and a width of one byte under 128 — eleven bytes
+/// where the ordinal takes two, twelve where it takes three, and never more
+/// than the eighteen the board prices one at while both stay under 2³²
+/// (skep-links' `PLACED_ISPAN_BYTES`). Paid once in 64 landings, a file of
+/// 4,096 ispans so adds about 0.7 KB a landing to the journal its changes
+/// write anyway — 4,096 × 11 ÷ 64 = 704 bytes, and at most 4,096 × 18 ÷ 64
+/// = 1,152 — and one at the store's 65,536 about 12 KB — 65,536 × 12 ÷ 64 =
+/// 12,288 bytes, and at most 18,432.
 /// And 63 changes is what a verifier walks at most: 63 signatures and 63
 /// small reads, a second or so over a network. A smaller number buys a
 /// shorter walk with more whole files written; a larger one the reverse.

@@ -861,21 +861,35 @@ pub(super) fn retract_refused(kind: OpKind, r: RetractClassRefusal) -> Reply {
 /// 200-enveloped rejection (the link-sets design §5.7; lanes S4 and F4).
 ///
 /// It is M10's own `publication_over_budget` — permanent, no `site` — built
-/// as M10 builds it ([`Rejection::classified`]) with the bound passed and
-/// its figures as its `detail`, in fixed sentences: for the reads,
+/// as M10 builds it ([`Rejection::classified`]) with each bound passed and
+/// its figures as its `detail`, in fixed sentences: for the entries' hold,
+/// `{homes} link-holding homes × {entries} links, originals, read-with and
+/// supersede entries are {entry_reads} entry reads priced over the budget of
+/// {entry_budget}`; for the reads,
 /// `{total} in-lock reads priced over the budget of {budget}: {homes}
 /// link-holding homes × {entries} links, originals, read-with and supersede
 /// entries + {rewindow} re-window steps + {fence} re-inserted ispans +
 /// {by_reference} ispans placed by reference`; for the
 /// staged bytes, `{staged_bytes} bytes would be staged against the
-/// transaction budget of {byte_budget}`; both where both are passed, joined
-/// by `; `; and
-/// `; narrow the request` closing either. The daemon's one cell of that
+/// transaction budget of {byte_budget}`; each that is passed, in that
+/// order, joined by `; `; and
+/// `; narrow the request` closing them. Which bound was passed is the
+/// price's own judgment, read off the refusal. The daemon's one cell of that
 /// code, answered ahead of the plain sequence's permit and locks
 /// (`publication_read_refusal`), marshaled by the one codec.
 pub(super) fn publication_over_budget(kind: OpKind, price: &PublicationReadRefusal) -> Reply {
     let mut rejection = Rejection::classified(kind, RejectCode::PublicationOverBudget, None);
     let mut bounds: Vec<String> = Vec::new();
+    if price.entries_over() {
+        bounds.push(format!(
+            "{} link-holding homes × {} links, originals, read-with and supersede entries are {} \
+             entry reads priced over the budget of {}",
+            price.homes,
+            price.entries,
+            price.entry_reads(),
+            price.entry_budget
+        ));
+    }
     if price.reads_over() {
         bounds.push(format!(
             "{} in-lock reads priced over the budget of {}: {} link-holding homes × {} links, \

@@ -1367,7 +1367,7 @@ fn an_undo_and_a_withdrawal_replace_the_mergers_own_record_whatever_another_acco
         };
         assert!(record.is_some(), "{act}: a record of the merger's stood, so one replaces it");
         assert_eq!(appended_record(&dialer)["replaces"].as_str(), Some(own.to_string().as_str()), "{act}: the merger's own landing record replaced");
-        assert!(dialer.frames("read_link").iter().all(|f| f["links"][0] != theirs), "{act}: the sub-account's record never read: {:?}", dialer.ops());
+        assert!(dialer.frames("read_link").iter().all(|f| f["links"].as_array().is_some_and(|links| links.iter().all(|link| *link != theirs))), "{act}: the sub-account's record never read: {:?}", dialer.ops());
     }
 }
 

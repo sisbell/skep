@@ -19,7 +19,7 @@ const MAX_HELP_CARD_CHARS: usize = 400;
 const MAX_INSTRUCTIONS_CHARS: usize = 2000;
 
 /// The tools whose card ends naming its full reference in the help store.
-const REFERENCED: [&str; 23] = [
+const REFERENCED: [&str; 24] = [
     "create_well_known_document",
     "doc_metadata",
     "edit",
@@ -31,6 +31,7 @@ const REFERENCED: [&str; 23] = [
     "publication_count",
     "publication_confirm",
     "publication_standing",
+    "publication_price",
     "merge_compose",
     "merge_land",
     "merge_undo",
@@ -272,6 +273,197 @@ fn wire_frame_makes_the_name_the_op_and_the_arguments_the_frame() {
     assert_eq!(frame("insert", json!({"from_": "1.1", "op": "delete"})), json!({"op": "insert", "from_": "1.1"}));
 }
 
+/// A read's position is taken out of its frame and sent as the read's.
+///
+/// `op_frame` answers the `op` row's `frame` argument: a read whose
+/// arguments carry `as_of` is the row's `/op-at` form — the position as
+/// `at`, the rest of the arguments the frame, `as_of` no member of it — and
+/// a read without one is its frame at the head; a typed write's `as_of` is
+/// its own member and stays in its frame, sent at the head, and so does
+/// every member of any other write (the mutant that drops the position sends
+/// the read at the head; the one that lifts a write's sends the write to the
+/// board's history, which refuses it `write_at_history`).
+#[test]
+fn a_reads_position_is_sent_as_the_rows_op_at_form_and_a_writes_stays_its_own() {
+    let frame = |op: &str, args: Value| -> Value {
+        let Value::Object(args) = args else { panic!("arguments are an object") };
+        op_frame(op, args)
+    };
+    let region = json!([{"start": "1.1", "width": "0.9"}]);
+    assert_eq!(
+        frame("image", json!({"d": "1.0.1.0.64", "region": region, "as_of": 41})),
+        json!({"at": 41, "frame": {"op": "image", "d": "1.0.1.0.64", "region": region}}),
+        "the position the read is made at, and no member of its frame"
+    );
+    assert_eq!(frame("image", json!({"d": "1.0.1.0.64", "region": region})), json!({"op": "image", "d": "1.0.1.0.64", "region": region}), "no position: the head");
+    assert_eq!(frame("image", json!({"d": "1.0.1.0.64", "region": region, "as_of": 0})), json!({"at": 0, "frame": {"op": "image", "d": "1.0.1.0.64", "region": region}}), "position 0 is a position");
+    let insert = json!({"doc": "1.0.1.0.64", "at": {"subspace": "1", "ordinal": "1"}, "values": ["x"], "as_of": 41});
+    let mut sent = insert.clone();
+    sent["op"] = json!("insert");
+    assert_eq!(frame("insert", insert), sent, "a typed write's as_of is the write's own member, sent at the head");
+    for op in DISPATCH_OPS {
+        let sent = frame(op, json!({"as_of": 7}));
+        assert_eq!(sent.get("at").is_some(), is_read(op), "{op}: sent at a position exactly where it is a read: {sent}");
+    }
+}
+
+/// Every read takes a position, and no write does but the typed ones.
+///
+/// By the shell's one list of the wire's write kinds, thirty-four of the
+/// dispatch's ops are reads: the door admits each with a non-negative
+/// integer `as_of` and refuses one of any other form naming the member,
+/// and each one's schema names the member, an integer from 0, in the one
+/// description, which names the topic that tells it. Of the eighteen writes,
+/// the six typed ones carry `as_of` as their own required member, and the
+/// door passes it unread; the door refuses every other write an `as_of`,
+/// naming the member, before any frame, and none of their schemas names
+/// one. The `/op-at` shape itself is refused as it was, on a read as on a
+/// write. The READING AT A POSITION topic says what is promised: the read,
+/// its pages of one state, its cost, its refusals, and that no write takes
+/// one (the mutant that admits a position on a write sends the board a
+/// frame it refuses).
+#[test]
+fn every_read_takes_a_position_and_no_write_does_but_the_typed_ones() {
+    let catalog = Catalog::load(EMBEDDED).expect("embedded tools.json must validate");
+    let args = |v: Value| -> Map<String, Value> {
+        let Value::Object(m) = v else { panic!("arguments are an object") };
+        m
+    };
+    let schema_of = |op: &str| &catalog.tools.iter().find(|t| t["name"] == op).unwrap_or_else(|| panic!("the {op} card"))["inputSchema"];
+    let (reads, writes): (Vec<&str>, Vec<&str>) = DISPATCH_OPS.iter().partition(|op| is_read(op));
+    assert_eq!((reads.len(), writes.len()), (34, 18), "the dispatch's ops, by the shell's list of write kinds");
+    assert!(skep_shell::WRITE_KINDS.contains(&"publish") && skep_shell::WRITE_KINDS.contains(&"set_arrangement"), "the premise: the list is the wire's, the two writes no tool names among them");
+    let shared = schema_of("image")["properties"][POSITION].clone();
+    assert_eq!((&shared["type"], &shared["minimum"]), (&json!("integer"), &json!(0)), "a position is a non-negative integer");
+    for op in &reads {
+        assert_eq!(Tool::admit(op, &args(json!({POSITION: 41}))), Ok(Tool::Op(op)), "{op}: a read at a position");
+        assert_eq!(Tool::admit(op, &args(json!({POSITION: 0}))), Ok(Tool::Op(op)), "{op}: position 0");
+        for unformed in [json!("41"), json!(-1), json!(4.5), json!(null), json!({"at": 41})] {
+            let err = Tool::admit(op, &args(json!({POSITION: unformed}))).expect_err("a position of no form");
+            assert!(err.contains(&format!("{op}'s 'as_of' is the position to read at")), "{op} {unformed}: {err}");
+        }
+        assert_eq!(schema_of(op)["properties"][POSITION], shared, "{op}: the schema names the position, as every read's does");
+        assert!(!schema_of(op)["required"].as_array().is_some_and(|required| required.contains(&json!(POSITION))), "{op}: a read at the head names none");
+        let err = Tool::admit(op, &args(json!({"at": 5, "frame": {"op": op}}))).expect_err("the /op-at shape");
+        assert!(err.contains("'at'") && err.contains("'frame'") && err.contains("is asked by 'as_of' on the read's own tool"), "{op}: the shell's own form stays refused, the way named: {err}");
+    }
+    let typed: Vec<&str> = writes.iter().copied().filter(|op| schema_of(op)["properties"].get(POSITION).is_some()).collect();
+    assert_eq!(typed, TYPED_WRITES, "the writes whose own frame carries the member: the typed writes");
+    for op in &writes {
+        let given = Tool::admit(op, &args(json!({POSITION: 41, "changes": []})));
+        if TYPED_WRITES.contains(op) {
+            assert_eq!(given, Ok(Tool::Op(op)), "{op}: the typed state is the write's own member");
+            assert!(schema_of(op)["required"].as_array().is_some_and(|required| required.contains(&json!(POSITION))), "{op}: and it is required");
+        } else {
+            let err = given.expect_err("a position on a write");
+            assert!(err.contains(&format!("{op} is a write and takes no 'as_of'")), "{op}: refused naming the member: {err}");
+        }
+    }
+    let said = topic(&catalog, "READING AT A POSITION");
+    for promised in [
+        "every read tool takes one as as_of",
+        "answered from the board as it stood at that position",
+        "send the first page again with as_of",
+        "no page is refused page_moved",
+        "rebuilds that state by folding the journal forward",
+        "never one for a loop",
+        "history_busy",
+        "history_reclaimed with floor",
+        "beyond_head with head",
+        "not_a_position with nearest",
+        "A write tool given as_of is refused by the adapter before anything is sent",
+        "(THE TYPED STATE)",
+    ] {
+        assert!(said.contains(promised), "the topic says `{promised}`: {said}");
+    }
+    let shared = shared["description"].as_str().expect("the position's description");
+    assert!(shared.contains("it rebuilds the state for the read"), "a read's schema says what the position costs: {shared}");
+}
+
+/// The `edit` reference names both budgets its one code answers.
+///
+/// `too_many_ispans` is the board's code for two budgets (wire.md §Rejection
+/// codes): the placement's, on the ispans a call places, and the list's, on
+/// the ispans the draft's list would hold once the call is made. The
+/// reference names each with its figure — the figures `docs/wire.md` states,
+/// which the daemon's suite holds to the store's constants, the placement's
+/// the one this adapter's client holds too — says which names a site, and
+/// what to do; the frame's own cap, the same number, is said to stand ahead
+/// of the placement's (the mutant that drops the list's clause leaves an
+/// agent refused `too_many_ispans` on an edit placing one ispan with nothing
+/// to read it by).
+#[test]
+fn the_edit_reference_names_both_budgets_its_one_code_answers() {
+    let wire = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/wire.md")).expect("docs/wire.md");
+    let stated = |constant: &str| -> u64 {
+        let rest = wire.split_once(&format!("`{constant}` =")).unwrap_or_else(|| panic!("wire.md states {constant}")).1;
+        rest.split_whitespace().next().and_then(|figure| figure.trim_end_matches(|c: char| !c.is_ascii_digit()).parse().ok()).unwrap_or_else(|| panic!("wire.md states {constant}'s figure"))
+    };
+    let (placed, listed) = (stated("MAX_PLACED_ISPANS"), stated("MAX_LIST_ISPANS"));
+    assert_eq!(placed as usize, skep_client::publication::MAX_WIRE_ISPANS, "the premise: the placement's budget is the cap the client holds a frame's ispans to");
+    assert!(listed > placed, "the premise: two budgets, the list's the larger: {placed}, {listed}");
+    let catalog = Catalog::load(EMBEDDED).expect("embedded tools.json must validate");
+    let said = reference(&catalog, "edit");
+    for spelled in [
+        "too_many_ispans, the board's one code for two budgets".to_string(),
+        format!("THE PLACEMENT, a call placing more than {placed} ispans together, which names no site"),
+        "which this frame's own cap, the same number, refuses malformed ahead of it".to_string(),
+        format!("THE LIST, changes that together would leave doc's list of ispans longer than {listed}, whatever the call places"),
+        "naming doc in site.addr, the count beside the cap in detail".to_string(),
+        format!("or placing at most {placed} ispans together"),
+    ] {
+        assert!(said.contains(&spelled), "the edit reference says `{spelled}`: {said}");
+    }
+    assert!(!said.contains("past the board's own ispan budget"), "one budget named for two: {said}");
+}
+
+/// The re-said read cards state what each read answers and costs.
+///
+/// `retrieve_i`'s card says its answer is an item a stretch, never one a
+/// position, with the item's three members and the positions budget — the
+/// board's delivery budget, as the client holds it — counted in positions
+/// whatever the items number; `window_ftt`'s says what a page costs the
+/// board, a home read from the cursor on and never whole; and the price's
+/// reference says when to use it and when the open, what each of its two
+/// forms reads, and that nothing stands.
+#[test]
+fn the_re_said_read_cards_state_what_each_read_answers_and_costs() {
+    use skep_client::search::MAX_DELIVERY_ITEMS;
+    let catalog = Catalog::load(EMBEDDED).expect("embedded tools.json must validate");
+    let by_identity = card(&catalog, "retrieve_i");
+    for spelled in [
+        "one item {at, width, value} per STRETCH of the positions, never one a position".to_string(),
+        "a run of single-byte values is one content (hex where the run is no UTF-8)".to_string(),
+        "a composite value its own atom, one position wide".to_string(),
+        "a run holding nothing one null".to_string(),
+        "no item runs from one span into the next".to_string(),
+        format!("A read of more than {MAX_DELIVERY_ITEMS} positions, the spans' widths summed, is refused too_many_items, whatever its items would number"),
+    ] {
+        assert!(by_identity.contains(&spelled), "retrieve_i's card says `{spelled}`: {by_identity}");
+    }
+    assert!(!by_identity.contains("one item per position"), "the read answers stretches: {by_identity}");
+    let window = card(&catalog, "window_ftt");
+    for spelled in ["up to n addresses strictly past cursor cur", "a home is read from the cursor on and no further than the page holds, never whole", "list a large home page by page", "a page still looks at every hit of the home on that slot"] {
+        assert!(window.contains(spelled), "window_ftt's card says `{spelled}`: {window}");
+    }
+    let price = reference(&catalog, "publication_price");
+    for spelled in [
+        "price a candidate part, narrow it where price.over names a term, price again",
+        "publication_open is for the publication you mean to confirm: it holds a panel, which this call never does",
+        "TWO FORMS, told apart by ispans",
+        "in one read (publish_cost)",
+        "costs as many reads here as at an open",
+        "it sends those members as they stand in ONE read, so no draft need stand and nothing is minted",
+        "none a copy this adapter keeps",
+        "Each is null where the board was not asked",
+        "a standing or a held panel of yours, with its switches and answers, stays exactly as it was",
+    ] {
+        assert!(price.contains(spelled), "the price's reference says `{spelled}`: {price}");
+    }
+    let publishing = topic(&catalog, "PUBLISHING");
+    assert!(publishing.contains("publication_price answers the board's price of a draft's publication, or of a publish frame of your own"), "PUBLISHING names the price with no panel: {publishing}");
+}
+
 /// An `edit` call is one of the board's two frames, by what its changes
 /// carry.
 ///
@@ -315,12 +507,14 @@ fn an_edit_whose_changes_place_ispans_is_sent_as_set_arrangement() {
 
 /// The dispatch has two kinds of tool, and is counted.
 ///
-/// Fifty-two wire ops — every op of wire.md §Operations but `publish`, the
+/// Fifty-two wire ops — every op of wire.md §Operations but `publish` and
+/// `publish_cost`, which `publication_price` serves, the
 /// six the first catalog lacked among them, the count by home, the
 /// retracted-links read, the landing, the well-known creation and the line
-/// read — and twenty-six adapter tools, the `publication` family's four
-/// among them, the read of a draft's standing beside them, the `merge`
-/// family's four after it and before `session_info`, the two text edits,
+/// read — and twenty-seven adapter tools, the `publication` family's four
+/// among them, the read of a draft's standing and the price with no panel
+/// stood beside them, the `merge`
+/// family's four after them and before `session_info`, the two text edits,
 /// `replace_text` and `edit_text`, the move of whole lines, `move_lines`,
 /// the mark of a draft, `mark_text`, the diff since one, `diff_text`, the
 /// restore of a draft's past state, `restore_text`, and `help`, which takes
@@ -334,8 +528,9 @@ fn the_dispatch_has_two_kinds_and_is_counted() {
     let set: std::collections::BTreeSet<_> = names.iter().collect();
     assert_eq!(set.len(), names.len(), "no name twice");
     assert_eq!(DISPATCH_OPS.len(), 52);
-    assert_eq!(names.len(), 78);
-    assert_eq!(ADAPTER_TOOLS.len(), 26);
+    assert_eq!(names.len(), 79);
+    assert_eq!(ADAPTER_TOOLS.len(), 27);
+    assert!(!names.contains(&"publish_cost"), "the price read is no tool of its own: `publication_price` serves it");
     for (name, tool, members) in [
         ("merge_compose", Tool::MergeCompose, &["doc", "alternative", "draft", "fork", "into"][..]),
         ("merge_land", Tool::MergeLand, &["resolutions", "answers"][..]),
@@ -345,11 +540,11 @@ fn the_dispatch_has_two_kinds_and_is_counted() {
         assert_eq!(Tool::named(name), Some(tool), "{name} is an adapter tool");
         assert_eq!(Tool::named(name).and_then(Tool::members), Some(members), "{name} takes its row's members");
     }
-    let merges: Vec<&str> = names.iter().copied().skip_while(|name| *name != "publication_standing").take(6).collect();
+    let merges: Vec<&str> = names.iter().copied().skip_while(|name| *name != "publication_standing").take(7).collect();
     assert_eq!(
         merges,
-        ["publication_standing", "merge_compose", "merge_land", "merge_undo", "merge_withdraw", "session_info"],
-        "the merge family's four stand after `publication_standing` and before `session_info`"
+        ["publication_standing", "publication_price", "merge_compose", "merge_land", "merge_undo", "merge_withdraw", "session_info"],
+        "the price stands after `publication_standing`, and the merge family's four after it and before `session_info`"
     );
     assert_eq!(Tool::named("help"), Some(Tool::Help));
     assert_eq!(Tool::named("help").and_then(Tool::members), Some(&["topic"][..]));
@@ -362,7 +557,7 @@ fn the_dispatch_has_two_kinds_and_is_counted() {
     assert_eq!(Tool::named("mark_text"), Some(Tool::MarkText));
     assert_eq!(Tool::named("mark_text").and_then(Tool::members), Some(&["doc"][..]));
     assert_eq!(Tool::named("diff_text"), Some(Tool::DiffText));
-    assert_eq!(Tool::named("diff_text").and_then(Tool::members), Some(&["doc", "since", "stat", "hunk"][..]));
+    assert_eq!(Tool::named("diff_text").and_then(Tool::members), Some(&["doc", "ispans", "since", "stat", "hunk"][..]));
     assert_eq!(Tool::named("restore_text"), Some(Tool::RestoreText));
     assert_eq!(Tool::named("restore_text").and_then(Tool::members), Some(&["draft", "at", "as_of"][..]));
     let order: Vec<&str> = names.iter().copied().skip_while(|name| *name != "move_lines").collect();
@@ -389,10 +584,21 @@ fn the_dispatch_has_two_kinds_and_is_counted() {
     assert_eq!(Tool::named("publication_open").and_then(Tool::members), Some(&["draft", "also", "doc", "mint", "claim", "selection", "notes", "readable_drafts", "published"][..]));
     assert_eq!(Tool::named("publication_cancel").and_then(Tool::members), Some(&[][..]));
     assert_eq!(Tool::named("publication_standing").and_then(Tool::members), Some(&["draft", "doc", "also"][..]));
+    assert_eq!(Tool::named("publication_price"), Some(Tool::PublicationPrice));
+    let price: BTreeSet<&str> = Tool::named("publication_price").and_then(Tool::members).expect("the price's members").iter().copied().collect();
+    let open: BTreeSet<&str> = Tool::named("publication_open").and_then(Tool::members).expect("the open's").iter().copied().collect();
+    let count: BTreeSet<&str> = Tool::named("publication_count").and_then(Tool::members).expect("the count's").iter().copied().collect();
+    assert!(open.is_subset(&price) && count.is_subset(&price), "the price takes the open's members and the count's: {price:?}");
+    let frame: BTreeSet<&str> = price.difference(&open.union(&count).copied().collect()).copied().collect();
+    assert_eq!(
+        frame,
+        BTreeSet::from(["ispans", "account", "base", "base_extent", "keep_base", "stretches", "places", "also_places", "links", "retract", "originals", "read_with", "supersede"]),
+        "and, at its frame's form, a publish frame's own beside them"
+    );
     for not_a_tool in ["keygen", "fingerprint", "claim", "enroll", "bind", "recover", "rotate", "retire", "handoff", "accept", "upload", "restore", "op", "session", "close", "frobnicate"] {
         assert_eq!(Tool::named(not_a_tool), None, "{not_a_tool} is no tool");
     }
-    for not_a_tool in ["publish", "publication.open", "merge.compose"] {
+    for not_a_tool in ["publish", "publish_cost", "publication.open", "publication.price", "merge.compose"] {
         assert_eq!(Tool::named(not_a_tool), None, "{not_a_tool} is no tool: the shell runs a publication and a merge as its call families, each tool named with `_` for `.`");
     }
     assert_eq!(Tool::named("set_arrangement"), None, "the frame's other name is no tool: a merge's landing and its take-backs send it with a landing's terms, and an agent's positional changes — values minted, or ispans placed by identity — are `edit`'s, which sends that frame for the placed form");
@@ -474,7 +680,12 @@ fn the_dispatchs_door_admits_a_call_or_refuses_it_naming_the_culprit() {
     assert!(err.contains("mark_text takes 'doc'") && err.contains("'account'"), "{err}");
     assert_eq!(Tool::admit("diff_text", &args(json!({"doc": "1.0.1.0.64", "since": "1.0.1.0.65", "stat": true, "hunk": 2}))), Ok(Tool::DiffText));
     let err = Tool::admit("diff_text", &args(json!({"doc": "1.0.1.0.64", "mark": "1.0.1.0.65"}))).expect_err("a member the row does not take");
-    assert!(err.contains("diff_text takes 'doc', 'since', 'stat', 'hunk'") && err.contains("'mark'"), "the document compared with is `since`: {err}");
+    assert!(err.contains("diff_text takes 'doc', 'ispans', 'since', 'stat', 'hunk'") && err.contains("'mark'"), "the document compared with is `since`: {err}");
+    assert_eq!(Tool::admit("diff_text", &args(json!({"ispans": [{"i_start": "1.0.1.0.64.0.1.1", "width": "4"}], "since": "1.0.1.0.65"}))), Ok(Tool::DiffText), "the now side as I-spans");
+    assert_eq!(Tool::admit("publication_price", &args(json!({"draft": "1.0.1.0.64", "doc": "1.0.1.0.65", "switches": {"on": []}, "answers": {}}))), Ok(Tool::PublicationPrice), "the draft's form");
+    assert_eq!(Tool::admit("publication_price", &args(json!({"mint": true, "account": "1.0.1", "ispans": [], "links": [], "read_with": []}))), Ok(Tool::PublicationPrice), "the frame's form");
+    let err = Tool::admit("publication_price", &args(json!({"draft": "1.0.1.0.64", "doc": "1.0.1.0.65", "session": "s-1"}))).expect_err("a member neither form takes");
+    assert!(err.contains("publication_price takes 'draft'") && err.contains("'session'"), "{err}");
     assert_eq!(Tool::admit("restore_text", &args(json!({"draft": "1.0.1.0.64", "at": 3, "as_of": 5}))), Ok(Tool::RestoreText));
     let err = Tool::admit("restore_text", &args(json!({"doc": "1.0.1.0.64", "at": 3, "as_of": 5}))).expect_err("a member the row does not take");
     assert!(err.contains("restore_text takes 'draft', 'at', 'as_of'") && err.contains("'doc'"), "the draft restored is `draft`: {err}");
@@ -654,9 +865,11 @@ fn the_embedded_catalog_states_the_adapters_own_facts_as_the_code_holds_them() {
 /// `insert`'s `at` takes, so the frame an agent builds from it is the wire's
 /// (SP-24). The tool's reference spells the answer's three members, the
 /// `null` a line that names none takes, the `masked` flag and what it means
-/// for handing a number on, and each refusal's token; neither it nor the
-/// card promises a read of a past position, which the adapter's door
-/// refuses for every wire op; and the THE TYPED STATE topic and the
+/// for handing a number on, and each refusal's token; its schema takes the
+/// position a read is made at, `as_of`, naming the topic that tells it,
+/// and neither the reference nor the card names the shell's `/op-at` form,
+/// which the adapter's door refuses for every wire op; and the THE TYPED
+/// STATE topic and the
 /// `insert` card's `as_of` name the read among those a burst is typed
 /// against.
 #[test]
@@ -666,7 +879,7 @@ fn the_line_numbers_reference_states_the_wires_list_cap_and_the_answers_an_agent
     let entry = |name: &str| catalog.tools.iter().find(|t| t["name"] == name).unwrap_or_else(|| panic!("the {name} card"));
     let schema = &entry("line_numbers")["inputSchema"];
     let members: BTreeSet<&str> = schema["properties"].as_object().expect("a schema's properties").keys().map(String::as_str).collect();
-    assert_eq!(members, BTreeSet::from(["doc", "lines", "positions"]), "the frame's three members");
+    assert_eq!(members, BTreeSet::from(["doc", "lines", "positions", "as_of"]), "the frame's three members, and the position a read takes");
     assert_eq!(schema["required"], json!(["doc"]), "the two lists are optional");
     assert_eq!(schema["additionalProperties"], json!(false), "a closed schema");
     for list in ["positions", "lines"] {
@@ -697,9 +910,14 @@ fn the_line_numbers_reference_states_the_wires_list_cap_and_the_answers_an_agent
     ] {
         assert!(said_all.contains(said), "the reference says {said:?}: {said_all}");
     }
+    // What is promised of a past position: the read at one, by `as_of`, as
+    // every read's schema says and the topic it names tells; never the
+    // shell's `/op-at` form, which the adapter's door refuses.
     for text in [said_all, card(&catalog, "line_numbers")] {
-        assert!(!text.contains("op-at") && !text.contains("past position"), "no historical read is promised: {text}");
+        assert!(!text.contains("op-at"), "the shell's own form of a read at a position is no agent's to send: {text}");
     }
+    let position = schema["properties"]["as_of"]["description"].as_str().expect("the position's description");
+    assert!(position.contains("A position to read at, in place of the head") && position.contains("(READING AT A POSITION)"), "the read at a position is promised, and its topic named: {position}");
     let typed = topic(&catalog, "THE TYPED STATE");
     assert!(typed.contains("(retrieve_v, image, retrieve_doc_v_span_set, line_numbers)"), "the topic names the read: {typed}");
     let as_of = entry("insert")["inputSchema"]["properties"]["as_of"]["description"].as_str().expect("insert's as_of");
@@ -789,8 +1007,10 @@ fn every_topic_the_catalog_names_is_a_help_topic() {
 /// `at`, `width` and exactly one of `values` and `ispans`, the schema closed
 /// to any other member. The `image`
 /// tool takes the continuation, `cur`, an object of the go-on's three
-/// members, and its card names the page, the go-on and the refusal of a
-/// moved draft's. No text of the catalog names `too_fragmented`, and none
+/// members, and its card names the page, the go-on, the refusal of a
+/// moved draft's and the two ways past it — the first page again, or every
+/// page at one position, with what that costs the board. No text of the
+/// catalog names `too_fragmented`, and none
 /// says a document in more ispans than an image answers is refused.
 #[test]
 fn the_catalog_spells_an_edit_with_no_landing_and_an_image_with_its_page() {
@@ -816,11 +1036,11 @@ fn the_catalog_spells_an_edit_with_no_landing_and_an_image_with_its_page() {
     let head = edit["properties"]["head"]["description"].as_str().expect("the head's description");
     assert!(head.contains("head_moved") && head.contains("records nothing"), "{head}");
     let image = &entry("image")["inputSchema"];
-    assert_eq!(members(image), BTreeSet::from(["d", "region", "own", "cur"].map(String::from)));
+    assert_eq!(members(image), BTreeSet::from(["d", "region", "own", "cur", "as_of"].map(String::from)), "and the position a read takes");
     assert_eq!(members(&image["properties"]["cur"]), BTreeSet::from(["at", "surface", "arranged_at"].map(String::from)), "the go-on, whole");
     assert_eq!((&image["properties"]["cur"]["required"], &image["properties"]["cur"]["additionalProperties"]), (&json!(["at", "surface"]), &json!(false)));
     let said = card(&catalog, "image");
-    for token in ["image_page", "ispans", "next: {at, surface, arranged_at}", "cur: next", "page_moved", "bad_region", "4096 ispans"] {
+    for token in ["image_page", "ispans", "next: {at, surface, arranged_at}", "cur: next", "page_moved", "bad_region", "4096 ispans", "begin again from the first page", "send every page as_of", "the board rebuilds for the read", "(READING AT A POSITION)"] {
         assert!(said.contains(token), "image's card says `{token}`: {said}");
     }
     let texts = catalog.tools.iter().filter_map(|t| t["description"].as_str()).chain(catalog.help.iter().map(|(_, text)| text.as_str()));
@@ -855,7 +1075,7 @@ fn every_card_and_the_instructions_are_short() {
 /// A tool's topic stands in the help store exactly where its card ends
 /// `Full reference: help("<name>").`, so no card points at a topic that is
 /// not there and no reference waits unnamed; the tools with a reference are
-/// the twenty-three whose whole text an agent needs only when a call goes
+/// the twenty-four whose whole text an agent needs only when a call goes
 /// the way it covers.
 #[test]
 fn a_card_with_a_reference_points_to_it() {
@@ -886,7 +1106,7 @@ fn each_short_card_says_what_an_agent_needs_first() {
     let catalog = Catalog::load(EMBEDDED).expect("embedded tools.json must validate");
     let mib = format!("{} MiB", crate::media::MAX_FETCH_BYTES / (1024 * 1024));
     let pairs = format!("at most {MAX_WIRE_LIST} pairs");
-    let said: [(&str, &[&str]); 24] = [
+    let said: [(&str, &[&str]); 25] = [
         ("merge_compose", &["MERGING", "alternative", "draft", "fork", "into", "\"landed\"", "\"reopened\"", "\"merged\"", "EDITING", "merge_land", "base_unknown", "held_lines", "isError"]),
         ("merge_land", &["resolutions", "\"ispan.part\"", "\"landed\"", "\"restated\"", "supersede_refused", "head_moved", "window_parts_owed", "no_merge", "isError", "not undone"]),
         (
@@ -975,6 +1195,8 @@ fn each_short_card_says_what_an_agent_needs_first() {
                 "arrangement_moved",
                 "call again",
                 "a publication re-minted pair with since",
+                "ispans",
+                "{i_start, width}",
             ],
         ),
         (
@@ -1000,6 +1222,10 @@ fn each_short_card_says_what_an_agent_needs_first() {
         ("publication_confirm", &["\"acknowledged\"", "\"restated\"", "\"refused\"", "no_panel"]),
         ("publication_count", &["no_panel"]),
         ("publication_standing", &["at_head", "behind", "base_unrecorded"]),
+        (
+            "publication_price",
+            &["publication_open", "publication_count", "TWO FORMS", "ispans", "mint: true", "nothing is minted", "ONE read", "{price, read_budget, entry_budget, byte_budget, unit_budget, position_budget}"],
+        ),
         ("held", &["resolve", "sent"]),
         ("resolve", &["\"drop\"", "\"send\"", "\"kept\": true", "may_have_landed", "landing_unread"]),
         ("changes_since", &["next", "log_position", "history_reclaimed"]),
@@ -1109,6 +1335,7 @@ fn each_adapter_tool_takes_its_shell_rows_members_bar_the_session_and_board() {
             Tool::PublicationConfirm => "publication.confirm",
             Tool::PublicationCancel => "publication.cancel",
             Tool::PublicationStanding => "publication.standing",
+            Tool::PublicationPrice => "publication.price",
             Tool::MergeCompose => "merge.compose",
             Tool::MergeLand => "merge.land",
             Tool::MergeUndo => "merge.undo",
@@ -1242,6 +1469,7 @@ fn the_publication_references_state_the_shells_shapes() {
         ("publication_confirm", "publication.confirm", &[][..]),
         ("publication_cancel", "publication.cancel", &[][..]),
         ("publication_standing", "publication.standing", &[][..]),
+        ("publication_price", "publication.price", &["Price"][..]),
     ] {
         let head = format!("  '{row}'(args: ");
         let line = declarations.lines().find(|line| line.starts_with(head.as_str())).unwrap_or_else(|| panic!("skep-shell declares the row {row}"));
@@ -1692,7 +1920,21 @@ fn the_catalog_tells_an_agent_the_edits_figures_as_the_code_holds_them() {
         assert!(said.contains(&spelled), "diff_text's reference says `{spelled}`: {said}");
     }
     let schema = &entry("diff_text")["inputSchema"];
-    assert_eq!(schema["required"], json!(["doc", "since"]));
+    assert_eq!(schema["required"], json!(["since"]), "the now side is `doc` or `ispans`, so neither is required of every call");
+    let ispan = &schema["properties"]["ispans"]["items"];
+    let declared: BTreeSet<&str> = skep_shell::shapes::shape("ImageIspan").expect("skep-shell declares ImageIspan").fields.iter().map(|field| field.name).collect();
+    assert_eq!(ispan["properties"].as_object().expect("an ispan's members").keys().map(String::as_str).collect::<BTreeSet<&str>>(), declared, "an ispan of the now side is the shell's ImageIspan");
+    assert_eq!((&ispan["required"], &ispan["additionalProperties"]), (&json!(["i_start", "width"]), &json!(false)));
+    for spelled in [
+        "THE NOW SIDE AS I-SPANS: in place of doc, ispans",
+        "give doc or ispans, never both",
+        "reads the spans' text by identity (retrieve_i)",
+        "the rows a draft arranging those spans would be answered",
+        "Its answers name since under doc too",
+        "what: draft, since or ispans",
+    ] {
+        assert!(said.contains(spelled), "diff_text's reference says `{spelled}`: {said}");
+    }
     assert_eq!(schema["properties"]["stat"]["type"], "boolean");
     assert_eq!((&schema["properties"]["hunk"]["type"], &schema["properties"]["hunk"]["minimum"]), (&json!("integer"), &json!(1)), "a hunk is a whole number from 1");
     let said = reference(&catalog, "mark_text");

@@ -3,14 +3,15 @@
 //! costs, counted: its links and the homes it passes.
 
 use crate::common;
-use crate::heap::settled_heap_bytes;
+use crate::heap::{heap_asked_and_peak, settled_heap_bytes};
 
 use common::*;
+use skep_address::Address;
 use skep_arrangement::AsOf;
 use skep_arrangement::Vstream;
 use skep_discovery::{
-    find_links_v_history_on, findlinks_v_on, window_ftt_on, window_v_on, FourSet, LinkRow,
-    SlotSpec,
+    find_links_v_history_on, findlinks_ftt_on, findlinks_v_on, window_ftt_on, window_v_on, Cursor,
+    FourSet, LinkRow, SlotSpec, Window,
 };
 use skep_kernel::Kernel;
 use skep_links::{enc, HasLinks, LinkWriter};
@@ -475,6 +476,140 @@ fn region_count_enumeration_and_window_read_out_one_selection_index() {
                 drained, enumerated,
                 "the window drains sel for {region:?} at n = {n}"
             );
+        }
+    }
+}
+
+/// A world of one home, doc1, holding `links` links of the suite's relation
+/// type, each from the document's first position to an address of its own.
+fn one_home_of(links: u32) -> Kernel<World> {
+    let k = kernel();
+    seed_content(&k, &doc1(), 1);
+    let store = LinkWriter::new(&k, &EVERYONE);
+    for i in 0..links {
+        link(&store, &doc1(), &[ca(1)], &[ca(1_000 + i)]);
+    }
+    k
+}
+
+/// The descriptors that name one home: the home alone, whose links are its
+/// key range; the home beside its links' type, whose links are the type
+/// slot's stab within it; and every slot unconstrained, whose homes are the
+/// store's.
+fn shapes_of_one_home() -> [(&'static str, FourSet); 3] {
+    let home = SlotSpec::Spans(enc([&doc1()]));
+    [
+        ("the home alone", FourSet { home: home.clone(), ..FourSet::any() }),
+        ("the home and its links' type", FourSet { home, ty: SlotSpec::Spans(rel_ty()), ..FourSet::any() }),
+        ("no slot constrained", FourSet::any()),
+    ]
+}
+
+/// The page past `cur` an oracle cuts from the whole answer, which is in
+/// address order: the first `n` links strictly past the cursor.
+fn cut_of(whole: &[Address], cur: Cursor, n: usize) -> Window {
+    let batch: Vec<Address> = whole.iter().filter(|a| cur.as_ref().is_none_or(|c| *a > c)).take(n.max(1)).cloned().collect();
+    let exhausted = batch.len() < n.max(1);
+    let next = batch.last().cloned().or(cur);
+    Window { batch, next, exhausted }
+}
+
+/// What a listing of `k`'s one home by pages of `n` asks of the heap: the
+/// pages, the bytes they asked in all, and the most one page asked and held.
+fn listed(k: &Kernel<World>, q: &FourSet, n: usize) -> (usize, u64, u64, u64) {
+    let snap = k.snapshot();
+    let (mut pages, mut asked_in_all, mut most_asked, mut most_held) = (0usize, 0u64, 0u64, 0u64);
+    let mut cur: Cursor = None;
+    loop {
+        let (page, asked, held) = heap_asked_and_peak(|| window_ftt_on(&snap, q, cur.clone(), n, &every_home));
+        pages += 1;
+        asked_in_all += asked;
+        most_asked = most_asked.max(asked);
+        most_held = most_held.max(held);
+        if page.exhausted {
+            return (pages, asked_in_all, most_asked, most_held);
+        }
+        cur = page.next;
+    }
+}
+
+/// §2 — A PAGE OF ONE HOME COSTS ITS PAGE, counted. A home of ten thousand
+/// links is listed by pages of 64 and of 4,096 under each descriptor that
+/// names it: every page is the one an oracle cuts from the whole answer —
+/// from the head, from a cursor in the middle of the home, on a link since
+/// retracted, past the home's last link — and no page asks more of the heap
+/// than the same page over a home of a thousand links does, with the room a
+/// page's own links take: a page that built the home's whole answer before
+/// it cut its own would ask ten times as much at the larger home.
+#[test]
+fn a_page_of_one_home_costs_its_page_whatever_the_home_holds() {
+    const SMALL: u32 = 1_000;
+    const LARGE: u32 = 10_000;
+    let (small, large) = (one_home_of(SMALL), one_home_of(LARGE));
+    for (shape, q) in shapes_of_one_home() {
+        // The pages are the oracle's, at every cursor.
+        let snap = large.snapshot();
+        let whole = findlinks_ftt_on(&snap, &q, &every_home);
+        assert_eq!(whole.len(), LARGE as usize, "{shape}: the home's links");
+        for n in [1usize, 64, 4_096] {
+            for cur in [None, Some(doc1()), Some(la(1)), Some(la(LARGE / 2)), Some(la(LARGE - 1)), Some(la(LARGE)), Some(la(LARGE + 7)), Some(doc2())] {
+                assert_eq!(window_ftt_on(&snap, &q, cur.clone(), n, &every_home), cut_of(&whole, cur.clone(), n), "{shape}: the page of {n} past {cur:?}");
+            }
+        }
+        // What a page asks of the heap, at both homes.
+        for n in [64usize, 4_096] {
+            let page = |k: &Kernel<World>, cur: Cursor| {
+                let snap = k.snapshot();
+                let _ = window_ftt_on(&snap, &q, cur.clone(), n, &every_home);
+                let (page, asked, held) = heap_asked_and_peak(|| window_ftt_on(&snap, &q, cur, n, &every_home));
+                (page.batch.len(), asked, held)
+            };
+            let (at_small, at_large) = (page(&small, None), page(&large, None));
+            let in_the_middle = page(&large, Some(la(LARGE / 2)));
+            println!("{shape}, n = {n}: a page of {} links over {SMALL} asks {} B and holds {} B; of {} over {LARGE}, {} B and {} B; from the middle, {} B and {} B", at_small.0, at_small.1, at_small.2, at_large.0, at_large.1, at_large.2, in_the_middle.1, in_the_middle.2);
+            // The larger home's page holds more links where the smaller
+            // home ran out: the room is a page's own, the links it answers.
+            let room = PAGE_ROOM * (at_large.0 as u64 + 1);
+            assert!(at_large.1 <= at_small.1 + room, "{shape}, n = {n}: a page over {LARGE} links asks {} B, past the {} B the same page asks over {SMALL} and the {room} B its own links take", at_large.1, at_small.1);
+            assert!(in_the_middle.1 <= at_small.1 + room, "{shape}, n = {n}: a page from the middle asks {} B", in_the_middle.1);
+        }
+    }
+    // A link retracted since its page is a cursor still, and the page past
+    // it leaves it out.
+    let store = LinkWriter::new(&large, &EVERYONE);
+    store.nullify(SYS, &doc1(), &la(65)).expect("nullify succeeds");
+    for (shape, q) in shapes_of_one_home() {
+        let snap = large.snapshot();
+        let whole = findlinks_ftt_on(&snap, &q, &every_home);
+        assert!(!whole.contains(&la(65)), "{shape}: the retracted link is in no answer");
+        for cur in [Some(la(64)), Some(la(65))] {
+            assert_eq!(window_ftt_on(&snap, &q, cur.clone(), 64, &every_home), cut_of(&whole, cur.clone(), 64), "{shape}: the page past {cur:?}");
+        }
+    }
+}
+
+/// The heap bytes one link of a page's answer is allowed, beside what the
+/// same page asks over a smaller home: its address, the vector that holds
+/// it as it grows, and the key a page keeps of it while a stab is cut —
+/// 217 bytes a link as measured, with as much again for room.
+const PAGE_ROOM: u64 = 512;
+
+/// THE LISTING OF ONE HOME, MEASURED: a home of a thousand, ten thousand and
+/// a hundred thousand links listed by pages of 4,096 under each descriptor
+/// that names it, beside one read of the whole answer — the pages, the bytes
+/// the listing asked in all, and the most one page asked and held.
+#[test]
+#[ignore = "timing test - gate-full only"]
+fn the_listing_of_one_home_by_pages_reports_what_it_asks_of_the_heap() {
+    for links in [1_000u32, 10_000, 100_000] {
+        let k = one_home_of(links);
+        for (shape, q) in shapes_of_one_home() {
+            let snap = k.snapshot();
+            let (whole, asked_whole, held_whole) = heap_asked_and_peak(|| findlinks_ftt_on(&snap, &q, &every_home));
+            assert_eq!(whole.len(), links as usize);
+            let (pages, asked, most_asked, most_held) = listed(&k, &q, 4_096);
+            println!("{links} links, {shape}: {pages} pages of 4,096 asked {asked} B in all, the largest {most_asked} B asked and {most_held} B held; one read of the whole answer asked {asked_whole} B and held {held_whole} B");
+            assert_eq!(pages, links as usize / 4_096 + 1);
         }
     }
 }

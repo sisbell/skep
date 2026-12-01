@@ -67,7 +67,7 @@ use std::io::{self, Read};
 use skep_address::{document_of, Address, Level, Nat};
 use skep_arrangement::M5Rec;
 use skep_content::{ContentStretch, ContentWrite, Val};
-use skep_febe::{FebeWorld, AskedIspan, Op, OperationSurface, Rejection, Request, Response, SessionId};
+use skep_febe::{AskedIspan, FebeWorld, IValue, Op, OperationSurface, Rejection, Request, Response, SessionId};
 use skep_links::LinkRec;
 use skep_namespace::M3Rec;
 use skep_util::json::hex_string;
@@ -270,9 +270,13 @@ where
         attest: None,
     };
     match febe.execute(session, request) {
-        Response::IDelivery { items, .. } => {
-            Ok(items.into_iter().next().and_then(|item| item.value))
-        }
+        // One position asked: its one item, a byte, a composite value or
+        // nothing.
+        Response::IDelivery { items, .. } => Ok(items.into_iter().next().and_then(|item| match item.value {
+            IValue::Bytes(bytes) => Some(Val::new(bytes)),
+            IValue::Atom(value) => Some(value),
+            IValue::Absent => None,
+        })),
         Response::Rejected(rejection) => Err(rejection),
         // M10's own contract: a read answers its one shape or a rejection.
         _ => unreachable!("retrieve_i answers i_delivery or a rejection"),

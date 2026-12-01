@@ -31,9 +31,14 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   catalog alone and so answers with no board. The wire operations of
   `docs/wire.md` §Operations are tools of their own names — the name is the
   frame's `op`, the arguments are the frame — save `publish`, which the
-  shell refuses as a frame and composes itself; the shell's own calls
-  (`boards`, `health`, `probe`, `search`, `places`, `held`, `resolve`,
-  `publication_standing`, the read of a draft's standing, the four of its
+  shell refuses as a frame and composes itself, and `publish_cost`, the
+  read that prices one, which `publication_price` serves; the shell's own
+  calls (`boards`, `health`, `probe`, `search`, `places`, `held`, `resolve`,
+  `publication_standing`, the read of a draft's standing,
+  `publication_price`, the board's price of a publication and the budgets
+  it is held to with no panel stood — of the request an open would
+  compose, or of a publication's own frame, priced in one read with
+  nothing minted — the four of its
   `publication` family, `publication_open`, `publication_count`,
   `publication_confirm` and `publication_cancel`, and the four of its
   `merge` family, `merge_compose`, `merge_land`, `merge_undo` and
@@ -42,6 +47,18 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   `edit_text`, `move_lines`, `mark_text`, `diff_text`, `restore_text` and
   `help`. The catalog an agent reads, `tools.json` beside `Cargo.toml`, is
   embedded and checked against that dispatch at startup.
+- **A read at one position.** Every wire read takes `as_of`, a position
+  of the board's log that an earlier answer's `at` or `as_of` carried, and
+  is then answered from the board as it stood there: the adapter sends the
+  read in the shell's `/op-at` form. A past state does not move, so the
+  pages of a long `image` read at one position are of one state and none
+  is refused `page_moved`, whatever a writer does meanwhile. The board
+  rebuilds the state for the read, a few at a time, so it is the read for
+  what the head cannot give; its refusals (`history_busy`,
+  `history_reclaimed`, `beyond_head`, `not_a_position`) are data. No write
+  is sent so: a typed write's own `as_of` goes with its frame to the head,
+  and any other write given one is refused -32602 before a frame is made.
+  The `help` topic `READING AT A POSITION` tells an agent the rest.
 - **Short cards, the detail behind `help`.** A client cuts a long tool
   description or server instructions, so the instructions and each card
   say what an agent needs first: what the tool does, when to use it, its

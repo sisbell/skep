@@ -341,14 +341,21 @@ fn origin_values(port: u16, token: &str, origin: &str) -> Option<HashMap<String,
             if delivery["resp"].as_str() != Some("i_delivery") {
                 return None;
             }
-            // One item per I-position, `at` the address and `value` the one
-            // delivery value M4 holds there — never `null` for an address an
-            // arrangement holds.
+            // One item per stretch of the positions, `at` its first address
+            // and `value` what M4 holds there — a byte a position, or one
+            // composite value — never `null` for an address an arrangement
+            // holds: each position's value at `at` and its offset.
             for item in delivery["items"].as_array()? {
                 let mut values = Vec::new();
                 delivery_item_values(&item["value"], &mut values)?;
-                let [value] = <[Vec<u8>; 1]>::try_from(values).ok()?;
-                map.insert(item["at"].as_str()?.to_string(), value);
+                if item["width"].as_str()?.parse::<usize>().ok()? != values.len() {
+                    return None;
+                }
+                let (chain, first) = item["at"].as_str()?.rsplit_once('.')?;
+                let first: u64 = first.parse().ok()?;
+                for (offset, value) in values.into_iter().enumerate() {
+                    map.insert(format!("{chain}.{}", first + offset as u64), value);
+                }
             }
         }
     }

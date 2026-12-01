@@ -902,7 +902,8 @@ fn marks_of(shell: &Shell, session: &str, draft: &str) -> Vec<String> {
 /// Checks `text.mark`'s and `text.diff`'s own order, with no daemon.
 ///
 /// Each reads its members before the session — `text.mark` its `doc`,
-/// `text.diff` its `doc`, its `since`, then `stat` and `hunk` where they are
+/// `text.diff` its now side, `doc` or `ispans` and never both, its `since`,
+/// then `stat` and `hunk` where they are
 /// present — each `malformed_args` naming the member under a session that
 /// names nothing; in their form the call goes on to the session, which is
 /// gone. A bare session's `text.mark` is refused `write_in_bare_session`
@@ -925,7 +926,13 @@ fn text_mark_and_text_diff_read_their_members_first_and_the_diff_asks_no_write_d
     assert_eq!(shell.call("text.mark", &json!({"session": "s-gone", "doc": "1.0.1.0.66"})).unwrap_err().name(), "session_ended", "in its form, the member passes to the session");
     let keyless = shell.call("text.mark", &json!({"session": bare, "doc": "1.0.1.0.66"})).unwrap_err();
     assert_eq!((keyless.name(), keyless.to_value()["call"].as_str()), ("write_in_bare_session", Some("text.mark")), "{keyless}");
-    assert_eq!(what("text.diff", json!({"session": "s-gone", "since": "1.0.1.0.67"})), "doc", "missing");
+    assert_eq!(what("text.diff", json!({"session": "s-gone", "since": "1.0.1.0.67"})), "doc or ispans", "neither side named");
+    assert_eq!(what("text.diff", json!({"session": "s-gone", "doc": "01.0.1", "since": "1.0.1.0.67"})), "doc", "another spelling");
+    let ispans = json!([{"i_start": "1.0.1.0.66.0.1.1", "width": "4"}]);
+    assert_eq!(what("text.diff", json!({"session": "s-gone", "doc": "1.0.1.0.66", "ispans": ispans, "since": "1.0.1.0.67"})), "ispans", "both sides named");
+    assert_eq!(what("text.diff", json!({"session": "s-gone", "ispans": [{"i_start": "1.0.1.0.66.0.1.1", "width": 4}], "since": "1.0.1.0.67"})), "ispans", "a width that is no decimal string");
+    assert_eq!(what("text.diff", json!({"session": "s-gone", "ispans": ispans, "since": "1..2"})), "since", "the other members as beside a draft");
+    assert_eq!(shell.call("text.diff", &json!({"session": "s-gone", "ispans": ispans, "since": "1.0.1.0.67"})).unwrap_err().name(), "session_ended", "in their form, the members pass to the session");
     assert_eq!(what("text.diff", json!({"session": "s-gone", "doc": "1.0.1.0.66"})), "since", "missing");
     assert_eq!(what("text.diff", json!({"session": "s-gone", "doc": "1.0.1.0.66", "since": "1..2"})), "since", "no address");
     assert_eq!(what("text.diff", json!({"session": "s-gone", "doc": "1.0.1.0.66", "since": "1.0.1.0.67", "stat": "true"})), "stat", "no boolean");
@@ -1390,5 +1397,76 @@ fn a_diff_whose_session_the_board_ended_reads_its_records_under_the_re_open() {
     let gone = signed.call("held", &json!({"session": session})).unwrap_err().to_value();
     assert!(gone["reason"]["session"].is_string(), "the premise: the death was met and the session re-opened: {gone}");
     signed.shutdown();
+    sd.shutdown();
+}
+
+/// Checks that a diff of I-spans is the diff of the draft arranging them.
+///
+/// A draft staged from an edition is marked and published — the shot
+/// re-windows it onto the member's words, the mark keeping the draft's own —
+/// then changed: a digit typed into a line, a line typed again whole, and a
+/// line moved. The draft's image, handed to `text.diff` as `ispans` in place
+/// of the draft, answers what the draft's own diff since the mark answers,
+/// row for row, with its counts and its notes — `doc` naming the mark, the
+/// one document such a call names — and so do the counts alone. The call
+/// images the mark and no draft, reads the spans' text and the gone spans by
+/// identity and no text by position, and reads the records the publication
+/// left; the counts alone read no text at all (the mutant that reads
+/// `ispans` as `since`'s own image answers `unchanged`).
+#[test]
+fn a_diff_of_ispans_answers_the_rows_of_the_draft_that_arranges_them() {
+    let dir = TempDir::new().unwrap();
+    let (sd, g, relay) = super::publication::relayed_ground(&dir);
+    let (draft, edition) = staged_lines(&g);
+    let call = |name: &str, args: Value| g.call(name, args).unwrap_or_else(|r| panic!("{name}: {r}"));
+    let mark = call("text.mark", json!({"session": g.session, "doc": draft}))["mark"].as_str().expect("the mark").to_string();
+    publish(&g, &draft, &edition);
+    assert!(addresses(&g.shell, &g.session, &draft).iter().all(|a| a.starts_with(&format!("{edition}.0.1."))), "the premise: a publication between, the draft re-windowed onto the member's words");
+    call("text.edit", json!({"session": g.session, "doc": draft, "edits": [{"old": "beta = 2", "new": "beta = 20"}]}));
+    // A line typed again whole, its line break with it: every byte new.
+    call("text.edit", json!({"session": g.session, "doc": draft, "edits": [{"old": "keep this line as it is\n", "new": ""}]}));
+    call("text.edit", json!({"session": g.session, "doc": draft, "edits": [{"old": "beta", "new": "keep this line as it is\nbeta"}]}));
+    call("text.move", json!({"session": g.session, "doc": draft, "first": 4, "before": 1}));
+    assert_eq!(text_of(&g.shell, &g.session, &draft), "tail stays\nalpha = 1\nkeep this line as it is\nbeta = 20\n", "the premise");
+
+    let ispans = g.op(skep_client::board::frames::image(&draft, 1, u64::MAX))["ispans"].clone();
+    assert!(ispans.as_array().is_some_and(|ispans| ispans.len() >= 4), "the premise: the change held as I-spans: {ispans}");
+    let of_the_draft = call("text.diff", json!({"session": g.session, "doc": draft, "since": mark}));
+    let rows: Vec<&str> = of_the_draft["rows"].as_array().expect("rows").iter().filter_map(Value::as_str).collect();
+    let kinds: Vec<&str> = of_the_draft["notes"].as_array().expect("notes").iter().filter_map(|note| note["kind"].as_str()).collect();
+    assert!(
+        rows.iter().any(|row| row.starts_with('>')) && rows.iter().any(|row| row.starts_with('+')) && rows.iter().any(|row| row.starts_with('-')) && kinds.contains(&"moved") && kinds.contains(&"retyped"),
+        "the premise: a line moved, a line changed and a line typed again: {of_the_draft}"
+    );
+    // What a call asked of the board: its frames of the kinds a diff sends,
+    // and any text read by position of either document.
+    let asked_since = |from: usize| -> (Vec<String>, usize) {
+        let frames = relay.frames().split_off(from);
+        let of_the_diff: Vec<String> = frames.iter().filter_map(|frame| frame["op"].as_str()).filter(|op| ["image", "retrieve_i"].contains(op)).map(str::to_string).collect();
+        let by_position = frames.iter().filter(|frame| [&frame["doc"], &frame["specs"][0]["doc"]].iter().any(|doc| **doc == draft.as_str() || **doc == mark.as_str())).count();
+        (of_the_diff, by_position)
+    };
+    let from = relay.frames().len();
+    let answer = call("text.diff", json!({"session": g.session, "ispans": ispans, "since": mark}));
+    crate::shapes::assert_declared("TextDiffed", &answer);
+    let mut as_the_draft = of_the_draft.clone();
+    as_the_draft["doc"] = Value::from(mark.as_str());
+    assert_eq!(answer, as_the_draft, "row for row, with the same counts and notes");
+    assert_eq!(asked_since(from), (["image", "retrieve_i", "retrieve_i"].map(String::from).to_vec(), 0), "the mark imaged, the spans' text and the gone spans by identity, no text by position");
+    let frames = relay.frames().split_off(from);
+    let imaged: Vec<&Value> = frames.iter().filter(|frame| frame["op"] == "image").collect();
+    assert_eq!(imaged, [&skep_client::board::frames::image(&mark, 1, u64::MAX)], "the mark imaged, and no draft");
+    let read = frames.iter().find(|frame| frame["op"] == "retrieve_i").expect("a read by identity");
+    let listed: Vec<(&str, u64)> = ispans.as_array().unwrap().iter().map(|ispan| (ispan["i_start"].as_str().unwrap(), ispan["width"].as_str().unwrap().parse().unwrap())).collect();
+    assert_eq!(read, &skep_client::board::frames::retrieve_i(&listed), "the spans' text in one read, an ispan a span of it");
+
+    // The counts alone: the mark imaged, and no text read.
+    let from = relay.frames().len();
+    let counted = call("text.diff", json!({"session": g.session, "ispans": ispans, "since": mark, "stat": true}));
+    assert_eq!(asked_since(from), (vec!["image".to_string()], 0), "no text read");
+    let mut as_the_draft = call("text.diff", json!({"session": g.session, "doc": draft, "since": mark, "stat": true}));
+    as_the_draft["doc"] = Value::from(mark.as_str());
+    assert_eq!(counted, as_the_draft, "the counts alone");
+    g.shell.shutdown();
     sd.shutdown();
 }

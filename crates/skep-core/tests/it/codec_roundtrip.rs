@@ -2270,7 +2270,7 @@ fn all_responses() -> Vec<(&'static str, Response)> {
         (
             "publish_cost",
             Response::PublishCost {
-                price: ReadPrice { homes: 3, entries: 4, rewindow: 255_127, fence: 1_613, by_reference: 2_554, staged_bytes: 2_471_033, units: 1_613 },
+                price: ReadPrice { homes: 3, entries: 4, rewindow: 150_261, fence: 1_613, by_reference: 2_554, staged_bytes: 2_471_033, units: 1_613 },
                 as_of: Seq(9),
             },
         ),

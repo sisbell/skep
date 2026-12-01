@@ -1249,17 +1249,25 @@ withheld item at its own position, never coalesced:
 {"as_of":9,"items":[{"content":"a"},{"withheld":{"origin":"1.0.1.0.64","width":"3"}}],"resp":"delivery"}
 ```
 
-**`i_delivery`** — retrieve_i (the read by identity): one item per
-I-position asked, in span order, `at` the address and `value` the value
-M4 holds there rendered as one delivery value (`content`/`hex` for a
-per-byte value, `atom`/`atom_hex` for a composite) — or `null`, a position
-the document never minted or a link position. Never coalesced across
-positions: the items are the request's, one each. This example answers a
-per-byte value at the first position and `null` at the second:
+**`i_delivery`** — retrieve_i (the read by identity): the positions
+asked, in span order, at `delivery`'s granularity: one item per STRETCH
+of them, `at` the stretch's first I-address, `width` its positions — a
+natural, as every count rides the wire — and `value` what M4 holds
+there. A maximal run of single-byte values is one `content` item (or
+`hex` when the run is not UTF-8), whichever stored values hold the
+bytes; a composite value is its own `atom`/`atom_hex` item, one position
+wide, never coalesced into the run beside it; and a run of positions
+holding no value — never minted, or link positions — is one item whose
+`value` is `null`. No item runs from one span of the request into the
+next, and the widths sum to the positions asked. The address of position
+`k` of an item is `at` with `k` added to its last component, so a reader
+that wants a value at an address it asked takes it by arithmetic. This
+example answers two per-byte values, a composite value and three
+positions holding nothing:
 
 <!-- wire: response i_delivery -->
 ```json
-{"as_of":9,"items":[{"at":"1.0.1.0.1.0.1.1","value":{"content":"h"}},{"at":"1.0.1.0.1.0.1.2","value":null}],"resp":"i_delivery"}
+{"as_of":9,"items":[{"at":"1.0.1.0.1.0.1.1","value":{"content":"hi"},"width":"2"},{"at":"1.0.1.0.1.0.1.3","value":{"atom":"chunk"},"width":"1"},{"at":"1.0.1.0.1.0.1.4","value":null,"width":"3"}],"resp":"i_delivery"}
 ```
 
 **`frontier`** — content_frontier: `next`, the next unminted content
@@ -1863,8 +1871,10 @@ what the commit reads at its places; `fence`, one per
 re-inserted ispan; `by_reference`, one per ispan placed by reference, each
 ispan the shot does not re-insert; `staged_bytes`, the bytes the commit
 would stage — and
-the two budgets they are held to: `read_budget`, which
-`homes × entries + rewindow + fence + by_reference` is held to, and
+the three budgets they are held to: `read_budget`, which
+`homes × entries + rewindow + fence + by_reference` is held to;
+`entry_budget`, which `homes × entries` is held to by itself, inside
+the reads', so a request may be past it with reads to spare; and
 `byte_budget`, which `staged_bytes` is. Beside them, the re-insert the store itself refuses `too_many_values`
 on: `units`, the units the shot's draft-native ispans would be staged as —
 an atom, or a whole run of single bytes, two records each, counted off
@@ -1885,7 +1895,7 @@ nor `too_many_values`.
 
 <!-- wire: response publish_cost -->
 ```json
-{"as_of":9,"by_reference":2554,"byte_budget":67108864,"entries":4,"fence":1613,"homes":3,"position_budget":1048576,"read_budget":708608,"resp":"publish_cost","rewindow":255127,"staged_bytes":2471033,"unit_budget":131072,"units":1613}
+{"as_of":9,"by_reference":2554,"byte_budget":67108864,"entries":4,"entry_budget":65536,"fence":1613,"homes":3,"position_budget":1048576,"read_budget":708608,"resp":"publish_cost","rewindow":150261,"staged_bytes":2471033,"unit_budget":131072,"units":1613}
 ```
 
 **`key_set`** — key_set: an account's credential table (§Identity
@@ -2213,7 +2223,10 @@ off a lock-free snapshot — the caller's link-holding home count × the
 links, originals, read-with and supersede entries, plus, per draft the
 commit re-windows, a bound on what the commit reads at its places,
 plus one per re-inserted ispan and one per ispan placed by reference — past
-M7's `MAX_PUBLICATION_READS` = 708608; or the
+M7's `MAX_PUBLICATION_READS` = 708608; or the first of those terms by
+itself, the home count × the entries, past M7's
+`MAX_PUBLICATION_ENTRY_READS` = 65536, whatever room the reads' budget
+leaves; or the
 bytes the commit would stage, priced from M7's worst-case table off the
 request — a record per piece an ispan mints, a copy at its slots' spans and
 its claim per links entry, a retraction, a read-with, a claim per
@@ -2222,7 +2235,7 @@ records per piece at a kept place, the shot's placement and its values
 by the unit, an atom or a whole run of single bytes
 — past the kernel's `MAX_TXN_BYTES` = 67108864, so the kernel's own
 `txn_over_budget` is met only by a bug or a race; permanent,
-no site, `detail` naming the bound passed with its figures;
+no site, `detail` naming each bound passed with its figures;
 nothing committed, no write permit taken and no lock — §The publish
 shot and head-float, the in-lock reads' budget); and three more of M5's — `not_link_address`
 (make-link's seat step, M5 §8: the address it is to seat is not a full
@@ -2890,13 +2903,14 @@ THE COMMIT READS AT ITS PLACES, whatever the draft holds and wherever
 the places fall. The check descends to each kept place that stands
 apart from the one before it and steps along the list to one that opens
 where the one before it ends, reading no ispan between two; the record's
-two folds splice the list where the places cut it. With `E` the ispans the
+one fold splices the list where the places cut it, at its push — the
+board answers a transaction's seal itself and folds no record again. With `E` the ispans the
 draft's lists carry a place at, `P` their pieces, `A` the places that do
 not open where the place before them, in the request's order, ends, and
 `L` the height of the draft's ispan-list's tree and one — a level for
 every eight to sixteen times the ispans — the commit that lands takes at
-most `4 × E + 7 × P + ⌈P ÷ 7⌉ + A × (2 × L + 15) + 2 × ((A − 1) × (4 × L + 46) + 5 × L + 63)`
-steps (`2 × 17 × (A + 1)` for the last term where
+most `3 × E + 5 × P + ⌈P ÷ 7⌉ + A × (2 × L + 15) + (A − 1) × (4 × L + 46) + 5 × L + 63`
+steps (`17 × (A + 1)` in place of the kept stretches' last two terms where
 the draft's list is one leaf, sixteen ispans or fewer), and the commit
 that refuses, a place having moved, `E × (2 × L + 18) + 3 × P + ⌈(P + E)
 ÷ 7⌉` for its check alone, every place found by a descent; the term is
@@ -2907,7 +2921,11 @@ plus one per re-inserted ispan; plus one per ispan placed by reference —
 every ispan the shot does not re-insert, each looked up once at most,
 where the walk under a lookup, a step a stored piece of the words the
 ispan windows, is priced by no term — against
-`MAX_PUBLICATION_READS` = 708608 (173 × `MAX_SLOT_SPANS`) — an ispan no list
+`MAX_PUBLICATION_READS` = 708608 (173 × `MAX_SLOT_SPANS`), THE FIRST TERM
+HELD BESIDES BY ITSELF: the home count × the entries against
+`MAX_PUBLICATION_ENTRY_READS` = 65536 (16 × `MAX_SLOT_SPANS`), since a
+probe of a home is no step of a list, and as many probes as the reads'
+budget has steps hold the lock far longer than those steps do — an ispan no list
 places costs the re-window nothing, and a piece is an ispan's share of the
 pairing, or a stray ispan's per record covering it that the caller may
 read, a record homed in a document the caller may not read counting for
@@ -2962,9 +2980,10 @@ the edition's mint and claim
 — against the kernel's transaction budget, `MAX_TXN_BYTES` = 67108864
 (64 MiB), an upper bound on what the kernel charges, so the kernel's
 own `txn_over_budget` is met only by a bug or a race; and a request
-past either budget is refused `publication_over_budget` — permanent,
-no `site`, `detail` naming the bound passed with its figures: the five
-read terms, their total and budget, or the bytes and the transaction
+past any of the three is refused `publication_over_budget` — permanent,
+no `site`, `detail` naming each bound passed with its figures: the
+entries' reads and their budget, the five
+read terms, their total and budget, the bytes and the transaction
 budget — ahead of the write permit, both locks and every other refusal
 of a publication's, the publish-class gate included, so a refused
 request costs no permit, parks behind no writer and commits nothing.
@@ -2979,16 +2998,16 @@ commit that refuses finding each place by a descent, with its fence
 stab 32 2/7 at five levels, the tallest a draft of 21,845 ispans stands
 and what one typed in order does: 10.76 times, and sixteen times that
 is 172.2, so 173, the least that admits those ispans still.
-What the reads admit: 4096 entries over 173 link-holding homes, 1024
-over 692, 256 over 2,768; one typed word — one placed ispan — in a draft of
-any length, at its place: 97 steps in a draft of one leaf, 189 in a draft
-of 4,096 ispans and 201 in one of 65,536, their leaves full, twelve steps
+What the entries' budget admits: 4096 entries over 16 link-holding
+homes, 1024 over 64, 16384 — four lists at their cap — over 4. What the reads admit beside them: one typed word — one placed ispan — in a draft of
+any length, at its place: 60 steps in a draft of one leaf, 108 in a draft
+of 4,096 ispans and 115 in one of 65,536, their leaves full, seven steps
 a level where a draft built by edits stands taller, and its one fence
-stab; 4,066
+stab; 6,903
 typed words, a place each, among the windows of a draft of 65,536 ispans,
-158 steps a word, its fence stab and a lookup a window; 1,613
+93 steps a word, its fence stab and a lookup a window; 1,613
 placed pieces in a draft of 4,167 ispans, at
-255,127 steps and 1,613 fence stabs; a first publication placed ispan for
+150,261 steps and 1,613 fence stabs; a first publication placed ispan for
 ispan of a draft of up to 21,948 ispans at five levels, 32 2/7 steps an ispan
 with its fence stab, and of up to 23,397 at four levels, two steps
 fewer an ispan; which is inside the 65,536 ispans one request's
@@ -3006,7 +3025,7 @@ body cap, is what keeps a publication's staging inside the budget. The
 same board prices the same request the same, so the act that exists is
 a narrower request — fewer entries, narrower slots, or fewer places —
 which the ceremony prices before the act: `publish_cost` (§Arrangement)
-answers a request's six figures and the two budgets, by the function
+answers a request's six figures and the three budgets, by the function
 this refusal reads, to a client that asks before it sends — and, beside
 them, the units its re-insert comes to and the two budgets the store
 holds that to, the shot's own refusal (`too_many_values`, below). Off the same
@@ -5088,15 +5107,16 @@ nothing, in any figure. The named drafts' stored values are read for
 shot past `position_budget` is read at all.
 → `publish_cost` (§The response envelope): `homes`, `entries`,
 `rewindow`, `fence`, `by_reference`, `staged_bytes`, `units`, the
-budgets `read_budget`,
+budgets `read_budget`, `entry_budget`,
 `byte_budget`, `unit_budget` and `position_budget`, and `as_of`. A
 client admits a request where `homes ×
-entries + rewindow + fence + by_reference` is at most `read_budget` and
+entries + rewindow + fence + by_reference` is at most `read_budget`,
+`homes × entries` at most `entry_budget` and
 `staged_bytes`
 at most `byte_budget`, `units` at most `unit_budget` and the distinct
 positions its draft-native ispans name — which it counts itself — at most
 `position_budget`, by the answer's own numbers, and keeps no copy of
-any of the four budgets. This example prices the publication above:
+any of the five budgets. This example prices the publication above:
 
 <!-- wire: request publish_cost -->
 ```json
@@ -6542,14 +6562,16 @@ values at the I-ADDRESSES the `spans` name, each `{start, width}` an ispan of
 `start` is a T4-valid ELEMENT address of a document's content subspace and
 `width` a natural; a span whose `start` is any other level is
 `not_content_subspace` and an empty `width` is `empty_width`, each by index
-(§Rejection codes). → `i_delivery`, one item per position — the value M4
-holds there, or `null` where the document minted none (a position never
-minted, or a link position). The read is gated by the SAME predicate the
+(§Rejection codes). → `i_delivery`, one item per stretch of the positions
+— a run of single-byte values, a composite value, or a run where the
+document minted none (positions never minted, or link positions), `null`
+— each with its first address and its width. The read is gated by the SAME predicate the
 arrangement reads take (§The read predicate): each span's document is
 DERIVED from its `start` and consulted before the read, so a span into a
 document you may not read is `withheld` naming that document, and nothing
-of a value you may not read is delivered. A delivery past
-`MAX_DELIVERY_ITEMS` = 131072 items is refused whole (`too_many_items`).
+of a value you may not read is delivered. A read of more than
+`MAX_DELIVERY_ITEMS` = 131072 positions — the spans' widths, summed — is
+refused whole (`too_many_items`), whatever its items would number.
 
 <!-- wire: request retrieve_i -->
 ```json
@@ -6952,7 +6974,13 @@ addresses past cursor `cur`. → `page`. `window_ftt` takes the class-scan
 bound above too — the cursor narrows the page, never the population, so
 a `ty`-only (or all-`"any"`) four-set is a class scan whatever `cur` and
 `n` say; `window_v` draws on the per-document pool as `find_links_v`
-does.
+does. WHAT A `window_ftt` PAGE COSTS the daemon is the homes it passes
+and its own links: each home it reads is read from the cursor on and no
+further than the page holds, never whole, so a listing of one home by
+pages asks of the daemon in all what one `find_links_ftt` of that home
+does, whatever the home holds; where a link slot is constrained beside
+the home a page still looks at every hit of the home on that slot, and
+keeps its own.
 
 <!-- wire: request window_v -->
 ```json

@@ -458,7 +458,7 @@ fn the_composition_enumerates_as_the_daemon_filters_and_its_one_request_lands() 
     // homes and a claim more staged, by the board's count.
     let with_daughter = publication::Request { supersede: vec![addr(&format!("{e}.1.1"))], ..(*request).clone() };
     let priced = publication::price(&p, &with_daughter).expect("the board prices the frame");
-    assert_eq!(priced.bytes, request.price.bytes + skep_links::CLAIM_BYTES, "a claim staged a daughter");
+    assert_eq!(priced.bytes, request.price.bytes + skep_links::CLAIM_BYTES + 2, "a claim staged a daughter, at the daughter's own address: two ordinals beneath the document, two bytes past the link's the figure holds");
     assert!(priced.reads > request.price.reads, "an entry over the homes a daughter: {priced:?} against {:?}", request.price);
     // The request names its CHANGE against version 1: the draft's new words
     // and the window, placed past the base's nineteen positions, which no

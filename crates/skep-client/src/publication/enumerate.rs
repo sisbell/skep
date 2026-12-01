@@ -238,7 +238,7 @@ use crate::board::{T_CLAIM, T_ENROLL, T_RETIRE, T_RETRACTION, T_SUPERSEDES};
 
 use super::landed::{recompose, twin_records};
 use super::parts::{self, compose_part, origin_state, parts_of, window_records, Answer, OriginState, Part, PartComposition, PartKey, Window};
-use super::{home_of_link, owned_by, trunk_of, Door, Fault, StoredIspan, Inputs, Publisher, Ispan};
+use super::{home_of_link, owned_by, trunk_of, Door, Fault, StoredIspan, Inputs, MemberImage, Publisher, Ispan};
 
 /// The most elements one wire array may carry — the codec's `MAX_WIRE_LIST`,
 /// 4,096, which every list of a request and every four-set slot is held to
@@ -881,8 +881,11 @@ impl Enumeration {
         let walk = RecordWalk::composed(inputs, &records, &e);
         let base = e.base.clone();
         let held = base.as_ref().map(BaseImage::held).unwrap_or_default();
+        // The two ispan sets the candidates are judged against, each
+        // prepared once for every candidate's spans.
+        let (received, selection) = (MemberImage::of(&received), MemberImage::of(&selection));
         for c in &mut e.candidates {
-            let against: &[Ispan] = if is_formatting(&c.value) { &received } else { &selection };
+            let against = if is_formatting(&c.value) { &received } else { &selection };
             let on = selected_ranges(&walk.spans(c), against);
             // Key (iii) reads the candidate's ends through the walk, as the
             // request spells them, and the successor's ends as stored. A
@@ -1724,20 +1727,39 @@ pub fn is_record_class(value: &LinkValue) -> bool {
 
 /// Returns whether `value`'s stored endset touches `selection` through a
 /// content span — THE STORED-ENDSET TEST.
-pub fn touches(value: &LinkValue, selection: &[Ispan]) -> bool {
-    value.from.iter().chain(&value.to).filter_map(StoredIspan::of).any(|s| s.touches(selection))
+///
+/// `selection` is the ispans a request judges its values against, prepared
+/// once for all of them ([`MemberImage`]): each content span of the two
+/// ends is asked of it by one search ([`MemberImage::touches_stepped`]),
+/// to the first that touches, never by a step an ispan.
+pub(crate) fn touches(value: &LinkValue, selection: &MemberImage<'_>) -> bool {
+    touches_stepped(value, selection, &mut |_| {})
+}
+
+/// Answers [`touches`], its reads of the selection counted through `steps`.
+pub(crate) fn touches_stepped(value: &LinkValue, selection: &MemberImage<'_>, steps: &mut impl FnMut(u64)) -> bool {
+    value.from.iter().chain(&value.to).filter_map(StoredIspan::of).any(|s| selection.touches_stepped(&s, steps))
 }
 
 /// Returns the positions of `spans` that lie in `selection`, as
-/// `(chain, lo, hi)` ranges.
-pub(crate) fn selected_ranges(spans: &[StoredIspan], selection: &[Ispan]) -> Vec<(String, u64, u64)> {
+/// `(chain, lo, hi)` ranges: for each span in turn, its overlap with each
+/// ispan of the selection that holds a position of it, in the selection's
+/// order.
+///
+/// `selection` is prepared once for every span asked of it
+/// ([`MemberImage`]): a span's ranges are read by a search and a few steps
+/// for each ispan it meets ([`MemberImage::met_stepped`]), never by a step
+/// an ispan.
+pub(crate) fn selected_ranges(spans: &[StoredIspan], selection: &MemberImage<'_>) -> Vec<(String, u64, u64)> {
+    selected_ranges_stepped(spans, selection, &mut |_| {})
+}
+
+/// Answers [`selected_ranges`], its reads of the selection counted through
+/// `steps`.
+pub(crate) fn selected_ranges_stepped(spans: &[StoredIspan], selection: &MemberImage<'_>, steps: &mut impl FnMut(u64)) -> Vec<(String, u64, u64)> {
     let mut out = Vec::new();
     for s in spans {
-        for r in selection {
-            if let Some((lo, hi)) = r.overlap(&s.chain, s.first, s.reach()) {
-                out.push((s.chain.clone(), lo, hi));
-            }
-        }
+        out.extend(selection.met_stepped(s, steps).into_iter().map(|(lo, hi)| (s.chain.clone(), lo, hi)));
     }
     out
 }
@@ -1857,6 +1879,9 @@ pub(crate) fn enumerate_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs
     let twins = twin_records(door, p, inputs, &carried_ispans)?;
     let stray = stray_words(inputs, &carried_ispans, &twins);
     let publishable = publishable_of(carried_ispans, &stray, &windows);
+    // The publishable words prepared once, for the stored-endset test of
+    // every link the region read answers.
+    let publishable_image = MemberImage::of(&publishable);
 
     door.step("find_links_v");
     let addrs = door.region_addrs(&d, &image, &region, RegionBound::BOARD)?;
@@ -1890,7 +1915,7 @@ pub(crate) fn enumerate_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs
             return Ok(());
         }
         let touching = match &via {
-            Via::Region => touches(&value, &publishable),
+            Via::Region => touches(&value, &publishable_image),
             Via::ReadThrough(_) => true,
         };
         if !touching {

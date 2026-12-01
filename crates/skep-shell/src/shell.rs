@@ -496,7 +496,8 @@ impl<'a> Write<'a> {
 /// own act, among them — this machine's notebook's three acts beside
 /// `probe`, the door's act `node.start`, the stop `node.stop` and the
 /// restart `node.restart` (L1), the read of a draft's standing beside the
-/// publication family, `publication.standing` (skep #864), the read of a
+/// publication family, `publication.standing` (skep #864), the price of a
+/// publication with no panel stood, `publication.price`, the read of a
 /// past state before its restore, `history.past` (skep #853), the document
 /// index's listing `places` (A-255), the text edit of a draft,
 /// `text.replace` (skep #1070), several of them in one call, `text.edit`
@@ -533,6 +534,7 @@ enum Call {
     PublicationConfirm,
     PublicationCancel,
     PublicationStanding,
+    PublicationPrice,
     MergeCompose,
     MergeLand,
     MergeUndo,
@@ -560,7 +562,8 @@ impl Call {
     ///
     /// `node.start`, `node.stop` and `node.restart` stand after `probe`, whose
     /// answer each gives; the `publication` family after `op`, whose publish
-    /// arm it carries, its read of a draft's standing closing it, and the
+    /// arm it carries, its two reads closing it — a draft's standing, and a
+    /// price with no panel stood — and the
     /// `merge` family after it, whose shot its landing rides, `history.past`
     /// and `history.restore` closing the merge row that draws the restore, the
     /// read before the write; `places` stands beside `search`, `held.show`
@@ -568,7 +571,7 @@ impl Call {
     /// `text.edit`, `text.move`, `text.mark` and `text.diff` after
     /// `resolve`, the rows they are made of standing before them, and the
     /// change feed's `changes` last.
-    const ALL: [Call; 44] = [
+    const ALL: [Call; 45] = [
         Call::Boards,
         Call::Session,
         Call::Close,
@@ -593,6 +596,7 @@ impl Call {
         Call::PublicationConfirm,
         Call::PublicationCancel,
         Call::PublicationStanding,
+        Call::PublicationPrice,
         Call::MergeCompose,
         Call::MergeLand,
         Call::MergeUndo,
@@ -642,6 +646,7 @@ impl Call {
             Call::PublicationConfirm => "publication.confirm",
             Call::PublicationCancel => "publication.cancel",
             Call::PublicationStanding => "publication.standing",
+            Call::PublicationPrice => "publication.price",
             Call::MergeCompose => "merge.compose",
             Call::MergeLand => "merge.land",
             Call::MergeUndo => "merge.undo",
@@ -677,7 +682,8 @@ impl Call {
 /// `merge` family's four, `history.restore` and `held.show` among them —
 /// this machine's notebook's three acts, `node.start`, `node.stop` and
 /// `node.restart` (L1), the read of a draft's standing,
-/// `publication.standing` (skep #864), the read of a past state before its
+/// `publication.standing` (skep #864), the price of a publication with no
+/// panel stood, `publication.price`, the read of a past state before its
 /// restore, `history.past` (skep #853), the document index's listing,
 /// `places` (A-255), the text edit of a draft, `text.replace` (skep #1070),
 /// several of them in one call, `text.edit` (skep #1079), whole lines of a
@@ -1444,6 +1450,7 @@ impl Shell {
             Some(Call::PublicationConfirm) => self.publication_confirm(args),
             Some(Call::PublicationCancel) => self.publication_cancel(args),
             Some(Call::PublicationStanding) => self.publication_standing(args),
+            Some(Call::PublicationPrice) => self.publication_price(args),
             Some(Call::MergeCompose) => self.merge_compose(args),
             Some(Call::MergeLand) => self.merge_land(args),
             Some(Call::MergeUndo) => self.merge_undo(args),

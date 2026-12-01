@@ -301,19 +301,22 @@ pub fn image_own(doc: &str, from: u64, width: u64) -> Value {
     json!({"op": "image", "d": doc, "own": true, "region": [{"start": format!("1.{from}"), "width": format!("0.{width}")}]})
 }
 
-/// The room one position of a `retrieve_i` answer takes, its address apart.
+/// The most room one position of a `retrieve_i` answer takes, its address
+/// apart.
 ///
-/// An `i_delivery` answer carries one item a position asked, never
-/// coalesced (wire.md §The response envelope, `i_delivery`): a per-byte
-/// value's is `{"at":"<address>","value":{"content":"<byte>"}}` and the
-/// comma after it, 34 bytes beside the address where the byte is spelled as
-/// itself and 39 where JSON spells it `\u00XX`; a `hex` item and a `null`
-/// take fewer. A reader sizes a read of per-byte values by it, so no part's
-/// answer passes its dialer's cap
-/// ([`MAX_ANSWER_BYTES`](crate::dial::MAX_ANSWER_BYTES)); a composite
-/// value's item is as long as the value, which no count of positions
-/// bounds.
-pub const I_ITEM_ROOM: usize = 39;
+/// An `i_delivery` answer carries one item a stretch of the positions asked
+/// (wire.md §The response envelope, `i_delivery`), so text read by identity
+/// takes a byte or so a position. The most a position takes is an item of
+/// its own — a per-byte value between two composite values, or the one
+/// position of a span: `{"at":"<address>","value":{"content":"<byte>"},"width":"1"}`
+/// and the comma after it, 46 bytes beside the address where the byte is
+/// spelled as itself and 51 where JSON spells it `\u00XX`; a `hex` item
+/// and a `null` take fewer. A reader that cannot read a part again sizes a
+/// read of per-byte values by it, so no part's answer passes its dialer's
+/// cap ([`MAX_ANSWER_BYTES`](crate::dial::MAX_ANSWER_BYTES)), whatever the
+/// values are; a composite value's item is as long as the value, which no
+/// count of positions bounds.
+pub const I_ITEM_ROOM: usize = 51;
 
 /// The room an `i_delivery` answer takes beside its items.
 ///
@@ -330,8 +333,11 @@ pub const I_DELIVERY_ENVELOPE: usize = 64;
 /// AUTH-6.40) — the values at the I-addresses the spans name, each `(start,
 /// width)` an ispan of `width` content positions from the element address
 /// `start`, spelled as [`end_span`] spells one, in span order. The answer
-/// is one item a position ([`I_ITEM_ROOM`]), `null` where the document
-/// minted none; a span into a document the session may not read refuses the
+/// is one item a stretch of them — single-byte values that follow one
+/// another, one composite value, or positions the document minted nothing
+/// at, `null` — each with its first address and its width, none crossing
+/// from one span into the next ([`I_ITEM_ROOM`] the most a position takes);
+/// a span into a document the session may not read refuses the
 /// whole read `withheld`, naming that document. The list is one wire list
 /// ([`MAX_WIRE_LIST`](crate::publication::MAX_WIRE_LIST)), refused past it,
 /// and the read is refused past the delivery budget's positions.

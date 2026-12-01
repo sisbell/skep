@@ -25,7 +25,7 @@ use skep_kernel::Snapshot;
 use skep_links::{Endset, LinkState, Touch, View, FROM, TO, TYPE};
 
 use crate::home::home_admitted;
-use crate::sets::window_homes;
+use crate::sets::window_pages;
 use crate::types::{Cursor, Window};
 use crate::DiscoveryWorld;
 
@@ -210,6 +210,25 @@ impl Candidate<'_> {
             }
         }
     }
+
+    /// The head of [`Candidate::satisfying`]'s answer past a cursor: this
+    /// home's first `n` satisfying links strictly past `cursor`, in address
+    /// order, read no further than those.
+    ///
+    /// A home under no link-slot constraint is its key range walked from
+    /// the cursor on (`homed_in_past`): the page's links and no other. A
+    /// home whose links are a stab keeps the least `n` hits past the cursor
+    /// as the index hands them over (`match_links_in_past`): every hit of
+    /// the driving slot is looked at, and the page's alone are held and
+    /// lifted. Either way the page costs the heap its own links, whatever
+    /// the home holds.
+    fn page(self, l: &LinkState, cursor: Option<&Address>, n: usize) -> Vec<Address> {
+        match self {
+            Candidate::Chain { home } => l.homed_in_past(&home, cursor, View::Active).take(n).collect(),
+            Candidate::Within { home, slot, query, rest } => l.match_links_in_past(&home, (slot, query.spans()), &rest, View::Active, cursor, n),
+            Candidate::Driven { touch, slot, rest } => l.match_links_in_past(touch.home(), (slot, touch.spans(0)), &rest, View::Active, cursor, n),
+        }
+    }
 }
 
 /// ASN-0121's CANDIDATE set, home by home: the homes whose links the
@@ -392,6 +411,18 @@ pub fn count_ftt_on<W: DiscoveryWorld>(
 /// 2, lane 3.3, §3) is asked of each home it reaches, once, BEFORE the
 /// window slice (PUB-6.14), so a refused home's links are skipped unread
 /// rather than counted against `n`.
+///
+/// WHAT A PAGE COSTS. Each home it reads is asked its page past the cursor
+/// and no more (`Candidate::page`): the heap a page asks for is its own
+/// links' — their addresses, and the keys held while a stab is cut — and
+/// does not grow with what its home holds, so a listing of one home by
+/// pages asks in all what one read of the whole answer does. The time a
+/// page takes is its links' where the home is read by its key range — the
+/// home slot alone, or no slot at all — and the home's hits on the driving
+/// slot, a comparison apiece, where a link slot is constrained: the index
+/// files a home's hits by where they fall, never by address. The candidate
+/// homes themselves are named whole, an address a home, as the enumeration
+/// names them (`candidates`).
 pub fn window_ftt_on<W: DiscoveryWorld>(
     s: &Snapshot<W>,
     q: &FourSet,
@@ -400,10 +431,10 @@ pub fn window_ftt_on<W: DiscoveryWorld>(
     readable: &dyn Fn(&Address) -> bool,
 ) -> Window {
     let l = s.world().links();
-    window_homes(
+    window_pages(
         candidates(l, q),
         |cand| cand.home(),
-        |cand| cand.satisfying(l),
+        |cand, cursor, n| cand.page(l, cursor, n),
         readable,
         cur,
         n,

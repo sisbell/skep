@@ -78,9 +78,11 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   relation R every ispan it places — the values an edit mints and the ispans
   a landing places alike, nothing for what it removes — and moves the
   draft's arranged-at position to its commit whatever it holds, an empty
-  list beside a base included. A call folds the draft's list twice, at
-  the record's push and at the transaction's seal, however many changes
-  it carries. The wire reaches the one operation under two names: `edit`,
+  list beside a base included. A call folds the draft's list once, at
+  the record's push, however many changes it carries, where its world
+  answers the transaction's seal itself, as a board's does; under M2's
+  default seal a transaction that staged more than the one record folds
+  it again there. The wire reaches the one operation under two names: `edit`,
   whose changes mint, and `set_arrangement`, whose changes place ispans —
   the name a merge's landing, its take-backs and a restore are sent by.
   A refused change refuses the call, naming its index (`EditError`); a
@@ -131,8 +133,8 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   it re-windows at its kept places, so a re-window costs a descent a place
   that stands apart from the one before it and the pieces placed, and
   one record, however many places it has;
-  `M5State::substitution_steps` bounds the check and the record's two
-  folds — and the check of a substitution that refuses — off the places
+  `M5State::substitution_steps` bounds the check and the record's one
+  fold — and the check of a substitution that refuses — off the places
   as a request states them and the height of the draft's tree, for a
   caller that prices them ahead of the work.
 - **The publish shot** — `publish` appends the next member of a

@@ -16,26 +16,64 @@ use skep_retrieval::{CompareReport, Deletions, Delivery, LineNumbers};
 
 use crate::reject::Rejection;
 
-/// One position of the read by identity's answer (AUTH-6.38–6.40).
+/// One stretch of the read by identity's answer (AUTH-6.38–6.40).
 ///
-/// It is an item of [`Response::IDelivery`]: the I-address asked and the
-/// value M4 holds at it — an entry's own, or the one byte at a position
-/// inside a stretch, owned as a one-byte `Val` — or `None` — a position the
-/// document never minted, or a link position, M4 holding content-subspace
-/// elements alone. Its own shape and not M6's [`DeliveryItem`]: that one
-/// names no content position's address — only a link position's `Ref`
-/// carries one — and has no absent arm, its positions being the
+/// It is an item of [`Response::IDelivery`]: `width` consecutive
+/// I-positions from `at`, of one span of the request, and what M4 holds at
+/// them ([`IValue`]) — a maximal stretch of single-byte values, one
+/// composite value, or a stretch of positions that hold none. The address
+/// of position `k` of the item is `at` with `k` added to its last
+/// component, so a reader that wants one position's address or value
+/// takes it by arithmetic. Its own shape and not M6's [`DeliveryItem`]:
+/// that one names no content position's address — only a link position's
+/// `Ref` carries one — and has no absent arm, its positions being the
 /// arrangement's, where these are the request's. A value, with the
-/// response's derives; `Debug` renders the value by its byte length, as M4's
-/// `Val` does, never a byte.
+/// response's derives.
 ///
 /// [`DeliveryItem`]: skep_retrieval::DeliveryItem
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IItem {
-    /// The I-address asked.
+    /// The first I-address of the stretch.
     pub at: Address,
-    /// The value at it, as M4 holds it; `None` where none is.
-    pub value: Option<Val>,
+    /// How many positions the stretch holds: at least one, and exactly one
+    /// for a composite value.
+    pub width: Nat,
+    /// What the positions hold.
+    pub value: IValue,
+}
+
+/// What the positions of one [`IItem`] hold, as M4 holds them.
+///
+/// The read by identity answers at the granularity RETRIEVEV's delivery
+/// does: single-byte values that follow one another are one item, whichever
+/// stored entries hold them, a composite value is an item of its own, and
+/// so is a stretch of positions holding nothing. `Debug` renders a value by
+/// its byte length, as M4's `Val` does, never a byte.
+#[derive(Clone, PartialEq, Eq)]
+pub enum IValue {
+    /// A maximal stretch of single-byte values: `bytes[k]` is the value at
+    /// the item's `at ⊕ k`, an entry's own byte or a byte inside a stored
+    /// stretch. As many bytes as the item is wide.
+    Bytes(Vec<u8>),
+    /// One composite value, at the item's one position: any value that is
+    /// not a single byte.
+    Atom(Val),
+    /// No value at any position of the item: positions the document never
+    /// minted, or link positions, M4 holding content-subspace elements
+    /// alone.
+    Absent,
+}
+
+/// Renders `Bytes(3 bytes)`, `Atom(5 bytes)` or `Absent`: the kind and the
+/// length, never a byte.
+impl std::fmt::Debug for IValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            IValue::Bytes(bytes) => write!(f, "Bytes({} bytes)", bytes.len()),
+            IValue::Atom(value) => write!(f, "Atom({} bytes)", value.len()),
+            IValue::Absent => f.write_str("Absent"),
+        }
+    }
 }
 
 /// One row of the audit-view edition-claim lookup (PUB-8.46).
@@ -403,9 +441,12 @@ pub enum Response {
     Delivery { items: Delivery, as_of: Seq },
     /// RETRIEVEI, the read by identity (AUTH-6.38–6.40).
     ///
-    /// One [`IItem`] per I-position of every span, in span order, the value
-    /// as M4 holds it or `None`. Its own shape, not [`Response::Delivery`]'s,
-    /// for the reason [`IItem`] states.
+    /// The positions of every span, in span order, as [`IItem`]s: one a
+    /// maximal stretch of single-byte values, one a composite value and one
+    /// a stretch holding no value, each with its first I-address and its
+    /// width, none running from one span of the request into the next. The
+    /// widths sum to the positions asked. Its own shape, not
+    /// [`Response::Delivery`]'s, for the reason [`IItem`] states.
     IDelivery { items: Vec<IItem>, as_of: Seq },
     /// The content-frontier read's answer: `next`, the next unminted ordinal.
     ///
@@ -553,8 +594,9 @@ pub enum Response {
     /// units the shot's re-insert comes to, M5's own count of them, which
     /// the store refuses a shot `too_many_values` past. It is the answer's
     /// whole content beside the position: the wire writes the price's seven
-    /// figures and, off the same type, the four budgets — the two the
-    /// first six are held to ([`ReadPrice::BUDGET`],
+    /// figures and, off the same type, the five budgets — the three the
+    /// first six are held to ([`ReadPrice::BUDGET`], the hold on the homes
+    /// × the entries inside it, [`ReadPrice::ENTRY_BUDGET`], and
     /// [`ReadPrice::BYTE_BUDGET`]) and the two the store holds a re-insert
     /// to ([`ReadPrice::UNIT_BUDGET`], [`ReadPrice::POSITION_BUDGET`]) — so
     /// a figure added to the price is added to the answer in the one place

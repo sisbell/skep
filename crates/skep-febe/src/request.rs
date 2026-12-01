@@ -557,10 +557,13 @@ pub enum Op {
     /// RETRIEVEI, the read by identity (AUTH-6.38–6.40).
     ///
     /// It answers the values at I-addresses (the media record's "the read by
-    /// identity"; the register M-I2 (a), (h)), one item per position of each
-    /// [`AskedIspan`] in span order, as M4 holds them — `None` where the position
-    /// was never minted, and `None` at a link position too, M4 holding
-    /// content-subspace elements alone. Its reach is every value the document
+    /// identity"; the register M-I2 (a), (h)), the positions of each
+    /// [`AskedIspan`] in span order, as M4 holds them, coalesced as
+    /// RETRIEVEV's delivery is: one item a maximal stretch of single-byte
+    /// values, one a composite value, and one a stretch of positions holding
+    /// none — never minted, or link positions, M4 holding content-subspace
+    /// elements alone — each item with its first I-address and its width,
+    /// none crossing from one span into the next. Its reach is every value the document
     /// minted, arranged or not, under no floor: `value_at` is keyed by
     /// I-address and blind to arrangement, so a value deleted from a draft is
     /// read here by a reader the draft admits, however late admitted.
@@ -579,9 +582,11 @@ pub enum Op {
     /// to one derived document by construction: a span advances its start's
     /// last component alone, and the document prefix never moves.
     ///
-    /// **Size.** The delivery is the widths summed, request arithmetic, held
-    /// to `skep_retrieval::MAX_DELIVERY_ITEMS` as RETRIEVEV's is and refused
-    /// whole past it (`TooManyItems`), before the first address is expanded.
+    /// **Size.** The delivery is held by the positions it reads — the widths
+    /// summed, request arithmetic — to `skep_retrieval::MAX_DELIVERY_ITEMS`,
+    /// as RETRIEVEV's is held by its positions, and refused whole past it
+    /// (`TooManyItems`), before the first address is read; its items are
+    /// never more than those positions, and for text far fewer.
     /// The grammar is interim; AUTH's docket pins the final.
     RetrieveI { spans: Vec<AskedIspan> },
     /// The content-frontier read (AUTH-6.38): `doc`'s content mint frontier.

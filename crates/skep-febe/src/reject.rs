@@ -660,10 +660,16 @@ pub enum RejectCode {
     /// (`links` + `originals` + `read_with` + `supersede` entries), plus
     /// the re-window's steps — per draft the commit re-windows, its content
     /// ispans and the pieces its lists place, summed
-    /// — plus the twin fence's stab per re-inserted ispan, past M7's
+    /// — plus the twin fence's stab per re-inserted ispan and the existence
+    /// walk's lookup per ispan placed by reference, past M7's
     /// `MAX_PUBLICATION_READS` — the reads the composite makes under the
-    /// lock, bounded before it is taken. `detail` names the price's four
-    /// terms, their total and the budget, `site` nothing. Permanent by the
+    /// lock, bounded before it is taken — or the first of those terms
+    /// alone, the homes × the entries, past M7's
+    /// `MAX_PUBLICATION_ENTRY_READS`; or the bytes the commit would stage
+    /// past the kernel's transaction budget. `detail` names each bound
+    /// passed with its figures — the entries' reads and their budget, the
+    /// price's five read terms, their total and the budget, the staged
+    /// bytes and theirs — `site` nothing. Permanent by the
     /// catch-all: the same board prices the same request the same, so the
     /// act that exists is a narrower request — fewer entries, or fewer
     /// places. Nothing is committed and no lock was taken.

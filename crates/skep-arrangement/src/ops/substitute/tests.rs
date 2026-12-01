@@ -482,10 +482,10 @@ struct Taken {
 }
 
 impl Taken {
-    /// The steps in all: the check, and the fold at the push and at the
-    /// seal.
+    /// The steps in all, as a world that answers the seal itself takes
+    /// them: the check, and the record's one fold, at the push.
     fn steps(&self) -> u64 {
-        self.check + 2 * self.fold
+        self.check + self.fold
     }
 
     /// The term a price charged before the bound stood alone: the lesser
@@ -579,16 +579,16 @@ fn taken(ispans: u32, at_ispans: &[u32]) -> Taken {
 /// close to it. Over one place in drafts of 1, 4,096 and 65,536 ispans,
 /// sixteen places in 4,167 ispans, 1,613 places in 4,167 ispans and a place an
 /// ispan at 4,096 and at 21,845 ispans, the steps taken — the check as the body
-/// counts it, and the record's fold at its push and at its seal, the
-/// splice's steps and a span to R a piece — are within
-/// `M5State::substitution_steps`, and in every draft of more than one leaf
-/// the bound is within four times them. A draft of one leaf is charged as a
-/// full leaf, whatever it holds: its one place 97 steps, within twice what
-/// a place at the end of sixteen ispans takes. Beside each stand the walk and
-/// the bound as it was first drawn, whose lesser a price charged before:
-/// under the steps taken in a draft of one ispan and wherever the places are
-/// many beside the ispans, and eight times them for one place in a long
-/// draft.
+/// counts it, and the record's one fold, at its push, the splice's steps
+/// and a span to R a piece, which is what a world that answers the seal
+/// itself takes — are within `M5State::substitution_steps`, and in every
+/// draft of more than one leaf the bound is within four times them. A draft
+/// of one leaf is charged as a full leaf, whatever it holds: its one place
+/// 60 steps, within twice what a place at the end of sixteen ispans takes.
+/// Beside each stand the walk and the bound as it was first drawn, whose
+/// lesser a price charged before: under the steps taken in a draft of one
+/// ispan and wherever the places are many beside the ispans, and thirteen
+/// times them for one place in a long draft.
 #[test]
 fn the_steps_a_substitution_takes_are_within_the_bound_a_price_charges() {
     /// The most the bound may stand above the steps taken, in a draft of
@@ -616,28 +616,42 @@ fn the_steps_a_substitution_takes_are_within_the_bound_a_price_charges() {
     // figures, the height of its draft's tree before them.
     assert_eq!(
         took.iter().map(|taken| (taken.height, taken.steps(), taken.bound, taken.first_term())).collect::<Vec<_>>(),
-        [(0, 12, 97, 2), (2, 54, 189, 431), (3, 57, 201, 457), (3, 1_246, 2_573, 4_162), (3, 75_806, 255_127, 5_780), (2, 45_329, 111_763, 8_192), (3, 241_754, 639_747, 43_690)],
+        [(0, 9, 60, 2), (2, 31, 108, 431), (3, 33, 115, 457), (3, 767, 1_512, 4_162), (3, 51_606, 150_261, 5_780), (2, 33_041, 111_763, 8_192), (3, 176_219, 639_747, 43_690)],
         "the height, the steps taken, the bound charged and the term as it was"
     );
     // The term as it was: under the steps taken in a draft of one ispan and
-    // wherever the places are many beside the ispans, and eight times them
-    // for one place in a long draft.
+    // wherever the places are many beside the ispans, and thirteen times
+    // them for one place in a long draft.
     for under in [0, 4, 5, 6] {
         assert!((took[under].first_term() as u64) < took[under].steps(), "case {under}: the term as it was, {}, under the {} steps taken", took[under].first_term(), took[under].steps());
     }
-    assert!(took[1].first_term() as u64 > 7 * took[1].steps() && took[2].first_term() as u64 > 7 * took[2].steps(), "one place in a long draft, as it was charged");
+    assert!(took[1].first_term() as u64 > 13 * took[1].steps() && took[2].first_term() as u64 > 13 * took[2].steps(), "one place in a long draft, as it was charged");
     // One leaf: the bound is a full leaf's, and a full leaf's last ispan is
     // within twice of it.
     let full = taken(16, &[15]);
-    assert_eq!((full.height, full.bound), (0, 97), "a leaf of sixteen ispans is charged as a leaf of one");
-    assert!(full.steps() <= 97 && 97 <= 2 * full.steps(), "the last ispan of a full leaf: {} steps taken", full.steps());
+    assert_eq!((full.height, full.bound), (0, 60), "a leaf of sixteen ispans is charged as a leaf of one");
+    assert!(full.steps() <= 60 && 60 <= 2 * full.steps(), "the last ispan of a full leaf: {} steps taken", full.steps());
     // The bound moves with the tree's levels alone: one place in a draft of
-    // 65,536 ispans is charged twelve steps more than in one of 4,096.
-    assert_eq!(took[2].bound - took[1].bound, 12);
+    // 65,536 ispans is charged seven steps more than in one of 4,096 — two
+    // of the descent and five of the one fold's kept stretches.
+    assert_eq!(took[2].bound - took[1].bound, 7);
     // No entry stages nothing, and is charged nothing.
     let k = world(&[(doc1(), (0..64).map(|j| ispan(&ca(1 + 4 * j), 3)).collect())], 1);
     let (none, landed) = taken_of(&k, &[]);
     assert_eq!((landed, none.check, none.bound), (Ok(()), 0, 0), "no entry: no step taken and none charged");
+}
+
+/// What the bound charges the commit that lands alone, with no figure for
+/// one that refuses: the check and the record's one fold over `entries` in a
+/// list of `levels` levels, as `M5State::substitution_steps`' card states
+/// them — the figure a refusal's steps are set against, to show the shapes
+/// reach refusals only the refusing commit's own figure holds.
+fn landing_alone(levels: usize, entries: &[Substitution]) -> usize {
+    let places = stated(entries);
+    let (count, pieces) = (places.len(), places.iter().map(|(_, _, held)| held).sum::<usize>());
+    let apart = places.iter().enumerate().filter(|(k, (at, _, _))| *k == 0 || &places[k - 1].0 + &places[k - 1].1 != *at).count();
+    let stretches = if levels == 1 { 17 * (apart + 1) } else { (apart - 1) * (4 * levels + 46) + 5 * levels + 63 };
+    2 * count + 3 * pieces + pieces.div_ceil(7) + apart * (2 * levels + 15) + count + 2 * pieces + stretches
 }
 
 /// A sequence of numbers that is the same on every run: a seed stepped by
@@ -676,18 +690,22 @@ fn world_arranging(ispans: &[Ispan], stored: u32, piecewise: Option<&mut Seeded>
 /// substitutions into drafts of one ispan to nine thousand, their lists built
 /// in one fold or a few ispans at a time: places of one position to two
 /// hundred, opening and ending inside an ispan or on its edge, touching, a few
-/// positions apart or far apart, a piece for each ispan a place covers; the
+/// positions apart or far apart, a piece for each ispan a place covers, or
+/// a run of whole ispans, a place and a piece each; the
 /// ispans put in joining one another, joining nothing, or — in a draft whose
 /// own words stand between published ones — joining the ispans kept on both
 /// sides, so the list closes shorter than it stood. And each shape again
 /// with a place in three made to name words the draft does not arrange
 /// there, at its first piece or a later one, so the substitution refuses
-/// after its check. The steps taken — the check, and both folds where the
-/// places land — are never past `M5State::substitution_steps`.
+/// after its check; and again with every place made to, so each is reached
+/// by a descent of its own and no fold follows. The steps taken — the
+/// check, and the record's one fold where the places land — are never past
+/// `M5State::substitution_steps`, and the commits that refuse at every
+/// place come nearer it than any that lands, where their places touch.
 #[test]
 fn the_bound_holds_what_a_substitution_takes_over_places_of_every_shape() {
     let mut seed = Seeded(0x9e37_79b9_7f4a_7c15);
-    let (mut landed, mut refused, mut touching, mut healed) = (0u32, 0u32, 0u32, 0u32);
+    let (mut landed, mut refused, mut touching, mut healed, mut past_a_landing) = (0u32, 0u32, 0u32, 0u32, 0u32);
     // The nearest the steps taken came to the bound, in hundredths, in a
     // draft of one leaf and in a deeper one.
     let mut nearest = [0u64; 2];
@@ -696,6 +714,10 @@ fn the_bound_holds_what_a_substitution_takes_over_places_of_every_shape() {
         for _ in 0..rounds {
             let piecewise = seed.below(3) > 0;
             let heals = seed.below(3) == 0;
+            // One shape in four of the rest: a run of whole ispans, a place
+            // and a piece each, every place opening where the one before it
+            // ends.
+            let whole = !heals && seed.below(4) == 0;
             // The draft: own words throughout, or own words between ispans of
             // published ones the places' ispans join.
             let own = |j: u32| ispan(&ca(1 + 4 * j), 3);
@@ -709,6 +731,16 @@ fn the_bound_holds_what_a_substitution_takes_over_places_of_every_shape() {
                 for j in (1..ispans).step_by(2).filter(|_| seed.below(100) < density) {
                     entries.push(entry(entries.len(), 3 * j + 1, vec![piece(own(j), ispan(&pca(6 * (j / 2) + 4), 3))]));
                 }
+            } else if whole {
+                let joined = seed.below(2) == 0;
+                let first = seed.below(u64::from(ispans)) as u32;
+                let count = 1 + seed.below(u64::from(ispans - first)) as u32;
+                let mut fresh = 1u32;
+                for j in first..first + count {
+                    entries.push(entry(entries.len(), 3 * j + 1, vec![piece(own(j), ispan(&pca(fresh), 3))]));
+                    fresh += 3 + u32::from(!joined);
+                }
+                stored = fresh + 4;
             } else {
                 let (lengths, gaps, joined) = (seed.below(5), seed.below(5), seed.below(2) == 0);
                 let (mut at, mut fresh) = (1 + seed.below(8) as u32, 1u32);
@@ -749,26 +781,34 @@ fn the_bound_holds_what_a_substitution_takes_over_places_of_every_shape() {
             if entries.is_empty() {
                 continue;
             }
-            for moved in [false, true] {
+            // The places as asked; then with a place in three made to name
+            // words the draft does not arrange there — doc2's, at one of its
+            // pieces; then with every place made to, as one piece of doc2's
+            // words over all its positions, which holds nowhere: the walk is
+            // left standing at each place's start, and finds the next by a
+            // descent however many ispans the place lies over.
+            for moved in [0u64, 3, 1] {
                 let mut asked = entries.clone();
-                if moved {
-                    // A place in three names words the draft does not arrange
-                    // there: doc2's, at one of its pieces.
-                    for entry in &mut asked {
-                        if seed.below(3) > 0 {
-                            continue;
-                        }
-                        let pieces = entry.pieces.as_mut().expect("pieces");
+                for entry in &mut asked {
+                    let pieces = entry.pieces.as_mut().expect("pieces");
+                    if moved == 3 && seed.below(3) == 0 {
                         let at = seed.below(pieces.len() as u64) as usize;
                         pieces[at].from = ispan(&ca2(1), u32::try_from(pieces[at].from.width()).expect("a small ispan"));
+                    } else if moved == 1 {
+                        let width = u32::try_from(&pieces.iter().map(|piece| piece.from.width()).sum::<Nat>()).expect("a small place");
+                        *pieces = vec![piece(ispan(&ca2(1), width), ispan(pieces[0].to.i_start(), width))];
                     }
                 }
                 let k = world_arranging(&draft, stored, piecewise.then_some(&mut seed));
                 let before = placed(k.snapshot().world().m5(), &doc1());
                 let (taken, answer) = taken_of(&k, &asked);
-                assert!(taken.steps() <= taken.bound as u64, "{ispans} ispans, {} places, moved: {moved}: {} steps taken ({} the check), past the {} charged, at height {}: {asked:?}", asked.len(), taken.steps(), taken.check, taken.bound, taken.height);
+                assert!(taken.steps() <= taken.bound as u64, "{ispans} ispans, {} places, one in {moved} moved: {} steps taken ({} the check), past the {} charged, at height {}: {asked:?}", asked.len(), taken.steps(), taken.check, taken.bound, taken.height);
                 let near = &mut nearest[usize::from(taken.height > 0)];
                 *near = (*near).max(100 * taken.steps() / taken.bound as u64);
+                // A commit that refuses at every place takes more than the
+                // bound charges one that lands, where its places are many
+                // and touch: the refusing commit's own figure holds it.
+                past_a_landing += u32::from(answer.is_err() && taken.steps() > landing_alone(taken.height + 1, &asked) as u64);
                 match answer {
                     Ok(()) => {
                         landed += 1;
@@ -785,6 +825,7 @@ fn the_bound_holds_what_a_substitution_takes_over_places_of_every_shape() {
         }
     }
     assert!(landed > 1_000 && refused > 500 && touching > 200 && healed > 200, "the shapes reach every case: {landed} landed, {refused} refused, {touching} with places that touch, {healed} that left the list shorter");
+    assert!(past_a_landing > 12, "the shapes reach refusals that take more than a landing is charged, which the refusing commit's figure alone holds: {past_a_landing}");
     assert!(nearest[0] >= 80 && nearest[1] >= 90, "the shapes come near the bound: {nearest:?} hundredths of it, in one leaf and past one");
 }
 
@@ -794,9 +835,10 @@ fn the_bound_holds_what_a_substitution_takes_over_places_of_every_shape() {
 /// the last ispan of a leaf, each naming words the draft does not arrange. No
 /// place holds, so each is reached by a descent of its own — the three
 /// levels and the leaf's sixteen ispans — where places that hold are reached
-/// by a step: twenty-two steps a place, twice what a place of a publication
-/// placed ispan for ispan takes, and no record is staged. The bound charges the
-/// greater: here the commit that refuses.
+/// by a step: twenty-two steps a place, nearly three times what a place of
+/// a publication placed ispan for ispan takes with its one fold, and no
+/// record is staged. The bound charges the greater: here the commit that
+/// refuses.
 #[test]
 fn a_refused_substitution_takes_a_descent_a_place_and_is_within_the_bound() {
     let k = world(&[(doc1(), (0..4_096).map(|j| ispan(&ca(1 + 2 * j), 1)).collect())], 16);
@@ -807,9 +849,9 @@ fn a_refused_substitution_takes_a_descent_a_place_and_is_within_the_bound() {
     assert_eq!(refusal.bound, 255 * 24 + 3 * 255 + 73, "the commit that refuses: a descent a place, and an ispan more where a place holds in part");
     assert!(refusal.steps() <= refusal.bound as u64 && 10 * refusal.steps() >= 8 * refusal.bound as u64, "{} steps taken against {} charged", refusal.steps(), refusal.bound);
     // The same number of places landing, ispan for ispan, is charged the same
-    // and takes about half the steps.
+    // and takes under two fifths of the steps.
     let landing = taken(4_096, &(0..255).collect::<Vec<u32>>());
-    assert_eq!((landing.steps(), landing.bound), (2_897, refusal.bound), "landed: about eleven steps a place, charged as the refusal is");
+    assert_eq!((landing.steps(), landing.bound), (2_095, refusal.bound), "landed: about eight steps a place, charged as the refusal is");
 }
 
 /// A PIECE OF TWO WIDTHS moves what stands after its place by the

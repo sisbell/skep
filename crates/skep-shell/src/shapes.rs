@@ -352,10 +352,16 @@ const SHAPES: &[Shape] = &[
     Shape {
         name: "Price",
         open: false,
-        doc: "THE PRICE: the six terms against their caps. Two are the request's own shape, judged by the shell with no read, a frame past either parsing nowhere — `lists` the six lists (`ispans` and the `places` beside them, 65,536 each, the board's number for what one frame places; `links`, `retract`, `read_with`, `originals`, 4,096 each) and `body` the signed body (8 MiB). Four are held to THE BOARD's numbers, read off its `publish_cost` answer in one read at `open` and at each `count`, the shell keeping no copy of any: `values` the distinct draft-native positions, counted by the shell and held to the positions budget the board answers (1,048,576); `units` the units the board counts those positions as — an atom, or a whole run of single bytes, each two records of the commit — held to the units budget it answers (131,072), the two the board refuses a shot `too_many_values` past — the board stops counting at the first unit past its budget, so `over` names `units` by 1 there, a floor and never how many units the draft holds; and `reads` the in-lock reads and `bytes` the staged bytes as the board prices the request, each held to the budget the board answers beside it (708,608 reads, 64 MiB) and neither summed by the shell. `units`, `reads` and `bytes` are `0` where the panel holds no request to price, and where a list or the body passes its cap and the board is not asked — `values` is then judged against nothing. `over` is each term past its cap with how far: a non-empty `over` is refused `over_cap` at `confirm` BEFORE THE WRITE IS SENT (P13); `count` re-runs it over the rows as switched, so the caps are decided at P3 as a set flips. Where the board cannot be asked the call answers the read's own refusal and no price",
-        fields: &[req("lists", "number[]"), req("body", "number"), req("values", "number"), req("units", "number"), req("reads", "number"), req("bytes", "number"), req("over", "PriceOver[]")],
+        doc: "THE PRICE: the seven terms against their caps. Two are the request's own shape, judged by the shell with no read, a frame past either parsing nowhere — `lists` the six lists (`ispans` and the `places` beside them, 65,536 each, the board's number for what one frame places; `links`, `retract`, `read_with`, `originals`, 4,096 each) and `body` the signed body (8 MiB). Five are held to THE BOARD's numbers, read off its `publish_cost` answer in one read at `open` and at each `count`, the shell keeping no copy of any: `values` the distinct draft-native positions, counted by the shell and held to the positions budget the board answers (1,048,576); `units` the units the board counts those positions as — an atom, or a whole run of single bytes, each two records of the commit — held to the units budget it answers (131,072), the two the board refuses a shot `too_many_values` past — the board stops counting at the first unit past its budget, so `over` names `units` by 1 there, a floor and never how many units the draft holds; and `reads` the in-lock reads and `bytes` the staged bytes as the board prices the request, each held to the budget the board answers beside it (708,608 reads, 64 MiB) and neither summed by the shell; and `entry_reads` the entries' reads over the homes — the person's link-holding homes × the `links`, `originals`, `read_with` and `supersede` entries, one term of `reads` — which the board holds by itself to the entries' budget it answers (65,536 entry reads), so a request inside the reads' budget may be past this one, and `over` then names `entries`. `units`, `reads`, `entry_reads` and `bytes` are `0` where the panel holds no request to price, and where a list or the body passes its cap and the board is not asked — `values` is then judged against nothing. `over` is each term past its cap with how far: a non-empty `over` is refused `over_cap` at `confirm` BEFORE THE WRITE IS SENT (P13); `count` re-runs it over the rows as switched, so the caps are decided at P3 as a set flips. Where the board cannot be asked the call answers the read's own refusal and no price",
+        fields: &[req("lists", "number[]"), req("body", "number"), req("values", "number"), req("units", "number"), req("reads", "number"), req("entry_reads", "number"), req("bytes", "number"), req("over", "PriceOver[]")],
     },
     Shape { name: "PriceOver", open: false, doc: "one term of the price past its cap, and by how much", fields: &[req("term", "Term"), req("by", "number")] },
+    Shape {
+        name: "PublicationPriced",
+        open: false,
+        doc: "`publication.price` — THE PRICE WITH NO PANEL STOOD: what the board prices a publication at, and the five budgets it holds it to, each the board's own number as its `publish_cost` answered it in the call's one read of it — `read_budget` what `price.reads` is held to, `entry_budget` what `price.entry_reads`, `byte_budget` what `price.bytes`, `unit_budget` what `price.units` and `position_budget` what `price.values` — each `null` where the board was not asked: a list or the body past a cap a frame must be inside to parse, or a panel whose request is inert. The call has two forms, told apart by `ispans`. THE PANEL FORM, `publication.price(session, {draft, also?, doc?, mint?, claim?, selection?, notes?, readable_drafts?, published?, switches?, answers?})`, takes `publication.open`'s members and `publication.count`'s: the panel is composed afresh for them, keyed by `switches` and `answers`, and priced as a count prices it, so `price` is the one `publication.open` answers for the same members, and `publication.count`'s under the same switches and answers. THE FRAME FORM, `publication.price(session, {ispans, …})`, takes a publication's own frame, every member but `session` under its wire name — `doc`, or `mint: true` with `account`; `ispans`; and where carried `claim`, `base`, `base_extent`, `draft`, `also`, `keep_base`, `stretches`, `places`, `also_places`, `links`, `retract`, `originals`, `read_with`, `supersede` — priced as it is given, nothing composed and no draft standing: `price.body` is then the frame's own bytes and `price.values` the positions its ispans name in the drafts it names, and the board's refusal of the frame is the call's. The call writes nothing, stands no panel and reads none: a standing or a held panel of the session's stays as it was",
+        fields: &[req("price", "Price"), req("read_budget", "number | null"), req("entry_budget", "number | null"), req("byte_budget", "number | null"), req("unit_budget", "number | null"), req("position_budget", "number | null")],
+    },
     Shape {
         name: "Window",
         open: false,
@@ -554,7 +560,7 @@ const SHAPES: &[Shape] = &[
     Shape {
         name: "TextRefused",
         open: true,
-        doc: "`text.replace`, `text.edit`, `text.move`, `text.mark` and `text.diff` — NOTHING of the call was written and no line of it is held: `cause` the call's own — `not_found` and `not_unique` with `count` and the `as_of` the draft was read at, `crosses_atom` with the `ordinal` and the `kind` of the value that is no text the match would take in, `published` with the document, `too_large` with `what` (`new` and its `bytes`, the call's new text every change together, or `draft` and its `positions`, or `changes`, a `text.edit` whose changes are more than one frame lists, with how many `changes`) and the `cap`, `unknown_item` with the `kind` whose positions the shell cannot count, `arrangement_moved` with the `as_of` where the draft changed between the parts of its read — or the board's verdict on a write, its `code` the cause and the verdict under `refusal`, `arrangement_moved` among them where the draft changed between the call's read and its write; and, from `text.move` and `text.mark`, whose writes are bursts, `error` beside them, an answer that is no verdict: a write the shell could not get to the board, its hold's cause the cause (`unreachable`, `stopped`, `halted`, `poisoned`, `durability`, `head_unreadable`, `session_died`, or `behind` — a line of an earlier burst of the principal's held at the board); from every call, `error` beside a read the board answered in a form this shell does not read (`unread`, with its `op`); from `text.edit`, `pair` beside a cause its plan decided, the index in `edits` of the pair refused — its `old` sought in the text as the pairs before it leave it, an `ordinal` a place in that text; from `text.move`, `no_such_line` with `what`, the member — `first`, `last` or `before` — naming a line the draft's text does not hold, the `line` it names and `count`, the lines the text holds: `first` and `last` name a line from 1 to `count`, `before` one from 1 to one past it; from `text.mark`, whose mint and whose copy are its first writes, `mark` beside the cause where the copy did not land: the empty document the mint left, nothing copied into it and no link written, the one thing of the call that stands; from `text.diff`, which writes nothing, `too_large` with `what` — `draft`, or `since` and its `positions`, a text told whole past the cap, or `pairs`, two images that share more stretches than a plan is made over, with how many `pairs` — and the `cap`, `arrangement_moved` with `reads`, how many times the draft was imaged and read and found changed between, and `no_such_hunk` with the `hunk` asked and `count`, the hunks the diff holds",
+        doc: "`text.replace`, `text.edit`, `text.move`, `text.mark` and `text.diff` — NOTHING of the call was written and no line of it is held: `cause` the call's own — `not_found` and `not_unique` with `count` and the `as_of` the draft was read at, `crosses_atom` with the `ordinal` and the `kind` of the value that is no text the match would take in, `published` with the document, `too_large` with `what` (`new` and its `bytes`, the call's new text every change together, or `draft` and its `positions`, or `changes`, a `text.edit` whose changes are more than one frame lists, with how many `changes`) and the `cap`, `unknown_item` with the `kind` whose positions the shell cannot count, `arrangement_moved` with the `as_of` where the draft changed between the parts of its read — or the board's verdict on a write, its `code` the cause and the verdict under `refusal`, `arrangement_moved` among them where the draft changed between the call's read and its write; and, from `text.move` and `text.mark`, whose writes are bursts, `error` beside them, an answer that is no verdict: a write the shell could not get to the board, its hold's cause the cause (`unreachable`, `stopped`, `halted`, `poisoned`, `durability`, `head_unreadable`, `session_died`, or `behind` — a line of an earlier burst of the principal's held at the board); from every call, `error` beside a read the board answered in a form this shell does not read (`unread`, with its `op`); from `text.edit`, `pair` beside a cause its plan decided, the index in `edits` of the pair refused — its `old` sought in the text as the pairs before it leave it, an `ordinal` a place in that text; from `text.move`, `no_such_line` with `what`, the member — `first`, `last` or `before` — naming a line the draft's text does not hold, the `line` it names and `count`, the lines the text holds: `first` and `last` name a line from 1 to `count`, `before` one from 1 to one past it; from `text.mark`, whose mint and whose copy are its first writes, `mark` beside the cause where the copy did not land: the empty document the mint left, nothing copied into it and no link written, the one thing of the call that stands; from `text.diff`, which writes nothing, `too_large` with `what` — `draft`, or `since`, or `ispans`, the now side given as I-spans, and its `positions`, a text told whole past the cap, or `pairs`, two images that share more stretches than a plan is made over, with how many `pairs` — and the `cap`, `arrangement_moved` with `reads`, how many times the draft was imaged and read and found changed between, and `no_such_hunk` with the `hunk` asked and `count`, the hunks the diff holds",
         fields: &[req("outcome", "'refused'"), req("cause", "string"), req("doc", "string"), opt("error", "true")],
     },
     Shape {
@@ -637,7 +643,7 @@ const SHAPES: &[Shape] = &[
     Shape {
         name: "TextDiffed",
         open: false,
-        doc: "`text.diff(session, {doc, since, stat?, hunk?})` — WHAT CHANGED IN A DRAFT, told by identity (skep #1091): `since` a document whose content the draft holds by identity — a mark (`text.mark`), the version member the draft was staged from, a document it copied from; the pairs come from two `image` reads, no text compared to find them, both images mapped first through the correspondence records the publications left, each draft's read in its owner's account, so words a publication re-minted pair with what they were, the person's drafts and another account's alike, the draft's text is read between two images of it, and the text before is told from the draft's own text where a position still stands and read by identity (`retrieve_i`) where it stands nowhere — `since` is never read whole; the call writes nothing and asks no write door; `as_of` the position the draft was imaged at; `shared` the positions of the draft that `since` holds too, and `bytes` the change by identity — `new` the positions of the draft `since` holds nowhere, `gone` the positions of `since` that neither stay nor moved, `moved` the positions of the draft that moved or stand a second time — each a decimal string; with `stat: true`, and where the two share no position and neither is empty (`shared` `'0'`, nothing of `since` read), those are the whole answer; else `lines` counts the lines added, removed and moved here, decimal strings, and `rows` are the hunks from `hunk` on, from 1: each under `@@ -a,b +c,d @@`, ` N<TAB>line` a line unchanged, `+N<TAB>line` one new, `>N<TAB>line` one moved here with its identity kept, each numbered in the draft, `-N<TAB>line` a line gone, drawn from the text before and numbered in it, `<<TAB>(lines A–B moved to C–D)`, `(line A moved to C)` for one, where moved lines left, a long run of `+`, `-` or `>` rows shown by its two ends around `+…<TAB>(N more lines)` in its own sign, `\\ no line break at the end` after a last line that has none, and lines cut, hexed and marked `{…}` as `TextEdited`'s are; the rows stop after the last whole hunk that fits their byte bound, `next_hunk` then the hunk to ask next, a first hunk past the bound alone cut with `(N more changed lines not shown)`; `notes` what a diff of two texts cannot say (`TextDiffNote`), absent where there is none; `masked` where a withheld ispan stands on or before a line the rows show, in either text",
+        doc: "`text.diff(session, {doc, since, stat?, hunk?})` — WHAT CHANGED IN A DRAFT, told by identity (skep #1091): `since` a document whose content the draft holds by identity — a mark (`text.mark`), the version member the draft was staged from, a document it copied from; the pairs come from two `image` reads, no text compared to find them, both images mapped first through the correspondence records the publications left, each draft's read in its owner's account, so words a publication re-minted pair with what they were, the person's drafts and another account's alike, the draft's text is read between two images of it, and the text before is told from the draft's own text where a position still stands and read by identity (`retrieve_i`) where it stands nowhere — `since` is never read whole; the call writes nothing and asks no write door; `as_of` the position the draft was imaged at; `shared` the positions of the draft that `since` holds too, and `bytes` the change by identity — `new` the positions of the draft `since` holds nowhere, `gone` the positions of `since` that neither stay nor moved, `moved` the positions of the draft that moved or stand a second time — each a decimal string; with `stat: true`, and where the two share no position and neither is empty (`shared` `'0'`, nothing of `since` read), those are the whole answer; else `lines` counts the lines added, removed and moved here, decimal strings, and `rows` are the hunks from `hunk` on, from 1: each under `@@ -a,b +c,d @@`, ` N<TAB>line` a line unchanged, `+N<TAB>line` one new, `>N<TAB>line` one moved here with its identity kept, each numbered in the draft, `-N<TAB>line` a line gone, drawn from the text before and numbered in it, `<<TAB>(lines A–B moved to C–D)`, `(line A moved to C)` for one, where moved lines left, a long run of `+`, `-` or `>` rows shown by its two ends around `+…<TAB>(N more lines)` in its own sign, `\\ no line break at the end` after a last line that has none, and lines cut, hexed and marked `{…}` as `TextEdited`'s are; the rows stop after the last whole hunk that fits their byte bound, `next_hunk` then the hunk to ask next, a first hunk past the bound alone cut with `(N more changed lines not shown)`; `notes` what a diff of two texts cannot say (`TextDiffNote`), absent where there is none; `masked` where a withheld ispan stands on or before a line the rows show, in either text; `text.diff(session, {ispans, since, stat?, hunk?})` — THE NOW SIDE GIVEN AS I-SPANS, a change the caller holds as spans and no document arranges: `ispans` the arrangement in order, each `{i_start, width}` as an `image` answers one, in place of `doc`; nothing of it is imaged, its text is read by identity (`retrieve_i`), an ispan a span of the read, and the answer is the one a draft arranging those spans is given — the rows, the counts and the notes — `doc` naming `since` again, the one document such a call names, and `as_of` the position `since` was imaged at",
         fields: &[
             req("outcome", "'diffed'"),
             req("doc", "string"),
@@ -653,6 +659,12 @@ const SHAPES: &[Shape] = &[
         ],
     },
     Shape {
+        name: "ImageIspan",
+        open: false,
+        doc: "one ispan of an arrangement as the board's `image` answers it, and as `text.diff`'s `ispans` takes it: `width` consecutive permanent I-addresses from `i_start`, the first one's address in its one spelling, `width` a decimal string of at least one",
+        fields: &[req("i_start", "string"), req("width", "string")],
+    },
+    Shape {
         name: "TextDiffNote",
         open: false,
         doc: "one thing identity shows and a diff of two texts cannot: `moved`, lines that moved with their identity kept, `before` their first and last line in `since` and `now` in the draft; `placed_twice`, lines that stand here by identity and at another place of the draft too; `retyped`, lines equal as text whose every byte is new — typed again, not kept or moved — said only for a block holding eight characters that are no whitespace or more; and `moved_within_lines`, `bytes` the moved positions no whole line holds, a decimal string, with no `before` and no `now`",
@@ -661,7 +673,7 @@ const SHAPES: &[Shape] = &[
     Shape {
         name: "TextDiffUnchanged",
         open: false,
-        doc: "`text.diff` — nothing changed: every position of the draft, as imaged at `as_of`, stands where `since` holds it, and `since` holds no other, identity compared once both images are mapped through the correspondence records the publications left, each draft's read in its owner's account",
+        doc: "`text.diff` — nothing changed: every position of the draft, as imaged at `as_of`, stands where `since` holds it, and `since` holds no other, identity compared once both images are mapped through the correspondence records the publications left, each draft's read in its owner's account; the now side given as `ispans`, every position of theirs, `doc` naming `since` again and `as_of` the position `since` was imaged at",
         fields: &[req("outcome", "'unchanged'"), req("doc", "string"), req("since", "string"), req("as_of", "number")],
     },
 ];
@@ -742,6 +754,47 @@ pub(crate) const CALL_ROWS: &[CallRow] = &[
     CallRow { name: "publication.confirm", forms: &[&[req("session", "string"), opt("switches", "Switches"), opt("answers", "Record<string, OriginAnswer>")]], result: "Acknowledged | Restated | PublicationRefused" },
     CallRow { name: "publication.cancel", forms: &[&[req("session", "string")]], result: "Empty" },
     CallRow { name: "publication.standing", forms: &[&[req("session", "string"), req("draft", "string"), req("doc", "string"), opt("also", "string[]")]], result: "PublicationStanding" },
+    CallRow {
+        name: "publication.price",
+        forms: &[
+            &[
+                req("session", "string"),
+                req("draft", "string"),
+                opt("also", "string[]"),
+                opt("doc", "string"),
+                opt("mint", "string"),
+                opt("claim", "boolean"),
+                opt("selection", "Ispan[]"),
+                opt("notes", "string[]"),
+                opt("readable_drafts", "string[]"),
+                opt("published", "string[]"),
+                opt("switches", "Switches"),
+                opt("answers", "Record<string, OriginAnswer>"),
+            ],
+            &[
+                req("session", "string"),
+                req("ispans", "unknown[]"),
+                opt("doc", "string"),
+                opt("mint", "true"),
+                opt("account", "string"),
+                opt("claim", "boolean"),
+                opt("base", "string"),
+                opt("base_extent", "string"),
+                opt("draft", "string"),
+                opt("also", "string[]"),
+                opt("keep_base", "boolean"),
+                opt("stretches", "unknown[]"),
+                opt("places", "unknown[]"),
+                opt("also_places", "unknown[]"),
+                opt("links", "unknown[]"),
+                opt("retract", "string[]"),
+                opt("originals", "unknown[]"),
+                opt("read_with", "string[]"),
+                opt("supersede", "string[]"),
+            ],
+        ],
+        result: "PublicationPriced",
+    },
     CallRow { name: "merge.compose", forms: &[&[req("session", "string"), req("doc", "string"), opt("alternative", "string"), opt("draft", "string"), opt("fork", "string"), opt("into", "string")]], result: "MergeReport" },
     CallRow { name: "merge.land", forms: &[&[req("session", "string"), opt("resolutions", "Record<string, MergeChoice>"), opt("answers", "Record<string, OriginAnswer>")]], result: "MergeLanded | Restated | PublicationRefused" },
     CallRow { name: "merge.undo", forms: &[&[req("session", "string")], &[req("session", "string"), req("draft", "string"), req("withdrawal", "number")]], result: "Undone" },
@@ -789,7 +842,10 @@ pub(crate) const CALL_ROWS: &[CallRow] = &[
     CallRow { name: "text.mark", forms: &[&[req("session", "string"), req("doc", "string")]], result: "TextMarked | TextRefused | TextMarkHeld | TextMarkPartial" },
     CallRow {
         name: "text.diff",
-        forms: &[&[req("session", "string"), req("doc", "string"), req("since", "string"), opt("stat", "boolean"), opt("hunk", "number")]],
+        forms: &[
+            &[req("session", "string"), req("doc", "string"), req("since", "string"), opt("stat", "boolean"), opt("hunk", "number")],
+            &[req("session", "string"), req("ispans", "ImageIspan[]"), req("since", "string"), opt("stat", "boolean"), opt("hunk", "number")],
+        ],
         result: "TextDiffed | TextDiffUnchanged | TextRefused",
     },
     CallRow {
@@ -810,7 +866,7 @@ pub const ALIASES: &[&str] = &[
     "export type Destination = 'member' | { set: string };",
     "export type OriginAnswer = 'publish_first' | 'drop' | 'keep_private' | 'counterpart';",
     "export type Placement = { whole: { ordinal: number } } | { places: number[] } | { split: [number, number, number][] } | 'absent';",
-    "export type Term = 'ispans' | 'places' | 'links' | 'retract' | 'read_with' | 'originals' | 'body' | 'values' | 'units' | 'reads' | 'bytes';",
+    "export type Term = 'ispans' | 'places' | 'links' | 'retract' | 'read_with' | 'originals' | 'body' | 'values' | 'units' | 'reads' | 'entries' | 'bytes';",
     "export type AckVia = 'answer' | 'twin' | 'records' | 'walk' | 'edition_claim';",
     "export type Inert = 'unchanged' | { unanswered: { ispan: number; part: number; named: boolean }[] } | { publish_first: { ispan: number; part: number }[] };",
     "export type Missing = { copy: number } | { retraction: number };",
@@ -877,7 +933,7 @@ pub fn declarations() -> String {
         }
         out.push_str("}\n\n");
     }
-    out.push_str("/** The calls (client.md §4b.1 — the `publication` family's four, the `merge` family's four and `history.restore` among them — this machine's notebook's three acts `node.start`, `node.stop` and `node.restart`, the read of a draft's standing `publication.standing`, the read of a draft's past state `history.past`, the document index's listing `places`, the text edit of a draft `text.replace`, several of them in one call `text.edit`, whole lines of a draft moved by identity `text.move`, a mark of a draft to diff against `text.mark`, what changed in a draft since one `text.diff`, and the change feed's page `changes`): `POST /bridge/<name>` with the argument object; `{result}` or `{refused}` back. */\n");
+    out.push_str("/** The calls (client.md §4b.1 — the `publication` family's four, the `merge` family's four and `history.restore` among them — this machine's notebook's three acts `node.start`, `node.stop` and `node.restart`, the read of a draft's standing `publication.standing`, the price of a publication with no panel stood `publication.price`, the read of a draft's past state `history.past`, the document index's listing `places`, the text edit of a draft `text.replace`, several of them in one call `text.edit`, whole lines of a draft moved by identity `text.move`, a mark of a draft to diff against `text.mark`, what changed in a draft since one `text.diff`, and the change feed's page `changes`): `POST /bridge/<name>` with the argument object; `{result}` or `{refused}` back. */\n");
     out.push_str("export interface Bridge {\n");
     for row in CALL_ROWS {
         let forms: Vec<String> = row.forms.iter().map(|form| argument_object(form)).collect();

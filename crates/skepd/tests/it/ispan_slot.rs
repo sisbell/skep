@@ -371,7 +371,8 @@ fn an_ispan_end_over_positions_the_writer_cannot_read_answers_as_over_its_own() 
                     }
                     let delivery = json(&answers[1]);
                     let items = expect_resp(&delivery, "i_delivery")["items"].as_array().expect("items").clone();
-                    assert_eq!(items.len(), WIDTH as usize, "{label} {}: {delivery}", LABELS[k]);
+                    assert_eq!(items.len(), 1, "{label} {}: the positions asked, one stretch: {delivery}", LABELS[k]);
+                    assert_eq!(items[0]["width"].as_str(), Some(WIDTH.to_string().as_str()), "{label} {}: {delivery}", LABELS[k]);
                     assert!(items.iter().all(|i| i["value"].is_null()), "{label} {}: nothing minted, nothing delivered: {delivery}", LABELS[k]);
                 }
                 _ => {

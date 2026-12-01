@@ -215,7 +215,7 @@ pub use operation::{consult_entries, consult_read, OperationSurface, ReadPredica
 pub use reject::{Disposition, FaultSite, RejectCode, Rejection};
 pub use request::{AskedIspan, AskedIspanFault, Op, OpKind, ReqId, Request, SuccessorSpec, MAX_REQ_ID_BYTES};
 pub use response::{
-    BirthVersion, DocumentMetadata, EditionClaim, IItem, LinkRead, MintTime, Response, TimeSource, UniversalGrant,
+    BirthVersion, DocumentMetadata, EditionClaim, IItem, IValue, LinkRead, MintTime, Response, TimeSource, UniversalGrant,
 };
 pub use session::SessionId;
 // EDITLINK's successor build, for the daemon's composer of its entry frame

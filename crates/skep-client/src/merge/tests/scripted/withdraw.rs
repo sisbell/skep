@@ -643,7 +643,7 @@ fn the_withdrawal_reads_no_correspondence_record_and_leaves_the_words_as_read() 
     dialer.clear();
     withdraw(&board, merger(&session, &signer), &a(S), &a(K), None).expect("withdrawn");
     assert!(dialer.frames("find_links_ftt").iter().all(|f| f["q"]["ty"] != correspondence), "no records' read: {:?}", dialer.ops());
-    assert!(dialer.frames("read_link").iter().all(|f| f["links"][0] != record), "the record is never read: {:?}", dialer.ops());
+    assert!(dialer.frames("read_link").iter().all(|f| f["links"].as_array().is_some_and(|links| links.iter().all(|link| *link != record))), "the record is never read: {:?}", dialer.ops());
     assert_eq!(dialer.frames("set_arrangement")[0]["changes"], json!([]), "no change named, S's own words its own");
     assert_eq!(dialer.world().docs.get(S).unwrap().ispans, draft_m(), "the words stay");
 }
@@ -820,7 +820,7 @@ fn a_take_back_is_held_to_the_cap_on_the_ispans_its_write_places() {
         "(c): the two words mapped and the ispans between them"
     );
     for record in &records {
-        assert!(dialer.frames("read_link").iter().any(|f| f["links"][0] == *record), "(c): the records read first: {:?}", dialer.names());
+        assert!(dialer.frames("read_link").iter().any(|f| f["links"].as_array().is_some_and(|links| links.iter().any(|link| link == record))), "(c): the records read first: {:?}", dialer.names());
     }
     assert!(!wrote(&dialer), "(c): nothing sent: {:?}", dialer.names());
     assert_eq!(dialer.world().rows.len(), rows, "(c): nothing committed");

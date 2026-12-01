@@ -1020,17 +1020,50 @@ impl World {
                 if spans.iter().map(|s| s.2).sum::<u64>() > self.delivery_cap {
                     return Ok(rejected("too_many_items"));
                 }
+                // One item a stretch of each span, as the board answers: the
+                // single bytes that follow one another — `content` where
+                // the stretch is UTF-8 whole, else `hex` — an atom alone,
+                // and the positions holding nothing, each with its first
+                // address and its width.
                 let mut items = Vec::new();
                 for (doc, first, width) in &spans {
+                    let item = |at: u64, width: u64, value: Value| json!({"at": format!("{doc}.0.1.{at}"), "width": width.to_string(), "value": value});
+                    let (mut bytes, mut absent): (Vec<u8>, u64) = (Vec::new(), 0);
+                    let flush = |bytes: &mut Vec<u8>, absent: &mut u64, reach: u64, items: &mut Vec<Value>| {
+                        if !bytes.is_empty() {
+                            let taken = std::mem::take(bytes);
+                            let value = match String::from_utf8(taken.clone()) {
+                                Ok(text) => json!({"content": text}),
+                                Err(_) => json!({"hex": taken.iter().map(|b| format!("{b:02x}")).collect::<String>()}),
+                            };
+                            items.push(item(reach - taken.len() as u64, taken.len() as u64, value));
+                        }
+                        if *absent > 0 {
+                            items.push(item(reach - *absent, *absent, Value::Null));
+                            *absent = 0;
+                        }
+                    };
                     for n in *first..first + width {
-                        let value = match self.values.get(&(doc.clone(), n)) {
-                            Some(Val::Byte(b)) if b.is_ascii() => json!({"content": (*b as char).to_string()}),
-                            Some(Val::Byte(b)) => json!({"hex": format!("{b:02x}")}),
-                            Some(Val::Atom(s)) => json!({"atom": s}),
-                            Some(Val::Ref(_)) | None => Value::Null,
-                        };
-                        items.push(json!({"at": format!("{doc}.0.1.{n}"), "value": value}));
+                        match self.values.get(&(doc.clone(), n)) {
+                            Some(Val::Byte(b)) => {
+                                if absent > 0 {
+                                    flush(&mut bytes, &mut absent, n, &mut items);
+                                }
+                                bytes.push(*b);
+                            }
+                            Some(Val::Atom(s)) => {
+                                flush(&mut bytes, &mut absent, n, &mut items);
+                                items.push(item(n, 1, json!({"atom": s})));
+                            }
+                            Some(Val::Ref(_)) | None => {
+                                if !bytes.is_empty() {
+                                    flush(&mut bytes, &mut absent, n, &mut items);
+                                }
+                                absent += 1;
+                            }
+                        }
                     }
+                    flush(&mut bytes, &mut absent, first + width, &mut items);
                 }
                 Ok(reply(200, json!({"resp": "i_delivery", "as_of": position, "items": items})))
             }

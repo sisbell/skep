@@ -119,6 +119,14 @@ impl Board {
         assert!(!answer.is_error, "{}", answer.value);
         answer.into_value()
     }
+
+    /// Returns the diff's outcome for `args` beside `since` and the now
+    /// side given as the standing draft's own I-spans, no `doc` named.
+    fn diff_of_ispans(&self, mut args: Value) -> Result<Answer, Refusal> {
+        args["ispans"] = self.drafts.last().expect("a draft").image()["ispans"].clone();
+        args["since"] = Value::from(SINCE);
+        Asked::read(&args).and_then(|asked| diff(self, &asked, &as_read))
+    }
 }
 
 /// The mapping of a diff no correspondence record touches: the two images
@@ -171,7 +179,8 @@ impl Calls for Board {
                     assert!(self.ops().iter().filter(|op| *op == "retrieve_i").count() <= 2, "a read refused over one document twice is made no third time");
                     return Err(withheld(document));
                 }
-                let held: HashMap<(&str, u64), u8> = self.since.0.iter().map(|(origin, ordinal, byte)| ((*origin, *ordinal), *byte)).collect();
+                // Every byte the board holds: `since`'s, and the drafts'.
+                let held: HashMap<(&str, u64), u8> = self.since.0.iter().chain(self.drafts.iter().flat_map(|draft| &draft.0)).map(|(origin, ordinal, byte)| ((*origin, *ordinal), *byte)).collect();
                 let mut items = Vec::new();
                 for span in frame["spans"].as_array().expect("spans") {
                     let start = span["start"].as_str().expect("a start");
@@ -180,13 +189,28 @@ impl Calls for Board {
                     if let Some(document) = self.withheld.iter().find(|document| **document == origin) {
                         return Err(withheld(document));
                     }
+                    // One item a stretch of the span, as the board answers:
+                    // the bytes that follow one another, or the positions
+                    // holding none, each with its first address and width.
+                    let mut stretch: Option<(u64, Option<String>)> = None;
+                    let mut flush = |stretch: &mut Option<(u64, Option<String>)>, reach: u64| {
+                        if let Some((at, text)) = stretch.take() {
+                            let value = text.map_or(Value::Null, |text| json!({"content": text}));
+                            items.push(json!({"at": format!("{origin}.0.1.{at}"), "width": (reach - at).to_string(), "value": value}));
+                        }
+                    };
                     for ordinal in first..first + last(&span["width"]) {
-                        let value = match held.get(&(origin, ordinal)).filter(|_| !self.unminted.contains(&(origin, ordinal))) {
-                            Some(byte) => json!({"content": char::from(*byte).to_string()}),
-                            None => Value::Null,
-                        };
-                        items.push(json!({"at": format!("{origin}.0.1.{ordinal}"), "value": value}));
+                        let byte = held.get(&(origin, ordinal)).filter(|_| !self.unminted.contains(&(origin, ordinal))).map(|byte| char::from(*byte));
+                        match (&mut stretch, byte) {
+                            (Some((_, Some(text))), Some(byte)) => text.push(byte),
+                            (Some((_, None)), None) => {}
+                            (_, byte) => {
+                                flush(&mut stretch, ordinal);
+                                stretch = Some((ordinal, byte.map(String::from)));
+                            }
+                        }
                     }
+                    flush(&mut stretch, first + last(&span["width"]));
                 }
                 Ok(json!({"resp": "i_delivery", "as_of": AT, "items": items}))
             }
@@ -434,11 +458,12 @@ fn a_position_the_board_holds_no_value_at_is_unread_never_text() {
 ///
 /// A part asks no more positions than the delivery budget, no more spans
 /// than a wire list, and no more positions than the dialer's answer cap
-/// holds at the room one takes under its span's addresses; a span past a
+/// holds at the most room one takes under its span's addresses — an item
+/// of its own a position, which the cap holds a little under the budget's
+/// positions of even at a short address; a span past a
 /// part goes on in the next, from where the last left it; and a span marked
 /// withheld, or read to its end, is in none (the mutant that sizes a part by
-/// the delivery budget alone asks an answer past the cap under a long
-/// address).
+/// the delivery budget alone asks an answer that may pass the cap).
 #[test]
 fn the_gone_spans_are_read_in_parts_no_larger_than_their_bounds() {
     let span = |prefix: &str, width: u64| Gone { before: 1, prefix: prefix.to_string(), first: 1, width };
@@ -446,15 +471,17 @@ fn the_gone_spans_are_read_in_parts_no_larger_than_their_bounds() {
     // The room a position takes under a span's longest address, its last.
     let room = |gone: &Gone| (frames::I_ITEM_ROOM + format!("{}.{}", gone.prefix, gone.first + gone.width).len()) as u64;
     let budget = (MAX_ANSWER_BYTES - 64) as u64;
-    // One long span under a short address: the delivery budget bounds a part.
+    // One long span under a short address: the answer cap bounds a part, a
+    // little under the delivery budget's positions.
     let long = [span(short, 3 * READ_POSITIONS + 5)];
     let asked = parts(&long, &[0], &[false]);
-    assert!(READ_POSITIONS * room(&long[0]) <= budget, "premise: the budget's positions fit the cap at this room");
+    let fits = budget / room(&long[0]);
+    assert!(fits < READ_POSITIONS && 10 * fits >= 8 * READ_POSITIONS, "premise: at the most room a position takes, the cap holds a little under the budget's positions: {fits}");
     assert_eq!(
         asked.iter().map(|part| (part.len(), part[0].into, part[0].width)).collect::<Vec<_>>(),
-        [(1, 0, READ_POSITIONS), (1, READ_POSITIONS, READ_POSITIONS), (1, 2 * READ_POSITIONS, READ_POSITIONS), (1, 3 * READ_POSITIONS, 5)]
+        [(1, 0, fits), (1, fits, fits), (1, 2 * fits, fits), (1, 3 * fits, 3 * READ_POSITIONS + 5 - 3 * fits)]
     );
-    assert_eq!(parts(&long, &[READ_POSITIONS + 7], &[false])[0][0], Asking { span: 0, into: READ_POSITIONS + 7, width: READ_POSITIONS }, "from where the last read left it");
+    assert_eq!(parts(&long, &[READ_POSITIONS + 7], &[false])[0][0], Asking { span: 0, into: READ_POSITIONS + 7, width: fits }, "from where the last read left it");
     // Under a long address the answer cap bounds a part first.
     let deep = format!("1.0.1{}.0.1", ".1".repeat(60));
     let fits = budget / room(&span(&deep, READ_POSITIONS));
@@ -483,7 +510,10 @@ fn a_gone_stretch_wider_than_one_part_is_read_in_two_and_drawn_whole() {
     let board = Board::of(&since, &draft);
     let answer = board.diffed(json!({}));
     assert_eq!(board.ops()[5..], ["retrieve_i", "retrieve_i"]);
-    assert_eq!(last(&board.sent.borrow()[6]["spans"][0]["start"]), READ_POSITIONS + 1, "the second part goes on where the first ended");
+    // The first part: as many positions as the answer cap holds at the most
+    // room one takes under the span's last address.
+    let fits = (MAX_ANSWER_BYTES - 64) as u64 / (frames::I_ITEM_ROOM + format!("{SINCE}.0.1.{}", READ_POSITIONS + 11).len()) as u64;
+    assert_eq!(last(&board.sent.borrow()[6]["spans"][0]["start"]), fits + 1, "the second part goes on where the first ended");
     let rows = answer["rows"].as_array().expect("rows");
     assert_eq!(
         (rows[0].as_str(), rows[1].as_str(), rows[7].as_str()),
@@ -570,8 +600,12 @@ fn a_later_hunk_starts_the_rows_and_a_hunk_past_the_last_is_refused() {
 #[test]
 fn the_members_are_read_each_in_its_form_and_a_reads_refusal_is_the_calls() {
     let in_form = json!({"doc": DOC, "since": SINCE, "stat": true, "hunk": 2});
-    assert_eq!(Asked::read(&in_form), Ok(Asked { doc: DOC, since: SINCE, stat: true, hunk: 2 }));
-    assert_eq!(Asked::read(&json!({"doc": DOC, "since": SINCE, "stat": null, "hunk": null})), Ok(Asked { doc: DOC, since: SINCE, stat: false, hunk: 1 }), "absent, or null: the defaults");
+    assert_eq!(Asked::read(&in_form), Ok(Asked { now: NowSide::Doc(DOC), since: SINCE, stat: true, hunk: 2 }));
+    assert_eq!(
+        Asked::read(&json!({"doc": DOC, "since": SINCE, "stat": null, "hunk": null, "ispans": null})),
+        Ok(Asked { now: NowSide::Doc(DOC), since: SINCE, stat: false, hunk: 1 }),
+        "absent, or null: the defaults"
+    );
     for (member, value) in [
         ("doc", json!("1..2")),
         ("since", json!(7)),
@@ -589,6 +623,31 @@ fn the_members_are_read_each_in_its_form_and_a_reads_refusal_is_the_calls() {
     }
     assert_eq!(Asked::read(&json!({"doc": DOC})).unwrap_err().to_value()["what"], "since");
     assert_eq!(Asked::read(&json!({"doc": 7, "since": 7})).unwrap_err().to_value()["what"], "doc", "the first member not of its form");
+    // The now side as I-spans: in place of `doc`, each ispan in its form.
+    let ispans = json!([{"i_start": format!("{DOC}.0.1.7"), "width": "3"}, {"i_start": format!("{SINCE}.0.1.1"), "width": "2"}]);
+    let image = whole_image(&json!({"resp": "ispans", "ispans": ispans})).expect("an image");
+    assert_eq!((image.ispans().len(), image.extent()), (2, 5), "the premise");
+    assert_eq!(Asked::read(&json!({"ispans": ispans, "since": SINCE, "doc": null, "hunk": 2})), Ok(Asked { now: NowSide::Ispans(image), since: SINCE, stat: false, hunk: 2 }));
+    assert_eq!(Asked::read(&json!({"ispans": [], "since": SINCE})), Ok(Asked { now: NowSide::Ispans(Image::default()), since: SINCE, stat: false, hunk: 1 }), "an arrangement of nothing");
+    let what = |args: Value| Asked::read(&args).unwrap_err().to_value()["what"].clone();
+    assert_eq!(what(json!({"since": SINCE})), "doc or ispans", "neither side named");
+    assert_eq!(what(json!({"doc": DOC, "ispans": ispans, "since": SINCE})), "ispans", "both named");
+    assert_eq!(what(json!({"ispans": ispans, "since": 7})), "since", "the other members as in the draft's form");
+    for unformed in [
+        json!("1.0.1.0.66.0.1.7"),
+        json!({"i_start": format!("{DOC}.0.1.7"), "width": "3"}),
+        json!([{"i_start": format!("{DOC}.0.1.7"), "width": 3}]),
+        json!([{"i_start": format!("{DOC}.0.1.7"), "width": "0"}]),
+        json!([{"i_start": format!("{DOC}.0.1.7"), "width": "03"}]),
+        json!([{"i_start": format!("{DOC}.0.1.07"), "width": "3"}]),
+        json!([{"i_start": format!("{DOC}..1.7"), "width": "3"}]),
+        json!([{"i_start": "7", "width": "3"}]),
+        json!([{"start": format!("{DOC}.0.1.7"), "width": "3"}]),
+        json!([{"i_start": format!("{DOC}.0.1.7"), "width": "3"}, 7]),
+        json!([{"i_start": format!("{DOC}.0.1.{}", u64::MAX), "width": "2"}]),
+    ] {
+        assert_eq!(what(json!({"ispans": unformed, "since": SINCE})), "ispans", "{unformed}");
+    }
     // The board's refusal of the first read is the call's, nothing else asked.
     struct Refusing(RefCell<Vec<Value>>);
     impl Calls for Refusing {
@@ -618,6 +677,99 @@ fn the_members_are_read_each_in_its_form_and_a_reads_refusal_is_the_calls() {
     let refusing = Refusing(RefCell::new(Vec::new()));
     let refused = Asked::read(&in_form).and_then(|asked| diff(&refusing, &asked, &as_read)).unwrap_err();
     assert_eq!((refused.name(), refusing.0.borrow().len()), ("withheld", 1));
+}
+
+/// The now side given as I-spans is diffed as the draft arranging them.
+///
+/// Over an edit and a move, a block typed again, a line gone and a line
+/// new, nothing changed, texts apart, and each side empty: the answer is
+/// the one the draft's form gives for a draft arranging those spans — its
+/// rows, its counts, its notes — but for `doc`, which names `since`, the one
+/// document the call names. The call images `since` alone and reads the
+/// spans' text by identity, each ispan a span of one read: no draft is
+/// imaged and no text read by position (the mutant that reads `ispans` as
+/// `since`'s own image answers every one of these `unchanged`).
+#[test]
+fn the_now_side_given_as_ispans_is_diffed_as_the_draft_arranging_them() {
+    let since = Doc::typed(SINCE, 1000, EIGHT);
+    let typed = |text: &str| Doc::typed(DOC, 1, text);
+    let worlds = [
+        (since.clone(), since.pick(&[1, 6, 7]).then(&typed("bravo 2\n")).then(&since.pick(&[3, 4, 5, 8]))),
+        (since.clone(), since.pick(&[1]).then(&typed("bravo two\ncharlie three\n")).then(&since.pick(&[4, 5, 6, 7, 8]))),
+        (since.clone(), since.pick(&[1, 2, 3, 5, 6, 7, 8]).then(&typed("india nine\n"))),
+        (since.clone(), since.clone()),
+        (since.clone(), typed("other words\n")),
+        (Doc::default(), typed("one\ntwo\n")),
+        (since.clone(), Doc::default()),
+    ];
+    let mut changed = 0;
+    for (since, draft) in &worlds {
+        for stat in [false, true] {
+            let mut of_the_draft = Board::of(since, draft).diffed(json!({"stat": stat}));
+            let board = Board::of(since, draft);
+            let answer = board.diff_of_ispans(json!({"stat": stat})).unwrap_or_else(|refusal| panic!("an answer: {refusal}"));
+            assert!(!answer.is_error, "{}", answer.value);
+            crate::shapes::assert_declared(if answer.value["outcome"] == "unchanged" { "TextDiffUnchanged" } else { "TextDiffed" }, &answer.value);
+            assert_eq!(of_the_draft["doc"], DOC, "the premise");
+            of_the_draft["doc"] = Value::from(SINCE);
+            assert_eq!(answer.value, of_the_draft, "the draft's own answer, `doc` naming `since`");
+            changed += usize::from(answer.value["outcome"] == "diffed");
+            // The reads: `since` imaged, the spans' text by identity, and
+            // the gone spans by identity where rows are drawn.
+            let (ops, sent) = (board.ops(), board.sent.borrow());
+            assert_eq!(sent[0], frames::image(SINCE, 1, u64::MAX), "the whole content of `since`");
+            assert!(ops[1..].iter().all(|op| op == "retrieve_i"), "no draft imaged, no text read by position: {ops:?}");
+            let spans = draft.image()["ispans"].as_array().expect("ispans").iter().map(|ispan| (ispan["i_start"].as_str().unwrap().to_string(), last(&ispan["width"]))).collect::<Vec<_>>();
+            match (stat, spans.is_empty()) {
+                (true, _) => assert_eq!(ops, ["image"], "the counts alone read no text"),
+                (false, true) => assert!(ops.len() <= 2 && sent.iter().skip(1).all(|frame| frame["spans"][0]["start"].as_str().is_some_and(|start| start.starts_with(SINCE))), "nothing of an empty side read: {ops:?}"),
+                (false, false) => assert_eq!(sent[1], frames::retrieve_i(&spans.iter().map(|(start, width)| (start.as_str(), *width)).collect::<Vec<_>>()), "the spans' text, each ispan a span of the one read"),
+            }
+        }
+    }
+    assert_eq!(changed, 2 * 6, "the premise: every world but the unchanged one is a change");
+}
+
+/// The now side's own reads answer as a draft's do where they cannot be text.
+///
+/// A span of a document the session may not read is told as one withheld
+/// value of its width, the read made again without it, and `masked` says
+/// so; a position the board holds no value at is `unread` naming the read,
+/// never text; and spans whose positions pass the cap a draft's text is
+/// held to are refused `too_large` naming `ispans`, before any text is
+/// read — with `stat` they are counted, no text being told.
+#[test]
+fn the_now_sides_spans_are_read_as_a_drafts_text_is_withheld_unminted_and_past_the_cap() {
+    let since = Doc::typed(SINCE, 1, "one\ntwo\n");
+    let now = since.pick(&[1]).then(&Doc::typed(OTHER, 1, "quoted\n")).then(&since.pick(&[2])).then(&Doc::typed(DOC, 1, "three\n"));
+    let mut board = Board::of(&since, &now);
+    board.withheld = vec![OTHER];
+    let answer = board.diff_of_ispans(json!({})).expect("an answer").into_value();
+    assert_eq!(board.ops(), ["image", "retrieve_i", "retrieve_i"], "refused once, and made again without the origin's span");
+    assert_eq!(board.sent.borrow()[2], frames::retrieve_i(&[(&format!("{SINCE}.0.1.1"), 4), (&format!("{SINCE}.0.1.5"), 4), (&format!("{DOC}.0.1.1"), 6)]), "the spans of the origins the session reads");
+    assert_eq!(
+        (&answer["rows"], &answer["masked"]),
+        (&said(&["@@ -1,2 +1,3 @@", " 1\tone", "-2\ttwo", "+2\t{…}two", "+3\tthree"]), &json!(true)),
+        "the withheld value holds no line break, so the line it stands before is another line: {answer}"
+    );
+    // A position the board holds no value at.
+    let mut board = Board::of(&since, &now);
+    board.unminted = vec![(DOC, 3)];
+    let answer = board.diff_of_ispans(json!({})).expect("an answer");
+    assert_eq!(answer, Answer { value: json!({"outcome": "refused", "cause": "unread", "doc": SINCE, "op": "retrieve_i"}), is_error: true });
+    // Spans past the cap a draft's text is held to.
+    let wide = json!([{"i_start": format!("{DOC}.0.1.1"), "width": (MAX_DRAFT_POSITIONS + 1).to_string()}]);
+    let board = Board::of(&since, &now);
+    let asked = |args: Value| Asked::read(&args).and_then(|asked| diff(&board, &asked, &as_read)).expect("an answer");
+    let answer = asked(json!({"ispans": wide, "since": SINCE}));
+    crate::shapes::assert_declared("TextRefused", &answer.value);
+    assert_eq!(
+        answer,
+        Answer { value: json!({"outcome": "refused", "cause": "too_large", "doc": SINCE, "what": "ispans", "positions": (MAX_DRAFT_POSITIONS + 1).to_string(), "cap": MAX_DRAFT_POSITIONS.to_string()}), is_error: false }
+    );
+    assert_eq!(board.ops(), ["image"], "refused before any text is read");
+    let counted = asked(json!({"ispans": wide, "since": SINCE, "stat": true})).into_value();
+    assert_eq!((counted["outcome"].as_str(), counted["bytes"]["new"].as_str()), (Some("diffed"), Some((MAX_DRAFT_POSITIONS + 1).to_string().as_str())), "the counts alone tell no text");
 }
 
 /// The two images are mapped once, after the draft's last image.

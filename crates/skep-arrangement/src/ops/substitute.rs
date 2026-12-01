@@ -140,7 +140,9 @@ pub struct Replacement {
 /// first and the one after the last, and the list's close — a span
 /// appended to R a piece among them; in a list of one leaf,
 /// `#entries + 2 × #pieces + 17 × (#apart + 1)`. The greater of the check
-/// that refuses and of the check that lands with its two folds is what
+/// that refuses and of the check that lands with the record's one fold —
+/// the push's, which is all a world that answers the seal itself takes —
+/// is what
 /// [`M5State::substitution_steps`](crate::M5State::substitution_steps)
 /// answers for a document and its places, constant by constant: the one
 /// statement of the sum, for a caller that prices the work ahead of it.

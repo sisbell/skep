@@ -1034,6 +1034,44 @@ impl LinkState {
             .collect()
     }
 
+    /// Returns `home`'s own links that `view` admits, strictly past `past`,
+    /// in M1's address order, read as they are asked for.
+    ///
+    /// It is [`LinkState::homed_in`] under no constraint as a lazy walk: the
+    /// home's key range from the key after `past` — or from its first key
+    /// with no cursor, or one that sorts before the home's links — each
+    /// link lifted as the walk yields it. So a reader that takes `n` links
+    /// costs the seek, `n` lifts and the nullified links it steps over,
+    /// whatever the home holds past them: the read a window pages one home
+    /// by. A cursor is cut at, never looked up, and need name no link that
+    /// stands; one at or past the home's last link yields none.
+    /// `view ∈ {Audit, Active}` only (`Default` reads as `Active`).
+    ///
+    /// # Panics
+    ///
+    /// Panics if `home` is not a document address, as
+    /// [`LinkState::homed_in`] does.
+    pub fn homed_in_past<'s>(&'s self, home: &Address, past: Option<&Address>, view: View) -> impl Iterator<Item = Address> + 's {
+        assert!(
+            document_of(home).as_ref() == Some(home),
+            "homed_in_past: `home` is a document address — one `homes_under` answered"
+        );
+        let active = default_to_active(view) == View::Active;
+        let (lo, hi) = link_chain_bounds(home);
+        // The cut: past the cursor where it lies in the home's range or
+        // beyond, from the range's start where it lies before.
+        let from = match past {
+            Some(cursor) if *cursor.tumbler() >= lo => Excluded(cursor.tumbler().clone()),
+            _ => Included(lo),
+        };
+        let below = move |t: &Tumbler| *t < hi;
+        self.links
+            .range::<_, Tumbler>((from, Unbounded))
+            .take_while(move |(t, _)| below(t))
+            .filter(move |(t, _)| !(active && self.nullified(t)))
+            .map(|(t, _)| lift(t))
+    }
+
     /// Returns the links homed where `home` covers — the home slot's clause of
     /// a four-set, answered for every home at once.
     ///
@@ -1314,6 +1352,63 @@ impl LinkState {
                 .collect();
         }
         acc
+    }
+
+    /// Returns the first `most` links homed in `home`, strictly past `past`,
+    /// that satisfy every per-slot overlap constraint, in M1's address
+    /// order.
+    ///
+    /// It is the head of [`match_links_in`](LinkState::match_links_in)'s
+    /// answer past a cursor, for a reader that pages one home: the links
+    /// `driver` stabs, each tested against `rest` and `view` as that read
+    /// tests them, the least `most` of them past `past` kept. The index
+    /// hands a home's hits over in no address order, so every hit of the
+    /// driver is looked at — a comparison apiece, and the tests for one
+    /// that could still be among the least — and no more than `most` keys
+    /// are held at once: the answer costs the heap its own links, whatever
+    /// the home holds, where the whole answer costs every hit an address. A
+    /// cursor is cut at, never looked up. `rest` lists only constrained
+    /// slots, never an empty endset; `view ∈ {Audit, Active}` only
+    /// (`Default` reads as `Active`).
+    pub fn match_links_in_past<'s>(
+        &self,
+        home: &Address,
+        driver: (usize, impl IntoIterator<Item = &'s Span>),
+        rest: &[(usize, &Endset)],
+        view: View,
+        past: Option<&Address>,
+        most: usize,
+    ) -> Vec<Address> {
+        let active = default_to_active(view) == View::Active;
+        let (slot, spans) = driver;
+        // The least keys found so far, at most `most` of them.
+        let mut least: BTreeSet<&Tumbler> = BTreeSet::new();
+        if most == 0 {
+            return Vec::new();
+        }
+        if let (Some(home), Some(index)) = (self.hints.spanfilade.home(home.tumbler()), self.hints.spanfilade.slot(slot)) {
+            for q in spans {
+                index.stab_in(home, q, &mut |link| {
+                    if past.is_some_and(|cursor| link <= cursor.tumbler()) {
+                        return; // at or before the cursor
+                    }
+                    if least.len() == most && least.last().is_some_and(|greatest| link >= *greatest) {
+                        return; // past the page, or its last link found again
+                    }
+                    if least.contains(link) || (active && self.nullified(link)) {
+                        return;
+                    }
+                    if !rest.iter().all(|&(slot, query)| slot_overlaps(self.link_at(link), slot, query)) {
+                        return;
+                    }
+                    least.insert(link);
+                    if least.len() > most {
+                        least.pop_last();
+                    }
+                });
+            }
+        }
+        least.into_iter().map(lift).collect()
     }
 
     /// Returns the `ty`-typed tuples whose `slot` overlaps `query`.

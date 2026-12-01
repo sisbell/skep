@@ -209,8 +209,8 @@ impl M5State {
     /// Returns the most steps a substitution into `doc` takes, in all.
     ///
     /// It bounds from above what
-    /// [`stage_substitute`](crate::stage_substitute) and the folds of its
-    /// one record read of `doc`'s content ispan-list, whatever the list
+    /// [`stage_substitute`](crate::stage_substitute) and the one fold of its
+    /// record read of `doc`'s content ispan-list, whatever the list
     /// holds — what a caller that owns the refusal ahead of that work
     /// prices it at, as the publication's reads price does for each draft
     /// it re-windows. `places` are the substitution's entries in the order
@@ -227,12 +227,13 @@ impl M5State {
     /// With `L` the list's levels, the height of its tree and one, the
     /// bound is the greater of two commits.
     ///
-    /// THE ONE THAT LANDS: the check, and the record's fold twice, at its
-    /// push and at the seal of a transaction that staged more than the one
-    /// record, as a composite's does under M2's default seal. A world that
-    /// answers the seal itself, as the engine's does, folds the record
-    /// once, and the bound, counting two, stands a fold above what that
-    /// commit takes.
+    /// THE ONE THAT LANDS: the check, and the record's one fold, at its
+    /// push — what a board's commit takes, its world answering the seal
+    /// itself and folding no record again, as the engine's does. A world
+    /// that keeps M2's default seal folds the record a second time, at the
+    /// seal of a transaction that staged more than the one record, as a
+    /// composite's does: a fold this bound does not count, so a commit over
+    /// such a world may take one fold more than it charges.
     ///
     /// * The check, at most `2 × E + 3 × P + ⌈P ÷ 7⌉ + A × (2 × L + 15)`:
     ///   a step an entry judged and a step its place; for a piece, its
@@ -278,8 +279,8 @@ impl M5State {
     /// are the worst case of each part — a place at the far end of a full
     /// leaf, every stretch's ends in three leaves — so one place that
     /// falls on a leaf's edge takes under a third of what it is charged,
-    /// and a commit that lands on places each opening where the one before
-    /// it ends two fifths, the rest being the descents of the commit that
+    /// and so does a commit that lands on places each opening where the one
+    /// before it ends, the rest being the descents of the commit that
     /// refuses; in a list of more than one leaf the bound is within four
     /// times the steps taken. No entry is no substitution: no step.
     ///
@@ -305,8 +306,8 @@ impl M5State {
         let descent = levels.saturating_mul(2).saturating_add(15);
         let judged = entries.saturating_mul(2).saturating_add(pieces.saturating_mul(3));
         // The commit that lands: the check, a descent a place apart, and
-        // the fold twice — the default seal's; a world that answers the
-        // seal itself folds once, under the same bound.
+        // the record's one fold, at its push — a world that answers the
+        // seal itself, as a board's does, folds it no second time.
         let check = judged.saturating_add(pieces.div_ceil(7)).saturating_add(apart.saturating_mul(descent));
         let stretches = if levels == 1 {
             apart.saturating_add(1).saturating_mul(17)
@@ -314,7 +315,7 @@ impl M5State {
             (apart - 1).saturating_mul(levels.saturating_mul(4).saturating_add(46)).saturating_add(levels.saturating_mul(5).saturating_add(63))
         };
         let fold = entries.saturating_add(pieces.saturating_mul(2)).saturating_add(stretches);
-        let landed = check.saturating_add(fold.saturating_mul(2));
+        let landed = check.saturating_add(fold);
         // The commit that refuses: the check alone, a descent a place and
         // one ispan more read where a place holds in part.
         let refused = judged

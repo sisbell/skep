@@ -14,7 +14,7 @@ use skep_arrangement::{Base, Change, Marker, Placed, Ispan, ShotIspan, VPos, VSp
 use skep_content::Val;
 use skep_discovery::{FourSet, GoOn, LinkRow, SlotSpec, SupClaim, Window};
 use skep_febe::{
-    Deposit, Disposition, DocumentMetadata, EditionClaim, FaultSite, IItem, AskedIspan, LinkRead, MintTime, Op,
+    Deposit, Disposition, DocumentMetadata, EditionClaim, FaultSite, IItem, IValue, AskedIspan, LinkRead, MintTime, Op,
     OpKind, RejectCode, Rejection, Response, SlotArg, SuccessorSpec, TimeSource, UniversalGrant,
 };
 use skep_identity::{KeySet, SigAlgRow};
@@ -674,10 +674,10 @@ pub(super) fn j_response(r: &Response) -> Value {
         Response::Delivery { items, as_of } => {
             ("delivery", vec![("items", j_items(&items.0)), ("as_of", j_seq(*as_of))])
         }
-        // The read by identity (AUTH-6.38–6.40): one object per I-position
-        // asked, `at` the address and `value` the value as the delivery
-        // renders one value — or `null`, a payload option, where the
-        // position holds none.
+        // The read by identity (AUTH-6.38–6.40): one object per stretch of
+        // the positions asked, `at` its first address, `width` its
+        // positions and `value` what they hold as the delivery renders it —
+        // or `null`, a payload option, where they hold nothing.
         Response::IDelivery { items, as_of } => {
             ("i_delivery", vec![("items", j_iitems(items)), ("as_of", j_seq(*as_of))])
         }
@@ -832,12 +832,12 @@ pub(super) fn j_response(r: &Response) -> Value {
         }
         // The price of a publication (wire.md §The response envelope,
         // `publish_cost`): the price's seven figures, a member each, then
-        // the four budgets — the two the reads and the staged bytes are
-        // held to ahead of the lock, and the two the store holds the shot's
-        // re-insert to, its units and its distinct positions — and the
-        // position read. This is the one place the answer is built, off
-        // `ReadPrice` alone: a figure the price gains is a member added
-        // here.
+        // the five budgets — the three the reads, the entries' reads among
+        // them and the staged bytes are held to ahead of the lock, and the
+        // two the store holds the shot's re-insert to, its units and its
+        // distinct positions — and the position read. This is the one
+        // place the answer is built, off `ReadPrice` alone: a figure the
+        // price gains is a member added here.
         Response::PublishCost { price, as_of } => {
             let ReadPrice { homes, entries, rewindow, fence, by_reference, staged_bytes, units } = *price;
             (
@@ -851,6 +851,7 @@ pub(super) fn j_response(r: &Response) -> Value {
                     ("staged_bytes", j_u64(staged_bytes)),
                     ("units", j_u64(units)),
                     ("read_budget", j_usize(ReadPrice::BUDGET)),
+                    ("entry_budget", j_usize(ReadPrice::ENTRY_BUDGET)),
                     ("byte_budget", j_u64(ReadPrice::BYTE_BUDGET)),
                     ("unit_budget", j_u64(ReadPrice::UNIT_BUDGET)),
                     ("position_budget", j_u64(ReadPrice::POSITION_BUDGET)),
@@ -1578,36 +1579,29 @@ fn j_items(items: &[DeliveryItem]) -> Value {
 
 /// Renders the items of the read by identity, `i_delivery`.
 ///
-/// They are one object per I-position asked (wire.md §The response
-/// envelope): `at` its address and `value` the value M4 holds there —
-/// rendered as the delivery renders *one* value, [`ValueItems`]' rule over
-/// a run of one: `{"content"}` or `{"hex"}` for a single-byte value,
-/// `{"atom"}` or `{"atom_hex"}` for a composite — or `null`, a payload
-/// option, where the position holds none. Never coalesced across positions:
-/// the items are the request's positions, one each, so a client reads a
-/// value at the address it asked.
-///
-/// # Panics
-///
-/// Panics if a value renders as no item, which it cannot: [`ValueItems`]
-/// renders one value as exactly one item.
+/// They are one object per stretch of the positions asked (wire.md §The
+/// response envelope), in span order: `at` the stretch's first address,
+/// `width` its positions, a natural as every count rides, and `value` what
+/// M4 holds there, rendered as the delivery renders it — `{"content"}` for
+/// a maximal stretch of single-byte values that is UTF-8 as a whole, else
+/// `{"hex"}`; `{"atom"}` or `{"atom_hex"}` for a composite value, an item of
+/// its own; or `null`, a payload option, for a stretch of positions that
+/// hold none. A reader takes the address of a position inside an item by
+/// adding its offset to `at`'s last component.
 fn j_iitems(items: &[IItem]) -> Value {
     Value::Array(
         items
             .iter()
             .map(|item| {
                 let value = match &item.value {
-                    Some(v) => {
-                        let mut one = ValueItems::new(|s| obj(vec![("content", Value::String(s))]));
-                        one.value(v);
-                        match one.finish() {
-                            Value::Array(mut rendered) => rendered.remove(0),
-                            other => other,
-                        }
-                    }
-                    None => Value::Null,
+                    IValue::Bytes(bytes) => match std::str::from_utf8(bytes) {
+                        Ok(text) => obj(vec![("content", Value::String(text.to_owned()))]),
+                        Err(_) => obj(vec![("hex", Value::String(hex_string(bytes)))]),
+                    },
+                    IValue::Atom(value) => j_atom(value),
+                    IValue::Absent => Value::Null,
                 };
-                obj(vec![("at", j_addr(&item.at)), ("value", value)])
+                obj(vec![("at", j_addr(&item.at)), ("width", j_nat(&item.width)), ("value", value)])
             })
             .collect(),
     )

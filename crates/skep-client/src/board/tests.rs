@@ -52,6 +52,9 @@ fn the_frames_spell_the_wire() {
     assert_eq!(frames::reinstate("1.0.1.0.64", 3, &[], 13, None)["as_of"], 13);
     let r = Rejection::of(&json!({"code":"credential_refused","detail":"content_session","disposition":"permanent","op":"make_link","resp":"rejected"})).unwrap();
     assert_eq!(r.token(), "credential_refused:content_session");
+    // The two list reads, a single address a list of one.
+    assert_eq!(frames::read_link(&["1.0.1.0.1.0.2.1"]).to_string(), r#"{"links":["1.0.1.0.1.0.2.1"],"op":"read_link"}"#);
+    assert_eq!(frames::doc_metadata(&["1.0.1.0.1".to_string(), "1.0.1.0.64".to_string()]).to_string(), r#"{"docs":["1.0.1.0.1","1.0.1.0.64"],"op":"doc_metadata"}"#);
 }
 
 /// Checks the builders against wire.md's own request examples.
@@ -193,29 +196,88 @@ fn the_builders_spell_the_wires_own_examples() {
 }
 
 /// The merge marker read (the merge bridge lane): `merge_marker` decodes
-/// the board's `merge` member off a `doc_metadata` answer — the sides by
+/// the board's `merge` member off a `doc_metadata` entry — the sides by
 /// address, the head, its count as read and the landing's position —
 /// answers no marker where the board serves `null`, an absent member, or an
-/// object naming no head, and no answer at all for a document that is no
-/// `doc_metadata` answer, a rejection among them (the mutant that reads a
-/// rejection as no marker lets a withheld draft's open claim nothing and
-/// say so as a fact).
+/// object naming no head, and no answer at all for an entry that is no
+/// document's metadata, a refused document's among them, or for a document
+/// that is no `doc_metadata` answer (the mutant that reads a refusal as no
+/// marker lets a withheld draft's open claim nothing and say so as a fact).
 #[test]
 fn the_marker_read_decodes_the_boards_merge_member_and_absent_where_it_serves_none() {
-    let marked = json!({"as_of": 9, "at": 8, "base": "1.0.1.0.1.3", "base_copied": "7", "doc": "1.0.1.0.64", "merge": {"sides": ["1.0.1.0.1.2.1", "1.0.1.0.66"], "head": "1.0.1.0.1.3", "head_copied": "7", "at": 8}, "owner": "1.0.1", "published": false, "resp": "doc_metadata"});
-    let marker = merge_marker(&marked).expect("a doc_metadata answer").expect("a marker");
+    let listed = |entry: Value| json!({"as_of": 9, "docs": [entry], "resp": "doc_metadata"});
+    let marker_of = |entry: Value| sole_entry(&listed(entry)).and_then(merge_marker);
+    let marker = marker_of(json!({"at": 8, "base": "1.0.1.0.1.3", "base_copied": "7", "doc": "1.0.1.0.64", "merge": {"sides": ["1.0.1.0.1.2.1", "1.0.1.0.66"], "head": "1.0.1.0.1.3", "head_copied": "7", "at": 8}, "owner": "1.0.1", "published": false})).expect("a doc_metadata entry").expect("a marker");
     assert_eq!(marker, MergeMarker { sides: vec!["1.0.1.0.1.2.1".into(), "1.0.1.0.66".into()], head: "1.0.1.0.1.3".into(), head_copied: Some(7), at: Some(8) });
-    let bare = json!({"as_of": 9, "at": 8, "base": "1.0.1.0.1.3", "base_copied": "7", "doc": "1.0.1.0.64", "merge": null, "owner": "1.0.1", "published": false, "resp": "doc_metadata"});
-    assert_eq!(merge_marker(&bare), Some(None), "a draft carrying no marker");
-    let absent = json!({"as_of": 9, "doc": "1.0.1.0.64", "owner": "1.0.1", "published": false, "resp": "doc_metadata"});
-    assert_eq!(merge_marker(&absent), Some(None), "an older board serving no member");
-    let headless = json!({"as_of": 9, "doc": "1.0.1.0.64", "merge": {"sides": []}, "owner": "1.0.1", "published": false, "resp": "doc_metadata"});
-    assert_eq!(merge_marker(&headless), Some(None), "an object naming no head is no marker");
-    let empty_sides = json!({"as_of": 9, "doc": "1.0.1.0.64", "merge": {"sides": [], "head": "1.0.1.0.1.3"}, "owner": "1.0.1", "published": false, "resp": "doc_metadata"});
-    assert_eq!(merge_marker(&empty_sides).flatten().map(|m| (m.sides.len(), m.head_copied, m.at)), Some((0, None, None)), "the draft-side form's marker names no daughter");
-    let refused = json!({"code": "withheld", "disposition": "permanent", "op": "doc_metadata", "resp": "rejected", "site": {"addr": "1.0.1.0.64"}});
-    assert_eq!(merge_marker(&refused), None, "a rejection is no answer, never no marker");
-    assert_eq!(merge_marker(&json!({"as_of": 9, "resp": "span_set", "set": []})), None);
+    let bare = json!({"at": 8, "base": "1.0.1.0.1.3", "base_copied": "7", "doc": "1.0.1.0.64", "merge": null, "owner": "1.0.1", "published": false});
+    assert_eq!(marker_of(bare), Some(None), "a draft carrying no marker");
+    let absent = json!({"doc": "1.0.1.0.64", "owner": "1.0.1", "published": false});
+    assert_eq!(marker_of(absent), Some(None), "an older board serving no member");
+    let headless = json!({"doc": "1.0.1.0.64", "merge": {"sides": []}, "owner": "1.0.1", "published": false});
+    assert_eq!(marker_of(headless), Some(None), "an object naming no head is no marker");
+    let empty_sides = json!({"doc": "1.0.1.0.64", "merge": {"sides": [], "head": "1.0.1.0.1.3"}, "owner": "1.0.1", "published": false});
+    assert_eq!(marker_of(empty_sides).flatten().map(|m| (m.sides.len(), m.head_copied, m.at)), Some((0, None, None)), "the draft-side form's marker names no daughter");
+    let refused = json!({"code": "withheld", "disposition": "reorder", "site": {"addr": "1.0.1.0.64"}});
+    assert_eq!(marker_of(refused), None, "a refused entry is no answer, never no marker");
+    let rejected = json!({"code": "malformed", "disposition": "permanent", "op": "doc_metadata", "resp": "rejected"});
+    assert_eq!(sole_entry(&rejected).and_then(merge_marker), None, "a rejection of the whole request carries no entry");
+    assert_eq!(sole_entry(&json!({"as_of": 9, "resp": "span_set", "set": []})), None);
+}
+
+/// The two list answers' readers: `list_entries` hands a `link_value`'s
+/// `links` and a `doc_metadata`'s `docs` in the request's order, none for
+/// any other document; `sole_entry` the one entry of a list of one, none for
+/// a list of two or of none; a refused entry reads as the rejection the read
+/// of its one document answers, under `doc_metadata`, and a read entry as
+/// no refusal; a whole rejection stays the whole answer's.
+#[test]
+fn the_list_answers_hand_their_entries_and_a_refused_entry_reads_as_its_documents_refusal() {
+    let read = json!({"at": 7, "link": {"slots": [[], [{"start": "1.0.1.0.64", "width": "0.0.0.0.1"}], []]}, "time": null, "time_from": null});
+    let absent = json!({"at": null, "link": null, "time": null, "time_from": null});
+    let two = json!({"as_of": 9, "links": [read, absent], "resp": "link_value"});
+    let entries = list_entries(&two).expect("a link_value answer");
+    assert_eq!(entries.len(), 2, "an entry an address");
+    assert_eq!(link_value(&entries[1]), Some(None), "the absent link in its place");
+    assert!(matches!(link_value(&entries[0]), Some(Some(_))), "the link read in its place");
+    assert_eq!((sole_entry(&two), sole_entry(&json!({"as_of": 9, "links": [], "resp": "link_value"}))), (None, None), "a list of two, and of none, is no list of one");
+    assert_eq!(list_entries(&json!({"as_of": 9, "link": null, "resp": "link_value"})), None, "a list answer carries its list");
+    let withheld = json!({"as_of": 9, "docs": [{"code": "withheld", "disposition": "reorder", "site": {"addr": "1.0.1.0.64"}}], "resp": "doc_metadata"});
+    let refused = Rejection::of_one(&withheld).expect("the entry's refusal");
+    assert_eq!((refused.code(), refused.op(), refused.site().addr.as_deref(), refused.detail()), ("withheld", Some("doc_metadata"), Some("1.0.1.0.64"), None));
+    assert_eq!(Rejection::of(&withheld), None, "no rejection of the whole request");
+    let unregistered = json!({"as_of": 9, "docs": [{"code": "doc_not_registered", "disposition": "permanent"}], "resp": "doc_metadata"});
+    assert_eq!(Rejection::of_one(&unregistered).map(|r| r.key().to_string()), Some("doc_not_registered".into()));
+    let metadata = json!({"as_of": 9, "docs": [{"doc": "1.0.1.0.64", "owner": "1.0.1", "published": false}], "resp": "doc_metadata"});
+    assert_eq!(Rejection::of_one(&metadata), None, "a document read is no refusal");
+    let mixed = json!({"as_of": 9, "docs": [{"code": "withheld", "disposition": "reorder", "site": {"addr": "1.0.1.0.64"}}, {"doc": "1.0.1.0.65", "owner": "1.0.1", "published": false}], "resp": "doc_metadata"});
+    assert_eq!(Rejection::of_one(&mixed), None, "a list of two refuses no read whole");
+    assert_eq!(list_entries(&mixed).map(|docs| docs.iter().map(|entry| Rejection::of_entry(entry, "doc_metadata").map(|r| r.code().to_string())).collect::<Vec<_>>()), Some(vec![Some("withheld".to_string()), None]));
+    let rejected = json!({"code": "malformed", "detail": "field 'docs': missing", "disposition": "permanent", "op": "doc_metadata", "resp": "rejected"});
+    assert_eq!(Rejection::of_one(&rejected), Rejection::of(&rejected), "the whole answer's rejection");
+}
+
+/// A read at a past position of one document whose one entry is the load's
+/// refusal in its place answers that refusal's arm — `history_busy` the
+/// busy arm, `history_reclaimed` the reclaimed arm with its floor — as the
+/// read of the one document meets it; a list of more, or an entry of
+/// another refusal, is the document as served.
+#[test]
+fn a_past_reads_load_refusal_in_a_list_of_ones_place_is_that_refusals_answer() {
+    let listed = |docs: Value| json!({"as_of": 4, "docs": docs, "resp": "doc_metadata"});
+    let busy = json!({"code": "history_busy", "detail": "all reconstruction permits are in use; retry shortly"});
+    let reclaimed = json!({"code": "history_reclaimed", "floor": 6});
+    let withheld = json!({"code": "withheld", "disposition": "reorder", "site": {"addr": "1.0.1.0.64"}});
+    let cases = [
+        (listed(json!([busy.clone()])), AtAnswer::Busy),
+        (listed(json!([reclaimed.clone()])), AtAnswer::HistoryReclaimed { floor: Some(6) }),
+        (listed(json!([withheld.clone()])), AtAnswer::Document(listed(json!([withheld.clone()])))),
+        (listed(json!([withheld.clone(), busy.clone()])), AtAnswer::Document(listed(json!([withheld, busy])))),
+    ];
+    for (answer, expected) in cases {
+        let served = answer.clone();
+        let fake = fake::Fake::new(move |_| fake::json(200, served.clone()));
+        assert_eq!(fake::board(&fake).op_at(None, 4, &frames::doc_metadata(&["1.0.1.0.64"])).unwrap(), expected, "{answer}");
+    }
 }
 
 /// Checks the type constants against the wire's own spellings.

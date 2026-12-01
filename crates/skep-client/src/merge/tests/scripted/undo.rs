@@ -310,7 +310,7 @@ fn the_undo_sends_c_mapped_through_the_records_of_the_mergers_own_origins() {
     let correspondence = frames::unit_span(frames::T_CORRESPONDENCE);
     let homes: Vec<String> = dialer.frames("find_links_ftt").iter().filter(|f| f["q"]["ty"] == correspondence).filter_map(|f| f["q"]["home"][0]["start"].as_str().map(str::to_string)).collect();
     assert_eq!(homes, [D, S], "one records' read per owned origin of C, in ispan order: {:?}", dialer.ops());
-    assert_eq!(dialer.frames("read_link").iter().filter(|f| f["a"] == record).count(), 1, "the record read once");
+    assert_eq!(dialer.frames("read_link").iter().filter(|f| f["links"][0] == record).count(), 1, "the record read once");
     let sent = vec![ispan(D, 1, 11), ispan(D, 19, 3)];
     let frame = &dialer.frames("set_arrangement")[0];
     assert_eq!(frame["changes"], whole_changes(width_of(&draft_m()), &sent), "C mapped: the base's text as read, the trunk's words where S's stood");
@@ -344,7 +344,7 @@ fn the_undo_sends_another_accounts_words_in_c_as_the_words_its_owner_published()
     let correspondence = frames::unit_span(frames::T_CORRESPONDENCE);
     let homes: Vec<String> = dialer.frames("find_links_ftt").iter().filter(|f| f["q"]["ty"] == correspondence).filter_map(|f| f["q"]["home"][0]["start"].as_str().map(str::to_string)).collect();
     assert_eq!(homes, [D, THEIR_DRAFT], "one records' read per origin of C, in ispan order: {:?}", dialer.ops());
-    assert_eq!(dialer.frames("read_link").iter().filter(|f| f["a"] == record).count(), 1, "the draft's record read once");
+    assert_eq!(dialer.frames("read_link").iter().filter(|f| f["links"][0] == record).count(), 1, "the draft's record read once");
     let sent = vec![ispan(D, 1, 11), ispan(THEIR_EDITION, 1, 3)];
     let frame = &dialer.frames("set_arrangement")[0];
     assert_eq!(frame["changes"], whole_changes(width_of(&draft_m()), &sent), "C mapped: the edition's words where the draft's stood");
@@ -452,7 +452,7 @@ fn an_undo_whose_c_maps_past_the_cap_is_refused_over_cap_with_nothing_sent() {
     let rows = dialer.world().rows.len();
     dialer.clear();
     assert_eq!(undo(&board, merger(&session, &signer), &a(S), &a(K), None, None), Err(Refusal::OverCap { ispans: SHOT_ISPAN_CAP + 1, cap: SHOT_ISPAN_CAP }));
-    assert!(dialer.frames("read_link").iter().any(|f| f["a"] == record), "the records read first: {:?}", dialer.names());
+    assert!(dialer.frames("read_link").iter().any(|f| f["links"][0] == record), "the records read first: {:?}", dialer.names());
     assert!(dialer.frames("set_arrangement").is_empty() && dialer.frames("insert").is_empty() && dialer.frames("make_link").is_empty(), "nothing sent");
     assert_eq!(dialer.world().rows.len(), rows, "nothing committed");
     assert!(dialer.world().standing(S).1.is_some(), "the marker stands");
@@ -476,7 +476,7 @@ fn an_undo_over_a_record_mapping_c_past_the_largest_ordinal_is_faced_with_nothin
     let err = undo(&board, merger(&session, &signer), &a(S), &a(K), None, None).expect_err("the record maps C past the range");
     let Refusal::Halt(Halt::Halt(face)) = &err else { panic!("{err:?}") };
     assert!(face.state.contains("past the largest ordinal") && face.act.contains("board fault"), "{face:?}");
-    assert!(dialer.frames("read_link").iter().any(|f| f["a"] == record), "the records read first: {:?}", dialer.names());
+    assert!(dialer.frames("read_link").iter().any(|f| f["links"][0] == record), "the records read first: {:?}", dialer.names());
     assert!(dialer.frames("set_arrangement").is_empty() && dialer.frames("insert").is_empty() && dialer.frames("make_link").is_empty(), "nothing sent");
     assert_eq!(dialer.world().rows.len(), rows, "nothing committed");
     assert!(dialer.world().standing(S).1.is_some(), "the marker stands");
@@ -988,7 +988,7 @@ fn a_baseless_undo_run_again_after_it_landed_is_nothing_to_undo() {
     dialer.clear();
     assert_eq!(undo(&board, m, &a(plain), &a(K), None, None), taken_back(), "(f)");
     assert!(
-        dialer.frames("read_link").iter().any(|f| f["a"] == record),
+        dialer.frames("read_link").iter().any(|f| f["links"][0] == record),
         "(f): the record read: {:?}",
         dialer.ops()
     );
@@ -1093,7 +1093,7 @@ fn a_baseless_landing_is_taken_back_where_its_re_arrangement_holds_words_a_recor
     let names = dialer.names();
     let first_find = names.iter().position(|n| n == "find_links_ftt").expect("the records' read");
     assert!(names.iter().rposition(|n| n == "image").is_some_and(|last| last < first_find), "both states read before the records: {names:?}");
-    assert!(dialer.frames("read_link").iter().any(|f| f["a"] == record), "S's record read over the re-arrangement's words: {:?}", dialer.ops());
+    assert!(dialer.frames("read_link").iter().any(|f| f["links"][0] == record), "S's record read over the re-arrangement's words: {:?}", dialer.ops());
     assert!(dialer.frames("set_arrangement").is_empty() && dialer.frames("insert").is_empty(), "nothing sent: {:?}", dialer.ops());
     assert_eq!(dialer.world().rows.len(), rows, "nothing committed");
     assert_eq!(dialer.world().docs.get(plain).unwrap().ispans, stray, "the re-arrangement stands");
@@ -1367,7 +1367,7 @@ fn an_undo_and_a_withdrawal_replace_the_mergers_own_record_whatever_another_acco
         };
         assert!(record.is_some(), "{act}: a record of the merger's stood, so one replaces it");
         assert_eq!(appended_record(&dialer)["replaces"].as_str(), Some(own.to_string().as_str()), "{act}: the merger's own landing record replaced");
-        assert!(dialer.frames("read_link").iter().all(|f| f["a"] != theirs), "{act}: the sub-account's record never read: {:?}", dialer.ops());
+        assert!(dialer.frames("read_link").iter().all(|f| f["links"][0] != theirs), "{act}: the sub-account's record never read: {:?}", dialer.ops());
     }
 }
 

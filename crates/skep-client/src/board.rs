@@ -72,8 +72,8 @@ pub(crate) mod fake;
 mod tests;
 
 pub use answers::{
-    edition_claims as edition_claim_rows, history, homes, image_pass, in_one_state, line_numbers, link_page, link_value, merge_marker, paged_image, publish_cost, whole_image, whole_image_read,
-    EditionClaim, Flagged, History, HistoryRow, HomeCount, ImageIspan, Image, LineNumbers, LinkPage, LinkSpan, LinkValue, MergeMarker, Pass, PublishCost, ToFilter, PAGE_RESTARTS,
+    edition_claims as edition_claim_rows, history, homes, image_pass, in_one_state, line_numbers, link_page, link_value, list_entries, merge_marker, paged_image, publish_cost, sole_entry, whole_image,
+    whole_image_read, EditionClaim, Flagged, History, HistoryRow, HomeCount, ImageIspan, Image, LineNumbers, LinkPage, LinkSpan, LinkValue, MergeMarker, Pass, PublishCost, ToFilter, PAGE_RESTARTS,
 };
 
 /// The enroll credential type address, the first of the three.
@@ -661,6 +661,45 @@ impl Rejection {
         })
     }
 
+    /// Returns a list answer's refused entry as the rejection a read of that
+    /// address alone answers (wire.md §The response envelope,
+    /// `doc_metadata`).
+    ///
+    /// The entry carries the refusal's `code`, and its `detail` and `site`
+    /// where the refusal names them; `op` is the request's own name, which
+    /// the entry does not carry. `None` for an entry that carries no `code`:
+    /// one the board read.
+    pub fn of_entry(entry: &Value, op: &str) -> Option<Rejection> {
+        let code = entry["code"].as_str()?;
+        Some(Rejection {
+            code: code.to_string(),
+            detail: entry["detail"].as_str().map(str::to_string),
+            op: Some(op.to_string()),
+            site: Site {
+                addr: entry["site"]["addr"].as_str().map(str::to_string),
+                index: entry["site"]["index"].as_u64(),
+                fault: entry["site"]["fault"].as_str().map(str::to_string),
+            },
+        })
+    }
+
+    /// Returns the refusal a read of one address answers.
+    ///
+    /// It is the whole answer's, where the document is a `rejected` one
+    /// ([`Rejection::of`]); else, where the document is a `doc_metadata` list
+    /// of one, its one entry's in its place ([`Rejection::of_entry`]), under
+    /// `doc_metadata` — the refusal the read of that one document answers,
+    /// so a caller maps it where and as it maps any. `None` where neither is
+    /// refused.
+    pub fn of_one(v: &Value) -> Option<Rejection> {
+        Rejection::of(v).or_else(|| {
+            if v["resp"].as_str() != Some("doc_metadata") {
+                return None;
+            }
+            Rejection::of_entry(answers::sole_entry(v)?, "doc_metadata")
+        })
+    }
+
     /// Returns the `code`.
     pub fn code(&self) -> &str {
         &self.code
@@ -701,6 +740,29 @@ impl Rejection {
             Some(d) => format!("{}:{d}", self.code),
             None => self.code.clone(),
         }
+    }
+
+    /// Returns the refusal a read of one address answers, as the family's
+    /// `Refused` member: [`Rejection::refused`] over the rejected document
+    /// that read answers.
+    ///
+    /// It is the whole answer where `v` is a `rejected` one; else, the list
+    /// answer of one whose entry is the refusal ([`Rejection::of_one`]), that
+    /// entry with the `resp` and `op` the list's answer and its request say
+    /// beside its own members — so an entry's refusal is surfaced, its site
+    /// among it, exactly as the read of the one document's refusal is.
+    pub fn refused_one(&self, v: &Value) -> Halt {
+        if v["resp"].as_str() == Some("rejected") {
+            return self.refused(v);
+        }
+        let mut body = answers::sole_entry(v).cloned().unwrap_or(Value::Null);
+        if let Some(members) = body.as_object_mut() {
+            members.insert("resp".into(), Value::String("rejected".into()));
+            if let Some(op) = &self.op {
+                members.insert("op".into(), Value::String(op.clone()));
+            }
+        }
+        self.refused(&body)
     }
 
     /// Returns the refusal as the family's `Refused` member.
@@ -1007,7 +1069,11 @@ impl Board {
     /// Sends `POST /op-at` — one read frame answered as of `at`.
     ///
     /// The position faults and the reconstruction bound are answers of this
-    /// read, never exits (wire.md §Reading history).
+    /// read, never exits (wire.md §Reading history). A list read of one
+    /// address whose one entry is the position's load refusal in its place —
+    /// `history_busy`, `history_reclaimed` — answers that refusal's arm, as
+    /// the read of the one address meets it; a list of more hands its entries
+    /// back in its document, each in its place.
     ///
     /// # Errors
     ///
@@ -1023,7 +1089,10 @@ impl Board {
             Authed::Response(resp) => {
                 let v: Value = serde_json::from_slice(&resp.body).unwrap_or(Value::Null);
                 match (resp.status, v["error"].as_str()) {
-                    (200, _) => Ok(AtAnswer::Document(json_of(&resp)?)),
+                    (200, _) => {
+                        let v = json_of(&resp)?;
+                        Ok(answers::sole_load_refusal(&v).unwrap_or(AtAnswer::Document(v)))
+                    }
                     (410, Some("history_reclaimed")) => Ok(AtAnswer::HistoryReclaimed { floor: v["floor"].as_u64() }),
                     (400, Some("beyond_head")) => Ok(AtAnswer::BeyondHead { head: v["head"].as_u64() }),
                     (400, Some("not_a_position")) => Ok(AtAnswer::NotAPosition { nearest: v["nearest"].as_u64() }),

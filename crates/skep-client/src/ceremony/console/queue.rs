@@ -252,15 +252,15 @@ impl Queue {
 /// `doc_not_registered` and `withheld`, the board's; and [`Board::op`]'s
 /// errors.
 pub fn collected(board: &Board, token: Option<&Token>, node_account: &str) -> Result<bool, Halt> {
-    match board.op(token, &frames::doc_metadata(&doc_1_of(node_account)))? {
+    match board.op(token, &frames::doc_metadata(&[doc_1_of(node_account)]))? {
         Answer::Closed => Err(closed_face("reading the node account's home")),
-        Answer::Document(v) => match Rejection::of(&v) {
+        Answer::Document(v) => match Rejection::of_one(&v) {
             None => Ok(true),
             Some(r) if r.key() == "doc_not_registered" => Ok(false),
             // A document registered there that this reader may not read is
             // a document all the same.
             Some(r) if r.key() == "withheld" => Ok(true),
-            Some(r) => Err(r.refused(&v)),
+            Some(r) => Err(r.refused_one(&v)),
         },
     }
 }

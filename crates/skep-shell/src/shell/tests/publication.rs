@@ -96,7 +96,7 @@ fn a_publish_frame_through_op_is_refused_as_a_call_before_any_dial() {
     assert_eq!(shell.call("op", &json!({"session": bare, "frame": publish})).unwrap_err().name(), "write_in_bare_session", "the bare check first");
     // A read under the signed session is dialed, so the listener sees what a
     // dial would be, and no publish among the frames it recorded.
-    let read = json!({"op": "doc_metadata", "doc": "1.0.2.0.1"});
+    let read = json!({"op": "doc_metadata", "docs": ["1.0.2.0.1"]});
     assert_eq!(shell.call("op", &json!({"session": signed, "frame": read})).unwrap_err().name(), "unreachable");
     let recorded = frames.lock().unwrap().clone();
     assert!(recorded.iter().all(|f| f["op"] != "publish") && recorded.contains(&read), "no publish reached the board: {recorded:?}");
@@ -409,7 +409,7 @@ pub(super) fn agent_seat(dir: &TempDir, sd: &Skepd, claimant: &Ground) -> Ground
     assert_eq!(owner["prefix"].as_str(), Some(space.as_str()), "the agent space is a seat of its own: {owner}");
     let principal = owner["principal"].as_u64().expect("the agent space's principal");
     let seat = open_ground(sd, &copied_store(dir, "agent-seat"), ArmConfig::Refuse, principal);
-    let home = seat.op(frames::doc_metadata(&doc_1_of(&space)));
+    let home = sole(&seat.op(frames::doc_metadata(&[&doc_1_of(&space)])));
     assert_eq!(home["owner"].as_str(), Some(space.as_str()), "the agent space's home stands: {home}");
     seat
 }
@@ -977,7 +977,7 @@ fn the_family_publishes_another_drafts_words_as_the_documents_own_and_a_draft_be
     let unit = |addr: &str| unit_span(addr).as_array().cloned().unwrap_or_default();
     let records = |home: &str| -> Vec<Value> {
         let hits = g.op(find_links_four(Slot::Spans(&unit(home)), Slot::Any, Slot::Any, Slot::Spans(&unit(T_CORRESPONDENCE))));
-        hits["addrs"].as_array().unwrap().iter().map(|a| g.op(read_link(a.as_str().unwrap()))["link"]["slots"].clone()).collect()
+        hits["addrs"].as_array().unwrap().iter().map(|a| sole(&g.op(read_link(&[a.as_str().unwrap()])))["link"]["slots"].clone()).collect()
     };
     let in_d = records(&d);
     assert_eq!(in_d.len(), 2, "D's record from E.1, and the one A's shot homed in D: {in_d:?}");
@@ -1262,7 +1262,7 @@ fn a_staged_draft_publishes_from_the_base_the_board_recorded_and_a_fork_alone_is
     // S, staged from E.1: the board's record, and no link of S's own.
     let staged = g.op(stage(&e1, None));
     let s = staged["addr"].as_str().expect("an ack_addr").to_string();
-    let meta = g.op(doc_metadata(&s));
+    let meta = sole(&g.op(doc_metadata(&[&s])));
     assert_eq!((meta["base"].as_str(), meta["base_copied"].as_str(), meta["source"].as_str()), (Some(e1.as_str()), Some("19"), Some(e1.as_str())), "{meta}");
     let home = unit_span(&s).as_array().cloned().unwrap_or_default();
     assert_eq!(g.op(find_links_four(Slot::Spans(&home), Slot::Any, Slot::Any, Slot::Any))["addrs"], json!([]), "no record written in the draft");
@@ -1958,7 +1958,7 @@ fn the_open_on_a_marked_draft_carries_the_claim_only_where_the_markers_head_is_t
     let l = g.addr(skep_client::board::frames::stage(&e2, None));
     let landed = g.call("merge.compose", json!({"session": g.session, "doc": edition, "alternative": e11, "into": l})).unwrap_or_else(|r| panic!("{r}"));
     assert_eq!((landed["outcome"].as_str(), landed["into"].as_str()), (Some("landed"), Some(l.as_str())), "{landed}");
-    let marker = g.op(skep_client::board::frames::doc_metadata(&l))["merge"].clone();
+    let marker = sole(&g.op(skep_client::board::frames::doc_metadata(&[&l])))["merge"].clone();
     assert_eq!((marker["sides"].clone(), marker["head"].as_str()), (json!([e11]), Some(e2.as_str())), "the marker the open reads: {marker}");
     // The open on the marked draft at the head: the claim rides.
     let panel = open(&g, &l);

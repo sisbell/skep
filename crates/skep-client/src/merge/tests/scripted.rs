@@ -849,25 +849,22 @@ impl World {
         // Every answer names where it sits: `at` on `/op-at`, the head
         // on `/op` (wire.md §Reading history).
         let position = at.unwrap_or(self.position);
-        let rejected = |code: &str| {
-            reply(
-                200,
-                json!({"resp": "rejected", "code": code, "disposition": "reorder", "op": op}),
-            )
-        };
+        let rejection = |code: &str| json!({"resp": "rejected", "code": code, "disposition": "reorder", "op": op});
+        let rejected = |code: &str| reply(200, rejection(code));
         // A document argument this reader may not read: `withheld`,
         // `site.addr` the document (wire.md §The read predicate), or the
         // site a cell sets in its place.
         let site = self.withheld_site.clone();
-        let masked = |doc: &str| {
+        let withheld = |doc: &str| {
             let mut rej = json!({"resp": "rejected", "code": "withheld", "disposition": "reorder", "op": op});
             match &site {
                 None => rej["site"] = json!({"addr": doc}),
                 Some(Value::Null) => {}
                 Some(site) => rej["site"] = site.clone(),
             }
-            reply(200, rej)
+            rej
         };
+        let masked = |doc: &str| reply(200, withheld(doc));
         // An id past the wire's cap is refused at parse, as skepd's codec
         // refuses it: `malformed` under `unparseable`, nothing applied.
         if let Some(id) = frame["id"].as_str().filter(|id| id.len() > MAX_REQ_ID_BYTES) {
@@ -883,39 +880,52 @@ impl World {
                 Ok(reply(200, json!({"resp": "key_set", "as_of": position, "retired": [], "enrolled": [{"alg": key.alg(), "key": key.to_hex(), "fingerprint": Fingerprint::of(&key).to_hex(), "anchor": false}]})))
             }
             "doc_metadata" => {
-                let doc = frame["doc"].as_str().unwrap();
-                if self.withheld.contains(doc) {
-                    return Ok(masked(doc));
-                }
-                let Some(d) = self.docs.get(doc) else { return Ok(rejected("doc_not_registered")) };
-                // A document minted after `position` did not exist then
-                // (wire.md §Reading history: "that position's own
-                // `doc_not_registered`").
-                if d.history.keys().next().is_some_and(|minted| *minted > position) {
-                    return Ok(rejected("doc_not_registered"));
-                }
-                // The recorded base and the marker as they stood at
-                // `position`, and the document's age, the position the
-                // world minted it at.
-                let staged = d.staged.range(..=position).next_back().map(|(_, s)| s);
-                let marker = d.markers.range(..=position).next_back().and_then(|(_, m)| m.clone());
-                let merge = marker.map(|m| json!({"sides": m.sides, "head": m.head, "head_copied": m.head_copied.to_string(), "at": m.at}));
-                // The position its arrangement last changed at as of
-                // `position`, `null` for one the world never arranged
-                // since it planted it at its start (wire.md §The
-                // response envelope, `arranged_at`).
-                let arranged_at = d.history.range(..=position).next_back().map(|(at, _)| *at).filter(|at| *at > 0);
-                let mut answer = json!({"resp": "doc_metadata", "as_of": position, "doc": doc, "published": d.published, "owner": d.owner, "placed": d.placed.map(|p| p.to_string()), "base_extent": d.base_extent.map(|e| e.to_string()), "shot_base": d.shot_base, "stretches": (!d.stretches.is_empty()).then(|| d.stretches.iter().map(|(start, width, placed)| json!({"start": start.to_string(), "width": width.to_string(), "placed": placed.to_string()})).collect::<Vec<_>>()), "chain_depth": d.placed.map(|_| d.chain_depth), "source": d.source, "base": staged.map(|(b, _)| b.clone()), "base_copied": staged.map(|(_, c)| c.to_string()), "merge": merge, "at": d.minted.or_else(|| d.history.keys().next().copied()), "arranged_at": arranged_at});
-                // The address named's own content count, never floated —
-                // absent on an older board.
-                if !self.no_own_count {
-                    let own = self.own_arrangement(doc, Some(position)).unwrap_or_default();
-                    answer["own_count"] = json!(own.iter().map(|r| r.width).sum::<u64>().to_string());
-                }
-                if self.no_arranged_at {
-                    answer.as_object_mut().expect("an object").remove("arranged_at");
-                }
-                Ok(reply(200, answer))
+                // One entry a document of the list, each the read of it
+                // alone; a refused one is its refusal in its place, the
+                // rejection less `resp` and `op` (wire.md §The response
+                // envelope, `doc_metadata`).
+                let in_place = |mut refusal: Value| {
+                    let members = refusal.as_object_mut().expect("a rejection");
+                    members.remove("resp");
+                    members.remove("op");
+                    refusal
+                };
+                let entry = |doc: &str| -> Value {
+                    if self.withheld.contains(doc) {
+                        return in_place(withheld(doc));
+                    }
+                    let Some(d) = self.docs.get(doc) else { return in_place(rejection("doc_not_registered")) };
+                    // A document minted after `position` did not exist then
+                    // (wire.md §Reading history: "that position's own
+                    // `doc_not_registered`").
+                    if d.history.keys().next().is_some_and(|minted| *minted > position) {
+                        return in_place(rejection("doc_not_registered"));
+                    }
+                    // The recorded base and the marker as they stood at
+                    // `position`, and the document's age, the position the
+                    // world minted it at.
+                    let staged = d.staged.range(..=position).next_back().map(|(_, s)| s);
+                    let marker = d.markers.range(..=position).next_back().and_then(|(_, m)| m.clone());
+                    let merge = marker.map(|m| json!({"sides": m.sides, "head": m.head, "head_copied": m.head_copied.to_string(), "at": m.at}));
+                    // The position its arrangement last changed at as of
+                    // `position`, `null` for one the world never arranged
+                    // since it planted it at its start (wire.md §The
+                    // response envelope, `arranged_at`).
+                    let arranged_at = d.history.range(..=position).next_back().map(|(at, _)| *at).filter(|at| *at > 0);
+                    let mut answer = json!({"doc": doc, "published": d.published, "owner": d.owner, "placed": d.placed.map(|p| p.to_string()), "base_extent": d.base_extent.map(|e| e.to_string()), "shot_base": d.shot_base, "stretches": (!d.stretches.is_empty()).then(|| d.stretches.iter().map(|(start, width, placed)| json!({"start": start.to_string(), "width": width.to_string(), "placed": placed.to_string()})).collect::<Vec<_>>()), "chain_depth": d.placed.map(|_| d.chain_depth), "source": d.source, "base": staged.map(|(b, _)| b.clone()), "base_copied": staged.map(|(_, c)| c.to_string()), "merge": merge, "at": d.minted.or_else(|| d.history.keys().next().copied()), "arranged_at": arranged_at});
+                    // The address named's own content count, never floated —
+                    // absent on an older board.
+                    if !self.no_own_count {
+                        let own = self.own_arrangement(doc, Some(position)).unwrap_or_default();
+                        answer["own_count"] = json!(own.iter().map(|r| r.width).sum::<u64>().to_string());
+                    }
+                    if self.no_arranged_at {
+                        answer.as_object_mut().expect("an object").remove("arranged_at");
+                    }
+                    answer
+                };
+                let docs: Vec<Value> = frame["docs"].as_array().into_iter().flatten().filter_map(Value::as_str).map(entry).collect();
+                Ok(reply(200, json!({"resp": "doc_metadata", "as_of": position, "docs": docs})))
             }
             "retrieve_doc_v_span_set" => {
                 let doc = frame["doc"].as_str().unwrap();
@@ -1152,13 +1162,18 @@ impl World {
                 ))
             }
             "read_link" => {
-                let addr = frame["a"].as_str().unwrap();
-                let Some(l) = self.links.iter().find(|l| l.addr == addr) else {
-                    return Ok(reply(200, json!({"resp": "link_value", "as_of": position, "link": null})));
+                // One entry an address of the list, `link` null in its place
+                // where none stands.
+                let entry = |addr: &str| -> Value {
+                    let Some(l) = self.links.iter().find(|l| l.addr == addr) else {
+                        return json!({"at": null, "link": null, "time": null, "time_from": null});
+                    };
+                    let span = |addr: &str, width: u64| json!({"start": addr, "width": format!("{}{width}", "0.".repeat(addr.split('.').count() - 1))});
+                    let slot = |addrs: &[String]| addrs.iter().map(|x| span(x, l.width)).collect::<Vec<_>>();
+                    json!({"at": l.at, "link": {"slots": [slot(&l.from), slot(&l.to), vec![span(&l.ty, 1)]]}, "time": null, "time_from": null})
                 };
-                let span = |addr: &str, width: u64| json!({"start": addr, "width": format!("{}{width}", "0.".repeat(addr.split('.').count() - 1))});
-                let slot = |addrs: &[String]| addrs.iter().map(|x| span(x, l.width)).collect::<Vec<_>>();
-                Ok(reply(200, json!({"resp": "link_value", "as_of": position, "at": l.at, "link": {"slots": [slot(&l.from), slot(&l.to), vec![span(&l.ty, 1)]]}})))
+                let links: Vec<Value> = frame["links"].as_array().into_iter().flatten().filter_map(Value::as_str).map(entry).collect();
+                Ok(reply(200, json!({"resp": "link_value", "as_of": position, "links": links})))
             }
             "in_claims" => {
                 let y = frame["y"].as_str().unwrap();

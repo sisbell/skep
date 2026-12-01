@@ -1203,7 +1203,7 @@ fn a_second_landing_of_one_key_into_one_draft_is_the_same_landing() {
         assert_eq!(land(&board, composed, fresh()).expect("found standing"), relanded);
         assert!(wrote(&dialer).is_empty(), "nothing staged or written: {:?}", dialer.ops());
         let read: Vec<Value> =
-            dialer.frames("doc_metadata").iter().map(|f| f["doc"].clone()).collect();
+            dialer.frames("doc_metadata").iter().map(|f| f["docs"][0].clone()).collect();
         assert_eq!(
             (read, dialer.positions("doc_metadata")),
             (vec![json!(t), json!(t)], vec![]),
@@ -1843,11 +1843,11 @@ fn marker_of(
     session: &Session<'_>,
     doc: &str,
 ) -> crate::board::answers::MergeMarker {
-    let frame = frames::doc_metadata(doc);
+    let frame = frames::doc_metadata(&[doc]);
     let Answer::Document(v) = board.op(Some(session.token()), &frame).expect("the read") else {
         panic!("closed")
     };
-    crate::board::answers::merge_marker(&v).flatten().expect("the draft's marker")
+    crate::board::answers::sole_entry(&v).and_then(crate::board::answers::merge_marker).flatten().expect("the draft's marker")
 }
 
 /// A withdrawal after an undo put a merge back replaces that merge's record.

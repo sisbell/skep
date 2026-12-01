@@ -1008,15 +1008,15 @@ fn attest(board: &Board, issuer: &Issuer<'_>, account: &Address, home: &Address,
 /// refusals verbatim; an answer without the wire's shape, faced; the read's
 /// halts and the death signal as [`Refusal::Halt`].
 fn metadata(board: &Board, token: &Token, doc: &Address) -> Result<answers::Metadata, Refusal> {
-    let v = answered(board, Some(token), &frames::doc_metadata(&doc.to_string()), "reading the document")?;
-    if let Some(r) = Rejection::of(&v) {
+    let v = answered(board, Some(token), &frames::doc_metadata(&[doc.to_string()]), "reading the document")?;
+    if let Some(r) = Rejection::of_one(&v) {
         return Err(match r.key() {
             "doc_not_registered" => Refusal::NoSuchDocument(doc.clone()),
             "withheld" => Refusal::NotOwner { prefix: doc.clone(), owner: None },
-            _ => Refusal::Halt(r.refused(&v)),
+            _ => Refusal::Halt(r.refused_one(&v)),
         });
     }
-    answers::metadata(&v).ok_or_else(|| shape_face("doc_metadata", &v).into())
+    answers::sole_entry(&v).and_then(answers::metadata).ok_or_else(|| shape_face("doc_metadata", &v).into())
 }
 
 /// Returns a discovery's addresses under `token`.
@@ -1048,8 +1048,9 @@ fn links(board: &Board, token: Option<&Token>, frame: &Value) -> Result<Vec<Stri
 ///
 /// The read's halts; the death signal as a halt.
 fn read_record(board: &Board, token: Option<&Token>, link: &str) -> Result<Option<LinkRecord>, Halt> {
-    let v = answered(board, token, &frames::read_link(link), "reading a grant")?;
-    let (Some(from), Some(to)) = (answers::link_slot_starts(&v, 0), answers::link_slot_starts(&v, 1)) else { return Ok(None) };
+    let v = answered(board, token, &frames::read_link(&[link]), "reading a grant")?;
+    let Some(entry) = answers::sole_entry(&v) else { return Ok(None) };
+    let (Some(from), Some(to)) = (answers::link_slot_starts(entry, 0), answers::link_slot_starts(entry, 1)) else { return Ok(None) };
     let parsed = |starts: Vec<&str>| starts.into_iter().map(parse_address).collect::<Option<Vec<_>>>();
     Ok(match (parse_address(link), parsed(from), parsed(to)) {
         (Some(at), Some(from), Some(to)) => Some(LinkRecord { at, from, to }),

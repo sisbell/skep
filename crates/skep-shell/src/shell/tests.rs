@@ -8,7 +8,8 @@
 //! `answer_moments`) — this machine's notebook started, stopped and
 //! restarted by the shell through a control over an in-process daemon, and
 //! lost or poisoned behind it (`Control`, `notebook_shell`), the wait for
-//! an event, a drafts page read under a token (`changes_under`), every seed
+//! an event, a drafts page read under a token (`changes_under`), the one
+//! entry of a list read of one (`sole`), every seed
 //! a walk made (`seeds_of`), and every event held to its declaration
 //! (`assert_events_declared`).
 //!
@@ -295,6 +296,12 @@ fn wait_for(seen: &Arc<Mutex<Vec<Event>>>, pred: impl Fn(&Event) -> bool) -> Eve
         assert!(Instant::now() < deadline, "the event did not arrive: {:?}", seen.lock().unwrap().iter().map(|e| e.name).collect::<Vec<_>>());
         thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// The one entry of a list answer of one — a `read_link`'s or a
+/// `doc_metadata`'s — as the read of the one address answers it.
+fn sole(v: &Value) -> Value {
+    skep_client::board::sole_entry(v).cloned().unwrap_or_else(|| panic!("a list answer of one: {v}"))
 }
 
 /// The rows of `doc`'s drafts supplement since `since`, read under `token`.

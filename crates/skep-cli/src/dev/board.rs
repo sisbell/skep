@@ -830,11 +830,11 @@ impl<'b> Writer<'b> {
     /// Any other rejection is the board's refusal, and the read's own halt
     /// stands as it is.
     pub fn registered(&mut self, doc: &str) -> Result<bool, Halt> {
-        let v = self.guest(&frames::doc_metadata(doc))?;
-        match Rejection::of(&v) {
+        let v = self.guest(&frames::doc_metadata(&[doc]))?;
+        match Rejection::of_one(&v) {
             None => Ok(true),
             Some(r) if r.key() == "doc_not_registered" => Ok(false),
-            Some(r) => Err(r.refused(&v)),
+            Some(r) => Err(r.refused_one(&v)),
         }
     }
 

@@ -623,14 +623,14 @@ impl<'a> Door<'a> {
         match (r.key(), addr()) {
             ("withheld", Some(a)) => Fault::Unreadable(a),
             ("doc_not_registered", Some(a)) => Fault::NoSuchDocument(a),
-            _ => Fault::Halt(r.refused(v)),
+            _ => Fault::Halt(r.refused_one(v)),
         }
     }
 
     /// Reads a frame about `about` whose answer must be a document.
     pub(crate) fn answered(&self, about: &str, frame: &Value) -> Result<Value, Fault> {
         let v = self.read(frame)?;
-        match Rejection::of(&v) {
+        match Rejection::of_one(&v) {
             Some(r) => Err(self.refuse(about, &r, &v)),
             None => Ok(v),
         }
@@ -693,9 +693,9 @@ impl<'a> Door<'a> {
         if let Some(cached) = self.links.borrow().get(a) {
             return Ok(cached.clone());
         }
-        let frame = frames::read_link(a);
+        let frame = frames::read_link(&[a]);
         let v = self.answered(a, &frame)?;
-        let value = answers::link_value(&v).ok_or_else(|| shape(&frame, &v))?;
+        let value = answers::sole_entry(&v).and_then(answers::link_value).ok_or_else(|| shape(&frame, &v))?;
         self.links.borrow_mut().insert(a.to_string(), value.clone());
         Ok(value)
     }
@@ -705,9 +705,9 @@ impl<'a> Door<'a> {
         if let Some(cached) = self.meta.borrow().get(doc) {
             return Ok(cached.clone());
         }
-        let frame = frames::doc_metadata(doc);
+        let frame = frames::doc_metadata(&[doc]);
         let v = self.answered(doc, &frame)?;
-        let meta = answers::metadata(&v).ok_or_else(|| shape(&frame, &v))?;
+        let meta = answers::sole_entry(&v).and_then(answers::metadata).ok_or_else(|| shape(&frame, &v))?;
         self.meta.borrow_mut().insert(doc.to_string(), meta.clone());
         Ok(meta)
     }

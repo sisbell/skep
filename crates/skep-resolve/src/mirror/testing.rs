@@ -284,10 +284,10 @@ impl ScriptedBoard {
         let op = frame["op"].as_str().unwrap_or("");
         match op {
             "read_link" => {
-                let link = frame["a"].as_str().expect("a link");
+                let link = frame["links"][0].as_str().expect("a link");
                 match self.links.borrow().get(link) {
-                    Some(slots) => json!({ "resp": "link", "link": { "slots": slots } }),
-                    None => json!({ "resp": "link", "link": null }),
+                    Some(slots) => json!({ "resp": "link_value", "links": [{ "link": { "slots": slots } }] }),
+                    None => json!({ "resp": "link_value", "links": [{ "link": null }] }),
                 }
             }
             "retrieve_v" => {
@@ -357,7 +357,7 @@ impl Transport for ScriptedBoard {
         let frame = if path == "/op-at" { request["frame"].clone() } else { request.clone() };
         self.asked.borrow_mut().push(format!("{method} {path} {}", frame["op"].as_str().unwrap_or("")));
         if frame["op"].as_str() == Some("read_link") {
-            let link = frame["a"].as_str().expect("a link").to_string();
+            let link = frame["links"][0].as_str().expect("a link").to_string();
             if self.refuse_once.borrow_mut().remove(&link) {
                 return Ok((503, b"unavailable".to_vec()));
             }

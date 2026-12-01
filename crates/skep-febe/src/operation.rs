@@ -22,7 +22,7 @@ mod door;
 // The two static tables: every `Op` to the store or query module that owns it.
 mod dispatch;
 
-pub use door::{consult_read, ReadPredicate};
+pub use door::{consult_entries, consult_read, ReadPredicate};
 
 use std::fmt;
 use std::num::NonZeroUsize;
@@ -294,7 +294,10 @@ where
     ///    request names, in declaration order — or, for the read by identity,
     ///    the first it derives ([`Op::derived_doc_arguments`]). Which
     ///    documents an operation names is [`Op::doc_arguments`], public for
-    ///    this reason.
+    ///    this reason. The doc-metadata list is judged entry by entry
+    ///    instead ([`consult_entries`]): each document it may not read
+    ///    answers that `Withheld` in its own entry's place, and the list is
+    ///    answered.
     /// 2. a silently smaller answer, which PUB-6.13 splits in two. The
     ///    discovery, census, window, endset, orphan, lineage and
     ///    edition-claim readers drop every row whose home the caller may not

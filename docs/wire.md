@@ -243,9 +243,12 @@ How a masked read answers:
 * **A document argument you may not read is the `withheld` rejection**
   (§Rejections): `disposition` reorder, `site.addr` the document, no
   `detail`, ever. Every document argument of a read is consulted, in
-  declaration order, before the read runs. An UNREGISTERED address is
-  never masked — it answers the store's own `doc_not_registered` — so a
-  withheld answer is only ever a registered private document.
+  declaration order, before the read runs — save a `doc_metadata` list's,
+  each consulted in its own entry's place, where the same `withheld`
+  answers for that document and the list is answered. An UNREGISTERED
+  address is never masked — it answers the store's own
+  `doc_not_registered` — so a withheld answer is only ever a registered
+  private document.
 * **A result set is filtered** at your class: `find_links_v`,
   `find_links_ftt`, `count_v`, `count_ftt`, `window_v`, `window_ftt`,
   `count_v_by_home`, `find_links_v_history`, `retrieve_endsets`,
@@ -256,7 +259,7 @@ How a masked read answers:
   retraction homed where you may not read still crosses on its row
   (§Link discovery reads).
 * **A link address you may not read is absent**: `read_link` answers
-  `link: null`, `follow_link` answers `{"err": "invalid"}`, `project` and
+  `link: null` in that address's entry, `follow_link` answers `{"err": "invalid"}`, `project` and
   `discoverable_from` answer `not_a_link` — exactly as a never-deposited
   address, never a distinct signal. Where a read carries both a document
   and a link address (`project`, `discoverable_from`), the document is
@@ -291,9 +294,11 @@ How a masked read answers:
   untouched — positions are class-invariant.
 
 The two publication reads take the consult too:
-`doc_metadata`'s `doc` and `edition_claims`'s `target` are each a
-document argument — unreadable is `withheld`, unregistered is
-`doc_not_registered` — and `edition_claims` additionally filters its
+each document of `doc_metadata`'s `docs` and `edition_claims`'s `target`
+are each a document argument — unreadable is `withheld`, unregistered is
+`doc_not_registered`, a `doc_metadata` document's answered in that
+document's own entry's place, the list answered (§The response envelope,
+`doc_metadata`) — and `edition_claims` additionally filters its
 result set at your class, dropping every claim whose HOME (the edition)
 you may not read, so a draft edition's claim is invisible to a stranger
 and listed for its owner (PUB-6.13).
@@ -930,8 +935,8 @@ Non-200 statuses are transport-level failures with a body of the shape
 | 404    | `blob_damaged`              | the fetch's file is not the deposit the cell names — the wrong length, or the wrong bytes under the right name; carries `hash` and `size` (§Media, THE FETCH) |
 | 503    | `fetch_busy`                | all fetch permits are in use; retry shortly (§Media, THE FETCH) |
 | 503    | `upload_busy`               | all upload permits are in use — the blob upload's creation or resume past the upload pool, before any body byte; retry shortly (§Media, THE PERMIT) |
-| 410    | `history_reclaimed`         | the position (`/op-at`) predates retained history — never where the journal is kept whole (`--reclaim-journal never`) — or the `since` fence (`/changes`) lies below the first line the change feed's files hold — a hole an earlier build's compaction or an un-re-coverable lost region left, never the journal's reclamation, which the feed outlives (carries `floor` when known) |
-| 503    | `history_busy`              | all historical-reconstruction permits (`/op-at`, `/dump?at`, `/chain?at`) are in use; retry shortly |
+| 410    | `history_reclaimed`         | the position (`/op-at`) predates retained history — never where the journal is kept whole (`--reclaim-journal never`) — or the `since` fence (`/changes`) lies below the first line the change feed's files hold — a hole an earlier build's compaction or an un-re-coverable lost region left, never the journal's reclamation, which the feed outlives (carries `floor` when known); an `/op-at` `doc_metadata` list is never refused so: each document it needed the position for answers the code in its entry's place, the list `200` (§Reading history) |
+| 503    | `history_busy`              | all historical-reconstruction permits (`/op-at`, `/dump?at`, `/chain?at`) are in use; retry shortly; an `/op-at` `doc_metadata` list is never refused so: each document it needed the position for answers the code in its entry's place, the list `200` (§Reading history) |
 | 503    | `scan_busy`                 | the class-scan bound refused the read — a `find_links_ftt`/`count_ftt`/`window_ftt` on `/op` whose four-set is a class scan (`ty` alone, all-`"any"`, or a `home` at an account or the node) with every class-scan permit in use, or a `find_links_v`/`count_v`/`window_v`/`retrieve_endsets`/`delete_orphans` whose document still holds its two region reads after a bounded wait (2 ms at most) or whose board holds its six (§Link discovery reads); `detail` names the bound that refused — the class pool, the document's width or the ceiling — in one fixed sentence each, the three §Link discovery reads quotes; carries `op`; retry shortly |
 | 503    | `write_busy`                | all write permits are in use — a write on `/op` past the write permit pool, refused before the credential lock and the guard are taken, nothing committed (§The model); carries `op`; retry shortly |
 | 500    | `internal_panic`            | a handler bug; the daemon stays up. On `POST /op` the `500` is no verdict on a write, only its lost answer: the write may have committed before the panic — its position then on the change feed as a bare entry, its testimony lost (§The change feed) — or reached the journal with the kernel halting its write paths (`writes.halted` true, §The other endpoints), a restart then replaying it; or it committed nothing. Read the feed before reissuing it: its acknowledgment may never have reached the idempotency memo (§Correlation and idempotency) |
@@ -1425,7 +1430,11 @@ image only where its `resp` is `ispans`, so it cannot take a first page —
 {"as_of":9,"resp":"bool","val":true}
 ```
 
-**`link_value`** — read_link. `link` is always present; `null` means no
+**`link_value`** — read_link: `links`, one entry an address the request
+listed, in its order, each what a read of that one address answers — an
+address named twice answered twice — and `as_of` once, the one position
+the list was read at. Every address is answered in its place and none
+fails the list. An entry's `link` is always present; `null` means no
 link resides at that address. Beside it, THE LINK'S AGE, three members
 always present: `at` is the POSITION of the commit that minted the link —
 the same coordinate the `/changes` row for that commit carries as `at`,
@@ -1446,16 +1455,24 @@ where `link` is: a never-deposited address and a link homed where you
 may not read are one absence (§The read predicate), and so is a link a
 build before the position map minted. Served to whoever may read the
 link, as the link is. The example's link was minted at 7, the row still
-in the feed:
+in the feed, read as a list of one:
 
 <!-- wire: response link_value -->
 ```json
-{"as_of":9,"at":7,"link":{"slots":[[{"start":"1.0.1.0.1.0.1.1","width":"0.0.0.0.0.0.0.5"}],[{"start":"1.0.1.0.64.0.1.1","width":"0.0.0.0.0.0.0.6"}],[{"start":"1.0.1.0.65.0.1.1","width":"0.0.0.0.0.0.0.1"}]]},"resp":"link_value","time":1786838400047,"time_from":"feed"}
+{"as_of":9,"links":[{"at":7,"link":{"slots":[[{"start":"1.0.1.0.1.0.1.1","width":"0.0.0.0.0.0.0.5"}],[{"start":"1.0.1.0.64.0.1.1","width":"0.0.0.0.0.0.0.6"}],[{"start":"1.0.1.0.65.0.1.1","width":"0.0.0.0.0.0.0.1"}]]},"time":1786838400047,"time_from":"feed"}],"resp":"link_value"}
 ```
 
 <!-- wire: response link_value_null -->
 ```json
-{"as_of":9,"at":null,"link":null,"resp":"link_value","time":null,"time_from":null}
+{"as_of":9,"links":[{"at":null,"link":null,"time":null,"time_from":null}],"resp":"link_value"}
+```
+
+A list of two — the link above, and an address no link you may read
+holds, answered in its place:
+
+<!-- wire: response link_value_two -->
+```json
+{"as_of":9,"links":[{"at":7,"link":{"slots":[[{"start":"1.0.1.0.1.0.1.1","width":"0.0.0.0.0.0.0.5"}],[{"start":"1.0.1.0.64.0.1.1","width":"0.0.0.0.0.0.0.6"}],[{"start":"1.0.1.0.65.0.1.1","width":"0.0.0.0.0.0.0.1"}]]},"time":1786838400047,"time_from":"feed"},{"at":null,"link":null,"time":null,"time_from":null}],"resp":"link_value"}
 ```
 
 **`follow`** — follow_link. The result is in-band because "empty endset"
@@ -1503,7 +1520,17 @@ in that document (a preview; nothing is written).
 {"as_of":9,"claims":[{"active":true,"claim":"1.0.1.0.1.0.2.3","home":"1.0.1.0.1","new":"1.0.1.0.1.0.2.2","old":"1.0.1.0.1.0.2.1"}],"resp":"claims"}
 ```
 
-**`doc_metadata`** — doc_metadata (§Namespace): the publication state a
+**`doc_metadata`** — doc_metadata (§Namespace): `docs`, one entry a
+document the request listed, in its order — an address named twice
+answered twice — and `as_of` once, the one position the list was read
+at. A document read answers its METADATA, below. A document refused
+answers, in its place, the refusal a read of it alone answers less `resp`
+and `op`, which the answer and the request say: its `code`, its
+`disposition`, and `site` and `detail` where that refusal carries them —
+`withheld` for a document you may not read (`reorder`, `site.addr` the
+document, no `detail`), `doc_not_registered` for an address no document
+holds — and the list is answered: no entry fails it. The METADATA is the
+publication state a
 client's own admission tests need, and the shot terms a verifier of a
 member's entry signature needs. `doc` is the trunk document the
 argument projects to (a version member answers its document's state);
@@ -1722,7 +1749,8 @@ to whoever may read the address named, as `source` is. The system
 account's four seeded documents answer `at: 0`, the genesis coordinate,
 with no time.
 
-This example is asked of the birth version `1.0.1.0.1.1`, which a shot
+Each example below is a list of one. This one is asked of the birth
+version `1.0.1.0.1.1`, which a shot
 placing five positions minted from the memberless document taken at
 three — its `shot_base` that document — a shot member, so `source` is
 `null` and the board records no base for it, its own arrangement the
@@ -1731,7 +1759,7 @@ and its `arranged_at`, its row still in the feed:
 
 <!-- wire: response doc_metadata -->
 ```json
-{"arranged_at":7,"as_of":9,"at":7,"base":null,"base_copied":null,"base_extent":"3","birth":"1.0.1.0.1.1","birth_extent":"5","chain_depth":0,"doc":"1.0.1.0.1","merge":null,"own_count":"5","owner":"1.0.1","placed":"5","published":true,"resp":"doc_metadata","shot_base":"1.0.1.0.1","source":null,"source_copied":null,"stretches":null,"time":1786838400047,"time_from":"feed"}
+{"as_of":9,"docs":[{"arranged_at":7,"at":7,"base":null,"base_copied":null,"base_extent":"3","birth":"1.0.1.0.1.1","birth_extent":"5","chain_depth":0,"doc":"1.0.1.0.1","merge":null,"own_count":"5","owner":"1.0.1","placed":"5","published":true,"shot_base":"1.0.1.0.1","source":null,"source_copied":null,"stretches":null,"time":1786838400047,"time_from":"feed"}],"resp":"doc_metadata"}
 ```
 
 The trunk's second member, asked by its own address after a shot at 12
@@ -1744,7 +1772,7 @@ positions, the base's five with the one replaced by two:
 
 <!-- wire: response doc_metadata_change -->
 ```json
-{"arranged_at":12,"as_of":13,"at":12,"base":null,"base_copied":null,"base_extent":"5","birth":"1.0.1.0.1.1","birth_extent":"5","chain_depth":1,"doc":"1.0.1.0.1","merge":null,"own_count":"6","owner":"1.0.1","placed":"2","published":true,"resp":"doc_metadata","shot_base":"1.0.1.0.1.1","source":null,"source_copied":null,"stretches":[{"placed":"2","start":"4","width":"1"}],"time":1786838400061,"time_from":"feed"}
+{"as_of":13,"docs":[{"arranged_at":12,"at":12,"base":null,"base_copied":null,"base_extent":"5","birth":"1.0.1.0.1.1","birth_extent":"5","chain_depth":1,"doc":"1.0.1.0.1","merge":null,"own_count":"6","owner":"1.0.1","placed":"2","published":true,"shot_base":"1.0.1.0.1.1","source":null,"source_copied":null,"stretches":[{"placed":"2","start":"4","width":"1"}],"time":1786838400061,"time_from":"feed"}],"resp":"doc_metadata"}
 ```
 
 A private draft the staging act minted at 8 off that birth version —
@@ -1756,7 +1784,7 @@ too — whose feed line is gone, dated by the hour's anchor:
 
 <!-- wire: response doc_metadata_unborn -->
 ```json
-{"arranged_at":8,"as_of":9,"at":8,"base":"1.0.1.0.1.1","base_copied":"5","base_extent":null,"birth":null,"birth_extent":null,"chain_depth":null,"doc":"1.0.1.0.64","merge":null,"own_count":"5","owner":"1.0.1","placed":null,"published":false,"resp":"doc_metadata","shot_base":null,"source":"1.0.1.0.1.1","source_copied":"5","stretches":null,"time":1786838400052,"time_from":"anchor"}
+{"as_of":9,"docs":[{"arranged_at":8,"at":8,"base":"1.0.1.0.1.1","base_copied":"5","base_extent":null,"birth":null,"birth_extent":null,"chain_depth":null,"doc":"1.0.1.0.64","merge":null,"own_count":"5","owner":"1.0.1","placed":null,"published":false,"shot_base":null,"source":"1.0.1.0.1.1","source_copied":"5","stretches":null,"time":1786838400052,"time_from":"anchor"}],"resp":"doc_metadata"}
 ```
 
 A cross-owner fork — a private document of another account, minted by
@@ -1769,7 +1797,7 @@ positions, so neither its age nor its `arranged_at` is known:
 
 <!-- wire: response doc_metadata_fork -->
 ```json
-{"arranged_at":null,"as_of":9,"at":null,"base":null,"base_copied":null,"base_extent":null,"birth":null,"birth_extent":null,"chain_depth":null,"doc":"1.0.2.0.1","merge":null,"own_count":"5","owner":"1.0.2","placed":null,"published":false,"resp":"doc_metadata","shot_base":null,"source":"1.0.1.0.1.1","source_copied":"5","stretches":null,"time":null,"time_from":null}
+{"as_of":9,"docs":[{"arranged_at":null,"at":null,"base":null,"base_copied":null,"base_extent":null,"birth":null,"birth_extent":null,"chain_depth":null,"doc":"1.0.2.0.1","merge":null,"own_count":"5","owner":"1.0.2","placed":null,"published":false,"shot_base":null,"source":"1.0.1.0.1.1","source_copied":"5","stretches":null,"time":null,"time_from":null}],"resp":"doc_metadata"}
 ```
 
 The staged draft above after a merge's landing: a `set_arrangement` at
@@ -1785,7 +1813,15 @@ its `arranged_at` 14 beside the `at` 8 of its mint:
 
 <!-- wire: response doc_metadata_marked -->
 ```json
-{"arranged_at":14,"as_of":15,"at":8,"base":"1.0.1.0.1.2","base_copied":"6","base_extent":null,"birth":null,"birth_extent":null,"chain_depth":null,"doc":"1.0.1.0.64","merge":{"at":14,"head":"1.0.1.0.1.2","head_copied":"6","sides":["1.0.1.0.1.1.1"]},"own_count":"7","owner":"1.0.1","placed":null,"published":false,"resp":"doc_metadata","shot_base":null,"source":"1.0.1.0.1.1","source_copied":"5","stretches":null,"time":1786838400052,"time_from":"anchor"}
+{"as_of":15,"docs":[{"arranged_at":14,"at":8,"base":"1.0.1.0.1.2","base_copied":"6","base_extent":null,"birth":null,"birth_extent":null,"chain_depth":null,"doc":"1.0.1.0.64","merge":{"at":14,"head":"1.0.1.0.1.2","head_copied":"6","sides":["1.0.1.0.1.1.1"]},"own_count":"7","owner":"1.0.1","placed":null,"published":false,"shot_base":null,"source":"1.0.1.0.1.1","source_copied":"5","stretches":null,"time":1786838400052,"time_from":"anchor"}],"resp":"doc_metadata"}
+```
+
+A list of two — the birth version above, and the staged draft
+`1.0.1.0.64` asked by a reader who may not read it, refused in its place:
+
+<!-- wire: response doc_metadata_withheld -->
+```json
+{"as_of":9,"docs":[{"arranged_at":7,"at":7,"base":null,"base_copied":null,"base_extent":"3","birth":"1.0.1.0.1.1","birth_extent":"5","chain_depth":0,"doc":"1.0.1.0.1","merge":null,"own_count":"5","owner":"1.0.1","placed":"5","published":true,"shot_base":"1.0.1.0.1","source":null,"source_copied":null,"stretches":null,"time":1786838400047,"time_from":"feed"},{"code":"withheld","disposition":"reorder","site":{"addr":"1.0.1.0.64"}}],"resp":"doc_metadata"}
 ```
 
 **`edition_claims`** — edition_claims (§Link discovery reads): the
@@ -2282,7 +2318,13 @@ the candidate scan runs), `too_many_items` (a retrieve-v delivery would
 exceed `MAX_DELIVERY_ITEMS` = 131072 items — one per delivered position,
 one per withheld ispan; refused as the delivery is produced, a delivered
 ispan's positions admitted as one batch, so a single spec naming a document
-whose extent transclusion has multiplied is refused rather than built).
+whose extent transclusion has multiplied is refused rather than built; a
+read by identity's spans, their widths summed, past the same number,
+refused before the first position is read; and a read-link list whose
+link values would carry more than the same number of spans in all — every
+slot's spans of every link answered, an address answered `link: null`
+counting none — refused whole before any value is built, so a reader
+sends fewer links a request; §Links (raw reads)).
 None of the three operations is refused for the way to its spans: the
 arrangement reaches a span by a descent, whatever the document holds
 left of it, and reads from there the ispans the span yields, so a request
@@ -4061,7 +4103,11 @@ that seat's principal.
 ```
 
 **`doc_metadata`** — the publication metadata a client needs to run
-PUB-3.19's admission test itself: whether `doc` is published, its
+PUB-3.19's admission test itself, for each document of `docs`, a list of
+addresses — a single document a list of one, up to 4,096 a request (the
+wire's list cap): read at one position,
+each answered in the request's order as a read of it alone answers it.
+Of each: whether the document is published, its
 owner account, and its birth version with that
 version's birth content (`birth_extent`) — a client images one edition's
 content over positions `1` through `birth_extent` of the birth version
@@ -4096,14 +4142,25 @@ landing in that text is checked against (§Arrangement, the typed state),
 position of the commit that minted it, kept in the board's state, and
 the daemon's testimony of when it committed (§The response envelope,
 `doc_metadata`).
-`doc` is a document argument (unreadable → `withheld`; unregistered →
-`doc_not_registered`); a version member answers its DOCUMENT's state,
-and its OWN age.
+Each document is a document argument, judged in its own entry's place
+(unreadable → `withheld`; unregistered → `doc_not_registered`), the list
+answered whatever one entry's verdict — no document fails the list, and a
+list past the cap is refused at the parse as every over-long wire list
+is, `malformed` under the op `unparseable`, its `detail` naming `docs`; a
+version member answers its DOCUMENT's state,
+and its OWN age. An address named twice is answered twice, and an empty
+list answers an empty `docs`. The frame names `docs` and nothing else: a
+frame naming one `doc` is refused as any unknown field is.
 → `doc_metadata`.
 
 <!-- wire: request doc_metadata -->
 ```json
-{"doc":"1.0.1.0.1","op":"doc_metadata"}
+{"docs":["1.0.1.0.1"],"op":"doc_metadata"}
+```
+
+<!-- wire: request doc_metadata -->
+```json
+{"docs":["1.0.1.0.1.1","1.0.1.0.64"],"op":"doc_metadata"}
 ```
 
 ### Identity reads
@@ -6427,16 +6484,36 @@ the two links' own addresses.
 
 ### Links (raw reads)
 
-**`read_link`** — the link value at `a`, verbatim, with the link's age:
-the position of the commit that minted it, kept in the board's state and
-answered at any age, and the daemon's testimony of when that position
-committed — the `/changes` row's own `time` where the feed holds the row,
-the hour record's where it does not (§The response envelope,
-`link_value`). → `link_value`.
+**`read_link`** — the link value at each address of `links`, a list of
+link addresses — a single link a list of one, up to 4,096 a request (the
+wire's list cap) — verbatim, with the
+link's age: the position of the commit that minted it, kept in the
+board's state and answered at any age, and the daemon's testimony of when
+that position committed — the `/changes` row's own `time` where the feed
+holds the row, the hour record's where it does not (§The response
+envelope, `link_value`). Read at one position, each address answered in
+the request's order as a read of it alone answers it: a link you may not
+read, and an address no link holds, answer `link: null` in their places
+(§The read predicate), and no entry fails the list. An address named twice
+is answered twice, and an empty list answers an empty `links`. A list
+whose link values would carry more than `MAX_DELIVERY_ITEMS` = 131072
+spans in all — every slot's spans of every link answered, an absent one
+counting none — is refused whole, never truncated (`too_many_items`,
+§Rejection codes), before any value is built: send fewer links a
+request. A list past the cap is refused at the parse as every over-long
+wire list is, `malformed` under the op `unparseable`, its `detail` naming
+`links`. The frame names `links` and nothing
+else: a frame naming one `a` is refused as any unknown field is.
+→ `link_value`.
 
 <!-- wire: request read_link -->
 ```json
-{"a":"1.0.1.0.1.0.2.1","op":"read_link"}
+{"links":["1.0.1.0.1.0.2.1"],"op":"read_link"}
+```
+
+<!-- wire: request read_link -->
+```json
+{"links":["1.0.1.0.1.0.2.1","1.0.1.0.1.0.2.2"],"op":"read_link"}
 ```
 
 **`follow_link`** — the coverage of slot `slot` of link `a` (1 = FROM,
@@ -7162,6 +7239,38 @@ Rules:
   `history_busy`, `history_reclaimed` and the position's own
   `doc_not_registered` — and consumes no reconstruction slot. A masked
   `withheld` is a reorder that CAN resolve by waiting: for a grant.
+
+* **A `doc_metadata` list is judged one entry a document, the head's check
+  first.** Each document the head's sets refuse you answers `withheld` in
+  its own entry's place, before anything is rebuilt; a list every
+  document of which is so answered — an empty one among them — is
+  answered at once, `as_of` the `at` you asked, and consumes no
+  reconstruction slot. Otherwise the position is rebuilt ONCE for the
+  whole list, and each document is answered as a read of it alone at that
+  position answers — a refused one `withheld` again, one created after
+  the position that position's own `doc_not_registered`. Where the
+  rebuild is refused for its load — every slot in use, or the position
+  reclaimed — the list is answered all the same, `200`, `as_of` the `at`
+  you asked: each `withheld` entry stands, and each document the position
+  was needed for answers that refusal in its place, its name under `code`
+  with the members the refusal carries beside its name and no
+  `disposition` — never the `{"error": …}` body, and no status of its
+  own — so retry those entries as the refusal says:
+
+  <!-- wire: response doc_metadata_busy -->
+  ```json
+  {"as_of":9,"docs":[{"code":"withheld","disposition":"reorder","site":{"addr":"1.0.1.0.64"}},{"code":"history_busy","detail":"all reconstruction permits are in use; retry shortly"}],"resp":"doc_metadata"}
+  ```
+
+  <!-- wire: response doc_metadata_reclaimed -->
+  ```json
+  {"as_of":9,"docs":[{"code":"withheld","disposition":"reorder","site":{"addr":"1.0.1.0.64"}},{"code":"history_reclaimed","floor":2048}],"resp":"doc_metadata"}
+  ```
+
+  `floor` rides where the refusal names one. Every other refusal of the
+  rebuild — `beyond_head`, `not_a_position`, `no_journal`,
+  `history_io`, `history_corrupt` — is the position's or the journal's
+  verdict, and refuses the whole request as it refuses any other read.
 
 * Envelope faults (missing or non-integer `at`, missing `frame`, unknown
   fields) are `400 {"error": "malformed_op_at", "detail": …}`. An

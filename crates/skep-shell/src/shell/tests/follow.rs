@@ -141,7 +141,7 @@ fn advanced(addr: &str, n: u64) -> String {
 /// The link `a`'s `to` slot as `read_link` answers it under `shell`'s
 /// `session`, and the text its first span names, read by identity.
 fn to_of(shell: &Shell, session: &str, a: &Value) -> (Value, String) {
-    let link = shell.call("op", &json!({"session": session, "frame": {"op": "read_link", "a": a}})).unwrap();
+    let link = sole(&shell.call("op", &json!({"session": session, "frame": {"op": "read_link", "links": [a]}})).unwrap());
     let to = link["link"]["slots"][1].clone();
     let width = to[0]["width"].as_str().and_then(|w| w.rsplit('.').next()?.parse::<u64>().ok()).unwrap_or(0);
     let read = shell.call("op", &json!({"session": session, "frame": {"op": "retrieve_i", "spans": [{"start": to[0]["start"], "width": width.to_string()}]}})).unwrap();

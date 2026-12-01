@@ -779,19 +779,24 @@ impl Daemon {
     /// It is [`Daemon::op_reply`] for the read routes — `/op`'s read arm and
     /// `/op-at` — with the one thing a read answer owes that M10 cannot
     /// supply: the daemon's testimony of when a minted address's position
-    /// committed, on the two reads that answer an address's age
-    /// (`read_link`, `doc_metadata`; wire.md §Links (raw reads), §Namespace).
-    /// M10 answers the position off the world and leaves the time slot open
-    /// (`Response::mint_mut`); this fills it from the commits' testimony —
-    /// the change feed's line for the position, else the hourly time record
-    /// (`Commits::mint_time`) — off the head's world, where every record at
-    /// or below the position stands whichever snapshot the read was answered
-    /// from. Every other shape passes through untouched: one match, no
-    /// snapshot, for a read that carries no age.
+    /// committed, on each entry of the two list reads that answer an
+    /// address's age (`read_link`, `doc_metadata`; wire.md §Links (raw
+    /// reads), §Namespace). M10 answers each position off the world and
+    /// leaves its time slot open (`Response::mint_mut`); this fills every
+    /// one from the commits' testimony — the change feed's line for the
+    /// position, else the hourly time record (`Commits::mint_time`) — off
+    /// one snapshot of the head's world, where every record at or below a
+    /// position stands whichever snapshot the read was answered from: one
+    /// `mint_time` a dated entry, so an entry of a list is dated as the same
+    /// address read alone is. Every other shape passes through untouched:
+    /// one match, no snapshot, for a read that carries no age.
     pub(super) fn read_reply(&self, mut resp: Response) -> Reply {
-        if let Some((at, slot)) = resp.mint_mut() {
+        let slots = resp.mint_mut();
+        if !slots.is_empty() {
             let head = self.engine.kernel().snapshot();
-            *slot = self.commits.mint_time(head.world(), at);
+            for (at, slot) in slots {
+                *slot = self.commits.mint_time(head.world(), at);
+            }
         }
         self.op_reply(&resp)
     }

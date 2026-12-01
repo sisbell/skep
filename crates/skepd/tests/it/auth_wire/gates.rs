@@ -232,9 +232,9 @@ fn publish_gate_shuts_bare_published_writes_and_admits_signed_ones() {
     // takes the gate no more than a private fork does (B3-S10).
     let v = op(port, Some(&bare), &format!(r#"{{"op":"stage","from":"{CLAIMANT_DOC1}"}}"#));
     let staged = acked_addr(&v);
-    let meta = op(port, Some(&bare), &format!(r#"{{"op":"doc_metadata","doc":"{staged}"}}"#));
-    assert_eq!(expect_resp(&meta, "doc_metadata")["published"], serde_json::json!(false), "born private: {meta}");
-    assert_eq!(meta["base"].as_str(), Some(CLAIMANT_DOC1), "staged from the memberless home, its base: {meta}");
+    let meta = op(port, Some(&bare), &format!(r#"{{"op":"doc_metadata","docs":["{staged}"]}}"#));
+    assert_eq!(expect_resp(&meta, "doc_metadata")["docs"][0]["published"], serde_json::json!(false), "born private: {meta}");
+    assert_eq!(meta["docs"][0]["base"].as_str(), Some(CLAIMANT_DOC1), "staged from the memberless home, its base: {meta}");
     // Accept: a bare DRAFT mint and a write homed in it.
     let v = op(
         port,
@@ -521,15 +521,15 @@ fn two_concurrent_first_mints_bear_exactly_one_published_home() {
 
         // EXACTLY ONE born published — and it is the home.
         let published = |doc: &str| {
-            let meta = doc_metadata(port, Some(&sessions[0]), doc);
-            expect_resp(&meta, "doc_metadata")["published"].as_bool().expect("a boolean")
+            let meta = doc_entry(port, Some(&sessions[0]), doc);
+            meta["published"].as_bool().expect("a boolean")
         };
         assert!(published(&home), "round {rounds}: the first committed mint is born published");
         assert!(!published(&draft), "round {rounds}: the second is born PRIVATE, never a second home");
         // The guest is served the one and withheld the other.
-        let meta = doc_metadata(port, None, &home);
-        assert_eq!(expect_resp(&meta, "doc_metadata")["published"].as_bool(), Some(true), "{meta}");
-        assert_withheld(&doc_metadata(port, None, &draft), &draft);
+        let meta = doc_entry(port, None, &home);
+        assert_eq!(meta["published"].as_bool(), Some(true), "{meta}");
+        assert_withheld_entry(&doc_entry(port, None, &draft), &draft);
         // The door's behavioural read, from the LOSING session: the home is
         // behind the publish gate, the draft takes a bare write.
         let bare_write = |doc: &str| {
@@ -641,11 +641,11 @@ fn a_home_minted_private_below_the_door_is_served_private_and_has_no_clearing_ac
     // Doc 1 is served PRIVATE: `published: false` to its owner, withheld from
     // the guest.
     let bare = open_session(port, HOLDER);
-    let meta = doc_metadata(port, Some(&bare), &home);
-    let meta = expect_resp(&meta, "doc_metadata");
+    let meta = doc_entry(port, Some(&bare), &home);
+    let meta = &meta;
     assert_eq!(meta["published"].as_bool(), Some(false), "a private \"home\": {meta}");
     assert_eq!(meta["owner"].as_str(), Some(account.as_str()), "{meta}");
-    assert_withheld(&doc_metadata(port, None, &home), &home);
+    assert_withheld_entry(&doc_entry(port, None, &home), &home);
 
     // The claimant keys the account — its genesis homed in the CLAIMANT's doc 1
     // (AUTH-2.62), which is published — so the account is a HOLDER.
@@ -1061,9 +1061,9 @@ fn a_credential_nullify_refuses_the_home_owner_and_masks_everyone_else() {
     );
 
     // …and the credential link is untouched by either refusal.
-    let v = op(port, None, &format!(r#"{{"op":"read_link","a":"{credential}"}}"#));
+    let v = op(port, None, &format!(r#"{{"op":"read_link","links":["{credential}"]}}"#));
     assert!(
-        !expect_resp(&v, "link_value")["link"].is_null(),
+        !expect_resp(&v, "link_value")["links"][0]["link"].is_null(),
         "neither refusal retracted anything"
     );
     sd.shutdown();
@@ -1136,8 +1136,8 @@ fn pre_claim_a_credential_nullify_answers_claim_first_ahead_of_the_nullify_cell(
     let v = op(port, Some(&signed), &retract);
     assert_eq!(rejected_detail(&v), "credential_refused:claim_first");
     // The credential link is untouched by either refusal.
-    let v = op(port, None, &format!(r#"{{"op":"read_link","a":"{credential}"}}"#));
-    assert!(!expect_resp(&v, "link_value")["link"].is_null(), "nothing was retracted");
+    let v = op(port, None, &format!(r#"{{"op":"read_link","links":["{credential}"]}}"#));
+    assert!(!expect_resp(&v, "link_value")["links"][0]["link"].is_null(), "nothing was retracted");
 
     // Step 5 — the signed claim. The SAME frame from the SAME bare session
     // now meets the publish-class gate (slot 4, its claimed arm: the
@@ -1152,7 +1152,7 @@ fn pre_claim_a_credential_nullify_answers_claim_first_ahead_of_the_nullify_cell(
     // behind it.
     let v = op(port, Some(&signed), &retract);
     assert_eq!(rejected_detail(&v), "credential_refused:nullify_not_retraction");
-    let v = op(port, None, &format!(r#"{{"op":"read_link","a":"{credential}"}}"#));
-    assert!(!expect_resp(&v, "link_value")["link"].is_null(), "nothing was retracted");
+    let v = op(port, None, &format!(r#"{{"op":"read_link","links":["{credential}"]}}"#));
+    assert!(!expect_resp(&v, "link_value")["links"][0]["link"].is_null(), "nothing was retracted");
     sd.shutdown();
 }

@@ -212,8 +212,8 @@ pub fn endpoint_history(board: &Board, token: Option<&Token>, home: &str) -> Res
     let mut records = Vec::new();
     let mut image: Option<Value> = None;
     for row in rows {
-        let v = answered(board, token, &frames::read_link(&row.a), during)?;
-        let Some(Some(link)) = answers::link_value(&v) else { continue };
+        let v = answered(board, token, &frames::read_link(&[&row.a]), during)?;
+        let Some(Some(link)) = answers::sole_entry(&v).and_then(answers::link_value) else { continue };
         if !link.typed_exactly(&ty) {
             continue;
         }
@@ -769,9 +769,10 @@ pub struct StoredLink {
 /// errors.
 pub fn stored_link(board: &Board, token: Option<&Token>, link: &str) -> Result<Option<StoredLink>, Halt> {
     let Some(home) = document_of(link) else { return Ok(None) };
-    let v = answered(board, token, &frames::read_link(link), "reading a link")?;
-    match answers::link_value(&v) {
-        Some(Some(value)) => Ok(Some(StoredLink { link: link.to_string(), home, value, time: v["time"].as_u64() })),
+    let v = answered(board, token, &frames::read_link(&[link]), "reading a link")?;
+    let Some(entry) = answers::sole_entry(&v) else { return Err(shape_face(&v)) };
+    match answers::link_value(entry) {
+        Some(Some(value)) => Ok(Some(StoredLink { link: link.to_string(), home, value, time: entry["time"].as_u64() })),
         Some(None) => Ok(None),
         None => Err(shape_face(&v)),
     }
@@ -1107,10 +1108,10 @@ mod tests {
             let (link, ty) = (link, ty.clone());
             Fake::new(move |req| {
                 let f = fake::frame(req);
-                let stored = |from: u64, ty: &str| json!({"as_of": 9, "at": 5, "resp": "link_value", "link": {"slots": [frames::unit_span(&format!("{HOME}.0.1.{from}")), [], frames::unit_span(ty)]}});
+                let stored = |from: u64, ty: &str| json!({"as_of": 9, "resp": "link_value", "links": [{"at": 5, "link": {"slots": [frames::unit_span(&format!("{HOME}.0.1.{from}")), [], frames::unit_span(ty)]}, "time": null, "time_from": null}]});
                 let row = |a: String, retracted: Option<u64>| json!({"a": a, "at": 5, "retracted_at": retracted});
                 let atom = |text: &str| fake::json(200, json!({"as_of": 9, "items": [{"atom": text}], "resp": "delivery"}));
-                match (f["op"].as_str().unwrap_or("?"), f["a"].as_str().unwrap_or(""), f["specs"][0]["span"]["start"].as_str().unwrap_or("")) {
+                match (f["op"].as_str().unwrap_or("?"), f["links"][0].as_str().unwrap_or(""), f["specs"][0]["span"]["start"].as_str().unwrap_or("")) {
                     ("retrieve_doc_v_span_set", ..) if extent == 0 => fake::json(200, json!({"as_of": 9, "resp": "span_set", "set": []})),
                     ("retrieve_doc_v_span_set", ..) => fake::json(200, json!({"as_of": 9, "resp": "span_set", "set": [{"start": "1.1", "width": format!("0.{extent}")}]})),
                     ("find_links_v_history", ..) if f["cur"].is_null() => fake::json(200, json!({"as_of": 9, "resp": "links", "links": [row(link(1), Some(8)), row(link(2), None)], "next": link(2), "exhausted": false})),
@@ -1161,7 +1162,7 @@ mod tests {
                 match f["op"].as_str().unwrap_or("?") {
                     "retrieve_doc_v_span_set" => fake::json(200, json!({"as_of": 9, "resp": "span_set", "set": [{"start": "1.1", "width": "0.5000"}]})),
                     "find_links_v_history" => fake::json(200, json!({"as_of": 9, "resp": "links", "links": [{"a": link, "at": 5, "retracted_at": null}], "next": null, "exhausted": true})),
-                    "read_link" => fake::json(200, json!({"as_of": 9, "at": 5, "resp": "link_value", "link": {"slots": [frames::unit_span(&atom), [], frames::unit_span(&t_endpoint().to_string())]}})),
+                    "read_link" => fake::json(200, json!({"as_of": 9, "resp": "link_value", "links": [{"at": 5, "link": {"slots": [frames::unit_span(&atom), [], frames::unit_span(&t_endpoint().to_string())]}, "time": null, "time_from": null}]})),
                     "image" => fake::json(200, home.answer(&f, None)),
                     "retrieve_v" if f["specs"][0]["span"]["start"] == "1.4500" => fake::json(200, json!({"as_of": 9, "items": [{"atom": record}], "resp": "delivery"})),
                     other => panic!("the read sends no {other:?}: {f}"),

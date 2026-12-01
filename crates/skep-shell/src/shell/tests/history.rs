@@ -141,13 +141,13 @@ fn a_hold_standing_at_the_board_refuses_the_restore_before_any_read() {
     let past = shell.call("history.past", &json!({"session": session, "draft": "1.0.2.0.66", "at": 3})).unwrap_err();
     assert_eq!(past.name(), "unreachable", "the read dials under the stop: {past}");
     let read = frames.lock().unwrap()[own..].to_vec();
-    assert!(read.contains(&doc_metadata("1.0.2.0.66")), "the read reached the board: {read:?}");
+    assert!(read.contains(&doc_metadata(&["1.0.2.0.66"])), "the read reached the board: {read:?}");
     let own = frames.lock().unwrap().len();
     shell.set_node_state(NodeState::Running);
     let refused = shell.call("history.restore", &restore).unwrap_err();
     assert_eq!(refused.name(), "unreachable", "the node running, the reads dial: {refused}");
     let dialed = frames.lock().unwrap()[own..].to_vec();
-    assert!(dialed.contains(&doc_metadata("1.0.2.0.66")), "the draft's read reached the board: {dialed:?}");
+    assert!(dialed.contains(&doc_metadata(&["1.0.2.0.66"])), "the draft's read reached the board: {dialed:?}");
 }
 
 /// Checks that a restore over the draft's held line is refused
@@ -520,13 +520,13 @@ fn a_restore_is_noted_as_the_editors_own_so_merge_undo_after_it_and_its_way_back
     );
     assert_eq!(past["marker"], first["marker"], "the past state's read answers the marker the restore answers: {past}");
     assert_eq!(g.text(&l, 20), "the fox jumps", "L as staged");
-    assert_eq!(g.op(doc_metadata(&l))["merge"]["at"].as_u64(), Some(landed_at), "the marker stands");
+    assert_eq!(sole(&g.op(doc_metadata(&[&l])))["merge"]["at"].as_u64(), Some(landed_at), "the marker stands");
     restore(&first["as_of"], first["position"].as_u64().unwrap());
     assert_eq!(g.text(&l, 20).len(), 19, "L holds M again");
     let undone = g.call("merge.undo", json!({"session": g.session})).unwrap_or_else(|r| panic!("typed at the way back, the undo lands: {r}"));
     crate::shapes::assert_declared("Undone", &undone);
     assert_eq!(g.text(&l, 20), "the fox jumps", "{undone}");
-    assert!(g.op(doc_metadata(&l))["merge"].is_null(), "the marker gone");
+    assert!(sole(&g.op(doc_metadata(&[&l])))["merge"].is_null(), "the marker gone");
     g.shell.shutdown();
     sd.shutdown();
 }

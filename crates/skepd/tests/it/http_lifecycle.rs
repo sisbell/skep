@@ -177,8 +177,8 @@ fn writes_read_back_and_their_links_are_discoverable() {
     );
 
     // Raw read-back and slot coverage.
-    let v = op(port, Some(&s1), &format!(r#"{{"op":"read_link","a":"{link}"}}"#));
-    let slots = expect_resp(&v, "link_value")["link"]["slots"].as_array().expect("slots");
+    let v = op(port, Some(&s1), &format!(r#"{{"op":"read_link","links":["{link}"]}}"#));
+    let slots = expect_resp(&v, "link_value")["links"][0]["link"]["slots"].as_array().expect("slots");
     assert_eq!(slots.len(), 3);
     let v = op(port, Some(&s1), &format!(r#"{{"op":"follow_link","a":"{link}","slot":2}}"#));
     let covered = expect_resp(&v, "follow")["result"]["ok"].as_array().expect("ok spans");
@@ -234,8 +234,8 @@ fn addrs_form_endsets_and_ghost_types() {
         unit_w(&name1)
     ))
     .expect("json");
-    let v = op(port, Some(&s1), &format!(r#"{{"op":"read_link","a":"{l1}"}}"#));
-    let slots = expect_resp(&v, "link_value")["link"]["slots"].as_array().expect("slots");
+    let v = op(port, Some(&s1), &format!(r#"{{"op":"read_link","links":["{l1}"]}}"#));
+    let slots = expect_resp(&v, "link_value")["links"][0]["link"]["slots"].as_array().expect("slots");
     assert_eq!(slots[2], ty_endset, "the addrs-form ty records the name verbatim");
     assert_eq!(slots[1], Value::Array(vec![]), "the empty addrs to-endset is ⟨⟩");
 
@@ -278,12 +278,12 @@ fn addrs_form_endsets_and_ghost_types() {
         ),
     );
     let l2 = acked_addr(&v);
-    let v = op(port, Some(&s1), &format!(r#"{{"op":"read_link","a":"{l2}"}}"#));
+    let v = op(port, Some(&s1), &format!(r#"{{"op":"read_link","links":["{l2}"]}}"#));
     let to_expect: Value =
         serde_json::from_str(&format!(r#"[{{"start":"{l1}","width":"{}"}}]"#, unit_w(&l1)))
             .expect("json");
     assert_eq!(
-        expect_resp(&v, "link_value")["link"]["slots"][1],
+        expect_resp(&v, "link_value")["links"][0]["link"]["slots"][1],
         to_expect,
         "the addrs-form to records the link address"
     );
@@ -341,7 +341,7 @@ fn addrs_form_endsets_and_ghost_types() {
         ),
     );
     let l4 = acked_addr(&v);
-    let v = op(port, Some(&s1), &format!(r#"{{"op":"read_link","a":"{l4}"}}"#));
+    let v = op(port, Some(&s1), &format!(r#"{{"op":"read_link","links":["{l4}"]}}"#));
     let expect: Value = serde_json::from_str(&format!(
         r#"[{{"start":"{name2}","width":"{}"}},{{"start":"{name1}","width":"{}"}}]"#,
         unit_w(&name2),
@@ -349,7 +349,7 @@ fn addrs_form_endsets_and_ghost_types() {
     ))
     .expect("json");
     assert_eq!(
-        expect_resp(&v, "link_value")["link"]["slots"][2],
+        expect_resp(&v, "link_value")["links"][0]["link"]["slots"][2],
         expect,
         "an addrs endset records one unit span per address in the order given"
     );

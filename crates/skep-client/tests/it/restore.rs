@@ -37,17 +37,18 @@
 
 use serde_json::{json, Value};
 use skep_address::Address;
-use skep_client::board::{acked_addr, acked_at, frames, AtAnswer, Scope, Token, T_ENROLL};
+use skep_client::board::{acked_addr, acked_at, frames, whole_image, AtAnswer, Scope, Token, T_ENROLL};
 use skep_client::ceremony::handshake::{handshake, Session, Site};
 use skep_client::halt::Halt;
-use skep_client::history::{past, restore, Restored};
+use skep_client::history::{past, records, restore, Restored};
 use skep_client::merge::{compose, land, Inputs, Landed, Landing, Refusal, Ispan, Side};
+use skep_client::publication::MAX_WIRE_LIST;
 use skep_client::share::{revoke, share, Issuer};
 use skep_client::sign::signer_from_seed;
-use skep_identity::{entry_body_empty, entry_body_insert, ContentFreeOp};
+use skep_identity::{entry_body_empty, entry_body_insert, entry_body_publish, ContentFreeOp, ShotSegmentPiece};
 use skep_signature::HybridSigner;
 
-use crate::common::{insert_text, keyed_sub_account, mint, typed_at};
+use crate::common::{insert_text, keyed_sub_account, mint, origin_of, recording_board, typed_at};
 use crate::merge::{acked, addr, as_image, attest, image, m_of, mark, merger, publish_with_place, publish_with_place_as, published_document, read, shot, text_of, Rig, Staged};
 
 /// The claimant's account on a notebook.
@@ -209,7 +210,7 @@ fn a_position_at_the_head_inside_a_commit_or_reclaimed_is_refused_with_nothing_w
     let staged = acked(rig.board.op(Some(&rig.bare), &frames::stage(&base.to_string(), None)));
     let s = addr(acked_addr(&staged).expect("the staged draft"));
     let staged_at = acked_at(&staged).expect("the stage's position");
-    let AtAnswer::NotAPosition { nearest } = rig.board.op_at(Some(&token), staged_at - 1, &frames::doc_metadata(&s.to_string())).expect("the read") else { panic!("the premise: at − 1 lies inside the stage's commit") };
+    let AtAnswer::NotAPosition { nearest } = rig.board.op_at(Some(&token), staged_at - 1, &frames::doc_metadata(&[s.to_string()])).expect("the read") else { panic!("the premise: at − 1 lies inside the stage's commit") };
     assert_eq!(nearest, Some(before_stage));
     assert_eq!(past(&rig.board, &token, &s, staged_at - 1), Err(Refusal::NotAPosition { at: staged_at - 1, nearest: Some(before_stage), recorded: None }));
     assert_eq!(rig.position(), staged_at, "nothing written");
@@ -482,4 +483,54 @@ fn another_accounts_words_published_since_come_back_as_its_published_words() {
     for session in [sa, sb] {
         session.close().expect("close");
     }
+}
+
+/// A draft holding `n` correspondence records: `n` words typed in one burst
+/// and published into a fresh edition as `n` ispans of one word each, the
+/// last word first, so no two re-mint as one piece and each homes a record
+/// in the draft. The draft keeps its own words: the shot places none.
+fn drafted_with_records(rig: &Rig, session: &Session<'_>, n: u64) -> Address {
+    let e = published_document(&rig.board, session, &rig.device);
+    let d = draft(rig);
+    let (e_s, d_s) = (e.to_string(), d.to_string());
+    insert_text(&rig.board, &rig.bare, &d_s, 1, &"x".repeat(n as usize));
+    let ispans: Vec<Value> = (1..=n).rev().map(|k| frames::shot_ispan(&d_s, &format!("{d}.0.1.{k}"), 1)).collect();
+    let pieces: Vec<[u8; 1]> = (0..n).map(|_| *b"x").collect();
+    let body = entry_body_publish(pieces.iter().map(|b| ShotSegmentPiece::Value(b)), None);
+    let mut frame = frames::publication(&frames::PublishFrame { doc: Some(&e_s), draft: Some(&d_s), ispans: &ispans, ..frames::PublishFrame::default() });
+    frame["attest"] = attest(&rig.board, &rig.device, &addr(ACCOUNT), &e, &body);
+    acked(session.op(&frame));
+    d
+}
+
+/// THE RECORDS AND THEIR VALUES, COUNTED: over drafts of 1, 100 and 1,613
+/// correspondence records, the requests the records read makes through a
+/// recording dialer — the four-set read and one `read_link` list of one a
+/// hit — and the requests a reader then makes to read every record's link
+/// value, in `read_link` lists of up to the wire's list cap. Figures only,
+/// printed; the cells of the reads hold their answers. Run it by name.
+#[test]
+#[ignore = "a measurement: counts printed, nothing judged; run by name"]
+fn measure_the_requests_a_drafts_records_and_their_values_cost() {
+    let rig = Rig::new();
+    let session = rig.session();
+    let token = session.token().clone();
+    for n in [1u64, 100, 1_613] {
+        let d = drafted_with_records(&rig, &session, n);
+        let image = whole_image(&read(&rig.board, Some(&token), &frames::image(&d.to_string(), 1, n))).expect("the draft's whole image");
+        let (counted, log) = recording_board(origin_of(rig.sd.port()));
+        let found = records(&counted, &token, &[&image]).expect("the records read");
+        assert_eq!(found.len() as u64, n, "a record a piece");
+        let sent = |op: &str| log.lock().expect("log").iter().filter(|line| **line == format!("POST /op {op}")).count();
+        let (four_set, per_hit) = (sent("find_links_ftt"), sent("read_link"));
+        log.lock().expect("log").clear();
+        let links: Vec<String> = found.iter().map(|record| record.link.to_string()).collect();
+        for list in links.chunks(MAX_WIRE_LIST) {
+            let values = read(&counted, Some(&token), &frames::read_link(list));
+            assert_eq!(values["links"].as_array().map(Vec::len), Some(list.len()), "an entry an address: {values}");
+        }
+        let values = log.lock().expect("log").len();
+        eprintln!("records n={n}: the records read {} requests ({four_set} four-set, {per_hit} read_link); the values read {values} requests", four_set + per_hit);
+    }
+    session.close().expect("close");
 }

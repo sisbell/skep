@@ -104,7 +104,7 @@ use skep_identity::{
 use skep_signature::HybridSigner;
 
 use crate::common::{
-    bare, board, claim, insert_text, keyed_sub_account, keygen, mint, recording_board, spawn,
+    bare, board, claim, insert_text, keyed_sub_account, keygen, mint, recording_board, sole, spawn,
     typed_at, wire_delegate, wire_session,
 };
 
@@ -509,11 +509,11 @@ fn one_whole_merge_lands_on_the_trunk_with_its_record() {
     // positions removed, no ispan placed — so `placed` counts none, the
     // stretch list the board serves says where the change lies, the member
     // stands one deep in its chain of bases, and its arrangement is M.
-    let meta = read(&board, Some(&token), &frames::doc_metadata(&member.to_string()));
+    let meta = sole(&read(&board, Some(&token), &frames::doc_metadata(&[member.to_string()])));
     assert_eq!(meta["placed"].as_str(), Some("0"), "{meta}");
     assert_eq!(meta["stretches"], serde_json::json!([{"start": "12", "width": "4", "placed": "0"}]), "{meta}");
     assert_eq!((meta["shot_base"].as_str(), meta["base_extent"].as_str(), meta["chain_depth"].as_u64()), (Some(head.to_string().as_str()), Some("15"), Some(1)), "{meta}");
-    assert_eq!(read(&board, Some(&token), &frames::doc_metadata(&head.to_string()))["chain_depth"].as_u64(), Some(0), "the head a whole arrangement minted");
+    assert_eq!(sole(&read(&board, Some(&token), &frames::doc_metadata(&[head.to_string()])))["chain_depth"].as_u64(), Some(0), "the head a whole arrangement minted");
     assert_eq!(
         image(&board, &token, &member, 11),
         vec![(format!("{d}.0.1.1"), 4), (format!("{d}.0.1.12"), 4), (format!("{d}.0.1.5"), 3)]
@@ -540,7 +540,7 @@ fn one_whole_merge_lands_on_the_trunk_with_its_record() {
         Some(vec![link.to_string().as_str()]),
         "{found}"
     );
-    let lv = read(&board, Some(&token), &frames::read_link(&link.to_string()));
+    let lv = sole(&read(&board, Some(&token), &frames::read_link(&[link.to_string()])));
     let starts = |slot: usize| {
         lv["link"]["slots"][slot]
             .as_array()
@@ -562,7 +562,7 @@ fn one_whole_merge_lands_on_the_trunk_with_its_record() {
         Some(journal.to_string()),
         "homed in the journal, beside the record"
     );
-    let journal_meta = read(&board, Some(&token), &frames::doc_metadata(&journal.to_string()));
+    let journal_meta = sole(&read(&board, Some(&token), &frames::doc_metadata(&[journal.to_string()])));
     assert_eq!(
         journal_meta["published"].as_bool(),
         Some(false),
@@ -689,7 +689,7 @@ fn a_cross_account_fork_of_a_published_version_merges_from_its_served_source() {
     let fork = addr(acked_addr(&forked).expect("the fork"));
     let forked_at = forked["at"].as_u64().expect("the fork's position");
     assert!(fork.to_string().starts_with(&format!("{FORKER_ACCOUNT}.0.")), "{fork}");
-    let meta = read(&board, Some(&token), &frames::doc_metadata(&fork.to_string()));
+    let meta = sole(&read(&board, Some(&token), &frames::doc_metadata(&[fork.to_string()])));
     assert_eq!(meta["source"].as_str(), Some(base.to_string().as_str()), "the served source: {meta}");
     assert_eq!(meta["published"].as_bool(), Some(false), "{meta}");
     // The forker removes " sat" — positions 8–11 of its own draft, typed
@@ -701,7 +701,7 @@ fn a_cross_account_fork_of_a_published_version_merges_from_its_served_source() {
         vec![(format!("{d}.0.1.1"), 7)],
         "the fork, read by the claimant as the forker's ancestor"
     );
-    let meta = read(&board, Some(&token), &frames::doc_metadata(&fork.to_string()));
+    let meta = sole(&read(&board, Some(&token), &frames::doc_metadata(&[fork.to_string()])));
     assert_eq!(meta["arranged_at"].as_u64(), Some(deleted_at), "the premise — the fork last arranged by the delete: {meta}");
     let kind = addr(&mint(&board, &bare_token, ACCOUNT, false));
 
@@ -960,7 +960,7 @@ fn a_draft_side_merges_from_the_base_the_board_records() {
     let staged = acked(board.op(Some(&bare_token), &frames::stage(&base.to_string(), None)));
     let draft = addr(acked_addr(&staged).expect("the staged draft's address"));
     insert_text(&board, &bare_token, &draft.to_string(), 12, "!!!");
-    let meta = read(&board, Some(&token), &frames::doc_metadata(&draft.to_string()));
+    let meta = sole(&read(&board, Some(&token), &frames::doc_metadata(&[draft.to_string()])));
     assert_eq!(
         (meta["base"].as_str(), meta["base_copied"].as_str()),
         (Some(base.to_string().as_str()), Some("11")),
@@ -1067,7 +1067,7 @@ fn a_draft_side_merges_from_the_base_the_board_records() {
     // merge's shot named the draft for its fresh text and kept its base, so
     // the board still records the version the draft was staged from, the
     // draft standing behind the member the merge published.
-    let meta = read(&board, Some(&token), &frames::doc_metadata(&draft.to_string()));
+    let meta = sole(&read(&board, Some(&token), &frames::doc_metadata(&[draft.to_string()])));
     assert_eq!(
         (meta["base"].as_str(), meta["base_copied"].as_str()),
         (Some(base.to_string().as_str()), Some("11")),
@@ -1119,7 +1119,7 @@ fn a_draft_side_merges_from_the_base_the_board_records() {
         Some((&member, 18)),
         &[Staged::Names { draft: &draft }, Staged::Own { from: 1, text: "the cat sat" }, Staged::Own { from: 16, text: "!!!" }],
     );
-    let meta = read(&board, Some(&token), &frames::doc_metadata(&draft.to_string()));
+    let meta = sole(&read(&board, Some(&token), &frames::doc_metadata(&[draft.to_string()])));
     assert_eq!(meta["base"].as_str(), Some(own.to_string().as_str()), "the premise — the draft's base moved with its own publication: {meta}");
     // THE RECORD NAMES THE POSITION the draft was read at (skep #453) — the
     // board's position when `compose` imaged it — and `verify` reads the
@@ -1132,7 +1132,7 @@ fn a_draft_side_merges_from_the_base_the_board_records() {
         panic!("the record's draft side names no position: {:?}", record.sides)
     };
     assert_eq!(*at, before, "the position the draft was imaged at");
-    let meta_at = read_at(&board, Some(&token), *at, &frames::doc_metadata(&draft.to_string()));
+    let meta_at = sole(&read_at(&board, Some(&token), *at, &frames::doc_metadata(&[draft.to_string()])));
     assert_eq!(
         meta_at["base"].as_str(),
         Some(base.to_string().as_str()),
@@ -1144,15 +1144,15 @@ fn a_draft_side_merges_from_the_base_the_board_records() {
     // premise: as of the record's position, the board answers a guest's read
     // of the draft `withheld`.
     let AtAnswer::Document(masked) = board
-        .op_at(None, *at, &frames::doc_metadata(&draft.to_string()))
+        .op_at(None, *at, &frames::doc_metadata(&[draft.to_string()]))
         .expect("the read at a position")
     else {
         panic!("no document as of {at}")
     };
     assert_eq!(
-        masked["code"].as_str(),
+        sole(&masked)["code"].as_str(),
         Some("withheld"),
-        "the premise — the draft is withheld from a guest: {masked}"
+        "the premise — the draft is withheld from a guest, in its entry's place: {masked}"
     );
     assert_eq!(verify(&board, None, &record), Ok(Verdict::Unreadable(draft.clone())));
     insert_text(&board, &bare_token, &draft.to_string(), 1, "?");
@@ -1537,7 +1537,7 @@ fn a_draft_landing_is_one_write_refused_whole_where_the_draft_changed_and_tells_
         options: Default::default(),
         kind: kind.clone(),
     };
-    let arranged = read(&board, Some(&token), &frames::doc_metadata(&draft.to_string()))["arranged_at"].as_u64().expect("the draft's last arrangement");
+    let arranged = sole(&read(&board, Some(&token), &frames::doc_metadata(&[draft.to_string()])))["arranged_at"].as_u64().expect("the draft's last arrangement");
     let merged = compose(&board, Some(&token), &inputs).expect("composed");
     assert_eq!(merged.as_of, before, "the one position the composition stands at: its fences', on a quiet board");
     assert_eq!(merged.record.sides[1], SideAt::Draft { at: draft.clone(), position: Some(before), arranged: SideState::At(arranged) }, "the draft's state as composed");
@@ -1555,7 +1555,7 @@ fn a_draft_landing_is_one_write_refused_whole_where_the_draft_changed_and_tells_
     assert!(detail.contains(&draft.to_string()) && detail.contains("nothing was merged"), "{detail}");
     assert_eq!(position(), untouched, "nothing written");
     assert_eq!(image(&board, &token, &draft, 15), edited, "nothing wiped");
-    let meta = read(&board, Some(&token), &frames::doc_metadata(&draft.to_string()));
+    let meta = sole(&read(&board, Some(&token), &frames::doc_metadata(&[draft.to_string()])));
     assert_eq!((meta["base"].as_str(), meta["merge"].is_null()), (Some(base.to_string().as_str()), true), "the base and no marker, as they stood: {meta}");
 
     // COMPOSED AGAIN and landed: one write.
@@ -1568,7 +1568,7 @@ fn a_draft_landing_is_one_write_refused_whole_where_the_draft_changed_and_tells_
     let extent: u64 = m.iter().map(|r| r.width).sum();
     assert_eq!(extent, 19, "?the big cat sat!!!");
     assert_eq!(image(&board, &token, &draft, extent), as_image(&m), "the draft holds M, whole");
-    let meta = read(&board, Some(&token), &frames::doc_metadata(&draft.to_string()));
+    let meta = sole(&read(&board, Some(&token), &frames::doc_metadata(&[draft.to_string()])));
     assert_eq!(
         (meta["base"].as_str(), meta["base_copied"].as_str()),
         (Some(head.to_string().as_str()), Some("15")),
@@ -1630,7 +1630,7 @@ fn a_draft_landing_is_one_write_refused_whole_where_the_draft_changed_and_tells_
     let landed_t = land(&board, &merged_t, into(&t)).expect("landed");
     let Landed::Draft { position: at_t, head_moved, .. } = landed_t else { panic!("{landed_t:?}") };
     assert_eq!(head_moved, Some(third.clone()), "the trunk's current head, told");
-    let meta = read(&board, Some(&token), &frames::doc_metadata(&t.to_string()));
+    let meta = sole(&read(&board, Some(&token), &frames::doc_metadata(&[t.to_string()])));
     assert_eq!(meta["base"].as_str(), Some(head.to_string().as_str()), "recorded on the head used: {meta}");
     assert_eq!(meta["merge"]["head"].as_str(), Some(head.to_string().as_str()));
     assert_eq!(meta["merge"]["at"].as_u64(), Some(at_t));
@@ -1647,7 +1647,7 @@ fn a_draft_landing_is_one_write_refused_whole_where_the_draft_changed_and_tells_
     let m = merged_fresh.composed.ispans.iter().map(|p| p.ispan.clone()).collect::<Vec<_>>();
     let extent: u64 = m.iter().map(|r| r.width).sum();
     assert_eq!(image(&board, &token, &fresh, extent), as_image(&m), "the fresh draft holds M");
-    let meta = read(&board, Some(&token), &frames::doc_metadata(&fresh.to_string()));
+    let meta = sole(&read(&board, Some(&token), &frames::doc_metadata(&[fresh.to_string()])));
     assert_eq!((meta["base"].as_str(), meta["base_copied"].as_str(), meta["source"].as_str()), (Some(third.to_string().as_str()), Some("16"), Some(third.to_string().as_str())), "staged from the head, the base re-recorded on it: {meta}");
     assert_eq!(meta["merge"], json!({"at": at_fresh, "head": third.to_string(), "head_copied": "16", "sides": [t.to_string()]}), "{meta}");
     let standing = position();
@@ -1720,7 +1720,7 @@ impl Rig {
     }
 
     pub(crate) fn metadata(&self, token: &Token, doc: &Address) -> Value {
-        read(&self.board, Some(token), &frames::doc_metadata(&doc.to_string()))
+        sole(&read(&self.board, Some(token), &frames::doc_metadata(&[doc.to_string()])))
     }
 
     /// A fresh document with its base version `D.1` "the cat sat" and its
@@ -1930,7 +1930,7 @@ fn a_landed_merge_is_undone_in_one_write_restoring_the_text_and_the_base_and_cle
     assert_eq!((meta["base"].as_str(), meta["merge"]["at"].as_u64()), (Some(head.to_string().as_str()), Some(at)), "the premise: the base on the head, the marker at the landing: {meta}");
     // THE PRE-LANDING READ's premise: `at − 1` lies inside the landing's
     // commit, and `nearest` is the position before it.
-    let AtAnswer::NotAPosition { nearest } = rig.board.op_at(Some(&token), at - 1, &frames::doc_metadata(&draft.to_string())).expect("the read at a position") else {
+    let AtAnswer::NotAPosition { nearest } = rig.board.op_at(Some(&token), at - 1, &frames::doc_metadata(&[draft.to_string()])).expect("the read at a position") else {
         panic!("at − 1 answered a document or another refusal")
     };
     assert_eq!(nearest, Some(before), "nearest is the position before the landing");
@@ -2804,9 +2804,9 @@ fn a_version_begun_before_version_1_merges_over_the_documents_own_arrangement() 
     let x1 = shot(&board, &session, &device, &bare_token, &x, Some((&x, 0)), &[Staged::Draft { draft: &b, from: 1, text: "ab" }]);
     let x11 = shot(&board, &session, &device, &bare_token, &x, Some((&x, 0)), &[Staged::Draft { draft: &c, from: 1, text: "wxyz" }]);
     assert_eq!((x1.to_string(), x11.to_string()), (format!("{x}.1"), format!("{x}.1.1")), "the birth version, then its daughter");
-    let daughter = read(&board, Some(&token), &frames::doc_metadata(&x11.to_string()));
+    let daughter = sole(&read(&board, Some(&token), &frames::doc_metadata(&[x11.to_string()])));
     assert_eq!(daughter["shot_base"].as_str(), Some(x.to_string().as_str()), "the premise — the board recorded the daughter against X: {daughter}");
-    let trunk = read(&board, Some(&token), &frames::doc_metadata(&x.to_string()));
+    let trunk = sole(&read(&board, Some(&token), &frames::doc_metadata(&[x.to_string()])));
     assert_eq!(trunk["own_count"].as_str(), Some("0"), "X held nothing before version 1: {trunk}");
     let kind = addr(&mint(&board, &bare_token, ACCOUNT, false));
     let inputs = |side: Side| Inputs { doc: x.clone(), head: x1.clone(), base: None, sides: vec![side], options: Default::default(), kind: kind.clone() };
@@ -2853,7 +2853,7 @@ fn a_documents_own_arrangement_is_read_with_own_and_merged_over() {
     let y1 = shot(&board, &session, &device, &bare_token, &y, Some((&y, 4)), &[Staged::Own { from: 1, text: "abc" }]);
     let y11 = shot(&board, &session, &device, &bare_token, &y, Some((&y, 4)), &[Staged::Own { from: 1, text: "abc" }, Staged::Fresh { text: "w" }, Staged::Own { from: 4, text: "z" }]);
     assert_eq!((y1.to_string(), y11.to_string()), (format!("{y}.1"), format!("{y}.1.1")), "the birth version, then its daughter");
-    let trunk = read(&board, Some(&token), &frames::doc_metadata(&y.to_string()));
+    let trunk = sole(&read(&board, Some(&token), &frames::doc_metadata(&[y.to_string()])));
     assert_eq!(trunk["own_count"].as_str(), Some("4"), "{trunk}");
     let own = read(&board, Some(&token), &frames::image_own(&y.to_string(), 1, 4));
     assert_eq!(own["ispans"], json!([{"i_start": format!("{y}.0.1.1"), "width": "4"}]), "the arrangement before version 1, never floated: {own}");

@@ -149,7 +149,7 @@ fn a_later_pairs_old_text_is_found_in_the_text_the_pairs_before_it_leave() {
 fn a_pair_that_empties_a_stretch_between_two_atoms_leaves_later_ordinals_right() {
     let reads = || {
         vec![
-            Ok(json!({"resp": "doc_metadata", "doc": DOC, "published": false})),
+            Ok(json!({"resp": "doc_metadata", "docs": [{"doc": DOC, "published": false}]})),
             Ok(json!({"resp": "span_set", "as_of": READ_AT, "set": [{"start": "1.1", "width": "0.10"}]})),
             Ok(json!({"resp": "delivery", "as_of": READ_AT, "items": [{"content": "ab"}, {"atom": "v"}, {"content": "cd"}, {"atom": "w"}, {"content": "efgh"}]})),
         ]
@@ -201,7 +201,7 @@ fn pairs_that_change_nothing_are_found_and_nothing_is_written() {
 #[test]
 fn a_call_that_lands_answers_its_rows_masked_where_a_withheld_run_numbers_them() {
     let reads = vec![
-        Ok(json!({"resp": "doc_metadata", "doc": DOC, "published": false})),
+        Ok(json!({"resp": "doc_metadata", "docs": [{"doc": DOC, "published": false}]})),
         Ok(json!({"resp": "span_set", "as_of": READ_AT, "set": [{"start": "1.1", "width": "0.11"}]})),
         Ok(json!({"resp": "delivery", "as_of": READ_AT, "items": [{"content": "a\n"}, {"withheld": {"origin": "1.0.1.0.9", "width": "5"}}, {"content": "b\nc\n"}]})),
     ];
@@ -225,7 +225,7 @@ fn a_calls_new_text_is_held_to_the_frames_cap_all_its_changes_together() {
     let grown = |last: usize| format!("{} 12345678 {}", "X".repeat(MAX_NEW_BYTES / 2), "Y".repeat(last));
     let reads = || {
         vec![
-            Ok(json!({"resp": "doc_metadata", "doc": DOC, "published": false})),
+            Ok(json!({"resp": "doc_metadata", "docs": [{"doc": DOC, "published": false}]})),
             Ok(json!({"resp": "span_set", "as_of": READ_AT, "set": [{"start": "1.1", "width": format!("0.{}", old.len())}]})),
             Ok(json!({"resp": "delivery", "as_of": READ_AT, "items": [{"content": old}]})),
         ]
@@ -252,7 +252,7 @@ fn a_call_of_more_changes_than_one_frame_lists_is_refused_before_any_write() {
     let call = |pairs: usize, after: Vec<Result<Value, Refusal>>| {
         let text: String = (0..pairs).map(|k| line(k, false)).collect();
         let reads = vec![
-            Ok(json!({"resp": "doc_metadata", "doc": DOC, "published": false})),
+            Ok(json!({"resp": "doc_metadata", "docs": [{"doc": DOC, "published": false}]})),
             Ok(json!({"resp": "span_set", "as_of": READ_AT, "set": [{"start": "1.1", "width": format!("0.{}", text.len())}]})),
             Ok(json!({"resp": "delivery", "as_of": READ_AT, "items": [{"content": text}]})),
         ];

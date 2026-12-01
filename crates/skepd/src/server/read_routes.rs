@@ -5,7 +5,7 @@
 use std::num::NonZeroUsize;
 
 use serde_json::Value;
-use skep_febe::{consult_read, Response};
+use skep_febe::{consult_entries, consult_read, Op, Response};
 use skep_identity::HasIdentity;
 use skep_kernel::Seq;
 use skep_util::json::obj;
@@ -13,14 +13,14 @@ use skep_util::notice::Class;
 
 use super::actor::Resolved;
 use super::reply::{
-    op_answer, refuse, refuse_feed_rebuilding_over, refuse_over_budget, refuse_reclaimed,
+    load_refusal, op_answer, refuse, refuse_feed_rebuilding_over, refuse_over_budget, refuse_reclaimed,
     refuse_unavailable, FeedWalk, Reply, TransportError,
 };
 use super::request::{at_most_once, query_pairs, sole_param};
 use super::{Daemon, HistoryDamageLine, JournalDamageSite};
 use crate::history::Unavailable;
 use skep_core::auth::key_set_of;
-use skep_core::codec::{check_keys, key_set_reply, DaemonOp};
+use skep_core::codec::{check_keys, doc_metadata_reply, key_set_reply, DaemonOp, EntryReply};
 use crate::limits::{DEFAULT_CHANGES_LIMIT, MAX_CHANGES_LIMIT};
 use skep_core::commits::{ChangesAnswer, ChangesQuery, FeedClass};
 
@@ -55,6 +55,25 @@ impl Daemon {
     /// its declaration order (PUB-6.4) and the verdict (PUB-8.4, PUB-8.5:
     /// `withheld`, `reorder`, `site.addr` the document, no detail) — asked
     /// here over the head's predicate rather than restated.
+    ///
+    /// **A doc-metadata list is judged one entry a document**, the head-set
+    /// check first all the same: M10's own entry consult
+    /// (`consult_entries`), over the same predicate, answers each document
+    /// the head refuses `withheld` in its place. A list every document of
+    /// which is so answered — an empty one among them — is answered at once,
+    /// stamped `at`: nothing reconstructed, no permit taken. Otherwise the
+    /// whole frame goes to `History::read_at`, ONE reconstruction, whose
+    /// dispatch judges every entry again over the N-world through the head's
+    /// predicate — a refused one `withheld` again, a passed one that
+    /// position's own `doc_not_registered` before its creation. Where that
+    /// reconstruction is refused for its load — `history_busy`,
+    /// `history_reclaimed` ([`load_refusal`]) — the list is answered all the
+    /// same, each `withheld` entry kept and each entry that needed the past
+    /// world given that refusal in its place: its name under `code` with the
+    /// members the whole refusal carries, never the `error` body, and no
+    /// HTTP status of its own. Every other refusal of the reconstruction is
+    /// the position's or the journal's verdict, and refuses the request
+    /// whole as a single read's ([`Daemon::refuse_history`]).
     ///
     /// **A paged read is one reconstruction.** Every read frame goes to
     /// `History::read_at` with the position and the reader, which is all a
@@ -110,9 +129,29 @@ impl Daemon {
                 if let Err(rej) = consult_read(&frame.op, &|doc| reader.readable(doc)) {
                     return self.op_reply(&Response::Rejected(rej));
                 }
+                // The doc-metadata list's head-set check, one verdict a
+                // document; a list every document of which the head refuses
+                // — or that names none — reads nothing of the past.
+                let entries = consult_entries(&frame.op, &|doc| reader.readable(doc));
+                if matches!(frame.op, Op::DocMetadata { .. }) && entries.iter().all(Result::is_err) {
+                    let docs = entries.into_iter().filter_map(Result::err).map(Err).collect();
+                    return self.read_reply(Response::DocMetadata { docs, as_of: at });
+                }
                 match self.history.read_at(&self.engine, at, *frame, principal, &head) {
                     Ok(resp) => self.read_reply(resp),
-                    Err(e) => self.refuse_history(e),
+                    Err(e) => match load_refusal(&e) {
+                        Some((code, members)) if !entries.is_empty() => {
+                            let docs: Vec<EntryReply<'_>> = entries
+                                .iter()
+                                .map(|verdict| match verdict {
+                                    Err(rej) => EntryReply::Rejected(rej),
+                                    Ok(()) => EntryReply::Refused { code, members: members.clone() },
+                                })
+                                .collect();
+                            op_answer(doc_metadata_reply(at, &docs))
+                        }
+                        _ => self.refuse_history(e),
+                    },
                 }
             }
         }

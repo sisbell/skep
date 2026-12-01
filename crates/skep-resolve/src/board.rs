@@ -672,14 +672,17 @@ impl Board {
         Ok(parse_chain(chain).map(|bytes| (BoardTerm { log_position: position, chain: bytes }, chain.to_string())))
     }
 
-    /// A stored link off `read_link`, read as far as `types` asks
+    /// A stored link off `read_link` — a list of the one address, its one
+    /// entry read — as far as `types` asks
     /// ([`LinkSlots`]): its type where its type slot is one of their unit
     /// spans exactly — compared as served, so no span of another type's
     /// slot is parsed — and then its `from` and `to`; `None` where no link
     /// stands at `link`, or where its answer runs past the transport's cap —
     /// a link this reader cannot read, folded as none.
     pub(crate) fn link_slots(&self, link: &Address, types: &[&Address]) -> Result<Option<LinkSlots>, BoardError> {
-        let v = self.op_ok(&json!({ "op": "read_link", "a": link.to_string() }))?;
+        let answer = self.op_ok(&json!({ "op": "read_link", "links": [link.to_string()] }))?;
+        // The list of one's entry: the link at the one address asked.
+        let v = &answer["links"][0];
         if v["link"].is_null() {
             return Ok(None);
         }
@@ -687,7 +690,7 @@ impl Board {
         let Some(ty) = types.iter().find(|t| *served == json!([unit_span_json(t)])) else {
             return Ok(Some(LinkSlots { ty: None, from: Vec::new(), to: Vec::new() }));
         };
-        Ok(Some(LinkSlots { ty: Some((*ty).clone()), from: link_slot(&v, 0), to: link_slot(&v, 1) }))
+        Ok(Some(LinkSlots { ty: Some((*ty).clone()), from: link_slot(v, 0), to: link_slot(v, 1) }))
     }
 
     /// `key_set` of `account`, live — the fold's table, the guest-reading

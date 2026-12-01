@@ -50,7 +50,7 @@ fn a_write_stands_out_across_its_dial_and_a_read_never() {
     *g.fake.at_send.lock().unwrap() = Some(Box::new(look));
     let ack = g.holds.send(&g.session, with_id(insert(DOC, json!(["a"]), g.fake.head()), "b-1"), None).answered().unwrap();
     g.fake.op_rejected.next(1, json!({"resp": "delivery", "items": [], "as_of": 50}));
-    g.holds.send(&g.session, json!({"op": "doc_metadata", "doc": DOC}), None).answered().unwrap();
+    g.holds.send(&g.session, json!({"op": "doc_metadata", "docs": [DOC]}), None).answered().unwrap();
     *g.fake.at_send.lock().unwrap() = None;
     assert_eq!(*seen.lock().unwrap(), [vec![Some(g.own_key())], vec![]], "the burst stood out across its dial under its key, the read never");
     assert!(writes_out(&g.holds).is_empty(), "the burst let go once its answer was noted");

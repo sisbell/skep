@@ -229,10 +229,10 @@ fn ledger_answer(req: &DialRequest, head: bool, claimant: Option<&str>, link: &V
     let items = if head { json!([{"atom": record}]) } else { json!([]) };
     let answer = match frame["op"].as_str().unwrap_or("?") {
         "retrieve_v" if frame["specs"][0]["doc"] == HEAD_MEMBER_1 => json!({"resp": "delivery", "as_of": 9, "items": items}),
-        "doc_metadata" => json!({"resp": "doc_metadata", "as_of": 9, "doc": DOC, "published": false, "owner": ISSUER}),
+        "doc_metadata" => json!({"resp": "doc_metadata", "as_of": 9, "docs": [{"doc": DOC, "published": false, "owner": ISSUER}]}),
         "find_links_ftt" if frame["q"]["ty"][0]["start"] == T_GRANT => json!({"resp": "addrs", "as_of": 9, "addrs": [at(1).to_string()]}),
         "find_links_ftt" => json!({"resp": "addrs", "as_of": 9, "addrs": []}),
-        "read_link" => json!({"resp": "link_value", "as_of": 9, "link": {"slots": [[{"start": DOC, "width": "0.1"}], [{"start": GRANTEE, "width": "0.1"}], [{"start": T_GRANT, "width": "0.1"}]]}}),
+        "read_link" => json!({"resp": "link_value", "as_of": 9, "links": [{"at": null, "link": {"slots": [[{"start": DOC, "width": "0.1"}], [{"start": GRANTEE, "width": "0.1"}], [{"start": T_GRANT, "width": "0.1"}]]}, "time": null, "time_from": null}]}),
         "make_link" => link.clone(),
         op => panic!("the share sent an op this board does not answer: {op}"),
     };

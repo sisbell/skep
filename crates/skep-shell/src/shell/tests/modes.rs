@@ -158,8 +158,8 @@ fn the_bare_mode_claims_opens_reads_and_hands_the_page_nothing() {
     }
     assert_eq!(position(&shell.call("health", &json!({"board": board})).unwrap()), before, "the refused writes committed nothing");
     // The guest form: a read answers, a write is refused without a dial.
-    let guest = shell.call("op", &json!({"guest": true, "board": board, "frame": {"op": "doc_metadata", "doc": draft}})).unwrap_err();
-    assert_eq!(guest.name(), "withheld", "a draft is withheld from a guest");
+    let guest = shell.call("op", &json!({"guest": true, "board": board, "frame": {"op": "doc_metadata", "docs": [draft]}})).unwrap();
+    assert_eq!(sole(&guest)["code"].as_str(), Some("withheld"), "a draft is withheld from a guest, in its place: {guest}");
     let write = shell.call("op", &json!({"guest": true, "board": board, "frame": {"op": "create_new_document", "account": "1.0.1"}})).unwrap_err();
     assert_eq!(write.name(), "write_in_guest_form");
     assert_eq!(position(&shell.call("health", &json!({"board": board})).unwrap()), before, "the refused write committed nothing");
@@ -202,14 +202,14 @@ fn the_bare_mode_claims_opens_reads_and_hands_the_page_nothing() {
     let died = wait_for(&seen, |e| e.name == EventName::SessionDied);
     assert_eq!(died.data["session"], session);
     assert_eq!(died.data["reason"]["arm"], "closed");
-    let gone = shell.call("op", &json!({"session": session, "frame": {"op": "doc_metadata", "doc": draft}})).unwrap_err().to_value();
+    let gone = shell.call("op", &json!({"session": session, "frame": {"op": "doc_metadata", "docs": [draft]}})).unwrap_err().to_value();
     assert_eq!((gone["name"].as_str(), gone["reason"]["arm"].as_str()), (Some("session_died"), Some("closed")), "a later call on the closed reference learns the close: {gone}");
     assert_eq!(shell.call("close", &json!({"session": session})).unwrap_err().name(), "session_ended");
     // The token's text, a seed the walk made, a path under the store: in no
     // answer, no refusal, no event and no log entry — the page holds
     // nothing — and no seed on `Talk`, the shell's own window.
-    let answers = [&boards, &keygen, &rows, &claimed, &bound, &health, &again, &opened, &answer];
-    let refusals: Vec<Value> = refused.iter().chain([&keyless, &guest, &write, &reinstate, &too_long]).map(Refusal::to_value).collect();
+    let answers = [&boards, &keygen, &rows, &claimed, &bound, &health, &again, &opened, &answer, &guest];
+    let refusals: Vec<Value> = refused.iter().chain([&keyless, &write, &reinstate, &too_long]).map(Refusal::to_value).collect();
     let all = format!("{answers:?}{refusals:?}{:?}{:?}{:?}", died.data, seen.lock().unwrap(), shell.log().entries());
     assert!(!all.contains(&token), "the token never crosses");
     let seeds = seeds_of(&store);
@@ -450,7 +450,7 @@ fn every_kind_with_an_entry_frame_is_judged_and_acked_under_the_signed_session()
     assert_eq!(signed.call("op", &json!({"session": signed_session, "frame": by_stretches})).unwrap_err().name(), "publish_is_a_call");
     let acked = shot(by_stretches);
     assert_eq!(acked["resp"], "ack_addr", "a shot naming its stretches: {acked}");
-    let third = write(skep_client::board::frames::doc_metadata(&addr(acked)));
+    let third = sole(&write(skep_client::board::frames::doc_metadata(&[&addr(acked)])));
     assert_eq!(
         (third["shot_base"].as_str(), third["chain_depth"].as_u64(), &third["stretches"]),
         (Some(second.as_str()), Some(1), &json!([{"start": "1", "width": "1", "placed": "1"}, {"start": "4", "width": "2", "placed": "3"}])),
@@ -851,7 +851,7 @@ fn the_codecs_budgets_are_the_shells() {
     let cells = [
         ("an edit's values, every change's together", edit(MAX_EDIT_VALUES), edit(MAX_EDIT_VALUES + 1)),
         ("a list", json!({"op": "retrieve_v", "specs": vec![spec.clone(); MAX_WIRE_LIST]}), json!({"op": "retrieve_v", "specs": vec![spec; MAX_WIRE_LIST + 1]})),
-        ("an address", json!({"op": "doc_metadata", "doc": deep(MAX_TUMBLER_COMPONENTS)}), json!({"op": "doc_metadata", "doc": deep(MAX_TUMBLER_COMPONENTS + 1)})),
+        ("an address", json!({"op": "doc_metadata", "docs": [deep(MAX_TUMBLER_COMPONENTS)]}), json!({"op": "doc_metadata", "docs": [deep(MAX_TUMBLER_COMPONENTS + 1)]})),
         ("an insert's values", insert(MAX_INSERT_VALUES), insert(MAX_INSERT_VALUES + 1)),
     ];
     for (cell, at, past) in cells {
@@ -1113,7 +1113,7 @@ fn a_death_signal_at_a_calls_own_dial_ends_the_session() {
     }
     let head = shell.call("health", &json!({"board": board})).unwrap()["health"]["log_position"].as_u64().unwrap();
     let answers = [
-        shell.call("op", &json!({"session": sessions[0], "frame": {"op": "doc_metadata", "doc": "1.0.1.0.1"}})),
+        shell.call("op", &json!({"session": sessions[0], "frame": {"op": "doc_metadata", "docs": ["1.0.1.0.1"]}})),
         shell.call("op", &json!({"session": sessions[1], "frame": {"at": head, "frame": {"op": "key_set", "account": "1.0.1"}}})),
         shell.fetch(&json!({"session": sessions[2], "i": "1.0.1.0.1.0.1.1"})).map(|_| json!({})),
     ];

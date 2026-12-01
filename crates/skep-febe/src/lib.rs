@@ -211,11 +211,11 @@ pub use codec::{Codec, ParseError};
 // error's `Debug`; and the trait its bound names, whose one table of impls
 // is `lower`'s.
 pub use lower::{lower_txn, Lower};
-pub use operation::{consult_read, OperationSurface, ReadPredicate};
+pub use operation::{consult_entries, consult_read, OperationSurface, ReadPredicate};
 pub use reject::{Disposition, FaultSite, RejectCode, Rejection};
 pub use request::{AskedIspan, AskedIspanFault, Op, OpKind, ReqId, Request, SuccessorSpec, MAX_REQ_ID_BYTES};
 pub use response::{
-    BirthVersion, EditionClaim, IItem, MintTime, Response, TimeSource, UniversalGrant,
+    BirthVersion, DocumentMetadata, EditionClaim, IItem, LinkRead, MintTime, Response, TimeSource, UniversalGrant,
 };
 pub use session::SessionId;
 // EDITLINK's successor build, for the daemon's composer of its entry frame

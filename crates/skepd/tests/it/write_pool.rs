@@ -174,7 +174,7 @@ fn w_held_the_next_write_is_refused_at_once_and_health_answers() {
     assert_eq!(json(&h)["ok"].as_bool(), Some(true), "/health answers ok with every write permit held");
     let fresh = open_session(port, CLAIMANT_PRINCIPAL);
     assert!(!fresh.is_empty(), "POST /session answers a session with every write permit held");
-    let read = format!(r#"{{"op":"doc_metadata","doc":"{CLAIMANT_DOC1}"}}"#);
+    let read = format!(r#"{{"op":"doc_metadata","docs":["{CLAIMANT_DOC1}"]}}"#);
     expect_resp(&op(port, Some(&owner), &read), "doc_metadata");
     expect_resp(&op(port, None, &read), "doc_metadata");
 
@@ -250,7 +250,7 @@ fn parked_writers_hold_their_permits_and_the_one_past_the_pool_is_refused_before
     assert_eq!(st, 200, "{}", String::from_utf8_lossy(&h));
     assert_eq!(json(&h)["ok"].as_bool(), Some(true), "/health answers while W writers park");
     expect_resp(
-        &op(port, None, &format!(r#"{{"op":"doc_metadata","doc":"{CLAIMANT_DOC1}"}}"#)),
+        &op(port, None, &format!(r#"{{"op":"doc_metadata","docs":["{CLAIMANT_DOC1}"]}}"#)),
         "doc_metadata",
     );
     assert_eq!(head_position(port), before, "nothing has committed while the guard is held");

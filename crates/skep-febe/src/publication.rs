@@ -67,8 +67,9 @@ use crate::world::UniversalIndexRow;
 /// Refuses `doc` unless it is a registered document (`DocNotRegistered`).
 ///
 /// It is the registration refusal M10 originates, for the two publication
-/// reads that take a document ([`Op::DocMetadata`], [`Op::EditionClaims`];
-/// the third, [`Op::UniversalGrants`], takes no argument at all) and for the
+/// reads that take a document ([`Op::DocMetadata`], each document of its
+/// list, refused in its place; [`Op::EditionClaims`]; the third,
+/// [`Op::UniversalGrants`], takes no argument at all) and for the
 /// content-frontier read ([`Op::ContentFrontier`]). Every other read's
 /// `*NotRegistered` is its store's, raised where the store meets the address;
 /// these three reach no single store that could raise one, so the check is

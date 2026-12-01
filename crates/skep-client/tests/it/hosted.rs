@@ -18,6 +18,7 @@ use skep_identity::{encode_enroll, Enrollment, Fingerprint};
 use skep_signature::{HybridSigner, TAG_FNDSA512_PREVIEW_ED25519};
 
 use crate::common::{board, keygen, origin_of, recording_board, spawn};
+use crate::common::sole;
 
 /// The customer's door-side material: two anchors in memory (as `keygen
 /// --anchors` makes them) and the store's device key.
@@ -159,7 +160,7 @@ fn first_session_owes_the_setup_act_once_and_nothing_after() {
     let (entries, fp, device) = customer_material(&store);
     let HostedOutcome::Claimed(_) = hosted(&board, encode_enroll(&entries).as_bytes(), 1).unwrap() else { panic!() };
     let signer = device.signer();
-    let withheld = |account: &str| board.guest(&frames::doc_metadata(&mailbox_of(account))).unwrap()["code"] == "withheld";
+    let withheld = |account: &str| sole(&board.guest(&frames::doc_metadata(&[mailbox_of(account)])).unwrap())["code"] == "withheld";
     assert!(withheld("1.0.1"), "the customer's mailbox stands beside the home H3 minted before the claim");
 
     let reads = FirstSessionReads::take(&board, "1.0.1", &fp, Some(&store)).unwrap();

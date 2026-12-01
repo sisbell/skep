@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::Value;
-use skep_client::board::Board;
+use skep_client::board::{sole_entry, Board};
 use skep_client::ceremony::claim::{self, ClaimOutcome, Claimed, NotebookOptions};
 use skep_client::dial::{DialError, Dialer, Headers, PlainHttp, Request, RequestHead, Response, StreamedResponse};
 use skep_client::person::scripted::{Script, Scripted};
@@ -43,6 +43,12 @@ pub fn spawn(dir: &Path, local_trust: bool) -> Skepd {
 /// The daemon's own origin.
 pub fn origin_of(port: u16) -> Origin {
     Origin::parse(&format!("http://127.0.0.1:{port}")).expect("canonical")
+}
+
+/// The one entry of a list answer of one — a `read_link`'s or a
+/// `doc_metadata`'s — as the read of the one address answers it.
+pub fn sole(v: &Value) -> Value {
+    sole_entry(v).cloned().unwrap_or_else(|| panic!("a list answer of one: {v}"))
 }
 
 /// A board over the plain dialer.
@@ -547,7 +553,7 @@ pub fn wire_policy_version(board: &Board, token: &Token, signer: &HybridSigner, 
     let created = frames::create_well_known_document(door, 5, Some(attest(&document, &entry_body_empty(ContentFreeOp::CreateWellKnownDocument))), None);
     acked(sent(&created)?)?;
     let draft = acked(sent(&frames::stage(&document, None))?)?;
-    let staged = sent(&frames::doc_metadata(&draft))?;
+    let staged = sole(&sent(&frames::doc_metadata(&[&draft]))?);
     let base = staged["base"].as_str().filter(|base| *base != document).map(str::to_string);
     let copied: u64 = staged["base_copied"].as_str().and_then(|n| n.parse().ok()).unwrap_or(0);
     let (ordinal, as_of) = next_content_ordinal(board, Some(token), &draft).expect("ordinal");

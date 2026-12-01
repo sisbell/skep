@@ -38,6 +38,7 @@ use skep_registry::{
 use skep_signature::HybridSigner;
 
 use crate::common::{board, claim, entry_of, key_file, keyed_sub_account, keygen, origin_of, spawn, wire_binding, wire_delegate, wire_enroll, wire_home, wire_policy_version, wire_registration, wire_session};
+use crate::common::sole;
 
 const T_REQUEST_FRESH: &str = "1.1.0.1.0.1.0.3.54.1.1";
 const T_REQUEST_BOARD_CARRIES_ON: &str = "1.1.0.1.0.1.0.3.54.1.2";
@@ -394,8 +395,8 @@ fn a_request_whose_link_is_typed_another_row_than_its_shape_names_is_passed_over
     let probe = probed(rig.sd.port());
     let moved = link.clone();
     *probe.rewrite.lock().unwrap() = Some(Box::new(move |frame, answer| {
-        if frame["op"] == "read_link" && frame["a"] == moved.as_str() {
-            answer["link"]["slots"][2][0]["start"] = Value::String(T_REQUEST_BOARD_CARRIES_ON.into());
+        if frame["op"] == "read_link" && frame["links"][0] == moved.as_str() {
+            answer["links"][0]["link"]["slots"][2][0]["start"] = Value::String(T_REQUEST_BOARD_CARRIES_ON.into());
         }
     }));
     let queue = read_queue(&probe.board, None, &rig.door).expect("the queue");
@@ -1168,7 +1169,7 @@ fn set_policy_creates_document_5_once_and_publishes_each_file_as_the_next_versio
     let rig = rig();
     let document = format!("{}.0.5", rig.door.account);
     let session = handshake(&rig.board, Scope::Content, &rig.device, 1, Site::Console).expect("the registrar's session");
-    let absent = |board: &Board| matches!(board.op(None, &frames::doc_metadata(&document)).unwrap(), Answer::Document(v) if v["code"] == "doc_not_registered");
+    let absent = |board: &Board| matches!(board.op(None, &frames::doc_metadata(&[&document])).unwrap(), Answer::Document(v) if sole(&v)["code"] == "doc_not_registered");
 
     // Refused before any write.
     let before = rig.head();

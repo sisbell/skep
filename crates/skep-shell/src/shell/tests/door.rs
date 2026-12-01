@@ -295,7 +295,7 @@ fn a_present_argument_of_another_form_is_refused_never_read_as_absent() {
     let _answerer = answer_moments(shell.subscribe(), Arc::clone(&shell.pending), Arc::new(Mutex::new(Vec::new())));
     let board = shell.board_references().remove(0);
     let (listener, dials) = counting_listener();
-    let read = json!({"op": "doc_metadata", "doc": "1.0.1.0.1"});
+    let read = json!({"op": "doc_metadata", "docs": ["1.0.1.0.1"]});
     // A follower's mark, its `to` the I-span form holding `piece`.
     let mark = |piece: Value| json!({"op": "make_link", "home": "1.0.1.0.1", "from": {"spans": []}, "to": {"spans": [piece]}, "ty": {"addrs": ["1.1.0.1.0.1.0.3.13"]}});
     let piece = json!({"burst": "b-1", "offset": 0, "width": 1});
@@ -482,7 +482,7 @@ fn a_closes_list_of_another_form_is_refused_before_anything_is_sent() {
         (json!({"session": "s-x", "after": ["b".repeat(crate::held::MAX_BURST_ID_BYTES + 1)]}), "after"),
         (json!({"session": "s-x", "frames": [7]}), "frames"),
         (json!({"session": "s-x", "frames": [{"anchors": null}]}), "frames"),
-        (json!({"session": "s-x", "frames": [{"frame": {"at": 3, "frame": {"op": "doc_metadata", "doc": "1.0.1.0.1"}}}]}), "frames"),
+        (json!({"session": "s-x", "frames": [{"frame": {"at": 3, "frame": {"op": "doc_metadata", "docs": ["1.0.1.0.1"]}}}]}), "frames"),
         (json!({"session": "s-x", "frames": [{"frame": undo, "anchors": undone, "after": "b-1"}, {"frame": insert("b-1")}]}), "frames"),
     ];
     for (args, member) in cases {
@@ -879,7 +879,7 @@ fn a_bare_sessions_write_is_refused_before_any_dial() {
     let refused = shell.call("resolve", &json!({"session": bare, "held": 1, "act": "send"})).unwrap_err().to_value();
     assert_eq!((refused["name"].as_str(), refused["act"].as_str()), (Some("write_in_bare_session"), Some("send")), "{refused}");
     assert_eq!(shell.call("resolve", &json!({"session": bare, "held": 1, "act": "drop"})).unwrap_err().name(), "no_such_held", "a drop commits nothing to the board, and stands");
-    let read = json!({"op": "doc_metadata", "doc": "1.0.1.0.1"});
+    let read = json!({"op": "doc_metadata", "docs": ["1.0.1.0.1"]});
     assert_eq!(shell.call("op", &json!({"session": bare, "frame": read})).unwrap_err().name(), "unreachable", "a read is dialed");
     let set = json!({"op": "set_arrangement", "doc": "1.0.2.0.1", "changes": [], "as_of": 0});
     let unanswered = shell.call("op", &json!({"session": signed, "frame": set})).unwrap_err();
@@ -1113,7 +1113,7 @@ fn the_guest_form_refuses_every_write_kind_of_the_wire_without_a_dial() {
     let unknown = shell.call("op", &json!({"guest": true, "board": "b-nowhere", "frame": {"op": "insert"}})).unwrap_err();
     assert_eq!(unknown.name(), "unknown_board", "the target is read before the frame: {unknown}");
     assert_eq!(dials.load(Ordering::SeqCst), 0, "no write in the guest form is dialed");
-    let read = shell.call("op", &json!({"guest": true, "origin": origin, "frame": {"op": "doc_metadata", "doc": "1.0.1.0.1"}}));
+    let read = shell.call("op", &json!({"guest": true, "origin": origin, "frame": {"op": "doc_metadata", "docs": ["1.0.1.0.1"]}}));
     assert_eq!(read.unwrap_err().name(), "unreachable", "the listener answers nothing");
     let deadline = Instant::now() + Duration::from_secs(5);
     while dials.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {

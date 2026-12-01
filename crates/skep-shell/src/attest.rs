@@ -68,7 +68,7 @@ use std::ops::Range;
 use serde_json::{json, Value};
 use skep_address::{Address, Nat, Span, Tumbler};
 use skep_client::address::{document_of, well_known_of, WELL_KNOWN_SLOTS};
-use skep_client::board::{frames, publish_cost, whole_image_read, Answer, Board, PublishCost, Rejection, Token, T_SUPERSEDES};
+use skep_client::board::{frames, publish_cost, sole_entry, whole_image_read, Answer, Board, PublishCost, Rejection, Token, T_SUPERSEDES};
 use skep_client::dial::MAX_ANSWER_BYTES;
 use skep_client::halt::Halt;
 use skep_client::sign::{sig_hex, Signer};
@@ -752,13 +752,14 @@ impl Composer<'_> {
     ///
     /// # Errors
     ///
-    /// Returns a rejection as the board's refusal, verbatim, and the death
-    /// signal as [`Unattested::Died`].
+    /// Returns a rejection as the board's refusal, verbatim — a list read of
+    /// one document's refusal in its place among them ([`Rejection::of_one`])
+    /// — and the death signal as [`Unattested::Died`].
     fn document(answer: Answer) -> Result<Value, Unattested> {
         match answer {
             Answer::Closed => Err(Unattested::Died),
-            Answer::Document(v) => match Rejection::of(&v) {
-                Some(r) => Err(r.refused(&v).into()),
+            Answer::Document(v) => match Rejection::of_one(&v) {
+                Some(r) => Err(r.refused_one(&v).into()),
                 None => Ok(v),
             },
         }
@@ -1124,7 +1125,8 @@ impl Composer<'_> {
         let hits: Vec<String> = v["addrs"].as_array().map(|hits| hits.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
         for hit in hits {
             let Some(home) = home_of_link(&hit) else { continue };
-            let link = self.read(&frames::read_link(&hit))?;
+            let answer = self.read(&frames::read_link(&[&hit]))?;
+            let link = sole_entry(&answer).cloned().unwrap_or(Value::Null);
             let exact = |slot: usize, start: &str| {
                 let spans = link["link"]["slots"][slot].as_array();
                 spans.is_some_and(|s| s.len() == 1) && link["link"]["slots"][slot][0]["start"].as_str() == Some(start)
@@ -1136,7 +1138,8 @@ impl Composer<'_> {
             if owner["prefix"].as_str() != Some(self.account) {
                 continue;
             }
-            let meta = self.read(&frames::doc_metadata(home))?;
+            let answer = self.read(&frames::doc_metadata(&[home]))?;
+            let meta = sole_entry(&answer).cloned().unwrap_or(Value::Null);
             if meta["published"].as_bool() == Some(true) {
                 return Ok(true);
             }

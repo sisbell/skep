@@ -348,7 +348,7 @@ fn the_claim_is_read_and_the_record_is_written_after_the_shot_each_read_first() 
         ]
     );
     assert_eq!(ops[0], "doc_metadata", "the shot reads the trunk's next member first: {ops:?}");
-    assert_eq!(dialer.frames("doc_metadata")[0]["doc"], format!("{D}.3"));
+    assert_eq!(dialer.frames("doc_metadata")[0]["docs"][0], format!("{D}.3"));
     assert_eq!(
         dialer.frames("in_claims")[0],
         json!({"op": "in_claims", "view": "active", "y": format!("{D}.1.1")})
@@ -1742,7 +1742,7 @@ fn a_withheld_draft_side_withholds_the_verdict() {
     let read: Vec<String> = dialer
         .frames("doc_metadata")
         .iter()
-        .map(|f| f["doc"].as_str().unwrap().to_string())
+        .map(|f| f["docs"][0].as_str().unwrap().to_string())
         .collect();
     assert_eq!(read, [D, S]);
     assert_eq!(dialer.positions("doc_metadata"), [read_at, read_at]);
@@ -2289,7 +2289,7 @@ fn a_fork_edited_between_the_state_check_and_the_recomputation_answers_side_move
             now: Some(edited)
         })
     );
-    assert_eq!(dialer.frames("doc_metadata")[0]["doc"], F, "the state checked first");
+    assert_eq!(dialer.frames("doc_metadata")[0]["docs"][0], F, "the state checked first");
 }
 
 /// A fork beside a draft side is read at the draft side's position.
@@ -2323,7 +2323,7 @@ fn a_forks_state_beside_a_draft_side_is_read_at_the_draft_sides_position() {
     let read = dialer
         .frames("doc_metadata")
         .into_iter()
-        .position(|f| f["doc"] == F)
+        .position(|f| f["docs"][0] == F)
         .expect("the fork's state read");
     assert_eq!(
         dialer.positions("doc_metadata")[read],
@@ -2601,7 +2601,7 @@ fn a_fresh_draft_is_staged_from_the_head_then_landed_in_and_a_re_run_stages_noth
     assert_eq!(frame["base"], json!({"at": format!("{D}.2"), "extent": "15"}), "the stage recorded a base, so it is re-recorded");
     assert_eq!(frame["merge"], json!({"sides": [S]}));
     assert!(
-        dialer.frames("doc_metadata").iter().any(|f| f["doc"] == fresh.to_string()) && ops.iter().all(|o| !o.starts_with("at:")),
+        dialer.frames("doc_metadata").iter().any(|f| f["docs"][0] == fresh.to_string()) && ops.iter().all(|o| !o.starts_with("at:")),
         "the fresh draft's base read as it stands, nothing at a position: {ops:?}"
     );
     let w = dialer.world();

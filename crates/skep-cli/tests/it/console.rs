@@ -570,7 +570,7 @@ fn set_policy_publishes_each_file_as_the_next_version_and_a_door_with_none_is_sh
     assert!(run.code == 3 && run.err.contains("could not be read"), "{run:?}");
     let run = rig.piped(&["set-policy"]);
     assert!(run.code == 2 && run.err.contains("a file is required: `skep set-policy <file>`"), "{run:?}");
-    let absent = matches!(rig.board.op(None, &frames::doc_metadata(&document)).unwrap(), Answer::Document(v) if v["code"] == "doc_not_registered");
+    let absent = matches!(rig.board.op(None, &frames::doc_metadata(&[&document])).unwrap(), Answer::Document(v) if skep_client::board::sole_entry(&v).is_some_and(|entry| entry["code"] == "doc_not_registered"));
     assert!(absent && rig.head() == before, "document 5 is not created by a refused file");
 
     // A declined confirmation publishes nothing.

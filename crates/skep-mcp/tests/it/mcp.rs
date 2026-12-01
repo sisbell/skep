@@ -86,7 +86,7 @@ fn help_answers_from_the_catalog_with_no_board() {
     let mut mcp = Launch::over(&fixture, 1).spawn();
     mcp.initialize();
     fixture.stop();
-    let read = mcp.call_error("doc_metadata", json!({"doc": CLAIMANT_DOC1}));
+    let read = mcp.call_error("doc_metadata", json!({"docs": [CLAIMANT_DOC1]}));
     assert_eq!(read["kind"], "unreachable", "premise: no board answers: {read}");
     let file = embedded_catalog();
     let store = file["help"].as_array().expect("the help store");
@@ -374,9 +374,9 @@ fn make_link_addrs_form_records_names_verbatim() {
     assert_eq!(v["resp"], "ack_addr", "two-form make_link: {v}");
     let link = v["addr"].as_str().expect("link addr").to_string();
 
-    let v = mcp.call_json("read_link", json!({"a": link}));
+    let v = mcp.call_json("read_link", json!({"links": [link]}));
     assert_eq!(
-        v["link"]["slots"],
+        v["links"][0]["link"]["slots"],
         json!([[{"start": i_start, "width": width_of(&i_start, 5)}], [{"start": doc2, "width": width_of(&doc2, 1)}], [{"start": ghost, "width": width_of(&ghost, 1)}]]),
         "recorded endsets — resolved I-span, then names verbatim: {v}"
     );
@@ -409,7 +409,7 @@ fn make_link_ispan_form_takes_an_integer_width() {
         let v = mcp.call_json("make_link", json!({"home": doc, "from_": {"spans": [{"start": i_start, "width": width}]}, "to": {"addrs": [doc2]}, "ty": {"addrs": [ghost]}}));
         assert_eq!(v["resp"], "ack_addr", "make_link, its FROM {width} wide: {v}");
         let link = v["addr"].as_str().expect("link addr").to_string();
-        stored.push(mcp.call_json("read_link", json!({"a": link}))["link"]["slots"][0].clone());
+        stored.push(mcp.call_json("read_link", json!({"links": [link]}))["links"][0]["link"]["slots"][0].clone());
     }
     assert_eq!(stored[0], json!([{"start": i_start, "width": width_of(&i_start, 5)}]), "the integer width's FROM, as stored: {stored:?}");
     assert_eq!(stored[0], stored[1], "the FROM the decimal width stores");
@@ -500,21 +500,22 @@ fn doc_metadata_is_dispatched_with_the_source_a_fork_was_born_sharing() {
     assert_eq!(forked["resp"], "ack_addr", "the fork minted: {forked}");
     let fork = forked["addr"].as_str().expect("the fork's address").to_string();
     assert!(fork.starts_with(&format!("{AGENT_SPACE}.0.")), "a document of the agent space's own: {fork}");
-    let meta = mcp.call_json("doc_metadata", json!({"doc": fork}));
-    assert_eq!(meta["resp"], "doc_metadata", "{meta}");
+    let answer = mcp.call_json("doc_metadata", json!({"docs": [fork]}));
+    assert_eq!(answer["resp"], "doc_metadata", "{answer}");
+    let meta = &answer["docs"][0];
     assert_eq!(meta["doc"], json!(fork), "the fork is its own trunk: {meta}");
     assert_eq!(meta["owner"], json!(AGENT_SPACE), "{meta}");
     assert_eq!(meta["published"], json!(false), "{meta}");
     assert_eq!(meta["source"], json!(CLAIMANT_DOC1), "born sharing the document forked: {meta}");
     assert!(meta["birth"].is_null() && meta["placed"].is_null(), "no member, no shot: {meta}");
-    let meta = mcp.call_json("doc_metadata", json!({"doc": CLAIMANT_DOC1}));
-    assert_eq!(meta["resp"], "doc_metadata", "{meta}");
+    let answer = mcp.call_json("doc_metadata", json!({"docs": [CLAIMANT_DOC1]}));
+    assert_eq!(answer["resp"], "doc_metadata", "{answer}");
+    let meta = &answer["docs"][0];
     assert!(meta["source"].is_null(), "the document forked was minted by no `version`: {meta}");
     assert_eq!(meta["published"], json!(true), "{meta}");
-    let v = mcp.call_json("doc_metadata", json!({"doc": "1.0.1.0.71.0.1.7"}));
-    assert_eq!(v["kind"], "refused", "{v}");
-    assert_eq!(v["body"]["code"], "doc_not_registered", "the daemon's own rejection, verbatim: {v}");
-    assert_eq!(v["body"]["op"], "doc_metadata", "{v}");
+    let v = mcp.call_json("doc_metadata", json!({"docs": ["1.0.1.0.71.0.1.7"]}));
+    assert_eq!(v["resp"], "doc_metadata", "the list answered: {v}");
+    assert_eq!(v["docs"][0]["code"], "doc_not_registered", "the daemon's own refusal, verbatim, in the entry's place: {v}");
     assert!(mcp.finish().success());
 }
 
@@ -570,8 +571,9 @@ fn stage_is_dispatched_and_doc_metadata_serves_the_base_it_recorded() {
     assert_eq!(staged["resp"], "ack_addr", "the draft minted: {staged}");
     let draft = staged["addr"].as_str().expect("the draft's address").to_string();
     assert!(draft.starts_with(&format!("{AGENT_SPACE}.0.")), "a document of the agent space's own: {draft}");
-    let meta = mcp.call_json("doc_metadata", json!({"doc": draft}));
-    assert_eq!(meta["resp"], "doc_metadata", "{meta}");
+    let answer = mcp.call_json("doc_metadata", json!({"docs": [draft]}));
+    assert_eq!(answer["resp"], "doc_metadata", "{answer}");
+    let meta = &answer["docs"][0];
     assert_eq!(meta["published"], json!(false), "born private: {meta}");
     assert_eq!(meta["owner"], json!(AGENT_SPACE), "{meta}");
     assert_eq!(meta["source"], json!(CLAIMANT_DOC1), "copied from the document: {meta}");
@@ -698,7 +700,7 @@ fn a_call_the_adapter_will_not_run_is_invalid_params_and_one_of_the_wrong_form_t
         let message = v["error"]["message"].as_str().unwrap_or_default();
         assert!(message.contains(names), "the refusal names {names}: {v}");
     }
-    let v = mcp.call_json("doc_metadata", json!({"doc": CLAIMANT_DOC1, "stranger": 1}));
+    let v = mcp.call_json("doc_metadata", json!({"docs": [CLAIMANT_DOC1], "stranger": 1}));
     assert_eq!((v["kind"].as_str(), v["body"]["op"].as_str()), (Some("refused"), Some("unparseable")), "a wire op's stranger member is the board's to refuse: {v}");
     for (tool, args, what) in [
         ("fetch", json!({}), "i"),

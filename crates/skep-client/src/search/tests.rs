@@ -324,12 +324,17 @@ impl World {
                 Ok(reply(200, json!({"resp": "span_set", "as_of": self.position, "set": set})))
             }
             "doc_metadata" => {
-                let doc = frame["doc"].as_str().unwrap();
-                if self.registered.contains(doc) {
-                    Ok(reply(200, json!({"resp": "doc_metadata", "as_of": self.position, "doc": doc, "published": true, "owner": ACCOUNT})))
-                } else {
-                    Ok(rejected("doc_not_registered"))
-                }
+                // One entry a document of the list, an unregistered one its
+                // refusal in its place.
+                let entry = |doc: &str| {
+                    if self.registered.contains(doc) {
+                        json!({"doc": doc, "published": true, "owner": ACCOUNT})
+                    } else {
+                        json!({"code": "doc_not_registered", "disposition": "permanent"})
+                    }
+                };
+                let docs: Vec<Value> = frame["docs"].as_array().into_iter().flatten().filter_map(Value::as_str).map(entry).collect();
+                Ok(reply(200, json!({"resp": "doc_metadata", "as_of": self.position, "docs": docs})))
             }
             "find_links_ftt" => {
                 let to = frame["q"]["to"][0]["start"].as_str().unwrap_or("");
@@ -337,12 +342,17 @@ impl World {
                 Ok(reply(200, json!({"resp": "addrs", "as_of": self.position, "addrs": addrs})))
             }
             "read_link" => {
-                let a = frame["a"].as_str().unwrap();
-                let Some(g) = self.grants.iter().find(|g| g.link == a) else {
-                    return Ok(reply(200, json!({"resp": "link_value", "as_of": self.position, "link": null})));
+                // One entry an address of the list, `link` null in its place
+                // where no grant stands.
+                let entry = |a: &str| {
+                    let Some(g) = self.grants.iter().find(|g| g.link == a) else {
+                        return json!({"at": null, "link": null, "time": null, "time_from": null});
+                    };
+                    let slot = |addr: &str| json!([{"start": addr, "width": "0.1"}]);
+                    json!({"at": null, "link": {"slots": [slot(&g.from), slot(&g.to), slot(super::consumer::T_GRANT)]}, "time": null, "time_from": null})
                 };
-                let slot = |addr: &str| json!([{"start": addr, "width": "0.1"}]);
-                Ok(reply(200, json!({"resp": "link_value", "as_of": self.position, "link": {"slots": [slot(&g.from), slot(&g.to), slot(super::consumer::T_GRANT)]}})))
+                let links: Vec<Value> = frame["links"].as_array().into_iter().flatten().filter_map(Value::as_str).map(entry).collect();
+                Ok(reply(200, json!({"resp": "link_value", "as_of": self.position, "links": links})))
             }
             "universal_grants" => {
                 let rows: Vec<Value> = self.universal.iter().map(|(p, i)| json!({"prefix": p, "issuers": i})).collect();
@@ -560,7 +570,7 @@ fn a_minting_row_moves_the_head_a_daughter_moves_none_and_an_unnamed_trunk_is_pr
     assert!(hits(&consumer, Who::Guest, "floats").is_empty(), "read at the pinned member D.3, never at the bare address");
     let answer = consumer.search(Who::Guest, "probed", &SearchOpts::default()).unwrap();
     assert_eq!(answer.hits[0].member.as_ref().map(ToString::to_string).as_deref(), Some("1.0.1.0.66.3"));
-    let probes: Vec<String> = dialer.served.lock().unwrap().iter().filter(|s| s.line == "POST /op doc_metadata").map(|s| serde_json::from_slice::<Value>(&s.body).unwrap()["doc"].as_str().unwrap().to_string()).collect();
+    let probes: Vec<String> = dialer.served.lock().unwrap().iter().filter(|s| s.line == "POST /op doc_metadata").map(|s| serde_json::from_slice::<Value>(&s.body).unwrap()["docs"][0].as_str().unwrap().to_string()).collect();
     assert_eq!(probes, ["1.0.1.0.1.1", "1.0.1.0.66.1", "1.0.1.0.66.2", "1.0.1.0.66.4", "1.0.1.0.66.3"], "the trunk probed once per such document, doubling to `doc_not_registered` then bisecting: {probes:?}");
     let reads: Vec<String> = dialer.served.lock().unwrap().iter().filter(|s| s.line == "POST /op retrieve_v").map(|s| serde_json::from_slice::<Value>(&s.body).unwrap()["specs"][0]["doc"].as_str().unwrap().to_string()).collect();
     assert!(reads.contains(&"1.0.1.0.64.2".to_string()) && !reads.contains(&"1.0.1.0.64".to_string()), "{reads:?}");
@@ -1955,7 +1965,7 @@ fn a_dense_trunk_is_probed_by_doubling_then_bisecting() {
     consumer.poll().unwrap();
     let answer = consumer.search(Who::Guest, "thousandth", &SearchOpts::default()).unwrap();
     assert_eq!(answer.hits[0].member.as_ref().map(ToString::to_string).as_deref(), Some("1.0.1.0.66.1000"));
-    let probes = dialer.served.lock().unwrap().iter().filter(|s| s.line == "POST /op doc_metadata" && serde_json::from_slice::<Value>(&s.body).unwrap()["doc"].as_str().unwrap().starts_with("1.0.1.0.66.")).count();
+    let probes = dialer.served.lock().unwrap().iter().filter(|s| s.line == "POST /op doc_metadata" && serde_json::from_slice::<Value>(&s.body).unwrap()["docs"][0].as_str().unwrap().starts_with("1.0.1.0.66.")).count();
     assert!(probes <= 21, "{probes} probes");
 }
 

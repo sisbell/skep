@@ -418,7 +418,7 @@ pub(super) const MINTED: &str = "1.0.1.0.64.0.1.80";
 /// board landed between the two reads.
 pub(super) fn reads_of(text: &str) -> Vec<Result<Value, Refusal>> {
     vec![
-        Ok(json!({"resp": "doc_metadata", "doc": DOC, "published": false, "as_of": READ_AT - 1})),
+        Ok(json!({"resp": "doc_metadata", "as_of": READ_AT - 1, "docs": [{"doc": DOC, "published": false}]})),
         Ok(json!({"resp": "span_set", "as_of": READ_AT, "set": [{"start": "1.1", "width": format!("0.{}", text.len())}]})),
         Ok(json!({"resp": "delivery", "as_of": READ_AT + 2, "items": [{"content": text}]})),
     ]
@@ -426,7 +426,7 @@ pub(super) fn reads_of(text: &str) -> Vec<Result<Value, Refusal>> {
 
 /// The frames of [`reads_of`]'s three reads.
 pub(super) fn read_frames(text: &str) -> Vec<Value> {
-    vec![frames::doc_metadata(DOC), frames::span_set(DOC), frames::retrieve_v(DOC, 1, text.len() as u64)]
+    vec![frames::doc_metadata(&[DOC]), frames::span_set(DOC), frames::retrieve_v(DOC, 1, text.len() as u64)]
 }
 
 /// Returns the edit `text.replace` makes of `args` through `calls`: its
@@ -528,7 +528,7 @@ fn a_refusal_a_read_decides_is_answered_before_any_write() {
     refused("total", "sum", json!({"cause": "not_unique", "count": 2, "as_of": READ_AT}));
     refused("fn", &format!("fn{}", "x".repeat(MAX_NEW_BYTES + 1)), json!({"cause": "too_large", "what": "new", "bytes": (MAX_NEW_BYTES + 1).to_string(), "cap": MAX_NEW_BYTES.to_string()}));
     let with_an_atom = vec![
-        Ok(json!({"resp": "doc_metadata", "doc": DOC, "published": false})),
+        Ok(json!({"resp": "doc_metadata", "docs": [{"doc": DOC, "published": false}]})),
         Ok(json!({"resp": "span_set", "as_of": READ_AT, "set": [{"start": "1.1", "width": "0.5"}]})),
         Ok(json!({"resp": "delivery", "as_of": READ_AT, "items": [{"content": "ab"}, {"atom": "v"}, {"content": "cd"}]})),
     ];
@@ -545,10 +545,10 @@ fn a_refusal_a_read_decides_is_answered_before_any_write() {
 /// on and writes).
 #[test]
 fn a_published_document_is_refused_at_the_first_read() {
-    let script = Script::of(vec![Ok(json!({"resp": "doc_metadata", "doc": "1.0.1.0.7", "published": true}))]);
+    let script = Script::of(vec![Ok(json!({"resp": "doc_metadata", "docs": [{"doc": "1.0.1.0.7", "published": true}]}))]);
     let answer = replace_text(&script, &json!({"doc": "1.0.1.0.7.2", "old": "a", "new": "b"})).expect("an answer");
     assert_eq!(answer, Answer { value: json!({"outcome": "refused", "cause": "published", "doc": "1.0.1.0.7.2", "published": "1.0.1.0.7"}), is_error: false });
-    assert_eq!(script.sent_past(0), [frames::doc_metadata("1.0.1.0.7.2")]);
+    assert_eq!(script.sent_past(0), [frames::doc_metadata(&["1.0.1.0.7.2"])]);
 }
 
 /// A member of the wrong form is refused before any call.
@@ -726,9 +726,9 @@ fn an_answer_the_adapter_does_not_read_is_never_taken_for_a_drafts() {
         answer
     };
     let unread = |op: &str| Answer { value: json!({"outcome": "refused", "cause": "unread", "doc": DOC, "op": op}), is_error: true };
-    assert_eq!(run(vec![Ok(json!({"resp": "doc_metadata", "doc": DOC}))]), unread("doc_metadata"));
-    assert_eq!(run(vec![Ok(json!({"resp": "doc_metadata", "published": "no"}))]), unread("doc_metadata"));
-    let draft = || Ok(json!({"resp": "doc_metadata", "doc": DOC, "published": false}));
+    assert_eq!(run(vec![Ok(json!({"resp": "doc_metadata", "docs": [{"doc": DOC}]}))]), unread("doc_metadata"));
+    assert_eq!(run(vec![Ok(json!({"resp": "doc_metadata", "docs": [{"published": "no"}]}))]), unread("doc_metadata"));
+    let draft = || Ok(json!({"resp": "doc_metadata", "docs": [{"doc": DOC, "published": false}]}));
     assert_eq!(run(vec![draft(), Ok(json!({"resp": "span_set", "set": []}))]), unread("retrieve_doc_v_span_set"));
     assert_eq!(run(vec![draft(), Ok(json!({"resp": "span_set", "as_of": 4}))]), unread("retrieve_doc_v_span_set"));
     let extent = |n: u64| Ok(json!({"resp": "span_set", "as_of": READ_AT, "set": [{"start": "1.1", "width": format!("0.{n}")}]}));
@@ -753,7 +753,7 @@ fn a_draft_past_one_delivery_is_read_in_parts_typed_against_the_first_read() {
     let text = format!("{}é\nlet word = 1;\n", "a".repeat(budget - 1));
     let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
     let extent = |n: u64| Ok(json!({"resp": "span_set", "as_of": READ_AT, "set": [{"start": "1.1", "width": format!("0.{n}")}]}));
-    let draft = || Ok(json!({"resp": "doc_metadata", "doc": DOC, "published": false}));
+    let draft = || Ok(json!({"resp": "doc_metadata", "docs": [{"doc": DOC, "published": false}]}));
     let parts = || {
         vec![
             Ok(json!({"resp": "delivery", "as_of": READ_AT + 1, "items": [{"hex": hex(&text.as_bytes()[..budget])}]})),

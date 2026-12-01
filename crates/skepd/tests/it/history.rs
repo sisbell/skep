@@ -18,7 +18,7 @@ use crate::common;
 use std::collections::BTreeSet;
 
 use common::*;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 /// One scenario with its positions: doc1 gets "alpha" then loses "lp"
 /// (leaving "aha"), doc2 gets "beta", and one link doc1→doc2 is made and
@@ -176,7 +176,7 @@ fn spanset(doc: &str) -> String {
 }
 
 fn read_link(a: &str) -> String {
-    format!(r#"{{"op":"read_link","a":"{a}"}}"#)
+    format!(r#"{{"op":"read_link","links":["{a}"]}}"#)
 }
 
 fn find_links(doc: &str) -> String {
@@ -323,13 +323,13 @@ fn historical_reads_answer_every_earlier_state() {
     // ── link history: absent → discoverable → nullified-but-readable ──
     let v = op_at_ok(port, owner, scenario.at_i2, &read_link(&scenario.link));
     assert_eq!(expect_resp(&v, "link_value")["as_of"].as_u64(), Some(scenario.at_i2));
-    assert!(v["link"].is_null(), "the link does not exist yet at {}", scenario.at_i2);
+    assert!(sole(&v)["link"].is_null(), "the link does not exist yet at {}", scenario.at_i2);
     let v = op_at_ok(port, owner, scenario.at_i2, &find_links(&scenario.doc1));
     assert_eq!(expect_resp(&v, "addrs")["addrs"], Value::Array(vec![]));
 
     let v = op_at_ok(port, owner, scenario.at_link, &read_link(&scenario.link));
     assert_eq!(
-        v["link"]["slots"].as_array().map(Vec::len),
+        sole(&v)["link"]["slots"].as_array().map(Vec::len),
         Some(3),
         "the link exists as of its creation: {v}"
     );
@@ -339,7 +339,7 @@ fn historical_reads_answer_every_earlier_state() {
 
     let v = op_at_ok(port, owner, scenario.at_nullify, &read_link(&scenario.link));
     assert!(
-        v["link"]["slots"].is_array(),
+        sole(&v)["link"]["slots"].is_array(),
         "a nullified link still reads back (audit permanence): {v}"
     );
     // The nullified link leaves active discovery; the retraction takes its
@@ -468,7 +468,7 @@ fn every_read_shape_stamps_the_position_it_is_of() {
         ),
         ("claims", format!(r#"{{"op":"in_claims","y":"{link}","view":"default"}}"#)),
         ("claims", format!(r#"{{"op":"out_claims","x":"{link}","view":"default"}}"#)),
-        ("doc_metadata", format!(r#"{{"op":"doc_metadata","doc":"{d1}"}}"#)),
+        ("doc_metadata", format!(r#"{{"op":"doc_metadata","docs":["{d1}"]}}"#)),
         // The one row whose argument is a DOCUMENT rather than the link:
         // M10 refuses an unregistered target `doc_not_registered`.
         ("edition_claims", format!(r#"{{"op":"edition_claims","target":"{d2}"}}"#)),
@@ -1267,5 +1267,133 @@ fn a_history_reads_io_failure_carries_no_path_to_its_client_and_its_account_to_t
     );
     assert!(v["at"].is_u64(), "a write serves: {v}");
     drop(unreadable);
+    sd.shutdown();
+}
+
+/// A `doc_metadata` list of the given documents.
+fn doc_list(docs: &[&str]) -> String {
+    let docs: Vec<String> = docs.iter().map(|doc| format!(r#""{doc}""#)).collect();
+    format!(r#"{{"op":"doc_metadata","docs":[{}]}}"#, docs.join(","))
+}
+
+/// A DOC_METADATA LIST AT A PAST POSITION, the head's check first: over a
+/// claimed board, the claimant's published home beside a draft of its own
+/// the guest may not read. Read as the guest at a position after both, the
+/// list answers, entry for entry and in order, what a list of each one
+/// alone answers there — the draft `withheld` in its place, the home its
+/// metadata at that position — one base loaded for the whole list. A list
+/// of the draft alone, and an empty list, answer at once, the draft
+/// `withheld` in its place: no base loaded, so no reconstruction runs for a
+/// list the head's check answers whole. With every reconstruction permit
+/// held, the list is answered all the same — `200`, the draft `withheld`
+/// in its place and the home `history_busy` in its own, under `code` with
+/// the refusal's one `detail`, neither entry an `error` body or carrying a
+/// `disposition` — and a list the head's check answers whole is answered
+/// still. A position past the head is the position's own verdict, the
+/// request refused whole.
+#[test]
+fn a_metadata_list_at_a_past_position_judges_the_head_first_and_answers_a_busy_pool_in_place() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let sd = spawn(dir.path());
+    sd.daemon().park_the_cadence();
+    let port = sd.port();
+    let owner = open_session(port, CLAIMANT_PRINCIPAL);
+    let draft = acked_addr(&op(port, Some(&owner), &format!(r#"{{"op":"create_new_document","account":"{CLAIMANT_ACCOUNT}"}}"#)));
+    let at = head_of(port);
+    let both = doc_list(&[&draft, CLAIMANT_DOC1]);
+    let cost = |answer: &dyn Fn()| {
+        let before = sd.daemon().bases_loaded();
+        answer();
+        sd.daemon().bases_loaded() - before
+    };
+    // The oracle: each document read alone at the position.
+    let alone = |doc: &str| {
+        let v = op_at_ok(port, None, at, &doc_list(&[doc]));
+        expect_resp(&v, "doc_metadata")["docs"][0].clone()
+    };
+    let listed = || {
+        let v = op_at_ok(port, None, at, &both);
+        assert_eq!(expect_resp(&v, "doc_metadata")["as_of"].as_u64(), Some(at), "{v}");
+        v["docs"].clone()
+    };
+    assert_eq!(cost(&|| assert_eq!(listed(), json!([alone(&draft), alone(CLAIMANT_DOC1)]))), 2, "the list one reconstruction, the home alone another, the draft alone none");
+    let docs = listed();
+    assert_withheld_entry(&docs[0], &draft);
+    assert_eq!(docs[1]["doc"].as_str(), Some(CLAIMANT_DOC1), "the home read at the position: {docs}");
+    // The head's check answers the list whole: nothing rebuilt.
+    let withheld_only = || {
+        let v = op_at_ok(port, None, at, &doc_list(&[&draft, &draft]));
+        assert_eq!(expect_resp(&v, "doc_metadata")["as_of"].as_u64(), Some(at), "{v}");
+        let docs = v["docs"].as_array().expect("docs").clone();
+        assert_eq!(docs.len(), 2, "a document named twice, answered twice: {v}");
+        for entry in &docs {
+            assert_withheld_entry(entry, &draft);
+        }
+    };
+    assert_eq!(cost(&withheld_only), 0, "a list the head's check answers whole loads no base");
+    let empty = || assert_eq!(op_at_ok(port, None, at, &doc_list(&[]))["docs"], json!([]));
+    assert_eq!(cost(&empty), 0, "an empty list names no document the past is needed for");
+    // Every permit held: the load's refusal in each entry that needed it.
+    let held: Vec<_> = std::iter::from_fn(|| sd.daemon().try_hold_reconstruction_permit()).collect();
+    assert!(!held.is_empty(), "the daemon has permits to hold");
+    let busy = || {
+        let (st, v) = op_at(port, None, at, &both);
+        assert_eq!(st, 200, "the list answered, never refused busy: {v}");
+        assert!(v.get("error").is_none(), "no transport error body: {v}");
+        assert_eq!((expect_resp(&v, "doc_metadata")["as_of"].as_u64(), v["docs"].as_array().map(Vec::len)), (Some(at), Some(2)), "{v}");
+        assert_withheld_entry(&v["docs"][0], &draft);
+        assert_eq!(v["docs"][1], json!({"code": "history_busy", "detail": "all reconstruction permits are in use; retry shortly"}), "{v}");
+    };
+    assert_eq!(cost(&busy), 0, "a busy pool loads nothing");
+    assert_eq!(cost(&withheld_only), 0, "the head's check answers under a busy pool too");
+    drop(held);
+    // Every other refusal of the position refuses the request whole.
+    let (st, v) = op_at(port, None, head_of(port) + 1_000, &both);
+    assert_eq!((st, v["error"].as_str()), (400, Some("beyond_head")), "{v}");
+    sd.shutdown();
+}
+
+/// The same list below the reclaim floor, reached honestly — bulk inserts
+/// rotating the journal and the daemon's own checkpoints reclaiming below
+/// their floor: `200`, the draft the guest may not read `withheld` in its
+/// place and the published home `history_reclaimed` in its own, its `floor`
+/// beside it where the refusal names one, neither entry carrying `error`
+/// or `disposition` — where a read of the home alone there is still refused
+/// whole by no transport error but answered in its entry's place too.
+#[test]
+fn a_metadata_list_below_the_reclaim_floor_answers_each_document_in_its_place() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let sd = spawn(dir.path());
+    let port = sd.port();
+    let owner = open_session(port, CLAIMANT_PRINCIPAL);
+    let draft = acked_addr(&op(port, Some(&owner), &format!(r#"{{"op":"create_new_document","account":"{CLAIMANT_ACCOUNT}"}}"#)));
+    let early = head_of(port);
+    let bulk = "z".repeat(262_144);
+    for _ in 0..3 {
+        for _ in 0..6 {
+            acked_at(&op(
+                port,
+                Some(&owner),
+                &format!(r#"{{"op":"insert","doc":"{draft}","at":{{"subspace":"1","ordinal":"1"}},"values":["{bulk}"]}}"#),
+            ));
+        }
+        sd.daemon().checkpoint_now();
+    }
+    assert!(sd.daemon().last_reclaimed_bytes().is_some_and(|bytes| bytes > 0), "the premise: the journal reclaimed below its floor");
+    let (st, v) = op_at(port, Some(&owner), early, &spanset(&draft));
+    assert_eq!((st, v["error"].as_str()), (410, Some("history_reclaimed")), "the premise: a single read there is reclaimed: {v}");
+    let (st, v) = op_at(port, None, early, &doc_list(&[&draft, CLAIMANT_DOC1]));
+    assert_eq!(st, 200, "the list answered, never refused reclaimed: {v}");
+    assert!(v.get("error").is_none(), "no transport error body: {v}");
+    assert_eq!(expect_resp(&v, "doc_metadata")["as_of"].as_u64(), Some(early), "{v}");
+    assert_withheld_entry(&v["docs"][0], &draft);
+    let reclaimed = &v["docs"][1];
+    assert_eq!(reclaimed["code"].as_str(), Some("history_reclaimed"), "{v}");
+    assert!(reclaimed.get("disposition").is_none() && reclaimed.get("error").is_none() && reclaimed.get("detail").is_none(), "the code and its floor alone: {v}");
+    if let Some(floor) = reclaimed.get("floor") {
+        assert!(floor.as_u64().is_some_and(|floor| floor > early), "the floor lies past the position asked: {v}");
+    }
+    let (st, alone) = op_at(port, None, early, &doc_list(&[CLAIMANT_DOC1]));
+    assert_eq!((st, &alone["docs"][0]), (200, reclaimed), "the home alone answers the same entry: {alone}");
     sd.shutdown();
 }

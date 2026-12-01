@@ -131,10 +131,6 @@ fn edition_claims(port: u16, token: Option<&str>, target: &str) -> Value {
     op(port, token, &format!(r#"{{"op":"edition_claims","target":"{target}"}}"#))
 }
 
-fn doc_metadata(port: u16, token: Option<&str>, doc: &str) -> Value {
-    op(port, token, &format!(r#"{{"op":"doc_metadata","doc":"{doc}"}}"#))
-}
-
 /// The claim addresses in an `edition_claims` answer, with each row's active
 /// flag, as `(claim, active)` pairs in the order returned.
 fn rows(v: &Value) -> Vec<(String, bool)> {
@@ -178,8 +174,8 @@ fn doc_metadata_serves_the_publication_state_per_class() {
 
     // The published home: every class reads its state, owner carried exact.
     for token in [Some(owner.as_str()), None, Some(b.as_str())] {
-        let v = doc_metadata(port, token, CLAIMANT_DOC1);
-        let meta = expect_resp(&v, "doc_metadata");
+        let v = doc_entry(port, token, CLAIMANT_DOC1);
+        let meta = &v;
         assert_eq!(meta["doc"].as_str(), Some(CLAIMANT_DOC1), "the trunk document: {v}");
         assert_eq!(meta["published"].as_bool(), Some(true), "born published: {v}");
         assert_eq!(meta["owner"].as_str(), Some(CLAIMANT_ACCOUNT), "ω carried: {v}");
@@ -191,25 +187,25 @@ fn doc_metadata_serves_the_publication_state_per_class() {
     // the read's own argument).
     let draft = private_draft(port, &owner, "s");
     assert_eq!(
-        expect_resp(&doc_metadata(port, Some(&owner), &draft), "doc_metadata")["published"].as_bool(),
+        doc_entry(port, Some(&owner), &draft)["published"].as_bool(),
         Some(false),
         "the owner reads its draft's state"
     );
-    assert_withheld(&doc_metadata(port, None, &draft), &draft);
-    assert_withheld(&doc_metadata(port, Some(&b), &draft), &draft);
+    assert_withheld_entry(&doc_entry(port, None, &draft), &draft);
+    assert_withheld_entry(&doc_entry(port, Some(&b), &draft), &draft);
     deposit_grant(port, &signed, CLAIMANT_DOC1, &draft, Some(&b_account));
-    let v = doc_metadata(port, Some(&b), &draft);
+    let v = doc_entry(port, Some(&b), &draft);
     assert_eq!(
-        expect_resp(&v, "doc_metadata")["owner"].as_str(),
+        v["owner"].as_str(),
         Some(CLAIMANT_ACCOUNT),
         "the grantee now reads it, owner carried: {v}"
     );
 
     // An UNREGISTERED address is fail-open at the consult and takes the
     // store's own registration code, never `withheld`.
-    let v = doc_metadata(port, Some(&owner), "1.0.1.0.71.0.1.7");
+    let v = doc_entry(port, Some(&owner), "1.0.1.0.71.0.1.7");
     assert_eq!(
-        expect_resp(&v, "rejected")["code"].as_str(),
+        v["code"].as_str(),
         Some("doc_not_registered"),
         "an unregistered document answers its own code: {v}"
     );
@@ -227,8 +223,8 @@ fn doc_metadata_projects_a_version_member_to_its_document() {
     let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
 
     // Before any member: the birth fields are null.
-    let v = doc_metadata(port, Some(&signed), CLAIMANT_DOC1);
-    let meta = expect_resp(&v, "doc_metadata");
+    let v = doc_entry(port, Some(&signed), CLAIMANT_DOC1);
+    let meta = &v;
     assert!(meta["birth"].is_null(), "no chain member yet: {v}");
     assert!(meta["birth_extent"].is_null(), "…and no extent: {v}");
 
@@ -243,8 +239,8 @@ fn doc_metadata_projects_a_version_member_to_its_document() {
 
     // doc_metadata on the MEMBER: the doc field is the trunk, and the birth
     // version and its base extent are named.
-    let v = doc_metadata(port, Some(&signed), &member);
-    let meta = expect_resp(&v, "doc_metadata");
+    let v = doc_entry(port, Some(&signed), &member);
+    let meta = &v;
     assert_eq!(meta["doc"].as_str(), Some(CLAIMANT_DOC1), "the member projects to its document: {v}");
     assert_eq!(meta["published"].as_bool(), Some(true), "the document's state: {v}");
     assert_eq!(meta["birth"].as_str(), Some(member.as_str()), "the birth version: {v}");
@@ -252,9 +248,9 @@ fn doc_metadata_projects_a_version_member_to_its_document() {
 
     // The trunk now reports the same birth, so a client images one edition's
     // content over `birth` for the edition test whichever address it holds.
-    let v = doc_metadata(port, Some(&signed), CLAIMANT_DOC1);
+    let v = doc_entry(port, Some(&signed), CLAIMANT_DOC1);
     assert_eq!(
-        expect_resp(&v, "doc_metadata")["birth"].as_str(),
+        v["birth"].as_str(),
         Some(member.as_str()),
         "the trunk and the member name one birth version: {v}"
     );
@@ -289,13 +285,16 @@ fn doc_metadata_serves_the_source_a_fork_was_born_sharing() {
         &format!(r#"{{"op":"create_new_document","account":"{b_account}"}}"#),
     ));
     assert_eq!(b_home, format!("{b_account}.0.1"));
-    let source_of = |v: &Value| -> Value { expect_resp(v, "doc_metadata")["source"].clone() };
+    let source_of = |entry: &Value| -> Value {
+        assert!(entry.get("code").is_none(), "refused in its place: {entry}");
+        entry["source"].clone()
+    };
     let version = |token: &str, d_src: &str, flag: &str| -> String {
         acked_addr(&op(port, Some(token), &format!(r#"{{"op":"version","d_src":"{d_src}"{flag}}}"#)))
     };
 
     // The trunk: minted by no `version`, so the member is present and null.
-    let v = doc_metadata(port, Some(&signed), CLAIMANT_DOC1);
+    let v = doc_entry(port, Some(&signed), CLAIMANT_DOC1);
     assert!(source_of(&v).is_null(), "the trunk answers null: {v}");
 
     // An OWNED version of the memberless home is born sharing the bare
@@ -304,22 +303,22 @@ fn doc_metadata_serves_the_source_a_fork_was_born_sharing() {
     // the trunk answers null still, never a member's.
     let d1 = version(&signed, CLAIMANT_DOC1, "");
     assert_eq!(d1, "1.0.1.0.1.1");
-    assert_eq!(source_of(&doc_metadata(port, Some(&signed), &d1)), json!(CLAIMANT_DOC1));
+    assert_eq!(source_of(&doc_entry(port, Some(&signed), &d1)), json!(CLAIMANT_DOC1));
     let d2 = version(&signed, CLAIMANT_DOC1, "");
     assert_eq!(d2, "1.0.1.0.1.2");
     assert_eq!(
-        source_of(&doc_metadata(port, Some(&signed), &d2)),
+        source_of(&doc_entry(port, Some(&signed), &d2)),
         json!(d1),
         "an owned version answers the member it was minted against"
     );
-    assert_eq!(source_of(&doc_metadata(port, Some(&signed), &d1)), json!(CLAIMANT_DOC1), "noted once");
-    let v = doc_metadata(port, Some(&signed), CLAIMANT_DOC1);
+    assert_eq!(source_of(&doc_entry(port, Some(&signed), &d1)), json!(CLAIMANT_DOC1), "noted once");
+    let v = doc_entry(port, Some(&signed), CLAIMANT_DOC1);
     assert!(source_of(&v).is_null(), "the trunk still answers null: {v}");
 
     // A `fork` mints empty and shares nothing; a shot member is minted off
     // no source: each null.
     let forked = acked_addr(&op(port, Some(&owner), r#"{"op":"fork"}"#));
-    let v = doc_metadata(port, Some(&owner), &forked);
+    let v = doc_entry(port, Some(&owner), &forked);
     assert!(source_of(&v).is_null(), "a `fork`-minted document: {v}");
     let staged = private_draft(port, &owner, "ab");
     let edition = published_edition(port, &signed);
@@ -331,8 +330,8 @@ fn doc_metadata_serves_the_source_a_fork_was_born_sharing() {
         ),
     ));
     assert_eq!(e1, format!("{edition}.1"));
-    let v = doc_metadata(port, Some(&signed), &e1);
-    assert_eq!(expect_resp(&v, "doc_metadata")["placed"].as_str(), Some("2"), "a shot member: {v}");
+    let v = doc_entry(port, Some(&signed), &e1);
+    assert_eq!(v["placed"].as_str(), Some("2"), "a shot member: {v}");
     assert!(source_of(&v).is_null(), "…minted off no source: {v}");
 
     // A CROSS-OWNER fork of the published home by the stranger — a private
@@ -342,8 +341,8 @@ fn doc_metadata_serves_the_source_a_fork_was_born_sharing() {
     let f = version(&b, CLAIMANT_DOC1, r#","published":false"#);
     assert!(f.starts_with(&format!("{b_account}.0.")), "a fresh document of the forker's: {f}");
     let born_at = head(port);
-    let v = doc_metadata(port, Some(&b), &f);
-    let meta = expect_resp(&v, "doc_metadata");
+    let v = doc_entry(port, Some(&b), &f);
+    let meta = &v;
     assert_eq!(meta["doc"].as_str(), Some(f.as_str()), "the fork is its own trunk: {v}");
     assert_eq!(meta["owner"].as_str(), Some(b_account.as_str()), "{v}");
     assert_eq!(meta["source"], json!(d2), "born sharing the head member at the mint: {v}");
@@ -354,22 +353,18 @@ fn doc_metadata_serves_the_source_a_fork_was_born_sharing() {
     assert_eq!(d3, "1.0.1.0.1.3");
     let after = head(port);
     assert!(after > born_at, "the third version committed");
-    let frame = format!(r#"{{"op":"doc_metadata","doc":"{f}"}}"#);
+    let frame = format!(r#"{{"op":"doc_metadata","docs":["{f}"]}}"#);
     for at in [born_at, after] {
         let v = op_at_ok(port, Some(&b), at, &frame);
-        assert_eq!(source_of(&v), json!(d2), "as of {at}: {v}");
+        assert_eq!(source_of(&sole(&v)), json!(d2), "as of {at}: {v}");
     }
     let (st, v) = op_at(port, Some(&b), before, &frame);
     assert_eq!(st, 200, "{v}");
-    assert_eq!(
-        expect_resp(&v, "rejected")["code"].as_str(),
-        Some("doc_not_registered"),
-        "before the mint the fork is no document: {v}"
-    );
-    assert_eq!(source_of(&doc_metadata(port, Some(&b), &f)), json!(d2), "live, the trunk moved on");
+    assert_eq!(sole(&v)["code"].as_str(), Some("doc_not_registered"), "before the mint the fork is no document, in its place: {v}");
+    assert_eq!(source_of(&doc_entry(port, Some(&b), &f)), json!(d2), "live, the trunk moved on");
     // The fork's OWN gate decides who reads it: the guest is withheld the
     // private fork, source and all.
-    assert_withheld(&doc_metadata(port, None, &f), &f);
+    assert_withheld_entry(&doc_entry(port, None, &f), &f);
 
     // DECISION 2 — served to every reader of the fork, ungated by the
     // source's readability. A private draft of the claimant's, shared with
@@ -379,10 +374,10 @@ fn doc_metadata_serves_the_source_a_fork_was_born_sharing() {
     let secret = private_draft(port, &owner, "s");
     let grant = deposit_grant(port, &signed, CLAIMANT_DOC1, &secret, Some(&b_account));
     let f2 = version(&b, &secret, "");
-    assert_eq!(source_of(&doc_metadata(port, Some(&b), &f2)), json!(secret), "the bare draft");
+    assert_eq!(source_of(&doc_entry(port, Some(&b), &f2)), json!(secret), "the bare draft");
     revoke_grant(port, &signed, &grant);
-    assert_withheld(&doc_metadata(port, Some(&b), &secret), &secret);
-    let v = doc_metadata(port, Some(&b), &f2);
+    assert_withheld_entry(&doc_entry(port, Some(&b), &secret), &secret);
+    let v = doc_entry(port, Some(&b), &f2);
     assert_eq!(source_of(&v), json!(secret), "the fact is the fork's own, kept past the revoke: {v}");
     sd.shutdown();
 }
@@ -402,8 +397,8 @@ fn doc_metadata_serves_the_source_a_staged_draft_was_copied_from() {
     let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let read = |token: &str, doc: &str| -> (Value, Value, Value) {
-        let v = doc_metadata(port, Some(token), doc);
-        let m = expect_resp(&v, "doc_metadata");
+        let v = doc_entry(port, Some(token), doc);
+        let m = &v;
         (m["source"].clone(), m["base"].clone(), m["base_copied"].clone())
     };
     // Off the memberless home: the home, its atom counted.
@@ -427,7 +422,7 @@ fn doc_metadata_serves_the_source_a_staged_draft_was_copied_from() {
     assert_eq!(read(&signed, &d1), (json!(CLAIMANT_DOC1), Value::Null, Value::Null));
     assert_eq!(read(&signed, CLAIMANT_DOC1), (Value::Null, Value::Null, Value::Null));
     // The guest is withheld the private draft, base and all.
-    assert_withheld(&doc_metadata(port, None, &of_member), &of_member);
+    assert_withheld_entry(&doc_entry(port, None, &of_member), &of_member);
     sd.shutdown();
 }
 
@@ -437,9 +432,10 @@ fn content_extent(port: u16, token: &str, doc: &str) -> u64 {
     next_content_ordinal(port, Some(token), doc) - 1
 }
 
-/// The `birth_extent` a `doc_metadata` answer carries, as the wire spells it.
-fn birth_extent(v: &Value) -> Option<&str> {
-    expect_resp(v, "doc_metadata")["birth_extent"].as_str()
+/// The `birth_extent` a `doc_metadata` entry carries, as the wire spells it.
+fn birth_extent(entry: &Value) -> Option<&str> {
+    assert!(entry.get("code").is_none(), "refused in its place: {entry}");
+    entry["birth_extent"].as_str()
 }
 
 /// PUB-3.19 as RES-276 reads it, under the owner's D2 (the pack's member-state
@@ -463,7 +459,7 @@ fn birth_extent_stays_at_the_birth_content_when_the_head_takes_a_deposit() {
         &format!(r#"{{"op":"version","d_src":"{CLAIMANT_DOC1}"}}"#),
     ));
     let born_at = head(port);
-    assert_eq!(birth_extent(&doc_metadata(port, Some(&signed), &member)), Some("1"));
+    assert_eq!(birth_extent(&doc_entry(port, Some(&signed), &member)), Some("1"));
     assert_eq!(content_extent(port, &signed, &member), 1);
 
     // Two declared deposits into the bare address while `D.1` is the head:
@@ -483,7 +479,7 @@ fn birth_extent_stays_at_the_birth_content_when_the_head_takes_a_deposit() {
         );
         assert_eq!(content_extent(port, &signed, &member), grown, "the head's arrangement grew");
         for named in [CLAIMANT_DOC1, member.as_str()] {
-            let v = doc_metadata(port, Some(&signed), named);
+            let v = doc_entry(port, Some(&signed), named);
             assert_eq!(birth_extent(&v), Some("1"), "the birth content did not, asked of {named}: {v}");
         }
     }
@@ -492,10 +488,10 @@ fn birth_extent_stays_at_the_birth_content_when_the_head_takes_a_deposit() {
     // (after both), the same value — a historical world folds the same memo.
     let after = head(port);
     assert!(after > born_at, "the deposits committed");
-    let frame = format!(r#"{{"op":"doc_metadata","doc":"{CLAIMANT_DOC1}"}}"#);
+    let frame = format!(r#"{{"op":"doc_metadata","docs":["{CLAIMANT_DOC1}"]}}"#);
     for at in [born_at, after] {
         let v = op_at_ok(port, Some(&signed), at, &frame);
-        assert_eq!(birth_extent(&v), Some("1"), "as of {at}: {v}");
+        assert_eq!(birth_extent(&sole(&v)), Some("1"), "as of {at}: {v}");
     }
     sd.shutdown();
 }
@@ -552,8 +548,8 @@ fn a_deposited_one_member_edition_still_images_its_birth_content_under_the_claim
             })
             .collect()
     };
-    let meta = doc_metadata(port, Some(&signed), &edition);
-    assert_eq!(expect_resp(&meta, "doc_metadata")["birth"].as_str(), Some(birth.as_str()));
+    let meta = doc_entry(port, Some(&signed), &edition);
+    assert_eq!(meta["birth"].as_str(), Some(birth.as_str()));
     assert_eq!(birth_extent(&meta), Some("2"));
     // The edition's claim, written over its COMPLETE content at the mint
     // (PUB-3.10): its FROM names exactly the addresses the birth images to,
@@ -571,8 +567,8 @@ fn a_deposited_one_member_edition_still_images_its_birth_content_under_the_claim
     // The claim's FROM as deposited, read back off the link: one address per
     // position its spans cover.
     let claim_from = || -> Vec<String> {
-        let v = op(port, Some(&signed), &format!(r#"{{"op":"read_link","a":"{claim_addr}"}}"#));
-        expect_resp(&v, "link_value")["link"]["slots"][0]
+        let v = op(port, Some(&signed), &format!(r#"{{"op":"read_link","links":["{claim_addr}"]}}"#));
+        expect_resp(&v, "link_value")["links"][0]["link"]["slots"][0]
             .as_array()
             .expect("the FROM slot")
             .iter()
@@ -611,7 +607,7 @@ fn a_deposited_one_member_edition_still_images_its_birth_content_under_the_claim
     let listed = edition_claims(port, Some(&signed), CLAIMANT_DOC1);
     assert_eq!(rows(&listed), vec![(claim_addr.clone(), true)], "the claim stands: {listed}");
     assert_eq!(listed["claims"][0]["home"].as_str(), Some(edition.as_str()));
-    let meta = doc_metadata(port, Some(&signed), &edition);
+    let meta = doc_entry(port, Some(&signed), &edition);
     let extent = birth_extent(&meta).expect("a born edition carries its extent").to_string();
     assert_eq!(extent, "2", "frozen at the mint: {meta}");
     assert_eq!(image_over(&extent), born_with, "the birth content, address for address");
@@ -753,9 +749,9 @@ fn the_four_class_varying_routes_carry_the_cache_headers() {
     };
 
     let (_s, h, _b) =
-        http_full(port, "POST", "/op", Some(&owner), br#"{"op":"doc_metadata","doc":"1.0.1.0.1"}"#);
+        http_full(port, "POST", "/op", Some(&owner), br#"{"op":"doc_metadata","docs":["1.0.1.0.1"]}"#);
     carries(&h, "/op");
-    let envelope = format!(r#"{{"at":{at},"frame":{{"op":"doc_metadata","doc":"{CLAIMANT_DOC1}"}}}}"#);
+    let envelope = format!(r#"{{"at":{at},"frame":{{"op":"doc_metadata","docs":["{CLAIMANT_DOC1}"]}}}}"#);
     let (_s, h, _b) = http_full(port, "POST", "/op-at", Some(&owner), envelope.as_bytes());
     carries(&h, "/op-at");
     let (_s, h, _b) = http_full(port, "GET", "/changes?since=0", Some(&owner), b"");
@@ -1368,7 +1364,7 @@ fn publish_cost_and_the_refusal_count_no_home_the_caller_may_not_read() {
     let drafts: Vec<String> = (0..16).map(|_| acked_addr(&op(port, Some(&other), &create))).collect();
     for draft in &drafts {
         link_in(&other, draft);
-        assert_withheld(&doc_metadata(port, Some(&node), draft), draft);
+        assert_withheld_entry(&doc_entry(port, Some(&node), draft), draft);
     }
     let after = (homes(Some(&node)), refusal(), homes(Some(&bare)), homes(Some(&other)), homes(None));
     assert_eq!(after.3, 16, "premise: each draft holds a link, and counts for the account that reads it");
@@ -1652,6 +1648,125 @@ fn a_typed_word_is_priced_at_its_place_whatever_its_draft_holds_and_its_publicat
         assert_eq!(content_extent(port, &signed, &member), longest, "{own} words: the member is the draft's whole arrangement");
         for at in [at_words[0], at_words[own as usize / 2], at_words[own as usize - 1]] {
             assert_eq!(origin_of(&image_ispans(port, Some(&bare), &d, at, 1)[0].0), e, "{own} words: the word at {at} re-windowed onto the edition's identity");
+        }
+    }
+    sd.shutdown();
+}
+
+/// MANY DOCUMENTS' METADATA, COUNTED: the requests a reader sends for the
+/// metadata of 1 and 1,000 private drafts of one account, in `doc_metadata`
+/// lists of up to the wire's 4,096 entries — and, with
+/// `SKEP_LIST_READS_MEASURE_ALONE=1`, of 100,000, which mints too many
+/// documents for the gate: run it alone, in release,
+/// `SKEP_LIST_READS_MEASURE_ALONE=1 cargo nextest run -p skepd --release -E
+/// 'test(=publication_reads::measure_the_requests_many_documents_metadata_costs)'`.
+/// Figures only, printed; the reads' own cells hold their answers.
+#[test]
+#[ignore = "a measurement: counts printed, nothing judged; run by name"]
+fn measure_the_requests_many_documents_metadata_costs() {
+    let alone = std::env::var_os("SKEP_LIST_READS_MEASURE_ALONE").is_some();
+    let sizes: &[usize] = if alone { &[1, 1_000, 100_000] } else { &[1, 1_000] };
+    let dir = tempfile::tempdir().expect("tempdir");
+    let sd = spawn(dir.path());
+    let port = sd.port();
+    let owner = open_session(port, CLAIMANT_PRINCIPAL);
+    let create = format!(r#"{{"op":"create_new_document","account":"{CLAIMANT_ACCOUNT}"}}"#);
+    let docs: Vec<String> = (0..sizes[sizes.len() - 1]).map(|_| acked_addr(&op(port, Some(&owner), &create))).collect();
+    for &n in sizes {
+        let (mut requests, mut entries) = (0u64, 0usize);
+        for list in docs[..n].chunks(4_096) {
+            let names: Vec<&str> = list.iter().map(String::as_str).collect();
+            let v = op(port, Some(&owner), &doc_list(&names));
+            requests += 1;
+            entries += v["docs"].as_array().map_or(0, Vec::len);
+        }
+        eprintln!("documents n={n}: {requests} requests, {entries} entries answered");
+    }
+    sd.shutdown();
+}
+
+/// A `doc_metadata` list of the given documents.
+fn doc_list(docs: &[&str]) -> String {
+    let docs: Vec<String> = docs.iter().map(|doc| format!(r#""{doc}""#)).collect();
+    format!(r#"{{"op":"doc_metadata","docs":[{}]}}"#, docs.join(","))
+}
+
+/// MANY DOCUMENTS' METADATA IN ONE READ, over the wire: over one board read
+/// at one position, a list mixing the claimant's published home, a draft
+/// the guest may not read and an address no document holds answers,
+/// document for document and in order, what a list of each one alone
+/// answers — the home its metadata, the draft `withheld` and the address
+/// `doc_not_registered`, each in its place, the rest of the list answered —
+/// and the owner's list of the same answers the draft its metadata in the
+/// place the guest's answered `withheld`. A list past the wire's list cap is
+/// refused at the parse, as every over-long wire list is, naming `docs`.
+#[test]
+fn a_metadata_list_over_the_wire_answers_each_document_in_its_place() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let sd = spawn(dir.path());
+    let port = sd.port();
+    let owner = open_session(port, CLAIMANT_PRINCIPAL);
+    let draft = private_draft(port, &owner, "kept");
+    let ghost = nth_document(CLAIMANT_ACCOUNT, 99);
+    let list = [CLAIMANT_DOC1, draft.as_str(), ghost.as_str(), CLAIMANT_DOC1];
+    let entries = |v: &Value| expect_resp(v, "doc_metadata")["docs"].clone();
+    let listed = entries(&op(port, None, &doc_list(&list)));
+    let alone: Vec<Value> = list.iter().map(|doc| doc_entry(port, None, doc)).collect();
+    assert_eq!(listed, Value::Array(alone), "document for document, in order, what a list of one answers");
+    assert_eq!((listed[0]["doc"].as_str(), listed[0]["published"].as_bool()), (Some(CLAIMANT_DOC1), Some(true)), "{listed}");
+    assert_withheld_entry(&listed[1], &draft);
+    assert_eq!(listed[2], json!({"code": "doc_not_registered", "disposition": "reorder"}), "no site, as the single read refuses it: {listed}");
+    assert_eq!(listed[3], listed[0], "a document named twice, answered twice");
+    let owned = entries(&op(port, Some(&owner), &doc_list(&list)));
+    let alone: Vec<Value> = list.iter().map(|doc| doc_entry(port, Some(&owner), doc)).collect();
+    assert_eq!(owned, Value::Array(alone), "the owner's list, document for document");
+    assert_eq!(owned[1]["doc"].as_str(), Some(draft.as_str()), "the owner reads its draft in the same place: {owned}");
+    let past: Vec<&str> = std::iter::repeat_n(CLAIMANT_DOC1, 4_097).collect();
+    let refused = op(port, None, &doc_list(&past));
+    assert_eq!((expect_resp(&refused, "rejected")["op"].as_str(), refused["code"].as_str()), (Some("unparseable"), Some("malformed")), "{refused}");
+    assert!(refused["detail"].as_str().is_some_and(|d| d.contains("field 'docs': array has 4097 elements, past the 4096-element wire cap")), "{refused}");
+    sd.shutdown();
+}
+
+/// A DRAFT'S RECORDS' VALUES IN ONE REQUEST: for drafts of 1, 100 and 1,613
+/// correspondence records — the draft's words published as one-word ispans,
+/// the last first, so each re-mints as a piece and homes a record — the
+/// records' link values are one `read_link` list a draft, each entry the
+/// value a list of that one record answers.
+#[test]
+fn a_drafts_records_values_are_one_list_each_entry_as_its_list_of_one_answers() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let sd = spawn(dir.path());
+    let port = sd.port();
+    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let bare = open_session(port, CLAIMANT_PRINCIPAL);
+    for n in [1u64, 100, 1_613] {
+        let e = published_edition(port, &signed);
+        let d = private_draft(port, &bare, &"x".repeat(n as usize));
+        let words: Vec<String> = (1..=n).rev().map(|k| ispan(&d, &format!("{d}.0.1.{k}"), 1)).collect();
+        shot(port, &signed, &e, None, Some(&d), &words);
+        let found = op(
+            port,
+            Some(&bare),
+            &format!(r#"{{"op":"find_links_ftt","q":{{"home":[{{"start":"{d}","width":"0.0.0.0.1"}}],"from":"any","to":"any","ty":[{{"start":"{T_CORRESPONDENCE}","width":"0.0.0.0.0.0.0.0.0.1"}}]}}}}"#),
+        );
+        let records = addrs_of(&found);
+        assert_eq!(records.len() as u64, n, "a record a piece: {found}");
+        let names: Vec<&str> = records.iter().map(String::as_str).collect();
+        let mut requests = 0;
+        let mut values = Vec::new();
+        for list in names.chunks(4_096) {
+            let links: Vec<String> = list.iter().map(|a| format!(r#""{a}""#)).collect();
+            let v = op(port, Some(&bare), &format!(r#"{{"op":"read_link","links":[{}]}}"#, links.join(",")));
+            requests += 1;
+            values.extend(expect_resp(&v, "link_value")["links"].as_array().expect("entries").clone());
+        }
+        assert_eq!((requests, values.len() as u64), (1, n), "the values of {n} records, one request");
+        for (k, (a, value)) in names.iter().zip(&values).enumerate() {
+            assert_eq!(value["link"]["slots"][2][0]["start"].as_str(), Some(T_CORRESPONDENCE), "a correspondence record: {value}");
+            if n < 1_000 || k % 97 == 0 {
+                assert_eq!(*value, sole(&op(port, Some(&bare), &read_link_frame(a))), "as its list of one answers it");
+            }
         }
     }
     sd.shutdown();

@@ -421,11 +421,11 @@ fn the_link_family_answers_end_to_end() {
     // Raw reads: value-or-None, and FOLLOWLINK's in-band Result — absence is
     // Err(Invalid) INSIDE Response::Follow, never a Rejection (§2).
     assert!(
-        link_value(ex(&fx.febe, fx.user, Op::ReadLink { a: l1.clone() })).is_some(),
+        link_value(ex(&fx.febe, fx.user, Op::ReadLink { links: vec![l1.clone()] })).is_some(),
         "a resident link reads back as a value"
     );
     assert!(
-        link_value(ex(&fx.febe, fx.user, Op::ReadLink { a: ghost_link(&d, 99) })).is_none(),
+        link_value(ex(&fx.febe, fx.user, Op::ReadLink { links: vec![ghost_link(&d, 99)] })).is_none(),
         "an address no MAKELINK minted reads back as ⊥"
     );
     let cov = follow(ex(&fx.febe, fx.user, Op::FollowLink { a: l1.clone(), slot: FROM }));
@@ -788,7 +788,7 @@ fn a_well_known_creation_lands_once_per_slot_and_the_stores_refusals_arrive_lowe
     assert!(minted_at > before, "the mint commits a transaction of its own");
     assert_eq!(fx.febe.log_position(), minted_at);
     let (doc, published, ..) =
-        doc_metadata(ex(&fx.febe, fx.user, Op::DocMetadata { doc: mailbox.clone() }));
+        doc_metadata(ex(&fx.febe, fx.user, Op::DocMetadata { docs: vec![mailbox.clone()] }));
     assert_eq!(doc, mailbox);
     assert!(!published, "born private");
 
@@ -817,7 +817,7 @@ fn a_well_known_creation_lands_once_per_slot_and_the_stores_refusals_arrive_lowe
         assert_eq!(created, expected, "{slot:?}: its own address, whatever stands at another slot");
         assert!(at > before, "{slot:?}: the creation commits a transaction of its own");
         let (doc, published, _owner, birth, ..) =
-            doc_metadata(ex(&fx.febe, fx.user, Op::DocMetadata { doc: created.clone() }));
+            doc_metadata(ex(&fx.febe, fx.user, Op::DocMetadata { docs: vec![created.clone()] }));
         assert_eq!(doc, created);
         assert!(published, "{slot:?}: created published, the slot's own state");
         assert_eq!(birth, None, "{slot:?}: it holds no version");
@@ -902,11 +902,9 @@ fn a_stage_lands_private_where_version_refuses_and_doc_metadata_serves_its_base(
     let (of_member, _) = ack_addr(ex(&fx.febe, fx.user, Op::Stage { from: member.clone() }));
     let (of_draft, _) = ack_addr(ex(&fx.febe, fx.user, Op::Stage { from: draft.clone() }));
     let (of_alternative, _) = ack_addr(ex(&fx.febe, fx.user, Op::Stage { from: of_member.clone() }));
-    let meta = |doc: &skep_address::Address| match ex(&fx.febe, fx.user, Op::DocMetadata { doc: doc.clone() }) {
-        skep_febe::Response::DocMetadata { doc, published, source, base, base_copied, .. } => {
-            (doc, published, source, base, base_copied)
-        }
-        other => panic!("doc_metadata answers: {other:?}"),
+    let meta = |doc: &skep_address::Address| {
+        let m = sole_doc(ex(&fx.febe, fx.user, Op::DocMetadata { docs: vec![doc.clone()] })).expect("doc_metadata answers");
+        (m.doc, m.published, m.source, m.base, m.base_copied)
     };
     let (d, published, source, base, copied) = meta(&of_member);
     assert_eq!(d, of_member, "its own trunk");

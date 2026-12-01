@@ -187,11 +187,11 @@ impl PolicyChain {
 ///
 /// The death signal under `token`, faced; and [`Board::op`]'s errors.
 fn metadata(board: &Board, token: Option<&Token>, doc: &str) -> Result<Result<serde_json::Value, Rejection>, Halt> {
-    match board.op(token, &frames::doc_metadata(doc))? {
+    match board.op(token, &frames::doc_metadata(&[doc]))? {
         Answer::Closed => Err(closed_face("reading the policy document")),
-        Answer::Document(v) => Ok(match Rejection::of(&v) {
+        Answer::Document(v) => Ok(match Rejection::of_one(&v) {
             Some(r) if r.key() == "doc_not_registered" => Err(r),
-            Some(r) => return Err(r.refused(&v)),
+            Some(r) => return Err(r.refused_one(&v)),
             None => Ok(v),
         }),
     }
@@ -256,7 +256,7 @@ pub fn read_policy(board: &Board, token: Option<&Token>, door: &str) -> Result<P
     for k in 1u64.. {
         let address = format!("{document}.{k}");
         let Ok(v) = metadata(board, token, &address)? else { break };
-        let Some(at) = answers::metadata(&v).and_then(|m| m.at) else {
+        let Some(at) = answers::sole_entry(&v).and_then(answers::metadata).and_then(|m| m.at) else {
             return Err(Halt::face(
                 format!("the board dates the policy version {address} at no position"),
                 format!("`doc_metadata` answered no `at` for it (wire.md §The response envelope): {v}"),
@@ -375,10 +375,10 @@ pub fn set_policy(board: &Board, session: &Session<'_>, signer: &dyn Signer, tex
     };
     // (ii) A draft staged from the document.
     let draft = acked(&op(&frames::stage(&document, Some(&id("stage"))), "staging the policy's draft")?)?;
-    let staged = op(&frames::doc_metadata(&draft), "reading the staged draft")?;
-    let Some(base) = answers::metadata(&staged) else {
-        return Err(match Rejection::of(&staged) {
-            Some(r) => r.refused(&staged),
+    let staged = op(&frames::doc_metadata(&[&draft]), "reading the staged draft")?;
+    let Some(base) = answers::sole_entry(&staged).and_then(answers::metadata) else {
+        return Err(match Rejection::of_one(&staged) {
+            Some(r) => r.refused_one(&staged),
             None => shape_face(&staged),
         });
     };

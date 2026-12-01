@@ -431,7 +431,7 @@ pub fn edit_frame(doc: &str, changes: &[(u64, u64, &str)], as_of: impl Into<Opti
 /// (`doc_metadata`'s `own_count`); 0 where the read is refused, the write
 /// that follows then answering for the document.
 pub fn own_count(port: u16, token: &str, doc: &str) -> u64 {
-    doc_metadata(port, Some(token), doc)["own_count"].as_str().and_then(|n| n.parse().ok()).unwrap_or(0)
+    doc_entry(port, Some(token), doc)["own_count"].as_str().and_then(|n| n.parse().ok()).unwrap_or(0)
 }
 
 /// A three-cut `rearrange` of `doc`, typed against the document state
@@ -567,8 +567,9 @@ pub fn spanset_frame(doc: &str) -> String {
     format!(r#"{{"op":"retrieve_doc_v_span_set","doc":"{doc}"}}"#)
 }
 
+/// The metadata read of `doc` alone: a list of one.
 pub fn doc_metadata_frame(doc: &str) -> String {
-    format!(r#"{{"op":"doc_metadata","doc":"{doc}"}}"#)
+    format!(r#"{{"op":"doc_metadata","docs":["{doc}"]}}"#)
 }
 
 /// The owner-of-address read (AUTH-6.37): one argument, `addr`.
@@ -586,8 +587,9 @@ pub fn show_origin_frame(doc: &str, from: u64, width: u64) -> String {
     )
 }
 
+/// The link read of `a` alone: a list of one.
 pub fn read_link_frame(a: &str) -> String {
-    format!(r#"{{"op":"read_link","a":"{a}"}}"#)
+    format!(r#"{{"op":"read_link","links":["{a}"]}}"#)
 }
 
 /// The `d`/`region` fields naming content ordinals `from ..` of `doc`.
@@ -668,9 +670,39 @@ pub fn origins_of(port: u16, token: Option<&str>, doc: &str, from: u64, width: u
     addrs_of(&op(port, token, &show_origin_frame(doc, from, width)))
 }
 
-/// The whole `doc_metadata` answer for `doc`, as `token`.
+/// The whole `doc_metadata` answer for `doc`, as `token`: a list of one.
 pub fn doc_metadata(port: u16, token: Option<&str>, doc: &str) -> Value {
     op(port, token, &doc_metadata_frame(doc))
+}
+
+/// The one entry the `doc_metadata` read of `doc` alone answers, as
+/// `token`: its metadata, or its refusal in its place.
+pub fn doc_entry(port: u16, token: Option<&str>, doc: &str) -> Value {
+    sole(&doc_metadata(port, token, doc))
+}
+
+/// The one entry of a list answer of one — a `link_value`'s `links`, a
+/// `doc_metadata`'s `docs` — as the read of the one address answers it.
+pub fn sole(v: &Value) -> Value {
+    let member = match v["resp"].as_str() {
+        Some("link_value") => "links",
+        Some("doc_metadata") => "docs",
+        _ => panic!("no list answer: {v}"),
+    };
+    match v[member].as_array().map(Vec::as_slice) {
+        Some([one]) => one.clone(),
+        _ => panic!("a list of one answers one entry: {v}"),
+    }
+}
+
+/// [`assert_withheld`] of a list read's refused entry, in its place: the
+/// same members, less the `resp` and `op` the answer and its request say.
+pub fn assert_withheld_entry(entry: &Value, doc: &str) {
+    assert_eq!(entry["code"].as_str(), Some("withheld"), "{entry}");
+    assert_eq!(entry["disposition"].as_str(), Some("reorder"), "{entry}");
+    assert_eq!(entry["site"]["addr"].as_str(), Some(doc), "the withheld document: {entry}");
+    assert!(entry.get("detail").is_none(), "withheld carries no detail: {entry}");
+    assert!(entry.get("resp").is_none() && entry.get("op").is_none(), "an entry carries neither `resp` nor `op`: {entry}");
 }
 
 /// ω's pair for `addr` as `token` (`None` = the guest), off the head:
@@ -744,10 +776,11 @@ pub fn universal_grants(port: u16, token: Option<&str>) -> Vec<(String, Vec<Stri
     grant_rows(&op(port, token, &universal_grants_frame()))
 }
 
-/// The link value at `a` as `token`: `null` where absent.
+/// The link value at `a` as `token`, its list of one's entry: `null` where
+/// absent.
 pub fn read_link(port: u16, token: Option<&str>, a: &str) -> Value {
     let v = op(port, token, &read_link_frame(a));
-    expect_resp(&v, "link_value")["link"].clone()
+    sole(expect_resp(&v, "link_value"))["link"].clone()
 }
 
 /// The pointwise read `discoverable_from` (wire.md §Link discovery reads):

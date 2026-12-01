@@ -214,7 +214,7 @@ impl<'a> Reader<'a> {
         match (r.key(), named) {
             ("withheld", Some(doc)) => Refusal::Unreadable(doc),
             ("doc_not_registered", Some(doc)) => Refusal::NoSuchDocument(doc),
-            _ => Refusal::Halt(r.refused(v)),
+            _ => Refusal::Halt(r.refused_one(v)),
         }
     }
 
@@ -231,7 +231,7 @@ impl<'a> Reader<'a> {
         at: Option<u64>,
     ) -> Result<Value, Refusal> {
         let v = self.read(frame, at)?;
-        match Rejection::of(&v) {
+        match Rejection::of_one(&v) {
             Some(r) => Err(self.refuse(Some(doc), &r, &v)),
             None => Ok(v),
         }
@@ -258,8 +258,8 @@ impl<'a> Reader<'a> {
     ///
     /// As [`Reader::metadata`]'s.
     pub(crate) fn metadata_read(&self, doc: &Address, at: Option<u64>) -> Result<(Metadata, Option<u64>), Refusal> {
-        let v = self.answered(doc, &frames::doc_metadata(&doc.to_string()), at)?;
-        let meta = answers::metadata(&v).ok_or_else(|| shape("doc_metadata", &v))?;
+        let v = self.answered(doc, &frames::doc_metadata(&[doc.to_string()]), at)?;
+        let meta = answers::sole_entry(&v).and_then(answers::metadata).ok_or_else(|| shape("doc_metadata", &v))?;
         Ok((meta, answers::as_of(&v)))
     }
 

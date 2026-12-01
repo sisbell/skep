@@ -57,7 +57,7 @@ pub(crate) fn all_ops() -> Vec<(Op, bool)> {
         (Op::NextAccountPrefix { parent: addr(&[1]) }, true),
         (Op::PrincipalPrefix { id: PrincipalId(1) }, true),
         (Op::EffectiveOwner { addr: addr(&[1, 0, 1, 1]) }, true),
-        (Op::DocMetadata { doc: doc() }, true),
+        (Op::DocMetadata { docs: vec![doc()] }, true),
         (
             Op::Insert {
                 doc: doc(),
@@ -158,7 +158,7 @@ pub(crate) fn all_ops() -> Vec<(Op, bool)> {
             },
             false,
         ),
-        (Op::ReadLink { a: doc() }, true),
+        (Op::ReadLink { links: vec![doc()] }, true),
         (Op::FollowLink { a: doc(), slot: 1 }, true),
         (Op::RetrieveV { specs: vec![Spec { doc: doc(), span: vspan() }] }, true),
         (Op::RetrieveI { spans: vec![asked_ispan(&[1, 0, 1, 0, 1, 0, 1, 1], 2)] }, true),
@@ -364,10 +364,11 @@ fn doc_arguments_run_in_declaration_order() {
     assert_eq!(op.doc_arguments(), vec![&d3], "the image read as named consults `d`");
     let op = Op::Project { a: d1.clone(), slot: 1, d: d3.clone() };
     assert_eq!(op.doc_arguments(), vec![&d3], "the dual row consults `d`, never the link");
-    // Lane 3.4: the two publication reads that take a document each consult
-    // that one document — the H1 row's "target unreadable ⟹ withheld".
-    let op = Op::DocMetadata { doc: d2.clone() };
-    assert_eq!(op.doc_arguments(), vec![&d2]);
+    // The edition lookup consults its one document — the H1 row's "target
+    // unreadable ⟹ withheld" — and the doc-metadata list none for the whole
+    // request: each of its documents is judged in its own entry's place.
+    let op = Op::DocMetadata { docs: vec![d2.clone(), d3.clone()] };
+    assert!(op.doc_arguments().is_empty(), "a doc-metadata list's documents are its entries'");
     let op = Op::EditionClaims { target: d3.clone() };
     assert_eq!(op.doc_arguments(), vec![&d3], "the target is a named document, not a probe key");
     // AUTH-6.37: the owner-of-address read has NO document argument — its
@@ -404,6 +405,7 @@ fn doc_arguments_run_in_declaration_order() {
                 Op::NextAccountPrefix { .. }
                     | Op::PrincipalPrefix { .. }
                     | Op::EffectiveOwner { .. }
+                    | Op::DocMetadata { .. }
                     | Op::ReadLink { .. }
                     | Op::FollowLink { .. }
                     | Op::RetrieveI { .. }

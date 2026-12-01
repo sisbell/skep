@@ -14,11 +14,17 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   (`Response::AckAddr`), else `Response::Ack`, either carrying the head
   tell (`head_moved`), and a refusal about one change names it in
   `FaultSite::index`. The two reads that
-  answer an address's age, `read_link` and `doc_metadata`, carry the
-  position of the commit that minted it off the name space's position
-  map, and a slot for the transport's testimony of when it committed
-  (`MintTime`, `TimeSource`), filled through `Response::mint_mut` by the
-  daemon that holds the change feed — never by this crate. One read
+  answer an address's age, `read_link` and `doc_metadata`, take a list of
+  addresses — `Op::ReadLink { links }`, `Op::DocMetadata { docs }` — and
+  answer one entry an address in its place (`LinkRead`; a
+  `DocumentMetadata` or the `Rejection` that document's read answers,
+  judged by `consult_entries`), a `read_link` list refused whole
+  `TooManyItems` past `MAX_DELIVERY_ITEMS` spans of link values; each
+  entry carries the position of the commit that minted its address off
+  the name space's position map, and a slot for the transport's testimony
+  of when it committed (`MintTime`, `TimeSource`), every slot handed out
+  by `Response::mint_mut` and filled by the daemon that holds the change
+  feed — never by this crate. One read
   carries a write's members: `Op::PublishCost` holds a `publish`'s five
   and answers what the board prices that publication at
   (`Response::PublishCost`, the link store's `ReadPrice` whole) — the

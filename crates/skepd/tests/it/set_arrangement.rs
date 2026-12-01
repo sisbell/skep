@@ -27,8 +27,8 @@ use serde_json::Value;
 
 /// `doc`'s `(base, base_copied, merge)` as `token` reads them.
 fn standing(port: u16, token: &str, doc: &str) -> (Option<String>, Option<String>, Value) {
-    let v = doc_metadata(port, Some(token), doc);
-    let meta = expect_resp(&v, "doc_metadata");
+    let v = doc_entry(port, Some(token), doc);
+    let meta = &v;
     let s = |member: &str| meta[member].as_str().map(str::to_string);
     (s("base"), s("base_copied"), meta["merge"].clone())
 }
@@ -135,10 +135,10 @@ fn a_landing_sets_the_arrangement_records_the_base_and_the_marker_in_one_commit(
     let (st, inside) = op_at(port, Some(&owner), at - 1, &doc_metadata_frame(&draft));
     assert_eq!((st, inside["error"].as_str(), inside["nearest"].as_u64()), (400, Some("not_a_position"), Some(before)), "{inside}");
     let then = op_at_ok(port, Some(&owner), before, &doc_metadata_frame(&draft));
-    let meta = expect_resp(&then, "doc_metadata");
+    let meta = &expect_resp(&then, "doc_metadata")["docs"][0];
     assert_eq!((meta["base"].as_str(), meta["base_copied"].as_str()), (Some(v1.as_str()), Some("3")), "the pre-landing base: {then}");
     assert!(meta["merge"].is_null(), "no marker then: {then}");
-    assert_eq!(meta["as_of"].as_u64(), Some(before));
+    assert_eq!(then["as_of"].as_u64(), Some(before));
     let image = op_at_ok(port, Some(&owner), before, &image_frame(&draft, 1, 4));
     let widths: u64 = ispans_in(&image).iter().map(|(_, w)| w).sum();
     assert_eq!(widths, 4, "the four positions the draft arranged then: {image}");
@@ -288,7 +288,7 @@ fn a_fork_is_admitted_where_its_source_is_the_head_and_refused_by_name_where_it_
     acked_addr(&op(port, Some(&stranger), &create_frame(&account, None)));
     let fork = acked_addr(&version_of(port, &stranger, &v1, Some(false)));
     assert!(fork.starts_with(&format!("{account}.0.")), "{fork}");
-    let meta = doc_metadata(port, Some(&stranger), &fork);
+    let meta = doc_entry(port, Some(&stranger), &fork);
     assert_eq!(meta["source"].as_str(), Some(v1.as_str()), "{meta}");
     assert_eq!(
         meta["source_copied"].as_str(),
@@ -302,7 +302,7 @@ fn a_fork_is_admitted_where_its_source_is_the_head_and_refused_by_name_where_it_
     expect_resp(&ack, "ack");
     assert!(ack.get("head_moved").is_none());
     assert_eq!(text_of(port, Some(&stranger), &fork, 1, 1), "c");
-    let meta = doc_metadata(port, Some(&stranger), &fork);
+    let meta = doc_entry(port, Some(&stranger), &fork);
     assert!(meta["base"].is_null() && meta["merge"].is_null(), "no base, no marker: {meta}");
     assert_eq!(meta["source"].as_str(), Some(v1.as_str()), "the source stands");
     assert_eq!(
@@ -344,17 +344,17 @@ fn a_free_standing_drafts_head_tells_nothing_of_a_draft_its_caller_may_not_read(
     // The stranger's home, then a draft of their own: free-standing.
     let stranger = seat_stranger(port, 932);
     let own = create_doc(port, &stranger.session, &stranger.account);
-    let v = doc_metadata(port, Some(&stranger.session), &own);
-    let meta = expect_resp(&v, "doc_metadata");
+    let v = doc_entry(port, Some(&stranger.session), &own);
+    let meta = &v;
     assert!(meta["base"].is_null() && meta["source"].is_null(), "free-standing: {v}");
-    assert_withheld(&doc_metadata(port, Some(&stranger.session), &plain), &plain);
+    assert_withheld_entry(&doc_entry(port, Some(&stranger.session), &plain), &plain);
     let ispans = ispans_of(port, &stranger.session, &edition, 1, 3);
     for extent in [2, 3, 1_000_000] {
         let ack = op(port, Some(&stranger.session), &set_arrangement_frame(&own, own_count(port, &stranger.session, &own), &borrowed(&ispans), Some((&plain, extent)), None, None, None));
         assert_eq!(ack["resp"].as_str(), Some("ack"), "extent {extent}: {ack}");
         assert!(ack.get("head_moved").is_none(), "extent {extent}: {ack}");
-        let v = doc_metadata(port, Some(&stranger.session), &own);
-        let meta = expect_resp(&v, "doc_metadata");
+        let v = doc_entry(port, Some(&stranger.session), &own);
+        let meta = &v;
         assert!(meta["base"].is_null() && meta["merge"].is_null(), "extent {extent}, nothing recorded: {v}");
     }
     assert_eq!(text_of(port, Some(&stranger.session), &own, 1, 3), "abc");
@@ -388,7 +388,7 @@ fn a_baseless_draft_is_admitted_with_nothing_moved_and_refuses_a_base_by_name() 
     let edition = edition_with(port, &signed, "abc");
     let v1 = acked_addr(&version_of(port, &signed, &edition, None));
     let plain = draft_with(port, &owner, "xy");
-    let meta = doc_metadata(port, Some(&owner), &plain);
+    let meta = doc_entry(port, Some(&owner), &plain);
     assert!(meta["base"].is_null() && meta["source"].is_null() && meta["merge"].is_null(), "{meta}");
     let ispans = ispans_of(port, &owner, &edition, 1, 3);
     let head = head_position(port);
@@ -400,7 +400,7 @@ fn a_baseless_draft_is_admitted_with_nothing_moved_and_refuses_a_base_by_name() 
     let ack = op(port, Some(&owner), &set_arrangement_frame(&plain, own_count(port, &owner, &plain), &borrowed(&ispans), Some((&v1, 3)), None, Some(&[]), None));
     expect_resp(&ack, "ack");
     assert_eq!(text_of(port, Some(&owner), &plain, 1, 3), "abc");
-    let meta = doc_metadata(port, Some(&owner), &plain);
+    let meta = doc_entry(port, Some(&owner), &plain);
     assert!(meta["base"].is_null() && meta["merge"].is_null(), "nothing moved: {meta}");
     let row = changes_since(port, &owner, head).remove(0);
     assert_eq!(row["op"].as_str(), Some("set_arrangement"));

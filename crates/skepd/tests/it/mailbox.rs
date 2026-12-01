@@ -61,8 +61,8 @@ fn changes_page(port: u16, token: Option<&str>, since: u64) -> Value {
 
 /// Asserts that `doc` names no document to `token`'s reader.
 fn assert_unregistered(port: u16, token: Option<&str>, doc: &str, who: &str) {
-    let v = doc_metadata(port, token, doc);
-    assert_eq!(expect_resp(&v, "rejected")["code"].as_str(), Some("doc_not_registered"), "{who}: {v}");
+    let v = doc_entry(port, token, doc);
+    assert_eq!(v["code"].as_str(), Some("doc_not_registered"), "{who}: {v}");
 }
 
 /// Checks that the claim leaves the claimant's mailbox standing, dated at
@@ -83,14 +83,14 @@ fn a_claim_leaves_the_claimants_mailbox_dated_at_its_home() {
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let stranger = seat_stranger(port, 910);
     let mailbox = mailbox_of(CLAIMANT_ACCOUNT);
-    let home = doc_metadata(port, Some(&owner), CLAIMANT_DOC1);
-    let home_at = expect_resp(&home, "doc_metadata")["at"].as_u64().expect("the home's position");
-    let meta = doc_metadata(port, Some(&owner), &mailbox);
-    let m = expect_resp(&meta, "doc_metadata");
+    let home = doc_entry(port, Some(&owner), CLAIMANT_DOC1);
+    let home_at = home["at"].as_u64().expect("the home's position");
+    let meta = doc_entry(port, Some(&owner), &mailbox);
+    let m = &meta;
     assert_eq!((m["doc"].as_str(), m["owner"].as_str()), (Some(mailbox.as_str()), Some(CLAIMANT_ACCOUNT)), "its own account's: {meta}");
     assert_eq!((m["published"].as_bool(), m["at"].as_u64()), (Some(false), Some(home_at)), "private, dated at its home: {meta}");
-    assert_withheld(&doc_metadata(port, None, &mailbox), &mailbox);
-    assert_withheld(&doc_metadata(port, Some(&stranger.session), &mailbox), &mailbox);
+    assert_withheld_entry(&doc_entry(port, None, &mailbox), &mailbox);
+    assert_withheld_entry(&doc_entry(port, Some(&stranger.session), &mailbox), &mailbox);
     let head = head_position(port);
     let ack = op(port, Some(&owner), &mint_frame(CLAIMANT_ACCOUNT));
     assert_eq!((acked_addr(&ack), acked_at(&ack)), (mailbox, head), "the mailbox standing, at the head the call was judged at: {ack}");
@@ -183,18 +183,18 @@ fn every_account_with_a_home_answers_a_stranger_withheld_at_its_mailbox() {
     ];
     for (account, session) in &homed {
         let mailbox = mailbox_of(account);
-        let home_at = expect_resp(&doc_metadata(port, Some(session), &nth_document(account, 1)), "doc_metadata")["at"].as_u64();
-        let meta = doc_metadata(port, Some(session), &mailbox);
-        let m = expect_resp(&meta, "doc_metadata");
+        let home_at = doc_entry(port, Some(session), &nth_document(account, 1))["at"].as_u64();
+        let meta = doc_entry(port, Some(session), &mailbox);
+        let m = &meta;
         assert_eq!((m["published"].as_bool(), m["at"].as_u64()), (Some(false), home_at), "{account}: its owner reads it, dated at its home: {meta}");
-        assert_withheld(&doc_metadata(port, None, &mailbox), &mailbox);
+        assert_withheld_entry(&doc_entry(port, None, &mailbox), &mailbox);
         for (other, reader) in homed.iter().filter(|(other, _)| other != account) {
             let in_the_subtree = other.starts_with(&format!("{account}.")) || account.starts_with(&format!("{other}."));
-            let v = doc_metadata(port, Some(reader), &mailbox);
+            let v = doc_entry(port, Some(reader), &mailbox);
             if in_the_subtree {
-                assert_eq!(expect_resp(&v, "doc_metadata")["doc"].as_str(), Some(mailbox.as_str()), "{other} reads {account}'s mailbox by the subtree clause: {v}");
+                assert_eq!(v["doc"].as_str(), Some(mailbox.as_str()), "{other} reads {account}'s mailbox by the subtree clause: {v}");
             } else {
-                assert_withheld(&v, &mailbox);
+                assert_withheld_entry(&v, &mailbox);
             }
         }
     }
@@ -242,8 +242,8 @@ fn a_frame_naming_the_system_account_is_refused_on_an_unclaimed_board_and_a_clai
     assert!(claimed(port), "the premise: the board is claimed");
     refused("a bare session, claimed", &open_session(port, CLAIMANT_PRINCIPAL));
     refused("a signed session, claimed", &signed);
-    let meta = doc_metadata(port, None, &head_document);
-    let m = expect_resp(&meta, "doc_metadata");
+    let meta = doc_entry(port, None, &head_document);
+    let m = &meta;
     assert_eq!((m["owner"].as_str(), m["published"].as_bool()), (Some(system.as_str()), Some(true)), "the slot's document is the head document, as it stood: {meta}");
     sd.shutdown();
 }
@@ -282,8 +282,8 @@ fn a_mail_link_made_before_the_home_is_found_before_and_after_it_by_a_search_tha
     assert_unregistered(port, Some(&reader), &mailbox, "the premise: nothing is minted at the mailbox");
     found("before the home");
     assert_eq!(create_doc(port, &reader, &reader_account), nth_document(&reader_account, 1), "the reader mints its home page");
-    assert_withheld(&doc_metadata(port, Some(&writer), &mailbox), &mailbox);
-    assert_withheld(&doc_metadata(port, None, &mailbox), &mailbox);
+    assert_withheld_entry(&doc_entry(port, Some(&writer), &mailbox), &mailbox);
+    assert_withheld_entry(&doc_entry(port, None, &mailbox), &mailbox);
     found("after the home");
     assert!(find_links_ftt_home(port, Some(&reader), &mailbox).is_empty(), "the link is the letter's: the mailbox holds none");
     sd.shutdown();
@@ -344,7 +344,7 @@ fn two_sessions_minting_at_once_create_one_mailbox_beside_the_first_document() {
     let page = changes_page(port, Some(&sessions[0]), before);
     let rows: Vec<(Option<u64>, &Value)> = page["changes"].as_array().expect("changes").iter().map(|row| (row["at"].as_u64(), &row["docs"])).collect();
     assert_eq!(rows, [(Some(home_at), &json!([home, mailbox])), (Some(later_at), &json!([later]))], "{page}");
-    assert_eq!(doc_metadata(port, Some(&sessions[1]), &mailbox)["at"].as_u64(), Some(home_at), "the mailbox was created at the home's commit");
+    assert_eq!(doc_entry(port, Some(&sessions[1]), &mailbox)["at"].as_u64(), Some(home_at), "the mailbox was created at the home's commit");
     sd.shutdown();
 }
 
@@ -461,10 +461,10 @@ fn an_unclaimed_board_refuses_the_op_claim_first_from_an_account_with_a_home_pag
         assert_eq!(verdict(&v), "credential_refused:claim_first", "{who}: {v}");
     }
     assert_eq!(head_position(port), before, "no refusal commits");
-    let home_at = expect_resp(&doc_metadata(port, Some(&signed), CLAIMANT_DOC1), "doc_metadata")["at"].as_u64();
-    let meta = doc_metadata(port, Some(&signed), &mailbox);
+    let home_at = doc_entry(port, Some(&signed), CLAIMANT_DOC1)["at"].as_u64();
+    let meta = doc_entry(port, Some(&signed), &mailbox);
     assert_eq!(
-        (expect_resp(&meta, "doc_metadata")["published"].as_bool(), meta["at"].as_u64()),
+        (meta["published"].as_bool(), meta["at"].as_u64()),
         (Some(false), home_at),
         "the mailbox stands as the home's commit left it: {meta}"
     );

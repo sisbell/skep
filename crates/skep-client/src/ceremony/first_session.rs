@@ -161,9 +161,9 @@ impl FirstSessionReads {
 /// other rejection is the board's refusal; otherwise [`Board::guest`]'s
 /// errors.
 pub fn document_present(board: &Board, doc: &str) -> Result<bool, Halt> {
-    let v = board.guest(&frames::doc_metadata(doc))?;
-    match Rejection::of(&v) {
-        None => match answers::published(&v) {
+    let v = board.guest(&frames::doc_metadata(&[doc]))?;
+    match Rejection::of_one(&v) {
+        None => match answers::sole_entry(&v).and_then(answers::published) {
             Some(true) => Ok(true),
             Some(false) => Err(draft_home(doc, "`doc_metadata` answered `published: false`")),
             None => Err(Halt::face(
@@ -174,7 +174,7 @@ pub fn document_present(board: &Board, doc: &str) -> Result<bool, Halt> {
         },
         Some(r) if r.key() == "doc_not_registered" => Ok(false),
         Some(r) if r.key() == "withheld" => Err(draft_home(doc, "`doc_metadata` answered a guest `withheld`, which is only ever a registered private document")),
-        Some(r) => Err(r.refused(&v)),
+        Some(r) => Err(r.refused_one(&v)),
     }
 }
 
@@ -633,11 +633,16 @@ mod tests {
     }
 
     fn rejected(code: &str) -> Value {
-        json!({"code": code, "disposition": "permanent", "op": "doc_metadata", "resp": "rejected"})
+        json!({"code": code, "disposition": "permanent", "op": "retrieve_doc_v_span_set", "resp": "rejected"})
+    }
+
+    /// The metadata read's refusal of the home, in its entry's place.
+    fn refused(code: &str) -> Value {
+        json!({"as_of": 9, "docs": [{"code": code, "disposition": "permanent"}], "resp": "doc_metadata"})
     }
 
     fn metadata(published: bool) -> Value {
-        json!({"as_of": 9, "doc": HOME, "owner": ACCOUNT, "published": published, "resp": "doc_metadata"})
+        json!({"as_of": 9, "docs": [{"doc": HOME, "owner": ACCOUNT, "published": published}], "resp": "doc_metadata"})
     }
 
     /// REG-1.52: the resume read is the metadata read, in three arms.
@@ -654,10 +659,10 @@ mod tests {
     #[test]
     fn the_resume_read_is_the_metadata_read_in_three_arms() {
         let span_set = json!({"as_of": 9, "resp": "span_set", "set": [{"start": "1.1", "width": "0.2"}]});
-        let absent = home(rejected("doc_not_registered"), rejected("doc_not_registered"));
+        let absent = home(refused("doc_not_registered"), rejected("doc_not_registered"));
         assert_eq!(document_present(&fake::board(&absent), HOME), Ok(false), "no document: the caller mints");
         assert_eq!(document_present(&fake::board(&home(metadata(true), span_set.clone())), HOME), Ok(true), "a published home: the caller resumes");
-        for (draft, read) in [(home(metadata(false), span_set.clone()), "`published: false`"), (home(rejected("withheld"), rejected("withheld")), "`withheld`")] {
+        for (draft, read) in [(home(metadata(false), span_set.clone()), "`published: false`"), (home(refused("withheld"), rejected("withheld")), "`withheld`")] {
             let halt = document_present(&fake::board(&draft), HOME).expect_err("a draft home halts");
             let Halt::Halt(face) = &halt else { panic!("a halt's face, never the board's refusal passed through: {halt}") };
             assert_eq!(face.state, format!("the home {HOME} is a DRAFT, and nothing is written into it"));
@@ -669,9 +674,9 @@ mod tests {
             assert_eq!(draft.log(), ["POST /op doc_metadata", "POST /op doc_metadata"], "and nothing follows them: no session, no mint");
         }
         assert_eq!(absent.log(), ["POST /op doc_metadata"], "the one read, and it is the metadata read");
-        let refused = document_present(&fake::board(&home(rejected("not_a_document"), span_set.clone())), HOME).expect_err("another refusal");
-        assert!(matches!(&refused, Halt::Refused(r) if r.token() == "not_a_document"), "the board's own refusal: {refused}");
-        let shapeless = document_present(&fake::board(&home(json!({"as_of": 9, "resp": "doc_metadata"}), span_set)), HOME).expect_err("no bit");
+        let other = document_present(&fake::board(&home(refused("not_a_document"), span_set.clone())), HOME).expect_err("another refusal");
+        assert!(matches!(&other, Halt::Refused(r) if r.token() == "not_a_document"), "the board's own refusal: {other}");
+        let shapeless = document_present(&fake::board(&home(json!({"as_of": 9, "docs": [{"doc": HOME}], "resp": "doc_metadata"}), span_set)), HOME).expect_err("no bit");
         assert!(shapeless.exit_code() == 3 && shapeless.to_string().contains("a shape this client does not know"), "{shapeless}");
     }
 }

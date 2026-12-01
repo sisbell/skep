@@ -168,8 +168,8 @@ fn head(port: u16) -> u64 {
 }
 
 fn link_resident(port: u16, token: Option<&str>, a: &str) -> bool {
-    let v = op(port, token, &format!(r#"{{"op":"read_link","a":"{a}"}}"#));
-    !expect_resp(&v, "link_value")["link"].is_null()
+    let v = op(port, token, &format!(r#"{{"op":"read_link","links":["{a}"]}}"#));
+    !expect_resp(&v, "link_value")["links"][0]["link"].is_null()
 }
 
 /// H1 cell 1 — the GRANT-TYPED target (PUB-6.30), every caller class, and

@@ -169,13 +169,13 @@ fn pub_8_43_serving_bound_is_closed() {
     // The two publication reads (lane 3.4) reach the wire. `doc_metadata` on
     // the published home answers its state; on a private draft it takes the
     // SAME doc-argument consult the sweep does — withheld to the guest.
-    let v = op(port, Some(&owner), &format!(r#"{{"op":"doc_metadata","doc":"{CLAIMANT_DOC1}"}}"#));
-    let meta = expect_resp(&v, "doc_metadata");
+    let v = op(port, Some(&owner), &format!(r#"{{"op":"doc_metadata","docs":["{CLAIMANT_DOC1}"]}}"#));
+    let meta = &expect_resp(&v, "doc_metadata")["docs"][0];
     assert_eq!(meta["published"].as_bool(), Some(true), "the home is published: {v}");
     assert_eq!(meta["owner"].as_str(), Some(CLAIMANT_ACCOUNT), "the owner is carried: {v}");
     assert_eq!(meta["doc"].as_str(), Some(CLAIMANT_DOC1), "the doc is the trunk: {v}");
-    let v = op(port, None, &format!(r#"{{"op":"doc_metadata","doc":"{draft}"}}"#));
-    assert_withheld(&v, &draft);
+    let v = op(port, None, &format!(r#"{{"op":"doc_metadata","docs":["{draft}"]}}"#));
+    assert_withheld_entry(&sole(&v), &draft);
 
     // `edition_claims` reaches the wire too: over the published home it answers
     // its class (empty here — no claim denotes it), and over a private draft
@@ -288,10 +288,10 @@ fn a_draft_homed_link_is_dropped_from_the_guest_s_result_sets_and_absent_by_addr
     // LINK-ADDRESS ABSENCE (PUB-6.6): ⊥ to the guest, as a never-deposited
     // address — `link: null`, `{"err":"invalid"}` (never ⟨⟩), `not_a_link`
     // from both pointwise reads (never `false`, the retracted link's answer).
-    let v = op(port, None, &format!(r#"{{"op":"read_link","a":"{link}"}}"#));
-    assert!(expect_resp(&v, "link_value")["link"].is_null(), "absent to the guest: {v}");
-    let v = op(port, Some(&owner), &format!(r#"{{"op":"read_link","a":"{link}"}}"#));
-    assert!(!expect_resp(&v, "link_value")["link"].is_null(), "present to the owner: {v}");
+    let v = op(port, None, &format!(r#"{{"op":"read_link","links":["{link}"]}}"#));
+    assert!(expect_resp(&v, "link_value")["links"][0]["link"].is_null(), "absent to the guest: {v}");
+    let v = op(port, Some(&owner), &format!(r#"{{"op":"read_link","links":["{link}"]}}"#));
+    assert!(!expect_resp(&v, "link_value")["links"][0]["link"].is_null(), "present to the owner: {v}");
     let v = op(port, None, &format!(r#"{{"op":"follow_link","a":"{link}","slot":1}}"#));
     assert_eq!(
         expect_resp(&v, "follow")["result"],

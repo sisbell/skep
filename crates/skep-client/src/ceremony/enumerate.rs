@@ -55,8 +55,8 @@ pub struct Closure {
 ///
 /// [`Board::guest`]'s errors.
 pub fn link_subject(board: &Board, link: &str) -> Result<Option<String>, Halt> {
-    let lv = board.guest(&frames::read_link(link))?;
-    Ok(answers::link_to(&lv).map(str::to_string))
+    let lv = board.guest(&frames::read_link(&[link]))?;
+    Ok(answers::sole_entry(&lv).and_then(answers::link_to).map(str::to_string))
 }
 
 /// Returns the enroll links homed in `home`, each with its subject.
@@ -284,11 +284,11 @@ mod tests {
                     fake::json(200, json!({"addrs": addrs, "as_of": 9, "resp": "addrs"}))
                 }
                 Some("read_link") => {
-                    let to = match f["a"].as_str() {
+                    let to = match f["links"][0].as_str() {
                         Some("1.0.1.0.1.0.2.1") => "1.0.3",
                         _ => "1.0.2",
                     };
-                    fake::json(200, json!({"as_of": 9, "resp": "link_value", "link": {"slots": [[], [{"start": to, "width": "0.0.1"}], []]}}))
+                    fake::json(200, json!({"as_of": 9, "resp": "link_value", "links": [{"at": null, "link": {"slots": [[], [{"start": to, "width": "0.0.1"}], []]}, "time": null, "time_from": null}]}))
                 }
                 other => panic!("the closure sends no {other:?}"),
             }

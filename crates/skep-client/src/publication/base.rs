@@ -158,9 +158,9 @@ pub fn draft_base(p: &Publisher<'_>, doc: &Address, draft: &Address) -> Result<B
 /// chain: the draft's read of [`draft_base`], and each of [`left_behind`]'s.
 fn recorded(door: &Door<'_>, doc: &str, draft: &Address) -> Result<Base, Fault> {
     let draft_text = draft.to_string();
-    let frame = frames::doc_metadata(&draft_text);
+    let frame = frames::doc_metadata(&[&draft_text]);
     let answer = door.answered(&draft_text, &frame)?;
-    let meta = answers::metadata(&answer).ok_or_else(|| shape(&frame, &answer))?;
+    let meta = answers::sole_entry(&answer).and_then(answers::metadata).ok_or_else(|| shape(&frame, &answer))?;
     let Some(base) = meta.base else {
         let free = meta.source.is_some_and(|source| !in_chain(&source, doc));
         return Ok(Base::Unrecorded(if free { Unrecorded::FreeStanding } else { Unrecorded::NoRecord }));

@@ -69,7 +69,7 @@ const HELD: u64 = 9;
 /// A `doc_metadata` answer for `S` at position 20: a private draft of the
 /// person's, holding [`HELD`] positions, no marker.
 fn metadata(published: bool) -> Value {
-    json!({"resp": "doc_metadata", "as_of": 20, "doc": S, "published": published, "owner": ACCOUNT, "merge": null, "own_count": HELD.to_string()})
+    json!({"resp": "doc_metadata", "as_of": 20, "docs": [{"doc": S, "published": published, "owner": ACCOUNT, "merge": null, "own_count": HELD.to_string()}]})
 }
 
 /// The ispans a restore's write places, read off its frame: the one change it
@@ -218,7 +218,7 @@ fn the_records_of_several_images_are_read_at_once_each_span_asked_once() {
     assert_eq!(reads[0].2["q"]["home"], frames::unit_span(S));
     assert_eq!(reads[0].2["q"]["from"], json!([frames::i_span(&format!("{s}.1"), 11), frames::i_span(&format!("{s}.20"), 3)]), "each span once");
     assert_eq!((&reads[3].2["q"]["home"], &reads[3].2["q"]["from"]), (&frames::unit_span(Z), &json!([frames::i_span(&format!("{z}.1"), 4)])), "Z's own query");
-    assert_eq!(reads[4].2["a"], format!("{Z}.0.2.9"), "Z's hit read in Z's account, the person's hits not again");
+    assert_eq!(reads[4].2["links"][0], format!("{Z}.0.2.9"), "Z's hit read in Z's account, the person's hits not again");
     assert_eq!(records(&fake::board(&Fake::unread()), &token(), &[&Image::default(), &Image::default()]), Ok(Vec::new()), "no ispan: nothing read");
     for n in 1..=2 {
         let dying = dying_at(n);
@@ -253,12 +253,12 @@ fn by_home(req: &Request, z_hits: &[String]) -> Option<Response> {
             Some(fake::json(200, json!({"resp": "addrs", "as_of": 20, "addrs": hits})))
         }
         "read_link" => {
-            let (from, to, width) = match f["a"].as_str() {
+            let (from, to, width) = match f["links"][0].as_str() {
                 Some(a) if a.starts_with(S) => (format!("{S}.0.1.1"), format!("{E}.0.1.20"), 11),
                 _ => (format!("{Z}.0.1.1"), format!("{F}.0.1.30"), 4),
             };
             let slots = json!([[frames::i_span(&from, width)], [frames::i_span(&to, width)], frames::unit_span(T_CORRESPONDENCE)]);
-            Some(fake::json(200, json!({"resp": "link_value", "as_of": 20, "at": 15, "link": {"slots": slots}})))
+            Some(fake::json(200, json!({"resp": "link_value", "as_of": 20, "links": [{"at": 15, "link": {"slots": slots}, "time": null, "time_from": null}]})))
         }
         _ => None,
     }
@@ -275,7 +275,7 @@ fn homed(z_hits: Vec<String>) -> Arc<Fake> {
 fn asked(fake: &Fake) -> (Vec<Value>, Vec<Value>) {
     let reads = served(fake);
     let homes = reads.iter().filter(|(_, _, f)| f["op"] == "find_links_ftt").map(|(_, _, f)| f["q"]["home"].clone()).collect();
-    let links = reads.iter().filter(|(_, _, f)| f["op"] == "read_link").map(|(_, _, f)| f["a"].clone()).collect();
+    let links = reads.iter().filter(|(_, _, f)| f["op"] == "read_link").map(|(_, _, f)| f["links"][0].clone()).collect();
     (homes, links)
 }
 
@@ -489,8 +489,8 @@ fn answer(req: &Request) -> Response {
         ("/op-at", "image") => fake::json(200, json!({"resp": "ispans", "as_of": 12, "ispans": [{"i_start": format!("{S}.0.1.1"), "width": "11"}, {"i_start": format!("{S}.0.1.20"), "width": "3"}]})),
         ("/op", "find_links_ftt") => fake::json(200, json!({"resp": "addrs", "as_of": 20, "addrs": [format!("{S}.0.2.1"), format!("{Z}.0.2.9"), format!("{S}.0.2.2")]})),
         ("/op", "read_link") => {
-            let ty = if f["a"] == format!("{S}.0.2.1") { frames::unit_span(T_CORRESPONDENCE) } else { frames::unit_span("1.1.0.1.0.1.0.3.13") };
-            fake::json(200, json!({"resp": "link_value", "as_of": 20, "at": 15, "link": {"slots": [[frames::i_span(&format!("{S}.0.1.1"), 11)], [frames::i_span(&format!("{E}.0.1.20"), 11)], ty]}}))
+            let ty = if f["links"][0] == format!("{S}.0.2.1") { frames::unit_span(T_CORRESPONDENCE) } else { frames::unit_span("1.1.0.1.0.1.0.3.13") };
+            fake::json(200, json!({"resp": "link_value", "as_of": 20, "links": [{"at": 15, "link": {"slots": [[frames::i_span(&format!("{S}.0.1.1"), 11)], [frames::i_span(&format!("{E}.0.1.20"), 11)], ty]}, "time": null, "time_from": null}]}))
         }
         ("/op", "set_arrangement") => fake::json(200, json!({"resp": "ack", "at": 21})),
         other => panic!("the restore sent a frame the fake does not answer: {other:?}"),
@@ -557,8 +557,8 @@ fn the_reads_run_in_order_and_the_one_write_sends_the_mapped_state() {
     assert_eq!(query["home"], frames::unit_span(S));
     assert_eq!(query["from"], json!([frames::i_span(&format!("{S}.0.1.1"), 11), frames::i_span(&format!("{S}.0.1.20"), 3)]));
     assert_eq!((query["to"].as_str(), query["ty"].clone()), (Some("any"), frames::unit_span(T_CORRESPONDENCE)));
-    assert_eq!(reads[4].2["a"], format!("{S}.0.2.1"));
-    assert_eq!(reads[5].2["a"], format!("{S}.0.2.2"), "the other account's hit is judged off its address and never read");
+    assert_eq!(reads[4].2["links"][0], format!("{S}.0.2.1"));
+    assert_eq!(reads[5].2["links"][0], format!("{S}.0.2.2"), "the other account's hit is judged off its address and never read");
     let restored = restore(&board, &token(), &p).expect("restored");
     assert_eq!(restored, Restored { draft: a(S), at: 12, position: 21 });
     let (path, at, write) = served(&fake).pop().expect("the write");
@@ -631,7 +631,7 @@ fn a_record_mapping_the_state_past_the_range_is_faced_at_the_read() {
     let s = format!("{S}.0.1");
     let held = ispans_at(&[(&s, 5, 3)]);
     let to = frames::i_span(&format!("{E}.0.1.{}", u64::MAX - 2), 11);
-    let link = json!({"resp": "link_value", "as_of": 20, "at": 15, "link": {"slots": [[frames::i_span(&format!("{s}.1"), 11)], [to], frames::unit_span(T_CORRESPONDENCE)]}});
+    let link = json!({"resp": "link_value", "as_of": 20, "links": [{"at": 15, "link": {"slots": [[frames::i_span(&format!("{s}.1"), 11)], [to], frames::unit_span(T_CORRESPONDENCE)]}, "time": null, "time_from": null}]});
     let fake = holding(3, move |_, _| held.clone(), vec![format!("{S}.0.2.1")], link);
     let answer = past(&fake::board(&fake), &token(), &a(S), 12);
     assert!(
@@ -708,7 +708,7 @@ fn a_restore_on_a_board_serving_no_count_is_faced_with_nothing_written() {
         let mut answered = answer(req);
         if fake::frame(req)["op"] == "doc_metadata" {
             let mut meta = metadata(false);
-            meta.as_object_mut().expect("an object").remove("own_count");
+            meta["docs"][0].as_object_mut().expect("an object").remove("own_count");
             answered = fake::json(200, meta);
         }
         answered

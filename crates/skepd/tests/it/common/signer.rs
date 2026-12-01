@@ -618,7 +618,7 @@ fn read_with_stands(port: u16, token: &str, account: &str, edition: &str, set: &
             && link["slots"][1][0]["start"].as_str() == Some(set);
         exact
             && effective_owner(port, Some(token), &home).is_some_and(|(prefix, _)| prefix == account)
-            && doc_metadata(port, Some(token), &home)["published"].as_bool() == Some(true)
+            && doc_entry(port, Some(token), &home)["published"].as_bool() == Some(true)
     })
 }
 

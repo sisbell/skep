@@ -157,9 +157,11 @@ impl Registry {
         key.fingerprint
     }
 
-    /// Returns the home's `doc_metadata`, read as a guest.
+    /// Returns the home's `doc_metadata` entry — its list of one's — read
+    /// as a guest: its metadata, or its refusal in its place.
     fn metadata(&self, home: &str) -> Value {
-        self.board.guest(&frames::doc_metadata(home)).expect("the metadata read")
+        let v = self.board.guest(&frames::doc_metadata(&[home])).expect("the metadata read");
+        skep_client::board::sole_entry(&v).cloned().unwrap_or_else(|| panic!("a list answer of one: {v}"))
     }
 
     fn head(&self) -> u64 {

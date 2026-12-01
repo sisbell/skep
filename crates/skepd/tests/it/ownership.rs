@@ -175,9 +175,9 @@ fn foreign_nullify_target_rejects_not_owner_naming_the_link() {
 
     // The link is still active: the owner's view is unchanged (read as the
     // owner — a draft-homed link is ABSENT to a guest, PUB-6.6).
-    let v = op(port, Some(&s1), &format!(r#"{{"op":"read_link","a":"{link}"}}"#));
+    let v = op(port, Some(&s1), &format!(r#"{{"op":"read_link","links":["{link}"]}}"#));
     assert!(
-        !expect_resp(&v, "link_value")["link"].is_null(),
+        !expect_resp(&v, "link_value")["links"][0]["link"].is_null(),
         "the foreign retraction must not have landed"
     );
     // And the owner's own retraction still works.

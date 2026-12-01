@@ -292,7 +292,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::{json, Map, Value};
 use skep_address::Address;
 use skep_client::address::{account_of, is_address_text};
-use skep_client::board::{frames, merge_marker, whole_image_read, Answer, LinkSpan, LinkValue, MergeMarker, Rejection};
+use skep_client::board::{frames, merge_marker, sole_entry, whole_image_read, Answer, LinkSpan, LinkValue, MergeMarker, Rejection};
 use skep_client::halt::Halt;
 use skep_client::publication::{self as lib, Ack, AckVia, Base, Built, Confirmed, Destination, Fault, Inert, LineageCause, Missing, OriginAnswer, OwedAnswer, OwnFault, PartKey, Placement, Publisher, RaceKey, Refusal as PubRefusal, Restatement, RowKind, Sent, Standing, SupersedeCause, Switches, Term, Unrecorded, Verdict};
 use skep_client::sheet::render_inert;
@@ -663,24 +663,27 @@ impl Shell {
         }
     }
 
-    /// Reads `doc_metadata(doc)` under the session, answering the document.
+    /// Reads `doc_metadata(doc)` under the session — a list of the one
+    /// document — answering its entry, the document's metadata.
     ///
     /// # Errors
     ///
     /// Returns `unreadable` and `no_such_document` naming `doc` for the
-    /// board's `withheld` and `doc_not_registered`, its other verdicts
-    /// verbatim, `unreachable`, and `session_died` where the read met the
-    /// death signal.
+    /// board's `withheld` and `doc_not_registered` — the entry's refusal in
+    /// its place, or the whole answer's — its other verdicts verbatim,
+    /// `unreachable`, and `session_died` where the read met the death
+    /// signal. An answer that is no list of one is handed back whole, for
+    /// the caller's shape check to face.
     pub(super) fn metadata_read(&self, session: &SessionEntry, doc: &Address) -> Result<Value, Refusal> {
         let text = doc.to_string();
-        let v = self.family_read(session, &frames::doc_metadata(&text))?;
-        match Rejection::of(&v) {
+        let v = self.family_read(session, &frames::doc_metadata(&[&text]))?;
+        match Rejection::of_one(&v) {
             Some(r) => Err(match r.key() {
                 "withheld" => Refusal::shell(Name::UNREADABLE, json!({"doc": text})),
                 "doc_not_registered" => Refusal::shell(Name::NO_SUCH_DOCUMENT, json!({"doc": text})),
-                _ => Refusal::from(r.refused(&v)),
+                _ => Refusal::from(r.refused_one(&v)),
             }),
-            None => Ok(v),
+            None => Ok(sole_entry(&v).cloned().unwrap_or(v)),
         }
     }
 

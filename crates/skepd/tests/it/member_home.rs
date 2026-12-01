@@ -528,9 +528,9 @@ fn the_feed_row_of_a_member_homed_link_names_the_member() {
         assert!(row.get("key").is_none(), "and no key: {row}");
     }
     let then = op_at_ok(port, None, at, &read_link_frame(&l1));
-    assert_eq!(expect_resp(&then, "link_value")["link"]["slots"].as_array().map(Vec::len), Some(3), "{then}");
+    assert_eq!(expect_resp(&then, "link_value")["links"][0]["link"]["slots"].as_array().map(Vec::len), Some(3), "{then}");
     let earlier = op_at_ok(port, None, before, &read_link_frame(&l1));
-    assert!(expect_resp(&earlier, "link_value")["link"].is_null(), "{earlier}");
+    assert!(expect_resp(&earlier, "link_value")["links"][0]["link"].is_null(), "{earlier}");
     sd.shutdown();
 }
 

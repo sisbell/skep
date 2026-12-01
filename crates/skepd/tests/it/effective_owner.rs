@@ -82,7 +82,7 @@ fn a_seat_answers_itself_and_an_unallocated_first_sub_account_answers_the_seat_a
     // answers all the same: nothing is withheld here.
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let draft = owner_draft(port, &owner);
-    assert_withheld(&doc_metadata(port, None, &draft), &draft);
+    assert_withheld_entry(&doc_entry(port, None, &draft), &draft);
     for addr in [CLAIMANT_DOC1.to_string(), draft.clone(), format!("{draft}.0.1.1"), format!("{x}.0.999")] {
         assert_eq!(effective_owner(port, None, &addr), x_seat, "{addr} is X's");
     }
@@ -306,8 +306,8 @@ fn the_setup_act_meets_not_authorized_reads_the_owner_and_resumes_at_op_three() 
     let as_agent_space = open_signed_session(port, adopted, &device_key());
     let home = acked_addr(&op(port, Some(&as_agent_space), &create_frame(&agent_space, Some(true))));
     assert_eq!(home, format!("{agent_space}.0.1"), "X.1's doc 1, at its computable address");
-    let meta = doc_metadata(port, None, &home);
-    let meta = expect_resp(&meta, "doc_metadata");
+    let meta = doc_entry(port, None, &home);
+    let meta = &meta;
     assert_eq!(meta["published"].as_bool(), Some(true), "born published: {meta}");
     assert_eq!(meta["owner"].as_str(), Some(agent_space.as_str()), "{meta}");
     assert_eq!(effective_owner(port, None, &home), Some((agent_space.clone(), adopted)));

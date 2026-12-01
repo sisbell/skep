@@ -398,11 +398,11 @@ fn a_drafts_landing_record_is_read_through_the_draft_whatever_landed_since() {
         "the premise: the merger's newest record of the merge names L2"
     );
     let marker = |draft: &Address| {
-        let frame = frames::doc_metadata(&draft.to_string());
+        let frame = frames::doc_metadata(&[draft.to_string()]);
         let Answer::Document(v) = board.op(Some(session.token()), &frame).expect("the read") else {
             panic!("closed")
         };
-        crate::board::answers::merge_marker(&v).flatten().expect("the draft's marker")
+        crate::board::answers::sole_entry(&v).and_then(crate::board::answers::merge_marker).flatten().expect("the draft's marker")
     };
     let (marked, marked_elsewhere) = (marker(&l), marker(&l2));
     let at = marked.at.expect("the marker's position");

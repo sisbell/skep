@@ -2,8 +2,9 @@
 //!
 //! That predicate is its world's own or a supplied [`ReadPredicate`], bound
 //! once per request by [`OperationSurface::readable_by`]. Here too are the
-//! two consults it drives ([`consult_read`],
-//! [`OperationSurface::consult_write`]), the link-address absence rule
+//! two consults it drives ([`consult_read`] with its entry-by-entry form
+//! [`consult_entries`], and [`OperationSurface::consult_write`]), the
+//! link-address absence rule
 //! ([`home_readable`]), the visibility class lent to a store for one write
 //! ([`OperationSurface::visible_to`]), and the three per-variant tables only
 //! the write consult asks, [`Op::write_consult`],
@@ -32,7 +33,7 @@ use skep_namespace::PrincipalId;
 
 use super::{OperationSurface, WriteCtx};
 use crate::reject::{rejection, FaultSite, RejectCode, Rejection};
-use crate::request::{AskedIspanFault, Op};
+use crate::request::{AskedIspanFault, Op, OpKind};
 use crate::successor::Judgment;
 use crate::world::FebeWorld;
 
@@ -255,7 +256,9 @@ pub(super) fn home_readable(a: &Address, readable: &dyn Fn(&Address) -> bool) ->
 ///
 /// 1. The first unreadable named document of the read, in declaration order
 ///    ([`Op::doc_arguments`], PUB-6.4), answers `Withheld` naming itself —
-///    `reorder`, `site.addr` the document, no `detail` (PUB-8.5).
+///    `reorder`, `site.addr` the document, no `detail` (PUB-8.5). A
+///    doc-metadata list names none here: each of its documents is judged in
+///    its own entry's place ([`consult_entries`]).
 /// 2. Then the derived list (the media record's "each I-span confined to one
 ///    derived document"; PUB-6.38; M-I2 (a)): the documents the read derives
 ///    rather than names — [`Op::derived_doc_arguments`], the read by
@@ -275,13 +278,7 @@ pub(super) fn home_readable(a: &Address, readable: &dyn Fn(&Address) -> bool) ->
 ///
 /// [`OperationSurface::execute`]: crate::OperationSurface::execute
 pub fn consult_read(op: &Op, readable: &dyn Fn(&Address) -> bool) -> Result<(), Rejection> {
-    let withheld = |doc: &Address| {
-        Rejection::classified(
-            op.kind(),
-            RejectCode::Withheld,
-            Some(FaultSite { addr: Some(doc.clone()), ..FaultSite::default() }),
-        )
-    };
+    let withheld = |doc: &Address| withheld(op.kind(), doc);
     for doc in op.doc_arguments() {
         if !readable(doc) {
             return Err(withheld(doc));
@@ -304,6 +301,44 @@ pub fn consult_read(op: &Op, readable: &dyn Fn(&Address) -> bool) -> Result<(), 
         }
     }
     Ok(())
+}
+
+/// Runs the doc-argument consult entry by entry, over a list read's
+/// documents (PUB-6.12).
+///
+/// It is [`consult_read`]'s verdict for a read that answers each document it
+/// names in that document's own place — the doc-metadata list,
+/// [`Op::DocMetadata`] — where one document the caller may not read refuses
+/// its own entry and never the list: one verdict a document, in the list's
+/// order, `Ok` where `readable` admits it, else the `Withheld`
+/// [`consult_read`] gives a named document — `reorder`, `site.addr` the
+/// document, no `detail` (PUB-8.5). A document named twice is judged twice.
+/// Every other read answers the empty list here: its documents are
+/// [`consult_read`]'s, the whole request's verdict.
+///
+/// Public, because two callers must give one entry one verdict.
+/// [`OperationSurface::execute`]'s read dispatch judges a list's entries
+/// through it over the predicate it binds off the snapshot it pins, each
+/// document's registration and metadata read behind its `Ok`; a transport
+/// answering a historical read runs it over the head's predicate before it
+/// reconstructs the N-world, so a document the head refuses answers
+/// `withheld` at every position and occupies no reconstruction for a list
+/// that names no other (PUB-6.49). The verdict lives here, so the two
+/// answers cannot come apart.
+///
+/// [`OperationSurface::execute`]: crate::OperationSurface::execute
+pub fn consult_entries(op: &Op, readable: &dyn Fn(&Address) -> bool) -> Vec<Result<(), Rejection>> {
+    let Op::DocMetadata { docs } = op else { return Vec::new() };
+    docs.iter().map(|doc| if readable(doc) { Ok(()) } else { Err(withheld(op.kind(), doc)) }).collect()
+}
+
+/// Returns the consult's refusal of `doc`: `Withheld` naming it.
+///
+/// `reorder`, `site.addr` the document, no `detail` (PUB-8.5) — the one
+/// spelling of the verdict, which [`consult_read`] gives a request and
+/// [`consult_entries`] an entry.
+fn withheld(kind: OpKind, doc: &Address) -> Rejection {
+    Rejection::classified(kind, RejectCode::Withheld, Some(FaultSite { addr: Some(doc.clone()), ..FaultSite::default() }))
 }
 
 /// Whether the write door consults an op, and what its consult stands behind.

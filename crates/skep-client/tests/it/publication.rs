@@ -40,7 +40,7 @@ use skep_client::sign::{sig_hex, Signer};
 use skep_identity::{entry_body_empty, entry_body_make_link, entry_body_publish, entry_frame, unit_span, ContentFreeOp, DocTerm, EntryBody, EntrySlot, LinkSlots, ShotSegmentPiece};
 use skep_signature::HybridSigner;
 
-use crate::common::{bare, board, claim, insert_text, keygen, mint, spawn, wire_delegate, wire_session};
+use crate::common::{bare, board, claim, insert_text, keygen, mint, sole, spawn, wire_delegate, wire_session};
 
 const ACCOUNT: &str = "1.0.1";
 const PRINCIPAL: u64 = 1;
@@ -286,7 +286,7 @@ fn offered_oracle(board: &Board, token: &Token, doc: &str, from: u64, width: u64
         }).collect()
     };
     let owner_and_state = |d: &str| -> (String, bool) {
-        let m = read(board, token, &frames::doc_metadata(d));
+        let m = sole(&read(board, token, &frames::doc_metadata(&[d])));
         (m["owner"].as_str().unwrap().to_string(), m["published"].as_bool().unwrap())
     };
     let home_of = |link: &str| link[..link.rfind(".0.2.").unwrap()].to_string();
@@ -298,7 +298,7 @@ fn offered_oracle(board: &Board, token: &Token, doc: &str, from: u64, width: u64
         if owner != ACCOUNT || published {
             continue;
         }
-        let value = read(board, token, &frames::read_link(link));
+        let value = sole(&read(board, token, &frames::read_link(&[link])));
         let slots = &value["link"]["slots"];
         if slots[2][0]["start"].as_str() == Some(frames::T_CORRESPONDENCE) {
             continue;
@@ -315,7 +315,7 @@ fn offered_oracle(board: &Board, token: &Token, doc: &str, from: u64, width: u64
         let dropped = claims["claims"].as_array().unwrap().iter().any(|row| {
             let new = row["new"].as_str().unwrap();
             let (new_owner, new_published) = owner_and_state(&home_of(new));
-            let successor = read(board, token, &frames::read_link(new));
+            let successor = sole(&read(board, token, &frames::read_link(&[new])));
             let mut ends = slot_addresses(&successor["link"]["slots"][0]);
             ends.extend(slot_addresses(&successor["link"]["slots"][1]));
             new_owner == ACCOUNT && new_published && !on_selection.is_empty() && on_selection.difference(&held).all(|a| ends.contains(a))
@@ -494,8 +494,8 @@ fn the_composition_enumerates_as_the_daemon_filters_and_its_one_request_lands() 
     assert_eq!((again.member, again.at, again.via), (ack.member.clone(), ack.at, AckVia::Answer), "the memo answers the same id");
     let member = ack.member.to_string();
     let registered = |doc: &str| -> bool {
-        let Answer::Document(v) = board.op(Some(&token), &frames::doc_metadata(doc)).unwrap() else { panic!("closed") };
-        v["resp"].as_str() == Some("doc_metadata")
+        let Answer::Document(v) = board.op(Some(&token), &frames::doc_metadata(&[doc])).unwrap() else { panic!("closed") };
+        sole(&v).get("code").is_none()
     };
     assert!(!registered(&format!("{e}.3")), "no third member: one version");
     assert!(!registered(&format!("{e}.1.1")), "no daughter");
@@ -503,7 +503,7 @@ fn the_composition_enumerates_as_the_daemon_filters_and_its_one_request_lands() 
     // WHAT THE ONE COMMIT HOLDS.
     assert_eq!(image(&board, &token, &member, 1, 34), vec![(format!("{e}.0.1.1"), 29), (format!("{o}.0.1.1"), 5)], "the new words minted under E after the kept words; the window by reference");
     assert_eq!(image(&board, &bare_token, d, 1, 34), vec![(format!("{e}.0.1.1"), 29), (format!("{o}.0.1.1"), 5)], "the draft re-windowed at its kept place");
-    let link_at = |a: &str| read(&board, &token, &frames::read_link(a));
+    let link_at = |a: &str| sole(&read(&board, &token, &frames::read_link(&[a])));
     let copy1 = link_at(&format!("{member}.0.2.1"));
     assert_eq!(copy1["link"]["slots"][1], json!([{"start": format!("{e}.0.1.21"), "width": "0.0.0.0.0.0.0.3"}]), "the bold's copy on the fresh identity: {copy1}");
     assert_eq!(copy1["at"].as_u64(), Some(ack.at));
@@ -588,7 +588,7 @@ fn a_cut_copys_rest_keeps_a_fresh_mark_and_a_citations_original_stands() {
     let fresh = read(&board, &token, &frames::find_links_four(frames::Slot::Spans(&frames::unit_span(d).as_array().unwrap().clone()), frames::Slot::Any, frames::Slot::Spans(&[frames::i_span(&format!("{e}.0.1.15"), 2)]), frames::Slot::Spans(&frames::unit_span(T_HEADING).as_array().unwrap().clone())));
     let marks: Vec<&str> = fresh["addrs"].as_array().unwrap().iter().filter_map(Value::as_str).filter(|a| *a != heading).collect();
     assert_eq!(marks.len(), 1, "one fresh heading in D over the rest: {fresh}");
-    let value = read(&board, &token, &frames::read_link(marks[0]));
+    let value = sole(&read(&board, &token, &frames::read_link(&[marks[0]])));
     assert_eq!(value["link"]["slots"][1], json!([{"start": format!("{e}.0.1.15"), "width": "0.0.0.0.0.0.0.2"}]), "over exactly the rest: {value}");
     assert_eq!(value["at"].as_u64(), Some(ack.at), "written in the one commit");
     let ended = read(&board, &token, &frames::find_links_ftt(T_RETRACTION, &heading));
@@ -699,7 +699,7 @@ fn a_second_publication_offers_nothing_the_first_accepted_on_the_words_it_re_min
     let Sent::Acknowledged(ack) = sent else { panic!("{sent:?}") };
     let e3 = format!("{e}.3");
     assert_eq!(ack.member.to_string(), e3);
-    assert!(read(&board, &token, &frames::read_link(&format!("{e3}.0.2.1")))["link"].is_null(), "no copy in E.3");
+    assert!(sole(&read(&board, &token, &frames::read_link(&[format!("{e3}.0.2.1")])))["link"].is_null(), "no copy in E.3");
     session.close().expect("close");
 }
 
@@ -966,7 +966,7 @@ fn a_far_end_original_is_offered_and_lands_at_the_shot_that_publishes_its_words(
     let note = make_link(&board, &session, &bare_token, &device, n, false, spec(e1, 5, 5, e, 5), spec(d, 22, 2, d, 3), T_CITATION);
     let p = Publisher { board: &board, token: &token, account: ACCOUNT, signer: &device };
     let claims = |link: &str| read(&board, &token, &frames::in_claims(link))["claims"].as_array().cloned().unwrap_or_default();
-    let to_of = |claim: &Value| read(&board, &token, &frames::read_link(claim["new"].as_str().unwrap()))["link"]["slots"][1].clone();
+    let to_of = |claim: &Value| sole(&read(&board, &token, &frames::read_link(&[claim["new"].as_str().unwrap()])))["link"]["slots"][1].clone();
     // The draft's words left out: the window, now the second ispan, kept
     // private.
     let first = Inputs { selection: vec![ispan(e, 1, 19), ispan(o, 1, 5)], ..inputs(&seeded) };
@@ -1243,7 +1243,7 @@ fn a_family_publication_re_mints_two_drafts_words_and_homes_a_record_in_each() {
             .unwrap()
             .iter()
             .map(|a| {
-                let link = read(&board, &token, &frames::read_link(a.as_str().unwrap()));
+                let link = sole(&read(&board, &token, &frames::read_link(&[a.as_str().unwrap()])));
                 let slot = |k: usize| (link["link"]["slots"][k][0]["start"].as_str().unwrap().to_string(), link["link"]["slots"][k][0]["width"].as_str().unwrap().to_string());
                 vec![slot(0), slot(1)]
             })
@@ -1379,8 +1379,8 @@ fn a_base_under_a_trunk_member_stands_behind_and_its_next_shot_lands_its_daughte
     insert_text(&board, &bare_token, &c, 5, " now");
     let (inputs, request, ack) = shot(&c, (addr(&x11), 4), 8);
     assert_eq!(ack.member.to_string(), x111, "the base's own daughter, as its standing told");
-    let Answer::Document(probe) = board.op(Some(&token), &frames::doc_metadata(&x2)).expect("the read") else { panic!("closed") };
-    assert_eq!(probe["code"].as_str(), Some("doc_not_registered"), "no trunk member X.2 minted: {probe}");
+    let Answer::Document(probe) = board.op(Some(&token), &frames::doc_metadata(&[&x2])).expect("the read") else { panic!("closed") };
+    assert_eq!(sole(&probe)["code"].as_str(), Some("doc_not_registered"), "no trunk member X.2 minted, in its entry's place: {probe}");
     assert_eq!(read(&board, &token, &frames::retrieve_v(&x, 1, 2))["items"][0]["content"], "ab", "the edition still reads version 1: a daughter moves no head");
     assert_eq!(read(&board, &token, &frames::retrieve_v(&x111, 1, 8))["items"][0]["content"], "wxyz now", "C's whole text in its daughter's daughter");
     let verdict = landed(&p, &inputs, &request, Base::Walk).expect("the landed test");

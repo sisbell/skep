@@ -280,7 +280,7 @@ fn a3_every_tool_is_listed_and_a_publish_lands_a_version() {
     assert_eq!((acked["outcome"].as_str(), acked["member"].as_str(), acked["via"].as_str()), (Some("acknowledged"), Some(member.as_str()), Some("answer")), "{acked}");
     let read = mcp.call_json("retrieve_v", json!({"specs": [{"doc": member, "span": {"start": "1.1", "width": "0.3"}}]}));
     assert_eq!(read["items"], json!([{"content": "abc"}]), "{read}");
-    let meta = mcp.call_json("doc_metadata", json!({"doc": member}));
+    let meta = mcp.call_json("doc_metadata", json!({"docs": [member]}))["docs"][0].clone();
     assert_eq!((meta["doc"].as_str(), meta["published"].as_bool()), (Some(edition.as_str()), Some(true)), "{meta}");
     assert_eq!(meta["placed"].as_str(), Some("3"), "the shot's three positions: {meta}");
     let gone = mcp.call_error("publication_count", json!({}));
@@ -357,8 +357,8 @@ fn a3_a_publications_panel_dies_with_the_session_and_nothing_is_sent_twice() {
     let gone = mcp.call_error("publication_confirm", json!({}));
     assert_eq!(gone["name"], "no_panel", "the panel died with its session: {gone}\n{}", mcp.log());
     let member = format!("{edition}.1");
-    let unminted = mcp.call_json("doc_metadata", json!({"doc": member}));
-    assert_eq!((unminted["kind"].as_str(), unminted["name"].as_str()), (Some("refused"), Some("doc_not_registered")), "nothing was published: {unminted}");
+    let unminted = mcp.call_json("doc_metadata", json!({"docs": [member]}));
+    assert_eq!(unminted["docs"][0]["code"].as_str(), Some("doc_not_registered"), "nothing was published, the member refused in its place: {unminted}");
     mcp.call_json("publication_open", open);
     let acked = mcp.call_json("publication_confirm", json!({}));
     assert_eq!((acked["outcome"].as_str(), acked["member"].as_str()), (Some("acknowledged"), Some(member.as_str())), "published once: {acked}");
@@ -438,11 +438,11 @@ fn a3_a_merge_lands_settles_by_the_agents_edit_and_publishes_with_its_claim() {
     let (landed_at, gap) = (landed["position"].as_u64().expect("the landing's position"), landed["gaps"][0]["id"].as_u64().expect("the gap's id"));
     let withdrawn = mcp.call_json("merge_withdraw", json!({"draft": l}));
     let withdrawal = withdrawn["position"].as_u64().unwrap_or_else(|| panic!("the withdrawal's position: {withdrawn}"));
-    assert!(mcp.call_json("doc_metadata", json!({"doc": l}))["merge"].is_null(), "the marker cleared");
+    assert!(mcp.call_json("doc_metadata", json!({"docs": [l]}))["docs"][0]["merge"].is_null(), "the marker cleared");
     assert_eq!(text_of(&mut mcp, &l, 20).len(), 19, "the words kept");
     let put_back = mcp.call_json("merge_undo", json!({"draft": l, "withdrawal": withdrawal}));
     let put_back_at = put_back["position"].as_u64().unwrap_or_else(|| panic!("the put-back's position: {put_back}"));
-    assert_eq!(mcp.call_json("doc_metadata", json!({"doc": l}))["merge"]["sides"], json!([e11]), "the marker put back");
+    assert_eq!(mcp.call_json("doc_metadata", json!({"docs": [l]}))["docs"][0]["merge"]["sides"], json!([e11]), "the marker put back");
     // The agent's own edit: the undo refused past it, the gap settled by it.
     let typed = mcp.position();
     let deleted = mcp.acked("delete", json!({"doc": l, "p": {"subspace": "1", "ordinal": "8"}, "width": "12", "as_of": typed}));
@@ -714,7 +714,7 @@ fn a6_a_board_that_is_gone_answers_unreachable_and_the_adapter_stays_up() {
     let draft = minted["addr"].as_str().expect("doc addr").to_string();
     let typed = minted["at"].as_u64().expect("the mint's position");
     fixture.stop();
-    let read = mcp.call_error("doc_metadata", json!({"doc": draft}));
+    let read = mcp.call_error("doc_metadata", json!({"docs": [draft]}));
     assert_eq!(read["kind"], "unreachable", "{read}");
     let mint = mcp.call_error("create_new_document", json!({"account": CLAIMANT_ACCOUNT}));
     assert_eq!(mint["kind"], "unreachable", "a non-burst write is faced: {mint}");
@@ -724,7 +724,7 @@ fn a6_a_board_that_is_gone_answers_unreachable_and_the_adapter_stays_up() {
     assert_eq!(lines[0]["doc"], draft, "{lines}");
     assert_eq!(mcp.request("ping", json!({}))["result"], json!({}), "the adapter keeps answering");
     fixture.restart();
-    let meta = mcp.call_json("doc_metadata", json!({"doc": draft}));
+    let meta = mcp.call_json("doc_metadata", json!({"docs": [draft]}));
     assert_eq!(meta["resp"], "doc_metadata", "the board back, the read answers: {meta}\n{}", mcp.log());
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
@@ -766,7 +766,7 @@ fn a7_a_board_rejection_is_data_and_an_unreachable_board_is_an_error() {
     let v: Value = serde_json::from_str(&text).expect("JSON");
     assert_eq!((v["kind"].as_str(), v["status"].as_u64(), v["name"].as_str()), (Some("refused"), Some(404), Some("not_a_cell")), "{v}");
     fixture.stop();
-    let (is_error, text) = mcp.call("doc_metadata", json!({"doc": CLAIMANT_DOC1}));
+    let (is_error, text) = mcp.call("doc_metadata", json!({"docs": [CLAIMANT_DOC1]}));
     assert!(is_error, "{text}");
     let v: Value = serde_json::from_str(&text).expect("JSON");
     assert_eq!((v["kind"].as_str(), v["name"].as_str()), (Some("unreachable"), Some("unreachable")), "{v}");
@@ -822,8 +822,8 @@ fn a7_a_write_whose_answer_is_lost_is_unreachable_and_lands_once() {
     }
     let (docs, last) = before.rsplit_once('.').expect("a document address");
     let n: u64 = last.parse().expect("a document ordinal");
-    let landed = mcp.call_json("doc_metadata", json!({"doc": format!("{docs}.{}", n + 1)}));
-    assert_eq!(landed["resp"], "doc_metadata", "the write answered unreachable landed: {landed}");
+    let landed = mcp.call_json("doc_metadata", json!({"docs": [format!("{docs}.{}", n + 1)]}));
+    assert!(landed["docs"][0]["doc"].is_string() && landed["docs"][0].get("code").is_none(), "the write answered unreachable landed: {landed}");
     assert_eq!(draft_of(&mut mcp, CLAIMANT_ACCOUNT), format!("{docs}.{}", n + 2), "it landed once");
     assert!(mcp.finish().success());
 }
@@ -847,8 +847,8 @@ fn a7_a_write_refused_poisoned_is_data_and_lands_at_the_restart() {
     fixture.restart();
     let (docs, last) = before.rsplit_once('.').expect("a document address");
     let n: u64 = last.parse().expect("a document ordinal");
-    let landed = mcp.call_json("doc_metadata", json!({"doc": format!("{docs}.{}", n + 1)}));
-    assert_eq!(landed["resp"], "doc_metadata", "the write refused poisoned landed at the restart: {landed}");
+    let landed = mcp.call_json("doc_metadata", json!({"docs": [format!("{docs}.{}", n + 1)]}));
+    assert!(landed["docs"][0]["doc"].is_string() && landed["docs"][0].get("code").is_none(), "the write refused poisoned landed at the restart: {landed}");
     assert!(mcp.finish().success());
 }
 

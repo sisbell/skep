@@ -116,7 +116,9 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   `parse_daemon`, `parse_daemon_value`) answering a `DaemonOp`;
   `to_bytes`, the one marshal door; `op_name`, `check_keys`,
   `key_set_reply`, `credential_refused_reply`, `registry_refused_reply`,
-  `wire_address` and `wire_tumbler`.
+  `doc_metadata_reply` (`EntryReply`), the list answer a transport builds
+  when a past position's load is refused, `wire_address` and
+  `wire_tumbler`.
 - **The bounds**, `limits` — `MAX_REQUEST_BODY`, `EDGE_HOLD_DOWN` and
   `STANDING_INTERVAL`, the three the daemon reads too, the last its panic
   hook's rate beside the standing line's cadence;

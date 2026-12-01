@@ -150,7 +150,7 @@ fn the_feed_is_the_mirrors_whole_input() {
         assert_eq!(e["op"].as_str(), Some("publish"));
         assert_eq!(e["docs"], serde_json::json!([member]));
         assert_eq!(e["attest"], sent["attest"], "byte-equal to the request's: {e}");
-        let md = doc_metadata(port, None, &member);
+        let md = doc_entry(port, None, &member);
         assert_eq!(e["placed"], md["placed"], "the count, as the member read serves it: {e}");
         assert_eq!(e["base_extent"], md["base_extent"], "the base extent, as the member read serves it: {e}");
         assert_eq!(e["base"], md["shot_base"], "the recorded base, as the member read serves it: {e}");
@@ -175,7 +175,7 @@ fn the_feed_is_the_mirrors_whole_input() {
         // shot's terms as `doc_metadata` serves them for the member.
         let e = entry_at(&entries, H1_PUBLISH_AT);
         assert_eq!((e["key"].as_str(), e["op"].as_str()), (Some("system"), Some("publish")));
-        let md = doc_metadata(port, None, HEAD_MEMBER_1);
+        let md = doc_entry(port, None, HEAD_MEMBER_1);
         assert_eq!(e["placed"], md["placed"], "H.1's count: {e}");
         assert_eq!(e["base_extent"], md["base_extent"], "H.1's base extent: {e}");
         assert_eq!(e["base"], md["shot_base"], "H.1's recorded base: {e}");

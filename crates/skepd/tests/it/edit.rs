@@ -276,7 +276,7 @@ fn the_feed_names_a_call_by_its_frame_and_a_landing_is_set_arrangements_alone() 
     // and its merge.
     let ack = op(port, Some(&owner), &set_arrangement_frame(&draft, 0, &[], Some((&v1, 3)), Some((&v1, 3)), Some(&[&side]), None));
     let landed = acked_at(expect_resp(&ack, "ack"));
-    let meta = doc_metadata(port, Some(&owner), &draft);
+    let meta = doc_entry(port, Some(&owner), &draft);
     assert_eq!(meta["merge"]["at"].as_u64(), Some(landed), "the marker stamped at the landing: {meta}");
     assert_eq!(meta["arranged_at"].as_u64(), Some(landed), "and the draft's position moved by a call of no change: {meta}");
     assert_eq!(text_of(port, Some(&owner), &draft, 1, 3), "abc", "no position changed");
@@ -303,7 +303,7 @@ fn the_feed_names_a_call_by_its_frame_and_a_landing_is_set_arrangements_alone() 
     }
     assert_eq!(head_position(port), unlanded, "nothing written");
     assert_eq!(text_of(port, Some(&owner), &draft, 1, 4), "abc", "and nothing minted");
-    assert_eq!(doc_metadata(port, Some(&owner), &draft)["merge"]["at"].as_u64(), Some(landed), "the marker as the first landing left it");
+    assert_eq!(doc_entry(port, Some(&owner), &draft)["merge"]["at"].as_u64(), Some(landed), "the marker as the first landing left it");
     // A second landing, under the one name a landing has, placing the
     // draft's own first byte at its end and naming the head it read.
     let first = image_ispans(port, Some(&owner), &draft, 1, 1).into_iter().next().expect("the first ispan");
@@ -312,14 +312,14 @@ fn the_feed_names_a_call_by_its_frame_and_a_landing_is_set_arrangements_alone() 
     let ack = op(port, Some(&owner), &changes_frame("set_arrangement", &draft, &[(4, 0, &placed)], Some((&v1, 3)), Some((&v1, 3)), Some(&[&side]), None));
     let relanded = acked_at(expect_resp(&ack, "ack"));
     assert_eq!(ack["head_moved"].as_str(), Some(v2.as_str()), "the tell rides the landing's ack: {ack}");
-    assert_eq!(doc_metadata(port, Some(&owner), &draft)["merge"]["at"].as_u64(), Some(relanded));
+    assert_eq!(doc_entry(port, Some(&owner), &draft)["merge"]["at"].as_u64(), Some(relanded));
     assert_eq!(text_of(port, Some(&owner), &draft, 1, 4), "abca");
     // An edit naming the head it read: it lands, and tells the same.
     let ack = op(port, Some(&owner), &minting(json!({"head": {"at": v1, "extent": "3"}})));
     let minted_at = acked_at(expect_resp(&ack, "ack_addr"));
     assert_eq!(ack["head_moved"].as_str(), Some(v2.as_str()), "the tell rides the address ack: {ack}");
     assert_eq!(text_of(port, Some(&owner), &draft, 1, 5), "abc!a");
-    assert_eq!(doc_metadata(port, Some(&owner), &draft)["merge"]["at"].as_u64(), Some(relanded), "an edit stamps no marker");
+    assert_eq!(doc_entry(port, Some(&owner), &draft)["merge"]["at"].as_u64(), Some(relanded), "an edit stamps no marker");
     let rows: Vec<Value> = changes_since(port, &owner, before).into_iter().filter(|r| r["docs"] == json!([draft])).collect();
     let named: Vec<(Option<&str>, Option<u64>)> = rows.iter().map(|r| (r["op"].as_str(), r["at"].as_u64())).collect();
     assert_eq!(

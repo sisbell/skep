@@ -35,6 +35,7 @@ use skep_identity::{encode_enroll, Enrollment, Fingerprint};
 use skep_signature::HybridSigner;
 
 use crate::common::{anchor_file, board, claim, entry_of, files_in, fp_of, key_file, keygen, keyed_sub_account, origin_of, recording_board, spawn, wire_delegate, wire_enroll, wire_home, wire_retire, wire_session, Hooked};
+use crate::common::sole;
 
 /// The owner's account on every rig, its agent space and its first agent.
 const OWNER: &str = "1.0.1";
@@ -255,8 +256,8 @@ fn hire_agent_account_holds_its_mailbox() {
     let agent = rig.agent("scribe-host", "scribe");
     let (done, _) = hired(&board, &rig, &agent, 1);
     assert!(done.minted_home, "the premise: the hire minted the agent's home");
-    let v = board.guest(&skep_client::board::frames::doc_metadata(&mailbox_of(FIRST))).expect("a guest's read");
-    assert_eq!(v["code"].as_str(), Some("withheld"), "the agent's mailbox stands, private: {v}");
+    let v = board.guest(&skep_client::board::frames::doc_metadata(&[mailbox_of(FIRST)])).expect("a guest's read");
+    assert_eq!(sole(&v)["code"].as_str(), Some("withheld"), "the agent's mailbox stands, private, in its entry's place: {v}");
 }
 
 /// FENCE 5 (AUTH RES-211, the composition): the committed genesis is the

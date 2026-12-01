@@ -19,9 +19,9 @@ use std::path::Path;
 use std::time::Instant;
 
 use crate::common::{
-    self, acked_addr, acked_at, create_doc, device_key, doc_metadata, doc_metadata_frame,
+    self, acked_addr, acked_at, create_doc, device_key, doc_entry, doc_metadata_frame,
     expect_resp, get, ghost_ty, http, insert_text, json, link_frame, op, op_at, open_session,
-    open_signed_session, ispan, shot, spawn, spawn_seeded, version_of, CLAIMANT_ACCOUNT,
+    open_signed_session, ispan, shot, sole, spawn, spawn_seeded, version_of, CLAIMANT_ACCOUNT,
     CLAIMANT_DOC1, CLAIMANT_PRINCIPAL,
 };
 use serde_json::Value;
@@ -127,11 +127,10 @@ fn position_below(port: u16, token: Option<&str>, at: u64, frame: &str) -> Value
     v
 }
 
-/// The whole `link_value` answer for `a`, as `token`.
+/// The `link_value` entry of `a`'s list of one, as `token`.
 fn link_value(port: u16, token: Option<&str>, a: &str) -> Value {
     let v = op(port, token, &common::read_link_frame(a));
-    expect_resp(&v, "link_value");
-    v
+    sole(expect_resp(&v, "link_value"))
 }
 
 /// The `/changes` row at `at`, read as `token`'s class.
@@ -211,7 +210,7 @@ fn every_minted_address_answers_the_position_of_the_commit_that_minted_it() {
     // A document: one record, its commit's position.
     let created = op(port, Some(&owner), &common::create_frame(CLAIMANT_ACCOUNT, None));
     let (doc, doc_at) = (acked_addr(&created), acked_at(&created));
-    let md = doc_metadata(port, Some(&owner), &doc);
+    let md = doc_entry(port, Some(&owner), &doc);
     assert_eq!(age(&md).0, Some(doc_at), "the document's `at` is its commit's: {md}");
     let row = row_at(port, Some(&owner), doc_at);
     assert_eq!(row["op"].as_str(), Some("create_new_document"));
@@ -224,12 +223,12 @@ fn every_minted_address_answers_the_position_of_the_commit_that_minted_it() {
     let versioned = version_of(port, &signed, CLAIMANT_DOC1, None);
     let (member, member_at) = (acked_addr(&versioned), acked_at(&versioned));
     assert_eq!(member, format!("{CLAIMANT_DOC1}.1"));
-    let md = doc_metadata(port, None, &member);
+    let md = doc_entry(port, None, &member);
     assert_eq!(age(&md).0, Some(member_at), "the member's `at` is its own mint's: {md}");
     let row = row_at(port, None, member_at);
     assert_eq!(row["op"].as_str(), Some("version"));
     assert_eq!(age(&md).1, row["time"].as_u64(), "{md} vs {row}");
-    let doc1 = doc_metadata(port, None, CLAIMANT_DOC1);
+    let doc1 = doc_entry(port, None, CLAIMANT_DOC1);
     assert!(
         age(&doc1).0.is_some_and(|at| at < member_at),
         "the document dates its own creation: {doc1}"
@@ -249,7 +248,7 @@ fn every_minted_address_answers_the_position_of_the_commit_that_minted_it() {
     );
     let (shot_member, shot_at) = (acked_addr(&shotted), acked_at(&shotted));
     assert_eq!(shot_member, format!("{CLAIMANT_DOC1}.2"));
-    let md = doc_metadata(port, None, &shot_member);
+    let md = doc_entry(port, None, &shot_member);
     assert_eq!(age(&md).0, Some(shot_at), "the shot member's `at` is the shot's commit: {md}");
     let row = row_at(port, None, shot_at);
     assert_eq!(row["op"].as_str(), Some("publish"));
@@ -271,18 +270,18 @@ fn every_minted_address_answers_the_position_of_the_commit_that_minted_it() {
     // `/op-at`: unregistered at the position below — `at − 1` where the
     // commit is one record, else the boundary the history door names for
     // the composite's interior coordinate — and answered at `at`.
-    let below = position_below(port, Some(&owner), link_at, &common::read_link_frame(&link));
+    let below = sole(&position_below(port, Some(&owner), link_at, &common::read_link_frame(&link)));
     assert!(below["link"].is_null() && below["at"].is_null(), "below its commit: {below}");
-    let (_, at_it) = op_at(port, Some(&owner), link_at, &common::read_link_frame(&link));
+    let at_it = sole(&op_at(port, Some(&owner), link_at, &common::read_link_frame(&link)).1);
     assert!(at_it["link"].is_object(), "at its commit: {at_it}");
     assert_eq!(at_it["at"].as_u64(), Some(link_at));
-    let below = position_below(port, Some(&owner), doc_at, &doc_metadata_frame(&doc));
+    let below = sole(&position_below(port, Some(&owner), doc_at, &doc_metadata_frame(&doc)));
     assert_eq!(below["code"].as_str(), Some("doc_not_registered"), "below its commit: {below}");
-    let (_, at_it) = op_at(port, Some(&owner), doc_at, &doc_metadata_frame(&doc));
+    let at_it = sole(&op_at(port, Some(&owner), doc_at, &doc_metadata_frame(&doc)).1);
     assert_eq!(at_it["at"].as_u64(), Some(doc_at), "at its commit: {at_it}");
-    let below = position_below(port, None, shot_at, &doc_metadata_frame(&shot_member));
+    let below = sole(&position_below(port, None, shot_at, &doc_metadata_frame(&shot_member)));
     assert_eq!(below["code"].as_str(), Some("doc_not_registered"), "below its commit: {below}");
-    let below = position_below(port, None, member_at, &doc_metadata_frame(&member));
+    let below = sole(&position_below(port, None, member_at, &doc_metadata_frame(&member)));
     assert_eq!(below["code"].as_str(), Some("doc_not_registered"), "below its commit: {below}");
 
     // An absent link carries no age: the guest cannot read the draft's
@@ -292,14 +291,14 @@ fn every_minted_address_answers_the_position_of_the_commit_that_minted_it() {
     assert_eq!(age(&hidden), (None, None, None), "absence carries no age: {hidden}");
 
     // The seeded documents: the genesis coordinate, no testimony.
-    let seeded = doc_metadata(port, None, H);
+    let seeded = doc_entry(port, None, H);
     assert_eq!(age(&seeded), (Some(0), None, None), "H was minted at genesis: {seeded}");
     // The time document among them: published from genesis and memberless
     // until its first record, so the bare `T` answers its own metadata to a
     // guest — `at` 0, `time` and `time_from` null together — and delivers
     // nothing.
-    let seeded = doc_metadata(port, None, T);
-    assert_eq!(expect_resp(&seeded, "doc_metadata")["published"].as_bool(), Some(true), "{seeded}");
+    let seeded = doc_entry(port, None, T);
+    assert_eq!(seeded["published"].as_bool(), Some(true), "{seeded}");
     assert_eq!(seeded["doc"].as_str(), Some(T), "T answers as its own trunk: {seeded}");
     assert!(seeded["birth"].is_null(), "T is memberless until its first record: {seeded}");
     assert_eq!(age(&seeded), (Some(0), None, None), "T was minted at genesis: {seeded}");
@@ -511,12 +510,12 @@ fn the_head_is_untouched_by_the_hour_record_which_lands_hourly_and_only_when_the
         // Never while the position stands still: an hour on, a read moves
         // nothing and writes nothing; the next commit writes one.
         sd.daemon().set_head_writer_clock_millis(origin + 5 * (HOUR_MILLIS + MINUTE_MILLIS));
-        let _ = doc_metadata(port, None, T);
+        let _ = doc_entry(port, None, T);
         assert_eq!(atom_str(port, T), before, "a read brings no record");
         pass_the_hour(&sd, &owner, origin + 5 * (HOUR_MILLIS + MINUTE_MILLIS));
         assert_ne!(atom_str(port, T), before, "the commit after the hour brings one");
         // Published from birth, guest-readable: the document and its members.
-        let md = doc_metadata(port, None, T);
+        let md = doc_entry(port, None, T);
         assert_eq!(md["published"].as_bool(), Some(true), "{md}");
         assert_eq!(md["owner"].as_str(), Some("1.1.0.1"), "{md}");
         assert_eq!(md["birth"].as_str(), Some(&*format!("{T}.1")), "{md}");
@@ -584,7 +583,7 @@ fn the_position_map_is_the_same_live_from_genesis_and_from_a_checkpoint() {
                 let (st, derived) = op_at(port, Some(owner), head, frame);
                 assert_eq!(st, 200, "{derived}");
                 assert_eq!(live, derived, "`/op-at` at the head is `/op`: {frame}");
-                assert!(live["at"].is_u64(), "every address answers its position: {live}");
+                assert!(sole(&live)["at"].is_u64(), "every address answers its position: {live}");
                 live.to_string()
             })
             .collect()
@@ -631,5 +630,61 @@ fn a_session_opening_on_a_board_of_three_thousand_positions_dates_the_first_link
     let (at, time, from) = age(&lv);
     assert_eq!((at, time, from.as_deref()), (Some(link_at), Some(recorded), Some("feed")), "{lv}");
     assert!(took.as_secs() < 2, "one read, no feed walk: {took:?}");
+    sd.shutdown();
+}
+
+// ── THE LIST: EACH LINK IN ITS PLACE, DATED AS ITS LIST OF ONE ─────────────
+
+/// A `read_link` list of the given addresses.
+fn link_list(links: &[&str]) -> String {
+    let links: Vec<String> = links.iter().map(|a| format!(r#""{a}""#)).collect();
+    format!(r#"{{"op":"read_link","links":[{}]}}"#, links.join(","))
+}
+
+/// A `read_link` list answers each link in its place, dated as a list of
+/// one is: read by the guest over one board at one position, a list mixing
+/// two links homed in the published home, a link homed in a draft the guest
+/// may not read and an address no link holds answers, entry for entry and
+/// in order, what a list of that one address answers — `link`, `at`, `time`
+/// and `time_from` — the hidden link and the absent address `null` in their
+/// places with no age, the list never refused whole; at the head and at a
+/// past position alike, and every dated entry dated, the last as the first.
+#[test]
+fn a_link_list_answers_each_link_in_its_place_dated_as_a_list_of_one_is() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let sd = spawn(dir.path());
+    let port = sd.port();
+    let owner = open_session(port, CLAIMANT_PRINCIPAL);
+    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (first, _) = link_in(port, &signed, CLAIMANT_DOC1, 7);
+    let draft = create_doc(port, &owner, CLAIMANT_ACCOUNT);
+    let (hidden, _) = link_in(port, &owner, &draft, 8);
+    let (second, _) = link_in(port, &signed, CLAIMANT_DOC1, 9);
+    let never = format!("{draft}.0.2.99");
+    let list = [first.as_str(), hidden.as_str(), never.as_str(), second.as_str(), first.as_str()];
+    let at = commit(port, &owner);
+    let entries = |v: &Value| expect_resp(v, "link_value")["links"].clone();
+    // At the head, as the guest: no write between the reads.
+    let listed = entries(&op(port, None, &link_list(&list)));
+    let alone: Vec<Value> = list.iter().map(|a| link_value(port, None, a)).collect();
+    assert_eq!(listed, Value::Array(alone.clone()), "entry for entry, in order, what a list of one answers");
+    for (k, entry) in listed.as_array().expect("entries").iter().enumerate() {
+        match k {
+            1 | 2 => assert_eq!(age(entry), (None, None, None), "a hidden link and an absent address: no age: {entry}"),
+            _ => {
+                assert!(entry["link"].is_object(), "a link the guest may see: {entry}");
+                let (at, time, from) = age(entry);
+                assert!(at.is_some() && time.is_some() && from.as_deref() == Some("feed"), "dated as its list of one: {entry}");
+            }
+        }
+    }
+    assert!(listed[1]["link"].is_null() && listed[2]["link"].is_null(), "null in each hidden or absent link's place");
+    // At a past position: the same list, the same oracle there.
+    let (st, past) = op_at(port, None, at, &link_list(&list));
+    assert_eq!(st, 200, "{past}");
+    assert_eq!(expect_resp(&past, "link_value")["as_of"].as_u64(), Some(at));
+    let alone_at: Vec<Value> = list.iter().map(|a| sole(&op_at(port, None, at, &link_list(&[a])).1)).collect();
+    assert_eq!(entries(&past), Value::Array(alone_at), "entry for entry at the position");
+    assert_eq!(entries(&past), Value::Array(alone), "and as at the head: no link moved since");
     sd.shutdown();
 }

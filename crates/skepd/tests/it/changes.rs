@@ -1830,7 +1830,7 @@ fn attest_store_lines(dir: &Path) -> BTreeMap<u64, (u64, String)> {
 /// reclaimed below it — the one route that answers the floor, the change
 /// feed serving every position it holds whatever the journal reclaims.
 pub(crate) fn op_at_floor(port: u16) -> u64 {
-    let env = r#"{"at":0,"frame":{"op":"read_link","a":"1.0.1.0.1"}}"#;
+    let env = r#"{"at":0,"frame":{"op":"read_link","links":["1.0.1.0.1"]}}"#;
     let (st, body) = http(port, "POST", "/op-at", None, env.as_bytes());
     assert_eq!(st, 410, "genesis is reclaimed: {}", text(&body));
     let v = json(&body);
@@ -1955,7 +1955,7 @@ fn the_sidecar_keeps_every_line_through_the_journals_retention() {
     // routes, which is the journal's own retention, unchanged. Not merely
     // "not 200": a 500 or a 503 would satisfy an inequality while meaning
     // the opposite.
-    let env = format!(r#"{{"at":{},"frame":{{"op":"read_link","a":"1.0.1.0.1"}}}}"#, ats[0]);
+    let env = format!(r#"{{"at":{},"frame":{{"op":"read_link","links":["1.0.1.0.1"]}}}}"#, ats[0]);
     let (st, body) = http(port, "POST", "/op-at", None, env.as_bytes());
     assert_eq!(
         st,

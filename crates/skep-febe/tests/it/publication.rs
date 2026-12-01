@@ -22,7 +22,7 @@ use crate::common;
 use common::*;
 use skep_arrangement::HasM5;
 use skep_febe::{
-    Address, Base, CompareRegion, DeliveryItem, Op, PublishDeposits, PublishTarget, RegionSpec,
+    Address, Base, CompareRegion, DeliveryItem, Op, OpKind, PublishDeposits, PublishTarget, RegionSpec,
     RejectCode, Ispan, SessionId, Shot, ShotIspan, Spec, UniversalGrant, UniversalIndexRow, Val, FROM,
     TO, TYPE,
 };
@@ -62,7 +62,7 @@ fn a_drafted_shot_mints_its_records_in_one_commit_and_the_fence_refuses_a_second
     assert_eq!(at, fx.febe.log_position(), "the ack names the one commit's position");
     assert!(at > before);
     // The record, in the draft's link subspace: the draft's first link.
-    let record = link_value(ex(&fx.febe, fx.user, Op::ReadLink { a: under(&draft, &[0, 2, 1]) })).expect("the shot's record");
+    let record = link_value(ex(&fx.febe, fx.user, Op::ReadLink { links: vec![under(&draft, &[0, 2, 1])] })).expect("the shot's record");
     let one_span = |slot: usize| record.slot(slot).expect("a slot").spans().next().expect("one span").clone();
     assert_eq!(one_span(FROM), Ispan::new(draft_start.clone(), nat(3)).expect("an ispan").iextent(), "`from` the draft's ispan");
     assert_eq!(
@@ -121,7 +121,7 @@ fn a_first_version_into_an_empty_edition_carries_its_claim_and_a_second_claim_is
     assert_eq!(member, under(&edition, &[1]), "the edition's first member");
     assert_eq!(at, fx.febe.log_position(), "one commit");
     assert!(at > before);
-    let claim = link_value(ex(&fx.febe, fx.user, Op::ReadLink { a: under(&edition, &[0, 2, 1]) })).expect("the edition claim, the edition's first link");
+    let claim = link_value(ex(&fx.febe, fx.user, Op::ReadLink { links: vec![under(&edition, &[0, 2, 1])] })).expect("the edition claim, the edition's first link");
     let one_span = |slot: usize| claim.slot(slot).expect("a slot").spans().next().expect("one span").clone();
     let unit = |a: &skep_address::Address| skep_febe::enc([a]).spans().next().expect("a span").clone();
     assert_eq!(one_span(FROM), unit(&edition), "`from` the edition");
@@ -166,7 +166,7 @@ fn the_publication_reads_answer_the_metadata_a_client_admits_an_edition_by() {
     // A draft with no chain member: private, owned, and unborn.
     let draft = create_doc(&fx);
     let (doc, published, owner, birth) =
-        doc_metadata(ex(&fx.febe, fx.user, Op::DocMetadata { doc: draft.clone() }));
+        doc_metadata(ex(&fx.febe, fx.user, Op::DocMetadata { docs: vec![draft.clone()] }));
     assert_eq!(doc, draft);
     assert!(!published, "an explicit-`false` mint is a draft");
     assert_eq!(owner.expect("ω is total over the registered space"), fx.account);
@@ -179,7 +179,7 @@ fn the_publication_reads_answer_the_metadata_a_client_admits_an_edition_by() {
         ack_addr(ex(&fx.febe, fx.user, Op::Version { d_src: edition.clone(), published: None }));
 
     let (doc, published, _, birth) =
-        doc_metadata(ex(&fx.febe, fx.user, Op::DocMetadata { doc: edition.clone() }));
+        doc_metadata(ex(&fx.febe, fx.user, Op::DocMetadata { docs: vec![edition.clone()] }));
     assert_eq!(doc, edition);
     assert!(published);
     let birth = birth.expect("a document whose chain has a member reports its birth version");
@@ -192,7 +192,7 @@ fn the_publication_reads_answer_the_metadata_a_client_admits_an_edition_by() {
 
     // A VERSION MEMBER answers its DOCUMENT's state (PUB-2.15), birth included.
     let (doc, published, _, birth) =
-        doc_metadata(ex(&fx.febe, fx.user, Op::DocMetadata { doc: member.clone() }));
+        doc_metadata(ex(&fx.febe, fx.user, Op::DocMetadata { docs: vec![member.clone()] }));
     assert_eq!(doc, edition, "the argument projects to its trunk document");
     assert!(published);
     assert_eq!(birth.expect("the document's own birth").addr, member);
@@ -204,11 +204,10 @@ fn the_publication_reads_answer_the_metadata_a_client_admits_an_edition_by() {
         edition_claims(ex(&fx.febe, fx.user, Op::EditionClaims { target: edition })).is_empty()
     );
     let ghost = addr(&[1, 0, 1, 0, 91]);
-    for op in [Op::DocMetadata { doc: ghost.clone() }, Op::EditionClaims { target: ghost }] {
-        let kind = op.kind();
-        let rej = rejected(ex(&fx.febe, fx.user, op));
-        assert_eq!(rej.code, RejectCode::DocNotRegistered, "{kind:?}");
-    }
+    let refused = sole_doc(ex(&fx.febe, fx.user, Op::DocMetadata { docs: vec![ghost.clone()] })).expect_err("refused in its place");
+    assert_eq!(refused.code, RejectCode::DocNotRegistered, "the metadata list's entry");
+    let rej = rejected(ex(&fx.febe, fx.user, Op::EditionClaims { target: ghost }));
+    assert_eq!(rej.code, RejectCode::DocNotRegistered, "the edition lookup");
 }
 
 /// THE COUNT A COPY TOOK AND THE BASE A SHOT RECORDED (skep #1111), on the
@@ -224,15 +223,9 @@ fn the_publication_reads_answer_the_metadata_a_client_admits_an_edition_by() {
 #[test]
 fn doc_metadata_serves_the_count_a_copy_took_and_the_base_a_shot_recorded() {
     let fx = setup();
-    let meta = |doc: &skep_address::Address| match ex(
-        &fx.febe,
-        fx.user,
-        Op::DocMetadata { doc: doc.clone() },
-    ) {
-        skep_febe::Response::DocMetadata { source, source_copied, terms, .. } => {
-            (source, source_copied, terms)
-        }
-        other => panic!("doc_metadata answers: {other:?}"),
+    let meta = |doc: &skep_address::Address| {
+        let m = sole_doc(ex(&fx.febe, fx.user, Op::DocMetadata { docs: vec![doc.clone()] })).expect("doc_metadata answers");
+        (m.source, m.source_copied, m.terms)
     };
     let edition = create_edition(&fx);
     let (start, _) = deposit3(&fx, &edition);
@@ -332,11 +325,9 @@ fn doc_metadata_serves_the_count_a_copy_took_and_the_base_a_shot_recorded() {
 #[test]
 fn a_published_documents_arrangement_from_before_version_1_is_read_where_a_request_asks() {
     let fx = setup();
-    let own_count =
-        |doc: &Address| match ex(&fx.febe, fx.user, Op::DocMetadata { doc: doc.clone() }) {
-            skep_febe::Response::DocMetadata { own_count, .. } => own_count,
-            other => panic!("doc_metadata answers: {other:?}"),
-        };
+    let own_count = |doc: &Address| {
+        sole_doc(ex(&fx.febe, fx.user, Op::DocMetadata { docs: vec![doc.clone()] })).expect("doc_metadata answers").own_count
+    };
     let image = |d: &Address, own: bool| {
         ispans(ex(&fx.febe, fx.user, Op::Image { d: d.clone(), region: vec![vspan(1, 1, 3)], own, cur: None }))
     };
@@ -422,11 +413,9 @@ fn a_published_documents_arrangement_from_before_version_1_is_read_where_a_reque
 fn doc_metadata_says_when_the_arrangement_its_readers_read_last_changed() {
     let kernel = kernel();
     let fx = fixture_on(surface_over(Arc::clone(&kernel)));
-    let arranged_at =
-        |doc: &Address| match ex(&fx.febe, fx.user, Op::DocMetadata { doc: doc.clone() }) {
-            skep_febe::Response::DocMetadata { arranged_at, .. } => arranged_at,
-            other => panic!("doc_metadata answers: {other:?}"),
-        };
+    let arranged_at = |doc: &Address| {
+        sole_doc(ex(&fx.febe, fx.user, Op::DocMetadata { docs: vec![doc.clone()] })).expect("doc_metadata answers").arranged_at
+    };
     let own_entry = |doc: &Address| kernel.snapshot().world().m5().arranged_at(doc);
     let edition = create_edition(&fx);
     assert_eq!(arranged_at(&edition), None, "born empty and never arranged");
@@ -490,19 +479,16 @@ fn doc_metadata_and_edition_claims_demand_a_registered_document_not_merely_an_en
     let ghost = ghost_doc(&fx.account, 91);
 
     for named in [&fx.account, &node1(), &element, &ghost] {
-        for op in [
-            Op::DocMetadata { doc: named.clone() },
-            Op::EditionClaims { target: named.clone() },
-        ] {
-            let kind = op.kind();
-            let rej = rejected(ex(&fx.febe, fx.user, op));
-            assert_eq!(rej.op, kind);
-            assert_eq!(rej.code, RejectCode::DocNotRegistered, "{kind:?} on {named:?}");
-        }
+        let refused = sole_doc(ex(&fx.febe, fx.user, Op::DocMetadata { docs: vec![named.clone()] })).expect_err("refused in its place");
+        assert_eq!(refused.op, OpKind::DocMetadata);
+        assert_eq!(refused.code, RejectCode::DocNotRegistered, "the metadata list's entry on {named:?}");
+        let rej = rejected(ex(&fx.febe, fx.user, Op::EditionClaims { target: named.clone() }));
+        assert_eq!(rej.op, OpKind::EditionClaims);
+        assert_eq!(rej.code, RejectCode::DocNotRegistered, "the edition lookup on {named:?}");
     }
     // The registered document beside them is answered, so the eight refusals
     // are about the ARGUMENT and not about the reads being broken.
-    assert_eq!(doc_metadata(ex(&fx.febe, fx.user, Op::DocMetadata { doc: d.clone() })).0, d);
+    assert_eq!(doc_metadata(ex(&fx.febe, fx.user, Op::DocMetadata { docs: vec![d.clone()] })).0, d);
     assert!(edition_claims(ex(&fx.febe, fx.user, Op::EditionClaims { target: d })).is_empty());
 }
 
@@ -516,7 +502,7 @@ fn doc_metadata_and_edition_claims_demand_a_registered_document_not_merely_an_en
 fn the_absent_publication_flag_reaches_the_store_unresolved() {
     let fx = setup();
     let published_of = |doc: skep_address::Address| {
-        doc_metadata(ex(&fx.febe, fx.user, Op::DocMetadata { doc })).1
+        doc_metadata(ex(&fx.febe, fx.user, Op::DocMetadata { docs: vec![doc] })).1
     };
     let flagless = || Op::CreateNewDocument { account: fx.account.clone(), published: None };
 
@@ -541,7 +527,7 @@ fn the_absent_publication_flag_reaches_the_store_unresolved() {
     let fresh = fx.febe.open_session(PrincipalId(21));
     let (home, _) = ack_addr(ex(&fx.febe, fresh, Op::Fork { published: None }));
     assert!(
-        doc_metadata(ex(&fx.febe, fresh, Op::DocMetadata { doc: home })).1,
+        doc_metadata(ex(&fx.febe, fresh, Op::DocMetadata { docs: vec![home] })).1,
         "a fork into an empty account mints that account's published home"
     );
 }
@@ -559,7 +545,7 @@ fn the_absent_publication_flag_reaches_the_store_unresolved() {
 fn an_explicit_fork_flag_reaches_the_store_verbatim() {
     let fx = setup();
     let published_of = |session: SessionId, doc: skep_address::Address| {
-        doc_metadata(ex(&fx.febe, session, Op::DocMetadata { doc })).1
+        doc_metadata(ex(&fx.febe, session, Op::DocMetadata { docs: vec![doc] })).1
     };
     let _ = create_doc(&fx); // the account is no longer empty
     let (fork, _) = ack_addr(ex(&fx.febe, fx.user, Op::Fork { published: Some(true) }));

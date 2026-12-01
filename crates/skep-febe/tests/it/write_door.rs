@@ -646,7 +646,7 @@ fn a_resolve_slot_into_an_unreadable_source_is_withheld_and_the_address_form_is_
         },
     ));
     let value =
-        link_value(ex(&fx.febe, other, Op::ReadLink { a: link })).expect("the stranger's own link");
+        link_value(ex(&fx.febe, other, Op::ReadLink { links: vec![link] })).expect("the stranger's own link");
     assert_eq!(value.to_slot().addrs().next(), Some(inside.tumbler()), "the name, verbatim");
 }
 
@@ -1092,14 +1092,14 @@ fn an_ispan_slot_into_an_unreadable_document_is_not_withheld_and_is_stored_as_gi
 
     let (link, _) = ack_addr(ex(&fx.febe, other, make(&their_draft, 7)));
     let value =
-        link_value(ex(&fx.febe, other, Op::ReadLink { a: link.clone() })).expect("the stranger's own link");
+        link_value(ex(&fx.febe, other, Op::ReadLink { links: vec![link.clone()] })).expect("the stranger's own link");
     assert_eq!(value.to_slot(), &Endset::from_spans([inside.clone()]), "the span, verbatim");
 
     // The owner's identical slot into a draft of its own: one stored shape.
     let own = create_doc(&fx);
     let (owner_link, _) = ack_addr(ex(&fx.febe, fx.user, make(&own, 7)));
     let owner_value =
-        link_value(ex(&fx.febe, fx.user, Op::ReadLink { a: owner_link })).expect("the owner's link");
+        link_value(ex(&fx.febe, fx.user, Op::ReadLink { links: vec![owner_link] })).expect("the owner's link");
     assert_eq!(owner_value.to_slot(), value.to_slot(), "the same bytes whoever can read the document");
 
     // An edit whose successor end is the same I-span: admitted, as given.
@@ -1118,7 +1118,7 @@ fn an_ispan_slot_into_an_unreadable_document_is_not_withheld_and_is_stored_as_gi
         },
     ));
     let successor =
-        link_value(ex(&fx.febe, other, Op::ReadLink { a: succ })).expect("the stranger's successor");
+        link_value(ex(&fx.febe, other, Op::ReadLink { links: vec![succ] })).expect("the stranger's successor");
     assert_eq!(successor.from_slot(), &Endset::from_spans([inside]), "the re-made end, verbatim");
 }
 
@@ -1202,11 +1202,9 @@ fn an_edit_typed_against_an_older_arrangement_is_refused_with_both_positions_and
 #[test]
 fn doc_metadata_serves_the_position_an_edit_is_checked_against_and_a_link_moves_none() {
     let fx = setup();
-    let arranged_at =
-        |doc: &Address| match ex(&fx.febe, fx.user, Op::DocMetadata { doc: doc.clone() }) {
-            skep_febe::Response::DocMetadata { arranged_at, .. } => arranged_at,
-            other => panic!("doc_metadata answers: {other:?}"),
-        };
+    let arranged_at = |doc: &Address| {
+        sole_doc(ex(&fx.febe, fx.user, Op::DocMetadata { docs: vec![doc.clone()] })).expect("doc_metadata answers").arranged_at
+    };
     let d = create_doc(&fx);
     assert_eq!(arranged_at(&d), None, "never arranged since its mint");
     let (_, inserted_at) = insert3(&fx, &d);

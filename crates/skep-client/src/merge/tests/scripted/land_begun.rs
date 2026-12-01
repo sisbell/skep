@@ -259,7 +259,7 @@ fn a_landing_begun_of_other_sides_is_not_this_merges() {
     let Landed::Draft { into, staged, .. } = &landed else { panic!("{landed:?}") };
     assert!(*staged && *into != theirs, "a draft of its own: {landed:?}");
     let read: Vec<Value> =
-        dialer.frames("doc_metadata").iter().map(|f| f["doc"].clone()).collect();
+        dialer.frames("doc_metadata").iter().map(|f| f["docs"][0].clone()).collect();
     assert!(
         !read.contains(&json!(theirs.to_string())),
         "the other merge's draft never read: {read:?}"
@@ -455,7 +455,7 @@ fn a_landing_begun_in_another_accounts_draft_is_not_the_mergers() {
         let Landed::Draft { into, staged, .. } = &landed else { panic!("{landed:?}") };
         assert!(*staged && into.to_string() != THEIRS, "n = {n}: a draft of its own: {landed:?}");
         let read: Vec<Value> =
-            dialer.frames("doc_metadata").iter().map(|f| f["doc"].clone()).collect();
+            dialer.frames("doc_metadata").iter().map(|f| f["docs"][0].clone()).collect();
         assert!(
             !read.contains(&json!(THEIRS)),
             "n = {n}: the sub-account's draft never read: {read:?}"

@@ -154,7 +154,7 @@ fn an_image_past_the_ispan_budget_is_answered_in_pages_over_the_wire() {
     assert_eq!(keys, ["as_of", "ispans", "next", "resp"], "a page is its `resp`, its `ispans` and its go-on, and nothing beside them: {page}");
     assert_eq!(page["ispans"].as_array().map(Vec::len), Some(PAGE as usize));
     assert_eq!(page["next"], json!({"arranged_at": cut_at, "at": (PAGE + 1).to_string(), "surface": draft}));
-    assert_eq!(doc_metadata(port, Some(&owner), &draft)["arranged_at"], json!(cut_at));
+    assert_eq!(doc_entry(port, Some(&owner), &draft)["arranged_at"], json!(cut_at));
     assert_eq!(page["as_of"].as_u64(), Some(head_position(port)));
 
     let second = op(port, Some(&owner), &continued(&draft, 1, extent, &page["next"], false));

@@ -70,16 +70,16 @@ fn changes_since(port: u16, token: Option<&str>, since: u64) -> Vec<Value> {
 
 /// Returns a draft's recorded base, the count the copy took and its source.
 fn base_of(port: u16, token: &str, doc: &str) -> (Option<String>, Option<String>, Option<String>) {
-    let v = doc_metadata(port, Some(token), doc);
-    let meta = expect_resp(&v, "doc_metadata");
+    let v = doc_entry(port, Some(token), doc);
+    let meta = &v;
     let s = |member: &str| meta[member].as_str().map(str::to_string);
     (s("base"), s("base_copied"), s("source"))
 }
 
 /// Asserts that `doc` names no document to `token`'s reader.
 fn assert_unregistered(port: u16, token: Option<&str>, doc: &str, who: &str) {
-    let v = doc_metadata(port, token, doc);
-    assert_eq!(expect_resp(&v, "rejected")["code"].as_str(), Some("doc_not_registered"), "{who}: {v}");
+    let v = doc_entry(port, token, doc);
+    assert_eq!(v["code"].as_str(), Some("doc_not_registered"), "{who}: {v}");
 }
 
 /// A keyed account beside the claimant's, with its home minted.
@@ -144,8 +144,8 @@ fn a_signed_creation_at_each_published_slot_lands_published_and_empty_and_a_gues
         );
         // Published and empty, to every reader.
         for (who, token) in [("a guest", None), ("a stranger", Some(stranger.session.as_str())), ("its owner", Some(owner.as_str()))] {
-            let meta = doc_metadata(port, token, &document);
-            let m = expect_resp(&meta, "doc_metadata");
+            let meta = doc_entry(port, token, &document);
+            let m = &meta;
             assert_eq!((m["doc"].as_str(), m["owner"].as_str()), (Some(document.as_str()), Some(CLAIMANT_ACCOUNT)), "slot {slot}, {who}: {meta}");
             assert_eq!((m["published"].as_bool(), m["at"].as_u64()), (Some(true), Some(at)), "slot {slot}, {who}: published, created at the ack: {meta}");
             assert!(m["birth"].is_null(), "slot {slot}, {who}: it holds no version: {meta}");
@@ -154,8 +154,8 @@ fn a_signed_creation_at_each_published_slot_lands_published_and_empty_and_a_gues
         created.push((slot, document, at));
     }
     // The mailbox beside them is private.
-    assert_withheld(&doc_metadata(port, None, &mailbox), &mailbox);
-    assert_withheld(&doc_metadata(port, Some(&stranger.session), &mailbox), &mailbox);
+    assert_withheld_entry(&doc_entry(port, None, &mailbox), &mailbox);
+    assert_withheld_entry(&doc_entry(port, Some(&stranger.session), &mailbox), &mailbox);
 
     // The feed: a guest and a stranger are served the three creations' rows
     // and no entry for the mailbox's; the owner is served all four.
@@ -271,12 +271,12 @@ fn the_mailbox_answers_a_bare_sessions_call_standing_private_unsigned_and_once()
     }
     assert_eq!(head_position(port), before, "no call committed anything");
     assert_eq!(changes_since(port, Some(&owner), before), Vec::<Value>::new(), "no call added a row");
-    let home = doc_metadata(port, Some(&owner), CLAIMANT_DOC1);
-    let home_at = expect_resp(&home, "doc_metadata")["at"].as_u64().expect("the home's position");
-    let meta = doc_metadata(port, Some(&owner), &mailbox);
-    let m = expect_resp(&meta, "doc_metadata");
+    let home = doc_entry(port, Some(&owner), CLAIMANT_DOC1);
+    let home_at = home["at"].as_u64().expect("the home's position");
+    let meta = doc_entry(port, Some(&owner), &mailbox);
+    let m = &meta;
     assert_eq!((m["published"].as_bool(), m["at"].as_u64()), (Some(false), Some(home_at)), "private, dated at the home: {meta}");
-    assert_withheld(&doc_metadata(port, None, &mailbox), &mailbox);
+    assert_withheld_entry(&doc_entry(port, None, &mailbox), &mailbox);
     assert!(sd.daemon().attestation_at(Seq(home_at)).expect("the journal").is_none(), "the home's commit, the mailbox's, is unsigned");
     sd.shutdown();
 }
@@ -313,9 +313,9 @@ fn a_signed_sessions_mailbox_request_carrying_an_attest_is_admitted_and_the_sign
         let ack = op_as_written(port, Some(token), sent);
         assert_eq!((acked_addr(&ack), acked_at(&ack), &ack["committed"]), (mailbox.clone(), before, &json!(false)), "{what}: admitted, the mailbox standing: {ack}");
         assert_eq!(head_position(port), before, "{what}: nothing written");
-        let meta = doc_metadata(port, Some(token), &mailbox);
-        assert_eq!(expect_resp(&meta, "doc_metadata")["published"].as_bool(), Some(false), "{what}: private: {meta}");
-        assert_withheld(&doc_metadata(port, None, &mailbox), &mailbox);
+        let meta = doc_entry(port, Some(token), &mailbox);
+        assert_eq!(meta["published"].as_bool(), Some(false), "{what}: private: {meta}");
+        assert_withheld_entry(&doc_entry(port, None, &mailbox), &mailbox);
         assert_eq!(changes_since(port, Some(token), before), Vec::<Value>::new(), "{what}: no row");
     }
     sd.shutdown();
@@ -358,9 +358,9 @@ fn a_request_with_no_slot_or_a_number_no_slot_has_is_refused_before_any_write() 
     for number in 3..=6u32 {
         assert_unregistered(port, Some(&owner), &format!("{CLAIMANT_ACCOUNT}.0.{number}"), "the owner, of a slot no refused request filled");
     }
-    let home_at = expect_resp(&doc_metadata(port, Some(&owner), CLAIMANT_DOC1), "doc_metadata")["at"].as_u64();
-    let mailbox = doc_metadata(port, Some(&owner), &slot_of(CLAIMANT_ACCOUNT, skep_namespace::MAILBOX_SLOT));
-    assert_eq!(expect_resp(&mailbox, "doc_metadata")["at"].as_u64(), home_at, "the mailbox, as the claim's home commit left it: {mailbox}");
+    let home_at = doc_entry(port, Some(&owner), CLAIMANT_DOC1)["at"].as_u64();
+    let mailbox = doc_entry(port, Some(&owner), &slot_of(CLAIMANT_ACCOUNT, skep_namespace::MAILBOX_SLOT));
+    assert_eq!(mailbox["at"].as_u64(), home_at, "the mailbox, as the claim's home commit left it: {mailbox}");
     sd.shutdown();
 }
 
@@ -512,15 +512,15 @@ fn the_system_account_is_refused_at_every_slot_and_its_own_documents_stand_untou
     }
     assert_eq!(head_position(port), before, "no refused frame committed");
     let published = |doc: &str| {
-        let meta = doc_metadata(port, None, doc);
-        let m = expect_resp(&meta, "doc_metadata");
+        let meta = doc_entry(port, None, doc);
+        let m = &meta;
         assert_eq!((m["owner"].as_str(), m["published"].as_bool()), (Some(system.as_str()), Some(true)), "{doc}, as it stood: {meta}");
     };
     published(&skep_namespace::head_document().to_string());
     published(&skep_namespace::time_document().to_string());
     let staging = skep_namespace::staging_draft().to_string();
     assert_eq!(staging, slot_of(&system, skep_namespace::BIO_SLOT), "the premise: the system account's number 3 is its staging draft");
-    assert_withheld(&doc_metadata(port, None, &staging), &staging);
+    assert_withheld_entry(&doc_entry(port, None, &staging), &staging);
     assert_unregistered(port, None, &slot_of(&system, POLICY), "a guest, of the system account's number 5");
     sd.shutdown();
 }
@@ -547,8 +547,8 @@ fn a_policy_document_takes_its_first_words_by_an_ordinary_stage_and_publish() {
     assert_ne!(account, CLAIMANT_ACCOUNT, "the premise: no door's account");
     let policy = acked_addr(&op(port, Some(&signed), &creation_frame(&account, POLICY)));
     assert_eq!(policy, format!("{account}.0.{POLICY}"), "the account's policy document");
-    let meta = doc_metadata(port, None, &policy);
-    let m = expect_resp(&meta, "doc_metadata");
+    let meta = doc_entry(port, None, &policy);
+    let m = &meta;
     assert_eq!((m["published"].as_bool(), m["birth"].is_null()), (Some(true), true), "a guest reads it: published, no version: {meta}");
     assert_eq!(content_extent(port, None, &policy), 0, "and empty");
 
@@ -559,14 +559,14 @@ fn a_policy_document_takes_its_first_words_by_an_ordinary_stage_and_publish() {
         (Some(policy.clone()), Some("0".to_string()), Some(policy.clone())),
         "the slot document is the draft's base, its chain empty, the copy taking nothing"
     );
-    assert_withheld(&doc_metadata(port, None, &draft), &draft);
+    assert_withheld_entry(&doc_entry(port, None, &draft), &draft);
     let first = acked_addr(&insert_text(port, &bare, &draft, 1, "open"));
     let v1 = shot(port, &signed, &policy, None, Some(&draft), &[ispan(&draft, &first, 4)]);
     assert_eq!(v1, format!("{policy}.1"), "the document's first version");
     assert_eq!(text_of(port, None, &v1, 1, 4), "open", "a guest reads the version");
     assert_eq!(text_of(port, None, &policy, 1, 4), "open", "and the bare document, at its head");
-    let meta = doc_metadata(port, None, &policy);
-    assert_eq!(expect_resp(&meta, "doc_metadata")["birth"].as_str(), Some(v1.as_str()), "{meta}");
+    let meta = doc_entry(port, None, &policy);
+    assert_eq!(meta["birth"].as_str(), Some(v1.as_str()), "{meta}");
 
     // The next version: staged from the document, which is now its head.
     let next = stage_of(port, &bare, &policy);

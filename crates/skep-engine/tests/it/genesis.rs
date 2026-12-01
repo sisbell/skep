@@ -150,8 +150,13 @@ fn the_staging_draft_is_withheld_from_every_class_but_its_owner_in_memory() {
             }),
         )
     };
-    let doc_metadata = |session: SessionId| {
-        febe.execute(session, Request::from(Op::DocMetadata { doc: draft.clone() }))
+    // The metadata read is a list of the one draft; its answer, that list's
+    // one entry: the draft's metadata, or its refusal in its place.
+    let doc_metadata = |session: SessionId| match febe
+        .execute(session, Request::from(Op::DocMetadata { docs: vec![draft.clone()] }))
+    {
+        Response::DocMetadata { mut docs, .. } if docs.len() == 1 => docs.pop().expect("the one entry"),
+        other => panic!("expected the list of one, got {other:?}"),
     };
     let assert_withheld = |resp: Response, read: &str, class: &str| match resp {
         Response::Rejected(rej) => {
@@ -175,7 +180,12 @@ fn the_staging_draft_is_withheld_from_every_class_but_its_owner_in_memory() {
     ];
     for (session, class) in classes {
         assert_withheld(retrieve_v(session), "retrieve_v", class);
-        assert_withheld(doc_metadata(session), "doc_metadata", class);
+        // The draft's entry is refused in its place: `withheld`, naming it.
+        let rej = doc_metadata(session).expect_err("doc_metadata: the entry withheld");
+        assert_eq!(rej.code, RejectCode::Withheld, "doc_metadata at {class}: {rej:?}");
+        assert_eq!(rej.disposition, Disposition::Reorder, "doc_metadata at {class}: {rej:?}");
+        assert_eq!(rej.site.as_ref().and_then(|s| s.addr.as_ref()), Some(&draft), "doc_metadata at {class}: {rej:?}");
+        assert!(rej.detail.is_none(), "doc_metadata at {class}: withheld carries no detail: {rej:?}");
     }
 
     // The owner's class: the draft answers, empty and unpublished, entered
@@ -188,13 +198,13 @@ fn the_staging_draft_is_withheld_from_every_class_but_its_owner_in_memory() {
         other => panic!("the system principal was refused its own draft: {other:?}"),
     }
     match doc_metadata(system) {
-        Response::DocMetadata { doc, published, owner, at, .. } => {
-            assert_eq!(doc, draft);
-            assert!(!published, "the staging draft is born unpublished");
-            assert_eq!(owner, Some(system_account()));
-            assert_eq!(at, Some(Seq(0)), "minted at the genesis coordinate");
+        Ok(meta) => {
+            assert_eq!(meta.doc, draft);
+            assert!(!meta.published, "the staging draft is born unpublished");
+            assert_eq!(meta.owner, Some(system_account()));
+            assert_eq!(meta.at, Some(Seq(0)), "minted at the genesis coordinate");
         }
-        other => panic!("the system principal was refused its own draft's metadata: {other:?}"),
+        Err(rej) => panic!("the system principal was refused its own draft's metadata: {rej:?}"),
     }
 }
 

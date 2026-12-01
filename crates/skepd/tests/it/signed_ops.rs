@@ -2442,7 +2442,7 @@ fn a_replayed_shot_mints_its_bases_daughter_and_the_current_version_stands() {
     assert_eq!(text_of(port, None, &replayed, 1, 5), "abcxy", "the author's old content, at a second address");
     assert_eq!(image_ispans(port, None, &edition, 1, 5), head_image, "the current version is still D.4");
     assert_eq!(
-        expect_resp(&doc_metadata(port, None, &replayed), "doc_metadata")["placed"].as_str(),
+        doc_entry(port, None, &replayed)["placed"].as_str(),
         Some("5"),
         "the daughter carries the replayed shot's own terms"
     );
@@ -2499,8 +2499,8 @@ fn a_publish_frame_composed_from_the_member_is_the_frame_composed_from_the_reque
     let slot = sd.daemon().attestation_at(Seq(acked_at(&v))).unwrap().expect("attested");
 
     // THE LATER VERIFIER, off the member alone.
-    let answer = doc_metadata(port, None, &member);
-    let meta = expect_resp(&answer, "doc_metadata");
+    let answer = doc_entry(port, None, &member);
+    let meta = answer;
     let placed: u64 = meta["placed"].as_str().expect("placed").parse().unwrap();
     let base_extent: Option<u64> = meta["base_extent"].as_str().map(|s| s.parse().unwrap());
     assert_eq!((placed, base_extent), (7, Some(3)), "{meta}");
@@ -2595,8 +2595,8 @@ fn a_shot_naming_its_stretches_is_composed_again_from_the_member_and_signed_agai
     assert_eq!(values_of(port, None, &member, 1, 6).concat(), b"axpqdy");
 
     // THE LATER VERIFIER, off the member alone.
-    let answer = doc_metadata(port, None, &member);
-    let meta = expect_resp(&answer, "doc_metadata");
+    let answer = doc_entry(port, None, &member);
+    let meta = answer;
     let natural = |v: &Value| -> u64 { v.as_str().expect("a decimal string").parse().unwrap() };
     assert_eq!((natural(&meta["placed"]), natural(&meta["base_extent"]), meta["shot_base"].as_str(), meta["chain_depth"].as_u64()), (4, 5, Some(first.as_str()), Some(1)), "{meta}");
     assert_eq!(
@@ -2650,7 +2650,7 @@ fn a_shot_naming_its_stretches_is_composed_again_from_the_member_and_signed_agai
     assert_eq!(values_of(port, None, &by_whole, 1, 6).concat(), b"axpqdy", "one arrangement under either form");
     let whole_ispans = image_ispans(port, None, &by_whole, 1, 6);
     assert_eq!(whole_ispans.iter().map(|(_, width)| *width).collect::<Vec<_>>(), vec![1, 1, 2, 1, 1], "ispan for ispan");
-    let whole_meta = doc_metadata(port, None, &by_whole);
+    let whole_meta = doc_entry(port, None, &by_whole);
     assert_eq!((whole_meta["stretches"].is_null(), whole_meta["chain_depth"].as_u64(), whole_meta["placed"].as_str()), (true, Some(0), Some("6")), "{whole_meta}");
 
     // THE DEPTH: one more for each shot naming its stretches, and none for
@@ -2658,9 +2658,9 @@ fn a_shot_naming_its_stretches_is_composed_again_from_the_member_and_signed_agai
     let third_draft = draft_with(port, &signed, "z");
     let third = acked_addr(&op(port, Some(&signed), &publish_frame_by_stretches(&edition, (&member, 6), Some(&third_draft), &[(7, 0, 1)], &[word(&third_draft, 1)])));
     assert_eq!(third, format!("{edition}.3"));
-    assert_eq!(doc_metadata(port, None, &third)["chain_depth"].as_u64(), Some(2));
+    assert_eq!(doc_entry(port, None, &third)["chain_depth"].as_u64(), Some(2));
     let fourth = shot(port, &signed, &edition, Some((&third, 7)), None, &shot_ispans(port, Some(&signed), &third, 1, 7));
-    let anchored = doc_metadata(port, None, &fourth);
+    let anchored = doc_entry(port, None, &fourth);
     assert_eq!((fourth.as_str(), anchored["chain_depth"].as_u64(), anchored["stretches"].is_null()), (format!("{edition}.4").as_str(), Some(0), true), "{anchored}");
     assert_eq!(values_of(port, None, &fourth, 1, 7).concat(), b"axpqdyz");
 
@@ -2725,8 +2725,8 @@ fn a_daughter_of_the_memberless_document_composes_its_frame_from_the_recorded_ba
     let slot = sd.daemon().attestation_at(Seq(acked_at(&v))).unwrap().expect("attested");
 
     // THE LATER VERIFIER, off the member alone.
-    let answer = doc_metadata(port, None, &member);
-    let meta = expect_resp(&answer, "doc_metadata");
+    let answer = doc_entry(port, None, &member);
+    let meta = answer;
     let placed: u64 = meta["placed"].as_str().expect("placed").parse().unwrap();
     let base_extent: u64 = meta["base_extent"].as_str().expect("a base extent").parse().unwrap();
     assert_eq!((placed, base_extent), (5, 3), "{meta}");
@@ -2790,16 +2790,16 @@ fn doc_metadata_serves_a_shot_minted_members_terms_and_null_where_none() {
     let port = sd.port();
     let signed = open_owner_session(port);
     let terms = |doc: &str| -> (Option<String>, Option<String>) {
-        let answer = doc_metadata(port, None, doc);
-        let meta = expect_resp(&answer, "doc_metadata");
+        let answer = doc_entry(port, None, doc);
+        let meta = answer;
         (
             meta["placed"].as_str().map(str::to_string),
             meta["base_extent"].as_str().map(str::to_string),
         )
     };
     let shot_base = |doc: &str| -> Option<String> {
-        let answer = doc_metadata(port, None, doc);
-        let meta = expect_resp(&answer, "doc_metadata");
+        let answer = doc_entry(port, None, doc);
+        let meta = answer;
         assert!(meta.get("shot_base").is_some(), "the member is present: {meta}");
         meta["shot_base"].as_str().map(str::to_string)
     };
@@ -2821,8 +2821,8 @@ fn doc_metadata_serves_a_shot_minted_members_terms_and_null_where_none() {
         (None, None),
         "no shot minted either"
     );
-    let answer = doc_metadata(port, None, &d2);
-    let meta = expect_resp(&answer, "doc_metadata");
+    let answer = doc_entry(port, None, &d2);
+    let meta = answer;
     assert_eq!(meta["birth"].as_str(), Some(by_version.as_str()), "the document's birth beside them");
     // The birth shape: a shot with no base into a memberless edition.
     let second = edition_with(port, &signed, "de");
@@ -2830,8 +2830,8 @@ fn doc_metadata_serves_a_shot_minted_members_terms_and_null_where_none() {
     assert_eq!(d1, format!("{second}.1"));
     assert_eq!(terms(&d1), (Some("2".into()), None), "the count, and the birth bit as null");
     assert_eq!(shot_base(&d1), None, "the birth shape records no base");
-    let answer = doc_metadata(port, None, &d1);
-    let meta = expect_resp(&answer, "doc_metadata");
+    let answer = doc_entry(port, None, &d1);
+    let meta = answer;
     assert_eq!(meta["birth_extent"].as_str(), Some("2"), "there the count is the birth extent");
 }
 

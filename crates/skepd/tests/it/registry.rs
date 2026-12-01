@@ -174,22 +174,22 @@ fn next_prefix(index: &BTreeMap<String, (String, Option<String>)>) -> String {
 pub(crate) fn mint_doc_one_if_absent(port: u16, signed: &str, account: &str) -> String {
     let doc1 = format!("{account}.0.1");
     let v = op(port, Some(signed), &doc_metadata_frame(&doc1));
-    match v["resp"].as_str() {
-        Some("rejected") => {
-            assert_eq!(verdict(&v), "doc_not_registered", "the NO-document arm: {v}");
+    let entry = sole(&v);
+    match entry["code"].as_str() {
+        Some(code) => {
+            assert_eq!(code, "doc_not_registered", "the NO-document arm, in the entry's place: {v}");
             let minted = acked_addr(&op(port, Some(signed), &create_frame(account, Some(true))));
             assert_eq!(minted, doc1, "the first mint is doc 1");
             minted
         }
-        Some("doc_metadata") => {
+        None => {
             assert_eq!(
-                v["published"].as_bool(),
+                entry["published"].as_bool(),
                 Some(true),
                 "REG-1.52's DRAFT arm: a draft doc 1 is a corruption case, refused loudly: {v}"
             );
             doc1
         }
-        _ => panic!("the three-arm read: {v}"),
     }
 }
 

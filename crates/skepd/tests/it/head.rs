@@ -25,8 +25,8 @@ use crate::common;
 use std::path::Path;
 
 use common::{
-    acked_addr, acked_at, assert_withheld, board_term, ceremony_before_the_claim, claim_frame, claimed,
-    device_key, doc_metadata, expect_resp, get, head_position, http, json, nth_document, op,
+    acked_addr, acked_at, assert_withheld_entry, board_term, ceremony_before_the_claim, claim_frame, claimed,
+    device_key, doc_entry, expect_resp, get, head_position, http, json, nth_document, op,
     op_as_written, open_session, open_signed_session, read_link, region, spawn, spawn_seeded,
     spawn_unclaimed, system_accounts_first_mint, typed_link_frame, verdict, Sse, CLAIMANT_ACCOUNT,
     CLAIMANT_DOC1, CLAIMANT_PRINCIPAL, SEED_HEAD, T_GRANT,
@@ -1094,10 +1094,10 @@ fn every_head_in_one_uptime_reuses_the_one_staging_draft() {
         force_head(&sd, &owner, CLAIMANT_ACCOUNT, &mut clock);
     }
     assert!(head_record(port, &head_member(4)).is_some(), "four heads were written: the claim's and three");
-    assert_withheld(&doc_metadata(port, None, STAGING_DRAFT), STAGING_DRAFT);
-    let time_document = doc_metadata(port, None, "1.1.0.1.0.4");
+    assert_withheld_entry(&doc_entry(port, None, STAGING_DRAFT), STAGING_DRAFT);
+    let time_document = doc_entry(port, None, "1.1.0.1.0.4");
     assert_eq!(
-        expect_resp(&time_document, "doc_metadata")["published"].as_bool(),
+        time_document["published"].as_bool(),
         Some(true),
         "the time document stands published, as genesis seeds it: {time_document}"
     );
@@ -1107,9 +1107,9 @@ fn every_head_in_one_uptime_reuses_the_one_staging_draft() {
         system_accounts_first_mint(),
         "the probe reads where a mint under the system account would land"
     );
-    let next = doc_metadata(port, None, &first_mint);
+    let next = doc_entry(port, None, &first_mint);
     assert_eq!(
-        expect_resp(&next, "rejected")["code"].as_str(),
+        next["code"].as_str(),
         Some("doc_not_registered"),
         "the heads and the time records minted no document under the system account: {next}"
     );
@@ -1989,13 +1989,13 @@ fn genesis_seeds_the_system_account_documents_born_published() {
     // doc-metadata on H, as the guest: registered, published, owned by the
     // system account — before any head has been written (unclaimed, so the
     // claim's own H.1 has not: the seed alone).
-    let v = op(port, None, &format!(r#"{{"op":"doc_metadata","doc":"{H}"}}"#));
+    let v = op(port, None, &format!(r#"{{"op":"doc_metadata","docs":["{H}"]}}"#));
     assert_eq!(v["resp"].as_str(), Some("doc_metadata"), "H is a registered document at genesis: {v}");
-    assert_eq!(v["published"].as_bool(), Some(true), "H is born published: {v}");
-    assert_eq!(v["owner"].as_str(), Some("1.1.0.1"), "H is owned by the system account: {v}");
+    assert_eq!(v["docs"][0]["published"].as_bool(), Some(true), "H is born published: {v}");
+    assert_eq!(v["docs"][0]["owner"].as_str(), Some("1.1.0.1"), "H is owned by the system account: {v}");
     // doc 1 (the ghost home doc / commons registry's home) likewise.
-    let v1 = op(port, None, r#"{"op":"doc_metadata","doc":"1.1.0.1.0.1"}"#);
-    assert_eq!(v1["published"].as_bool(), Some(true), "doc 1 is born published: {v1}");
+    let v1 = op(port, None, r#"{"op":"doc_metadata","docs":["1.1.0.1.0.1"]}"#);
+    assert_eq!(v1["docs"][0]["published"].as_bool(), Some(true), "doc 1 is born published: {v1}");
     sd.shutdown();
 }
 

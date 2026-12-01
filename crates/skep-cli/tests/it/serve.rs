@@ -526,8 +526,8 @@ fn f1_every_call_over_http_in_the_bare_mode() {
     assert_eq!(by_origin["addr"], "1.0.1");
     let guest_write = keep(provider.refused("op", json!({"guest": true, "board": board, "frame": {"op": "create_new_document", "account": "1.0.1"}})));
     assert_eq!(guest_write["name"], "write_in_guest_form");
-    let withheld = keep(provider.refused("op", json!({"guest": true, "board": board, "frame": {"op": "doc_metadata", "doc": draft}})));
-    assert_eq!(withheld["name"], "withheld");
+    let withheld = keep(provider.result("op", json!({"guest": true, "board": board, "frame": {"op": "doc_metadata", "docs": [draft]}})));
+    assert_eq!(withheld["docs"][0]["code"], "withheld", "the draft refused in its entry's place, the list answered: {withheld}");
     // The claim on a claimed board from a keyless store: `no_key` first.
     assert_eq!(keep(provider.refused("claim", json!({"board": board})))["name"], "no_key", "the provider's store is keyless for this board");
     // keygen and fingerprint.
@@ -1704,7 +1704,7 @@ fn f9_the_crate_and_the_provider_answer_one_sequence_alike() {
         let minted_at = minted["result"]["at"].clone();
         out.push(minted);
         out.push(call("op", json!({"session": session, "frame": {"op": "insert", "doc": draft, "at": {"subspace": "1", "ordinal": "1"}, "values": ["same"], "as_of": minted_at}})));
-        out.push(call("op", json!({"guest": true, "board": board, "frame": {"op": "doc_metadata", "doc": draft}})));
+        out.push(call("op", json!({"guest": true, "board": board, "frame": {"op": "doc_metadata", "docs": [draft]}})));
         out.push(call("close", json!({"session": session})));
         out.push(call("op", json!({"session": session, "frame": {"op": "principal_prefix", "principal": 1}})));
         out.into_iter().map(normalize).collect()

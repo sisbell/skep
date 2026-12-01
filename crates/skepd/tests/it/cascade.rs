@@ -234,8 +234,8 @@ fn cascade_conflict_copy() {
     assert_eq!(text_of(port, Some(&owner), &sibling, 1, 23), text, "the pool sibling holds the content by identity");
     assert_eq!(image_ispans(port, Some(&owner), &sibling, 1, 23), vec![(format!("{e}.0.1.1"), 23)]);
     assert!(!sibling.starts_with(&format!("{e}.")), "a document, never a chain member: {sibling}");
-    let v = doc_metadata(port, Some(&owner), &sibling);
-    assert_eq!(expect_resp(&v, "doc_metadata")["published"].as_bool(), Some(false), "…and private: {v}");
+    let v = doc_entry(port, Some(&owner), &sibling);
+    assert_eq!(v["published"].as_bool(), Some(false), "…and private: {v}");
     sd.shutdown();
 }
 

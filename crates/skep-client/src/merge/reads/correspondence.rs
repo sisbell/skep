@@ -144,9 +144,9 @@ fn records_held_to(
                 if !home_of_link(&hit).is_some_and(|h| owned_by(h, &account)) {
                     continue;
                 }
-                let lv = reader.answered(origin, &frames::read_link(&hit), None)?;
+                let lv = reader.answered(origin, &frames::read_link(&[&hit]), None)?;
                 let Some(value) =
-                    answers::link_value(&lv).ok_or_else(|| shape("read_link", &lv))?
+                    answers::sole_entry(&lv).and_then(answers::link_value).ok_or_else(|| shape("read_link", &lv))?
                 else {
                     continue;
                 };

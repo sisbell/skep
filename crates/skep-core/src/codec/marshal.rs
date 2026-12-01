@@ -3,9 +3,10 @@
 //! It holds every shape this crate renders on the operation channel —
 //! M10's `Response`s, the canonical request encoding
 //! `JsonCodec::marshal_request` writes, the daemon's own rejections
-//! (`credential_refused_reply`, `registry_refused_reply`, the `key_set` row)
-//! — and the two name tables (`op_name`, `code_name`) both directions spell
-//! the wire through. Every object goes through [`obj`].
+//! (`credential_refused_reply`, `registry_refused_reply`, the `key_set` row),
+//! the `doc_metadata` list the daemon answers itself at a past position
+//! (`doc_metadata_reply`) — and the two name tables (`op_name`, `code_name`)
+//! both directions spell the wire through. Every object goes through [`obj`].
 
 use serde_json::Value;
 use skep_address::{Address, Nat, Span, SpanSet, Tumbler};
@@ -13,8 +14,8 @@ use skep_arrangement::{Base, Change, Marker, Placed, Ispan, ShotIspan, VPos, VSp
 use skep_content::Val;
 use skep_discovery::{FourSet, GoOn, LinkRow, SlotSpec, SupClaim, Window};
 use skep_febe::{
-    Deposit, Disposition, EditionClaim, FaultSite, IItem, AskedIspan, MintTime, Op, OpKind, RejectCode,
-    Rejection, Response, SlotArg, SuccessorSpec, TimeSource, UniversalGrant,
+    Deposit, Disposition, DocumentMetadata, EditionClaim, FaultSite, IItem, AskedIspan, LinkRead, MintTime, Op,
+    OpKind, RejectCode, Rejection, Response, SlotArg, SuccessorSpec, TimeSource, UniversalGrant,
 };
 use skep_identity::{KeySet, SigAlgRow};
 use skep_kernel::{Attestation, Seq};
@@ -69,6 +70,58 @@ fn daemon_rejected(r: DaemonRejection<'_>) -> Vec<u8> {
         pairs.push(("detail", Value::String(d)));
     }
     to_bytes(&obj(pairs))
+}
+
+/// One entry of a `doc_metadata` list the daemon answers itself.
+///
+/// It is the answer a past position's list takes where the daemon cannot
+/// read the position for it (wire.md §Reading history): each document is
+/// answered in its place, the list never refused whole for the position's
+/// load.
+#[derive(Debug)]
+pub enum EntryReply<'a> {
+    /// M10's refusal of the document, spelled as every refused entry is:
+    /// the head-set check's `withheld`.
+    Rejected(&'a Rejection),
+    /// The daemon's own refusal of the entry, by its name under `code` and
+    /// the members the single read's refusal carries beside its name —
+    /// `history_busy`'s `detail`, `history_reclaimed`'s `floor` — and no
+    /// `disposition`, which that refusal does not carry.
+    Refused {
+        /// The refusal's name.
+        code: &'a str,
+        /// The members beside it.
+        members: Vec<(&'static str, Value)>,
+    },
+}
+
+/// Marshals a `doc_metadata` list the daemon answers itself.
+///
+/// It is the list answer of a past position whose reconstruction the daemon
+/// refused for its load — every permit in use, or the position reclaimed —
+/// written as M10's list answer is (the marshal's `doc_metadata` arm):
+/// `docs`, one entry a document asked in the request's order, `as_of` the
+/// position asked, `resp` `doc_metadata`. A refused entry M10 judged is
+/// spelled as every refused entry is; the daemon's own is its name under
+/// `code` with its members. The daemon owes the order and the position;
+/// this function checks neither.
+pub fn doc_metadata_reply(as_of: Seq, entries: &[EntryReply<'_>]) -> Vec<u8> {
+    let docs = entries
+        .iter()
+        .map(|entry| match entry {
+            EntryReply::Rejected(rej) => j_entry_refusal(rej),
+            EntryReply::Refused { code, members } => {
+                let mut pairs = vec![("code", Value::String((*code).into()))];
+                pairs.extend(members.iter().cloned());
+                obj(pairs)
+            }
+        })
+        .collect();
+    to_bytes(&obj(vec![
+        ("docs", Value::Array(docs)),
+        ("as_of", j_seq(as_of)),
+        ("resp", Value::String("doc_metadata".into())),
+    ]))
 }
 
 /// Marshals the `key_set` answer (AUTH-6.18–6.20).
@@ -247,7 +300,7 @@ pub(super) fn req_pairs(op: &Op) -> (&'static str, Vec<(&'static str, Value)>) {
         Op::EffectiveOwner { addr } => {
             (op_name(OpKind::EffectiveOwner), vec![("addr", j_addr(addr))])
         }
-        Op::DocMetadata { doc } => (op_name(OpKind::DocMetadata), vec![("doc", j_addr(doc))]),
+        Op::DocMetadata { docs } => (op_name(OpKind::DocMetadata), vec![("docs", j_addrs(docs))]),
         // The five in-place edits marshal their typed state `as_of` as a
         // position, the form a response's `at` and `as_of` take (skep #442);
         // the member is required on the wire, so it always rides.
@@ -463,7 +516,7 @@ pub(super) fn req_pairs(op: &Op) -> (&'static str, Vec<(&'static str, Value)>) {
                 ("d_a", j_addr(d_a)),
             ],
         ),
-        Op::ReadLink { a } => (op_name(OpKind::ReadLink), vec![("a", j_addr(a))]),
+        Op::ReadLink { links } => (op_name(OpKind::ReadLink), vec![("links", j_addrs(links))]),
         Op::FollowLink { a, slot } => {
             (op_name(OpKind::FollowLink), vec![("a", j_addr(a)), ("slot", j_usize(*slot))])
         }
@@ -730,19 +783,13 @@ pub(super) fn j_response(r: &Response) -> Value {
         Response::Bool { val, as_of } => {
             ("bool", vec![("val", Value::Bool(*val)), ("as_of", j_seq(*as_of))])
         }
-        // The payload option: null = ⊥ (no link at that address). The link's
-        // age beside it (wire.md §Links (raw reads)): `at`, the position of
-        // the commit that minted it, and `time` with `time_from` — three wire
-        // keys over two optional values, `time` and `time_from` null together
-        // where no testimony holds a reading, all three null where the
-        // position is unknown or the link reads as absent.
-        Response::LinkValue { link, at, time, as_of } => (
+        // The link list (wire.md §Links (raw reads)): one entry an address
+        // asked, in the request's order, each the link a read of it alone
+        // answers with the link's age ([`j_link_read`]), and one `as_of`.
+        Response::LinkValue { links, as_of } => (
             "link_value",
             vec![
-                ("link", link.as_ref().map(j_link).unwrap_or(Value::Null)),
-                ("at", at.map(j_seq).unwrap_or(Value::Null)),
-                ("time", time.map(j_mint_time).unwrap_or(Value::Null)),
-                ("time_from", time.map(j_time_from).unwrap_or(Value::Null)),
+                ("links", Value::Array(links.iter().map(j_link_read).collect())),
                 ("as_of", j_seq(*as_of)),
             ],
         ),
@@ -761,127 +808,14 @@ pub(super) fn j_response(r: &Response) -> Value {
         Response::Claims { claims, as_of } => {
             ("claims", vec![("claims", j_claims(claims)), ("as_of", j_seq(*as_of))])
         }
-        // The doc-metadata answer (wire v7.6, PUB-8.12): the trunk document,
-        // its publication bit, its owner account, its birth version with
-        // that version's base extent, and — the signed-ops design record's
-        // D25 — the shot terms of the address named. `owner` is a payload
-        // option — null stands only so the shape never invents an account; a
-        // registered document always carries one. `birth` and
-        // `birth_extent` are two wire keys over *one* optional value, so they
-        // are null together while the document has no member yet and carried
-        // together once it has. `placed`, `base_extent` and `shot_base` are
-        // three wire keys over the terms: all null where the address named
-        // carries none (a trunk, a version-minted birth, a member minted
-        // without terms); `placed` carried and the other two null for a
-        // member the birth shape minted — the nulls *are* the birth bit
-        // there; all carried otherwise, `shot_base` the base the shot's
-        // request named as the board recorded it (skep #1111). `stretches`
-        // and `chain_depth` are two more keys over the same terms:
-        // `stretches` the shot's stretch list in the member's terms, each
-        // entry `{start, width, placed}` as decimal strings — null where the
-        // address carries no terms and where its shot carried no list, the
-        // null beside a carried `placed` being the whole form's mark — and
-        // `chain_depth` how many shots that carried a list stand between the
-        // member and the nearest base none minted, a number, 0 for a member
-        // of a shot with no list, null where the address carries no terms.
-        // `source` (the
-        // fork-source design record) is a payload option over the fork
-        // source of the address named: the member or bare document a
-        // `version` snapshotted or a `stage` copied into it, null where
-        // neither minted it, and `source_copied` beside it the count of it
-        // the copy took, a decimal string, null exactly where `source` is.
-        // `base` and `base_copied` (the staging act,
-        // B3-S10) are two payload options over the draft base of the address
-        // named: the member or bare document the draft's next publication
-        // lands after, moved by each publication of the draft itself — never
-        // by a shot keeping it (`keep_base`) — and each landing that names a
-        // base, and the extent the copy took of it — both null
-        // where the board records no base, every address that is no staged
-        // draft among them. `merge` (the landing lane) is a payload option
-        // over the marker beside them: the sides, the head, the head's
-        // extent as read and the position the marker was put on the
-        // document, null where the draft carries no merge. `own_count` is
-        // the content count of the address named's own arrangement, a
-        // decimal string, never null and never floated: for a bare published
-        // document whose chain has a member, the count of the arrangement it
-        // held before its first version. `arranged_at` is the position the
-        // arrangement a reader of the address named reads last changed at, a
-        // number as `at` is, null where the board keeps no entry — the one
-        // member that floats: for a bare published document whose chain has
-        // a member, its trunk head's. `at`, `time` and `time_from` are the
-        // age of the address named, as `link_value` carries a link's: the
-        // mint position off the world's map, null for an address a build
-        // before it minted; the time and its source null together where no
-        // testimony holds a reading.
-        Response::DocMetadata {
-            doc,
-            published,
-            owner,
-            birth,
-            terms,
-            source,
-            source_copied,
-            base,
-            base_copied,
-            merge,
-            own_count,
-            arranged_at,
-            at,
-            time,
-            as_of,
-        } => (
+        // The doc-metadata list (wire v7.6, PUB-8.12): one entry a document
+        // asked, in the request's order — its metadata where it was read
+        // ([`j_document_metadata`]), the refusal a read of it alone answers
+        // where it was refused ([`j_entry_refusal`]) — and one `as_of`.
+        Response::DocMetadata { docs, as_of } => (
             "doc_metadata",
             vec![
-                ("doc", j_addr(doc)),
-                ("published", Value::Bool(*published)),
-                ("owner", owner.as_ref().map(j_addr).unwrap_or(Value::Null)),
-                ("birth", birth.as_ref().map(|b| j_addr(&b.addr)).unwrap_or(Value::Null)),
-                ("birth_extent", birth.as_ref().map(|b| j_nat(&b.extent)).unwrap_or(Value::Null)),
-                ("placed", terms.as_ref().map(|t| j_nat(&t.placed)).unwrap_or(Value::Null)),
-                (
-                    "base_extent",
-                    terms
-                        .as_ref()
-                        .and_then(|t| t.base_extent.as_ref())
-                        .map(j_nat)
-                        .unwrap_or(Value::Null),
-                ),
-                (
-                    "shot_base",
-                    terms.as_ref().and_then(|t| t.base.as_ref()).map(j_addr).unwrap_or(Value::Null),
-                ),
-                (
-                    "stretches",
-                    terms
-                        .as_ref()
-                        .filter(|t| !t.stretches.is_empty())
-                        .map(|t| {
-                            Value::Array(
-                                t.stretches
-                                    .iter()
-                                    .map(|stretch| {
-                                        obj(vec![
-                                            ("start", j_nat(&stretch.start)),
-                                            ("width", j_nat(&stretch.width)),
-                                            ("placed", j_nat(&stretch.placed)),
-                                        ])
-                                    })
-                                    .collect(),
-                            )
-                        })
-                        .unwrap_or(Value::Null),
-                ),
-                ("chain_depth", terms.as_ref().map(|t| Value::from(t.chain_depth)).unwrap_or(Value::Null)),
-                ("source", source.as_ref().map(j_addr).unwrap_or(Value::Null)),
-                ("source_copied", source_copied.as_ref().map(j_nat).unwrap_or(Value::Null)),
-                ("base", base.as_ref().map(j_addr).unwrap_or(Value::Null)),
-                ("base_copied", base_copied.as_ref().map(j_nat).unwrap_or(Value::Null)),
-                ("merge", merge.as_ref().map(j_marker).unwrap_or(Value::Null)),
-                ("own_count", j_nat(own_count)),
-                ("arranged_at", arranged_at.map(j_seq).unwrap_or(Value::Null)),
-                ("at", at.map(j_seq).unwrap_or(Value::Null)),
-                ("time", time.map(j_mint_time).unwrap_or(Value::Null)),
-                ("time_from", time.map(j_time_from).unwrap_or(Value::Null)),
+                ("docs", Value::Array(docs.iter().map(j_doc_entry).collect())),
                 ("as_of", j_seq(*as_of)),
             ],
         ),
@@ -934,17 +868,179 @@ fn j_rejection(rej: &Rejection) -> Value {
     let mut pairs = vec![
         ("resp", Value::String("rejected".into())),
         ("op", Value::String(op_name(rej.op).into())),
+    ];
+    pairs.extend(refusal_pairs(rej));
+    obj(pairs)
+}
+
+/// Renders a refused entry of a list answer (wire.md §The response
+/// envelope, `doc_metadata`).
+///
+/// It is the `rejected` document a read of that entry alone answers, less
+/// `resp` and `op`, which the list answer and its request say: the code and
+/// its disposition, and the site and the detail where the refusal carries
+/// them — one spelling with [`j_rejection`]'s, so an entry refused in its
+/// place tells a reader nothing the single read would not.
+fn j_entry_refusal(rej: &Rejection) -> Value {
+    obj(refusal_pairs(rej))
+}
+
+/// The members a refusal carries beside `resp` and `op`: `code`,
+/// `disposition`, and the diagnostic options `site` and `detail`, each
+/// omitted where absent (payload options are null, diagnostic ones absent).
+fn refusal_pairs(rej: &Rejection) -> Vec<(&'static str, Value)> {
+    let mut pairs = vec![
         ("code", Value::String(code_name(rej.code).into())),
         ("disposition", Value::String(disposition_name(rej.disposition).into())),
     ];
-    // Diagnostic options are omitted when absent (payload options are null).
     if let Some(site) = &rej.site {
         pairs.push(("site", j_site(site)));
     }
     if let Some(d) = &rej.detail {
         pairs.push(("detail", Value::String(d.clone())));
     }
-    obj(pairs)
+    pairs
+}
+
+/// Renders one entry of a `doc_metadata` list: the document's metadata
+/// ([`j_document_metadata`]) where it was read, else its refusal in its
+/// place ([`j_entry_refusal`]).
+fn j_doc_entry(entry: &Result<DocumentMetadata, Rejection>) -> Value {
+    match entry {
+        Ok(meta) => j_document_metadata(meta),
+        Err(rej) => j_entry_refusal(rej),
+    }
+}
+
+/// Renders one document's metadata, an entry of the `doc_metadata` list
+/// (wire v7.6, PUB-8.12).
+///
+/// It is the trunk document, its publication bit, its owner account, its
+/// birth version with that version's base extent, and — the signed-ops
+/// design record's D25 — the shot terms of the address named. `owner` is a
+/// payload option — null stands only so the shape never invents an
+/// account; a registered document always carries one. `birth` and
+/// `birth_extent` are two wire keys over *one* optional value, so they are
+/// null together while the document has no member yet and carried together
+/// once it has. `placed`, `base_extent` and `shot_base` are three wire keys
+/// over the terms: all null where the address named carries none (a trunk,
+/// a version-minted birth, a member minted without terms); `placed`
+/// carried and the other two null for a member the birth shape minted — the
+/// nulls *are* the birth bit there; all carried otherwise, `shot_base` the
+/// base the shot's request named as the board recorded it (skep #1111).
+/// `stretches` and `chain_depth` are two more keys over the same terms:
+/// `stretches` the shot's stretch list in the member's terms, each entry
+/// `{start, width, placed}` as decimal strings — null where the address
+/// carries no terms and where its shot carried no list, the null beside a
+/// carried `placed` being the whole form's mark — and `chain_depth` how
+/// many shots that carried a list stand between the member and the nearest
+/// base none minted, a number, 0 for a member of a shot with no list, null
+/// where the address carries no terms. `source` (the fork-source design
+/// record) is a payload option over the fork source of the address named:
+/// the member or bare document a `version` snapshotted or a `stage` copied
+/// into it, null where neither minted it, and `source_copied` beside it the
+/// count of it the copy took, a decimal string, null exactly where `source`
+/// is. `base` and `base_copied` (the staging act, B3-S10) are two payload
+/// options over the draft base of the address named: the member or bare
+/// document the draft's next publication lands after, moved by each
+/// publication of the draft itself — never by a shot keeping it
+/// (`keep_base`) — and each landing that names a base, and the extent the
+/// copy took of it — both null where the board records no base, every
+/// address that is no staged draft among them. `merge` (the landing lane)
+/// is a payload option over the marker beside them: the sides, the head,
+/// the head's extent as read and the position the marker was put on the
+/// document, null where the draft carries no merge. `own_count` is the
+/// content count of the address named's own arrangement, a decimal string,
+/// never null and never floated: for a bare published document whose chain
+/// has a member, the count of the arrangement it held before its first
+/// version. `arranged_at` is the position the arrangement a reader of the
+/// address named reads last changed at, a number as `at` is, null where the
+/// board keeps no entry — the one member that floats: for a bare published
+/// document whose chain has a member, its trunk head's. `at`, `time` and
+/// `time_from` are the age of the address named, as a `link_value` entry
+/// carries a link's: the mint position off the world's map, null for an
+/// address a build before it minted; the time and its source null together
+/// where no testimony holds a reading.
+fn j_document_metadata(m: &DocumentMetadata) -> Value {
+    let DocumentMetadata {
+        doc,
+        published,
+        owner,
+        birth,
+        terms,
+        source,
+        source_copied,
+        base,
+        base_copied,
+        merge,
+        own_count,
+        arranged_at,
+        at,
+        time,
+    } = m;
+    obj(vec![
+        ("doc", j_addr(doc)),
+        ("published", Value::Bool(*published)),
+        ("owner", owner.as_ref().map(j_addr).unwrap_or(Value::Null)),
+        ("birth", birth.as_ref().map(|b| j_addr(&b.addr)).unwrap_or(Value::Null)),
+        ("birth_extent", birth.as_ref().map(|b| j_nat(&b.extent)).unwrap_or(Value::Null)),
+        ("placed", terms.as_ref().map(|t| j_nat(&t.placed)).unwrap_or(Value::Null)),
+        (
+            "base_extent",
+            terms.as_ref().and_then(|t| t.base_extent.as_ref()).map(j_nat).unwrap_or(Value::Null),
+        ),
+        ("shot_base", terms.as_ref().and_then(|t| t.base.as_ref()).map(j_addr).unwrap_or(Value::Null)),
+        (
+            "stretches",
+            terms
+                .as_ref()
+                .filter(|t| !t.stretches.is_empty())
+                .map(|t| {
+                    Value::Array(
+                        t.stretches
+                            .iter()
+                            .map(|stretch| {
+                                obj(vec![
+                                    ("start", j_nat(&stretch.start)),
+                                    ("width", j_nat(&stretch.width)),
+                                    ("placed", j_nat(&stretch.placed)),
+                                ])
+                            })
+                            .collect(),
+                    )
+                })
+                .unwrap_or(Value::Null),
+        ),
+        ("chain_depth", terms.as_ref().map(|t| Value::from(t.chain_depth)).unwrap_or(Value::Null)),
+        ("source", source.as_ref().map(j_addr).unwrap_or(Value::Null)),
+        ("source_copied", source_copied.as_ref().map(j_nat).unwrap_or(Value::Null)),
+        ("base", base.as_ref().map(j_addr).unwrap_or(Value::Null)),
+        ("base_copied", base_copied.as_ref().map(j_nat).unwrap_or(Value::Null)),
+        ("merge", merge.as_ref().map(j_marker).unwrap_or(Value::Null)),
+        ("own_count", j_nat(own_count)),
+        ("arranged_at", arranged_at.map(j_seq).unwrap_or(Value::Null)),
+        ("at", at.map(j_seq).unwrap_or(Value::Null)),
+        ("time", time.map(j_mint_time).unwrap_or(Value::Null)),
+        ("time_from", time.map(j_time_from).unwrap_or(Value::Null)),
+    ])
+}
+
+/// Renders one entry of a `link_value` list: the link a read of the one
+/// address answers, and the link's age (wire.md §Links (raw reads)).
+///
+/// `link` is the payload option, null = ⊥ (no link at that address, or one
+/// homed where the reader may not read). Beside it `at`, the position of
+/// the commit that minted the link, and `time` with `time_from` — three
+/// wire keys over two optional values, `time` and `time_from` null together
+/// where no testimony holds a reading, all three null where the position is
+/// unknown or the link reads as absent.
+fn j_link_read(read: &LinkRead) -> Value {
+    obj(vec![
+        ("link", read.link.as_ref().map(j_link).unwrap_or(Value::Null)),
+        ("at", read.at.map(j_seq).unwrap_or(Value::Null)),
+        ("time", read.time.map(j_mint_time).unwrap_or(Value::Null)),
+        ("time_from", read.time.map(j_time_from).unwrap_or(Value::Null)),
+    ])
 }
 
 fn j_site(s: &FaultSite) -> Value {

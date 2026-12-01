@@ -43,7 +43,9 @@
 //! What `marshal.rs` renders is the operation channel: M10's `Response`s, the
 //! canonical request encoding [`JsonCodec::marshal_request`] writes, the
 //! daemon-originated rejections ([`credential_refused_reply`],
-//! [`registry_refused_reply`]), and the `key_set` row. The transport's own
+//! [`registry_refused_reply`]), the `key_set` row, and the `doc_metadata`
+//! list the daemon answers itself at a past position
+//! ([`doc_metadata_reply`]). The transport's own
 //! shapes — `/health`, `/session`, `/challenge`, `/changes` and its entries,
 //! the `{"error": …}` bodies, the commit stream's payload — are built where
 //! their state lives, and reach determinism by going through [`obj`] and
@@ -79,7 +81,7 @@ use skep_namespace::{PrincipalId, WellKnownSlot};
 use skep_retrieval::{CompareRegion, RegionSpec, Spec};
 use skep_util::json::{hex_nibble, obj};
 
-pub use marshal::{credential_refused_reply, key_set_reply, op_name, registry_refused_reply};
+pub use marshal::{credential_refused_reply, doc_metadata_reply, key_set_reply, op_name, registry_refused_reply, EntryReply};
 pub(crate) use marshal::j_attest;
 use marshal::{j_response, req_pairs};
 
@@ -712,7 +714,11 @@ fn parse_op(name: &str, fields: &mut Fields) -> Result<Op, Refusal> {
         "next_account_prefix" => Op::NextAccountPrefix { parent: fields.addr("parent")? },
         "principal_prefix" => Op::PrincipalPrefix { id: PrincipalId(fields.u64("principal")?) },
         "effective_owner" => Op::EffectiveOwner { addr: fields.addr("addr")? },
-        "doc_metadata" => Op::DocMetadata { doc: fields.addr("doc")? },
+        // The metadata read (wire.md §Namespace, `doc_metadata`), list-only:
+        // `docs`, one wire list of addresses under the list cap, a single
+        // document a list of one — a frame naming one `doc` names an unknown
+        // field `finish` refuses.
+        "doc_metadata" => Op::DocMetadata { docs: fields.addrs("docs")? },
         // The five in-place edits, and `set_arrangement` and `edit` below
         // them, each carry `as_of`, the document state the edit was typed
         // against (wire.md §Arrangement; skep #442): a REQUIRED position,
@@ -823,7 +829,11 @@ fn parse_op(name: &str, fields: &mut Fields) -> Result<Op, Refusal> {
             d_s: fields.addr("d_s")?,
             d_a: fields.addr("d_a")?,
         },
-        "read_link" => Op::ReadLink { a: fields.addr("a")? },
+        // The raw link read (wire.md §Links (raw reads), `read_link`),
+        // list-only as `doc_metadata` is: `links`, one wire list of link
+        // addresses under the list cap, a single link a list of one — a frame
+        // naming one `a` names an unknown field `finish` refuses.
+        "read_link" => Op::ReadLink { links: fields.addrs("links")? },
         "follow_link" => Op::FollowLink { a: fields.addr("a")?, slot: fields.usize("slot")? },
         "retrieve_v" => Op::RetrieveV { specs: fields.specs("specs")? },
         // The read by identity and the content-frontier read (AUTH-6.38–6.40;

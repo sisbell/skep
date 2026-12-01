@@ -129,7 +129,7 @@ fn every_read_reports_the_committed_head_as_its_as_of() {
         Op::NextAccountPrefix { parent: node1() },
         Op::PrincipalPrefix { id: USER },
         Op::EffectiveOwner { addr: fx.account.clone() },
-        Op::ReadLink { a: l1.clone() },
+        Op::ReadLink { links: vec![l1.clone()] },
         Op::FollowLink { a: l1.clone(), slot: FROM },
         Op::RetrieveV { specs: vec![Spec { doc: draft.clone(), span: vspan(1, 1, 3) }] },
         Op::RetrieveDocVSpan { doc: draft.clone() },
@@ -159,7 +159,7 @@ fn every_read_reports_the_committed_head_as_its_as_of() {
         Op::DeleteOrphans { d: draft.clone(), p: vp(1, 1), width: nat(1) },
         Op::InClaims { y: l1, view: View::Active },
         Op::OutClaims { x: l2, view: View::Active },
-        Op::DocMetadata { doc: draft.clone() },
+        Op::DocMetadata { docs: vec![draft.clone()] },
         Op::EditionClaims { target: draft.clone() },
         Op::UniversalGrants,
     ];

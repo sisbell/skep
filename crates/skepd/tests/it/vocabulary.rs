@@ -30,7 +30,7 @@ use skep_registry::{definition_at, defines_type, vocabulary, Definition};
 use skepd::Skepd;
 
 use crate::common::{
-    addrs_of, board_term, claim_board, doc_metadata, expect_resp, get, head_position, json,
+    addrs_of, board_term, claim_board, doc_entry, expect_resp, get, head_position, json,
     nth_document, op, open_session, read_link, region, seed_ats, spawn, spawn_unclaimed,
     system_accounts_first_mint, BLIND_KIND, SEED_HEAD, SEED_LINK_RECORDS, SEED_PUBLISH_AT,
     SEED_TYPES,
@@ -534,8 +534,8 @@ fn the_seed_writes_as_the_system_principal_through_the_one_staging_draft() {
     // The staging draft, private, on both reads that take a document; the
     // time document, published; and no document minted under the system
     // account after the seed and the claim's head.
-    let draft = doc_metadata(port, None, STAGING_DRAFT);
-    assert_eq!(expect_resp(&draft, "rejected")["code"].as_str(), Some("withheld"), "{draft}");
+    let draft = doc_entry(port, None, STAGING_DRAFT);
+    assert_eq!(draft["code"].as_str(), Some("withheld"), "{draft}");
     let read = op(
         port,
         None,
@@ -545,17 +545,17 @@ fn the_seed_writes_as_the_system_principal_through_the_one_staging_draft() {
         ),
     );
     assert_eq!(expect_resp(&read, "rejected")["code"].as_str(), Some("withheld"), "{read}");
-    let time = doc_metadata(port, None, TIME_DOCUMENT);
-    assert_eq!(expect_resp(&time, "doc_metadata")["published"].as_bool(), Some(true), "{time}");
+    let time = doc_entry(port, None, TIME_DOCUMENT);
+    assert_eq!(time["published"].as_bool(), Some(true), "{time}");
     let first_mint = nth_document(&skep_namespace::system_account().to_string(), 2);
     assert_eq!(
         first_mint,
         system_accounts_first_mint(),
         "the probe reads where a mint under the system account would land"
     );
-    let unminted = doc_metadata(port, None, &first_mint);
+    let unminted = doc_entry(port, None, &first_mint);
     assert_eq!(
-        expect_resp(&unminted, "rejected")["code"].as_str(),
+        unminted["code"].as_str(),
         Some("doc_not_registered"),
         "{unminted}"
     );

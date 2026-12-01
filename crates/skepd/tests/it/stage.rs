@@ -18,8 +18,8 @@ use serde_json::Value;
 /// The `doc_metadata` answer's `(base, base_copied, source)` for `doc`, as
 /// `token` reads it — each `None` where the board serves `null`.
 fn base_of(port: u16, token: &str, doc: &str) -> (Option<String>, Option<String>, Option<String>) {
-    let v = doc_metadata(port, Some(token), doc);
-    let meta = expect_resp(&v, "doc_metadata");
+    let v = doc_entry(port, Some(token), doc);
+    let meta = &v;
     let s = |member: &str| meta[member].as_str().map(str::to_string);
     (s("base"), s("base_copied"), s("source"))
 }
@@ -73,8 +73,8 @@ fn a_stage_mints_a_private_draft_of_the_member_and_doc_metadata_serves_its_base(
     assert!(draft.starts_with(&format!("{CLAIMANT_ACCOUNT}.0.")), "a document of the stager's account: {draft}");
     assert_eq!(at, head_position(port), "the ack's position is the head");
     // The draft: private, the member's text by identity.
-    let meta = doc_metadata(port, Some(&owner), &draft);
-    let m = expect_resp(&meta, "doc_metadata");
+    let meta = doc_entry(port, Some(&owner), &draft);
+    let m = &meta;
     assert_eq!(m["doc"].as_str(), Some(draft.as_str()), "its own trunk: {meta}");
     assert_eq!(m["published"], Value::Bool(false), "born private: {meta}");
     assert_eq!(m["owner"].as_str(), Some(CLAIMANT_ACCOUNT), "{meta}");
@@ -273,7 +273,7 @@ fn an_alternative_inherits_the_marker_at_the_stages_position_and_the_shot_clears
     let landed_at = acked_at(&ack);
     assert!(expect_resp(&ack, "ack").get("head_moved").is_none(), "the head is the trunk's: {ack}");
     let marker = |at: u64| serde_json::json!({"at": at, "head": v1, "head_copied": "3", "sides": [side]});
-    let meta = doc_metadata(port, Some(&owner), &draft);
+    let meta = doc_entry(port, Some(&owner), &draft);
     assert_eq!(meta["merge"], marker(landed_at), "the marker at the landing: {meta}");
     assert_eq!(text_of(port, Some(&owner), &draft, 1, 2), "bc");
     // The alternative: the marker's content inherited, its position the
@@ -282,7 +282,7 @@ fn an_alternative_inherits_the_marker_at_the_stages_position_and_the_shot_clears
     let alternative = acked_addr(&ack);
     let staged_at = acked_at(&ack);
     assert!(staged_at > landed_at);
-    let meta = doc_metadata(port, Some(&owner), &alternative);
+    let meta = doc_entry(port, Some(&owner), &alternative);
     assert_eq!(base_of(port, &owner, &alternative), (some(&v1), some("3"), some(&draft)), "the base inherited: {meta}");
     assert_eq!(meta["merge"], marker(staged_at), "the marker inherited, stamped at the stage: {meta}");
     // The position before the stage is the one below its ack — a stage is
@@ -294,20 +294,20 @@ fn an_alternative_inherits_the_marker_at_the_stages_position_and_the_shot_clears
     let nearest = inside["nearest"].as_u64().expect("the position before");
     assert!(nearest >= landed_at && nearest < staged_at);
     let before = op_at_ok(port, Some(&owner), nearest, &doc_metadata_frame(&alternative));
-    assert_eq!(expect_resp(&before, "rejected")["code"].as_str(), Some("doc_not_registered"), "nothing of the alternative's before its mint: {before}");
+    assert_eq!(sole(&before)["code"].as_str(), Some("doc_not_registered"), "nothing of the alternative's before its mint, in its entry's place: {before}");
     // The shot from the marked draft: the base moves, the marker is cleared;
     // the alternative's own marker stands.
     let mut ispans = shot_ispans(port, Some(&owner), &edition, 2, 2);
     ispans.insert(0, ispan(&edition, &format!("{edition}.0.1.1"), 1));
     let v2 = shot(port, &signed, &edition, Some((&v1, 3)), Some(&draft), &ispans);
     assert_eq!(v2, format!("{edition}.2"));
-    let meta = doc_metadata(port, Some(&owner), &draft);
+    let meta = doc_entry(port, Some(&owner), &draft);
     assert_eq!(base_of(port, &owner, &draft), (some(&v2), some("3"), some(&v1)), "the base moved: {meta}");
     assert!(meta["merge"].is_null(), "the shot clears the marker: {meta}");
-    assert_eq!(doc_metadata(port, Some(&owner), &alternative)["merge"], marker(staged_at), "the alternative's stands");
+    assert_eq!(doc_entry(port, Some(&owner), &alternative)["merge"], marker(staged_at), "the alternative's stands");
     // A stage of the cleared draft inherits no marker.
     let later = stage_of(port, &owner, &draft);
-    let meta = doc_metadata(port, Some(&owner), &later);
+    let meta = doc_entry(port, Some(&owner), &later);
     assert_eq!(base_of(port, &owner, &later), (some(&v2), some("3"), some(&draft)));
     assert!(meta["merge"].is_null(), "{meta}");
     sd.shutdown();
@@ -346,14 +346,14 @@ fn a_stage_is_refused_withheld_source_not_registered_and_mint_home_first() {
     // stranger's own account.
     let theirs = stage_of(port, &stranger, CLAIMANT_DOC1);
     assert!(theirs.starts_with(&format!("{account}.0.")), "{theirs}");
-    let meta = doc_metadata(port, Some(&stranger), &theirs);
-    assert_eq!(expect_resp(&meta, "doc_metadata")["owner"].as_str(), Some(account.as_str()), "{meta}");
+    let meta = doc_entry(port, Some(&stranger), &theirs);
+    assert_eq!(meta["owner"].as_str(), Some(account.as_str()), "{meta}");
     assert_eq!(meta["published"], Value::Bool(false));
     assert_eq!(base_of(port, &stranger, &theirs), (some(CLAIMANT_DOC1), some(&content_extent(port, None, CLAIMANT_DOC1).to_string()), some(CLAIMANT_DOC1)));
     // The guest and the stranger are withheld the private draft, source and
     // base alike; its owner reads it.
-    assert_withheld(&doc_metadata(port, None, &theirs), &theirs);
-    assert_withheld(&doc_metadata(port, Some(&owner), &theirs), &theirs);
+    assert_withheld_entry(&doc_entry(port, None, &theirs), &theirs);
+    assert_withheld_entry(&doc_entry(port, Some(&owner), &theirs), &theirs);
     sd.shutdown();
 }
 

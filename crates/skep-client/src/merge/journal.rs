@@ -158,11 +158,11 @@ pub(super) fn found(
     let mut journals: Vec<(Option<u64>, Address)> = Vec::new();
     for (home, link) in &earliest {
         let lv = read(
-            board.op(Some(merger.token), &frames::read_link(&link.to_string()))?,
+            board.op(Some(merger.token), &frames::read_link(&[link.to_string()]))?,
             "reading a record's link",
             on_end,
         )?;
-        let Some(value) = answers::link_value(&lv) else {
+        let Some(value) = answers::sole_entry(&lv).and_then(answers::link_value) else {
             return Err(
                 shape("a record's link answered a shape this client does not know", &lv).into()
             );

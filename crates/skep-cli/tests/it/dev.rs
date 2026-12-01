@@ -449,6 +449,12 @@ fn read_as(board: &Board, token: &Token, doc: &str) -> Value {
 }
 
 /// The `rejected` document's code, where the answer is one.
+/// The one entry of a list answer of one — a `read_link`'s or a
+/// `doc_metadata`'s — as the read of the one address answers it.
+fn sole(v: &Value) -> Value {
+    skep_client::board::sole_entry(v).cloned().unwrap_or_else(|| panic!("a list answer of one: {v}"))
+}
+
 fn rejected(v: &Value) -> Option<&str> {
     (v["resp"].as_str() == Some("rejected")).then(|| v["code"].as_str()).flatten()
 }
@@ -872,8 +878,9 @@ fn the_seed_lands_every_shape_and_a_guest_reads_them() {
         let to = link["to"].as_str().unwrap();
         let (ordinal, width) =
             (link["from"]["ordinal"].as_u64().unwrap(), link["from"]["width"].as_u64().unwrap());
-        let value = guest(&board, &frames::read_link(a));
-        assert_eq!(value["resp"].as_str(), Some("link_value"), "{value}");
+        let answer = guest(&board, &frames::read_link(&[a]));
+        assert_eq!(answer["resp"].as_str(), Some("link_value"), "{answer}");
+        let value = sole(&answer);
         let ty = &value["link"]["slots"][2];
         assert_eq!(
             ty,
@@ -904,8 +911,8 @@ fn the_seed_lands_every_shape_and_a_guest_reads_them() {
         if link["cite"] == "nowhere.md" {
             ghosts += 1;
             assert_eq!(to, ghost);
-            let meta = guest(&board, &frames::doc_metadata(to));
-            assert_eq!(rejected(&meta), Some("doc_not_registered"), "{meta}");
+            let meta = sole(&guest(&board, &frames::doc_metadata(&[to])));
+            assert_eq!(meta["code"].as_str(), Some("doc_not_registered"), "in its entry's place: {meta}");
             continue;
         }
         if link["cite"] == "a.md" && link["section"] == "1.2" {
@@ -1104,7 +1111,7 @@ fn the_seed_lands_every_shape_and_a_guest_reads_them() {
         *want,
         "its own principal reads it"
     );
-    let home = guest(&board, &frames::doc_metadata("1.0.2.0.1"));
+    let home = sole(&guest(&board, &frames::doc_metadata(&["1.0.2.0.1"])));
     assert_eq!(
         (home["published"].as_bool(), home["owner"].as_str()),
         (Some(true), Some("1.0.2")),
@@ -1112,8 +1119,8 @@ fn the_seed_lands_every_shape_and_a_guest_reads_them() {
     );
 
     // F8: the agent space holds no document after the run.
-    let agent = guest(&board, &frames::doc_metadata(&nth_document("1.0.1.1", 2)));
-    assert_eq!(rejected(&agent), Some("doc_not_registered"), "{agent}");
+    let agent = sole(&guest(&board, &frames::doc_metadata(&[&nth_document("1.0.1.1", 2)])));
+    assert_eq!(agent["code"].as_str(), Some("doc_not_registered"), "{agent}");
 
     // F5: a second run adds nothing and says so — on stderr as it opens the
     // manifest, and in the object.
@@ -1502,8 +1509,8 @@ fn a_board_holding_a_document_past_doc_1_and_no_manifest_is_refused_by_the_probe
     );
     assert_eq!(log_position(&board), before, "the refused burst wrote to the board");
     assert!(!manifest.exists(), "the refused burst made a manifest");
-    let third = guest(&board, &frames::doc_metadata(&nth_document("1.0.1", 3)));
-    assert_eq!(rejected(&third), Some("doc_not_registered"), "the run minted nothing: {third}");
+    let third = sole(&guest(&board, &frames::doc_metadata(&[&nth_document("1.0.1", 3)])));
+    assert_eq!(third["code"].as_str(), Some("doc_not_registered"), "the run minted nothing: {third}");
 }
 
 /// …AND SO IS A BOARD HOLDING A SEED'S OWN FIRST WRITE: the run before,
@@ -1538,9 +1545,9 @@ fn a_board_holding_a_seeds_first_write_and_no_manifest_line_is_seeded_no_further
         "{err}"
     );
     let second = nth_document("1.0.1", 2);
-    let landed = guest(&board, &frames::doc_metadata(&second));
+    let landed = sole(&guest(&board, &frames::doc_metadata(&[&second])));
     assert_eq!(
-        rejected(&landed),
+        landed["code"].as_str(),
         Some("withheld"),
         "the staging draft stands at the account's second document, private: {landed}"
     );
@@ -1571,8 +1578,8 @@ fn a_board_holding_a_seeds_first_write_and_no_manifest_line_is_seeded_no_further
             "{state}: the stopped run left the manifest as it stood"
         );
     }
-    let third = guest(&board, &frames::doc_metadata(&nth_document("1.0.1", 3)));
-    assert_eq!(rejected(&third), Some("doc_not_registered"), "no run minted past the draft: {third}");
+    let third = sole(&guest(&board, &frames::doc_metadata(&[&nth_document("1.0.1", 3)])));
+    assert_eq!(third["code"].as_str(), Some("doc_not_registered"), "no run minted past the draft: {third}");
 }
 
 /// AN EMPTY MANIFEST FILE AND ONE HOLDING A TORN HEADER ALONE are each a

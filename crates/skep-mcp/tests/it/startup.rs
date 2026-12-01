@@ -285,13 +285,13 @@ fn a_sign_in_the_board_does_not_accept_at_a_reopen_lapses_the_session() {
         } else if !died.swap(true, Ordering::SeqCst) {
             "HTTP/1.1 200 OK\r\nSkepd-Session: closed\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}".to_string()
         } else {
-            answered(r#"{"resp":"doc_metadata","doc":"1.0.1.0.1"}"#)
+            answered(r#"{"as_of":1,"docs":[{"doc":"1.0.1.0.1"}],"resp":"doc_metadata"}"#)
         }
     };
     let port = signing_stand_in(&key, session, other);
     let mut mcp = Launch::new().env("SKEP_BOARD", format!("http://127.0.0.1:{port}")).env("SKEP_KEYSTORE", dir.path()).env("SKEP_PRINCIPAL", "1").logged().spawn();
     mcp.initialize();
-    let meta = json!({"doc": "1.0.1.0.1"});
+    let meta = json!({"docs": ["1.0.1.0.1"]});
     let met = mcp.call_error("doc_metadata", meta.clone());
     assert_eq!((met["name"].as_str(), met["reason"]["refused"].as_str()), (Some("session_died"), Some("busy")), "{met}");
     mcp.log_holding(&["ended and was not re-opened (the board restarted, and did not accept the re-open's sign-in twice in a row (busy)"], Duration::from_secs(10));

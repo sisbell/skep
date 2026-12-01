@@ -509,14 +509,21 @@ pub enum Op {
     /// [`OperationSurface::execute`]: crate::OperationSurface::execute
     EditLink { original: Address, successor: SuccessorSpec, d_s: Address, d_a: Address },
     // ── raw link reads (→ M7) ──
-    /// Σ.L(a) verbatim.
+    /// Σ.L(a) verbatim, for each link address `a` of `links`, in order.
     ///
-    /// A link whose home document this caller may not read answers absent —
-    /// `None`, exactly as an address no link occupies (PUB-6.6) — never a
-    /// rejection, which would confirm the link is there. So `None` does not
-    /// distinguish "no link" from "not yours to see", and a client must not
-    /// read it as the former.
-    ReadLink { a: Address },
+    /// One read at one snapshot, each address answered in its place as a
+    /// read of it alone answers it. A link whose home document this caller
+    /// may not read answers absent there — `None`, exactly as an address no
+    /// link occupies (PUB-6.6) — never a rejection, which would confirm the
+    /// link is there. So `None` does not distinguish "no link" from "not
+    /// yours to see", and a client must not read it as the former. No entry
+    /// fails the list: the one refusal is the whole list's, `TooManyItems`
+    /// where the link values it would answer carry more than
+    /// `MAX_DELIVERY_ITEMS` spans in all — every slot's spans of every
+    /// address answered with a link, counted off the store before any value
+    /// is built, an absent address counting none. An address named twice is
+    /// answered, and counted, twice; an empty list answers an empty list.
+    ReadLink { links: Vec<Address> },
     /// Slot coverage, carrying its own in-band `Result` (⟨⟩ ≠ ⊥ — §2).
     ///
     /// A link whose home document this caller may not read answers absent,
@@ -726,7 +733,13 @@ pub enum Op {
     // ── publication reads (PUB-8.47): answers M10 composes rather than
     //    forwards to one store — what they need that no store computes is
     //    the `publication` card's ──
-    /// The doc-metadata read (PUB-8.12).
+    /// The doc-metadata read (PUB-8.12), for each document of `docs`, in
+    /// order.
+    ///
+    /// One read at one snapshot, each document answered in its place as a
+    /// read of it alone answers it — its metadata, or that read's refusal —
+    /// and no entry fails the list. An address named twice is answered
+    /// twice; an empty list answers an empty list.
     ///
     /// It answers a document's publication state, its owner account, and its
     /// birth version with that version's birth extent — what a client's own
@@ -741,19 +754,24 @@ pub enum Op {
     /// changed at, the one part of the answer that floats (M5's
     /// `arranged_at` of that arrangement, which `reading_surface` decides): a
     /// bare published document whose chain has a member answers its trunk
-    /// head's (PUB-2.53), every other address its own. `doc` is a
-    /// doc-argument (PUB-6.1): unreadable ⟹ `withheld` (fail-open at the
-    /// consult, PUB-6.12). It must
+    /// head's (PUB-2.53), every other address its own. Each document is a
+    /// doc-argument (PUB-6.1), judged in its own entry's place
+    /// ([`consult_entries`]): unreadable ⟹ that entry is `withheld`
+    /// (fail-open at the consult, PUB-6.12). It must
     /// also be a registered document: unregistered, or any other tier, ⟹
-    /// `DocNotRegistered` — M10's own refusal, like [`Op::EditionClaims`]'s,
-    /// since this read composes its answer from more than one store and so
-    /// reaches none that could raise one. A version member answers its
+    /// that entry is `DocNotRegistered` — M10's own refusal, like
+    /// [`Op::EditionClaims`]'s, since this read composes its answer from
+    /// more than one store and so reaches none that could raise one — the
+    /// consult first, as a read of the one document answers. A version
+    /// member answers its
     /// document's state (PUB-2.15) — and, beside it, its own shot terms where
     /// the shot minted it (signed-ops D25: the count the client placed and
     /// the base extent its copy took, what a verifier of the member's entry
     /// signature reads off the member), and its own fork source where a
     /// `version` minted it (the fork-source design record).
-    DocMetadata { doc: Address },
+    ///
+    /// [`consult_entries`]: crate::consult_entries
+    DocMetadata { docs: Vec<Address> },
     /// The audit-view edition-claim lookup (PUB-8.46).
     ///
     /// It answers every unsuperseded claim of the edition-claim class whose
@@ -1288,10 +1306,12 @@ impl Op {
     /// registry probe, never a document argument, AUTH-6.37), the any-principal
     /// discovery read (no argument at all, its rows fold-filtered at its own
     /// arm, PUB-8.47), the read by identity (each span derives its document
-    /// rather than naming one, [`Op::derived_doc_arguments`]) — names no
-    /// document to withhold and answers the empty list; and every write
-    /// answers it too, its source consult being the write door's own list,
-    /// [`Op::source_arguments`] (PUB-6.23).
+    /// rather than naming one, [`Op::derived_doc_arguments`]), the
+    /// doc-metadata list (each document judged in its own entry's place,
+    /// [`consult_entries`], so one it may not read refuses that entry and
+    /// never the request) — names no document to withhold and answers the
+    /// empty list; and every write answers it too, its source consult being
+    /// the write door's own list, [`Op::source_arguments`] (PUB-6.23).
     ///
     /// Public as a fact about the request: it is what a caller reads, with
     /// [`Op::derived_doc_arguments`], to know which documents a read's
@@ -1301,6 +1321,7 @@ impl Op {
     /// head before any reconstruction (PUB-6.49) — so the list, its order and
     /// the verdict have one spelling.
     ///
+    /// [`consult_entries`]: crate::consult_entries
     /// [`consult_read`]: crate::consult_read
     /// [`OperationSurface::execute`]: crate::OperationSurface::execute
     pub fn doc_arguments(&self) -> Vec<&Address> {
@@ -1323,12 +1344,12 @@ impl Op {
             | Op::DeleteOrphans { d, .. }
             | Op::Project { d, .. }
             | Op::DiscoverableFrom { d, .. } => vec![d],
-            // The two publication reads that take a document: each names one,
-            // and it is the consulted one — `doc_metadata` answers nothing
-            // about a document the caller cannot read (PUB-8.12), and the
-            // edition lookup's `target` is a named document, not a probe key
-            // (PUB-8.46; the H1 row: unreadable ⟹ withheld).
-            Op::DocMetadata { doc } => vec![doc],
+            // The edition lookup's `target` is a named document, not a probe
+            // key, and the consulted one (PUB-8.46; the H1 row: unreadable ⟹
+            // withheld). `doc_metadata` names its documents too, and answers
+            // nothing about one the caller cannot read (PUB-8.12) — but each
+            // in its own entry's place, so its list is judged there
+            // ([`consult_entries`]) and named among the reads below.
             Op::EditionClaims { target } => vec![target],
             // The frontier read names its document (the media record: "a
             // doc-argument op of its own"), and on a draft its answer is the
@@ -1345,8 +1366,11 @@ impl Op {
             // purpose, never defaulted to "consults nothing". The read by
             // identity is among them by design: it names no document — each
             // span derives one, and the derived list is
-            // [`Op::derived_doc_arguments`], walked by the same consult.
+            // [`Op::derived_doc_arguments`], walked by the same consult. So
+            // is the doc-metadata list: its documents are judged one an
+            // entry, never the request's ([`consult_entries`]).
             Op::RetrieveI { .. }
+            | Op::DocMetadata { .. }
             | Op::NextAccountPrefix { .. }
             | Op::PrincipalPrefix { .. }
             | Op::EffectiveOwner { .. }

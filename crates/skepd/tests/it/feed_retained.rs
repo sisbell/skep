@@ -297,7 +297,7 @@ fn k1_nothing_is_dropped_past_three_checkpoint_landings() {
     let (st, v) = changes(port, None, "since=0&limit=1");
     assert_eq!((st, v["changes"][0]["at"].as_u64()), (200, Some(SEED_PUBLISH_AT)), "{v}");
     let env = format!(
-        r#"{{"at":{},"frame":{{"op":"read_link","a":"{CLAIMANT_DOC1}"}}}}"#,
+        r#"{{"at":{},"frame":{{"op":"read_link","links":["{CLAIMANT_DOC1}"]}}}}"#,
         board.head_before
     );
     let (st, body) = http(port, "POST", "/op-at", None, env.as_bytes());

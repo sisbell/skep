@@ -1034,11 +1034,46 @@ fn cell_fields(named: NamedBlob) -> Vec<(&'static str, Value)> {
 /// shared by the history surface and the change feed, so the two cannot
 /// describe the same condition differently.
 pub(super) fn refuse_reclaimed(floor: Option<u64>) -> Reply {
-    let fields = match floor {
+    refuse_with(TransportError::HistoryReclaimed, reclaimed_members(floor))
+}
+
+/// Returns what `history_reclaimed` carries beside its name: `floor`, where
+/// one is known.
+fn reclaimed_members(floor: Option<u64>) -> Vec<(&'static str, Value)> {
+    match floor {
         Some(f) => vec![("floor", Value::Number(f.into()))],
         None => Vec::new(),
-    };
-    refuse_with(TransportError::HistoryReclaimed, fields)
+    }
+}
+
+/// The one sentence `history_busy` carries as its `detail`.
+const HISTORY_BUSY_DETAIL: &str = "all reconstruction permits are in use; retry shortly";
+
+/// Returns what `history_busy` carries beside its name: its one `detail`.
+fn busy_members() -> Vec<(&'static str, Value)> {
+    vec![("detail", Value::String(HISTORY_BUSY_DETAIL.into()))]
+}
+
+/// Returns the refusal a past position's load came to, by name and members,
+/// where a `doc_metadata` list answers it in its entries' places.
+///
+/// The two refusals of the load itself — every reconstruction permit in
+/// use, the position reclaimed — answer a list's documents that needed the
+/// past world one entry each, the list served, so one busy pool or one
+/// reclaimed floor fails no document the head's check answered; the name
+/// rides under `code` there, with the members the whole refusal
+/// ([`refuse_unavailable`], [`refuse_reclaimed`]) carries beside its
+/// `error` — one construction for both spellings. `None` for every other
+/// refusal: the position's own verdict or the journal's, which refuses the
+/// request whole as a single read's.
+pub(super) fn load_refusal(e: &Unavailable) -> Option<(&'static str, Vec<(&'static str, Value)>)> {
+    match e {
+        Unavailable::Busy => Some((TransportError::HistoryBusy.name(), busy_members())),
+        Unavailable::Journal(HistoryError::Reclaimed { floor, .. }) => {
+            Some((TransportError::HistoryReclaimed.name(), reclaimed_members(floor.map(|f| f.0))))
+        }
+        Unavailable::Journal(_) => None,
+    }
 }
 
 /// The walk behind the listener, as a page refused `feed_rebuilding` meets it.
@@ -1156,12 +1191,7 @@ pub(super) fn refuse_feed_rebuilding(low: u64, head: u64, walk: FeedWalk) -> Rep
 /// the engine owns.
 pub(super) fn refuse_unavailable(e: Unavailable) -> Reply {
     let journal = match e {
-        Unavailable::Busy => {
-            return refuse(
-                TransportError::HistoryBusy,
-                Some("all reconstruction permits are in use; retry shortly"),
-            )
-        }
+        Unavailable::Busy => return refuse_with(TransportError::HistoryBusy, busy_members()),
         Unavailable::Journal(e) => e,
     };
     match journal {

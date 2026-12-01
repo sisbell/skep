@@ -37,7 +37,7 @@ const LANDED_AT: u64 = 44;
 fn reads(items: &Value) -> Vec<Result<Value, Refusal>> {
     let positions = text_of(items.clone()).positions();
     let set = if positions == 0 { json!([]) } else { json!([{"start": "1.1", "width": format!("0.{positions}")}]) };
-    let mut reads = vec![Ok(json!({"resp": "doc_metadata", "doc": DOC, "published": false, "as_of": READ_AT - 1})), Ok(json!({"resp": "span_set", "as_of": READ_AT, "set": set}))];
+    let mut reads = vec![Ok(json!({"resp": "doc_metadata", "as_of": READ_AT - 1, "docs": [{"doc": DOC, "published": false}]})), Ok(json!({"resp": "span_set", "as_of": READ_AT, "set": set}))];
     if positions > 0 {
         reads.push(Ok(json!({"resp": "delivery", "as_of": READ_AT + 2, "items": items})));
     }
@@ -377,10 +377,10 @@ fn the_moves_one_write_ends_as_a_text_replaces_one_write_ends() {
 fn a_drafts_own_refusals_are_answered_as_text_replace_reads_them() {
     let args = json!({"doc": DOC, "first": 2, "before": 1});
     let asked = Asked::read(&args).expect("the members");
-    let unpublished = || Ok(json!({"resp": "doc_metadata", "doc": DOC, "published": false}));
+    let unpublished = || Ok(json!({"resp": "doc_metadata", "docs": [{"doc": DOC, "published": false}]}));
     let extent = |positions: u64| Ok(json!({"resp": "span_set", "as_of": READ_AT, "set": [{"start": "1.1", "width": format!("0.{positions}")}]}));
     let cases = [
-        (vec![Ok(json!({"resp": "doc_metadata", "doc": "1.0.1.0.7", "published": true}))], json!({"cause": "published", "published": "1.0.1.0.7"})),
+        (vec![Ok(json!({"resp": "doc_metadata", "docs": [{"doc": "1.0.1.0.7", "published": true}]}))], json!({"cause": "published", "published": "1.0.1.0.7"})),
         (
             vec![unpublished(), extent(MAX_DRAFT_POSITIONS + 1)],
             json!({"cause": "too_large", "what": "draft", "positions": (MAX_DRAFT_POSITIONS + 1).to_string(), "cap": MAX_DRAFT_POSITIONS.to_string()}),

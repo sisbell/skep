@@ -94,7 +94,7 @@ fn i1_a_publication_is_fixed_at_birth_at_every_position_and_the_exception_set_on
         if at >= at_draft {
             let v = op_at_ok(port, Some(&owner), at, &doc_metadata_frame(&draft));
             assert_eq!(
-                expect_resp(&v, "doc_metadata")["published"].as_bool(),
+                expect_resp(&v, "doc_metadata")["docs"][0]["published"].as_bool(),
                 Some(false),
                 "I1.a: the draft at {at} answers its birth state: {v}"
             );
@@ -103,7 +103,7 @@ fn i1_a_publication_is_fixed_at_birth_at_every_position_and_the_exception_set_on
             for token in [None, Some(owner.as_str())] {
                 let v = op_at_ok(port, token, at, &doc_metadata_frame(&edition));
                 assert_eq!(
-                    expect_resp(&v, "doc_metadata")["published"].as_bool(),
+                    expect_resp(&v, "doc_metadata")["docs"][0]["published"].as_bool(),
                     Some(true),
                     "I1.a: the edition at {at} answers its birth state: {v}"
                 );
@@ -111,16 +111,16 @@ fn i1_a_publication_is_fixed_at_birth_at_every_position_and_the_exception_set_on
         }
         if at >= at_member {
             let v = op_at_ok(port, None, at, &doc_metadata_frame(&member));
-            let meta = expect_resp(&v, "doc_metadata");
+            let meta = &expect_resp(&v, "doc_metadata")["docs"][0];
             assert_eq!(meta["doc"].as_str(), Some(edition.as_str()), "a member answers its DOCUMENT (PUB-2.15): {v}");
             assert_eq!(meta["published"].as_bool(), Some(true), "{v}");
         }
     }
     // …and live, after every write above: no op transitioned either.
-    let live = doc_metadata(port, Some(&owner), &draft);
-    assert_eq!(expect_resp(&live, "doc_metadata")["published"].as_bool(), Some(false));
-    let live = doc_metadata(port, None, &edition);
-    assert_eq!(expect_resp(&live, "doc_metadata")["published"].as_bool(), Some(true));
+    let live = doc_entry(port, Some(&owner), &draft);
+    assert_eq!(live["published"].as_bool(), Some(false));
+    let live = doc_entry(port, None, &edition);
+    assert_eq!(live["published"].as_bool(), Some(true));
 
     // The exception set only grows (PUB-8.26): the owner's publication
     // slice at each position contains the slice at every earlier one.
@@ -192,8 +192,8 @@ fn i1_d_a_pinned_member_s_image_at_any_later_position_equals_its_image_at_mint()
     assert_eq!(content_extent(port, None, &e), 5, "the bare address floats to the trunk head");
     assert_eq!(content_extent(port, None, &m2), 5);
     assert_eq!(content_extent(port, None, &daughter), 4, "a daughter never floats anything (PUB-2.53)");
-    let v = doc_metadata(port, None, &daughter);
-    assert_eq!(expect_resp(&v, "doc_metadata")["doc"].as_str(), Some(e.as_str()), "a member projects to its document (PUB-2.15): {v}");
+    let v = doc_entry(port, None, &daughter);
+    assert_eq!(v["doc"].as_str(), Some(e.as_str()), "a member projects to its document (PUB-2.15): {v}");
     sd.shutdown();
 }
 
@@ -281,10 +281,10 @@ fn i2_a_a_reference_into_a_draft_is_public_and_the_draft_s_existence_and_owner_a
     assert_eq!(expect_resp(&v, "follow")["result"]["ok"][0]["start"].as_str(), Some(inside.as_str()), "{v}");
     // The target bytes never come back; existence is the one observable.
     assert_withheld(&op(port, None, &read1_frame(&d)), &d);
-    assert_withheld(&doc_metadata(port, None, &d), &d);
+    assert_withheld_entry(&doc_entry(port, None, &d), &d);
     let never = format!("{CLAIMANT_ACCOUNT}.0.99");
-    let v = doc_metadata(port, None, &never);
-    assert_eq!(expect_resp(&v, "rejected")["code"].as_str(), Some("doc_not_registered"), "an unminted neighbour is not withheld: {v}");
+    let v = doc_entry(port, None, &never);
+    assert_eq!(v["code"].as_str(), Some("doc_not_registered"), "an unminted neighbour is not withheld: {v}");
     // The owner by arithmetic: the account prefix, whose principal the
     // registry read names.
     assert!(d.starts_with(&format!("{CLAIMANT_ACCOUNT}.0.")), "{d}");
@@ -356,8 +356,8 @@ fn i2_d_a_born_published_fork_carries_the_draft_s_addresses_publicly_and_never_i
     assert!(fork.starts_with(&format!("{}.0.", b.account)), "the fork is the grantee's own document: {fork}");
     let c = seat_stranger(port, 922);
     for token in [None, Some(c.session.as_str())] {
-        let v = doc_metadata(port, token, &fork);
-        assert_eq!(expect_resp(&v, "doc_metadata")["published"].as_bool(), Some(true), "born published: {v}");
+        let v = doc_entry(port, token, &fork);
+        assert_eq!(v["published"].as_bool(), Some(true), "born published: {v}");
         assert_eq!(delivery(port, token, &fork, 1, 5), json!([withheld_item(&d, 5)]), "I2.d: D's bytes never come back");
         assert_eq!(image_ispans(port, token, &fork, 1, 5), vec![(format!("{d}.0.1.1"), 5)], "…but its I-ranges do");
         assert_eq!(origins_of(port, token, &fork, 1, 5), vec![d.clone()], "…and its owner's document");
@@ -447,8 +447,8 @@ fn i3_a_a_bare_op_stream_leaves_the_guest_projection_unchanged_but_for_content_e
     // content-empty published home and nothing else.
     let (acct, sess) = bootstrap_delegate(port, 932);
     let home = create_doc(port, &sess, &acct);
-    let v = doc_metadata(port, None, &home);
-    assert_eq!(expect_resp(&v, "doc_metadata")["published"].as_bool(), Some(true), "born published: {v}");
+    let v = doc_entry(port, None, &home);
+    assert_eq!(v["published"].as_bool(), Some(true), "born published: {v}");
     assert_eq!(content_extent(port, None, &home), 0, "…and content-empty");
     sd.shutdown();
 }

@@ -1075,9 +1075,9 @@ fn check_all_docs(shadow: &Shadow, state: &mut RunState) {
 fn check_link(shadow: &Shadow, state: &mut RunState, li: usize) {
     let l = &shadow.links[li];
     let owner = shadow.principals[l.owner].token.as_str();
-    let v = op(state.port, Some(owner), &format!(r#"{{"op":"read_link","a":"{}"}}"#, l.addr));
+    let v = op(state.port, Some(owner), &format!(r#"{{"op":"read_link","links":["{}"]}}"#, l.addr));
     assert!(
-        !expect_resp(&v, "link_value")["link"].is_null(),
+        !expect_resp(&v, "link_value")["links"][0]["link"].is_null(),
         "FINDING: link {} vanished from the audit store (audit only grows)",
         l.addr
     );
@@ -1154,11 +1154,14 @@ fn check_subtree_reads(shadow: &Shadow, state: &RunState) {
             let v = op(
                 state.port,
                 Some(token),
-                &format!(r#"{{"op":"doc_metadata","doc":"{}"}}"#, d.addr),
+                &format!(r#"{{"op":"doc_metadata","docs":["{}"]}}"#, d.addr),
             );
-            let got = match v["resp"].as_str() {
-                Some("doc_metadata") => true,
-                Some("rejected") if v["code"].as_str() == Some("withheld") => false,
+            // The list of one's entry: the document read, or `withheld` in
+            // its place.
+            let entry = &v["docs"][0];
+            let got = match (v["resp"].as_str(), entry["code"].as_str()) {
+                (Some("doc_metadata"), None) => true,
+                (Some("doc_metadata"), Some("withheld")) => false,
                 _ => panic!("FINDING: doc_metadata on {} answers neither the read nor `withheld`: {v}", d.addr),
             };
             assert_eq!(

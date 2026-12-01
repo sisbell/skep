@@ -537,10 +537,10 @@ struct Untyped;
 impl Transport for Untyped {
     fn exchange(&self, _: Method, _: &str, body: &[u8]) -> Result<(u16, Vec<u8>), TransportError> {
         let frame: Value = serde_json::from_slice(body).expect("a frame");
-        assert_eq!((frame["op"].as_str(), frame["a"].as_str()), (Some("read_link"), Some("1.0.2.0.1.0.2.7")));
+        assert_eq!((frame["op"].as_str(), frame["links"][0].as_str()), (Some("read_link"), Some("1.0.2.0.1.0.2.7")));
         let from: Vec<Value> = (1..=3_000).map(|n| span(&format!("1.0.2.0.1.0.1.{n}"))).collect();
         let ty = [unit_span_json(t_endpoint()), unit_span_json(&commons_type(&[1]))];
-        answer(json!({ "resp": "link", "link": { "slots": [from, [span("1.0.2")], ty] } }))
+        answer(json!({ "resp": "link_value", "links": [{ "link": { "slots": [from, [span("1.0.2")], ty] } }] }))
     }
 }
 

@@ -1749,8 +1749,8 @@ impl<'r, 'a> NewestFirst<'r, 'a> {
         let walk = &mut self.homes[h];
         while walk.ahead.is_none() {
             let Some(link) = walk.unread.pop() else { return Ok(()) };
-            let lv = self.reader.read(&frames::read_link(&link.to_string()), None)?;
-            let Some(Some(value)) = answers::link_value(&lv) else { continue };
+            let lv = self.reader.read(&frames::read_link(&[link.to_string()]), None)?;
+            let Some(Some(value)) = answers::sole_entry(&lv).and_then(answers::link_value) else { continue };
             if value.at.zip(self.floor).is_some_and(|(at, floor)| at <= floor) {
                 walk.unread.clear();
                 return Ok(());

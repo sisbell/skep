@@ -272,7 +272,7 @@ fn hint_refuses_by_name_and_prints_nothing() {
     assert_eq!(head(&unclaimed), before, "read, and left as it stood");
 
     // A claim that names no genesis record.
-    let claim = json!({ "resp": "link_value", "link": { "slots": [[{ "start": CLAIMANT, "width": "0.0.1" }], [], [{ "start": "1.1.0.1.0.1.0.3.3", "width": "0.0.0.0.0.0.0.0.1" }]] } });
+    let claim = json!({ "resp": "link_value", "links": [{ "link": { "slots": [[{ "start": CLAIMANT, "width": "0.0.1" }], [], [{ "start": "1.1.0.1.0.1.0.3.3", "width": "0.0.0.0.0.0.0.0.1" }]] } }] });
     let feed = json!({ "changes": [{ "at": 3, "op": "make_link", "link": "1.0.1.0.1.0.2.1", "docs": ["1.0.1.0.1"] }], "last": 3, "more": false });
     let no_genesis = answering(move |request, body| match request {
         "GET /health HTTP/1.1" => (200, json!({ "ok": true }).to_string()),

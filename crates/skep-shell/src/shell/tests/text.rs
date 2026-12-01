@@ -146,7 +146,7 @@ fn rows_since(shell: &Shell, session: &str, draft: &str, since: u64) -> Vec<Stri
 
 /// Returns the board's position as a read under `session` answers it.
 fn position(shell: &Shell, session: &str, draft: &str) -> u64 {
-    shell.call("op", &json!({"session": session, "frame": skep_client::board::frames::doc_metadata(draft)})).unwrap_or_else(|r| panic!("{r}"))["as_of"].as_u64().expect("the read's position")
+    shell.call("op", &json!({"session": session, "frame": skep_client::board::frames::doc_metadata(&[draft])})).unwrap_or_else(|r| panic!("{r}"))["as_of"].as_u64().expect("the read's position")
 }
 
 /// Checks an edit end to end: the bytes that differ replaced alone, in one
@@ -969,11 +969,11 @@ fn a_mark_holds_its_drafts_identity_and_an_edit_and_a_move_are_told_by_the_diff_
     assert!(mark.starts_with("1.0.1.0.") && link.starts_with(&format!("{mark}.0.2.")), "a document of the session's account, the link homed in it: {marked}");
     assert_eq!(text_of(&g.shell, &g.session, &mark), LINES);
     assert_eq!(addresses(&g.shell, &g.session, &mark), before, "the draft's own bytes, none minted");
-    let metadata = g.op(skep_client::board::frames::doc_metadata(&mark));
+    let metadata = sole(&g.op(skep_client::board::frames::doc_metadata(&[&mark])));
     assert_eq!((metadata["published"].as_bool(), metadata["owner"].as_str()), (Some(false), Some("1.0.1")), "{metadata}");
     // The link: found from the draft, its `from` the mark's image.
     assert_eq!(marks_of(&g.shell, &g.session, &draft), [link.as_str()], "found by a link read `to` the draft, by type");
-    let stored = g.op(skep_client::board::frames::read_link(&link));
+    let stored = sole(&g.op(skep_client::board::frames::read_link(&[&link])));
     let image = g.op(skep_client::board::frames::image(&mark, 1, u64::MAX));
     let spans: Vec<Value> =
         image["ispans"].as_array().expect("ispans").iter().map(|ispan| skep_client::board::frames::i_span(ispan["i_start"].as_str().unwrap(), ispan["width"].as_str().unwrap().parse().unwrap())).collect();
@@ -1064,9 +1064,9 @@ fn a_mark_records_no_base_and_no_publication_lists_or_offers_it() {
     let draft = g.staged(&e1, "a line of its own\n");
     let marked = g.call("text.mark", json!({"session": g.session, "doc": draft})).unwrap_or_else(|r| panic!("{r}"));
     let mark = marked["mark"].as_str().expect("the mark").to_string();
-    let metadata = g.op(skep_client::board::frames::doc_metadata(&mark));
+    let metadata = sole(&g.op(skep_client::board::frames::doc_metadata(&[&mark])));
     assert!(metadata.get("base").is_none_or(Value::is_null) && metadata.get("source").is_none_or(Value::is_null), "no base and no source: {metadata}");
-    let staged = g.op(skep_client::board::frames::doc_metadata(&draft));
+    let staged = sole(&g.op(skep_client::board::frames::doc_metadata(&[&draft])));
     assert_eq!(staged["base"].as_str(), Some(e1.as_str()), "premise: the draft it marks records its base: {staged}");
     g.listed(&[first.as_str(), draft.as_str(), mark.as_str()]);
     let standing = g.call("publication.standing", json!({"session": g.session, "draft": draft, "doc": edition})).unwrap_or_else(|r| panic!("{r}"));
@@ -1112,7 +1112,7 @@ fn the_mark_of_an_empty_draft_and_a_link_refused_after_the_copy_and_the_marks_re
     crate::shapes::assert_declared("TextMarked", &marked);
     let (mark, link) = (marked["mark"].as_str().expect("the mark").to_string(), marked["link"].as_str().expect("the link").to_string());
     assert!(addresses(&g.shell, &g.session, &mark).is_empty(), "nothing copied");
-    let stored = g.op(skep_client::board::frames::read_link(&link));
+    let stored = sole(&g.op(skep_client::board::frames::read_link(&[&link])));
     assert_eq!((&stored["link"]["slots"][0], &stored["link"]["slots"][1]), (&json!([]), &skep_client::board::frames::unit_span(&empty)), "an empty `from`: {stored}");
     assert_eq!(g.call("text.diff", json!({"session": g.session, "doc": empty, "since": mark})).unwrap()["outcome"], "unchanged");
 

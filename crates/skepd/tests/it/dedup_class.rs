@@ -153,8 +153,8 @@ fn in_link_subspace_of(addr: &str, doc: &str) -> bool {
 }
 
 fn read_link(port: u16, token: Option<&str>, a: &str) -> Value {
-    let v = op(port, token, &format!(r#"{{"op":"read_link","a":"{a}"}}"#));
-    expect_resp(&v, "link_value")["link"].clone()
+    let v = op(port, token, &format!(r#"{{"op":"read_link","links":["{a}"]}}"#));
+    expect_resp(&v, "link_value")["links"][0]["link"].clone()
 }
 
 /// The `emit` cell (PUB-6.25, PUB-6.26): T emitted by the OWNER into a

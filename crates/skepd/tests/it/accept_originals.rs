@@ -274,8 +274,8 @@ fn claim_row(claim: &str, home: &str, old: &str, new: &str) -> Value {
 /// `doc`'s `(owner, published)` off `doc_metadata`, as `token`; a member
 /// answers its document's.
 fn owner_and_state(port: u16, token: Option<&str>, doc: &str) -> (String, bool) {
-    let v = doc_metadata(port, token, doc);
-    let m = expect_resp(&v, "doc_metadata");
+    let v = doc_entry(port, token, doc);
+    let m = v;
     (m["owner"].as_str().expect("owner").to_string(), m["published"].as_bool().expect("published"))
 }
 
@@ -498,7 +498,7 @@ fn the_filter_drops_the_accepted_original_on_all_three_keys_and_offers_an_unclai
     assert_eq!(offered(port, Some(&signed), e2, 1, P_LEN), Vec::<String>::new(), "the accepted original: offered no more");
     assert_eq!(owner_and_state(port, None, &home_of(&a.copy)), (CLAIMANT_ACCOUNT.to_string(), true), "the copy's home is published");
     assert_eq!(
-        expect_resp(&doc_metadata(port, None, e2), "doc_metadata")["doc"].as_str(),
+        doc_entry(port, None, e2)["doc"].as_str(),
         Some(e.as_str()),
         "the member projects to E: no row"
     );
@@ -1237,7 +1237,7 @@ fn the_door_refuses_an_accept_whose_original_is_a_whole_work_link() {
     assert_eq!(rej["disposition"].as_str(), Some("permanent"), "{v}");
     assert_eq!(rej["site"], json!({"index": 0}), "the entry, and nothing else: {v}");
     assert_eq!(head_position(port), head, "nothing committed");
-    assert_ne!(doc_metadata(port, Some(&signed), &format!("{e}.3"))["resp"].as_str(), Some("doc_metadata"), "no third member");
+    assert_ne!(doc_entry(port, Some(&signed), &format!("{e}.3"))["resp"].as_str(), Some("doc_metadata"), "no third member");
     assert!(read_link(port, Some(&signed), &format!("{e}.3.0.2.1")).is_null(), "no copy");
     assert_eq!(claim_rows(port, Some(&signed), &w, "active"), Vec::<Value>::new(), "no claim on W");
     assert_eq!(read_link(port, Some(&signed), &w)["slots"][0], i_slot(e, 1), "W stands as it was");

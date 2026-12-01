@@ -2,7 +2,9 @@
 //!
 //! The module is the read-side counterpart of [`frames`](super::frames),
 //! each answer shape this crate reads spelled once — a discovery's `addrs`,
-//! a `read_link`'s slots (the first starts, and whole as spans with the
+//! the two list answers' entries ([`list_entries`], and [`sole_entry`] for
+//! a list of one), a `read_link` entry's slots (the first starts, and whole
+//! as spans with the
 //! link's age, [`LinkValue`], with the two tests of where a stored slot
 //! lies, [`LinkValue::to_at_or_under`] and [`LinkValue::typed_at_or_under`],
 //! and [`ToFilter`] over the first), a `delivery`'s first value, a
@@ -10,10 +12,10 @@
 //! home's `homes`, the line read's `line_numbers` ([`line_numbers`]), the
 //! retracted-links read's `links` window, a windowed
 //! link read's `page` ([`link_page`]) and an `edition_claims`
-//! answer's rows, a draft's merge marker off a `doc_metadata` answer for an
+//! answer's rows, a draft's merge marker off a `doc_metadata` entry for an
 //! embedder ([`merge_marker`], the merge bridge lane), and behind `search`
 //! and `merge` a `delivery`'s typed items, its values and the origin of its
-//! first `withheld` item, a `doc_metadata`'s terms, a `universal_grants`
+//! first `withheld` item, a `doc_metadata` entry's terms, a `universal_grants`
 //! answer's rows, a head member's pair, a `compare` answer's pairs, a
 //! `claims` answer's rows and an answer's `as_of`. Pure functions of a
 //! document the caller already
@@ -48,36 +50,84 @@ pub(crate) fn addrs(v: &Value) -> Vec<&str> {
     v["addrs"].as_array().into_iter().flatten().filter_map(Value::as_str).collect()
 }
 
-/// Returns the first address a `read_link` answer's from slot names.
+/// Returns a list answer's entries, in the request's order (wire.md §The
+/// response envelope): a `link_value` answer's `links`, a `doc_metadata`
+/// answer's `docs`.
+///
+/// It is the one reader that tells the two list answers by their `resp`, so
+/// every reader of an entry — [`link_value`], [`merge_marker`], `metadata`,
+/// `published` and the slot readers — is handed one of these and checks no
+/// `resp` of its own. `None` for a document that is no such answer, a
+/// rejection of the whole request among them, or whose list is no array.
+pub fn list_entries(v: &Value) -> Option<&[Value]> {
+    let member = match v["resp"].as_str()? {
+        "link_value" => "links",
+        "doc_metadata" => "docs",
+        _ => return None,
+    };
+    v[member].as_array().map(Vec::as_slice)
+}
+
+/// Returns the one entry of a list answer of one: what a read of the one
+/// address answers — its link and the link's age, its metadata, or the
+/// refusal that document's read answers, in its place
+/// ([`Rejection::of_one`](super::Rejection::of_one)).
+///
+/// `None` where the document is no list answer ([`list_entries`]) or carries
+/// other than one entry.
+pub fn sole_entry(v: &Value) -> Option<&Value> {
+    match list_entries(v)? {
+        [one] => Some(one),
+        _ => None,
+    }
+}
+
+/// Returns the load refusal a list answer of one gives its one address in
+/// that address's place, read at a past position: `history_busy`, or
+/// `history_reclaimed` with its `floor` (wire.md §Reading history).
+///
+/// It is that position's refusal as a read of the one address met it, the
+/// answer [`Board::op_at`] gives such a list; `None` for every other
+/// document and entry.
+pub(crate) fn sole_load_refusal(v: &Value) -> Option<AtAnswer> {
+    let entry = sole_entry(v)?;
+    match entry["code"].as_str()? {
+        "history_busy" => Some(AtAnswer::Busy),
+        "history_reclaimed" => Some(AtAnswer::HistoryReclaimed { floor: entry["floor"].as_u64() }),
+        _ => None,
+    }
+}
+
+/// Returns the first address a `read_link` entry's from slot names.
 ///
 /// It is a credential link's record atom (AUTH-2.113).
 pub(crate) fn link_from(v: &Value) -> Option<&str> {
     slot_start(v, 0)
 }
 
-/// Returns the first address a `read_link` answer's to slot names.
+/// Returns the first address a `read_link` entry's to slot names.
 ///
 /// It is a credential link's subject, a supersession claim's new link.
 pub(crate) fn link_to(v: &Value) -> Option<&str> {
     slot_start(v, 1)
 }
 
-/// Returns the first span's start in slot `index` of a `read_link` answer.
+/// Returns the first span's start in slot `index` of a `read_link` entry.
 ///
 /// The slots are served in their read-back order: from, to, type.
 fn slot_start(v: &Value, index: usize) -> Option<&str> {
     v["link"]["slots"].get(index)?.get(0)?["start"].as_str()
 }
 
-/// Returns the start of every span of a `read_link` answer's slot at `index`.
+/// Returns the start of every span of a `read_link` entry's slot at `index`.
 ///
-/// The read-back order is 0 from, 1 to, 2 type; the starts come in the
-/// order served — empty for an empty slot, the any-principal grant's `to`
-/// (PUB-5.8) — and `None` where the document holds no link: `link: null`,
-/// the absent address's answer (wire.md §The read predicate), or no
-/// `link_value` at all. A grant reader needs the whole slot, where
-/// `link_to` answers one address: a `to` naming two is a record of neither
-/// kind (PUB-5.15).
+/// The entry is one of a `link_value` answer's ([`list_entries`]). The
+/// read-back order is 0 from, 1 to, 2 type; the starts come in the order
+/// served — empty for an empty slot, the any-principal grant's `to`
+/// (PUB-5.8) — and `None` where the entry holds no link: `link: null`, the
+/// absent address's answer (wire.md §The read predicate), or no link at
+/// all. A grant reader needs the whole slot, where `link_to` answers one
+/// address: a `to` naming two is a record of neither kind (PUB-5.15).
 pub(crate) fn link_slot_starts(v: &Value, index: usize) -> Option<Vec<&str>> {
     let slots = v["link"]["slots"].as_array()?;
     Some(slots.get(index)?.as_array()?.iter().filter_map(|s| s["start"].as_str()).collect())
@@ -244,14 +294,11 @@ impl ToFilter {
     }
 }
 
-/// Decodes a `read_link` answer: `Some(None)` for `link: null`, the absent
-/// address's answer (wire.md §The read predicate), `Some(Some(value))` for a
-/// link, `None` for a document that is no `link_value` answer or whose slots
-/// do not read as three lists of spans.
+/// Decodes one entry of a `read_link` answer ([`list_entries`]):
+/// `Some(None)` for `link: null`, the absent address's answer (wire.md §The
+/// read predicate), `Some(Some(value))` for a link, `None` for an entry
+/// whose slots do not read as three lists of spans.
 pub fn link_value(v: &Value) -> Option<Option<LinkValue>> {
-    if v["resp"].as_str() != Some("link_value") {
-        return None;
-    }
     if v["link"].is_null() {
         return Some(None);
     }
@@ -603,13 +650,13 @@ pub(crate) fn delivery(v: &Value) -> Option<(Vec<Delivered>, u64)> {
     Some((items, as_of))
 }
 
-/// Returns a `doc_metadata` answer's `published` bit (wire.md §Namespace).
+/// Returns a `doc_metadata` entry's `published` bit (wire.md §Namespace).
 ///
-/// `None` for a document that is no such answer — a rejection among them —
-/// or one without the bit.
+/// The entry is one of a `doc_metadata` answer's ([`list_entries`]). `None`
+/// for an entry without the bit — a refused document's among them.
 #[cfg_attr(not(feature = "search"), allow(dead_code))]
 pub(crate) fn published(v: &Value) -> Option<bool> {
-    (v["resp"].as_str() == Some("doc_metadata")).then(|| v["published"].as_bool()).flatten()
+    v["published"].as_bool()
 }
 
 /// Returns a `universal_grants` answer's rows (wire.md §Grants).
@@ -942,7 +989,7 @@ impl ArrangedAt {
 /// withdrawal's undo, the undo of a landing made over it; skep #870, #964),
 /// and clears it at the draft's own `publish` and at a `set_arrangement`
 /// naming a base and no merge (the withdrawal, an undo of a landing over no
-/// marker). An embedder reads it off a `doc_metadata` answer through
+/// marker). An embedder reads it off a `doc_metadata` entry through
 /// [`merge_marker`]: the editor's shell, for the supersession claim its
 /// publication carries and the re-open of a merge the draft already carries
 /// (the merge bridge lane).
@@ -961,18 +1008,17 @@ pub struct MergeMarker {
     pub at: Option<u64>,
 }
 
-/// Returns the merge marker a `doc_metadata` answer carries.
+/// Returns the merge marker a `doc_metadata` entry carries.
 ///
-/// It is `None` for a document that is no such answer — a rejection among
-/// them; `Some(None)` where the draft carries no marker, `merge` null or
-/// absent, or an object naming no head; else `Some(Some(marker))`. The
-/// public read of the marker (the merge bridge lane): the dial is the
-/// caller's, under its token or as a guest, as every reader of this module
-/// leaves it.
+/// The entry is one of a `doc_metadata` answer's ([`list_entries`]). It is
+/// `None` for an entry that is no document's metadata — one without its
+/// `published` bit, a refused document's among them; `Some(None)` where the
+/// draft carries no marker, `merge` null or absent, or an object naming no
+/// head; else `Some(Some(marker))`. The public read of the marker (the
+/// merge bridge lane): the dial is the caller's, under its token or as a
+/// guest, as every reader of this module leaves it.
 pub fn merge_marker(v: &Value) -> Option<Option<MergeMarker>> {
-    if v["resp"].as_str() != Some("doc_metadata") {
-        return None;
-    }
+    v["published"].as_bool()?;
     Some(marker_of(v))
 }
 
@@ -991,18 +1037,15 @@ pub(crate) fn marker_of(v: &Value) -> Option<MergeMarker> {
     })
 }
 
-/// Decodes a `doc_metadata` answer.
+/// Decodes one entry of a `doc_metadata` answer ([`list_entries`]).
 ///
-/// `None` for a document that is no such answer — a rejection among them —
-/// or one without its owner or its `published` bit. A `source`, a
-/// `shot_base` or a `base` that is neither a string nor absent reads as
-/// absent: the merge checks the address it names itself. A `merge` that is
-/// no object naming its head reads as absent too ([`merge_marker`]).
+/// `None` for an entry without its owner or its `published` bit — a refused
+/// document's among them. A `source`, a `shot_base` or a `base` that is
+/// neither a string nor absent reads as absent: the merge checks the address
+/// it names itself. A `merge` that is no object naming its head reads as
+/// absent too ([`merge_marker`]).
 #[cfg_attr(not(feature = "acting"), allow(dead_code))]
 pub(crate) fn metadata(v: &Value) -> Option<Metadata> {
-    if v["resp"].as_str() != Some("doc_metadata") {
-        return None;
-    }
     let count = |member: &str| v[member].as_str().and_then(natural);
     Some(Metadata {
         published: v["published"].as_bool()?,
@@ -1573,32 +1616,33 @@ mod tests {
 
     /// wire.md's own example answers, decoded.
     ///
-    /// They are the `addrs` of a discovery, the slots of a `read_link`, the
-    /// extent of a `span_set`; and, each the line under its `<!-- wire:
-    /// response … -->` marker in §The response envelope, the `link_value`
-    /// example with its age and the null form, the `homes` example, the
-    /// `links` window, the `page` window, the `edition_claims` row, the
-    /// `doc_metadata` example's `at`, and the `line_numbers` example with
-    /// its masked twin.
+    /// They are the `addrs` of a discovery, the slots of a `read_link`
+    /// entry, the extent of a `span_set`; and, each the line under its
+    /// `<!-- wire: response … -->` marker in §The response envelope, the
+    /// `link_value` example's entry with its age and the null form, the
+    /// `homes` example, the `links` window, the `page` window, the
+    /// `edition_claims` row, the `doc_metadata` example entry's `at`, and
+    /// the `line_numbers` example with its masked twin.
     #[test]
     fn the_reads_decode_the_wires_own_examples() {
         assert_eq!(addrs(&json!({"addrs":["1.0.1.0.1.0.2.1"],"as_of":9,"resp":"addrs"})), ["1.0.1.0.1.0.2.1"]);
         assert!(addrs(&json!({"as_of":9,"n":2,"resp":"count"})).is_empty());
-        let link = json!({"as_of":9,"link":{"slots":[[{"start":"1.0.1.0.1.0.1.1","width":"0.0.0.0.0.0.0.5"}],[{"start":"1.0.1.0.64.0.1.1","width":"0.0.0.0.0.0.0.6"}],[{"start":"1.0.1.0.65.0.1.1","width":"0.0.0.0.0.0.0.1"}]]},"resp":"link_value"});
-        assert_eq!((link_from(&link), link_to(&link)), (Some("1.0.1.0.1.0.1.1"), Some("1.0.1.0.64.0.1.1")));
-        assert_eq!(link_to(&json!({"as_of":9,"link":null,"resp":"link_value"})), None);
+        let link = json!({"as_of":9,"links":[{"at":null,"link":{"slots":[[{"start":"1.0.1.0.1.0.1.1","width":"0.0.0.0.0.0.0.5"}],[{"start":"1.0.1.0.64.0.1.1","width":"0.0.0.0.0.0.0.6"}],[{"start":"1.0.1.0.65.0.1.1","width":"0.0.0.0.0.0.0.1"}]]},"time":null,"time_from":null}],"resp":"link_value"});
+        let entry = sole_entry(&link).expect("a list of one");
+        assert_eq!((link_from(entry), link_to(entry)), (Some("1.0.1.0.1.0.1.1"), Some("1.0.1.0.64.0.1.1")));
+        assert_eq!(link_to(&json!({"at":null,"link":null,"time":null,"time_from":null})), None);
         assert_eq!(content_extent(&json!({"as_of":9,"resp":"span_set","set":[{"start":"1.1","width":"0.5"}]})), 5);
         assert_eq!(content_extent(&json!({"as_of":9,"resp":"span_set","set":[]})), 0);
         // `<!-- wire: response link_value -->`: the three slots as spans with the age.
-        let aged = json!({"as_of":9,"at":7,"link":{"slots":[[{"start":"1.0.1.0.1.0.1.1","width":"0.0.0.0.0.0.0.5"}],[{"start":"1.0.1.0.64.0.1.1","width":"0.0.0.0.0.0.0.6"}],[{"start":"1.0.1.0.65.0.1.1","width":"0.0.0.0.0.0.0.1"}]]},"resp":"link_value","time":1786838400047u64,"time_from":"feed"});
-        let value = link_value(&aged).expect("a link_value answer").expect("a link");
+        let aged = json!({"as_of":9,"links":[{"at":7,"link":{"slots":[[{"start":"1.0.1.0.1.0.1.1","width":"0.0.0.0.0.0.0.5"}],[{"start":"1.0.1.0.64.0.1.1","width":"0.0.0.0.0.0.0.6"}],[{"start":"1.0.1.0.65.0.1.1","width":"0.0.0.0.0.0.0.1"}]]},"time":1786838400047u64,"time_from":"feed"}],"resp":"link_value"});
+        let value = link_value(sole_entry(&aged).expect("a list of one")).expect("a link_value entry").expect("a link");
         assert_eq!((value.from.len(), value.to.len(), value.ty.len(), value.at), (1, 1, 1, Some(7)));
         assert_eq!((value.from[0].count(), value.to[0].count(), value.ty[0].is_unit()), (Some(5), Some(6), true));
         assert_eq!(value.type_address(), Some("1.0.1.0.65.0.1.1"));
         assert!(value.typed_exactly("1.0.1.0.65.0.1.1") && !value.typed_exactly("1.0.1.0.65.0.1"));
         // `<!-- wire: response link_value_null -->`: the absent address's answer.
-        assert_eq!(link_value(&json!({"as_of":9,"at":null,"link":null,"resp":"link_value","time":null,"time_from":null})), Some(None));
-        assert_eq!(link_value(&json!({"as_of":9,"n":2,"resp":"count"})), None);
+        assert_eq!(link_value(&json!({"at":null,"link":null,"time":null,"time_from":null})), Some(None));
+        assert_eq!(list_entries(&json!({"as_of":9,"n":2,"resp":"count"})), None, "no list answer");
         // `<!-- wire: response homes -->`.
         let (rows, exhausted) = homes(&json!({"as_of":9,"exhausted":true,"homes":[{"home":"1.0.1.0.1","n":2},{"home":"1.0.1.0.64","n":1}],"resp":"homes"})).expect("a homes answer");
         assert_eq!((rows, exhausted), (vec![HomeCount { home: "1.0.1.0.1".into(), n: 2 }, HomeCount { home: "1.0.1.0.64".into(), n: 1 }], true));
@@ -1620,7 +1664,8 @@ mod tests {
         assert!(claims[0].to[0].is_unit(), "a unit span at the document");
         // `<!-- wire: response doc_metadata -->`: the member's own mint at 7,
         // its shot made against the memberless document.
-        let meta = metadata(&json!({"arranged_at":7,"as_of":9,"at":7,"base":null,"base_copied":null,"base_extent":"3","birth":"1.0.1.0.1.1","birth_extent":"5","doc":"1.0.1.0.1","merge":null,"own_count":"5","owner":"1.0.1","placed":"5","published":true,"resp":"doc_metadata","shot_base":"1.0.1.0.1","source":null,"source_copied":null,"time":1786838400047u64,"time_from":"feed"})).expect("a doc_metadata answer");
+        let answer = json!({"as_of":9,"docs":[{"arranged_at":7,"at":7,"base":null,"base_copied":null,"base_extent":"3","birth":"1.0.1.0.1.1","birth_extent":"5","doc":"1.0.1.0.1","merge":null,"own_count":"5","owner":"1.0.1","placed":"5","published":true,"shot_base":"1.0.1.0.1","source":null,"source_copied":null,"time":1786838400047u64,"time_from":"feed"}],"resp":"doc_metadata"});
+        let meta = metadata(sole_entry(&answer).expect("a list of one")).expect("a doc_metadata entry");
         assert_eq!((meta.at, meta.placed, meta.base_extent, meta.published, meta.owner.as_str()), (Some(7), Some(5), Some(3), true, "1.0.1"));
         assert_eq!(meta.arranged_at, ArrangedAt::At(7), "the shot's own arrangement");
         assert_eq!(meta.shot_base.as_deref(), Some("1.0.1.0.1"), "the shot's recorded base");
@@ -1633,27 +1678,27 @@ mod tests {
         // `<!-- wire: response doc_metadata_unborn -->`: a staged draft, its
         // base the member copied and `base_copied` what the copy took, its
         // `source_copied` the same five.
-        let staged = metadata(&json!({"arranged_at":8,"as_of":9,"at":8,"base":"1.0.1.0.1.1","base_copied":"5","base_extent":null,"birth":null,"birth_extent":null,"doc":"1.0.1.0.64","merge":null,"own_count":"5","owner":"1.0.1","placed":null,"published":false,"resp":"doc_metadata","shot_base":null,"source":"1.0.1.0.1.1","source_copied":"5","time":1786838400052u64,"time_from":"anchor"})).expect("a doc_metadata answer");
+        let staged = metadata(&json!({"arranged_at":8,"at":8,"base":"1.0.1.0.1.1","base_copied":"5","base_extent":null,"birth":null,"birth_extent":null,"doc":"1.0.1.0.64","merge":null,"own_count":"5","owner":"1.0.1","placed":null,"published":false,"shot_base":null,"source":"1.0.1.0.1.1","source_copied":"5","time":1786838400052u64,"time_from":"anchor"})).expect("a doc_metadata entry");
         assert_eq!((staged.base.as_deref(), staged.base_copied, staged.source.as_deref(), staged.placed), (Some("1.0.1.0.1.1"), Some(5), Some("1.0.1.0.1.1"), None));
         assert_eq!((staged.source_copied, staged.shot_base), (Some(5), None), "the copy's count; no shot minted it");
         assert_eq!(staged.arranged_at, ArrangedAt::At(8), "arranged last by the stage that minted it");
         // `<!-- wire: response doc_metadata_fork -->`: a fork minted before
         // the position map, its `arranged_at` `null`; an older board's
-        // answer, carrying no such member, is another answer, though
+        // entry, carrying no such member, is another answer, though
         // neither serves a position (the mutant that reads the two alike
         // lets a merge's fence pass over a board that keeps no position).
-        let mut fork = json!({"arranged_at":null,"as_of":9,"at":null,"base":null,"base_copied":null,"base_extent":null,"birth":null,"birth_extent":null,"doc":"1.0.2.0.1","merge":null,"own_count":"5","owner":"1.0.2","placed":null,"published":false,"resp":"doc_metadata","shot_base":null,"source":"1.0.1.0.1.1","source_copied":"5","time":null,"time_from":null});
-        let never = metadata(&fork).expect("a doc_metadata answer").arranged_at;
+        let mut fork = json!({"arranged_at":null,"at":null,"base":null,"base_copied":null,"base_extent":null,"birth":null,"birth_extent":null,"doc":"1.0.2.0.1","merge":null,"own_count":"5","owner":"1.0.2","placed":null,"published":false,"shot_base":null,"source":"1.0.1.0.1.1","source_copied":"5","time":null,"time_from":null});
+        let never = metadata(&fork).expect("a doc_metadata entry").arranged_at;
         assert_eq!((never, never.position()), (ArrangedAt::Unarranged, None), "never arranged since its mint");
         fork.as_object_mut().expect("an object").remove("arranged_at");
-        let unserved = metadata(&fork).expect("a doc_metadata answer").arranged_at;
+        let unserved = metadata(&fork).expect("a doc_metadata entry").arranged_at;
         assert_eq!((unserved, unserved.position()), (ArrangedAt::Unserved, None), "no member served");
-        // An answer without `own_count` — a board that serves no such count —
+        // An entry without `own_count` — a board that serves no such count —
         // reads it as `None`, and everything else as before.
-        let mut older = json!({"as_of":9,"at":8,"base":"1.0.1.0.1.1","base_copied":"5","base_extent":null,"birth":null,"birth_extent":null,"doc":"1.0.1.0.64","merge":null,"own_count":"5","owner":"1.0.1","placed":null,"published":false,"resp":"doc_metadata","shot_base":null,"source":"1.0.1.0.1.1","source_copied":"5","time":1786838400052u64,"time_from":"anchor"});
-        let served = metadata(&older).expect("a doc_metadata answer");
+        let mut older = json!({"at":8,"base":"1.0.1.0.1.1","base_copied":"5","base_extent":null,"birth":null,"birth_extent":null,"doc":"1.0.1.0.64","merge":null,"own_count":"5","owner":"1.0.1","placed":null,"published":false,"shot_base":null,"source":"1.0.1.0.1.1","source_copied":"5","time":1786838400052u64,"time_from":"anchor"});
+        let served = metadata(&older).expect("a doc_metadata entry");
         older.as_object_mut().expect("an object").remove("own_count");
-        let older = metadata(&older).expect("a doc_metadata answer without the member");
+        let older = metadata(&older).expect("a doc_metadata entry without the member");
         assert_eq!(older.own_count, None, "no count served");
         assert_eq!(
             Metadata { own_count: Some(5), ..older },

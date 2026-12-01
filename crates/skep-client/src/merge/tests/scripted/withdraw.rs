@@ -643,7 +643,7 @@ fn the_withdrawal_reads_no_correspondence_record_and_leaves_the_words_as_read() 
     dialer.clear();
     withdraw(&board, merger(&session, &signer), &a(S), &a(K), None).expect("withdrawn");
     assert!(dialer.frames("find_links_ftt").iter().all(|f| f["q"]["ty"] != correspondence), "no records' read: {:?}", dialer.ops());
-    assert!(dialer.frames("read_link").iter().all(|f| f["a"] != record), "the record is never read: {:?}", dialer.ops());
+    assert!(dialer.frames("read_link").iter().all(|f| f["links"][0] != record), "the record is never read: {:?}", dialer.ops());
     assert_eq!(dialer.frames("set_arrangement")[0]["changes"], json!([]), "no change named, S's own words its own");
     assert_eq!(dialer.world().docs.get(S).unwrap().ispans, draft_m(), "the words stay");
 }
@@ -675,7 +675,7 @@ fn a_withdrawals_undo_sends_another_accounts_words_as_their_owner_published_them
     assert_eq!(dialer.frames("set_arrangement")[0]["changes"], json!([]), "the premise: the withdrawal names no change");
     dialer.clear();
     unwithdraw(&board, m, &a(S), &a(K), withdrawn.position, None, None).expect("the withdrawal taken back");
-    assert_eq!(dialer.frames("read_link").iter().filter(|f| f["a"] == record).count(), 1, "the draft's record read once: {:?}", dialer.ops());
+    assert_eq!(dialer.frames("read_link").iter().filter(|f| f["links"][0] == record).count(), 1, "the draft's record read once: {:?}", dialer.ops());
     let mapped = vec![ispan(D, 1, 4), ispan(D, 12, 4), ispan(D, 5, 7), ispan(THEIR_EDITION, 1, 3)];
     let sent = dialer.frames("set_arrangement");
     assert_eq!(sent.len(), 1, "one write: {:?}", dialer.ops());
@@ -820,7 +820,7 @@ fn a_take_back_is_held_to_the_cap_on_the_ispans_its_write_places() {
         "(c): the two words mapped and the ispans between them"
     );
     for record in &records {
-        assert!(dialer.frames("read_link").iter().any(|f| f["a"] == *record), "(c): the records read first: {:?}", dialer.names());
+        assert!(dialer.frames("read_link").iter().any(|f| f["links"][0] == *record), "(c): the records read first: {:?}", dialer.names());
     }
     assert!(!wrote(&dialer), "(c): nothing sent: {:?}", dialer.names());
     assert_eq!(dialer.world().rows.len(), rows, "(c): nothing committed");

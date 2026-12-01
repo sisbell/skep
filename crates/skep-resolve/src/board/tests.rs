@@ -185,7 +185,7 @@ fn a_link_is_typed_by_its_type_slot_alone_and_read_no_further() {
     let named = [t_binding(), t_endpoint()];
     let read = |ty: Value| {
         let from: Vec<Value> = (1..=3).map(|n| json!({ "start": format!("1.0.2.0.1.0.1.{n}"), "width": "0.0.0.0.0.0.0.1" })).collect();
-        let answer = json!({ "resp": "link", "link": { "slots": [from, [unit_span_json(&a("1.0.2"))], ty] } });
+        let answer = json!({ "resp": "link_value", "links": [{ "link": { "slots": [from, [unit_span_json(&a("1.0.2"))], ty] } }] });
         canned(answer).link_slots(&a("1.0.2.0.1.0.2.1"), &named).expect("answered").expect("a link stands")
     };
     let typed = read(json!([unit_span_json(t_endpoint())]));
@@ -197,7 +197,7 @@ fn a_link_is_typed_by_its_type_slot_alone_and_read_no_further() {
     for (ty, case) in [(wider, "another width"), (beside, "a second span beside it"), (unnamed, "a type not named")] {
         assert_eq!(read(ty), LinkSlots { ty: None, from: Vec::new(), to: Vec::new() }, "{case}");
     }
-    let none = canned(json!({ "resp": "link", "link": null })).link_slots(&a("1.0.2.0.1.0.2.1"), &named);
+    let none = canned(json!({ "resp": "link_value", "links": [{ "link": null }] })).link_slots(&a("1.0.2.0.1.0.2.1"), &named);
     assert_eq!(none, Ok(None), "no link stands");
 }
 
@@ -421,7 +421,7 @@ impl Transport for Oversized {
 fn an_answer_past_the_cap_is_no_answer_a_typed_read_takes() {
     let board = Board::new(Box::new(Oversized));
     let (link, account) = (a("1.0.2.0.1.0.2.1"), a("1.0.2"));
-    assert_eq!(board.op(&json!({ "op": "read_link", "a": link.to_string() })), Ok(Value::Null));
+    assert_eq!(board.op(&json!({ "op": "read_link", "links": [link.to_string()] })), Ok(Value::Null));
     assert_eq!(board.link_slots(&link, &[t_endpoint()]), Ok(None), "no link");
     assert_eq!(board.key_set(&account), Ok(None), "no key set");
     assert_eq!(board.board_term(), Ok(None), "no board term");

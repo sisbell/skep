@@ -80,11 +80,11 @@ fn the_journal_is_named_found_or_minted() {
         ["window_ftt", "window_ftt", "window_ftt", "read_link", "read_link", "doc_metadata"]
     );
     assert_eq!(
-        dialer.frames("read_link").iter().map(|f| f["a"].clone()).collect::<Vec<_>>(),
+        dialer.frames("read_link").iter().map(|f| f["links"][0].clone()).collect::<Vec<_>>(),
         [json!("1.0.1.0.68.0.2.1"), json!("1.0.1.0.74.0.2.1")],
         "each home's earliest link, once"
     );
-    assert_eq!(dialer.frames("doc_metadata")[0]["doc"], "1.0.1.0.74");
+    assert_eq!(dialer.frames("doc_metadata")[0]["docs"][0], "1.0.1.0.74");
     // That journal published: passed over for the next.
     dialer.world().docs.get_mut("1.0.1.0.74").unwrap().published = true;
     dialer.clear();
@@ -131,7 +131,7 @@ fn the_journal_is_named_found_or_minted() {
     );
     assert_eq!(dialer.ops(), ["window_ftt", "window_ftt", "read_link", "create_new_document"]);
     assert_eq!(
-        dialer.frames("read_link")[0]["a"],
+        dialer.frames("read_link")[0]["links"][0],
         format!("{DOC1}.0.2.1"),
         "doc 1's link alone read"
     );
@@ -255,7 +255,7 @@ fn the_journals_find_costs_a_page_a_journal_whatever_the_records() {
             "R = {records}: one page past each journal, a link a page"
         );
         assert_eq!(
-            dialer.frames("read_link").iter().map(|f| f["a"].clone()).collect::<Vec<_>>(),
+            dialer.frames("read_link").iter().map(|f| f["links"][0].clone()).collect::<Vec<_>>(),
             [json!("1.0.1.0.68.0.2.1"), json!("1.0.1.0.74.0.2.1")],
             "R = {records}: each journal's earliest link, the sub-account's never"
         );

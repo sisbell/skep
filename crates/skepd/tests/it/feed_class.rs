@@ -171,7 +171,7 @@ fn write(
             rest.insert("link".into(), Value::String(addr.clone()));
         }
         "publish" => {
-            let md = doc_metadata(port, Some(token), &addr);
+            let md = doc_entry(port, Some(token), &addr);
             rest.insert("placed".into(), md["placed"].clone());
             rest.insert("base_extent".into(), md["base_extent"].clone());
             rest.insert("base".into(), md["shot_base"].clone());
@@ -539,10 +539,12 @@ impl<'a> Readable<'a> {
         if let Some(&r) = self.memo.get(doc) {
             return r;
         }
-        let v = op(self.port, self.token, &format!(r#"{{"op":"doc_metadata","doc":"{doc}"}}"#));
-        let r = match v["resp"].as_str() {
-            Some("doc_metadata") => true,
-            Some("rejected") if v["code"].as_str() == Some("withheld") => false,
+        let v = op(self.port, self.token, &format!(r#"{{"op":"doc_metadata","docs":["{doc}"]}}"#));
+        // The list of one's entry: the document read, or `withheld` in its
+        // place.
+        let r = match (v["resp"].as_str(), v["docs"][0]["code"].as_str()) {
+            (Some("doc_metadata"), None) => true,
+            (Some("doc_metadata"), Some("withheld")) => false,
             _ => panic!("doc_metadata on {doc}: an existence answer, never anything else: {v}"),
         };
         self.memo.insert(doc.to_string(), r);

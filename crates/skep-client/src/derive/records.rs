@@ -581,15 +581,16 @@ pub fn credential_records(board: &Board, account: &str, own: &[(Fingerprint, Pub
         let ty = kind.type_address();
         for link in links_of(board, ty, account)? {
             let Some(home) = document_of(&link) else { continue };
-            let lv = board.guest(&frames::read_link(&link))?;
+            let lv = board.guest(&frames::read_link(&[&link]))?;
+            let entry = answers::sole_entry(&lv);
             // The four-set query matches by span overlap, so a link naming an
             // account above this one (its subtree covering this address)
             // answers too: the record is this account's only where the link's
             // own `to` names it (AUTH-2.113's residence read is per subject).
-            if answers::link_to(&lv) != Some(account) {
+            if entry.and_then(answers::link_to) != Some(account) {
                 continue;
             }
-            let Some(atom) = answers::link_from(&lv) else { continue };
+            let Some(atom) = entry.and_then(answers::link_from) else { continue };
             if !inversions.contains_key(&home) {
                 inversions.insert(home.clone(), inversion(board, &home)?);
             }

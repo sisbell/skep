@@ -20,6 +20,7 @@ use skep_client::Halt;
 use skep_signature::HybridSigner;
 
 use crate::common::{board, claim, key_file, keygen, spawn};
+use crate::common::sole;
 
 /// An ENFORCING board its owner claimed, the owner's device key and the
 /// account the claim made.
@@ -75,7 +76,7 @@ fn the_call_creates_each_slot_once_in_its_own_state_and_signs_the_published_thre
         let created = slot != MAILBOX_SLOT;
         assert_eq!(call(&format!("wk-{slot}")), WellKnownDocument { addr: addr.clone(), created }, "slot {slot}: at its own address");
 
-        let (owners, guests) = (document(session.op(&frames::doc_metadata(&addr))), document(board.op(None, &frames::doc_metadata(&addr))));
+        let (owners, guests) = (sole(&document(session.op(&frames::doc_metadata(&[&addr])))), sole(&document(board.op(None, &frames::doc_metadata(&[&addr])))));
         if slot == MAILBOX_SLOT {
             assert_eq!((owners["published"].as_bool(), guests["code"].as_str()), (Some(false), Some("withheld")), "the mailbox is private: {owners} / {guests}");
         } else {

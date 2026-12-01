@@ -136,7 +136,7 @@ use std::cell::RefCell;
 
 use serde_json::{json, Map, Value};
 use skep_client::address::is_address_text;
-use skep_client::board::{frames, Image};
+use skep_client::board::{frames, sole_entry, Image, Rejection};
 use skep_client::history;
 use skep_client::search::MAX_DELIVERY_ITEMS;
 use skep_client::text::shared;
@@ -978,9 +978,14 @@ fn read(calls: &impl Calls, doc: &str) -> Result<Result<Read, Answer>, Refusal> 
 /// The inner error is the edit's own answer, nothing written: `published`,
 /// `unread` naming `doc_metadata` for an answer that says neither, and
 /// [`read`]'s. The outer one is the board's or the shell's refusal of a
-/// read.
+/// read — the document's refusal in its entry's place among them, the
+/// board's refusal as the `op` row answers a rejection.
 fn read_draft(calls: &impl Calls, doc: &str) -> Result<Result<Read, Answer>, Refusal> {
-    let metadata = calls.op(frames::doc_metadata(doc))?;
+    let answer = calls.op(frames::doc_metadata(&[doc]))?;
+    if let Some(r) = Rejection::of_one(&answer) {
+        return Err(Refusal::from(r.refused_one(&answer)));
+    }
+    let metadata = sole_entry(&answer).cloned().unwrap_or(answer);
     match metadata["published"].as_bool() {
         Some(false) => read(calls, doc),
         Some(true) => Ok(Err(refused(doc, "published", json!({"published": metadata["doc"]})))),

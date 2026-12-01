@@ -19,6 +19,7 @@ use skep_identity::{encode_enroll, Enrollment, Fingerprint};
 use skep_signature::HybridSigner;
 
 use crate::common::{anchor_file, board, claim, entry_of, fp_of, key_file, keygen, recording_board, spawn, wire_delegate, wire_enroll, wire_home, wire_retire, wire_session, Hooked};
+use crate::common::sole;
 
 fn opts(label: Option<&str>, payload: Option<&str>) -> RotateOptions {
     RotateOptions { principal: 1, label: label.map(str::to_string), payload: payload.map(|p| format!("{p}\n").into_bytes()) }
@@ -59,7 +60,8 @@ fn rotate_runs_t0_to_t5_and_a_re_run_after_t3_writes_no_second_trail() {
     let new_link = records.records.iter().find(|r| r.enrolled.iter().any(|e| Fingerprint::of(&e.key) == done.new)).unwrap().link.clone();
     let claims = claims_from(&plain, &genesis_link);
     assert_eq!(claims, vec![done.trail.clone()], "ONE trail from the genesis link");
-    let Answer::Document(lv) = plain.op(None, &frames::read_link(&done.trail)).unwrap() else { panic!() };
+    let Answer::Document(lv) = plain.op(None, &frames::read_link(&[&done.trail])).unwrap() else { panic!() };
+    let lv = sole(&lv);
     assert_eq!(lv["link"]["slots"][1][0]["start"].as_str(), Some(new_link.as_str()), "to the NEW enroll link: {lv}");
     assert!(person.said("the supersession trail is written") && person.said("attested by the old key"), "{t}");
     let lines = log.lock().unwrap().clone();

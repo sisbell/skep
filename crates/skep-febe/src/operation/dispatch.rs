@@ -11,7 +11,7 @@
 // `FebeWorld` names the accessor bound set, and its supertraits carry the
 // `m3()`/`m5()`/`links()`/`content()` methods the read arms call, so no
 // accessor trait is imported here by name.
-use skep_address::{ordinal, shift, validate, Nat};
+use skep_address::{ordinal, shift, validate, Address, Nat};
 use skep_arrangement::{published_target, reading_surface, trunk_of, AsOf, Caller, Edited, M5Rec};
 use skep_content::{ContentStretch, ContentWrite};
 use skep_discovery::{
@@ -25,13 +25,13 @@ use skep_links::{price_publication_reads, Deposited, Invalid, LinkRec};
 use skep_namespace::{M3Rec, PrincipalId, WellKnown};
 use skep_retrieval::{Query, MAX_DELIVERY_ITEMS};
 
-use super::door::{consult_read, home_readable};
+use super::door::{consult_entries, consult_read, home_readable};
 use super::{OperationSurface, WriteCtx};
 use crate::lower::{lower_paged_read, lower_read, lower_txn};
 use crate::publication::{birth_version, covered_universal_grants, require_registered_document};
 use crate::reject::{rejection, RejectCode, Rejection};
 use crate::request::Op;
-use crate::response::{IItem, Response};
+use crate::response::{DocumentMetadata, IItem, LinkRead, Response};
 use crate::successor::successor_link;
 use crate::world::FebeWorld;
 
@@ -475,10 +475,13 @@ where
     /// In this order, the first that holds answering: the doc-argument
     /// consult's refusal ([`consult_read`]'s); then the arm's own — the read
     /// by identity's `TooManyItems` where its spans' widths, summed, pass
-    /// `MAX_DELIVERY_ITEMS`; `DocNotRegistered`, raised here, where the
-    /// content-frontier, doc-metadata or edition-claim read names no
-    /// registered document; or the reader's refusal, lowered through
-    /// `lower_read`. A write handed here is answered `Malformed`.
+    /// `MAX_DELIVERY_ITEMS`, and the link list's where the spans its values
+    /// would carry, summed, pass it; `DocNotRegistered`, raised here, where
+    /// the content-frontier or edition-claim read names no registered
+    /// document; or the reader's refusal, lowered through `lower_read`. The
+    /// doc-metadata list refuses none of these whole: a document's
+    /// `Withheld` ([`consult_entries`]'s) or `DocNotRegistered` answers in
+    /// its own entry's place. A write handed here is answered `Malformed`.
     ///
     /// # Panics
     ///
@@ -502,8 +505,11 @@ where
         // The doc-argument consult (PUB-6.12), off that same predicate and
         // ahead of every arm, so no read validates an argument it may not
         // describe: the first unreadable named document — then derived one —
-        // answers withheld.
+        // answers withheld. A list read's documents are judged one an entry
+        // instead, each verdict the entry's own (`consult_entries`), and
+        // ahead of that entry's arm too.
         consult_read(&op, &readable)?;
+        let entries = consult_entries(&op, &readable);
         match op {
             // ── namespace reads (→ M3, §2): the M3-internal frontier/
             //    registry values Delegate/CreateNewDocument demand, and ω's
@@ -533,22 +539,40 @@ where
             }
             // ── raw link reads (→ M7, §2): no driver handle — straight off
             //    the one snapshot.
-            Op::ReadLink { a } => {
-                // A link homed in an unreadable document reads as absent
-                // (PUB-6.6): `⊥`, exactly as a never-deposited address — its
-                // age with it, so absence says nothing a link's position
-                // would. Where the link is read, `at` is the position M3's
-                // position map keeps for its mint (D6: the position in the
-                // world, never an index over the feed), `None` for a link
-                // a build before the map minted; the time is the transport's
-                // to add (`Response::mint_mut`).
-                let link = if home_readable(&a, &readable) {
-                    world.links().readlink(&a).map(|link| link.to_link())
-                } else {
-                    None
-                };
-                let at = link.as_ref().and_then(|_| world.m3().minted_at(&a));
-                Ok(Response::LinkValue { link, at, time: None, as_of })
+            Op::ReadLink { links } => {
+                // Each address is the read of it alone, answered in its place
+                // off this one snapshot. A link homed in an unreadable
+                // document reads as absent (PUB-6.6): `⊥`, exactly as a
+                // never-deposited address — its age with it, so absence says
+                // nothing a link's position would.
+                let views: Vec<_> = links
+                    .iter()
+                    .map(|a| if home_readable(a, &readable) { world.links().readlink(a) } else { None })
+                    .collect();
+                // The budget first (P29), as the read by identity's: the
+                // spans the values would carry — every slot of every link
+                // read, an absent address none — counted off the store's own
+                // views, no value built to count them, and refused whole past
+                // `MAX_DELIVERY_ITEMS` before the first value is built.
+                let spans: u64 = views.iter().flatten().flat_map(|view| view.slots()).map(|end| end.len() as u64).sum();
+                if spans > MAX_DELIVERY_ITEMS as u64 {
+                    return Err(rejection(kind, RejectCode::TooManyItems));
+                }
+                // Where the link is read, `at` is the position M3's position
+                // map keeps for its mint (D6: the position in the world,
+                // never an index over the feed), `None` for a link a build
+                // before the map minted; the time is the transport's to add
+                // (`Response::mint_mut`).
+                let links = links
+                    .iter()
+                    .zip(views)
+                    .map(|(a, view)| {
+                        let link = view.map(|view| view.to_link());
+                        let at = link.as_ref().and_then(|_| world.m3().minted_at(a));
+                        LinkRead { link, at, time: None }
+                    })
+                    .collect();
+                Ok(Response::LinkValue { links, as_of })
             }
             // Carries its own Result in-band, deliberately (§2): M7 defines
             // ⟨⟩ ≠ ⊥ as two answers of FOLLOWLINK; lowering Invalid to a
@@ -786,9 +810,11 @@ where
             }
             // ── publication reads (PUB-8.47): answers M10 composes; what
             //    they need that no store computes is `crate::publication`'s ──
-            // PUB-8.12: `doc` passed the consult above, so an unreadable one
-            // was answered `withheld` before the registration refusal below
-            // could describe it. The argument projects to its trunk (PUB-2.15)
+            // PUB-8.12, one entry a document, each the read of it alone and
+            // answered in its place, a refused one with its refusal: each
+            // `doc` was judged by the entry consult above, so an unreadable
+            // one is answered `withheld` before the registration refusal
+            // below could describe it. The argument projects to its trunk (PUB-2.15)
             // and every document field is read off that one address: M5's own
             // `published_target` (the bit every gate keys on), M3's ω, and the
             // birth version. The shot terms, the fork source and the draft
@@ -822,43 +848,47 @@ where
             // behind the registration refusal, its precondition, and off this
             // snapshot, so the entry is never above `as_of`. It takes no gate
             // of its own: the head reads as its document does.
-            Op::DocMetadata { doc } => {
+            Op::DocMetadata { docs } => {
                 let m3 = world.m3();
-                require_registered_document(m3, kind, &doc)?;
-                let own_count = world.m5().content_count(&doc);
-                let terms = world.m5().shot_terms(&doc).cloned();
-                let source = world.m5().fork_source(&doc).cloned();
-                let source_copied = world.m5().fork_source_copied(&doc).cloned();
-                let standing = world.m5().draft_base(&doc);
-                let base = standing.map(|b| b.base.clone());
-                let base_copied = standing.map(|b| b.extent.clone());
-                // The merge the draft carries, beside the base it travels
-                // with (the landing lane): served to whoever reads the
-                // draft, as the base is.
-                let merge = standing.and_then(|b| b.merge.clone());
-                let arranged_at = world.m5().arranged_at(&reading_surface(m3, &doc));
-                let at = m3.minted_at(&doc);
-                let trunk = trunk_of(&doc);
-                let published = published_target(m3, &trunk);
-                let owner = m3.effective_owner_prefix(&trunk).cloned();
-                let birth = birth_version(m3, world.m5(), &trunk);
-                Ok(Response::DocMetadata {
-                    doc: trunk,
-                    published,
-                    owner,
-                    birth,
-                    terms,
-                    source,
-                    source_copied,
-                    base,
-                    base_copied,
-                    merge,
-                    own_count,
-                    arranged_at,
-                    at,
-                    time: None,
-                    as_of,
-                })
+                let read = |doc: &Address| -> Result<DocumentMetadata, Rejection> {
+                    require_registered_document(m3, kind, doc)?;
+                    let own_count = world.m5().content_count(doc);
+                    let terms = world.m5().shot_terms(doc).cloned();
+                    let source = world.m5().fork_source(doc).cloned();
+                    let source_copied = world.m5().fork_source_copied(doc).cloned();
+                    let standing = world.m5().draft_base(doc);
+                    let base = standing.map(|b| b.base.clone());
+                    let base_copied = standing.map(|b| b.extent.clone());
+                    // The merge the draft carries, beside the base it travels
+                    // with (the landing lane): served to whoever reads the
+                    // draft, as the base is.
+                    let merge = standing.and_then(|b| b.merge.clone());
+                    let arranged_at = world.m5().arranged_at(&reading_surface(m3, doc));
+                    let at = m3.minted_at(doc);
+                    let trunk = trunk_of(doc);
+                    let published = published_target(m3, &trunk);
+                    let owner = m3.effective_owner_prefix(&trunk).cloned();
+                    let birth = birth_version(m3, world.m5(), &trunk);
+                    Ok(DocumentMetadata {
+                        doc: trunk,
+                        published,
+                        owner,
+                        birth,
+                        terms,
+                        source,
+                        source_copied,
+                        base,
+                        base_copied,
+                        merge,
+                        own_count,
+                        arranged_at,
+                        at,
+                        time: None,
+                    })
+                };
+                let docs =
+                    docs.iter().zip(entries).map(|(doc, verdict)| verdict.and_then(|()| read(doc))).collect();
+                Ok(Response::DocMetadata { docs, as_of })
             }
             // PUB-8.46: the world answers the class unfiltered, in
             // link-address order; the home rule (PUB-6.13) keeps each row whose

@@ -108,7 +108,7 @@ impl Fixed {
 
     /// Returns every link `read_link` was asked for, in order.
     fn links_read(&self) -> Vec<String> {
-        self.asked.borrow().iter().filter(|f| f["op"] == "read_link").filter_map(|f| f["a"].as_str().map(str::to_string)).collect()
+        self.asked.borrow().iter().filter(|f| f["op"] == "read_link").filter_map(|f| f["links"][0].as_str().map(str::to_string)).collect()
     }
 
     fn served(&self, frame: &Value) -> Value {
@@ -119,9 +119,9 @@ impl Fixed {
                     self.listed.iter().filter(|(t, _)| *ty == json!([unit_span_json(t)])).map(|(_, link)| link.as_str()).collect();
                 json!({ "resp": "window", "window": { "batch": batch, "exhausted": true } })
             }
-            "read_link" => match self.links.get(frame["a"].as_str().expect("a link")) {
-                Some(slots) => json!({ "resp": "link", "link": { "slots": slots } }),
-                None => json!({ "resp": "link", "link": null }),
+            "read_link" => match self.links.get(frame["links"][0].as_str().expect("a link")) {
+                Some(slots) => json!({ "resp": "link_value", "links": [{ "link": { "slots": slots } }] }),
+                None => json!({ "resp": "link_value", "links": [{ "link": null }] }),
             },
             "image" => {
                 let doc = frame["d"].as_str().expect("a doc");

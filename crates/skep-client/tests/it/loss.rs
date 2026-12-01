@@ -20,6 +20,7 @@ use skep_identity::{Enrollment, Fingerprint};
 use skep_signature::HybridSigner;
 
 use crate::common::{anchor_file, board, claim, files_in, key_file, keygen, spawn, wire_enroll, wire_retire, wire_session, Hooked};
+use crate::common::sole;
 
 fn options(anchor: std::path::PathBuf, lost: &str, out: &std::path::Path) -> RecoverOptions {
     RecoverOptions {
@@ -81,7 +82,8 @@ fn the_loss_arm_enrolls_a_fresh_pair_as_one_record_writes_the_trail_and_retires_
     assert_eq!(person.transcript.iter().filter(|l| l.contains("a probe session opened and closed")).count(), 2, "{t}");
     // The trail: readable as a link from the lost anchor's enroll link.
     let claim = Trail { home: &pair.home, old: &lost_link, new: &pair.link }.present(&board).unwrap().expect("the trail");
-    let Answer::Document(lv) = board.op(None, &frames::read_link(&claim)).unwrap() else { panic!() };
+    let Answer::Document(lv) = board.op(None, &frames::read_link(&[&claim])).unwrap() else { panic!() };
+    let lv = sole(&lv);
     assert!(lv["link"]["slots"].as_array().is_some(), "{lv}");
     assert!(lv["link"]["slots"][2][0]["start"].as_str() == Some(T_SUPERSEDES), "the supersedes class: {lv}");
     // L6/L7: the lost anchor retired, the surviving still enrolled, three

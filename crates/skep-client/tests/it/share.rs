@@ -34,6 +34,7 @@ use skep_signature::HybridSigner;
 use skepd::Skepd;
 
 use crate::common::{board, claim, keygen, keyed_sub_account, spawn};
+use crate::common::sole;
 
 fn addr(text: &str) -> Address {
     parse_address(text).expect("an address")
@@ -200,7 +201,8 @@ fn a_share_opens_a_draft_a_revoke_closes_it_and_a_reshare_names_the_revocation()
     let Answer::Document(v) = rig.board.op(Some(a.token()), &frames::find_links_ftt_home(T_REPLACES, &format!("{}.0.1", rig.a.account))).expect("read") else { panic!() };
     let replaces_links: Vec<&str> = v["addrs"].as_array().expect("addrs").iter().filter_map(Value::as_str).collect();
     assert_eq!(replaces_links.len(), 1, "one `replaces` link beside the re-share: {v}");
-    let Answer::Document(link) = rig.board.op(Some(a.token()), &frames::read_link(replaces_links[0])).expect("read") else { panic!() };
+    let Answer::Document(link) = rig.board.op(Some(a.token()), &frames::read_link(&[replaces_links[0]])).expect("read") else { panic!() };
+    let link = sole(&link);
     assert_eq!(link["link"]["slots"][0][0]["start"].as_str(), Some(g2.at.to_string().as_str()), "from the re-share: {link}");
     assert_eq!(link["link"]["slots"][1][0]["start"].as_str(), Some(r1.at.to_string().as_str()), "to the revocation: {link}");
     assert_eq!(

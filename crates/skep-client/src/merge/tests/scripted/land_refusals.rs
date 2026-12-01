@@ -638,7 +638,7 @@ fn a_draft_the_merger_may_not_read_is_refused_unreadable_before_any_write() {
     assert_eq!(land(&board, &merged, fresh()), Err(Refusal::Unreadable(a(S))));
     assert_eq!(resume(&board, &merged, fresh()), Err(Refusal::Unreadable(a(S))));
     let read: Vec<Value> =
-        dialer.frames("doc_metadata").iter().map(|f| f["doc"].clone()).collect();
+        dialer.frames("doc_metadata").iter().map(|f| f["docs"][0].clone()).collect();
     assert_eq!(read, [json!(S), json!(S)], "S read as it stands, each: {:?}", dialer.ops());
     assert!(
         dialer.frames("stage").is_empty() && dialer.frames("set_arrangement").is_empty(),
@@ -697,7 +697,11 @@ fn an_edit_past_the_drafts_closing_fence_is_past_p_and_the_draft_landing_refuses
     let head = format!("{D}.2");
     {
         let served = dialer.served.lock().unwrap();
-        let fence = |k: usize| served[k - 1].1["doc"].as_str().map(str::to_string);
+        let fence = |k: usize| {
+            let frame = &served[k - 1].1;
+            assert_eq!(frame["op"], "doc_metadata", "a fence is a metadata read: {frame}");
+            frame["docs"][0].as_str().map(str::to_string)
+        };
         assert_eq!(
             (fence(first_find - 2), fence(first_find - 1)),
             (Some(S.to_string()), Some(head)),
@@ -1136,7 +1140,7 @@ fn a_journal_the_act_cannot_write_into_leaves_the_act_standing_with_its_record_u
     undo(&board, m, &a(S), &a(K), None, Some(&a(g))).expect_err("withheld at the check");
     let checked = dialer.requests().len();
     assert_eq!(dialer.ops().last().map(String::as_str), Some("doc_metadata"), "the check, the last read: {:?}", dialer.ops());
-    assert_eq!(dialer.frames("doc_metadata").last().map(|f| f["doc"].clone()), Some(json!(g)), "the check reads `G`");
+    assert_eq!(dialer.frames("doc_metadata").last().map(|f| f["docs"][0].clone()), Some(json!(g)), "the check reads `G`");
     {
         let mut w = dialer.world();
         w.withheld.remove(g);
@@ -1236,14 +1240,14 @@ fn a_named_journal_is_checked_before_the_acts_first_write() {
                 assert!(dialer.frames(op).is_empty(), "{cell}: {journal}: no `{op}`: {:?}", dialer.ops());
             }
             assert_eq!(dialer.world().rows.len(), rows, "{cell}: {journal}: no commit");
-            let read = dialer.frames("doc_metadata").into_iter().filter(|f| f["doc"] == journal).count();
+            let read = dialer.frames("doc_metadata").into_iter().filter(|f| f["docs"][0] == journal).count();
             assert_eq!(read, 1, "{cell}: {journal}: the journal read once: {:?}", dialer.ops());
             assert_eq!(dialer.ops().last().map(String::as_str), Some("doc_metadata"), "{cell}: {journal}: nothing after the check: {:?}", dialer.ops());
         }
         // A draft of the merger's own passes, and takes the record.
         dialer.clear();
         act(g).unwrap_or_else(|e| panic!("{cell}: {e}"));
-        assert_eq!(dialer.frames("doc_metadata").into_iter().filter(|f| f["doc"] == g).count(), 1, "{cell}: the journal read once");
+        assert_eq!(dialer.frames("doc_metadata").into_iter().filter(|f| f["docs"][0] == g).count(), 1, "{cell}: the journal read once");
         let inserts = dialer.frames("insert");
         assert_eq!(inserts.len(), 1, "{cell}: one atom: {:?}", dialer.ops());
         assert_eq!(inserts[0]["doc"], g, "{cell}: the record into the journal named");
@@ -1333,7 +1337,7 @@ fn a_named_journal_that_refuses_the_atom_leaves_the_member_standing() {
     dialer.clear();
     let resumed = resume(&board, &merged, shot_into(None)).expect("resumed, never the library's own fault");
     assert!(matches!(&resumed, Some(Landed::Member { address, .. }) if *address == member), "{resumed:?}");
-    assert_eq!(dialer.frames("doc_metadata").into_iter().filter(|f| f["doc"] == p).count(), 1, "the published journal read once and passed over: {:?}", dialer.ops());
+    assert_eq!(dialer.frames("doc_metadata").into_iter().filter(|f| f["docs"][0] == p).count(), 1, "the published journal read once and passed over: {:?}", dialer.ops());
     let minted = dialer.frames("create_new_document");
     assert_eq!(minted.len(), 1, "the account's own journal minted: {:?}", dialer.ops());
     assert_eq!(minted[0]["published"], json!(false), "minted private");

@@ -52,7 +52,7 @@ fn an_address_denoting_successor_type_slot_is_deposited_verbatim() {
     ));
 
     let link =
-        link_value(ex(&fx.febe, fx.user, Op::ReadLink { a: succ })).expect("the successor is resident");
+        link_value(ex(&fx.febe, fx.user, Op::ReadLink { links: vec![succ] })).expect("the successor is resident");
     assert_eq!(link.type_slot(), &enc([&d]), "the address names ride into TYPE verbatim");
     assert!(!link.from_slot().is_empty(), "the content-resolved FROM is still resolved");
 }
@@ -82,7 +82,7 @@ fn a_multi_spec_successor_slot_accumulates_every_spec() {
     ));
 
     let link =
-        link_value(ex(&fx.febe, fx.user, Op::ReadLink { a: succ })).expect("the successor is resident");
+        link_value(ex(&fx.febe, fx.user, Op::ReadLink { links: vec![succ] })).expect("the successor is resident");
     assert_eq!(link.from_slot().len(), 2, "both specs contributed a span to the slot");
 }
 
@@ -177,7 +177,7 @@ fn a_successor_slot_at_the_span_budget_is_still_accepted() {
         },
     ));
     let link =
-        link_value(ex(&fx.febe, fx.user, Op::ReadLink { a: succ })).expect("the successor is resident");
+        link_value(ex(&fx.febe, fx.user, Op::ReadLink { links: vec![succ] })).expect("the successor is resident");
     assert_eq!(link.from_slot().len(), MAX_SLOT_SPANS, "every span at the budget was deposited");
 }
 
@@ -221,10 +221,10 @@ fn a_successor_slot_of_specs_that_keep_nothing_commits_empty_as_makelinks_does()
         assert!(specs * ispan_count as usize > 1 << 18, "premise: the specs' count times the source's ispans");
         let (succ, _, _) = ack_edit(ex(&fx.febe, fx.user, edit(&original, specs)));
         let link =
-            link_value(ex(&fx.febe, fx.user, Op::ReadLink { a: succ.clone() })).expect("the successor is resident");
+            link_value(ex(&fx.febe, fx.user, Op::ReadLink { links: vec![succ.clone()] })).expect("the successor is resident");
         assert!(link.from_slot().is_empty(), "{specs} specs: an empty slot, its specs keeping nothing");
         let (made, _) = ack_addr(ex(&fx.febe, fx.user, make(specs)));
-        let made = link_value(ex(&fx.febe, fx.user, Op::ReadLink { a: made })).expect("the link is resident");
+        let made = link_value(ex(&fx.febe, fx.user, Op::ReadLink { links: vec![made] })).expect("the link is resident");
         assert!(made.from_slot().is_empty(), "{specs} specs: the same empty slot MAKELINK deposits");
         original = succ;
     }
@@ -311,7 +311,7 @@ fn an_unarranged_source_commits_an_empty_successor_slot() {
             d_a: d.clone(),
         },
     ));
-    let link = link_value(ex(&fx.febe, fx.user, Op::ReadLink { a: succ })).expect("successor is resident");
+    let link = link_value(ex(&fx.febe, fx.user, Op::ReadLink { links: vec![succ] })).expect("successor is resident");
     assert!(link.from_slot().is_empty(), "the unarranged source contributed no spans");
     assert!(!link.to_slot().is_empty(), "the arranged source did");
 }
@@ -341,7 +341,7 @@ fn an_ispan_successor_end_is_deposited_verbatim_and_resolves_nothing() {
         },
     ));
     let link =
-        link_value(ex(&fx.febe, fx.user, Op::ReadLink { a: succ })).expect("the successor is resident");
+        link_value(ex(&fx.febe, fx.user, Op::ReadLink { links: vec![succ] })).expect("the successor is resident");
     assert_eq!(link.from_slot(), &Endset::from_spans([iextent(&d, 2, 2)]), "the spans as given");
     assert!(link.to_slot().is_empty(), "an empty I-span slot is ⟨⟩");
     assert_eq!(link.type_slot(), &Endset::from_spans([iextent(&d, 3, 1)]), "a content extent types the successor");
@@ -362,7 +362,7 @@ fn an_ispan_successor_end_is_deposited_verbatim_and_resolves_nothing() {
         },
     ));
     let link =
-        link_value(ex(&fx.febe, fx.user, Op::ReadLink { a: succ })).expect("the successor is resident");
+        link_value(ex(&fx.febe, fx.user, Op::ReadLink { links: vec![succ] })).expect("the successor is resident");
     assert_eq!(
         link.from_slot(),
         &Endset::from_spans([iextent(&d, 40, 5), iextent(&d, 1, 1)]),
@@ -462,6 +462,6 @@ fn an_ispan_successor_end_is_held_to_the_span_budget() {
 
     let (succ, _, _) = ack_edit(ex(&fx.febe, fx.user, edit(MAX_SLOT_SPANS)));
     let link =
-        link_value(ex(&fx.febe, fx.user, Op::ReadLink { a: succ })).expect("the successor is resident");
+        link_value(ex(&fx.febe, fx.user, Op::ReadLink { links: vec![succ] })).expect("the successor is resident");
     assert_eq!(link.from_slot().len(), MAX_SLOT_SPANS, "every span at the budget was deposited");
 }

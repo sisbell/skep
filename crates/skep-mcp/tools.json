@@ -151,17 +151,21 @@
     },
     {
       "name": "doc_metadata",
-      "description": "A document's publication record: doc (the trunk a version member projects to), published, owner, birth (its first version), source (what a version or a stage minted it sharing: a fork's parent, a staged draft's source), base (a staged draft's recorded base: the version its next publication lands after, moved to the member each publication of it makes; null for a draft never staged), merge (the marker of a merge landed in the draft), own_count (the content positions the address named holds itself, never its head's), and arranged_at (the position its text last changed at, its newest version's for a published document; an edit typed before it fails the typed-state check, arrangement_moved). Read a draft's base here, or ask publication_standing where it stands, before you publish it. Response: doc_metadata; refused withheld for a document you may not read, doc_not_registered for none. Full reference: help(\"doc_metadata\").",
+      "description": "Each listed document's publication record: doc (the trunk a version member projects to), published, owner, birth (its first version), source (what a version or a stage minted it sharing: a fork's parent, a staged draft's source), base (a staged draft's recorded base: the version its next publication lands after, moved to the member each publication of it makes; null for a draft never staged), merge (the marker of a merge landed in the draft), own_count (the content positions the address named holds itself, never its head's), and arranged_at (the position its text last changed at, its newest version's for a published document; an edit typed before it fails the typed-state check, arrangement_moved). Read a draft's base here, or ask publication_standing where it stands, before you publish it. Response: doc_metadata, docs one entry a document, in order, at one position; withheld in the place of a document you may not read, doc_not_registered for none. Full reference: help(\"doc_metadata\").",
       "inputSchema": {
         "type": "object",
         "properties": {
-          "doc": {
-            "type": "string",
-            "pattern": "^[0-9]+(\\.[0-9]+)*$",
-            "description": "The document or version member asked about."
+          "docs": {
+            "type": "array",
+            "description": "The documents or version members asked about, in the order answered. One wire list, at most 4096 entries.",
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9]+(\\.[0-9]+)*$",
+              "description": "A document or version member."
+            }
           }
         },
-        "required": ["doc"],
+        "required": ["docs"],
         "additionalProperties": false
       }
     },
@@ -1284,17 +1288,21 @@
     },
     {
       "name": "read_link",
-      "description": "The link value at a, verbatim: {\"slots\": [endset, ...]}, positional, 1-based (slot 1 = FROM, 2 = TO, 3 = TYPE). Response: link_value; link null means no link resides at that address.",
+      "description": "The link value at each listed address, verbatim: {\"slots\": [endset, ...]}, positional, 1-based (slot 1 = FROM, 2 = TO, 3 = TYPE). links is a list of up to 4096 link addresses, read at one position; one link is a list of one. Response: link_value, links one entry an address in order; an entry's link is null where no link you may read resides at that address; a list whose link values would carry more than 131072 spans in all is refused too_many_items — send fewer links.",
       "inputSchema": {
         "type": "object",
         "properties": {
-          "a": {
-            "type": "string",
-            "pattern": "^[0-9]+(\\.[0-9]+)*$",
-            "description": "Link address."
+          "links": {
+            "type": "array",
+            "description": "Link addresses, in the order answered. One wire list, at most 4096 entries.",
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9]+(\\.[0-9]+)*$",
+              "description": "Link address."
+            }
           }
         },
-        "required": ["a"],
+        "required": ["links"],
         "additionalProperties": false
       }
     },
@@ -3329,7 +3337,7 @@
     },
     {
       "topic": "doc_metadata",
-      "text": "A document's publication metadata: doc (the trunk a version member projects to), published, owner, birth and birth_extent (its first version and the content it was born with; null before any version), placed and base_extent (the publish shot's terms of the address named; null where no shot minted it), source (the version member or bare document the address named was born sharing, where a version or a stage minted it — a fork's parent, or a staged draft's source, read by whoever may read it; null otherwise), base with base_copied (a staged draft's recorded base — the member or memberless document its next publication lands after, moved by the board to the member each publication of the draft makes and to the head each landing of a merge names a base for — and the content positions the copy took of it; null where the board records no base: a draft never staged, an alternative of such a draft, a member, a trunk), and merge (the marker of the merge a draft carries beside that base: sides, head, head_copied and at, the position the marker was first put on the draft — set by a landing that recorded a base and a merge, put back with its at kept by a write whose merge names that at, inherited by a stage of a marked draft at the stage's own position, cleared by the publication that moves the base; null where the draft carries none), and own_count (the content count of the address named's own arrangement, never floated to its head: for a published document with versions, the positions it held before version 1, frozen since its mint, which image and compare read with own: true; 0 on most documents), and arranged_at (the position the text a reader of the address named reads last changed at — the last placement, removal, rearrangement or shot into it, or the version or stage that minted it, never a link write — the one member that floats: a published document with versions answers its newest version's, every other address its own; an edit landing in that text whose as_of is below it fails the typed-state check (arrangement_moved, behind the owner and published-target checks), so an arranged_at above a position you hold says the text changed since; null where the board keeps none, which refuses no edit). Response: doc_metadata; an unreadable document answers withheld, an unregistered one doc_not_registered."
+      "text": "Each listed document's publication metadata, one entry a document in the order listed — docs, up to 4096 addresses read at one position, one document a list of one, an address named twice answered twice: doc (the trunk a version member projects to), published, owner, birth and birth_extent (its first version and the content it was born with; null before any version), placed and base_extent (the publish shot's terms of the address named; null where no shot minted it), source (the version member or bare document the address named was born sharing, where a version or a stage minted it — a fork's parent, or a staged draft's source, read by whoever may read it; null otherwise), base with base_copied (a staged draft's recorded base — the member or memberless document its next publication lands after, moved by the board to the member each publication of the draft makes and to the head each landing of a merge names a base for — and the content positions the copy took of it; null where the board records no base: a draft never staged, an alternative of such a draft, a member, a trunk), and merge (the marker of the merge a draft carries beside that base: sides, head, head_copied and at, the position the marker was first put on the draft — set by a landing that recorded a base and a merge, put back with its at kept by a write whose merge names that at, inherited by a stage of a marked draft at the stage's own position, cleared by the publication that moves the base; null where the draft carries none), and own_count (the content count of the address named's own arrangement, never floated to its head: for a published document with versions, the positions it held before version 1, frozen since its mint, which image and compare read with own: true; 0 on most documents), and arranged_at (the position the text a reader of the address named reads last changed at — the last placement, removal, rearrangement or shot into it, or the version or stage that minted it, never a link write — the one member that floats: a published document with versions answers its newest version's, every other address its own; an edit landing in that text whose as_of is below it fails the typed-state check (arrangement_moved, behind the owner and published-target checks), so an arranged_at above a position you hold says the text changed since; null where the board keeps none, which refuses no edit). Response: doc_metadata, docs one entry a document; an unreadable document answers withheld and an unregistered one doc_not_registered in its own entry's place — its code, disposition and site — and the rest are answered: no entry fails the list."
     },
     {
       "topic": "edit",

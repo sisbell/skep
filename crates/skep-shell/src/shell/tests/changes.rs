@@ -793,8 +793,8 @@ fn a_well_known_creation_through_the_shell_is_signed_and_lands_in_its_slots_own_
             _ => panic!("no page under {doc} since {opened_at}"),
         }
     };
-    let metadata = |reader: Option<&Token>, doc: &str| match library.op(reader, &frames::doc_metadata(doc)).unwrap() {
-        skep_client::board::Answer::Document(v) => v,
+    let metadata = |reader: Option<&Token>, doc: &str| match library.op(reader, &frames::doc_metadata(&[doc])).unwrap() {
+        skep_client::board::Answer::Document(v) => sole(&v),
         skep_client::board::Answer::Closed => panic!("the session ended at the metadata read"),
     };
 

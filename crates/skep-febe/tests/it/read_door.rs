@@ -2,7 +2,7 @@
 //! `common`'s readability fixture gives it (PUB round 2, lane 3.3; PUB-6.1,
 //! PUB-6.4, PUB-6.6, PUB-6.8, PUB-6.12, PUB-6.13, PUB-8.46).
 //!
-//! Six claims, all of them disclosure claims, and each a separate rule:
+//! Seven claims, all of them disclosure claims, and each a separate rule:
 //!
 //! 1. the DOC-ARGUMENT CONSULT — the first unreadable NAMED document of a
 //!    read answers WITHHELD naming itself, ahead of every other validation;
@@ -15,7 +15,11 @@
 //!    unreadable origin costs its positions and not its neighbours';
 //! 5. the GUEST — a session resolving to no principal is MASKED, not gated;
 //! 6. beneath all five, WHICH PREDICATE ANSWERS — the world's own where a
-//!    front door supplies none, the supplied one OVERRIDING it where it does.
+//!    front door supplies none, the supplied one OVERRIDING it where it does;
+//! 7. and THE LIST READS — each address of a `read_link` or `doc_metadata`
+//!    list answered in its place as a read of it alone answers, the absence
+//!    rule and the consult judged one an entry, and a `read_link` list held
+//!    to the delivery budget on the spans its link values carry.
 //!
 //! The write path's use of the same predicate is `write_door.rs`.
 //!
@@ -26,10 +30,11 @@ use crate::common;
 
 use common::*;
 use skep_febe::{
-    consult_read, enc, validate, Address, CompareRegion, DeliveryItem, Deposit, Disposition,
-    EditionClaim, Flagged, FourSet, GoOn, LineNumbers, Op, OpKind, RegionSpec, RejectCode,
-    Response, SlotArg, SlotSpec, Span, SpanSet, Spec, Tumbler, Val, View, FROM, TO,
+    consult_entries, consult_read, enc, validate, Address, CompareRegion, DeliveryItem, Deposit, Disposition,
+    DocumentMetadata, EditionClaim, Flagged, FourSet, GoOn, LineNumbers, LinkRead, Op, OpKind, RegionSpec, RejectCode,
+    Rejection, Response, SlotArg, SlotSpec, Span, SpanSet, Spec, Tumbler, Val, View, FROM, TO,
 };
+use skep_retrieval::MAX_DELIVERY_ITEMS;
 
 /// One link whose endsets cover `covered`'s content, homed in `home` — the
 /// shape both the absence rule and the result-set filter turn on, since the
@@ -159,15 +164,16 @@ fn a_read_is_withheld_naming_its_first_unreadable_document() {
         (Op::WindowV { d: d1.clone(), region: vec![first_span()], cur: None, n: 1 }, &d1),
         (Op::RetrieveEndsets { d: d1.clone(), region: vec![first_span()] }, &d1),
         (Op::DeleteOrphans { d: d1.clone(), p: vp(1, 1), width: nat(1) }, &d1),
-        // The two publication reads that take a document: the H1 row
-        // (PUB-8.12, PUB-8.46).
-        (Op::DocMetadata { doc: d1.clone() }, &d1),
+        // The edition lookup takes its document: the H1 row (PUB-8.46).
         (Op::EditionClaims { target: d2.clone() }, &d2),
     ];
     for (op, named) in cases {
         let kind = op.kind();
         assert_withheld(ex(&fx.febe, other, op), kind, named);
     }
+    // The metadata list answers the same refusal in the document's own
+    // entry's place (PUB-8.12): the list is answered.
+    assert_withheld_entry(sole_doc(ex(&fx.febe, other, Op::DocMetadata { docs: vec![d1.clone()] })), &d1);
 
     // The consult is per principal: the owner reads its own documents.
     let (set, _) = spanset(ex(&fx.febe, fx.user, Op::RetrieveDocVSpan { doc: d1 }));
@@ -403,7 +409,7 @@ fn a_read_naming_no_document_is_never_withheld() {
         Op::FindLinksFtt { q: q() },
         Op::CountFtt { q: q() },
         Op::WindowFtt { q: q(), cur: None, n: 1 },
-        Op::ReadLink { a: link.clone() },
+        Op::ReadLink { links: vec![link.clone()] },
         Op::FollowLink { a: link.clone(), slot: FROM },
         Op::InClaims { y: link.clone(), view: View::Active },
         Op::OutClaims { x: link, view: View::Active },
@@ -434,7 +440,7 @@ fn a_link_homed_in_an_unreadable_document_reads_as_absent() {
 
     // Readable home: a value, a populated slot, and an EMPTY slot that is an
     // answer rather than an absence.
-    assert!(link_value(ex(&fx.febe, other, Op::ReadLink { a: link.clone() })).is_some());
+    assert!(link_value(ex(&fx.febe, other, Op::ReadLink { links: vec![link.clone()] })).is_some());
     assert_ne!(
         follow(ex(&fx.febe, other, Op::FollowLink { a: link.clone(), slot: FROM }))
             .expect("a present link's populated slot"),
@@ -449,7 +455,7 @@ fn a_link_homed_in_an_unreadable_document_reads_as_absent() {
     unreadable.lock().expect("no poisoning").push(home);
 
     assert!(
-        link_value(ex(&fx.febe, other, Op::ReadLink { a: link.clone() })).is_none(),
+        link_value(ex(&fx.febe, other, Op::ReadLink { links: vec![link.clone()] })).is_none(),
         "a link homed in an unreadable document reads as ⊥, never as its value"
     );
     assert!(
@@ -462,14 +468,14 @@ fn a_link_homed_in_an_unreadable_document_reads_as_absent() {
     );
     assert!(
         matches!(
-            ex(&fx.febe, other, Op::ReadLink { a: link.clone() }),
+            ex(&fx.febe, other, Op::ReadLink { links: vec![link.clone()] }),
             Response::LinkValue { .. }
         ),
         "absence is an ANSWER, not a rejection"
     );
 
     // The owner still reads it: the rule is per principal.
-    assert!(link_value(ex(&fx.febe, fx.user, Op::ReadLink { a: link })).is_some());
+    assert!(link_value(ex(&fx.febe, fx.user, Op::ReadLink { links: vec![link] })).is_some());
 }
 
 // ────────────────────────── 3. the result-set filter ────────────────────────
@@ -601,7 +607,7 @@ fn retrieve_endsets_drops_the_pairs_of_a_link_homed_where_the_caller_cannot_read
         .0
     };
     let from_pair = |link: &Address| {
-        let value = link_value(ex(&fx.febe, fx.user, Op::ReadLink { a: link.clone() }))
+        let value = link_value(ex(&fx.febe, fx.user, Op::ReadLink { links: vec![link.clone()] }))
             .expect("a resident link reads back");
         (FROM, value.from_slot().clone())
     };
@@ -1071,4 +1077,175 @@ fn an_image_past_the_ispan_budget_is_answered_in_pages_through_the_door() {
     assert_eq!(moved.disposition, Disposition::Permanent);
     assert_eq!(moved.site.expect("the document rides the site").addr, Some(d));
     assert!(moved.detail.is_none());
+}
+
+// ───────────────────────────── 7. the list reads ────────────────────────────
+
+/// `doc`'s address with the components `tail` after it.
+fn child(doc: &Address, tail: &[u32]) -> Address {
+    let comps = doc.tumbler().iter().cloned().chain(tail.iter().map(|&c| nat(c)));
+    validate(Tumbler::new(comps).expect("nonempty")).unwrap_or_else(|_| panic!("a T4-valid child address"))
+}
+
+/// A `read_link` answer's entries, one an address asked.
+fn link_reads(r: Response) -> Vec<LinkRead> {
+    match r {
+        Response::LinkValue { links, .. } => links,
+        Response::Rejected(rej) => panic!("rejected whole: {rej:?}"),
+        other => panic!("expected LinkValue, got {other:?}"),
+    }
+}
+
+/// A `doc_metadata` answer's entries, one a document asked.
+fn doc_entries(r: Response) -> Vec<Result<DocumentMetadata, Rejection>> {
+    match r {
+        Response::DocMetadata { docs, .. } => docs,
+        Response::Rejected(rej) => panic!("rejected whole: {rej:?}"),
+        other => panic!("expected DocMetadata, got {other:?}"),
+    }
+}
+
+/// A `read_link` list answers each address in its place: over one snapshot,
+/// a list mixing a link the stranger may see, a link homed in a document it
+/// may not read and a never-deposited address answers, entry for entry and
+/// in the request's order, what a list of that one address answers — the
+/// hidden link and the absent address `link: None` and no age, one absence,
+/// the list never refused whole. An address named twice is answered twice,
+/// an empty list answers an empty list, and the owner reads the hidden link
+/// in its place: the rule is per principal, per entry.
+#[test]
+fn a_link_list_answers_each_address_in_its_place_as_a_list_of_one_does() {
+    let (fx, unreadable) = setup_with_unreadable();
+    let shown = create_doc(&fx);
+    insert3(&fx, &shown);
+    let hidden_home = create_doc(&fx);
+    let seen = link_over(&fx, &shown, &shown);
+    let hidden = link_over(&fx, &hidden_home, &shown);
+    let never = child(&shown, &[0, 2, 99]);
+    unreadable.lock().expect("no poisoning").push(hidden_home);
+    let other = fx.febe.open_session(OTHER);
+    let list = vec![seen.clone(), hidden.clone(), never, seen];
+    let listed = link_reads(ex(&fx.febe, other, Op::ReadLink { links: list.clone() }));
+    let alone: Vec<LinkRead> = list
+        .iter()
+        .map(|a| {
+            let mut one = link_reads(ex(&fx.febe, other, Op::ReadLink { links: vec![a.clone()] }));
+            assert_eq!(one.len(), 1, "a list of one answers one entry");
+            one.pop().expect("the entry")
+        })
+        .collect();
+    assert_eq!(listed, alone, "entry for entry, in order, what a list of one answers");
+    assert!(listed[0].link.is_some() && listed[0].at.is_some(), "the link it may see, with its age");
+    assert_eq!((listed[1].link.is_none(), listed[1].at, listed[1].time), (true, None, None), "a hidden link reads absent, its age with it");
+    assert_eq!(listed[1], listed[2], "a hidden link and a never-deposited address are one absence");
+    assert_eq!(listed[3], listed[0], "an address named twice is answered twice");
+    assert!(link_reads(ex(&fx.febe, other, Op::ReadLink { links: Vec::new() })).is_empty(), "an empty list answers an empty list");
+    let owners = link_reads(ex(&fx.febe, fx.user, Op::ReadLink { links: list }));
+    assert!(owners[1].link.is_some(), "the owner reads the hidden link in its place");
+    assert_eq!(owners[1].link, link_value(ex(&fx.febe, fx.user, Op::ReadLink { links: vec![hidden] })));
+}
+
+/// A `doc_metadata` list answers each document in its place: a list mixing
+/// a document the stranger may read, one it may not and an address no
+/// document holds answers, entry for entry and in the request's order, what
+/// a list of that one document answers — the read one its metadata, the
+/// unreadable one `withheld` naming it and the unregistered one
+/// `doc_not_registered`, each in its place, the list never refused whole. A
+/// document named twice is answered twice; an empty list answers an empty
+/// list.
+#[test]
+fn a_metadata_list_answers_each_document_in_its_place_as_a_list_of_one_does() {
+    let (fx, unreadable) = setup_with_unreadable();
+    let shown = create_doc(&fx);
+    insert3(&fx, &shown);
+    let kept = create_doc(&fx);
+    let ghost = ghost_doc(&fx.account, 91);
+    unreadable.lock().expect("no poisoning").push(kept.clone());
+    let other = fx.febe.open_session(OTHER);
+    let list = vec![shown.clone(), kept.clone(), ghost, shown.clone()];
+    let listed = doc_entries(ex(&fx.febe, other, Op::DocMetadata { docs: list.clone() }));
+    let alone: Vec<_> = list.iter().map(|doc| sole_doc(ex(&fx.febe, other, Op::DocMetadata { docs: vec![doc.clone()] }))).collect();
+    assert_eq!(listed, alone, "entry for entry, in order, what a list of one answers");
+    assert_eq!(listed[0].as_ref().map(|meta| &meta.doc), Ok(&shown), "the document it may read");
+    assert_withheld_entry(listed[1].clone(), &kept);
+    let unregistered = listed[2].clone().expect_err("no document there");
+    assert_eq!((unregistered.op, unregistered.code, unregistered.site), (OpKind::DocMetadata, RejectCode::DocNotRegistered, None));
+    assert_eq!(listed[3], listed[0], "a document named twice is answered twice");
+    assert!(doc_entries(ex(&fx.febe, other, Op::DocMetadata { docs: Vec::new() })).is_empty(), "an empty list answers an empty list");
+}
+
+/// A thousand documents' metadata is one request: the list of a thousand
+/// documents answers a thousand entries, each the answer its list of one
+/// answers.
+#[test]
+fn a_thousand_documents_metadata_is_one_request() {
+    let fx = setup();
+    let docs: Vec<Address> = (0..1_000).map(|_| create_doc(&fx)).collect();
+    let listed = doc_entries(ex(&fx.febe, fx.user, Op::DocMetadata { docs: docs.clone() }));
+    assert_eq!(listed.len(), 1_000, "an entry a document");
+    for (doc, entry) in docs.iter().zip(&listed) {
+        assert_eq!(*entry, sole_doc(ex(&fx.febe, fx.user, Op::DocMetadata { docs: vec![doc.clone()] })), "{doc:?}");
+    }
+}
+
+/// A `read_link` list is bounded as a delivery is: one whose link values
+/// carry exactly `MAX_DELIVERY_ITEMS` spans in all — a link of 4,096 spans
+/// named 32 times — is answered; one span more refuses the list whole,
+/// `too_many_items`, nothing answered; and an entry answered absent — a link
+/// homed where the reader may not read, an address no link holds — counts
+/// nothing.
+#[test]
+fn a_link_list_past_the_delivery_budget_on_the_spans_its_values_carry_is_refused_whole() {
+    let (fx, unreadable) = setup_with_unreadable();
+    let home = create_doc(&fx);
+    let hidden_home = create_doc(&fx);
+    let ty = child(&home, &[0, 3, 1]);
+    // `from` holds `spans − 1` addresses, `ty` one, `to` none.
+    let link_of = |home: &Address, spans: u32| {
+        let from = (1..spans).map(|k| child(home, &[0, 1, k])).collect();
+        ack_addr(ex(&fx.febe, fx.user, Op::MakeLink { home: home.clone(), from: SlotArg::Addrs(from), to: SlotArg::Addrs(vec![]), ty: SlotArg::Addrs(vec![ty.clone()]), replaces: None })).0
+    };
+    let wide = link_of(&home, 4_096);
+    let narrow = link_of(&home, 1);
+    let hidden = link_of(&hidden_home, 4_096);
+    unreadable.lock().expect("no poisoning").push(hidden_home);
+    let other = fx.febe.open_session(OTHER);
+    let spans = |reads: &[LinkRead]| reads.iter().filter_map(|read| read.link.as_ref()).flat_map(|link| link.slots()).map(|slot| slot.len()).sum::<usize>();
+    let at_budget = vec![wide; MAX_DELIVERY_ITEMS / 4_096];
+    let answered = link_reads(ex(&fx.febe, other, Op::ReadLink { links: at_budget.clone() }));
+    assert_eq!(spans(&answered), MAX_DELIVERY_ITEMS, "the premise: the list carries the budget exactly");
+    let past = [at_budget.clone(), vec![narrow]].concat();
+    let refused = rejected(ex(&fx.febe, other, Op::ReadLink { links: past }));
+    assert_eq!((refused.op, refused.code), (OpKind::ReadLink, RejectCode::TooManyItems), "one span past the budget refuses the list whole");
+    let absent = [at_budget, vec![hidden, child(&home, &[0, 2, 99])]].concat();
+    let answered = link_reads(ex(&fx.febe, other, Op::ReadLink { links: absent }));
+    assert_eq!((answered.len(), spans(&answered)), (MAX_DELIVERY_ITEMS / 4_096 + 2, MAX_DELIVERY_ITEMS), "an absent entry counts nothing");
+    assert!(answered[MAX_DELIVERY_ITEMS / 4_096].link.is_none(), "the hidden link reads absent in its place");
+}
+
+/// The doc-metadata list's twin of the consult a transport runs itself: a
+/// transport answering a historical list read runs the entry consult over
+/// the head's predicate before any reconstruction, and its verdict for each
+/// entry is the one `execute` answers in that entry's place — a refused
+/// document's rejection field for field, a readable one passing — one
+/// verdict an entry in the list's order, a document named twice judged
+/// twice; every other read is the whole request's consult's, judged by
+/// none here.
+#[test]
+fn a_transport_running_the_entry_consult_itself_gets_the_verdict_execute_answers_in_place() {
+    let (fx, unreadable) = setup_with_unreadable();
+    let readable_doc = create_doc(&fx);
+    let unreadable_doc = create_doc(&fx);
+    unreadable.lock().expect("no poisoning").push(unreadable_doc.clone());
+    let other = fx.febe.open_session(OTHER);
+    let unreadable_to_other = unreadable.lock().expect("no poisoning").clone();
+    let readable = |doc: &Address| !unreadable_to_other.contains(doc);
+    let list = Op::DocMetadata { docs: vec![unreadable_doc.clone(), readable_doc.clone(), unreadable_doc.clone()] };
+    let direct = consult_entries(&list, &readable);
+    let answered = doc_entries(ex(&fx.febe, other, list));
+    assert_eq!(direct.len(), 3, "one verdict an entry");
+    assert_eq!(direct[0].clone().expect_err("withheld"), answered[0].clone().expect_err("withheld in its place"), "one entry, one verdict");
+    assert!(direct[1].is_ok() && answered[1].is_ok(), "a readable document passes, and is answered");
+    assert_eq!(direct[2], direct[0], "a document named twice is judged twice");
+    assert!(consult_entries(&Op::RetrieveDocVSpan { doc: unreadable_doc }, &readable).is_empty(), "another read is the request's consult's");
 }

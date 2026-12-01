@@ -332,7 +332,7 @@ fn every_class_scan_takes_a_scan_permit() {
         // bound from reading as "every discovery read": M5's resolve, and a
         // lookup.
         ("image", image(CLAIMANT_DOC1), Pool::None),
-        ("read_link", format!(r#"{{"a":"{}","op":"read_link"}}"#, board.grant), Pool::None),
+        ("read_link", format!(r#"{{"links":["{}"],"op":"read_link"}}"#, board.grant), Pool::None),
     ];
     let serves = |what: &str| {
         for (name, frame, _) in &probes {

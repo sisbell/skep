@@ -108,13 +108,13 @@ fn a_class_scan_is_a_shape_and_a_region_read_names_its_document() {
         format!(r#"{{"d":"1.0.1.0.1","op":"image","region":{REGION}}}"#),
         r#"{"a":"1.0.1.0.1.0.2.1","d":"1.0.1.0.1","op":"project","slot":1}"#.to_string(),
         r#"{"a":"1.0.1.0.1.0.2.1","d":"1.0.1.0.1","op":"discoverable_from"}"#.to_string(),
-        r#"{"op":"read_link","a":"1.0.1.0.1.0.2.1"}"#.to_string(),
+        r#"{"op":"read_link","links":["1.0.1.0.1.0.2.1"]}"#.to_string(),
         r#"{"op":"follow_link","a":"1.0.1.0.1.0.2.1","slot":1}"#.to_string(),
         // The M6 and M3 reads touch no link store at all.
         r#"{"op":"retrieve_v","specs":[{"doc":"1.0.1.0.1","span":{"start":"1.1","width":"0.1"}}]}"#
             .to_string(),
         r#"{"op":"show_deletions","d_a":"1.0.1.0.1","d_b":"1.0.1.0.64"}"#.to_string(),
-        r#"{"op":"doc_metadata","doc":"1.0.1.0.1"}"#.to_string(),
+        r#"{"op":"doc_metadata","docs":["1.0.1.0.1"]}"#.to_string(),
         r#"{"op":"next_account_prefix","parent":"1"}"#.to_string(),
     ];
     let mut class_names = std::collections::BTreeSet::new();
@@ -158,7 +158,7 @@ fn address(text: &str) -> Address {
 fn the_class_pool_admission_takes_a_permit_only_for_a_class_scan_shape() {
     let bounded = parse(&ftt("count_ftt", ANY, ANY, ANY, ANY));
     let narrowed = parse(&ftt("count_ftt", DOC, ANY, ANY, TY));
-    let unbounded = parse(r#"{"op":"doc_metadata","doc":"1.0.1.0.1"}"#);
+    let unbounded = parse(r#"{"op":"doc_metadata","docs":["1.0.1.0.1"]}"#);
     let scans = ClassScans::new();
     for op in [&unbounded, &narrowed] {
         assert!(

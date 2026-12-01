@@ -20,7 +20,7 @@ use common::*;
 use skep_address::Address;
 use skep_arrangement::published_target;
 use skep_content::Val;
-use skep_febe::{Deposit, Op, OpKind, OperationSurface, RejectCode, Response, SessionId};
+use skep_febe::{Deposit, Op, OperationSurface, RejectCode, Response, SessionId};
 use skep_kernel::{Kernel, Seq};
 use skep_namespace::{HasM3, PrincipalId};
 
@@ -214,7 +214,7 @@ fn two_concurrent_first_mints_below_the_daemon_bear_exactly_one_published_home()
 
         // EXACTLY ONE born published — and it is the home.
         let published_of = |session: SessionId, doc: &Address| {
-            doc_metadata(ex(&febe, session, Op::DocMetadata { doc: doc.clone() })).1
+            doc_metadata(ex(&febe, session, Op::DocMetadata { docs: vec![doc.clone()] })).1
         };
         assert!(
             published_of(sessions[0], &home),
@@ -226,11 +226,7 @@ fn two_concurrent_first_mints_below_the_daemon_bear_exactly_one_published_home()
         );
         // The guest is served the one and withheld the other.
         assert!(published_of(guest, &home), "round {rounds}: the guest reads the published home");
-        assert_withheld(
-            ex(&febe, guest, Op::DocMetadata { doc: draft.clone() }),
-            OpKind::DocMetadata,
-            &draft,
-        );
+        assert_withheld_entry(sole_doc(ex(&febe, guest, Op::DocMetadata { docs: vec![draft.clone()] })), &draft);
 
         won[winner] += 1;
         rounds += 1;

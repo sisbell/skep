@@ -122,8 +122,8 @@ pub struct UniversalGrant {
 /// When a minted address's position committed: the daemon's testimony.
 ///
 /// It rides the two reads that answer an address's age beside the position
-/// the world keeps for it — [`Response::LinkValue`]'s and
-/// [`Response::DocMetadata`]'s `time` — and it is the transport's to fill
+/// the world keeps for it — each [`LinkRead`]'s and each
+/// [`DocumentMetadata`]'s `time` — and it is the transport's to fill
 /// ([`Response::mint_mut`]): M10 answers the position off the world, and the
 /// daemon that holds the change feed and reads the time document adds the
 /// clock, since a timestamp is transport metadata and never substrate state
@@ -149,6 +149,159 @@ pub enum TimeSource {
     Feed,
     /// The newest hourly time record at or below the position.
     Anchor,
+}
+
+/// One address of a `read_link` list, answered in its place: Σ.L(a)
+/// verbatim (`None` = ⊥), with the link's age.
+///
+/// It is an entry of [`Response::LinkValue`], the answer a read of the one
+/// address answers. `at` is the position of the commit that minted the link,
+/// kept in the world by M3's position map and answered where the link is —
+/// `None` where the link reads as absent (never deposited, or homed where
+/// the caller may not read, PUB-6.6, the two indistinguishable), and where a
+/// build before the map minted it. `time` is the transport's testimony of
+/// when that position committed ([`MintTime`]), filled through
+/// [`Response::mint_mut`] and `None` until it is, or where no testimony
+/// holds a reading.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LinkRead {
+    /// The link at the address, `None` where none reads there.
+    pub link: Option<Link>,
+    /// The position of the commit that minted the link.
+    pub at: Option<Seq>,
+    /// The transport's testimony of when `at` committed.
+    pub time: Option<MintTime>,
+}
+
+/// One document of a `doc_metadata` list, answered in its place (PUB-8.12):
+/// publication state, shot terms and fork source.
+///
+/// It is an entry of [`Response::DocMetadata`] that was read, the answer a
+/// read of the one address answers. It carries the publication state a
+/// client's own admission tests need, and — per signed-ops D25 — the shot
+/// terms a verifier of a member's entry signature needs. `doc` is the trunk
+/// document the argument projects to (a version member names its document's
+/// state); `owner` is M3's effective owner account, carried rather than
+/// recomputed client-side because ω is the store's word (`None` is
+/// unreachable for a registered document and stands only so the shape never
+/// invents an account); `birth` is the [`BirthVersion`] of a document whose
+/// chain has a member, absent for one with none; `terms` are the
+/// [`ShotTerms`] of the address named — the count the shot that minted that
+/// member placed, the base its request named, the base extent its copy
+/// took, the stretches of that base its ispans replaced (none for a shot
+/// that sent its whole arrangement) and the depth of the member's chain of
+/// bases — answered for a version member the shot minted, and absent
+/// otherwise: for the trunk document itself, and for a member an owned
+/// `version` minted, a birth version among them. The base is the one the
+/// board recorded at the shot (skep #1111), served as `shot_base`, which
+/// the member's address does not always name: a draft begun from the
+/// memberless document `D` and published once `D.1` stands lands as
+/// `D.1.k`, its base `D`. `source` is the fork source of the address
+/// named (the fork-source design record): the member or bare document
+/// whose arrangement a `version` snapshotted into it — answered for every
+/// document a `version` minted, an owned member and a cross-owner fork
+/// alike, and absent for every other: a trunk no `version` minted, a shot
+/// member, a `fork`-minted or created document. It is served to every
+/// reader of the address named and gated by nothing of the source's: an
+/// address is not secret, and the fork's readers already hold the
+/// source's I-addresses through `image`. `source_copied` is beside it,
+/// present exactly where `source` is: how many content positions of the
+/// source the copy took, noted at the mint and never moved however the
+/// source grows since (M5's `fork_source_copied`) — the fork's own count
+/// at its mint, so it tells the fork's readers nothing of the source they
+/// did not hold (PUB-1.13). For a staged draft it is the recorded base's
+/// extent where the draft was staged from a published surface and the
+/// source draft's count where it is an alternative, and it stays put when
+/// the draft's publications or landings move `base_copied`. `at` is the
+/// position of the commit that minted the address named — a member
+/// answers its own mint, never its document's — kept in the world by
+/// M3's position map, and `None` where a build before the map minted it;
+/// `time` is the transport's testimony of when that position committed
+/// ([`MintTime`]), filled through [`Response::mint_mut`]. Both are served
+/// to whoever may read the address named, as `source` is. `base` and
+/// `base_copied` are the draft base of the address named (the staging
+/// act, B3-S10; M5's `draft_base`): the member or bare document the
+/// draft's next publication lands after — recorded by the `stage` that
+/// minted it and moved by every publication of the draft itself and
+/// every landing that names a base, never by a shot keeping it
+/// (`keep_base`) — and the extent the copy took of it, both absent where
+/// the board records no base: a document minted by `create_new_document`
+/// or `fork` and never published, an alternative of a draft the board
+/// held no base for, a member, a trunk. `source` is
+/// answered for a `stage`d draft as for a `version`'s: the surface it
+/// was copied from. Both served to every reader of the draft, as `source`
+/// is. `merge` is the marker of the merge the draft carries (the landing
+/// lane; M5's [`Marker`]), beside the base it travels with — set by a
+/// `set_arrangement` that recorded a base and a merge, its `at` that
+/// write's own, or put back by one naming the position of a marker the
+/// board stamped on the draft, its `at` kept (skep #870), inherited by a
+/// `stage` of a marked draft at the stage's own position, cleared by the
+/// shot that moves the base — and `None` where the draft carries none or
+/// the board records no base at all; served as `base` is. `own_count` is
+/// the content count of the ADDRESS NAMED's own arrangement, never
+/// floated (M5's `content_count`, read off the address named): a version
+/// member's, a draft's or a private document's own count, and for a bare
+/// published document whose chain has a member the count of the
+/// arrangement it held before its first version, frozen since that
+/// version's mint (PUB-2.66) — what a draft begun before version 1 was
+/// copied from, and which `image` and a `compare` region read as named
+/// serve. `0` on most documents: a published document is born empty and
+/// takes words of its own only by a declared deposit before its first
+/// version. Served as `source` is. `arranged_at` is the position the
+/// arrangement a reader of the address named reads last changed at —
+/// M5's `arranged_at` of the `reading_surface` of the address named, the
+/// one member of this shape that floats: a version member, a private
+/// document and a memberless published document answer their own entry,
+/// a bare published document whose chain has a member its trunk head's,
+/// which a new head or a declared deposit landing in the head moves
+/// (PUB-2.53, PUB-2.66). The entry is the commit position of the last
+/// placement, removal, rearrangement or shot into that arrangement, or of
+/// the `version` or `stage` that minted it, and a link write moves none:
+/// a client holding a position `p` reads `arranged_at > p` as that text
+/// changed since `p`, and `None` — a document never arranged since its
+/// mint, a `fork`-minted one — as unchanged since its mint. It is the
+/// position the typed-state check compares an edit's `as_of` with, for
+/// an owner's in-place edit or `set_arrangement` of a draft and for a
+/// declared deposit naming the bare document or its head (one naming an
+/// older member is checked against the head): an edit typed below it
+/// fails the check — refused `ArrangementMoved`, with it as the site's
+/// `current`, unless a refusal standing ahead of the check answers first
+/// — and `None` fails none. World data, as `at` is, so a front door that
+/// restamps the answer's position ([`Response::as_of_mut`]) leaves it as
+/// read. Served as `source` is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DocumentMetadata {
+    /// The trunk document the argument projects to.
+    pub doc: Address,
+    /// Whether that trunk document is published.
+    pub published: bool,
+    /// The trunk's effective owner account, as ω answers it.
+    pub owner: Option<Address>,
+    /// The trunk's birth version, absent while its chain has no member.
+    pub birth: Option<BirthVersion>,
+    /// The shot terms of the address named, where a shot minted it.
+    pub terms: Option<ShotTerms>,
+    /// Where a `version` or a `stage` minted the address named, its
+    /// source.
+    pub source: Option<Address>,
+    /// Beside `source`, the count of it the copy took at the mint.
+    pub source_copied: Option<Nat>,
+    /// Where the board records the address named as a staged draft, the
+    /// member or bare document its next publication lands after.
+    pub base: Option<Address>,
+    /// Beside `base`, the extent the draft's copy took of it.
+    pub base_copied: Option<Nat>,
+    /// Beside `base`, the merge the draft carries, where it carries one.
+    pub merge: Option<Marker>,
+    /// The content count of the address named's own arrangement.
+    pub own_count: Nat,
+    /// The position the arrangement a reader of the address named reads
+    /// last changed at, where the board keeps one.
+    pub arranged_at: Option<Seq>,
+    /// The position of the commit that minted the address named.
+    pub at: Option<Seq>,
+    /// The transport's testimony of when `at` committed.
+    pub time: Option<MintTime>,
 }
 
 /// The marshaled response.
@@ -329,17 +482,14 @@ pub enum Response {
     ImagePage { ispans: Vec<Ispan>, next: GoOn, as_of: Seq },
     /// discoverable_from.
     Bool { val: bool, as_of: Seq },
-    /// readlink (`None` = ⊥), with the link's age.
+    /// readlink over a list: one [`LinkRead`] an address, in the request's
+    /// order, each the answer a read of that address alone answers.
     ///
-    /// `at` is the position of the commit that minted the link, kept in the
-    /// world by M3's position map and answered where the link is — `None`
-    /// where the link reads as absent (never deposited, or homed where the
-    /// caller may not read, PUB-6.6, the two indistinguishable), and where
-    /// a build before the map minted it. `time` is the transport's testimony
-    /// of when that position committed ([`MintTime`]), filled through
-    /// [`Response::mint_mut`] and `None` until it is, or where no testimony
-    /// holds a reading.
-    LinkValue { link: Option<Link>, at: Option<Seq>, time: Option<MintTime>, as_of: Seq },
+    /// Every address is answered in its place and none fails the list: one
+    /// the caller may not see answers absent there, `link` and its age
+    /// `None` (PUB-6.6), exactly as an address no link occupies. One
+    /// `as_of` for all of them, the one snapshot the list was read at.
+    LinkValue { links: Vec<LinkRead>, as_of: Seq },
     /// followlink, the one response carrying a `Result` in-band, by design.
     ///
     /// ⟨⟩ ≠ ⊥ is a defined FOLLOWLINK answer (§2); `Invalid` is a query
@@ -357,132 +507,18 @@ pub enum Response {
     /// They are M8's [`SupClaim`]s; the edition claims are
     /// [`Response::EditionClaims`]'s.
     Claims { claims: Vec<SupClaim>, as_of: Seq },
-    /// doc_metadata (PUB-8.12): publication state, shot terms and fork source.
+    /// doc_metadata over a list (PUB-8.12): one entry a document, in the
+    /// request's order, each the answer a read of that document alone
+    /// answers.
     ///
-    /// It carries the publication state a client's own admission tests need,
-    /// and — per signed-ops D25 — the shot terms a verifier of a member's
-    /// entry signature needs. `doc` is the trunk document the argument
-    /// projects to (a version member names its document's state); `owner` is
-    /// M3's effective owner account, carried rather than recomputed
-    /// client-side because ω is the store's word (`None` is unreachable for a
-    /// registered document and stands only so the shape never invents an
-    /// account); `birth` is the [`BirthVersion`] of a document whose chain
-    /// has a member, absent for one with none; `terms` are the [`ShotTerms`]
-    /// of the address named — the count the shot that minted that member
-    /// placed, the base its request named, the base extent its copy took,
-    /// the stretches of that base its ispans replaced (none for a shot that
-    /// sent its whole arrangement) and the depth of the member's chain of
-    /// bases — answered for a version member the shot minted, and absent
-    /// otherwise: for the trunk document itself, and for a member an owned
-    /// `version` minted, a birth version among them. The base is the one the
-    /// board recorded at the shot (skep #1111), served as `shot_base`, which
-    /// the member's address does not always name: a draft begun from the
-    /// memberless document `D` and published once `D.1` stands lands as
-    /// `D.1.k`, its base `D`. `source` is the fork source of the address
-    /// named (the fork-source design record): the member or bare document
-    /// whose arrangement a `version` snapshotted into it — answered for every
-    /// document a `version` minted, an owned member and a cross-owner fork
-    /// alike, and absent for every other: a trunk no `version` minted, a shot
-    /// member, a `fork`-minted or created document. It is served to every
-    /// reader of the address named and gated by nothing of the source's: an
-    /// address is not secret, and the fork's readers already hold the
-    /// source's I-addresses through `image`. `source_copied` is beside it,
-    /// present exactly where `source` is: how many content positions of the
-    /// source the copy took, noted at the mint and never moved however the
-    /// source grows since (M5's `fork_source_copied`) — the fork's own count
-    /// at its mint, so it tells the fork's readers nothing of the source they
-    /// did not hold (PUB-1.13). For a staged draft it is the recorded base's
-    /// extent where the draft was staged from a published surface and the
-    /// source draft's count where it is an alternative, and it stays put when
-    /// the draft's publications or landings move `base_copied`. `at` is the
-    /// position of the commit that minted the address named — a member
-    /// answers its own mint, never its document's — kept in the world by
-    /// M3's position map, and `None` where a build before the map minted it;
-    /// `time` is the transport's testimony of when that position committed
-    /// ([`MintTime`]), filled through [`Response::mint_mut`]. Both are served
-    /// to whoever may read the address named, as `source` is. `base` and
-    /// `base_copied` are the draft base of the address named (the staging
-    /// act, B3-S10; M5's `draft_base`): the member or bare document the
-    /// draft's next publication lands after — recorded by the `stage` that
-    /// minted it and moved by every publication of the draft itself and
-    /// every landing that names a base, never by a shot keeping it
-    /// (`keep_base`) — and the extent the copy took of it, both absent where
-    /// the board records no base: a document minted by `create_new_document`
-    /// or `fork` and never published, an alternative of a draft the board
-    /// held no base for, a member, a trunk. `source` is
-    /// answered for a `stage`d draft as for a `version`'s: the surface it
-    /// was copied from. Both served to every reader of the draft, as `source`
-    /// is. `merge` is the marker of the merge the draft carries (the landing
-    /// lane; M5's [`Marker`]), beside the base it travels with — set by a
-    /// `set_arrangement` that recorded a base and a merge, its `at` that
-    /// write's own, or put back by one naming the position of a marker the
-    /// board stamped on the draft, its `at` kept (skep #870), inherited by a
-    /// `stage` of a marked draft at the stage's own position, cleared by the
-    /// shot that moves the base — and `None` where the draft carries none or
-    /// the board records no base at all; served as `base` is. `own_count` is
-    /// the content count of the ADDRESS NAMED's own arrangement, never
-    /// floated (M5's `content_count`, read off the address named): a version
-    /// member's, a draft's or a private document's own count, and for a bare
-    /// published document whose chain has a member the count of the
-    /// arrangement it held before its first version, frozen since that
-    /// version's mint (PUB-2.66) — what a draft begun before version 1 was
-    /// copied from, and which `image` and a `compare` region read as named
-    /// serve. `0` on most documents: a published document is born empty and
-    /// takes words of its own only by a declared deposit before its first
-    /// version. Served as `source` is. `arranged_at` is the position the
-    /// arrangement a reader of the address named reads last changed at —
-    /// M5's `arranged_at` of the `reading_surface` of the address named, the
-    /// one member of this shape that floats: a version member, a private
-    /// document and a memberless published document answer their own entry,
-    /// a bare published document whose chain has a member its trunk head's,
-    /// which a new head or a declared deposit landing in the head moves
-    /// (PUB-2.53, PUB-2.66). The entry is the commit position of the last
-    /// placement, removal, rearrangement or shot into that arrangement, or of
-    /// the `version` or `stage` that minted it, and a link write moves none:
-    /// a client holding a position `p` reads `arranged_at > p` as that text
-    /// changed since `p`, and `None` — a document never arranged since its
-    /// mint, a `fork`-minted one — as unchanged since its mint. It is the
-    /// position the typed-state check compares an edit's `as_of` with, for
-    /// an owner's in-place edit or `set_arrangement` of a draft and for a
-    /// declared deposit naming the bare document or its head (one naming an
-    /// older member is checked against the head): an edit typed below it
-    /// fails the check — refused `ArrangementMoved`, with it as the site's
-    /// `current`, unless a refusal standing ahead of the check answers first
-    /// — and `None` fails none. World data, as `at` is, so a front door that
-    /// restamps the answer's position ([`Response::as_of_mut`]) leaves it as
-    /// read. Served as `source` is.
+    /// A document read answers its [`DocumentMetadata`]; one refused answers
+    /// its [`Rejection`] in its place — `Withheld` for a document the caller
+    /// may not read, `DocNotRegistered` for an address no document holds —
+    /// and the list is answered all the same: no entry fails it. One `as_of`
+    /// for all of them, the one snapshot the list was read at.
     DocMetadata {
-        /// The trunk document the argument projects to.
-        doc: Address,
-        /// Whether that trunk document is published.
-        published: bool,
-        /// The trunk's effective owner account, as ω answers it.
-        owner: Option<Address>,
-        /// The trunk's birth version, absent while its chain has no member.
-        birth: Option<BirthVersion>,
-        /// The shot terms of the address named, where a shot minted it.
-        terms: Option<ShotTerms>,
-        /// Where a `version` or a `stage` minted the address named, its
-        /// source.
-        source: Option<Address>,
-        /// Beside `source`, the count of it the copy took at the mint.
-        source_copied: Option<Nat>,
-        /// Where the board records the address named as a staged draft, the
-        /// member or bare document its next publication lands after.
-        base: Option<Address>,
-        /// Beside `base`, the extent the draft's copy took of it.
-        base_copied: Option<Nat>,
-        /// Beside `base`, the merge the draft carries, where it carries one.
-        merge: Option<Marker>,
-        /// The content count of the address named's own arrangement.
-        own_count: Nat,
-        /// The position the arrangement a reader of the address named reads
-        /// last changed at, where the board keeps one.
-        arranged_at: Option<Seq>,
-        /// The position of the commit that minted the address named.
-        at: Option<Seq>,
-        /// The transport's testimony of when `at` committed.
-        time: Option<MintTime>,
+        /// One entry a document named, in the request's order.
+        docs: Vec<Result<DocumentMetadata, Rejection>>,
         /// The coordinate of the snapshot the answer was read from.
         as_of: Seq,
     },
@@ -667,23 +703,32 @@ impl Response {
         }
     }
 
-    /// Returns the minted position an age read answered, and its time slot.
+    /// Returns every minted position an age read answered, each with its
+    /// time slot, in the answer's order.
     ///
     /// It is the transport's door for dating the two reads that answer an
-    /// address's age — [`Response::LinkValue`] and [`Response::DocMetadata`]
-    /// — the shape [`Response::as_of_mut`] has, for the reason it has it:
-    /// which shapes carry an age is M10's classification, asked here rather
-    /// than restated at the handler. `Some` where the answer carries a
-    /// position, with the slot the caller fills from the testimony it holds
-    /// (the change feed's line, the hour record); `None` for every other
-    /// shape, and for an age read whose position is unknown, which carries
-    /// no time either. M10 itself never fills the slot: a timestamp is the
-    /// transport's testimony, never the world's.
-    pub fn mint_mut(&mut self) -> Option<(Seq, &mut Option<MintTime>)> {
+    /// address's age — each entry of [`Response::LinkValue`] and of
+    /// [`Response::DocMetadata`] — the shape [`Response::as_of_mut`] has, for
+    /// the reason it has it: which shapes carry an age is M10's
+    /// classification, asked here rather than restated at the handler. One
+    /// pair for each entry that carries a position, with the slot the caller
+    /// fills from the testimony it holds (the change feed's line, the hour
+    /// record), so an entry of a list is dated as the same address read
+    /// alone is; none for an entry whose position is unknown, which carries
+    /// no time either, for a refused document's entry, and for every other
+    /// shape. M10 itself never fills a slot: a timestamp is the transport's
+    /// testimony, never the world's.
+    pub fn mint_mut(&mut self) -> Vec<(Seq, &mut Option<MintTime>)> {
         match self {
-            Response::LinkValue { at: Some(at), time, .. }
-            | Response::DocMetadata { at: Some(at), time, .. } => Some((*at, time)),
-            _ => None,
+            Response::LinkValue { links, .. } => {
+                links.iter_mut().filter_map(|read| Some((read.at?, &mut read.time))).collect()
+            }
+            Response::DocMetadata { docs, .. } => docs
+                .iter_mut()
+                .filter_map(|entry| entry.as_mut().ok())
+                .filter_map(|meta| Some((meta.at?, &mut meta.time)))
+                .collect(),
+            _ => Vec::new(),
         }
     }
 

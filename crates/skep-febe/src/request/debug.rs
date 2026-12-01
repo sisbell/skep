@@ -138,7 +138,7 @@ impl fmt::Debug for Op {
                 .field("d_s", d_s)
                 .field("d_a", d_a)
                 .finish(),
-            Op::ReadLink { a } => f.debug_struct("ReadLink").field("a", a).finish(),
+            Op::ReadLink { links } => f.debug_struct("ReadLink").field("links", links).finish(),
             Op::FollowLink { a, slot } => {
                 f.debug_struct("FollowLink").field("a", a).field("slot", slot).finish()
             }
@@ -231,7 +231,7 @@ impl fmt::Debug for Op {
             Op::OutClaims { x, view } => {
                 f.debug_struct("OutClaims").field("x", x).field("view", view).finish()
             }
-            Op::DocMetadata { doc } => f.debug_struct("DocMetadata").field("doc", doc).finish(),
+            Op::DocMetadata { docs } => f.debug_struct("DocMetadata").field("docs", docs).finish(),
             Op::EditionClaims { target } => {
                 f.debug_struct("EditionClaims").field("target", target).finish()
             }

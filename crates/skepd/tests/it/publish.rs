@@ -206,8 +206,8 @@ fn content_extent_as(port: u16, token: Option<&str>, doc: &str) -> u64 {
 /// arrangement, which grows with every deposit it takes as the head. Read as
 /// the guest, like [`content_extent`].
 fn birth_extent(port: u16, doc: &str) -> u64 {
-    let v = op(port, None, &format!(r#"{{"op":"doc_metadata","doc":"{doc}"}}"#));
-    expect_resp(&v, "doc_metadata")["birth_extent"]
+    let v = op(port, None, &format!(r#"{{"op":"doc_metadata","docs":["{doc}"]}}"#));
+    expect_resp(&v, "doc_metadata")["docs"][0]["birth_extent"]
         .as_str()
         .expect("a document with a chain member carries its birth extent")
         .parse()
@@ -653,8 +653,8 @@ fn a_published_documents_arrangement_from_before_version_1_is_served_where_a_rea
             })
             .collect()
     };
-    let own_count = |v: &Value| expect_resp(v, "doc_metadata")["own_count"].clone();
-    let meta_frame = format!(r#"{{"doc":"{e}","op":"doc_metadata"}}"#);
+    let own_count = |v: &Value| expect_resp(v, "doc_metadata")["docs"][0]["own_count"].clone();
+    let meta_frame = format!(r#"{{"docs":["{e}"],"op":"doc_metadata"}}"#);
     let floated = vec![(first.clone(), "2".to_string())];
     let own = vec![(first.clone(), "3".to_string())];
     assert_eq!(ispans_of(&op(port, None, &image_frame(&e, false))), floated, "version 1's `ab`");
@@ -696,12 +696,12 @@ fn doc_metadata_serves_when_the_text_its_readers_read_last_changed() {
     let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
     let bare = open_session(port, CLAIMANT_PRINCIPAL);
     let arranged_at = |token: Option<&str>, at: Option<u64>, doc: &str| -> Value {
-        let frame = format!(r#"{{"doc":"{doc}","op":"doc_metadata"}}"#);
+        let frame = format!(r#"{{"docs":["{doc}"],"op":"doc_metadata"}}"#);
         let v = match at {
             Some(at) => op_at_ok(port, token, at, &frame),
             None => op(port, token, &frame),
         };
-        expect_resp(&v, "doc_metadata")["arranged_at"].clone()
+        expect_resp(&v, "doc_metadata")["docs"][0]["arranged_at"].clone()
     };
 
     let e = published_edition(port, &signed);
@@ -1947,7 +1947,7 @@ fn the_mint_form_mints_the_edition_its_member_the_claim_and_the_read_with_in_one
     let edition = member.strip_suffix(".1").expect("the edition's first member").to_string();
     assert!(edition.starts_with(&format!("{CLAIMANT_ACCOUNT}.0.")), "minted under the account: {member}");
     assert_ne!(edition, b.e, "a fresh edition");
-    assert_eq!(doc_metadata(port, None, &edition)["published"], serde_json::json!(true), "born published");
+    assert_eq!(doc_entry(port, None, &edition)["published"], serde_json::json!(true), "born published");
     assert_eq!(text(port, &member, 1, 3), "abc");
     let claims = op(port, Some(&b.bare), &format!(r#"{{"op":"edition_claims","target":"{}"}}"#, b.d));
     let rows = expect_resp(&claims, "edition_claims")["claims"].as_array().expect("claims").clone();
@@ -2202,7 +2202,7 @@ fn records_less_shot(port: u16, b: &DepositBoard, member: &str) -> String {
 /// Whether `doc` — a member among them — is registered: `doc_metadata`
 /// answers it rather than refusing.
 fn registered(port: u16, doc: &str) -> bool {
-    op(port, None, &doc_metadata_frame(doc))["resp"].as_str() == Some("doc_metadata")
+    doc_entry(port, None, doc).get("code").is_none()
 }
 
 /// The hold's shape for the pending-frame cells: the guard armed, one
@@ -2554,8 +2554,7 @@ fn a_commits_deposits_in_a_home_are_the_contiguous_ordinals_a_binary_search_over
     let reads = Cell::new(0u32);
     let at_of = |k: u32| -> Option<u64> {
         reads.set(reads.get() + 1);
-        let v = op(port, None, &read_link_frame(&format!("{}.0.2.{k}", b.set)));
-        expect_resp(&v, "link_value");
+        let v = sole(expect_resp(&op(port, None, &read_link_frame(&format!("{}.0.2.{k}", b.set))), "link_value"));
         if v["link"].is_null() {
             assert!(v["at"].is_null(), "past the frontier: a null link and no at: {v}");
             return None;
@@ -2979,7 +2978,7 @@ fn fragmented_edition(port: u16, signed: &str, count: u64) -> (String, String) {
 /// The shot terms `doc_metadata` serves for `member`: `placed`, whether
 /// `stretches` is null, and `chain_depth`.
 fn served_terms(port: u16, member: &str) -> (Option<String>, bool, Option<u64>) {
-    let v = doc_metadata(port, None, member);
+    let v = doc_entry(port, None, member);
     (v["placed"].as_str().map(str::to_string), v["stretches"].is_null(), v["chain_depth"].as_u64())
 }
 
@@ -3020,7 +3019,7 @@ fn a_birth_and_a_whole_arrangement_with_its_base_take_the_stores_ispan_cap() {
     assert_eq!(second, format!("{e}.2"));
     assert_eq!(content_extent(port, &second), count + 1);
     assert_eq!(served_terms(port, &second), (Some("65536".into()), true, Some(0)), "the whole form with its base: no list, depth 0");
-    assert_eq!(doc_metadata(port, None, &second)["shot_base"].as_str(), Some(first.as_str()));
+    assert_eq!(doc_entry(port, None, &second)["shot_base"].as_str(), Some(first.as_str()));
     assert_eq!(
         image(port, &second, count - 1, 3),
         vec![

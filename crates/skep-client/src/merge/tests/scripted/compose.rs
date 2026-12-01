@@ -75,7 +75,7 @@ fn compose_reads_in_the_records_order_and_writes_nothing() {
     let metadata: Vec<String> = dialer
         .frames("doc_metadata")
         .iter()
-        .map(|f| f["doc"].as_str().unwrap().to_string())
+        .map(|f| f["docs"][0].as_str().unwrap().to_string())
         .collect();
     assert_eq!(
         metadata,
@@ -208,7 +208,7 @@ fn a_foreign_side_or_a_side_without_a_served_base_refuses_before_any_image() {
         ["doc_metadata", "doc_metadata"],
         "the trunk's metadata, then the fork's opening fence for its anchor, at the head, and nothing after"
     );
-    assert_eq!(dialer.frames("doc_metadata")[1]["doc"], unminted);
+    assert_eq!(dialer.frames("doc_metadata")[1]["docs"][0], unminted);
     refuses(fork(of_z), None, Refusal::BaseUnknown(fork(of_z)));
     refuses(fork(hidden), None, Refusal::Unreadable(a(hidden)));
     refuses(
@@ -246,7 +246,7 @@ fn a_foreign_side_or_a_side_without_a_served_base_refuses_before_any_image() {
     assert_eq!(merged.key.base, a(&format!("{D}.1")), "the base the board records for the draft");
     assert_eq!(m_ispans(&merged), vec![ispan(D, 1, 4), ispan(D, 12, 4), ispan(D, 5, 7), ispan(S, 1, 3)]);
     assert_eq!(
-        dialer.frames("doc_metadata")[1]["doc"],
+        dialer.frames("doc_metadata")[1]["docs"][0],
         S,
         "the draft's metadata, for its base: {:?}",
         dialer.ops()
@@ -350,7 +350,7 @@ fn a_version_begun_before_version_1_composes_over_the_documents_own_arrangement(
         [format!("{D}.2"), format!("{D}.1.1")],
         "each addition read through the side holding it"
     );
-    assert_eq!(dialer.frames("doc_metadata")[1]["doc"], format!("{D}.1.1"));
+    assert_eq!(dialer.frames("doc_metadata")[1]["docs"][0], format!("{D}.1.1"));
     assert_eq!(
         imaged(&dialer),
         [format!("{D}.2"), format!("{D}.1.1")],
@@ -476,7 +476,7 @@ fn every_side_whose_line_ends_at_the_document_composes_over_it() {
         let met: Vec<String> = dialer
             .frames("doc_metadata")
             .iter()
-            .map(|f| f["doc"].as_str().unwrap().to_string())
+            .map(|f| f["docs"][0].as_str().unwrap().to_string())
             .collect();
         let mut line: Vec<String> = match &side {
             Side::Member(m) => vec![D.to_string(), m.to_string(), format!("{D}.1.1")],
@@ -775,7 +775,7 @@ fn case_j_a_fork_of_a_published_version_merges_from_the_source_the_board_serves(
     let metadata: Vec<String> = dialer
         .frames("doc_metadata")
         .iter()
-        .map(|f| f["doc"].as_str().unwrap().to_string())
+        .map(|f| f["docs"][0].as_str().unwrap().to_string())
         .collect();
     let head = format!("{D}.2");
     assert_eq!(
@@ -883,10 +883,11 @@ fn a_staged_fork_composes_over_the_base_the_board_records_never_its_source() {
     w.trunk_head.insert(D.to_string(), v3.clone());
     let (dialer, board, signer) = open(w);
     let Answer::Document(meta) =
-        board.op(Some(&token()), &frames::doc_metadata(y)).expect("the read")
+        board.op(Some(&token()), &frames::doc_metadata(&[y])).expect("the read")
     else {
         panic!("the session stands")
     };
+    let meta = crate::board::answers::sole_entry(&meta).cloned().expect("a list of one");
     assert_eq!(
         (meta["base"].as_str(), meta["source"].as_str()),
         (Some(v2.as_str()), Some(v1.as_str())),
@@ -898,7 +899,7 @@ fn a_staged_fork_composes_over_the_base_the_board_records_never_its_source() {
     let metadata: Vec<String> = dialer
         .frames("doc_metadata")
         .iter()
-        .map(|f| f["doc"].as_str().unwrap().to_string())
+        .map(|f| f["docs"][0].as_str().unwrap().to_string())
         .collect();
     assert_eq!(
         metadata,
@@ -981,7 +982,7 @@ fn a_forks_anchor_is_its_recorded_base_else_its_source_each_in_the_documents_cha
     let metadata: Vec<String> = dialer
         .frames("doc_metadata")
         .iter()
-        .map(|f| f["doc"].as_str().unwrap().to_string())
+        .map(|f| f["docs"][0].as_str().unwrap().to_string())
         .collect();
     let head = format!("{D}.2");
     assert_eq!(
@@ -1287,7 +1288,7 @@ fn a_draft_sides_record_names_the_position_read_and_verifies_as_of_it() {
     assert_eq!(merged.inputs, inputs, "the inputs as given");
     let ops = dialer.ops();
     assert!(ops.iter().all(|o| !o.starts_with("at:")), "every read at the head, the draft fenced: {ops:?}");
-    let fenced = |doc: &str| dialer.frames("doc_metadata").iter().filter(|f| f["doc"] == doc).count();
+    let fenced = |doc: &str| dialer.frames("doc_metadata").iter().filter(|f| f["docs"][0] == doc).count();
     assert_eq!((fenced(S), fenced(&format!("{D}.2"))), (2, 2), "the draft and the head each read before their images and after: {ops:?}");
     // The shot renders the draft and keeps its recorded base; the record
     // read back names the position.
@@ -1302,7 +1303,7 @@ fn a_draft_sides_record_names_the_position_read_and_verifies_as_of_it() {
         SideAt::Draft { at: a(S), position: Some(read_at), arranged: SideState::At(read_at) }
     );
     let base_as_of = |at: Option<u64>| -> Option<String> {
-        let frame = frames::doc_metadata(S);
+        let frame = frames::doc_metadata(&[S]);
         let v = match at {
             None => match board.op(Some(&token()), &frame).expect("the read") {
                 Answer::Document(v) => v,
@@ -1313,7 +1314,7 @@ fn a_draft_sides_record_names_the_position_read_and_verifies_as_of_it() {
                 other => panic!("{other:?}"),
             },
         };
-        v["base"].as_str().map(str::to_string)
+        crate::board::answers::sole_entry(&v)?["base"].as_str().map(str::to_string)
     };
     assert_eq!(base_as_of(None), Some(format!("{D}.1")), "the merge's shot kept the draft's base");
     // A publication of the draft itself, off the trunk's head, moves it:
@@ -1340,7 +1341,7 @@ fn a_draft_sides_record_names_the_position_read_and_verifies_as_of_it() {
         );
     }
     assert_eq!(
-        dialer.frames("doc_metadata").iter().map(|f| f["doc"].clone()).collect::<Vec<_>>(),
+        dialer.frames("doc_metadata").iter().map(|f| f["docs"][0].clone()).collect::<Vec<_>>(),
         [json!(D), json!(S), json!(format!("{D}.3"))],
         "the trunk's and the draft's as of the position, the landed member's as it stands"
     );
@@ -1413,7 +1414,7 @@ fn a_draft_sides_base_is_read_off_the_board_and_a_named_one_must_agree() {
     let metadata: Vec<String> = dialer
         .frames("doc_metadata")
         .iter()
-        .map(|f| f["doc"].as_str().unwrap().to_string())
+        .map(|f| f["docs"][0].as_str().unwrap().to_string())
         .collect();
     let head = format!("{D}.2");
     assert_eq!(

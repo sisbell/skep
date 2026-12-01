@@ -493,21 +493,31 @@ pub fn window_four(home: Slot<'_>, from: Slot<'_>, to: Slot<'_>, ty: Slot<'_>, c
     json!({"op": "window_ftt", "q": {"home": home.wire(), "from": from.wire(), "to": to.wire(), "ty": ty.wire()}, "cur": cur, "n": n})
 }
 
-/// Builds `{"op":"read_link","a":…}`.
-pub fn read_link(a: &str) -> Value {
-    json!({"op": "read_link", "a": a})
+/// Builds `{"op":"read_link","links":[…]}` (wire.md §Links (raw reads)).
+///
+/// One read of the link at each address of `links`, in order, a single link
+/// a list of one: the answer carries one entry an address, each what a read
+/// of that address alone answers — [`link_value`](super::link_value) reads
+/// one — with `link` null in its place where no link reads there. Up to the
+/// wire's list cap a frame; the board refuses a list whose link values would
+/// carry more than `MAX_DELIVERY_ITEMS` spans in all whole,
+/// `too_many_items`.
+pub fn read_link<S: AsRef<str>>(links: &[S]) -> Value {
+    json!({"op": "read_link", "links": links.iter().map(AsRef::as_ref).collect::<Vec<&str>>()})
 }
 
-/// Builds `{"op":"doc_metadata","doc":…}` (wire.md §Namespace; PUB-8.12).
+/// Builds `{"op":"doc_metadata","docs":[…]}` (wire.md §Namespace; PUB-8.12).
 ///
-/// It reads the publication bit and the chain's facts of `doc` — a version
-/// member answers its document's state, an unregistered address
-/// `doc_not_registered`, which is how the feed consumer probes a trunk's
-/// members (`search.md` §2.4). It is the doc-1 resume read too (REG-1.52):
-/// a span-set read stops on any document at the address, where this one
+/// It reads the publication bit and the chain's facts of each document of
+/// `docs`, in order, a single document a list of one: one entry a document,
+/// each what a read of it alone answers — a version member answers its
+/// document's state, an unregistered address `doc_not_registered` in its
+/// place, which is how the feed consumer probes a trunk's members
+/// (`search.md` §2.4). It is the doc-1 resume read too (REG-1.52): a
+/// span-set read stops on any document at the address, where this one
 /// tells a published home from a draft.
-pub fn doc_metadata(doc: &str) -> Value {
-    json!({"op": "doc_metadata", "doc": doc})
+pub fn doc_metadata<S: AsRef<str>>(docs: &[S]) -> Value {
+    json!({"op": "doc_metadata", "docs": docs.iter().map(AsRef::as_ref).collect::<Vec<&str>>()})
 }
 
 /// Builds `{"op":"universal_grants"}` (wire.md §Grants; PUB-8.47).

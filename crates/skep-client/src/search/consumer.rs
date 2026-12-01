@@ -1336,8 +1336,8 @@ impl<'b> Consumer<'b> {
     /// The guest read's halt.
     fn registered(&self, doc: &Address, k: u64) -> Result<bool, Halt> {
         let Some(member) = member_of(doc, k) else { return Ok(false) };
-        let v = self.board.guest(&frames::doc_metadata(&member.to_string()))?;
-        Ok(Rejection::of(&v).is_none() && answers::published(&v).is_some())
+        let v = self.board.guest(&frames::doc_metadata(&[member.to_string()]))?;
+        Ok(Rejection::of_one(&v).is_none() && answers::sole_entry(&v).and_then(answers::published).is_some())
     }
 
     /// Settles a page under the write side, ahead of its reads.
@@ -1440,11 +1440,12 @@ impl<'b> Consumer<'b> {
                 if links.contains_key(link) {
                     continue;
                 }
-                let v = match self.board.op(Some(&token), &frames::read_link(link))? {
+                let v = match self.board.op(Some(&token), &frames::read_link(&[link]))? {
                     Answer::Closed => return Ok(None),
                     Answer::Document(v) => v,
                 };
-                let read = match (answers::link_from(&v).and_then(parse_address), answers::link_to(&v).and_then(parse_address)) {
+                let entry = answers::sole_entry(&v);
+                let read = match (entry.and_then(answers::link_from).and_then(parse_address), entry.and_then(answers::link_to).and_then(parse_address)) {
                     (Some(from), Some(to)) if to == account => match from.level() {
                         Level::Document | Level::Account => {
                             let issuer = parse_address(link).and_then(|l| account_of(&l));

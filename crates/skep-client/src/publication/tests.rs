@@ -391,9 +391,10 @@ impl World {
         n
     }
 
-    fn link_value(&self, l: &LinkRow) -> Value {
+    /// The entry a `read_link` list answers for the link `l`, in its place.
+    fn link_read(&self, l: &LinkRow) -> Value {
         let slot = |spans: &[(String, String)]| spans.iter().map(|(s, w)| json!({"start": s, "width": w})).collect::<Vec<_>>();
-        json!({"resp": "link_value", "as_of": self.position, "at": l.at, "link": {"slots": [slot(&l.from), slot(&l.to), slot(&l.ty)]}, "time": null, "time_from": null})
+        json!({"at": l.at, "link": {"slots": [slot(&l.from), slot(&l.to), slot(&l.ty)]}, "time": null, "time_from": null})
     }
 
     /// The addresses at V-positions `region` of `doc`'s arrangement.
@@ -547,13 +548,27 @@ impl World {
                     self.history_busy -= 1;
                     return Ok(reply(503, json!({"error": "history_busy", "detail": "the reconstruction pool is full; retry shortly", "op": "doc_metadata"})));
                 }
-                let doc = frame["doc"].as_str().unwrap();
-                let read = if self.endless_trunk && doc.strip_prefix(&format!("{E}.")).is_some_and(|k| !k.contains('.')) { format!("{E}.1") } else { doc.to_string() };
-                let Some(d) = self.docs.get(&read).cloned() else { return Ok(rejected("doc_not_registered", json!({}))) };
-                if !self.readable(doc) {
-                    return Ok(rejected("withheld", json!({"site": {"addr": doc}})));
-                }
-                Ok(reply(200, json!({"resp": "doc_metadata", "as_of": position, "doc": trunk_of(doc), "published": d.published, "owner": d.owner, "placed": d.placed.map(|p| p.to_string()), "base_extent": d.base_extent.map(|e| e.to_string()), "shot_base": d.shot_base, "stretches": (!d.stretches.is_empty()).then(|| d.stretches.iter().map(|(start, width, placed)| json!({"start": start.to_string(), "width": width.to_string(), "placed": placed.to_string()})).collect::<Vec<_>>()), "chain_depth": d.placed.map(|_| d.chain_depth), "source": d.source, "base": d.base, "base_copied": d.base_copied.map(|c| c.to_string()), "at": d.at})))
+                // One entry a document of the list, a refused one its
+                // refusal in its place (the rejection less `resp` and `op`).
+                let in_place = |code: &str, extra: Value| {
+                    let mut v = json!({"code": code, "disposition": "reorder"});
+                    if let Some(obj) = extra.as_object() {
+                        for (k, val) in obj {
+                            v[k] = val.clone();
+                        }
+                    }
+                    v
+                };
+                let entry = |doc: &str| -> Value {
+                    let read = if self.endless_trunk && doc.strip_prefix(&format!("{E}.")).is_some_and(|k| !k.contains('.')) { format!("{E}.1") } else { doc.to_string() };
+                    let Some(d) = self.docs.get(&read).cloned() else { return in_place("doc_not_registered", json!({})) };
+                    if !self.readable(doc) {
+                        return in_place("withheld", json!({"site": {"addr": doc}}));
+                    }
+                    json!({"doc": trunk_of(doc), "published": d.published, "owner": d.owner, "placed": d.placed.map(|p| p.to_string()), "base_extent": d.base_extent.map(|e| e.to_string()), "shot_base": d.shot_base, "stretches": (!d.stretches.is_empty()).then(|| d.stretches.iter().map(|(start, width, placed)| json!({"start": start.to_string(), "width": width.to_string(), "placed": placed.to_string()})).collect::<Vec<_>>()), "chain_depth": d.placed.map(|_| d.chain_depth), "source": d.source, "base": d.base, "base_copied": d.base_copied.map(|c| c.to_string()), "at": d.at})
+                };
+                let docs: Vec<Value> = frame["docs"].as_array().into_iter().flatten().filter_map(Value::as_str).map(entry).collect();
+                Ok(reply(200, json!({"resp": "doc_metadata", "as_of": position, "docs": docs})))
             }
             "retrieve_doc_v_span_set" => {
                 let doc = frame["doc"].as_str().unwrap();
@@ -671,11 +686,14 @@ impl World {
                 Ok(reply(200, json!({"resp": "addrs", "as_of": position, "addrs": hits})))
             }
             "read_link" => {
-                let addr = frame["a"].as_str().unwrap();
-                match self.links.iter().find(|l| l.addr == addr && self.readable(&l.home)) {
-                    Some(l) => Ok(reply(200, self.link_value(l))),
-                    None => Ok(reply(200, json!({"resp": "link_value", "as_of": position, "at": null, "link": null, "time": null, "time_from": null}))),
-                }
+                // One entry an address of the list, `link` null in its place
+                // where none stands or its home is not the reader's to read.
+                let entry = |addr: &str| match self.links.iter().find(|l| l.addr == addr && self.readable(&l.home)) {
+                    Some(l) => self.link_read(l),
+                    None => json!({"at": null, "link": null, "time": null, "time_from": null}),
+                };
+                let links: Vec<Value> = frame["links"].as_array().into_iter().flatten().filter_map(Value::as_str).map(entry).collect();
+                Ok(reply(200, json!({"resp": "link_value", "as_of": position, "links": links})))
             }
             "in_claims" | "out_claims" => {
                 let (slot, key) = if op == "in_claims" { (0usize, "y") } else { (1, "x") };
@@ -1544,7 +1562,7 @@ fn a_marks_link_on_the_published_words_is_no_candidate_and_its_home_no_row() {
     let (dialer, board, signer) = open(world);
     let p = publisher(&board, &tok, &signer);
     let e = enumerate(&p, &inputs()).expect("enumerated");
-    let read: Vec<String> = dialer.frames("read_link").iter().filter_map(|frame| frame["a"].as_str().map(str::to_string)).collect();
+    let read: Vec<String> = dialer.frames("read_link").iter().filter_map(|frame| frame["links"][0].as_str().map(str::to_string)).collect();
     assert!(read.contains(&whole) && read.contains(&earlier), "premise: the region read and the read-through each answered a mark's link, and each was read: {read:?}");
     let all: Vec<String> = e.candidates.iter().map(|c| c.link.to_string()).collect();
     assert_eq!(all, unmarked, "the candidates of the draft with no mark, and no other");
@@ -1592,7 +1610,7 @@ fn an_issues_records_are_no_candidates_and_its_authored_links_are_offered() {
     let tok = token();
     let p = publisher(&board, &tok, &signer);
     let e = enumerate(&p, &inputs()).expect("enumerated");
-    let read: Vec<String> = dialer.frames("read_link").iter().filter_map(|frame| frame["a"].as_str().map(str::to_string)).collect();
+    let read: Vec<String> = dialer.frames("read_link").iter().filter_map(|frame| frame["links"][0].as_str().map(str::to_string)).collect();
     assert!(typed.iter().all(|(_, link)| read.contains(link)), "premise: the region read answered all six, and each was read: {read:?}");
     let all: BTreeSet<String> = e.candidates.iter().map(|c| c.link.to_string()).collect();
     let offered: BTreeSet<String> = links_of(&e, &e.offered()).into_iter().collect();
@@ -2040,7 +2058,7 @@ fn a_busy_region_read_is_reissued_and_halts_past_the_bound() {
     let pn = panel(&p, &inputs(), &e).expect("the panel, its busy read reissued");
     assert!(!pn.rows.is_empty());
     let metadata_frames = dialer.frames("doc_metadata");
-    assert!(metadata_frames.len() >= 3 && metadata_frames[0]["doc"] == metadata_frames[1]["doc"] && metadata_frames[1]["doc"] == metadata_frames[2]["doc"], "the one read reissued twice: {metadata_frames:?}");
+    assert!(metadata_frames.len() >= 3 && metadata_frames[0]["docs"] == metadata_frames[1]["docs"] && metadata_frames[1]["docs"] == metadata_frames[2]["docs"], "the one read reissued twice: {metadata_frames:?}");
     dialer.world().history_busy = SCAN_BUSY_REISSUES as usize + 1;
     assert_eq!(panel(&p, &inputs(), &e).unwrap_err(), Fault::Busy, "past the bound, as scan_busy");
 }
@@ -3043,7 +3061,7 @@ fn the_answers_at_each_part_and_the_counterpart() {
     confirmed.answers = BTreeMap::from([(part(2, 0), OriginAnswer::KeepPrivate), (part(2, 1), OriginAnswer::KeepPrivate)]);
     assert_eq!(owed_of(build(&p, &with_o, &e, &panel, &confirmed).unwrap()), owed(2, 0, true), "a placeholder over published words is no answer");
     assert_eq!(reads_o(&dialer.frames("find_links_ftt")), 0, "the build reads no record of its own: {:?}", dialer.ops());
-    assert!(dialer.frames("doc_metadata").iter().all(|f| f["doc"].as_str() != Some(O)), "nor O's state: {:?}", dialer.ops());
+    assert!(dialer.frames("doc_metadata").iter().all(|f| f["docs"][0].as_str() != Some(O)), "nor O's state: {:?}", dialer.ops());
     confirmed.answers.insert(part(2, 0), OriginAnswer::Counterpart);
     let Built::Request(taken) = build(&p, &with_o, &e, &panel, &confirmed).unwrap() else { panic!() };
     assert_eq!(taken.ispans[2], ispan(E, 16, 4), "the named part re-composed by reference to the record's to");
@@ -3554,7 +3572,7 @@ fn a_record_of_a_draft_the_person_may_not_read_reaches_nothing() {
     let tok = token();
     let p = publisher(&board, &tok, &signer);
     let e = enumerate(&p, &Inputs { selection: vec![ispan(E, 1, 19), ispan(D, 1, 10), ispan(OTHER_EDITION, 1, 5)], ..inputs() }).expect("enumerated");
-    assert!(dialer.frames("read_link").iter().all(|f| f["a"] != record), "the record is never read");
+    assert!(dialer.frames("read_link").iter().all(|f| f["links"][0] != record), "the record is never read");
     assert!(e.candidates.iter().all(|c| c.link.to_string() != note), "the note is no candidate");
 }
 
@@ -4210,7 +4228,7 @@ fn a_lost_acknowledgment_is_read_back_from_the_records_and_never_re_sent() {
     assert_eq!(publishes[0]["id"], publishes[1]["id"]);
     let ops = dialer.ops();
     assert!(ops.iter().any(|o| o.starts_with("GET /changes?")), "the member off the feed at the record's position");
-    let probes = dialer.frames("read_link").iter().filter(|f| f["a"].as_str().is_some_and(|a| a.starts_with(&format!("{E}.2.0.2.")) || a.starts_with(&format!("{S2}.0.2.")))).count();
+    let probes = dialer.frames("read_link").iter().filter(|f| f["links"][0].as_str().is_some_and(|a| a.starts_with(&format!("{E}.2.0.2.")) || a.starts_with(&format!("{S2}.0.2.")))).count();
     assert!(probes <= 40, "{probes} read_links over two homes: a gallop and two searches each, under 5·⌈log₂⌉ apiece plus the ispan");
     // A lost answer at a request the board refused — a place the draft does
     // not honour — commits nothing: the records name no member, NOT LANDED,
@@ -5260,7 +5278,7 @@ fn a_staged_drafts_base_is_the_boards_record_read_once() {
     let (dialer, base) = base_of(world, E, D);
     assert_eq!(base, recorded(&e1, 19), "the recorded base and the count the copy took");
     assert_eq!(dialer.ops(), ["doc_metadata", "doc_metadata"], "two reads: no feed, no link, no extent");
-    let asked: Vec<Value> = dialer.frames("doc_metadata").iter().map(|f| f["doc"].clone()).collect();
+    let asked: Vec<Value> = dialer.frames("doc_metadata").iter().map(|f| f["docs"][0].clone()).collect();
     assert_eq!(asked, [json!(E), json!(D)], "the trunk, then the draft");
     // The memberless edition: the bare document is its own base.
     let (mut world, _) = World::base();
@@ -5379,7 +5397,7 @@ fn each_standing_is_typed_off_the_trunk_members_past_the_base() {
     let (dialer, board, signer) = open(world);
     let tok = token();
     let p = publisher(&board, &tok, &signer);
-    let probed = |dialer: &Arc<Scripted>| -> Vec<Value> { dialer.frames("doc_metadata").iter().map(|f| f["doc"].clone()).collect() };
+    let probed = |dialer: &Arc<Scripted>| -> Vec<Value> { dialer.frames("doc_metadata").iter().map(|f| f["docs"][0].clone()).collect() };
     assert_eq!(standing(&p, &a(E), &a(&e1)), Ok(Standing::AtHead), "E.2 is not registered: E.1 is the head");
     assert_eq!((dialer.ops(), probed(&dialer)), (vec!["doc_metadata".to_string()], vec![json!(e2)]), "ONE read, the trunk member after the base's, and no feed read");
     let (_, _, mut request) = built(&dialer, &board, &tok, &signer, &switched(Some(S2)));
@@ -5423,7 +5441,7 @@ fn the_head_a_behind_base_names_is_found_by_doubling_and_a_binary_search() {
     let tok = token();
     let p = publisher(&board, &tok, &signer);
     assert_eq!(standing(&p, &a(E), &a(&format!("{E}.1"))), Ok(Standing::Behind { head: a(&format!("{E}.101")) }), "the newest of the hundred past the base");
-    let asked: Vec<String> = dialer.frames("doc_metadata").iter().filter_map(|f| f["doc"].as_str().map(str::to_string)).collect();
+    let asked: Vec<String> = dialer.frames("doc_metadata").iter().filter_map(|f| f["docs"][0].as_str().map(str::to_string)).collect();
     let trunk = |ks: &[u64]| -> Vec<String> { ks.iter().map(|k| format!("{E}.{k}")).collect() };
     assert_eq!(asked, trunk(&[2, 3, 5, 9, 17, 33, 65, 129, 97, 113, 105, 101, 103, 102]), "the doubling, then the search, each member read once");
     assert!(dialer.ops().iter().all(|op| op == "doc_metadata"), "no feed read: {:?}", dialer.ops());
@@ -5496,7 +5514,7 @@ fn the_landed_walk_from_a_bare_base_finds_the_first_member_then_its_daughters_an
     dialer.clear();
     let verdict = landed(&p, &second, &request, Base::Walk).unwrap();
     assert!(matches!(verdict, Verdict::Passed(Ack { ref member, via: AckVia::Walk, .. }) if member.to_string() == x11), "the walk finds the daughter: {verdict:?}");
-    let probed: Vec<String> = dialer.frames("doc_metadata").iter().filter_map(|f| f["doc"].as_str().map(str::to_string)).collect();
+    let probed: Vec<String> = dialer.frames("doc_metadata").iter().filter_map(|f| f["docs"][0].as_str().map(str::to_string)).collect();
     assert_eq!(probed.first(), Some(&x1), "the first member first: {probed:?}");
     assert!(probed.len() > 1 && probed[1..].iter().all(|d| *d == x11), "then its first daughter, and nothing else: {probed:?}");
     assert!(dialer.frames("image").iter().all(|f| f["d"].as_str() != Some(x2.as_str())) && !probed.contains(&x2), "never the trunk's second member");
@@ -5554,7 +5572,7 @@ fn a_base_under_a_trunk_member_stands_behind_off_its_address_and_its_shot_lands_
     let behind_x1 = Ok(Standing::Behind { head: a(&x1) });
     assert_eq!(standing(&p, &a(X), &a(&x11)), behind_x1, "a daughter is never the head: X.1 the head while X.2 is absent");
     assert_eq!(standing(&p, &a(X), &a(&x111)), behind_x1, "nor is a member under a daughter");
-    assert_eq!(dialer.frames("doc_metadata").iter().map(|f| f["doc"].clone()).collect::<Vec<_>>(), [json!(x2), json!(x2)], "the head read from the trunk member above, one read each: the base itself never read as the head");
+    assert_eq!(dialer.frames("doc_metadata").iter().map(|f| f["docs"][0].clone()).collect::<Vec<_>>(), [json!(x2), json!(x2)], "the head read from the trunk member above, one read each: the base itself never read as the head");
     // The next shot off the daughter: a word of the draft's own added.
     {
         let mut w = dialer.world();
@@ -5568,14 +5586,14 @@ fn a_base_under_a_trunk_member_stands_behind_off_its_address_and_its_shot_lands_
     dialer.clear();
     let verdict = landed(&p, &third, &request, Base::Walk).unwrap();
     assert!(matches!(verdict, Verdict::Passed(Ack { ref member, via: AckVia::Walk, .. }) if member.to_string() == x111), "the walk finds the base's daughter: {verdict:?}");
-    let probed: Vec<String> = dialer.frames("doc_metadata").iter().filter_map(|f| f["doc"].as_str().map(str::to_string)).collect();
+    let probed: Vec<String> = dialer.frames("doc_metadata").iter().filter_map(|f| f["docs"][0].as_str().map(str::to_string)).collect();
     assert_eq!(probed.first(), Some(&x111), "the base's first daughter first: {probed:?}");
     assert!(!probed.contains(&x2) && dialer.frames("image").iter().all(|f| f["d"].as_str() != Some(x2.as_str())), "never the trunk's next member: {probed:?}");
     // A later trunk member standing: still behind, now naming it.
     dialer.world().doc(&x2, true, ACCOUNT, Vec::new());
     dialer.clear();
     assert_eq!(standing(&p, &a(X), &a(&x11)), Ok(Standing::Behind { head: a(&x2) }), "a daughter, and X.2 stands");
-    assert_eq!(dialer.frames("doc_metadata").iter().map(|f| f["doc"].clone()).collect::<Vec<_>>(), [json!(x2), json!(format!("{X}.3"))]);
+    assert_eq!(dialer.frames("doc_metadata").iter().map(|f| f["docs"][0].clone()).collect::<Vec<_>>(), [json!(x2), json!(format!("{X}.3"))]);
 }
 
 /// THE FAMILY LEFT BEHIND (skep #744): every draft `also` names, in its
@@ -5605,7 +5623,7 @@ fn the_family_left_behind_is_also_then_the_drafts_on_this_base_where_the_publica
     let own = [a(D), a(N), a(q), a(A), a(r), a(g)];
     let of_e1 = |standing: &Standing, own: &[Address]| left_behind(&p, &a(E), &a(&e1), &a(D), &[a(A)], standing, own);
     assert_eq!(of_e1(&Standing::AtHead, &own), Ok(vec![a(A), a(q)]), "`also` first, then the drafts on E.1 in the list's order");
-    let asked: Vec<Value> = dialer.frames("doc_metadata").iter().map(|f| f["doc"].clone()).collect();
+    let asked: Vec<Value> = dialer.frames("doc_metadata").iter().map(|f| f["docs"][0].clone()).collect();
     assert_eq!(asked, [json!(N), json!(q), json!(r), json!(g)], "one read per other draft, never the rendering draft's or one `also` names");
     assert_eq!(dialer.ops().len(), 4, "the reads alone: {:?}", dialer.ops());
     dialer.clear();
@@ -6166,7 +6184,7 @@ fn an_edition_claim_or_whole_work_link_is_not_counted() {
     let e = enumerate(&p, &selected).unwrap();
     dialer.clear();
     let pn = panel(&p, &selected, &e).unwrap();
-    let read: Vec<String> = dialer.frames("read_link").iter().filter_map(|f| f["a"].as_str().map(str::to_string)).collect();
+    let read: Vec<String> = dialer.frames("read_link").iter().filter_map(|f| f["links"][0].as_str().map(str::to_string)).collect();
     assert!(answered.iter().all(|link| read.contains(link)), "the premise: the region read answered each, homed in E's chain: {read:?}");
     assert_eq!((pn.edition_links, pn.p3_stands), (0, false), "none is a link on the typed word");
 }

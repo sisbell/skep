@@ -468,9 +468,9 @@ fn a_make_link_resolve_slot_into_a_private_source_is_withheld_and_the_address_fo
         (&c.session, &c.draft),
     ] {
         let link = acked_addr(&op(port, Some(session), &make_link_naming(home, &inside, 2)));
-        let v = op(port, Some(session), &format!(r#"{{"op":"read_link","a":"{link}"}}"#));
+        let v = op(port, Some(session), &format!(r#"{{"op":"read_link","links":["{link}"]}}"#));
         assert_eq!(
-            expect_resp(&v, "link_value")["link"]["slots"][1][0]["start"].as_str(),
+            expect_resp(&v, "link_value")["links"][0]["link"]["slots"][1][0]["start"].as_str(),
             Some(inside.as_str()),
             "the name verbatim: {v}"
         );
@@ -665,8 +665,8 @@ fn a_public_link_into_a_draft_is_visible_whole_and_the_draft_s_bytes_are_withhel
 
     for token in [None, Some(c.session.as_str())] {
         // read_link: whole, three slots.
-        let v = op(port, token, &format!(r#"{{"op":"read_link","a":"{plink}"}}"#));
-        let link = &expect_resp(&v, "link_value")["link"];
+        let v = op(port, token, &format!(r#"{{"op":"read_link","links":["{plink}"]}}"#));
+        let link = &expect_resp(&v, "link_value")["links"][0]["link"];
         assert_eq!(link["slots"].as_array().map(Vec::len), Some(3), "the link whole: {v}");
         // follow_link, slot 2: the endset VERBATIM — the draft's own I-space.
         let v = op(port, token, &format!(r#"{{"op":"follow_link","a":"{plink}","slot":2}}"#));

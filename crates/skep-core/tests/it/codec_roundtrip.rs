@@ -15,8 +15,8 @@ use skep_arrangement::{
 use skep_content::Val;
 use skep_discovery::{FourSet, GoOn, LinkRow, OrphanReport, SlotSpec, SupClaim, Window};
 use skep_febe::{
-    AlsoPlaces, BirthVersion, Codec, Deposit, Disposition, EditionClaim, FaultSite, AskedIspan,
-    MintTime, Op, OpKind, ParseError, RejectCode, Rejection, ReqId, Request, Response, ShotTerms,
+    AlsoPlaces, BirthVersion, Codec, Deposit, Disposition, DocumentMetadata, EditionClaim, FaultSite, AskedIspan,
+    LinkRead, MintTime, Op, OpKind, ParseError, RejectCode, Rejection, ReqId, Request, Response, ShotTerms,
     SlotArg, SuccessorSpec, TimeSource, UniversalGrant,
 };
 use skep_kernel::Seq;
@@ -605,7 +605,10 @@ fn all_requests() -> Vec<Request> {
                 d_a: d1(),
             },
         ),
-        rq(None, Op::ReadLink { a: link1() }),
+        rq(None, Op::ReadLink { links: vec![link1()] }),
+        // A list of two, an address named twice, and the empty list.
+        rq(None, Op::ReadLink { links: vec![link1(), link2(), link1()] }),
+        rq(None, Op::ReadLink { links: Vec::new() }),
         rq(None, Op::FollowLink { a: link1(), slot: 2 }),
         rq(None, Op::RetrieveV { specs: vec![Spec { doc: d1(), span: cspan(1, 11) }] }),
         // The I-space retrieve over one element span, and the content frontier.
@@ -714,7 +717,9 @@ fn all_requests() -> Vec<Request> {
         // three ride the canonical round trip and not just two.
         rq(None, Op::InClaims { y: link2(), view: View::Default }),
         // The two publication reads (lane 3.4).
-        rq(None, Op::DocMetadata { doc: d1() }),
+        rq(None, Op::DocMetadata { docs: vec![d1()] }),
+        rq(None, Op::DocMetadata { docs: vec![d1(), d2(), d1()] }),
+        rq(None, Op::DocMetadata { docs: Vec::new() }),
         rq(None, Op::EditionClaims { target: d1() }),
         // The any-principal discovery read (PUB-8.47): no argument, with and
         // without the idempotency id.
@@ -2005,26 +2010,45 @@ fn all_responses() -> Vec<(&'static str, Response)> {
         (
             "link_value",
             Response::LinkValue {
-                link: Some(
-                    Link::new([
-                        Endset::from_spans([iextent()]),
-                        Endset::from_spans([sp(
-                            &[1, 0, 1, 0, 64, 0, 1, 1],
-                            &[0, 0, 0, 0, 0, 0, 0, 6],
-                        )]),
-                        Endset::from_spans([sp(
-                            &[1, 0, 1, 0, 65, 0, 1, 1],
-                            &[0, 0, 0, 0, 0, 0, 0, 1],
-                        )]),
-                    ])
-                    .expect("arity-3 link fixture"),
-                ),
-                at: Some(Seq(7)),
-                time: Some(MintTime { millis: 1_786_838_400_047, source: TimeSource::Feed }),
+                links: vec![LinkRead {
+                    link: Some(
+                        Link::new([
+                            Endset::from_spans([iextent()]),
+                            Endset::from_spans([sp(
+                                &[1, 0, 1, 0, 64, 0, 1, 1],
+                                &[0, 0, 0, 0, 0, 0, 0, 6],
+                            )]),
+                            Endset::from_spans([sp(
+                                &[1, 0, 1, 0, 65, 0, 1, 1],
+                                &[0, 0, 0, 0, 0, 0, 0, 1],
+                            )]),
+                        ])
+                        .expect("arity-3 link fixture"),
+                    ),
+                    at: Some(Seq(7)),
+                    time: Some(MintTime { millis: 1_786_838_400_047, source: TimeSource::Feed }),
+                }],
                 as_of: Seq(9),
             },
         ),
-        (("link_value_null", Response::LinkValue { link: None, at: None, time: None, as_of: Seq(9) })),
+        ("link_value_null", Response::LinkValue { links: vec![LinkRead { link: None, at: None, time: None }], as_of: Seq(9) }),
+        // A list of two: a link read beside an address no link holds, the
+        // absent one answered in its place.
+        (
+            "link_value_two",
+            Response::LinkValue {
+                links: vec![
+                    LinkRead {
+                        link: Some(Link::new([Endset::from_spans([iextent()]), Endset::empty(), Endset::empty()]).expect("arity-3 link fixture")),
+                        at: Some(Seq(7)),
+                        time: None,
+                    },
+                    LinkRead { link: None, at: None, time: None },
+                ],
+                as_of: Seq(9),
+            },
+        ),
+        ("link_value_empty", Response::LinkValue { links: Vec::new(), as_of: Seq(9) }),
         (
             "follow",
             Response::Follow {
@@ -2073,20 +2097,49 @@ fn all_responses() -> Vec<(&'static str, Response)> {
         (
             "doc_metadata",
             Response::DocMetadata {
-                doc: d1(),
-                published: true,
-                owner: Some(a(&[1, 0, 1])),
-                birth: Some(BirthVersion { addr: a(&[1, 0, 1, 0, 1, 1]), extent: n(5) }),
-                terms: Some(ShotTerms { placed: n(5), base_extent: Some(n(3)), base: Some(d1()), stretches: Vec::new(), chain_depth: 0 }),
-                source: None,
-                source_copied: None,
-                base: None,
-                base_copied: None,
-                merge: None,
-                own_count: n(5),
-                arranged_at: Some(Seq(7)),
-                at: Some(Seq(7)),
-                time: Some(MintTime { millis: 1_786_838_400_047, source: TimeSource::Feed }),
+                docs: vec![Ok(DocumentMetadata {
+                    doc: d1(),
+                    published: true,
+                    owner: Some(a(&[1, 0, 1])),
+                    birth: Some(BirthVersion { addr: a(&[1, 0, 1, 0, 1, 1]), extent: n(5) }),
+                    terms: Some(ShotTerms { placed: n(5), base_extent: Some(n(3)), base: Some(d1()), stretches: Vec::new(), chain_depth: 0 }),
+                    source: None,
+                    source_copied: None,
+                    base: None,
+                    base_copied: None,
+                    merge: None,
+                    own_count: n(5),
+                    arranged_at: Some(Seq(7)),
+                    at: Some(Seq(7)),
+                    time: Some(MintTime { millis: 1_786_838_400_047, source: TimeSource::Feed }),
+                })],
+                as_of: Seq(9),
+            },
+        ),
+        // A list of two: the member above's document read, a draft the
+        // reader may not read refused in its place.
+        (
+            "doc_metadata_withheld",
+            Response::DocMetadata {
+                docs: vec![
+                    Ok(DocumentMetadata {
+                        doc: d1(),
+                        published: true,
+                        owner: Some(a(&[1, 0, 1])),
+                        birth: None,
+                        terms: None,
+                        source: None,
+                        source_copied: None,
+                        base: None,
+                        base_copied: None,
+                        merge: None,
+                        own_count: n(0),
+                        arranged_at: None,
+                        at: Some(Seq(3)),
+                        time: None,
+                    }),
+                    Err(Rejection::classified(OpKind::DocMetadata, RejectCode::Withheld, Some(FaultSite { addr: Some(d2()), ..FaultSite::default() }))),
+                ],
                 as_of: Seq(9),
             },
         ),
@@ -2098,20 +2151,22 @@ fn all_responses() -> Vec<(&'static str, Response)> {
         (
             "doc_metadata_unborn",
             Response::DocMetadata {
-                doc: d2(),
-                published: false,
-                owner: Some(a(&[1, 0, 1])),
-                birth: None,
-                terms: None,
-                source: Some(a(&[1, 0, 1, 0, 1, 1])),
-                source_copied: Some(n(5)),
-                base: Some(a(&[1, 0, 1, 0, 1, 1])),
-                base_copied: Some(n(5)),
-                merge: None,
-                own_count: n(5),
-                arranged_at: Some(Seq(8)),
-                at: Some(Seq(8)),
-                time: Some(MintTime { millis: 1_786_838_400_052, source: TimeSource::Anchor }),
+                docs: vec![Ok(DocumentMetadata {
+                    doc: d2(),
+                    published: false,
+                    owner: Some(a(&[1, 0, 1])),
+                    birth: None,
+                    terms: None,
+                    source: Some(a(&[1, 0, 1, 0, 1, 1])),
+                    source_copied: Some(n(5)),
+                    base: Some(a(&[1, 0, 1, 0, 1, 1])),
+                    base_copied: Some(n(5)),
+                    merge: None,
+                    own_count: n(5),
+                    arranged_at: Some(Seq(8)),
+                    at: Some(Seq(8)),
+                    time: Some(MintTime { millis: 1_786_838_400_052, source: TimeSource::Anchor }),
+                })],
                 as_of: Seq(9),
             },
         ),
@@ -2124,20 +2179,22 @@ fn all_responses() -> Vec<(&'static str, Response)> {
         (
             "doc_metadata_fork",
             Response::DocMetadata {
-                doc: a(&[1, 0, 2, 0, 1]),
-                published: false,
-                owner: Some(a(&[1, 0, 2])),
-                birth: None,
-                terms: None,
-                source: Some(a(&[1, 0, 1, 0, 1, 1])),
-                source_copied: Some(n(5)),
-                base: None,
-                base_copied: None,
-                merge: None,
-                own_count: n(5),
-                arranged_at: None,
-                at: None,
-                time: None,
+                docs: vec![Ok(DocumentMetadata {
+                    doc: a(&[1, 0, 2, 0, 1]),
+                    published: false,
+                    owner: Some(a(&[1, 0, 2])),
+                    birth: None,
+                    terms: None,
+                    source: Some(a(&[1, 0, 1, 0, 1, 1])),
+                    source_copied: Some(n(5)),
+                    base: None,
+                    base_copied: None,
+                    merge: None,
+                    own_count: n(5),
+                    arranged_at: None,
+                    at: None,
+                    time: None,
+                })],
                 as_of: Seq(9),
             },
         ),
@@ -2149,25 +2206,27 @@ fn all_responses() -> Vec<(&'static str, Response)> {
         (
             "doc_metadata_marked",
             Response::DocMetadata {
-                doc: d2(),
-                published: false,
-                owner: Some(a(&[1, 0, 1])),
-                birth: None,
-                terms: None,
-                source: Some(a(&[1, 0, 1, 0, 1, 1])),
-                source_copied: Some(n(5)),
-                base: Some(a(&[1, 0, 1, 0, 1, 2])),
-                base_copied: Some(n(6)),
-                merge: Some(Marker {
-                    sides: vec![a(&[1, 0, 1, 0, 1, 1, 1])],
-                    head: a(&[1, 0, 1, 0, 1, 2]),
-                    head_copied: n(6),
-                    at: Seq(14),
-                }),
-                own_count: n(7),
-                arranged_at: Some(Seq(14)),
-                at: Some(Seq(8)),
-                time: Some(MintTime { millis: 1_786_838_400_052, source: TimeSource::Anchor }),
+                docs: vec![Ok(DocumentMetadata {
+                    doc: d2(),
+                    published: false,
+                    owner: Some(a(&[1, 0, 1])),
+                    birth: None,
+                    terms: None,
+                    source: Some(a(&[1, 0, 1, 0, 1, 1])),
+                    source_copied: Some(n(5)),
+                    base: Some(a(&[1, 0, 1, 0, 1, 2])),
+                    base_copied: Some(n(6)),
+                    merge: Some(Marker {
+                        sides: vec![a(&[1, 0, 1, 0, 1, 1, 1])],
+                        head: a(&[1, 0, 1, 0, 1, 2]),
+                        head_copied: n(6),
+                        at: Seq(14),
+                    }),
+                    own_count: n(7),
+                    arranged_at: Some(Seq(14)),
+                    at: Some(Seq(8)),
+                    time: Some(MintTime { millis: 1_786_838_400_052, source: TimeSource::Anchor }),
+                })],
                 as_of: Seq(15),
             },
         ),
@@ -2252,10 +2311,12 @@ fn all_responses() -> Vec<(&'static str, Response)> {
 #[test]
 fn doc_metadata_marshals_its_source_as_an_address_or_null() {
     let codec = JsonCodec;
+    // Each fixture is a list of one: its one entry carries the members.
     let marshaled = |name: &str| -> Value {
         let (_, resp) =
             all_responses().into_iter().find(|(n, _)| *n == name).expect("a fixture by name");
-        serde_json::from_slice(&codec.marshal(&resp)).expect("marshal emits JSON")
+        let answer: Value = serde_json::from_slice(&codec.marshal(&resp)).expect("marshal emits JSON");
+        answer["docs"][0].clone()
     };
     let fork = marshaled("doc_metadata_fork");
     assert_eq!(fork["source"], Value::String("1.0.1.0.1.1".into()), "{fork}");
@@ -3580,7 +3641,7 @@ fn the_typed_state_is_required_on_the_five_edits_and_unknown_on_every_other_op()
         r#"{"op":"version","d_src":"1.0.1.0.1","as_of":7}"#,
         r#"{"op":"retrieve_v","specs":[{"doc":"1.0.1.0.1","span":{"start":"1.1","width":"0.1"}}],"as_of":7}"#,
         r#"{"op":"make_link","home":"1.0.1.0.1","from":{"addrs":["1.0.1.0.1.0.1.1"]},"to":{"addrs":["1.0.1.0.1.0.1.2"]},"ty":{"addrs":["1.0.1.0.65.0.3.6.1"]},"as_of":7}"#,
-        r#"{"op":"doc_metadata","doc":"1.0.1.0.1","as_of":7}"#,
+        r#"{"op":"doc_metadata","docs":["1.0.1.0.1"],"as_of":7}"#,
     ] {
         let detail = refused(frame);
         assert!(detail.contains("unknown field 'as_of'"), "{frame}: {detail}");
@@ -3864,4 +3925,63 @@ fn a_frames_ispan_list_is_read_under_its_one_name_and_no_other() {
             assert!(detail.contains(&format!("unknown field '{other}'")), "{beside}: {detail}");
         }
     }
+}
+
+/// THE TWO LIST READS ARE LIST-ONLY (wire.md §Links (raw reads),
+/// §Namespace): `read_link` takes `links` and `doc_metadata` `docs`, each a
+/// wire list of addresses — a single address a list of one — parsed and
+/// marshaled canonically; the member the single read named, `a` or `doc`,
+/// is an unknown field, beside the list or in its place, so no frame of the
+/// replaced form is read; a list at the wire's list cap parses, and one past
+/// it is refused as every wire list is, the field named. Their answers
+/// marshal each entry in its place under the request's own name, `as_of`
+/// once: a link read beside an absent one, `link` null in its place; a
+/// document read beside a refused one, the refusal less `resp` and `op`.
+#[test]
+fn the_link_and_metadata_reads_take_their_lists_alone_and_answer_each_entry_in_place() {
+    let codec = JsonCodec;
+    for (frame, op) in [
+        (r#"{"links":["1.0.1.0.1.0.2.1","1.0.1.0.1.0.2.2"],"op":"read_link"}"#, Op::ReadLink { links: vec![link1(), link2()] }),
+        (r#"{"docs":["1.0.1.0.1"],"op":"doc_metadata"}"#, Op::DocMetadata { docs: vec![d1()] }),
+        (r#"{"docs":[],"op":"doc_metadata"}"#, Op::DocMetadata { docs: Vec::new() }),
+    ] {
+        let req = parse_ok(&codec, frame.as_bytes());
+        assert_eq!(req.op, op, "{frame}");
+        assert_eq!(String::from_utf8(codec.marshal_request(&req)).expect("UTF-8"), frame, "canonical: the list before `op`");
+    }
+    let refused = |frame: &str| -> String {
+        let err = codec.parse(frame.as_bytes()).err().unwrap_or_else(|| panic!("{frame} must not parse"));
+        err.detail.unwrap_or_default()
+    };
+    for (frame, said) in [
+        (r#"{"a":"1.0.1.0.1.0.2.1","op":"read_link"}"#, "missing field 'links'"),
+        (r#"{"a":"1.0.1.0.1.0.2.1","links":["1.0.1.0.1.0.2.1"],"op":"read_link"}"#, "unknown field 'a'"),
+        (r#"{"doc":"1.0.1.0.1","op":"doc_metadata"}"#, "missing field 'docs'"),
+        (r#"{"doc":"1.0.1.0.1","docs":["1.0.1.0.1"],"op":"doc_metadata"}"#, "unknown field 'doc'"),
+        (r#"{"links":"1.0.1.0.1.0.2.1","op":"read_link"}"#, "field 'links': expected a JSON array"),
+        (r#"{"docs":["1.0.1.0.1",7],"op":"doc_metadata"}"#, "field 'docs': [1]:"),
+    ] {
+        let detail = refused(frame);
+        assert!(detail.contains(said), "{frame}: {detail}");
+    }
+    let list = |op: &str, member: &str, n: usize| format!(r#"{{"{member}":[{}],"op":"{op}"}}"#, vec![r#""1.0.1.0.1""#; n].join(","));
+    for (op, member) in [("read_link", "links"), ("doc_metadata", "docs")] {
+        let at_cap = parse_ok(&codec, list(op, member, 4_096).as_bytes());
+        assert_eq!(String::from_utf8(codec.marshal_request(&at_cap)).expect("UTF-8"), list(op, member, 4_096), "a list at the cap round-trips");
+        let detail = refused(&list(op, member, 4_097));
+        assert!(detail.contains(&format!("field '{member}': array has 4097 elements, past the 4096-element wire cap")), "{op}: {detail}");
+    }
+    let marshaled = |name: &str| -> String {
+        let (_, resp) = all_responses().into_iter().find(|(n, _)| *n == name).expect("a fixture by name");
+        String::from_utf8(codec.marshal(&resp)).expect("UTF-8")
+    };
+    assert_eq!(
+        marshaled("link_value_two"),
+        r#"{"as_of":9,"links":[{"at":7,"link":{"slots":[[{"start":"1.0.1.0.1.0.1.1","width":"0.0.0.0.0.0.0.5"}],[],[]]},"time":null,"time_from":null},{"at":null,"link":null,"time":null,"time_from":null}],"resp":"link_value"}"#
+    );
+    assert_eq!(marshaled("link_value_empty"), r#"{"as_of":9,"links":[],"resp":"link_value"}"#);
+    let withheld: Value = serde_json::from_str(&marshaled("doc_metadata_withheld")).expect("JSON");
+    assert_eq!(withheld["docs"][1], serde_json::json!({"code": "withheld", "disposition": "reorder", "site": {"addr": "1.0.1.0.64"}}), "the refusal less `resp` and `op`: {withheld}");
+    assert_eq!((withheld["docs"][0]["doc"].as_str(), withheld["as_of"].as_u64()), (Some("1.0.1.0.1"), Some(9)), "{withheld}");
+    assert!(withheld["docs"][0].get("as_of").is_none() && withheld["docs"][0].get("resp").is_none(), "`as_of` once, on the answer: {withheld}");
 }

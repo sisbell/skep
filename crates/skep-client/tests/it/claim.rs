@@ -23,6 +23,7 @@ use skep_identity::{Enrollment, Fingerprint};
 use skep_signature::HybridSigner;
 
 use crate::common::{board, claim, claim_script, files_in, keygen, opts, spawn};
+use crate::common::sole;
 
 fn bare(board: &skep_client::board::Board, principal: u64) -> Token {
     match board.session_open(SessionBody::Bare { principal }).expect("bare session") {
@@ -150,8 +151,8 @@ fn claim_leaves_both_mailboxes_standing() {
     let space = done.agent_space.expect("the claim's setup act seats the agent space");
     for account in [done.account.as_str(), space.as_str()] {
         let mailbox = mailbox_of(account);
-        let v = board.guest(&frames::doc_metadata(&mailbox)).expect("a guest's read");
-        assert_eq!(v["code"].as_str(), Some("withheld"), "{account}: its mailbox stands, private: {v}");
+        let v = board.guest(&frames::doc_metadata(&[&mailbox])).expect("a guest's read");
+        assert_eq!(sole(&v)["code"].as_str(), Some("withheld"), "{account}: its mailbox stands, private, in its entry's place: {v}");
     }
 }
 

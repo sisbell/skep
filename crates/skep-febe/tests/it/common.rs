@@ -17,7 +17,7 @@ use skep_arrangement::{deposit_class_types, HasM5, M5Rec, M5State, Ispan, VPos, 
 use skep_content::{ContentStore, ContentStretch, ContentWrite, HasContent, Val};
 use skep_discovery::{OrphanReport, SupClaim, Window};
 use skep_febe::{
-    Base, BirthVersion, Deposit, Disposition, EditionClaim, Op, OpKind, OperationSurface,
+    Base, BirthVersion, Deposit, Disposition, DocumentMetadata, EditionClaim, Op, OpKind, OperationSurface,
     PublishDeposits, PublishTarget, RejectCode, Rejection, ReqId, Request, Response, SessionId,
     Shot, ShotIspan, SlotArg, Stores, SuccessorSpec, UniversalGrant, UniversalIndexRow,
 };
@@ -511,9 +511,13 @@ pub fn bool_val(r: Response) -> bool {
     }
 }
 
+/// The link a `read_link` list of one answers, `None` where none reads.
 pub fn link_value(r: Response) -> Option<Link> {
     match r {
-        Response::LinkValue { link, .. } => link,
+        Response::LinkValue { mut links, .. } => {
+            assert_eq!(links.len(), 1, "a list of one answers one entry");
+            links.pop().expect("the one entry").link
+        }
         Response::Rejected(rej) => panic!("rejected: {rej:?}"),
         other => panic!("expected LinkValue, got {other:?}"),
     }
@@ -559,15 +563,24 @@ pub fn claims(r: Response) -> Vec<SupClaim> {
     }
 }
 
-/// The doc-metadata answer as `(doc, published, owner, birth)`.
-pub fn doc_metadata(r: Response) -> (Address, bool, Option<Address>, Option<BirthVersion>) {
+/// The one entry a `doc_metadata` list of one answers: the document's
+/// metadata, or its refusal in its place.
+pub fn sole_doc(r: Response) -> Result<DocumentMetadata, Rejection> {
     match r {
-        Response::DocMetadata { doc, published, owner, birth, .. } => {
-            (doc, published, owner, birth)
+        Response::DocMetadata { mut docs, .. } => {
+            assert_eq!(docs.len(), 1, "a list of one answers one entry");
+            docs.pop().expect("the one entry")
         }
-        Response::Rejected(rej) => panic!("rejected: {rej:?}"),
+        Response::Rejected(rej) => panic!("rejected whole: {rej:?}"),
         other => panic!("expected DocMetadata, got {other:?}"),
     }
+}
+
+/// The doc-metadata answer of a list of one as `(doc, published, owner,
+/// birth)`.
+pub fn doc_metadata(r: Response) -> (Address, bool, Option<Address>, Option<BirthVersion>) {
+    let meta = sole_doc(r).unwrap_or_else(|rej| panic!("refused in its place: {rej:?}"));
+    (meta.doc, meta.published, meta.owner, meta.birth)
 }
 
 pub fn edition_claims(r: Response) -> Vec<EditionClaim> {
@@ -921,7 +934,16 @@ pub fn setup_with_unreadable() -> (Fixture, Unreadable) {
 /// PUB-8.4/8.5 at the door: `withheld`, `reorder`, `site.addr` the document,
 /// no `detail`.
 pub fn assert_withheld(r: Response, kind: OpKind, doc: &Address) {
-    let rej = rejected(r);
+    assert_withheld_rejection(rejected(r), kind, doc);
+}
+
+/// [`assert_withheld`] of a `doc_metadata` entry refused in its place: the
+/// same rejection, under the list read's kind.
+pub fn assert_withheld_entry(entry: Result<DocumentMetadata, Rejection>, doc: &Address) {
+    assert_withheld_rejection(entry.expect_err("the entry is refused in its place"), OpKind::DocMetadata, doc);
+}
+
+fn assert_withheld_rejection(rej: Rejection, kind: OpKind, doc: &Address) {
     assert_eq!(rej.op, kind);
     assert_eq!(rej.code, RejectCode::Withheld, "{rej}");
     assert_eq!(rej.disposition, Disposition::Reorder);

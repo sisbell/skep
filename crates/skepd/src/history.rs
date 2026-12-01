@@ -448,8 +448,12 @@ impl History {
     /// set and grant set, never the N-world's: a grant committed after `at`
     /// satisfies a read at `at`. The caller has already run the doc-argument
     /// consult against that same snapshot ahead of the reconstruction
-    /// (PUB-6.49); what runs here is the rest of the read surface — the
-    /// per-run masks and the result-set filter — through the same predicate.
+    /// (PUB-6.49) — for a doc-metadata list, its check one entry a document,
+    /// a list every document of which it refused never reaching here; what
+    /// runs here is the rest of the read surface — the per-run masks, the
+    /// result-set filter, and that list's every entry judged again, the
+    /// N-world's registration behind the head's verdict — through the same
+    /// predicate.
     ///
     /// **A paged read is one reconstruction.** An `image` answered a short
     /// page keeps the world it was answered from, and the permit, for the

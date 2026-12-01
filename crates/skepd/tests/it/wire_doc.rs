@@ -17,7 +17,7 @@ use skep_arrangement::{Ispan, VPos};
 use skep_content::Val;
 use skep_discovery::{GoOn, LinkRow, OrphanReport, SupClaim, Window};
 use skep_febe::{
-    BirthVersion, Codec, Disposition, EditionClaim, FaultSite, IItem, Marker, MintTime, OpKind,
+    BirthVersion, Codec, Disposition, DocumentMetadata, EditionClaim, FaultSite, IItem, LinkRead, Marker, MintTime, OpKind,
     ParseError, RejectCode, Rejection, Response, ShotTerms, TimeSource, UniversalGrant,
 };
 use skep_kernel::Seq;
@@ -26,6 +26,7 @@ use skep_namespace::PrincipalId;
 use skep_retrieval::{
     CompareReport, CorrPair, Deletions, Delivery, DeliveryItem, Flagged, LineNumbers, SpanFault,
 };
+use skep_core::codec::{doc_metadata_reply, EntryReply};
 use skepd::JsonCodec;
 
 fn wire_md() -> String {
@@ -177,6 +178,22 @@ fn ispan() -> Span {
     sp(&[1, 0, 1, 0, 1, 0, 1, 1], &[0, 0, 0, 0, 0, 0, 0, 5])
 }
 
+/// The documented link, read at its address, with its age.
+fn link_read() -> LinkRead {
+    LinkRead {
+        link: Some(
+            Link::new([
+                Endset::from_spans([ispan()]),
+                Endset::from_spans([sp(&[1, 0, 1, 0, 64, 0, 1, 1], &[0, 0, 0, 0, 0, 0, 0, 6])]),
+                Endset::from_spans([sp(&[1, 0, 1, 0, 65, 0, 1, 1], &[0, 0, 0, 0, 0, 0, 0, 1])]),
+            ])
+            .expect("arity-3 link fixture"),
+        ),
+        at: Some(Seq(7)),
+        time: Some(MintTime { millis: 1_786_838_400_047, source: TimeSource::Feed }),
+    }
+}
+
 /// The line read's documented answer, every number flagged where `masked`.
 fn line_numbers(masked: bool) -> LineNumbers {
     let start = VPos { subspace: n(1), ordinal: n(3) };
@@ -323,20 +340,14 @@ fn fixture(name: &str) -> Response {
             as_of: Seq(9),
         },
         "bool" => Response::Bool { val: true, as_of: Seq(9) },
-        "link_value" => Response::LinkValue {
-            link: Some(
-                Link::new([
-                    Endset::from_spans([ispan()]),
-                    Endset::from_spans([sp(&[1, 0, 1, 0, 64, 0, 1, 1], &[0, 0, 0, 0, 0, 0, 0, 6])]),
-                    Endset::from_spans([sp(&[1, 0, 1, 0, 65, 0, 1, 1], &[0, 0, 0, 0, 0, 0, 0, 1])]),
-                ])
-                .expect("arity-3 link fixture"),
-            ),
-            at: Some(Seq(7)),
-            time: Some(MintTime { millis: 1_786_838_400_047, source: TimeSource::Feed }),
+        "link_value" => Response::LinkValue { links: vec![link_read()], as_of: Seq(9) },
+        "link_value_null" => Response::LinkValue { links: vec![LinkRead { link: None, at: None, time: None }], as_of: Seq(9) },
+        // A list of two: the link above, and an address no link the reader
+        // may read holds, answered in its place.
+        "link_value_two" => Response::LinkValue {
+            links: vec![link_read(), LinkRead { link: None, at: None, time: None }],
             as_of: Seq(9),
         },
-        "link_value_null" => Response::LinkValue { link: None, at: None, time: None, as_of: Seq(9) },
         "follow" => Response::Follow {
             result: Ok([ispan()].into_iter().collect::<SpanSet>()),
             as_of: Seq(9),
@@ -379,26 +390,28 @@ fn fixture(name: &str) -> Response {
         // (c′)), the base its shot recorded that document, its arrangement
         // last changed by that shot.
         "doc_metadata" => Response::DocMetadata {
-            doc: a(&[1, 0, 1, 0, 1]),
-            published: true,
-            owner: Some(a(&[1, 0, 1])),
-            birth: Some(BirthVersion { addr: a(&[1, 0, 1, 0, 1, 1]), extent: n(5) }),
-            terms: Some(ShotTerms {
-                placed: n(5),
-                base_extent: Some(n(3)),
-                base: Some(a(&[1, 0, 1, 0, 1])),
-                stretches: Vec::new(),
-                chain_depth: 0,
-            }),
-            source: None,
-            source_copied: None,
-            base: None,
-            base_copied: None,
-            merge: None,
-            own_count: n(5),
-            arranged_at: Some(Seq(7)),
-            at: Some(Seq(7)),
-            time: Some(MintTime { millis: 1_786_838_400_047, source: TimeSource::Feed }),
+            docs: vec![Ok(DocumentMetadata {
+                doc: a(&[1, 0, 1, 0, 1]),
+                published: true,
+                owner: Some(a(&[1, 0, 1])),
+                birth: Some(BirthVersion { addr: a(&[1, 0, 1, 0, 1, 1]), extent: n(5) }),
+                terms: Some(ShotTerms {
+                    placed: n(5),
+                    base_extent: Some(n(3)),
+                    base: Some(a(&[1, 0, 1, 0, 1])),
+                    stretches: Vec::new(),
+                    chain_depth: 0,
+                }),
+                source: None,
+                source_copied: None,
+                base: None,
+                base_copied: None,
+                merge: None,
+                own_count: n(5),
+                arranged_at: Some(Seq(7)),
+                at: Some(Seq(7)),
+                time: Some(MintTime { millis: 1_786_838_400_047, source: TimeSource::Feed }),
+            })],
             as_of: Seq(9),
         },
         // A private draft the staging act minted off the birth version above
@@ -407,20 +420,22 @@ fn fixture(name: &str) -> Response {
         // `base` that member and `base_copied` the same five, its arrangement
         // last changed by the stage that minted it.
         "doc_metadata_unborn" => Response::DocMetadata {
-            doc: a(&[1, 0, 1, 0, 64]),
-            published: false,
-            owner: Some(a(&[1, 0, 1])),
-            birth: None,
-            terms: None,
-            source: Some(a(&[1, 0, 1, 0, 1, 1])),
-            source_copied: Some(n(5)),
-            base: Some(a(&[1, 0, 1, 0, 1, 1])),
-            base_copied: Some(n(5)),
-            merge: None,
-            own_count: n(5),
-            arranged_at: Some(Seq(8)),
-            at: Some(Seq(8)),
-            time: Some(MintTime { millis: 1_786_838_400_052, source: TimeSource::Anchor }),
+            docs: vec![Ok(DocumentMetadata {
+                doc: a(&[1, 0, 1, 0, 64]),
+                published: false,
+                owner: Some(a(&[1, 0, 1])),
+                birth: None,
+                terms: None,
+                source: Some(a(&[1, 0, 1, 0, 1, 1])),
+                source_copied: Some(n(5)),
+                base: Some(a(&[1, 0, 1, 0, 1, 1])),
+                base_copied: Some(n(5)),
+                merge: None,
+                own_count: n(5),
+                arranged_at: Some(Seq(8)),
+                at: Some(Seq(8)),
+                time: Some(MintTime { millis: 1_786_838_400_052, source: TimeSource::Anchor }),
+            })],
             as_of: Seq(9),
         },
         // A cross-owner FORK (the fork-source design record's arm A): a
@@ -432,20 +447,22 @@ fn fixture(name: &str) -> Response {
         // before the position map minted it, so the board keeps neither its
         // mint position nor the position its arrangement last changed at.
         "doc_metadata_fork" => Response::DocMetadata {
-            doc: a(&[1, 0, 2, 0, 1]),
-            published: false,
-            owner: Some(a(&[1, 0, 2])),
-            birth: None,
-            terms: None,
-            source: Some(a(&[1, 0, 1, 0, 1, 1])),
-            source_copied: Some(n(5)),
-            base: None,
-            base_copied: None,
-            merge: None,
-            own_count: n(5),
-            arranged_at: None,
-            at: None,
-            time: None,
+            docs: vec![Ok(DocumentMetadata {
+                doc: a(&[1, 0, 2, 0, 1]),
+                published: false,
+                owner: Some(a(&[1, 0, 2])),
+                birth: None,
+                terms: None,
+                source: Some(a(&[1, 0, 1, 0, 1, 1])),
+                source_copied: Some(n(5)),
+                base: None,
+                base_copied: None,
+                merge: None,
+                own_count: n(5),
+                arranged_at: None,
+                at: None,
+                time: None,
+            })],
             as_of: Seq(9),
         },
         // The staged draft above after a merge's landing (the landing lane;
@@ -456,25 +473,27 @@ fn fixture(name: &str) -> Response {
         // `own_count` the seven positions the landing left it holding, and
         // its `arranged_at` the landing's own position.
         "doc_metadata_marked" => Response::DocMetadata {
-            doc: a(&[1, 0, 1, 0, 64]),
-            published: false,
-            owner: Some(a(&[1, 0, 1])),
-            birth: None,
-            terms: None,
-            source: Some(a(&[1, 0, 1, 0, 1, 1])),
-            source_copied: Some(n(5)),
-            base: Some(a(&[1, 0, 1, 0, 1, 2])),
-            base_copied: Some(n(6)),
-            merge: Some(Marker {
-                sides: vec![a(&[1, 0, 1, 0, 1, 1, 1])],
-                head: a(&[1, 0, 1, 0, 1, 2]),
-                head_copied: n(6),
-                at: Seq(14),
-            }),
-            own_count: n(7),
-            arranged_at: Some(Seq(14)),
-            at: Some(Seq(8)),
-            time: Some(MintTime { millis: 1_786_838_400_052, source: TimeSource::Anchor }),
+            docs: vec![Ok(DocumentMetadata {
+                doc: a(&[1, 0, 1, 0, 64]),
+                published: false,
+                owner: Some(a(&[1, 0, 1])),
+                birth: None,
+                terms: None,
+                source: Some(a(&[1, 0, 1, 0, 1, 1])),
+                source_copied: Some(n(5)),
+                base: Some(a(&[1, 0, 1, 0, 1, 2])),
+                base_copied: Some(n(6)),
+                merge: Some(Marker {
+                    sides: vec![a(&[1, 0, 1, 0, 1, 1, 1])],
+                    head: a(&[1, 0, 1, 0, 1, 2]),
+                    head_copied: n(6),
+                    at: Seq(14),
+                }),
+                own_count: n(7),
+                arranged_at: Some(Seq(14)),
+                at: Some(Seq(8)),
+                time: Some(MintTime { millis: 1_786_838_400_052, source: TimeSource::Anchor }),
+            })],
             as_of: Seq(15),
         },
         // The trunk's second member, asked by its own address: minted at 12
@@ -483,28 +502,42 @@ fn fixture(name: &str) -> Response {
         // carry the stretch in positions and stand one deep in the chain of
         // bases; it holds six positions.
         "doc_metadata_change" => Response::DocMetadata {
-            doc: a(&[1, 0, 1, 0, 1]),
-            published: true,
-            owner: Some(a(&[1, 0, 1])),
-            birth: Some(BirthVersion { addr: a(&[1, 0, 1, 0, 1, 1]), extent: n(5) }),
-            terms: Some(ShotTerms {
-                placed: n(2),
-                base_extent: Some(n(5)),
-                base: Some(a(&[1, 0, 1, 0, 1, 1])),
-                stretches: vec![skep_arrangement::Stretch { start: n(4), width: n(1), placed: n(2) }],
-                chain_depth: 1,
-            }),
-            source: None,
-            source_copied: None,
-            base: None,
-            base_copied: None,
-            merge: None,
-            own_count: n(6),
-            arranged_at: Some(Seq(12)),
-            at: Some(Seq(12)),
-            time: Some(MintTime { millis: 1_786_838_400_061, source: TimeSource::Feed }),
+            docs: vec![Ok(DocumentMetadata {
+                doc: a(&[1, 0, 1, 0, 1]),
+                published: true,
+                owner: Some(a(&[1, 0, 1])),
+                birth: Some(BirthVersion { addr: a(&[1, 0, 1, 0, 1, 1]), extent: n(5) }),
+                terms: Some(ShotTerms {
+                    placed: n(2),
+                    base_extent: Some(n(5)),
+                    base: Some(a(&[1, 0, 1, 0, 1, 1])),
+                    stretches: vec![skep_arrangement::Stretch { start: n(4), width: n(1), placed: n(2) }],
+                    chain_depth: 1,
+                }),
+                source: None,
+                source_copied: None,
+                base: None,
+                base_copied: None,
+                merge: None,
+                own_count: n(6),
+                arranged_at: Some(Seq(12)),
+                at: Some(Seq(12)),
+                time: Some(MintTime { millis: 1_786_838_400_061, source: TimeSource::Feed }),
+            })],
             as_of: Seq(13),
         },
+        // A list of two: the birth version above read, and a draft the
+        // reader may not read refused in its place — the refusal a read of
+        // it alone answers, less `resp` and `op`.
+        "doc_metadata_withheld" => {
+            let Response::DocMetadata { docs, .. } = fixture("doc_metadata") else { unreachable!("the fixture above") };
+            let withheld = Rejection::classified(
+                OpKind::DocMetadata,
+                RejectCode::Withheld,
+                Some(FaultSite { addr: Some(a(&[1, 0, 1, 0, 64])), ..FaultSite::default() }),
+            );
+            Response::DocMetadata { docs: docs.into_iter().chain([Err(withheld)]).collect(), as_of: Seq(9) }
+        }
         "edition_claims" => Response::EditionClaims {
             claims: vec![EditionClaim {
                 claim: a(&[1, 0, 1, 0, 67, 0, 2, 1]),
@@ -569,6 +602,28 @@ fn fixture(name: &str) -> Response {
         }
         other => panic!("doc marker 'response {other}' has no fixture in wire_doc.rs"),
     }
+}
+
+/// The `doc_metadata` lists the daemon answers itself at a past position
+/// whose reconstruction it refused for its load (wire.md §Reading history),
+/// marshaled by the codec's own door for them, `doc_metadata_reply`: a
+/// document the head refuses `withheld` in its place, beside one the past
+/// world was needed for given the load's refusal by its name and members.
+/// `None` for every other example, which `fixture` answers.
+fn daemon_list(name: &str) -> Option<Vec<u8>> {
+    let withheld = Rejection::classified(
+        OpKind::DocMetadata,
+        RejectCode::Withheld,
+        Some(FaultSite { addr: Some(a(&[1, 0, 1, 0, 64])), ..FaultSite::default() }),
+    );
+    let (code, members) = match name {
+        "doc_metadata_busy" => {
+            ("history_busy", vec![("detail", Value::String("all reconstruction permits are in use; retry shortly".into()))])
+        }
+        "doc_metadata_reclaimed" => ("history_reclaimed", vec![("floor", Value::from(2048u64))]),
+        _ => return None,
+    };
+    Some(doc_metadata_reply(Seq(9), &[EntryReply::Rejected(&withheld), EntryReply::Refused { code, members }]))
 }
 
 /// The 30 response shapes every client must decode; each must appear as a
@@ -3608,8 +3663,8 @@ fn doc_response_examples_match_the_codec() {
         }
         let doc: Value = serde_json::from_str(&body)
             .unwrap_or_else(|e| panic!("doc response '{name}' is not JSON: {e}"));
-        let marshaled: Value =
-            serde_json::from_slice(&codec.marshal(&fixture(&name))).expect("marshal emits JSON");
+        let bytes = daemon_list(&name).unwrap_or_else(|| codec.marshal(&fixture(&name)));
+        let marshaled: Value = serde_json::from_slice(&bytes).expect("marshal emits JSON");
         assert_eq!(marshaled, doc, "doc response '{name}' drifted from the codec");
         names.push(name);
     }

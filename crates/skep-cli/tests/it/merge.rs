@@ -118,6 +118,12 @@ use skepd::Skepd;
 
 use crate::common::{origin, s, skep, spawn, Run};
 
+/// The one entry of a list answer of one — a `read_link`'s or a
+/// `doc_metadata`'s — as the read of the one address answers it.
+fn sole(v: &Value) -> Value {
+    skep_client::board::sole_entry(v).cloned().unwrap_or_else(|| panic!("a list answer of one: {v}"))
+}
+
 /// The claimant's account and principal on a notebook.
 const ACCOUNT: &str = "1.0.1";
 const PRINCIPAL: u64 = 1;
@@ -719,7 +725,7 @@ fn the_whole_walk_composes_prints_publishes_once_and_resolves_a_gap_as_the_agent
     assert_eq!(v["landed"]["fresh"], json!(false));
     assert_eq!(v["landed"]["head_moved"].as_str(), Some(member.as_str()), "composed on {head}, the trunk's head is the merge: told: {}", v["landed"]);
     assert_eq!(rig.image(&token, &into, 11), ispans_of(&v), "the draft holds M");
-    let meta = rig.read(&token, &frames::doc_metadata(&into.to_string()));
+    let meta = sole(&rig.read(&token, &frames::doc_metadata(&[&into.to_string()])));
     assert!(meta["base"].is_null() && meta["merge"].is_null(), "a baseless draft: no base, no marker: {meta}");
     assert!(r.err.contains(&format!("landed in the draft {into} at position")), "{}", r.err);
     assert!(!r.err.contains("fresh draft"), "{}", r.err);
@@ -807,7 +813,7 @@ fn the_whole_walk_composes_prints_publishes_once_and_resolves_a_gap_as_the_agent
     assert_eq!(v["landed"]["head_moved"].as_str(), Some(member2_s.as_str()), "the newer version told: {}", v["landed"]);
     assert!(v["landed"]["record"].as_str().is_some());
     assert_eq!(rig.image(&token, &fresh, 19), ispans_of(&v), "the fresh draft holds M");
-    let meta = rig.read(&token, &frames::doc_metadata(&fresh.to_string()));
+    let meta = sole(&rig.read(&token, &frames::doc_metadata(&[&fresh.to_string()])));
     assert_eq!((meta["base"].as_str(), meta["base_copied"].as_str(), meta["source"].as_str()), (Some(head2_s.as_str()), Some("15"), Some(head2_s.as_str())), "staged from the head, the base re-recorded on it: {meta}");
     assert_eq!(meta["merge"], json!({"at": at, "head": head2_s, "head_copied": "15", "sides": [daughter2_s]}), "the merge recorded: {meta}");
     assert!(r.err.contains(&format!("landed in the draft {fresh} at position {at}, a fresh draft staged from {head2}")), "{}", r.err);
@@ -1095,7 +1101,7 @@ fn a_stopped_landing_names_this_commands_way_on_and_the_ispan_that_takes_it_on_s
         "the way on in this command's flags: {}",
         r.err
     );
-    let meta = rig.read(&token, &frames::doc_metadata(&s_s));
+    let meta = sole(&rig.read(&token, &frames::doc_metadata(&[&s_s])));
     assert_eq!((meta["merge"]["sides"].clone(), meta["merge"]["head"].as_str()), (json!([daughter_s]), Some(head_s.as_str())), "the landing's write stands, S marked: {meta}");
     assert_eq!(rig.read(&token, &frames::find_links_ftt(&kind_s, &s_s))["addrs"], json!([]), "no record linked to S");
     drop(permits);
@@ -1170,7 +1176,7 @@ fn a_fresh_landing_stopped_before_its_record_is_named_by_new_and_landed_again_by
         r.err
     );
     let f_s = r.err.split("the merge stands at ").nth(1).and_then(|rest| rest.split(',').next()).expect("the face names the fresh draft").to_string();
-    let meta = rig.read(&token, &frames::doc_metadata(&f_s));
+    let meta = sole(&rig.read(&token, &frames::doc_metadata(&[&f_s])));
     assert_eq!((meta["merge"]["sides"].clone(), meta["merge"]["head"].as_str()), (json!([daughter_s]), Some(head_s.as_str())), "the landing's write stands, F marked: {meta}");
     assert_eq!(rig.read(&token, &frames::find_links_ftt(&kind_s, &f_s))["addrs"], json!([]), "no record linked to F");
     drop(permits);
@@ -1232,7 +1238,7 @@ fn a_fork_of_a_published_version_is_merged_from_its_served_source() {
     let forked_at = rig.board.health().unwrap().log_position();
     let deleted = Rig::acked(rig.board.op(Some(&forker), &frames::delete(&fork.to_string(), 8, 4, forked_at, None)));
     let deleted_at = acked_at(&deleted).expect("the delete's position");
-    let meta = rig.read(&token, &frames::doc_metadata(&fork.to_string()));
+    let meta = sole(&rig.read(&token, &frames::doc_metadata(&[&fork.to_string()])));
     assert_eq!(meta["source"].as_str(), Some(base.to_string().as_str()), "the premise — the board serves the fork's source: {meta}");
     let (d_s, fork_s, head_s) = (d.to_string(), fork.to_string(), head.to_string());
 
@@ -1522,7 +1528,7 @@ fn a_landing_into_a_draft_with_no_recorded_base_names_what_it_replaces() {
     let token = session.token().clone();
     let free = rig.draft();
     let e = Edited::new(&rig, &session, Some(&free));
-    let meta = rig.read(&token, &frames::doc_metadata(&e.l));
+    let meta = sole(&rig.read(&token, &frames::doc_metadata(&[&e.l])));
     assert!(meta["base"].is_null() && meta["merge"].is_null(), "the premise: no base, no marker: {meta}");
     let a2 = rig.draft().to_string();
     report(&e.merge(&rig, &["--into", &a2]));
@@ -1604,7 +1610,7 @@ fn a_withdrawal_of_a_draft_with_no_recorded_base_names_the_undo_that_takes_its_l
     let position = || rig.board.health().unwrap().log_position();
     let v = report(&rig.merge(&["--doc", &d_s, "--alternative", &daughter_s, "--kind", &kind_s, "--into", &f_s]));
     assert_eq!(rig.image(&token, &f, 11), ispans_of(&v), "the premise: F holds M");
-    let meta = rig.read(&token, &frames::doc_metadata(&f_s));
+    let meta = sole(&rig.read(&token, &frames::doc_metadata(&[&f_s])));
     assert!(meta["base"].is_null() && meta["merge"].is_null(), "the premise: no base, no marker: {meta}");
     let before = position();
     let r = rig.merge(&["--withdraw", &f_s, "--kind", &kind_s]);
@@ -1654,7 +1660,7 @@ fn an_undo_in_a_draft_with_no_recorded_base_names_the_landing_standing_again() {
     let v = land();
     let m = ispans_of(&v);
     assert_eq!(rig.image(&token, &f, 11), m, "the premise: F holds M");
-    let meta = rig.read(&token, &frames::doc_metadata(&f_s));
+    let meta = sole(&rig.read(&token, &frames::doc_metadata(&[&f_s])));
     assert!(meta["base"].is_null() && meta["merge"].is_null(), "the premise: no base, no marker: {meta}");
     let first = v["landed"].clone();
     let second = land()["landed"].clone();
@@ -1716,10 +1722,10 @@ fn a_fork_its_owner_staged_is_merged_from_the_base_the_board_records() {
     // every position the staged fork holds, `D.2` its head and the base to
     // record.
     let ispans: Vec<Value> = rig.image(&token, &head, 15).iter().map(|(i, w)| frames::shot_ispan(&d_s, i, w.parse().unwrap())).collect();
-    let held: u64 = rig.read(&token, &frames::doc_metadata(&s_s))["own_count"].as_str().and_then(|count| count.parse().ok()).expect("the staged fork's count");
+    let held: u64 = sole(&rig.read(&token, &frames::doc_metadata(&[&s_s])))["own_count"].as_str().and_then(|count| count.parse().ok()).expect("the staged fork's count");
     let as_of = rig.board.health().unwrap().log_position();
     Rig::acked(rig.board.op(Some(&forker), &frames::set_arrangement(&s_s, &[frames::placed(1, held, &ispans)], as_of, Some((&head_s, 15)), Some((&head_s, 15)), None, None)));
-    let meta = rig.read(&token, &frames::doc_metadata(&s_s));
+    let meta = sole(&rig.read(&token, &frames::doc_metadata(&[&s_s])));
     assert_eq!(
         (meta["base"].as_str(), meta["source"].as_str()),
         (Some(head_s.as_str()), Some(base.to_string().as_str())),
@@ -1751,7 +1757,7 @@ fn the_owners_own_draft_given_as_a_fork_is_refused_and_composes_as_a_draft() {
     let kind = rig.draft().to_string();
     let (d, base, head, _daughter) = rig.race(&session);
     let staged = rig.stage(&base);
-    let meta = rig.read(&token, &frames::doc_metadata(&staged.to_string()));
+    let meta = sole(&rig.read(&token, &frames::doc_metadata(&[&staged.to_string()])));
     assert_eq!(
         (meta["source"].as_str(), meta["owner"].as_str()),
         (Some(base.to_string().as_str()), Some(ACCOUNT)),
@@ -1799,7 +1805,7 @@ fn a_draft_is_merged_over_the_base_the_board_records_and_a_disagreeing_base_is_r
     let staged = rig.stage(&base);
     let as_of = rig.board.health().unwrap().log_position();
     Rig::acked(rig.board.op(Some(&rig.bare), &json!({"op": "insert", "doc": staged.to_string(), "at": {"subspace": "1", "ordinal": "12"}, "values": ["!!!"], "as_of": as_of})));
-    let meta = rig.read(&token, &frames::doc_metadata(&staged.to_string()));
+    let meta = sole(&rig.read(&token, &frames::doc_metadata(&[&staged.to_string()])));
     assert_eq!(meta["base"].as_str(), Some(base.to_string().as_str()), "the premise — the board records the draft's base: {meta}");
     let (d_s, staged_s, base_s, head_s) = (d.to_string(), staged.to_string(), base.to_string(), head.to_string());
     let expected = vec![(format!("{d}.0.1.1"), "4".into()), (format!("{d}.0.1.12"), "4".into()), (format!("{d}.0.1.5"), "7".into()), (format!("{staged}.0.1.1"), "3".into())];
@@ -1868,7 +1874,7 @@ fn a_draft_published_by_a_merge_reads_as_the_members_words_and_the_same_publish_
     let member = v["landed"]["member"].as_str().expect("the member").to_string();
     assert_eq!(member, format!("{d}.3"), "the trunk's next member");
     assert_eq!(rig.image(&token, &s, 18), rig.image(&token, &addr(&member), 18), "the draft holds the member's words by identity");
-    let meta = rig.read(&token, &frames::doc_metadata(&s_s));
+    let meta = sole(&rig.read(&token, &frames::doc_metadata(&[&s_s])));
     assert_eq!(meta["base"].as_str(), Some(head_s.as_str()), "the draft's recorded base stands where it was staged: {meta}");
 
     let before = position();
@@ -2139,7 +2145,7 @@ fn the_two_take_backs_walk_on_the_real_daemon() {
     let at = v["landed"]["position"].as_u64().expect("the landing's position");
     let link = v["landed"]["record"].as_str().expect("the record's link").to_string();
     assert_eq!(rig.image(&token, &s, 18), m, "the premise: S holds M");
-    let meta = rig.read(&token, &frames::doc_metadata(&s_s));
+    let meta = sole(&rig.read(&token, &frames::doc_metadata(&[&s_s])));
     assert_eq!((meta["base"].as_str(), meta["base_copied"].as_str(), meta["merge"]["at"].as_u64()), (Some(head_s.as_str()), Some("15"), Some(at)), "the premise: the base on the head, the marker at the landing: {meta}");
     let r = rig.merge(&["--undo", &s_s, "--kind", &kind_s]);
     let v = report(&r);
@@ -2149,7 +2155,7 @@ fn the_two_take_backs_walk_on_the_real_daemon() {
     assert_ne!(replacing, link);
     assert_eq!(v, json!({"act": "undo", "draft": s_s, "position": undone_at, "record": replacing, "case": "marker", "restored": {"at": base_s, "extent": "11"}, "marker": null}), "the report");
     assert_eq!(rig.image(&token, &s, 14), c, "C again");
-    let meta = rig.read(&token, &frames::doc_metadata(&s_s));
+    let meta = sole(&rig.read(&token, &frames::doc_metadata(&[&s_s])));
     assert_eq!((meta["base"].as_str(), meta["base_copied"].as_str(), meta["merge"].is_null()), (Some(base_s.as_str()), Some("11"), true), "the base restored, the marker cleared: {meta}");
     assert!(r.err.contains(&format!("taking the merge back out of {s} at {}", rig.origin)), "the entry line: {}", r.err);
     assert!(r.err.contains(&format!("took the merge back out of {s} at position {undone_at}: the draft is back to how it stood before the merge, its base is {base} at 11 positions again, and the merge is taken out; the record's link is {replacing}")), "{}", r.err);
@@ -2180,7 +2186,7 @@ fn the_two_take_backs_walk_on_the_real_daemon() {
     assert_ne!(replacing_t, link_t);
     assert_eq!(v, json!({"act": "withdraw", "draft": t_s, "position": withdrawn_at, "record": replacing_t, "case": "marker"}), "the report");
     assert_eq!(rig.image(&token, &t, 18), m_t, "the words stay");
-    let meta = rig.read(&token, &frames::doc_metadata(&t_s));
+    let meta = sole(&rig.read(&token, &frames::doc_metadata(&[&t_s])));
     assert_eq!((meta["base"].as_str(), meta["base_copied"].as_str(), meta["merge"].is_null()), (Some(head_s.as_str()), Some("15"), true), "the base unchanged, the marker cleared: {meta}");
     assert!(r.err.contains(&format!("taking the merge out of {t} at {}", rig.origin)), "the entry line: {}", r.err);
     assert!(r.err.contains(&format!("took the merge out of {t} at position {withdrawn_at}: the words stay as they are, and the draft's next version is an ordinary one; the record's link is {replacing_t}")), "{}", r.err);
@@ -2201,7 +2207,7 @@ fn the_two_take_backs_walk_on_the_real_daemon() {
     assert!(unwithdrawn_at > withdrawn_at, "{v}");
     let landing_again = v["record"].as_str().expect("the landing's record again").to_string();
     assert_eq!(v, json!({"act": "undo", "draft": t_s, "position": unwithdrawn_at, "record": landing_again, "case": "withdrawal", "withdrawal": withdrawn_at, "restored": null}), "the report");
-    let meta = rig.read(&token, &frames::doc_metadata(&t_s));
+    let meta = sole(&rig.read(&token, &frames::doc_metadata(&[&t_s])));
     assert_eq!((meta["base"].as_str(), meta["base_copied"].as_str(), meta["merge"]["at"].as_u64()), (Some(head_s.as_str()), Some("15"), Some(at_t)), "the marker as the landing left it: {meta}");
     assert_eq!(rig.image(&token, &t, 18), m_t, "the words stay");
     assert!(r.err.contains(&format!("put the merge back into {t} at position {unwithdrawn_at}: the withdrawal at position {withdrawn_at} is undone, and the draft carries the merge as it did before it; the record's link is {landing_again}")), "{}", r.err);
@@ -2221,7 +2227,7 @@ fn the_two_take_backs_walk_on_the_real_daemon() {
     let replacing_again = v["record"].as_str().expect("the landing's record replaced").to_string();
     assert_eq!(v, json!({"act": "undo", "draft": t_s, "position": undone_t, "record": replacing_again, "case": "marker", "restored": {"at": base_s, "extent": "11"}, "marker": null}), "the report");
     assert_eq!(rig.image(&token, &t, 14), c_t, "T's words before the merge, the ??? kept");
-    let meta = rig.read(&token, &frames::doc_metadata(&t_s));
+    let meta = sole(&rig.read(&token, &frames::doc_metadata(&[&t_s])));
     assert_eq!((meta["base"].as_str(), meta["base_copied"].as_str(), meta["merge"].is_null()), (Some(base_s.as_str()), Some("11"), true), "the base restored, the marker cleared: {meta}");
     assert!(r.err.contains(&format!("took the merge back out of {t} at position {undone_t}: the draft is back to how it stood before the merge, its base is {base} at 11 positions again, and the merge is taken out; the record's link is {replacing_again}")), "{}", r.err);
     session.close().expect("close");
@@ -2252,7 +2258,7 @@ fn an_undo_of_a_merge_landed_twice_puts_the_first_landing_back_and_says_so() {
     let c = rig.image(&token, &s, 11);
     let land = || report(&rig.merge(&["--doc", &d_s, "--alternative", &daughter_s, "--into", &s_s, "--kind", &kind_s]))["landed"].clone();
     let first = land();
-    let marker = rig.read(&token, &frames::doc_metadata(&s_s))["merge"].clone();
+    let marker = sole(&rig.read(&token, &frames::doc_metadata(&[&s_s])))["merge"].clone();
     let second = land();
     assert!(second["position"].as_u64() > first["position"].as_u64() && second["record"] == first["record"], "the premise: the same landing: {second}");
     assert!(second.get("replaced").is_none(), "the same landing replaces nothing of its own: {second}");
@@ -2277,7 +2283,7 @@ fn an_undo_of_a_merge_landed_twice_puts_the_first_landing_back_and_says_so() {
         (&marker["at"], &marker["head"], &marker["sides"], &Value::Null),
         "the first landing's marker, no record: {v}"
     );
-    assert_eq!(rig.read(&token, &frames::doc_metadata(&s_s))["merge"], marker, "the first landing's marker standing again");
+    assert_eq!(sole(&rig.read(&token, &frames::doc_metadata(&[&s_s])))["merge"], marker, "the first landing's marker standing again");
     let undone_at = v["position"].as_u64().expect("the write's position");
     assert!(r.err.contains(&format!("took the merge back out of {s} at position {undone_at}: the draft is back to how it stood before the merge, its base is {d}.2 at 15 positions again, and the merge it carried then stands in it again, marked at position {at}; no record was written")), "{}", r.err);
     let r = rig.merge(&["--undo", &s_s, "--kind", &kind_s]);
@@ -2323,9 +2329,9 @@ fn a_merges_record_and_its_link_stay_in_the_private_journal() {
     for link in [&published, &staged, &undone] {
         let home = skep_client::address::document_of(link).expect("a link's home");
         assert_ne!(home, format!("{ACCOUNT}.0.1"), "never doc 1: {link}");
-        let atom = rig.read(&token, &frames::read_link(link))["link"]["slots"][0][0]["start"].as_str().expect("the atom").to_string();
+        let atom = sole(&rig.read(&token, &frames::read_link(&[link])))["link"]["slots"][0][0]["start"].as_str().expect("the atom").to_string();
         assert_eq!(skep_client::address::document_of(&atom).as_deref(), Some(home.as_str()), "homed in the journal its atom lies in: {link}");
-        let meta = rig.read(&token, &frames::doc_metadata(&home));
+        let meta = sole(&rig.read(&token, &frames::doc_metadata(&[&home])));
         assert_eq!((meta["published"].as_bool(), meta["owner"].as_str()), (Some(false), Some(ACCOUNT)), "a private draft of the claimant's: {meta}");
     }
     let doc_1 = rig.read(&token, &frames::find_links_ftt_home(&kind_s, &format!("{ACCOUNT}.0.1")));

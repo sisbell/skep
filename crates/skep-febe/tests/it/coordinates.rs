@@ -83,7 +83,9 @@ fn a_deduplicated_write_acknowledges_at_the_base_it_found_its_incumbent_in() {
 /// once ahead of it is that coordinate for all 31 — a read that reports
 /// anything else is telling the client it has seen a position it has not.
 ///
-/// The 31 answer in all twenty-two read shapes, so the law is also the one
+/// The 31 answer in all twenty-three read shapes — the descriptor window
+/// asked for its links' values, the region window for their addresses — so
+/// the law is also the one
 /// check on [`Response::as_of`] and [`Response::as_of_mut`]: each is asked of
 /// every read shape and must answer the head, so a shape either accessor
 /// moved into its `None` arm — a stamp a historical door would then skip —
@@ -150,8 +152,8 @@ fn every_read_reports_the_committed_head_as_its_as_of() {
         Op::FindLinksFtt { q: q() },
         Op::CountV { d: draft.clone(), region: region() },
         Op::CountFtt { q: q() },
-        Op::WindowV { d: draft.clone(), region: region(), cur: None, n: 1 },
-        Op::WindowFtt { q: q(), cur: None, n: 1 },
+        Op::WindowV { d: draft.clone(), region: region(), cur: None, n: 1, values: false },
+        Op::WindowFtt { q: q(), cur: None, n: 1, values: true },
         Op::CountVByHome { d: draft.clone(), region: region(), n: 1, except: vec![] },
         Op::FindLinksVHistory { d: draft.clone(), region: region(), cur: None, n: 1 },
         Op::RetrieveEndsets { d: draft.clone(), region: region() },
@@ -186,6 +188,6 @@ fn every_read_reports_the_committed_head_as_its_as_of() {
         );
         shapes.insert(std::mem::discriminant(&r));
     }
-    assert_eq!(shapes.len(), 22, "the 31 reads answer in every one of the twenty-two read shapes");
+    assert_eq!(shapes.len(), 23, "the 31 reads answer in every one of the twenty-three read shapes");
     assert_eq!(fx.febe.log_position(), head, "no read moves the log");
 }

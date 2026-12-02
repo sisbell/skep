@@ -77,12 +77,12 @@ fn the_journal_is_named_found_or_minted() {
     );
     assert_eq!(
         dialer.ops(),
-        ["window_ftt", "window_ftt", "window_ftt", "read_link", "read_link", "doc_metadata"]
+        ["window_ftt", "window_ftt", "window_ftt", "read_link", "doc_metadata"]
     );
     assert_eq!(
-        dialer.frames("read_link").iter().map(|f| f["links"][0].clone()).collect::<Vec<_>>(),
-        [json!("1.0.1.0.68.0.2.1"), json!("1.0.1.0.74.0.2.1")],
-        "each home's earliest link, once"
+        dialer.frames("read_link").iter().map(|f| f["links"].clone()).collect::<Vec<_>>(),
+        [json!(["1.0.1.0.68.0.2.1", "1.0.1.0.74.0.2.1"])],
+        "each home's earliest link, once, in one list"
     );
     assert_eq!(dialer.frames("doc_metadata")[0]["docs"][0], "1.0.1.0.74");
     // That journal published: passed over for the next.
@@ -99,7 +99,6 @@ fn the_journal_is_named_found_or_minted() {
             "window_ftt",
             "window_ftt",
             "window_ftt",
-            "read_link",
             "read_link",
             "doc_metadata",
             "doc_metadata"
@@ -238,7 +237,7 @@ fn the_journals_find_costs_a_page_a_journal_whatever_the_records() {
         );
         assert_eq!(
             dialer.ops(),
-            ["window_ftt", "window_ftt", "window_ftt", "read_link", "read_link", "doc_metadata"],
+            ["window_ftt", "window_ftt", "window_ftt", "read_link", "doc_metadata"],
             "R = {records}"
         );
         let pages = dialer.frames("window_ftt");
@@ -255,9 +254,43 @@ fn the_journals_find_costs_a_page_a_journal_whatever_the_records() {
             "R = {records}: one page past each journal, a link a page"
         );
         assert_eq!(
-            dialer.frames("read_link").iter().map(|f| f["links"][0].clone()).collect::<Vec<_>>(),
-            [json!("1.0.1.0.68.0.2.1"), json!("1.0.1.0.74.0.2.1")],
-            "R = {records}: each journal's earliest link, the sub-account's never"
+            dialer.frames("read_link").iter().map(|f| f["links"].clone()).collect::<Vec<_>>(),
+            [json!(["1.0.1.0.68.0.2.1", "1.0.1.0.74.0.2.1"])],
+            "R = {records}: each journal's earliest link in one list, the sub-account's never"
         );
+    }
+}
+
+/// The journals' earliest links are read a list: over an account whose own
+/// documents hold a record apiece in `n` journals, the find pages a link a
+/// journal and then reads the links found by one list a wire list's worth,
+/// where a link at a time read `n`, and answers the journal the account's
+/// first record went to. Each figure is said before any is judged.
+#[test]
+fn the_journals_earliest_links_are_read_a_list() {
+    let mut counted = Vec::new();
+    for journals in [1u64, 100, 1_613, 4_097] {
+        let (dialer, board, signer) = open(World::race());
+        let session = sign_in(&board, &signer);
+        let merger = merger(&session, &signer);
+        let record = compose(&board, Some(&token()), &race_inputs()).expect("composed").record;
+        let home = |j: u64| format!("1.0.1.0.{}", 1_000 + j);
+        {
+            let mut w = dialer.world();
+            for j in 0..journals {
+                w.doc(&home(j), false, ACCOUNT, Vec::new());
+                // The first journal's record is the earliest minted.
+                file(&mut w, &home(j), &record, &[&format!("{D}.1.1")], Some(10 + j));
+            }
+        }
+        dialer.clear();
+        let found = journal::of(&board, &merger, &a(K), None).expect("found");
+        let lists = dialer.frames("read_link").len() as u64;
+        println!("C-MEASURE the merge journal's find, {journals} journals: {lists} read_link of {} requests", dialer.ops().len());
+        assert_eq!(found, a(&home(0)), "{journals} journals: the journal the account's first record went to");
+        counted.push((journals, lists));
+    }
+    for (journals, lists) in counted {
+        assert_eq!(lists, journals.div_ceil(4_096), "{journals} journals: one list a wire list's worth");
     }
 }

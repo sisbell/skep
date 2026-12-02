@@ -65,9 +65,9 @@ fn every_result_set_read_drops_exactly_the_links_homed_where_the_reader_may_not_
 
     // The descriptor family over the unit descriptor: every link in the store.
     let q = FourSet::any();
-    let all = findlinks_ftt_on(&snap, &q, &every_home);
+    let all = findlinks_ftt_on(&snap, &q, &every_home).expect("a find within its bound");
     assert!(all.contains(&t0) && all.contains(&dropped), "doc2's links are in the store");
-    let seen = findlinks_ftt_on(&snap, &q, &cannot_read_doc2);
+    let seen = findlinks_ftt_on(&snap, &q, &cannot_read_doc2).expect("a find within its bound");
     assert_eq!(seen, homed_outside_doc2(all), "findlinks_ftt");
     assert_eq!(count_ftt_on(&snap, &q, &cannot_read_doc2), seen.len(), "count_ftt");
     assert_eq!(
@@ -108,7 +108,7 @@ fn every_result_set_read_drops_exactly_the_links_homed_where_the_reader_may_not_
     // not read doc1: the named document's own readability is the caller's
     // consult, never M8's.)
     let cannot_read_doc1 = |d: &Address| *d != doc1();
-    let seen = findlinks_ftt_on(&snap, &q, &cannot_read_doc1);
+    let seen = findlinks_ftt_on(&snap, &q, &cannot_read_doc1).expect("a find within its bound");
     assert_eq!(
         seen,
         vec![t0.clone(), t1.clone(), dropped.clone()],
@@ -244,7 +244,7 @@ fn the_home_rule_asks_its_predicate_once_per_candidate_and_only_of_homes() {
     let found = findlinks_v_on(&snap, &doc1(), &region, &recorder).expect("findlinks_v");
     assert_eq!(found.len(), 3);
     assert_eq!(asked.take(), homes);
-    let found = findlinks_ftt_on(&snap, &FourSet::any(), &recorder);
+    let found = findlinks_ftt_on(&snap, &FourSet::any(), &recorder).expect("a find within its bound");
     assert_eq!(found.len(), 3);
     assert_eq!(asked.take(), homes);
     // The counts ask exactly what their enumerations ask.
@@ -346,7 +346,7 @@ fn the_home_rule_asks_its_predicate_once_per_candidate_and_only_of_homes() {
         home: SlotSpec::Spans(enc(&[doc2()])),
         ..FourSet::any()
     };
-    assert_eq!(findlinks_ftt_on(&snap, &homed_in_doc2, &recorder), vec![la2(1)]);
+    assert_eq!(findlinks_ftt_on(&snap, &homed_in_doc2, &recorder).expect("a find within its bound"), vec![la2(1)]);
     assert_eq!(asked.take(), vec![doc2()]);
     assert_eq!(count_ftt_on(&snap, &homed_in_doc2, &recorder), 1);
     assert_eq!(asked.take(), vec![doc2()]);
@@ -363,7 +363,7 @@ fn the_home_rule_asks_its_predicate_once_per_candidate_and_only_of_homes() {
         home: SlotSpec::Spans(enc(&[a(&[1, 0, 1])])),
         ..FourSet::any()
     };
-    assert_eq!(findlinks_ftt_on(&snap, &under_the_account, &recorder), found);
+    assert_eq!(findlinks_ftt_on(&snap, &under_the_account, &recorder).expect("a find within its bound"), found);
     assert_eq!(asked.take(), homes);
     assert_eq!(count_ftt_on(&snap, &under_the_account, &recorder), 3);
     assert_eq!(asked.take(), homes);
@@ -381,7 +381,7 @@ fn the_home_rule_asks_its_predicate_once_per_candidate_and_only_of_homes() {
         ..FourSet::any()
     };
     assert_eq!(
-        findlinks_ftt_on(&snap, &under_the_account_from_elsewhere, &recorder),
+        findlinks_ftt_on(&snap, &under_the_account_from_elsewhere, &recorder).expect("a find within its bound"),
         vec![]
     );
     assert_eq!(asked.take(), homes);
@@ -394,7 +394,7 @@ fn the_home_rule_asks_its_predicate_once_per_candidate_and_only_of_homes() {
         ..FourSet::any()
     };
     assert_eq!(
-        findlinks_ftt_on(&snap, &from_the_position_typed_otherwise, &recorder),
+        findlinks_ftt_on(&snap, &from_the_position_typed_otherwise, &recorder).expect("a find within its bound"),
         vec![]
     );
     assert_eq!(asked.take(), vec![], "a type no link carries names no home");
@@ -403,7 +403,7 @@ fn the_home_rule_asks_its_predicate_once_per_candidate_and_only_of_homes() {
         to: SlotSpec::Spans(enc(&[ca(1)])),
         ..FourSet::any()
     };
-    assert_eq!(findlinks_ftt_on(&snap, &from_the_position, &recorder), found);
+    assert_eq!(findlinks_ftt_on(&snap, &from_the_position, &recorder).expect("a find within its bound"), found);
     assert_eq!(asked.take(), homes);
     // The lineage pair asks of each candidate home once, ahead of its claims:
     // both claims naming `la(1)` as their `old` are homed in doc2, which is

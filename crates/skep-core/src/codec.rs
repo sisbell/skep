@@ -883,16 +883,22 @@ fn parse_op(name: &str, fields: &mut Fields) -> Result<Op, Refusal> {
         "find_links_ftt" => Op::FindLinksFtt { q: fields.fourset("q")? },
         "count_v" => Op::CountV { d: fields.addr("d")?, region: fields.spans("region")? },
         "count_ftt" => Op::CountFtt { q: fields.fourset("q")? },
+        // `values` is the one member a window takes beside its own: a flag,
+        // unset where absent, `null` or `false`, which answers `page` as the
+        // frame without it does, and set, which answers the links' values
+        // (`link_value_page`).
         "window_v" => Op::WindowV {
             d: fields.addr("d")?,
             region: fields.spans("region")?,
             cur: fields.cursor("cur")?,
             n: fields.usize("n")?,
+            values: fields.flag("values")?,
         },
         "window_ftt" => Op::WindowFtt {
             q: fields.fourset("q")?,
             cur: fields.cursor("cur")?,
             n: fields.usize("n")?,
+            values: fields.flag("values")?,
         },
         // The count by home (wire.md §Link discovery reads): `d` and `region`
         // as `count_v`'s, the budget `n` as `window_v`'s, and `except` one

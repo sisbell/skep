@@ -248,3 +248,40 @@ fn a_long_homes_inversion_is_read_whole_in_pages() {
     assert_eq!(answers::ordinal_of(&ispans, &home.ispans[4_499].0), Some(4_500), "an atom on the second page, at its own ordinal");
     assert_eq!(fake.log(), ["POST /op retrieve_doc_v_span_set", "POST /op image", "POST /op image"]);
 }
+
+/// The account's links are read a list a kind: `n` enroll links the
+/// discovery answers for an account — each naming the account above it, as
+/// a four-set matched by overlap answers them — are read by one list a wire
+/// list's worth, where a link at a time read `n`, and none is a record of
+/// the account's. Each figure is said before any is judged.
+#[test]
+fn the_accounts_links_are_read_a_list_a_kind() {
+    const ACCOUNT: &str = "1.0.1.2";
+    let mut counted = Vec::new();
+    for n in [1u64, 100, 1_613, 4_097] {
+        let fake = Fake::new(move |req| {
+            if req.path == "/health" {
+                return fake::json(200, json!({"ok": true, "log_position": 40, "chain_head": "00".repeat(32), "auth": {"claimant": null, "local_trust": true, "origins": [], "signed_origins": []}}));
+            }
+            let f = fake::frame(req);
+            match f["op"].as_str().unwrap_or("?") {
+                "retrieve_v" => fake::json(200, json!({"resp": "rejected", "op": "retrieve_v", "code": "doc_not_registered", "disposition": "permanent"})),
+                "find_links_ftt" if f["q"]["ty"][0]["start"] == T_ENROLL => fake::json(200, json!({"as_of": 40, "resp": "addrs", "addrs": (1..=n).map(|i| format!("1.0.1.0.1.0.2.{i}")).collect::<Vec<_>>()})),
+                "find_links_ftt" => fake::json(200, json!({"as_of": 40, "resp": "addrs", "addrs": []})),
+                "read_link" => {
+                    let entries: Vec<Value> = f["links"].as_array().expect("links").iter().map(|_| json!({"at": 5, "link": {"slots": [frames::unit_span("1.0.1.0.1.0.1.1"), frames::unit_span("1.0.1"), frames::unit_span(T_ENROLL)]}, "retracted_at": null, "time": null, "time_from": null})).collect();
+                    fake::json(200, json!({"as_of": 40, "resp": "link_value", "links": entries}))
+                }
+                other => panic!("the records' read sends no `{other}`"),
+            }
+        });
+        let records = credential_records(&fake::board(&fake), ACCOUNT, &[]).expect("the records");
+        let lists = fake.log().iter().filter(|line| *line == "POST /op read_link").count() as u64;
+        println!("C-MEASURE credential_records, {n} links: {lists} read_link of {} requests", fake.log().len());
+        assert!(records.records.is_empty(), "a link naming the account above is no record of this one");
+        counted.push((n, lists));
+    }
+    for (n, lists) in counted {
+        assert_eq!(lists, n.div_ceil(4_096), "{n} links: one list a wire list's worth");
+    }
+}

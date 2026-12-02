@@ -1133,3 +1133,98 @@ fn followlink_folds_the_whole_slot_in_its_recorded_order() {
     let snap = k.snapshot();
     assert_eq!(snap.world().links().followlink(&l, FROM), Ok(want));
 }
+
+/// §G — a span a query repeats costs what it costs once, at the two reads
+/// that take a query's spans as they come: the walk of the homes a `home`
+/// slot covers, and the per-link overlap test a conjunction narrows by.
+///
+/// Twenty homes under one account hold three links apiece. The account's
+/// span is asked once, sixty-four times and 4,096 times — a wire slot's
+/// worth: the walk makes the seeks of the one span, a seek a home and the
+/// one that ends it, and answers the same homes. One home's chain is then
+/// narrowed by a `to` constraint its links do not meet, and by one they
+/// meet at its last distinct span, each asked with its first span once,
+/// sixty-four times and 4,096 times: the test compares each link's span
+/// with each DISTINCT span of the query and no more, and keeps the links a
+/// scan of the store keeps. Each figure is said before any is judged
+/// (`R-MEASURE`), so a run that fails here still reports them all.
+#[test]
+fn a_repeated_span_costs_a_home_walk_and_a_link_test_what_it_costs_once() {
+    const HOMES: u32 = 20;
+    const LINKS: u32 = 3;
+    let k = kernel_with_documents(HOMES);
+    for d in 1..=HOMES {
+        for j in 0..LINKS {
+            deposit_in(&k, &doc(d), &[ca(10 * d + j)], &[ca(5_000 + j)], &unregistered_ta(1));
+        }
+    }
+    let snap = k.snapshot();
+    let links = snap.world().links();
+    let figure = |figures: &[(&'static str, u64)], name: &str| -> u64 {
+        figures.iter().find(|(figure, _)| *figure == name).map(|(_, n)| *n).unwrap_or_else(|| panic!("no figure named {name}"))
+    };
+    let every: Vec<(Address, Link)> = links
+        .match_links(&[], View::Audit)
+        .into_iter()
+        .map(|addr| {
+            let link = links.readlink(&addr).expect("a store key names a resident link").to_link();
+            (addr, link)
+        })
+        .collect();
+    assert_eq!(every.len(), (HOMES * LINKS) as usize, "the board's links");
+
+    // The walk of the homes under the account, the span repeated.
+    let account = skep_address::subtree_of(&t(&[1, 0, 1]));
+    let all_homes: OrdSet<Address> = (1..=HOMES).map(doc).collect();
+    let mut seeks = Vec::new();
+    for repeats in [1usize, 64, 4_096] {
+        let home = Endset::from_spans(std::iter::repeat_n(account.clone(), repeats));
+        let (homes, figures) = LinkState::counted(None, || links.homes_under(&home));
+        let made = figure(&figures, "home seeks made");
+        eprintln!("R-MEASURE homes_under, the account's span {repeats} times: homes {}, home seeks made {made}", homes.len());
+        assert_eq!(homes, all_homes, "{repeats} times: the homes a scan of the store finds under the account");
+        seeks.push(made);
+    }
+
+    // The per-link test, the query's first span repeated: a constraint no
+    // link of the home meets, and one its links meet at the last span.
+    let home = doc(7);
+    let miss = skep_address::subtree_of(ca(9_000).tumbler());
+    let hit = skep_address::subtree_of(ca(5_001).tumbler());
+    let overlapping = |query: &Endset| -> OrdSet<Address> {
+        every
+            .iter()
+            .filter(|(addr, link)| {
+                home_of(addr) == home
+                    && link.slot(TO).into_iter().flat_map(Endset::spans).any(|stored| {
+                        query.spans().any(|asked| {
+                            matches!(
+                                skep_address::classify_spans(stored, asked),
+                                skep_address::SpanRel::ProperOverlap | skep_address::SpanRel::Containment | skep_address::SpanRel::Equal
+                            )
+                        })
+                    })
+            })
+            .map(|(addr, _)| addr.clone())
+            .collect()
+    };
+    let mut pairs: Vec<(u64, u64)> = Vec::new();
+    for repeats in [1usize, 64, 4_096] {
+        let missing = Endset::from_spans(std::iter::repeat_n(miss.clone(), repeats));
+        let (none, figures) = LinkState::counted(None, || links.homed_in(&home, &[(TO, &missing)], View::Active));
+        let missed = figure(&figures, "span pairs compared");
+        assert_eq!(none, overlapping(&missing), "{repeats} times: no link of the home meets the span");
+        assert!(none.is_empty(), "the span is one no link's `to` meets");
+        let meeting = Endset::from_spans(std::iter::repeat_n(miss.clone(), repeats).chain([hit.clone()]));
+        let (found, figures) = LinkState::counted(None, || links.homed_in(&home, &[(TO, &meeting)], View::Active));
+        let met = figure(&figures, "span pairs compared");
+        assert_eq!(found, overlapping(&meeting), "{repeats} times: the links a scan of the store keeps");
+        assert_eq!(found.len(), 1, "one link of the home meets the last span");
+        eprintln!("R-MEASURE slot_overlaps over a home of {LINKS} links, a span {repeats} times: span pairs compared {missed} where none meets, {met} where the last span does");
+        pairs.push((missed, met));
+    }
+
+    // A home and the seek that ends the walk; a link a distinct span.
+    assert_eq!(seeks, [u64::from(HOMES) + 1; 3], "the walk seeks once a home and once to end, whatever the span repeats");
+    assert_eq!(pairs, [(u64::from(LINKS), 2 * u64::from(LINKS)); 3], "each link is compared with each distinct span until one meets, whatever the span repeats");
+}

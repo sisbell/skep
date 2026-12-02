@@ -200,7 +200,7 @@ fn a_home_constrained_descriptor_pays_for_the_homes_links_and_not_for_the_passag
         }
         for (what, read) in [
             ("findlinks_ftt", &(|k: &Kernel<World>| {
-                findlinks_ftt_on(&k.snapshot(), q, &every_home).len()
+                findlinks_ftt_on(&k.snapshot(), q, &every_home).expect("a find within its bound").len()
             }) as &dyn Fn(&Kernel<World>) -> usize),
             ("count_ftt", &|k: &Kernel<World>| count_ftt_on(&k.snapshot(), q, &every_home)),
             ("window_ftt", &|k: &Kernel<World>| {
@@ -221,7 +221,7 @@ fn a_home_constrained_descriptor_pays_for_the_homes_links_and_not_for_the_passag
         from: SlotSpec::Spans(enc([&ca(1)])),
         ..FourSet::any()
     };
-    let read = |k: &Kernel<World>| findlinks_ftt_on(&k.snapshot(), &from_only, &every_home).len();
+    let read = |k: &Kernel<World>| findlinks_ftt_on(&k.snapshot(), &from_only, &every_home).expect("a find within its bound").len();
     assert!(
         heap_of(&more, read) > heap_of(&fewer, read),
         "the control pays for the flood"
@@ -254,7 +254,7 @@ fn a_type_constraint_with_a_small_class_drives_ahead_of_a_flooded_from_slot() {
     for k in [&fewer, &more] {
         assert_eq!(Reads(k).findlinks_ftt(&read_with), vec![la(1), la(2)]);
     }
-    let read = |k: &Kernel<World>| findlinks_ftt_on(&k.snapshot(), &read_with, &every_home).len();
+    let read = |k: &Kernel<World>| findlinks_ftt_on(&k.snapshot(), &read_with, &every_home).expect("a find within its bound").len();
     assert_eq!(
         heap_of(&more, read),
         heap_of(&fewer, read),
@@ -265,7 +265,7 @@ fn a_type_constraint_with_a_small_class_drives_ahead_of_a_flooded_from_slot() {
         ty: SlotSpec::Spans(rel_ty()),
         ..FourSet::any()
     };
-    let read = |k: &Kernel<World>| findlinks_ftt_on(&k.snapshot(), &flooded_type, &every_home).len();
+    let read = |k: &Kernel<World>| findlinks_ftt_on(&k.snapshot(), &flooded_type, &every_home).expect("a find within its bound").len();
     assert!(
         heap_of(&more, read) > heap_of(&fewer, read),
         "the control: the flood's own type is the flood"
@@ -312,7 +312,7 @@ fn a_two_slot_descriptor_drives_from_the_constraint_with_the_fewest_homes() {
             "the class's one home drives ahead of the position's many"
         );
     }
-    let read = |k: &Kernel<World>| findlinks_ftt_on(&k.snapshot(), &read_with, &every_home).len();
+    let read = |k: &Kernel<World>| findlinks_ftt_on(&k.snapshot(), &read_with, &every_home).expect("a find within its bound").len();
     assert_eq!(
         heap_of(&more, read),
         heap_of(&fewer, read),
@@ -323,7 +323,7 @@ fn a_two_slot_descriptor_drives_from_the_constraint_with_the_fewest_homes() {
         ty: SlotSpec::Spans(rel_ty()),
         ..FourSet::any()
     };
-    let read = |k: &Kernel<World>| findlinks_ftt_on(&k.snapshot(), &flooded_type, &every_home).len();
+    let read = |k: &Kernel<World>| findlinks_ftt_on(&k.snapshot(), &flooded_type, &every_home).expect("a find within its bound").len();
     assert!(
         heap_of(&more, read) > heap_of(&fewer, read),
         "the control: the flood's own type is the flood"

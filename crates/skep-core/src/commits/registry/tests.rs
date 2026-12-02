@@ -2,7 +2,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use skep_arrangement::{as_ordinal_vspan, ordinal_vspan};
-use skep_discovery::project_on;
+use skep_discovery::{findlinks_ftt_on, project_on};
 use skep_engine::Engine;
 use skep_links::FROM;
 use skep_media::index::CellIndex;
@@ -39,6 +39,7 @@ fn definition_links(engine: &Engine, def_address: &Address) -> Vec<Address> {
         ..FourSet::any()
     };
     findlinks_ftt_on(&snap, &q, &|doc| world.readable_guest(doc))
+        .expect("a find within its bound")
         .into_iter()
         .filter(|a| world.links().readlink(a).is_some_and(|l| l.to_slot() == to))
         .collect()

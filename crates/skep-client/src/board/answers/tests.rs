@@ -267,3 +267,105 @@ fn a_type_slot_lies_at_or_under_a_type_only_as_one_span_inside_its_subtree() {
     assert!(!typed(&[crate::board::frames::REGISTRY_DOCUMENT]) && !typed(&["1"]), "the registry document and the node only contain it");
     assert!(!typed(&[mail, urgent]) && !typed(&[]) && !link(&[], &[mail]).typed_at_or_under("1.x"), "two spans; none; a type that is no address");
 }
+
+/// A list answer read with its entries left as bytes says what the same
+/// answer parsed whole says: the same envelope, as many entries, each
+/// entry the same value, for the three list answers — whatever space the
+/// board writes, whatever brackets and quotes its strings hold, and with
+/// the list first, last or between the other members. A body that is no
+/// list answer is its document, and one that is no JSON is refused as the
+/// whole parse refuses it.
+#[test]
+fn a_list_answer_read_an_entry_at_a_time_says_what_the_whole_parse_says() {
+    let lists = [
+        r#"{"as_of":9,"links":[{"at":null,"link":null},{"at":5,"link":{"slots":[[{"start":"1.0.1.0.1.0.1.1","width":"0.0.0.0.0.0.0.5"}],[],[]]}}],"resp":"link_value"}"#,
+        r#"{"resp":"link_value","links":[],"as_of":9}"#,
+        " {\n  \"links\" : [ {\"at\": 1, \"link\": null} ,\t{\"at\": 2, \"link\": null} ] ,\r\n \"as_of\" : 9 , \"resp\" : \"link_value\" }\n",
+        r#"{"as_of":3,"docs":[{"doc":"1.0.1.0.64","owner":"1.0.1","published":true,"head":null,"note":"a ] in a string, a \" and a \\"},{"code":"withheld","disposition":"permanent","site":{"addr":"1.0.1.0.65"}}],"resp":"doc_metadata"}"#,
+        r#"{"as_of":9,"exhausted":false,"links":[{"a":"1.0.1.0.64.0.2.1","at":4,"link":{"slots":[[],[],[]]}}],"next":"1.0.1.0.64.0.2.1","resp":"link_value_page"}"#,
+        r#"{"as_of":9,"links":[1,"two",[3,[4]],{"five":{"six":[]}},null,true,-7.5e3],"resp":"link_value"}"#,
+    ];
+    for body in lists {
+        let whole: Value = serde_json::from_str(body).expect("JSON");
+        let member = if whole["resp"] == "doc_metadata" { "docs" } else { "links" };
+        let lean = ListAnswer::of(body.as_bytes().to_vec()).expect("a list answer");
+        assert!(matches!(ListAnswer::scanned(body.as_bytes().to_vec()), Ok(ref scanned) if *scanned == lean), "read lean: {body}");
+        let parsed = ListAnswer::from(whole.clone());
+        let mut envelope = whole.clone();
+        envelope[member] = json!([]);
+        assert_eq!((lean.document(), parsed.document()), (&envelope, &envelope), "the envelope, its list left empty: {body}");
+        let entries = |answer: &ListAnswer| {
+            let mut entries = Vec::new();
+            answer.each(|index, entry| -> Result<(), usize> { Ok(entries.push((index, entry.clone()))) }, |index| index).expect("each entry reads");
+            entries
+        };
+        let expected: Vec<(usize, Value)> = whole[member].as_array().unwrap().iter().cloned().enumerate().collect();
+        assert_eq!((entries(&lean), entries(&parsed)), (expected.clone(), expected), "the entries, in order: {body}");
+        assert_eq!((lean.len(), parsed.len(), lean.is_empty()), (Some(whole[member].as_array().unwrap().len()), lean.len(), whole[member].as_array().unwrap().is_empty()));
+    }
+    // No list answer: the document, whole, with no entry.
+    for body in [
+        r#"{"code":"too_many_items","disposition":"permanent","op":"read_link","resp":"rejected"}"#,
+        r#"{"addrs":["1.0.1.0.1.0.2.1"],"as_of":9,"resp":"addrs"}"#,
+        r#"{"as_of":9,"links":{"not":"a list"},"resp":"link_value"}"#,
+        r#"[1,2]"#,
+    ] {
+        let whole: Value = serde_json::from_str(body).expect("JSON");
+        let answer = ListAnswer::of(body.as_bytes().to_vec()).expect("a document");
+        assert!(ListAnswer::scanned(body.as_bytes().to_vec()).is_err() && answer.len().is_none() && answer.document() == &whole && answer == ListAnswer::from(whole.clone()), "{body}");
+    }
+    // A member named twice is read as the whole parse reads it.
+    for body in [r#"{"as_of":9,"links":[{"at":1}],"links":[{"at":2},{"at":3}],"resp":"link_value"}"#, r#"{"as_of":9,"links":[{"at":1}],"resp":"rejected","resp":"link_value"}"#] {
+        let whole: Value = serde_json::from_str(body).expect("JSON");
+        assert!(ListAnswer::scanned(body.as_bytes().to_vec()).is_err() && ListAnswer::of(body.as_bytes().to_vec()).expect("a document") == ListAnswer::from(whole), "{body}");
+    }
+    // No JSON: refused, and an entry that is no JSON is its own read's fault.
+    assert!(ListAnswer::of(b"{\"resp\":\"link_value\",\"links\":[".to_vec()).is_err());
+    let torn = ListAnswer::of(br#"{"as_of":9,"links":[{"at":1},{"at":},{"at":3}],"resp":"link_value"}"#.to_vec()).expect("an envelope that scans");
+    let mut read = Vec::new();
+    assert_eq!(torn.each(|index, _| -> Result<(), usize> { Ok(read.push(index)) }, |index| index), Err(1), "the entry that is no JSON, named");
+    assert_eq!(read, [0], "and the entries before it read");
+}
+
+/// The values page decodes: wire.md's `link_value_page` example to its one
+/// row, and a page is malformed — never an absent link — where a row
+/// carries no link, no address, or the page no `exhausted`.
+#[test]
+fn a_page_of_values_decodes_to_its_rows_and_a_row_without_its_link_is_no_page() {
+    let page = json!({"as_of":9,"exhausted":false,"links":[{"a":"1.0.1.0.64.0.2.1","at":4,"link":{"slots":[[{"start":"1.0.1.0.64.0.1.1","width":"0.0.0.0.0.0.0.5"}],[],[{"start":"1.1.0.1.0.1.0.1.4","width":"0.0.0.0.0.0.0.0.1"}]]}}],"next":"1.0.1.0.64.0.2.1","resp":"link_value_page"});
+    let decoded = link_value_page(&page).expect("a page");
+    assert_eq!((decoded.links.len(), decoded.next.as_deref(), decoded.exhausted), (1, Some("1.0.1.0.64.0.2.1"), false));
+    let (address, value) = &decoded.links[0];
+    assert_eq!((address.as_str(), value.at, value.retracted_at, value.from[0].start.as_str(), value.typed_exactly("1.1.0.1.0.1.0.1.4")), ("1.0.1.0.64.0.2.1", Some(4), None, "1.0.1.0.64.0.1.1", true));
+    assert_eq!(link_value_row(&page["links"][0]).as_ref(), Some(&decoded.links[0]), "a row is its address beside its value");
+    let listed = ListAnswer::of(page.to_string().into_bytes()).expect("a list answer");
+    assert_eq!((link_value_page_listed(&listed), link_value_page_listed(&ListAnswer::from(page.clone()))), (Some(decoded.clone()), Some(decoded.clone())), "the same page, its rows read one at a time");
+    let ended = json!({"as_of":9,"exhausted":true,"links":[],"next":null,"resp":"link_value_page"});
+    assert_eq!(link_value_page(&ended), Some(LinkValuePage { links: Vec::new(), next: None, exhausted: true }), "the last page: no row, no cursor");
+    for (case, broken) in [
+        ("a row with no link", json!({"as_of":9,"exhausted":true,"links":[{"a":"1.0.1.0.64.0.2.1","at":null,"link":null}],"next":null,"resp":"link_value_page"})),
+        ("a row with no address", json!({"as_of":9,"exhausted":true,"links":[{"at":4,"link":{"slots":[[],[],[]]}}],"next":null,"resp":"link_value_page"})),
+        ("a page that does not say whether it is the last", json!({"as_of":9,"links":[],"next":null,"resp":"link_value_page"})),
+        ("a plain page", json!({"as_of":9,"batch":[],"exhausted":true,"next":null,"resp":"page"})),
+    ] {
+        assert_eq!((link_value_page(&broken), link_value_page_listed(&ListAnswer::from(broken.clone()))), (None, None), "{case}");
+    }
+}
+
+/// A read of many positions tells each position's atom whatever the board
+/// joined: an atom its own position, a run of text or of bytes a position
+/// a byte, a withheld span and an unknown item the width each carries; and
+/// a delivery that does not hold exactly the positions asked tells none.
+#[test]
+fn the_atoms_of_many_positions_are_each_found_at_its_own() {
+    let delivery = json!({"as_of":9,"resp":"delivery","items":[{"atom":"one"},{"content":"ab"},{"atom_hex":"74776f"},{"withheld":{"origin":"1.0.1.0.64","width":"2"}},{"atom_hex":"zz"},{"ref":"1.0.1.0.64.0.2.1"},{"hex":"0102"},{"atom":"three"}]});
+    let atoms = delivery_atoms_at(&delivery, 11).expect("eleven positions");
+    let text = |atom: &Option<Vec<u8>>| atom.as_ref().map(|bytes| String::from_utf8_lossy(bytes).into_owned());
+    assert_eq!(atoms.iter().map(text).collect::<Vec<_>>(), [Some("one".into()), None, None, Some("two".into()), None, None, None, None, None, None, Some("three".into())]);
+    assert_eq!(delivery_atoms_at(&json!({"as_of":9,"resp":"delivery","items":[{"atom":"one"}]}), 1).map(|atoms| atoms[0].clone()), Some(first_atom(&json!({"as_of":9,"resp":"delivery","items":[{"atom":"one"}]}))), "one position: the first atom");
+    for positions in [10, 12] {
+        assert_eq!(delivery_atoms_at(&delivery, positions), None, "{positions} positions asked of eleven delivered");
+    }
+    assert_eq!(delivery_atoms_at(&json!({"as_of":9,"resp":"delivery","items":[{"withheld":{"origin":"1.0.1.0.64","width":"18446744073709551615"}}]}), 2), None, "a width past the positions asked is taken at no one's word");
+    assert_eq!(delivery_atoms_at(&json!({"resp":"rejected","code":"withheld"}), 1), None);
+}

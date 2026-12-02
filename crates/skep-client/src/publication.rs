@@ -126,7 +126,7 @@
 //! decides by it (`Door::retracted`), never of a value the door kept.
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::thread;
 use std::time::Duration;
@@ -135,9 +135,8 @@ use serde_json::Value;
 use skep_address::Address;
 
 use crate::address::{account_of, document_of, parse_address};
-use crate::board::answers::{self, ImageIspan, LinkValue, Metadata};
+use crate::board::answers::{self, ImageIspan, LinkValue, ListAnswer, ListFault, Metadata};
 use crate::board::{frames, Answer, AtAnswer, Board, Rejection, Token};
-use crate::dial::DialError;
 use crate::halt::Halt;
 use crate::sign::Signer;
 
@@ -557,6 +556,22 @@ pub(crate) fn is_busy(code: &str) -> bool {
     code == "scan_busy" || code == "history_busy"
 }
 
+/// Returns the addresses of `asked` that `kept` does not answer, each once,
+/// in the order asked — what a read ahead has left to read — and whether
+/// the first address asked is among them.
+fn unkept<S: AsRef<str>>(asked: impl IntoIterator<Item = S>, kept: impl Fn(&str) -> bool) -> (Vec<String>, bool) {
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let (mut wanted, mut first) = (Vec::new(), false);
+    for (index, address) in asked.into_iter().enumerate() {
+        let address = address.as_ref();
+        if !kept(address) && seen.insert(address.to_string()) {
+            first |= index == 0;
+            wanted.push(address.to_string());
+        }
+    }
+    (wanted, first)
+}
+
 /// The door of every read this module makes: the board under the caller's
 /// token, the frames counted per step, each link's value kept.
 ///
@@ -606,15 +621,37 @@ impl<'a> Door<'a> {
     /// included; `scan_busy` and `history_busy` are each reissued under a
     /// short backoff up to [`SCAN_BUSY_REISSUES`] times.
     pub(crate) fn read(&self, frame: &Value) -> Result<Value, Fault> {
+        let ask = || {
+            self.board.op(Some(self.token), frame).map(|answer| match answer {
+                Answer::Closed => None,
+                Answer::Document(v) => Some(v),
+            })
+        };
+        self.dial(ask, answers::as_of)
+    }
+
+    /// Sends one frame as [`Door::read`] does — counted, its `as_of` kept,
+    /// the busy doors reissued — and answers it as a list answer, its
+    /// entries read one at a time ([`Board::op_list`]): the door of a read
+    /// of many addresses.
+    pub(crate) fn read_list(&self, frame: &Value) -> Result<ListAnswer, Fault> {
+        self.dial(|| self.board.op_list(Some(self.token), frame), |list| answers::as_of(list.document()))
+    }
+
+    /// Sends one frame by `ask`, which answers `None` at the death signal:
+    /// the frame counted under the step, the answer's `as_of` kept, and each
+    /// busy door reissued under its backoff, a reissue counted as the frame
+    /// it is.
+    fn dial<A>(&self, ask: impl Fn() -> Result<Option<A>, Halt>, as_of: impl Fn(&A) -> Option<u64>) -> Result<A, Fault> {
         for attempt in 0..=SCAN_BUSY_REISSUES {
             self.count();
-            match self.board.op(Some(self.token), frame) {
-                Ok(Answer::Closed) => return Err(Fault::SessionEnded),
-                Ok(Answer::Document(v)) => {
-                    if let Some(a) = answers::as_of(&v) {
+            match ask() {
+                Ok(None) => return Err(Fault::SessionEnded),
+                Ok(Some(answer)) => {
+                    if let Some(a) = as_of(&answer) {
                         self.as_of.set(self.as_of.get().max(a));
                     }
-                    return Ok(v);
+                    return Ok(answer);
                 }
                 Err(Halt::Refused(r)) if is_busy(&r.code) && attempt < SCAN_BUSY_REISSUES => {
                     thread::sleep(Duration::from_millis(20 * u64::from(attempt + 1)));
@@ -719,6 +756,115 @@ impl<'a> Door<'a> {
         Ok(value)
     }
 
+    /// Maps the fault of a read of many addresses as the same fault of a
+    /// list of one is mapped: the read's own as it stands, the board's
+    /// refusal by [`Door::refuse`], an answer of another shape faced.
+    fn list_fault(&self, fault: ListFault<Fault>) -> Fault {
+        match fault {
+            ListFault::Read(fault) => fault,
+            ListFault::Refused { about, rejection, answer } => self.refuse(&about, &rejection, &answer),
+            ListFault::Shape { frame, answer } => shape(&frame, &answer),
+        }
+    }
+
+    /// Returns whether `fault` is the dialer's refusal of an answer past its
+    /// cap: the fault a list is read as its halves on.
+    fn too_large(fault: &Fault) -> bool {
+        matches!(fault, Fault::Halt(halt) if answers::answer_too_large(halt))
+    }
+
+    /// Reads the values of `links`, in order, in as few lists as carry them
+    /// ([`answers::link_values`]): the board's own state of each, read now.
+    /// No kept value answers one and none is kept.
+    ///
+    /// # Errors
+    ///
+    /// The read's faults ([`Door::read`]); the board's refusal of a list
+    /// that cannot be halved, mapped by [`Door::refuse`]; and an answer
+    /// that is no list of as many entries as links asked, faced.
+    pub(crate) fn link_values<S: AsRef<str>>(&self, links: &[S]) -> Result<Vec<Option<LinkValue>>, Fault> {
+        answers::link_values(links, |frame| self.read_list(frame), Self::too_large).map_err(|fault| self.list_fault(fault))
+    }
+
+    /// Reads `doc_metadata` of each of `docs`, in order, in as few lists as
+    /// carry them, each answered as a list of that one document
+    /// ([`answers::metadata_answers`]). No kept metadata answers one and
+    /// none is kept.
+    ///
+    /// # Errors
+    ///
+    /// [`Door::link_values`]'s. A refusal in one document's place is no
+    /// fault here: it stands in that document's answer.
+    pub(crate) fn metadata_answers<S: AsRef<str>>(&self, docs: &[S]) -> Result<Vec<Value>, Fault> {
+        answers::metadata_answers(docs, |frame| self.read_list(frame), Self::too_large).map_err(|fault| self.list_fault(fault))
+    }
+
+    /// Reads ahead the values of the links a loop is about to read one at a
+    /// time ([`Door::link`]), in as few lists as carry them, and keeps each.
+    ///
+    /// `links` are the links the loop reads, in the order it reads them. The
+    /// ones already kept are not read, and one named twice is read once.
+    /// Fewer than two to read is no read: the loop's own is the same frame.
+    ///
+    /// **Whose fault a fault is.** The loop decides what it decided reading
+    /// a link at a time, so this read tells only the fault the loop's own
+    /// first read would have met: a fault of the whole request — the
+    /// session's end, a board busy past its reissues, a dial that fails —
+    /// where the first link asked is not kept, that link being the loop's
+    /// first read. Any other fault is left for the loop: one that is a
+    /// single link's own — its refusal, an answer past the dialer's cap, an
+    /// entry that does not read — and any fault where the first link asked
+    /// is kept, since the loop may end before it reads another. This read
+    /// then stops, what it read so far kept, and the loop reads the link
+    /// the fault lies at by itself and meets it there.
+    ///
+    /// # Errors
+    ///
+    /// The whole request's fault, as the paragraph above says.
+    pub(crate) fn prefetch_links<S: AsRef<str>>(&self, links: impl IntoIterator<Item = S>) -> Result<(), Fault> {
+        let (wanted, first) = unkept(links, |link| self.links.borrow().contains_key(link));
+        if wanted.len() < 2 {
+            return Ok(());
+        }
+        let keep = |index: usize, entry: &Value, _: &Value| answers::link_value(entry).map(|value| self.links.borrow_mut().insert(wanted[index].clone(), value)).is_some();
+        Self::ahead(answers::read_list(&wanted, |list| frames::read_link(list), |frame| self.read_list(frame), Self::too_large, keep), first)
+    }
+
+    /// Reads ahead the metadata of the documents a loop is about to read
+    /// one at a time ([`Door::metadata`]), as [`Door::prefetch_links`] reads
+    /// links ahead, and under its rule of whose fault a fault is.
+    ///
+    /// A document the board refuses in its place — one it does not hold,
+    /// or one the reader may not read — is not kept: the loop's own read of
+    /// it meets that refusal.
+    ///
+    /// # Errors
+    ///
+    /// [`Door::prefetch_links`]'s.
+    pub(crate) fn prefetch_metadata<S: AsRef<str>>(&self, docs: impl IntoIterator<Item = S>) -> Result<(), Fault> {
+        let (wanted, first) = unkept(docs, |doc| self.meta.borrow().contains_key(doc));
+        if wanted.len() < 2 {
+            return Ok(());
+        }
+        let keep = |index: usize, entry: &Value, _: &Value| {
+            if let Some(meta) = answers::metadata(entry) {
+                self.meta.borrow_mut().insert(wanted[index].clone(), meta);
+            }
+            true
+        };
+        Self::ahead(answers::read_list(&wanted, |list| frames::doc_metadata(list), |frame| self.read_list(frame), Self::too_large, keep), first)
+    }
+
+    /// Returns the fault a read ahead tells: the whole request's, where
+    /// `first` says the first address asked was read here
+    /// ([`Door::prefetch_links`]).
+    fn ahead(read: Result<(), ListFault<Fault>>, first: bool) -> Result<(), Fault> {
+        match read {
+            Err(ListFault::Read(fault)) if first && !Self::too_large(&fault) => Err(fault),
+            _ => Ok(()),
+        }
+    }
+
     /// Reads whether each link of `marks` is retracted already, in order.
     ///
     /// It is the board's own state of each, read now, by one `read_link`
@@ -731,48 +877,34 @@ impl<'a> Door<'a> {
     /// kept ([`Door::link`]), so a mark this door's own publication
     /// retracted is read as retracted. No mark, no frame.
     ///
-    /// The board refuses a list whose values carry too many spans whole
+    /// The board refuses a list whose answer would weigh more than a client
+    /// reads, or whose values carry too many spans, whole
     /// (`too_many_items`), and this client reads no answer past its own
     /// cap; a list refused either way is read again as its two halves, in
-    /// order, down to a list of one, whose refusal is the read's.
+    /// order, down to a list of one, whose refusal is the read's
+    /// ([`answers::read_list`]).
     ///
     /// # Errors
     ///
-    /// The read's faults ([`Door::read`]); the board's refusal of a list
-    /// that cannot be halved, mapped by [`Door::refuse`]; and an answer
-    /// that is no list of as many entries as marks asked, faced.
+    /// [`Door::link_values`]'s.
     pub(crate) fn retracted(&self, marks: &[String]) -> Result<Vec<bool>, Fault> {
-        let mut states = Vec::with_capacity(marks.len());
-        // The lists still to read, the next one last.
-        let mut lists: Vec<&[String]> = marks.chunks(MAX_WIRE_LIST).rev().collect();
-        while let Some(list) = lists.pop() {
-            let halves = || {
-                let (first, second) = list.split_at(list.len() / 2);
-                [second, first]
-            };
-            let frame = frames::read_link(list);
-            let v = match self.read(&frame) {
-                Err(Fault::Halt(Halt::Dial(DialError::TooLarge { .. }))) if list.len() > 1 => {
-                    lists.extend(halves());
-                    continue;
-                }
-                read => read?,
-            };
-            if let Some(r) = Rejection::of(&v) {
-                if r.key() == "too_many_items" && list.len() > 1 {
-                    lists.extend(halves());
-                    continue;
-                }
-                return Err(self.refuse(&list[0], &r, &v));
-            }
-            let entries = answers::list_entries(&v).filter(|entries| entries.len() == list.len()).ok_or_else(|| shape(&frame, &v))?;
-            for (mark, entry) in list.iter().zip(entries) {
-                let value = answers::link_value(entry).ok_or_else(|| shape(&frame, &v))?;
-                states.push(value.as_ref().is_some_and(|link| link.retracted_at.is_some()));
-                self.links.borrow_mut().insert(mark.clone(), value);
-            }
-        }
-        Ok(states)
+        let values = self.link_values(marks)?;
+        let mut kept = self.links.borrow_mut();
+        Ok(marks
+            .iter()
+            .zip(values)
+            .map(|(mark, value)| {
+                let retracted = value.as_ref().is_some_and(|link| link.retracted_at.is_some());
+                kept.insert(mark.clone(), value);
+                retracted
+            })
+            .collect())
+    }
+
+    /// Returns the value kept for `link`, where one is kept and a link
+    /// stands there: what [`Door::link`] would answer with no read.
+    pub(crate) fn kept_link(&self, link: &str) -> Option<LinkValue> {
+        self.links.borrow().get(link).cloned().flatten()
     }
 
     /// Reads `doc_metadata(doc)` once per document and keeps it.

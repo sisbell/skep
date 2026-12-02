@@ -67,7 +67,7 @@
 //! one position, and every level from 1 up to the block's together — so no
 //! entry of either half says where inside a block a home's filings lie.
 //! Each entry is written at a home's first filing in its key, a
-//! `contains` then an insert, as `levels` is kept. The enumeration for a
+//! `contains` then an insert, as the two level sets are kept. The enumeration for a
 //! query span `[s, r)` is one range per block its coordinates cross on each
 //! axis holding starts inside it — the axes that are prefixes of `s`, over
 //! the coordinates between `s` and `r`, and every axis between `s` and `r`
@@ -91,6 +91,17 @@
 //! `y > c`. On the query start's own axis a run with `x = c` starts at the
 //! query start, which the first half holds, so there the second half takes
 //! `x < c` and skips level 0, and each hit is visited once.
+//!
+//! **The levels, a home's own and the axis's.** Which levels hold a run is
+//! kept twice. `levels` holds `(home, axis, level)` once for every level a
+//! home files a run at on an axis, and the stab of one home probes those
+//! and no other: a home's stab is a function of the home's own filings, so
+//! the runs another home files on the same axis — one its reader may not
+//! read among them — add no probe to it and show nothing in what it costs.
+//! `axis_levels` holds `(axis, level)` once for every level any home files
+//! at on an axis, and names no home: the directory's walk reads it, to open
+//! the node of each level the axis holds entries at, ahead of knowing which
+//! homes stand there.
 //!
 //! **The candidates, lazily and in address order.** [`Touching`] merges every
 //! directory range a query opens — and, for the type slot, the typed slices'
@@ -401,7 +412,9 @@ impl<'a> Borrow<dyn StartKey + 'a> for Start {
 /// block a read starts in, and the containing half's entry there names,
 /// among them, every home with a short run anywhere in that block — not
 /// only those with a run at one of the start's own nodes — so each of
-/// those is probed by the containing half as well as the starting half.
+/// those is probed by the containing half as well as the starting half,
+/// at the levels that home itself files a run at and at no level another
+/// home brought to the axis.
 /// `tests/it/spanfilade.rs` reports both halves' figures over the boards
 /// above and their twins of three-position runs.
 pub(super) const BLOCK_BITS: u64 = 6;
@@ -489,11 +502,14 @@ fn lift_home(home: &Home) -> Address {
 /// TEST SEAM: counts what this thread's directory walks and stabs cost.
 ///
 /// The figures are the ranges a walk opens, the entries it steps, the
-/// ranges a stab probes and the filings it is handed. A count stands only
+/// ranges a stab probes and the filings it is handed; and, of the reads
+/// beside the index, the seeks a walk of the store's homes makes and the
+/// pairs of spans a per-link overlap test compares. A count stands only
 /// while [`tally::counted`] runs its closure, on the
 /// thread that runs it, so a read outside one pays a thread-local's test
-/// and counts nothing. Each site counts through one of the four functions
-/// below, which without the seam are empty.
+/// and counts nothing. Each site of the index counts through one of the
+/// four functions below, which without the seam are empty; the reads count
+/// their two through their own (`reads.rs`).
 #[cfg(feature = "test-hooks")]
 pub(super) mod tally {
     use std::cell::RefCell;
@@ -510,6 +526,8 @@ pub(super) mod tally {
         watched_steps: u64,
         probes: u64,
         filings: u64,
+        seeks: u64,
+        pairs: u64,
     }
 
     thread_local! {
@@ -549,6 +567,17 @@ pub(super) mod tally {
         count(|tally| tally.filings += 1);
     }
 
+    /// One seek of the store's key order made by a walk of its homes.
+    pub(in super::super) fn seek() {
+        count(|tally| tally.seeks += 1);
+    }
+
+    /// One query span compared with one stored span by a per-link overlap
+    /// test.
+    pub(in super::super) fn pair() {
+        count(|tally| tally.pairs += 1);
+    }
+
     /// Runs `read` and answers it with what the walks and stabs it made on
     /// this thread cost, each figure named; `watched` is the home whose
     /// steps are counted apart.
@@ -562,6 +591,8 @@ pub(super) mod tally {
             ("entries stepped naming the watched home", tally.watched_steps),
             ("stab ranges probed", tally.probes),
             ("filings handed over", tally.filings),
+            ("home seeks made", tally.seeks),
+            ("span pairs compared", tally.pairs),
         ];
         (answer, figures)
     }
@@ -778,7 +809,7 @@ impl Spanfilade {
         sizes.push(("starts entry", std::mem::size_of::<Start>()));
     }
 
-    /// TEST SEAM: takes the index apart onto `parts`, each slot's eight sets
+    /// TEST SEAM: takes the index apart onto `parts`, each slot's nine sets
     /// under the slot's 1-based position, then the homes every set shares.
     #[cfg(feature = "test-hooks")]
     pub(super) fn into_parts(self, parts: &mut Vec<super::StorePart>) {
@@ -788,6 +819,7 @@ impl Spanfilade {
                 starts,
                 axes,
                 levels,
+                axis_levels,
                 by_first,
                 by_end,
                 residue,
@@ -800,6 +832,7 @@ impl Spanfilade {
             parts.push(("spanfilade.by_end", at, Box::new(by_end)));
             parts.push(("spanfilade.residue", at, Box::new(residue)));
             parts.push(("spanfilade.levels", at, Box::new(levels)));
+            parts.push(("spanfilade.axis_levels", at, Box::new(axis_levels)));
             parts.push(("spanfilade.starting_homes", at, Box::new(starting_homes)));
             parts.push(("spanfilade.containing_homes", at, Box::new(containing_homes)));
             parts.push(("spanfilade.axes", at, Box::new(axes)));
@@ -827,8 +860,13 @@ pub(super) struct SlotIndex {
     starts: OrdSet<Start>,
     /// Every axis a run here sits on, held once.
     axes: OrdMap<Axis, ()>,
-    /// Every level an axis files a run at, as `(axis, level)`.
-    levels: OrdSet<(Axis, u64)>,
+    /// Every level a home files a run at on an axis, as `(home, axis,
+    /// level)`: the levels a stab of that home probes.
+    levels: OrdSet<(Home, Axis, u64)>,
+    /// Every level any home files a run at on an axis, as `(axis, level)`:
+    /// the nodes the directory's containing half is walked at. It names no
+    /// home.
+    axis_levels: OrdSet<(Axis, u64)>,
     /// Every sibling run by its first coordinate `x`, under its home.
     by_first: OrdSet<Filing>,
     /// Every sibling run at level 1 or more by its end coordinate `y`, under
@@ -938,11 +976,15 @@ impl SlotIndex {
             link: Arc::clone(link),
         });
         // Asked first because an insert copies its path even when the key is
-        // there, and nearly every filing meets its axis's level, its home's
-        // block and its home's node already held.
+        // there, and nearly every filing meets its home's level, its axis's
+        // level, its home's block and its home's node already held.
+        let home_level = (Arc::clone(home), Arc::clone(&axis), level);
+        if !self.levels.contains(&home_level) {
+            self.levels.insert(home_level);
+        }
         let axis_level = (Arc::clone(&axis), level);
-        if !self.levels.contains(&axis_level) {
-            self.levels.insert(axis_level);
+        if !self.axis_levels.contains(&axis_level) {
+            self.axis_levels.insert(axis_level);
         }
         let in_block = (Arc::clone(&axis), block_of(&axis, &first), Arc::clone(home));
         if !self.starting_homes.contains(&in_block) {
@@ -1049,7 +1091,12 @@ impl SlotIndex {
     /// contains `start`.
     ///
     /// A run starting at `start` itself is left to
-    /// [`SlotIndex::starting_inside`].
+    /// [`SlotIndex::starting_inside`]. On each prefix of `start` that is an
+    /// axis, the probes are of the levels `home` itself files a run at there
+    /// ([`SlotIndex::levels_of`]): a level the home holds no run at holds no
+    /// filing of it, so no answer is lost, and the home's stab costs what
+    /// the home's own runs make it cost, whatever any other home files on
+    /// the axis.
     fn containing<'a>(&'a self, home: &Home, start: &Tumbler, hit: &mut impl FnMut(&'a Tumbler)) {
         let comps: Vec<Nat> = start.iter().cloned().collect();
         for (depth, c) in comps.iter().enumerate() {
@@ -1057,7 +1104,7 @@ impl SlotIndex {
                 continue;
             };
             let own_axis = depth + 1 == comps.len();
-            for level in self.levels_of(axis) {
+            for level in self.levels_of(home, axis) {
                 if level == 0 {
                     if !own_axis {
                         collect(&self.by_first, home, axis, 0, c.clone(), c + 1u32, hit);
@@ -1074,13 +1121,24 @@ impl SlotIndex {
         }
     }
 
-    /// Returns the levels `axis` files runs at, ascending.
-    fn levels_of(&self, axis: &Axis) -> impl Iterator<Item = u64> + '_ {
+    /// Returns the levels `home` files runs at on `axis`, ascending: the
+    /// levels a stab of the home probes there.
+    fn levels_of(&self, home: &Home, axis: &Axis) -> impl Iterator<Item = u64> + '_ {
+        let levels = (
+            Included((Arc::clone(home), Arc::clone(axis), 0)),
+            Included((Arc::clone(home), Arc::clone(axis), u64::MAX)),
+        );
+        self.levels.range(levels).map(|&(_, _, level)| level)
+    }
+
+    /// Returns the levels any home files runs at on `axis`, ascending: the
+    /// levels the directory's walk opens a node at.
+    fn axis_levels_of(&self, axis: &Axis) -> impl Iterator<Item = u64> + '_ {
         let levels = (
             Included((Arc::clone(axis), 0)),
             Included((Arc::clone(axis), u64::MAX)),
         );
-        self.levels.range(levels).map(|&(_, level)| level)
+        self.axis_levels.range(levels).map(|&(_, level)| level)
     }
 
     /// Opens the directory ranges a query's spans need, as streams.
@@ -1096,9 +1154,9 @@ impl SlotIndex {
     /// query's, never once for each span that reaches it. For the starting
     /// half, one stream per block of each axis that holds a start inside a
     /// span, standing for [`Parts::STARTING`]; for the containing half, one
-    /// stream per `(axis, slot, node)` the probe set
-    /// [`SlotIndex::containing`] walks comes to ([`containing_node`]),
-    /// standing for [`Parts::CONTAINING`]. Residue is the slot's, not the
+    /// stream per `(axis, slot, node)` the levels of each axis come to
+    /// ([`containing_node`]), every home's probe set among them
+    /// ([`SlotIndex::containing`]), standing for [`Parts::CONTAINING`]. Residue is the slot's, not the
     /// span's: [`SlotIndex::residue_stream`] opens it once per query.
     pub(super) fn streams<'a>(&'a self, spans: &[&Span], pair: usize, out: &mut Vec<Stream<'a>>) {
         let mut ranges = Ranges::default();
@@ -1134,7 +1192,9 @@ impl SlotIndex {
     /// that keep `a·c` inside the span, and on the axes between `s` and `r`
     /// in T1 order, whole — found by seeking the blocks each axis actually
     /// holds. For the containing half, the `(axis, slot, node)` of every
-    /// level the probe set [`SlotIndex::containing`] walks.
+    /// level the axis holds a run at, whichever homes hold it
+    /// ([`SlotIndex::axis_levels_of`]): a home's own probe set
+    /// ([`SlotIndex::containing`]) is among them.
     fn ranges_of(&self, q: &Span, span: usize, ranges: &mut Ranges) {
         let s: Vec<Nat> = q.start().iter().cloned().collect();
         let r: Vec<Nat> = q.reach().iter().cloned().collect();
@@ -1171,7 +1231,7 @@ impl SlotIndex {
                 continue;
             };
             let own_axis = depth + 1 == s.len();
-            for level in self.levels_of(axis) {
+            for level in self.axis_levels_of(axis) {
                 if level == 0 && own_axis {
                     continue; // a run starting at `s` is the starting half's
                 }
@@ -1307,8 +1367,8 @@ fn coordinates_below(a: &[Nat], r: &[Nat]) -> Option<Past> {
 /// proper prefix of `s` or lies between `s` and `r` in T1 order, in a block
 /// [`SlotIndex::streams`] opens; a run containing `s` and not starting at it
 /// is filed, on an axis that is a proper prefix of `s`, at the node of `s`'s
-/// coordinate there at one of the levels the axis files at — the node the
-/// containing probe set visits; and the residue range names every home
+/// coordinate there at one of the levels the axis files at — a node the
+/// walk opens, and a level the home's own probe set visits; and the residue range names every home
 /// holding residue. So a home no range of a part named for a span holds no
 /// link that part finds for it, and a stab of the home at the parts that
 /// named it answers what a stab at every part answers. A typed slice's

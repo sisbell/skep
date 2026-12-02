@@ -107,8 +107,10 @@ pub fn guest_resolve(
     links.retain(|link| document_of(link).as_ref() == Some(&binding_home));
     cost.candidate_bindings_scanned = links.len() as u64;
     links.sort_unstable();
-    for link in &links {
-        let Some((home, atom, to)) = read_link(board, link, t_binding())? else { continue };
+    // The candidates' stored links, in as few lists as carry them.
+    let stored = board.links_slots(&links, &[t_binding()])?;
+    for (link, slots) in links.iter().zip(stored) {
+        let Some((home, atom, to)) = stored_link(link, slots) else { continue };
         let Some(text) = atom_at_head(board, &home, &atom)? else { continue };
         cost.atoms_read += 1;
         let Ok(record) = parse(BodyKind::Binding, text.as_bytes()) else { continue };
@@ -134,8 +136,9 @@ pub fn guest_resolve(
     let home = doc_1_of(&account);
     let mut deposits = scan_class(board, t_endpoint(), Some(&home))?;
     deposits.sort_unstable();
-    for link in &deposits {
-        let Some((deposit_home, atom, _)) = read_link(board, link, t_endpoint())? else { continue };
+    let stored = board.links_slots(&deposits, &[t_endpoint()])?;
+    for (link, slots) in deposits.iter().zip(stored) {
+        let Some((deposit_home, atom, _)) = stored_link(link, slots) else { continue };
         if deposit_home != home {
             continue;
         }
@@ -163,7 +166,8 @@ pub fn guest_resolve(
 /// Returns the binding home: the doc 1 of the board's one claimant (REG-2.5).
 ///
 /// Every link the claim's class scan lists is read as far as the claim's
-/// type ([`Board::link_slots`]) and kept where it is claim-shaped
+/// type, in as few lists as carry them ([`Board::links_slots`]), and kept
+/// where it is claim-shaped
 /// ([`claim_home`]); on the unforked lineage the claimant's doc 1 is the
 /// binding home (R5 (g)). The answer is `None` where the board holds no
 /// claim, so no prefix is bound there.
@@ -180,8 +184,9 @@ fn binding_home(board: &Board) -> Result<Option<Address>, BoardError> {
     links.sort_unstable();
     links.dedup();
     let mut found: Option<(Address, Address)> = None;
-    for link in links {
-        let Some(slots) = board.link_slots(&link, &[&claim])? else { continue };
+    let stored = board.links_slots(&links, &[&claim])?;
+    for (link, slots) in links.into_iter().zip(stored) {
+        let Some(slots) = slots else { continue };
         let Some(home) = claim_home(&link, &slots) else { continue };
         if let Some((first, _)) = &found {
             return Err(BoardError::Malformed(format!("two claims, {first} and {link}: a board admits one")));
@@ -226,17 +231,15 @@ fn scan_class(board: &Board, ty: &Address, home: Option<&Address>) -> Result<Vec
     }
 }
 
-/// A stored link of type `ty` — its home, from the link's own address, its
-/// `from` atom and its `to`; `None` where no link stands there, or one of
-/// another type ([`Board::link_slots`]).
-fn read_link(board: &Board, link: &Address, ty: &Address) -> Result<Option<(Address, Address, Vec<Address>)>, BoardError> {
-    let Some(slots) = board.link_slots(link, &[ty])? else { return Ok(None) };
-    if slots.ty.is_none() {
-        return Ok(None);
-    }
-    let Some(home) = document_of(link) else { return Ok(None) };
-    let Some(atom) = slots.from.first().cloned() else { return Ok(None) };
-    Ok(Some((home, atom, slots.to)))
+/// A stored link of the type its read asked for — its home, from the link's
+/// own address, its `from` atom and its `to`; `None` where no link stands
+/// there, or one of another type ([`Board::links_slots`]).
+fn stored_link(link: &Address, slots: Option<LinkSlots>) -> Option<(Address, Address, Vec<Address>)> {
+    let slots = slots?;
+    slots.ty.as_ref()?;
+    let home = document_of(link)?;
+    let atom = slots.from.first().cloned()?;
+    Some((home, atom, slots.to))
 }
 
 /// An atom at the head of its home: the append-only guess, else the head's

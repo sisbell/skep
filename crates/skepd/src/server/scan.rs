@@ -584,7 +584,10 @@ impl ClassScans {
 /// does force, reaches writes alone. Of a query, the slots' constrainedness
 /// and the home slot's spans — each one's start and reach — are read, and
 /// nothing else: not the class, not the cursor, not whether M8 would
-/// answer it off its own descriptor.
+/// answer it off its own descriptor, and not whether a window is asked for
+/// its links' addresses or their values — a page of values walks the homes
+/// the plain page walks and reads its own rows beside, so it draws on the
+/// pool its shape names.
 pub(super) fn is_class_scan(op: &Op) -> bool {
     match op {
         Op::FindLinksFtt { q } | Op::CountFtt { q } | Op::WindowFtt { q, .. } => class_scan_shape(q),

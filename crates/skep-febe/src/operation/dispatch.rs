@@ -12,13 +12,14 @@
 // `m3()`/`m5()`/`links()`/`content()` methods the read arms call, so no
 // accessor trait is imported here by name.
 use skep_address::{ordinal, shift, validate, Address, Nat};
-use skep_arrangement::{published_target, reading_surface, trunk_of, AsOf, Caller, Edited, M5Rec};
+use skep_arrangement::{published_target, reading_surface, trunk_head, trunk_of, AsOf, Caller, Edited, M5Rec};
 use skep_content::{ContentStore, ContentStretch, ContentWrite, Piece};
 use skep_discovery::{
     addressably_discoverable_from_on, count_ftt_on, count_v_by_home_on, count_v_on,
     delete_orphans_on, find_links_v_history_on, findlinks_ftt_on, findlinks_v_on, image_page_on,
     in_claims_on, out_claims_on, project_on, retracted_at_on, retrieve_endsets_on, window_ftt_on,
-    window_v_on, DiscoverablePage, HomeCounts, ImagePage, LinkRows, ProjectPage,
+    window_ftt_values_on, window_v_on, window_v_values_on, DiscoverablePage, HomeCounts, ImagePage,
+    LinkRows, LinkValuePage, LinkValueRow, ProjectPage, TooManyLinks,
 };
 use skep_kernel::{Attestation, Seq};
 use skep_links::{price_publication_reads, Deposited, Invalid, LinkRec};
@@ -31,7 +32,7 @@ use crate::lower::{lower_paged_read, lower_read, lower_txn};
 use crate::publication::{birth_version, covered_universal_grants, require_registered_document};
 use crate::reject::{rejection, RejectCode, Rejection};
 use crate::request::{AskedIspan, Op};
-use crate::response::{DocumentMetadata, IItem, IValue, LinkRead, Response};
+use crate::response::{cursor_weight, row_weight, DocumentMetadata, IItem, IValue, LinkRead, Response};
 use crate::successor::successor_link;
 use crate::world::FebeWorld;
 
@@ -475,8 +476,11 @@ where
     /// In this order, the first that holds answering: the doc-argument
     /// consult's refusal ([`consult_read`]'s); then the arm's own — the read
     /// by identity's `TooManyItems` where its spans' widths, summed, pass
-    /// `MAX_DELIVERY_ITEMS`, and the link list's where the spans its values
-    /// would carry, summed, pass it; `DocNotRegistered`, raised here, where
+    /// `MAX_DELIVERY_ITEMS`; the link list's where the spans its values
+    /// would carry, summed, pass it, or its entries weigh more than an
+    /// answer may; the whole find's where its answer would name more links
+    /// than M8's bound; a page of values' where its first row alone weighs
+    /// more than an answer may; `DocNotRegistered`, raised here, where
     /// the content-frontier or edition-claim read names no registered
     /// document; or the reader's refusal, lowered through `lower_read`. The
     /// doc-metadata list refuses none of these whole: a document's
@@ -549,11 +553,13 @@ where
                     .iter()
                     .map(|a| if home_readable(a, &readable) { world.links().readlink(a) } else { None })
                     .collect();
-                // The budget first (P29), as the read by identity's: the
-                // spans the values would carry — every slot of every link
+                // The work's bound first (P29), as the read by identity's:
+                // the spans the values would carry — every slot of every link
                 // read, an absent address none — counted off the store's own
                 // views, no value built to count them, and refused whole past
-                // `MAX_DELIVERY_ITEMS` before the first value is built.
+                // `MAX_DELIVERY_ITEMS` before the first value is built. It
+                // bounds what one list may make this read build; what the
+                // list may WEIGH is the budget below.
                 let spans: u64 = views.iter().flatten().flat_map(|view| view.slots()).map(|end| end.len() as u64).sum();
                 if spans > MAX_DELIVERY_ITEMS as u64 {
                     return Err(rejection(kind, RejectCode::TooManyItems));
@@ -568,17 +574,31 @@ where
                 // rule above, and `None` wherever `link` is: an address this
                 // reader may not read answers nothing of a link's state, as
                 // it answers nothing of its age.
-                let links = links
-                    .iter()
-                    .zip(views)
-                    .map(|(a, view)| {
-                        let link = view.map(|view| view.to_link());
-                        let at = link.as_ref().and_then(|_| world.m3().minted_at(a));
-                        let retracted_at = link.as_ref().and_then(|_| retracted_at_on(&snap, a));
-                        LinkRead { link, at, time: None, retracted_at }
-                    })
-                    .collect();
-                Ok(Response::LinkValue { links, as_of })
+                //
+                // The answer's budget, in bytes: each entry is weighed as it
+                // is built (`LinkRead::weight`), its time's room counted
+                // though the transport fills it later, and the list is
+                // refused whole — `too_many_items`, nothing answered — at
+                // the entry that takes it past `Response::MAX_ANSWER_BYTES`:
+                // an answer its reader could not read is never built past
+                // that entry, and a list this admits is one a transport that
+                // keeps the frames renders within what a client reads. The
+                // caller chose the list's length, so a refused list is its
+                // to shorten; no part of it is answered.
+                let mut weight = Response::EMPTY_WEIGHT;
+                let mut entries = Vec::with_capacity(links.len());
+                for (a, view) in links.iter().zip(views) {
+                    let link = view.map(|view| view.to_link());
+                    let at = link.as_ref().and_then(|_| world.m3().minted_at(a));
+                    let retracted_at = link.as_ref().and_then(|_| retracted_at_on(&snap, a));
+                    let entry = LinkRead { link, at, time: None, retracted_at };
+                    weight += entry.weight();
+                    if weight > Response::MAX_ANSWER_BYTES {
+                        return Err(rejection(kind, RejectCode::TooManyItems));
+                    }
+                    entries.push(entry);
+                }
+                Ok(Response::LinkValue { links: entries, as_of })
             }
             // Carries its own Result in-band, deliberately (§2): M7 defines
             // ⟨⟩ ≠ ⊥ as two answers of FOLLOWLINK; lowering Invalid to a
@@ -724,8 +744,12 @@ where
                     .map_err(|e| lower_read(kind, e))?;
                 Ok(Response::Addrs { addrs, as_of })
             }
+            // The whole find is bounded (M8's `MAX_FOUND_LINKS`), and M8
+            // judges the bound before it builds the answer: a descriptor
+            // matching more links than one answer names is refused
+            // `too_many_items`, and its caller pages it with `window_ftt`.
             Op::FindLinksFtt { q } => {
-                let addrs = findlinks_ftt_on(&snap, &q, &readable); // total
+                let addrs = findlinks_ftt_on(&snap, &q, &readable).map_err(|TooManyLinks| rejection(kind, RejectCode::TooManyItems))?;
                 Ok(Response::Addrs { addrs, as_of })
             }
             Op::CountV { d, region } => {
@@ -737,14 +761,29 @@ where
                 let n = count_ftt_on(&snap, &q, &readable); // total
                 Ok(Response::Count { n, as_of })
             }
-            Op::WindowV { d, region, cur, n } => {
+            // A window answers its links' addresses, or with `values` the
+            // links themselves: M8's page of values, each row weighed as M8
+            // builds it and the page ended before the row that would take
+            // the answer past `Response::MAX_ANSWER_BYTES` (`page_of_values`).
+            Op::WindowV { d, region, cur, n, values: false } => {
                 let window = window_v_on(&snap, &d, &region, cur, n, &readable)
                     .map_err(|e| lower_read(kind, e))?;
                 Ok(Response::Page { window, as_of })
             }
-            Op::WindowFtt { q, cur, n } => {
+            Op::WindowV { d, region, cur, n, values: true } => {
+                let mut budget = PageBudget::new();
+                let page = window_v_values_on(&snap, &d, &region, cur, n, &readable, &mut |row| budget.admits(row))
+                    .map_err(|e| lower_read(kind, e))?;
+                page_of_values(kind, page, as_of)
+            }
+            Op::WindowFtt { q, cur, n, values: false } => {
                 let window = window_ftt_on(&snap, &q, cur, n, &readable); // total
                 Ok(Response::Page { window, as_of })
+            }
+            Op::WindowFtt { q, cur, n, values: true } => {
+                let mut budget = PageBudget::new();
+                let page = window_ftt_values_on(&snap, &q, cur, n, &readable, &mut |row| budget.admits(row));
+                page_of_values(kind, page, as_of)
             }
             // The count by home (the link-sets design §7, W10 (a)): `d` was
             // consulted above; the rows are the readable homes' counts, the
@@ -822,8 +861,11 @@ where
             // one is answered `withheld` before the registration refusal
             // below could describe it. The argument projects to its trunk (PUB-2.15)
             // and every document field is read off that one address: M5's own
-            // `published_target` (the bit every gate keys on), M3's ω, and the
-            // birth version. The shot terms, the fork source and the draft
+            // `published_target` (the bit every gate keys on), M3's ω, the
+            // birth version, and the head: the newest member of the trunk's
+            // own chain, M5's `trunk_head`, one frontier lookup, the same
+            // member whichever address of the document is named and none
+            // while the chain is empty. The shot terms, the fork source and the draft
             // base are read off the address named (signed-ops D25, the
             // fork-source record and the staging act, B3-S10, each served as
             // a member read): a version member the shot minted answers its
@@ -875,11 +917,13 @@ where
                     let published = published_target(m3, &trunk);
                     let owner = m3.effective_owner_prefix(&trunk).cloned();
                     let birth = birth_version(m3, world.m5(), &trunk);
+                    let head = trunk_head(m3, &trunk);
                     Ok(DocumentMetadata {
                         doc: trunk,
                         published,
                         owner,
                         birth,
+                        head,
                         terms,
                         source,
                         source_copied,
@@ -968,6 +1012,55 @@ where
             | Op::EditLink { .. } => Err(rejection(kind, RejectCode::Malformed)),
         }
     }
+}
+
+/// What a page of links' values may still weigh, as its rows are admitted.
+///
+/// It is the answer's budget, [`Response::MAX_ANSWER_BYTES`], counted as
+/// [`Response::weight`] counts a page: the answer's own frame, each admitted
+/// row, and the cursor the page would end on — the last admitted row's
+/// address, spelled a second time.
+struct PageBudget {
+    /// The frame and the rows admitted so far.
+    weight: usize,
+}
+
+impl PageBudget {
+    /// Returns the budget of a page with no row yet.
+    fn new() -> PageBudget {
+        PageBudget { weight: Response::EMPTY_WEIGHT }
+    }
+
+    /// Returns whether the page may carry `row` after the rows it holds,
+    /// and counts it where it may.
+    ///
+    /// A page ending on `row` weighs its rows and `row`'s address as its
+    /// cursor; a row that would take that past the budget is refused, and
+    /// M8 ends the page before it.
+    fn admits(&mut self, row: &LinkValueRow) -> bool {
+        let with_row = self.weight + row_weight(row);
+        if with_row + cursor_weight(Some(&row.a)) > Response::MAX_ANSWER_BYTES {
+            return false;
+        }
+        self.weight = with_row;
+        true
+    }
+}
+
+/// Answers a page of links' values M8 built under this surface's budget.
+///
+/// A page with a row, or one the walk exhausted, is the answer. A page with
+/// no row that is not exhausted is one whose FIRST row the budget refused —
+/// one link whose value alone weighs more than an answer may — and no later
+/// page could pass that row, so it is refused `TooManyItems`, as a
+/// `read_link` of that one link is: the page never answers a cursor that
+/// cannot advance.
+fn page_of_values(kind: crate::request::OpKind, page: LinkValuePage, as_of: Seq) -> Result<Response, Rejection> {
+    let LinkValuePage { links, next, exhausted } = page;
+    if links.is_empty() && !exhausted {
+        return Err(rejection(kind, RejectCode::TooManyItems));
+    }
+    Ok(Response::LinkValuePage { links, next, exhausted, as_of })
 }
 
 /// Acknowledges a managed link write with what M7 deposited.

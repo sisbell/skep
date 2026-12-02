@@ -12,7 +12,7 @@ use serde_json::Value;
 use skep_address::{Address, Nat, Span, SpanSet, Tumbler};
 use skep_arrangement::{Base, Change, Marker, Placed, Ispan, ShotIspan, VPos, VSpec};
 use skep_content::Val;
-use skep_discovery::{FourSet, GoOn, LinkRow, SlotSpec, SupClaim, Window};
+use skep_discovery::{FourSet, GoOn, LinkRow, LinkValueRow, SlotSpec, SupClaim, Window};
 use skep_febe::{
     Deposit, Disposition, DocumentMetadata, EditionClaim, FaultSite, IItem, IValue, AskedIspan, LinkRead, MintTime, Op,
     OpKind, RejectCode, Rejection, Response, SlotArg, SuccessorSpec, TimeSource, UniversalGrant,
@@ -581,19 +581,23 @@ pub(super) fn req_pairs(op: &Op) -> (&'static str, Vec<(&'static str, Value)>) {
             (op_name(OpKind::CountV), vec![("d", j_addr(d)), ("region", j_spans(region))])
         }
         Op::CountFtt { q } => (op_name(OpKind::CountFtt), vec![("q", j_fourset(q))]),
-        Op::WindowV { d, region, cur, n } => (
-            op_name(OpKind::WindowV),
-            vec![
-                ("d", j_addr(d)),
-                ("region", j_spans(region)),
-                ("cur", j_cursor(cur)),
-                ("n", j_usize(*n)),
-            ],
-        ),
-        Op::WindowFtt { q, cur, n } => (
-            op_name(OpKind::WindowFtt),
-            vec![("q", j_fourset(q)), ("cur", j_cursor(cur)), ("n", j_usize(*n))],
-        ),
+        // The canonical form carries `values` only where it is set, as an
+        // `image`'s carries `own`: the frame without it is the plain page's,
+        // byte for byte.
+        Op::WindowV { d, region, cur, n, values } => {
+            let mut pairs = vec![("d", j_addr(d)), ("region", j_spans(region)), ("cur", j_cursor(cur)), ("n", j_usize(*n))];
+            if *values {
+                pairs.push(("values", Value::Bool(true)));
+            }
+            (op_name(OpKind::WindowV), pairs)
+        }
+        Op::WindowFtt { q, cur, n, values } => {
+            let mut pairs = vec![("q", j_fourset(q)), ("cur", j_cursor(cur)), ("n", j_usize(*n))];
+            if *values {
+                pairs.push(("values", Value::Bool(true)));
+            }
+            (op_name(OpKind::WindowFtt), pairs)
+        }
         // The canonical form carries `except` always, the empty list where
         // the request named none, as a window's carries `cur: null`.
         Op::CountVByHome { d, region, n, except } => (
@@ -756,6 +760,21 @@ pub(super) fn j_response(r: &Response) -> Value {
         Response::Page { window, as_of } => {
             ("page", vec![("window", j_window(window)), ("as_of", j_seq(*as_of))])
         }
+        // A page of links' values (wire.md §The response envelope,
+        // `link_value_page`): a `resp` of its own, so a reader that takes
+        // `page` for a window's answer never takes rows for addresses; the
+        // rows under `links`, each `{a, at, link}` ([`j_link_value_rows`]),
+        // and `next` and `exhausted` as a `page`'s window carries them,
+        // beside the rows and never inside a `window` member.
+        Response::LinkValuePage { links, next, exhausted, as_of } => (
+            "link_value_page",
+            vec![
+                ("links", j_link_value_rows(links)),
+                ("next", j_cursor(next)),
+                ("exhausted", Value::Bool(*exhausted)),
+                ("as_of", j_seq(*as_of)),
+            ],
+        ),
         // The count by home (wire.md §Link discovery reads): one row per
         // home counted, `{home, n}`, in the read's address order, and the
         // budget's terminal signal beside them.
@@ -959,7 +978,9 @@ fn j_doc_entry(entry: &Result<DocumentMetadata, Rejection>) -> Value {
 /// account; a registered document always carries one. `birth` and
 /// `birth_extent` are two wire keys over *one* optional value, so they are
 /// null together while the document has no member yet and carried together
-/// once it has. `placed`, `base_extent` and `shot_base` are three wire keys
+/// once it has. `head` is the trunk's newest version member, a payload
+/// option: null while the chain has no member, and the same member
+/// whichever address of the document was named. `placed`, `base_extent` and `shot_base` are three wire keys
 /// over the terms: all null where the address named carries none (a trunk,
 /// a version-minted birth, a member minted without terms); `placed`
 /// carried and the other two null for a member the birth shape minted — the
@@ -1004,6 +1025,7 @@ fn j_document_metadata(m: &DocumentMetadata) -> Value {
         published,
         owner,
         birth,
+        head,
         terms,
         source,
         source_copied,
@@ -1021,6 +1043,7 @@ fn j_document_metadata(m: &DocumentMetadata) -> Value {
         ("owner", owner.as_ref().map(j_addr).unwrap_or(Value::Null)),
         ("birth", birth.as_ref().map(|b| j_addr(&b.addr)).unwrap_or(Value::Null)),
         ("birth_extent", birth.as_ref().map(|b| j_nat(&b.extent)).unwrap_or(Value::Null)),
+        ("head", head.as_ref().map(j_addr).unwrap_or(Value::Null)),
         ("placed", terms.as_ref().map(|t| j_nat(&t.placed)).unwrap_or(Value::Null)),
         (
             "base_extent",
@@ -1600,6 +1623,27 @@ fn j_link_rows(rows: &[LinkRow]) -> Value {
                     ("a", j_addr(&row.a)),
                     ("at", row.at.map(j_seq).unwrap_or(Value::Null)),
                     ("retracted_at", row.retracted_at.map(j_seq).unwrap_or(Value::Null)),
+                ])
+            })
+            .collect(),
+    )
+}
+
+/// Renders a page of links' values' rows: `[{"a": <address>, "at":
+/// <position>|null, "link": {"slots": […]}}]`, in the order the read
+/// answered them — `a` the link's address, `link` the link as a `link_value`
+/// entry carries one ([`j_link`]) and never `null`, a row's link being a
+/// link by its type, and `at` the position of the commit that minted it,
+/// null for a link a build before the position map minted. No time and no
+/// retraction: a row carries what the ruled row names.
+fn j_link_value_rows(rows: &[LinkValueRow]) -> Value {
+    Value::Array(
+        rows.iter()
+            .map(|row| {
+                obj(vec![
+                    ("a", j_addr(&row.a)),
+                    ("at", row.at.map(j_seq).unwrap_or(Value::Null)),
+                    ("link", j_link(&row.link)),
                 ])
             })
             .collect(),

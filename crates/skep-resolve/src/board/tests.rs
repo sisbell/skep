@@ -522,3 +522,89 @@ fn a_moved_image_is_begun_again_and_past_the_bound_read_at_one_position() {
     let answer = board.image(&doc, 1, 5_000, Some(7)).expect("answered");
     assert_eq!(ispans_of(&answer).map(|ispans| ispans.len()), Some(5_000), "a read at a position meets no such refusal");
 }
+
+/// A board answering `read_link` lists: a link among `held` its endpoint
+/// slots, its `from` the atom of its own ordinal, any other address no link.
+/// A list of more than `budget` addresses is refused `too_many_items`, and
+/// one naming `huge` is an answer past the transport's cap. Every list
+/// asked is kept, in order.
+struct Listing {
+    held: Vec<String>,
+    budget: usize,
+    huge: Option<String>,
+    asked: Rc<RefCell<Vec<Vec<String>>>>,
+}
+
+impl Transport for Listing {
+    fn exchange(&self, _: Method, _: &str, body: &[u8]) -> Result<(u16, Vec<u8>), TransportError> {
+        let frame: Value = serde_json::from_slice(body).expect("a frame");
+        let links: Vec<String> = frame["links"].as_array().expect("a list").iter().map(|l| l.as_str().expect("an address").to_string()).collect();
+        self.asked.borrow_mut().push(links.clone());
+        if self.huge.as_ref().is_some_and(|huge| links.contains(huge)) {
+            return Err(TransportError::TooLarge { cap: 1 });
+        }
+        if links.len() > self.budget {
+            return Ok((200, json!({ "resp": "rejected", "code": "too_many_items", "op": "read_link" }).to_string().into_bytes()));
+        }
+        let entry = |link: &String| match self.held.contains(link) {
+            true => json!({ "link": { "slots": [[unit_span_json(&atom_of_link(link))], [], [unit_span_json(t_endpoint())]] } }),
+            false => json!({ "link": null }),
+        };
+        Ok((200, json!({ "resp": "link_value", "links": links.iter().map(entry).collect::<Vec<_>>() }).to_string().into_bytes()))
+    }
+}
+
+/// The atom [`Listing`] serves as the `from` of the link at `link`: the
+/// position of the link's own ordinal in its home.
+fn atom_of_link(link: &str) -> Address {
+    let (home, ordinal) = link.split_once(".0.2.").expect("a link's address");
+    a(&format!("{home}.0.1.{ordinal}"))
+}
+
+/// A LIST OF LINKS IS EACH LINK'S OWN READ, in order: an absent address is
+/// no link in its own place, an address named twice is read twice, and the
+/// links go a wire list's worth a request — one list for one link, a
+/// hundred and 1,613, two for 4,097. A list the board refuses for what it
+/// carries, or the transport for what it weighs, is read as its two halves,
+/// the first half first, down to a list of one: whose refusal is the
+/// read's, and whose answer past the cap is that one link read as none,
+/// its neighbours read.
+#[test]
+fn a_list_of_links_is_each_links_own_read_and_a_refused_list_is_read_as_its_halves() {
+    let link = |n: usize| format!("1.0.2.0.1.0.2.{n}");
+    let listing = |budget: usize, huge: Option<String>| {
+        let asked = Rc::new(RefCell::new(Vec::new()));
+        let held = (1..=4_097).filter(|n| *n != 3).map(link).collect();
+        (Board::new(Box::new(Listing { held, budget, huge, asked: asked.clone() })), asked)
+    };
+    let slots_of = |n: usize| Some(LinkSlots { ty: Some(t_endpoint().clone()), from: vec![atom_of_link(&link(n))], to: Vec::new() });
+    let asked_links: Vec<Address> = [1, 2, 3, 1, 5].into_iter().map(|n| a(&link(n))).collect();
+    let each: Vec<Option<LinkSlots>> = vec![slots_of(1), slots_of(2), None, slots_of(1), slots_of(5)];
+    let lengths = |asked: &Rc<RefCell<Vec<Vec<String>>>>| asked.borrow().iter().map(Vec::len).collect::<Vec<_>>();
+
+    let (board, asked) = listing(usize::MAX, None);
+    assert_eq!(board.links_slots(&asked_links, &[t_endpoint()]), Ok(each.clone()), "in order, the absent link in its place, the link named twice read twice");
+    assert_eq!(lengths(&asked), [5], "one list");
+    for (index, link) in asked_links.iter().enumerate() {
+        assert_eq!(board.link_slots(link, &[t_endpoint()]), Ok(each[index].clone()), "the list's entry is the read of the one link");
+    }
+    // A wire list's worth a request.
+    for (n, lists) in [(1usize, vec![1]), (100, vec![100]), (1_613, vec![1_613]), (4_097, vec![4_096, 1])] {
+        let (board, asked) = listing(usize::MAX, None);
+        let links: Vec<Address> = (1..=n).map(|k| a(&link(k))).collect();
+        let slots = board.links_slots(&links, &[t_endpoint()]).expect("read");
+        assert_eq!((slots.len(), lengths(&asked)), (n, lists), "{n} links");
+        assert!(slots.iter().enumerate().all(|(index, slots)| *slots == if index == 2 { None } else { slots_of(index + 1) }), "{n} links, each in its place");
+    }
+    // Refused past two addresses: the halves, the first half first.
+    let (board, asked) = listing(2, None);
+    assert_eq!(board.links_slots(&asked_links, &[t_endpoint()]), Ok(each.clone()), "the same answer by halves");
+    assert_eq!(*asked.borrow(), [vec![link(1), link(2), link(3), link(1), link(5)], vec![link(1), link(2)], vec![link(3), link(1), link(5)], vec![link(3)], vec![link(1), link(5)]]);
+    // A list of one the board refuses is the read's refusal.
+    let (board, _) = listing(0, None);
+    assert_eq!(board.links_slots(&asked_links[..1], &[t_endpoint()]), Err(BoardError::Rejected { op: "read_link".into(), code: "too_many_items".into(), detail: None }));
+    // One link past the transport's cap is read as none, alone.
+    let (board, asked) = listing(usize::MAX, Some(link(2)));
+    assert_eq!(board.links_slots(&asked_links, &[t_endpoint()]), Ok(vec![slots_of(1), None, None, slots_of(1), slots_of(5)]), "the link past the cap is no link, its neighbours read");
+    assert_eq!(lengths(&asked), [5, 2, 1, 1, 3], "halved to the one link the transport cannot read");
+}

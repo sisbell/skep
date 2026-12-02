@@ -22,8 +22,8 @@
 //! account's home named beside its mailbox, both published — `retrieve_v`
 //! over the extent `span_set` answers, in parts past
 //! [`MAX_DELIVERY_ITEMS`], an edition at its pinned member (the latest trunk
-//! member a minting row named, `moved_head`, or the trunk probed with
-//! `doc_metadata` until `doc_not_registered` where the feed names none,
+//! member a minting row named, `moved_head`, or the `head` one
+//! `doc_metadata` of the document answers where the feed names none,
 //! §2.4), a draft in sequence, a straddled draft's join held pending until
 //! the next page settles it (§2.1); each document lands as its read
 //! returns, so a page holds one unit at a time, and a unit whose extent or
@@ -105,14 +105,14 @@ use skep_search::{
 
 use crate::address::{doc_1_of, mailbox_of, parent_account, parse_address, within_principal_depth};
 use crate::board::answers::{self, Delivered};
-use crate::board::{frames, Answer, Board, ChainAtAnswer, ChangesAnswer, ChangesPage, ChangesQuery, KeySetAnswer, Rejection, Token, HEAD_DOCUMENT};
+use crate::board::{frames, Answer, Board, ChainAtAnswer, ChangesAnswer, ChangesPage, ChangesQuery, KeySetAnswer, ListFault, Rejection, Token, HEAD_DOCUMENT};
 use crate::derive::too_deep;
 use crate::dial::{Method, RequestHead};
 use crate::halt::Halt;
 
 use super::bridge::{SessionRef, Who};
 use super::directory::{BoardDir, SearchDir};
-use super::places::{account_of, bare_document, member_of, node_of, PlaceRecord, Places};
+use super::places::{account_of, bare_document, node_of, PlaceRecord, Places};
 use super::state::{Facts, Lost, Newer, Part, Range, State, PAST_THE_CEILING};
 
 /// The save's cadence in changed units (`client.md` §4e.2; `search.md` §7.1).
@@ -146,12 +146,6 @@ pub(super) const RESUME_RETRIES: usize = 10;
 
 /// The wait between the resume's retries.
 const RESUME_RETRY_WAIT: Duration = Duration::from_millis(100);
-
-/// The trunk probe's bound in members (`search.md` §2.4).
-///
-/// The members are dense, so a probe ends at the first unregistered; the
-/// bound is a guard.
-const PROBE_BOUND: u64 = 1 << 20;
 
 /// The reason recorded for a part that delivers past the span it asked.
 ///
@@ -390,7 +384,8 @@ struct ReadPlan {
     doc: Address,
     member: Option<Address>,
     kind: Kind,
-    /// The trunk is to be probed for the head member first.
+    /// The trunk's head member is to be read first, off the document's own
+    /// `doc_metadata`.
     probe: bool,
 }
 
@@ -1216,7 +1211,7 @@ impl<'b> Consumer<'b> {
 
     /// Reads one document (`search.md` §2.1).
     ///
-    /// The trunk is probed where the head is unknown, then `span_set` and
+    /// The trunk's head is read where it is unknown, then `span_set` and
     /// `retrieve_v` read in parts over the extent — token-free at guest class
     /// for the published index, under the session's token at the principal's
     /// class for the supplement — and `prepare` runs outside every lock. The
@@ -1232,13 +1227,13 @@ impl<'b> Consumer<'b> {
     ///
     /// # Errors
     ///
-    /// A read's halt — the trunk probe, `span_set` or a part's `retrieve_v`.
+    /// A read's halt — the head's, `span_set` or a part's `retrieve_v`.
     /// The death signal is `Fetched::Closed` and a board's refusal
     /// `Fetched::Refused`, no error.
     fn read_document(&self, token: Option<&Token>, class: Class, read: &ReadPlan) -> Result<Fetched, Halt> {
         let mut member = read.member.clone();
         if read.probe {
-            member = self.probe_head(&read.doc)?;
+            member = self.head_member(&read.doc)?;
         }
         let target = member.clone().unwrap_or_else(|| read.doc.clone());
         let unit_member = match read.kind {
@@ -1289,55 +1284,26 @@ impl<'b> Consumer<'b> {
         Ok(Fetched::Unit { prepared: Index::prepare(unit), member, kind: read.kind, first: first.unwrap_or(last), last, parts })
     }
 
-    /// Probes the trunk for the head member (`search.md` §2.4).
+    /// Reads the trunk's head member (`search.md` §2.4).
     ///
-    /// The members are dense, so the head is the last registered member
-    /// before the first `doc_not_registered` — found by `doc_metadata` over
-    /// `D.1`, `D.2`, `D.4`, … doubling to the first unregistered, then
-    /// bisecting between the two, in at most 2·log₂ [`PROBE_BOUND`] + 1 reads
-    /// where a member at a time would read as many as the board claims;
-    /// `None` for a published document without a member.
-    ///
-    /// # Errors
-    ///
-    /// A `doc_metadata` read's halt.
-    fn probe_head(&self, doc: &Address) -> Result<Option<Address>, Halt> {
-        if !self.registered(doc, 1)? {
-            return Ok(None);
-        }
-        // `lo` registered, `hi` not (or past the bound).
-        let (mut lo, mut hi) = (1u64, PROBE_BOUND + 1);
-        let mut k = 2u64;
-        while k <= PROBE_BOUND {
-            if !self.registered(doc, k)? {
-                hi = k;
-                break;
-            }
-            lo = k;
-            k *= 2;
-        }
-        while hi - lo > 1 {
-            let mid = lo + (hi - lo) / 2;
-            if self.registered(doc, mid)? {
-                lo = mid;
-            } else {
-                hi = mid;
-            }
-        }
-        Ok(member_of(doc, lo))
-    }
-
-    /// Returns whether the trunk member `D.k` of `doc` is registered.
-    ///
-    /// It is read off one `doc_metadata` read as a guest.
+    /// It is the `head` one `doc_metadata` of `doc` answers a guest: the
+    /// newest member of the trunk's chain, whichever member a reader names
+    /// (wire.md §The response envelope, `doc_metadata`). `None` for a
+    /// published document without a member, whose `head` is `null`, and
+    /// for a document the board refuses the guest or answers in no shape
+    /// this client reads: the read that follows is of the document itself,
+    /// and meets what the board says of it.
     ///
     /// # Errors
     ///
     /// The guest read's halt.
-    fn registered(&self, doc: &Address, k: u64) -> Result<bool, Halt> {
-        let Some(member) = member_of(doc, k) else { return Ok(false) };
-        let v = self.board.guest(&frames::doc_metadata(&[member.to_string()]))?;
-        Ok(Rejection::of_one(&v).is_none() && answers::sole_entry(&v).and_then(answers::published).is_some())
+    fn head_member(&self, doc: &Address) -> Result<Option<Address>, Halt> {
+        let v = self.board.guest(&frames::doc_metadata(&[doc.to_string()]))?;
+        if Rejection::of_one(&v).is_some() {
+            return Ok(None);
+        }
+        let entry = answers::sole_entry(&v).filter(|entry| answers::published(entry).is_some());
+        Ok(entry.and_then(|entry| entry["head"].as_str()).and_then(parse_address))
     }
 
     /// Settles a page under the write side, ahead of its reads.
@@ -1436,30 +1402,55 @@ impl<'b> Consumer<'b> {
             // The discovery's answer as a set: every link the supplement ever
             // read is tested against it once, in log time.
             let addrs: BTreeSet<String> = answers::addrs(&v).into_iter().map(str::to_string).collect();
-            for link in &addrs {
-                if links.contains_key(link) {
-                    continue;
-                }
-                let v = match self.board.op(Some(&token), &frames::read_link(&[link]))? {
-                    Answer::Closed => return Ok(None),
-                    Answer::Document(v) => v,
-                };
-                let entry = answers::sole_entry(&v);
-                let read = match (entry.and_then(answers::link_from).and_then(parse_address), entry.and_then(answers::link_to).and_then(parse_address)) {
-                    (Some(from), Some(to)) if to == account => match from.level() {
-                        Level::Document | Level::Account => {
-                            let issuer = parse_address(link).and_then(|l| account_of(&l));
-                            match issuer {
-                                Some(issuer) => GrantLink::Grant { prefix: from, issuer },
-                                None => GrantLink::Other,
-                            }
+            // What a link's entry says of it: a grant to this account, the
+            // revocation of one, or neither. No entry — an absent link, or a
+            // read the board refused — is neither.
+            let read_of = |link: &str, entry: Option<&Value>| match (entry.and_then(answers::link_from).and_then(parse_address), entry.and_then(answers::link_to).and_then(parse_address)) {
+                (Some(from), Some(to)) if to == account => match from.level() {
+                    Level::Document | Level::Account => {
+                        let issuer = parse_address(link).and_then(|l| account_of(&l));
+                        match issuer {
+                            Some(issuer) => GrantLink::Grant { prefix: from, issuer },
+                            None => GrantLink::Other,
                         }
-                        Level::Element => GrantLink::Revocation { of: from.to_string() },
-                        Level::Node => GrantLink::Other,
-                    },
-                    _ => GrantLink::Other,
-                };
-                links.insert(link.clone(), read);
+                    }
+                    Level::Element => GrantLink::Revocation { of: from.to_string() },
+                    Level::Node => GrantLink::Other,
+                },
+                _ => GrantLink::Other,
+            };
+            // The links the supplement has not read, in as few lists as
+            // carry them, each entry read as a list of one's is.
+            let unread: Vec<&String> = addrs.iter().filter(|link| !links.contains_key(*link)).collect();
+            // A read's fault is its halt, or `None` at the death signal.
+            let listed = answers::read_list(
+                &unread,
+                |list| frames::read_link(list),
+                |frame| self.board.op_list(Some(&token), frame).map_err(Some)?.ok_or(None),
+                |fault: &Option<Halt>| fault.as_ref().is_some_and(answers::answer_too_large),
+                |index, entry, _| {
+                    links.insert(unread[index].clone(), read_of(unread[index], Some(entry)));
+                    true
+                },
+            );
+            match listed {
+                Ok(()) => {}
+                Err(ListFault::Read(None)) => return Ok(None),
+                Err(ListFault::Read(Some(halt))) => return Err(halt),
+                // The board refused a link's own read, or answered no list:
+                // each link left is read alone and judged by its own answer.
+                Err(ListFault::Refused { .. } | ListFault::Shape { .. }) => {
+                    for link in unread {
+                        if links.contains_key(link) {
+                            continue;
+                        }
+                        let v = match self.board.op(Some(&token), &frames::read_link(&[link]))? {
+                            Answer::Closed => return Ok(None),
+                            Answer::Document(v) => v,
+                        };
+                        links.insert(link.clone(), read_of(link, answers::sole_entry(&v)));
+                    }
+                }
             }
             let revoked: BTreeSet<&str> = links
                 .values()

@@ -1143,7 +1143,10 @@ the position's reconstruction (§Reading history).
 
 **Windows** are `{"batch": [addresses…], "exhausted": bool, "next":
 cursor}` — `batch` in ascending address order; `exhausted: true` (a batch
-shorter than `n`) is the terminal signal.
+shorter than `n`) is the terminal signal. A window asked for its links'
+values answers `link_value_page` in place of a window: rows under
+`links`, with `next` and `exhausted` beside them, and there `exhausted`
+is said by the read and never told by the rows' count.
 
 **Links** (read back raw) are `{"slots": [<endset>, …]}` — positional,
 1-based on the wire: slot 1 = FROM, slot 2 = TO, slot 3 = TYPE.
@@ -1393,6 +1396,45 @@ it (the row states the test).
 {"as_of":9,"resp":"page","window":{"batch":["1.0.1.0.1.0.2.1"],"exhausted":true,"next":"1.0.1.0.1.0.2.1"}}
 ```
 
+**`link_value_page`** — window_v / window_ftt asked `"values": true`: one
+page of THE LINKS THEMSELVES, under a `resp` of its own, so a reader that
+takes `page` for a window's answer never takes rows for addresses.
+`links` holds one row a link, in ascending address order strictly past
+the cursor — `a` the link's address; `link` the link as a `link_value`
+entry carries one, every slot whole and none clipped; `at` the POSITION
+of the commit that minted it, as `read_link`'s `at` is, `null` for a link
+a build before the position map minted — and `next` and `exhausted` stand
+beside the rows as a `page`'s window carries them, the cursor a link
+address. A ROW IS WHAT `read_link` OF ITS ADDRESS ANSWERS you at this
+`as_of`, less the time: no `time`, no `time_from` and no `retracted_at`,
+which stay `read_link`'s. A row's `link` is NEVER `null`: a link homed
+where you may not read is no row at all, so a page spells nothing of it,
+and the count of its rows tells nothing of how many it left out (§The
+read predicate). WHAT A PAGE PROMISES: the rows are a PREFIX of the batch
+the plain window answers the same frame — the same links, in the same
+order, under the same reader; there are at most 4,096 of them, whatever
+`n` says; and the page ENDS BEFORE the row that would take the answer
+past what a client reads of one, 8,454,144 bytes head and body, or its
+rows past 65,536 spans in all — never a refusal, and never a clipped
+slot. So `exhausted` is SAID here, never read off the rows' count: it is
+`true` only where the read ran out of links, and `false` wherever a bound
+ended the page, which then carries at least one row, its `next` the last
+of them, the next page beginning with the row the bound stopped at. A
+page shorter than `n` is the last one only where it says so — the one
+place this page and `page` differ. Every member but `as_of` is taken over
+the rows you may read, so none of them moves for a link you may not. One
+refusal: where the single row a page would BEGIN with weighs more than an
+answer may — one link of thousands of spans at very deep addresses — the
+page is refused with the list reads' own code for an answer too large
+(§Rejection codes), as a `read_link` of that one link is; step past it
+with the plain window, and read it a slot at a time with `follow_link`.
+This example's page of one row is the last:
+
+<!-- wire: response link_value_page -->
+```json
+{"as_of":9,"exhausted":true,"links":[{"a":"1.0.1.0.1.0.2.1","at":7,"link":{"slots":[[{"start":"1.0.1.0.1.0.1.1","width":"0.0.0.0.0.0.0.5"}],[{"start":"1.0.1.0.64.0.1.1","width":"0.0.0.0.0.0.0.6"}],[{"start":"1.0.1.0.65.0.1.1","width":"0.0.0.0.0.0.0.1"}]]}}],"next":"1.0.1.0.1.0.2.1","resp":"link_value_page"}
+```
+
 **`homes`** — count_v_by_home: one row per home counted, `home` the home
 and `n` how many of its distinct active links touch the region, in
 ascending address order, a row only for a home holding one; `exhausted`
@@ -1628,6 +1670,13 @@ publication state a
 client's own admission tests need, and the shot terms a verifier of a
 member's entry signature needs. `doc` is the trunk document the
 argument projects to (a version member answers its document's state);
+`head` is THE NEWEST MEMBER OF THAT DOCUMENT'S CHAIN — the trunk member
+`D.k` of the greatest `k`, the member a head-moving `publish` lands
+after — the same whichever address of the document is named, a member
+or a daughter among them, `null` while the chain holds no member, and on
+`/op-at` the head as it stood at the position; a reader finds a
+document's newest version in this one read, never by asking member after
+member, and an entry refused in its place carries none;
 `published` its publication bit; `owner` its owner account (always
 present for a registered document); `birth` its birth version `D.1` and
 `birth_extent` that version's BIRTH CONTENT — the content `D.1` was
@@ -1853,7 +1902,7 @@ and its `arranged_at`, its row still in the feed:
 
 <!-- wire: response doc_metadata -->
 ```json
-{"as_of":9,"docs":[{"arranged_at":7,"at":7,"base":null,"base_copied":null,"base_extent":"3","birth":"1.0.1.0.1.1","birth_extent":"5","chain_depth":0,"doc":"1.0.1.0.1","merge":null,"own_count":"5","owner":"1.0.1","placed":"5","published":true,"shot_base":"1.0.1.0.1","source":null,"source_copied":null,"stretches":null,"time":1786838400047,"time_from":"feed"}],"resp":"doc_metadata"}
+{"as_of":9,"docs":[{"arranged_at":7,"at":7,"base":null,"base_copied":null,"base_extent":"3","birth":"1.0.1.0.1.1","birth_extent":"5","chain_depth":0,"doc":"1.0.1.0.1","head":"1.0.1.0.1.1","merge":null,"own_count":"5","owner":"1.0.1","placed":"5","published":true,"shot_base":"1.0.1.0.1","source":null,"source_copied":null,"stretches":null,"time":1786838400047,"time_from":"feed"}],"resp":"doc_metadata"}
 ```
 
 The trunk's second member, asked by its own address after a shot at 12
@@ -1866,7 +1915,7 @@ positions, the base's five with the one replaced by two:
 
 <!-- wire: response doc_metadata_change -->
 ```json
-{"as_of":13,"docs":[{"arranged_at":12,"at":12,"base":null,"base_copied":null,"base_extent":"5","birth":"1.0.1.0.1.1","birth_extent":"5","chain_depth":1,"doc":"1.0.1.0.1","merge":null,"own_count":"6","owner":"1.0.1","placed":"2","published":true,"shot_base":"1.0.1.0.1.1","source":null,"source_copied":null,"stretches":[{"placed":"2","start":"4","width":"1"}],"time":1786838400061,"time_from":"feed"}],"resp":"doc_metadata"}
+{"as_of":13,"docs":[{"arranged_at":12,"at":12,"base":null,"base_copied":null,"base_extent":"5","birth":"1.0.1.0.1.1","birth_extent":"5","chain_depth":1,"doc":"1.0.1.0.1","head":"1.0.1.0.1.2","merge":null,"own_count":"6","owner":"1.0.1","placed":"2","published":true,"shot_base":"1.0.1.0.1.1","source":null,"source_copied":null,"stretches":[{"placed":"2","start":"4","width":"1"}],"time":1786838400061,"time_from":"feed"}],"resp":"doc_metadata"}
 ```
 
 A private draft the staging act minted at 8 off that birth version —
@@ -1878,7 +1927,7 @@ too — whose feed line is gone, dated by the hour's anchor:
 
 <!-- wire: response doc_metadata_unborn -->
 ```json
-{"as_of":9,"docs":[{"arranged_at":8,"at":8,"base":"1.0.1.0.1.1","base_copied":"5","base_extent":null,"birth":null,"birth_extent":null,"chain_depth":null,"doc":"1.0.1.0.64","merge":null,"own_count":"5","owner":"1.0.1","placed":null,"published":false,"shot_base":null,"source":"1.0.1.0.1.1","source_copied":"5","stretches":null,"time":1786838400052,"time_from":"anchor"}],"resp":"doc_metadata"}
+{"as_of":9,"docs":[{"arranged_at":8,"at":8,"base":"1.0.1.0.1.1","base_copied":"5","base_extent":null,"birth":null,"birth_extent":null,"chain_depth":null,"doc":"1.0.1.0.64","head":null,"merge":null,"own_count":"5","owner":"1.0.1","placed":null,"published":false,"shot_base":null,"source":"1.0.1.0.1.1","source_copied":"5","stretches":null,"time":1786838400052,"time_from":"anchor"}],"resp":"doc_metadata"}
 ```
 
 A cross-owner fork — a private document of another account, minted by
@@ -1891,7 +1940,7 @@ positions, so neither its age nor its `arranged_at` is known:
 
 <!-- wire: response doc_metadata_fork -->
 ```json
-{"as_of":9,"docs":[{"arranged_at":null,"at":null,"base":null,"base_copied":null,"base_extent":null,"birth":null,"birth_extent":null,"chain_depth":null,"doc":"1.0.2.0.1","merge":null,"own_count":"5","owner":"1.0.2","placed":null,"published":false,"shot_base":null,"source":"1.0.1.0.1.1","source_copied":"5","stretches":null,"time":null,"time_from":null}],"resp":"doc_metadata"}
+{"as_of":9,"docs":[{"arranged_at":null,"at":null,"base":null,"base_copied":null,"base_extent":null,"birth":null,"birth_extent":null,"chain_depth":null,"doc":"1.0.2.0.1","head":null,"merge":null,"own_count":"5","owner":"1.0.2","placed":null,"published":false,"shot_base":null,"source":"1.0.1.0.1.1","source_copied":"5","stretches":null,"time":null,"time_from":null}],"resp":"doc_metadata"}
 ```
 
 The staged draft above after a merge's landing: a `set_arrangement` at
@@ -1907,7 +1956,7 @@ its `arranged_at` 14 beside the `at` 8 of its mint:
 
 <!-- wire: response doc_metadata_marked -->
 ```json
-{"as_of":15,"docs":[{"arranged_at":14,"at":8,"base":"1.0.1.0.1.2","base_copied":"6","base_extent":null,"birth":null,"birth_extent":null,"chain_depth":null,"doc":"1.0.1.0.64","merge":{"at":14,"head":"1.0.1.0.1.2","head_copied":"6","sides":["1.0.1.0.1.1.1"]},"own_count":"7","owner":"1.0.1","placed":null,"published":false,"shot_base":null,"source":"1.0.1.0.1.1","source_copied":"5","stretches":null,"time":1786838400052,"time_from":"anchor"}],"resp":"doc_metadata"}
+{"as_of":15,"docs":[{"arranged_at":14,"at":8,"base":"1.0.1.0.1.2","base_copied":"6","base_extent":null,"birth":null,"birth_extent":null,"chain_depth":null,"doc":"1.0.1.0.64","head":null,"merge":{"at":14,"head":"1.0.1.0.1.2","head_copied":"6","sides":["1.0.1.0.1.1.1"]},"own_count":"7","owner":"1.0.1","placed":null,"published":false,"shot_base":null,"source":"1.0.1.0.1.1","source_copied":"5","stretches":null,"time":1786838400052,"time_from":"anchor"}],"resp":"doc_metadata"}
 ```
 
 A list of two — the birth version above, and the staged draft
@@ -1915,7 +1964,7 @@ A list of two — the birth version above, and the staged draft
 
 <!-- wire: response doc_metadata_withheld -->
 ```json
-{"as_of":9,"docs":[{"arranged_at":7,"at":7,"base":null,"base_copied":null,"base_extent":"3","birth":"1.0.1.0.1.1","birth_extent":"5","chain_depth":0,"doc":"1.0.1.0.1","merge":null,"own_count":"5","owner":"1.0.1","placed":"5","published":true,"shot_base":"1.0.1.0.1","source":null,"source_copied":null,"stretches":null,"time":1786838400047,"time_from":"feed"},{"code":"withheld","disposition":"reorder","site":{"addr":"1.0.1.0.64"}}],"resp":"doc_metadata"}
+{"as_of":9,"docs":[{"arranged_at":7,"at":7,"base":null,"base_copied":null,"base_extent":"3","birth":"1.0.1.0.1.1","birth_extent":"5","chain_depth":0,"doc":"1.0.1.0.1","head":"1.0.1.0.1.1","merge":null,"own_count":"5","owner":"1.0.1","placed":"5","published":true,"shot_base":"1.0.1.0.1","source":null,"source_copied":null,"stretches":null,"time":1786838400047,"time_from":"feed"},{"code":"withheld","disposition":"reorder","site":{"addr":"1.0.1.0.64"}}],"resp":"doc_metadata"}
 ```
 
 **`edition_claims`** — edition_claims (§Link discovery reads): the
@@ -2422,11 +2471,17 @@ one per withheld ispan; refused as the delivery is produced, a delivered
 ispan's positions admitted as one batch, so a single spec naming a document
 whose extent transclusion has multiplied is refused rather than built; a
 read by identity's spans, their widths summed, past the same number,
-refused before the first position is read; and a read-link list whose
+refused before the first position is read; a read-link list whose
 link values would carry more than the same number of spans in all — every
 slot's spans of every link answered, an address answered `link: null`
-counting none — refused whole before any value is built, so a reader
-sends fewer links a request; §Links (raw reads)).
+counting none — refused whole before any value is built, and one whose
+answer would weigh more than a client reads of one, 8454144 bytes head
+and body, refused whole at the entry that would pass it, with no entry
+and no cursor, so a reader sends fewer links a request, §Links (raw
+reads); a find by four-set whose answer would hold more than 65536
+links, counted before the answer is built, which a reader pages with the
+window form instead; and a window's page of values whose first row alone
+would weigh more than an answer may, §Link discovery reads).
 None of the three operations is refused for the way to its spans: the
 arrangement reaches a span by a descent, whatever the document holds
 left of it, and reads from there the ispans the span yields, so a request
@@ -4230,7 +4285,8 @@ addresses — a single document a list of one, up to 4,096 a request (the
 wire's list cap): read at one position,
 each answered in the request's order as a read of it alone answers it.
 Of each: whether the document is published, its
-owner account, and its birth version with that
+owner account, the newest member of its chain (`head`), and its birth
+version with that
 version's birth content (`birth_extent`) — a client images one edition's
 content over positions `1` through `birth_extent` of the birth version
 to decide admission, and reads nothing else here. That extent is what
@@ -6638,12 +6694,25 @@ PUB-6.47's bound stands: of a retraction homed where you may not read,
 its position crosses on the entry of a link you may read, and its
 address, its home and its bytes never do
 (§The read predicate), and no entry fails the list. An address named twice
-is answered twice, and an empty list answers an empty `links`. A list
+is answered twice, and an empty list answers an empty `links`. THE LIST'S
+BUDGET IS WHAT A CLIENT READS: a list whose answer would weigh more than
+8,454,144 bytes, head and body — the most this protocol's own client
+reads of one answer — is refused whole, never truncated and with no
+cursor (`too_many_items`, §Rejection codes), the entries weighed as they
+are built and the list refused at the entry that would pass the budget,
+each entry's `time` counted with it; so a list the daemon answers is one
+a client reads whole. What a list weighs turns on its links' spans and
+on how deep their addresses lie — of links of 4,096 spans apiece,
+thirty-two fit at eight components, about thirty at ten, about ten at
+forty and one at 256 — and is not known before it is read: a reader refused sends the list again as
+its two halves, down to a list of one. Beside the budget stands a bound
+on the work: a list
 whose link values would carry more than `MAX_DELIVERY_ITEMS` = 131072
 spans in all — every slot's spans of every link answered, an absent one
-counting none — is refused whole, never truncated (`too_many_items`,
-§Rejection codes), before any value is built: send fewer links a
-request. A list past the cap is refused at the parse as every over-long
+counting none — is refused the same way before any value is built. One
+link alone can pass the budget, where its slots hold thousands of spans
+at very deep addresses: read such a link a slot at a time with
+`follow_link`. A list past the cap is refused at the parse as every over-long
 wire list is, `malformed` under the op `unparseable`, its `detail` naming
 `links`. The frame names `links` and nothing
 else: a frame naming one `a` is refused as any unknown field is.
@@ -6980,7 +7049,15 @@ it only where set:
 {"d":"1.0.1.0.1","op":"find_links_v","region":[{"start":"1.1","width":"0.5"}]}
 ```
 
-**`find_links_ftt`** — four-set descriptor query. → `addrs`.
+**`find_links_ftt`** — four-set descriptor query. → `addrs`. THE ANSWER
+IS BOUNDED: a query whose answer would hold more than 65,536 links is
+refused whole (`too_many_items`, §Rejection codes), never cut short — the
+links counted before the answer is built, so a refused query costs the
+daemon a count and no answer, and the links of homes you may not read
+are never counted, the refusal telling nothing of them. Page such a set
+with `window_ftt`, below: its pages are the same links in the same
+order, 4,096 a page at most, and its `"values": true` form answers the
+links themselves.
 
 <!-- wire: request find_links_ftt -->
 ```json
@@ -7176,13 +7253,34 @@ addresses past cursor `cur`. → `page`. `window_ftt` takes the class-scan
 bound above too — the cursor narrows the page, never the population, so
 a `ty`-only (or all-`"any"`) four-set is a class scan whatever `cur` and
 `n` say; `window_v` draws on the per-document pool as `find_links_v`
-does. WHAT A `window_ftt` PAGE COSTS the daemon is the homes it passes
-and its own links: each home it reads is read from the cursor on and no
-further than the page holds, never whole, so a listing of one home by
-pages asks of the daemon in all what one `find_links_ftt` of that home
-does, whatever the home holds; where a link slot is constrained beside
-the home a page still looks at every hit of the home on that slot, and
-keeps its own.
+does. WHAT A PAGE COSTS the daemon is the homes it passes and its own
+links: each home it reads is read from the cursor on and no further than
+the page holds, never whole — `window_ftt`'s homes, `window_v`'s and
+`find_links_v_history`'s alike — so a listing of one home by pages asks
+of the daemon in all what one find of that home does, whatever the home
+holds; where a link slot is constrained beside the home a `window_ftt`
+page still looks at every hit of the home on that slot, and keeps its
+own. THE REGION IS STILL BOUNDED: `window_v` resolves its region as
+`find_links_v` does and is refused as it is where the region resolves
+past 4,096 ispans (`too_much_coverage`, §Rejection codes) — paging
+divides the answer, never the region, so a reader of a wide region asks
+it in parts.
+
+THE MEMBER `values`. `"values": true` on either frame asks for the links
+themselves and answers `link_value_page`, a row a link, in place of
+`page` (§The response envelope, `link_value_page`, which states what a
+page of rows promises): the same links in the same order as the plain
+frame answers, under the same reader, each row what `read_link` of its
+address answers at the page's position. The member changes what is
+answered and nothing of what is asked: the four-set or the region, the
+cursor and `n` mean what they mean without it, the frame draws on the
+pool its own shape names — a `ty`-only four-set is a class scan with it
+as without — and a pass of pages is read one state at a time, as the
+plain window's is: read it on `/op-at` for one position throughout. A
+page holds at most 4,096 rows whatever `n` says, and ends before the row
+that would take its answer past what a client reads. Absent, `null` and
+`false` alike leave the member unset, the answer then `page` exactly as
+before, and the canonical form carries it only where set.
 
 <!-- wire: request window_v -->
 ```json
@@ -7192,6 +7290,19 @@ keeps its own.
 <!-- wire: request window_ftt -->
 ```json
 {"cur":"1.0.1.0.1.0.2.1","n":16,"op":"window_ftt","q":{"from":"any","home":"any","to":"any","ty":"any"}}
+```
+
+Asked `"values": true`, the same two frames answer the links themselves,
+a row a link (→ `link_value_page`):
+
+<!-- wire: request window_v -->
+```json
+{"cur":null,"d":"1.0.1.0.1","n":16,"op":"window_v","region":[{"start":"1.1","width":"0.5"}],"values":true}
+```
+
+<!-- wire: request window_ftt -->
+```json
+{"cur":null,"n":4096,"op":"window_ftt","q":{"from":"any","home":[{"start":"1.0.1.0.1","width":"0.0.0.0.1"}],"to":"any","ty":"any"},"values":true}
 ```
 
 **`count_v_by_home`** — THE COUNT BY HOME THAT LIFTS NO LINK: per readable

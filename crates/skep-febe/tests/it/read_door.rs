@@ -163,7 +163,7 @@ fn a_read_is_withheld_naming_its_first_unreadable_document() {
         (Op::Image { d: d1.clone(), region: vec![first_span()], own: true, cur: None }, &d1),
         (Op::FindLinksV { d: d1.clone(), region: vec![first_span()] }, &d1),
         (Op::CountV { d: d1.clone(), region: vec![first_span()] }, &d1),
-        (Op::WindowV { d: d1.clone(), region: vec![first_span()], cur: None, n: 1 }, &d1),
+        (Op::WindowV { d: d1.clone(), region: vec![first_span()], cur: None, n: 1, values: false }, &d1),
         (Op::RetrieveEndsets { d: d1.clone(), region: vec![first_span()] }, &d1),
         (Op::DeleteOrphans { d: d1.clone(), p: vp(1, 1), width: nat(1) }, &d1),
         // The edition lookup takes its document: the H1 row (PUB-8.46).
@@ -410,7 +410,7 @@ fn a_read_naming_no_document_is_never_withheld() {
     for op in vec![
         Op::FindLinksFtt { q: q() },
         Op::CountFtt { q: q() },
-        Op::WindowFtt { q: q(), cur: None, n: 1 },
+        Op::WindowFtt { q: q(), cur: None, n: 1, values: false },
         Op::ReadLink { links: vec![link.clone()] },
         Op::FollowLink { a: link.clone(), slot: FROM },
         Op::InClaims { y: link.clone(), view: View::Active },
@@ -533,7 +533,7 @@ fn link_discovery_drops_links_homed_where_the_caller_cannot_read() {
     let w = page(ex(
         &fx.febe,
         other,
-        Op::WindowV { d: readable_doc.clone(), region: region(), cur: None, n: 1 },
+        Op::WindowV { d: readable_doc.clone(), region: region(), cur: None, n: 1, values: false },
     ));
     assert_eq!(w.batch, vec![readable_l.clone()]);
 
@@ -668,7 +668,7 @@ fn the_descriptor_family_drops_links_homed_where_the_caller_cannot_read() {
         "the census counts the set the enumeration returns"
     );
 
-    let w = page(ex(&fx.febe, other, Op::WindowFtt { q: q(), cur: None, n: 1 }));
+    let w = page(ex(&fx.febe, other, Op::WindowFtt { q: q(), cur: None, n: 1, values: false }));
     assert_eq!(
         w.batch,
         vec![readable_l],
@@ -1443,4 +1443,194 @@ fn a_transport_running_the_entry_consult_itself_gets_the_verdict_execute_answers
     assert!(direct[1].is_ok() && answered[1].is_ok(), "a readable document passes, and is answered");
     assert_eq!(direct[2], direct[0], "a document named twice is judged twice");
     assert!(consult_entries(&Op::RetrieveDocVSpan { doc: unreadable_doc }, &readable).is_empty(), "another read is the request's consult's");
+}
+
+// ── WHAT AN ANSWER MAY WEIGH: THE LINK LIST AND THE PAGE OF VALUES ────────
+
+/// The wide links of one depth: `count` links of 4,096 spans apiece —
+/// 4,095 `from` addresses and a type, no two links equal — homed in a fresh
+/// draft, every address at `8 + fill` components.
+fn wide_links(fx: &Fixture, fill: usize, count: u32) -> (Address, Vec<Address>) {
+    let home = create_doc(fx);
+    let deep = child(&home, &vec![1; fill]);
+    let ty = child(&deep, &[0, 3, 1]);
+    let links = (0..count)
+        .map(|j| {
+            let from = (1..4_095).map(|k| child(&deep, &[0, 1, 100_000 + k])).chain([child(&deep, &[0, 1, 105_000 + j])]).collect();
+            ack_addr(ex(&fx.febe, fx.user, Op::MakeLink { home: home.clone(), from: SlotArg::Addrs(from), to: SlotArg::Addrs(vec![]), ty: SlotArg::Addrs(vec![ty.clone()]), replaces: None })).0
+        })
+        .collect();
+    (home, links)
+}
+
+/// A `read_link` list is answered where its answer weighs no more than an
+/// answer may, and refused whole past it, whatever its spans count: thirty-two
+/// links of 4,096 spans apiece — the most spans a list may carry — are
+/// answered at eight components, and at ten the same thirty-two are refused
+/// `too_many_items`, their answer past what a client reads; at forty
+/// components and at 256, fewer still are answered. At every depth the
+/// longest list answered weighs inside the budget and one link more is
+/// refused; and a list refused whole is read as its halves, in order, to
+/// its end, every link answered.
+///
+/// A page of the same links' values is held to the same weight and is never
+/// refused for it: a page ENDS before the row that would take it past the
+/// budget — at forty components before its spans would — says it is not
+/// exhausted, and the next page begins with that row, so a pass reads every
+/// link once and ends, each page inside the budget. One page is refused:
+/// the one that would begin with a link whose value alone weighs more than
+/// an answer may, as a list of that one link is; the plain window steps
+/// past it, and the pass goes on.
+#[test]
+fn a_link_list_and_a_page_of_values_are_held_to_what_an_answer_may_weigh() {
+    let fx = setup();
+    let weigh = |links: &[Address]| -> Result<usize, RejectCode> {
+        match ex(&fx.febe, fx.user, Op::ReadLink { links: links.to_vec() }) {
+            answer @ Response::LinkValue { .. } => {
+                let Response::LinkValue { links: entries, .. } = &answer else { unreachable!("matched above") };
+                assert_eq!(entries.len(), links.len(), "an entry an address");
+                assert!(entries.iter().all(|entry| entry.link.is_some()), "every link reads");
+                Ok(answer.weight().expect("a link list is weighed"))
+            }
+            Response::Rejected(rej) => {
+                assert_eq!(rej.op, OpKind::ReadLink);
+                Err(rej.code)
+            }
+            other => panic!("expected a link list or its refusal, got {other:?}"),
+        }
+    };
+    // What a list of no link weighs: the answer's own frame.
+    let empty = Response::LinkValue { links: Vec::new(), as_of: head(&fx) }.weight().expect("a link list is weighed");
+    let mut admitted = Vec::new();
+    // As many links a depth as show the bound there: the most a list may
+    // name at eight and ten components, a dozen at forty, three at 256.
+    for (depth, fill, count) in [(8usize, 0usize, 32u32), (10, 2, 32), (40, 32, 12), (256, 248, 3)] {
+        let (home, links) = wide_links(&fx, fill, count);
+        // Every link of a depth weighs alike, so the longest list the
+        // budget admits follows from one link's weight.
+        let one = weigh(&links[..1]).expect("one link alone is answered at every depth") - empty;
+        let longest = ((Response::MAX_ANSWER_BYTES - empty) / one).min(links.len());
+        let weight = weigh(&links[..longest]).expect("the longest list the budget admits is answered");
+        assert!(weight <= Response::MAX_ANSWER_BYTES, "{depth} components: {longest} links weigh {weight} B");
+        if longest < links.len() {
+            assert!(weight + one > Response::MAX_ANSWER_BYTES, "{depth} components: one link more would weigh past the budget");
+            assert_eq!(weigh(&links[..longest + 1]), Err(RejectCode::TooManyItems), "{depth} components: one link more is refused whole");
+            assert_eq!(weigh(&links), Err(RejectCode::TooManyItems), "{depth} components: and so is every link of the depth");
+        }
+        // A list refused whole, read as its halves in order down to lists
+        // the budget admits: every link is answered.
+        let (mut lists, mut read): (Vec<&[Address]>, usize) = (vec![&links[..]], 0);
+        while let Some(list) = lists.pop() {
+            match weigh(list) {
+                Ok(_) => read += list.len(),
+                Err(_) => {
+                    let (first, second) = list.split_at(list.len() / 2);
+                    lists.extend([second, first]);
+                }
+            }
+        }
+        assert_eq!(read, links.len(), "{depth} components: the halves read every link");
+        println!("B-MEASURE a list of 4,096-span links at {depth} components: {longest} of {count} answered, weighing {weight} B; one link weighs {one} B");
+        admitted.push((depth, longest, count));
+        // The home's links as pages of values: every page inside the
+        // budget, none refused, the pass reading each link once.
+        let q = FourSet { home: SlotSpec::Spans(enc([&home])), ..FourSet::any() };
+        let (mut cur, mut rows, mut pages) = (None, Vec::new(), Vec::new());
+        loop {
+            let answer = ex(&fx.febe, fx.user, Op::WindowFtt { q: q.clone(), cur: cur.clone(), n: 64, values: true });
+            let page_weight = answer.weight().expect("a page of values is weighed");
+            let Response::LinkValuePage { links: page, next, exhausted, .. } = answer else { panic!("{depth} components: a page is never refused for what the home weighs") };
+            assert!(page_weight <= Response::MAX_ANSWER_BYTES, "{depth} components: a page weighs {page_weight} B");
+            assert!(!page.is_empty(), "{depth} components: a page carries a row");
+            assert_eq!(next.as_ref(), page.last().map(|row| &row.a), "{depth} components: the cursor is the last row carried");
+            pages.push(page.len());
+            rows.extend(page.into_iter().map(|row| row.a));
+            if exhausted {
+                break;
+            }
+            cur = next;
+        }
+        assert_eq!(rows, links, "{depth} components: the pages read every link once, in order");
+        println!("B-MEASURE the same links as pages of values at {depth} components: pages of {pages:?} rows");
+        match depth {
+            // Sixteen such links are a page's spans; the weight admits more.
+            8 | 10 => assert_eq!(pages, [16, 16], "{depth} components: the span budget ends each page"),
+            // The weight ends the page first: ten rows, as the list's ten.
+            40 => assert_eq!(pages, [longest, links.len() - longest], "the weight ends the page before its spans would"),
+            _ => assert_eq!(pages, [1, 1, 1], "at 256 components a page is one such link"),
+        }
+    }
+    // One link whose value alone weighs more than an answer may: three
+    // slots of 4,096 addresses at 256 components, between two small links.
+    let home = create_doc(&fx);
+    let deep = child(&home, &[1; 248]);
+    let small = |k: u32| ack_addr(ex(&fx.febe, fx.user, Op::MakeLink { home: home.clone(), from: SlotArg::Addrs(vec![child(&deep, &[0, 1, k])]), to: SlotArg::Addrs(vec![]), ty: SlotArg::Addrs(vec![child(&deep, &[0, 3, 1])]), replaces: None })).0;
+    let slot = |subspace: u32| SlotArg::Addrs((1..=4_096).map(|k| child(&deep, &[0, subspace, 200_000 + k])).collect());
+    let before = small(1);
+    let heavy = ack_addr(ex(&fx.febe, fx.user, Op::MakeLink { home: home.clone(), from: slot(1), to: slot(1), ty: slot(3), replaces: None })).0;
+    let after = small(2);
+    assert_eq!(weigh(std::slice::from_ref(&heavy)), Err(RejectCode::TooManyItems), "a list of the one link is refused: its value alone is past the budget");
+    let q = FourSet { home: SlotSpec::Spans(enc([&home])), ..FourSet::any() };
+    let values = |cur: Option<Address>| ex(&fx.febe, fx.user, Op::WindowFtt { q: q.clone(), cur, n: 64, values: true });
+    let Response::LinkValuePage { links: first, next, exhausted, .. } = values(None) else { panic!("the first page") };
+    assert_eq!((first.iter().map(|row| row.a.clone()).collect::<Vec<_>>(), next.clone(), exhausted), (vec![before.clone()], Some(before.clone()), false), "the page ends before the link it cannot carry");
+    let refused = rejected(values(next.clone()));
+    assert_eq!((refused.op, refused.code), (OpKind::WindowFtt, RejectCode::TooManyItems), "the page that would begin with it is refused, as its list of one is");
+    let stepped = page(ex(&fx.febe, fx.user, Op::WindowFtt { q: q.clone(), cur: next, n: 1, values: false }));
+    assert_eq!(stepped.batch, vec![heavy.clone()], "the plain window steps past it");
+    let Response::LinkValuePage { links: last, exhausted, .. } = values(Some(heavy)) else { panic!("the page past it") };
+    assert_eq!((last.iter().map(|row| row.a.clone()).collect::<Vec<_>>(), exhausted), (vec![after], true), "and the pass goes on");
+    assert_eq!(admitted[0], (8, 32, 32), "the most spans a list may carry are answered at eight components");
+    assert!(admitted[1..].iter().all(|&(_, longest, count)| longest < count as usize), "and refused whole from ten components on: {admitted:?}");
+    assert_eq!(admitted[3].1, 1, "at 256 components one such link is a list's whole answer");
+}
+
+/// A window's page of values answers what a list read of its addresses
+/// answers the same caller at the same position, under the home rule: over
+/// both windows, each row is the link and the position `read_link` answers
+/// for its address; the rows are the plain page's addresses, in order; a
+/// link homed where the caller may not read is no row; and the caller who
+/// may read it is answered it.
+#[test]
+fn a_windows_page_of_values_answers_what_a_list_read_of_its_addresses_answers() {
+    let (fx, unreadable) = setup_with_unreadable();
+    let (home, hidden_home) = (create_doc(&fx), create_doc(&fx));
+    insert3(&fx, &home);
+    let on_the_words = |at: &Address, k: u32| {
+        let from = SlotArg::Resolve(vec![vspec(&home, 1, 2)]);
+        ack_addr(ex(&fx.febe, fx.user, Op::MakeLink { home: at.clone(), from, to: SlotArg::Addrs(vec![child(at, &[0, 1, 900 + k])]), ty: SlotArg::Addrs(vec![child(&home, &[0, 3, 1])]), replaces: None })).0
+    };
+    let seen: Vec<Address> = (0..3).map(|k| on_the_words(&home, k)).collect();
+    let hidden: Vec<Address> = (0..2).map(|k| on_the_words(&hidden_home, k)).collect();
+    unreadable.lock().expect("no poisoning").push(hidden_home.clone());
+    let other = fx.febe.open_session(OTHER);
+    let from_the_words = FourSet { ty: SlotSpec::Spans(enc([&child(&home, &[0, 3, 1])])), ..FourSet::any() };
+    for (session, want) in [(other, seen.clone()), (fx.user, [seen.clone(), hidden.clone()].concat())] {
+        let windows: [(&str, Box<dyn Fn(Option<Address>, usize, bool) -> Op>); 2] = [
+            ("window_v", Box::new(|cur, n, values| Op::WindowV { d: home.clone(), region: whole_content(), cur, n, values })),
+            ("window_ftt", Box::new(|cur, n, values| Op::WindowFtt { q: from_the_words.clone(), cur, n, values })),
+        ];
+        for (window, frame) in &windows {
+            for n in [1usize, 2, 64] {
+                let (mut cur, mut rows) = (None, Vec::new());
+                loop {
+                    let plain = page(ex(&fx.febe, session, frame(cur.clone(), n, false)));
+                    let Response::LinkValuePage { links, next, exhausted, as_of } = ex(&fx.febe, session, frame(cur.clone(), n, true)) else { panic!("{window}: a page of values") };
+                    assert_eq!(as_of, head(&fx), "{window}: the page is of the head it read");
+                    assert_eq!(links.iter().map(|row| row.a.clone()).collect::<Vec<_>>(), plain.batch, "{window}: the plain page's addresses, in order");
+                    assert_eq!((next.clone(), exhausted), (plain.next, plain.exhausted), "{window}: the plain page's cursor and terminal signal");
+                    let listed = link_reads(ex(&fx.febe, session, Op::ReadLink { links: plain.batch.clone() }));
+                    for (row, entry) in links.iter().zip(&listed) {
+                        assert_eq!((Some(&row.link), row.at), (entry.link.as_ref(), entry.at), "{window}: the row at {:?} is the list read's entry", row.a);
+                    }
+                    rows.extend(links.into_iter().map(|row| row.a));
+                    if exhausted {
+                        break;
+                    }
+                    cur = next;
+                }
+                assert_eq!(rows, want, "{window}, n = {n}: a pass reads the links this caller may read, each once");
+            }
+        }
+    }
 }

@@ -101,8 +101,11 @@ pub const IO_TIMEOUT: Duration = Duration::from_secs(10);
 /// It is the frame routes' request cap, 8 MiB, with room for the head
 /// beside it (wire.md §Transport). An answer past it is
 /// [`DialError::TooLarge`], read no further: a board never sizes this
-/// client's memory past it. A dialer built under its caller's own bounds
-/// reads no further than its own cap, named the same way.
+/// client's memory past it — the buffer an answer is read into never grows
+/// past the cap, an answer whose head declares a body past it is refused at
+/// its head, and the body handed back is that one buffer, its head taken
+/// off. A dialer built under its caller's own bounds reads no further than
+/// its own cap, named the same way.
 pub const MAX_ANSWER_BYTES: usize = 8 * 1024 * 1024 + 64 * 1024;
 
 /// The streamed form's read bound per declared byte, on top of [`IO_TIMEOUT`].
@@ -772,7 +775,10 @@ impl Dialer for PlainHttp {
         let raw = raw.ok_or(DialError::TooLarge { cap: self.answer_cap })?;
         let body_at = head_len(&raw).ok_or_else(|| closed_before_head(origin, &raw))?;
         let (status, headers) = parse_head(&raw[..body_at]).map_err(|e| DialError::Response(Self::fail(origin, "response", e)))?;
-        let mut body = raw[body_at..].to_vec();
+        // The body is the answer's own buffer with its head taken off the
+        // front: no second copy of it stands beside the first.
+        let mut body = raw;
+        body.drain(..body_at);
         if let Some(cl) = headers.get("Content-Length").and_then(|v| v.trim().parse::<usize>().ok()) {
             if body.len() < cl {
                 return Err(DialError::Truncated { declared: cl, got: body.len() });
@@ -838,16 +844,66 @@ fn io_fault(origin: &Origin, what: &str, e: io::Error) -> DialError {
 /// Reads one whole answer off `conn`, to EOF.
 ///
 /// The answer is `None` where it runs past `cap` bytes, read no further than
-/// the byte past the cap.
+/// the byte past the cap; and where its head declares a body that would
+/// take it past the cap, read no further than the read that brought the
+/// head.
+///
+/// **What it holds.** The buffer never grows past the cap. An answer whose
+/// head declares its body's length (`Content-Length`) is given room for
+/// exactly its bytes once, when the head has arrived, so it is read into
+/// one allocation of its own size. One that declares none is read into a
+/// buffer that doubles up to the cap and no further. A refused answer
+/// therefore holds at most the cap, and one refused at its head holds the
+/// head.
 ///
 /// # Errors
 ///
 /// The read's I/O error.
 fn read_to_close(conn: &mut dyn Read, cap: usize) -> io::Result<Option<Vec<u8>>> {
-    let mut raw = Vec::new();
-    conn.take(cap as u64 + 1).read_to_end(&mut raw)?;
-    Ok((raw.len() <= cap).then_some(raw))
+    let mut raw: Vec<u8> = Vec::new();
+    let mut chunk = [0u8; READ_CHUNK];
+    // Where the search for the head's blank line resumes, and whether the
+    // head has been found and read for the length it declares.
+    let (mut searched, mut sized) = (0usize, false);
+    loop {
+        let n = match conn.read(&mut chunk) {
+            Ok(0) => return Ok(Some(raw)),
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        if raw.len() + n > cap {
+            return Ok(None);
+        }
+        if raw.capacity() - raw.len() < n {
+            let room = raw.capacity().max(READ_CHUNK).saturating_mul(2).min(cap).max(raw.len() + n);
+            raw.reserve_exact(room - raw.len());
+        }
+        raw.extend_from_slice(&chunk[..n]);
+        if !sized {
+            match head_len(&raw[searched..]) {
+                Some(found) => {
+                    sized = true;
+                    let body_at = searched + found;
+                    let declared = parse_head(&raw[..body_at]).ok().and_then(|(_, headers)| headers.get("Content-Length").and_then(|v| v.trim().parse::<usize>().ok()));
+                    if let Some(declared) = declared {
+                        let whole = body_at.saturating_add(declared);
+                        if whole > cap {
+                            return Ok(None);
+                        }
+                        raw.reserve_exact(whole.saturating_sub(raw.len()));
+                    }
+                }
+                // The blank line may straddle two reads: keep its last three
+                // bytes in the next search.
+                None => searched = raw.len().saturating_sub(3),
+            }
+        }
+    }
 }
+
+/// How many bytes one read of an answer asks of its connection.
+const READ_CHUNK: usize = 16 * 1024;
 
 /// The opening of every status line this dialer reads: `HTTP/1.`.
 ///

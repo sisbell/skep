@@ -186,15 +186,16 @@ impl fmt::Debug for Op {
                 f.debug_struct("CountV").field("d", d).field("region", region).finish()
             }
             Op::CountFtt { q } => f.debug_struct("CountFtt").field("q", q).finish(),
-            Op::WindowV { d, region, cur, n } => f
+            Op::WindowV { d, region, cur, n, values } => f
                 .debug_struct("WindowV")
                 .field("d", d)
                 .field("region", region)
                 .field("cur", cur)
                 .field("n", n)
+                .field("values", values)
                 .finish(),
-            Op::WindowFtt { q, cur, n } => {
-                f.debug_struct("WindowFtt").field("q", q).field("cur", cur).field("n", n).finish()
+            Op::WindowFtt { q, cur, n, values } => {
+                f.debug_struct("WindowFtt").field("q", q).field("cur", cur).field("n", n).field("values", values).finish()
             }
             Op::CountVByHome { d, region, n, except } => f
                 .debug_struct("CountVByHome")

@@ -20,13 +20,14 @@
 use std::rc::Rc;
 
 use im::OrdSet;
-use skep_address::Address;
+use skep_address::{Address, Tumbler};
 use skep_kernel::Snapshot;
 use skep_links::{Endset, LinkState, Touch, View, FROM, TO, TYPE};
 
+use crate::budget::MAX_FOUND_LINKS;
 use crate::home::home_admitted;
-use crate::sets::window_pages;
-use crate::types::{Cursor, Window};
+use crate::sets::{value_pages, window_pages};
+use crate::types::{Cursor, LinkValuePage, LinkValueRow, TooManyLinks, Window};
 use crate::DiscoveryWorld;
 
 /// Per-slot request component for the four-set descriptor query — the
@@ -187,7 +188,7 @@ enum Candidate<'q> {
     },
 }
 
-impl Candidate<'_> {
+impl<'q> Candidate<'q> {
     /// The candidate home.
     fn home(&self) -> &Address {
         match self {
@@ -211,23 +212,31 @@ impl Candidate<'_> {
         }
     }
 
-    /// The head of [`Candidate::satisfying`]'s answer past a cursor: this
-    /// home's first `n` satisfying links strictly past `cursor`, in address
-    /// order, read no further than those.
+    /// The head of [`Candidate::satisfying`]'s answer past a cursor, as the
+    /// keys M7 holds the links by: this home's first `n` satisfying links
+    /// strictly past `cursor`, in address order, found no further than
+    /// those and not yet lifted.
     ///
     /// A home under no link-slot constraint is its key range walked from
-    /// the cursor on (`homed_in_past`): the page's links and no other. A
+    /// the cursor on (`homed_keys_in_past`): the page's keys and no other. A
     /// home whose links are a stab keeps the least `n` hits past the cursor
-    /// as the index hands them over (`match_links_in_past`): every hit of
-    /// the driving slot is looked at, and the page's alone are held and
-    /// lifted. Either way the page costs the heap its own links, whatever
-    /// the home holds.
-    fn page(self, l: &LinkState, cursor: Option<&Address>, n: usize) -> Vec<Address> {
+    /// as the index hands them over (`match_keys_in_past`): every hit of
+    /// the driving slot is looked at, and the page's alone are held. Either
+    /// way the page costs the heap its own links, whatever the home holds —
+    /// and until its keys are lifted, a key apiece and no address. With no
+    /// cursor and `n` past what the home holds, the keys are the home's
+    /// whole answer, in [`Candidate::satisfying`]'s order.
+    fn keys(self, l: &'q LinkState, cursor: Option<&Address>, n: usize) -> Vec<&'q Tumbler> {
         match self {
-            Candidate::Chain { home } => l.homed_in_past(&home, cursor, View::Active).take(n).collect(),
-            Candidate::Within { home, slot, query, rest } => l.match_links_in_past(&home, (slot, query.spans()), &rest, View::Active, cursor, n),
-            Candidate::Driven { touch, slot, rest } => l.match_links_in_past(touch.home(), (slot, touch.spans(0)), &rest, View::Active, cursor, n),
+            Candidate::Chain { home } => l.homed_keys_in_past(&home, cursor, View::Active, n),
+            Candidate::Within { home, slot, query, rest } => l.match_keys_in_past(&home, (slot, query.spans()), &rest, View::Active, cursor, n),
+            Candidate::Driven { touch, slot, rest } => l.match_keys_in_past(touch.home(), (slot, touch.spans(0)), &rest, View::Active, cursor, n),
         }
+    }
+
+    /// [`Candidate::keys`], lifted: the page's links.
+    fn page(self, l: &'q LinkState, cursor: Option<&Address>, n: usize) -> Vec<Address> {
+        LinkState::lifted(self.keys(l, cursor, n)).collect()
     }
 }
 
@@ -320,9 +329,10 @@ fn candidates<'q>(l: &'q LinkState, q: &'q FourSet) -> Box<dyn Iterator<Item = C
 
 /// `sat(·, q, Σ)` under the reader — THE one definition of "matches" for the
 /// descriptor family. ASN-0132's CN-ENUM forces exactly one, consumed by
-/// enumeration and by count alike, so [`findlinks_ftt_on`] and
-/// [`count_ftt_on`] are two read-outs of this one sequence and cannot
-/// disagree about which links match.
+/// enumeration and by count alike: [`count_ftt_on`] counts this sequence,
+/// and [`findlinks_ftt_on`] reads the same candidates' links by their keys
+/// (`Candidate::keys`, the same stab, the same tests and the same order), so
+/// the two cannot disagree about which links match.
 ///
 /// ASN-0121's [`candidates`] — `cand`, computed for the same `q` — each home
 /// admitted by the reader once ahead of its links, and each admitted home's
@@ -351,12 +361,44 @@ fn satisfying<'a>(
 /// home whatever the descriptor's shape. The descriptor's own `home` slot is
 /// a COVERAGE constraint (CN-STAB); `readable` is the authorization one,
 /// orthogonal to it.
+///
+/// REFUSES ONE THING: an answer of more than [`MAX_FOUND_LINKS`] links,
+/// [`TooManyLinks`] — and judges it BEFORE the answer is built. The read
+/// walks the candidate homes once, the home rule asked of each ahead of its
+/// links, and finds each admitted home's satisfying links as the keys the
+/// store holds them by, no further than the key past what the bound has
+/// left: counted as they are found, none lifted. Past the bound it stops
+/// there, having made no address, and a home it never reached is never
+/// read; within it, the keys are lifted into the answer, once. So a refused
+/// find costs the walk and a key a link it counted, and a find answered
+/// costs its links' addresses and no set beside them. The count is of the
+/// links the reader may read — the homes the rule refuses add nothing to it
+/// — so whether a descriptor is refused follows what its reader could have
+/// been answered, and tells nothing of a home it may not read. A caller
+/// refused here pages the same answer with [`window_ftt_on`].
+///
+/// # Errors
+///
+/// [`TooManyLinks`] where the descriptor's answer under `readable` would
+/// name more than [`MAX_FOUND_LINKS`] links.
 pub fn findlinks_ftt_on<W: DiscoveryWorld>(
     s: &Snapshot<W>,
     q: &FourSet,
     readable: &dyn Fn(&Address) -> bool,
-) -> Vec<Address> {
-    satisfying(s.world().links(), q, readable).collect()
+) -> Result<Vec<Address>, TooManyLinks> {
+    let l = s.world().links();
+    // The budget first: every admitted home's links as keys, counted.
+    let mut found: Vec<&Tumbler> = Vec::new();
+    for cand in candidates(l, q) {
+        if !home_admitted(readable, cand.home()) {
+            continue;
+        }
+        found.extend(cand.keys(l, None, MAX_FOUND_LINKS + 1 - found.len()));
+        if found.len() > MAX_FOUND_LINKS {
+            return Err(TooManyLinks);
+        }
+    }
+    Ok(LinkState::lifted(found).collect())
 }
 
 /// The count operation over the descriptor family (ASN-0132 CN-*): the
@@ -438,6 +480,61 @@ pub fn window_ftt_on<W: DiscoveryWorld>(
         readable,
         cur,
         n,
+    )
+}
+
+/// Windowed enumeration over the descriptor family, answered as the links'
+/// values: [`window_ftt_on`]'s page read out as rows, each the link at its
+/// address with its whole value and the position that minted it.
+///
+/// THE WALK is [`window_ftt_on`]'s — the same candidates in the same order,
+/// the home rule asked of each home it reaches once, ahead of that home's
+/// links, the homes behind the cursor passed unasked, the cursor's home cut
+/// strictly past it, every `Address` a legal cursor and none checked — and
+/// each key it finds is lifted, read and dated in turn, so a row is what a
+/// read of that link by its address answers this reader at this snapshot,
+/// and a link homed where the reader may not read is no row at all. The
+/// rows are a prefix of the batch [`window_ftt_on`] answers the same
+/// request under the same `readable`.
+///
+/// THE PAGE'S BOUNDS are `sets::value_pages`': at most `n` rows held between
+/// 1 and [`crate::MAX_PAGE_ROWS`], a bound on the walk and never only on
+/// the cut; at most [`crate::MAX_ANSWER_SPANS`] spans over the rows,
+/// counted off each stored link before its value is built; and `fits`, the
+/// caller's own budget for what the page may weigh, asked of each row as it
+/// is built — the first row it refuses ends the page before it. A page a
+/// bound ended is not exhausted and its `next` is its last row, so the next
+/// page begins where the bound stopped; [`LinkValuePage`] states what a
+/// page promises. Total, as [`window_ftt_on`] is: it refuses nothing. Where
+/// `fits` refuses the first row a page would carry, the page comes back
+/// with no row and `exhausted` false, and the caller answers its reader a
+/// refusal of its own in that page's place: no page can pass that row.
+///
+/// WHAT A PAGE COSTS: [`window_ftt_on`]'s page — the homes it passes and its
+/// own links, a home's hits on the driving slot looked at where a link slot
+/// is constrained — and, a row, one lift, one `readlink`, one `minted_at`
+/// and the row's value built. Nothing of a home the reader may not read is
+/// read, weighed or counted.
+pub fn window_ftt_values_on<W: DiscoveryWorld>(
+    s: &Snapshot<W>,
+    q: &FourSet,
+    cur: Cursor,
+    n: usize,
+    readable: &dyn Fn(&Address) -> bool,
+    fits: &mut dyn FnMut(&LinkValueRow) -> bool,
+) -> LinkValuePage {
+    let w = s.world();
+    let l = w.links();
+    value_pages(
+        l,
+        w.m3(),
+        candidates(l, q),
+        |cand| cand.home(),
+        |cand, cursor, n| cand.keys(l, cursor, n),
+        readable,
+        cur,
+        n,
+        fits,
     )
 }
 

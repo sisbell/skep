@@ -26,6 +26,62 @@ fn an_answer_past_the_cap_is_read_no_further() {
     assert_eq!(read_to_close(&mut &[7u8; 11][..], 10).unwrap(), None);
 }
 
+/// A connection that hands over `step` bytes a read, and counts what was
+/// read of it.
+struct Counted<'a> {
+    bytes: &'a [u8],
+    step: usize,
+    read: usize,
+}
+
+impl Read for Counted<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.step.min(buf.len()).min(self.bytes.len() - self.read);
+        buf[..n].copy_from_slice(&self.bytes[self.read..self.read + n]);
+        self.read += n;
+        Ok(n)
+    }
+}
+
+/// The buffer an answer is read into never grows past the cap: an answer
+/// whose head declares a body past the cap is refused at its head, read no
+/// further than the read that brought the head — however the head arrived,
+/// a byte a read among them — one that declares a body within the cap is
+/// read whole into a buffer no larger than the cap, and one that declares
+/// none is read to its close within the cap or refused at the byte past it.
+#[test]
+fn an_answer_is_read_into_no_more_than_its_cap_and_refused_at_its_head_where_it_declares_more() {
+    let answer = |declared: Option<usize>, body: usize| {
+        let mut answer = match declared {
+            Some(n) => format!("HTTP/1.1 200 OK\r\nContent-Length: {n}\r\n\r\n").into_bytes(),
+            None => b"HTTP/1.1 200 OK\r\n\r\n".to_vec(),
+        };
+        answer.resize(answer.len() + body, b'x');
+        answer
+    };
+    let declared = answer(Some(1_000_000), 1_000_000);
+    for step in [usize::MAX, 1] {
+        let mut conn = Counted { bytes: &declared, step, read: 0 };
+        assert_eq!(read_to_close(&mut conn, 500_000).unwrap(), None, "declared past the cap");
+        assert!(conn.read <= READ_CHUNK, "refused at the head: {} bytes read of a cap of 500000", conn.read);
+    }
+    let mut conn = Counted { bytes: &declared, step: usize::MAX, read: 0 };
+    let raw = read_to_close(&mut conn, declared.len()).unwrap().expect("within the cap, read whole");
+    assert!(raw == declared && raw.capacity() <= declared.len(), "one buffer of the answer's size: {} for {}", raw.capacity(), declared.len());
+    // A body shorter than its head declares is read to the close: the
+    // exchange names it truncated, never too large.
+    let short = answer(Some(400_000), 1_000);
+    assert_eq!(read_to_close(&mut Counted { bytes: &short, step: usize::MAX, read: 0 }, 500_000).unwrap().map(|raw| raw.len()), Some(short.len()));
+    // No length declared: to the close within the cap, and no further than
+    // the byte past it.
+    let undeclared = answer(None, 300_000);
+    let raw = read_to_close(&mut Counted { bytes: &undeclared, step: 7_000, read: 0 }, 400_000).unwrap().expect("within the cap");
+    assert!(raw == undeclared && raw.capacity() <= 400_000, "the buffer within the cap: {}", raw.capacity());
+    let mut conn = Counted { bytes: &undeclared, step: 7_000, read: 0 };
+    assert_eq!(read_to_close(&mut conn, 100_000).unwrap(), None, "past the cap");
+    assert!(conn.read <= 100_000 + 7_000, "read no further than the read that passed the cap: {}", conn.read);
+}
+
 /// One whole request off `s`: the head to its blank line, then exactly
 /// the body its `Content-Length` declares. The dialer writes the head
 /// and the body in two calls, so a single `read` may answer with the

@@ -327,8 +327,15 @@ impl World {
                 // One entry a document of the list, an unregistered one its
                 // refusal in its place.
                 let entry = |doc: &str| {
-                    if self.registered.contains(doc) {
-                        json!({"doc": doc, "published": true, "owner": ACCOUNT})
+                    // A document stands where it is registered or a member of
+                    // its trunk is.
+                    if self.registered.contains(doc) || self.registered.iter().any(|member| member.strip_prefix(doc).is_some_and(|rest| rest.starts_with('.'))) {
+                        // The newest member of the trunk's chain: the
+                        // registered `⟨trunk⟩.k` of the greatest `k`.
+                        let trunk = doc.split('.').take(5).collect::<Vec<_>>().join(".");
+                        let members = self.registered.iter().filter_map(|other| other.strip_prefix(&format!("{trunk}.")).filter(|k| !k.contains('.')).and_then(|k| k.parse::<u64>().ok()));
+                        let head = members.max().map(|k| format!("{trunk}.{k}"));
+                        json!({"doc": doc, "published": true, "owner": ACCOUNT, "head": head})
                     } else {
                         json!({"code": "doc_not_registered", "disposition": "permanent"})
                     }
@@ -538,12 +545,11 @@ fn the_first_build_reads_each_published_document_once_token_free_and_completes_a
 
 /// `search.md` §2.4: "The head member's address is the LATEST TRUNK MEMBER
 /// any MINTING row names"; a DAUGHTER's row moves no head; "where the feed
-/// above the floor holds no publish row … the shell finds the head by
-/// probing the trunk's ordinals … with `doc_metadata` until the board
-/// answers `doc_not_registered`"; an edition's parts are read at that
-/// member, never at the bare address.
+/// above the floor holds no publish row" the shell reads the head off one
+/// `doc_metadata` of the document, whose `head` the board answers; an
+/// edition's parts are read at that member, never at the bare address.
 #[test]
-fn a_minting_row_moves_the_head_a_daughter_moves_none_and_an_unnamed_trunk_is_probed() {
+fn a_minting_row_moves_the_head_a_daughter_moves_none_and_an_unnamed_trunks_head_is_read() {
     let mut w = World::claimed();
     w.publish_member("1.0.1.0.64", 1, "first edition");
     w.publish_member("1.0.1.0.64", 2, "second edition");
@@ -571,7 +577,7 @@ fn a_minting_row_moves_the_head_a_daughter_moves_none_and_an_unnamed_trunk_is_pr
     let answer = consumer.search(Who::Guest, "probed", &SearchOpts::default()).unwrap();
     assert_eq!(answer.hits[0].member.as_ref().map(ToString::to_string).as_deref(), Some("1.0.1.0.66.3"));
     let probes: Vec<String> = dialer.served.lock().unwrap().iter().filter(|s| s.line == "POST /op doc_metadata").map(|s| serde_json::from_slice::<Value>(&s.body).unwrap()["docs"][0].as_str().unwrap().to_string()).collect();
-    assert_eq!(probes, ["1.0.1.0.1.1", "1.0.1.0.66.1", "1.0.1.0.66.2", "1.0.1.0.66.4", "1.0.1.0.66.3"], "the trunk probed once per such document, doubling to `doc_not_registered` then bisecting: {probes:?}");
+    assert_eq!(probes, ["1.0.1.0.1", "1.0.1.0.66"], "the head read once per such document, of the document itself: {probes:?}");
     let reads: Vec<String> = dialer.served.lock().unwrap().iter().filter(|s| s.line == "POST /op retrieve_v").map(|s| serde_json::from_slice::<Value>(&s.body).unwrap()["specs"][0]["doc"].as_str().unwrap().to_string()).collect();
     assert!(reads.contains(&"1.0.1.0.64.2".to_string()) && !reads.contains(&"1.0.1.0.64".to_string()), "{reads:?}");
 }
@@ -1438,6 +1444,39 @@ fn a_discovered_grant_widens_a_range_and_its_revocation_leaves_the_hit_held_with
     assert_eq!(granted.grant, Some(Grant { kind: GrantKind::Named, issuer: addr("1.0.2") }), "the cell's keys written beside the range when the widening added it");
 }
 
+/// The discovery reads the links it has not read a list: `n` grant-typed
+/// links naming the session's account — each from the node, so none is a
+/// grant this client honors — are read by one list a wire list's worth,
+/// where a link at a time read `n`, and the next poll reads none of them
+/// again. Each figure is said before any is judged.
+#[test]
+fn the_discovery_reads_the_links_it_has_not_read_a_list() {
+    let mut counted = Vec::new();
+    for n in [1u64, 100, 1_613, 4_097] {
+        let mut w = World::claimed();
+        for i in 1..=n {
+            w.grants.push(GrantRow { link: format!("1.0.2.0.1.0.2.{i}"), from: "1".to_string(), to: SUB_ACCOUNT.to_string() });
+        }
+        let world = shared(w);
+        let (b, dialer) = board(&world);
+        let tmp = tempfile::tempdir().unwrap();
+        let consumer = Consumer::open(&b, SearchDir::new(tmp.path())).unwrap();
+        consumer.poll().unwrap();
+        let tok = token();
+        consumer.widen(session(&tok)).unwrap();
+        let lists = dialer.lines().iter().filter(|line| *line == "POST /op read_link").count() as u64;
+        println!("C-MEASURE the search discovery, {n} links: {lists} read_link of {} requests", dialer.lines().len());
+        world.lock().unwrap().position += 1;
+        consumer.poll().unwrap();
+        let again = dialer.lines().iter().filter(|line| *line == "POST /op read_link").count() as u64;
+        assert_eq!(again, lists, "{n} links: a link read once is not read again");
+        counted.push((n, lists));
+    }
+    for (n, lists) in counted {
+        assert_eq!(lists, n.div_ceil(4_096), "{n} links: one list a wire list's worth");
+    }
+}
+
 /// `client.md` §4e.3: NARROW — "The supplement's file stays"; `search.md` §4:
 /// "a query runs over the published index alone"; a re-widening "finds the
 /// supplement held below its last position and fetches from there".
@@ -1989,27 +2028,32 @@ fn a_refusal_off_the_wires_spelling_is_recorded_as_unrecognized() {
     );
 }
 
-/// `search.md` §2.4's trunk probe over a dense trunk of a thousand members:
-/// the head found by doubling to the first unregistered member and
-/// bisecting, in twenty-one reads where a member at a time reads a
-/// thousand and one.
+/// `search.md` §2.4's head read: the head of a trunk whose publishes lie
+/// below what the feed holds is one `doc_metadata` of the document, whose
+/// `head` the board answers — one request for a trunk of one member, of a
+/// hundred and of 4,097, where a reader that probes the trunk's members
+/// sends more with every doubling.
 #[test]
-fn a_dense_trunk_is_probed_by_doubling_then_bisecting() {
-    let mut w = World::claimed();
-    for k in 1..=1000 {
-        w.registered.insert(format!("1.0.1.0.66.{k}"));
+fn a_trunks_head_is_one_read_whatever_its_members() {
+    for members in [1u32, 100, 4_097] {
+        let mut w = World::claimed();
+        for k in 1..=members {
+            w.registered.insert(format!("1.0.1.0.66.{k}"));
+        }
+        w.docs.insert(format!("1.0.1.0.66.{members}"), Doc { text: b"the newest edition".to_vec(), refuse: None });
+        w.publish("1.0.1.0.66", "the bare address floats");
+        let world = shared(w);
+        let (b, dialer) = board(&world);
+        let tmp = tempfile::tempdir().unwrap();
+        let consumer = Consumer::open(&b, SearchDir::new(tmp.path())).unwrap();
+        consumer.poll().unwrap();
+        let answer = consumer.search(Who::Guest, "newest", &SearchOpts::default()).unwrap();
+        let head = format!("1.0.1.0.66.{members}");
+        let asked: Vec<Value> = dialer.served.lock().unwrap().iter().filter(|s| s.line == "POST /op doc_metadata").map(|s| serde_json::from_slice::<Value>(&s.body).unwrap()["docs"].clone()).filter(|docs| docs[0].as_str().unwrap().starts_with("1.0.1.0.66")).collect();
+        println!("G-MEASURE the head of a trunk of {members} members: {} requests", asked.len());
+        assert_eq!(answer.hits[0].member.as_ref().map(ToString::to_string).as_deref(), Some(head.as_str()), "{members} members");
+        assert_eq!(asked, [json!(["1.0.1.0.66"])], "{members} members: one read, of the document");
     }
-    w.docs.insert("1.0.1.0.66.1000".to_string(), Doc { text: b"the thousandth edition".to_vec(), refuse: None });
-    w.publish("1.0.1.0.66", "the bare address floats");
-    let world = shared(w);
-    let (b, dialer) = board(&world);
-    let tmp = tempfile::tempdir().unwrap();
-    let consumer = Consumer::open(&b, SearchDir::new(tmp.path())).unwrap();
-    consumer.poll().unwrap();
-    let answer = consumer.search(Who::Guest, "thousandth", &SearchOpts::default()).unwrap();
-    assert_eq!(answer.hits[0].member.as_ref().map(ToString::to_string).as_deref(), Some("1.0.1.0.66.1000"));
-    let probes = dialer.served.lock().unwrap().iter().filter(|s| s.line == "POST /op doc_metadata" && serde_json::from_slice::<Value>(&s.body).unwrap()["docs"][0].as_str().unwrap().starts_with("1.0.1.0.66.")).count();
-    assert!(probes <= 21, "{probes} probes");
 }
 
 /// A session's account is `principal_prefix`'s answer: one deeper than the

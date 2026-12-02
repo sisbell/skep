@@ -5,10 +5,10 @@
 
 use std::collections::BTreeSet;
 
-use skep_address::{Address, Nat, SpanSet};
+use skep_address::{Address, Nat, SpanSet, Tumbler};
 use skep_arrangement::{Marker, Ispan, ShotTerms};
 use skep_content::Val;
-use skep_discovery::{Cursor, GoOn, LinkRow, OrphanReport, SupClaim, Window};
+use skep_discovery::{Cursor, GoOn, LinkRow, LinkValueRow, OrphanReport, SupClaim, Window};
 use skep_kernel::Seq;
 use skep_links::{Endset, Invalid, Link, ReadPrice};
 use skep_namespace::PrincipalId;
@@ -230,6 +230,82 @@ pub struct LinkRead {
     pub retracted_at: Option<Seq>,
 }
 
+// ── what an answer weighs ──
+//
+// M10 holds two answers to a budget in BYTES: a `read_link` list and a page
+// of links' values. It fixes no byte format (the codec seam), so it counts
+// an answer's WEIGHT: the text M1 writes its tumblers in — the one rendering
+// a tumbler has, which a codec spells verbatim — and a frame a span, a slot,
+// an entry and an answer, the most a transport may spend around that text.
+// `Response::weight` states the rule and what the transport owes it.
+
+/// The frame of one span: the bytes a transport may spend rendering a span
+/// beside its two tumblers' text, the separator after it among them.
+const SPAN_FRAME: usize = 24;
+
+/// The frame of one slot: its brackets and the separator after it.
+const SLOT_FRAME: usize = 3;
+
+/// The frame of one entry of a link list: its members' names and
+/// punctuation, the three numbers it carries at their longest — the two
+/// positions and the time the transport fills later — the time's source,
+/// the link's own brackets, and the separator after the entry.
+const ENTRY_FRAME: usize = 136;
+
+/// The frame of one row of a page of links' values, beside its address's
+/// text: its members' names and punctuation, its position at its longest,
+/// the link's own brackets, and the separator after the row.
+const ROW_FRAME: usize = 56;
+
+/// The frame of one answer: its envelope — the response's name, its
+/// position, a page's cursor aside from the address it spells and its
+/// terminal flag — and the head a transport sends before the body.
+const ANSWER_FRAME: usize = 1024;
+
+/// Returns the bytes M1 writes `t` in: each component in decimal, a dot
+/// between two.
+///
+/// It is the length of `t`'s `Display`, counted off the components and
+/// built nowhere, but for a component past a machine word, whose text is
+/// made to be measured.
+fn text_bytes(t: &Tumbler) -> usize {
+    let digits = |n: &Nat| match u64::try_from(n) {
+        Ok(0) => 1,
+        Ok(word) => word.ilog10() as usize + 1,
+        Err(_) => n.to_string().len(),
+    };
+    t.iter().map(digits).sum::<usize>() + t.len() - 1
+}
+
+/// Returns what a link's value weighs: a frame a slot, and a span its frame
+/// and its two tumblers' text.
+fn link_weight(link: &Link) -> usize {
+    link.slots()
+        .map(|slot| SLOT_FRAME + slot.spans().map(|span| SPAN_FRAME + text_bytes(span.start()) + text_bytes(span.width())).sum::<usize>())
+        .sum()
+}
+
+/// Returns what one row of a page of links' values weighs: its frame, its
+/// address's text and its link's value.
+pub(crate) fn row_weight(row: &LinkValueRow) -> usize {
+    ROW_FRAME + text_bytes(row.a.tumbler()) + link_weight(&row.link)
+}
+
+/// Returns what a page's cursor adds to the answer's weight: the text of
+/// the address it spells, none where it names none.
+pub(crate) fn cursor_weight(next: Option<&Address>) -> usize {
+    next.map_or(0, |a| text_bytes(a.tumbler()))
+}
+
+impl LinkRead {
+    /// Returns what this entry weighs in the answer that carries it
+    /// ([`Response::weight`]): its frame, and its link's value where it
+    /// holds one.
+    pub fn weight(&self) -> usize {
+        ENTRY_FRAME + self.link.as_ref().map_or(0, link_weight)
+    }
+}
+
 /// One document of a `doc_metadata` list, answered in its place (PUB-8.12):
 /// publication state, shot terms and fork source.
 ///
@@ -242,7 +318,14 @@ pub struct LinkRead {
 /// recomputed client-side because ω is the store's word (`None` is
 /// unreachable for a registered document and stands only so the shape never
 /// invents an account); `birth` is the [`BirthVersion`] of a document whose
-/// chain has a member, absent for one with none; `terms` are the
+/// chain has a member, absent for one with none; `head` is the newest member
+/// of that same chain — the trunk head a reader of the bare document floats
+/// to (PUB-2.49, PUB-2.53; M5's `trunk_head`), read off M3's frontier at one
+/// lookup — answered for the trunk whichever address of the document is
+/// named, a version member and a daughter under one among them, and absent
+/// while the trunk's chain has no member, as it is for every private
+/// document; a client that wants a document's newest version reads it here
+/// and probes no member for it; `terms` are the
 /// [`ShotTerms`] of the address named — the count the shot that minted that
 /// member placed, the base its request named, the base extent its copy
 /// took, the stretches of that base its ispans replaced (none for a shot
@@ -336,6 +419,8 @@ pub struct DocumentMetadata {
     pub owner: Option<Address>,
     /// The trunk's birth version, absent while its chain has no member.
     pub birth: Option<BirthVersion>,
+    /// The trunk's newest version member, absent while its chain has none.
+    pub head: Option<Address>,
     /// The shot terms of the address named, where a shot minted it.
     pub terms: Option<ShotTerms>,
     /// Where a `version` or a `stage` minted the address named, its
@@ -509,6 +594,29 @@ pub enum Response {
     Count { n: usize, as_of: Seq },
     /// window_v / window_ftt.
     Page { window: Window, as_of: Seq },
+    /// window_v / window_ftt with `values` set: one page of the links'
+    /// values.
+    ///
+    /// `links` are M8's [`LinkValueRow`]s, a prefix of the batch the plain
+    /// page answers the same request, in its order: each the link at its
+    /// address with its whole value and the position of the commit that
+    /// minted it — what a `read_link` of that address answers this caller at
+    /// this `as_of`, less the transport's time. A row's link is a link and
+    /// never absent: a link homed where the caller may not read is no row,
+    /// so the page spells nothing of it and its rows' count tells nothing of
+    /// how many were left out (PUB-6.6, PUB-6.13). `next` is the last row's
+    /// address, or the cursor unchanged where there is none.
+    ///
+    /// `exhausted` is said, never derived from the rows' count: true where
+    /// the walk ran out of links and nothing ended the page, false where a
+    /// bound did — M8's row bound, its span budget, or the weight this
+    /// surface holds the answer to ([`Response::weight`]) — and then the
+    /// page carries at least one row and the next begins with the row the
+    /// bound stopped at. So a page shorter than the `n` asked is the last
+    /// only where it says so, the one place this page and [`Response::Page`]
+    /// differ. M8's `LinkValuePage`, whose relations hold of the three as
+    /// that type states them.
+    LinkValuePage { links: Vec<LinkValueRow>, next: Cursor, exhausted: bool, as_of: Seq },
     /// count_v_by_home (the link-sets design §7, W10 (a)): the readable
     /// homes holding a link on the region, in ascending address order, each
     /// with the number of its distinct links there — M8's `HomeCounts`,
@@ -721,11 +829,12 @@ impl Response {
     pub fn as_of(&self) -> Option<Seq> {
         // One catalogue, written here and in `as_of_mut`: the coordinate law
         // (`every_read_reports_the_committed_head_as_its_as_of`) asks both of
-        // twenty-two of the twenty-eight read shapes — every one but the
-        // read by identity's, the content frontier's and the four pages, the
-        // image's, the projection's, the discoverability read's and
-        // COMPARE's — and counts the shapes it visits, so the two cannot
-        // come to classify one of those twenty-two differently.
+        // twenty-three of the twenty-nine read shapes — every one but the
+        // read by identity's, the content frontier's and the four pages of
+        // a read cut short, the image's, the projection's, the
+        // discoverability read's and COMPARE's — and counts the shapes it
+        // visits, so the two cannot come to classify one of those
+        // twenty-three differently.
         match self {
             Response::Delivery { as_of, .. }
             | Response::IDelivery { as_of, .. }
@@ -737,6 +846,7 @@ impl Response {
             | Response::EffectiveOwner { as_of, .. }
             | Response::Count { as_of, .. }
             | Response::Page { as_of, .. }
+            | Response::LinkValuePage { as_of, .. }
             | Response::Homes { as_of, .. }
             | Response::Links { as_of, .. }
             | Response::Endsets { as_of, .. }
@@ -781,6 +891,7 @@ impl Response {
             | Response::EffectiveOwner { as_of, .. }
             | Response::Count { as_of, .. }
             | Response::Page { as_of, .. }
+            | Response::LinkValuePage { as_of, .. }
             | Response::Homes { as_of, .. }
             | Response::Links { as_of, .. }
             | Response::Endsets { as_of, .. }
@@ -806,6 +917,53 @@ impl Response {
             | Response::Rejected(_) => None,
         }
     }
+
+    /// The most bytes an answer this surface weighs may weigh: 8 MiB and
+    /// 64 KiB, the frame routes' request cap with room for a head beside it
+    /// (wire.md §Transport), which is the most a client of this wire reads
+    /// of one answer.
+    ///
+    /// Two answers are held to it, each as it is built: a `read_link` list
+    /// is refused `TooManyItems` whole where its entries pass it, and a page
+    /// of links' values ends before the row that would ([`Response::weight`]).
+    pub const MAX_ANSWER_BYTES: usize = 8 * 1024 * 1024 + 64 * 1024;
+
+    /// Returns what this answer weighs, where it is one M10 holds to
+    /// [`Response::MAX_ANSWER_BYTES`]: a `read_link` list's and a page of
+    /// links' values'; `None` for every other shape.
+    ///
+    /// **The weight is M10's count of an answer's bytes**, made without a
+    /// byte format: the text M1 writes each tumbler in — the one rendering a
+    /// tumbler has, components in decimal with a dot between — and a frame
+    /// around it, the same for every answer of a shape. A span weighs its
+    /// two tumblers' text and 24 bytes; a slot 3; an entry of a link list
+    /// 136, a row of a page 56 and its address's text; and the answer 1,024,
+    /// with a page's cursor's text beside it. An entry's frame holds its
+    /// time at its longest whether or not the transport has filled it, so
+    /// the weight an answer is admitted at is the weight it still has once
+    /// it is dated.
+    ///
+    /// **The transport owes the frames.** A codec that spells a tumbler as
+    /// M1 writes it, and spends no more than these frames around the text —
+    /// the envelope and the head it sends before the body inside the
+    /// answer's 1,024 — renders an admitted answer in at most its weight, so
+    /// in at most [`Response::MAX_ANSWER_BYTES`]. M10 checks none of it: a
+    /// transport with a wider frame owes its own count. The production
+    /// codec's suite holds its rendering inside the weight, a span and an
+    /// entry at a time.
+    pub fn weight(&self) -> Option<usize> {
+        match self {
+            Response::LinkValue { links, .. } => Some(ANSWER_FRAME + links.iter().map(LinkRead::weight).sum::<usize>()),
+            Response::LinkValuePage { links, next, .. } => {
+                Some(ANSWER_FRAME + cursor_weight(next.as_ref()) + links.iter().map(row_weight).sum::<usize>())
+            }
+            _ => None,
+        }
+    }
+
+    /// The weight an answer starts at before any entry or row is counted:
+    /// its own frame.
+    pub(crate) const EMPTY_WEIGHT: usize = ANSWER_FRAME;
 
     /// Returns every minted position an age read answered, each with its
     /// time slot, in the answer's order.
@@ -873,6 +1031,7 @@ impl Response {
             | Response::EffectiveOwner { .. }
             | Response::Count { .. }
             | Response::Page { .. }
+            | Response::LinkValuePage { .. }
             | Response::Homes { .. }
             | Response::Links { .. }
             | Response::Endsets { .. }

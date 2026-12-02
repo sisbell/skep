@@ -77,7 +77,7 @@ use crate::board::{ChangesAnswer, ChangesQuery};
 use super::enumerate::{read_record, Record};
 use super::request::{AlsoPlaces, End, EntryHome, Request};
 use super::send::{Ack, AckVia};
-use super::{owned_by, trunk_of, Door, Fault, Inputs, MemberImage, Publisher, Ispan};
+use super::{home_of_link, owned_by, trunk_of, Door, Fault, Inputs, MemberImage, Publisher, Ispan};
 
 /// The ispans and places after the twin pre-check re-composed what the
 /// draft's records already name.
@@ -194,7 +194,9 @@ pub(crate) fn twin_records(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, 
         let draft = draft.to_string();
         let unit = frames::unit_span(&draft).as_array().cloned().unwrap_or_default();
         for chunk in native.chunks(super::enumerate::MAX_WIRE_LIST) {
-            for hit in door.addrs(&draft, &frames::find_links_four(Slot::Spans(&unit), Slot::Spans(chunk), Slot::Any, Slot::Spans(&subtype)))? {
+            let hits = door.addrs(&draft, &frames::find_links_four(Slot::Spans(&unit), Slot::Spans(chunk), Slot::Any, Slot::Spans(&subtype)))?;
+            door.prefetch_links(hits.iter().filter(|hit| !records.iter().any(|r| r.link.to_string() == **hit) && home_of_link(hit).is_some_and(|home| owned_by(home, p.account))))?;
+            for hit in hits {
                 if records.iter().any(|r| r.link.to_string() == hit) {
                     continue;
                 }
@@ -337,6 +339,7 @@ pub(crate) fn landed_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, r
                 let span = [frames::i_span(&ispan.i_start_text(), ispan.width)];
                 let hits = door.addrs(&home, &frames::find_links_four(Slot::Spans(&unit), Slot::Spans(&span), Slot::Any, Slot::Spans(&subtype)))?;
                 let mut record = None;
+                door.prefetch_links(hits.iter().filter(|hit| home_of_link(hit).is_some_and(|home| owned_by(home, p.account))))?;
                 for hit in hits {
                     if let Some(r) = read_record(door, p, &hit)? {
                         record = Some(r);
@@ -398,7 +401,9 @@ pub(crate) fn landed_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, r
         }
         Base::EditionClaims => {
             let v = door.answered(&draft, &frames::edition_claims(&draft))?;
-            for row in crate::board::answers::edition_claims(&v) {
+            let rows = crate::board::answers::edition_claims(&v);
+            door.prefetch_links(rows.iter().filter(|row| owned_by(&row.home, p.account)).map(|row| &row.claim))?;
+            for row in rows {
                 if !owned_by(&row.home, p.account) {
                     continue;
                 }
@@ -830,6 +835,9 @@ pub(crate) fn deposits_at(door: &Door<'_>, home: &str, at: u64) -> Result<(Vec<(
     let past = lower_bound(true)?;
     let mut out = Vec::new();
     let mut seen = BTreeSet::new();
+    // The commit's own links read ahead in lists: the searches kept the
+    // ones they probed, and the rest are read here, not one at a time.
+    door.prefetch_links((first..past).map(|k| format!("{home}.0.2.{k}")))?;
     for k in first..past {
         if !seen.insert(k) {
             continue;

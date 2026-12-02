@@ -167,6 +167,12 @@ struct Fake {
     /// in `retracted` and not here is retracted by a record that was itself
     /// retracted.
     searched: Vec<&'static str>,
+    /// The read-with links standing from an edition to a set, `(edition,
+    /// set, homes)`: a four-set search by the two ends answers one link a
+    /// home, `<home>.0.2.1`, each read back from the edition to the set
+    /// exactly and typed read-with, and `doc_metadata` answers each home an
+    /// unpublished document of the session's account.
+    read_with: Option<(&'static str, &'static str, Vec<String>)>,
     /// The active supersession claims standing, `(old, home)`: `in_claims`
     /// at `old` answers each as a claim homed in `home`, whose owner
     /// `effective_owner` answers as the home's account prefix.
@@ -265,7 +271,12 @@ impl Dialer for Fake {
             "find_links_ftt" => {
                 let to = frame["q"]["to"][0]["start"].as_str().unwrap_or("");
                 let ty = frame["q"]["ty"][0]["start"].as_str().unwrap_or("");
-                let hits: Vec<String> = if ty == T_RETRACTION && self.searched.contains(&to) { vec![format!("{}.0.2.9", to.rsplit_once(".0.2.").map_or(to, |(home, _)| home))] } else { Vec::new() };
+                let from = frame["q"]["from"][0]["start"].as_str().unwrap_or("");
+                let hits: Vec<String> = match &self.read_with {
+                    Some((edition, set, homes)) if ty == T_READ_WITH && from == *edition && to == *set => homes.iter().map(|home| format!("{home}.0.2.1")).collect(),
+                    _ if ty == T_RETRACTION && self.searched.contains(&to) => vec![format!("{}.0.2.9", to.rsplit_once(".0.2.").map_or(to, |(home, _)| home))],
+                    _ => Vec::new(),
+                };
                 ok(json!({"resp": "addrs", "addrs": hits, "as_of": 1}))
             }
             // One entry an address, each a link of three unit spans minted
@@ -275,10 +286,17 @@ impl Dialer for Fake {
                     let home = a.rsplit_once(".0.2.").map_or(a, |(home, _)| home);
                     let unit = |addr: &str| json!([{"start": addr, "width": format!("{}1", "0.".repeat(addr.split('.').count() - 1))}]);
                     let retracted_at = if self.retracted.contains(&a) { json!(8) } else { Value::Null };
+                    if let Some((edition, set, _)) = self.read_with.as_ref().filter(|(_, _, homes)| homes.iter().any(|h| h == home)) {
+                        return json!({"at": 5, "link": {"slots": [unit(edition), unit(set), unit(T_READ_WITH)]}, "retracted_at": retracted_at, "time": null, "time_from": null});
+                    }
                     json!({"at": 5, "link": {"slots": [unit(home), unit(home), unit("1.1.0.1.0.1.0.3.13")]}, "retracted_at": retracted_at, "time": null, "time_from": null})
                 };
                 let links: Vec<Value> = frame["links"].as_array().into_iter().flatten().filter_map(Value::as_str).map(entry).collect();
                 ok(json!({"resp": "link_value", "links": links, "as_of": 1}))
+            }
+            "doc_metadata" if self.read_with.is_some() => {
+                let docs: Vec<Value> = frame["docs"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|doc| json!({"doc": doc, "published": false, "owner": "1.0.1"})).collect();
+                ok(json!({"resp": "doc_metadata", "docs": docs, "as_of": 1}))
             }
             "in_claims" => {
                 let y = frame["y"].as_str().unwrap_or("");
@@ -1201,5 +1219,29 @@ fn a_well_known_creation_is_signed_over_its_slots_own_address_as_the_client_sign
         assert!(matches!(halt, Unattested::Refused(_)), "{refused}: {halt}");
         assert_eq!(frame, refused, "{refused}: nothing is attached");
         assert!(key.take().is_empty(), "{refused}: nothing is signed");
+    }
+}
+
+/// The read-with check reads its hits' links a list and their homes'
+/// metadata a list: `n` read-with links from an edition to a set, each in
+/// an unpublished home of the session's account, are found by one search
+/// and read by one list of the links and one of the homes, a wire list's
+/// worth apiece, where a hit at a time read three frames a hit; and none
+/// stands in a published home. Each figure is said before any is judged.
+#[test]
+fn the_read_with_check_reads_its_hits_and_their_homes_a_list_apiece() {
+    let mut counted = Vec::new();
+    for n in [1u64, 100, 1_613, 4_097] {
+        let homes: Vec<String> = (0..n).map(|i| format!("1.0.1.0.{}", 1_000 + i)).collect();
+        let g = Ground::over(Fake { read_with: Some(("1.0.1.0.1", "1.0.1.0.65", homes)), ..Fake::default() });
+        let stands = g.composer().read_with_stands("1.0.1.0.1", "1.0.1.0.65").expect("the check");
+        let dialed = g.fake.dialed();
+        let count = |op: &str| dialed.iter().filter(|d| *d == op).count() as u64;
+        println!("C-MEASURE the read-with check, {n} hits: {} read_link, {} effective_owner and {} doc_metadata of {} requests", count("read_link"), count("effective_owner"), count("doc_metadata"), dialed.len());
+        assert!(!stands, "{n} hits: none in a published home");
+        counted.push((n, count("read_link"), count("effective_owner"), count("doc_metadata")));
+    }
+    for (n, links, owners, homes) in counted {
+        assert_eq!((links, owners, homes), (n.div_ceil(4_096), 0, n.div_ceil(4_096)), "{n} hits: a list of the links and a list of their homes, and no owner read beside them");
     }
 }

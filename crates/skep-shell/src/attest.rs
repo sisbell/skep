@@ -68,8 +68,8 @@ use std::ops::Range;
 use serde_json::{json, Value};
 use skep_address::{Address, Nat, Span, Tumbler};
 use skep_client::address::{document_of, well_known_of, WELL_KNOWN_SLOTS};
-use skep_client::board::{frames, list_entries, publish_cost, sole_entry, whole_image_read, Answer, Board, PublishCost, Rejection, Token, T_SUPERSEDES};
-use skep_client::dial::{DialError, MAX_ANSWER_BYTES};
+use skep_client::board::{answer_too_large, frames, publish_cost, read_list, sole_entry, whole_image_read, Answer, Board, ListAnswer, ListFault, PublishCost, Rejection, Token, T_SUPERSEDES};
+use skep_client::dial::MAX_ANSWER_BYTES;
 use skep_client::halt::Halt;
 use skep_client::sign::{sig_hex, Signer};
 use skep_identity::{
@@ -433,6 +433,12 @@ struct Kept {
     index: u32,
     offset: u32,
     len: u32,
+}
+
+/// Returns whether a list read's fault is the dialer's refusal of an answer
+/// past its cap: the fault a list is read as its halves on.
+fn too_large(fault: &Option<Halt>) -> bool {
+    fault.as_ref().is_some_and(answer_too_large)
 }
 
 fn fault(state: impl Into<String>, cause: impl Into<String>) -> Halt {
@@ -1115,10 +1121,12 @@ impl Composer<'_> {
     /// spelled for it is signed over nothing that lands. No target, no
     /// read.
     ///
-    /// The board refuses a list whose values carry too many spans whole
-    /// (`too_many_items`), and the client reads no answer past its own cap;
-    /// a list refused either way is read again as its two halves, in order,
-    /// down to a list of one, whose refusal is the read's.
+    /// The read is the client's reader of many addresses (`read_list`): the
+    /// board refuses a list whole (`too_many_items`) where its answer would
+    /// weigh more than a client reads or its values carry too many spans,
+    /// and the client reads no answer past its own cap; a list refused
+    /// either way is read again as its two halves, in order, down to a list
+    /// of one, whose refusal is the read's.
     ///
     /// # Errors
     ///
@@ -1126,31 +1134,33 @@ impl Composer<'_> {
     /// where the answer is no list of as many entries as targets asked.
     fn retraction_stands(&self, targets: &[&str]) -> Result<Vec<bool>, Unattested> {
         let mut stands = Vec::with_capacity(targets.len());
-        // The lists still to read, the next one last.
-        let mut lists: Vec<&[&str]> = targets.chunks(MAX_WIRE_LIST).rev().collect();
-        while let Some(list) = lists.pop() {
-            let halves = || {
-                let (first, second) = list.split_at(list.len() / 2);
-                [second, first]
-            };
-            let answer = match self.board.op(Some(self.token), &frames::read_link(list)) {
-                Err(Halt::Dial(DialError::TooLarge { .. })) if list.len() > 1 => {
-                    lists.extend(halves());
-                    continue;
-                }
-                answer => answer?,
-            };
-            if let Answer::Document(v) = &answer {
-                if list.len() > 1 && Rejection::of(v).is_some_and(|r| r.key() == "too_many_items") {
-                    lists.extend(halves());
-                    continue;
-                }
-            }
-            let v = Self::document(answer)?;
-            let entries = list_entries(&v).filter(|entries| entries.len() == list.len()).ok_or_else(|| fault("the board's answer to a link list is no list of its links", v.to_string()))?;
-            stands.extend(entries.iter().map(|entry| !entry["link"].is_null() && !entry["retracted_at"].is_null()));
-        }
+        read_list(targets, |list| frames::read_link(list), |frame| self.listed(frame), too_large, |_, entry, _| {
+            stands.push(!entry["link"].is_null() && !entry["retracted_at"].is_null());
+            true
+        })
+        .map_err(|fault| Self::list_fault(fault, "the board's answer to a link list is no list of its links"))?;
         Ok(stands)
+    }
+
+    /// Makes one read of a list under the session, its answer's entries
+    /// read one at a time (`Board::op_list`). The fault is the read's halt,
+    /// or `None` at the death signal.
+    fn listed(&self, frame: &Value) -> Result<ListAnswer, Option<Halt>> {
+        self.board.op_list(Some(self.token), frame).map_err(Some)?.ok_or(None)
+    }
+
+    /// Maps the fault of a read of many addresses as the same fault of a
+    /// list of one is mapped ([`Composer::document`]): the death signal
+    /// [`Unattested::Died`], a halt its member, a rejection the board's
+    /// refusal verbatim, and an answer that is no list of its addresses a
+    /// halt of the shell's, stated by `no_list`.
+    fn list_fault(fault: ListFault<Option<Halt>>, no_list: &str) -> Unattested {
+        match fault {
+            ListFault::Read(None) => Unattested::Died,
+            ListFault::Read(Some(halt)) => halt.into(),
+            ListFault::Refused { rejection, answer, .. } => rejection.refused_one(&answer).into(),
+            ListFault::Shape { answer, .. } => self::fault(no_list, answer.to_string()).into(),
+        }
     }
 
     /// Returns whether a read-with from `edition` to `set` stands in a
@@ -1160,6 +1170,17 @@ impl Composer<'_> {
     /// exactly the two unit spans, its home's ω the account's and its home
     /// published.
     ///
+    /// **Its reads.** The find, then the hits' values in one `read_link`
+    /// list a wire list's worth, then one `doc_metadata` list of the homes
+    /// of the hits that stand exactly. A home's entry answers its owner's
+    /// seat beside its state — ω of the home's own account, the seat
+    /// `effective_owner` of that home answers, both being the one
+    /// longest-prefix match over the seats at or above the account the home
+    /// lies in — so no read of the owner is made. Where the board refuses a
+    /// hit's own read, or a home's entry stands refused in its place, the
+    /// lists cannot say what each hit's own reads would, and the hits are
+    /// read one at a time ([`Composer::read_with_stands_each`]).
+    ///
     /// # Errors
     ///
     /// Returns whatever a read refuses ([`Composer::read`]).
@@ -1167,9 +1188,66 @@ impl Composer<'_> {
         let q = json!({"op": "find_links_ftt", "q": {"home": "any", "from": frames::unit_span(edition), "to": frames::unit_span(set), "ty": frames::unit_span(T_READ_WITH)}});
         let v = self.read(&q)?;
         let hits: Vec<String> = v["addrs"].as_array().map(|hits| hits.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+        match self.read_with_stands_listed(&hits, edition, set) {
+            Some(stands) => stands,
+            None => self.read_with_stands_each(&hits, edition, set),
+        }
+    }
+
+    /// Decides [`Composer::read_with_stands`] of `hits` by two lists, or
+    /// answers `None` where a list cannot stand for each hit's own reads: a
+    /// list the board refuses that cannot be read shorter, an answer that
+    /// is no list, or a home refused in its place.
+    fn read_with_stands_listed(&self, hits: &[String], edition: &str, set: &str) -> Option<Result<bool, Unattested>> {
+        let homed: Vec<(&str, &str)> = hits.iter().filter_map(|hit| home_of_link(hit).map(|home| (hit.as_str(), home))).collect();
+        let links: Vec<&str> = homed.iter().map(|(hit, _)| *hit).collect();
+        // The homes of the hits whose stored ends are exactly the two unit
+        // spans, each once, in the hits' order.
+        let mut homes: Vec<&str> = Vec::new();
+        let exact = |entry: &Value, slot: usize, start: &str| {
+            let spans = entry["link"]["slots"][slot].as_array();
+            spans.is_some_and(|s| s.len() == 1) && entry["link"]["slots"][slot][0]["start"].as_str() == Some(start)
+        };
+        let listed = read_list(&links, |list| frames::read_link(list), |frame| self.listed(frame), too_large, |index, entry, _| {
+            let home = homed[index].1;
+            if exact(entry, 0, edition) && exact(entry, 1, set) && !homes.contains(&home) {
+                homes.push(home);
+            }
+            true
+        });
+        match listed {
+            Ok(()) => {}
+            Err(ListFault::Read(fault)) => return Some(Err(Self::list_fault(ListFault::Read(fault), ""))),
+            Err(ListFault::Refused { .. } | ListFault::Shape { .. }) => return None,
+        }
+        // Each home's owner's seat and its state, off the one entry.
+        let (mut stands, mut refused) = (false, false);
+        let listed = read_list(&homes, |list| frames::doc_metadata(list), |frame| self.listed(frame), too_large, |_, entry, _| {
+            match entry["published"].as_bool() {
+                Some(published) => stands |= published && entry["owner"].as_str() == Some(self.account),
+                None => refused = true,
+            }
+            true
+        });
+        match listed {
+            Ok(()) if !refused => Some(Ok(stands)),
+            Err(ListFault::Read(fault)) => Some(Err(Self::list_fault(ListFault::Read(fault), ""))),
+            Ok(()) | Err(ListFault::Refused { .. } | ListFault::Shape { .. }) => None,
+        }
+    }
+
+    /// Decides [`Composer::read_with_stands`] of `hits` one at a time: each
+    /// hit's value, its home's owner and its home's state read by
+    /// themselves, in the hits' order, so a refusal is met at the hit it is
+    /// of and never ahead of a hit that stands.
+    ///
+    /// # Errors
+    ///
+    /// Returns whatever a read refuses ([`Composer::read`]).
+    fn read_with_stands_each(&self, hits: &[String], edition: &str, set: &str) -> Result<bool, Unattested> {
         for hit in hits {
-            let Some(home) = home_of_link(&hit) else { continue };
-            let answer = self.read(&frames::read_link(&[&hit]))?;
+            let Some(home) = home_of_link(hit) else { continue };
+            let answer = self.read(&frames::read_link(&[hit]))?;
             let link = sole_entry(&answer).cloned().unwrap_or(Value::Null);
             let exact = |slot: usize, start: &str| {
                 let spans = link["link"]["slots"][slot].as_array();

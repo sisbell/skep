@@ -1872,3 +1872,119 @@ fn a_drafts_records_values_are_one_list_each_entry_as_its_list_of_one_answers() 
     }
     sd.shutdown();
 }
+
+/// `doc_metadata` answers a document's head over the wire: the newest
+/// member of its trunk, `null` while the chain has none, the same member
+/// whichever address of the document is named; at a past position the head
+/// as it stood there; and never on a refused entry, which carries no such
+/// member at all.
+#[test]
+fn doc_metadata_answers_the_trunks_head_at_the_head_and_as_it_stood() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let sd = spawn(dir.path());
+    let port = sd.port();
+    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let owner = open_session(port, CLAIMANT_PRINCIPAL);
+    assert!(doc_entry(port, Some(&signed), CLAIMANT_DOC1)["head"].is_null(), "no member, no head");
+    // A commit ahead of the first member's: a position to read below it.
+    let before = acked_at(&op(port, Some(&owner), &format!(r#"{{"op":"create_new_document","account":"{CLAIMANT_ACCOUNT}","published":false}}"#)));
+    let version = |published: &str| op(port, Some(&signed), &format!(r#"{{"op":"version","d_src":"{published}"}}"#));
+    let first = version(CLAIMANT_DOC1);
+    let (m1, at1) = (acked_addr(&first), acked_at(&first));
+    for named in [CLAIMANT_DOC1, m1.as_str()] {
+        assert_eq!(doc_entry(port, Some(&signed), named)["head"].as_str(), Some(m1.as_str()), "{named}: one member, the head");
+    }
+    let second = version(CLAIMANT_DOC1);
+    let m2 = acked_addr(&second);
+    for named in [CLAIMANT_DOC1, m1.as_str(), m2.as_str()] {
+        assert_eq!(doc_entry(port, None, named)["head"].as_str(), Some(m2.as_str()), "{named}: the trunk's newest member, never the address named");
+    }
+    // As it stood: at the first member's position, and just below it.
+    let at = |position: u64, doc: &str| sole(&op_at_ok(port, Some(&signed), position, &doc_metadata_frame(doc)));
+    for named in [CLAIMANT_DOC1, m1.as_str()] {
+        assert_eq!(at(at1, named)["head"].as_str(), Some(m1.as_str()), "{named}: at the first member's position the head is that member, the second not yet minted");
+    }
+    assert!(at(before, CLAIMANT_DOC1)["head"].is_null(), "below the first member's position the chain is empty");
+    // A refused entry is no metadata: it carries no `head` member.
+    let draft = create_doc(port, &owner, CLAIMANT_ACCOUNT);
+    for (refused, code) in [(doc_entry(port, None, &draft), "withheld"), (doc_entry(port, Some(&owner), "1.0.1.0.71.0.1.7"), "doc_not_registered")] {
+        assert_eq!(refused["code"].as_str(), Some(code), "{refused}");
+        assert!(refused.get("head").is_none(), "a refused entry carries no head: {refused}");
+    }
+    assert!(doc_entry(port, Some(&owner), &draft)["head"].is_null(), "a draft has no member to head it");
+    sd.shutdown();
+}
+
+/// A pass of a window's pages of values reads one state at a position, and
+/// at the head answers a link minted mid-pass in its cursor's home once.
+///
+/// Five links are minted in a draft and the first retracted. At the
+/// position of the third link's commit, through `/op-at`, a pass of
+/// two-row pages over the draft answers, on every page, that position as
+/// its `as_of`, and its rows are — address for address, link for link and
+/// position for position — the find and the list read at that position:
+/// the three links that stood there, the first among them. At the head a
+/// pass of one-row pages is interrupted after its first page by a new link
+/// in the same draft, and reads every link standing once, in address
+/// order, the new one last: a continuation is cut past its cursor and
+/// never begun again from its home's first link.
+#[test]
+fn a_pass_of_values_reads_one_state_at_a_position_and_a_link_minted_mid_pass_once() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let sd = spawn(dir.path());
+    let port = sd.port();
+    let owner = open_session(port, CLAIMANT_PRINCIPAL);
+    let draft = create_doc(port, &owner, CLAIMANT_ACCOUNT);
+    let mint = |n: u64| {
+        let v = op(port, Some(&owner), &link_frame(&draft, &addrs_slot(&[]), &addrs_slot(&[]), &ghost_ty(&draft, n)));
+        (acked_addr(&v), acked_at(&v))
+    };
+    let links: Vec<(String, u64)> = (1..=5).map(mint).collect();
+    let retraction = acked_addr(&op(port, Some(&owner), &format!(r#"{{"op":"nullify","home":"{draft}","target":"{}"}}"#, links[0].0)));
+    let q = format!(r#"{{"from":"any","home":{},"to":"any","ty":"any"}}"#, unit_span(&draft));
+    let window = |cur: Option<&str>, n: u64, values: bool| {
+        let cur = cur.map_or("null".to_string(), |c| format!(r#""{c}""#));
+        format!(r#"{{"cur":{cur},"n":{n},"op":"window_ftt","q":{q}{}}}"#, if values { r#","values":true"# } else { "" })
+    };
+    // At the third link's position.
+    let position = links[2].1;
+    let (mut cur, mut rows): (Option<String>, Vec<Value>) = (None, Vec::new());
+    loop {
+        let page = op_at_ok(port, Some(&owner), position, &window(cur.as_deref(), 2, true));
+        let page = expect_resp(&page, "link_value_page");
+        assert_eq!(page["as_of"].as_u64(), Some(position), "every page is of the position asked");
+        rows.extend(page["links"].as_array().expect("rows").iter().cloned());
+        if page["exhausted"] == json!(true) {
+            break;
+        }
+        cur = page["next"].as_str().map(str::to_string);
+    }
+    let found = op_at_ok(port, Some(&owner), position, &format!(r#"{{"op":"find_links_ftt","q":{q}}}"#));
+    let addrs: Vec<&str> = expect_resp(&found, "addrs")["addrs"].as_array().expect("addrs").iter().filter_map(Value::as_str).collect();
+    assert_eq!(addrs, links[..3].iter().map(|(a, _)| a.as_str()).collect::<Vec<_>>(), "the three links that stood at the position, the one retracted since among them");
+    let listed = op_at_ok(port, Some(&owner), position, &format!(r#"{{"op":"read_link","links":[{}]}}"#, addrs.iter().map(|a| format!(r#""{a}""#)).collect::<Vec<_>>().join(",")));
+    let entries = expect_resp(&listed, "link_value")["links"].as_array().expect("entries").clone();
+    assert_eq!(rows.len(), addrs.len(), "a row a link the find answers");
+    for ((row, a), entry) in rows.iter().zip(&addrs).zip(&entries) {
+        assert_eq!(row, &json!({"a": a, "at": entry["at"], "link": entry["link"]}), "the row is the list read's entry at that position, under its address");
+    }
+    // At the head, a link minted in the cursor's home after the first page.
+    let first = op(port, Some(&owner), &window(None, 1, true));
+    let first = expect_resp(&first, "link_value_page");
+    let mut read: Vec<String> = first["links"].as_array().expect("rows").iter().filter_map(|row| row["a"].as_str().map(str::to_string)).collect();
+    assert_eq!(read, [links[1].0.clone()], "the first link standing: the retracted one is no row");
+    let late = mint(6).0;
+    let mut cur = first["next"].as_str().map(str::to_string);
+    loop {
+        let page = op(port, Some(&owner), &window(cur.as_deref(), 1, true));
+        let page = expect_resp(&page, "link_value_page");
+        read.extend(page["links"].as_array().expect("rows").iter().filter_map(|row| row["a"].as_str().map(str::to_string)));
+        if page["exhausted"] == json!(true) {
+            break;
+        }
+        cur = page["next"].as_str().map(str::to_string);
+    }
+    let standing: Vec<String> = links[1..].iter().map(|(a, _)| a.clone()).chain([retraction, late]).collect();
+    assert_eq!(read, standing, "every link standing once, in address order, the one minted mid-pass last");
+    sd.shutdown();
+}

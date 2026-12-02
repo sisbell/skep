@@ -684,9 +684,28 @@ pub enum Op {
     /// Descriptor census (ASN-0132).
     CountFtt { q: FourSet },
     /// Windowed region enumeration (ASN-0108).
-    WindowV { d: Address, region: Vec<Span>, cur: Cursor, n: usize },
+    ///
+    /// `values` picks what a page carries. Unset, the links' addresses
+    /// ([`Response::Page`](crate::Response::Page)), at most `n` of them. Set,
+    /// the links themselves ([`Response::LinkValuePage`](crate::Response::LinkValuePage)):
+    /// a row a link, its address, its whole value and the position that
+    /// minted it — what a `read_link` of each address would answer this
+    /// caller at this state — the rows a prefix of the batch the unset form
+    /// answers the same request. A page of values holds no more rows than
+    /// M8's row bound whatever `n` says, and ends before the row that would
+    /// take it past M8's span budget or past what an answer may weigh
+    /// ([`Response::MAX_ANSWER_BYTES`](crate::Response::MAX_ANSWER_BYTES)),
+    /// saying `exhausted: false` with its cursor on the last row carried;
+    /// it is refused `TooManyItems` only where the one row it would begin
+    /// with weighs more than an answer may, as a `read_link` of that link is.
+    /// The home rule, the cursor and the document consulted are the unset
+    /// form's.
+    WindowV { d: Address, region: Vec<Span>, cur: Cursor, n: usize, values: bool },
     /// Windowed descriptor enumeration (ASN-0108, FTT reading).
-    WindowFtt { q: FourSet, cur: Cursor, n: usize },
+    ///
+    /// `values` is [`Op::WindowV`]'s: unset, a page of addresses; set, a
+    /// page of the links' values, bounded and cut as that op states.
+    WindowFtt { q: FourSet, cur: Cursor, n: usize, values: bool },
     /// The count by home that lifts no link (the link-sets design §7,
     /// W10 (a)): per readable home holding a link that touches the region,
     /// in address order, the number of its distinct links there, counted

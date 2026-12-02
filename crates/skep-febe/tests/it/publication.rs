@@ -1079,3 +1079,83 @@ fn the_price_read_answers_the_price_the_one_function_computes_and_writes_nothing
     let Response::PublishCost { price, .. } = ex(&fx.febe, fx.user, naming(Some(&draft), vec![also], vec![original])) else { panic!("no price answered") };
     assert_eq!(price.entries, 1, "the owner reads its own: the original an entry");
 }
+
+/// A document's metadata answers its head: the newest member of the trunk's
+/// own chain.
+///
+/// Over a published document versioned to one member, two, a hundred and
+/// 4,097, the entry's `head` is the member a probe of the trunk's members
+/// finds last — the last address the chain registers, found by doubling and
+/// then bisecting as a client without the member would — whichever address
+/// of the document is named: the bare document, its first member, its
+/// newest, and a daughter under its first. A document with no member
+/// answers none, and so does a draft; and a document the reader may not
+/// read answers its refusal in its place, which carries no head.
+#[test]
+fn a_documents_metadata_answers_the_newest_member_of_its_trunk() {
+    let (fx, unreadable) = setup_with_unreadable();
+    let head_of = |doc: &Address| sole_doc(ex(&fx.febe, fx.user, Op::DocMetadata { docs: vec![doc.clone()] })).map(|meta| meta.head);
+    let member = |doc: &Address, k: u64| -> Address {
+        let comps = doc.tumbler().iter().cloned().chain([skep_address::Nat::from(k)]);
+        skep_address::validate(skep_address::Tumbler::new(comps).expect("nonempty")).expect("a member's address")
+    };
+    let edition = create_edition(&fx);
+    deposit3(&fx, &edition);
+    assert_eq!(head_of(&edition), Ok(None), "a chain with no member has no head");
+    let draft = create_doc(&fx);
+    assert_eq!(head_of(&draft), Ok(None), "a draft has no member to head it");
+    // The probe a reader without the member makes: the last registered
+    // trunk member, found by doubling to the first unregistered and
+    // bisecting between the two.
+    let registered = |k: u64| sole_doc(ex(&fx.febe, fx.user, Op::DocMetadata { docs: vec![member(&edition, k)] })).is_ok();
+    let probed = || -> Option<Address> {
+        if !registered(1) {
+            return None;
+        }
+        let (mut lo, mut hi) = (1u64, 2u64);
+        while registered(hi) {
+            lo = hi;
+            hi *= 2;
+        }
+        while hi - lo > 1 {
+            let mid = lo + (hi - lo) / 2;
+            if registered(mid) {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        Some(member(&edition, lo))
+    };
+    let (mut minted, mut daughter) = (0u64, None);
+    for members in [1u64, 2, 100, 4_097] {
+        let mut newest = None;
+        while minted < members {
+            newest = Some(ack_addr(ex(&fx.febe, fx.user, Op::Version { d_src: edition.clone(), published: None })).0);
+            minted += 1;
+        }
+        let newest = newest.expect("a member was minted");
+        assert_eq!(newest, member(&edition, members), "the chain is dense: the newest member is the {members}th");
+        assert_eq!(probed(), Some(newest.clone()), "{members} members: the probe finds the newest");
+        assert_eq!(head_of(&edition), Ok(Some(newest.clone())), "{members} members: the bare document answers its head");
+        for named in [member(&edition, 1), newest.clone()] {
+            assert_eq!(head_of(&named), Ok(Some(newest.clone())), "{members} members: {named:?} answers its trunk's head, never itself");
+        }
+        if members == 2 {
+            // A daughter under the first member: a chain of its own, which
+            // heads nothing of the trunk's.
+            daughter = Some(ack_addr(ex(&fx.febe, fx.user, Op::Version { d_src: member(&edition, 1), published: None })).0);
+        }
+        if let Some(daughter) = &daughter {
+            assert_eq!(head_of(daughter), Ok(Some(newest.clone())), "{members} members: a daughter answers its trunk's head");
+        }
+    }
+    // A document its reader may not read answers its refusal in its place
+    // — a refused entry is no metadata, so it carries no head — beside the
+    // head of the document the same list reads.
+    unreadable.lock().expect("no poisoning").push(draft.clone());
+    let other = fx.febe.open_session(OTHER);
+    let skep_febe::Response::DocMetadata { mut docs, .. } = ex(&fx.febe, other, Op::DocMetadata { docs: vec![draft.clone(), edition.clone()] }) else { panic!("a list answer") };
+    assert_eq!(docs.pop().expect("the edition's entry").map(|meta| meta.head), Ok(Some(member(&edition, 4_097))));
+    assert_withheld_entry(docs.pop().expect("the draft's entry"), &draft);
+}

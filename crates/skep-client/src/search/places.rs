@@ -257,13 +257,6 @@ pub(crate) fn account_of(addr: &Address) -> Option<Address> {
     address_of(&comps[..second_zero])
 }
 
-/// Returns the trunk member `D.k` of document `doc`.
-pub(crate) fn member_of(doc: &Address, k: u64) -> Option<Address> {
-    let mut comps: Vec<Nat> = doc.tumbler().iter().cloned().collect();
-    comps.push(Nat::from(k));
-    address_of(&comps)
-}
-
 /// Returns the node's own prefix, the first component of `addr`.
 ///
 /// Every address of the board lies under it.

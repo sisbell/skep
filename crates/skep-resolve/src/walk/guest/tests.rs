@@ -108,7 +108,7 @@ impl Fixed {
 
     /// Returns every link `read_link` was asked for, in order.
     fn links_read(&self) -> Vec<String> {
-        self.asked.borrow().iter().filter(|f| f["op"] == "read_link").filter_map(|f| f["links"][0].as_str().map(str::to_string)).collect()
+        self.asked.borrow().iter().filter(|f| f["op"] == "read_link").flat_map(|f| f["links"].as_array().cloned().unwrap_or_default()).filter_map(|link| link.as_str().map(str::to_string)).collect()
     }
 
     fn served(&self, frame: &Value) -> Value {
@@ -119,10 +119,14 @@ impl Fixed {
                     self.listed.iter().filter(|(t, _)| *ty == json!([unit_span_json(t)])).map(|(_, link)| link.as_str()).collect();
                 json!({ "resp": "window", "window": { "batch": batch, "exhausted": true } })
             }
-            "read_link" => match self.links.get(frame["links"][0].as_str().expect("a link")) {
-                Some(slots) => json!({ "resp": "link_value", "links": [{ "link": { "slots": slots } }] }),
-                None => json!({ "resp": "link_value", "links": [{ "link": null }] }),
-            },
+            "read_link" => {
+                // One entry an address of the list, in its order.
+                let entry = |link: &Value| match self.links.get(link.as_str().expect("a link")) {
+                    Some(slots) => json!({ "link": { "slots": slots } }),
+                    None => json!({ "link": null }),
+                };
+                json!({ "resp": "link_value", "links": frame["links"].as_array().expect("a list").iter().map(entry).collect::<Vec<_>>() })
+            }
             "image" => {
                 let doc = frame["d"].as_str().expect("a doc");
                 let (from, width) = (count(&frame["region"][0]["start"], "1."), count(&frame["region"][0]["width"], "0."));
@@ -411,4 +415,29 @@ fn an_atom_on_the_second_page_of_its_homes_image_is_found_at_the_head() {
     let (home, atom) = (a(ORG_DOC1), a(&format!("{ORG_DOC1}.0.1.9000")));
     assert_eq!(atom_at_head(&board, &home, &atom), Ok(Some("the record".to_string())));
     assert_eq!(*images.borrow(), [9_000, 1, 4_097], "the guess at the atom's own ordinal, then the whole image in two frames");
+}
+
+/// The walk reads the links a scan lists a list: `n` links the binding's
+/// scan lists in the binding home — each of another type, so none is a
+/// binding — are read by one list a wire list's worth beside the list of
+/// the claim's scan, where a link at a time read `n` and one, and the prefix
+/// stands unregistered. Each figure is said before any is judged.
+#[test]
+fn the_walk_reads_the_links_a_scan_lists_a_list() {
+    let mut counted = Vec::new();
+    for n in [1u64, 100, 1_613, 4_097] {
+        let mut board = Fixed::default().claim("1.0.1.0.1.0.2.1", CLAIMANT);
+        for i in 0..n {
+            board = board.link(t_binding(), &format!("1.0.1.0.1.0.2.{}", 2 + i), slot(&["1.0.1.0.1.0.1.1"]), slot(&[ORG]), json!([unit_span_json(t_endpoint())]));
+        }
+        let board = Rc::new(board);
+        let (resolution, _) = guest(&board, "1.2").expect("the walk");
+        let lists = board.asked.borrow().iter().filter(|f| f["op"] == "read_link").count() as u64;
+        println!("C-MEASURE the guest walk, {n} links listed: {lists} read_link of {} requests", board.asked.borrow().len());
+        assert!(matches!(resolution, Resolution::Unregistered { .. }), "{n} links: none is a binding");
+        counted.push((n, lists));
+    }
+    for (n, lists) in counted {
+        assert_eq!(lists, 1 + n.div_ceil(4_096), "{n} links: the claim's list and one list a wire list's worth");
+    }
 }

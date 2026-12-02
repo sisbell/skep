@@ -230,7 +230,7 @@ fn the_per_set_home_read_over_a_large_set_reports_its_cost() {
         ..FourSet::any()
     };
     let view = usize::try_from(VIEW).expect("small");
-    let as_built = || findlinks_ftt_on(&snap, &q, &every_home).len();
+    let as_built = || findlinks_ftt_on(&snap, &q, &every_home).expect("a find within its bound").len();
     let within = || {
         let links = snap.world().links();
         let touch = links

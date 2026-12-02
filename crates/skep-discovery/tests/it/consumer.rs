@@ -204,7 +204,7 @@ fn m8s_request_and_answer_types_are_reachable_through_this_crate() {
         ..m8::FourSet::any()
     };
     assert_eq!(
-        m8::findlinks_ftt_on(&snap, &q, &every_home),
+        m8::findlinks_ftt_on(&snap, &q, &every_home).expect("a find within its bound"),
         vec![claim.clone()]
     );
 

@@ -63,7 +63,8 @@ pub fn splitmix64(rng: &mut u64) -> u64 {
 /// `discoverable_from_page` the two pointwise reads' pages (wire.md §Link
 /// discovery reads); `compare_page` a compare's page past the operand
 /// budget (wire.md §Content & provenance reads); `publish_cost` the price
-/// of a publication (wire.md §Arrangement).
+/// of a publication (wire.md §Arrangement); `link_value_page` a window's
+/// page of its links' values (wire.md §Link discovery reads).
 pub const RESP_SHAPES: &[&str] = &[
     "ack",
     "ack_addr",
@@ -79,6 +80,7 @@ pub const RESP_SHAPES: &[&str] = &[
     "effective_owner",
     "count",
     "page",
+    "link_value_page",
     "homes",
     "links",
     "endsets",

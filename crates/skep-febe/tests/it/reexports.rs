@@ -94,7 +94,7 @@ fn a_request_is_built_spelling_one_crate() {
             cur: Some(CompareGoOn { rho1: operand_go_on.clone(), rho2: operand_go_on }),
         },
         Op::FindLinksFtt { q: q.clone() }, // M8
-        Op::WindowFtt { q, cur, n: 1 },
+        Op::WindowFtt { q, cur, n: 1, values: false },
         Op::MakeLink {
             home: doc.clone(),
             from: SlotArg::Resolve(vec![vspec.clone()]), // M7

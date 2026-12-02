@@ -245,7 +245,7 @@ use super::{home_of_link, owned_by, trunk_of, Door, Fault, StoredIspan, Inputs, 
 /// (wire.md §Rejection codes, `slot_too_large`; the publish shot's lists).
 /// The read-through's batched reads and the request's lists are chunked and
 /// priced by it; `price` pins it to the board's.
-pub const MAX_WIRE_LIST: usize = 4096;
+pub const MAX_WIRE_LIST: usize = frames::MAX_WIRE_LIST;
 
 /// The most ispans one frame may place — the codec's own cap on a shot's
 /// `ispans`, the store's number for what one request places, 65,536: a
@@ -1926,6 +1926,10 @@ pub(crate) fn enumerate_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs
         candidates.push(Candidate { link: link_addr, home: home_addr, value, via, successors: Vec::new(), revised: false, touching: false, left_out: false, unchanged: false });
         Ok(())
     };
+    // The links `keep` reads a hit at a time, read ahead in lists: those
+    // homed in the person's own documents off the trunk, the ones it keeps.
+    let ours = |link: &str| home_of_link(link).is_some_and(|home| owned_by(home, p.account) && !trunk.as_deref().is_some_and(|e| trunk_of(home).as_deref() == Some(e)));
+    door.prefetch_links(addrs.iter().filter(|a| ours(a)))?;
     for a in &addrs {
         keep(a, Via::Region, door, &mut candidates, false)?;
     }
@@ -1939,6 +1943,7 @@ pub(crate) fn enumerate_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs
     for chunk in published_words.chunks(MAX_WIRE_LIST) {
         let mut hits = door.addrs(&d, &frames::find_links_four(Slot::Any, Slot::Spans(chunk), Slot::Any, Slot::Any))?;
         hits.extend(door.addrs(&d, &frames::find_links_four(Slot::Any, Slot::Any, Slot::Spans(chunk), Slot::Any))?);
+        door.prefetch_links(hits.iter().filter(|hit| ours(hit)))?;
         for hit in hits {
             keep(&hit, Via::Region, door, &mut candidates, false)?;
         }
@@ -1955,6 +1960,7 @@ pub(crate) fn enumerate_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs
     let subtype_spans = subtype.as_array().cloned().unwrap_or_default();
     for chunk in spans.chunks(MAX_WIRE_LIST) {
         let hits = door.addrs(&d, &frames::find_links_four(Slot::Any, Slot::Any, Slot::Spans(chunk), Slot::Spans(&subtype_spans)))?;
+        door.prefetch_links(hits.iter().filter(|hit| !record_seen.contains(*hit) && home_of_link(hit).and_then(account_of).is_some()))?;
         for hit in hits {
             if !record_seen.insert(hit.clone()) {
                 continue;
@@ -1978,6 +1984,10 @@ pub(crate) fn enumerate_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs
             hits.extend(door.addrs(&d, &frames::find_links_four(Slot::Any, Slot::Spans(chunk), Slot::Any, Slot::Any))?);
             hits.extend(door.addrs(&d, &frames::find_links_four(Slot::Any, Slot::Any, Slot::Spans(chunk), Slot::Any))?);
         }
+        // The hits' values read ahead in lists. A home's state is read
+        // once a home by the loop itself: which homes it asks turns on what
+        // it has kept by then.
+        door.prefetch_links(hits.iter().filter(|hit| home_of_link(hit).is_some_and(|home| owned_by(home, p.account))))?;
         let mut hit_seen: BTreeSet<String> = BTreeSet::new();
         for hit in hits {
             if !hit_seen.insert(hit.clone()) {
@@ -2006,6 +2016,7 @@ pub(crate) fn enumerate_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs
     for c in &mut candidates {
         let link = c.link.to_string();
         let ins = answers::claims(&door.answered(&link, &frames::in_claims(&link))?);
+        door.prefetch_links(ins.iter().filter(|r| r.active && owned_by(&r.home, p.account) && parse_address(&r.claim).is_some() && parse_address(&r.new).is_some()).map(|r| &r.new))?;
         for row in ins.iter().filter(|r| r.active && owned_by(&r.home, p.account)) {
             let (Some(claim), Some(new)) = (parse_address(&row.claim), parse_address(&row.new)) else { continue };
             let published_home = home_of_link(&row.new).is_some_and(|h| inputs.is_published_home(h));

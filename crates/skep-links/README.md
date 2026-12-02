@@ -29,7 +29,11 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   and the overlap matcher [skep-discovery](../skep-discovery) presents:
   a coverage index grouped by home, with a directory naming the homes a
   query could meet before any link is touched, so a reader stabs the
-  homes it may read and pays nothing for the links of the rest.
+  homes it may read and pays nothing for the links of the rest: a
+  home's stab reads the levels that home files at and no other home's,
+  a span a query names twice is walked and tested once, and a page of
+  one home is cut past its cursor by the links' keys, a link lifted
+  only where it is answered.
 
 - **The publication and its price** — `LinkWriter::publication` stages
   the publish shot with its correspondence records, its deposits and each

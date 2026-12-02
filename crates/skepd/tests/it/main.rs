@@ -41,6 +41,7 @@ mod h1_residue;
 mod hazard;
 mod head;
 mod health;
+mod heap;
 mod history;
 mod http_lifecycle;
 mod identity_slice;

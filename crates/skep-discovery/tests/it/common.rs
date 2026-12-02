@@ -731,7 +731,7 @@ impl Reads<'_> {
     }
 
     pub fn findlinks_ftt(&self, q: &FourSet) -> Vec<Address> {
-        findlinks_ftt_on(&self.0.snapshot(), q, &every_home)
+        findlinks_ftt_on(&self.0.snapshot(), q, &every_home).expect("a find within its bound")
     }
 
     pub fn count_ftt(&self, q: &FourSet) -> usize {

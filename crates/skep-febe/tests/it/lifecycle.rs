@@ -457,7 +457,7 @@ fn the_link_family_answers_end_to_end() {
     let w = page(ex(
         &fx.febe,
         fx.user,
-        Op::WindowV { d: d.clone(), region: region.clone(), cur: None, n: 1 },
+        Op::WindowV { d: d.clone(), region: region.clone(), cur: None, n: 1, values: false },
     ));
     assert_eq!(w.batch.len(), 1);
     assert!(!w.exhausted, "a window of one over two links has a next page");
@@ -481,7 +481,7 @@ fn the_link_family_answers_end_to_end() {
         count(ex(&fx.febe, fx.user, Op::CountFtt { q: home_q() })) >= 2,
         "the descriptor census counts at least the two links just made"
     );
-    let w = page(ex(&fx.febe, fx.user, Op::WindowFtt { q: home_q(), cur: None, n: 1 }));
+    let w = page(ex(&fx.febe, fx.user, Op::WindowFtt { q: home_q(), cur: None, n: 1, values: false }));
     assert_eq!(w.batch.len(), 1);
 
     // Pointwise projection & discoverability.
@@ -732,7 +732,7 @@ fn refusals_arrive_typed_classified_and_localized() {
     let rej = rejected(ex(
         &fx.febe,
         fx.user,
-        Op::WindowV { d: d.clone(), region: vec![vspan(2, 1, 1)], cur: None, n: 1 },
+        Op::WindowV { d: d.clone(), region: vec![vspan(2, 1, 1)], cur: None, n: 1, values: false },
     ));
     assert_eq!(rej.code, RejectCode::BadRegion);
     assert_eq!(rej.disposition, Disposition::Permanent);

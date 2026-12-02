@@ -530,7 +530,9 @@ fn original_of(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, mark: &str, 
     }
     let Some(link) = parse_address(&claim.old) else { return Ok(None) };
     let mut covered: Vec<StoredIspan> = Vec::new();
-    for copy in answers::claims(&door.answered(&claim.old, &frames::in_claims(&claim.old))?) {
+    let copies = answers::claims(&door.answered(&claim.old, &frames::in_claims(&claim.old))?);
+    door.prefetch_links(copies.iter().filter(|copy| copy.active && copy.old == claim.old).map(|copy| &copy.new))?;
+    for copy in copies {
         if !copy.active || copy.old != claim.old {
             continue;
         }
@@ -642,6 +644,11 @@ pub(crate) fn panel_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, e:
     let unit = |a: &str| frames::unit_span(a).as_array().cloned().unwrap_or_default();
     let mut removals = Vec::new();
     let hits = door.addrs(&draft, &frames::find_links_four(Slot::Spans(&unit(&draft)), Slot::Any, Slot::Any, Slot::Spans(&unit(T_HELD_REMOVAL))))?;
+    // The records read ahead in lists, then the marks they name: the loop
+    // below reads each as it did, off what is kept.
+    door.prefetch_links(&hits)?;
+    let marks = hits.iter().filter_map(|hit| door.kept_link(hit)).filter(|value| value.typed_exactly(T_HELD_REMOVAL));
+    door.prefetch_links(marks.filter_map(|value| value.to.first().filter(|s| s.is_unit()).map(|s| s.start.clone())).filter(|mark| home_of_link(mark).is_some()))?;
     for hit in hits {
         let Some(value) = door.link(&hit)? else { continue };
         if !value.typed_exactly(T_HELD_REMOVAL) {
@@ -663,13 +670,16 @@ pub(crate) fn panel_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, e:
     // far document or a type's own.
     door.step("homes");
     let mut published: BTreeMap<String, bool> = BTreeMap::new();
+    door.prefetch_metadata(e.homes.iter().map(|(home, _)| home.to_string()))?;
     for (home, _) in &e.homes {
         let home_text = home.to_string();
         let state = door.metadata(&home_text)?.published;
         published.insert(home_text, state);
     }
     door.step("far");
-    for doc in far_documents(inputs, e) {
+    let far = far_documents(inputs, e);
+    door.prefetch_metadata(far.iter().filter(|doc| !published.contains_key(*doc)))?;
+    for doc in far {
         if let Entry::Vacant(slot) = published.entry(doc) {
             let state = door.metadata(slot.key())?.published;
             slot.insert(state);
@@ -734,6 +744,7 @@ fn edition_links(door: &Door<'_>, inputs: &Inputs, e: &Enumeration) -> Result<us
     // more ispans than the board answers in one read.
     let hits = door.region_addrs(&draft, &e.image, &merged(places), RegionBound::BOARD)?;
     let mut n = 0;
+    door.prefetch_links(hits.iter().filter(|hit| home_of_link(hit).and_then(trunk_of).as_deref() == Some(trunk.as_str())))?;
     for hit in hits.iter().filter(|hit| home_of_link(hit).and_then(trunk_of).as_deref() == Some(trunk.as_str())) {
         if door.link(hit)?.is_some_and(|value| !is_record_class(&value) && touches(&value, &reinserted_image)) {
             n += 1;
@@ -995,13 +1006,18 @@ fn address_key(a: &str) -> String {
 pub(crate) fn read_with_stands(door: &Door<'_>, p: &Publisher<'_>, edition: &str, set: &str) -> Result<bool, Fault> {
     let unit = |a: &str| frames::unit_span(a).as_array().cloned().unwrap_or_default();
     let hits = door.addrs(set, &frames::find_links_four(Slot::Any, Slot::Spans(&unit(edition)), Slot::Spans(&unit(set)), Slot::Spans(&unit(T_READ_WITH))))?;
+    let exact = |slot: &[crate::board::answers::LinkSpan], start: &str| slot.len() == 1 && slot[0].start == start && slot[0].is_unit();
+    // The person's own rows read ahead in a list, then the homes of those
+    // that stand exactly: the loop below decides each as it did.
+    let own = |hit: &&String| home_of_link(hit).is_some_and(|home| owned_by(home, p.account));
+    door.prefetch_links(hits.iter().filter(own))?;
+    door.prefetch_metadata(hits.iter().filter(own).filter(|hit| door.kept_link(hit).is_some_and(|value| exact(&value.from, edition) && exact(&value.to, set))).filter_map(|hit| home_of_link(hit)))?;
     for hit in hits {
         let Some(home) = home_of_link(&hit) else { continue };
         if !owned_by(home, p.account) {
             continue;
         }
         let Some(value) = door.link(&hit)? else { continue };
-        let exact = |slot: &[crate::board::answers::LinkSpan], start: &str| slot.len() == 1 && slot[0].start == start && slot[0].is_unit();
         if !(exact(&value.from, edition) && exact(&value.to, set)) {
             continue;
         }

@@ -33,46 +33,42 @@
 //! an answer this client cannot read, never read as no base (SP-14).
 //!
 //! **The standing** ([`standing`]) is typed off the base's place in `doc`'s
-//! chain and `doc_metadata` reads of the trunk members past it. The head a
+//! chain and one `doc_metadata` read. The head a
 //! shot's base is judged against is a trunk member `⟨doc⟩.k`, never a
 //! daughter (PUB-2.53), so a base under a trunk member — `⟨doc⟩.k.…`, where
 //! a daughter's publication moves its draft's base, or a member a draft was
 //! staged from — is never the head: its shot lands as the base's own
 //! daughter, the head unmoved (PUB-2.37, PUB-2.55), and it stands
 //! [`Standing::Behind`] by its address, whatever the reads find (skep #807).
-//! The bare document is typed by one read of `doc`'s first member, a trunk
-//! member by a read of the member after it: an answer says the trunk moved
-//! past the base, `doc_not_registered` says it did not. The successor rule
-//! is the merge's (`merge::reads`), a trunk member's one version component
-//! plus one, copied here, since this module stands outside the merge's
-//! feature. Every standing is told, none refused: a draft begun from the
+//! The bare document is typed by one read of `doc`'s first member: an
+//! answer says a first member stands, `doc_not_registered` says none does.
+//! A trunk member is typed by the trunk's head: a head past the base says
+//! the trunk moved past it, and any other answer that it did not. Every
+//! standing is told, none refused: a draft begun from the
 //! bare document whose first member now stands
 //! ([`Standing::SupersededFirst`]) publishes beside that member as its
 //! daughter, as a draft behind the head publishes beside its base.
 //!
-//! **The head** a behind base names is the trunk's newest member. No read
-//! answers it, and a walk of the feed for it fails where the history is
-//! reclaimed, so it is found from the trunk member the base stands on or
-//! under: the members `k+1`, `k+2`, `k+4`, … read until one is not
-//! registered, then a binary search between the last that was and that one,
-//! as a home's frontier is found (`landed`'s `deposits_at`). Trunk members
-//! are minted one after another off one frontier, so none stands past one
-//! that does not and the search's test is monotonic: a base at the head
-//! takes one read, a base one version behind two, a base a hundred behind
-//! fourteen. The doubling ends with `u64`: a board answering every member
-//! read is refused [`Fault::Shape`] after 64 reads, not walked without end
-//! (SP-17).
+//! **The head** a behind base names is the trunk's newest member, and the
+//! board answers it: `doc_metadata(doc)` carries `head`, the newest member
+//! of the trunk's chain, `null` while the chain holds none (wire.md §The
+//! response envelope, `doc_metadata`). One read answers it however far
+//! behind the base stands. Trunk members are minted one after another off
+//! one frontier, so a trunk member is behind exactly where the head's
+//! version component is past its own.
 //!
 //! **The family left behind** ([`left_behind`]) is every draft `also` names,
 //! then — where this publication becomes the head — every other draft of
-//! the person's own whose recorded base is this draft's: one `doc_metadata`
-//! of each, read as the draft's own is. No read answers the drafts staged
-//! on a version, so the loop is over the caller's own list of drafts.
+//! the person's own whose recorded base is this draft's: `doc_metadata` of
+//! them all in as few lists as carry them, each entry read as the draft's
+//! own is. No read answers the drafts staged on a version, so the list is
+//! the caller's own list of drafts.
 
+use serde_json::Value;
 use skep_address::{validate, Address, Nat, Tumbler};
 
 use crate::address::parse_address;
-use crate::board::{answers, frames};
+use crate::board::{answers, frames, Rejection};
 
 use super::{shape, Door, Fault, Publisher};
 
@@ -155,17 +151,28 @@ pub fn draft_base(p: &Publisher<'_>, doc: &Address, draft: &Address) -> Result<B
 }
 
 /// Reads `draft`'s base off one `doc_metadata` of it, typed against `doc`'s
-/// chain: the draft's read of [`draft_base`], and each of [`left_behind`]'s.
+/// chain: the draft's read of [`draft_base`].
 fn recorded(door: &Door<'_>, doc: &str, draft: &Address) -> Result<Base, Fault> {
     let draft_text = draft.to_string();
     let frame = frames::doc_metadata(&[&draft_text]);
-    let answer = door.answered(&draft_text, &frame)?;
-    let meta = answers::sole_entry(&answer).and_then(answers::metadata).ok_or_else(|| shape(&frame, &answer))?;
+    let answer = door.read(&frame)?;
+    recorded_in(door, doc, &draft_text, &frame, &answer)
+}
+
+/// Types the base `answer` records for `draft` against `doc`'s chain:
+/// `answer` the `doc_metadata` answer of that one draft, `frame` the frame
+/// that asks it. It is [`recorded`]'s reading of its answer, and the
+/// reading of each of [`left_behind`]'s, whose answers come of one list.
+fn recorded_in(door: &Door<'_>, doc: &str, draft: &str, frame: &Value, answer: &Value) -> Result<Base, Fault> {
+    if let Some(r) = Rejection::of_one(answer) {
+        return Err(door.refuse(draft, &r, answer));
+    }
+    let meta = answers::sole_entry(answer).and_then(answers::metadata).ok_or_else(|| shape(frame, answer))?;
     let Some(base) = meta.base else {
         let free = meta.source.is_some_and(|source| !in_chain(&source, doc));
         return Ok(Base::Unrecorded(if free { Unrecorded::FreeStanding } else { Unrecorded::NoRecord }));
     };
-    let (Some(member), Some(copied)) = (parse_address(&base), meta.base_copied) else { return Err(shape(&frame, &answer)) };
+    let (Some(member), Some(copied)) = (parse_address(&base), meta.base_copied) else { return Err(shape(frame, answer)) };
     Ok(if in_chain(&base, doc) { Base::Recorded { base: member, copied } } else { Base::Unrecorded(Unrecorded::OtherChain) })
 }
 
@@ -173,20 +180,21 @@ fn recorded(door: &Door<'_>, doc: &str, draft: &Address) -> Result<Base, Fault> 
 ///
 /// The bare document is typed by `doc_metadata` of its first member: an
 /// answer is [`Standing::SupersededFirst`] and `doc_not_registered` is
-/// [`Standing::First`]. A trunk member is typed by the head read: a later
-/// member standing is [`Standing::Behind`] naming the newest, and none is
+/// [`Standing::First`]. A trunk member is typed by the trunk's head, one
+/// `doc_metadata` of `doc`: a head whose version component is past the
+/// base's is [`Standing::Behind`] naming it, and any other is
 /// [`Standing::AtHead`]. A base under a trunk member is
-/// [`Standing::Behind`] by its address, the head read from the trunk
-/// member above it, which names that member where no later one stands
+/// [`Standing::Behind`] by its address, naming the head the same read
+/// answers, or the trunk member above the base where no later one stands
 /// (the module doc).
 ///
 /// # Errors
 ///
-/// The reads' other faults, as [`draft_base`]'s reads answer them:
+/// The read's other faults, as [`draft_base`]'s reads answer them:
 /// `Fault::Unreadable`, `Fault::Shape`, `Fault::SessionEnded`, `Fault::Busy`
-/// and a `Fault::Halt` — never read as the member's absence (SP-14); and
-/// `Fault::Shape` where the board answers every member the head read asks,
-/// its doubling spent.
+/// and a `Fault::Halt` — never read as a member's absence (SP-14). The head
+/// read is of `doc`, so a `doc` the board does not hold is
+/// `Fault::NoSuchDocument` there.
 ///
 /// # Panics
 ///
@@ -198,8 +206,8 @@ pub fn standing(p: &Publisher<'_>, doc: &Address, base: &Address) -> Result<Stan
     door.step("standing");
     Ok(match place(doc, base).expect("a base in doc's chain") {
         Place::Bare { first } => if stands(&door, &first)? { Standing::SupersededFirst { first } } else { Standing::First },
-        Place::Trunk => head_past(&door, base)?.map_or(Standing::AtHead, |head| Standing::Behind { head }),
-        Place::Under { trunk } => Standing::Behind { head: head_past(&door, &trunk)?.unwrap_or(trunk) },
+        Place::Trunk => head_past(&door, doc, base)?.map_or(Standing::AtHead, |head| Standing::Behind { head }),
+        Place::Under { trunk } => Standing::Behind { head: head_past(&door, doc, &trunk)?.unwrap_or(trunk) },
     })
 }
 
@@ -216,37 +224,24 @@ fn stands(door: &Door<'_>, member: &Address) -> Result<bool, Fault> {
     }
 }
 
-/// Returns the newest trunk member past `member`, a registered trunk member:
-/// the trunk's head, or `None` where the member after `member` is not
-/// registered, `member` then being the head itself.
+/// Returns the newest trunk member past `member`, a trunk member of `doc`:
+/// the trunk's head, or `None` where the head is not past `member`,
+/// `member` then being the head itself.
 ///
-/// The read is the module doc's: doubling, then a binary search.
+/// It is one `doc_metadata` of `doc`, whose `head` the board answers (the
+/// module doc). The head is past `member` where its version component is
+/// the greater, the two being trunk members of the one document.
 ///
 /// # Errors
 ///
-/// [`stands`]'s; and `Fault::Shape` where every member the doubling asks is
-/// registered, up to the last offset a `u64` holds.
-fn head_past(door: &Door<'_>, member: &Address) -> Result<Option<Address>, Fault> {
-    let past = |by: u64| -> Address {
-        let mut comps: Vec<Nat> = member.tumbler().iter().cloned().collect();
-        *comps.last_mut().expect("an address has a component") += by;
-        validate(Tumbler::new(comps).expect("an address has a component")).expect("a trunk member's version component, raised, spells a trunk member")
-    };
-    let (mut found, mut probe) = (0u64, 1u64);
-    while stands(door, &past(probe))? {
-        found = probe;
-        probe = probe.checked_mul(2).ok_or_else(|| Fault::Shape { op: "doc_metadata".to_string(), body: format!("every trunk member asked past {member} answered, to {}", past(found)) })?;
-    }
-    let mut missing = probe;
-    while missing - found > 1 {
-        let mid = found + (missing - found) / 2;
-        if stands(door, &past(mid))? {
-            found = mid;
-        } else {
-            missing = mid;
-        }
-    }
-    Ok((found > 0).then(|| past(found)))
+/// The read's faults; and `Fault::Shape` where the answer's `head` is no
+/// address.
+fn head_past(door: &Door<'_>, doc: &Address, member: &Address) -> Result<Option<Address>, Fault> {
+    let doc_text = doc.to_string();
+    let Some(head) = door.metadata(&doc_text)?.head else { return Ok(None) };
+    let head = parse_address(&head).ok_or_else(|| Fault::Shape { op: "doc_metadata".to_string(), body: format!("the head of {doc_text} is no address: {head}") })?;
+    let version = |a: &Address| a.tumbler().iter().last().cloned();
+    Ok((version(&head) > version(member)).then_some(head))
 }
 
 /// Returns the drafts a publication of `draft`, based on `base` in `doc`'s
@@ -255,17 +250,18 @@ fn head_past(door: &Door<'_>, member: &Address) -> Result<Option<Address>, Fault
 /// Every draft `also` names, in its order; then, where the publication
 /// becomes the head — `standing` [`Standing::AtHead`] or
 /// [`Standing::First`] — every other draft of `own`, the person's own in the
-/// caller's order, whose recorded base is `base`: one `doc_metadata` of
-/// each, read as [`draft_base`] reads the draft's, `draft` and those `also`
-/// names read never. At [`Standing::Behind`] and
-/// [`Standing::SupersededFirst`] the publication lands as a daughter and
-/// leaves no other draft behind.
+/// caller's order, whose recorded base is `base`: `doc_metadata` of them
+/// all, a wire list's worth a list (the board's `metadata_answers`), each entry
+/// read as [`draft_base`] reads the draft's, `draft` and those `also` names
+/// read never. At [`Standing::Behind`] and [`Standing::SupersededFirst`]
+/// the publication lands as a daughter and leaves no other draft behind.
 ///
 /// # Errors
 ///
-/// A read's faults as [`draft_base`]'s draft read answers them, but
-/// `Fault::NoSuchDocument`: a draft the board no longer holds is passed
-/// over, since the caller's list can lag a removal.
+/// The lists' faults; then, in the caller's order, each draft's as
+/// [`draft_base`]'s draft read answers them, but `Fault::NoSuchDocument`: a
+/// draft the board no longer holds is passed over, since the caller's list
+/// can lag a removal.
 pub fn left_behind(p: &Publisher<'_>, doc: &Address, base: &Address, draft: &Address, also: &[Address], standing: &Standing, own: &[Address]) -> Result<Vec<Address>, Fault> {
     let mut out = also.to_vec();
     if !matches!(standing, Standing::AtHead | Standing::First) {
@@ -274,8 +270,11 @@ pub fn left_behind(p: &Publisher<'_>, doc: &Address, base: &Address, draft: &Add
     let door = Door::new(p.board, p.token);
     door.step("left_behind");
     let doc = doc.to_string();
-    for other in own.iter().filter(|o| *o != draft && !also.contains(o)) {
-        match recorded(&door, &doc, other) {
+    let others: Vec<&Address> = own.iter().filter(|o| *o != draft && !also.contains(o)).collect();
+    let texts: Vec<String> = others.iter().map(ToString::to_string).collect();
+    let answers = door.metadata_answers(&texts)?;
+    for ((other, text), answer) in others.into_iter().zip(&texts).zip(&answers) {
+        match recorded_in(&door, &doc, text, &frames::doc_metadata(&[text]), answer) {
             Ok(Base::Recorded { base: theirs, .. }) if theirs == *base => out.push(other.clone()),
             Ok(_) | Err(Fault::NoSuchDocument(_)) => {}
             Err(e) => return Err(e),

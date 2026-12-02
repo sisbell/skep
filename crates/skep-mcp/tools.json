@@ -166,7 +166,7 @@
     },
     {
       "name": "doc_metadata",
-      "description": "Each listed document's publication record: doc (the trunk a version member projects to), published, owner, birth (its first version), source (what a version or a stage minted it sharing: a fork's parent, a staged draft's source), base (a staged draft's recorded base: the version its next publication lands after, moved to the member each publication of it makes; null for a draft never staged), merge (the marker of a merge landed in the draft), own_count (the content positions the address named holds itself, never its head's), and arranged_at (the position its text last changed at, its newest version's for a published document; an edit typed before it fails the typed-state check, arrangement_moved). Read a draft's base here, or ask publication_standing where it stands, before you publish it. Response: doc_metadata, docs one entry a document, in order, at one position; withheld in the place of a document you may not read, doc_not_registered for none. Full reference: help(\"doc_metadata\").",
+      "description": "Each listed document's publication record: doc (the trunk a version member projects to), published, owner, head (its newest version, null before any), birth (its first version), source (what a version or a stage minted it sharing), base (a staged draft's recorded base: the version its next publication lands after, moved to the member each publication of it makes; null for a draft never staged), merge (a landed merge's marker), own_count (the content positions the address named holds itself, never its head's), and arranged_at (the position its text last changed at, its newest version's for a published document; an edit typed before it fails the typed-state check, arrangement_moved). Read a draft's base here, or ask publication_standing where it stands, before you publish it. Response: doc_metadata, docs one entry a document, in order, at one position; withheld in the place of a document you may not read, doc_not_registered for none. Full reference: help(\"doc_metadata\").",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1313,7 +1313,7 @@
     },
     {
       "name": "read_link",
-      "description": "The link value at each listed address, verbatim: {\"slots\": [endset, ...]}, positional, 1-based (slot 1 = FROM, 2 = TO, 3 = TYPE). links is a list of up to 4096 link addresses, read at one position; one link is a list of one. Response: link_value, links one entry an address in order; an entry's link is null where no link you may read resides at that address, and its retracted_at is the position the link was first retracted at, null while it stands — ask whether a link is retracted of this, never of a search over the retraction type; a list whose link values would carry more than 131072 spans in all is refused too_many_items — send fewer links.",
+      "description": "The link value at each listed address, verbatim: {\"slots\": [endset, ...]}, positional, 1-based (slot 1 = FROM, 2 = TO, 3 = TYPE). links is a list of up to 4096 link addresses, read at one position; one link is a list of one. Response: link_value, links one entry an address in order; an entry's link is null where no link you may read resides at that address, and its retracted_at is the position the link was first retracted at, null while it stands — ask whether a link is retracted of this, never of a search over the retraction type; a list whose answer would weigh more than a client reads of one (8454144 bytes), or whose link values would carry more than 131072 spans in all, is refused too_many_items whole, with no entry and no cursor — send it again as its two halves, down to a list of one.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1947,7 +1947,7 @@
     },
     {
       "name": "find_links_ftt",
-      "description": "Four-set descriptor query: the links matching the home/from/to/ty slot constraints. Response: addrs.",
+      "description": "Four-set descriptor query: the links matching the home/from/to/ty slot constraints. Response: addrs. An answer of more than 65536 links is refused too_many_items, whole and before it is built: page such a set with window_ftt, whose pages are the same links in the same order (values: true for the links themselves).",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2278,7 +2278,7 @@
     },
     {
       "name": "window_v",
-      "description": "The windowed form of find_links_v: up to n addresses strictly past cursor cur. Response: page — window {\"batch\" (ascending address order), \"exhausted\" (true = terminal), \"next\" (the continuation cursor)}.",
+      "description": "The windowed form of find_links_v: up to n addresses strictly past cursor cur. Response: page — window {\"batch\" (ascending address order), \"exhausted\" (true = terminal), \"next\" (the continuation cursor)}. With values: true it answers the links themselves, link_value_page, as window_ftt's card says: rows {a, at, link}, at most 4096 a page, read on until exhausted is true. A page reads each home from the cursor on and no further than the page holds. A region that resolves past 4096 ispans is refused too_much_coverage, as find_links_v's is: paging divides the answer, never the region — ask a wide region in parts.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2317,7 +2317,11 @@
           "n": {
             "type": "integer",
             "minimum": 0,
-            "description": "Window size: up to n addresses."
+            "description": "Window size: up to n addresses (rows, with values: at most 4096 a page whatever n says)."
+          },
+          "values": {
+            "type": "boolean",
+            "description": "true: answer the links themselves, a row a link (response link_value_page), in place of their addresses. Absent or false: page."
           },
           "as_of": {
             "type": "integer",
@@ -2331,7 +2335,7 @@
     },
     {
       "name": "window_ftt",
-      "description": "The windowed form of find_links_ftt: up to n addresses strictly past cursor cur. Response: page. A page costs the board the homes it passes and its own links: a home is read from the cursor on and no further than the page holds, never whole, so list a large home page by page — all its pages together ask of the board what one find_links_ftt of it does. Where a link slot is constrained beside the home, a page still looks at every hit of the home on that slot.",
+      "description": "The windowed form of find_links_ftt: up to n addresses strictly past cursor cur. Response: page. With values: true it answers the links themselves — link_value_page: links [{a (the link's address), at, link {slots}}], each row what read_link of a answers, a link you may not read no row; next and exhausted beside them. A page of values holds at most 4096 rows and ends before the row that would pass what an answer may weigh, so read on until exhausted is true, never until a page comes short. A page costs the board the homes it passes and its own links: a home is read from the cursor on and no further than the page holds, never whole, so list a large home page by page — all its pages together ask of the board what one find_links_ftt of it does. Where a link slot is constrained beside the home, a page still looks at every hit of the home on that slot.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2471,7 +2475,11 @@
           "n": {
             "type": "integer",
             "minimum": 0,
-            "description": "Window size: up to n addresses."
+            "description": "Window size: up to n addresses (rows, with values: at most 4096 a page whatever n says)."
+          },
+          "values": {
+            "type": "boolean",
+            "description": "true: answer the links themselves, a row a link (response link_value_page), in place of their addresses. Absent or false: page."
           },
           "as_of": {
             "type": "integer",
@@ -3875,7 +3883,7 @@
     },
     {
       "topic": "doc_metadata",
-      "text": "Each listed document's publication metadata, one entry a document in the order listed — docs, up to 4096 addresses read at one position, one document a list of one, an address named twice answered twice: doc (the trunk a version member projects to), published, owner, birth and birth_extent (its first version and the content it was born with; null before any version), placed and base_extent (the publish shot's terms of the address named; null where no shot minted it), source (the version member or bare document the address named was born sharing, where a version or a stage minted it — a fork's parent, or a staged draft's source, read by whoever may read it; null otherwise), base with base_copied (a staged draft's recorded base — the member or memberless document its next publication lands after, moved by the board to the member each publication of the draft makes and to the head each landing of a merge names a base for — and the content positions the copy took of it; null where the board records no base: a draft never staged, an alternative of such a draft, a member, a trunk), and merge (the marker of the merge a draft carries beside that base: sides, head, head_copied and at, the position the marker was first put on the draft — set by a landing that recorded a base and a merge, put back with its at kept by a write whose merge names that at, inherited by a stage of a marked draft at the stage's own position, cleared by the publication that moves the base; null where the draft carries none), and own_count (the content count of the address named's own arrangement, never floated to its head: for a published document with versions, the positions it held before version 1, frozen since its mint, which image and compare read with own: true; 0 on most documents), and arranged_at (the position the text a reader of the address named reads last changed at — the last placement, removal, rearrangement or shot into it, or the version or stage that minted it, never a link write — the one member that floats: a published document with versions answers its newest version's, every other address its own; an edit landing in that text whose as_of is below it fails the typed-state check (arrangement_moved, behind the owner and published-target checks), so an arranged_at above a position you hold says the text changed since; null where the board keeps none, which refuses no edit). Response: doc_metadata, docs one entry a document; an unreadable document answers withheld and an unregistered one doc_not_registered in its own entry's place — its code, disposition and site — and the rest are answered: no entry fails the list."
+      "text": "Each listed document's publication metadata, one entry a document in the order listed — docs, up to 4096 addresses read at one position, one document a list of one, an address named twice answered twice: doc (the trunk a version member projects to), published, owner, head (the newest version of the document's trunk — the member a head-moving publication lands after — the same whichever member or daughter you name, null before any version, and at a past position the head as it stood: read a document's newest version here, never by asking member after member), birth and birth_extent (its first version and the content it was born with; null before any version), placed and base_extent (the publish shot's terms of the address named; null where no shot minted it), source (the version member or bare document the address named was born sharing, where a version or a stage minted it — a fork's parent, or a staged draft's source, read by whoever may read it; null otherwise), base with base_copied (a staged draft's recorded base — the member or memberless document its next publication lands after, moved by the board to the member each publication of the draft makes and to the head each landing of a merge names a base for — and the content positions the copy took of it; null where the board records no base: a draft never staged, an alternative of such a draft, a member, a trunk), and merge (the marker of the merge a draft carries beside that base: sides, head, head_copied and at, the position the marker was first put on the draft — set by a landing that recorded a base and a merge, put back with its at kept by a write whose merge names that at, inherited by a stage of a marked draft at the stage's own position, cleared by the publication that moves the base; null where the draft carries none), and own_count (the content count of the address named's own arrangement, never floated to its head: for a published document with versions, the positions it held before version 1, frozen since its mint, which image and compare read with own: true; 0 on most documents), and arranged_at (the position the text a reader of the address named reads last changed at — the last placement, removal, rearrangement or shot into it, or the version or stage that minted it, never a link write — the one member that floats: a published document with versions answers its newest version's, every other address its own; an edit landing in that text whose as_of is below it fails the typed-state check (arrangement_moved, behind the owner and published-target checks), so an arranged_at above a position you hold says the text changed since; null where the board keeps none, which refuses no edit). Response: doc_metadata, docs one entry a document; an unreadable document answers withheld and an unregistered one doc_not_registered in its own entry's place — its code, disposition and site — and the rest are answered: no entry fails the list."
     },
     {
       "topic": "edit",

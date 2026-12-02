@@ -1,9 +1,11 @@
-//! §Public interface — the two budgets: [`MAX_IMAGE_ISPANS`], held at the
+//! §Public interface — the budgets: [`MAX_IMAGE_ISPANS`], held at the
 //! reads of a document's ispans — the region family's image, the paged
 //! image, the pointwise pair — each over the ispan count its own work
 //! multiplies, with its square [`MAX_JOIN_STEPS`] for the one join no ispan
-//! count prices; and [`MAX_ANSWER_SPANS`], which bounds what an answer built
-//! of spans carries. Each read applies its own; the numbers and their
+//! count prices; [`MAX_ANSWER_SPANS`], which bounds what an answer built
+//! of spans carries; and the two that bound an answer naming links,
+//! [`MAX_FOUND_LINKS`], the most links one whole find answers, and
+//! [`MAX_PAGE_ROWS`], the most rows one page of links' values holds. Each read applies its own; the numbers and their
 //! argument live here because the region family and the pointwise pair all
 //! apply them. Where a read's answer names links the budget is a REFUSAL
 //! rather than a truncation: the region family's. Three reads hold the ispan
@@ -43,7 +45,11 @@
 ///   page is fewer, the ispans that hold the product at this constant's
 ///   square.
 ///
-/// So the region family refuses a region and the other three page it. The
+/// So the region family refuses a region and the other three page it: every
+/// read of the family — the windows among them, whose pages are of the
+/// links a region reaches and never of the region itself — resolves its
+/// whole region first, and a region resolving more ispans than this is
+/// refused whatever page of its links is asked. The
 /// pointwise pair's pages differ for one link — the projection's is sized
 /// by one slot's spans against the answer budget, the touch test's by the
 /// link's whole coverage against the square — and neither relates to
@@ -140,3 +146,51 @@ pub(crate) const MAX_JOIN_STEPS: usize = MAX_IMAGE_ISPANS * MAX_IMAGE_ISPANS;
 /// the number — the same division M6 draws — and the answer's marshalled form
 /// is M10's, which owns no ceiling of its own beyond the one this bounds.
 pub const MAX_ANSWER_SPANS: usize = 1 << 16;
+
+/// The most links one answer of [`crate::findlinks_ftt_on`] names: a
+/// descriptor matching more is refused, and its reader pages it with
+/// [`crate::window_ftt_on`].
+///
+/// The whole find hands back every satisfying link in one answer, and what
+/// satisfies a descriptor is the WORLD's — a home's links, an account's, the
+/// store's under the unit descriptor — so without a bound one frame commands
+/// an answer as large as the store. The bound is judged BEFORE the answer is
+/// built: the read finds each admitted home's satisfying links as the keys
+/// the store holds them by, counts them as it goes, and stops at the key
+/// past this number, having made no address — so a refused find costs the
+/// keys it counted, eight bytes apiece and the walk that found them, and
+/// nothing of the answer it would have been.
+///
+/// `2^16` is the substrate's existing number for how large one ANSWER may
+/// be ([`MAX_ANSWER_SPANS`] states it). At it the answer is sixty-five
+/// thousand addresses: a megabyte and a half spelled at eight components,
+/// and some sixteen megabytes of heap to build, where a find of a hundred
+/// thousand links asked a hundred and twenty-nine before the bound stood.
+/// A page of the same links is [`MAX_PAGE_ROWS`] of them, so a reader
+/// refused here reads the same answer in pages of a sixteenth its size.
+///
+/// A REFUSAL and never a truncation, for the reason every budget here that
+/// names links is one: a short answer silently drops links.
+pub const MAX_FOUND_LINKS: usize = 1 << 16;
+
+/// The most rows one page of links' values holds
+/// ([`crate::window_ftt_values_on`], [`crate::window_v_values_on`]),
+/// whatever `n` its request names.
+///
+/// A row is a link's whole value — every span of every slot — where a plain
+/// window's entry is its address, so a values page is held to a count the
+/// plain window is not. The bound is on the WALK and not only on the cut:
+/// the read asks its homes for no more keys than this, so a page asked a
+/// million rows lifts and reads this many links and no more.
+///
+/// `2^12` is this workspace's existing answer for how large one side of a
+/// join may be ([`MAX_IMAGE_ISPANS`]), and the wire's per-list cap: a page
+/// of rows is as many links as one `read_link` list names. Beside it a page
+/// is held to [`MAX_ANSWER_SPANS`] spans over its rows — an outer bound on
+/// the work one page commands, judged off each stored link before its value
+/// is built, which ends the page before the row that would pass it — and to
+/// whatever its caller's own budget says of what the page weighs
+/// (`sets::value_pages`). One link holds at most three slots of M7's
+/// `MAX_SLOT_SPANS` spans, so every page's first row is inside the span
+/// bound, and a pass always advances past it.
+pub const MAX_PAGE_ROWS: usize = 1 << 12;

@@ -207,6 +207,42 @@ fn a_class_scan_is_a_shape_and_a_region_read_names_its_document() {
     assert_eq!(region_names.len(), REGION_OPS, "the region reads' ops: {region_names:?}");
 }
 
+/// Checks a window asked for its links' values draws on the pool its shape
+/// names, as the window without the member does.
+///
+/// Over every `window_ftt` shape of the two lists above — the home slot at
+/// each of its spellings, each link slot constrained or not — the frame
+/// carrying `"values": true` is a class scan exactly where the frame without
+/// it is, and both answers are met; and a `window_v` with the member names
+/// the document its region walks, as the plain one does. What a page
+/// carries is no part of what it walks.
+#[test]
+fn a_window_asked_for_values_draws_on_the_pool_its_shape_names() {
+    let valued = |frame: &str| format!(r#"{},"values":true}}"#, frame.strip_suffix('}').expect("a frame"));
+    let homes = [ANY, EMPTY, DOC, MEMBER, ACCOUNT, NODE, DOC_ACROSS_SIBLINGS, DOC_PAST_ITS_ACCOUNT, MEMBER_PAST_ITS_DOCUMENT, EVERY_DOCUMENT_OF_THE_ACCOUNT, LINK_POSITIONS_OF_THE_DOC, MEMBERS_OF_THE_DOC, TO_THE_END_OF_THE_DOC];
+    let (mut scans, mut reads) = (0, 0);
+    for home in homes {
+        for (from, to, ty) in [(ANY, ANY, ANY), (ANY, ANY, TY), (CONTENT, ANY, ANY), (ANY, CONTENT, TY), (CONTENT, CONTENT, TY)] {
+            let plain = format!(r#"{{"cur":null,"n":16,"op":"window_ftt","q":{{"from":{from},"home":{home},"to":{to},"ty":{ty}}}}}"#);
+            let (without, with) = (parse(&plain), parse(&valued(&plain)));
+            assert!(matches!(with, Op::WindowFtt { values: true, .. }) && matches!(without, Op::WindowFtt { values: false, .. }), "{plain}: the member is read");
+            assert_eq!(is_class_scan(&with), is_class_scan(&without), "{plain}: asked for values, the same shape");
+            assert_eq!((region_document(&with), region_document(&without)), (None, None), "{plain}: a four-set names no region's document");
+            if is_class_scan(&with) {
+                scans += 1;
+            } else {
+                reads += 1;
+            }
+        }
+    }
+    assert!(scans > 10 && reads > 10, "both answers are met: {scans} class scans, {reads} reads that take no permit");
+    let plain = format!(r#"{{"cur":null,"d":"1.0.1.0.1","n":16,"op":"window_v","region":{REGION}}}"#);
+    let (without, with) = (parse(&plain), parse(&valued(&plain)));
+    assert!(matches!(with, Op::WindowV { values: true, .. }), "the member is read");
+    assert_eq!((region_document(&with), is_class_scan(&with)), (region_document(&without), is_class_scan(&without)), "a region window asked for values names its document, and is no class scan");
+    assert_eq!(region_document(&with), Some(&address("1.0.1.0.1")));
+}
+
 fn address(text: &str) -> Address {
     let comps = text.split('.').map(|c| skep_address::Nat::from(c.parse::<u64>().expect("a digit")));
     validate(Tumbler::new(comps).expect("nonempty")).expect("a valid address")

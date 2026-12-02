@@ -79,7 +79,7 @@ use skep_address::{document_of, Address, Level};
 use skep_identity::{entry_body_make_link, entry_body_make_link_replacing, entry_frame, unit_span, DocTerm, EntryBody, EntrySlot, LinkSlots};
 
 use crate::address::{doc_1_of, first_child, parent_account, parse_address};
-use crate::board::{acked_addr, answers, frames, Answer, Board, BoardHead, Rejection, Token};
+use crate::board::{acked_addr, answers, frames, Answer, Board, BoardHead, ListFault, Rejection, Token};
 use crate::halt::Halt;
 use crate::sign::{sig_hex, Signer};
 
@@ -578,18 +578,13 @@ pub fn agent_space_of(account: &Address) -> Option<Address> {
 fn ledger(board: &Board, token: Option<&Token>, account: &str) -> Result<Ledger, Halt> {
     let issuer = address_of(account)?;
     let home = doc_1_of(account);
-    let mut records = Vec::new();
-    for link in links(board, token, &frames::find_links_ftt_home(T_GRANT, &home))? {
-        if let Some(record) = read_record(board, token, &link)? {
-            records.push(record);
-        }
-    }
+    let granted = links(board, token, &frames::find_links_ftt_home(T_GRANT, &home))?;
+    let records: Vec<LinkRecord> = read_records(board, token, &granted)?.into_iter().flatten().collect();
     let mut replaces = Vec::new();
-    for link in links(board, token, &frames::find_links_ftt_home(T_REPLACES, &home))? {
-        if let Some(record) = read_record(board, token, &link)? {
-            if let ([grant], [state]) = (record.from.as_slice(), record.to.as_slice()) {
-                replaces.push((grant.clone(), state.clone()));
-            }
+    let replaced = links(board, token, &frames::find_links_ftt_home(T_REPLACES, &home))?;
+    for record in read_records(board, token, &replaced)?.into_iter().flatten() {
+        if let ([grant], [state]) = (record.from.as_slice(), record.to.as_slice()) {
+            replaces.push((grant.clone(), state.clone()));
         }
     }
     Ok(Ledger::fold(&issuer, &records, &replaces))
@@ -669,8 +664,9 @@ pub fn held(board: &Board, token: &Token, account: &str) -> Result<Vec<Grant>, H
     let me = address_of(account)?;
     let mut grants = Vec::new();
     let mut revoked: Vec<Address> = Vec::new();
-    for link in links(board, Some(token), &frames::find_links_ftt(T_GRANT, account))? {
-        let Some(record) = read_record(board, Some(token), &link)? else { continue };
+    let named = links(board, Some(token), &frames::find_links_ftt(T_GRANT, account))?;
+    for record in read_records(board, Some(token), &named)? {
+        let Some(record) = record else { continue };
         let Some(issuer) = issuer_of_record(&record.at) else { continue };
         let [from] = record.from.as_slice() else { continue };
         match from.level() {
@@ -701,32 +697,23 @@ pub fn held(board: &Board, token: &Token, account: &str) -> Result<Vec<Grant>, H
         // every record address under the account: each hit is read, and only
         // one whose `from` names the grant exactly is its revocation.
         let home = doc_1_of(&grant.issuer.to_string());
-        let mut withdrawn = false;
-        for hit in links(board, Some(token), &frames::find_links_ftt_from(T_GRANT, &grant.at.to_string()))? {
-            if crate::address::document_of(&hit).as_deref() != Some(home.as_str()) {
-                continue;
-            }
-            if read_record(board, Some(token), &hit)?.is_some_and(|r| r.from.as_slice() == [grant.at.clone()]) {
-                withdrawn = true;
-                break;
-            }
-        }
+        // The hits homed in the issuer's doc 1, read in one list a wire
+        // list's worth.
+        let homed = |frame: &Value| -> Result<Vec<String>, Halt> { Ok(links(board, Some(token), frame)?.into_iter().filter(|hit| crate::address::document_of(hit).as_deref() == Some(home.as_str())).collect()) };
+        let hits = homed(&frames::find_links_ftt_from(T_GRANT, &grant.at.to_string()))?;
+        let withdrawn = read_records(board, Some(token), &hits)?.into_iter().flatten().any(|r| r.from.as_slice() == [grant.at.clone()]);
         if withdrawn {
             continue;
         }
         // The state the grant was written to replace, off the `replaces`
         // link beside it — read the same way, exactly.
         let mut grant = grant;
-        for hit in links(board, Some(token), &frames::find_links_ftt_from(T_REPLACES, &grant.at.to_string()))? {
-            if crate::address::document_of(&hit).as_deref() != Some(home.as_str()) {
-                continue;
-            }
-            if let Some(r) = read_record(board, Some(token), &hit)? {
-                if let ([from], [to]) = (r.from.as_slice(), r.to.as_slice()) {
-                    if *from == grant.at {
-                        grant.replaces = Some(to.clone());
-                        break;
-                    }
+        let hits = homed(&frames::find_links_ftt_from(T_REPLACES, &grant.at.to_string()))?;
+        for r in read_records(board, Some(token), &hits)?.into_iter().flatten() {
+            if let ([from], [to]) = (r.from.as_slice(), r.to.as_slice()) {
+                if *from == grant.at {
+                    grant.replaces = Some(to.clone());
+                    break;
                 }
             }
         }
@@ -1049,13 +1036,39 @@ fn links(board: &Board, token: Option<&Token>, frame: &Value) -> Result<Vec<Stri
 /// The read's halts; the death signal as a halt.
 fn read_record(board: &Board, token: Option<&Token>, link: &str) -> Result<Option<LinkRecord>, Halt> {
     let v = answered(board, token, &frames::read_link(&[link]), "reading a grant")?;
-    let Some(entry) = answers::sole_entry(&v) else { return Ok(None) };
-    let (Some(from), Some(to)) = (answers::link_slot_starts(entry, 0), answers::link_slot_starts(entry, 1)) else { return Ok(None) };
+    Ok(answers::sole_entry(&v).and_then(|entry| record_of(link, entry)))
+}
+
+/// Returns the `read_link` entry of `link` as a [`LinkRecord`]: `None`
+/// where the entry is no link's, or an address of it does not parse.
+fn record_of(link: &str, entry: &Value) -> Option<LinkRecord> {
+    let (from, to) = (answers::link_slot_starts(entry, 0)?, answers::link_slot_starts(entry, 1)?);
     let parsed = |starts: Vec<&str>| starts.into_iter().map(parse_address).collect::<Option<Vec<_>>>();
-    Ok(match (parse_address(link), parsed(from), parsed(to)) {
-        (Some(at), Some(from), Some(to)) => Some(LinkRecord { at, from, to }),
-        _ => None,
-    })
+    Some(LinkRecord { at: parse_address(link)?, from: parsed(from)?, to: parsed(to)? })
+}
+
+/// Returns the links at `links` as [`LinkRecord`]s, in order: each what
+/// [`read_record`] answers of it, read in as few `read_link` lists as carry
+/// them ([`answers::read_list`]).
+///
+/// Where the board refuses a link's own read, or answers no list, each link
+/// is read alone ([`read_record`]) and judged by its own answer, so a
+/// refusal is that one link's — no record — and never the whole read's.
+///
+/// # Errors
+///
+/// The reads' halts; the death signal as a halt.
+fn read_records(board: &Board, token: Option<&Token>, links: &[String]) -> Result<Vec<Option<LinkRecord>>, Halt> {
+    let mut records = Vec::with_capacity(links.len());
+    let listed = answers::read_list(links, |list| frames::read_link(list), |frame| board.op_list(token, frame)?.ok_or_else(|| closed("reading a grant")), answers::answer_too_large, |index, entry, _| {
+        records.push(record_of(&links[index], entry));
+        true
+    });
+    match listed {
+        Ok(()) => Ok(records),
+        Err(ListFault::Read(halt)) => Err(halt),
+        Err(ListFault::Refused { .. } | ListFault::Shape { .. }) => links.iter().map(|link| read_record(board, token, link)).collect(),
+    }
 }
 
 /// Returns the document one frame is answered with.

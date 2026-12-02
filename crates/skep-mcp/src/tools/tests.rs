@@ -2446,3 +2446,41 @@ fn the_held_references_name_the_shells_hand_over_and_a_burst_kept_in_memory_alon
         "REJECTIONS ARE DATA names the head's halt and its garbled cause: {rejections}"
     );
 }
+
+/// The reads of many links say what they answer.
+///
+/// The two windows' schemas name `values`, a boolean no call owes, and the
+/// frame carries it to the board as it is spelled; `window_ftt`'s card says
+/// what a page of values holds and when a pass of them ends, and
+/// `window_v`'s that a wide region is still refused; `doc_metadata`'s card
+/// and its reference name `head`; `find_links_ftt`'s card names its bound
+/// and the read to page with; and `read_link`'s the budget a list is held
+/// to and what a refused reader sends next.
+#[test]
+fn the_reads_of_many_links_say_what_they_answer() {
+    let catalog = Catalog::load(EMBEDDED).expect("embedded tools.json must validate");
+    let entry = |name: &str| catalog.tools.iter().find(|t| t["name"] == name).unwrap_or_else(|| panic!("the {name} card"));
+    for name in ["window_ftt", "window_v"] {
+        let schema = &entry(name)["inputSchema"];
+        assert_eq!(schema["properties"]["values"]["type"], json!("boolean"), "{name}'s schema names the member");
+        assert!(schema["properties"]["values"]["description"].as_str().is_some_and(|said| said.contains("link_value_page")), "{name}: and the answer it asks for");
+        assert!(!schema["required"].as_array().expect("required").contains(&json!("values")), "{name}: a call owes no `values`");
+        assert!(card(&catalog, name).contains("With values: true it answers the links themselves") && card(&catalog, name).contains("link_value_page"), "{name}'s card: {}", card(&catalog, name));
+    }
+    let Value::Object(asked) = json!({"q": {"home": "any", "from": "any", "to": "any", "ty": "any"}, "cur": null, "n": 16, "values": true}) else { panic!("an object") };
+    assert_eq!(wire_frame("window_ftt", asked)["values"], json!(true), "the member goes to the board as spelled");
+    for spelled in ["links [{a (the link's address), at, link {slots}}]", "a link you may not read no row", "at most 4096 rows", "read on until exhausted is true, never until a page comes short"] {
+        assert!(card(&catalog, "window_ftt").contains(spelled), "window_ftt's card says `{spelled}`");
+    }
+    assert!(card(&catalog, "window_v").contains("A region that resolves past 4096 ispans is refused too_much_coverage"), "the region family's refusal stands: {}", card(&catalog, "window_v"));
+    assert!(card(&catalog, "doc_metadata").contains("head (its newest version, null before any)"), "{}", card(&catalog, "doc_metadata"));
+    for spelled in ["head (the newest version of the document's trunk", "the same whichever member or daughter you name", "at a past position the head as it stood", "never by asking member after member"] {
+        assert!(reference(&catalog, "doc_metadata").contains(spelled), "doc_metadata's reference says `{spelled}`");
+    }
+    for spelled in ["An answer of more than 65536 links is refused too_many_items, whole and before it is built", "page such a set with window_ftt"] {
+        assert!(card(&catalog, "find_links_ftt").contains(spelled), "find_links_ftt's card says `{spelled}`");
+    }
+    for spelled in ["a list whose answer would weigh more than a client reads of one (8454144 bytes)", "refused too_many_items whole, with no entry and no cursor", "send it again as its two halves, down to a list of one"] {
+        assert!(card(&catalog, "read_link").contains(spelled), "read_link's card says `{spelled}`");
+    }
+}

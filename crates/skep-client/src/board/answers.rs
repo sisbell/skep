@@ -3,7 +3,11 @@
 //! The module is the read-side counterpart of [`frames`](super::frames),
 //! each answer shape this crate reads spelled once — a discovery's `addrs`,
 //! the two list answers' entries ([`list_entries`], and [`sole_entry`] for
-//! a list of one), a `read_link` entry's slots (the first starts, and whole
+//! a list of one) and the readers of many addresses in few lists
+//! ([`read_list`], [`link_values`], [`metadata_answers`], over a list
+//! answer whose entries are parsed one at a time, [`ListAnswer`]), a
+//! window's page of its links' values ([`link_value_page`]), a `read_link`
+//! entry's slots (the first starts, and whole
 //! as spans with the
 //! link's age, [`LinkValue`], with the two tests of where a stored slot
 //! lies, [`LinkValue::to_at_or_under`] and [`LinkValue::typed_at_or_under`],
@@ -36,11 +40,14 @@
 // the feature-free build decodes the board term alone.
 #![cfg_attr(not(feature = "acting"), allow(dead_code))]
 
+use std::ops::Range;
+
 use serde_json::{json, Value};
 use skep_address::{subtree_of, Nat, Span, Tumbler};
 
 use super::{frames, Answer, AtAnswer, Board, Rejection, Token};
 use crate::address::parse_address;
+use crate::dial::DialError;
 use crate::halt::{Halt, Refused};
 
 /// Returns a discovery's addresses — the `addrs` answer — in the order served.
@@ -81,6 +88,433 @@ pub fn sole_entry(v: &Value) -> Option<&Value> {
         [one] => Some(one),
         _ => None,
     }
+}
+
+/// The member a list answer named `resp` carries its entries under: a
+/// `link_value` answer's `links`, a `doc_metadata` answer's `docs`, and a
+/// `link_value_page`'s `links`; `None` for every other answer.
+fn list_member(resp: &str) -> Option<&'static str> {
+    match resp {
+        "link_value" | "link_value_page" => Some("links"),
+        "doc_metadata" => Some("docs"),
+        _ => None,
+    }
+}
+
+/// One answer's document with its list set apart: the envelope a reader
+/// tests, and the entries read one at a time.
+///
+/// A list answer is mostly its entries, and parsed whole it stands as a tree
+/// of values many times its bytes. This form holds the answer's own bytes
+/// and where each entry lies in them, and parses an entry when it is asked
+/// for, so a reader that decodes entry by entry holds the bytes, one
+/// entry's tree and what it decoded — never the whole tree
+/// ([`ListAnswer::of`]). A document already parsed is taken the same way,
+/// its entries moved out of it ([`ListAnswer::from`]), so one reader reads
+/// both. An answer that is no list — a rejection of the whole request among
+/// them — is its document alone, with no entries.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ListAnswer {
+    /// The answer's document: where it is a list answer, every member but
+    /// the list, which stands empty.
+    document: Value,
+    entries: Entries,
+}
+
+/// A list answer's entries, as they are held.
+#[derive(Debug, Clone, PartialEq)]
+enum Entries {
+    /// No list: the answer is its document.
+    None,
+    /// The entries of a document parsed whole, moved out of it.
+    Parsed(Vec<Value>),
+    /// The answer's bytes, and where each entry lies in them.
+    Unparsed { body: Vec<u8>, at: Vec<Range<usize>> },
+}
+
+impl ListAnswer {
+    /// Reads an answer's body, its entries left as bytes where it is a list
+    /// answer.
+    ///
+    /// The envelope — every member but the list — is parsed at once, so a
+    /// refusal, a `resp` and an `as_of` are read as they are off a document
+    /// parsed whole. Each entry is parsed when it is read
+    /// ([`ListAnswer::each`]), and an entry that is no JSON is that read's
+    /// fault. A body that is no list answer, or that does not scan as one
+    /// object, is parsed whole.
+    ///
+    /// # Errors
+    ///
+    /// The parse's error where the body is no JSON document.
+    pub fn of(body: Vec<u8>) -> Result<ListAnswer, serde_json::Error> {
+        Self::scanned(body).or_else(|body| serde_json::from_slice::<Value>(&body).map(ListAnswer::from))
+    }
+
+    /// Reads a body that scans as a list answer, its entries left as bytes;
+    /// any other body is handed back, for its reader to parse whole.
+    pub(crate) fn scanned(body: Vec<u8>) -> Result<ListAnswer, Vec<u8>> {
+        match scan_list(&body) {
+            Some((document, at)) => Ok(ListAnswer { document, entries: Entries::Unparsed { body, at } }),
+            None => Err(body),
+        }
+    }
+
+    /// Returns the answer's document: the whole answer where it is no list,
+    /// and a list answer's every member but its list, which stands empty.
+    pub fn document(&self) -> &Value {
+        &self.document
+    }
+
+    /// Returns how many entries the answer lists, or `None` where it is no
+    /// list answer.
+    pub fn len(&self) -> Option<usize> {
+        match &self.entries {
+            Entries::None => None,
+            Entries::Parsed(entries) => Some(entries.len()),
+            Entries::Unparsed { at, .. } => Some(at.len()),
+        }
+    }
+
+    /// Returns whether the answer is a list of no entry.
+    pub fn is_empty(&self) -> bool {
+        self.len() == Some(0)
+    }
+
+    /// Hands `read` each entry in the answer's order, with its index.
+    ///
+    /// An entry held as bytes is parsed for the call and dropped after it,
+    /// so the entries are never all held as trees.
+    ///
+    /// # Errors
+    ///
+    /// `read`'s own error, at the first entry it refuses; and `unreadable`,
+    /// handed the entry's index, where an entry's bytes are no JSON.
+    pub fn each<E>(&self, mut read: impl FnMut(usize, &Value) -> Result<(), E>, unreadable: impl Fn(usize) -> E) -> Result<(), E> {
+        match &self.entries {
+            Entries::None => Ok(()),
+            Entries::Parsed(entries) => entries.iter().enumerate().try_for_each(|(index, entry)| read(index, entry)),
+            Entries::Unparsed { body, at } => at.iter().enumerate().try_for_each(|(index, range)| {
+                let entry: Value = serde_json::from_slice(&body[range.clone()]).map_err(|_| unreadable(index))?;
+                read(index, &entry)
+            }),
+        }
+    }
+}
+
+impl From<Value> for ListAnswer {
+    /// Takes a document parsed whole, its entries moved out of it where it
+    /// is a list answer.
+    fn from(mut document: Value) -> ListAnswer {
+        let member = document["resp"].as_str().and_then(list_member);
+        let entries = match member.and_then(|member| document.get_mut(member)).and_then(Value::as_array_mut) {
+            Some(list) => Entries::Parsed(std::mem::take(list)),
+            None => Entries::None,
+        };
+        ListAnswer { document, entries }
+    }
+}
+
+/// Scans `body` as a list answer: its envelope parsed, and the range of each
+/// entry of its list.
+///
+/// `None` where the body is not one JSON object whose `resp` names a list
+/// answer and whose list member is an array, or names either member twice
+/// — the caller then parses it whole. The scan matches brackets and skips strings, and reads no number
+/// and no escape: every part it sets apart is parsed by the JSON parser
+/// before it is used, the envelope here and an entry when it is read.
+fn scan_list(body: &[u8]) -> Option<(Value, Vec<Range<usize>>)> {
+    let mut at = skip_space(body, 0);
+    if body.get(at) != Some(&b'{') {
+        return None;
+    }
+    at = skip_space(body, at + 1);
+    // Each top-level member: its key and its value, as ranges.
+    let mut members: Vec<(Range<usize>, Range<usize>)> = Vec::new();
+    if body.get(at) == Some(&b'}') {
+        at += 1;
+    } else {
+        loop {
+            let key = at..skip_string(body, at)?;
+            at = skip_space(body, key.end);
+            if body.get(at) != Some(&b':') {
+                return None;
+            }
+            at = skip_space(body, at + 1);
+            let value = at..skip_value(body, at)?;
+            at = skip_space(body, value.end);
+            members.push((key, value));
+            match body.get(at) {
+                Some(b',') => at = skip_space(body, at + 1),
+                Some(b'}') => {
+                    at += 1;
+                    break;
+                }
+                _ => return None,
+            }
+        }
+    }
+    if skip_space(body, at) != body.len() {
+        return None;
+    }
+    let key_of = |range: &Range<usize>| serde_json::from_slice::<String>(&body[range.clone()]).ok();
+    // A member named twice is read here as the whole parse reads it or not
+    // at all: the body is left to that parse.
+    let named = |name: &str| {
+        let mut found = members.iter().enumerate().filter(|(_, (key, _))| key_of(key).as_deref() == Some(name));
+        let first = found.next()?;
+        found.next().is_none().then_some(first.0)
+    };
+    let resp = key_of(&members[named("resp")?].1)?;
+    let member = list_member(&resp)?;
+    let list = named(member)?;
+    let entries = scan_array(body, members[list].1.clone())?;
+    // The envelope: the document with its list empty.
+    let mut envelope = Vec::with_capacity(256);
+    envelope.push(b'{');
+    for (index, (key, value)) in members.iter().enumerate() {
+        if index > 0 {
+            envelope.push(b',');
+        }
+        envelope.extend_from_slice(&body[key.clone()]);
+        envelope.push(b':');
+        envelope.extend_from_slice(if index == list { b"[]" } else { &body[value.clone()] });
+    }
+    envelope.push(b'}');
+    Some((serde_json::from_slice(&envelope).ok()?, entries))
+}
+
+/// Returns the range of each element of the JSON array at `range`, or `None`
+/// where the bytes there are no array.
+fn scan_array(body: &[u8], range: Range<usize>) -> Option<Vec<Range<usize>>> {
+    if body.get(range.start) != Some(&b'[') || range.end == 0 || body.get(range.end - 1) != Some(&b']') {
+        return None;
+    }
+    let (mut at, end) = (skip_space(body, range.start + 1), range.end - 1);
+    let mut elements = Vec::new();
+    if at == end {
+        return Some(elements);
+    }
+    loop {
+        let element = at..skip_value(body, at)?;
+        at = skip_space(body, element.end);
+        elements.push(element);
+        if at == end {
+            return Some(elements);
+        }
+        if body.get(at) != Some(&b',') {
+            return None;
+        }
+        at = skip_space(body, at + 1);
+    }
+}
+
+/// Returns the first index at or past `at` that holds no JSON whitespace.
+fn skip_space(body: &[u8], mut at: usize) -> usize {
+    while matches!(body.get(at), Some(b' ' | b'\t' | b'\n' | b'\r')) {
+        at += 1;
+    }
+    at
+}
+
+/// Returns the index past the JSON string that opens at `at`, or `None`
+/// where none opens there or it does not close.
+fn skip_string(body: &[u8], at: usize) -> Option<usize> {
+    if body.get(at) != Some(&b'"') {
+        return None;
+    }
+    let mut at = at + 1;
+    loop {
+        match body.get(at)? {
+            b'"' => return Some(at + 1),
+            b'\\' => at += 2,
+            _ => at += 1,
+        }
+    }
+}
+
+/// Returns the index past the JSON value that opens at `at`: a string, an
+/// object or an array with its brackets matched and its strings skipped, or
+/// a number or a literal up to the next separator. `None` where no value
+/// opens there or its brackets do not close.
+fn skip_value(body: &[u8], at: usize) -> Option<usize> {
+    match body.get(at)? {
+        b'"' => skip_string(body, at),
+        b'{' | b'[' => {
+            let (mut at, mut depth) = (at, 0usize);
+            loop {
+                match body.get(at)? {
+                    b'"' => {
+                        at = skip_string(body, at)?;
+                        continue;
+                    }
+                    b'{' | b'[' => depth += 1,
+                    b'}' | b']' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            return Some(at + 1);
+                        }
+                    }
+                    _ => {}
+                }
+                at += 1;
+            }
+        }
+        _ => {
+            let end = body[at..].iter().position(|b| matches!(b, b',' | b'}' | b']' | b' ' | b'\t' | b'\n' | b'\r')).map_or(body.len(), |past| at + past);
+            (end > at).then_some(end)
+        }
+    }
+}
+
+/// Why a read of many addresses came to no answer.
+///
+/// The readers of this module ([`read_list`] and those over it) are pure
+/// over the dial their caller hands them, so each fault is handed back in
+/// the terms of the read, and the caller maps it as it maps the same fault
+/// of a list of one: a dial's error as it stands, a refusal with the
+/// address it is about and the answer that carried it, an answer of another
+/// shape with the frame that asked for it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ListFault<E> {
+    /// The caller's dial failed: its own error, a list of one refused past
+    /// the client's cap among them.
+    Read(E),
+    /// The board refused a list that could not be read as shorter ones: any
+    /// refusal of a list of one, and every refusal but the list's own
+    /// budget. `about` is the first address the refused list named, and
+    /// `answer` the rejected document.
+    Refused { about: String, rejection: Rejection, answer: Value },
+    /// The answer to `frame` is no list of as many entries as the frame
+    /// named, or one of its entries does not read. `answer` is the answer's
+    /// document, its entries left out.
+    Shape { frame: Value, answer: Value },
+}
+
+/// Returns whether `halt` is the dialer's refusal of an answer past its cap
+/// ([`crate::dial::MAX_ANSWER_BYTES`]): the fault a read of many addresses
+/// halves its list on ([`read_list`]).
+pub fn answer_too_large(halt: &Halt) -> bool {
+    matches!(halt, Halt::Dial(DialError::TooLarge { .. }))
+}
+
+/// Reads many addresses in as few lists as carry them, each entry handed to
+/// `entry` in the addresses' order.
+///
+/// `frame` builds the list frame of a run of addresses —
+/// [`frames::read_link`], [`frames::doc_metadata`] — and `read` dials one
+/// frame and answers its document: the caller's own dial, under its token
+/// or as a guest, with its own count of frames and its own word on the
+/// death signal. The addresses go a wire list's worth a frame
+/// ([`frames::MAX_WIRE_LIST`]), in order, and each entry of an answer is
+/// handed to `entry` with the index of its address among `addresses`, in
+/// that order: an entry is the read of its one address, so an address named
+/// twice is read twice and a `null` stands in its own place.
+///
+/// **A refused list is read as its halves.** What a list's answer weighs is
+/// not known before it is read. The board refuses a list whole
+/// (`too_many_items`) where its answer would weigh more than a client reads
+/// or its values carry more spans than a list may, and the dialer reads no
+/// answer past its cap (`too_large` says which of `read`'s errors is that
+/// one). A list refused either way is read again as its two halves, the
+/// first half first, down to a list of one, whose refusal is the read's. No
+/// entry of a refused list was handed over, so the order holds.
+///
+/// `read` may answer a document parsed whole or a [`ListAnswer`] read lean
+/// ([`Board::op_list`]); the entries are read one at a time either way.
+///
+/// # Errors
+///
+/// [`ListFault::Read`] with `read`'s error; [`ListFault::Refused`] where the
+/// board refuses a list that cannot be halved, or refuses one for any other
+/// cause; [`ListFault::Shape`] where an answer is no list of as many entries
+/// as its frame named, an entry is no JSON, or `entry` answers `false` for
+/// one it cannot read.
+pub fn read_list<S: AsRef<str>, A: Into<ListAnswer>, E>(
+    addresses: &[S],
+    frame: impl Fn(&[S]) -> Value,
+    mut read: impl FnMut(&Value) -> Result<A, E>,
+    too_large: impl Fn(&E) -> bool,
+    mut entry: impl FnMut(usize, &Value, &Value) -> bool,
+) -> Result<(), ListFault<E>> {
+    // The lists still to read, the next one last: each with where it begins.
+    let mut lists: Vec<(usize, &[S])> = addresses.chunks(frames::MAX_WIRE_LIST).enumerate().map(|(k, list)| (k * frames::MAX_WIRE_LIST, list)).rev().collect();
+    while let Some((first, list)) = lists.pop() {
+        let asked = frame(list);
+        // The read's answer, or `None` where the list is to be read as its
+        // halves: refused past the dialer's cap, or by the board's budget.
+        let answer: Option<ListAnswer> = match read(&asked) {
+            Err(error) if list.len() > 1 && too_large(&error) => None,
+            Err(error) => return Err(ListFault::Read(error)),
+            Ok(answer) => Some(answer.into()),
+        };
+        let answer = match answer {
+            Some(answer) => match Rejection::of(answer.document()) {
+                Some(rejection) if rejection.key() == "too_many_items" && list.len() > 1 => None,
+                Some(rejection) => return Err(ListFault::Refused { about: list[0].as_ref().to_string(), rejection, answer: answer.document().clone() }),
+                None => Some(answer),
+            },
+            None => None,
+        };
+        let Some(answer) = answer else {
+            let (head, tail) = list.split_at(list.len() / 2);
+            lists.push((first + head.len(), tail));
+            lists.push((first, head));
+            continue;
+        };
+        let shape = || ListFault::Shape { frame: asked.clone(), answer: answer.document().clone() };
+        if answer.len() != Some(list.len()) {
+            return Err(shape());
+        }
+        answer.each(|index, read| if entry(first + index, read, answer.document()) { Ok(()) } else { Err(shape()) }, |_| shape())?;
+    }
+    Ok(())
+}
+
+/// Reads the values of many links, in order: `None` in the place of an
+/// address the board answers as no link the reader may read.
+///
+/// It is [`read_list`] over `read_link` frames, each entry decoded as a
+/// list of one's is ([`link_value`]): an address named twice is read twice,
+/// and a list the board or the dialer refuses is read as its halves.
+///
+/// # Errors
+///
+/// [`read_list`]'s, an entry whose slots do not read as three lists of
+/// spans a [`ListFault::Shape`].
+pub fn link_values<S: AsRef<str>, A: Into<ListAnswer>, E>(
+    links: &[S],
+    read: impl FnMut(&Value) -> Result<A, E>,
+    too_large: impl Fn(&E) -> bool,
+) -> Result<Vec<Option<LinkValue>>, ListFault<E>> {
+    let mut values: Vec<Option<LinkValue>> = Vec::with_capacity(links.len());
+    read_list(links, |list| frames::read_link(list), read, too_large, |_, entry, _| link_value(entry).map(|value| values.push(value)).is_some())?;
+    Ok(values)
+}
+
+/// Reads the metadata of many documents, in order, each as the answer a
+/// `doc_metadata` list of that one document gives.
+///
+/// It is [`read_list`] over `doc_metadata` frames. An entry is a document's
+/// metadata or, in its place, the refusal a read of it alone answers, and
+/// each comes back under the list's own `resp` and `as_of` as a list of one
+/// — the document [`sole_entry`], [`Rejection::of_one`] and
+/// [`Rejection::refused_one`] read — so a caller decides of each document
+/// what it decides of the one it read alone.
+///
+/// # Errors
+///
+/// [`read_list`]'s.
+pub fn metadata_answers<S: AsRef<str>, A: Into<ListAnswer>, E>(
+    docs: &[S],
+    read: impl FnMut(&Value) -> Result<A, E>,
+    too_large: impl Fn(&E) -> bool,
+) -> Result<Vec<Value>, ListFault<E>> {
+    let mut answers: Vec<Value> = Vec::with_capacity(docs.len());
+    read_list(docs, |list| frames::doc_metadata(list), read, too_large, |_, entry, envelope| {
+        answers.push(json!({"resp": "doc_metadata", "as_of": envelope["as_of"], "docs": [entry]}));
+        true
+    })?;
+    Ok(answers)
 }
 
 /// Returns the load refusal a list answer of one gives its one address in
@@ -584,6 +1018,73 @@ pub fn link_page(v: &Value) -> Option<LinkPage> {
     Some(LinkPage { batch, next: window["next"].as_str().map(str::to_string), exhausted: window["exhausted"].as_bool()? })
 }
 
+/// One page of a window's links' values (wire.md §The response envelope,
+/// `link_value_page`): the answer of a `window_ftt` or a `window_v` asked
+/// `"values": true` ([`frames::window_four_values`]).
+///
+/// Each row is a link's address with its value, in ascending address order
+/// strictly past the cursor — what a `read_link` of that address answers
+/// the same reader at the page's position, less its time. A window answers
+/// the links that stand alone, so a row's `retracted_at` is `None`: the
+/// link was active when the page was read. A link homed where the reader
+/// may not read is no row, so the rows' count tells nothing of the links
+/// left out.
+///
+/// **`exhausted` is said by the page, never told by its rows' count.** The
+/// board ends a page before the row that would take it past a bound — its
+/// rows, its spans or what an answer may weigh — and says `exhausted:
+/// false` there, so a page shorter than the `n` asked is the last page only
+/// where it says so. A read is drained by asking each next page past this
+/// one's `next` until a page answers `exhausted`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkValuePage {
+    /// The page's rows: each link's address and its value.
+    pub links: Vec<(String, LinkValue)>,
+    /// The cursor the next page is asked past: the last row's address, or,
+    /// where the page holds no row, the cursor this page was asked past.
+    pub next: Option<String>,
+    /// Whether the read ran out of links: the terminal signal.
+    pub exhausted: bool,
+}
+
+/// Decodes a `link_value_page` answer — one page of a window's links'
+/// values.
+///
+/// `None` for a document that is no such answer, a page without its
+/// `exhausted`, and a row that is no address beside a link's value: a row's
+/// `link` is never `null` on this wire, so a row that carries none is a
+/// malformed page and never an absent link.
+pub fn link_value_page(v: &Value) -> Option<LinkValuePage> {
+    if v["resp"].as_str() != Some("link_value_page") {
+        return None;
+    }
+    let links = v["links"].as_array()?.iter().map(link_value_row).collect::<Option<Vec<_>>>()?;
+    Some(LinkValuePage { links, next: v["next"].as_str().map(str::to_string), exhausted: v["exhausted"].as_bool()? })
+}
+
+/// Decodes a `link_value_page` answer read as a list answer
+/// ([`Board::op_list`]), each row parsed as it is decoded and dropped after:
+/// [`link_value_page`] for a page whose rows were left as bytes, so a page
+/// near what an answer may weigh is never held as one tree.
+///
+/// `None` as [`link_value_page`] answers it.
+pub fn link_value_page_listed(answer: &ListAnswer) -> Option<LinkValuePage> {
+    let v = answer.document();
+    if v["resp"].as_str() != Some("link_value_page") {
+        return None;
+    }
+    let mut links = Vec::with_capacity(answer.len()?);
+    answer.each(|_, row| link_value_row(row).map(|row| links.push(row)).ok_or(()), |_| ()).ok()?;
+    Some(LinkValuePage { links, next: v["next"].as_str().map(str::to_string), exhausted: v["exhausted"].as_bool()? })
+}
+
+/// Decodes one row of a `link_value_page` answer: the link's address and
+/// its value. `None` for a row without its address, or whose `link` is
+/// `null` or does not read.
+pub fn link_value_row(row: &Value) -> Option<(String, LinkValue)> {
+    Some((row["a"].as_str()?.to_string(), link_value(row)??))
+}
+
 /// One row of an `edition_claims` answer (wire.md §The response envelope):
 /// a claim of the edition class, its home the edition, the endset its `to`
 /// denotes and whether the home has retracted it.
@@ -635,6 +1136,51 @@ pub(crate) fn first_atom(v: &Value) -> Option<Vec<u8>> {
         return Some(text.as_bytes().to_vec());
     }
     crate::hex::decode(item["atom_hex"].as_str()?)
+}
+
+/// Returns the composite value at each of a `delivery`'s `positions`, in
+/// order: a record's bytes where an `atom` or `atom_hex` item stands at the
+/// position, `None` at a position of any other item.
+///
+/// It is [`first_atom`] for a read of many positions, a spec of width one
+/// apiece: an item holds one position where it is an atom, and as many as
+/// it carries otherwise — a `content` item's bytes or a `hex` run's, one a
+/// position, which the board may join across specs; a `withheld` item's
+/// width; any other kind's `width`, one where it carries none — so each
+/// position's item is found whatever the board joined. An `atom_hex` that
+/// does not decode is `None` at its position, as [`first_atom`] reads it.
+///
+/// `None` for a document that is no delivery, and for one whose items do
+/// not hold exactly `positions` positions: no position of it can be told
+/// from another's.
+pub(crate) fn delivery_atoms_at(v: &Value, positions: usize) -> Option<Vec<Option<Vec<u8>>>> {
+    if v["resp"].as_str() != Some("delivery") {
+        return None;
+    }
+    let mut atoms: Vec<Option<Vec<u8>>> = Vec::with_capacity(positions);
+    for item in v["items"].as_array()? {
+        let width = if let Some(text) = item["atom"].as_str() {
+            atoms.push(Some(text.as_bytes().to_vec()));
+            0
+        } else if let Some(hex) = item["atom_hex"].as_str() {
+            atoms.push(crate::hex::decode(hex));
+            0
+        } else if let Some(text) = item["content"].as_str() {
+            text.len()
+        } else if let Some(hex) = item["hex"].as_str() {
+            hex.len() / 2
+        } else if let Some(withheld) = item.get("withheld") {
+            withheld["width"].as_str().and_then(|w| w.parse().ok())?
+        } else {
+            item["width"].as_str().and_then(|w| w.parse().ok()).unwrap_or(1)
+        };
+        // Held to the positions asked before a width is taken at its word.
+        if width > positions - atoms.len().min(positions) {
+            return None;
+        }
+        atoms.extend(std::iter::repeat_n(None, width));
+    }
+    (atoms.len() == positions).then_some(atoms)
 }
 
 /// One item of a `delivery`, as the wire types it (wire.md §Value encodings).
@@ -951,6 +1497,10 @@ pub(crate) fn withheld_origin(v: &Value) -> Option<&str> {
 pub(crate) struct Metadata {
     pub(crate) published: bool,
     pub(crate) owner: String,
+    /// The newest member of the document's trunk (`doc_metadata`'s `head`):
+    /// the same member whichever address of the document was named; `None`
+    /// where the board serves `null`, a chain with no member.
+    pub(crate) head: Option<String>,
     pub(crate) placed: Option<u64>,
     pub(crate) base_extent: Option<u64>,
     /// The base recorded for the shot that minted the address named.
@@ -1129,6 +1679,7 @@ pub(crate) fn metadata(v: &Value) -> Option<Metadata> {
     Some(Metadata {
         published: v["published"].as_bool()?,
         owner: v["owner"].as_str()?.to_string(),
+        head: v["head"].as_str().map(str::to_string),
         placed: count("placed"),
         base_extent: count("base_extent"),
         shot_base: v["shot_base"].as_str().map(str::to_string),

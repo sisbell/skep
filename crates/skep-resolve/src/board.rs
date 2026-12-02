@@ -680,17 +680,43 @@ impl Board {
     /// stands at `link`, or where its answer runs past the transport's cap —
     /// a link this reader cannot read, folded as none.
     pub(crate) fn link_slots(&self, link: &Address, types: &[&Address]) -> Result<Option<LinkSlots>, BoardError> {
-        let answer = self.op_ok(&json!({ "op": "read_link", "links": [link.to_string()] }))?;
-        // The list of one's entry: the link at the one address asked.
-        let v = &answer["links"][0];
-        if v["link"].is_null() {
-            return Ok(None);
+        Ok(self.links_slots(std::slice::from_ref(link), types)?.pop().flatten())
+    }
+
+    /// The stored links at `links`, in order, each as [`Board::link_slots`]
+    /// reads the one: read a wire list's worth a `read_link` list
+    /// ([`MAX_WIRE_LIST`]), each entry in its address's place.
+    ///
+    /// **A list this reader cannot take whole is read as its halves.** What
+    /// a list's answer weighs is not known before it is read: the board
+    /// refuses a list whole (`too_many_items`) past what an answer may
+    /// weigh or its values may carry, and the transport reads no answer
+    /// past its own cap, which is the smaller. A list refused either way is
+    /// read again as its two halves, the first half first, down to a list
+    /// of one — whose refusal is the read's, and whose answer past the cap
+    /// is that one link read as none, as [`Board::link_slots`] folds it. So
+    /// the order holds, and one link too large to read costs its neighbours
+    /// nothing.
+    pub(crate) fn links_slots(&self, links: &[Address], types: &[&Address]) -> Result<Vec<Option<LinkSlots>>, BoardError> {
+        let mut slots: Vec<Option<LinkSlots>> = Vec::with_capacity(links.len());
+        // The lists still to read, the next one last.
+        let mut lists: Vec<&[Address]> = links.chunks(MAX_WIRE_LIST).rev().collect();
+        while let Some(list) = lists.pop() {
+            let answer = self.op(&json!({ "op": "read_link", "links": list.iter().map(ToString::to_string).collect::<Vec<_>>() }))?;
+            // Past the transport's cap, or past the board's budget.
+            let refused = answer.is_null() || (answer["resp"].as_str() == Some("rejected") && answer["code"].as_str() == Some("too_many_items"));
+            if refused && list.len() > 1 {
+                let (first, second) = list.split_at(list.len() / 2);
+                lists.push(second);
+                lists.push(first);
+                continue;
+            }
+            let answer = Board::not_rejected(answer)?;
+            // Each entry is the link at its address: an entry the answer
+            // does not carry reads as no link, as a list of one's does.
+            slots.extend((0..list.len()).map(|at| link_slots_of(&answer["links"][at], types)));
         }
-        let served = &v["link"]["slots"][2];
-        let Some(ty) = types.iter().find(|t| *served == json!([unit_span_json(t)])) else {
-            return Ok(Some(LinkSlots { ty: None, from: Vec::new(), to: Vec::new() }));
-        };
-        Ok(Some(LinkSlots { ty: Some((*ty).clone()), from: link_slot(v, 0), to: link_slot(v, 1) }))
+        Ok(slots)
     }
 
     /// `key_set` of `account`, live — the fold's table, the guest-reading
@@ -699,6 +725,23 @@ impl Board {
     pub(crate) fn key_set(&self, account: &Address) -> Result<Option<KeySetAnswer>, BoardError> {
         Ok(key_set_answer(&self.op(&key_set_frame(account))?))
     }
+}
+
+/// The most addresses one `read_link` list carries: the board's cap on every
+/// list of a request (wire.md §Rejection codes, `slot_too_large`).
+pub(crate) const MAX_WIRE_LIST: usize = 4096;
+
+/// One `read_link` entry as far as `types` asks ([`LinkSlots`]): `None`
+/// where the entry holds no link.
+fn link_slots_of(entry: &Value, types: &[&Address]) -> Option<LinkSlots> {
+    if entry["link"].is_null() {
+        return None;
+    }
+    let served = &entry["link"]["slots"][2];
+    let Some(ty) = types.iter().find(|t| *served == json!([unit_span_json(t)])) else {
+        return Some(LinkSlots { ty: None, from: Vec::new(), to: Vec::new() });
+    };
+    Some(LinkSlots { ty: Some((*ty).clone()), from: link_slot(entry, 0), to: link_slot(entry, 1) })
 }
 
 /// The one-position `retrieve_v` frame: the atom at V-ordinal `ordinal` of

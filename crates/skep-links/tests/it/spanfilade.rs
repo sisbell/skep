@@ -16,7 +16,7 @@ use common::*;
 use im::OrdSet;
 use skep_address::{classify_spans, document_of, subtree_of, Address, Span, SpanRel, Tumbler};
 use skep_kernel::{Kernel, WorldState};
-use skep_links::{enc, Caller, Endset, HasLinks, Link, LinkState, SlotArg, View, FROM};
+use skep_links::{enc, Caller, Endset, HasLinks, Link, LinkState, SlotArg, View, FROM, TYPE};
 
 #[test]
 fn stab_does_not_pay_for_the_links_it_cannot_match() {
@@ -264,6 +264,43 @@ fn the_directory_at_its_block_grain_reports_its_candidates_against_its_hits() {
     report("a thousand notes of runs, one position", &notes_runs, &enc(&[ca(20)]));
 }
 
+/// A PAGE OF ONE HOME CUT FROM A SLOT'S STAB, MEASURED: one home of a
+/// hundred thousand links of one type, read by pages of 4,096 past a cursor
+/// on the type slot — the filings the index hands a page, each a hit looked
+/// at and compared, and what a pass over the home looks at in all. The index
+/// files a home's hits by where they fall and never by address, so a page
+/// looks at every hit of its home on the slot and keeps its own.
+#[test]
+#[ignore = "timing test - gate-full only"]
+fn a_page_of_one_home_cut_from_a_slots_stab_reports_the_hits_it_looks_at() {
+    const LINKS: u32 = 100_000;
+    const PAGE: usize = 4_096;
+    let k = kernel_with_documents(1);
+    for i in 1..=LINKS {
+        deposit_in(&k, &doc(1), &[ca(i)], &[], &unregistered_ta(1));
+    }
+    let snap = k.snapshot();
+    let links = snap.world().links();
+    let ty = enc(&[unregistered_ta(1)]);
+    let (mut cur, mut pages, mut pass, mut first, mut listed): (Option<Address>, u64, u64, u64, usize) = (None, 0, 0, 0, 0);
+    loop {
+        let (page, figures) = LinkState::counted(None, || links.match_links_in_past(&doc(1), (TYPE, ty.spans()), &[], View::Active, cur.as_ref(), PAGE));
+        let looked = figures.iter().find(|(name, _)| *name == "filings handed over").map(|(_, n)| *n).expect("the figure is counted");
+        if pages == 0 {
+            first = looked;
+        }
+        pages += 1;
+        pass += looked;
+        listed += page.len();
+        if page.len() < PAGE {
+            break;
+        }
+        cur = page.last().cloned();
+    }
+    assert_eq!(listed, LINKS as usize, "the pass lists the home");
+    eprintln!("P-MEASURE one home of {LINKS} hits on the type slot, pages of {PAGE}: a page looks at {first} hits, a pass of {pages} pages at {pass}");
+}
+
 /// Deposits into `home` one link FROM a run of doc1's content positions.
 ///
 /// A system-caller deposit; the run is `lo..hi` as one I-span.
@@ -422,6 +459,13 @@ fn a_hidden_home_costs_a_read_its_block_whatever_runs_it_holds_and_whatever_span
             assert_eq!(row[r].hidden, 1, "{request}: the predicate is asked of the hidden home once");
         }
     }
+    // The stab of the home the reader does read probes that home's own
+    // levels: its probes do not move with the runs the hidden home files on
+    // the same axis, which bring levels of their own to it.
+    for (r, (request, _)) in requests.iter().enumerate() {
+        let probes: Vec<u64> = costs.iter().map(|row| row[r].figure("stab ranges probed")).collect();
+        assert!(probes.iter().all(|&n| n == probes[0]), "{request}: the readable home's probes are its own, whatever the hidden home holds: {probes:?}");
+    }
     // A span repeated costs what it costs once: the walk, and the stab of
     // the home the reader does read.
     for (row, (board, _)) in costs.iter().zip(&boards) {
@@ -433,6 +477,50 @@ fn a_hidden_home_costs_a_read_its_block_whatever_runs_it_holds_and_whatever_span
         // …and sixty-four distinct spans in one block open the block's two
         // ranges, never two a span.
         assert_eq!(row[3].figure("ranges opened"), 2, "{board}, {}: one range of the block's starts and one of its short runs", requests[3].0);
+    }
+}
+
+/// Checks a home's stab probes the levels that home files at, and no level
+/// another home brought to the axis.
+///
+/// A hundred homes hold ten three-position runs apiece over one passage, so
+/// the axis files at several levels below the block and each home at the
+/// levels of its own ten runs. Read whole, over ten positions and at one,
+/// by a reader of every home, the read probes fewer ranges than the homes'
+/// probes at every level of the axis came to — 478, 441 and 441 — and
+/// answers what a scan of the store answers.
+#[test]
+fn a_homes_stab_probes_the_levels_it_files_at_and_no_other_homes() {
+    const RUN: u32 = 3;
+    let k = kernel_with_documents(100);
+    for h in 1..=100 {
+        for j in 0..10 {
+            deposit_run(&k, &doc(h), h + j, h + j + RUN);
+        }
+    }
+    let snap = k.snapshot();
+    let links = snap.world().links();
+    let every: Vec<(Address, Link)> = links
+        .match_links(&[], View::Audit)
+        .into_iter()
+        .map(|addr| {
+            let link = links.readlink(&addr).expect("a store key names a resident link").to_link();
+            (addr, link)
+        })
+        .collect();
+    let every_home = |_: &Address| true;
+    for (request, query, axis_wide) in [
+        ("the passage whole", Endset::from_spans([iext(1, 113)]), 478u64),
+        ("ten positions", Endset::from_spans([iext(50, 60)]), 441),
+        ("one position", enc(&[ca(55)]), 441),
+    ] {
+        let cost = read_cost(links, &query, None);
+        eprintln!("D-MEASURE a hundred homes of runs, {request}: {}", cost.said());
+        let scan: Vec<Address> = scanned(&every, FROM, &query).into_iter().collect();
+        assert_eq!(under_reader_by_parts(links, FROM, &query, View::Active, &every_home), scan, "{request}: the reader's stab is the scan");
+        assert_eq!(cost.links, scan.len(), "{request}: the counted read answers the scan's links");
+        let probes = cost.figure("stab ranges probed");
+        assert!(probes < axis_wide, "{request}: {probes} probes, where every level of the axis probed for every home came to {axis_wide}");
     }
 }
 

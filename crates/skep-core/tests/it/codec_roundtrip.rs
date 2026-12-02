@@ -13,7 +13,7 @@ use skep_arrangement::{
     VPos, VSpec, MAX_PLACED_ISPANS,
 };
 use skep_content::Val;
-use skep_discovery::{FourSet, GoOn, LinkRow, OrphanReport, SlotSpec, SupClaim, Window};
+use skep_discovery::{FourSet, GoOn, LinkRow, LinkValueRow, OrphanReport, SlotSpec, SupClaim, Window};
 use skep_febe::{
     AlsoPlaces, BirthVersion, Codec, Deposit, Disposition, DocumentMetadata, EditionClaim, FaultSite, AskedIspan,
     LinkRead, MintTime, Op, OpKind, ParseError, RejectCode, Rejection, ReqId, Request, Response, ShotTerms,
@@ -706,8 +706,12 @@ fn all_requests() -> Vec<Request> {
         ),
         rq(None, Op::CountV { d: d1(), region: vec![cspan(1, 5)] }),
         rq(None, Op::CountFtt { q: q_all() }),
-        rq(None, Op::WindowV { d: d1(), region: vec![cspan(1, 5)], cur: None, n: 16 }),
-        rq(None, Op::WindowFtt { q: q_all(), cur: Some(link1()), n: 16 }),
+        rq(None, Op::WindowV { d: d1(), region: vec![cspan(1, 5)], cur: None, n: 16, values: false }),
+        rq(None, Op::WindowFtt { q: q_all(), cur: Some(link1()), n: 16, values: false }),
+        // A window asked for its links' values: the member rides only where
+        // it is set.
+        rq(None, Op::WindowV { d: d1(), region: vec![cspan(1, 5)], cur: Some(link1()), n: 16, values: true }),
+        rq(None, Op::WindowFtt { q: q_all(), cur: None, n: 4_096, values: true }),
         // The count by home (the link-sets design §7, W10 (a)): with homes
         // excepted, and with none — the canonical form carries the empty
         // list.
@@ -1991,6 +1995,37 @@ fn all_responses() -> Vec<(&'static str, Response)> {
                 as_of: Seq(9),
             },
         ),
+        // A page of links' values: a row a link, its address beside its
+        // value and the position that minted it, the page the last; a page
+        // a bound ended, a row whose position predates the map; and the
+        // empty page, exhausted with its cursor unchanged.
+        (
+            "link_value_page",
+            Response::LinkValuePage {
+                links: vec![LinkValueRow {
+                    a: link1(),
+                    at: Some(Seq(7)),
+                    link: Link::new([Endset::from_spans([iextent()]), Endset::empty(), Endset::empty()]).expect("arity-3 link fixture"),
+                }],
+                next: Some(link1()),
+                exhausted: true,
+                as_of: Seq(9),
+            },
+        ),
+        (
+            "link_value_page_ended",
+            Response::LinkValuePage {
+                links: vec![LinkValueRow {
+                    a: link2(),
+                    at: None,
+                    link: Link::new([Endset::empty(), Endset::from_spans([iextent()]), Endset::from_spans([iextent()])]).expect("arity-3 link fixture"),
+                }],
+                next: Some(link2()),
+                exhausted: false,
+                as_of: Seq(9),
+            },
+        ),
+        ("link_value_page_empty", Response::LinkValuePage { links: Vec::new(), next: Some(link2()), exhausted: true, as_of: Seq(9) }),
         // The count by home: rows in address order, the walk ended under
         // its budget; and the empty answer, exhausted at once.
         (
@@ -2174,6 +2209,7 @@ fn all_responses() -> Vec<(&'static str, Response)> {
                     published: true,
                     owner: Some(a(&[1, 0, 1])),
                     birth: Some(BirthVersion { addr: a(&[1, 0, 1, 0, 1, 1]), extent: n(5) }),
+                    head: Some(a(&[1, 0, 1, 0, 1, 1])),
                     terms: Some(ShotTerms { placed: n(5), base_extent: Some(n(3)), base: Some(d1()), stretches: Vec::new(), chain_depth: 0 }),
                     source: None,
                     source_copied: None,
@@ -2199,6 +2235,7 @@ fn all_responses() -> Vec<(&'static str, Response)> {
                         published: true,
                         owner: Some(a(&[1, 0, 1])),
                         birth: None,
+                        head: None,
                         terms: None,
                         source: None,
                         source_copied: None,
@@ -2228,6 +2265,7 @@ fn all_responses() -> Vec<(&'static str, Response)> {
                     published: false,
                     owner: Some(a(&[1, 0, 1])),
                     birth: None,
+                    head: None,
                     terms: None,
                     source: Some(a(&[1, 0, 1, 0, 1, 1])),
                     source_copied: Some(n(5)),
@@ -2256,6 +2294,7 @@ fn all_responses() -> Vec<(&'static str, Response)> {
                     published: false,
                     owner: Some(a(&[1, 0, 2])),
                     birth: None,
+                    head: None,
                     terms: None,
                     source: Some(a(&[1, 0, 1, 0, 1, 1])),
                     source_copied: Some(n(5)),
@@ -2283,6 +2322,7 @@ fn all_responses() -> Vec<(&'static str, Response)> {
                     published: false,
                     owner: Some(a(&[1, 0, 1])),
                     birth: None,
+                    head: None,
                     terms: None,
                     source: Some(a(&[1, 0, 1, 0, 1, 1])),
                     source_copied: Some(n(5)),
@@ -4168,8 +4208,82 @@ fn the_link_and_metadata_reads_take_their_lists_alone_and_answer_each_entry_in_p
         r#"{"as_of":9,"links":[{"at":7,"link":{"slots":[[{"start":"1.0.1.0.1.0.1.1","width":"0.0.0.0.0.0.0.5"}],[],[]]},"retracted_at":8,"time":null,"time_from":null},{"at":null,"link":null,"retracted_at":null,"time":null,"time_from":null}],"resp":"link_value"}"#
     );
     assert_eq!(marshaled("link_value_empty"), r#"{"as_of":9,"links":[],"resp":"link_value"}"#);
+    // A page of values: the rows under `links`, each `{a, at, link}` and no
+    // other member, the cursor and the terminal flag beside them.
+    assert_eq!(
+        marshaled("link_value_page"),
+        r#"{"as_of":9,"exhausted":true,"links":[{"a":"1.0.1.0.1.0.2.1","at":7,"link":{"slots":[[{"start":"1.0.1.0.1.0.1.1","width":"0.0.0.0.0.0.0.5"}],[],[]]}}],"next":"1.0.1.0.1.0.2.1","resp":"link_value_page"}"#
+    );
+    assert_eq!(
+        marshaled("link_value_page_ended"),
+        r#"{"as_of":9,"exhausted":false,"links":[{"a":"1.0.1.0.1.0.2.2","at":null,"link":{"slots":[[],[{"start":"1.0.1.0.1.0.1.1","width":"0.0.0.0.0.0.0.5"}],[{"start":"1.0.1.0.1.0.1.1","width":"0.0.0.0.0.0.0.5"}]]}}],"next":"1.0.1.0.1.0.2.2","resp":"link_value_page"}"#
+    );
+    assert_eq!(marshaled("link_value_page_empty"), r#"{"as_of":9,"exhausted":true,"links":[],"next":"1.0.1.0.1.0.2.2","resp":"link_value_page"}"#);
     let withheld: Value = serde_json::from_str(&marshaled("doc_metadata_withheld")).expect("JSON");
     assert_eq!(withheld["docs"][1], serde_json::json!({"code": "withheld", "disposition": "reorder", "site": {"addr": "1.0.1.0.64"}}), "the refusal less `resp` and `op`: {withheld}");
     assert_eq!((withheld["docs"][0]["doc"].as_str(), withheld["as_of"].as_u64()), (Some("1.0.1.0.1"), Some(9)), "{withheld}");
     assert!(withheld["docs"][0].get("as_of").is_none() && withheld["docs"][0].get("resp").is_none(), "`as_of` once, on the answer: {withheld}");
+}
+
+/// The codec renders an answer M10 weighs in no more than its weight, with
+/// room for a head beside it: a `read_link` list and a page of links'
+/// values, over entries of every shape — an absent address, a link of one
+/// span a slot and one of 4,096 in each of three, tumblers of eight
+/// components and of 256 with ordinals of one digit and of twenty, the two
+/// positions and the time at their longest and the time's longer source —
+/// spell, tumbler for tumbler, the text the weight counts, inside the frames
+/// it allows. So an answer the surface admits at its budget is one this
+/// codec sends within it. And the weight is close: past the tumblers' text
+/// it allows a list its frames and nothing else.
+#[test]
+fn the_codec_renders_a_weighed_answer_within_its_weight() {
+    /// The bytes a transport's head may take of an answer's frame; the
+    /// daemon's own is some 220.
+    const HEAD: usize = 512;
+    let codec = JsonCodec;
+    let deep = |comps: usize, last: u64| -> Vec<Nat> { std::iter::repeat_n(Nat::from(1u32), comps - 1).chain([Nat::from(last)]).collect() };
+    let span = |comps: usize, last: u64| {
+        let start = Tumbler::new(deep(comps, last)).expect("nonempty");
+        let width = Tumbler::new(std::iter::repeat_n(Nat::from(0u32), comps - 1).chain([Nat::from(last)])).expect("nonempty");
+        Span::new(start, width).expect("a span of one level")
+    };
+    let link = |spans: usize, comps: usize, last: u64| {
+        let slot = || Endset::from_spans((0..spans).map(|_| span(comps, last)));
+        Link::new([slot(), slot(), slot()]).expect("arity-3 link")
+    };
+    let longest = Some(Seq(u64::MAX));
+    let anchor = Some(MintTime { millis: u64::MAX, source: TimeSource::Anchor });
+    let entries = vec![
+        LinkRead { link: None, at: None, time: None, retracted_at: None },
+        LinkRead { link: Some(link(1, 8, 5)), at: Some(Seq(7)), time: None, retracted_at: None },
+        LinkRead { link: Some(link(1, 8, 5)), at: longest, time: anchor, retracted_at: longest },
+        LinkRead { link: Some(link(4_096, 8, 100_001)), at: longest, time: anchor, retracted_at: longest },
+        LinkRead { link: Some(link(64, 256, u64::MAX)), at: longest, time: anchor, retracted_at: longest },
+        LinkRead { link: Some(Link::new([Endset::empty(), Endset::empty(), Endset::empty()]).expect("arity-3 link")), at: longest, time: anchor, retracted_at: longest },
+    ];
+    let within = |answer: &Response, what: &str| -> (usize, usize) {
+        let (rendered, weight) = (codec.marshal(answer).len(), answer.weight().expect("a weighed answer"));
+        assert!(rendered + HEAD <= weight, "{what}: {rendered} B rendered, with a head past its weight of {weight} B");
+        (rendered, weight)
+    };
+    // Each entry alone, and the list of them all.
+    for (k, entry) in entries.iter().enumerate() {
+        within(&Response::LinkValue { links: vec![entry.clone()], as_of: Seq(u64::MAX) }, &format!("the list of entry {k}"));
+    }
+    let list = Response::LinkValue { links: entries.clone(), as_of: Seq(u64::MAX) };
+    let (rendered, weight) = within(&list, "the list of every entry");
+    // The weight's room over the rendering is the frames' and the head's:
+    // an entry's frame at its longest, a separator a slot and a span.
+    let (slots, spans): (usize, usize) = entries.iter().filter_map(|e| e.link.as_ref()).fold((0, 0), |(slots, spans), link| (slots + link.slots().count(), spans + link.slots().map(Endset::len).sum::<usize>()));
+    assert!(weight - rendered <= 1_024 + 136 * entries.len() + slots + spans, "the list's weight of {weight} B over its {rendered} B rendered is past its frames' room");
+    // The same links as a page's rows, deep addresses and the cursor's too.
+    let address = |comps: usize| validate(Tumbler::new(deep(comps - 3, 1).into_iter().chain([Nat::from(0u32), Nat::from(2u32), Nat::from(u64::MAX)])).expect("nonempty")).expect("a link's address");
+    let rows: Vec<LinkValueRow> = entries.iter().filter_map(|e| e.link.clone()).enumerate().map(|(k, link)| LinkValueRow { a: address(if k % 2 == 0 { 8 } else { 256 }), at: longest, link }).collect();
+    for (k, row) in rows.iter().enumerate() {
+        within(&Response::LinkValuePage { links: vec![row.clone()], next: Some(row.a.clone()), exhausted: false, as_of: Seq(u64::MAX) }, &format!("the page of row {k}"));
+    }
+    let next = rows.last().map(|row| row.a.clone());
+    within(&Response::LinkValuePage { links: rows, next, exhausted: false, as_of: Seq(u64::MAX) }, "the page of every row");
+    within(&Response::LinkValuePage { links: Vec::new(), next: Some(address(256)), exhausted: true, as_of: Seq(u64::MAX) }, "the empty page at a deep cursor");
+    assert_eq!(Response::Count { n: 1, as_of: Seq(9) }.weight(), None, "no other answer is weighed");
 }

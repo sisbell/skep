@@ -18,9 +18,8 @@ use serde_json::Value;
 use skep_address::Address;
 
 use crate::address::parse_address;
-use crate::board::answers::LinkValue;
-use crate::board::{answers, frames, Image, Rejection};
-use crate::dial::DialError;
+use crate::board::answers::{LinkValue, ListFault};
+use crate::board::{answers, frames, Image};
 use crate::halt::Halt;
 use crate::merge::compose::Ispan;
 use crate::publication::enumerate::MAX_WIRE_LIST;
@@ -170,16 +169,15 @@ fn records_held_to(
 /// Reads the values of the links `hits`, in order, one `read_link` list a
 /// chunk: `None` in the place of a link the board answers as not visible.
 ///
-/// A chunk is as many hits as one wire list carries
-/// ([`MAX_WIRE_LIST`]), the cap the query that found them is chunked by.
-/// What a chunk's answer carries is not known before it is read — the
-/// board holds a list to the spans its link values carry in all and
-/// refuses one past them whole (`too_many_items`), and this client reads no
-/// answer past its own cap — so a chunk refused either way is read again
-/// as its two halves, in order, down to a list of one, whose refusal is
-/// the read's. A record's value is three spans, so a draft's records are
-/// read a whole chunk a list: the halves are for hits that are no records,
-/// links of a wider type whose ends hold many spans.
+/// It is the board's reader of many links ([`answers::link_values`]) over
+/// this reader's own read: a chunk is as many hits as one wire list
+/// carries, the cap the query that found them is chunked by, and a chunk
+/// the board refuses for what its answer would weigh or carry
+/// (`too_many_items`), or this client's dialer refuses past its own cap, is
+/// read again as its two halves, in order, down to a list of one, whose
+/// refusal is the read's. A record's value is three spans, so a draft's
+/// records are read a whole chunk a list: the halves are for hits that are
+/// no records, links of a wider type whose ends hold many spans.
 ///
 /// # Errors
 ///
@@ -187,46 +185,12 @@ fn records_held_to(
 /// refusal of a list of one among them; an answer that is no list of as
 /// many entries as hits asked, or an entry that is no link's value, faced.
 fn link_values(reader: &Reader<'_>, origin: &Address, hits: &[&str]) -> Result<Vec<Option<LinkValue>>, Refusal> {
-    let mut values: Vec<Option<LinkValue>> = Vec::with_capacity(hits.len());
-    // The lists still to read, the next one last.
-    let mut lists: Vec<&[&str]> = hits.chunks(MAX_WIRE_LIST).rev().collect();
-    while let Some(list) = lists.pop() {
-        let v = match reader.read(&frames::read_link(list), None) {
-            Err(refusal @ Refusal::Halt(Halt::Dial(DialError::TooLarge { .. }))) => {
-                halve(list, &mut lists, refusal)?;
-                continue;
-            }
-            read => read?,
-        };
-        if let Some(rejection) = Rejection::of(&v) {
-            let refusal = reader.refuse(Some(origin), &rejection, &v);
-            if rejection.key() != "too_many_items" {
-                return Err(refusal);
-            }
-            halve(list, &mut lists, refusal)?;
-            continue;
-        }
-        let entries = answers::list_entries(&v).filter(|entries| entries.len() == list.len()).ok_or_else(|| shape("read_link", &v))?;
-        for entry in entries {
-            values.push(answers::link_value(entry).ok_or_else(|| shape("read_link", &v))?);
-        }
-    }
-    Ok(values)
-}
-
-/// Puts the two halves of `list` back on `lists`, the first to be read next.
-///
-/// # Errors
-///
-/// `refusal`, the list's own, where it holds one hit and cannot be halved.
-fn halve<'h, 's>(list: &'h [&'s str], lists: &mut Vec<&'h [&'s str]>, refusal: Refusal) -> Result<(), Refusal> {
-    if list.len() < 2 {
-        return Err(refusal);
-    }
-    let (first, second) = list.split_at(list.len() / 2);
-    lists.push(second);
-    lists.push(first);
-    Ok(())
+    let too_large = |refusal: &Refusal| matches!(refusal, Refusal::Halt(halt) if answers::answer_too_large(halt));
+    answers::link_values(hits, |frame| reader.read(frame, None), too_large).map_err(|fault| match fault {
+        ListFault::Read(refusal) => refusal,
+        ListFault::Refused { rejection, answer, .. } => reader.refuse(Some(origin), &rejection, &answer),
+        ListFault::Shape { answer, .. } => Refusal::Halt(shape("read_link", &answer)),
+    })
 }
 
 /// Returns `image` mapped through `records`, each ispan at its own spelling.

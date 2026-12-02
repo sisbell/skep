@@ -728,7 +728,10 @@ each ceremony:
   image followed page by page as one state, with its restart bound,
   that every image reader of this crate, of `skep-shell` and of the dev
   binary goes through, and a `compare` followed the same way, that the
-  merge's join check and the jump go through — its own unit suite in
+  merge's join check and the jump go through — and the readers of many
+  addresses in few lists, pure over the read their caller hands them,
+  that every reader of many links or many documents in this crate and
+  in `skep-shell` goes through — its own unit suite in
   `board/answers/tests.rs` —
   its unit suite in `board/tests.rs`,
   and under `cfg(test)` `board/fake.rs`, the fake board the crate's unit

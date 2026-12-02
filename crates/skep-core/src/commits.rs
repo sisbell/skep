@@ -1453,6 +1453,7 @@ impl Commits {
             | Response::EffectiveOwner { .. }
             | Response::Count { .. }
             | Response::Page { .. }
+            | Response::LinkValuePage { .. }
             | Response::Homes { .. }
             | Response::Links { .. }
             | Response::Endsets { .. }

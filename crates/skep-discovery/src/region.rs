@@ -43,8 +43,8 @@ use skep_namespace::M3State;
 use crate::budget::MAX_ANSWER_SPANS;
 use crate::home::home_admitted;
 use crate::image::image_on;
-use crate::sets::{distinct, extents, probes, window_homes, V1_SLOTS};
-use crate::types::{Cursor, HomeCounts, LinkRow, LinkRows, QueryError, Window};
+use crate::sets::{distinct, extents, probes, value_pages, window_pages, V1_SLOTS};
+use crate::types::{Cursor, HomeCounts, LinkRow, LinkRows, LinkValuePage, LinkValueRow, QueryError, Window};
 use crate::DiscoveryWorld;
 
 /// The candidate homes of `query` at every v1 slot, in address order, each
@@ -178,6 +178,17 @@ pub fn count_v_on<W: DiscoveryWorld>(
 /// lane 3.3, §3): the home rule is asked of each home it reaches, once,
 /// BEFORE the window slice (PUB-6.14), so a refused home's links are skipped
 /// unread rather than counted against `n`.
+///
+/// WHAT A PAGE COSTS. The whole region is resolved first, every page: the
+/// window pages the links a region reaches, never the region, so a region
+/// that resolves more ispans than [`crate::MAX_IMAGE_ISPANS`] is refused
+/// `ImageTooLarge` whatever page is asked. Past that, each home the window
+/// reads is asked its page past the cursor and no more (M7's
+/// `keys_in_slots_past`): every hit of the home on the region is looked at,
+/// a comparison apiece — the index files a home's hits by where they fall,
+/// never by address — and the page's alone are held and lifted. So the heap
+/// a page asks for is its own links', and does not grow with what its home
+/// holds.
 pub fn window_v_on<W: DiscoveryWorld>(
     s: &Snapshot<W>,
     d: &Address,
@@ -189,13 +200,67 @@ pub fn window_v_on<W: DiscoveryWorld>(
     let image = image_on(s, d, region)?; // document gate + region gate inside
     let query = extents(&image);
     let l = s.world().links();
-    Ok(window_homes(
+    Ok(window_pages(
         touching(l, &query),
         |touch| touch.home(),
-        |touch| touched(l, &touch).collect::<Vec<Address>>(),
+        |touch, cursor, n| LinkState::lifted(l.keys_in_slots_past(&touch, probes(0), View::Active, cursor, n)).collect(),
         readable,
         cur,
         n,
+    ))
+}
+
+/// Windowed enumeration of the region family, answered as the links'
+/// values: [`window_v_on`]'s page read out as rows, each the link at its
+/// address with its whole value and the position that minted it.
+///
+/// THE WALK is [`window_v_on`]'s — the image resolved first, the candidate
+/// homes of its extents in address order, the home rule asked of each home
+/// it reaches once, ahead of that home's links, the homes behind the cursor
+/// passed unasked, the cursor's home cut strictly past it — and each key it
+/// finds is lifted, read and dated in turn, so a row is what a read of that
+/// link by its address answers this reader at this snapshot, and a link
+/// homed where the reader may not read is no row at all. The rows are a
+/// prefix of the batch [`window_v_on`] answers the same request under the
+/// same `readable`; nullified links never surface, as in every read-out of
+/// the selection index.
+///
+/// THE PAGE'S BOUNDS are `sets::value_pages`': at most `n` rows held between
+/// 1 and [`crate::MAX_PAGE_ROWS`], a bound on the walk; at most
+/// [`MAX_ANSWER_SPANS`] spans over the rows, counted off each stored link
+/// before its value is built; and `fits`, the caller's own budget for what
+/// the page may weigh, asked of each row as it is built. A page a bound
+/// ended is not exhausted and its `next` is its last row
+/// ([`LinkValuePage`]). Where `fits` refuses the first row a page would
+/// carry, the page comes back with no row and `exhausted` false, and the
+/// caller answers its reader a refusal of its own in that page's place.
+///
+/// REFUSES what [`image_on`] refuses, in its order: `DocNotRegistered`,
+/// `BadRegion`, `ImageTooLarge` — the region resolved whole every page, as
+/// [`window_v_on`] resolves it — and nothing else.
+pub fn window_v_values_on<W: DiscoveryWorld>(
+    s: &Snapshot<W>,
+    d: &Address,
+    region: &[Span],
+    cur: Cursor,
+    n: usize,
+    readable: &dyn Fn(&Address) -> bool,
+    fits: &mut dyn FnMut(&LinkValueRow) -> bool,
+) -> Result<LinkValuePage, QueryError> {
+    let image = image_on(s, d, region)?; // document gate + region gate inside
+    let query = extents(&image);
+    let w = s.world();
+    let l = w.links();
+    Ok(value_pages(
+        l,
+        w.m3(),
+        touching(l, &query),
+        |touch| touch.home(),
+        |touch, cursor, n| l.keys_in_slots_past(&touch, probes(0), View::Active, cursor, n),
+        readable,
+        cur,
+        n,
+        fits,
     ))
 }
 
@@ -286,14 +351,6 @@ pub fn count_v_by_home_on<W: DiscoveryWorld>(
         homes,
         exhausted: sum < n,
     })
-}
-
-/// One admitted home's share of the AUDIT selection: the disjunction over
-/// its slots, as [`touched`] takes it, over the audit slice — every link
-/// ever made in the home whose slot overlaps a span that named the home,
-/// retracted or not — each link once, in address order.
-fn touched_audit(l: &LinkState, touch: &Touch<'_>) -> Vec<Address> {
-    distinct(l.stab_in_slots(touch, probes(0), View::Audit)).collect()
 }
 
 /// The position of `a`'s EARLIEST retraction: the least `minted_at` over
@@ -407,7 +464,9 @@ fn history_row(l: &LinkState, m3: &M3State, a: Address) -> LinkRow {
 /// predicate test per candidate home, and per admitted home one
 /// `stab_in_slots` over the spans and the parts that named it — the AUDIT
 /// hits in place of the active ones, a population that only grows, since a
-/// retraction removes nothing from it; plus, per row answered, the hint's
+/// retraction removes nothing from it, each looked at and the page's alone
+/// held and lifted (M7's `keys_in_slots_past`), so a page's heap is its own
+/// rows' whatever its home holds; plus, per row answered, the hint's
 /// lookup and two `minted_at` lookups, each `O(log n)`. The window bounds it
 /// by `n` rows and the homes it passes, never by the audit population: an
 /// unreadable home costs a step and nothing of its links
@@ -430,10 +489,10 @@ pub fn find_links_v_history_on<W: DiscoveryWorld>(
         batch,
         next,
         exhausted,
-    } = window_homes(
+    } = window_pages(
         touching(l, &query),
         |touch| touch.home(),
-        |touch| touched_audit(l, &touch),
+        |touch, cursor, n| LinkState::lifted(l.keys_in_slots_past(&touch, probes(0), View::Audit, cursor, n)).collect(),
         readable,
         cur,
         n,

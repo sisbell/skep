@@ -9,10 +9,22 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
 - **Two ways to find links** — `findlinks_v_on` by content region
   (disjunctive over a link's slots, gated on the document) and
   `findlinks_ftt_on` by four-set descriptor (conjunctive,
-  store-wide); results in permanent address order.
+  store-wide); results in permanent address order. The descriptor's
+  whole answer is bounded: past 65,536 links (`MAX_FOUND_LINKS`) it is
+  refused (`TooManyLinks`), the links counted by their keys before one
+  is lifted, and the window answers what it refuses a page at a time.
 - **Windows and counts** — a stateless cursor over the same answer;
   a window pays for the links it returns and the homes it passes, the
-  cursor naming the home it resumes in.
+  cursor naming the home it resumes in — the descriptor's window, the
+  region's and the audit view's alike, each home read past the cursor
+  and no further than the page holds.
+- **A page of the links themselves** — `window_ftt_values_on` and
+  `window_v_values_on` answer each link of a window's page beside its
+  address (`LinkValuePage`): a prefix of the plain page under the same
+  reader, a link homed where the reader may not read no row, at most
+  4,096 rows (`MAX_PAGE_ROWS`) whatever was asked, and ending — never
+  refused, no slot clipped — before the row its caller's budget or the
+  span bound refuses.
 - **Reads that pay for what the reader may read** — every read of a
   set of links names the homes its query could meet off the link
   store's directory, asks the reader once per home, and reads only the

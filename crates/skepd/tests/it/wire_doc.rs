@@ -311,6 +311,14 @@ fn fixture(name: &str) -> Response {
             window: Window { batch: vec![link1()], next: Some(link1()), exhausted: true },
             as_of: Seq(9),
         },
+        // A page of links' values: the one row is the link the `link_value`
+        // example reads, under its address, the page the last.
+        "link_value_page" => Response::LinkValuePage {
+            links: vec![skep_discovery::LinkValueRow { a: link1(), at: Some(Seq(7)), link: link_read().link.expect("the fixture's link") }],
+            next: Some(link1()),
+            exhausted: true,
+            as_of: Seq(9),
+        },
         // The count by home: two homes' rows in address order, the walk
         // ended under its budget.
         "homes" => Response::Homes {
@@ -427,6 +435,7 @@ fn fixture(name: &str) -> Response {
                 published: true,
                 owner: Some(a(&[1, 0, 1])),
                 birth: Some(BirthVersion { addr: a(&[1, 0, 1, 0, 1, 1]), extent: n(5) }),
+                head: Some(a(&[1, 0, 1, 0, 1, 1])),
                 terms: Some(ShotTerms {
                     placed: n(5),
                     base_extent: Some(n(3)),
@@ -457,6 +466,7 @@ fn fixture(name: &str) -> Response {
                 published: false,
                 owner: Some(a(&[1, 0, 1])),
                 birth: None,
+                head: None,
                 terms: None,
                 source: Some(a(&[1, 0, 1, 0, 1, 1])),
                 source_copied: Some(n(5)),
@@ -484,6 +494,7 @@ fn fixture(name: &str) -> Response {
                 published: false,
                 owner: Some(a(&[1, 0, 2])),
                 birth: None,
+                head: None,
                 terms: None,
                 source: Some(a(&[1, 0, 1, 0, 1, 1])),
                 source_copied: Some(n(5)),
@@ -510,6 +521,7 @@ fn fixture(name: &str) -> Response {
                 published: false,
                 owner: Some(a(&[1, 0, 1])),
                 birth: None,
+                head: None,
                 terms: None,
                 source: Some(a(&[1, 0, 1, 0, 1, 1])),
                 source_copied: Some(n(5)),
@@ -539,6 +551,7 @@ fn fixture(name: &str) -> Response {
                 published: true,
                 owner: Some(a(&[1, 0, 1])),
                 birth: Some(BirthVersion { addr: a(&[1, 0, 1, 0, 1, 1]), extent: n(5) }),
+                head: Some(a(&[1, 0, 1, 0, 1, 2])),
                 terms: Some(ShotTerms {
                     placed: n(2),
                     base_extent: Some(n(5)),
@@ -658,9 +671,9 @@ fn daemon_list(name: &str) -> Option<Vec<u8>> {
     Some(doc_metadata_reply(Seq(9), &[EntryReply::Rejected(&withheld), EntryReply::Refused { code, members }]))
 }
 
-/// The 33 response shapes every client must decode; each must appear as a
+/// The 34 response shapes every client must decode; each must appear as a
 /// doc marker (variant markers like `follow_invalid` are extra coverage).
-const REQUIRED_SHAPES: [&str; 33] = [
+const REQUIRED_SHAPES: [&str; 34] = [
     "ack",
     "ack_addr",
     "ack_edit",
@@ -675,6 +688,7 @@ const REQUIRED_SHAPES: [&str; 33] = [
     "effective_owner",
     "count",
     "page",
+    "link_value_page",
     "homes",
     "links",
     "endsets",
@@ -4035,10 +4049,10 @@ fn the_identity_span_has_one_name_in_the_document_the_codec_and_the_source() {
 fn doc_states_a_link_reads_state_and_the_type_lookups_home() {
     let examples: Vec<(String, serde_json::Value)> = blocks()
         .into_iter()
-        .filter(|(kind, name, _)| kind == "response" && name.starts_with("link_value"))
+        .filter(|(kind, name, _)| kind == "response" && name.starts_with("link_value") && name != "link_value_page")
         .map(|(_, name, body)| (name, serde_json::from_str(&body).expect("a link_value example is JSON")))
         .collect();
-    assert_eq!(examples.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["link_value", "link_value_null", "link_value_two"], "the three examples");
+    assert_eq!(examples.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["link_value", "link_value_null", "link_value_two"], "the list answer's three examples");
     let mut retracted = 0;
     for (name, example) in &examples {
         for entry in example["links"].as_array().unwrap_or_else(|| panic!("{name}: entries")) {

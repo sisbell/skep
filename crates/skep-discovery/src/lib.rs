@@ -9,7 +9,9 @@
 //! delete-orphaning, and traces supersession lineage — all by
 //! composing M7's homes-first spanfilade reads, home-range and typed reads
 //! (`homes_touching`/`stab_in_slots`/`count_in_slots`/
-//! `match_links_in`, `homes_under`/`homed_in`/`homes`, `stab_typed_in`), M5's
+//! `match_links_in`, `homes_under`/`homed_in`/`homes`, `stab_typed_in`, and
+//! the three that answer a page's keys past a cursor,
+//! `keys_in_slots_past`/`match_keys_in_past`/`homed_keys_in_past`), M5's
 //! arrangement, and M3's registry over ONE M2 snapshot per operation. One
 //! thing well: **turn upstream
 //! link/arrangement/registry state into the answers readers ask, owning no
@@ -212,9 +214,19 @@
 //!
 //! ## Budgets
 //!
-//! Two, both REFUSALS rather than truncations where a read's answer names a
-//! link — a short answer silently drops links, and no caller can tell one
-//! from a true answer. [`MAX_IMAGE_ISPANS`] is one constant held at the
+//! Each a REFUSAL rather than a truncation where a read's answer names a
+//! link and is not a page — a short answer silently drops links, and no
+//! caller can tell one from a true answer. [`MAX_FOUND_LINKS`] is the most
+//! links the whole find answers ([`findlinks_ftt_on`]): judged before the
+//! answer is built, off the keys the read counts, and refused past it
+//! ([`TooManyLinks`]), its reader paging the same answer instead. A page of
+//! links' values ([`window_ftt_values_on`], [`window_v_values_on`]) is the
+//! one answer naming links that a bound cuts short, and it says so on
+//! itself: at most [`MAX_PAGE_ROWS`] rows, a bound on the walk; at most
+//! [`MAX_ANSWER_SPANS`] spans over them; and its caller's own budget for
+//! what the page weighs — each ending the page before the row that would
+//! pass it, with `exhausted` false and the cursor on the last row carried.
+//! [`MAX_IMAGE_ISPANS`] is one constant held at the
 //! reads of a document's ispans, each over the ispan count its own work
 //! multiplies; the constant states the counts and what each does past it.
 //! The region family is refused. Three reads it cuts short, each answering
@@ -303,14 +315,19 @@
 //!   document is reached by a descent, so a whole image read in pages reads
 //!   each ispan once and a path of the ispan-list's tree a page.
 //! * the region family ([`findlinks_v_on`], [`count_v_on`], [`window_v_on`],
-//!   [`retrieve_endsets_on`]) — one `homes_touching` over the image's
+//!   [`window_v_values_on`], [`retrieve_endsets_on`]) — one `homes_touching`
+//!   over the image's
 //!   extents at the three v1 slots, then, per candidate home, one test of
 //!   the reader's predicate and, for each home it admits, one
 //!   `stab_in_slots` over the spans and the parts that named it at each of
 //!   the three slots; none when the image is empty. The window walks the
 //!   homes from its cursor's own home to the one that fills its `n`, no
-//!   further. [`retrieve_endsets_on`] adds one `readlink` per link of an
-//!   admitted home.
+//!   further, and reads each by `keys_in_slots_past` in place of the stab:
+//!   the same probes, every hit looked at, the page's keys alone held and
+//!   lifted. [`window_v_values_on`] is that window with, a row, one
+//!   `readlink` and one `minted_at` and the row's value built, its `n` held
+//!   to [`MAX_PAGE_ROWS`] before the walk. [`retrieve_endsets_on`] adds one
+//!   `readlink` per link of an admitted home.
 //! * the count by home ([`count_v_by_home_on`]) — the same `homes_touching`
 //!   over the image's extents at the three v1 slots, then, per candidate
 //!   home, one `contains` over the request's `except` list and, for a home
@@ -329,7 +346,9 @@
 //!   test of the reader's predicate and, for each home it admits, one
 //!   `stab_in_slots` under the audit view over the spans and the parts
 //!   that named it — the home's audit hits, a population that only grows,
-//!   since a retraction removes nothing from it — the window walking the
+//!   since a retraction removes nothing from it, read as
+//!   `keys_in_slots_past` reads them, the page's keys alone held — the
+//!   window walking the
 //!   homes from its cursor's own home to the one that fills its `n`, no
 //!   further; and per row answered, one lookup of M7's retractions hint by
 //!   the link's address and two `minted_at` lookups of M3's position map,
@@ -347,7 +366,7 @@
 //!   retracted link, one a home that retracted it — and nothing for an
 //!   active one.
 //! * the descriptor family ([`findlinks_ftt_on`], [`count_ftt_on`],
-//!   [`window_ftt_on`]) — with the home slot constrained: one `homes_under`,
+//!   [`window_ftt_on`], [`window_ftt_values_on`]) — with the home slot constrained: one `homes_under`,
 //!   a seek per home holding links under the slot's spans, then one test of
 //!   the reader's predicate per such home and, for each home it admits, one
 //!   `homed_in` — that home's own key range — where no link slot is
@@ -365,7 +384,14 @@
 //!   `match_links_in`. With nothing constrained: `homes`, a seek per home
 //!   the store holds, one test apiece and the admitted homes' chains — the
 //!   class scans, grouped by home. The window walks the homes from its
-//!   cursor's own home to the one that fills its `n`. None when the
+//!   cursor's own home to the one that fills its `n`, each read by its page
+//!   of keys past the cursor (`homed_keys_in_past`, `match_keys_in_past`);
+//!   [`window_ftt_values_on`] is that window with, a row, one `readlink`
+//!   and one `minted_at` and the row's value built, its `n` held to
+//!   [`MAX_PAGE_ROWS`] before the walk. The whole find reads every admitted
+//!   home's links by the same keys, no further than the key past
+//!   [`MAX_FOUND_LINKS`], counts them, and lifts them once the count
+//!   stands inside the bound — a find refused lifts none. None when the
 //!   descriptor is unsatisfiable.
 //! * [`delete_orphans_on`], and [`delete_orphans_counted_on`], the same
 //!   read with its work counted beside the report — the resolution of `d`'s
@@ -416,9 +442,13 @@
 //! A window pays for the links it returns and the homes it passes: the
 //! cursor names the home to resume in and the position within it, the homes
 //! behind it are passed unasked and unread, and the walk stops at the home
-//! that fills `n`. Within one home the window reads that home's whole share
-//! and cuts it, so a home holding more links on the query than `n` costs its
-//! share once.
+//! that fills `n`. Within one home the window reads its page past the
+//! cursor and no more: where the home's links come off the coverage index —
+//! a region's, or a descriptor constraining a link slot — every hit of the
+//! home is looked at, a comparison apiece, since the index files a home's
+//! hits by where they fall and never by address, and the page's keys alone
+//! are held, so a page's heap is its own links' whatever its home holds;
+//! where they are the home's key range, the page's links alone are read.
 //!
 //! ## Boundary — deliberately NOT owned here
 //!
@@ -513,19 +543,20 @@ mod survival;
 // Supersession lineage: the claims naming a link.
 mod lineage;
 
-pub use budget::{MAX_ANSWER_SPANS, MAX_IMAGE_ISPANS};
-pub use descriptor::{count_ftt_on, findlinks_ftt_on, window_ftt_on, FourSet, SlotSpec};
+pub use budget::{MAX_ANSWER_SPANS, MAX_FOUND_LINKS, MAX_IMAGE_ISPANS, MAX_PAGE_ROWS};
+pub use descriptor::{count_ftt_on, findlinks_ftt_on, window_ftt_on, window_ftt_values_on, FourSet, SlotSpec};
 pub use image::{content_vspan, image_on, image_page_on};
 pub use lineage::{in_claims_on, out_claims_on};
 pub use pointwise::{addressably_discoverable_from_on, project_on};
 pub use region::{
     count_v_by_home_on, count_v_on, find_links_v_history_on, findlinks_v_on, retracted_at_on,
-    retrieve_endsets_on, window_v_on,
+    retrieve_endsets_on, window_v_on, window_v_values_on,
 };
 pub use survival::{delete_orphans_counted_on, delete_orphans_on};
 pub use types::{
-    Cursor, DiscoverablePage, GoOn, HomeCounts, ImagePage, LinkRow, LinkRows, OrphanError,
-    OrphanReport, PreviewWork, ProjectPage, QueryError, SupClaim, Window,
+    Cursor, DiscoverablePage, GoOn, HomeCounts, ImagePage, LinkRow, LinkRows, LinkValuePage,
+    LinkValueRow, OrphanError, OrphanReport, PreviewWork, ProjectPage, QueryError, SupClaim,
+    TooManyLinks, Window,
 };
 // The 1-based standard slot numerals every query here indexes by, and the two
 // M7 types M8's own surface is written in: a descriptor slot's `Endset` (with
@@ -576,6 +607,9 @@ const _: fn() = || {
     owed::<HomeCounts>();
     owed::<LinkRow>();
     owed::<LinkRows>();
+    owed::<LinkValueRow>();
+    owed::<LinkValuePage>();
+    owed::<TooManyLinks>();
     owed::<SupClaim>();
     owed::<OrphanReport>();
     // Both rejections too: a caller that boxes one meets

@@ -111,6 +111,9 @@ use crate::common::{
 // The binary's counting allocator, which the heap cells measure a
 // composition by.
 mod heap;
+// What a list answer weighs on the wire and what the reader holds to read
+// it, measured at a real daemon.
+mod weigh;
 
 /// The claimant's account and principal on a notebook.
 const ACCOUNT: &str = "1.0.1";

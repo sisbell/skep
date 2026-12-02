@@ -1171,3 +1171,170 @@ fn the_price_read_carries_the_publications_members_and_its_answer_is_twelve_figu
     other["resp"] = json!("count");
     assert_eq!(answers::publish_cost(&other), None, "another answer's shape");
 }
+
+// ── the readers of many addresses ────────────────────────────────────────
+
+/// A scripted board of links and documents for the list readers: every
+/// link address ending in an odd ordinal stands, with its ordinal as its
+/// `at`, and every other is absent; every document but [`Listed::HIDDEN`]
+/// answers its metadata, that one `withheld` in its place. A list of more
+/// than `budget` addresses is refused `too_many_items`, one of more than
+/// `cap` is an answer the dialer refuses, and `refusal` refuses every
+/// list of more than one under another code. Each list's addresses are
+/// kept, in the order asked.
+struct Listed {
+    budget: usize,
+    cap: usize,
+    refusal: Option<&'static str>,
+    asked: Mutex<Vec<Vec<String>>>,
+}
+
+impl Listed {
+    const HIDDEN: &'static str = "1.0.1.0.99";
+
+    fn new(budget: usize, cap: usize) -> Listed {
+        Listed { budget, cap, refusal: None, asked: Mutex::new(Vec::new()) }
+    }
+
+    fn link(n: usize) -> String {
+        format!("1.0.1.0.64.0.2.{n}")
+    }
+
+    fn entry(address: &str) -> Value {
+        let ordinal: u64 = address.rsplit('.').next().and_then(|n| n.parse().ok()).expect("an ordinal");
+        match ordinal % 2 {
+            1 => json!({"at": ordinal, "link": {"slots": [frames::unit_span(&format!("1.0.1.0.64.0.1.{ordinal}")), [], frames::unit_span(T_SUPERSEDES)]}, "retracted_at": null, "time": null, "time_from": null}),
+            _ => json!({"at": null, "link": null, "retracted_at": null, "time": null, "time_from": null}),
+        }
+    }
+
+    fn doc(address: &str) -> Value {
+        match address {
+            Listed::HIDDEN => json!({"code": "withheld", "disposition": "permanent", "site": {"addr": address}}),
+            _ => json!({"doc": address, "published": true, "owner": "1.0.1", "head": format!("{address}.3"), "at": 7}),
+        }
+    }
+
+    /// Answers one frame as a document, or the dialer's refusal.
+    fn read(&self, frame: &Value) -> Result<Value, &'static str> {
+        let (member, resp, entry): (&str, &str, fn(&str) -> Value) = match frame["op"].as_str() {
+            Some("read_link") => ("links", "link_value", Listed::entry),
+            _ => ("docs", "doc_metadata", Listed::doc),
+        };
+        let list: Vec<String> = frame[member].as_array().expect("a list").iter().map(|a| a.as_str().expect("an address").to_string()).collect();
+        self.asked.lock().unwrap().push(list.clone());
+        if list.len() > self.cap {
+            return Err("too large");
+        }
+        if let Some(code) = self.refusal.filter(|_| list.len() > 1) {
+            return Ok(json!({"resp": "rejected", "code": code, "disposition": "permanent", "op": frame["op"]}));
+        }
+        if list.len() > self.budget {
+            return Ok(json!({"resp": "rejected", "code": "too_many_items", "disposition": "permanent", "op": frame["op"]}));
+        }
+        let mut answer = json!({"resp": resp, "as_of": 9});
+        answer[member] = list.iter().map(|a| entry(a)).collect();
+        Ok(answer)
+    }
+
+    fn lengths(&self) -> Vec<usize> {
+        self.asked.lock().unwrap().iter().map(Vec::len).collect()
+    }
+}
+
+/// Checks that a read of many links answers, for each address, what a list
+/// of that one address answers: the values in the addresses' order, an
+/// absent link `None` in its own place, an address named twice read twice,
+/// a wire list's worth a request; and that the answer is the same whether
+/// the reader is handed each answer parsed whole or with its entries left
+/// as bytes.
+#[test]
+fn a_read_of_many_links_answers_each_address_what_a_list_of_one_answers() {
+    let too_large = |fault: &&'static str| *fault == "too large";
+    let addresses: Vec<String> = [1, 2, 3, 1, 6, 5].into_iter().map(Listed::link).collect();
+    let board = Listed::new(usize::MAX, usize::MAX);
+    let values = link_values(&addresses, |frame| board.read(frame), too_large).expect("read");
+    assert_eq!(board.lengths(), [6], "one list");
+    assert_eq!(values.iter().map(|v| v.as_ref().and_then(|v| v.at)).collect::<Vec<_>>(), [Some(1), None, Some(3), Some(1), None, Some(5)], "in order, the absent in their places, the address named twice read twice");
+    for (address, value) in addresses.iter().zip(&values) {
+        let one = link_values(std::slice::from_ref(address), |frame| board.read(frame), too_large).expect("read");
+        assert_eq!(one, [value.clone()], "{address}: the list's entry is the read of the one address");
+        let alone = board.read(&frames::read_link(&[address])).unwrap();
+        assert_eq!(sole_entry(&alone).and_then(link_value), Some(value.clone()), "{address}: as a list of one decodes");
+    }
+    // Entries left as bytes, each parsed when it is read: the same answer.
+    let lean = link_values(&addresses, |frame| board.read(frame).map(|v| ListAnswer::of(v.to_string().into_bytes()).expect("a list")), too_large);
+    assert_eq!(lean, Ok(values));
+    // A wire list's worth a request.
+    for (n, lists) in [(1usize, vec![1]), (100, vec![100]), (1_613, vec![1_613]), (4_097, vec![4_096, 1])] {
+        let board = Listed::new(usize::MAX, usize::MAX);
+        let many: Vec<String> = (1..=n).map(Listed::link).collect();
+        let values = link_values(&many, |frame| board.read(frame), too_large).expect("read");
+        assert_eq!(board.lengths(), lists, "{n} links");
+        assert!(values.iter().enumerate().all(|(index, value)| value.as_ref().and_then(|v| v.at) == Some(index as u64 + 1).filter(|n| n % 2 == 1)), "{n} links, each in its place");
+    }
+    let board = Listed::new(usize::MAX, usize::MAX);
+    assert_eq!(link_values(&[] as &[String], |frame| board.read(frame), too_large), Ok(Vec::new()), "no address, no value");
+    assert!(board.lengths().is_empty(), "and no request");
+}
+
+/// Checks that a list the board refuses for what it carries, or the dialer
+/// for what it weighs, is read as its two halves, the first half first,
+/// down to a list of one, whose refusal is the read's — and that no other
+/// refusal is read around.
+#[test]
+fn a_refused_list_is_read_as_its_halves_in_order_down_to_a_list_of_one() {
+    let too_large = |fault: &&'static str| *fault == "too large";
+    let addresses: Vec<String> = [1, 2, 3, 1, 5].into_iter().map(Listed::link).collect();
+    let whole = link_values(&addresses, |frame| Listed::new(usize::MAX, usize::MAX).read(frame), too_large).expect("read");
+    let halves = |list: &[usize]| list.iter().map(|n| Listed::link(*n)).collect::<Vec<_>>();
+    let by_halves = [halves(&[1, 2, 3, 1, 5]), halves(&[1, 2]), halves(&[3, 1, 5]), halves(&[3]), halves(&[1, 5])];
+    // Refused by the board past two addresses, then by the dialer.
+    for (case, board) in [("the board's budget", Listed::new(2, usize::MAX)), ("the dialer's cap", Listed::new(usize::MAX, 2))] {
+        assert_eq!(link_values(&addresses, |frame| board.read(frame), too_large), Ok(whole.clone()), "{case}: the same values, in order");
+        assert_eq!(*board.asked.lock().unwrap(), by_halves, "{case}: the list, then its halves, the first half first");
+    }
+    // A list of one refused is the read's refusal, of that address.
+    let board = Listed::new(0, usize::MAX);
+    match link_values(&addresses, |frame| board.read(frame), too_large) {
+        Err(ListFault::Refused { about, rejection, .. }) => assert_eq!((about.as_str(), rejection.key()), (addresses[0].as_str(), "too_many_items")),
+        other => panic!("a list of one the board refuses: {other:?}"),
+    }
+    assert_eq!(board.lengths(), [5, 2, 1], "halved to the first address, and no further read");
+    let board = Listed::new(usize::MAX, 0);
+    assert_eq!(link_values(&addresses, |frame| board.read(frame), too_large), Err(ListFault::Read("too large")), "a list of one the dialer refuses");
+    // Any other refusal is the read's at once, and another fault of the
+    // dial is never halved on.
+    let board = Listed { refusal: Some("scan_busy"), ..Listed::new(usize::MAX, usize::MAX) };
+    match link_values(&addresses, |frame| board.read(frame), too_large) {
+        Err(ListFault::Refused { about, rejection, .. }) => assert_eq!((about.as_str(), rejection.key(), board.lengths()), (addresses[0].as_str(), "scan_busy", vec![5])),
+        other => panic!("a refusal that is not the list's budget: {other:?}"),
+    }
+    let board = Listed::new(usize::MAX, 2);
+    assert_eq!(link_values(&addresses, |frame| board.read(frame), |_| false), Err(ListFault::Read("too large")), "a fault the caller does not name as the cap's");
+    assert_eq!(board.lengths(), [5]);
+    // An answer of fewer entries than addresses is no answer to its frame.
+    let short = |frame: &Value| -> Result<Value, &'static str> { Ok(json!({"resp": "link_value", "as_of": 9, "links": [Listed::entry(frame["links"][0].as_str().unwrap())]})) };
+    assert!(matches!(link_values(&addresses, short, too_large), Err(ListFault::Shape { frame, .. }) if frame == frames::read_link(&addresses)));
+}
+
+/// Checks the metadata twin: a read of many documents answers each as the
+/// answer of a `doc_metadata` list of that one document — its metadata, or
+/// in its place the refusal a read of it alone answers — in order, and a
+/// refused list is read as its halves the same way.
+#[test]
+fn a_read_of_many_documents_answers_each_as_a_list_of_that_one_document() {
+    let too_large = |fault: &&'static str| *fault == "too large";
+    let docs: Vec<String> = ["1.0.1.0.64", Listed::HIDDEN, "1.0.1.0.65", "1.0.1.0.64"].into_iter().map(str::to_string).collect();
+    let board = Listed::new(usize::MAX, usize::MAX);
+    let answers = metadata_answers(&docs, |frame| board.read(frame), too_large).expect("read");
+    assert_eq!(board.lengths(), [4], "one list");
+    for (doc, answer) in docs.iter().zip(&answers) {
+        assert_eq!(*answer, board.read(&frames::doc_metadata(&[doc])).unwrap(), "{doc}: the answer of a list of the one document");
+    }
+    assert_eq!(answers.iter().map(|v| Rejection::of_one(v).map(|r| r.key().to_string())).collect::<Vec<_>>(), [None, Some("withheld".to_string()), None, None], "the refusal in its document's place");
+    assert_eq!(sole_entry(&answers[2]).and_then(answers::metadata).and_then(|meta| meta.head).as_deref(), Some("1.0.1.0.65.3"), "each entry decodes as a list of one's");
+    let board = Listed::new(1, usize::MAX);
+    assert_eq!(metadata_answers(&docs, |frame| board.read(frame), too_large), Ok(answers), "by halves: the same answers, in order");
+    assert_eq!(board.lengths(), [4, 2, 1, 1, 2, 1, 1]);
+}

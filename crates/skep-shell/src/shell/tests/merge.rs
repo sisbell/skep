@@ -596,19 +596,17 @@ fn a_side_moved_crosses_as_typed_data_naming_the_side_and_its_two_states() {
 
 /// Returns a board whose trunk `doc` holds `members`, and the frames sent it.
 ///
-/// Every member answers where `members` is none. Its `/health` is a board
-/// that takes writes and its `in_claims` names no claim; its `doc_metadata`
-/// of `doc` and of each member the trunk holds is a published document's,
-/// never arranged since its mint, of a daughter of a trunk member one
-/// recording its address parent as its `shot_base`, of any other address
+/// Its `/health` is a board that takes writes and its `in_claims` names no
+/// claim; its `doc_metadata` of `doc` and of each member the trunk holds is
+/// a published document's, never arranged since its mint, its `head` the
+/// trunk's newest member, of a daughter of a trunk member one recording its
+/// address parent as its `shot_base`, of any other address
 /// `doc_not_registered`; its `retrieve_doc_v_span_set` is `withheld`, so a
 /// composition, past the head's fence, stops at its read of the head's
 /// extent, naming the head it was handed. Every other `/op` is an empty delivery (no
-/// `H.1`, so no index opens) and every other path is answered nothing. Past
-/// its 64th read of a trunk member it answers nothing either, so a head read
-/// that walks on past the bound ends `unreachable` and never holds the
-/// suite. It keeps the frame of each `/op` and `/op-at` in the order sent.
-fn trunk_board(doc: &str, members: Option<u64>) -> (String, Arc<Mutex<Vec<Value>>>) {
+/// `H.1`, so no index opens) and every other path is answered nothing. It
+/// keeps the frame of each `/op` and `/op-at` in the order sent.
+fn trunk_board(doc: &str, members: u64) -> (String, Arc<Mutex<Vec<Value>>>) {
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let origin = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
     let frames = Arc::new(Mutex::new(Vec::new()));
@@ -638,7 +636,7 @@ fn trunk_member_read(doc: &str, frame: &Value) -> Option<u64> {
 ///
 /// The request is its head through the blank line, its body as long as its
 /// `Content-Length` says.
-fn answer_as_a_trunk(mut stream: std::net::TcpStream, doc: &str, members: Option<u64>, frames: &Mutex<Vec<Value>>) {
+fn answer_as_a_trunk(mut stream: std::net::TcpStream, doc: &str, members: u64, frames: &Mutex<Vec<Value>>) {
     let mut head = Vec::new();
     let mut byte = [0u8; 1];
     while !head.ends_with(b"\r\n\r\n") {
@@ -660,19 +658,15 @@ fn answer_as_a_trunk(mut stream: std::net::TcpStream, doc: &str, members: Option
             let sent: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
             let frame = if path == "/op-at" { sent["frame"].clone() } else { sent };
             let member = trunk_member_read(doc, &frame);
-            let trunk_reads = {
-                let mut kept = frames.lock().unwrap();
-                kept.push(frame.clone());
-                kept.iter().filter(|f| trunk_member_read(doc, f).is_some()).count()
-            };
+            frames.lock().unwrap().push(frame.clone());
             let named = &frame["docs"][0];
-            let registered = *named == doc || member.is_some_and(|k| members.is_none_or(|n| k <= n));
+            let registered = *named == doc || member.is_some_and(|k| k <= members);
+            let head = format!("{doc}.{members}");
             // A daughter's recorded base: its address parent.
             let parent = named.as_str().and_then(|d| d.strip_prefix(doc)?.strip_prefix('.')).and_then(|v| Some(format!("{doc}.{}", &v[..v.rfind('.')?])));
             match frame["op"].as_str() {
-                _ if member.is_some() && trunk_reads > 64 => return,
-                Some("doc_metadata") if registered => json!({"resp": "doc_metadata", "as_of": 10, "docs": [{"published": true, "owner": "1.0.2", "arranged_at": null}]}),
-                Some("doc_metadata") if parent.is_some() => json!({"resp": "doc_metadata", "as_of": 10, "docs": [{"published": true, "owner": "1.0.2", "shot_base": parent, "arranged_at": null}]}),
+                Some("doc_metadata") if registered => json!({"resp": "doc_metadata", "as_of": 10, "docs": [{"published": true, "owner": "1.0.2", "head": head, "arranged_at": null}]}),
+                Some("doc_metadata") if parent.is_some() => json!({"resp": "doc_metadata", "as_of": 10, "docs": [{"published": true, "owner": "1.0.2", "head": head, "shot_base": parent, "arranged_at": null}]}),
                 Some("doc_metadata") => json!({"resp": "doc_metadata", "as_of": 10, "docs": [{"code": "doc_not_registered", "disposition": "reorder"}]}),
                 Some("in_claims") => json!({"resp": "claims", "as_of": 10, "claims": []}),
                 Some("retrieve_doc_v_span_set") => json!({"resp": "rejected", "code": "withheld", "op": "retrieve_doc_v_span_set"}),
@@ -685,24 +679,23 @@ fn answer_as_a_trunk(mut stream: std::net::TcpStream, doc: &str, members: Option
     let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
 }
 
-/// Checks that the compose's head read is bounded and finds the newest member.
+/// Checks that the compose's head read is one read and finds the newest member.
 ///
-/// No daemon stands behind the shell (SP-17; skep #957). At a board on which
-/// every member of the trunk answers, `merge.compose` of a daughter under
-/// `⟨doc⟩.1` reads the members `⟨doc⟩.(1 + 2^i)`, `i` from 0 to 63, once
-/// each and in that order, and is refused `shape` naming `doc_metadata`:
-/// nothing composed, staged or set (the mutant that reads one member after
-/// another walks on past the 64th read, which the board answers nothing, and
-/// is refused `unreachable`). At a trunk ending five versions past
-/// `⟨doc⟩.1`, and at one ending at it, the composition is handed the newest
-/// member: its read of the head, which the board withholds, names `⟨doc⟩.6`
-/// and `⟨doc⟩.1` (the mutant that composes on the side's own member where
-/// the trunk has moved past it, and the one that composes on the member
-/// after the head).
+/// No daemon stands behind the shell (skep #957). `merge.compose` of a
+/// daughter under `⟨doc⟩.1` is handed the trunk's newest member — at a
+/// trunk ending five versions past `⟨doc⟩.1`, at one ending a thousand
+/// past it and at one ending at it: its read of the head, which the board
+/// withholds, names `⟨doc⟩.6`, `⟨doc⟩.1001` and `⟨doc⟩.1` (the mutant that
+/// composes on the side's own member where the trunk has moved past it,
+/// and the one that composes on the member after the head). The head is
+/// read off the document's own `doc_metadata`, so the composition sends as
+/// many frames at a thousand versions behind as at five, and asks of no
+/// trunk member but the two it composes on (the mutant that probes the
+/// trunk's members for the head asks more with every doubling).
 #[test]
-fn the_head_read_is_refused_past_its_doubling_and_hands_the_composition_the_newest_member() {
+fn the_head_read_is_one_read_and_hands_the_composition_the_newest_member() {
     let doc = "1.0.2.0.64";
-    let compose = |members: Option<u64>| -> (Refusal, Vec<Value>) {
+    let compose = |members: u64| -> (Refusal, Vec<Value>) {
         let dir = TempDir::new().unwrap();
         let (origin, frames) = trunk_board(doc, members);
         let store = dir.path().join("store");
@@ -715,18 +708,19 @@ fn the_head_read_is_refused_past_its_doubling_and_hands_the_composition_the_newe
         let sent = frames.lock().unwrap().clone();
         (refused, sent)
     };
-    let (refused, sent) = compose(None);
-    let v = refused.to_value();
-    assert_eq!((refused.name(), v["op"].as_str()), ("shape", Some("doc_metadata")), "{v}");
-    let read: Vec<u64> = sent.iter().filter_map(|f| trunk_member_read(doc, f)).collect();
-    let doubling: Vec<u64> = (0..64).map(|i| 1 + (1u64 << i)).collect();
-    assert_eq!(read, doubling, "the doubling's reads, once each");
-    assert!(sent.iter().all(|f| f["doc"] != doc && f["op"] != "stage" && f["op"] != "set_arrangement"), "nothing composed, staged or set: {sent:?}");
-    for (members, head) in [(6, format!("{doc}.6")), (1, format!("{doc}.1"))] {
-        let (refused, _) = compose(Some(members));
+    let mut behind = Vec::new();
+    for members in [6u64, 1_001, 1] {
+        let (refused, sent) = compose(members);
         let v = refused.to_value();
-        assert_eq!((refused.name(), v["doc"].as_str()), ("unreadable", Some(head.as_str())), "composed on the newest member: {v}");
+        assert_eq!((refused.name(), v["doc"].as_str()), ("unreadable", Some(format!("{doc}.{members}").as_str())), "composed on the newest member: {v}");
+        assert!(sent.iter().all(|f| f["op"] != "stage" && f["op"] != "set_arrangement"), "nothing staged or set: {sent:?}");
+        let members_read: Vec<u64> = sent.iter().filter_map(|f| trunk_member_read(doc, f)).collect();
+        assert!(members_read.iter().all(|k| *k == 1 || *k == members), "no trunk member is asked for the head: {members_read:?}");
+        if members > 1 {
+            behind.push(sent.iter().filter(|f| f["op"] == "doc_metadata").count());
+        }
     }
+    assert_eq!(behind[0], behind[1], "the head costs the same reads five versions behind and a thousand");
 }
 
 /// A MERGED LIST PAST 4,096 ISPANS is composed under the cap and landed in its

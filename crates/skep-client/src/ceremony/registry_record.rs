@@ -76,7 +76,7 @@ use skep_registry::{
 
 use super::attest_member;
 use crate::address::{document_of, parse_address};
-use crate::board::{acked_addr, acked_at, answers, frames, Answer, Board, LinkValue, Rejection, Token};
+use crate::board::{acked_addr, acked_at, answers, frames, Answer, Board, HistoryRow, LinkValue, ListFault, Rejection, Token};
 use crate::ceremony::deposit::{closed_face, shape_face, verified_atom};
 use crate::halt::Halt;
 use crate::sign::{sig_hex, RecordFrame, Signer};
@@ -170,6 +170,12 @@ pub fn latest_stood(history: &[EndpointRecord]) -> Option<&EndpointRecord> {
 /// back, or whose bytes are no endpoint record under the canonical rule,
 /// is no deposit and is passed over, as a mirror passes over it.
 ///
+/// **Its reads.** The home's links by the history window, then their
+/// values in as few `read_link` lists as carry them
+/// ([`answers::read_list`]), the home's image once, and the deposits' atoms
+/// a wire list's worth of positions a `retrieve_v`: a home of `n` links is
+/// read in a handful of frames, never a frame a link.
+///
 /// # Errors
 ///
 /// The death signal under `token`, faced; the board's refusal of a read
@@ -209,11 +215,27 @@ pub fn endpoint_history(board: &Board, token: Option<&Token>, home: &str) -> Res
     rows.sort_by_key(|row| link_order(&row.a));
     rows.dedup_by(|a, b| a.a == b.a);
     let ty = t_endpoint().to_string();
-    let mut records = Vec::new();
+    // Every row's link, in as few lists as carry them. A link that does not
+    // read is no deposit, its place kept: an entry of no known shape is
+    // passed over as an absent one is.
+    let addresses: Vec<&str> = rows.iter().map(|row| row.a.as_str()).collect();
+    let mut links: Vec<Option<answers::LinkValue>> = Vec::with_capacity(rows.len());
+    let listed = |frame: &Value| board.op_list(token, frame)?.ok_or_else(|| closed_face(during));
+    answers::read_list(&addresses, |list| frames::read_link(list), listed, answers::answer_too_large, |_, entry, _| {
+        links.push(answers::link_value(entry).flatten());
+        true
+    })
+    .map_err(|fault| match fault {
+        ListFault::Read(halt) => halt,
+        ListFault::Refused { rejection, answer, .. } => rejection.refused(&answer),
+        ListFault::Shape { answer, .. } => shape_face(&answer),
+    })?;
+    // The deposits' atoms: each row whose link is an endpoint's, typed
+    // exactly and made from one position of the home, with that position.
     let mut image: Option<Value> = None;
-    for row in rows {
-        let v = answered(board, token, &frames::read_link(&[&row.a]), during)?;
-        let Some(Some(link)) = answers::sole_entry(&v).and_then(answers::link_value) else { continue };
+    let mut deposits: Vec<(HistoryRow, u64)> = Vec::new();
+    for (row, link) in rows.into_iter().zip(links) {
+        let Some(link) = link else { continue };
         if !link.typed_exactly(&ty) {
             continue;
         }
@@ -226,17 +248,28 @@ pub fn endpoint_history(board: &Board, token: Option<&Token>, home: &str) -> Res
         }
         let runs = image.as_ref().and_then(|image| answers::image_ispans(image, extent));
         let Some(ordinal) = runs.and_then(|runs| answers::ordinal_of(&runs, &from.start)) else { continue };
-        let v = answered(board, token, &frames::retrieve_v(home, ordinal, 1), during)?;
-        let Some(bytes) = answers::first_atom(&v) else { continue };
-        let Ok(record) = parse(BodyKind::Endpoint, &bytes) else { continue };
-        let Body::Endpoint(endpoint) = record.body else { continue };
-        records.push(EndpointRecord {
-            link: row.a,
-            origins: endpoint.origins.into_vec(),
-            replaces: endpoint.replaces.map(|a| a.to_string()),
-            honored: false,
-            nullified: row.retracted_at.is_some(),
-        });
+        deposits.push((row, ordinal));
+    }
+    // The atoms read a wire list's worth of positions a frame, each
+    // position's value in its deposit's place; a delivery that does not
+    // hold a value a position reads no deposit back.
+    let mut records = Vec::new();
+    for chunk in deposits.chunks(frames::MAX_WIRE_LIST) {
+        let positions: Vec<(u64, u64)> = chunk.iter().map(|(_, ordinal)| (*ordinal, 1)).collect();
+        let v = answered(board, token, &frames::retrieve_v_of(home, &positions), during)?;
+        let Some(atoms) = answers::delivery_atoms_at(&v, chunk.len()) else { continue };
+        for ((row, _), bytes) in chunk.iter().zip(atoms) {
+            let Some(bytes) = bytes else { continue };
+            let Ok(record) = parse(BodyKind::Endpoint, &bytes) else { continue };
+            let Body::Endpoint(endpoint) = record.body else { continue };
+            records.push(EndpointRecord {
+                link: row.a.clone(),
+                origins: endpoint.origins.into_vec(),
+                replaces: endpoint.replaces.map(|a| a.to_string()),
+                honored: false,
+                nullified: row.retracted_at.is_some(),
+            });
+        }
     }
     Ok(fold_endpoints(records))
 }
@@ -1108,10 +1141,20 @@ mod tests {
             let (link, ty) = (link, ty.clone());
             Fake::new(move |req| {
                 let f = fake::frame(req);
-                let stored = |from: u64, ty: &str| json!({"as_of": 9, "resp": "link_value", "links": [{"at": 5, "link": {"slots": [frames::unit_span(&format!("{HOME}.0.1.{from}")), [], frames::unit_span(ty)]}, "time": null, "time_from": null}]});
+                // A link's entry: links 1, 3 and 4 the endpoint type's, 2 a grant's.
+                let stored = |a: &Value| {
+                    let from = (1..=4).find(|n| a == &json!(link(*n))).expect("a link of the home");
+                    json!({"at": 5, "link": {"slots": [frames::unit_span(&format!("{HOME}.0.1.{from}")), [], frames::unit_span(if from == 2 { frames::T_GRANT } else { ty.as_str() })]}, "time": null, "time_from": null})
+                };
                 let row = |a: String, retracted: Option<u64>| json!({"a": a, "at": 5, "retracted_at": retracted});
-                let atom = |text: &str| fake::json(200, json!({"as_of": 9, "items": [{"atom": text}], "resp": "delivery"}));
-                match (f["op"].as_str().unwrap_or("?"), f["links"][0].as_str().unwrap_or(""), f["specs"][0]["span"]["start"].as_str().unwrap_or("")) {
+                // A position's atom: the first deposit, the one replacing it, and one no canonical record.
+                let atom = |spec: &Value| match spec["span"]["start"].as_str() {
+                    Some("1.1") => json!({"atom": r#"{"type":"endpoint","origins":["https://a.example"]}"#}),
+                    Some("1.3") => json!({"atom": format!(r#"{{"type":"endpoint","origins":["https://b.example","https://c.example"],"replaces":"{}"}}"#, link(1))}),
+                    Some("1.4") => json!({"atom": r#"{"type": "endpoint", "origins": ["https://spaced.example"]}"#}),
+                    other => panic!("the history reads no atom at {other:?}"),
+                };
+                match (f["op"].as_str().unwrap_or("?"), "", "") {
                     ("retrieve_doc_v_span_set", ..) if extent == 0 => fake::json(200, json!({"as_of": 9, "resp": "span_set", "set": []})),
                     ("retrieve_doc_v_span_set", ..) => fake::json(200, json!({"as_of": 9, "resp": "span_set", "set": [{"start": "1.1", "width": format!("0.{extent}")}]})),
                     ("find_links_v_history", ..) if f["cur"].is_null() => fake::json(200, json!({"as_of": 9, "resp": "links", "links": [row(link(1), Some(8)), row(link(2), None)], "next": link(2), "exhausted": false})),
@@ -1119,19 +1162,16 @@ mod tests {
                         assert_eq!(f["cur"], json!(link(2)), "the page past the first's `next`");
                         fake::json(200, json!({"as_of": 9, "resp": "links", "links": [row(link(3), None), row(link(4), None), row("1.0.9.0.1.0.2.1".into(), None)], "next": null, "exhausted": true}))
                     }
-                    ("read_link", a, _) if a == link(1) => fake::json(200, stored(1, &ty)),
-                    ("read_link", a, _) if a == link(2) => fake::json(200, stored(2, frames::T_GRANT)),
-                    ("read_link", a, _) if a == link(3) => fake::json(200, stored(3, &ty)),
-                    ("read_link", a, _) if a == link(4) => fake::json(200, stored(4, &ty)),
+                    ("read_link", ..) => fake::json(200, json!({"as_of": 9, "resp": "link_value", "links": f["links"].as_array().unwrap().iter().map(stored).collect::<Vec<_>>()})),
                     ("image", ..) => fake::json(200, json!({"as_of": 9, "resp": "ispans", "ispans": [{"i_start": format!("{HOME}.0.1.1"), "width": extent.to_string()}]})),
-                    ("retrieve_v", _, "1.1") => atom(r#"{"type":"endpoint","origins":["https://a.example"]}"#),
-                    ("retrieve_v", _, "1.3") => atom(&format!(r#"{{"type":"endpoint","origins":["https://b.example","https://c.example"],"replaces":"{}"}}"#, link(1))),
-                    ("retrieve_v", _, "1.4") => atom(r#"{"type": "endpoint", "origins": ["https://spaced.example"]}"#),
+                    ("retrieve_v", ..) => fake::json(200, json!({"as_of": 9, "resp": "delivery", "items": f["specs"].as_array().unwrap().iter().map(atom).collect::<Vec<_>>()})),
                     other => panic!("the history's read sends no {other:?}"),
                 }
             })
         };
-        let history = endpoint_history(&fake::board(&board(4)), None, HOME).expect("the history");
+        let home = board(4);
+        let history = endpoint_history(&fake::board(&home), None, HOME).expect("the history");
+        assert_eq!(home.log()[3..], ["POST /op read_link", "POST /op image", "POST /op retrieve_v"], "after the pages: the links a list, the image, the atoms a frame");
         let (first, later) = (EndpointRecord { link: format!("{HOME}.0.2.1"), origins: vec!["https://a.example".into()], replaces: None, honored: true, nullified: true }, format!("{HOME}.0.2.3"));
         assert_eq!(history, [first.clone(), EndpointRecord { link: later.clone(), origins: vec!["https://b.example".into(), "https://c.example".into()], replaces: Some(first.link.clone()), honored: true, nullified: false }]);
         assert_eq!(latest_stood(&history).map(|r| r.link.clone()), Some(later));

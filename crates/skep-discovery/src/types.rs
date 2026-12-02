@@ -3,7 +3,9 @@
 //! pages ([`GoOn`]; [`ImagePage`], [`ProjectPage`], [`DiscoverablePage`]),
 //! the count by home
 //! ([`HomeCounts`]), the retracted-links read's rows ([`LinkRow`]/
-//! [`LinkRows`]), the lineage and survival reports
+//! [`LinkRows`]), a page of links' values ([`LinkValueRow`]/
+//! [`LinkValuePage`]), the whole find's one refusal ([`TooManyLinks`]),
+//! the lineage and survival reports
 //! ([`SupClaim`]/[`OrphanReport`]) with the preview's counted work
 //! ([`PreviewWork`]), and the two typed rejections
 //! ([`QueryError`] for the query surface, [`OrphanError`] for the
@@ -17,6 +19,7 @@ use std::fmt;
 use skep_address::{Address, Nat, SpanSet};
 use skep_arrangement::Ispan;
 use skep_kernel::Seq;
+use skep_links::Link;
 
 /// Windowing cursor (ASN-0108 W2/W3): `None` = ⊥ (start); `Some(a)` = resume
 /// strictly past `a`. The whole continuation is this value, held by the
@@ -223,6 +226,85 @@ pub struct LinkRows {
     pub next: Cursor,
     pub exhausted: bool,
 }
+
+/// One row of a page of links' values: a link, its whole value, and the
+/// position of the commit that minted it.
+///
+/// It is what a read of the link by its address answers the same reader at
+/// the same state — M7's `readlink` of `a`, every slot whole and never
+/// clipped, and M3's `minted_at(a)`, `None` for a link a build before the
+/// position map minted. `link` is a link and never an option of one: a link
+/// homed where the reader may not read is no row at all, so a page cannot
+/// spell an absent link, and the count of its rows says nothing of the
+/// links it left out. Positions only, as a row of the retracted-links read
+/// carries them: no time, and nothing of the link's retraction. A plain
+/// record: its fields are public and a caller may build one freely; these
+/// are postconditions of the reads that return one
+/// ([`crate::window_ftt_values_on`], [`crate::window_v_values_on`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LinkValueRow {
+    pub a: Address,
+    pub at: Option<Seq>,
+    pub link: Link,
+}
+
+/// One page of links' values: the answer of [`crate::window_ftt_values_on`]
+/// and of [`crate::window_v_values_on`]. A plain record: its fields are
+/// public and independent, and a caller may build one freely.
+///
+/// A page RETURNED by either read satisfies these relations, where `n′` is
+/// the `n` asked for held between 1 and [`crate::MAX_PAGE_ROWS`]:
+///
+/// * `links` is a PREFIX of the batch the plain window answers the same
+///   request at `n′`, in its order, under the same reader: each row the
+///   link at that address with its value. There are at most `n′` rows,
+///   carrying at most [`crate::MAX_ANSWER_SPANS`] spans between them, and
+///   every row is one the caller's own budget admitted;
+/// * `next` is the address of the last row, or the cursor unchanged where
+///   there is none;
+/// * `exhausted` is SAID, never derived from the rows' count: it is true
+///   exactly where the walk ran out of links short of `n′` and no budget
+///   ended the page. Where a budget ended the page before a row, it is
+///   false, and the next page begins with that row. So a page shorter than
+///   the `n` asked is the last page only where it says so — the one place
+///   this page and a plain [`Window`] differ;
+/// * every member is taken over the rows the home rule admitted alone, so
+///   none of them moves for a link the reader may not read.
+///
+/// One page breaks the second-to-last promise by saying nothing more: where
+/// the caller's budget refuses the FIRST row a page would carry, the page
+/// comes back with no row, its cursor unchanged and `exhausted` false. No
+/// later page can pass that row, so the caller that set the budget owes its
+/// reader a refusal there and never that page; each read says so.
+///
+/// They are postconditions of the reads, not properties of this type.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LinkValuePage {
+    pub links: Vec<LinkValueRow>,
+    pub next: Cursor,
+    pub exhausted: bool,
+}
+
+/// The one refusal of [`crate::findlinks_ftt_on`]: the descriptor's answer
+/// would name more links than [`crate::MAX_FOUND_LINKS`].
+///
+/// Raised before the answer is built — the read counts the keys it finds
+/// and lifts none past the bound — and permanent for the request that drew
+/// it at the state it read: the same descriptor is answered whole by
+/// [`crate::window_ftt_on`]'s pages, which is what a caller refused here
+/// reads instead. A refusal rather than a truncation, as every budget here
+/// that names links is. A type of its own beside [`QueryError`]: the
+/// descriptor family raises none of that surface's six, and this is the
+/// only word the whole find has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TooManyLinks;
+
+impl fmt::Display for TooManyLinks {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("find: the descriptor matches more links than one answer names; page it with the windowed read")
+    }
+}
+impl Error for TooManyLinks {}
 
 /// One supersession claim from the archival lineage (ASN-0125 EL11b): `old`
 /// is the address it records as superseded and `new` the address it records

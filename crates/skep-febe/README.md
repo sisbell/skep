@@ -19,7 +19,14 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   answer one entry an address in its place (`LinkRead`; a
   `DocumentMetadata` or the `Rejection` that document's read answers,
   judged by `consult_entries`), a `read_link` list refused whole
-  `TooManyItems` past `MAX_DELIVERY_ITEMS` spans of link values; each
+  `TooManyItems` past `MAX_DELIVERY_ITEMS` spans of link values and past
+  what an answer may weigh (`Response::MAX_ANSWER_BYTES`, the weight
+  `Response::weight` counts as the entries are built); a
+  `DocumentMetadata` names its trunk's newest member (`head`); the two
+  windows take `values` and then answer the links themselves
+  (`Response::LinkValuePage`), a page cut before the row that would
+  pass that weight; and `find_links_ftt` is refused `TooManyItems` past
+  the bound on its answer; each
   entry carries the position of the commit that minted its address off
   the name space's position map, and a slot for the transport's testimony
   of when it committed (`MintTime`, `TimeSource`), every slot handed out

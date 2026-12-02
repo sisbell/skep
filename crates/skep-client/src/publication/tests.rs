@@ -187,8 +187,6 @@ struct World {
     busy: usize,
     /// The next N `doc_metadata` answer `503 history_busy`.
     history_busy: usize,
-    /// `doc_metadata` answers every trunk member of `E`, registered or not.
-    endless_trunk: bool,
     /// The most ispans one `image` answer carries: a region of more answers a
     /// page of this many under `image_page`, and where the rest begins.
     image_cap: usize,
@@ -568,12 +566,17 @@ impl World {
                     v
                 };
                 let entry = |doc: &str| -> Value {
-                    let read = if self.endless_trunk && doc.strip_prefix(&format!("{E}.")).is_some_and(|k| !k.contains('.')) { format!("{E}.1") } else { doc.to_string() };
-                    let Some(d) = self.docs.get(&read).cloned() else { return in_place("doc_not_registered", json!({})) };
+                    let Some(d) = self.docs.get(doc).cloned() else { return in_place("doc_not_registered", json!({})) };
                     if !self.readable(doc) {
                         return in_place("withheld", json!({"site": {"addr": doc}}));
                     }
-                    json!({"doc": trunk_of(doc), "published": d.published, "owner": d.owner, "placed": d.placed.map(|p| p.to_string()), "base_extent": d.base_extent.map(|e| e.to_string()), "shot_base": d.shot_base, "stretches": (!d.stretches.is_empty()).then(|| d.stretches.iter().map(|(start, width, placed)| json!({"start": start.to_string(), "width": width.to_string(), "placed": placed.to_string()})).collect::<Vec<_>>()), "chain_depth": d.placed.map(|_| d.chain_depth), "source": d.source, "base": d.base, "base_copied": d.base_copied.map(|c| c.to_string()), "at": d.at})
+                    // The newest member of the trunk's chain: the registered
+                    // `⟨trunk⟩.k` of the greatest `k`, whichever member is named.
+                    let head = trunk_of(doc).and_then(|trunk| {
+                        let members = self.docs.keys().filter_map(|other| other.strip_prefix(&format!("{trunk}.")).filter(|k| !k.contains('.')).and_then(|k| k.parse::<u64>().ok()));
+                        members.max().map(|k| format!("{trunk}.{k}"))
+                    });
+                    json!({"head": head, "doc": trunk_of(doc), "published": d.published, "owner": d.owner, "placed": d.placed.map(|p| p.to_string()), "base_extent": d.base_extent.map(|e| e.to_string()), "shot_base": d.shot_base, "stretches": (!d.stretches.is_empty()).then(|| d.stretches.iter().map(|(start, width, placed)| json!({"start": start.to_string(), "width": width.to_string(), "placed": placed.to_string()})).collect::<Vec<_>>()), "chain_depth": d.placed.map(|_| d.chain_depth), "source": d.source, "base": d.base, "base_copied": d.base_copied.map(|c| c.to_string()), "at": d.at})
                 };
                 let docs: Vec<Value> = frame["docs"].as_array().into_iter().flatten().filter_map(Value::as_str).map(entry).collect();
                 Ok(reply(200, json!({"resp": "doc_metadata", "as_of": position, "docs": docs})))
@@ -1537,6 +1540,50 @@ fn the_enumeration_reads_in_order_and_keeps_the_owned_homes_links_on_the_words()
     assert_eq!(dialer.frames("out_claims").len(), e.candidates.len());
 }
 
+/// The links on the words are read a list: with `n` more links of the notes
+/// on the draft's own words, the enumeration reads the region's hits by
+/// lists a wire list's worth, where a hit at a time read one frame a hit,
+/// and every one of them is a candidate, as a hit at a time found it. Each
+/// figure is said before any is judged.
+#[test]
+fn the_links_on_the_words_are_read_a_list() {
+    links_on_the_words_read_by_lists(&[1, 100, 1_613]);
+}
+
+/// [`the_links_on_the_words_are_read_a_list`] at one link past a wire
+/// list's worth: two lists, where the scripted board's own work over so
+/// many candidates takes the minute.
+#[test]
+#[ignore = "timing test - gate-full only"]
+fn the_links_on_the_words_past_a_wire_list_are_read_two_lists() {
+    links_on_the_words_read_by_lists(&[1, 4_097]);
+}
+
+/// Enumerates over `n` more links on the words, for each `n` of `sizes`,
+/// and holds the `read_link` frames it took to a list a wire list's worth
+/// past what a board of one more link takes.
+fn links_on_the_words_read_by_lists(sizes: &[u64]) {
+    let mut counted = Vec::new();
+    for &n in sizes {
+        let (mut world, _) = World::base();
+        let fixtures = world.links.len() as u64;
+        let more: Vec<String> = (0..n).map(|_| world.typed(N, vec![iextent(D, 1, 2)], vec![], T_STRONG)).collect();
+        let (dialer, board, signer) = open(world);
+        let tok = token();
+        let p = publisher(&board, &tok, &signer);
+        let e = enumerate(&p, &inputs()).expect("enumerated");
+        let lists = dialer.frames("read_link").len() as u64;
+        println!("C-MEASURE the enumeration, {n} more links on the words ({fixtures} in the fixture): {lists} read_link of {} requests", dialer.ops().len());
+        let candidates: BTreeSet<String> = e.candidates.iter().map(|c| c.link.to_string()).collect();
+        assert!(more.iter().all(|link| candidates.contains(link)), "{n} more links: every one a candidate");
+        counted.push((n, lists));
+    }
+    let (_, base) = counted[0];
+    for (n, lists) in counted {
+        assert!(lists <= base + n.div_ceil(4_096), "{n} more links: {lists} lists, past the {base} a board of one more link takes and a list a wire list's worth");
+    }
+}
+
 /// A mark's link is a record: no publication of the marked draft offers it.
 ///
 /// A mark of `D` holds `D`'s whole content by identity, and its one link,
@@ -1570,7 +1617,7 @@ fn a_marks_link_on_the_published_words_is_no_candidate_and_its_home_no_row() {
     let (dialer, board, signer) = open(world);
     let p = publisher(&board, &tok, &signer);
     let e = enumerate(&p, &inputs()).expect("enumerated");
-    let read: Vec<String> = dialer.frames("read_link").iter().filter_map(|frame| frame["links"][0].as_str().map(str::to_string)).collect();
+    let read: Vec<String> = dialer.frames("read_link").iter().flat_map(|frame| frame["links"].as_array().cloned().unwrap_or_default()).filter_map(|link| link.as_str().map(str::to_string)).collect();
     assert!(read.contains(&whole) && read.contains(&earlier), "premise: the region read and the read-through each answered a mark's link, and each was read: {read:?}");
     let all: Vec<String> = e.candidates.iter().map(|c| c.link.to_string()).collect();
     assert_eq!(all, unmarked, "the candidates of the draft with no mark, and no other");
@@ -1618,7 +1665,7 @@ fn an_issues_records_are_no_candidates_and_its_authored_links_are_offered() {
     let tok = token();
     let p = publisher(&board, &tok, &signer);
     let e = enumerate(&p, &inputs()).expect("enumerated");
-    let read: Vec<String> = dialer.frames("read_link").iter().filter_map(|frame| frame["links"][0].as_str().map(str::to_string)).collect();
+    let read: Vec<String> = dialer.frames("read_link").iter().flat_map(|frame| frame["links"].as_array().cloned().unwrap_or_default()).filter_map(|link| link.as_str().map(str::to_string)).collect();
     assert!(typed.iter().all(|(_, link)| read.contains(link)), "premise: the region read answered all six, and each was read: {read:?}");
     let all: BTreeSet<String> = e.candidates.iter().map(|c| c.link.to_string()).collect();
     let offered: BTreeSet<String> = links_of(&e, &e.offered()).into_iter().collect();
@@ -4549,10 +4596,10 @@ fn the_retraction_test_of_many_marks_is_counted() {
         for (place, (finds, lists)) in [("the panel's held removals", at_the_panel), ("the re-sign's skips", at_the_resign), ("the landed test", at_the_landed_test)] {
             eprintln!("D-MEASURE retraction test of {n} marks, {place}: searches over the retraction type {finds}, read_link lists naming a mark {lists}");
         }
-        // No search at any of the three; the panel reads each mark's value
-        // once, its state in the same entry, and the send asks every
-        // mark's state in one list at each place it decides by it.
-        assert_eq!((at_the_panel, at_the_resign, at_the_landed_test), ((0, n), (0, 1), (0, 1)), "{n} marks");
+        // No search at any of the three; the panel reads every mark's
+        // value in one list, its state in the same entry, and the send asks
+        // every mark's state in one list at each place it decides by it.
+        assert_eq!((at_the_panel, at_the_resign, at_the_landed_test), ((0, 1), (0, 1), (0, 1)), "{n} marks");
     }
 }
 
@@ -5644,33 +5691,33 @@ fn a_drafts_base_moves_to_the_member_each_publication_makes() {
 
 // ── THE BASE's STANDING AND THE FAMILY LEFT BEHIND ───────────────────────
 
-/// Checks that a trunk base's standing is typed off the trunk past it
+/// Checks that a trunk base's standing is typed off the trunk's head
 /// (D4 (a)+(b′); skep #864).
 ///
-/// The reads are `doc_metadata` of the trunk members past the base, and no
-/// `/changes` read: a draft staged from the head `E.1` stands `AtHead`, one
-/// read of `E.2`, absent; once a later publication lands `E.2` it stands
-/// `Behind` naming `E.2`, two reads, `E.2` and the `E.3` that ends the
-/// doubling; a draft staged from the memberless `X` stands `First`, its one
-/// read `X.1`, and once `X.1` stands `SupersededFirst` naming it. A read
-/// refused otherwise is that fault, never the member's absence (SP-14).
+/// The read is one `doc_metadata` of the document, whose `head` the board
+/// answers, and no `/changes` read: a draft staged from the head `E.1`
+/// stands `AtHead`; once a later publication lands `E.2` it stands `Behind`
+/// naming `E.2`, the same one read; a draft staged from the memberless `X`
+/// stands `First`, its one read `X.1`, and once `X.1` stands
+/// `SupersededFirst` naming it. A read refused otherwise is that fault,
+/// never the member's absence (SP-14).
 #[test]
-fn each_standing_is_typed_off_the_trunk_members_past_the_base() {
+fn each_standing_is_typed_off_the_trunks_head_or_the_first_member() {
     let (e1, e2) = (format!("{E}.1"), format!("{E}.2"));
     let (mut world, _) = World::base();
     world.stage(D, &e1);
     let (dialer, board, signer) = open(world);
     let tok = token();
     let p = publisher(&board, &tok, &signer);
-    let probed = |dialer: &Arc<Scripted>| -> Vec<Value> { dialer.frames("doc_metadata").iter().map(|f| f["docs"][0].clone()).collect() };
-    assert_eq!(standing(&p, &a(E), &a(&e1)), Ok(Standing::AtHead), "E.2 is not registered: E.1 is the head");
-    assert_eq!((dialer.ops(), probed(&dialer)), (vec!["doc_metadata".to_string()], vec![json!(e2)]), "ONE read, the trunk member after the base's, and no feed read");
+    let asked = |dialer: &Arc<Scripted>| -> Vec<Value> { dialer.frames("doc_metadata").iter().map(|f| f["docs"].clone()).collect() };
+    assert_eq!(standing(&p, &a(E), &a(&e1)), Ok(Standing::AtHead), "the trunk's head is E.1");
+    assert_eq!((dialer.ops(), asked(&dialer)), (vec!["doc_metadata".to_string()], vec![json!([E])]), "ONE read, of the document, and no feed read");
     let (_, _, mut request) = built(&dialer, &board, &tok, &signer, &switched(Some(S2)));
     let Sent::Acknowledged(ack) = send(&p, &inputs(), &mut request).unwrap() else { panic!("acknowledged") };
     assert_eq!(ack.member.to_string(), e2, "a later publication lands E.2");
     dialer.clear();
     assert_eq!(standing(&p, &a(E), &a(&e1)), Ok(Standing::Behind { head: a(&e2) }), "a trunk member follows E.1: E.2 the head");
-    assert_eq!((dialer.ops(), probed(&dialer)), (vec!["doc_metadata".to_string(); 2], vec![json!(e2), json!(format!("{E}.3"))]), "the member after the base, then the doubling's next, absent");
+    assert_eq!((dialer.ops(), asked(&dialer)), (vec!["doc_metadata".to_string()], vec![json!([E])]), "the same one read, however the trunk moved");
     // The bare document: the first while its chain is empty, superseded
     // once its first member stands.
     let (mut world, _) = World::base();
@@ -5679,7 +5726,7 @@ fn each_standing_is_typed_off_the_trunk_members_past_the_base() {
     let p = publisher(&board, &tok, &signer);
     let x1 = format!("{X}.1");
     assert_eq!(standing(&p, &a(X), &a(X)), Ok(Standing::First), "X's chain is empty");
-    assert_eq!(probed(&dialer), [json!(x1)], "the bare document's probe is its first member");
+    assert_eq!(asked(&dialer), [json!([x1])], "the bare document's read is its first member");
     dialer.world().doc(&x1, true, ACCOUNT, Vec::new());
     assert_eq!(standing(&p, &a(X), &a(X)), Ok(Standing::SupersededFirst { first: a(&x1) }), "version 1 published since");
     assert!(dialer.ops().iter().all(|op| op == "doc_metadata"), "no feed read: {:?}", dialer.ops());
@@ -5687,45 +5734,52 @@ fn each_standing_is_typed_off_the_trunk_members_past_the_base() {
     assert_eq!(standing(&p, &a(X), &a(X)), Err(Fault::Busy), "a refused read is that fault, never an absent member");
 }
 
-/// Checks that the head a behind base names is found by doubling and a
-/// binary search over the trunk, never by reading every version past the
-/// base (skep #864).
+/// Checks that the head a behind base names is the `head` one
+/// `doc_metadata` answers, however far behind the base stands, and never
+/// found by reading the versions past the base (skep #864).
 ///
-/// `E.1` the base and a hundred trunk members past it, `E.101` the newest:
-/// the doubling asks `E.2`, `E.3`, `E.5`, … `E.65`, `E.129` — absent — and
-/// the search narrows between the last two to `E.101` in fourteen reads (the
-/// mutant that walks one member at a time asks a hundred and one, and the
-/// one that takes the doubling's last registered member answers `E.65`).
+/// `E.1` the base and a trunk of one member, of a hundred and of 4,097, the
+/// base its first: one request each, of the document, the standing `AtHead`
+/// at the trunk of one and `Behind` naming the newest member past it. A
+/// reader that probes the members past the base sends more than one.
 #[test]
-fn the_head_a_behind_base_names_is_found_by_doubling_and_a_binary_search() {
-    let (mut world, _) = World::base();
-    for k in 2..=101 {
-        world.doc(&format!("{E}.{k}"), true, ACCOUNT, Vec::new());
+fn the_head_a_behind_base_names_is_read_in_one_request_however_far_behind() {
+    for members in [1u64, 100, 4_097] {
+        let (mut world, _) = World::base();
+        for k in 2..=members {
+            world.doc(&format!("{E}.{k}"), true, ACCOUNT, Vec::new());
+        }
+        let (dialer, board, signer) = open(world);
+        let tok = token();
+        let p = publisher(&board, &tok, &signer);
+        let stands = standing(&p, &a(E), &a(&format!("{E}.1"))).expect("the standing");
+        let want = if members == 1 { Standing::AtHead } else { Standing::Behind { head: a(&format!("{E}.{members}")) } };
+        println!("G-MEASURE the head past the first of {members} trunk members: {} requests", dialer.ops().len());
+        assert_eq!(stands, want, "{members} members");
+        let asked: Vec<Value> = dialer.frames("doc_metadata").iter().map(|f| f["docs"].clone()).collect();
+        assert_eq!((dialer.ops().len(), asked), (1, vec![json!([E])]), "{members} members: one read, of the document");
     }
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
-    assert_eq!(standing(&p, &a(E), &a(&format!("{E}.1"))), Ok(Standing::Behind { head: a(&format!("{E}.101")) }), "the newest of the hundred past the base");
-    let asked: Vec<String> = dialer.frames("doc_metadata").iter().filter_map(|f| f["docs"][0].as_str().map(str::to_string)).collect();
-    let trunk = |ks: &[u64]| -> Vec<String> { ks.iter().map(|k| format!("{E}.{k}")).collect() };
-    assert_eq!(asked, trunk(&[2, 3, 5, 9, 17, 33, 65, 129, 97, 113, 105, 101, 103, 102]), "the doubling, then the search, each member read once");
-    assert!(dialer.ops().iter().all(|op| op == "doc_metadata"), "no feed read: {:?}", dialer.ops());
 }
 
-/// Checks that a board answering every trunk member ends the head read in a
-/// fault, within the doubling's sixty-four reads, and is not walked without
-/// end (SP-17; skep #864): the mutant that lets the doubling saturate spins
-/// on the same last member for ever.
+/// Checks that a base past the trunk's head, and a base the trunk's head
+/// equals, both stand `AtHead`, and one behind it `Behind`: the standing is
+/// the comparison of the base's version with the head's, the two being
+/// trunk members of the one document.
 #[test]
-fn a_board_answering_every_trunk_member_is_refused_within_the_doublings_reads() {
+fn a_trunk_base_stands_behind_exactly_where_the_heads_version_is_past_its_own() {
     let (mut world, _) = World::base();
-    world.endless_trunk = true;
-    let (dialer, board, signer) = open(world);
+    for k in 2..=5 {
+        world.doc(&format!("{E}.{k}"), true, ACCOUNT, Vec::new());
+    }
+    let (_, board, signer) = open(world);
     let tok = token();
     let p = publisher(&board, &tok, &signer);
-    let refused = standing(&p, &a(E), &a(&format!("{E}.1"))).expect_err("no trunk ends where every member answers");
-    assert!(matches!(refused, Fault::Shape { ref op, .. } if op == "doc_metadata"), "{refused:?}");
-    assert_eq!(dialer.frames("doc_metadata").len(), 64, "one read a doubling, the last at the last offset a u64 holds");
+    let head = a(&format!("{E}.5"));
+    for k in 1..=4u64 {
+        assert_eq!(standing(&p, &a(E), &a(&format!("{E}.{k}"))), Ok(Standing::Behind { head: head.clone() }), "E.{k} is behind E.5");
+    }
+    assert_eq!(standing(&p, &a(E), &head), Ok(Standing::AtHead), "the head itself");
+    assert_eq!(standing(&p, &a(E), &a(&format!("{E}.10"))), Ok(Standing::AtHead), "a member the trunk has not reached is behind nothing");
 }
 
 /// THE LANDED WALK FROM THE BARE DOCUMENT (B3-S10's draft begun before
@@ -5837,7 +5891,7 @@ fn a_base_under_a_trunk_member_stands_behind_off_its_address_and_its_shot_lands_
     let behind_x1 = Ok(Standing::Behind { head: a(&x1) });
     assert_eq!(standing(&p, &a(X), &a(&x11)), behind_x1, "a daughter is never the head: X.1 the head while X.2 is absent");
     assert_eq!(standing(&p, &a(X), &a(&x111)), behind_x1, "nor is a member under a daughter");
-    assert_eq!(dialer.frames("doc_metadata").iter().map(|f| f["docs"][0].clone()).collect::<Vec<_>>(), [json!(x2), json!(x2)], "the head read from the trunk member above, one read each: the base itself never read as the head");
+    assert_eq!(dialer.frames("doc_metadata").iter().map(|f| f["docs"].clone()).collect::<Vec<_>>(), [json!([X]), json!([X])], "the head read off the document, one read each: the base itself never read as the head");
     // The next shot off the daughter: a word of the draft's own added.
     {
         let mut w = dialer.world();
@@ -5858,7 +5912,7 @@ fn a_base_under_a_trunk_member_stands_behind_off_its_address_and_its_shot_lands_
     dialer.world().doc(&x2, true, ACCOUNT, Vec::new());
     dialer.clear();
     assert_eq!(standing(&p, &a(X), &a(&x11)), Ok(Standing::Behind { head: a(&x2) }), "a daughter, and X.2 stands");
-    assert_eq!(dialer.frames("doc_metadata").iter().map(|f| f["docs"][0].clone()).collect::<Vec<_>>(), [json!(x2), json!(format!("{X}.3"))]);
+    assert_eq!(dialer.frames("doc_metadata").iter().map(|f| f["docs"].clone()).collect::<Vec<_>>(), [json!([X])], "one read of the document, its head X.2");
 }
 
 /// THE FAMILY LEFT BEHIND (skep #744): every draft `also` names, in its
@@ -5888,9 +5942,9 @@ fn the_family_left_behind_is_also_then_the_drafts_on_this_base_where_the_publica
     let own = [a(D), a(N), a(q), a(A), a(r), a(g)];
     let of_e1 = |standing: &Standing, own: &[Address]| left_behind(&p, &a(E), &a(&e1), &a(D), &[a(A)], standing, own);
     assert_eq!(of_e1(&Standing::AtHead, &own), Ok(vec![a(A), a(q)]), "`also` first, then the drafts on E.1 in the list's order");
-    let asked: Vec<Value> = dialer.frames("doc_metadata").iter().map(|f| f["docs"][0].clone()).collect();
-    assert_eq!(asked, [json!(N), json!(q), json!(r), json!(g)], "one read per other draft, never the rendering draft's or one `also` names");
-    assert_eq!(dialer.ops().len(), 4, "the reads alone: {:?}", dialer.ops());
+    let asked: Vec<Value> = dialer.frames("doc_metadata").iter().map(|f| f["docs"].clone()).collect();
+    assert_eq!(asked, [json!([N, q, r, g])], "one list of the other drafts, never the rendering draft's or one `also` names");
+    assert_eq!(dialer.ops().len(), 1, "the one read alone: {:?}", dialer.ops());
     dialer.clear();
     assert_eq!(of_e1(&Standing::Behind { head: a(&e1) }, &own), Ok(vec![a(A)]), "the head does not move: `also` alone");
     assert!(dialer.ops().is_empty(), "nothing read at Behind: {:?}", dialer.ops());
@@ -5906,6 +5960,38 @@ fn the_family_left_behind_is_also_then_the_drafts_on_this_base_where_the_publica
     let (_, board, signer) = open(world);
     let p = publisher(&board, &tok, &signer);
     assert_eq!(left_behind(&p, &a(X), &a(X), &a(first), &[], &Standing::First, &[a(first), a(second)]), Ok(vec![a(second)]), "the first version leaves the bare document's other drafts behind");
+}
+
+/// The other drafts' bases are read a list: with `n` other drafts of the
+/// person's own staged from the head, the family a publication at the head
+/// leaves behind is read by one `doc_metadata` list a wire list's worth,
+/// where a draft at a time read `n`, and every one of them is answered, in
+/// the list's order. Each figure is said before any is judged.
+#[test]
+fn the_other_drafts_bases_are_read_a_list() {
+    let e1 = format!("{E}.1");
+    let mut counted = Vec::new();
+    for n in [1u64, 100, 1_613, 4_097] {
+        let (mut world, _) = World::base();
+        world.stage(D, &e1);
+        let others: Vec<String> = (0..n).map(|i| format!("1.0.1.0.{}", 1_000 + i)).collect();
+        for other in &others {
+            world.doc(other, false, ACCOUNT, vec![ispan(E, 1, 19)]);
+            world.stage(other, &e1);
+        }
+        let (dialer, board, signer) = open(world);
+        let tok = token();
+        let p = publisher(&board, &tok, &signer);
+        let own: Vec<Address> = std::iter::once(a(D)).chain(others.iter().map(|o| a(o))).collect();
+        let left = left_behind(&p, &a(E), &a(&e1), &a(D), &[], &Standing::AtHead, &own).expect("the family");
+        let lists = dialer.frames("doc_metadata").len() as u64;
+        println!("C-MEASURE the family left behind, {n} other drafts: {lists} doc_metadata of {} requests", dialer.ops().len());
+        assert_eq!(left, own[1..], "{n} other drafts: every one on this base, in the list's order");
+        counted.push((n, lists));
+    }
+    for (n, lists) in counted {
+        assert_eq!(lists, n.div_ceil(4_096), "{n} other drafts: one list a wire list's worth");
+    }
 }
 
 // ── THE PRIVATE RIDER (the link-sets design §5.7 (vi′); skep #894) ───────
@@ -6449,7 +6535,7 @@ fn an_edition_claim_or_whole_work_link_is_not_counted() {
     let e = enumerate(&p, &selected).unwrap();
     dialer.clear();
     let pn = panel(&p, &selected, &e).unwrap();
-    let read: Vec<String> = dialer.frames("read_link").iter().filter_map(|f| f["links"][0].as_str().map(str::to_string)).collect();
+    let read: Vec<String> = dialer.frames("read_link").iter().flat_map(|f| f["links"].as_array().cloned().unwrap_or_default()).filter_map(|link| link.as_str().map(str::to_string)).collect();
     assert!(answered.iter().all(|link| read.contains(link)), "the premise: the region read answered each, homed in E's chain: {read:?}");
     assert_eq!((pn.edition_links, pn.p3_stands), (0, false), "none is a link on the typed word");
 }

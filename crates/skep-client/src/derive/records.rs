@@ -39,7 +39,7 @@ use skep_identity::{parse_record_value, signer_of, BoardTerm, CredentialRecord, 
 
 use crate::address::{document_of, parent_account, parse_address, within_principal_depth};
 use crate::board::answers::ImageIspan;
-use crate::board::{answers, frames, guest_closed, Answer, AtAnswer, Board, ChangeKey, KeySet, KeySetAnswer, T_CLAIM, T_ENROLL, T_RETIRE};
+use crate::board::{answers, frames, guest_closed, Answer, AtAnswer, Board, ChangeKey, KeySet, KeySetAnswer, ListFault, T_CLAIM, T_ENROLL, T_RETIRE};
 use crate::halt::Halt;
 
 #[cfg(test)]
@@ -543,6 +543,35 @@ fn components(address: &str) -> Vec<u128> {
     address.split('.').filter_map(|c| c.parse().ok()).collect()
 }
 
+/// Reads the first `to` and the first `from` of each of `links`, in order:
+/// what a record's link names as its subject and as its atom.
+///
+/// The links go a wire list's worth a `read_link` list
+/// ([`answers::read_list`]), each `(link, home)` read by its link. An
+/// absent link, and one whose end does not read, answers `None` for that
+/// end, as a list of one answers it. Where the board refuses a link's own
+/// read, or answers no list, each link is read alone and judged by its own
+/// answer: a refusal is then that one link's, read as no record, and never
+/// the whole read's.
+///
+/// # Errors
+///
+/// The reads' halts.
+fn link_ends(board: &Board, links: &[(String, String)]) -> Result<Vec<(Option<String>, Option<String>)>, Halt> {
+    let ends_of = |entry: &Value| (answers::link_to(entry).map(str::to_string), answers::link_from(entry).map(str::to_string));
+    let addresses: Vec<&str> = links.iter().map(|(link, _)| link.as_str()).collect();
+    let mut ends = Vec::with_capacity(links.len());
+    let listed = answers::read_list(&addresses, |list| frames::read_link(list), |frame| board.guest_list(frame), answers::answer_too_large, |_, entry, _| {
+        ends.push(ends_of(entry));
+        true
+    });
+    match listed {
+        Ok(()) => Ok(ends),
+        Err(ListFault::Read(halt)) => Err(halt),
+        Err(ListFault::Refused { .. } | ListFault::Shape { .. }) => addresses.iter().map(|link| Ok(answers::sole_entry(&board.guest(&frames::read_link(&[link]))?).map_or((None, None), ends_of))).collect(),
+    }
+}
+
 /// Reads the account's credential records, with their positions and hands.
 ///
 /// Each call makes the whole read: R0 makes it once and holds it for the
@@ -579,18 +608,19 @@ pub fn credential_records(board: &Board, account: &str, own: &[(Fingerprint, Pub
     let mut records = Vec::new();
     for kind in [Kind::Enroll, Kind::Retire] {
         let ty = kind.type_address();
-        for link in links_of(board, ty, account)? {
-            let Some(home) = document_of(&link) else { continue };
-            let lv = board.guest(&frames::read_link(&[&link]))?;
-            let entry = answers::sole_entry(&lv);
+        // The kind's links with their homes, and each link's two ends read
+        // in as few lists as carry them.
+        let links: Vec<(String, String)> = links_of(board, ty, account)?.into_iter().filter_map(|link| document_of(&link).map(|home| (link, home))).collect();
+        let ends = link_ends(board, &links)?;
+        for ((link, home), (to, from)) in links.into_iter().zip(ends) {
             // The four-set query matches by span overlap, so a link naming an
             // account above this one (its subtree covering this address)
             // answers too: the record is this account's only where the link's
             // own `to` names it (AUTH-2.113's residence read is per subject).
-            if entry.and_then(answers::link_to) != Some(account) {
+            if to.as_deref() != Some(account) {
                 continue;
             }
-            let Some(atom) = entry.and_then(answers::link_from) else { continue };
+            let Some(atom) = from.as_deref() else { continue };
             if !inversions.contains_key(&home) {
                 inversions.insert(home.clone(), inversion(board, &home)?);
             }

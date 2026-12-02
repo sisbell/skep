@@ -11,7 +11,7 @@ use skep_arrangement::AsOf;
 use skep_arrangement::Vstream;
 use skep_discovery::{
     find_links_v_history_on, findlinks_ftt_on, findlinks_v_on, window_ftt_on, window_v_on, Cursor,
-    FourSet, LinkRow, SlotSpec, Window,
+    FourSet, LinkRow, SlotSpec, TooManyLinks, Window, MAX_FOUND_LINKS,
 };
 use skep_kernel::Kernel;
 use skep_links::{enc, HasLinks, LinkWriter};
@@ -549,7 +549,7 @@ fn a_page_of_one_home_costs_its_page_whatever_the_home_holds() {
     for (shape, q) in shapes_of_one_home() {
         // The pages are the oracle's, at every cursor.
         let snap = large.snapshot();
-        let whole = findlinks_ftt_on(&snap, &q, &every_home);
+        let whole = findlinks_ftt_on(&snap, &q, &every_home).expect("a find within its bound");
         assert_eq!(whole.len(), LARGE as usize, "{shape}: the home's links");
         for n in [1usize, 64, 4_096] {
             for cur in [None, Some(doc1()), Some(la(1)), Some(la(LARGE / 2)), Some(la(LARGE - 1)), Some(la(LARGE)), Some(la(LARGE + 7)), Some(doc2())] {
@@ -580,7 +580,7 @@ fn a_page_of_one_home_costs_its_page_whatever_the_home_holds() {
     store.nullify(SYS, &doc1(), &la(65)).expect("nullify succeeds");
     for (shape, q) in shapes_of_one_home() {
         let snap = large.snapshot();
-        let whole = findlinks_ftt_on(&snap, &q, &every_home);
+        let whole = findlinks_ftt_on(&snap, &q, &every_home).expect("a find within its bound");
         assert!(!whole.contains(&la(65)), "{shape}: the retracted link is in no answer");
         for cur in [Some(la(64)), Some(la(65))] {
             assert_eq!(window_ftt_on(&snap, &q, cur.clone(), 64, &every_home), cut_of(&whole, cur.clone(), 64), "{shape}: the page past {cur:?}");
@@ -606,10 +606,197 @@ fn the_listing_of_one_home_by_pages_reports_what_it_asks_of_the_heap() {
         for (shape, q) in shapes_of_one_home() {
             let snap = k.snapshot();
             let (whole, asked_whole, held_whole) = heap_asked_and_peak(|| findlinks_ftt_on(&snap, &q, &every_home));
-            assert_eq!(whole.len(), links as usize);
+            let whole = match whole {
+                Ok(whole) => {
+                    assert_eq!(whole.len(), links as usize);
+                    format!("one read of the whole answer asked {asked_whole} B and held {held_whole} B")
+                }
+                Err(refused) => {
+                    assert!(links as usize > skep_discovery::MAX_FOUND_LINKS, "{links} links are within the find's bound: {refused}");
+                    format!("the whole answer is past the find's bound, and its refusal asked {asked_whole} B and held {held_whole} B")
+                }
+            };
             let (pages, asked, most_asked, most_held) = listed(&k, &q, 4_096);
-            println!("{links} links, {shape}: {pages} pages of 4,096 asked {asked} B in all, the largest {most_asked} B asked and {most_held} B held; one read of the whole answer asked {asked_whole} B and held {held_whole} B");
+            println!("{links} links, {shape}: {pages} pages of 4,096 asked {asked} B in all, the largest {most_asked} B asked and {most_held} B held; {whole}");
             assert_eq!(pages, links as usize / 4_096 + 1);
         }
+    }
+}
+
+/// The two windows of the region family over one home: the active links
+/// touching a region, and every link ever made that touches it, as windows
+/// over their addresses.
+fn region_windows() -> [(&'static str, fn(&skep_kernel::Snapshot<World>, Cursor, usize) -> Window); 2] {
+    fn active(snap: &skep_kernel::Snapshot<World>, cur: Cursor, n: usize) -> Window {
+        window_v_on(snap, &doc1(), &[vspan(1, 1, 1)], cur, n, &every_home).expect("window_v")
+    }
+    fn audit(snap: &skep_kernel::Snapshot<World>, cur: Cursor, n: usize) -> Window {
+        rows_window(&find_links_v_history_on(snap, &doc1(), &[vspan(1, 1, 1)], cur, n, &every_home).expect("find_links_v_history"))
+    }
+    [("window_v", active), ("find_links_v_history", audit)]
+}
+
+/// §2 — A PAGE OF A REGION'S LINKS IN ONE HOME COSTS ITS PAGE, counted. A
+/// home of ten thousand links on one position is read by pages of 64 and of
+/// 4,096, the active links and every link ever made: every page is the one
+/// an oracle cuts from the whole answer — from the head, from a cursor in
+/// the middle of the home, on a link since retracted, past the home's last
+/// link — the retracted links rows of the second read and of no page of the
+/// first, and no page asks more of the heap than the same page over a home
+/// of a thousand links does, with the room a page's own links take: a page
+/// that built the home's whole share before it cut its own would ask ten
+/// times as much at the larger home. Each figure is said before any is
+/// judged.
+#[test]
+fn a_page_of_a_regions_links_in_one_home_costs_its_page_whatever_the_home_holds() {
+    const SMALL: u32 = 1_000;
+    const LARGE: u32 = 10_000;
+    let (small, large) = (one_home_of(SMALL), one_home_of(LARGE));
+    // Three links of the larger home retracted: rows of the audit read, in
+    // no page of the active one.
+    let retracted = [la(65), la(LARGE / 2), la(LARGE)];
+    let store = LinkWriter::new(&large, &EVERYONE);
+    for gone in &retracted {
+        store.nullify(SYS, &doc1(), gone).expect("nullify succeeds");
+    }
+    let snap = large.snapshot();
+    // The whole answers, in address order. A retraction's own record is a
+    // link of the home whose `from` names the home, so it touches every
+    // position of it: the active read holds the links still standing and
+    // the three records, and the audit read the three retracted beside them.
+    let active: Vec<Address> = findlinks_v_on(&snap, &doc1(), &[vspan(1, 1, 1)], &every_home).expect("findlinks_v");
+    assert_eq!(active.len(), LARGE as usize, "the home's active links on the position, the retractions' records among them");
+    assert!(retracted.iter().all(|gone| !active.contains(gone)), "a retracted link is in no active answer");
+    let mut audit: Vec<Address> = active.iter().chain(&retracted).cloned().collect();
+    audit.sort();
+    let mut judged: Vec<(String, u64, u64)> = Vec::new();
+    for ((read, window), whole) in region_windows().into_iter().zip([&active, &audit]) {
+        // The pages are the oracle's, at every cursor.
+        for n in [1usize, 64, 4_096] {
+            for cur in [None, Some(doc1()), Some(la(1)), Some(la(64)), Some(la(65)), Some(la(LARGE / 2)), Some(la(LARGE - 1)), Some(la(LARGE)), Some(la(LARGE + 7)), Some(doc2())] {
+                assert_eq!(window(&snap, cur.clone(), n), cut_of(whole, cur.clone(), n), "{read}: the page of {n} past {cur:?}");
+            }
+        }
+        assert_eq!(drain_window(4_096, 8, |cur| window(&snap, cur, 4_096)), *whole, "{read}: a pass drains the whole answer");
+        // What a page asks of the heap, at both homes.
+        for n in [64usize, 4_096] {
+            let page = |k: &Kernel<World>, cur: Cursor| {
+                let snap = k.snapshot();
+                let _ = window(&snap, cur.clone(), n);
+                let (page, asked, held) = heap_asked_and_peak(|| window(&snap, cur, n));
+                (page.batch.len(), asked, held)
+            };
+            let (at_small, at_large) = (page(&small, None), page(&large, None));
+            let in_the_middle = page(&large, Some(la(LARGE / 2)));
+            println!("{read}, n = {n}: a page of {} links over {SMALL} asks {} B and holds {} B; of {} over {LARGE}, {} B and {} B; from the middle, {} B and {} B", at_small.0, at_small.1, at_small.2, at_large.0, at_large.1, at_large.2, in_the_middle.1, in_the_middle.2);
+            let room = PAGE_ROOM * (at_large.0 as u64 + 1);
+            judged.push((format!("{read}, n = {n}: a page over {LARGE} links"), at_large.1, at_small.1 + room));
+            judged.push((format!("{read}, n = {n}: a page from the middle of {LARGE} links"), in_the_middle.1, at_small.1 + room));
+        }
+    }
+    for (what, asked, bound) in judged {
+        assert!(asked <= bound, "{what} asks {asked} B, past the {bound} B the same page asks over {SMALL} with the room its own links take");
+    }
+}
+
+/// THE REGION WINDOWS OVER ONE HOME, MEASURED: a home of a thousand, ten
+/// thousand and a hundred thousand links on one position read by pages of 64
+/// and of 4,096, the active links and every link ever made — what the first
+/// page and a page from the middle of the home ask of the heap and hold.
+#[test]
+#[ignore = "timing test - gate-full only"]
+fn the_region_windows_over_one_home_report_what_a_page_asks_of_the_heap() {
+    for links in [1_000u32, 10_000, 100_000] {
+        let k = one_home_of(links);
+        let snap = k.snapshot();
+        for (read, window) in region_windows() {
+            for n in [64usize, 4_096] {
+                let page = |cur: Cursor| {
+                    let _ = window(&snap, cur.clone(), n);
+                    let (page, asked, held) = heap_asked_and_peak(|| window(&snap, cur, n));
+                    (page.batch.len(), asked, held)
+                };
+                let (first, middle) = (page(None), page(Some(la(links / 2))));
+                println!("W-MEASURE {read}, {links} links, n = {n}: the first page of {} links asks {} B and holds {} B; a page of {} from the middle asks {} B and holds {} B", first.0, first.1, first.2, middle.0, middle.1, middle.2);
+            }
+        }
+    }
+}
+
+/// THE WHOLE FIND OF ONE HOME, MEASURED: `find_links_ftt` over one home of
+/// ten thousand and a hundred thousand links, under the home alone, the home
+/// beside its links' type, and the home beside one link's `from` — what one
+/// read of the whole answer asks of the heap and holds, and what a find
+/// refused past its bound asks and holds in its place.
+#[test]
+#[ignore = "timing test - gate-full only"]
+fn the_whole_find_of_one_home_reports_what_it_asks_of_the_heap() {
+    for links in [10_000u32, 100_000] {
+        let k = kernel();
+        let store = LinkWriter::new(&k, &EVERYONE);
+        let ty = a(&[1, 0, 1, 0, 1, 0, 3, 1]);
+        for i in 1..=links {
+            typed_link(&store, &doc1(), &[doc_ca(2, i)], &[doc_ca(3, i)], &ty);
+        }
+        let snap = k.snapshot();
+        let home = SlotSpec::Spans(enc([&doc1()]));
+        let shapes = [
+            ("{home}", FourSet { home: home.clone(), ..FourSet::any() }),
+            ("{home, ty}", FourSet { home: home.clone(), ty: SlotSpec::Spans(enc([&ty])), ..FourSet::any() }),
+            ("{home, from: one}", FourSet { home, from: SlotSpec::Spans(enc([&doc_ca(2, 1)])), ..FourSet::any() }),
+        ];
+        for (shape, q) in shapes {
+            let _ = findlinks_ftt_on(&snap, &q, &every_home);
+            let (found, asked, held) = heap_asked_and_peak(|| findlinks_ftt_on(&snap, &q, &every_home));
+            match found {
+                Ok(found) => println!("F-MEASURE find_links_ftt {shape}, {links} links: an answer of {} asks {asked} B and holds {held} B", found.len()),
+                Err(refused) => println!("F-MEASURE find_links_ftt {shape}, {links} links: refused ({refused}), asking {asked} B and holding {held} B"),
+            }
+        }
+    }
+}
+
+/// §3 — THE WHOLE FIND IS REFUSED PAST ITS BOUND, BEFORE ITS ANSWER IS
+/// BUILT. A home of exactly as many links as one find answers is answered
+/// whole under each descriptor that names it — the answer a pass of the
+/// window drains, link for link — and with one link more the find is
+/// refused under each, where the window still pages it. The refusal asks
+/// the heap for a fraction of what the answer at the bound asked: the read
+/// counted the keys it found and lifted none. And the bound counts what the
+/// reader may read: a reader who may not read the home is answered no link,
+/// never the refusal. Each figure is said before any is judged.
+#[test]
+#[ignore = "timing test - gate-full only"]
+fn a_find_past_its_bound_is_refused_before_its_answer_is_built() {
+    let k = one_home_of(MAX_FOUND_LINKS as u32);
+    let cannot_read_the_home = |home: &Address| *home != doc1();
+    let mut answered = Vec::new();
+    {
+        let snap = k.snapshot();
+        for (shape, q) in shapes_of_one_home() {
+            let _ = findlinks_ftt_on(&snap, &q, &every_home);
+            let (whole, asked, held) = heap_asked_and_peak(|| findlinks_ftt_on(&snap, &q, &every_home));
+            let whole = whole.expect("a home at the bound is answered");
+            assert_eq!(whole.len(), MAX_FOUND_LINKS, "{shape}: the home's links");
+            assert_eq!(whole, drain_window(4_096, 32, |cur| window_ftt_on(&snap, &q, cur, 4_096, &every_home)), "{shape}: the answer a pass of the window drains");
+            println!("F-MEASURE find_links_ftt, {shape}, at the bound of {MAX_FOUND_LINKS} links: the answer asks {asked} B and holds {held} B");
+            answered.push((asked, held));
+        }
+    }
+    let store = LinkWriter::new(&k, &EVERYONE);
+    link(&store, &doc1(), &[ca(1)], &[ca(999_999)]);
+    let snap = k.snapshot();
+    let mut refused = Vec::new();
+    for (shape, q) in shapes_of_one_home() {
+        let _ = findlinks_ftt_on(&snap, &q, &every_home);
+        let (answer, asked, held) = heap_asked_and_peak(|| findlinks_ftt_on(&snap, &q, &every_home));
+        println!("F-MEASURE find_links_ftt, {shape}, one link past the bound: {} asking {asked} B and holding {held} B", if answer.is_err() { "refused," } else { "answered," });
+        refused.push((shape, answer.map(|links| links.len()), asked));
+        assert_eq!(drain_window(4_096, 32, |cur| window_ftt_on(&snap, &q, cur, 4_096, &every_home)).len(), MAX_FOUND_LINKS + 1, "{shape}: the window pages what the find refuses");
+        assert_eq!(findlinks_ftt_on(&snap, &q, &cannot_read_the_home), Ok(Vec::new()), "{shape}: the bound counts what the reader may read");
+    }
+    for ((shape, answer, asked), (answered_asked, _)) in refused.into_iter().zip(answered) {
+        assert_eq!(answer, Err(TooManyLinks), "{shape}: one link past the bound is refused");
+        assert!(asked * 4 <= answered_asked, "{shape}: the refusal asked {asked} B, where the answer at the bound asked {answered_asked} B: the answer was not built to be refused");
     }
 }

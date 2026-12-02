@@ -123,7 +123,42 @@ pub struct CurrentMember {
     pub claims: Vec<Address>,
 }
 
-/// Returns whether `link`'s coverage at `slot` overlaps `query`.
+/// Counts one seek of the store's key order by a walk of its homes; nothing
+/// without the test seam.
+fn count_seek() {
+    #[cfg(feature = "test-hooks")]
+    super::spanfilade::tally::seek();
+}
+
+/// Counts one query span compared with one stored span by the per-link
+/// overlap test; nothing without the test seam.
+fn count_pair() {
+    #[cfg(feature = "test-hooks")]
+    super::spanfilade::tally::pair();
+}
+
+/// A query's spans as a link's slot is tested against them: each distinct
+/// span once, its reach derived.
+///
+/// Made once a read, ahead of the links it tests ([`slot_overlaps`]). A
+/// query is kept verbatim, repeats too, and a wire slot carries up to the
+/// list cap of them; a repeated span meets exactly the stored spans its
+/// first occurrence meets, so the test reads a query over its distinct
+/// spans ([`distinct_spans`]), as the walk of the candidate homes and the
+/// stab of each do: a request that repeats one span costs a link what it
+/// costs once. And a span's reach is the one tumbler the test builds for it,
+/// built here, once, and never once a link.
+struct Asked<'q>(Vec<(&'q Tumbler, Tumbler)>);
+
+impl<'q> Asked<'q> {
+    /// Returns `query` as a slot is tested against it.
+    fn of(query: &'q Endset) -> Asked<'q> {
+        Asked(distinct_spans(query).into_iter().map(|span| (span.start(), span.reach())).collect())
+    }
+}
+
+/// Returns whether `link`'s coverage at `slot` overlaps the query `asked`
+/// was made of.
 ///
 /// It is the spanfilade's relation asked of one link — some span of the
 /// query overlaps some span of the slot, each starting before the other
@@ -135,14 +170,17 @@ pub struct CurrentMember {
 /// every span shape, so the AND cannot answer differently from its own
 /// conjuncts.
 ///
-/// A query span's reach is derived once, ahead of the slot's spans, and a
-/// stored span held as a place is compared by its axis and its two numbers,
-/// so the test builds one tumbler a query span and none a pair.
-fn slot_overlaps(link: &Stored, slot: usize, query: &Endset) -> bool {
+/// The query comes with its distinct spans and their reaches in hand
+/// ([`Asked`]), and a stored span held as a place is compared by its axis
+/// and its two numbers, so the test builds no tumbler, and compares a
+/// stored span with each distinct span of the query at most once.
+fn slot_overlaps(link: &Stored, slot: usize, asked: &Asked<'_>) -> bool {
     link.view().slot(slot).is_some_and(|end| {
-        query.spans().any(|q| {
-            let reach = q.reach();
-            end.spans().any(|s| s.overlaps(q.start(), &reach))
+        asked.0.iter().any(|(start, reach)| {
+            end.spans().any(|s| {
+                count_pair();
+                s.overlaps(start, reach)
+            })
         })
     })
 }
@@ -198,7 +236,10 @@ fn under_any<'a>(roots: impl IntoIterator<Item = &'a Tumbler>, probe: &Tumbler) 
 /// first occurrence meets, so the walk of the candidate homes and the stab
 /// of each read a query over its distinct spans: a request that repeats one
 /// span costs what it costs once, and steps a home it does not read no
-/// more for the repeating. A query of one span is its one span, with
+/// more for the repeating. The two reads beside the index hold the same
+/// rule: the walk of the homes a `home` slot covers
+/// ([`LinkState::homes_under`]) and the per-link test a conjunction
+/// narrows by (`Asked`). A query of one span is its one span, with
 /// nothing hashed.
 fn distinct_spans(query: &Endset) -> Vec<&Span> {
     if query.len() < 2 {
@@ -850,7 +891,7 @@ impl LinkState {
     /// caller-supplied and the constraint count with it.
     ///
     /// It carries [`stab`](LinkState::stab)'s cost for the constraint that
-    /// drives and `|query spans| × |slot spans|` per survivor for each other
+    /// drives and `|distinct query spans| × |slot spans|` per survivor for each other
     /// one. Which constraint drives is a cost decision and never a semantic
     /// one, and it is this combiner's: the constraint with the fewest
     /// candidate homes ([`LinkState::fewest_homes`]), so the caller's order
@@ -887,13 +928,14 @@ impl LinkState {
             if i == driver {
                 continue;
             }
+            let asked = Asked::of(query);
             // Consumed, not read: the accumulator is this call's own and only
             // shrinks, so a survivor moves into the next round rather than
             // being deep-copied out of the last one — a caller's constraint
             // count is otherwise a per-address copy count.
             acc = acc
                 .into_iter()
-                .filter(|a| slot_overlaps(self.link_at(a.tumbler()), slot, query))
+                .filter(|a| slot_overlaps(self.link_at(a.tumbler()), slot, &asked))
                 .collect();
         }
         acc
@@ -962,8 +1004,10 @@ impl LinkState {
     /// node names every such home under it; a span beneath a document names
     /// none, since it contains no home.
     ///
-    /// **What this costs.** One seek per home found and one per span, never a
-    /// step per link. A link's address is `home · 0 · s_L · n`
+    /// **What this costs.** One seek per home found and one per distinct
+    /// span, never a step per link, and nothing for a span the slot repeats:
+    /// a repeated span covers the homes its first occurrence covers, so it is
+    /// walked once (`distinct_spans`). A link's address is `home · 0 · s_L · n`
     /// (`LinkState::next_link_address`), so in T1 order a home's links are
     /// one key range of `links` and the keys' homes ascend with the keys:
     /// per span the walk seeks the first key at or past the span's start,
@@ -978,12 +1022,14 @@ impl LinkState {
     /// would.
     pub fn homes_under(&self, home: &Endset) -> OrdSet<Address> {
         let mut homes = OrdSet::new();
-        for span in home.spans() {
+        for span in distinct_spans(home) {
             let (start, reach) = (span.start(), span.reach());
             let mut cursor = start.clone();
-            while let Some((key, _)) =
-                self.links.range::<_, Tumbler>((Included(&cursor), Unbounded)).next()
-            {
+            loop {
+                count_seek();
+                let Some((key, _)) = self.links.range::<_, Tumbler>((Included(&cursor), Unbounded)).next() else {
+                    break;
+                };
                 let at = home_of_key(key);
                 if *at.tumbler() >= reach {
                     break; // every later key is homed at or past this one
@@ -1011,8 +1057,8 @@ impl LinkState {
     ///
     /// **What this costs.** One range over `links` — the home's own key
     /// range, which a link's address shape makes contiguous — and, per link in
-    /// it, the view's membership test and `|query spans| × |slot spans|` per
-    /// constraint; never a probe of the index and never a step outside the
+    /// it, the view's membership test and `|distinct query spans| × |slot
+    /// spans|` per constraint; never a probe of the index and never a step outside the
     /// home. With [`LinkState::homes_under`] it is the home-first read of a
     /// four-set whose `home` slot is constrained (M8's descriptor family;
     /// PUB-7.18): the caller asks its reader of each home once, ahead of this
@@ -1039,14 +1085,11 @@ impl LinkState {
         );
         let active = default_to_active(view) == View::Active;
         let (lo, hi) = link_chain_bounds(home);
+        let asked: Vec<(usize, Asked<'_>)> = constraints.iter().map(|&(slot, query)| (slot, Asked::of(query))).collect();
         self.links
             .range::<_, Tumbler>((Included(&lo), Excluded(&hi)))
             .filter(|(t, _)| !(active && self.nullified(t)))
-            .filter(|(_, link)| {
-                constraints
-                    .iter()
-                    .all(|&(slot, query)| slot_overlaps(link, slot, query))
-            })
+            .filter(|(_, link)| asked.iter().all(|(slot, asked)| slot_overlaps(link, *slot, asked)))
             .map(|(t, _)| lift(t))
             .collect()
     }
@@ -1087,6 +1130,57 @@ impl LinkState {
             .take_while(move |(t, _)| below(t))
             .filter(move |(t, _)| !(active && self.nullified(t)))
             .map(|(t, _)| lift(t))
+    }
+
+    /// Returns the keys of `home`'s own links that `view` admits, strictly
+    /// past `past`, ascending, no more than `most` of them: the links
+    /// [`LinkState::homed_in_past`] yields first, found and not yet lifted.
+    ///
+    /// A key is a link's address as the store holds it, borrowed out of this
+    /// state: a reader that must judge a budget over what it found before it
+    /// builds its answer counts the keys, and lifts them once it has
+    /// ([`LinkState::lifted`]). It costs the seek, the keys it answers and
+    /// the nullified links it steps over, and asks the heap for the one
+    /// vector that holds them — no address is made. `view ∈ {Audit, Active}`
+    /// only (`Default` reads as `Active`).
+    ///
+    /// # Panics
+    ///
+    /// Panics if `home` is not a document address, as
+    /// [`LinkState::homed_in`] does.
+    pub fn homed_keys_in_past<'a>(&'a self, home: &Address, past: Option<&Address>, view: View, most: usize) -> Vec<&'a Tumbler> {
+        assert!(
+            document_of(home).as_ref() == Some(home),
+            "homed_keys_in_past: `home` is a document address — one `homes_under` answered"
+        );
+        let active = default_to_active(view) == View::Active;
+        let (lo, hi) = link_chain_bounds(home);
+        let from = match past {
+            Some(cursor) if *cursor.tumbler() >= lo => Excluded(cursor.tumbler().clone()),
+            _ => Included(lo),
+        };
+        self.links
+            .range::<_, Tumbler>((from, Unbounded))
+            .map(|(t, _)| &**t)
+            .take_while(|t| **t < hi)
+            .filter(|t| !(active && self.nullified(t)))
+            .take(most)
+            .collect()
+    }
+
+    /// Lifts keys this state's reads answered to the links' addresses, in
+    /// the order given.
+    ///
+    /// The keys are those a read of this store found and left unlifted
+    /// ([`LinkState::homed_keys_in_past`], [`LinkState::match_keys_in_past`],
+    /// [`LinkState::keys_in_slots_past`]): each is a key of `links`, so each
+    /// lifts to a link's address, one address made a key.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a key is not T4-valid, which no key of the store is.
+    pub fn lifted<'k>(keys: impl IntoIterator<Item = &'k Tumbler> + 'k) -> impl Iterator<Item = Address> + 'k {
+        keys.into_iter().map(lift)
     }
 
     /// Returns the links homed where `home` covers — the home slot's clause of
@@ -1207,9 +1301,11 @@ impl LinkState {
     /// made on this thread, each figure named: the directory ranges opened,
     /// the entries stepped, those of them that name `watched`, the ranges
     /// of a home's filings a stab probed, and the filings those ranges
-    /// handed over. A count and no clock, for the suites that hold a read's cost to what
-    /// the index's cards say of it. Nothing is counted outside the closure,
-    /// or on another thread.
+    /// handed over; and beside them the seeks a walk of the store's homes
+    /// made ([`LinkState::homes_under`]) and the pairs of spans the per-link
+    /// overlap test compared. A count and no clock, for the suites that hold
+    /// a read's cost to what the index's cards say of it. Nothing is counted
+    /// outside the closure, or on another thread.
     #[cfg(feature = "test-hooks")]
     #[doc(hidden)]
     pub fn counted<R>(watched: Option<&Address>, read: impl FnOnce() -> R) -> (R, Vec<(&'static str, u64)>) {
@@ -1373,7 +1469,7 @@ impl LinkState {
     /// [`Touch::spans`] names where the caller enumerated the home through
     /// [`LinkState::homes_touching`] on that constraint — and each of `rest`
     /// is tested on every survivor under the same overlap, at
-    /// `|query spans| × |slot spans|` apiece, as `match_links` tests its
+    /// `|distinct query spans| × |slot spans|` apiece, as `match_links` tests its
     /// later constraints. `rest` lists only constrained slots, never an empty
     /// endset; `view ∈ {Audit, Active}` only (`Default` reads as `Active`).
     /// In M1's address order, as every §G result is.
@@ -1387,9 +1483,10 @@ impl LinkState {
         let (slot, spans) = driver;
         let mut acc = self.stab_in(home, slot, spans, view);
         for &(slot, query) in rest {
+            let asked = Asked::of(query);
             acc = acc
                 .into_iter()
-                .filter(|a| slot_overlaps(self.link_at(a.tumbler()), slot, query))
+                .filter(|a| slot_overlaps(self.link_at(a.tumbler()), slot, &asked))
                 .collect();
         }
         acc
@@ -1410,7 +1507,8 @@ impl LinkState {
     /// the home holds, where the whole answer costs every hit an address. A
     /// cursor is cut at, never looked up. `rest` lists only constrained
     /// slots, never an empty endset; `view ∈ {Audit, Active}` only
-    /// (`Default` reads as `Active`).
+    /// (`Default` reads as `Active`). It is
+    /// [`match_keys_in_past`](LinkState::match_keys_in_past), lifted.
     pub fn match_links_in_past<'s>(
         &self,
         home: &Address,
@@ -1420,13 +1518,37 @@ impl LinkState {
         past: Option<&Address>,
         most: usize,
     ) -> Vec<Address> {
+        self.match_keys_in_past(home, driver, rest, view, past, most).into_iter().map(lift).collect()
+    }
+
+    /// Returns the keys of the first `most` links
+    /// [`match_links_in_past`](LinkState::match_links_in_past) answers,
+    /// ascending: found, and not yet lifted.
+    ///
+    /// The walk is that read's — every hit of the driver looked at, the
+    /// least `most` past the cursor kept — and what it hands back is the
+    /// keys it kept, borrowed out of this state, with no address made: a
+    /// reader that judges a budget over what a home holds counts them and
+    /// lifts them once it has ([`LinkState::lifted`]), so a read refused for
+    /// its budget asks the heap for the keys it counted and builds nothing
+    /// of its answer.
+    pub fn match_keys_in_past<'a, 's>(
+        &'a self,
+        home: &Address,
+        driver: (usize, impl IntoIterator<Item = &'s Span>),
+        rest: &[(usize, &Endset)],
+        view: View,
+        past: Option<&Address>,
+        most: usize,
+    ) -> Vec<&'a Tumbler> {
         let active = default_to_active(view) == View::Active;
         let (slot, spans) = driver;
         // The least keys found so far, at most `most` of them.
-        let mut least: BTreeSet<&Tumbler> = BTreeSet::new();
+        let mut least: BTreeSet<&'a Tumbler> = BTreeSet::new();
         if most == 0 {
             return Vec::new();
         }
+        let rest: Vec<(usize, Asked<'_>)> = rest.iter().map(|&(slot, query)| (slot, Asked::of(query))).collect();
         if let (Some(home), Some(index)) = (self.hints.spanfilade.home(home.tumbler()), self.hints.spanfilade.slot(slot)) {
             for q in spans {
                 index.stab_in(home, q, &mut |link| {
@@ -1439,7 +1561,7 @@ impl LinkState {
                     if least.contains(link) || (active && self.nullified(link)) {
                         return;
                     }
-                    if !rest.iter().all(|&(slot, query)| slot_overlaps(self.link_at(link), slot, query)) {
+                    if !rest.iter().all(|(slot, asked)| slot_overlaps(self.link_at(link), *slot, asked)) {
                         return;
                     }
                     least.insert(link);
@@ -1449,7 +1571,66 @@ impl LinkState {
                 });
             }
         }
-        least.into_iter().map(lift).collect()
+        least.into_iter().collect()
+    }
+
+    /// Returns the keys of the first `most` distinct links homed in a
+    /// touch's home, strictly past `past`, whose slot overlaps a span the
+    /// walk named the home for at that slot, ascending: the head, past a
+    /// cursor, of the distinct links among
+    /// [`stab_in_slots`](LinkState::stab_in_slots)' pairs, found and not yet
+    /// lifted.
+    ///
+    /// `touch` and `probes` are what `stab_in_slots` takes, each named
+    /// `(slot, span)` probed at the parts that named the home, and its
+    /// precondition is this read's. A link touching at two slots, or found
+    /// by two spans or both halves, is one link — the disjunction over slots
+    /// — and a nullified one is dropped under `View::Active`. It is the read
+    /// a window pages one home by where the home's links come off the index
+    /// at several slots: the index hands a home's hits over in no address
+    /// order, so every hit of the named probes is looked at, a comparison
+    /// apiece, and no more than `most` keys are held at once — the page
+    /// costs the heap its own links, whatever the home holds, where
+    /// `stab_in_slots` sorts and lifts every hit. A cursor is cut at, never
+    /// looked up. `view ∈ {Audit, Active}` only (`Default` reads as
+    /// `Active`). The keys lift by [`LinkState::lifted`].
+    pub fn keys_in_slots_past<'a>(
+        &'a self,
+        touch: &Touch<'_>,
+        probes: impl IntoIterator<Item = (usize, usize)>,
+        view: View,
+        past: Option<&Address>,
+        most: usize,
+    ) -> Vec<&'a Tumbler> {
+        let active = default_to_active(view) == View::Active;
+        // The least keys found so far, at most `most` of them.
+        let mut least: BTreeSet<&'a Tumbler> = BTreeSet::new();
+        if most == 0 {
+            return Vec::new();
+        }
+        for (slot, query) in probes {
+            let Some(index) = self.hints.spanfilade.slot(slot) else {
+                continue;
+            };
+            for (q, parts) in touch.named_at(query) {
+                index.stab_in_parts(touch.held(), q, parts, &mut |link| {
+                    if past.is_some_and(|cursor| link <= cursor.tumbler()) {
+                        return; // at or before the cursor
+                    }
+                    if least.len() == most && least.last().is_some_and(|greatest| link >= *greatest) {
+                        return; // past the page, or its last link found again
+                    }
+                    if least.contains(link) || (active && self.nullified(link)) {
+                        return;
+                    }
+                    least.insert(link);
+                    if least.len() > most {
+                        least.pop_last();
+                    }
+                });
+            }
+        }
+        least.into_iter().collect()
     }
 
     /// Returns the `ty`-typed tuples whose `slot` overlaps `query`.

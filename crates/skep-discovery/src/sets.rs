@@ -4,38 +4,40 @@
 //! reads take, the union of many ispans' I-extents one link is tested
 //! against ([`ExtentUnion`]), one candidate home's probes at every v1 slot
 //! and the disjunction over slots that is ASN-0127's `findlinks`, and the
-//! windowing combinators — the window over homes that pages a family's
+//! two windowing combinators — the window over homes that pages a family's
 //! candidate homes in address order, paying for `n` and the homes it passes,
-//! each home asked its page or its whole share,
-//! and the key-cut within one home's share. All pure over borrowed state;
+//! each home asked its page past the cursor and no more, and the same walk
+//! read out as links' values, a page bounded by rows, by spans and by its
+//! caller's budget. All pure over borrowed state;
 //! nothing here snapshots (callers thread ONE snapshot per operation).
 //!
 //! A home's share of a selection index comes back from M7 in one of two
 //! shapes, and a read walks either by reference, cloning only the addresses
-//! it hands back. The descriptor family's per-home answers are M7's
+//! it hands back. The descriptor family's whole per-home answers are M7's
 //! `OrdSet`s, walked with `iter`, `range` and `contains`: `im` 15's consuming
 //! iterator is not a move — it copies every node it passes and clones every
 //! value it yields, so `into_iter` over a set a read only looks at copies the
 //! set, and `im`'s `intersection` and `relative_complement` walk their
 //! ARGUMENT that way, so a large set belongs on the `contains` side of a
-//! filter, never on the walked side. The region family's per-home answers
-//! are M7's `(link, slot)` pairs in a `Vec`, read once through
-//! [`distinct`], which moves each address out, and cut by [`Share`] where a
-//! window pages them; no set is built per slot or per home, so a home that
-//! holds no hit on the query costs the parts of the stab that named it and
-//! nothing else.
+//! filter, never on the walked side. The region family's whole per-home
+//! answers are M7's `(link, slot)` pairs in a `Vec`, read once through
+//! [`distinct`], which moves each address out; no set is built per slot or
+//! per home, so a home that holds no hit on the query costs the parts of the
+//! stab that named it and nothing else. A page of either family is neither:
+//! it is the keys M7 found past the cursor, the page's own and no more,
+//! lifted as they are answered.
 
 use std::cmp::Ordering;
 use std::collections::HashSet;
-use std::ops::Bound::{Excluded, Unbounded};
 
-use im::OrdSet;
 use skep_address::{ordinal, Address, Nat, Tumbler};
 use skep_arrangement::{Ispan, IspanView};
-use skep_links::{Endset, FROM, TO, TYPE};
+use skep_links::{Endset, LinkState, FROM, TO, TYPE};
+use skep_namespace::M3State;
 
+use crate::budget::{MAX_ANSWER_SPANS, MAX_PAGE_ROWS};
 use crate::home::{home_admitted, home_behind};
-use crate::types::{Cursor, Window};
+use crate::types::{Cursor, LinkValuePage, LinkValueRow, Window};
 
 /// The slots a v1 link has: every v1 link-creation path deposits an arity-3
 /// link, so a disjunction over these three is exact over ALL slots and a
@@ -196,34 +198,6 @@ pub(crate) fn distinct(mut pairs: Vec<(Address, usize)>) -> impl Iterator<Item =
     pairs.into_iter().map(|(address, _)| address)
 }
 
-/// One home's share of a selection index, in address order, as a window cuts
-/// it: M7's `OrdSet` where the descriptor family answers a home, and the
-/// region family's `Vec` of distinct links.
-pub(crate) trait Share {
-    /// The share strictly past `cursor`, in address order — a key-cut, never
-    /// a lookup of the cursor — or the whole share with no cursor.
-    fn past<'s>(&'s self, cursor: Option<&'s Address>) -> impl Iterator<Item = &'s Address> + 's;
-}
-
-impl Share for OrdSet<Address> {
-    /// `range(Excluded(cursor)..)`: the cut BORROWS the cursor — `range`
-    /// accepts any `RangeBounds`, std's borrowed `(Bound<&T>, Bound<&T>)`
-    /// included, as std's ordered maps do — so the cursor is never copied to
-    /// be cut at.
-    fn past<'s>(&'s self, cursor: Option<&'s Address>) -> impl Iterator<Item = &'s Address> + 's {
-        self.range((cursor.map_or(Unbounded, Excluded), Unbounded))
-    }
-}
-
-impl Share for Vec<Address> {
-    /// The suffix past the cursor, found by one binary search over the
-    /// sorted share.
-    fn past<'s>(&'s self, cursor: Option<&'s Address>) -> impl Iterator<Item = &'s Address> + 's {
-        let from = cursor.map_or(0, |c| self.partition_point(|a| a <= c));
-        self[from..].iter()
-    }
-}
-
 /// THE WINDOW OVER HOMES (ASN-0108), driving both `window_v` and
 /// `window_ftt`: a stateless key-cut over admitted homes in address order,
 /// paying for `n` links and the homes it passes.
@@ -246,6 +220,8 @@ impl Share for Vec<Address> {
 /// WHAT A PAGE COSTS is `page`'s to keep: a home read no further than the
 /// links asked of it costs the window its page, whatever the home holds,
 /// and one whose whole answer is built before it is cut costs the home.
+/// Both families hand it a `page` of the first kind: the keys M7 found past
+/// the cursor, lifted.
 pub(crate) fn window_pages<H>(
     homes: impl Iterator<Item = H>,
     home: impl Fn(&H) -> &Address,
@@ -277,65 +253,87 @@ pub(crate) fn window_pages<H>(
     }
 }
 
-/// [`window_pages`] over homes whose answers come whole: `links` reads a
-/// home's own answer, in address order, and the page is cut from it
-/// ([`window_over`], under the total filter). The home's whole share is
-/// built before its page is cut, so a page costs the homes it reads their
-/// answers: the form for a share that is read out of the index in one
-/// sorted pass, as the region family's is.
-pub(crate) fn window_homes<H, S: Share>(
+/// THE VALUES PAGE OVER HOMES: [`window_pages`]' walk read out as the links'
+/// values, driving both families' pages of values.
+///
+/// `homes`, `home`, `readable` and `cur` are [`window_pages`]', and the walk
+/// is its walk — a home behind the cursor passed unasked and unread, the
+/// home rule asked of each home it reaches once, AHEAD of that home's links
+/// and of every budget below, the cursor's own home cut strictly past the
+/// cursor — with `keys` reading a home's own answer past a cursor as the
+/// keys M7 found, the first in address order and no more than the count it
+/// is asked. Each key is then lifted, read (`readlink`, on `l`) and dated
+/// (`minted_at`, on `m3`) into a row, in order, so a row is what a read of
+/// the link by its address answers at this state.
+///
+/// THREE BOUNDS END A PAGE, each before the row that would pass it:
+///
+/// * ROWS. `n` is held between 1 and [`MAX_PAGE_ROWS`] BEFORE the walk
+///   begins, and the homes are asked for no more keys than are still owed:
+///   the bound bounds the walk and its lifts, never only what is cut after
+///   them. A page that fills it is not exhausted.
+/// * SPANS. The spans the rows carry, summed, are held to
+///   [`MAX_ANSWER_SPANS`], counted off each stored link before its value is
+///   built: the row that would pass it is not built, and the page ends
+///   before it. The first row of a page is always inside it.
+/// * THE CALLER'S. `fits` is asked of each row once it is built, in order,
+///   and the first row it refuses ends the page before it — the caller's
+///   own budget for what a page may weigh, which this crate cannot judge:
+///   it holds no spelling of an answer. `fits` is asked of no row of a home
+///   the reader may not read, and of none past the row it refused.
+///
+/// A page a bound ended says `exhausted = false`, and its `next` is its
+/// last row, so the next page begins with the row the bound stopped at:
+/// none is dropped and none repeated. A page no bound ended is exhausted
+/// exactly where the walk ran out of links short of its `n`
+/// ([`LinkValuePage`] states the page's promises). Where `fits` refuses the
+/// row a page would carry FIRST, the page has no row, its cursor is
+/// unchanged and `exhausted` is false: the caller's budget admits no page
+/// at that cursor, and what it answers its reader then is its own to say.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn value_pages<'l, H>(
+    l: &'l LinkState,
+    m3: &M3State,
     homes: impl Iterator<Item = H>,
     home: impl Fn(&H) -> &Address,
-    links: impl Fn(H) -> S,
+    keys: impl Fn(H, Option<&Address>, usize) -> Vec<&'l Tumbler>,
     readable: &dyn Fn(&Address) -> bool,
     cur: Cursor,
     n: usize,
-) -> Window {
-    window_pages(homes, home, |candidate, cursor, n| window_over(&links(candidate), cursor.cloned(), n, |_| true).batch, readable, cur, n)
-}
-
-/// THE KEY-CUT WITHIN ONE HOME (ASN-0108): a stateless cut over
-/// `candidates` — one home's share of a selection index — in address order,
-/// admitting those `keep` accepts, which [`window_homes`] applies to each
-/// home it admits.
-///
-/// * Resume is [`Share::past`] the cursor — a key-cut, never an exact-match
-///   scan, so the cursor survives orphaning by construction (W8), and no
-///   continuously-matching link is duplicated or skipped (W4/W5).
-/// * `n` is clamped to ≥ 1 (W9 totality): an unclamped `n = 0` would yield
-///   `exhausted = (0 < 0) = false` with an empty batch and an unchanged
-///   cursor — a silent non-terminating signal.
-/// * `keep` is a post-filter over the candidate set, applied LAZILY during
-///   the cut walk: a link it refuses is skipped BEFORE the slice and never
-///   counted against `n`, and a narrow filter never materializes the
-///   filtered set — the share itself is its caller's, built before this
-///   cut. The window over homes passes the total filter: the home
-///   rule is asked of a home ahead of its links (PUB-6.14), so within an
-///   admitted home nothing is refused.
-/// * `exhausted = batch.len() < n` (a short window, zero included, W9);
-///   `next` = the ≺-max of the batch, else the cursor unchanged.
-pub(crate) fn window_over(
-    candidates: &impl Share,
-    cur: Cursor,
-    n: usize,
-    keep: impl Fn(&Address) -> bool,
-) -> Window {
-    let n = n.max(1);
-    // The cut borrows the cursor, so it is moved into `next` when the batch
-    // is empty and dropped otherwise, never copied to be cut at.
-    let batch: Vec<Address> = candidates
-        .past(cur.as_ref())
-        .filter(|&a| keep(a))
-        .take(n)
-        .cloned()
-        .collect();
-    let exhausted = batch.len() < n;
-    let next = batch.last().cloned().or(cur);
-    Window {
-        batch,
-        next,
-        exhausted,
+    fits: &mut dyn FnMut(&LinkValueRow) -> bool,
+) -> LinkValuePage {
+    let n = n.clamp(1, MAX_PAGE_ROWS);
+    let mut rows: Vec<LinkValueRow> = Vec::new();
+    let (mut spans, mut ended) = (0usize, false);
+    'homes: for candidate in homes {
+        if cur.as_ref().is_some_and(|c| home_behind(home(&candidate), c)) {
+            continue; // every link of it sorts at or before the cursor
+        }
+        if !home_admitted(readable, home(&candidate)) {
+            continue;
+        }
+        for a in LinkState::lifted(keys(candidate, cur.as_ref(), n - rows.len())) {
+            let view = l.readlink(&a).expect("a key the store answered names a resident link");
+            let carried: usize = view.slots().map(|end| end.len()).sum();
+            if !rows.is_empty() && spans + carried > MAX_ANSWER_SPANS {
+                ended = true;
+                break 'homes;
+            }
+            let row = LinkValueRow { at: m3.minted_at(&a), link: view.to_link(), a };
+            if !fits(&row) {
+                ended = true;
+                break 'homes;
+            }
+            spans += carried;
+            rows.push(row);
+        }
+        if rows.len() >= n {
+            break;
+        }
     }
+    let exhausted = !ended && rows.len() < n;
+    let next = rows.last().map(|row| row.a.clone()).or(cur);
+    LinkValuePage { links: rows, next, exhausted }
 }
 
 #[cfg(test)]

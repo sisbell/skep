@@ -689,6 +689,55 @@ fn a_link_list_answers_each_link_in_its_place_dated_as_a_list_of_one_is() {
     sd.shutdown();
 }
 
+/// A LIST DATED OFF THE FILE AND ONE DATED OFF THE WINDOW, MEASURED AT THE
+/// CLIENT: the same 4,096 links of the correspondence record's shape, and
+/// 2,100 links more behind them, written to two boards — one at the feed's
+/// own resident window, so every entry's position lies below it when the
+/// list is read, and one at a window that holds them all. Each list is read
+/// by the client's own board and decode: the answer's bytes, how many of its
+/// entries the feed dated and how many lie below the window, and the heap
+/// the client's read asks and holds. Printed, one `D-MEASURE` line a board.
+#[test]
+#[ignore = "timing test - gate-full only"]
+fn a_list_dated_off_the_file_and_one_dated_off_the_window_report_the_clients_heap() {
+    use skep_client::board::{frames, link_value, list_entries, Answer};
+    for (label, window) in [("old", 0u64), ("young", 65_536)] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        if window > 0 {
+            skep_core::commits::set_feed_resident_window(dir.path(), window);
+        }
+        let sd = spawn(dir.path());
+        let port = sd.port();
+        let owner = open_session(port, CLAIMANT_PRINCIPAL);
+        let (home, other) = (create_doc(port, &owner, CLAIMANT_ACCOUNT), create_doc(port, &owner, CLAIMANT_ACCOUNT));
+        let span = |doc: &str, n: u64| format!(r#"{{"spans":[{{"start":"{doc}.0.1.{}","width":"5"}}]}}"#, 100_001 + 5 * n);
+        let ty = common::addrs_slot(&[&format!("{home}.0.3.10.1.1")]);
+        let links: Vec<String> = (0..4_096u64).map(|n| acked_addr(&op(port, Some(&owner), &link_frame(&home, &span(&home, n), &span(&other, n), &ty)))).collect();
+        for n in 0..2_100 {
+            link_in(port, &owner, &other, n + 1);
+        }
+        let head = json(&get(port, "/health").1)["log_position"].as_u64().expect("the head");
+        let board = skep_client::Board::new(skep_client::Origin::parse(&format!("http://127.0.0.1:{port}")).expect("canonical"), skep_client::PlainHttp::new());
+        let token = skep_client::Token::parse(&owner).expect("a session token");
+        let frame = frames::read_link(&links);
+        let read = || {
+            let Answer::Document(v) = board.op(Some(&token), &frame).expect("the list is read") else { panic!("closed") };
+            v
+        };
+        let v = read();
+        let entries = list_entries(&v).expect("a list");
+        let edge = head.saturating_sub(if window > 0 { window } else { 2_048 }) + 1;
+        let (dated, below) = (entries.iter().filter(|e| e["time_from"] == "feed").count(), entries.iter().filter(|e| e["at"].as_u64().is_some_and(|at| at < edge)).count());
+        let bytes = v.to_string().len();
+        let (values, heap) = crate::heap::measured(|| {
+            let v = read();
+            list_entries(&v).expect("a list").iter().map(|entry| link_value(entry).expect("an entry")).collect::<Vec<_>>()
+        });
+        println!("D-MEASURE the {label} list of {} entries at head {head}: a body of {bytes} B, {dated} entries dated by the feed and {below} below the window's edge at {edge}; the client's read and decode ask {} B and hold {} B", values.len(), heap.requested, heap.peak);
+        sd.shutdown();
+    }
+}
+
 // ── THE LINK'S RETRACTION: ITS EARLIEST, FOR THE LINKS ITS READER MAY READ ──
 
 /// Retracts `target` from `home`, as `session`.

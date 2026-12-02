@@ -87,7 +87,7 @@ use parking_lot::Mutex;
 use skep_address::{Address, Nat, Span, Tumbler};
 use skep_arrangement::{trunk_head, Base, Caller, HasM5, Ispan, Shot, ShotIspan, VPos, VSpec};
 use skep_content::{HasContent, Val};
-use skep_discovery::{findlinks_ftt_on, FourSet, SlotSpec};
+use skep_discovery::{window_ftt_on, FourSet, SlotSpec};
 use skep_engine::World;
 #[cfg(any(test, feature = "test-hooks"))]
 use skep_febe::RejectCode;
@@ -424,6 +424,12 @@ impl Seed<'_> {
 /// `to` is read back and held equal to the row's own, and its `from` held
 /// inside the registry document, so a definition someone wrote elsewhere
 /// under the same type names nothing here.
+///
+/// The candidates are read in pages ([`DEFINITION_PAGE`] a page), as a
+/// client reads an answer it cannot bound: the whole find refuses an answer
+/// past its bound, and a refusal here would read as a definition that does
+/// not stand. A page holds its own links whatever the descriptor matches,
+/// and the walk ends at the first candidate that is the definition.
 fn definition_stands(
     snap: &Snapshot<World>,
     registry: &Address,
@@ -438,12 +444,26 @@ fn definition_stands(
         ..FourSet::any()
     };
     let world = snap.world();
-    findlinks_ftt_on(snap, &q, &|_| true).iter().any(|a| {
+    let defines_it = |a: &Address| {
         world.links().readlink(a).is_some_and(|link| {
             link.to_slot() == to && *link.type_slot() == ty && lies_in(link.from_slot(), registry)
         })
-    })
+    };
+    let mut cur = None;
+    loop {
+        let page = window_ftt_on(snap, &q, cur, DEFINITION_PAGE, &|_| true);
+        if page.batch.iter().any(defines_it) {
+            return true;
+        }
+        if page.exhausted {
+            return false;
+        }
+        cur = page.next;
+    }
 }
+
+/// The candidates [`definition_stands`] reads a page: a wire list's worth.
+const DEFINITION_PAGE: usize = 4_096;
 
 /// Returns whether every span of `from` lies in `doc`: non-empty, each
 /// start under the document's prefix.

@@ -693,6 +693,7 @@ fn lineage_race(door: &Door<'_>, p: &Publisher<'_>, original: &Address, cause: L
         LineageCause::Superseded => answers::claims(&door.answered(&old, &frames::in_claims(&old))?).into_iter().filter(|c| c.active && owned_by(&c.home, p.account)).map(|c| c.claim).collect(),
         LineageCause::Retracted => door.addrs(&old, &frames::find_links_ftt(T_RETRACTION, &old))?,
     };
+    door.prefetch_links(&changes)?;
     for change in changes {
         let Some(value) = door.link(&change)? else { continue };
         if cause == LineageCause::Retracted && !(value.typed_exactly(T_RETRACTION) && value.to_exactly(&old)) {

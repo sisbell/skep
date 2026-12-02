@@ -23,6 +23,11 @@ pub const T_GRANT: &str = "1.1.0.1.0.1.0.3.90";
 /// a listed grant's `replaces` is read back.
 pub const T_REPLACES: &str = "1.1.0.1.0.1.0.3.12";
 
+/// The most elements one wire array carries: 4,096, the board's cap on every
+/// list of a request and every four-set slot (wire.md §Rejection codes,
+/// `slot_too_large`). A read of many addresses goes this many a list.
+pub const MAX_WIRE_LIST: usize = 4096;
+
 /// The correspondence record class (wire.md §The publish shot and head-float,
 /// the correspondence records).
 ///
@@ -502,6 +507,21 @@ pub fn find_links_four(home: Slot<'_>, from: Slot<'_>, to: Slot<'_>, ty: Slot<'_
 /// (the wire's bound).
 pub fn window_four(home: Slot<'_>, from: Slot<'_>, to: Slot<'_>, ty: Slot<'_>, cur: Option<&str>, n: u64) -> Value {
     json!({"op": "window_ftt", "q": {"home": home.wire(), "from": from.wire(), "to": to.wire(), "ty": ty.wire()}, "cur": cur, "n": n})
+}
+
+/// Builds [`window_four`]'s frame asked for the links themselves: the same
+/// four-set, cursor and `n`, with `"values": true`.
+///
+/// The board answers it a `link_value_page` — a row a link, its address
+/// beside its value — where the plain frame answers the addresses
+/// ([`link_value_page`](super::answers::link_value_page) reads it). The rows
+/// are a prefix of the batch the plain frame is answered; a page holds at
+/// most 4,096 of them whatever `n` says, and ends before the row that would
+/// take it past what an answer may weigh, saying `exhausted: false`.
+pub fn window_four_values(home: Slot<'_>, from: Slot<'_>, to: Slot<'_>, ty: Slot<'_>, cur: Option<&str>, n: u64) -> Value {
+    let mut frame = window_four(home, from, to, ty, cur, n);
+    frame["values"] = Value::Bool(true);
+    frame
 }
 
 /// Builds `{"op":"read_link","links":[…]}` (wire.md §Links (raw reads)).

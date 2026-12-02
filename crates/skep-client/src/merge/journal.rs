@@ -45,7 +45,7 @@ use skep_address::Address;
 
 use crate::address::{document_of, parse_address};
 use crate::board::frames::Slot;
-use crate::board::{acked_addr, answers, frames, Answer, Board, Rejection};
+use crate::board::{acked_addr, answers, frames, Answer, Board, ListAnswer, ListFault, Rejection};
 use crate::halt::{Halt, Refused};
 use crate::publication::{is_busy, owned_by, SCAN_BUSY_REISSUES};
 
@@ -156,17 +156,17 @@ pub(super) fn found(
     // one a build before the position map minted, so the older — the
     // address breaking a tie.
     let mut journals: Vec<(Option<u64>, Address)> = Vec::new();
-    for (home, link) in &earliest {
-        let lv = read(
-            board.op(Some(merger.token), &frames::read_link(&[link.to_string()]))?,
-            "reading a record's link",
-            on_end,
-        )?;
-        let Some(value) = answers::sole_entry(&lv).and_then(answers::link_value) else {
-            return Err(
-                shape("a record's link answered a shape this client does not know", &lv).into()
-            );
-        };
+    // The homes' earliest links read in as few lists as carry them, each
+    // value in its home's place (`answers::link_values`).
+    let links: Vec<String> = earliest.iter().map(|(_, link)| link.to_string()).collect();
+    let listed = |frame: &Value| -> Result<ListAnswer, Refusal> { board.op_list(Some(merger.token), frame)?.ok_or_else(|| session_ended("reading a record's link", on_end)) };
+    let too_large = |refusal: &Refusal| matches!(refusal, Refusal::Halt(halt) if answers::answer_too_large(halt));
+    let values = answers::link_values(&links, listed, too_large).map_err(|fault| match fault {
+        ListFault::Read(refusal) => Unfound::Other(refusal),
+        ListFault::Refused { rejection, answer, .. } => Unfound::Other(rejection.refused(&answer).into()),
+        ListFault::Shape { answer, .. } => shape("a record's link answered a shape this client does not know", &answer).into(),
+    })?;
+    for ((home, _), value) in earliest.iter().zip(values) {
         let Some(value) = value.filter(|value| value.typed_exactly(&kind_text)) else { continue };
         let from = value.from.first().and_then(|span| document_of(&span.start));
         let Some(journal) = from.filter(|from| from == home).and_then(|j| parse_address(&j)) else {

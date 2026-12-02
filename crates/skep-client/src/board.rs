@@ -72,8 +72,9 @@ pub(crate) mod fake;
 mod tests;
 
 pub use answers::{
-    compare_pass, edition_claims as edition_claim_rows, history, homes, image_pass, in_one_state, line_numbers, link_page, link_value, list_entries, merge_marker, paged_compare, paged_image, publish_cost, sole_entry,
-    whole_image, whole_image_read, EditionClaim, Flagged, History, HistoryRow, HomeCount, ImageIspan, Image, LineNumbers, LinkPage, LinkSpan, LinkValue, MergeMarker, Pass, PublishCost, ToFilter, PAGE_RESTARTS,
+    answer_too_large, compare_pass, edition_claims as edition_claim_rows, history, homes, image_pass, in_one_state, line_numbers, link_page, link_value, link_value_page, link_value_page_listed, link_value_row, link_values, list_entries, merge_marker,
+    metadata_answers, paged_compare, paged_image, publish_cost, read_list, sole_entry, whole_image, whole_image_read, EditionClaim, Flagged, History, HistoryRow, HomeCount, ImageIspan, Image, LineNumbers, LinkPage, LinkSpan, LinkValue,
+    LinkValuePage, ListAnswer, ListFault, MergeMarker, Pass, PublishCost, ToFilter, PAGE_RESTARTS,
 };
 
 /// The enroll credential type address, the first of the three.
@@ -792,12 +793,12 @@ fn transport_refused(resp: &Response) -> Halt {
 }
 
 fn json_of(resp: &Response) -> Result<Value, Halt> {
-    serde_json::from_slice(&resp.body).map_err(|e| {
-        Halt::Dial(crate::dial::DialError::Response(format!(
-            "the answer was not JSON ({e}): {}",
-            String::from_utf8_lossy(&resp.body)
-        )))
-    })
+    json_of_body(&resp.body)
+}
+
+/// Parses an answer's body as one JSON document.
+fn json_of_body(body: &[u8]) -> Result<Value, Halt> {
+    serde_json::from_slice(body).map_err(|e| Halt::Dial(crate::dial::DialError::Response(format!("the answer was not JSON ({e}): {}", String::from_utf8_lossy(body)))))
 }
 
 /// Returns a write ack's `at`, where the document is an ack.
@@ -1048,6 +1049,44 @@ impl Board {
             Answer::Closed => Err(guest_closed()),
             Answer::Document(v) => Ok(v),
         }
+    }
+
+    /// Sends `POST /op` as [`Board::op`] does, the answer read as a list
+    /// answer: its entries left as bytes, each parsed when it is read
+    /// ([`ListAnswer`]). `None` is the death signal, [`Answer::Closed`].
+    ///
+    /// It is the door of a read of many addresses ([`read_list`]): a list
+    /// answer is mostly its entries, and read here it is never held as one
+    /// tree. An answer that is no list — a rejection of the whole request
+    /// among them — is its document, as [`Board::op`] answers it.
+    ///
+    /// # Errors
+    ///
+    /// [`Board::op`]'s.
+    pub fn op_list(&self, token: Option<&Token>, frame: &Value) -> Result<Option<ListAnswer>, Halt> {
+        let req = Request::post("/op", frame.to_string().into_bytes());
+        match self.authed(token, req)? {
+            Authed::Closed(_) => Ok(None),
+            Authed::Response(resp) => {
+                if resp.status != 200 {
+                    return Err(transport_refused(&resp));
+                }
+                match ListAnswer::scanned(resp.body) {
+                    Ok(list) => Ok(Some(list)),
+                    Err(body) => Ok(Some(json_of_body(&body)?.into())),
+                }
+            }
+        }
+    }
+
+    /// Makes a guest read as [`Board::guest`] does, the answer read as a
+    /// list answer ([`Board::op_list`]).
+    ///
+    /// # Errors
+    ///
+    /// [`Board::guest`]'s.
+    pub fn guest_list(&self, frame: &Value) -> Result<ListAnswer, Halt> {
+        self.op_list(None, frame)?.ok_or_else(guest_closed)
     }
 
     /// Makes a guest read whose answer must be a document, not a rejection.

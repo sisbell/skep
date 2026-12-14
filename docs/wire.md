@@ -22,15 +22,21 @@ Versioning begins at the first release.
 
 ## The model
 
-One `skepd` process owns one world. Any number of local clients speak to it
-concurrently; the daemon serializes writes internally and answers every read
-from a consistent snapshot. At most `MAX_CONCURRENT_WRITES` (4) write
-requests are admitted at once — the write permit pool, taken before the
-credential lock and the guard — and the next is refused `503 write_busy`,
-retry-class, nothing committed (§HTTP status codes). Every response reports
-its position in the one committed log: writes carry `at` (the commit that
-made them true), reads carry `as_of` (the snapshot they were answered from).
-A write is acknowledged only after it is durable on disk.
+A client talks to `skepd` over HTTP. The subsections below give the
+routes first, then the transport, identity, sessions and status codes.
+
+Two members of an answer on `/op` or `/op-at` name a committed position:
+
+- `at`, on a write's acknowledgment (`ack`, `ack_addr`, `ack_edit`): the
+  position the write committed at;
+- `as_of`, on a read's answer: the position the read was answered at.
+
+A refusal carries neither.
+
+The write permit pool lets at most `MAX_CONCURRENT_WRITES` (4) writes on
+`/op` run at once. A write that finds every permit in use is refused
+`503 write_busy`, retry-class, and nothing is committed (§HTTP status
+codes).
 
 ### Endpoints
 
@@ -8367,20 +8373,11 @@ nothing before the first; `T.k` is pinned); each record shows on
 `/changes` as one public `publish` entry with `key: "system"`, its insert
 into the staging draft masked at every class but the system's.
 
-**`GET /`** (only in builds with the `client` feature — **default-off**
-by ruling (AUTH-4.57(e); R89, the client rule): a board-served page is
-never an acting client — it is the GUEST READER, which generates no
-key, opens no session and runs no ceremony; the acting client is the
-holder's own installed frontend. So the safe failure is a notebook build
-that forgot the flag serving no page, never a hosted image serving a
-page by omission; notebook packagings opt in deliberately) → `200
-text/html`: the embedded reader, one self-contained HTML file embedded
-in the binary at build. It presents no token on any route it dials, so
-it reads the published world as the guest — read frames to `POST /op`
-and `POST /op-at`, the head off `GET /health` and `GET /events` — and
-acts on nothing. There are no other static routes and no asset pipeline
-— the reader is one file by design. Without the feature, `/` is an
-unknown path (the usual 404 shape).
+**`GET /`** (only in builds with the `client` feature) →
+`200 text/html`: the guest reader, a web page. The page presents no
+token. It sends read frames to `POST /op` and `POST /op-at`, and reads
+the head from `GET /health` and `GET /events`. Without the `client`
+feature, `/` is an unknown path and answers `404 no_such_endpoint`.
 
 **`GET /dump`** (only in builds with the `observe` feature; absent
 otherwise, so a plain build answers 404) → `200 text/plain`: the engine's

@@ -1198,14 +1198,18 @@ fn doc_states_the_correspondence_fence() {
 }
 
 /// THE DEPOSITS AND THE SIGNED BODY: §Arrangement's `publish` names the
-/// target's two forms and the three lists with their end forms; §The
-/// publish shot and head-float states the one commit's order, the plan's
-/// validation with its skips, the deposit rows of the signed body and the
-/// memo ahead of the admission; §Rejection codes carries the six tokens
-/// with their details; §Links (writes) the `retract` entry's token;
-/// §Correlation and idempotency the memo's place; §The change feed the
-/// row's homes. The daemon's answers are pinned in `publish.rs` and
-/// `signed_ops.rs`; this pins that the contract says so.
+/// target's two forms, the edition claim and its `claim_refused` with its
+/// detail and site, the four deposit lists, the member-position end form,
+/// that no entry takes a V-spec, and the signed body's deposit rows; §The
+/// publish shot and head-float states the deposits, the edition claim's
+/// home, the plan with its two skips, that a skipped entry has no group
+/// in the signed body, the memo ahead of the admission, and the eight
+/// tokens' rows, each permanent, with their sites; §Rejection codes
+/// carries the eight tokens and the claim refusal's site and detail;
+/// §Links (writes) the `retract` entry's token; §Correlation and
+/// idempotency the memo's place; §The change feed the row's homes. The
+/// daemon's answers are pinned in `publish.rs` and `signed_ops.rs`; this
+/// pins that the contract says so.
 #[test]
 fn doc_states_the_deposits_their_body_and_their_tokens() {
     let arrangement = prose("\n### Arrangement (document editing)", &["\n### Media"]);
@@ -2652,28 +2656,19 @@ fn doc_states_the_feed_walk_behind_the_listener_and_its_token() {
     }
 }
 
-/// THE WRITE PERMIT POOL: §The model says a write is admitted under
-/// `MAX_CONCURRENT_WRITES` (4) at once, taken before the credential lock and
-/// the guard, the next refused `503 write_busy`, retry-class, nothing
-/// committed; §HTTP status codes carries the token at 503, its row naming
-/// the member it carries, `op`; and §Media's pins passage counts the pool
-/// into the worker minimum — `MIN_WORKERS` one more than the SIX pools'
-/// slots together, the write pool's 4 among them, the default one above
-/// it — the two counts
-/// read through the constants, and the vector set pins the same two. The
-/// daemon's answers are pinned end to end in `write_pool.rs`; this pins
-/// that the contract says so.
+/// THE WRITE PERMIT POOL: §HTTP status codes carries the token at 503,
+/// its row naming the member it carries, `op`; and §Media's pins passage
+/// counts the pool into the worker minimum — the six pools' slots
+/// together, the write permit pool's 4 by `MAX_CONCURRENT_WRITES` — and
+/// states `MIN_WORKERS` and `DEFAULT_WORKERS`, each read through its
+/// constant. The vector set pins the same two, and its note counts the
+/// write pool into the minimum. The write pool's figure in §The model is
+/// read back in the pools' sum, by
+/// `doc_states_the_reconstruction_pools_width_and_the_root_route_as_the_guest_reader`.
+/// The daemon's answers are pinned end to end in `write_pool.rs`; this
+/// pins that the contract says so.
 #[test]
 fn doc_states_the_write_permit_pool_and_its_token() {
-    let model = prose("\n## The model", &["\n### Endpoints"]);
-    for fact in [
-        "the daemon serializes writes internally",
-        "At most `MAX_CONCURRENT_WRITES` (4) write requests are admitted at once",
-        "the write permit pool, taken before the credential lock and the guard",
-        "the next is refused `503 write_busy`, retry-class, nothing committed",
-    ] {
-        assert!(model.contains(fact), "§The model says {fact:?}");
-    }
     let statuses = prose("\n### HTTP status codes", &["\n### Determinism"]);
     assert!(
         statuses.contains("| 503 | `write_busy` |"),
@@ -3056,17 +3051,15 @@ fn doc_states_a_paged_past_read_is_one_reconstruction_and_when_it_is_let_go() {
 }
 
 /// THE RECONSTRUCTION POOL's WIDTH BESIDE THE CLASS-SCAN POOL's, AND THE
-/// ROOT ROUTE AS THE GUEST READER: §Reading history spells the pool's
-/// width as §Link discovery reads spells the class-scan pool's —
+/// ROOT ROUTE's BUILD: §Reading history spells the pool's width as §Link
+/// discovery reads spells the class-scan pool's —
 /// **`MAX_CONCURRENT_RECONSTRUCTIONS` = 2** — where `history_busy`'s
 /// condition is explained, the class-scan paragraph points at it from
-/// "DISJOINT from the reconstruction pool", the endpoint table's `GET /`
-/// row names the build the route is in, `client` builds only, and §The
-/// other endpoints says the route is the embedded GUEST READER, one
-/// self-contained HTML file that presents no token. The width is
-/// `history.rs`'s crate-private constant, pinned as its literal and held
-/// by arithmetic the test CAN reach: `MIN_WORKERS` is one more than the
-/// six pools' slots together, so the figures this document spells — the
+/// "DISJOINT from the reconstruction pool", and the endpoint table's
+/// `GET /` row names the build the route is in, `client` builds only. The
+/// width is `history.rs`'s crate-private constant, pinned as its literal
+/// and held by arithmetic the test CAN reach: `MIN_WORKERS` is one more
+/// than the six pools' slots together, so the figures this document spells — the
 /// two widths here, and the per-document pool's ceiling and its waiting
 /// slots, `MAX_CONCURRENT_REGION_READS` and `MAX_REGION_READ_WAITERS`, read
 /// off §Link discovery reads as the class-scan pool's width is — and the
@@ -3119,15 +3112,6 @@ fn doc_states_the_reconstruction_pools_width_and_the_root_route_as_the_guest_rea
         .and_then(|rest| rest.split(" | |").next())
         .expect("the endpoint table's root-route row");
     assert!(row.contains("only in `client` builds"), "the root-route row names its build: {row}");
-    let other = prose("\n## The other endpoints", &["\n## A first board, end to end"]);
-    for fact in [
-        "it is the GUEST READER",
-        "the embedded reader, one self-contained HTML file embedded in the binary at build",
-        "It presents no token on any route it dials",
-        "acts on nothing",
-    ] {
-        assert!(other.contains(fact), "§The other endpoints says {fact:?}");
-    }
 }
 
 /// Checks that §Link discovery reads states the region read's bounded wait.

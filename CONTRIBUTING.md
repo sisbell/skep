@@ -116,7 +116,11 @@ it. The compiler enforces the layering between crates, and a crate's
 
 Doc comments cite the design rule the code implements, by id (`AUTH-2.2`,
 `PUB-6.30`, `M-I5`). A change that implements or extends a rule carries
-the rule's id; the review checks it.
+the rule's id; the review checks it. Where no design rule yet states
+what the code does, the comment cites none: it says what the code does
+and why in plain words, and the change's report names it under
+`## For the design`. An id is never made up; the comment takes its id
+once the design has one.
 
 Doc comments follow Rust's conventions (RFC 1574, the API Guidelines'
 C-FAILURE, the rustdoc book):

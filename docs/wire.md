@@ -36,7 +36,7 @@ A write is acknowledged only after it is durable on disk.
 
 | Method & path    | Purpose                                                    |
 |------------------|------------------------------------------------------------|
-| `POST /session`  | Bind a principal — bare, or signed over a challenge; returns an opaque session token. |
+| `POST /session`  | Bind a principal, bare or signed over a challenge. Returns an opaque session token. |
 | `GET /challenge` | Issue a signed-handshake nonce for a principal (§Sessions). |
 | `POST /session/close` | End the presented session; `204` (§Sessions). |
 | `POST /op`       | One operation frame in, one response document out.         |
@@ -45,77 +45,94 @@ A write is acknowledged only after it is durable on disk.
 | `GET /chain`     | The commit chain's value as of a committed position, `?at=N` (§Reading history). |
 | `GET /events`    | Server-sent stream of committed positions (§The commit stream). |
 | `GET /changes`   | The pull delta feed of committed writes, masked at the presented token's class (§The change feed). |
-| `POST /blob/upload` | Create a blob upload — the PUT — declaring its length, with or without its first bytes; `GET` on the same path is the deposit read (§Media). |
+| `POST /blob/upload` | Create a blob upload, the PUT, declaring its length, with or without its first bytes. `GET` on the same path is the deposit read (§Media). |
 | `PATCH /blob/upload/<id>` | Resume an upload from its offset; `GET` its progress; `DELETE` ends it (§Media). |
-| `GET /blob?i=<address>` | THE FETCH — a picture's whole file, by the I-address of its cell; `HEAD` for the head alone (§Media). |
+| `GET /blob?i=<address>` | THE FETCH: a picture's whole file, by the I-address of its cell. `HEAD` answers the head alone (§Media). |
 | `GET /`          | The embedded GUEST READER, one self-contained HTML file (only in `client` builds; §The other endpoints). |
 | `GET /dump`      | Deterministic world dump; `?at=N` for a committed position (only in `observe` builds). |
 
 Every path above also answers `OPTIONS`, the preflight (§Cross-origin
-access). Its `Access-Control-Allow-Methods` is `GET, POST, OPTIONS`; on
-the blob upload's family it is `GET, POST, PATCH, DELETE, OPTIONS`, and
-on the blob fetch's `/blob` it is `GET, HEAD, OPTIONS`. Any other path
-answers `404 no_such_endpoint`.
+access). Its `Access-Control-Allow-Methods` is:
+
+- `GET, POST, OPTIONS` by default;
+- `GET, POST, PATCH, DELETE, OPTIONS` on the blob upload's family;
+- `GET, HEAD, OPTIONS` on the blob fetch's `/blob`.
+
+Any other path answers `404 no_such_endpoint`.
 
 ### Transport
 
-Each connection carries one request and one answer. Every final answer
-— every status and every route, refusals included, and the head of each
-streamed answer — opens
-with three universal headers: `Connection: close`,
-`Access-Control-Allow-Origin: *` and
-`Access-Control-Expose-Headers: Skepd-Session` (§Cross-origin access). A
-client opens a new connection for each call. Undecided (DAEMON transport
+Each connection carries one request and one answer. A client opens a
+new connection for each call.
+
+Every final answer opens with three universal headers:
+`Connection: close`, `Access-Control-Allow-Origin: *` and
+`Access-Control-Expose-Headers: Skepd-Session` (§Cross-origin access).
+That holds for every status and every route, refusals included, and for
+the head of each streamed answer. Undecided (DAEMON transport
 questions, B1): today the interim `100 Continue` carries none of the
 three.
 
 Two answers are streamed. `GET /events` is one unbounded body (§The
 commit stream). An admitted `GET /blob?i=` writes a whole file, its
-`Content-Length` the file's size; a fetch cut mid-stream ends by a RESET
-(TCP `SO_LINGER` zero) short of that length (§Media, THE FETCH).
+`Content-Length` the file's size. A fetch cut mid-stream ends short of
+that length (§Media, THE FETCH).
 
 HTTP/1.0 and 1.1 are accepted. A request body rides `Content-Length`;
 with none, the body is empty. A request that carries `Transfer-Encoding`
 is refused `400 malformed_http`. `Expect: 100-continue` is honored.
 
-Each route caps its request body: **8 MiB** on the frame routes (`/op`,
-`/op-at`), **64 MiB** on the blob upload's two body-carrying methods
-(`POST /blob/upload`, `PATCH /blob/upload/<id>`), and **16 KiB**
-everywhere else, the family's other methods included. A request whose
-declared `Content-Length` passes its route's cap is refused `413
-payload_too_large` before any body byte is read.
+Each route caps its request body:
 
-The two streamed bodies, the upload's in and the fetch's out, run under
-an idle bound of 30 s, renewed by any byte, and a transfer bound of 10
-minutes (§Media). Every other exchange runs under the transport's three
-deadlines, 30 s each: a read deadline and a write deadline on each
-socket call, each renewed by any byte, and a transfer deadline for the
-request in (head and body) and another for the answer out. A request
-that stalls past its read deadline, or is not delivered within its
-transfer deadline, is refused `400 malformed_http`. An answer that
+- **8 MiB** on the frame routes (`/op`, `/op-at`);
+- **64 MiB** on the blob upload's two body-carrying methods
+  (`POST /blob/upload`, `PATCH /blob/upload/<id>`);
+- **16 KiB** everywhere else, the family's other methods included.
+
+A request whose declared `Content-Length` passes its route's cap is
+refused `413 payload_too_large` before any body byte is read.
+
+The two streamed bodies are the upload's in and the fetch's out. Each
+runs under an idle bound of 30 s, renewed by any byte, and a transfer
+bound of 10 minutes (§Media). Every other exchange runs under the
+transport's three deadlines, 30 s each:
+
+- a read deadline on each socket call, renewed by any byte;
+- a write deadline on each socket call, renewed by any byte;
+- a transfer deadline, one for the request in (head and body) and one
+  for the answer out.
+
+A request that stalls past its read deadline, or is not delivered within
+its transfer deadline, is refused `400 malformed_http`. An answer that
 stalls, or is not taken within its transfer deadline, is dropped.
 `GET /events`, once open, is written under the write deadline for each
 event, and under no transfer deadline.
 
-The request HEAD — the request line and the headers — is capped at
-**64 KiB**: a longer one is refused `400 malformed_http` with the detail
+The request head (the request line and the headers) is capped at
+**64 KiB**. A longer one is refused `400 malformed_http` with the detail
 `request head exceeds the 65536-byte cap`, before the body is read.
 Undecided (DAEMON transport questions, B4): today the cap is checked
 before each read of up to 4,096 bytes, so a head whose end arrives in
 the read that crosses the cap is served.
 
-The largest answer a client must accept is its route's. `GET /blob?i=`
-streams one file of up to **64 MiB**, the per-file cap. A `GET /changes`
-page carries at most **2 MiB** of entries, the page byte budget (§The
-change feed). A frame answer on `/op` or `/op-at` is bounded by the read
-that makes it: a delivery at `MAX_DELIVERY_ITEMS` = 131072 items
-(§Content & provenance reads), an endset or projection answer at
-`MAX_ANSWER_SPANS` = 65536 spans, and a compare report at
+The largest answer a client must accept is its route's:
+
+- `GET /blob?i=` streams one file of up to **64 MiB**, the per-file cap.
+- A `GET /changes` page carries at most **2 MiB** of entries, the page
+  byte budget (§The change feed).
+- A `read_link` list and a page of link values are bounded at 8,454,144
+  bytes, head and body (§Links (raw reads), §The response envelope).
+
+A frame answer on `/op` or `/op-at` is bounded by the read that makes
+it:
+
+- a delivery, at `MAX_DELIVERY_ITEMS` = 131072 items (§Content &
+  provenance reads);
+- an endset or projection answer, at `MAX_ANSWER_SPANS` = 65536 spans;
+- a compare report, at
 `MAX_COMPARE_PAIRS` = 65536 pairs (§Rejection codes). Decided, not yet
 built (DAEMON read-ops questions, D3): the pair budget is today's figure,
-and is set to change. A `read_link` list and a page of link values are
-bounded in bytes too, at 8,454,144 bytes, head and body (§Links (raw
-reads), §The response envelope).
+and is set to change.
 
 ### Identity — modes, principals, credentials
 
@@ -345,19 +362,21 @@ Two of the universal headers every final answer carries (§Transport)
 are cross-origin: `Access-Control-Allow-Origin: *` and
 `Access-Control-Expose-Headers: Skepd-Session`.
 
-The CLASS-VARYING routes carry two more, `Cache-Control: no-store` and
-`Vary: Skepd-Session`, on every answer the route gives, its refusals
-included: `POST /op`, `POST /op-at`, `GET /changes` and `GET /dump`, the
+The CLASS-VARYING routes carry two more on every answer they give,
+refusals included: `Cache-Control: no-store` and `Vary: Skepd-Session`.
+They are `POST /op`, `POST /op-at`, `GET /changes` and `GET /dump`, the
 blob upload's family and the blob fetch `GET /blob?i=`. Undecided (PUB
 door questions, B2): today four answers made outside the routes carry
 neither: the refusal of a request's method, of its form or of its size,
-and the answer in place of a handler that failed. The fetch's admitted
-answer carries two more still: `X-Content-Type-Options: nosniff` and
-`Content-Security-Policy: sandbox` (§Media, THE FETCH). `GET /events`
-carries its own `Cache-Control: no-cache` (§The commit stream).
+and the answer in place of a handler that failed.
 
-`OPTIONS` on any known path — the session endpoints included — answers
-the preflight:
+The fetch's admitted answer carries two more still:
+`X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox`
+(§Media, THE FETCH). `GET /events` carries its own
+`Cache-Control: no-cache` (§The commit stream).
+
+`OPTIONS` on any known path answers the preflight, the session endpoints
+included:
 
 ```
 OPTIONS /op
@@ -384,31 +403,41 @@ Skepd-Session: 9f3a6c21d4b8e07a5c1b2d4e6f708192
 A header value that is not exactly 32 lowercase hex is no token: the
 request runs as a guest, and no signal is sent.
 
-**`POST /session`** accepts exactly three body forms. Any other body —
-an unknown field, a signed body missing a member, a malformed value, a
-`scope` that is not exactly `"content"` or that rides a bare body — is
+**`POST /session`** accepts exactly three body forms. Any other body is
 refused `400 malformed_session_request` with a `detail`, and the nonce
-survives.
+survives. Such bodies include:
 
-*Bare* — `{"principal": 2}`. Honored only on a board that is not
-ENFORCING (§Identity), from a loopback peer, and with no `Origin` header
-or one in the **bare origin set** (§The claim ceremony and credentials);
-otherwise the one 401 below.
+- a body with an unknown field;
+- a signed body missing a member;
+- a body with a malformed value;
+- a `scope` that is not exactly `"content"`, or that rides a bare body.
 
-*Signed* — `{"principal": 2, "nonce": "<64 hex>", "origin":
-"<origin>", "sig": "<6746 or 1460 hex>"}`. `origin` is canonical:
-lowercase `scheme://host[:port]`, no path, no trailing slash, the
-scheme's default port omitted. `nonce` is 64 lowercase hex. `sig` is the
-hybrid signature blob in hex, of either case: the post-quantum signature
-then the Ed25519 signature, both over the signed bytes below. Its width
-is one of two: **6,746 hex (3,373 bytes)** for an `mldsa65-ed25519` key,
-**1,460 hex (730 bytes)** for an `fndsa512-preview-ed25519` key. A `sig`
-of any other width is the 400 above, and the nonce survives.
+*Bare*: `{"principal": 2}`. It is honored only when all three hold:
 
-*Scoped signed* — `{"principal": 2, "nonce": "<64 hex>", "origin":
-"<origin>", "scope": "content", "sig": "<6746 or 1460 hex>"}`: the signed
-form with one more field, `scope`, whose one value is the JSON string
-`"content"`. It opens a **content-scoped session**, whose
+- the board is not ENFORCING (§Identity);
+- the peer is loopback;
+- the request has no `Origin` header, or one in the **bare origin set**
+  (§The claim ceremony and credentials).
+
+Otherwise it answers the one 401 below.
+
+*Signed*: `{"principal": 2, "nonce": "<64 hex>", "origin":
+"<origin>", "sig": "<6746 or 1460 hex>"}`.
+
+- `origin` is canonical: lowercase `scheme://host[:port]`, no path, no
+  trailing slash, the scheme's default port omitted.
+- `nonce` is 64 lowercase hex.
+- `sig` is the hybrid signature blob in hex, of either case: the
+  post-quantum signature then the Ed25519 signature, both over the
+  signed bytes below.
+- `sig` is **6,746 hex (3,373 bytes)** for an `mldsa65-ed25519` key, and
+  **1,460 hex (730 bytes)** for an `fndsa512-preview-ed25519` key.
+- A `sig` of any other width is the 400 above, and the nonce survives.
+
+*Scoped signed*: `{"principal": 2, "nonce": "<64 hex>", "origin":
+"<origin>", "scope": "content", "sig": "<6746 or 1460 hex>"}`. It is the
+signed form with one more field, `scope`, whose one value is the JSON
+string `"content"`. It opens a **content-scoped session**, whose
 credential-typed deposits answer `credential_refused` with
 `content_session` (§Credential refusals). A signed body without `scope`
 opens a full session.
@@ -432,20 +461,25 @@ An unscoped body signs the v1 layout
 "skep-session-v1" ‖ be32(|origin|)‖origin ‖ be32(|nonce|)‖nonce ‖ be32(|principal|)‖principal
 ```
 
-and a scoped body the v2 layout — the same three fields, then the scope:
+and a scoped body the v2 layout, the same three fields and then the
+scope:
 
 ```
 "skep-session-v2" ‖ be32(|origin|)‖origin ‖ be32(|nonce|)‖nonce ‖ be32(|principal|)‖principal ‖ be32(|scope|)‖scope
 ```
 
-each over the body's own strings — `principal` as shortest ASCII decimal,
-`scope` the body's own `content` bytes, `be32` the 4-byte big-endian byte
-length. A signature over the other layout fails as any bad signature
-does: the one 401 below.
+Each layout is over the body's own strings:
 
-**Every handshake failure of the credential — bare and signed alike —
-answers one transport error**, permanent, the same bytes for every
-cause, with no `detail`:
+- `principal` as shortest ASCII decimal;
+- `scope` as the body's own `content` bytes;
+- `be32` as the 4-byte big-endian byte length.
+
+A signature over the other layout fails as any bad signature does: the
+one 401 below.
+
+**Every handshake failure of the credential, bare or signed, answers one
+transport error.** It is permanent, the same bytes for every cause, with
+no `detail`:
 
 ```
 → 401
@@ -461,9 +495,9 @@ own account sits at or under a prefix the operator has blocked answers
 ```
 
 `record` is the version address of the takedown record the covering
-entry cites — the longest covering prefix's, where more than one covers
-— in the registry's global form. The nonce is spent, and the 403 stands
-until the operator lifts the entry.
+entry cites, in the registry's global form. Where more than one prefix
+covers, the entry is the longest prefix's. The nonce is spent, and the
+403 stands until the operator lifts the entry.
 
 Success answers the token, with `principal` echoed:
 
@@ -478,15 +512,18 @@ live session sends no signal; an unknown or already-dead token answers
 
 **The death signal.** A token-accepting route presented an unknown
 token, or a token whose session has ended, answers with the header
-`Skepd-Session: closed`. The token-accepting routes: `POST /op`,
-`POST /op-at`, `GET /changes`, `GET /dump`, `POST /session/close`,
-`GET /events` (the header written once, on the stream's head), the blob
-upload's family and the blob fetch `GET /blob?i=`. `GET /health`,
-`GET /chain`, `GET /challenge`, `POST /session` and `GET /` are
-token-blind.
+`Skepd-Session: closed`. The token-accepting routes are:
 
-A request with **no token** runs as a guest: a read answers at GUEST
-class (§The read predicate), and a write is rejected `unauthenticated`
+- `POST /op`, `POST /op-at`, `GET /changes`, `GET /dump` and
+  `POST /session/close`;
+- `GET /events`, the header written once, on the stream's head;
+- the blob upload's family and the blob fetch `GET /blob?i=`.
+
+`GET /health`, `GET /chain`, `GET /challenge`, `POST /session` and
+`GET /` are token-blind.
+
+A request with **no token** runs as a guest. A read answers at GUEST
+class (§The read predicate). A write is rejected `unauthenticated`
 (§Credential refusals).
 
 ### The claim ceremony and credentials
@@ -771,7 +808,7 @@ survives a restart.
 ### HTTP status codes
 
 `POST /op` and `POST /op-at` return **`200` whenever an operation
-answered — including every rejection**; clients dispatch on the answer's
+answered, every rejection included**. Clients dispatch on the answer's
 `resp` field. A success is `200`, or `204` with no body. Every other
 status is a transport refusal, with a body of the shape
 `{"error": "<name>", "detail": "…"?}` and any member its row names. The
@@ -783,42 +820,42 @@ own rejection document (§Media, THE FETCH):
 | 400    | `malformed_session_request` | `POST /session` body is none of the three session forms (§Sessions); the nonce survives |
 | 400    | `malformed_challenge`       | the `/challenge` query isn't `principal=<non-negative integer>` |
 | 401    | `session_rejected`          | the `POST /session` handshake refused for its credential, bare or signed; no `detail` (§Sessions) |
-| 403    | `prefix_blocked`            | the `POST /session` signed body names a principal whose own account sits at or under a prefix the operator has blocked; carries `record`, the takedown record's version address, and no `detail`; the nonce is spent; permanent until a lift (§Sessions) |
+| 403    | `prefix_blocked`            | a signed `POST /session` names a principal whose own account sits at or under a blocked prefix. It carries `record`, the takedown record's version address, and no `detail`. The nonce is spent. Permanent until a lift (§Sessions) |
 | 400    | `malformed_op_at`           | `POST /op-at` body isn't `{"at": n, "frame": {…}}` |
 | 400    | `write_at_history`          | the `/op-at` frame is a write operation |
 | 400    | `beyond_head`               | the position exceeds the committed head (carries `head`) |
 | 400    | `not_a_position`            | the number is not a committed position (carries `nearest`) |
 | 400    | `malformed_at`              | the `/dump` or `/chain` query isn't `at=<position>` (`/chain` requires it) |
-| 400    | `malformed_changes`         | the `/changes` query isn't `since=<position>` with an optional in-range `limit`, an optional dotted-decimal `under`, and an optional `drafts=true|false` — or its `limit` names a page that would pass the page byte budget (carries `budget` and `fits`, §The change feed) |
+| 400    | `malformed_changes`         | the `/changes` query isn't `since=<position>` with an optional in-range `limit`, an optional dotted-decimal `under`, and an optional `drafts=true|false`. Or its `limit` names a page that would pass the page byte budget; it carries `budget` and `fits` (§The change feed) |
 | 400    | `malformed_http`            | the request is not the HTTP subset skepd speaks (bad head, chunked body, a body cut short), or is not delivered within its deadlines (§Transport) |
 | 404    | `no_such_endpoint`          | unknown path (including `/dump` on a build without `observe` and `/` on a build without `client`) |
 | 405    | `method_not_allowed`        | known path, wrong method; on the blob upload's family, only after its session gate (`upload_refused`) and its check of the identifier's shape (`malformed_blob`) |
-| 413    | `payload_too_large`         | the declared `Content-Length` exceeds the route's request-body cap — 8 MiB on the frame routes, 64 MiB on the blob upload's body-carrying methods, 16 KiB everywhere else (§Transport); or a blob upload's declared `length` exceeds the per-file cap (§Media) |
-| 400    | `malformed_blob`            | a blob upload request's query or identifier, or the blob fetch's query, is not the documented shape — `length=<bytes>` at the creation, `offset=<bytes>` at a resume, 32 lowercase hex in the path, `i=<address>` naming an element position at the fetch (§Media) |
-| 403    | `upload_refused`            | the blob upload's session-layer gate, before any body byte: `detail` is `unauthenticated` (no live session), `claim_first` (the board is unclaimed), or `node_tier` (principal 0 of a node, which owns no documents); or, at the creation or a resume, the upload setting is closed: `detail` `uploads_closed`, also before any body byte (§Media). Undecided (DAEMON media-ops questions, B1): today a finish whose session died while its body streamed is refused so, `unauthenticated`, after its body, with the death signal. Decided (DAEMON media-ops questions, D3): the row names the upload setting's detail. |
-| 404    | `no_upload`                 | the identifier names no upload of the requester's own — expired, ended, another's, or never minted: one answer (§Media) |
+| 413    | `payload_too_large`         | the declared `Content-Length` exceeds the route's request-body cap (§Transport). The caps are 8 MiB on the frame routes, 64 MiB on the blob upload's body-carrying methods and 16 KiB everywhere else. Or a blob upload's declared `length` exceeds the per-file cap (§Media) |
+| 400    | `malformed_blob`            | a blob upload request's query or identifier, or the blob fetch's query, is not the documented shape (§Media). The shapes are `length=<bytes>` at the creation, `offset=<bytes>` at a resume, 32 lowercase hex in the path, and `i=<address>` at the fetch. The fetch's `i` names an element position |
+| 403    | `upload_refused`            | the blob upload's session-layer gate, before any body byte. `detail` is `unauthenticated` (no live session), `claim_first` (the board is unclaimed) or `node_tier` (principal 0 of a node, which owns no documents). At the creation or a resume, a closed upload setting answers `detail` `uploads_closed`, also before any body byte (§Media). Undecided (DAEMON media-ops questions, B1): today a finish whose session died while its body streamed is refused so, `unauthenticated`, after its body, with the death signal. Decided (DAEMON media-ops questions, D3): the row names the upload setting's detail. |
+| 404    | `no_upload`                 | the identifier names no upload of the requester's own: expired, ended, another's or never minted, each the one answer (§Media) |
 | 409    | `upload_held`               | another stream holds the upload; retry once that connection ends (§Media) |
 | 409    | `upload_offset`             | a resume stated an offset other than the record's; carries `offset`, the record's (§Media) |
 | 400    | `upload_length`             | the request's bytes would pass the upload's declared length; nothing taken (§Media) |
-| 507    | `deposit_refused`           | the media gate refused the deposit: `scope` names `own`, `venue`, `floor` or `standing`, `ended` whether the upload was ended (refused as the body was written) or kept (refused before it), `offset` the bytes received (§Media) |
-| 500    | `blob_io`                   | the blob store refused I/O: at the upload, which stands at its last durable point, or at the fetch, reading the file for any cause but its absence (§Media). Decided (DAEMON media-ops questions, D2): the row names the fetch's store fault. |
-| 503    | `index_rebuilding`          | the cell index is still being rebuilt after an open, and this request is one of its three readers — the blob upload's creation or resume, or the deposit read; retry shortly (§Media) |
-| 503    | `index_failed`              | the cell index's rebuild after an open failed, and this request is one of its three readers — the blob upload's creation or resume, or the deposit read; the refusal stands for the life of the process, and `detail` names the act, a restart (§Media) |
-| 503    | `feed_rebuilding`           | a `/changes` page would reach a position the daemon is still recovering after an open — one a lost or torn `commits.log` left uncovered, or one a lost or cut `feed-index.log` left unclassified; pages below and above it serve, and `/events` is untouched; retry shortly, as for `history_busy`. Where the recovery's thread has died, `detail` says so, and those positions are refused until a restart (§The change feed) |
+| 507    | `deposit_refused`           | the media gate refused the deposit. `scope` names `own`, `venue`, `floor` or `standing`. `ended` says whether the upload was ended (refused as the body was written) or kept (refused before it). `offset` is the bytes received (§Media) |
+| 500    | `blob_io`                   | the blob store refused I/O. At the upload, the upload stands at its last durable point. At the fetch, the file could not be read, for any cause but its absence (§Media). Decided (DAEMON media-ops questions, D2): the row names the fetch's store fault. |
+| 503    | `index_rebuilding`          | the cell index is still being rebuilt after an open. This request is one of its three readers: the blob upload's creation or resume, or the deposit read. Retry shortly (§Media) |
+| 503    | `index_failed`              | the cell index's rebuild after an open failed. This request is one of its three readers: the blob upload's creation or resume, or the deposit read. The refusal stands for the life of the process. `detail` names the act, a restart (§Media) |
+| 503    | `feed_rebuilding`           | a `/changes` page would reach a position the daemon is still recovering after an open. That is a position a lost or torn `commits.log` left uncovered, or one a lost or cut `feed-index.log` left unclassified. Pages below and above it serve, and `/events` is untouched. Retry shortly, as for `history_busy`. Where the recovery's thread has died, `detail` says so, and those positions are refused until a restart (§The change feed) |
 | 404    | `no_value`                  | the blob fetch's `i` names an element position the document never minted (§Media, THE FETCH) |
-| 404    | `not_a_cell`                | the fetch's `i` holds a value naming no media cell — prose, a def, a record of another kind (§Media, THE FETCH) |
+| 404    | `not_a_cell`                | the fetch's `i` holds a value naming no media cell, such as prose, a def or a record of another kind (§Media, THE FETCH) |
 | 404    | `unknown_cell_schema`       | the fetch's `i` holds a value naming a media kind under no schema this board reads (§Media, THE FETCH) |
 | 404    | `blind_cell`                | the fetch's `i` holds a BLIND document's cell, whose file this board does not hold (§Media, THE FETCH) |
 | 404    | `blob_missing`              | the fetch's cell names a hash the store has no file for; carries `hash` and `size`, the cell's (§Media, THE FETCH) |
-| 404    | `blob_damaged`              | the fetch's file is not the deposit the cell names — the wrong length, or the wrong bytes under the right name; carries `hash` and `size` (§Media, THE FETCH) |
+| 404    | `blob_damaged`              | the fetch's file is not the deposit the cell names: the wrong length, or the wrong bytes under the right name. It carries `hash` and `size` (§Media, THE FETCH) |
 | 503    | `fetch_busy`                | all fetch permits are in use; retry shortly (§Media, THE FETCH) |
-| 503    | `upload_busy`               | all upload permits are in use — the blob upload's creation or resume past the upload pool, before any body byte; retry shortly (§Media, THE PERMIT) |
-| 410    | `history_reclaimed`         | the position (`/op-at`) predates the journal's retained history, or the `since` (`/changes`) lies below the lowest the change feed can answer (§The change feed); carries `floor`, the oldest position still answerable, when there is one. Never for an `/op-at` `doc_metadata` list, whose entries carry the code instead (§Reading history) |
+| 503    | `upload_busy`               | all upload permits are in use: a blob upload's creation or resume past the upload pool, before any body byte. Retry shortly (§Media, THE PERMIT) |
+| 410    | `history_reclaimed`         | the position (`/op-at`) predates the journal's retained history, or the `since` (`/changes`) lies below the lowest the change feed can answer (§The change feed). It carries `floor`, the oldest position still answerable, when there is one. Never for an `/op-at` `doc_metadata` list, whose entries carry the code instead (§Reading history) |
 | 503    | `history_busy`              | all historical-reconstruction permits (`/op-at`, `/dump?at`, `/chain?at`) are in use; retry shortly. Never for an `/op-at` `doc_metadata` list, whose entries carry the code instead (§Reading history) |
-| 503    | `scan_busy`                 | the class-scan bound refused the read — a `find_links_ftt`/`count_ftt`/`window_ftt` on `/op` whose four-set is a class scan (`ty` alone, all-`"any"`, or a `home` span that does not lie inside one document) with every class-scan permit in use, or a `find_links_v`/`count_v`/`window_v`/`count_v_by_home`/`find_links_v_history`/`retrieve_endsets`/`delete_orphans` whose document still holds its two region reads after a bounded wait (2 ms at most) or whose board holds its six (§Link discovery reads); `detail` names the bound that refused — the class pool, the document's width or the ceiling — in one fixed sentence each; carries `op`; retry shortly. Decided (DAEMON read-ops questions, D4): the row names every region read the daemon refuses so. |
-| 503    | `write_busy`                | all write permits are in use — a write on `/op` past the write permit pool, before it takes any lock, nothing committed (§The model); carries `op`; retry shortly |
+| 503    | `scan_busy`                 | the class-scan bound refused the read (§Link discovery reads). A `find_links_ftt`/`count_ftt`/`window_ftt` on `/op` whose four-set is a class scan found every class-scan permit in use. A class scan is `ty` alone, all-`"any"`, or a `home` span that does not lie inside one document. Or a `find_links_v`/`count_v`/`window_v`/`count_v_by_home`/`find_links_v_history`/`retrieve_endsets`/`delete_orphans` found its document still holding its two region reads after a bounded wait (2 ms at most). Or it found its board holding its six. `detail` names the bound that refused (the class pool, the document's width or the ceiling) in one fixed sentence each. It carries `op`; retry shortly. Decided (DAEMON read-ops questions, D4): the row names every region read the daemon refuses so. |
+| 503    | `write_busy`                | all write permits are in use: a write on `/op` past the write permit pool, before it takes any lock, nothing committed (§The model). It carries `op`; retry shortly |
 | 500    | `internal_panic`            | a handler failed; the daemon stays up. On `POST /op` the write may or may not have committed (§The change feed, §Correlation and idempotency) |
-| 500    | `history_io` / `history_corrupt` | reading the journal for a historical position failed / found at-rest corruption; a history read's `history_io` carries one fixed `detail` that names nothing on the daemon's host. Undecided (PUB feed questions, B18): today a `/changes` page that cannot read the feed's files answers with the system's own words in its `detail`. |
+| 500    | `history_io` / `history_corrupt` | reading the journal for a historical position failed (`history_io`) or found at-rest corruption (`history_corrupt`). A history read's `history_io` carries one fixed `detail` that names nothing on the daemon's host. Undecided (PUB feed questions, B18): today a `/changes` page that cannot read the feed's files answers with the system's own words in its `detail`. |
 | 500    | `no_journal`                | the daemon runs without a journal (in-memory mode); history is unavailable |
 
 ### Determinism
@@ -2302,27 +2339,44 @@ holds no value, whichever it meets first, and that one answers: this
 code, or `dangling_source`. Permanent, a shot cannot be split to meet
 either; the publish table carries both).
 
-Links: `ill_formed_spec`, `empty_type_resolution`, `shape_violation`,
-`retraction_class` (make-link and emit: the type resolves into the
-retraction class, which only nullify writes — M7's K ≁ R fence),
-`non_address_denoting_type`, `bad_target`,
-`self_supersession`, `ill_formed_successor` (also an edit-link
-successor's FROM or TO end sent in the address form, naming the slot in
-`site.slot`), `dc_violation`, the arrangement's `not_content_subspace`
-once more (an I-SPAN slot of a make-link or of an edit-link successor
-whose span is no content I-span — its start no content-subspace element
-position, or its width no ordinal displacement — `site.slot` the slot in
-declared order and `site.index` the span, by request arithmetic alone;
-§Links (writes)),
-`slot_too_large` (a slot past M7's per-slot budget, its one cause: more
-than `MAX_SLOT_SPANS` = 4096 spans, in any of the three forms — the three
-slots of a make-link, the to- and type-slots of an emit, and the successor slots of
-an edit-link, the last naming the slot in `site.slot`. The spans a slot
-keeps are all it counts: a V-spec reaches its span by a descent of its
-source's arrangement, whatever the source holds, so a spec aimed past
-its source's arranged end keeps no span and is never refused for the
-source's fragmentation;
-permanent — no retry shrinks a slot).
+Links (§Links (writes)):
+
+- `ill_formed_spec`: a V-spec's span is not a content V-span, or a
+  make-link's V-spec names a source that is not registered. In an
+  edit-link successor, `site.slot` names the slot and `site.index` the
+  spec.
+- `source_not_registered`: an edit-link successor's V-spec names a
+  source that is not registered. `site.slot` names the slot and
+  `site.index` the spec. Decided (DAEMON link-ops questions, D3): a
+  make-link's V-spec of an unregistered source answers `ill_formed_spec`
+  instead.
+- `empty_type_resolution`: a make-link's type slot is empty as given.
+- `shape_violation`: an emit's tuple does not fit its class's registered
+  shape.
+- `non_address_denoting_type`: an emit's type holds a span that is not
+  one address's unit span.
+- `retraction_class`: a make-link's or an emit's type is in the
+  retraction class.
+- `bad_target`: a nullify's target is neither a link nor the address its
+  own retraction will take.
+- `self_supersession`: an assert-sup names one link as both old and new.
+- `ill_formed_successor`: an edit-link successor's type slot is empty,
+  or one of its spans has a start and a width of different lengths.
+- `dc_violation`: a make-link's or an emit's type is in the supersession
+  class. It also answers an edit-link successor typed in the retraction
+  class, or in the supersession class unless it claims one link over
+  another.
+- `not_content_subspace`: a span in the I-span form, in a make-link slot
+  or an edit-link successor's, does not start at a content-subspace
+  element position. `site.slot` names the slot (FROM 1, TO 2, TYPE 3)
+  and `site.index` the span.
+- `slot_too_large`: a slot holds more than `MAX_SLOT_SPANS` = 4096
+  spans, in any form. It covers a make-link's three slots, an emit's TO
+  and TYPE slots, and an edit-link successor's slots, where `site.slot`
+  names the slot.
+
+All are permanent but `bad_target` and `source_not_registered`, which
+answer reorder.
 
 Content/provenance reads: `no_such_subspace`, `empty_subspace`,
 `depth_incompatible`, `range_not_present` (also a line read's listed
@@ -2420,12 +2474,6 @@ retrieve-endsets answer would carry more than M8's `MAX_ANSWER_SPANS` =
 65536 spans — the answer budget, priced on what the store hands back
 rather than on what the request names; a page of the project read is
 sized to the same number and is never refused for it).
-
-The supersession-class fence — M7's `[K_sup]` sole-writer rule, a
-make-link or emit whose resolved type lands in the supersession
-class, which is written only by the two supersession ops (assert-sup
-and edit-link, §Links) — has no code of its own and rides
-`dc_violation`, the claim-schema code the edit-link DC guard names.
 
 ### The version-chain refusals
 
@@ -6180,311 +6228,198 @@ in their place.
 
 ### Links (writes)
 
-Ownership: every deposit into a home document's link subspace
-requires the session principal to own that home — `make_link`/`emit`/
-`nullify`/`assert_sup` their `home`, `edit_link` **both** `d_s` (the
-successor's home) and `d_a` (the claim's home). `nullify` additionally
-requires owning the **target** link itself (the account of the link's own
-address): self-retraction only in v1. Whether a document's owner should be
-able to retract foreign links that touch it (territorial moderation), or
-retraction should be open with viewer-side filtering, is a genuine
-governance question for the lattice — explicitly deferred, not decided by
-omission. Failures are `not_owner` (permanent) with the failing home or
-target in `site.addr`.
+Who may write:
 
-A version member is a home exactly as its document is: a link homed in
-`1.0.1.0.1.2` sits in that member's own link subspace at
-`1.0.1.0.1.2.0.2.n`, is found by its content at every version sharing it,
-and satisfies a home slot naming the member alone or naming the document.
+- A write into a home you do not own is refused `not_owner`. The homes
+  are `home`, or an `edit_link`'s `d_s` and `d_a`.
+- A `nullify` of a link you do not own is refused `not_owner` too.
+  Undecided (PUB link-reads questions, N1): today only a link's owner
+  may retract it.
+- `not_owner` is permanent. `site.addr` names the home or the link that
+  failed.
+- A `home` may be a version member, such as `1.0.1.0.1.2`.
 
-Readability (§The read predicate): a V-SPEC slot of `make_link`, or
-of `edit_link`'s successor, that resolves a document the session
-principal may not read is `withheld` naming it — address-form and I-span
-slots are ungated (an I-span names positions as an address names one,
-and nothing of their document is read at the write: THE READ CHECK,
-under `make_link` below); and a link named by ADDRESS whose home the principal may not
-read — `edit_link`'s `original`, `assert_sup`'s `old` and `new` — answers
-exactly as an address no link occupies: `original_not_resident` and
-`endpoint_not_resident` (reorder), never `withheld`, never `not_owner`.
-Both consults run after the ownership check on the homes you write and
-before the store reads anything. `nullify`'s `target` takes neither: its
-ω-first order stands as above.
+Readability (§The read predicate):
 
-Credential deposits: a `make_link` whose `ty` names a credential
-type address (§The claim ceremony and credentials) is a credential
-DEPOSIT and runs the credential write sequence. Its `from` and `to`
-must be the address form (`resolved_from` otherwise — a V-spec or an
-I-span slot alike); a
-credential-typed `emit` is always `emit_not_make_link`; a
-credential-typed `edit_link` is always `resolved_from`; and a `nullify`
-targeting a credential link is `nullify_not_retraction` — retraction
-never edits the key table (§Credential refusals for all four, and for
-the entitlement scope on the last).
+- A V-spec slot of `make_link`, or of an `edit_link` successor, that
+  resolves a document you may not read is refused `withheld`, naming it.
+- An `edit_link`'s `original`, or an `assert_sup`'s `old` or `new`, may
+  be homed where you may not read. It answers as an address no link
+  holds: `original_not_resident` or `endpoint_not_resident` (reorder).
 
-The `nullify` class: the same write path recognizes two more
-classes of target off its own type-recognition input — a GRANT-typed
-link is refused `nullify_not_revocation` (a share is withdrawn by
-revoking it, never by retracting its record), and a link of a class the
-publication spec reads under the AUDIT view (the succession pair, the
-consumption marker, the journal designation, the rail record, the
-steward's classification link with a published home, the `replaces` link
-a grant is deposited with, and the supersession claim whose `new` is
-homed in a published document and whose `old` is its owner's own — a
-credential naming the claim's owner as its subject, wherever it is
-homed, any other link the claim's owner owns, or a version member of
-the owner's own chain, the daughter a publication's `supersede` entry
-named — a fact of a past act
-that no act legitimately retracts; a claim whose `new` is private, or
-whose `old` is another account's ordinary link or a credential naming
-another account, stays retractable by its owner) is refused
-`nullify_audit_view` — each to the record's owner alone, anyone else
-answering plain `not_owner` (§Credential refusals, item 5). A `retract`
-entry of a `publish` naming a link of any of the three classes is judged
-by the same producer and refused `retract_refused` with the class as its
-`detail` — audit_view, not_retraction, not_revocation — `site.index` the
-entry (§The publish shot and head-float, the deposits), and so is an
-entry of its `originals` rider, refused `original_refused` with the same
-class token — the rider is admitted by the store on a claim of the
-owner's alone, so the cell judges it as it judges the `nullify` of the
-same link: a correspondence record homed in the draft, the audit-view
-class, is never ended by it. And the
-publish-class gate reads a `nullify` (PUB-6.43's row): a retraction
-lands at its TARGET, so on a claimed board a bare session's `nullify`
-whose record home OR target home is published is
-`signed_session_required`, ahead of every class cell.
+Credential deposits (§The claim ceremony and credentials; §Credential
+refusals):
 
-**`make_link`** — create an open link homed in `home`. Each of `from`,
-`to`, `ty` takes **one of three forms** (no mixing within one slot):
+- A `make_link` whose `ty` names a credential type address is a
+  credential deposit. Its `from` and `to` must be in the address form,
+  else it is refused `resolved_from`.
+- A credential-typed `emit` is refused `emit_not_make_link`.
+- A credential-typed `edit_link` is refused `resolved_from`.
+- A `nullify` of a credential link is refused `nullify_not_retraction`.
 
-* a **V-spec array** `[{"source": …, "span": …}, …]` — resolved against
-  current arrangements; the recorded endset is the permanent I-spans;
-* an **address form** `{"addrs": ["<address>", …]}` — the recorded endset
-  is the NAMES verbatim, one unit subtree span per address, with **no
-  resolution and no occupancy requirement**: matching is by address and the
-  contents at the addresses are never examined, exactly as Literary
-  Machines specifies for link types. Any T4-valid address may be named —
-  a link, a document, or a *ghost* position that nothing will ever occupy;
+Records that retraction does not end:
+
+- A `nullify` of a grant-typed link is refused `nullify_not_revocation`.
+- A `nullify` of a link of an audit-view class is refused
+  `nullify_audit_view`. §Credential refusals, item 5, lists the classes.
+- These two answer only the link's owner. Anyone else meets
+  `not_owner`.
+- A `publish` `retract` entry naming a credential, grant or audit-view
+  link is refused `retract_refused`, `site.index` the entry. Its `detail`
+  is the class: `audit_view`, `not_retraction` or `not_revocation` (§The
+  publish shot and head-float, the deposits).
+- An entry of the `originals` rider naming such a link is refused
+  `original_refused`, with the same `detail`.
+
+Entry signatures (§Credential refusals, the entry frame's rows):
+
+On a claimed board, a link write into a published home carries the
+optional top-level `attest` member. Its frame's `op` is the write's own
+name. Its `doc` and `body` are:
+
+| Write | `doc` | `body` rows |
+|---|---|---|
+| `make_link` | `home` | the type, `from` and `to` slot rows, then the `replaces` row |
+| `emit` | `home` | the type slot row, `ty`'s spans as given; the `from` slot row, its one address's unit span; the `to` slot row, one unit span per address; the `replaces` row EMPTY |
+| `nullify` | `home` | the type slot row, the retraction class's one unit span, its reserved ghost tumbler `1.1.0.1.0.1.0.1.5`; the `from` slot row, `home`'s unit span; the `to` slot row, `target`'s; the `replaces` row EMPTY |
+| `assert_sup` | `home` | the type slot row, the supersedes class's one unit span, its reserved ghost tumbler `1.1.0.1.0.1.0.1.4`; the `from` slot row, `old`'s unit span; the `to` slot row, `new`'s; the `replaces` row EMPTY |
+| `edit_link` | THE PAIR'S ROW: `d_s` then `d_a`, an address-list row of two | the successor's type, `from` and `to` slot rows; its `replaces` row EMPTY; then THE FIFTH ROW, the claim's `from` slot row: `original`'s one unit span |
+
+- A slot row is the slot as the store will hold it, its spans under
+  `0x03`. An address-form slot holds one unit span per name, and an
+  I-span slot its spans as given.
+- A V-spec slot's row holds the I-extents its specs resolve to at the
+  transaction's base. A signature over a resolution the base has since
+  moved is refused `attestation_invalid:signature`.
+- The EMPTY slot is `0x03 ‖ be64(0)`. An `emit`'s `to` slot row is EMPTY
+  at a unary class.
+- The `replaces` row is one length-delimited group. It is EMPTY
+  (`be32(0)`) where the member is absent, else the named address as an
+  address-list row of one element.
+- An `edit_link`'s claim has no row for its `to` or its type.
+- A credential-typed `make_link` carries no `attest`: the record's own
+  `sig` covers it (§The claim ceremony and credentials).
+
+**`make_link`** — create an open link homed in `home`. → `ack_addr`
+(the link's address). Each of `from`, `to` and `ty` takes **one of three
+forms**:
+
+* a **V-spec array** `[{"source": …, "span": …}, …]`. The link holds the
+  I-spans the specs resolve to.
+* an **address form** `{"addrs": ["<address>", …]}`. The link holds one
+  unit span per address, as named. Nothing need stand at an address.
 * an **I-span form** `{"spans": [{"start": "<address>", "width": "<n>"},
-  …]}` — `retrieve_i`'s I-span shape, each `width` positions from the
-  content element address `start`; the recorded endset is THOSE SPANS
-  verbatim, exactly what a V-spec slot over the same positions would have
-  stored, with **no source, no resolution and no occupancy requirement**:
-  it is the address form widened to an ispan, and like it is ungated (§The
-  read predicate) and reads nothing of the document the spans name — not
-  its registration, not its arrangement, not a byte — so a ghost position
-  past a frontier, or of a document no one minted, is a valid name here
-  too. The one shape every span must have is THE CONTENT CLAUSE: its
-  `start` a CONTENT-subspace element position (`…·0·1·<ordinal>`) and its
-  `width` at least 1, which keeps the form off every address a classifier
-  reads — a subspace-3 type address, a credential type's or the
-  `replaces` class's, has a unit span of the same two-tumbler shape, and
-  a slot spelling one here would pass the credential and registry
-  classifiers, which read the address form alone. A span whose `start` is
-  any other level or subspace is `not_content_subspace`, `site.slot` the
-  slot in declared order and `site.index` the span (§Rejection codes); a
-  zero `width` does not parse (`malformed`, as a zero-width V-span does
-  not); more than `MAX_SLOT_SPANS` spans is `slot_too_large`. Every verdict
-  is arithmetic on the request's own bytes. The five reserved ghost
-  tumblers are content positions and pass the clause; the two with a sole
-  writer are refused by the fences below in this form as in the address
-  form (`retraction_class`, `dc_violation`). The form is what an
-  accepted link's re-made ends are written in at a publication (the
-  link-sets design): the original's own I-spans, cut in I-space, never
-  re-projected.
+  …]}`, each span `width` positions from the content element address
+  `start`. The link holds the spans as given. Nothing of their document is
+  read.
 
-  THE READ CHECK (the link-sets ruling W6 (a)): writing a link that names
-  I-spans you cannot read tells you NOTHING of them — no answer, refusal,
-  timing or stored byte differs by what those positions hold or who may
-  read them. The door consults no source for the form; the plain path's
-  admission and the signed frame's slot row are composed from the
-  request's spans alone; the store's one check is the content clause, by
-  the span's bytes; the ack, `read_link` and `follow_link` answer the
-  spans as given; and a read of the document you then make (`project`,
-  `discoverable_from`, `retrieve_i`, `image`) is `withheld` naming it
-  exactly as it would be with no link written. What the form does
-  disclose is the writer's own: a public link naming a draft's I-span
-  tells every reader of the home that the draft exists and where in its
-  I-space the end lies — the disclosure the address form already makes
-  (PUB-6.15). The daemon's `ispan_slot` suite holds every channel.
+What answers when:
 
-The declared slot order — here and in `edit_link`'s successor — is
-`from`, `to`, `ty`: the same positional order links read back in
-(slot 1 = FROM, 2 = TO, 3 = TYPE). A pin or diagnostic that speaks of a
-link write's slots "in declared order" means this order.
+- A slot names one form. An object naming two forms, or none, does not
+  parse.
+- An I-span whose `start` is not a content-subspace element position
+  (`…·0·1·<ordinal>`) is refused `not_content_subspace`. `site.slot` names
+  the slot (FROM 1, TO 2, TYPE 3) and `site.index` the span.
+- An I-span of zero `width` does not parse (`malformed`).
+- A slot of more than `MAX_SLOT_SPANS` spans, in any form, is refused
+  `slot_too_large`.
+- An empty `ty` is refused `empty_type_resolution`: an empty `addrs` or
+  `spans` list, or V-specs that resolve to nothing. `from` and `to` may
+  be empty.
+- A `ty` in the retraction class is refused `retraction_class`. One in
+  the supersession class is refused `dc_violation`.
+- A seat that would leave `home`'s link list longer than 262,144 ispans
+  (`MAX_LIST_ISPANS`) is refused `too_many_ispans`, naming `home`
+  (§Rejection codes).
+- `not_link_address`, `not_home_link`, `already_seated` and `gate` answer
+  only a defect in the daemon, never a request.
+- A reader of the link reads its spans as given, a draft's included.
 
-The slots are glossed by ORDINAL and ROLE (the commons map's standing rule
-THE ENDSETS, BY ROLE — F5; the one-sided link record's decision 5 (a)).
-The keys `from`/`to`/`ty` and their order stay as every signed row seals
-them; the gloss says what each slot holds: slot 1 (`from`) holds what a
-link brings of its own — its text or atom, or the account or prefix that
-speaks; slot 2 (`to`) holds what it is about. A link with one side
-empties the slot it has no content for — a one-sided link leaves empty
-the slot it has no content for: a MARK — formatting, a designation, a
-lifted takedown, a policy link — has an empty `from` and its matter in
-`to`; a SAYING with no subject — an endpoint, a targetless binding — has
-an empty `to`. The claim `3.3` stands as built (`from` the claimant, `to`
-empty), the rule's one named exception. A reader of marks tests the SHAPE
-— one side and the type — and takes the matter from the side that holds
-it; each registry section's `endsets` line says its type's shape in the
-same words (§Registry).
+The optional **`replaces`** member names, by address, the record whose
+state this link replaces. When it is sent, the same transaction writes a
+second link at `home`'s next link address. That link is typed
+`replaces` (`1.1.0.1.0.1.0.3.12`), its `from` the first link and its `to`
+the address named. The ack names the first link, and `read_link` reads
+the second. Decided (DAEMON link-ops questions, D2): the second link is
+seated in `home`'s link list beside the first, the first and then the
+second.
 
-The type slot must be nonempty **as given** (an empty `addrs` list or
-`spans` list, like a V-spec set resolving to nothing, rejects
-`empty_type_resolution`); `from`/`to` may be empty in any form.
+- A `null` `replaces` does not parse.
+- A credential-typed `make_link` (the enroll, retire and claim kinds)
+  carrying `replaces` is refused `replaces_not_credential` (§Credential
+  refusals).
+- A write whose own type is in the `replaces` class is refused
+  `replaces_not_standalone` (§Credential refusals). That is a
+  `make_link`'s `ty`, an `emit`'s, an `edit_link` successor's, or the
+  type of a `publish` `links` entry.
+- `replaces_not_standalone` answers a caller who owns every home the
+  write names. Any other caller meets the home's refusal first.
 
-The optional **`replaces`** member (PUB-5.15) names the record whose STATE
-this link replaces — an address. Present, ONE transaction deposits the
-link and then, at the next address of `home`'s link subspace, a second
-link: typed `replaces` (`1.1.0.1.0.1.0.3.12`), `from` the first link's
-address, `to` the address named; the ack is still the FIRST link's
-address, the second `read_link`-reachable and born unseated. Absent — the
-field not sent — is the EMPTY state, and the one link is deposited as
-ever; an explicit `null` is unparseable. The member NAMES a state and is
-never checked: at the grants class it is how a share that follows a
-withdrawal names the revocation it follows, and the grant fold decides
-what that honors (§The read predicate). The `replaces` type has this ONE
-writer: a `make_link` whose own `ty` is it, an `emit` of it and an
-`edit_link` successor typed it refuse `replaces_not_standalone`
-(§Credential refusals).
-
-On a CLAIMED board a link write
-into a published home carries the optional top-level `attest` member
-(signed ops; the object `insert` describes; §Credential refusals, the
-entry frame's rows): the entry signature over the frame whose `doc` is
-`home`, `op` `make_link` and `body` the type slot, the `from` slot and
-the `to` slot, each a SLOT ROW — the slot AS THE STORE WILL HOLD IT, its
-spans verbatim under `0x03`: an address-form slot's one unit span per
-name, an I-span slot's spans as given, a V-spec slot's I-extents, which
-the client resolves through
-`image` over each source before signing, against the base the
-transaction will take (a resolution the base has since moved is refused
-`attestation_invalid:signature`: re-compose and re-sign); the EMPTY slot
-`0x03 ‖ be64(0)` — and then the `replaces` row: ONE length-delimited
-group, EMPTY (`be32(0)`) where the member is absent, else the named
-address as an address-list row of one element, delimited. So the member
-a signature covers is the one deposited, a member-less body is never the
-three slots alone, and a later reader composes every row from the stored
-link alone — `read_link` or `find_links`, which serve the resolved endset
-verbatim — so the served `attest` tells a reader nothing about a private
-source's V-positions. A credential-typed
-`make_link` (the enroll, retire and claim kinds) takes the credential
-path and carries no `attest` — the record's own `sig` covers it, and
-above the claim the daemon verifies that `sig` at this very deposit
-(§The claim ceremony and credentials) — and no `replaces` member
-(`replaces_not_credential`, §Credential refusals).
-→ `ack_addr` (the link's address). A `ty` that resolves into the
-retraction class is `retraction_class` — retraction writes only through
-`nullify`. The seat step's `not_link_address`, `not_home_link` and
-`already_seated`, and M3's `gate`, are defences on the link the
-transaction just minted, never a well-formed request's refusal
-(§Rejection codes). The seat's one refusal a well-formed request can
-meet is the list cap's: `home`'s link list is a list of ispans too, an ispan
-ending wherever a link that is not seated — a `nullify`'s retraction, an
-`assert_sup`'s claim, an `emit`'s tuple — was minted in `home` between
-two seated ones, and a seat that would leave it longer than 262,144 ispans
-(M5's `MAX_LIST_ISPANS`) is `too_many_ispans`, naming `home` (§Rejection
-codes).
+The V-spec form in every slot:
 
 <!-- wire: request make_link -->
 ```json
 {"from":[{"source":"1.0.1.0.1","span":{"start":"1.1","width":"0.5"}}],"home":"1.0.1.0.1","op":"make_link","to":[{"source":"1.0.1.0.64","span":{"start":"1.1","width":"0.6"}}],"ty":[{"source":"1.0.1.0.65","span":{"start":"1.1","width":"0.1"}}]}
 ```
 
-Typing by pure name: the `ty` below names position `3.6.1` of document
-`1.0.1.0.65`'s (never-occupied) subspace 3 — a ghost. Every link naming the
-same address is typed identically, and because names nest by tumbler
-prefix, one `find_links_ftt` filter over the name — or over the `…3.6`
-prefix's subtree — finds every link so typed. The `to` here is a
-link-to-link reference: an address-form endset may name a link like any
-other address.
+The address form: the `ty` names a ghost address, and the `to` names a
+link.
 
 <!-- wire: request make_link -->
 ```json
 {"from":[{"source":"1.0.1.0.1","span":{"start":"1.1","width":"0.5"}}],"home":"1.0.1.0.1","op":"make_link","to":{"addrs":["1.0.1.0.1.0.2.1"]},"ty":{"addrs":["1.0.1.0.65.0.3.6.1"]}}
 ```
 
-THE I-SPAN FORM: the `from` names five content positions of `1.0.1.0.64`
-by their I-addresses — the span `retrieve_i` would read — and is stored
-as that one span, whatever `1.0.1.0.64` arranges, holds or is readable as;
-the empty `to` is the form's empty slot; the type is a ghost name.
+The I-span form: the `from` names five content positions of
+`1.0.1.0.64`, and the `to` is the form's empty slot.
 
 <!-- wire: request make_link -->
 ```json
 {"from":{"spans":[{"start":"1.0.1.0.64.0.1.1","width":"5"}]},"home":"1.0.1.0.1","op":"make_link","to":{"spans":[]},"ty":{"addrs":["1.0.1.0.65.0.3.6.1"]}}
 ```
 
-A RE-SHARE (§The read predicate): account `1.0.1` shares its draft
-`1.0.1.0.64` with account `1.0.2` again after revoking an earlier share,
-its `replaces` naming that revocation — the record at `1.0.1.0.1.0.2.9`
-in its doc 1 — and so honored where the revocation is still that key's
-latest record. Replayed after a later revocation, the same request is
-honored for nothing.
+A re-share (§The read predicate): account `1.0.1` shares its draft
+`1.0.1.0.64` with account `1.0.2` again. Its `replaces` names the
+revocation it follows, the record at `1.0.1.0.1.0.2.9`.
 
 <!-- wire: request make_link -->
 ```json
 {"from":{"addrs":["1.0.1.0.64"]},"home":"1.0.1.0.1","op":"make_link","replaces":"1.0.1.0.1.0.2.9","to":{"addrs":["1.0.2"]},"ty":{"addrs":["1.1.0.1.0.1.0.3.90"]}}
 ```
 
-**`emit`** — gated typed-relation emission: a managed tuple of type `ty`
-(the type key as an endset, usually unit subtree spans of type addresses)
-from `from` to the `to` addresses, homed in `home`. Idempotent within a
-type class AT THE CALLER'S VISIBILITY CLASS (PUB-6.25, PUB-6.26):
-re-emitting an existing tuple acks the EARLIEST incumbent the caller's
-class can read — an incumbent homed in a document the caller may not
-read is invisible to the gate, so the re-emit mints afresh, and
-value-identical tuples may coexist across the visibility boundary.
-→ `ack_addr`. A `ty` that resolves into the retraction class is
-`retraction_class` — retraction writes only through `nullify`. The
-example retires `1.0.1.0.64` under the shipped Retired
-class at its reserved ghost tumbler `1.1.0.1.0.1.0.1.3`: Unary, so `to`
-is empty. On a CLAIMED board an `emit` into a published home carries the
-optional top-level `attest` member (signed ops): the entry signature over
-the frame whose `doc` is `home`, `op` `emit` and `body` the `make_link`
-body's four rows over the tuple THE STORE DEPOSITS — the type slot row
-`ty`'s spans verbatim, the `from` slot row the one address's unit span,
-the `to` slot row one unit span per address and EMPTY (`0x03 ‖ be64(0)`)
-at a Unary class, the `replaces` row EMPTY (an `emit` carries no member)
-— so a reader composes it from `read_link` alone. A re-emit that acks an
-incumbent commits nothing, fills no slot and says so: its `ack_addr`
-carries `"committed": false`, its `at` the position the call was judged
-at (§The response envelope).
+**`emit`** — write a managed tuple of type `ty` from `from` to the `to`
+addresses, homed in `home`. `from` is one address, `to` a list of
+addresses, and `ty` a list of spans, each one type address's unit span.
+→ `ack_addr`.
 
-The five reserved type addresses are GHOST TUMBLERS — compiled format
-constants at `1.1.0.1.0.1.0.1.x` for x = 1..5 (pred_def, pred_stable,
-retired, supersedes, retraction): content positions 1–5 of doc 1 of
-account 1 of the registry node `1.1`, T4-valid names at which nothing
-exists and nothing is ever minted, so a reserved name can never equal an
-allocated address. A type is a number: the daemon's semantics for the
-five shipped classes are compiled in; every other type means what its
-interpreting client says it means, and no document is semantically
-authoritative for a type.
+- A repeat of a tuple you can read answers the earliest such tuple's
+  `ack_addr`. It carries `"committed": false`, and its `at` is the
+  position the call was judged at (§The response envelope).
+- A tuple homed where you may not read is not seen. The repeat mints a
+  new tuple beside it.
+- A `ty` in the retraction class is refused `retraction_class`. One in
+  the supersession class is refused `dc_violation`.
+
+The five reserved type addresses are GHOST TUMBLERS at
+`1.1.0.1.0.1.0.1.x` for x = 1..5: pred_def, pred_stable, retired,
+supersedes and retraction. Nothing is ever minted at them.
+
+The example retires `1.0.1.0.64` under the Retired class,
+`1.1.0.1.0.1.0.1.3`. The class is unary, so `to` is empty.
 
 <!-- wire: request emit -->
 ```json
 {"from":"1.0.1.0.64","home":"1.0.1.0.1","op":"emit","to":[],"ty":[{"start":"1.1.0.1.0.1.0.1.3","width":"0.0.0.0.0.0.0.0.1"}]}
 ```
 
-**`nullify`** — the sole retraction path: retract `target` (a link) from
-the active view, by a retraction homed in `home`. → `ack_addr` (the
-retraction's address). Retraction lands at its target: on a claimed
-board a bare session's `nullify` whose `home` or whose target's home is
-published is `signed_session_required`, and a target that is
-credential-typed, grant-typed, or of an audit-view class is refused to
-its owner with the class's token — retraction is not how those records
-end (§Links (writes) above; §Credential refusals, item 5). A signed
-session's carries the optional top-level `attest` member (signed ops),
-judged by the write-path check AHEAD of the class tokens: the entry
-signature over the frame whose `doc` is `home`, `op` `nullify` and
-`body` the `make_link` body's four rows over the retraction the store
-deposits — the type slot row the retraction class's one unit span, its
-reserved ghost tumbler `1.1.0.1.0.1.0.1.5`; the `from` slot row `home`'s
-unit span; the `to` slot row `target`'s; the `replaces` row EMPTY. A
-re-retraction that acks the incumbent commits nothing, fills no slot and
-says so: its `ack_addr` carries `"committed": false`, its `at` the
-position the call was judged at (§The response envelope).
-On the change feed a retraction homed in a draft against a public link —
-the straddle below — serves its `attest` to the classes that read its
-home and withholds it from the rest (§The change feed).
+**`nullify`** — retract `target`, a link, by a retraction homed in
+`home`. → `ack_addr` (the retraction's address).
+
+- A repeat from the same home answers the standing retraction's
+  `ack_addr`. It carries `"committed": false`, and its `at` is the
+  position the call was judged at (§The response envelope).
+- On a claimed board, a bare session's `nullify` whose `home` or
+  target's home is published is refused `signed_session_required`.
 
 <!-- wire: request nullify -->
 ```json
@@ -6492,56 +6427,37 @@ home and withholds it from the rest (§The change feed).
 ```
 
 **`assert_sup`** — record "`old` is superseded by `new`". → `ack_addr`
-(the claim's address). `old` and `new` are resident LINKS (the resident
-rule, above): a claim over two VERSION MEMBERS — a daughter superseded
-by the member a publication mints — has one writer, `publish`'s
-`supersede` entry, deposited in the shot's own commit (§The publish
-shot and head-float, the deposits), and a member named here answers
-`endpoint_not_resident` as any address no link occupies does. On a CLAIMED board, into a published home, it
-carries the optional top-level `attest` member (signed ops): the entry
-signature over the frame whose `doc` is `home`, `op` `assert_sup` and
-`body` the `make_link` body's four rows over the claim the store deposits
-— the type slot row the supersedes class's one unit span, its reserved
-ghost tumbler `1.1.0.1.0.1.0.1.4`; the `from` slot row `old`'s unit span;
-the `to` slot row `new`'s; the `replaces` row EMPTY. Idempotent AT THE
-CALLER'S VISIBILITY CLASS, as `emit` is (PUB-6.25, PUB-6.26), over
-`old` and `new` from ANY home: a re-assert acks the EARLIEST incumbent
-claim the caller's class can read, commits nothing, fills no slot and
-says so — its `ack_addr` carries `"committed": false`, its `at` the
-position the call was judged at (§The response envelope) — and a claim
-homed where the caller may not read is invisible to the gate, so the
-call mints a claim of its own beside it.
+(the claim's address).
+
+- An `old` or `new` that no link occupies answers
+  `endpoint_not_resident`, a version member included.
+- A claim over two version members comes from `publish`'s `supersede`
+  entry (§The publish shot and head-float, the deposits).
+- A repeat of a claim over the same two links, from any home, answers
+  the earliest such claim you can read. Its `ack_addr` carries
+  `"committed": false`, and its `at` is the position the call was judged
+  at (§The response envelope).
+- A claim homed where you may not read is not seen. The call mints its
+  own beside it.
 
 <!-- wire: request assert_sup -->
 ```json
 {"home":"1.0.1.0.1","new":"1.0.1.0.1.0.2.2","old":"1.0.1.0.1.0.2.1","op":"assert_sup"}
 ```
 
-**`edit_link`** — one composite: create a successor of link `original`
-(its `from` and `to` each a content V-spec array or the I-span form
-`{"spans": [i-spans…]}` of `make_link` — the address form is refused on
-them, `ill_formed_successor` naming the slot, and never parses there;
-the type slot one of `{"addrs": [addresses…]}` — the identical encoding
-of `make_link`'s address form — `{"resolve": [v-specs…]}` or
-`{"spans": [i-spans…]}`), homed in `d_s`, plus the
-supersession claim homed in `d_a`. → `ack_edit`. An I-span end takes the
-content clause and the read check exactly as `make_link`'s does
-(`not_content_subspace` by `site.slot` and `site.index`). On a CLAIMED board,
-where either home is published, it carries the optional top-level
-`attest` member (signed ops): the entry signature over the frame whose
-`doc` is THE PAIR'S ROW — `d_s` then `d_a`, the op's own order, as an
-address-list row of two (§Credential refusals, the entry frame's rows) —
-`op` `edit_link` and `body` FIVE rows: the successor as a `make_link`
-body — its type, `from` and `to` slot rows AS STORED, an I-span slot's
-spans as given and the I-extents its
-V-specs resolve to (resolved by the client through `image` before
-signing) and its type as named or resolved, then the `replaces` row EMPTY
-(a successor typed `replaces` is refused) — and THE FIFTH ROW, the
-claim's `from` slot row: `original`'s one unit span. The claim's `to`
-(the successor's address, minted inside the transaction) and its type
-(the supersedes constant) are no rows. A reader composes the five rows
-from `read_link` at the successor and at the claim, the two homes off
-the two links' own addresses.
+**`edit_link`** — write a successor of link `original`, homed in `d_s`,
+and the supersession claim over the two, homed in `d_a`. → `ack_edit`.
+
+- `successor` holds `from`, `to` and `ty`.
+- Its `from` and `to` each take a V-spec array or the I-span form
+  `{"spans": [i-spans…]}` of `make_link`. Decided (DAEMON link-ops
+  questions, D1): a `from` or `to` in the address form does not parse,
+  and the frame is refused `malformed`.
+- Its `ty` takes one of `{"addrs": [addresses…]}`,
+  `{"resolve": [v-specs…]}` or `{"spans": [i-spans…]}`.
+- An I-span end is refused `not_content_subspace` as in `make_link`.
+- On a claimed board it carries `attest` where either home is published.
+- Its other refusals are in §Rejection codes, under Links.
 
 <!-- wire: request edit_link -->
 ```json
@@ -6550,51 +6466,30 @@ the two links' own addresses.
 
 ### Links (raw reads)
 
-**`read_link`** — the link value at each address of `links`, a list of
-link addresses — a single link a list of one, up to 4,096 a request (the
-wire's list cap) — verbatim, with the
-link's age: the position of the commit that minted it, kept in the
-board's state and answered at any age, and the daemon's testimony of when
-that position committed — the `/changes` row's own `time` where the feed
-holds the row, the hour record's where it does not — and with the link's
-STATE, `retracted_at`: the position of its earliest retraction, `null`
-while it stands (§The response
-envelope, `link_value`). The state is the board's own, the tombstone a
-`publish` judges a `retract` entry by: ask "is this link retracted
-already" of this member, never of a `find_links_ftt` over the retraction
-type, which a look-alike link answers for every link it is aimed at and
-which misses a retraction that was itself retracted. Read at one position, each address answered in
-the request's order as a read of it alone answers it: a link you may not
-read, and an address no link holds, answer `link: null` in their places,
-their age and their `retracted_at` `null` with it — a retracted link you
-may not read is one absence with an address no link holds, and
-PUB-6.47's bound stands: of a retraction homed where you may not read,
-its position crosses on the entry of a link you may read, and its
-address, its home and its bytes never do
-(§The read predicate), and no entry fails the list. An address named twice
-is answered twice, and an empty list answers an empty `links`. THE LIST'S
-BUDGET IS WHAT A CLIENT READS: a list whose answer would weigh more than
-8,454,144 bytes, head and body — the most this protocol's own client
-reads of one answer — is refused whole, never truncated and with no
-cursor (`too_many_items`, §Rejection codes), the entries weighed as they
-are built and the list refused at the entry that would pass the budget,
-each entry's `time` counted with it; so a list the daemon answers is one
-a client reads whole. What a list weighs turns on its links' spans and
-on how deep their addresses lie — of links of 4,096 spans apiece,
-thirty-two fit at eight components, about thirty at ten, about ten at
-forty and one at 256 — and is not known before it is read: a reader refused sends the list again as
-its two halves, down to a list of one. Beside the budget stands a bound
-on the work: a list
-whose link values would carry more than `MAX_DELIVERY_ITEMS` = 131072
-spans in all — every slot's spans of every link answered, an absent one
-counting none — is refused the same way before any value is built. One
-link alone can pass the budget, where its slots hold thousands of spans
-at very deep addresses: read such a link a slot at a time with
-`follow_link`. A list past the cap is refused at the parse as every over-long
-wire list is, `malformed` under the op `unparseable`, its `detail` naming
-`links`. The frame names `links` and nothing
-else: a frame naming one `a` is refused as any unknown field is.
-→ `link_value`.
+**`read_link`** — read the link at each address in `links`, a list of
+up to 4,096 link addresses. A single link is a list of one.
+→ `link_value` (§The response envelope).
+
+- Each entry carries the link as recorded, the position of the commit
+  that minted it, and when that position committed.
+- Each entry carries `retracted_at`: the position of the link's earliest
+  retraction, `null` while it stands.
+- For a link you may read, `retracted_at` is given even when the
+  retraction is homed where you may not read.
+- Entries answer in the request's order, off one position.
+- A link you may not read, and an address no link holds, answer
+  `link: null` in their places. Their age and `retracted_at` are `null`
+  too, and no entry fails the list.
+- An address named twice is answered twice. An empty list answers an
+  empty `links`.
+- A list whose answer would weigh more than 8,454,144 bytes, head and
+  body, is refused whole: `too_many_items` (§Rejection codes).
+- So is a list whose links would carry more than `MAX_DELIVERY_ITEMS` =
+  131072 spans in all. An absent link counts none.
+- A list of more than 4,096 does not parse: `malformed`, its `op`
+  `unparseable` and its `detail` naming `links`.
+- The frame takes `links` and no other member. A frame naming any other
+  does not parse.
 
 <!-- wire: request read_link -->
 ```json

@@ -554,3 +554,41 @@ pub(super) fn write_commit_event(stream: &mut TcpStream, at: Seq) -> std::io::Re
     event.extend_from_slice(b"\n\n");
     stream.write_all(&event)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_REQUEST_HEAD, REQUEST_READ_TIMEOUT, TRANSFER_DEADLINE, WRITE_TIMEOUT};
+
+    /// Checks that wire.md's §Transport states the three deadlines and the
+    /// head cap as this module sets them.
+    ///
+    /// The four constants are private to the transport, so the check stands
+    /// beside them. §Transport gives the deadlines one figure, the head cap
+    /// in KiB, and the detail `read_request` formats from the cap when a head
+    /// passes it; a figure moved here and not there fails here.
+    #[test]
+    fn the_deadlines_and_the_head_cap_are_the_wires() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/wire.md");
+        let wire =
+            std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let wire = wire.split_whitespace().collect::<Vec<_>>().join(" ");
+        let transport = wire
+            .split_once("### Transport ")
+            .and_then(|(_, rest)| rest.split_once(" ### Identity"))
+            .map(|(section, _)| section)
+            .expect("wire.md's §Transport, up to §Identity");
+        assert_eq!(
+            REQUEST_READ_TIMEOUT, WRITE_TIMEOUT,
+            "the read and write deadlines share a figure"
+        );
+        assert_eq!(REQUEST_READ_TIMEOUT, TRANSFER_DEADLINE, "the transfer deadline shares it");
+        assert_eq!(MAX_REQUEST_HEAD % 1024, 0, "the head cap is a whole number of KiB");
+        for figure in [
+            format!("three deadlines, {} s each", REQUEST_READ_TIMEOUT.as_secs()),
+            format!("capped at **{} KiB**", MAX_REQUEST_HEAD / 1024),
+            format!("`request head exceeds the {MAX_REQUEST_HEAD}-byte cap`"),
+        ] {
+            assert!(transport.contains(&figure), "§Transport states {figure:?}");
+        }
+    }
+}

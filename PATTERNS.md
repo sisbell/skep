@@ -188,7 +188,7 @@ says "from" it at its end.
   reader names and no longer than a deadline, and a reply past either
   is refused by name, never held in memory whole or waited on forever.
   **Holds it:** `skep_http::read` (`Limits`), skepd `server::http` (the head cap, the body cap, the deadlines) and `skep_core::limits`, `skep_client::dial` (the answer cap, the exchange's deadline), `skep_resolve::http` (the answer cap, the page budget), `skep_shell::wire` and `skep_shell::held` (the frame cap, the line bound), `skep_mcp` (the fetch cap, a line's size and pace), `skep_util::file` (`LineReader`'s bound), `skep_provision::urlform` (three fields), `skep_cli::commands` (the payload cap).
-  **Checked by:** `crates/skep-http/src/read/tests.rs` (`t5_a_body_past_the_callers_cap_is_too_large_and_one_at_it_is_read`); `crates/skep-client/src/dial/tests.rs` (`an_answer_past_the_cap_is_read_no_further`, `a_trickling_board_is_cut_off_at_the_exchanges_deadline`); `crates/skepd/tests/it/fuzz_http.rs` (`http_slow_loris_read_timeout_fires`); `crates/skepd/tests/it/wire_doc.rs` (`doc_states_the_largest_single_answer_the_three_deadlines_and_the_head_cap`).
+  **Checked by:** `crates/skep-http/src/read/tests.rs` (`t5_a_body_past_the_callers_cap_is_too_large_and_one_at_it_is_read`); `crates/skep-client/src/dial/tests.rs` (`an_answer_past_the_cap_is_read_no_further`, `a_trickling_board_is_cut_off_at_the_exchanges_deadline`); `crates/skepd/tests/it/fuzz_http.rs` (`http_slow_loris_read_timeout_fires`); `crates/skepd/src/server/http.rs` (`the_deadlines_and_the_head_cap_are_the_wires`); `crates/skepd/tests/it/wire_doc.rs` (`doc_states_the_largest_single_answer`).
   **Closed:** #82, #259, #302, #318, #334, #357; open: #473, #533, #535, #549.
 - **SP-18 A stranger's value passes one check at the door and is typed
   after it.** A name, an address, a code, a flag's value or a record
@@ -248,13 +248,14 @@ says "from" it at its end.
   **Closed:** #48, #63, #72, #74, #110, #150, #200, #203, #406. From P29.
 - **SP-24 The wire document is the contract of forms, and a test reads
   it.** The wire document states each route, operation, member and
-  refusal with its exact form and what answers when; the reasons behind
-  a rule, how the daemon does it and how it came to be are not its text
+  refusal with its exact form and what answers when, and a change to any
+  of these changes the document in the same commit; the reasons behind a
+  rule, how the daemon does it and how it came to be are not its text
   (§Where the reasons live). Every rejection is a classified code the
   document names, lowered through one table with no wildcard arm; a
   client keys on one token and no other; the examples, the figures, the
   rows and the declarations the document and the shell carry are read
-  back by tests; no test pins the document's wording.
+  back by tests, and no test pins a sentence's wording.
   **Holds it:** the wire document, `docs/wire.md`; skepd `server::reply` and `skep_core::codec` (what the daemon answers), `skep_febe::reject` (the classification and the lowering), `skep_client::board` (the one dispatch token), `skep_shell::shapes` (the declarations), `skep_signature` (the frozen rules).
   **Checked by:** `crates/skepd/tests/it/wire_doc.rs` (`doc_request_examples_are_canonical_and_complete`, `doc_error_examples_match_their_fixtures` and twenty-one siblings); `crates/skep-signature/tests/it/wire_doc.rs`; `crates/skep-kernel/tests/it/docs.rs` (`the_docs_restate_the_segment_ceiling_as_the_constant_sets_it`); `crates/skep-client/src/board/tests.rs` (`a_rejection_keys_on_the_one_token_the_wire_dispatches_on`).
   **Closed:** #20, #211, #302, #305; open: #469, #567, #570, #575, #581.

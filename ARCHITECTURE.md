@@ -2253,11 +2253,8 @@ Its rules of mechanism: SP-5, SP-7, SP-18, SP-21, SP-24.
 
 ## Where the reasons live
 
-- `docs/wire.md` — the wire's contract of forms: each route, operation,
-  member and refusal with its exact form and what answers when.
-- The module designs (M1–M10), the composition contract and the AUTH, PUB
-  and REGISTRY specifications, in the design project — the reasoning
-  behind each crate and each rule above.
+- The topic designs in the design project, a set for each subsystem: the
+  reasoning behind each crate and each rule above.
 
 This file changes when the layout changes: a new crate, a moved module, a
 new cross-cutting rule. It does not record history. The rules of

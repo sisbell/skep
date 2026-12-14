@@ -9,9 +9,13 @@ layout changes: a crate added, a module moved, an owner changed, a
 layering rule made or lifted. `PATTERNS.md` holds the rules of
 mechanism, numbered `SP-n`: what every site of a kind must do and the
 one component that does it for all. A module's own behaviour lives in
-its `//!` doc. History lives in the commit. A rule of the wire and its
-reason go in the report, under `## For the design`; the wire document
-takes the form and what answers when. Nothing else goes in
+its `//!` doc. History lives in the commit. What a change makes the code
+do that no design rule states — a name others read, a token on the wire,
+a figure, an order, a refusal — is told in two places: the module's
+`//!` doc says what the module does and why, and the change's report
+says it under a heading `## For the design`: what the code now does,
+where, and why. A rule of the wire and its reason go there too; the wire
+document takes the form and what answers when. Nothing else goes in
 `ARCHITECTURE.md`: not how a function works, not a figure, not a dated
 aside, not a rule that binds more than one site — that is a pattern.
 Before a change, read `PATTERNS.md` and cite the rule it keeps or moves

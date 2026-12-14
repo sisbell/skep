@@ -2647,13 +2647,11 @@ fn doc_states_the_upload_its_pins_and_its_refusals() {
     assert_eq!(fixture["refusals"]["upload_busy"].as_u64(), Some(503));
 }
 
-/// THE WALK BEHIND THE LISTENER (`operations.md` §3.3 step 2; §4 row 16;
-/// the ops lanes' D9, W1's third token): §HTTP status codes carries
-/// `feed_rebuilding` at 503 in the retry-class family's voice — the region
-/// a lost or torn `commits.log` left uncovered, re-covered behind the
-/// listener, pages below and above serving, `/events` untouched, retry
-/// shortly, save after the walk's death, which no retry outlasts — and §The
-/// change feed's **Rebuilding.** paragraph says the walk's shape: the
+/// THE WALK BEHIND THE LISTENER: §HTTP status codes carries
+/// `feed_rebuilding` at 503, its row naming the file whose loss leaves the
+/// positions uncovered (`commits.log`), the stream it leaves untouched
+/// (`/events`) and the refusal whose retry it shares (`history_busy`); and
+/// §The change feed's **Rebuilding.** paragraph says the walk's shape: the
 /// refusal's body, that it is retry-class as `history_busy` is, that pages
 /// above and below serve, `/events` is untouched, that one rewrite lands
 /// it, and that a dead walk's region stays uncovered until a restart, its
@@ -2671,16 +2669,8 @@ fn doc_states_the_feed_walk_behind_the_listener_and_its_token() {
         .nth(1)
         .and_then(|rest| rest.split(" | | ").next())
         .expect("the row's cell");
-    for fact in [
-        "lost or torn `commits.log`",
-        "behind the listener",
-        "pages below and above",
-        "`/events` is untouched",
-        "retry shortly",
-        "`history_busy`",
-        "no retry succeeds before it",
-    ] {
-        assert!(row.contains(fact), "the row says {fact:?}: {row}");
+    for form in ["`commits.log`", "`/events`", "`history_busy`"] {
+        assert!(row.contains(form), "the row names {form}: {row}");
     }
     let feed = prose("\n## The change feed", &["\n## The other endpoints"]);
     for fact in [
@@ -2698,15 +2688,14 @@ fn doc_states_the_feed_walk_behind_the_listener_and_its_token() {
     }
 }
 
-/// THE WRITE PERMIT POOL (`operations.md` §4 rows 25, 27; the ops lanes' D6,
-/// W1's second token): §The model says a write is admitted under
+/// THE WRITE PERMIT POOL: §The model says a write is admitted under
 /// `MAX_CONCURRENT_WRITES` (4) at once, taken before the credential lock and
 /// the guard, the next refused `503 write_busy`, retry-class, nothing
-/// committed; §HTTP status codes carries the token at 503 in the pool
-/// family's voice — all write permits in use, the `op` carried, retry
-/// shortly; and §Media's pins passage counts the pool into the worker
-/// minimum — `MIN_WORKERS` one more than the SIX pools' slots together, the
-/// write pool's 4 among them, the default one above it — the two counts
+/// committed; §HTTP status codes carries the token at 503, its row naming
+/// the member it carries, `op`; and §Media's pins passage counts the pool
+/// into the worker minimum — `MIN_WORKERS` one more than the SIX pools'
+/// slots together, the write pool's 4 among them, the default one above
+/// it — the two counts
 /// read through the constants, and the vector set pins the same two. The
 /// daemon's answers are pinned end to end in `write_pool.rs`; this pins
 /// that the contract says so.
@@ -2733,16 +2722,7 @@ fn doc_states_the_write_permit_pool_and_its_token() {
         .nth(1)
         .and_then(|rest| rest.split(" | | ").next())
         .expect("the row's cell");
-    for fact in [
-        "all write permits are in use",
-        "past the write permit pool",
-        "before the credential lock and the guard are taken",
-        "nothing committed",
-        "carries `op`",
-        "retry shortly",
-    ] {
-        assert!(row.contains(fact), "the row says {fact:?}: {row}");
-    }
+    assert!(row.contains("carries `op`"), "the row names the member it carries: {row}");
     let media = prose("\n### Media — the reference cell and its door", &["\n### Links (writes)"]);
     for fact in
         ["six pools' slots together", "the write permit pool's 4", "`MAX_CONCURRENT_WRITES`"]
@@ -2770,95 +2750,46 @@ fn doc_states_the_write_permit_pool_and_its_token() {
     );
 }
 
-/// Checks §Transport's largest single answer, its deadlines and head cap.
+/// Checks the figures §Transport states for the largest answer, the
+/// deadlines and the head cap.
 ///
-/// §Transport states, per route, the largest single answer a reader must
-/// accept as the code bounds it today — the blob fetch at the per-file cap,
-/// a feed page at the page byte budget, a frame answer in items, spans and
-/// pairs and in bytes by no constant, the dump the world, the rest one
-/// object — and never the kernel's per-transaction budget restated; the
-/// transport's three deadlines, 30 s each, with what each bounds; and the
-/// request head's cap with its refusal (`operations.md` §2.4 rows 1, 2 and
-/// 12; the ops lanes' W3 and W4). The figures the test reaches are read
-/// through the constants — the per-file cap, the delivery, span and pair
-/// budgets, and the page budget, `skep_core::limits`'s
-/// `MAX_CHANGES_PAGE_BYTES`, cross-checked against the `budget` §The change
-/// feed's refusal carries — so the sentence moves with them; the three
-/// deadlines (`http.rs`'s `REQUEST_READ_TIMEOUT`, `WRITE_TIMEOUT` and
+/// §Transport gives the largest answer a client must accept by route —
+/// the blob fetch's per-file cap, a change feed page's byte budget, and a
+/// frame answer's delivery, span and pair budgets — the transport's three
+/// deadlines, 30 s each, and the request head's cap with the detail its
+/// refusal carries. The figures this test can reach are read through their
+/// constants, and the page budget is cross-checked against the `budget`
+/// §The change feed's refusal carries, so a moved constant fails here. The
+/// three deadlines (`http.rs`'s `REQUEST_READ_TIMEOUT`, `WRITE_TIMEOUT` and
 /// `TRANSFER_DEADLINE`) and the head cap (`http.rs`'s `MAX_REQUEST_HEAD`,
-/// whose refusal `read_request` spells) are the daemon's private
-/// constants, pinned as the literals their cards spell.
+/// whose refusal `read_request` spells) are private to the daemon, so they
+/// are checked as the literals the code spells.
 #[test]
 fn doc_states_the_largest_single_answer_the_three_deadlines_and_the_head_cap() {
     let transport = prose("\n### Transport", &["\n### Identity"]);
-    for fact in [
-        "THE LARGEST SINGLE ANSWER a reader must accept is the route's".to_string(),
-        "no one figure bounds every route".to_string(),
-        format!(
-            "`GET /blob?i=` streams one file up to the per-file cap, **{} MiB**",
-            skep_media::limits::MAX_BLOB_BYTES >> 20
-        ),
-        "its `Content-Length` the file's size and a RESET the one end short of it".to_string(),
-        format!(
-            "a `GET /changes` page carries at most **{} MiB** of marshaled entries",
-            skep_core::limits::MAX_CHANGES_PAGE_BYTES >> 20
-        ),
-        "a page past it refused whole with `400 malformed_changes` carrying `budget` and `fits`"
-            .to_string(),
-        "bounded in ITEMS where it is bounded at all and in bytes by no constant of the daemon's"
-            .to_string(),
-        format!("a delivery at `MAX_DELIVERY_ITEMS` = {} items", skep_retrieval::MAX_DELIVERY_ITEMS),
-        format!(
-            "an endset or projection answer at `MAX_ANSWER_SPANS` = {} spans",
-            skep_discovery::MAX_ANSWER_SPANS
-        ),
-        format!("a compare report at `MAX_COMPARE_PAIRS` = {} pairs", skep_retrieval::MAX_COMPARE_PAIRS),
-        "each item or span as large as the value or the addresses it carries".to_string(),
-        "a list answer — the links or documents found, the claims, the grant rows, the orphan preview — as long as the world makes it".to_string(),
-        "`GET /dump` (`observe` builds) is the whole world at the reader's class".to_string(),
-        "every other route answers one JSON object of a few members or nothing (`204`)".to_string(),
-        "the deposit read's listing the requester's own deposits and standing uploads".to_string(),
+    for figure in [
+        format!("one file of up to **{} MiB**", skep_media::limits::MAX_BLOB_BYTES >> 20),
+        format!("at most **{} MiB** of entries", skep_core::limits::MAX_CHANGES_PAGE_BYTES >> 20),
+        format!("`MAX_DELIVERY_ITEMS` = {} items", skep_retrieval::MAX_DELIVERY_ITEMS),
+        format!("`MAX_ANSWER_SPANS` = {} spans", skep_discovery::MAX_ANSWER_SPANS),
+        format!("`MAX_COMPARE_PAIRS` = {} pairs", skep_retrieval::MAX_COMPARE_PAIRS),
     ] {
-        assert!(transport.contains(&fact), "§Transport says {fact:?}");
+        assert!(transport.contains(&figure), "§Transport states {figure:?}");
     }
-    assert!(
-        !transport.contains("MAX_TXN_BYTES") && !transport.contains("per-transaction"),
-        "the sentence bounds the answer, never the kernel's transaction budget restated"
-    );
     let feed = prose("\n## The change feed", &["\n## The other endpoints"]);
     assert!(
         feed.contains(&format!("\"budget\": {}", skep_core::limits::MAX_CHANGES_PAGE_BYTES)),
         "the budget §Transport spells is the budget §The change feed's refusal carries"
     );
-    // THE THREE DEADLINES (§2.4 row 1): `Duration::from_secs(30)` each in
-    // `http.rs`, `pub(super)` — the literal, with what each bounds in the
-    // cards' own terms.
-    for fact in [
-        "Every other exchange runs under the transport's three deadlines, 30 s each",
-        "the socket's read deadline and write deadline, per call and renewed by any byte, bound SILENCE",
-        "a request whose bytes stall that long is refused `400 malformed_http`",
-        "an answer whose reader stops draining is dropped",
-        "the transfer deadline, checked between socket calls, bounds SLOWNESS",
-        "the request in (head and body) and the answer out each have 30 s of their own",
-        "a request not delivered within its deadline answered `400 malformed_http` under the reply's own deadline",
-        "an answer not taken within its dropped",
-        "`GET /events`, once open, is written under the write deadline per event and no transfer deadline",
-        "the two blob routes' streamed bodies — the upload's in, the fetch's out — run under the idle and transfer bounds above instead",
+    // The three deadlines are `Duration::from_secs(30)` each in `http.rs`,
+    // `pub(super)`; the head cap is `64 * 1024` there, private, and
+    // `read_request` formats the refusal's detail from it.
+    for figure in [
+        "three deadlines, 30 s each".to_string(),
+        "capped at **64 KiB**".to_string(),
+        format!("`request head exceeds the {}-byte cap`", 64 * 1024),
     ] {
-        assert!(transport.contains(fact), "§Transport says {fact:?}");
-    }
-    // THE HEAD CAP (§2.4 row 2): `MAX_REQUEST_HEAD` = `64 * 1024` in
-    // `http.rs`, private — the literal, and the detail `read_request`
-    // formats from it.
-    for fact in [
-        "The request HEAD — the request line and the headers — is capped at **64 KiB**".to_string(),
-        format!(
-            "a longer one is refused `400 malformed_http` with the detail `request head exceeds the {}-byte cap`",
-            64 * 1024
-        ),
-        "before the body is read; frames ride in the body, under the caps above".to_string(),
-    ] {
-        assert!(transport.contains(&fact), "§Transport says {fact:?}");
+        assert!(transport.contains(&figure), "§Transport states {figure:?}");
     }
 }
 
@@ -3176,15 +3107,14 @@ fn doc_states_a_paged_past_read_is_one_reconstruction_and_when_it_is_let_go() {
 }
 
 /// THE RECONSTRUCTION POOL's WIDTH BESIDE THE CLASS-SCAN POOL's, AND THE
-/// ROOT ROUTE AS THE GUEST READER (`operations.md` §2.4 row 8; the ops
-/// lanes' W4; the sweep's row (e)): §Reading history spells the pool's
+/// ROOT ROUTE AS THE GUEST READER: §Reading history spells the pool's
 /// width as §Link discovery reads spells the class-scan pool's —
 /// **`MAX_CONCURRENT_RECONSTRUCTIONS` = 2** — where `history_busy`'s
 /// condition is explained, the class-scan paragraph points at it from
-/// "DISJOINT from the reconstruction pool", and the endpoint table's
-/// `GET /` row says of the route what §The other endpoints says: the
-/// embedded GUEST READER, one self-contained HTML file, `client` builds
-/// only — no longer "the embedded authoring client". The width is
+/// "DISJOINT from the reconstruction pool", the endpoint table's `GET /`
+/// row names the build the route is in, `client` builds only, and §The
+/// other endpoints says the route is the embedded GUEST READER, one
+/// self-contained HTML file that presents no token. The width is
 /// `history.rs`'s crate-private constant, pinned as its literal and held
 /// by arithmetic the test CAN reach: `MIN_WORKERS` is one more than the
 /// six pools' slots together, so the figures this document spells — the
@@ -3239,18 +3169,7 @@ fn doc_states_the_reconstruction_pools_width_and_the_root_route_as_the_guest_rea
         .nth(1)
         .and_then(|rest| rest.split(" | |").next())
         .expect("the endpoint table's root-route row");
-    for fact in [
-        "The embedded GUEST READER, one self-contained HTML file",
-        "presents no token and acts on nothing",
-        "only in `client` builds — the feature is default-off",
-        "§The other endpoints",
-    ] {
-        assert!(row.contains(fact), "the root-route row says {fact:?}: {row}");
-    }
-    assert!(
-        !row.contains("authoring client"),
-        "the row no longer calls the route an authoring client: {row}"
-    );
+    assert!(row.contains("only in `client` builds"), "the root-route row names its build: {row}");
     let other = prose("\n## The other endpoints", &["\n## A first board, end to end"]);
     for fact in [
         "it is the GUEST READER",
@@ -3307,9 +3226,7 @@ fn doc_states_the_region_reads_bounded_wait() {
         .nth(1)
         .and_then(|rest| rest.split(" | | ").next())
         .expect("the scan_busy row's cell");
-    let named = format!(
-        "whose document still holds its two region reads after a bounded wait ({wait} ms at most)"
-    );
+    let named = format!("a bounded wait ({wait} ms at most)");
     assert!(row.contains(&named), "the row names the wait, {named:?}: {row}");
 }
 
@@ -3621,9 +3538,8 @@ fn doc_states_the_writes_member_and_the_health_examples_keys_are_the_daemons_in_
     sd.shutdown();
 }
 
-/// THE FOUR STATEMENTS OF LANE S4 (the link-sets design §5.7, W8 (1), W8
-/// (2), W7 (3)): §Transport states that a frame the daemon has received is
-/// applied whatever became of its connection, its answer not taken dropped;
+/// Checks the pending frame, the in-lock reads' budget and the fenced read.
+///
 /// §Correlation and idempotency states that a re-ask under a pending
 /// frame's `id` waits at the serialization lock and is answered the
 /// acknowledgment from the memo, a refusal judged afresh, the `500` the one
@@ -3635,16 +3551,7 @@ fn doc_states_the_writes_member_and_the_health_examples_keys_are_the_daemons_in_
 /// codes carries the budget's token with the constant. The daemon's
 /// answers are pinned in `publish.rs`; this pins that the contract says so.
 #[test]
-fn doc_states_the_received_frame_the_pending_frame_the_reads_budget_and_the_fenced_read() {
-    let transport = prose("\n### Transport", &["\n### Identity"]);
-    for fact in [
-        "A FRAME THE DAEMON HAS RECEIVED IS APPLIED whatever became of its connection",
-        "the request is read whole, then routed, and nothing between the two looks at the socket",
-        "the answer not taken is dropped as a stalled reader's is",
-        "never reads the loss as the frame dropped",
-    ] {
-        assert!(transport.contains(fact), "§Transport says {fact:?}");
-    }
+fn doc_states_the_pending_frame_the_reads_budget_and_the_fenced_read() {
     let memo = prose("\n### Correlation and idempotency", &["\n### HTTP status codes"]);
     for fact in [
         "THE `id` ANSWERS A PENDING FRAME",
@@ -3897,27 +3804,23 @@ fn doc_response_examples_match_the_codec() {
 
 /// Checks that §Sessions spells the nonce's lifetime and the store's cap.
 ///
-/// A nonce lives `CHALLENGE_TTL_MS` — `ttl_ms` on the wire, a byte pin of
-/// it — and at most `MAX_LIVE_NONCES` are live at once. Both are
-/// `skep-core`'s `pub` constants, read here, so a figure that moves fails
-/// here rather than leaving the document naming the old one.
+/// A nonce lives `CHALLENGE_TTL_MS`, which the challenge's example answers
+/// as `ttl_ms` and the prose states in seconds, and at most
+/// `MAX_LIVE_NONCES` are live at once. Both are `skep-core`'s `pub`
+/// constants, read here, so a figure that moves fails here rather than
+/// leaving the document naming the old one.
 #[test]
 fn doc_spells_the_nonces_lifetime_and_the_stores_cap_through_their_constants() {
     use skep_core::auth::session::CHALLENGE_TTL_MS;
     use skep_core::auth::MAX_LIVE_NONCES;
 
     let sessions = prose("\n### Sessions", &["\n### ", "\n## "]);
-    for fact in [
+    for figure in [
         format!("\"ttl_ms\":{CHALLENGE_TTL_MS}"),
-        format!(
-            "It lives {} seconds (`ttl_ms` is a byte pin of that constant)",
-            CHALLENGE_TTL_MS / 1000
-        ),
-        format!(
-            "At most {MAX_LIVE_NONCES} nonces are live at once; past the cap the oldest is evicted"
-        ),
+        format!("It lives {} seconds", CHALLENGE_TTL_MS / 1000),
+        format!("At most {MAX_LIVE_NONCES} nonces are live at once"),
     ] {
-        assert!(sessions.contains(&fact), "§Sessions says {fact:?}: {sessions}");
+        assert!(sessions.contains(&figure), "§Sessions states {figure:?}: {sessions}");
     }
 }
 

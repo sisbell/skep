@@ -246,12 +246,15 @@ says "from" it at its end.
   **Holds it:** `skep_retrieval::budget` (`Count`), `skep_discovery::budget` and the crate doc's cost section, skepd `server::scan` (the class-scan pool's card), `skep_search` (every bound a flag on the answer), `skep_shell::attest` and `skep_shell::wire` (the board's budgets pinned to the board's constants), `skep_blobs::lease` (a principal's reads at its own leases' cost).
   **Checked by:** `crates/skep-retrieval/tests/it/tidy.rs` (`only_budget_compares_a_count_to_a_budget`); `crates/skep-discovery/tests/it/tidy.rs` (`the_cost_statement_names_every_read_this_crate_publishes`).
   **Closed:** #48, #63, #72, #74, #110, #150, #200, #203, #406. From P29.
-- **SP-24 The wire document is the contract, and a test reads it.** What
-  the daemon answers is what the wire document states, in the same
-  commit; every rejection is a classified code the document names,
-  lowered through one table with no wildcard arm; a client keys on one
-  token and no other; the examples, the figures, the rows and the
-  declarations the document and the shell carry are read back by tests.
+- **SP-24 The wire document is the contract of forms, and a test reads
+  it.** The wire document states each route, operation, member and
+  refusal with its exact form and what answers when; the reasons behind
+  a rule, how the daemon does it and how it came to be are not its text
+  (§Where the reasons live). Every rejection is a classified code the
+  document names, lowered through one table with no wildcard arm; a
+  client keys on one token and no other; the examples, the figures, the
+  rows and the declarations the document and the shell carry are read
+  back by tests; no test pins the document's wording.
   **Holds it:** the wire document, `docs/wire.md`; skepd `server::reply` and `skep_core::codec` (what the daemon answers), `skep_febe::reject` (the classification and the lowering), `skep_client::board` (the one dispatch token), `skep_shell::shapes` (the declarations), `skep_signature` (the frozen rules).
   **Checked by:** `crates/skepd/tests/it/wire_doc.rs` (`doc_request_examples_are_canonical_and_complete`, `doc_error_examples_match_their_fixtures` and twenty-one siblings); `crates/skep-signature/tests/it/wire_doc.rs`; `crates/skep-kernel/tests/it/docs.rs` (`the_docs_restate_the_segment_ceiling_as_the_constant_sets_it`); `crates/skep-client/src/board/tests.rs` (`a_rejection_keys_on_the_one_token_the_wire_dispatches_on`).
   **Closed:** #20, #211, #302, #305; open: #469, #567, #570, #575, #581.

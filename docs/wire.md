@@ -38,7 +38,7 @@ A write is acknowledged only after it is durable on disk.
 |------------------|------------------------------------------------------------|
 | `POST /session`  | Bind a principal — bare, or signed over a challenge; returns an opaque session token. |
 | `GET /challenge` | Issue a signed-handshake nonce for a principal (§Sessions). |
-| `POST /session/close` | End the presented session; idempotent `204` (§Sessions). |
+| `POST /session/close` | End the presented session; `204` (§Sessions). |
 | `POST /op`       | One operation frame in, one response document out.         |
 | `POST /op-at`    | One **read** frame answered as of a committed position (§Reading history). |
 | `GET /health`    | Liveness, current log position, and the head commit's time. |
@@ -47,87 +47,75 @@ A write is acknowledged only after it is durable on disk.
 | `GET /changes`   | The pull delta feed of committed writes, masked at the presented token's class (§The change feed). |
 | `POST /blob/upload` | Create a blob upload — the PUT — declaring its length, with or without its first bytes; `GET` on the same path is the deposit read (§Media). |
 | `PATCH /blob/upload/<id>` | Resume an upload from its offset; `GET` its progress; `DELETE` ends it (§Media). |
-| `GET /blob?i=<address>` | THE FETCH — serve a picture's whole file by the I-address of its cell, gated as the read is; `HEAD` for the head alone (§Media). |
-| `GET /`          | The embedded GUEST READER, one self-contained HTML file that presents no token and acts on nothing (only in `client` builds — the feature is default-off; §The other endpoints). |
+| `GET /blob?i=<address>` | THE FETCH — a picture's whole file, by the I-address of its cell; `HEAD` for the head alone (§Media). |
+| `GET /`          | The embedded GUEST READER, one self-contained HTML file (only in `client` builds; §The other endpoints). |
 | `GET /dump`      | Deterministic world dump; `?at=N` for a committed position (only in `observe` builds). |
 
-There are no other routes; every known path additionally answers `OPTIONS`
-— the CORS preflight (§Cross-origin access): the common one names `GET,
-POST, OPTIONS`, the blob upload's family names its own four methods, and the
-blob fetch `/blob` names its own two (`GET, HEAD, OPTIONS`). The daemon
-listens on `--bind` (default `127.0.0.1`); a peer's loopback-ness is read
-off the socket, whatever the bind (§Identity).
+Every path above also answers `OPTIONS`, the preflight (§Cross-origin
+access). Its `Access-Control-Allow-Methods` is `GET, POST, OPTIONS`; on
+the blob upload's family it is `GET, POST, PATCH, DELETE, OPTIONS`, and
+on the blob fetch's `/blob` it is `GET, HEAD, OPTIONS`. Any other path
+answers `404 no_such_endpoint`.
 
 ### Transport
 
-One request per connection: every response carries `Connection: close`, so
-a client opens a fresh connection per call. `GET /events` is the one
-long-lived response — a single unbounded body, ended by the daemon (clean
-close) at shutdown. `GET /blob?i=` is the one response the daemon STREAMS —
-a whole file written chunk by chunk, its `Content-Length` the file's size —
-and the one it may end by a RESET (TCP `SO_LINGER` zero) short of that
-length rather than a clean close: a stream whose requester is re-resolved
-away mid-transfer, or whose idle or transfer bound fires, is cut so no
-client reads a truncated file as the whole (§Media, THE FETCH). HTTP/1.0 and 1.1 are accepted; request bodies ride
-with `Content-Length` (absent means empty; `Transfer-Encoding` is refused
-with `400 malformed_http`); `Expect: 100-continue` is honored. Bodies are
-capped per route — **8 MiB** on the frame routes (`/op`, `/op-at`),
-**64 MiB** on the blob upload's two body-carrying methods (`POST
-/blob/upload`, `PATCH /blob/upload/<id>` — the per-file cap, a body that
-STREAMS to disk one 64 KiB chunk at a time and never sits whole in memory,
-§Media), **16 KiB** everywhere else, the family's other methods included
-(the session bodies ride the small cap: a signed body under the production
-key kind is about 7 KB, its `sig` the hybrid blob in hex — §Sessions): a
-larger declared `Content-Length` is refused with `413 payload_too_large`
-before any body byte is read. A streamed body is bounded in time by an
-idle bound of 30 s renewed by any byte and a transfer bound of 10 minutes;
-a connection cut by either keeps its upload at the bytes it had received
-(§Media). Every other exchange runs under the transport's three
-deadlines, 30 s each: the socket's read deadline and write deadline, per
-call and renewed by any byte, bound SILENCE — a request whose bytes stall
-that long is refused `400 malformed_http`, an answer whose reader stops
-draining is dropped — and the transfer deadline, checked between socket
-calls, bounds SLOWNESS: the request in (head and body) and the answer out
-each have 30 s of their own, so a peer pacing one byte per interval is
-refused rather than served for as long as it likes, a request not
-delivered within its deadline answered `400 malformed_http` under the
-reply's own deadline and an answer not taken within its dropped.
-(`GET /events`, once open, is written under the write deadline per event
-and no transfer deadline; the two blob routes' streamed bodies — the
-upload's in, the fetch's out — run under the idle and transfer bounds
-above instead.) The request HEAD — the request line and the headers — is
-capped at **64 KiB**: a longer one is refused `400 malformed_http` with
-the detail `request head exceeds the 65536-byte cap`, before the body is
-read; frames ride in the body, under the caps above.
+Each connection carries one request and one answer. Every final answer
+— every status and every route, refusals included, and the head of each
+streamed answer — opens
+with three universal headers: `Connection: close`,
+`Access-Control-Allow-Origin: *` and
+`Access-Control-Expose-Headers: Skepd-Session` (§Cross-origin access). A
+client opens a new connection for each call. Undecided (DAEMON transport
+questions, B1): today the interim `100 Continue` carries none of the
+three.
 
-A FRAME THE DAEMON HAS RECEIVED IS APPLIED whatever became of its
-connection: the request is read whole, then routed, and nothing between
-the two looks at the socket — a write whose client closed before its
-answer still waits its turn at the serialization lock, commits, is
-recorded and announced, and the answer not taken is dropped as a stalled
-reader's is. A client that lost its connection therefore never reads the
-loss as the frame dropped: it re-asks under the request's `id`
-(§Correlation and idempotency), or reads the board, before it sends the
-write again.
+Two answers are streamed. `GET /events` is one unbounded body (§The
+commit stream). An admitted `GET /blob?i=` writes a whole file, its
+`Content-Length` the file's size; a fetch cut mid-stream ends by a RESET
+(TCP `SO_LINGER` zero) short of that length (§Media, THE FETCH).
 
-THE LARGEST SINGLE ANSWER a reader must accept is the route's, and no one
-figure bounds every route: `GET /blob?i=` streams one file up to the
-per-file cap, **64 MiB**, its `Content-Length` the file's size and a RESET
-the one end short of it; a `GET /changes` page carries at most **2 MiB**
-of marshaled entries — the page byte budget, a page past it refused whole
-with `400 malformed_changes` carrying `budget` and `fits` (§The change
-feed) — under the page's own envelope of a few dozen bytes; a frame
-answer on `/op` or `/op-at` is bounded in ITEMS where it is bounded at all
-and in bytes by no constant of the daemon's — a delivery at
-`MAX_DELIVERY_ITEMS` = 131072 items (§Content & provenance reads), an
-endset or projection answer at `MAX_ANSWER_SPANS` = 65536 spans and a
-compare report at `MAX_COMPARE_PAIRS` = 65536 pairs (§Rejection codes),
-each item or span as large as the value or the addresses it carries, and
-a list answer — the links or documents found, the claims, the grant rows,
-the orphan preview — as long as the world makes it; `GET /dump` (`observe`
-builds) is the whole world at the reader's class; and every other route
-answers one JSON object of a few members or nothing (`204`), the deposit
-read's listing the requester's own deposits and standing uploads (§Media).
+HTTP/1.0 and 1.1 are accepted. A request body rides `Content-Length`;
+with none, the body is empty. A request that carries `Transfer-Encoding`
+is refused `400 malformed_http`. `Expect: 100-continue` is honored.
+
+Each route caps its request body: **8 MiB** on the frame routes (`/op`,
+`/op-at`), **64 MiB** on the blob upload's two body-carrying methods
+(`POST /blob/upload`, `PATCH /blob/upload/<id>`), and **16 KiB**
+everywhere else, the family's other methods included. A request whose
+declared `Content-Length` passes its route's cap is refused `413
+payload_too_large` before any body byte is read.
+
+The two streamed bodies, the upload's in and the fetch's out, run under
+an idle bound of 30 s, renewed by any byte, and a transfer bound of 10
+minutes (§Media). Every other exchange runs under the transport's three
+deadlines, 30 s each: a read deadline and a write deadline on each
+socket call, each renewed by any byte, and a transfer deadline for the
+request in (head and body) and another for the answer out. A request
+that stalls past its read deadline, or is not delivered within its
+transfer deadline, is refused `400 malformed_http`. An answer that
+stalls, or is not taken within its transfer deadline, is dropped.
+`GET /events`, once open, is written under the write deadline for each
+event, and under no transfer deadline.
+
+The request HEAD — the request line and the headers — is capped at
+**64 KiB**: a longer one is refused `400 malformed_http` with the detail
+`request head exceeds the 65536-byte cap`, before the body is read.
+Undecided (DAEMON transport questions, B4): today the cap is checked
+before each read of up to 4,096 bytes, so a head whose end arrives in
+the read that crosses the cap is served.
+
+The largest answer a client must accept is its route's. `GET /blob?i=`
+streams one file of up to **64 MiB**, the per-file cap. A `GET /changes`
+page carries at most **2 MiB** of entries, the page byte budget (§The
+change feed). A frame answer on `/op` or `/op-at` is bounded by the read
+that makes it: a delivery at `MAX_DELIVERY_ITEMS` = 131072 items
+(§Content & provenance reads), an endset or projection answer at
+`MAX_ANSWER_SPANS` = 65536 spans, and a compare report at
+`MAX_COMPARE_PAIRS` = 65536 pairs (§Rejection codes). Decided, not yet
+built (DAEMON read-ops questions, D3): the pair budget is today's figure,
+and is set to change. A `read_link` list and a page of link values are
+bounded in bytes too, at 8,454,144 bytes, head and body (§Links (raw
+reads), §The response envelope).
 
 ### Identity — modes, principals, credentials
 
@@ -353,25 +341,23 @@ CLOSED.
 
 ### Cross-origin access — a scope decision
 
-Every response — every status, every endpoint, rejections and transport
-errors included — carries `Access-Control-Allow-Origin: *` and
-`Access-Control-Expose-Headers: Skepd-Session` (the death signal below
-is not a CORS-safelisted response header; without the exposure a page on
-a configured non-loopback origin could never read it). The
-CLASS-VARYING routes carry two more:
-`Cache-Control: no-store` and `Vary: Skepd-Session` ride every answer of
-`POST /op`, `POST /op-at`, `GET /changes` and `GET /dump`, the blob
-upload's family and the blob fetch `GET /blob?i=` — each a function of the
-presented token's class and so neither stored nor served to another
-requester. The fetch's admitted answer carries two more still, inert ones
-over the bytes it serves: `X-Content-Type-Options: nosniff`, so no browser
-reads a type off bytes the daemon declared none for, and
-`Content-Security-Policy: sandbox`, so a file navigated to directly runs
-nothing and reaches nothing of the daemon's origin (§Media, THE FETCH).
-`GET /health` is class-invariant and carries neither of the varying pair;
-`GET /events` carries its own `Cache-Control:
-no-cache` (§The commit stream). `OPTIONS` on any known path — the
-session endpoints included — answers the preflight:
+Two of the universal headers every final answer carries (§Transport)
+are cross-origin: `Access-Control-Allow-Origin: *` and
+`Access-Control-Expose-Headers: Skepd-Session`.
+
+The CLASS-VARYING routes carry two more, `Cache-Control: no-store` and
+`Vary: Skepd-Session`, on every answer the route gives, its refusals
+included: `POST /op`, `POST /op-at`, `GET /changes` and `GET /dump`, the
+blob upload's family and the blob fetch `GET /blob?i=`. Undecided (PUB
+door questions, B2): today four answers made outside the routes carry
+neither: the refusal of a request's method, of its form or of its size,
+and the answer in place of a handler that failed. The fetch's admitted
+answer carries two more still: `X-Content-Type-Options: nosniff` and
+`Content-Security-Policy: sandbox` (§Media, THE FETCH). `GET /events`
+carries its own `Cache-Control: no-cache` (§The commit stream).
+
+`OPTIONS` on any known path — the session endpoints included — answers
+the preflight:
 
 ```
 OPTIONS /op
@@ -383,79 +369,51 @@ Access-Control-Allow-Headers: Content-Type, Skepd-Session
 Access-Control-Max-Age: 86400
 ```
 
-(`OPTIONS` on an unknown path is the ordinary 404.) The `*` is
-deliberate, authentication notwithstanding. Reads are guest-free, and
-neither credential is browser-ambient — the signed session binds its
-origin inside the signature (no cookies; §Sessions), the bare bind — the
-one ambient credential — is refused server-side when the request's
-`Origin` header is not one the bare origin set answers for, and the
-session token is 128 bits of CSPRNG output a foreign page cannot guess.
-A narrower ACAO is declined: the foreign page's POST is fenced by the
-daemon, not by what the browser lets it read back, and narrowing would
-break local pages that only read.
+On the blob upload's family and the blob fetch, the preflight names their
+own methods (§Endpoints). `OPTIONS` on an unknown path is the ordinary
+`404 no_such_endpoint`.
 
 ### Sessions
 
-The token is **32 lowercase hex** — 128 bits of fresh OS-CSPRNG output
-minted per session open, never derived from process state. Admission is
-strict: a presented header value that is not exactly 32 lowercase hex IS
-no token — the request runs as a guest, nothing is closed, no signal is
-sent. (A `prefix.suffix` token is refused.) Send it on
-subsequent calls as the header:
+The token is **32 lowercase hex**. Send it on each call as the header:
 
 ```
 Skepd-Session: 9f3a6c21d4b8e07a5c1b2d4e6f708192
 ```
 
-**`POST /session`** accepts exactly three body forms. Anything else — an
-unknown field, a missing member of the signed triple, a malformed value,
-a `scope` that is not exactly `"content"` or that rides a bare body — is
-`400 malformed_session_request` with a `detail`, and a 400 never spends a
-nonce: a syntax fault costs no re-challenge.
+A header value that is not exactly 32 lowercase hex is no token: the
+request runs as a guest, and no signal is sent.
 
-*Bare* — `{"principal": 2}`. Honored only when ALL
-of: the board is not ENFORCING (§Identity); the TCP peer is loopback;
-and the request's `Origin` header, when present, parses as a canonical
-origin in the **bare origin set** (§The claim ceremony and credentials;
-`Origin: null` parses to nothing and refuses). Refusal is the one 401
-below. A bare body carries no `scope`.
+**`POST /session`** accepts exactly three body forms. Any other body —
+an unknown field, a signed body missing a member, a malformed value, a
+`scope` that is not exactly `"content"` or that rides a bare body — is
+refused `400 malformed_session_request` with a `detail`, and the nonce
+survives.
+
+*Bare* — `{"principal": 2}`. Honored only on a board that is not
+ENFORCING (§Identity), from a loopback peer, and with no `Origin` header
+or one in the **bare origin set** (§The claim ceremony and credentials);
+otherwise the one 401 below.
 
 *Signed* — `{"principal": 2, "nonce": "<64 hex>", "origin":
-"<origin>", "sig": "<6746 or 1460 hex>"}` — verified in every mode,
-UNCLAIMED included. The fields are strict bytes: `origin` must arrive
-already canonical (lowercase `scheme://host[:port]`, no path, no
-trailing slash, the scheme's default port omitted), `nonce` is 64
-LOWERCASE hex, and `sig` is THE HYBRID SIGNATURE BLOB in hex (case-free
-— it is decoded, never framed): the post-quantum signature then the
-Ed25519 signature, both over the signed bytes below, at exactly ONE of
-the two key kinds' widths — **6,746 hex (3,373 bytes)** for an
-`mldsa65-ed25519` key, **1,460 hex (730 bytes)** for an
-`fndsa512-preview-ed25519` key. The width is the syntax check alone: a
-`sig` of any other width — the 128 hex of a bare Ed25519 signature
-included — is the 400 above with a `detail`, and the nonce survives.
-The body carries NO `alg` member and names no key. The daemon
-canonicalizes nothing on this path.
+"<origin>", "sig": "<6746 or 1460 hex>"}`. `origin` is canonical:
+lowercase `scheme://host[:port]`, no path, no trailing slash, the
+scheme's default port omitted. `nonce` is 64 lowercase hex. `sig` is the
+hybrid signature blob in hex, of either case: the post-quantum signature
+then the Ed25519 signature, both over the signed bytes below. Its width
+is one of two: **6,746 hex (3,373 bytes)** for an `mldsa65-ed25519` key,
+**1,460 hex (730 bytes)** for an `fndsa512-preview-ed25519` key. A `sig`
+of any other width is the 400 above, and the nonce survives.
 
 *Scoped signed* — `{"principal": 2, "nonce": "<64 hex>", "origin":
-"<origin>", "scope": "content", "sig": "<6746 or 1460 hex>"}` — the signed form
-carrying one more strict field. `scope` is OPTIONAL on the signed body
-and takes exactly ONE value, the JSON string `"content"`: no other
-value, no other type, no case variant, and no `full` spelling — a signed
-body WITHOUT it is a FULL session, the form above byte for byte. It
-opens a **content-scoped session**: a signed session of its principal
-that reads, holds its draft visibility, writes content, publishes,
-grants and closes exactly as a full session does, and CANNOT deposit,
-retire or claim a credential — every credential-typed deposit from it
-answers `credential_refused` with `content_session` (§Credential
-refusals), whatever key opened it, an anchor key included. The scope is
-the SIGNER's own declaration, inside the signed bytes (below), set once
-at the opening and held for the session's life: the success answer does
-not echo it (a client knows the scope it asked for), it is in no record,
-and `GET /health` publishes nothing of it. A daemon that predates the
-field answers a scoped body the 400 above, so a client asking for the
-limit is never silently opened full.
+"<origin>", "scope": "content", "sig": "<6746 or 1460 hex>"}`: the signed
+form with one more field, `scope`, whose one value is the JSON string
+`"content"`. It opens a **content-scoped session**, whose
+credential-typed deposits answer `credential_refused` with
+`content_session` (§Credential refusals). A signed body without `scope`
+opens a full session.
 
-The handshake starts at the challenge:
+The signed handshake starts at the challenge:
 
 ```
 GET /challenge?principal=7
@@ -463,65 +421,31 @@ GET /challenge?principal=7
 {"nonce":"<64 lowercase hex>","principal":7,"ttl_ms":60000}
 ```
 
-A nonce is issued for ANY principal — nothing about issuance is secret;
-the burn is the credential. It lives 60 seconds (`ttl_ms` is a byte pin
-of that constant) and is **single-use**: verification removes it
-whether or not the signature validates, so a failed signed attempt
-costs a fresh challenge. At most 4096 nonces are live at once; past the
-cap the oldest is evicted. A malformed query is
+A nonce is issued for any principal. It lives 60 seconds (`ttl_ms`) and
+is **single-use**; a 400 leaves it unspent. At most 4096 nonces are live
+at once; past that, the oldest is evicted. A malformed query is refused
 `400 malformed_challenge`.
 
-The signed bytes are VERSIONED, never extended in place. An UNSCOPED
-body signs the v1 layout
+An unscoped body signs the v1 layout
 
 ```
 "skep-session-v1" ‖ be32(|origin|)‖origin ‖ be32(|nonce|)‖nonce ‖ be32(|principal|)‖principal
 ```
 
-and a SCOPED body the v2 layout — the same three fields, then the scope:
+and a scoped body the v2 layout — the same three fields, then the scope:
 
 ```
 "skep-session-v2" ‖ be32(|origin|)‖origin ‖ be32(|nonce|)‖nonce ‖ be32(|principal|)‖principal ‖ be32(|scope|)‖scope
 ```
 
-each over the body's OWN strings — `principal` as shortest ASCII decimal,
+each over the body's own strings — `principal` as shortest ASCII decimal,
 `scope` the body's own `content` bytes, `be32` the 4-byte big-endian byte
-length. The daemon verifies a scoped body under the v2 bytes ONLY and an
-unscoped body under the v1 bytes ONLY: the tag names the grammar, so a v1
-signature never opens a scoped session and a v2 signature never opens an
-unscoped one — either is a signature failure, the one 401 below, its
-nonce spent. (The scope sits INSIDE the signed bytes because a limit the
-signer did not sign could be lifted on the path by dropping the field.)
-The v2 layout binds the same signers as v1. Under EITHER name the
-signature is the hybrid blob: BOTH halves of the key sign these same
-bytes — the post-quantum half, then the Ed25519 half — and no half opens
-a session alone; there is no `skep-session-v3` or `-v4`. Sign with a
-private key whose public key is enrolled for the account that
-principal's session
-AUTHENTICATES AGAINST: principal `0` signs with the CLAIMANT account's
-keys (none exist while unclaimed); every other principal with its own
-account's — or, where its own account holds NO enrolled key, with the
-keys of the NEAREST ACCOUNT ABOVE it that does (an unseeded sub-account
-opens against its holder's set, at every depth, until a genesis hands it
-away; `key_set` still answers such an account its own, empty lists —
-read it at the account, then at each account above, and take the first
-that is not empty). Verification order: the origin must be in the
-**signed origin set**; the nonce burns (unknown, expired,
-wrong-principal and reused all die here, and the entry is gone either
-way); the principal must name an account; **the blocked-prefix test** —
-the daemon's operator may supply a list of blocked prefixes, and a
-principal whose OWN account sits at or under one is refused here, its
-nonce spent, BEFORE any key set is read or signature verified (the 403
-below); the authenticating account's key set must be non-empty; then
-every enrolled key is tried in fingerprint order, EACH UNDER ITS OWN
-KIND — both halves of the blob verified over the signed bytes, the
-Ed25519 half by strict verification, either failing failing; a blob
-whose width is not that kind's simply fails under it — no cutoff, ever.
-A well-formed blob no enrolled key verifies is the one 401 below.
+length. A signature over the other layout fails as any bad signature
+does: the one 401 below.
 
-**Every handshake failure OF THE CREDENTIAL — bare and signed alike —
-answers the ONE auth transport error**, permanent, byte-identical across
-causes, carrying no detail by design:
+**Every handshake failure of the credential — bare and signed alike —
+answers one transport error**, permanent, the same bytes for every
+cause, with no `detail`:
 
 ```
 → 401
@@ -529,89 +453,41 @@ causes, carrying no detail by design:
 ```
 
 **The one exception, by status.** A signed body naming a principal whose
-account sits at or under a BLOCKED PREFIX answers
+own account sits at or under a prefix the operator has blocked answers
 
 ```
 → 403
 {"error":"prefix_blocked","record":"1.0.1.0.69.1"}
 ```
 
-— never the 401, which is every failure of the credential: this party's
-credential is not read. It is refused for what it is — an account under
-a prefix the board's operator has listed — on public facts, and `record`
-is the one datum the answer carries: the version address of the takedown
-record the covering entry cites (the LONGEST covering prefix's, where
-more than one covers), in the registry's global form, so a client reads
-the ground at the board that homes it. The test is of the session's OWN
-account — never of the account whose keys open it — so a prefix over
-`X.1` covers a session as `X.1` and never reaches one as `X`. The 403 is
-permanent until the operator LIFTS the entry: the nonce is spent and no
-re-challenge is owed, and a garbage `sig` answers the same 403, the
-signature never being reached. The list is the operator's configuration,
-supplied at every start and re-issued while the daemon runs; it is in no
-record and `/health` publishes nothing of it. An entry that would cover
-the operator's own account — or, where the operator's account is
-off-board (not under the node prefix the daemon was launched with,
-`--node-prefix` in §The claim ceremony and credentials; with none
-supplied every operator reads as this board's own and the test is off),
-the account that writes this board's bindings — is ignored: the block
-never reaches the hand that lifts it. The bare form is not
-tested at the handshake; a bare session under a listed prefix dies at
-its first presentation (below).
+`record` is the version address of the takedown record the covering
+entry cites — the longest covering prefix's, where more than one covers
+— in the registry's global form. The nonce is spent, and the 403 stands
+until the operator lifts the entry.
 
-Success is the familiar answer — the token, and `principal` echoed so
-the client can name its own account later via `principal_prefix`:
+Success answers the token, with `principal` echoed:
 
 ```
 → 200
 {"principal":7,"session":"9f3a6c21d4b8e07a5c1b2d4e6f708192"}
 ```
 
-Every successful `POST /session` mints a distinct session, principal
-`0` included.
+**`POST /session/close`** (token in `Skepd-Session`) → `204`. Closing a
+live session sends no signal; an unknown or already-dead token answers
+`204` **with** the death signal below.
 
-**`POST /session/close`** (token in `Skepd-Session`) → `204`,
-idempotent. Closing a live session is a bare 204 — the close is the
-caller's own act, so no signal rides it; presenting an unknown or
-already-dead token answers 204 **with** the death signal below.
+**The death signal.** A token-accepting route presented an unknown
+token, or a token whose session has ended, answers with the header
+`Skepd-Session: closed`. The token-accepting routes: `POST /op`,
+`POST /op-at`, `GET /changes`, `GET /dump`, `POST /session/close`,
+`GET /events` (the header written once, on the stream's head), the blob
+upload's family and the blob fetch `GET /blob?i=`. `GET /health`,
+`GET /chain`, `GET /challenge`, `POST /session` and `GET /` are
+token-blind.
 
-Rules:
-
-* **Sessions can end before restart** — six ways: `POST
-  /session/close`; a daemon restart (every token dies; a stale token
-  then reads as unknown); **retirement** — a signed session dies when
-  its establishing key leaves the enrolled set of the account it
-  authenticated against; **a genesis** — a session opened against an
-  account ABOVE its own (its own account holding no key) dies when the
-  account it acts as is seeded, or any account between it and the one
-  whose set it authenticated against, the giver's own sessions
-  untouched; **a block** — a session, signed or bare, dies when the
-  operator re-issues the blocked-prefix list with an entry covering its
-  own account (a LIFT resurrects nothing: it admits the next handshake);
-  and **mode** — a bare session's entry dies when the board is ENFORCING
-  at presentation. Dead entries are evicted lazily, at the next
-  presentation. There is no session TTL and no session cap.
-* **The death signal.** When a token-accepting route is presented an
-  UNKNOWN token, or a token whose entry is dead, the daemon closes the
-  binding and the response carries the header `Skepd-Session: closed`
-  — a read presenting a dead token is never silently a guest read. The
-  token-accepting routes: `POST /op`, `POST /op-at`, `GET /changes`,
-  `GET /dump`, `POST /session/close`, and `GET /events` — checked
-  before the stream opens, the header written once on the stream head.
-  `GET /health`, `GET /chain`, `GET /challenge`, `POST /session` and
-  `GET /` are token-blind.
-* **Refused-for-this-request is not death.** A LIVE bare session
-  presented from a request whose `Origin` header falls outside the bare
-  set (or from a non-loopback peer) runs that one request as a guest:
-  the entry lives untouched and no header is sent.
-* A request with **no token** (or an unparseable one) still gets a full
-  answer: read operations run at GUEST class — a published document
-  answers normally, a private draft is the `withheld` rejection (§The
-  read predicate); write operations are rejected with code
-  `unauthenticated` (permanent) — still the first gate in the write
-  order, ahead of every credential token (§Credential refusals). That
-  rejection is your signal to (re)open a session.
-* The signal is additive: reads and writes are otherwise unchanged.
+A request with **no token** runs as a guest: a read answers at GUEST
+class (§The read predicate), and a write is rejected `unauthenticated`
+(§Credential refusals).
 
 ### The claim ceremony and credentials
 
@@ -894,53 +770,55 @@ survives a restart.
 
 ### HTTP status codes
 
-`POST /op` returns **`200` whenever the daemon produced an operation
-response — including every rejection**. The response document, not the HTTP
-status, is the operation protocol; clients dispatch on the `resp` field.
-Non-200 statuses are transport-level failures with a body of the shape
-`{"error": "<name>", "detail": "…"?}`:
+`POST /op` and `POST /op-at` return **`200` whenever an operation
+answered — including every rejection**; clients dispatch on the answer's
+`resp` field. A success is `200`, or `204` with no body. Every other
+status is a transport refusal, with a body of the shape
+`{"error": "<name>", "detail": "…"?}` and any member its row names. The
+one exception is the blob fetch's gate, whose refusal is the operation's
+own rejection document (§Media, THE FETCH):
 
 | Status | `error`                     | When                                    |
 |--------|-----------------------------|-----------------------------------------|
 | 400    | `malformed_session_request` | `POST /session` body is none of the three session forms (§Sessions); the nonce survives |
 | 400    | `malformed_challenge`       | the `/challenge` query isn't `principal=<non-negative integer>` |
-| 401    | `session_rejected`          | the `POST /session` handshake refused — one code for every failure of the credential, no detail (§Sessions) |
-| 403    | `prefix_blocked`            | the `POST /session` signed body names a principal whose account sits at or under a prefix the operator has blocked; carries `record` — the takedown record's version address — and no `detail`; the nonce is spent; permanent until a lift (§Sessions) |
+| 401    | `session_rejected`          | the `POST /session` handshake refused for its credential, bare or signed; no `detail` (§Sessions) |
+| 403    | `prefix_blocked`            | the `POST /session` signed body names a principal whose own account sits at or under a prefix the operator has blocked; carries `record`, the takedown record's version address, and no `detail`; the nonce is spent; permanent until a lift (§Sessions) |
 | 400    | `malformed_op_at`           | `POST /op-at` body isn't `{"at": n, "frame": {…}}` |
 | 400    | `write_at_history`          | the `/op-at` frame is a write operation |
 | 400    | `beyond_head`               | the position exceeds the committed head (carries `head`) |
 | 400    | `not_a_position`            | the number is not a committed position (carries `nearest`) |
 | 400    | `malformed_at`              | the `/dump` or `/chain` query isn't `at=<position>` (`/chain` requires it) |
 | 400    | `malformed_changes`         | the `/changes` query isn't `since=<position>` with an optional in-range `limit`, an optional dotted-decimal `under`, and an optional `drafts=true|false` — or its `limit` names a page that would pass the page byte budget (carries `budget` and `fits`, §The change feed) |
-| 400    | `malformed_http`            | the request is not the HTTP subset skepd speaks (bad head, chunked body, a body cut short) |
+| 400    | `malformed_http`            | the request is not the HTTP subset skepd speaks (bad head, chunked body, a body cut short), or is not delivered within its deadlines (§Transport) |
 | 404    | `no_such_endpoint`          | unknown path (including `/dump` on a build without `observe` and `/` on a build without `client`) |
-| 405    | `method_not_allowed`        | known path, wrong method                |
+| 405    | `method_not_allowed`        | known path, wrong method; on the blob upload's family, only after its session gate (`upload_refused`) and its check of the identifier's shape (`malformed_blob`) |
 | 413    | `payload_too_large`         | the declared `Content-Length` exceeds the route's request-body cap — 8 MiB on the frame routes, 64 MiB on the blob upload's body-carrying methods, 16 KiB everywhere else (§Transport); or a blob upload's declared `length` exceeds the per-file cap (§Media) |
-| 400    | `malformed_blob`            | a blob upload request's query or identifier is not the documented shape — `length=<bytes>` at the creation, `offset=<bytes>` at a resume, 32 lowercase hex in the path (§Media) |
-| 403    | `upload_refused`            | the blob upload's session-layer gate: `detail` is `unauthenticated` (no live session), `claim_first` (the board is unclaimed), or `node_tier` (principal 0 of a node, which owns no documents) — before any body byte (§Media) |
+| 400    | `malformed_blob`            | a blob upload request's query or identifier, or the blob fetch's query, is not the documented shape — `length=<bytes>` at the creation, `offset=<bytes>` at a resume, 32 lowercase hex in the path, `i=<address>` naming an element position at the fetch (§Media) |
+| 403    | `upload_refused`            | the blob upload's session-layer gate, before any body byte: `detail` is `unauthenticated` (no live session), `claim_first` (the board is unclaimed), or `node_tier` (principal 0 of a node, which owns no documents); or, at the creation or a resume, the upload setting is closed: `detail` `uploads_closed`, also before any body byte (§Media). Undecided (DAEMON media-ops questions, B1): today a finish whose session died while its body streamed is refused so, `unauthenticated`, after its body, with the death signal. Decided (DAEMON media-ops questions, D3): the row names the upload setting's detail. |
 | 404    | `no_upload`                 | the identifier names no upload of the requester's own — expired, ended, another's, or never minted: one answer (§Media) |
 | 409    | `upload_held`               | another stream holds the upload; retry once that connection ends (§Media) |
 | 409    | `upload_offset`             | a resume stated an offset other than the record's; carries `offset`, the record's (§Media) |
 | 400    | `upload_length`             | the request's bytes would pass the upload's declared length; nothing taken (§Media) |
 | 507    | `deposit_refused`           | the media gate refused the deposit: `scope` names `own`, `venue`, `floor` or `standing`, `ended` whether the upload was ended (refused as the body was written) or kept (refused before it), `offset` the bytes received (§Media) |
-| 500    | `blob_io`                   | the blob store refused I/O; the upload stands at its last durable point (§Media) |
-| 503    | `index_rebuilding`          | the cell index is being rebuilt from the board after an open, and this request is one of its three readers — the blob upload's creation or resume, or the deposit read; retry shortly (§Media) |
-| 503    | `index_failed`              | the cell index's rebuild after an open DIED on its thread and the index FAILED for the life of the process, and this request is one of its three readers — the blob upload's creation or resume, or the deposit read; `detail` names the state and the act, a restart, the operator's: no second ask succeeds before it (§Media) |
-| 503    | `feed_rebuilding`           | a `/changes` page that would reach a position the daemon is still making good behind the listener after an open — one a lost or torn `commits.log` left uncovered, or a bare position a lost or cut `feed-index.log` left unclassified, which the open no longer sorts before it serves — pages below and above the pending positions serve, and `/events` is untouched; retry shortly, as `history_busy` is — save where the walk's thread has died, which `detail` says: the positions then stay so until a restart, and no retry succeeds before it (§The change feed) |
+| 500    | `blob_io`                   | the blob store refused I/O: at the upload, which stands at its last durable point, or at the fetch, reading the file for any cause but its absence (§Media). Decided (DAEMON media-ops questions, D2): the row names the fetch's store fault. |
+| 503    | `index_rebuilding`          | the cell index is still being rebuilt after an open, and this request is one of its three readers — the blob upload's creation or resume, or the deposit read; retry shortly (§Media) |
+| 503    | `index_failed`              | the cell index's rebuild after an open failed, and this request is one of its three readers — the blob upload's creation or resume, or the deposit read; the refusal stands for the life of the process, and `detail` names the act, a restart (§Media) |
+| 503    | `feed_rebuilding`           | a `/changes` page would reach a position the daemon is still recovering after an open — one a lost or torn `commits.log` left uncovered, or one a lost or cut `feed-index.log` left unclassified; pages below and above it serve, and `/events` is untouched; retry shortly, as for `history_busy`. Where the recovery's thread has died, `detail` says so, and those positions are refused until a restart (§The change feed) |
 | 404    | `no_value`                  | the blob fetch's `i` names an element position the document never minted (§Media, THE FETCH) |
 | 404    | `not_a_cell`                | the fetch's `i` holds a value naming no media cell — prose, a def, a record of another kind (§Media, THE FETCH) |
-| 404    | `unknown_cell_schema`       | the fetch's `i` holds a value naming a media kind under no schema this board reads — D13's halt (§Media, THE FETCH) |
-| 404    | `blind_cell`                | the fetch's `i` holds a BLIND document's cell: its picture is its owner's, and this board holds no byte of it (§Media, THE FETCH) |
+| 404    | `unknown_cell_schema`       | the fetch's `i` holds a value naming a media kind under no schema this board reads (§Media, THE FETCH) |
+| 404    | `blind_cell`                | the fetch's `i` holds a BLIND document's cell, whose file this board does not hold (§Media, THE FETCH) |
 | 404    | `blob_missing`              | the fetch's cell names a hash the store has no file for; carries `hash` and `size`, the cell's (§Media, THE FETCH) |
 | 404    | `blob_damaged`              | the fetch's file is not the deposit the cell names — the wrong length, or the wrong bytes under the right name; carries `hash` and `size` (§Media, THE FETCH) |
 | 503    | `fetch_busy`                | all fetch permits are in use; retry shortly (§Media, THE FETCH) |
 | 503    | `upload_busy`               | all upload permits are in use — the blob upload's creation or resume past the upload pool, before any body byte; retry shortly (§Media, THE PERMIT) |
-| 410    | `history_reclaimed`         | the position (`/op-at`) predates retained history — never where the journal is kept whole (`--reclaim-journal never`) — or the `since` fence (`/changes`) lies below the first line the change feed's files hold — a hole an earlier build's compaction or an un-re-coverable lost region left, never the journal's reclamation, which the feed outlives (carries `floor` when known); an `/op-at` `doc_metadata` list is never refused so: each document it needed the position for answers the code in its entry's place, the list `200` (§Reading history) |
-| 503    | `history_busy`              | all historical-reconstruction permits (`/op-at`, `/dump?at`, `/chain?at`) are in use; retry shortly; an `/op-at` `doc_metadata` list is never refused so: each document it needed the position for answers the code in its entry's place, the list `200` (§Reading history) |
-| 503    | `scan_busy`                 | the class-scan bound refused the read — a `find_links_ftt`/`count_ftt`/`window_ftt` on `/op` whose four-set is a class scan (`ty` alone, all-`"any"`, or a `home` span that does not lie inside one document: at an account or the node, or reaching past the document it starts at or under) with every class-scan permit in use, or a `find_links_v`/`count_v`/`window_v`/`retrieve_endsets`/`delete_orphans` whose document still holds its two region reads after a bounded wait (2 ms at most) or whose board holds its six (§Link discovery reads); `detail` names the bound that refused — the class pool, the document's width or the ceiling — in one fixed sentence each, the three §Link discovery reads quotes; carries `op`; retry shortly |
-| 503    | `write_busy`                | all write permits are in use — a write on `/op` past the write permit pool, refused before the credential lock and the guard are taken, nothing committed (§The model); carries `op`; retry shortly |
-| 500    | `internal_panic`            | a handler bug; the daemon stays up. On `POST /op` the `500` is no verdict on a write, only its lost answer: the write may have committed before the panic — its position then on the change feed as a bare entry, its testimony lost (§The change feed) — or reached the journal with the kernel halting its write paths (`writes.halted` true, §The other endpoints), a restart then replaying it; or it committed nothing. Read the feed before reissuing it: its acknowledgment may never have reached the idempotency memo (§Correlation and idempotency) |
-| 500    | `history_io` / `history_corrupt` | reading the journal for a historical position failed / found at-rest corruption; a history read's `history_io` carries one fixed `detail`, naming nothing on the daemon's host — no path, no file, no OS words |
+| 410    | `history_reclaimed`         | the position (`/op-at`) predates the journal's retained history, or the `since` (`/changes`) lies below the lowest the change feed can answer (§The change feed); carries `floor`, the oldest position still answerable, when there is one. Never for an `/op-at` `doc_metadata` list, whose entries carry the code instead (§Reading history) |
+| 503    | `history_busy`              | all historical-reconstruction permits (`/op-at`, `/dump?at`, `/chain?at`) are in use; retry shortly. Never for an `/op-at` `doc_metadata` list, whose entries carry the code instead (§Reading history) |
+| 503    | `scan_busy`                 | the class-scan bound refused the read — a `find_links_ftt`/`count_ftt`/`window_ftt` on `/op` whose four-set is a class scan (`ty` alone, all-`"any"`, or a `home` span that does not lie inside one document) with every class-scan permit in use, or a `find_links_v`/`count_v`/`window_v`/`count_v_by_home`/`find_links_v_history`/`retrieve_endsets`/`delete_orphans` whose document still holds its two region reads after a bounded wait (2 ms at most) or whose board holds its six (§Link discovery reads); `detail` names the bound that refused — the class pool, the document's width or the ceiling — in one fixed sentence each; carries `op`; retry shortly. Decided (DAEMON read-ops questions, D4): the row names every region read the daemon refuses so. |
+| 503    | `write_busy`                | all write permits are in use — a write on `/op` past the write permit pool, before it takes any lock, nothing committed (§The model); carries `op`; retry shortly |
+| 500    | `internal_panic`            | a handler failed; the daemon stays up. On `POST /op` the write may or may not have committed (§The change feed, §Correlation and idempotency) |
+| 500    | `history_io` / `history_corrupt` | reading the journal for a historical position failed / found at-rest corruption; a history read's `history_io` carries one fixed `detail` that names nothing on the daemon's host. Undecided (PUB feed questions, B18): today a `/changes` page that cannot read the feed's files answers with the system's own words in its `detail`. |
 | 500    | `no_journal`                | the daemon runs without a journal (in-memory mode); history is unavailable |
 
 ### Determinism

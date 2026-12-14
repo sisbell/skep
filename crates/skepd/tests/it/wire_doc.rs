@@ -1205,11 +1205,10 @@ fn doc_states_the_correspondence_fence() {
 /// home, the plan with its two skips, that a skipped entry has no group
 /// in the signed body, the memo ahead of the admission, and the eight
 /// tokens' rows, each permanent, with their sites; §Rejection codes
-/// carries the eight tokens and the claim refusal's site and detail;
-/// §Links (writes) the `retract` entry's token; §Correlation and
-/// idempotency the memo's place; §The change feed the row's homes. The
-/// daemon's answers are pinned in `publish.rs` and `signed_ops.rs`; this
-/// pins that the contract says so.
+/// carries the eight tokens; §Links (writes) the `retract` entry's token;
+/// §Correlation and idempotency the memo's place; §The change feed the
+/// row's homes. The daemon's answers are pinned in `publish.rs` and
+/// `signed_ops.rs`; this pins that the contract says so.
 #[test]
 fn doc_states_the_deposits_their_body_and_their_tokens() {
     let arrangement = prose("\n### Arrangement (document editing)", &["\n### Media"]);
@@ -1243,7 +1242,6 @@ fn doc_states_the_deposits_their_body_and_their_tokens() {
     for token in ["`link_home_refused`", "`old_refused`", "`duplicate_original`", "`read_with_in_links`", "`retract_refused`", "`read_with_refused`", "`supersede_refused`", "`claim_refused`"] {
         assert!(codes.contains(token), "§Rejection codes carries {token}");
     }
-    assert!(codes.contains("`site.addr` the edition, `detail` member_stands"), "§Rejection codes states the claim refusal's site and detail");
     let links = prose("\n### Links (writes)", &["\n### Links (raw reads)"]);
     assert!(links.contains("`retract_refused`"), "§Links (writes) names the retract entry's token");
     let memo = prose("\n### Correlation and idempotency", &["\n### HTTP status codes"]);
@@ -1259,10 +1257,10 @@ fn doc_states_the_deposits_their_body_and_their_tokens() {
 /// in the one commit after the deposits and ahead of the re-window, the
 /// fresh mark ahead of the retraction, states the plan's (4′) with its nine
 /// causes and the skip, and keeps the rider out of the signed groups;
-/// §Rejection codes carries the token with its details and its row; §Links
-/// (writes) names the rider's token; §The change feed names the ended
-/// original's home. The daemon's answers are pinned in `publish.rs`; this
-/// pins that the contract says so.
+/// §Rejection codes carries the token; §Links (writes) names the rider's
+/// token; §The change feed names the ended original's home. The daemon's
+/// answers are pinned in `publish.rs`; this pins that the contract says
+/// so.
 #[test]
 fn doc_states_the_private_rider_and_its_token() {
     let arrangement = prose("\n### Arrangement (document editing)", &["\n### Media"]);
@@ -1295,9 +1293,7 @@ fn doc_states_the_private_rider_and_its_token() {
         assert!(shot.contains(fact), "§The publish shot and head-float says {fact:?}");
     }
     let codes = prose("\n### Rejection codes", &["\n### The version-chain refusals"]);
-    for fact in ["`original_refused` (an entry of the originals rider", "unclaimed — no active claim of yours names the original as old and a mark of this request's retract list as new"] {
-        assert!(codes.contains(fact), "§Rejection codes says {fact:?}");
-    }
+    assert!(codes.contains("`original_refused`"), "§Rejection codes carries the token");
     let links = prose("\n### Links (writes)", &["\n### Links (raw reads)"]);
     assert!(links.contains("`original_refused`"), "§Links (writes) names the rider's token");
     let feed = prose("\n## The change feed", &["\n## The other endpoints"]);
@@ -1313,8 +1309,8 @@ fn doc_states_the_private_rider_and_its_token() {
 /// `head_moved` first, the list refused whole with the trunk's head — the
 /// claim's home and stored form, the fifth kind byte and its group with the
 /// member BY TAG, the race's refusal ahead of the signature check, the
-/// reads and the permanence; §Rejection codes carries the token with its
-/// details; §Link discovery reads states `in_claims` over a member;
+/// reads and the permanence; §Rejection codes carries the token; §Link
+/// discovery reads states `in_claims` over a member;
 /// §Credential refusals names the merged version's claim among the class.
 /// The daemon's answers are pinned in `publish.rs` and `nullify_class.rs`;
 /// this pins that the contract says so.
@@ -1358,17 +1354,7 @@ fn doc_states_the_supersession_claim_a_publication_carries() {
         assert!(shot.contains(fact), "§The publish shot and head-float says {fact:?}");
     }
     let codes = prose("\n### Rejection codes", &["\n### The version-chain refusals"]);
-    for fact in [
-        "`supersede_refused` (a supersede entry",
-        "head_moved, a member stands and the base is not the trunk's head",
-        "`site.index` 0 and `site.addr` the trunk's head",
-        "not_member",
-        "base, the daughter the member the shot appends to",
-        "duplicate, a second entry naming one daughter",
-        "links, originals, read-with and supersede entries",
-    ] {
-        assert!(codes.contains(fact), "§Rejection codes says {fact:?}");
-    }
+    assert!(codes.contains("`supersede_refused`"), "§Rejection codes carries the token");
     let discovery = prose("\n### Link discovery reads", &["\n### Grants"]);
     assert!(discovery.contains("`in_claims{y: a daughter}` answers the claims publications deposited over it"), "§Link discovery reads states the member key");
     assert!(discovery.contains("neither a resident link nor a registered member answers `[]`"), "§Link discovery reads states the empty answer");
@@ -1377,7 +1363,7 @@ fn doc_states_the_supersession_claim_a_publication_carries() {
     assert!(credentials.contains("so a published merge's claim is never retractable by its owner"), "§Credential refusals states the permanence");
 }
 
-/// THE KEPT PLACES (the link-sets design §5.7; lane S2; every named draft
+/// THE KEPT PLACES (the link-sets design §5.7; every named draft
 /// re-windowed, skep #739): §Arrangement's `publish` names the `places`
 /// member — parallel to `ispans`, a V-position or `null` per entry, outside
 /// the signed frame, absent the shot as before — and the `also_places`
@@ -1430,11 +1416,7 @@ fn doc_states_the_kept_places_and_their_refusal() {
         "§Rejections states `site.addr` on the two re-window codes"
     );
     let codes = prose("\n### Rejection codes", &["\n### The version-chain refusals"]);
-    assert!(
-        codes.contains("`kept_place_moved` (the publication's re-window"),
-        "§Rejection codes carries the token"
-    );
-    assert!(codes.contains("`site.index` the ispans entry and `site.addr` that draft"), "§Rejection codes states the draft on the code");
+    assert!(codes.contains("`kept_place_moved`"), "§Rejection codes carries the token");
     let feed = prose("\n## The change feed", &["\n## The other endpoints"]);
     assert!(
         feed.contains("or re-windowed it at a place its `also_places` entry carries (minting nothing in it)"),
@@ -1492,25 +1474,20 @@ fn doc_states_the_kept_base() {
 
 /// The contract states the marker put back (skep #870).
 ///
-/// §Arrangement's `merge` names its optional `at`, the board's check of it
-/// and its refusal; §Rejection codes
-/// carries the token; the response envelope's `doc_metadata` keeps the
-/// position through a take-back's undo; and §The change feed's row names
-/// the position put back. The daemon's answers are pinned in
-/// `set_arrangement.rs` and the stores' suites; this pins that the contract
-/// says so.
+/// The `set_arrangement` row names `merge.at` and the token of its
+/// refusal; §Rejection codes carries the token; the response envelope's
+/// `doc_metadata` keeps the position through a take-back's undo; and §The
+/// change feed's row names the position put back. The daemon's answers are
+/// pinned in `set_arrangement.rs` and the stores' suites; this pins that
+/// the contract says so.
 #[test]
 fn doc_states_the_marker_put_back() {
-    let arrangement = prose("\n### Arrangement (document editing)", &["\n### Media"]);
-    for fact in [
-        "`at`, optional, PUTS A MARKER BACK",
-        "`at` without a `base` is `malformed`, and any other `at` is `marker_not_restorable`, nothing written",
-        "the merge's position (`marker_not_restorable`), then `empty_result` and each change's shape",
-    ] {
-        assert!(arrangement.contains(fact), "§Arrangement says {fact:?}");
+    let landing = op_row("set_arrangement");
+    for token in ["`merge.at`", "`marker_not_restorable`"] {
+        assert!(landing.contains(token), "the `set_arrangement` row names {token}");
     }
     let codes = prose("\n### Rejection codes", &["\n### ", "\n## "]);
-    assert!(codes.contains("`marker_not_restorable` (set_arrangement whose merge names a position"), "§Rejection codes carries the token");
+    assert!(codes.contains("`marker_not_restorable`"), "§Rejection codes carries the token");
     let envelope = prose("\n## The response envelope", &["\n## Rejections"]);
     assert!(envelope.contains("PUT BACK as it stood by one whose `merge` names the marker's `at`"), "§The response envelope keeps the position");
     let feed = prose("\n## The change feed", &["\n## The other endpoints"]);
@@ -1518,7 +1495,7 @@ fn doc_states_the_marker_put_back() {
 }
 
 /// THE STRAY PLACES (the link-sets design §5.7, "AND THE STRAY PLACES WITH
-/// THEM"; §5.5, the counterpart first; lane F4): §Arrangement's `places`
+/// THEM"; §5.5, the counterpart first): §Arrangement's `places`
 /// names an ispan of either kind — the draft's, or a stray ispan of `doc`'s own
 /// identity or of another document's words, re-composed by reference to a
 /// record the caller may read, wherever homed — and stands beside any ispan
@@ -1526,8 +1503,8 @@ fn doc_states_the_marker_put_back() {
 /// the stray arm in either list, its record read over every record the
 /// caller may read, its check, its token with the entry and the draft, and
 /// the window it refuses rather than keeps; §Rejection codes carries the
-/// token and its table row. The daemon's answers are pinned in `publish.rs`
-/// and the stores' suites; this pins that the contract says so.
+/// token. The daemon's answers are pinned in `publish.rs` and the stores'
+/// suites; this pins that the contract says so.
 #[test]
 fn doc_states_the_stray_places_and_their_refusal() {
     let arrangement = prose("\n### Arrangement (document editing)", &["\n### Media"]);
@@ -1562,15 +1539,14 @@ fn doc_states_the_stray_places_and_their_refusal() {
         assert!(shot.contains(fact), "§The publish shot and head-float says {fact:?}");
     }
     let codes = prose("\n### Rejection codes", &["\n### The version-chain refusals"]);
-    assert!(codes.contains("and `stray_place_unrecorded` (the re-window's stray arm"), "§Rejection codes carries the token");
-    assert!(codes.contains("that no correspondence record the caller may read names whole as its to-span, wherever homed"), "§Rejection codes states the widened read");
+    assert!(codes.contains("`stray_place_unrecorded`"), "§Rejection codes carries the token");
 }
 
 /// THE STAGED BYTES, THE PRICE's TERM BESIDE ITS READS (the link-sets design
-/// §5.6, M6; lane F4): §The publish shot and head-float's budget paragraph
+/// §5.6, M6): §The publish shot and head-float's budget paragraph
 /// states the term, its table, the transaction budget it is held to and why
-/// the body cap alone does not hold it; §Rejection codes' entry carries the
-/// second cause and the figure.
+/// the body cap alone does not hold it; §Rejection codes carries the
+/// figure.
 #[test]
 fn doc_states_the_staged_bytes_term_of_the_publication_price() {
     let shot = prose("\n### The publish shot and head-float", &["\n### Credential refusals"]);
@@ -1588,38 +1564,27 @@ fn doc_states_the_staged_bytes_term_of_the_publication_price() {
     }
     assert_eq!(skep_links::ReadPrice::BYTE_BUDGET, 64 * 1024 * 1024, "the budget as the document states it");
     let codes = prose("\n### Rejection codes", &["\n### The version-chain refusals"]);
-    assert!(codes.contains("its in-lock reads and its staged bytes, `publication_over_budget`"), "§Rejection codes names the second cause");
-    assert!(codes.contains(&format!("past the kernel's `MAX_TXN_BYTES` = {}", skep_links::ReadPrice::BYTE_BUDGET)), "§Rejection codes states the figure");
+    assert_eq!(figure_after(&codes, "`MAX_TXN_BYTES` = ") as u64, skep_links::ReadPrice::BYTE_BUDGET, "§Rejection codes states the figure");
     assert!(shot.contains("| `publication_over_budget` | permanent | — | the request's in-lock reads are priced past `MAX_PUBLICATION_READS`, or the bytes its commit would stage past the kernel's `MAX_TXN_BYTES`"), "the table row's second cause");
 }
 
-/// THE RE-INSERT's TWO BUDGETS UNDER ONE CODE: §Rejection codes' entry and
-/// the publish table state both causes of `too_many_values` — the positions,
-/// arithmetic on the request, and the units, counted off the drafts' stored
-/// values — each with M5's own figure, the order the two are asked in and
-/// where the count stops; the budget paragraph prices a shot's values by the
-/// unit and a stray place by the records the caller may read; and §Media
-/// states the budgets the door reads within and the cell index's read by
-/// stored piece. The daemon's answers are pinned in `signed_ops.rs` and
-/// `publication_reads.rs`; this pins that the contract says so.
+/// THE RE-INSERT's TWO BUDGETS UNDER ONE CODE: §Rejection codes carries
+/// both budgets' figures; the publish table states both causes of
+/// `too_many_values` — the positions, arithmetic on the request, and the
+/// units, counted off the drafts' stored values — each with M5's own figure,
+/// the order the two are asked in and where the count stops; the budget
+/// paragraph prices a shot's values by the unit and a stray place by the
+/// records the caller may read; and §Media states the budgets the door
+/// reads within and the cell index's read by stored piece. The daemon's
+/// answers are pinned in `signed_ops.rs` and `publication_reads.rs`; this
+/// pins that the contract says so.
 #[test]
 fn doc_states_the_reinserts_two_budgets_under_one_code_and_what_is_read_by_the_unit() {
     let positions = skep_arrangement::MAX_REINSERTED_VALUES;
     let units = skep_arrangement::MAX_REINSERTED_UNITS;
     let codes = prose("\n### Rejection codes", &["\n### The version-chain refusals"]);
-    for fact in [
-        "`too_many_values` (a shot's re-insert past either of M5's two budgets — one code for both causes, told apart by the store's message".to_string(),
-        format!("its draft-native ispans name more than `MAX_REINSERTED_VALUES` = {positions} distinct positions"),
-        "arithmetic on the request, asked after the source gate and ahead of every stored value".to_string(),
-        format!("those positions come to more than `MAX_REINSERTED_UNITS` = {units} units"),
-        "a unit a value that is not one byte, or a whole ispan of one-byte values standing together in a stretch of positions the shot mints at one time, two staged records either way".to_string(),
-        "counted off the drafts' stored values as the commit will stage them, in the ispans' order and ahead of anything staged".to_string(),
-        "the count stops at the first unit past the budget or at the first position that holds no value, whichever it meets first, and that one answers: this code, or `dangling_source`".to_string(),
-        "a shot cannot be split to meet either".to_string(),
-        "the shot's placement and its values by the unit, an atom or a whole run of single bytes".to_string(),
-    ] {
-        assert!(codes.contains(&fact), "§Rejection codes says {fact:?}");
-    }
+    assert_eq!(figure_after(&codes, "`MAX_REINSERTED_VALUES` = "), positions, "§Rejection codes states the positions' budget");
+    assert_eq!(figure_after(&codes, "`MAX_REINSERTED_UNITS` = "), units, "§Rejection codes states the units' budget");
     let shot = prose("\n### The publish shot and head-float", &["\n### Credential refusals"]);
     for fact in [
         format!(
@@ -1655,32 +1620,28 @@ fn doc_states_the_reinserts_two_budgets_under_one_code_and_what_is_read_by_the_u
     );
 }
 
-/// ONE CAUSE EACH, AND NO PRICED WAY TO A SPAN: §Rejection codes gives
-/// each of `too_many_ispans`' two budgets one cause — the placement's, the
-/// ispans a request places past `MAX_PLACED_ISPANS`, naming the three
-/// placements a frame can carry that far and holding a reinstate at the
-/// wire's list cap, where the codec refuses the frame; and the list's
-/// (`doc_states_the_cap_on_an_ispan_list_and_each_write_it_refuses` below) —
-/// and states `slot_too_large`'s figure, `MAX_SLOT_SPANS`, each figure the
-/// store's own; says of a copy's spec that reaching a span is a descent of
-/// the source's arrangement, so it is never refused for the source's
-/// fragmentation; says the same of the three reads that resolve spans and
-/// of the region reads; and keeps one read priced by its document's
+/// ONE CAUSE EACH, AND NO PRICED WAY TO A SPAN: §Rejection codes states
+/// the placement's budget, `MAX_PLACED_ISPANS`, `slot_too_large`'s,
+/// `MAX_SLOT_SPANS`, and a compare operand's, each figure the store's own
+/// (the list's budget is checked by
+/// `doc_states_the_cap_on_an_ispan_list_and_each_write_it_refuses` below);
+/// says the reads that resolve spans and the region reads are never refused
+/// for the way to a span; and keeps one read priced by its document's
 /// fragmentation, the line read, at the figure its refusal renders. The
 /// section prices nothing in ispan-list steps and names no ispan-list walk,
-/// and the document names neither budget of steps. The stores' answers are
-/// pinned in each crate's own budget cells; this checks the document's
-/// figures and causes against them.
+/// and the document names neither budget of steps. The `reinstate` row
+/// states the frame's own figure, the wire's list cap, and the codec holds
+/// a reinstate to it. The stores' answers are pinned in each crate's own
+/// budget cells; this checks the document's figures and causes against
+/// them.
 #[test]
 fn doc_states_one_cause_each_for_the_ispan_and_slot_refusals_and_prices_no_way_to_a_span() {
     let placed = skep_arrangement::MAX_PLACED_ISPANS;
     let spans = skep_links::MAX_SLOT_SPANS;
     let walked = skep_retrieval::MAX_COMPARE_OPERAND_BLOCKS * skep_retrieval::MAX_COMPARE_OPERAND_BLOCKS;
     let codes = prose("\n### Rejection codes", &["\n### The version-chain refusals"]);
+    assert_eq!(figure_after(&codes, "`MAX_PLACED_ISPANS` = "), placed, "§Rejection codes states the placement's budget");
     for fact in [
-        format!("`too_many_ispans` (two budgets of M5's under one code, each with one cause. THE PLACEMENT — a copy's, a set_arrangement's or a shot's — past M5's `MAX_PLACED_ISPANS` = {placed} ispans: the ispans a request places are all it counts"),
-        format!("A reinstate never reaches it: its frame's ispans are one list under the wire's list cap, {spans} ispans, a frame past that `malformed` at the parse, so a reinstate of more ispans is split by its caller at {spans} ispans a frame"),
-        "A copy's spec reaches its span by a descent of its source's arrangement, whatever the source holds, so a spec aimed past its source's arranged end places nothing and is never refused for the source's fragmentation".to_string(),
         format!("`slot_too_large`: a slot holds more than `MAX_SLOT_SPANS` = {spans} spans"),
         format!(
             "a compare operand NAMES more than `MAX_COMPARE_OPERAND_BLOCKS` = {} spans, one resolution apiece whatever it yields; refused before a span is walked",
@@ -1700,11 +1661,8 @@ fn doc_states_one_cause_each_for_the_ispan_and_slot_refusals_and_prices_no_way_t
     for retired in ["MAX_COPY_RESOLVE_STEPS", "MAX_SLOT_RESOLVE_STEPS"] {
         assert!(!whole.contains(retired), "wire.md names {retired}, a budget no store charges");
     }
-    // The placement names no reinstate among those that reach its budget,
-    // and the codec holds a reinstate's frame at the figure the clause
-    // states: that many ispans parse, one more is a parse fault.
-    assert!(!codes.contains("a reinstate's, a set_arrangement's"), "§Rejection codes names a reinstate among the placements that reach the budget");
-    assert!(!codes.contains("a copy or a reinstate past it is split"), "§Rejection codes splits a reinstate at the placement budget");
+    // The codec holds a reinstate's frame at the figure its row states:
+    // that many ispans parse, one more is a parse fault.
     let reinstate = |ispans: usize| {
         let ispan = r#"{"i_start":"1.0.1.0.64.0.1.4","origin":"1.0.1.0.64","width":"1"}"#;
         format!(r#"{{"as_of":7,"at":{{"ordinal":"1","subspace":"1"}},"doc":"1.0.1.0.64","op":"reinstate","ispans":[{}]}}"#, vec![ispan; ispans].join(","))
@@ -1713,14 +1671,8 @@ fn doc_states_one_cause_each_for_the_ispan_and_slot_refusals_and_prices_no_way_t
     assert!(JsonCodec.parse(reinstate(spans).as_bytes()).is_ok(), "a reinstate of the list cap's ispans is admitted");
     let past = JsonCodec.parse(reinstate(spans + 1).as_bytes()).expect_err("one ispan past it is a parse fault");
     assert!(past.to_string().contains(&format!("past the {spans}-element wire cap")), "the parse names the list cap: {past}");
-    let row = op_row("reinstate");
-    for fact in [
-        format!("The frame's `ispans` is one list under the wire's list cap — {} ispans, `malformed` past it at the parse", grouped(spans)),
-        format!("so a reinstate of more ispans is split by its caller at {} a frame, and the store's budget on one placement, `MAX_PLACED_ISPANS` = {}, stands past anything one frame carries", grouped(spans), grouped(placed)),
-    ] {
-        assert!(row.contains(&fact), "the `reinstate` row says {fact:?}");
-    }
-    assert!(!row.contains("a placement past `MAX_PLACED_ISPANS` is `too_many_ispans`"), "the `reinstate` row states a refusal no frame of it reaches");
+    let figure = format!("{} ispans", grouped(spans));
+    assert!(op_row("reinstate").contains(&figure), "the `reinstate` row states the frame's figure, {figure:?}");
     // The stores' own messages carry the one cause, and its figure.
     let ispans = skep_arrangement::CopyError::TooManyIspans.to_string();
     let slot = skep_links::MakeLinkError::SlotTooLarge.to_string();
@@ -1748,43 +1700,28 @@ fn grouped(n: usize) -> String {
     groups.join(",")
 }
 
-/// THE CAP ON An ISPAN LIST, AND EACH WRITE IT REFUSES: §Rejection codes gives
-/// `too_many_ispans` its second budget, the ispans a write would leave a
-/// document's list holding past `MAX_LIST_ISPANS`, with the store's own
-/// figure — the writes that answer it, what the rejection carries, how it
-/// is told from the placement's, that nothing is written and that a write
-/// leaving the list at the cap lands; §Arrangement states the cap once and
-/// each of its seven writes names the refusal in its own row; the publish
-/// table carries it beside the placement's row; and `make_link`'s row
-/// states the seat's figure. The store's lowering agrees with what the
-/// section says the rejection carries: the list's names its document and
-/// states the count and the cap, the placement's carries neither. The
-/// daemon's answer is pinned in `edit.rs`; this pins that the contract says
-/// so.
+/// THE CAP ON An ISPAN LIST, AND EACH WRITE IT REFUSES: §Rejection codes
+/// states `too_many_ispans`' second budget, `MAX_LIST_ISPANS`, at the
+/// store's own figure; §Arrangement states the cap once, at the same
+/// figure, and each of its seven writes names the refusal in its own row;
+/// the publish table carries it beside the placement's row; and
+/// `make_link`'s row states the seat's figure. The store's lowering agrees
+/// with what §Rejection codes says the rejection carries: the list's names
+/// its document and states the count and the cap, the placement's carries
+/// neither. The daemon's answer is pinned in `edit.rs`; this pins that the
+/// contract says so.
 #[test]
 fn doc_states_the_cap_on_an_ispan_list_and_each_write_it_refuses() {
     use skep_febe::Lower;
     let cap = skep_arrangement::MAX_LIST_ISPANS;
     let codes = prose("\n### Rejection codes", &["\n### The version-chain refusals"]);
-    for fact in [
-        format!("THE LIST — a write that would leave a document's ispan list longer than M5's `MAX_LIST_ISPANS` = {cap} ispans: the ispans the list would hold once the write is made are all it counts, whatever the write places"),
-        "Every write that can grow a list answers it — an insert, a copy, a reinstate, an edit and a set_arrangement by what they place; a delete and a rearrange where a cut falls inside an ispan and leaves it two; a publish, of the member it mints and of each draft it re-windows; a make-link's seat, of its home's link list".to_string(),
-        "permanent, `site.addr` the document whose list it is and `detail` the count the write would have left beside the cap, so a rejection that names a site is the list's and one that names none is the placement's".to_string(),
-        "nothing is written, a write that leaves the list at the cap exactly lands, and so does every write that adds no ispan".to_string(),
-        "It caps how finely a list is cut, never what a document holds".to_string(),
-    ] {
-        assert!(codes.contains(&fact), "§Rejection codes says {fact:?}");
-    }
+    assert_eq!(figure_after(&codes, "`MAX_LIST_ISPANS` = "), cap, "§Rejection codes states the list's budget");
     let arrangement = prose("\n### Arrangement (document editing)", &["\n**`insert`** —"]);
-    let stated = format!("The list cap: a document's arrangement is a list of ispans, and one list holds at most {} of them (M5's `MAX_LIST_ISPANS`)", grouped(cap));
-    assert!(arrangement.contains(&stated), "§Arrangement says {stated:?}");
-    assert!(
-        arrangement.contains("It is judged on the list as the write would leave it, behind the write's own checks: last of all for the five in-place edits, `edit` and `set_arrangement`; for `publish`, of the member at the end of the shot's own table and of each draft at the end of its re-window"),
-        "§Arrangement says where the cap is judged"
-    );
+    let stated = format!("{} ispans (`MAX_LIST_ISPANS`)", grouped(cap));
+    assert!(arrangement.contains(&stated), "§Arrangement states the cap, {stated:?}");
     for op in ["insert", "delete", "copy", "reinstate", "rearrange", "edit", "set_arrangement"] {
         let row = op_row(op);
-        assert!(row.contains("past the list cap (above)") && row.contains("`too_many_ispans`"), "the `{op}` row names the list cap's refusal: {row}");
+        assert!(row.contains("`too_many_ispans`"), "the `{op}` row names the list cap's refusal: {row}");
     }
     let table = prose("\n### The publish shot and head-float", &["\n### Credential refusals"]);
     let row = format!("| `too_many_ispans` | permanent | `addr` = the document whose list it is | the list cap (§Rejection codes): the member the shot would mint would hold more ispans than an ispan list may (M5's `MAX_LIST_ISPANS` = {cap};");
@@ -1896,14 +1833,8 @@ fn doc_states_the_stretch_list_its_signed_row_and_the_terms_a_member_serves() {
     ] {
         assert!(feed.contains(fact), "§The change feed says {fact:?}");
     }
-    let set = op_row("set_arrangement");
-    for fact in [
-        "the ispans of ALL its changes together are at most 65,536",
-        "rides ONE frame and one commit up to it",
-        "`malformed` past it with the count, never split across frames",
-    ] {
-        assert!(set.contains(fact), "the `set_arrangement` row says {fact:?}");
-    }
+    let placed = format!("{} ispans", grouped(skep_arrangement::MAX_PLACED_ISPANS));
+    assert!(op_row("set_arrangement").contains(&placed), "the `set_arrangement` row states the ispans one frame places, {placed:?}");
     let shot = prose("\n### The publish shot and head-float", &["\n### Credential refusals"]);
     for fact in [
         "where the shot names `stretches` (§Arrangement, `publish`), THE CHANGE",
@@ -1917,9 +1848,6 @@ fn doc_states_the_stretch_list_its_signed_row_and_the_terms_a_member_serves() {
     ] {
         assert!(shot.contains(fact), "§The publish shot and head-float says {fact:?}");
     }
-    let codes = prose("\n### Rejection codes", &["\n### The publish shot and head-float"]);
-    assert!(codes.contains("its frame's own cap, the same 65536 ispans over all its changes, is the parse's"), "§Rejection codes states the frame's ispans cap");
-    assert!(codes.contains("a shot's placement is the ispans it places, each stretch's accumulated apart, and no ispan of its base is counted"), "§Rejection codes states what a shot's placement counts");
     // The request example that names its stretches is a frame the codec
     // parses to a shot of one stretch, which the store's own rule admits.
     let example = blocks().into_iter().find(|(kind, name, body)| kind == "request" && name == "publish" && body.contains("\"stretches\"")).expect("the example of a shot naming its change").2;
@@ -2033,9 +1961,9 @@ fn doc_states_the_price_read_whose_figures_it_answers_and_how_a_client_admits() 
 /// eleven kinds the check runs on and states the frame's rows once — the
 /// stored slot row under `0x03`, its EMPTY spelling, the address-list row,
 /// the pair's row, the EMPTY body — and that the armed set gained no cause;
-/// each op's paragraph carries its `attest` statement (the mints' EMPTY
-/// body over the parent account, the well-known creation's over the slot
-/// document's own address); §Links (writes) states `nullify`'s and
+/// §Namespace's mints carry their `attest` statement, the EMPTY body over
+/// the parent account, and the `version` row states the EMPTY body's form;
+/// §Links (writes) states `nullify`'s and
 /// `assert_sup`'s class constants, read here from the store's reserved
 /// addresses, and the EMPTY slot row; and §The change feed states the
 /// third absence. The daemon's bytes are pinned in `signed_ops.rs` and
@@ -2069,11 +1997,7 @@ fn doc_states_the_eleven_cells_and_the_stored_slot_row() {
     ] {
         assert!(namespace.contains(fact), "§Namespace says {fact:?}");
     }
-    let arrangement = prose("\n### Arrangement (document editing)", &["\n### Media"]);
-    assert!(
-        arrangement.contains("never the trunk of `d_src` — `op` `version` and `body` EMPTY"),
-        "§Arrangement states the version's cell over the parent account"
-    );
+    assert!(op_row("version").contains("`be32(0)`"), "the `version` row states its EMPTY body's form");
     let links = prose("\n### Links (writes)", &["\n### Links (raw reads)"]);
     let reserved = skep_links::ReservedAddrs::format();
     for form in [
@@ -2942,28 +2866,17 @@ fn doc_states_the_other_reads_in_pages_and_the_previews_number() {
     assert_eq!((rho1.len(), rho2.len()), (1, 1), "both operands ride the continuation as first sent");
 }
 
-/// **An edit carries no landing, as the document states it.** §Arrangement's
-/// `edit` row says `base` and `merge` are a landing's terms and
-/// `set_arrangement`'s alone, an `edit` carrying either refused at the
-/// parse with nothing written and no row, `head` the one of the three it
-/// keeps; and the codec holds the document to it — its own `edit` example
-/// parses, and with a `base` or a `merge` beside it is refused as an
+/// **An edit carries no landing.** The `edit` row names `head`, which an
+/// `edit` may carry, and `base` and `merge`, which it may not; and the
+/// codec holds the document to it: its own `edit` example parses, with a
+/// `head` too, and with a `base` or a `merge` beside it is refused as an
 /// unknown field, where the same members under `set_arrangement` parse.
 #[test]
 fn doc_states_an_edit_carries_no_landing_and_the_codec_refuses_one() {
     let row = op_row("edit");
-    for fact in [
-        "Of `set_arrangement`'s three optional members, below, it carries ONE: `head`",
-        "`base` and `merge` are a LANDING's terms, and a landing is `set_arrangement`'s alone",
-        "an `edit` frame carrying either is refused at the parse",
-        "with nothing written and no row",
-        "An EMPTY `changes` changes nothing and is refused `empty_result`",
-        "the two terms `base` and `merge`, both `null`",
-    ] {
-        assert!(row.contains(fact), "the edit row says {fact:?}: {row}");
+    for member in ["`head`", "`base`", "`merge`"] {
+        assert!(row.contains(member), "the edit row names {member}: {row}");
     }
-    let landing = op_row("set_arrangement");
-    assert!(landing.contains("a landing's terms, `base` and `merge` below, which no other frame carries"), "{landing}");
     let codec = JsonCodec;
     let example = blocks().into_iter().find(|(kind, name, _)| kind == "request" && name == "edit").expect("the edit's example").2;
     let with = |name: &str, members: &str| {
@@ -3557,7 +3470,7 @@ fn doc_states_the_pending_frame_the_reads_budget_and_the_fenced_read() {
     assert_eq!((16 * ispan_for_ispan(5, 21_845)).div_ceil(3 * 21_845), 173, "sixteen times the rise, rounded up");
     assert!(ispan_for_ispan(5, 21_845) <= skep_links::MAX_PUBLICATION_READS && ispan_for_ispan(5, 21_845) > 172 * skep_links::MAX_SLOT_SPANS, "173 is the least");
     let codes = prose("\n### Rejection codes", &["\n### The version-chain refusals"]);
-    assert!(codes.contains("`publication_over_budget` (the reads the one commit makes"), "§Rejection codes carries the token");
+    assert!(codes.contains("`publication_over_budget`"), "§Rejection codes carries the token");
     assert!(
         codes.contains(&format!("`MAX_PUBLICATION_READS` = {}", skep_links::MAX_PUBLICATION_READS)),
         "§Rejection codes states the constant"

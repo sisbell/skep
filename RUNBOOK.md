@@ -1,45 +1,43 @@
 # Running a board
 
-This file is how to run a skep board: one `skepd` process serving
+This file is how to run a skep board. One `skepd` process serves
 one board from one data directory. It is for whoever runs a board,
-a self-hosted one included, and it covers the daemon's own acts; it
-is not a guide to hosting one, save §10, which runs the service
-that makes boards for other people. Every line it quotes is one
-this build of `skepd` writes, or in §10 `skep-provision`, and where
-the daemon says nothing, this file says so. Most lines on stderr
-begin `skepd: ` and the UTC time; the quotes here start after the
-time, and a name in braces stands for what the daemon fills in.
+a self-hosted one included. §10 runs `skep-provision`, the service
+that makes boards for other people.
+
+Every line quoted here is one this build writes: `skepd`'s, or in
+§10 `skep-provision`'s. Most lines on stderr begin `skepd: ` and the
+UTC time. A quote starts after the time. A name in braces stands for
+what the daemon fills in.
 
 ## 1. The full volume
 
-This act and the restore come first: done in the wrong order,
-either one takes a board down. The volume is the filesystem the
-data directory lives on, and the daemon tells two states of it
-apart.
+Take the steps of this section and the next in their order. Done
+in the wrong order, either one takes a board down. The volume is
+the filesystem the data directory lives on. The daemon tells two
+states of it apart.
 
 1. **Tell the two states apart.**
 
-   *At the floor*, the volume's free space has fallen below the
-   floor in force: the room the daemon holds back from deposits so
-   that the journal can always write. Uploads are refused
-   `507 deposit_refused` with `scope` `floor`, and every other
-   write is served. The daemon says so once, at the first refusal:
+   *At the floor*, the volume's free space is below the floor in
+   force. The floor is the room the daemon holds back from deposits
+   (step 6). Uploads are refused `507 deposit_refused` with `scope`
+   `floor`. Every other write is served. The daemon says so once, at
+   the first refusal:
 
    ```
    failure: deposits refused at the floor: the volume's free space {free} bytes is below the floor in force {floor}; every write but a deposit serves; the acts: room on the volume, a pass run early
    ```
 
-   When an upload next finishes with the free space back above the
-   floor, it says so once more:
+   When an upload next finishes above the floor, it says so once
+   more:
 
    ```
    landing: deposits admitted again: an upload of {bytes} bytes finished with the volume's free space {free} bytes above the floor in force {floor}
    ```
 
-   Where the host will not read the volume's free space at all, the
-   floor binds the same way, since it admits no deposit it cannot
-   weigh, and its line names the failed read where the figure would
-   stand:
+   Where the host will not read the volume's free space, the floor
+   binds the same way. Its line names the failed read:
 
    ```
    failure: deposits refused at the floor: the volume's free space is unread ({cause}), so the floor in force {floor} admits no deposit; every write but a deposit serves; the act: check the volume's mount, its device and the data directory's permissions, as the cause names; room on the volume clears nothing
@@ -47,33 +45,38 @@ apart.
 
    `{cause}` is the blob store's account, `blobs/: statvfs:
    {error}`, the OS's own words last. Room clears nothing here, and
-   neither does the pruner's pass: the read failed, not the room.
-   `No such file or directory` is a volume unmounted from under the
-   data directory, or `blobs/` removed; `Permission denied`, a
-   permission on the data directory or a directory above it;
-   `Input/output error`, the device; `Stale file handle`, a network
-   volume. `df` run on the data directory's `blobs/` reads what the
-   daemon reads, and fails the same way. Where the volume was
-   unmounted, mount it again before any restart: an open without it
-   finds no journal and begins a new board (Start, step 3, item 6).
-   Once the read answers with room, the next upload is admitted and
-   the next finish says the lift.
+   neither does the pruner's pass. Read the OS's words:
+
+   - `No such file or directory`: the volume is unmounted from under
+     the data directory, or `blobs/` was removed.
+   - `Permission denied`: a permission on the data directory or a
+     directory above it.
+   - `Input/output error`: the device.
+   - `Stale file handle`: a network volume.
+
+   `df` run on the data directory's `blobs/` reads what the daemon
+   reads, and fails the same way. Where the volume was unmounted,
+   mount it again before any restart. A start without it is
+   refused, exit 2, and creates nothing. Its line begins
+   `skepd: no board at {path}` (Start, step 2). Never answer that
+   line with `--create`: that begins a new, empty board there. Once
+   the read answers with room, the next upload is admitted, and its
+   finish says so.
 
    *Full*, the board's own writes are refused. Any one of these
    says so:
 
    - A write is refused with the code `durability`. The daemon says
-     so once, and again only after a write has landed in between,
-     `{detail}` being the kernel's account of the file, the act and the
-     OS's words (`seg-{n}.wal: append: No space left on device …`):
+     so once, and again only after a write lands in between. Its
+     `{detail}` names the file, the act and the OS's words, as in
+     `seg-{n}.wal: append: No space left on device …`:
 
      ```
      failure: a write was refused at a full volume at position {position} ({detail}): no write lands until room is freed on the volume; reads serve; the next write succeeds by itself once room stands, and no restart is owed — a restart before room stands runs its open into the full volume, and where the open refuses, reads stop with it
      ```
 
      The first write that lands after it says so once, with the
-     refusals it ends and how long they stood, from the first refusal to
-     this landing:
+     refusals it ends and how long they stood:
 
      ```
      landing: writes land again at position {position}, {n} refused over {ms} ms since position {position}
@@ -85,24 +88,24 @@ apart.
      failure: checkpoint FAILED after {ms} ms (the head stood at position {position} when the run began): the volume is full ({error}); the journal is not reclaimed and holds every commit; the next attempt is at the cadence's next crossing
      ```
 
-   - `feed-attest.log`, which holds each attested commit's
-     signature, fails a line. The daemon says so once, then refuses
-     every write `poisoned` until a restart; reads serve:
+   - `feed-attest.log` fails a line. The daemon says so once, and
+     refuses every write `poisoned` until a restart. Reads serve:
 
      ```
      failure: feed-attest.log: position {position}'s line is not durable ({error}); every later write is refused until a restart, whose open rebuilds the line from the journal
      ```
 
-     On a full volume `{error}` reads `the volume is full (…)`, and the
-     line goes on: `; free room on the volume first: the restart's open
-     writes the line back and syncs it, and on a full volume it refuses
-     and reads stop with it`. For every other cause it goes on: `; check
-     the volume, its device and the board user's quota first: the
-     restart's open writes the line back and syncs it, and where its
-     cause stands it refuses and reads stop with it`.
+     On a full volume `{error}` reads `the volume is full (…)`, and
+     the line goes on: `; free room on the volume first: the
+     restart's open writes the line back and syncs it, and on a full
+     volume it refuses and reads stop with it`. For every other
+     cause it goes on: `; check the volume, its device and the board
+     user's quota first: the restart's open writes the line back and
+     syncs it, and where its cause stands it refuses and reads stop
+     with it`.
 
-   - A change-feed file stops taking lines, and the board serves on
-     from what it holds in memory. `{file}` is one of the four index
+   - A change-feed file stops taking lines. The board serves on from
+     what it holds in memory. `{file}` is one of the four index
      files: `feed-index.log`, `feed-offsets.log`, `feed-masked.log`
      or `feed-streams.log`.
 
@@ -114,33 +117,26 @@ apart.
      ```
 
      A full volume's `{error}` reads `the volume is full ({the OS's
-     text})`, and an append's line then goes on `; free room before
-     that restart: its open writes this file`; for every other cause
+     text})`. An append's line then goes on `; free room before
+     that restart: its open writes this file`. For every other cause
      it goes on `; check the volume, its device and the board user's
-     quota before that restart: its open writes this file`. In
-     `commits.log`'s rewrite line `{position}` is the last entry the
-     rewritten file holds; in an index file's, the fence it was
-     rewritten behind. Each is the position the standing line re-says
-     the stop by (step 8).
+     quota before that restart: its open writes this file`.
 
    - An upload is answered `500 blob_io`, its detail naming the
-     file, the act and the OS's cause, and the pruner's hourly line
-     ends with a clause that names `blobs/uploads.log` or
-     `blobs/leases.log`, what stopped it, how long ago and how many
-     appends it has refused since — each one an upload's creation,
-     received bytes, end or finish answered `blob_io`, or the
-     pruner's retirement of an expired upload, which costs no one:
+     file, the act and the OS's cause. The pruner's hourly line ends
+     with a clause naming `blobs/uploads.log` or `blobs/leases.log`,
+     what stopped it, how long ago and the appends refused since:
 
      ```
      ; STOPPED: blobs/uploads.log takes no append until a compaction completes — {cause}; stopped {ms} ms, {n} appends refused
      ```
 
-     The cause ends in the OS's own words: `its append failed
+     `{cause}` ends in the OS's own words: `its append failed
      ({error}) and the cut back to its last whole line failed too
      ({error})`, or `its rewrite failed past its rename ({file}:
      {act}: {error}): the rewrite stands at its name`. A full
-     volume's `{error}` reads `the volume is full ({the OS's text})`,
-     the same words the checkpoint's line uses.
+     volume's `{error}` reads `the volume is full ({the OS's
+     text})`.
 
    - The kernel halts its writes. Every write is refused
      `poisoned`, and the daemon says once:
@@ -149,192 +145,153 @@ apart.
      failure: the kernel halted its write paths at position {position}: {cause}; every write is refused poisoned until a restart; reads serve; check the volume and the device, then restart
      ```
 
-     `{cause}` is the kernel's own account: which of its three
-     unrecoverable failures it was — a commit that could not be rolled
-     back durably, an unwind past the durability barrier, or the
-     sequence order exhausted — the transaction by its positions, and
-     each failure's file, act and OS words.
+     `{cause}` is the kernel's account of the failure: the
+     transaction by its positions, and each file, act and OS's
+     words.
 
-   A volume can be full of files while it holds bytes to spare.
-   Every deposited file takes one inode, however few its bytes, and
-   the floor holds back bytes alone, so on a volume of many small
-   deposits the inodes run out first. The board's writes are then
-   refused as *full*, their causes reading `the volume is full (…
-   No space left on device …)` — the journal's and the
-   checkpoint's naming first the file they could not create and the
-   act, `(seg-{n}.wal: create: No space left on device …)`,
-   `(checkpoint.tmp: create: …)` — while the floor never binds, each
-   checkpoint's landing names gigabytes free, and `df -h` agrees;
-   `df -i` shows the inodes spent.
+   A volume can be full of files while it holds bytes to spare. On
+   a volume of many small deposits, the inodes run out first. The
+   board's writes are then refused as *full*. Their causes read `the
+   volume is full (… No space left on device …)`. The journal's and
+   the checkpoint's first name the file they could not create:
+   `(seg-{n}.wal: create: No space left on device …)` or
+   `(checkpoint.tmp: create: …)`. Yet the floor never binds, and
+   each checkpoint's landing names gigabytes free. `df -h` agrees,
+   and `df -i` shows the inodes spent.
 
    A write can be refused for a cause other than room, and it is said
-   by its own line. A journal write refused for any other cause — the
-   board's user over its quota (`Disk quota exceeded`), the device
-   answering `Input/output error` where the journal's own repair
-   still succeeds, a volume remounted read-only — is rolled back and
-   refused `durability`, disposition `retry`, as at a full volume, and
-   the daemon says so once per cause until a write lands, the cause
-   in the kernel's account, the OS's own words last
-   (`seg-{n}.wal: append: {error}`):
+   by its own line. The journal's other causes include:
+
+   - the board's user over its quota, `Disk quota exceeded`;
+   - the device answering `Input/output error`;
+   - a volume remounted read-only.
+
+   Such a write is refused `durability`, disposition `retry`, as at
+   a full volume. The daemon says so once per cause until a write
+   lands. `{detail}` is the kernel's account, the OS's own words
+   last, as in `seg-{n}.wal: append: {error}`:
 
    ```
    failure: a write was refused durability at position {position} ({detail}): no write lands until its cause clears; reads serve; check the volume, its device and the board user's quota — the next write succeeds by itself once the cause clears; a restart before then runs its open into the same cause, and where the open refuses, reads stop with it
    ```
 
-   No commit lands, so no checkpoint line comes; `writes.halted`
-   stays `false`; and the floor never binds, since the free space it
-   reads counts no user's quota, and `df -h` shows room. For a quota,
-   `quota -v`, run as the board's user, shows it spent; for the
-   device, read the OS's own log (`dmesg`).
+   No checkpoint line comes, and `writes.halted` stays `false`. The
+   floor never binds, and `df -h` shows room. For a quota, run
+   `quota -v` as the board's user: it shows the quota spent. For the
+   device, read the OS's own log, `dmesg`.
 
    A deposit's file the store cannot read is said by its own line
-   too. Where a read of a deposited file fails, the board answers a
-   cell over that deposit as if the deposit were gone, refused
-   `lease_lapsed`, and its owner's listing of deposits marks it
-   `lapsed`, though the file may stand whole; nothing is removed for
-   it, and every other write serves. The daemon says so once, at the
-   first such read, and once more for each cause of another kind:
+   too. Where a read of a deposited file fails, a cell over that
+   deposit is refused `lease_lapsed`, as if the deposit were gone.
+   Its owner's listing of deposits marks it `lapsed`. The file may
+   still stand whole, and nothing is removed for it. Every other
+   write serves. The daemon says so once, at the first such read,
+   and once more for each cause of another kind:
 
    ```
    failure: a deposit's file is unread ({cause}): a cell over it, or over any deposit whose file the store cannot read, is refused as if the deposit were gone, and its owner's listing of deposits marks it lapsed, until the read answers; nothing is removed for it, and every other write serves; the act: check the volume's mount, its device and the data directory's permissions, as the cause names
    ```
 
    `{cause}` is the blob store's account, `blobs/blake3/{hex}:
-   stat: {error}`, the file by its hash and the OS's own words last,
-   read as the floor's unread line's are above; `Not a directory`
-   is a file standing where `blobs/` or `blobs/blake3/` should be.
-   `stat` run on that file, as the board's user, reads what the
-   daemon reads. Once the cause is cleared, the next read of that
-   file, a request's or the standing line's own (step 8), says so
-   once, `{n}` the reads requests made that failed meanwhile, each
-   one a person told the deposit was gone:
+   stat: {error}`, read as the floor's unread line's is above. `Not
+   a directory` is a file standing where `blobs/` or `blobs/blake3/`
+   should be. `stat` run on that file, as the board's user, reads
+   what the daemon reads. Once the cause is cleared, the next read
+   of that file says so once. That read is a request's, or the
+   standing line's own (step 8). `{n}` counts the requests' reads
+   that failed meanwhile:
 
    ```
    landing: a deposit's file is read again (blobs/blake3/{hex}), {n} reads failed over {ms} ms
    ```
 
    A file the device lost is put back beside the serving daemon by
-   the pull with `--hash` (Restore, step 6), or by its owner's upload
-   of the same bytes, which replaces it where the store can write.
+   the pull with `--hash` (Restore, step 6). Its owner's upload of
+   the same bytes also replaces it, where the store can write.
 
 2. **Make room first.** Grow the volume, or free space that
-   something other than the board holds. Grown room ends the
-   floor's refusals at the next upload, which reads the free space
-   each time; the default per-account limit, one part in 8 of the
-   volume's capacity, is read once at start (Start, step 3, item 9)
-   and follows a grown volume only at the next start.
-   Where the inodes are spent (step 1), only files removed make
-   room: grow the volume — an ext4 volume's inodes grow with it —
-   or remove files the board does not hold; a large file freed
-   elsewhere frees one inode, however many bytes. Where the board's
-   user is over its quota (step 1), raise the quota or remove files
-   that user owns outside the data directory; the next write
-   succeeds by itself. Do not restart before then: the open writes
-   first (step 4). Never delete, move or truncate a file in the data
-   directory to make room:
+   something other than the board holds. Grown room ends the floor's
+   refusals at the next upload. It raises the default per-account
+   limit, one part in 8 of the volume's capacity, only at the next
+   start (Start, step 3, item 9).
 
-   - the journal's files, `seg-<n>.wal`, `checkpoint.<n>`,
-     `checkpoint.tmp` and `kernel.lock`, are the kernel's, and it
-     deletes them itself: old checkpoints, and the journal below
-     them, as new checkpoints land; a stray `checkpoint.tmp` at
-     the next open;
-   - a file whose name holds `.cut-` is bytes an open cut as damage
-     and kept first, every one of them before a byte was cut (Start,
-     step 3, item 8): `seg-<n>.wal.cut-<byte>` beside the journal,
-     the one copy of a write the board may have acknowledged;
-     `commits.log.cut-<byte>` and `feed-<name>.log.cut-<byte>`, the
-     change feed's lines for such a write (item 11);
-     `blobs/uploads.log.cut-<byte>` and `blobs/leases.log.cut-<byte>`,
-     the store's records a damaged line took with it (item 9) —
-     `….<k>` where the name already stood. No open reads, moves,
-     removes or writes over one, and the open and the standing line
-     list them while any stands: copy them off the volume before you
-     remove them;
-   - below the journal's reclaim floor, `feed-attest.log` holds the
-     only copy of each attested commit's signature;
-   - the deposited files under `blobs/` are the depositors' own,
-     and nothing rebuilds them.
+   Where the inodes are spent (step 1), only removed files or a
+   grown volume make room. An ext4 volume's inodes grow with it. A
+   large file freed elsewhere frees one inode, however many bytes.
+   Where the board's user is over its quota (step 1), raise the
+   quota, or remove files that user owns outside the data directory.
+   The next write then succeeds by itself. Do not restart before
+   then (step 4).
+
+   Never delete, move or truncate a file in the data directory to
+   make room. That includes:
+
+   - the journal's files: `seg-<n>.wal`, `checkpoint.<n>`,
+     `checkpoint.tmp` and `kernel.lock`;
+   - `feed-attest.log`;
+   - the deposited files under `blobs/`;
+   - each file whose name holds `.cut-`.
+
+   A `.cut-` file holds bytes an open cut as damage and kept (Start,
+   step 3, item 8). The open and the standing line list them while
+   any stands. Copy one off the volume before you remove it.
 
    A pattern such as `feed-*.log` matches `feed-attest.log` too.
    Nor move `blobs/` to another disk behind a symbolic link or a
    mount to make room (Start, step 2).
 
 3. **At the floor, run the pruner's pass early.** A restart runs
-   it, once the open is done and the cell index is rebuilt; after
-   that it runs hourly. The pass removes expired partial uploads,
-   and deposited files that no cell names and no live lease holds;
-   it never touches a placed picture. A restart is how to run the
-   pass early, not a way to make room. The pass says what it did,
-   what it freed, each of the blob store's two logs' size, how long
-   it took — it holds the credential lock one file at a time, so a
-   slow pass is a slow volume — and a reading of the daemon's memory:
+   it, once the open is done and the cell index is rebuilt. After
+   that it runs hourly. A restart is how to run the pass early, not
+   a way to make room. The pass removes expired partial uploads, and
+   deposited files that no cell names and no live lease holds. It
+   never touches a placed picture. Its line says what it did and
+   freed, each blob log's size, how long it took and the daemon's
+   memory:
 
    ```
    landing: pruner: {n} expired partials removed, {n} files unlinked, {n} kept, {n} asides removed, {n} bytes freed; blobs/uploads.log {n} lines ({n} bytes); blobs/leases.log {n} lines ({n} bytes); the pass took {ms} ms; the process's resident set {bytes} bytes, the largest of this uptime's readings {bytes} bytes
    ```
 
    `{n} bytes freed` is the room the pass made. Where it is `0`
-   beside files unlinked, another name still holds those files — a
-   hard-link copy of the data directory (`cp -al`, an `rsync
-   --link-dest` backup) — and the room comes only once the copy's
-   names go: give the copy bytes of its own, or remove it (Back up,
-   step 1). Where the line goes on with `the unlink pass halted:
-   {why}`, the pass unlinked no file. A log the pass rewrote says
-   what it was rewritten from: `— compacted from {n} lines ({n}
-   bytes)`.
+   beside files unlinked, a hard-link copy of the data directory
+   still holds those files. `cp -al` and `rsync --link-dest` make
+   such copies. Give the copy bytes of its own, or remove it (Back
+   up, step 1). Where the line goes on with `the unlink pass halted:
+   {why}`, the pass unlinked no file. A log the pass rewrote adds
+   `— compacted from {n} lines ({n} bytes)`. A slow pass is a slow
+   volume.
 
    Where a step of the pass failed, the line is a `failure:`. It
-   names each failure, in step order, ahead of the same figures: the
-   step, the store's words for the first act that failed in it, and
-   how many of that step's acts failed.
+   names each failure in step order, ahead of the same figures. Each
+   gives the step, the store's words for its first failed act, and
+   how many of its acts failed.
 
    ```
    failure: pruner: the pass failed: {step}: {cause} — the first of {n} failures; {n} expired partials removed, {n} files unlinked, {n} kept, {n} asides removed, {n} bytes freed; blobs/uploads.log {n} lines ({n} bytes); blobs/leases.log {n} lines ({n} bytes); the pass took {ms} ms
    ```
 
-   The rest of the pass runs past a failure, so the figures are what
-   it did. Each step goes on past an entry it could not remove, and
-   counts it: an expired partial, a file it could not rename aside
-   or an aside it could not unlink stays where it stands for the
-   next pass. Read the count beside the figures: every removal
-   failing, with nothing removed, is the directory or the device;
-   one failing is one file. A failure at `step (a), the expired
-   partials` or at `step (c), the unreferenced files` leaves the
-   other steps done. One at `step (b), the halts' read` leaves no
-   file judged, and the line goes on `the unlink pass halted: the
-   halts are unread, so no file is judged`: the pass removes no file
-   past halts it could not read, and reads them again at the next
-   pass. Every pass ends by rewriting a log that stopped, whatever
-   failed before it, so a cause that names a stopped log is step
-   5's; where step (a)'s cause names one, the expired partials the
-   line counts were removed all the same. Where step (a)'s cause
-   names a partial the OS will not remove — `a partial in
-   blobs/{designation}/: remove: {error}` — it is tried at every
-   pass, and it goes at the first pass after its cause is cleared
-   (a flag such as immutable on the partial, its directory's
-   permissions, the device, as the error names); a restart neither
-   clears it nor is needed: the next open leaves it too, says so
-   (Start, step 3, item 9), and serves.
+   `{step}` is `step (a), the expired partials`, `step (b), the
+   halts' read` or `step (c), the unreferenced files`. The rest of
+   the pass runs past a failure, so the figures are what it did.
+   Read the count beside the figures: every removal failing, with
+   nothing removed, is the directory or the device; one failing is
+   one file. A failure at step (b) adds `the unlink pass halted: the
+   halts are unread, so no file is judged`. Act on a cause that names
+   a stopped log as step 5 says.
+
+   Where step (a)'s cause names a partial the OS will not remove,
+   `a partial in blobs/{designation}/: remove: {error}`, clear the
+   cause the error names. Such a cause may be an immutable flag, the
+   directory's permissions or the device. The partial goes at the
+   first pass after its cause is cleared. A restart neither clears it
+   nor is needed: the next open leaves it too, says so (Start, step
+   3, item 9), and serves.
 
 4. **When the volume is full, never restart before there is
-   room.** The open writes before it serves. It compacts the blob
-   store's two logs where they hold superseded lines, and proves the
-   volume makes hard links by making, and removing, a directory and
-   two names under `blobs/` at every open — room is inodes as well
-   as bytes; it writes back, and syncs, any lines `feed-attest.log`
-   is missing, and where a lost or torn `commits.log` left a region
-   the walk re-covers, the walk's landing rewrites the change feed's
-   files once, keeping every line they hold (item 11).
-   Where the journal's tail is damage rather than a crash's, the
-   open halts until a start accepts the cut by name, and that start
-   first keeps every byte it will cut beside the journal (Start,
-   step 3, item 8): a copy of the cut segment's tail, at most one
-   segment, and a rename of each later segment, which takes no room.
-   The change feed's open and the blob store's keep what a damaged
-   line's cut drops beside each file the same way (items 9 and 11).
-   A keep refused cuts nothing. If any of these is refused, the open
-   stops with exit 1, and a board that was still serving reads is
-   down:
+   room.** A restart's open writes before it serves. Where any of
+   its writes is refused, the open stops with exit 1. A board that
+   was still serving reads is then down:
 
    ```
    skepd: change-feed sidecar: {file}: {error}
@@ -342,168 +299,149 @@ apart.
    skepd: engine open: journal open/recovery I/O failure: seg-{n}.wal.cut-{byte}: {act}: {error}
    ```
 
-   The blob store frees what it can before it asks for room — the
-   asides a replace or a crash left, the partial uploads that
-   expired or that no record names — but no more: a deposited file
-   waits for the pruner's pass, which runs only once the open is
-   done. What of these it cannot remove, the open leaves where it
-   stands, says so (Start, step 3, item 9), and serves: no such file
-   stops it. Each rewrite needs room for a second copy of the file it
-   rewrites. The pruner's last line gives the blob store's two
-   logs' sizes (`blobs/uploads.log {n} lines ({n} bytes)`); each
-   checkpoint's landing line gives `commits.log`'s size and
-   `feed-attest.log`'s (step 6), the open's report `feed-attest.log`'s
-   (Start, step 3, item 11), and no line gives the four index files'.
+   Make room for a second copy of each file the open rewrites. The
+   lines give their sizes:
+
+   - the blob store's two logs: the pruner's last line, as
+     `blobs/uploads.log {n} lines ({n} bytes)`;
+   - `commits.log` and `feed-attest.log`: each checkpoint's landing
+     line (step 6);
+   - `feed-attest.log`: the open's report too (Start, step 3, item
+     11);
+   - the four index files: no line.
+
+   A start that accepts a damaged journal tail's cut first keeps the
+   cut bytes (Start, step 3, item 8). That takes at most one
+   segment's room. A keep refused cuts nothing.
 
 5. **Then act on the line you saw.**
 
    - The floor's line with the free space unread: clear the cause it
-     names, as step 1 reads it. Room and the pass clear nothing, and
-     where the volume was unmounted, mount it before any restart.
+     names, as step 1 reads it. Room and the pass clear nothing.
+     Where the volume was unmounted, mount it before any restart.
    - A deposit's file unread: clear the cause it names, as step 1
-     reads it, and soon: meanwhile each person who places that
+     reads it, and soon. Meanwhile each person who places that
      picture's cell, or lists their deposits, is told the deposit is
      gone. `Input/output error` is the device, as for `500 blob_io`
      below. Where the device lost the file, put it back (Restore,
      step 6). Room and the pass clear nothing.
    - `feed-attest.log`'s line: make room, or clear the cause its line
-     names, then restart. The open writes the missing line back from
-     the journal and syncs it; where the cause still stands, the open
-     fails, and reads stop with it. While the walk behind the listener
-     has positions to re-cover, let its `landing:` line come first
-     (Restart, step 3).
+     names, then restart. Where the cause still stands, the open
+     fails, and reads stop with it. While the walk behind the
+     listener has positions to re-cover, let its `landing:` line come
+     first (Restart, step 3).
    - A change-feed file's stop: make room, or clear the cause its line
-     names, then restart — soon where
-     the file is `commits.log`, since every write after its stop is
-     held in memory alone and the next open re-covers each as a bare
-     entry, its key and its time lost. The open rewrites the file and
-     needs the room to do it.
-   - The checkpoint's failure: make room, and nothing more. The
-     next attempt comes by itself at the cadence's next crossing:
-     after another `--checkpoint-every` commits (1,024 by default;
-     Start, step 2), or another quarter of the newest checkpoint's
-     size in journal bytes (never less than 24 MiB), whichever
-     comes first.
+     names, then restart. Restart soon where the file is
+     `commits.log`. Every write after its stop is held in memory
+     alone. The next open re-covers each as a bare entry, its key and
+     its time lost.
+   - The checkpoint's failure: make room, and nothing more. The next
+     attempt comes by itself, after whichever comes first:
+     - another `--checkpoint-every` commits, 1,024 by default (Start,
+       step 2);
+     - another quarter of the newest checkpoint's size in journal
+       bytes, never less than 24 MiB.
    - The write refused at a full volume: make room. The next write
-     succeeds by itself, and no restart is owed: one before room
-     stands runs its open into the full volume (step 4).
+     succeeds by itself, and no restart is owed (step 4).
    - A write refused `durability` for a cause but room (step 1): act
-     on the cause its line names — a quota as step 2 says,
-     `Input/output error` as `500 blob_io`'s does below — and do not
-     restart before it clears: the open writes first, and where the
-     cause refuses it, reads stop with it. On a volume remounted
-     read-only, or a device answering `Input/output error`, copy the
-     data directory while it still reads, then repair the volume.
+     on the cause its line names. Treat a quota as step 2 says, and
+     `Input/output error` as for `500 blob_io` below. Do not restart
+     before the cause clears. On a volume remounted read-only, or a
+     device answering `Input/output error`, copy the data directory
+     while it still reads. Then repair the volume.
    - `500 blob_io`, or a log the pruner names `STOPPED`: act on the
      words its detail or its cause carries.
      - `the volume is full (No space left on device …)`: make room.
-       The upload stands at its last durable point, and the client's
-       resume continues it; a finish that met a stopped log was
-       refused before it moved anything, and the upload finishes
-       once the stop lifts. A stopped log is rewritten whole by the
-       next hourly pass, which says so, with how long it stood and
-       the appends it refused:
+       The client's resume continues the upload from its last
+       durable point. A finish that met a stopped log finishes once
+       the stop lifts. The next hourly pass rewrites a stopped log
+       whole, and says so:
        `; blobs/uploads.log's stop lifted, rewritten whole after {cause}; stopped {ms} ms, {n} appends refused`.
-       The pass needs the pruner's thread: where it has ended
-       (`pruner thread ended: …`), the stop stands until a restart,
-       whose open reads the log afresh.
+       Where the pruner's thread has ended, as `pruner thread ended:
+       …` says, the stop stands until a restart.
      - `Read-only file system` or `Input/output error`: the volume
-       or its device has failed, and room does not help, since the
-       rewrite fails there too. Stop the daemon, repair or replace
-       the volume, restoring from a copy where the device lost data
-       (Restore), and start again. The open reads each log afresh
-       and cuts the line a failed append tore. A deposit's file
-       unread with the same cause (step 1) is the same device.
-     - `Disk quota exceeded`: the board's user is over its quota; as
-       step 2 says.
+       or its device has failed, and room does not help. Stop the
+       daemon. Repair or replace the volume, restoring from a copy
+       where the device lost data (Restore). Then start again. A
+       deposit's file unread with the same cause (step 1) is the
+       same device.
+     - `Disk quota exceeded`: the board's user is over its quota.
+       Act as step 2 says.
      - `no partial stands for this upload`, on a resume: that
-       upload's finish failed past its rename — at a directory's
-       fsync, or at its lease's append on a full volume — so its
-       bytes stand under their hash with no lease, and its partial
-       is gone. Neither room nor the pass brings it back: its resume
-       answers `blob_io` until the upload is ended, expires, or a
-       restart's open retires it. The act is the client's, as the
-       detail says: end the upload and PUT its bytes again, which
-       leases the file. The re-PUT puts back all there was to lose:
-       it is never a case for Restore.
+       upload's finish failed past its rename. Neither room nor the
+       pass brings it back. The act is the client's, as the detail
+       says: end the upload and PUT its bytes again. The re-PUT puts
+       back all there was to lose, so it is never a case for
+       Restore.
    - The kernel's halt, or writes refused `poisoned` with no
-     `feed-attest.log` line: where the volume is full, make room;
-     then restart. The halt ends with the process. While the walk
-     behind the listener has positions to re-cover, let its
-     `landing:` line come first (Restart, step 3).
+     `feed-attest.log` line: where the volume is full, make room.
+     Then restart. While the walk behind the listener has positions
+     to re-cover, let its `landing:` line come first (Restart, step
+     3).
 
 6. **Know what the floor keeps meanwhile.** The floor in force is
    the larger of 256 MiB and twice the newest checkpoint's size
-   plus 128 MiB, read again as each checkpoint lands. No deposit
-   may take the volume below it, so deposits alone never take the
-   room the journal needs to reach its next checkpoint. It holds
-   back nothing else that fills the volume. The open names both
-   (Start, step 3, item 9), and so does every line that follows a
-   landing — each checkpoint's landing line, the backstop's
-   (`checkpoint: the cadence outran the checkpoint thread; …; the
-   newest checkpoint at position {position} ({bytes} bytes): …`) and
-   a failure after a base landed — each with the fence below which
-   the change feed answers `410`:
+   plus 128 MiB. It is read again as each checkpoint lands. No
+   deposit may take the volume below it. It holds back nothing else
+   that fills the volume. The open names the floor in force and the
+   free space (Start, step 3, item 9). So does each line that
+   follows a landing:
+
+   - each checkpoint's landing line, below;
+   - the backstop's line, `checkpoint: the cadence outran the
+     checkpoint thread; …; the newest checkpoint at position
+     {position} ({bytes} bytes): …`;
+   - a checkpoint's failure after a base landed.
 
    ```
    landing: checkpoint at position {position} landed ({bytes} bytes) in {ms} ms; {reclaimed}; the cadence's byte bound {bytes}, the media floor in force {floor}, the volume's free space {free}; …
    ```
 
-   `{reclaimed}` reads `{bytes} journal bytes reclaimed` or
-   `nothing reclaimed` — every landing's reading under
-   `--reclaim-journal never`, which keeps the journal whole (Start,
-   step 2). `{free}` reads `unread` where the host
-   refused the read; the floor's line and the standing line name its
-   cause (step 1). Where the landing's retention removed a
-   checkpoint, the clause after it names each file and its length:
-   `; checkpoint.{n} removed ({bytes} bytes)`. The daemon keeps the
-   count `--retain-checkpoints` names, two by default (Start, step
-   2); the one removed is the oldest past them, or a checkpoint the
-   open passed over (Start, step 3, item 5), whose file this is the
-   last word on. Further on, `the write guard taken {n} times since
-   position {position}, {n} of them after a wait` counts the writes
-   that reached the write path's serialization point since the line
-   before, and those that found another write holding it: the share
-   that waited is how busy writing is, and a share that climbs from
-   landing to landing is writing nearing the load at which writes are
-   refused `503 write_busy`. After it, the line's `the change feed
-   holds every line from position {position}: commits.log {bytes}
-   bytes, {n} entries resident, the most this uptime {n}` is what the
-   change feed holds: the first position its files hold a line for —
-   the first commit's position on a board that never compacted and
-   never lost a line, the `floor` a `410 history_reclaimed` on
-   `/changes` names otherwise —
-   `commits.log`'s size, which grows with every commit for the life of
-   the board (step 7), and the entries the daemon holds in memory for
-   the feed, bounded by its window of 2,048 positions, beside the most
-   it has held this uptime; a figure above the window is the writes a
-   walk behind the listener held in memory until its landing (Start,
-   step 3, item 11). A landing rewrites no change-feed file: the feed
-   is kept whole from genesis, and the line says what it holds. The
-   line ends with what `feed-attest.log` holds: `; feed-attest.log
-   {bytes} bytes, {n} slots resident`.
+   `{reclaimed}` reads `{bytes} journal bytes reclaimed` or `nothing
+   reclaimed`. Under `--reclaim-journal never` it always reads
+   `nothing reclaimed` (Start, step 2). `{free}` reads `unread` where
+   the host refused the read. The floor's line and the standing line
+   then name its cause (step 1).
 
-7. **Know what no act clears.** The change feed's six files are the
-   board's record of events, kept whole from genesis: `commits.log`
-   and its four index files gain a line each per commit — about 210
-   bytes a commit in all, 98 of them `commits.log`'s, measured over
-   20,000 positions of single-document mints; a commit naming more
-   documents writes a longer line — and `feed-attest.log` a line for
-   every attested commit, about 6.9 KB;
-   nothing the daemon does shrinks any of them. Size the volume for
-   the board's whole history of events and its signed history. What
-   the daemon holds in memory for the feed is bounded by its window of
-   2,048 positions — one entry each, and one signature, about 3.4 KB,
-   per attested commit inside it — whatever the files' size; each
-   landing line names the files' size and the entries resident, so a
-   resident set that climbs from landing to landing is told apart
-   from a leak.
+   Where the landing removed a checkpoint, a clause names each file
+   and its length: `; checkpoint.{n} removed ({bytes} bytes)`. The
+   daemon keeps as many checkpoints as `--retain-checkpoints` names,
+   two by default (Start, step 2).
+
+   Further on, `the write guard taken {n} times since position
+   {position}, {n} of them after a wait` says how busy writing is. A
+   share of waits that climbs from landing to landing means writing
+   nears the load at which writes are refused `503 write_busy`.
+
+   Next, `the change feed holds every line from position {position}:
+   commits.log {bytes} bytes, {n} entries resident, the most this
+   uptime {n}` gives `commits.log`'s size and the feed's entries in
+   memory. Those entries stay within a window of 2,048 positions. A
+   figure above it is the writes a walk behind the listener held
+   until its landing (Start, step 3, item 11). The line ends with
+   `; feed-attest.log {bytes} bytes, {n} slots resident`.
+
+7. **Know what no act clears.** The change feed's six files are kept
+   whole from genesis. Nothing the daemon does shrinks any of them:
+
+   - `commits.log` and its four index files gain a line each per
+     commit. That is about 210 bytes a commit in all, 98 of them
+     `commits.log`'s. A commit naming more documents writes a longer
+     line.
+   - `feed-attest.log` gains a line for every attested commit, about
+     6.9 KB.
+
+   Size the volume for the board's whole history of events and its
+   signed history. The feed's memory stays within the window step 6
+   names, whatever the files' size. Each landing line names the
+   files' size and the entries resident. So a resident set that
+   climbs from landing to landing is told apart from a leak.
 
 8. **Watch between the lines.** `GET /health` answers
-   `writes.halted` as `true` while either halt stands, and
-   `conditions` as one object per system producer — the head writer,
-   the time writer, the registry seed — whose last shot was refused,
-   an empty list otherwise. And once an
+   `writes.halted` as `true` while either halt stands. Its
+   `conditions` hold one object per system producer whose last shot
+   was refused, and are empty otherwise. The producers are the head
+   writer, the time writer and the registry seed. And once an
    hour, while any bad state stands, the daemon writes one
    `standing:` line naming each, its clauses joined by `; `, in this
    order:
@@ -527,171 +465,145 @@ apart.
    ```
 
    Each clause carries the position or the file its first line
-   named: the kernel's halt line's position, and the damage's site —
-   `at position {position}`, or `({file}: {act}: {error})` where the
-   read failed. Where the host refused the free space's read, the
-   floor's clause names the cause in place of the figures: `deposits
-   refused at the floor (free space unread: {cause})` (step 1). The
-   kept files are listed afresh at each tick, by name within the
-   data directory (Start, step 3, item 8). A panic's clause names
-   the site its first line named and the route its thread was
-   serving, in the daemon's own words; the route part is absent
-   where no request was being served — the read itself, a thread of
-   the daemon's own, `main` — and the bound's clause names no site:
-   it counts the panics at sites the hook's memory had no room for
-   that hour. What ends each:
+   named. The damage's site reads `at position {position}`, or
+   `({file}: {act}: {error})` where the read failed. Where the host
+   refused the free space's read, the floor's clause names the cause
+   in place of the figures: `deposits refused at the floor (free
+   space unread: {cause})` (step 1). The kept files are listed by
+   name at each tick (Start, step 3, item 8). A panic's clause names
+   the site and the route its first line named. What ends each:
 
    - the write path's halt and the kernel's: a restart, once the
-     volume has room and the device answers (step 5);
-   - a producer's refusal: that producer's next landed shot — the
-     head writer's at the first write after its cause is gone (room,
-     the device; step 5), the time writer's at the first write of the
-     next hour, the registry seed's at the next open, which seeds the
-     rows it lacks (Start, step 3); the clause names the cause as the
-     producer's own failure line did;
+     volume has room and the device answers (step 5).
+   - a producer's refusal: that producer's next landed shot. The head
+     writer's comes at the first write after its cause is gone (step
+     5). The time writer's comes at the first write of the next hour.
+     The registry seed's comes at the next open (Start, step 3).
    - the history read's damage: a restart, after the acts Restore's
-     lead names;
+     lead names.
    - a stopped file: a restart once there is room (step 5). Restart
      soon where the file is `commits.log`: every write after its stop
-     is held in memory alone, and the next open re-covers each from
-     the journal as a bare entry, its key and its time lost. An index
-     file's stop loses nothing by the wait;
-   - the pruner's thread: a restart; the blob logs' stops stand until
-     it;
-   - the worker threads: a restart; the board serves on the workers
-     left, and the binary exits 1 once none is left (Stop, step 3);
-   - the feed walk's thread: a restart soon, for the same reason as
-     `commits.log`'s stop, `/changes` refusing pages into the region
-     meanwhile (Restart, step 3);
-   - a panic's clause: it is said once with its count, and again only
-     where more came. A clause at tick after tick is a recurring
-     defect: keep its first line (`failure: {thread}: a thread
-     panicked at {location} …`; Stop, step 3) and report it with the
-     route. Where the line's message is `OS entropy unavailable: …`,
-     mend the host's entropy source; until then `GET /challenge` and
-     `POST /session` answer `500 internal_panic`, and each `POST
-     /session` counted leaves a session that nothing can close;
-   - the cell index: a restart; uploads and the listing of one's
-     deposits are answered `503 index_failed` until it (Start, step 3,
-     item 18);
-   - the floor: room (steps 2 and 3), the refusals ending at the
-     next upload; where its clause reads the free space unread, the
-     cause it names, cleared (step 1);
+     is held in memory alone. An index file's stop loses nothing by
+     the wait.
+   - the pruner's thread: a restart. The blob logs' stops stand until
+     it.
+   - the worker threads: a restart. The board serves on the workers
+     left, and the binary exits 1 once none is left (Stop, step 3).
+   - the feed walk's thread: a restart soon, as for `commits.log`'s
+     stop. Meanwhile `/changes` refuses pages into the region
+     (Restart, step 3).
+   - a panic's clause: it is said once with its count, and again
+     only where more came. A clause at tick after tick is a recurring
+     defect. Keep its first line, `failure: {thread}: a thread
+     panicked at {location} …` (Stop, step 3), and report it with
+     the route. Where the line's message is
+     `OS entropy unavailable: …`, mend the host's entropy source.
+     Until then `GET /challenge` and `POST /session` answer
+     `500 internal_panic`. Each `POST /session` counted leaves a
+     session that nothing can close.
+   - the cell index: a restart. Uploads and the listing of one's
+     deposits are answered `503 index_failed` until it (Start, step
+     3, item 18).
+   - the floor: room (steps 2 and 3), the refusals ending at the next
+     upload. Where its clause reads the free space unread, the cause
+     it names, cleared (step 1).
    - a deposit's file unread: the cause it names, cleared, or the
-     file put back (step 1); the standing line's own read of the file
-     ends it at the next tick, saying so, if no request's read has;
+     file put back (step 1).
    - `CLAIMED-PERMISSIVE`: a restart with `--no-local-trust`, where
      local trust on a claimed board was not meant (Start, step 3,
-     item 13);
+     item 13).
    - the kept files: your removing them, once each is copied off the
-     volume and the writes it held are accounted for (step 2; Start,
-     step 3, item 8). No open removes one.
+     volume and the writes it held are accounted for (step 2). No
+     open removes one.
 
-   The standing line is the checkpoint thread's. Where the stream
-   holds `checkpoint thread ended: …` or `checkpoint thread: the OS
-   refused it …`, no standing line comes until a restart, and its
-   absence says nothing of the board's health; restart soon, since
-   each second crossing's checkpoint then runs on a writer and holds
-   every write for its length. A panic's count then comes on its
-   site's next line past the hour (`; {n} more at this site since its
-   last line`), or at the exit.
+   Where the stream holds `checkpoint thread ended: …` or
+   `checkpoint thread: the OS refused it …`, no standing line comes
+   until a restart. Its absence then says nothing of the board's
+   health. Restart soon: until then each second crossing's
+   checkpoint holds every write for its length. A panic's count then
+   comes on its site's next line past the hour, `; {n} more at this
+   site since its last line`, or at the exit.
 
 ## 2. Restore
 
 **A history read can find the damage first**, while the board
-serves. A read of an earlier position (`POST /op-at`, `GET
-/chain?at`, `GET /dump?at`) reads the journal from a base to its
-end, where the write path never reads it back; it is answered
-`500 history_corrupt` or `500 history_io`, and the daemon says so
-once, and in every hourly `standing:` line after it (`a history read
-found the journal unreadable at position {position}`):
+serves. A read of an earlier position that meets the damage is
+answered `500 history_corrupt` or `500 history_io`. Such reads are
+`POST /op-at`, `GET /chain?at` and `GET /dump?at`. The daemon says
+so once:
 
 ```
 failure: history: journal corrupt at rest; position {position} names the damage: {account}; reads at the head and every write serve on, since neither reads the journal back, but the next start's open reads the journal above its start point and may refuse on the same file: copy the data directory, run skepd inventory over the copy (its open reads the journal as a start does), and restore what it refuses from a copy before the board restarts; where no copy holds that file whole, keep the board serving and do not restart it until the next checkpoint lands: an open then starts above the damage and passes it over; check the volume and its device
 ```
 
-An I/O failure reads `history: history read I/O failure: {file}:
-{act}: {error}; …` instead, without the wait for a checkpoint.
-Take the steps before a restart, not after it: the next start's
-open reads the same journal and may refuse at the damage. Copy the
-data directory, run the inventory over the copy (Back up, step 2),
-and have the act its account names ready before you stop the
-daemon.
+Every hourly `standing:` line after it carries `a history read
+found the journal unreadable at position {position}`. An I/O failure
+reads `history: history read I/O failure: {file}: {act}: {error}; …`
+instead, without the wait for a checkpoint.
+
+Take the steps before a restart, not after it:
+
+- copy the data directory;
+- run the inventory over the copy (Back up, step 2);
+- have the act its account names ready before you stop the daemon.
 
 Where the inventory refuses and no copy holds the damaged file
-whole, rewind nothing and do not restart. Damage at rest is found
-only when something reads it, so every copy taken since the damage
-holds the same bytes; and a copy of the active segment holds only
-the commits made before it was taken, so restoring it rewinds the
-board. Keep the daemon serving until the next checkpoint lands
-(`landing: checkpoint at position {position} landed …`, The full
-volume, step 6), at the cadence The full volume, step 5, gives. An
-open reads the active segment and each segment holding a position
-above its start point, and no other: that checkpoint holds the
-head, above the damage, so an open from it passes the damage over,
-loses nothing, and says so (Start, step 3, item 5). A second landing
-puts the older checkpoint, the one an open falls back to, above it
-too. Copy the data directory again after the landing and run the
-inventory over the new copy: where it answers its object, the
-journal opens as a start's would. Until that landing, a crash or a
-reboot meets the refusal.
+whole, rewind nothing and do not restart. Keep the daemon serving
+until the next checkpoint lands. Then an open from it passes the
+damage over, loses nothing, and says so (Start, step 3, item 5).
+The landing's line begins `landing: checkpoint at position
+{position} landed …` (The full volume, step 6). It comes at the
+cadence The full volume, step 5, gives. Copy the data directory
+again after the landing, and run the inventory over the new copy.
+Where it answers its object, the journal opens as a start's would.
+Until that landing, a crash or a reboot meets the refusal.
 
-An I/O failure is never passed over in a file the open reads, and
-every open reads the active segment: there no checkpoint helps, and
-the act is the device's, or the rewind. A closed segment the failure
-names is one an open from a checkpoint above it never opens, so
-where no copy holds that segment whole, the same wait serves.
+An I/O failure is never passed over in a file the open reads. In
+the active segment no checkpoint helps: the act is the device's, or
+the rewind. In a closed segment that no copy holds whole, the same
+wait serves.
 
 **Read the refusal before you restore.** An open the journal's own
-data refuses says so on one line, `skepd: engine open: durable
+data refuses says so on one line: `skepd: engine open: durable
 committed data cannot be read; position {position} names the
-damage: {account}`, and leaves every segment and checkpoint as it
-found them. So first copy the data directory aside, whole: it
-is the evidence, and the way back. Then act on the account:
+damage: {account}`. It leaves every segment and checkpoint as it
+found them. First copy the data directory aside, whole. Then act on
+the account:
 
 - `damaged sync word: {segment} opens with …`: restore that one
   file from a copy, or rewrite its first four bytes as the account
   says, and start again.
 - `corrupt run … {segment} is closed — {next} follows it …`:
   restore that one segment, alone, from a copy that holds the
-  segment named after it, and start again; nothing is lost, and the
-  open verifies the file by the commit chain. Where `commits.log`'s
-  walk met the same damage first (`commits.log's walk: the journal
-  refused …`, Restart, step 3), its landing wrote the fence into
-  `commits.log`, which the segment alone does not move: put back
-  `commits.log` too, from a copy taken before the open the walk ran
-  in, and every write since that open comes back as a bare entry,
-  its key and its time lost. `… {segment} is the active segment …`:
-  restore the data directory whole from one copy (the steps below),
-  which rewinds the board to that copy.
+  segment named after it. Then start again. Nothing is lost. Where
+  `commits.log`'s walk met the same damage first, with
+  `commits.log's walk: the journal refused …` (Restart, step 3), put
+  back `commits.log` too. Take it from a copy taken before the open
+  the walk ran in. Every write since that open then comes back as a
+  bare entry, its key and its time lost.
+- `corrupt run …` with `… {segment} is the active segment …`:
+  restore the data directory whole from one copy (the steps below).
+  That rewinds the board to that copy.
 - `{segment} is {n} bytes, past …` or `{segment}'s frames could not
   be enumerated …`: where the file is not one of this board's
-  segments, move it out of the data directory; where it is, restore
+  segments, move it out of the data directory. Where it is, restore
   it from a copy.
 - `chain break at the base: checkpoint.{n} …`: move
-  `checkpoint.{n}` out of the data directory and start again; the
-  open re-verifies the journal from the base below it.
+  `checkpoint.{n}` out of the data directory and start again.
 - `chain break: …` or `chain break at an edited transaction: …`:
   restore the data directory from a copy you trust (the steps
-  below), and keep the refused directory for whoever investigates.
-  A board written by an `SKJ4` build before 2026-09-29 meets a
-  chain break at its first transaction, since that build's chain
-  hashed no signature slot; there is no migration path, so start
-  over.
+  below). Keep the refused directory for whoever investigates.
 - `damaged journal tail: the {bytes} bytes after the last committed
   marker at position {head}, from byte {byte} of {segment}, are not
-  a crash's — …`: the bytes past the last committed marker are not
-  what a crash leaves, and the write they held may have been
-  acknowledged. The line names the tell, that nothing was cut, and
-  the two acts: restore `{segment}` from a copy that holds it whole,
-  or start once under `--cut-damaged-tail`, which keeps every one of
-  the bytes beside the journal as `{segment}.cut-{byte}` before it
-  cuts them and hands out no position the tail claimed (Start, step
-  3, item 8). Every other file stands whole: nothing else is refused
-  or moved.
-- an account in the serializer's own words (`invalid value: …`,
-  `… expected variant index …`): a record this build cannot decode,
-  written by a newer build; run that build (Upgrade, step 5).
+  a crash's — …`: the write those bytes held may have been
+  acknowledged. Take one of the two acts the line names. Restore
+  `{segment}` from a copy that holds it whole. Or start once under
+  `--cut-damaged-tail`, which first keeps the bytes beside the
+  journal as `{segment}.cut-{byte}` (Start, step 3, item 8).
+- an account in the serializer's own words, such as
+  `invalid value: …` or `… expected variant index …`: a newer build
+  wrote a record this build cannot decode. Run that build (Upgrade,
+  step 5).
 
 A journal of another format, and a fallback chain with no
 checkpoint left to stand in, are answered in Upgrade, steps 3 and 4.
@@ -704,68 +616,49 @@ checkpoint left to stand in, are answered in Upgrade, steps 3 and 4.
 3. **Replace the data directory whole, from that one copy.** Never
    put the journal of one moment beside the `blobs/` or the
    `feed-attest.log` of another. Keep the directory readable by you
-   alone: the daemon refuses to start on one that other users can
+   alone. The daemon refuses to start on one that other users can
    read, and names the `chmod 700` that fixes it (Start, step 3).
 
-   The directory holds none of the board's settings, so start it
-   under the ones kept beside the copy (Back up, step 1), the file
-   `--blocked-prefixes` names put back first. Started under the
-   defaults instead, the board comes back with local trust on, no
-   configured origin and its off-board test off, each said in the
-   open's report. The blocked list costs more: with the flag kept and
-   its file absent the start is refused, exit 1, before the open
-   touches the directory, and with the flag dropped to get the board
-   up, every standing takedown lapses, the open saying only that no
-   file was named. Read the open's items 13 to 16 (Start, step 3)
-   against the board's last report before the copy, and restart
-   under the right settings where they differ.
+   The directory holds none of the board's settings. Start it under
+   the ones kept beside the copy (Back up, step 1). Put back the
+   file `--blocked-prefixes` names first. Started under the defaults
+   instead, the board comes back with local trust on, no configured
+   origin and its off-board test off. The open's report says each.
+   The blocked list costs more:
 
-4. **Start only once all of `blobs/` has landed.** The open
-   reconciles the blob store whether or not it then serves: it
-   retires every upload record whose partial file has not arrived,
-   and removes every partial file whose record has not. It says
-   nothing of this, save a file it could not remove, which it leaves
-   where it stands and says (Start, step 3, item 9).
+   - with the flag kept and its file absent the start is refused,
+     exit 1;
+   - with the flag dropped, every standing takedown lapses, and the
+     open says only that no file was named.
+
+   Read the open's items 13 to 16 (Start, step 3) against the
+   board's last report before the copy. Restart under the right
+   settings where they differ.
+
+4. **Start only once all of `blobs/` has landed.** An open before
+   then retires each upload whose partial file has not arrived. It
+   also removes each partial file whose record has not.
 
 5. **Read the open's report** (Start, step 3), and look for a cut
    line for `feed-attest.log`. It ends one of four ways. Two owe
-   nothing. This one, since the open rebuilt what it cut:
+   nothing. The first says the open rebuilt what it cut:
 
    ```
    failure: feed-attest.log: trust ends at position {last} (byte {n} of {length}); the {k} bytes after it are cut; every cut line lies above the reclaim floor at position {floor} and is rebuilt from the journal
    ```
 
-   And this one, said in place of any other, since the open
-   witnesses that the cut took no signature at all: the cut is one
-   coverage fence and nothing else — an open writes its fence last
-   and syncs it before any line follows, so a crash or a power loss
-   between the two leaves that fence torn and every line before it
-   whole — or the board is unclaimed, and no write on it is
-   attested. Where the journal refused the rebuild beside it, the
-   refusal's own line, below, says what that refusal costs:
+   The second comes in place of any other, when the cut took no
+   signature:
 
    ```
    failure: feed-attest.log: trust ends at position {last} (byte {n} of {length}); the {k} bytes after it are cut; they held an open's fence line alone, and the cut took no signature
    failure: feed-attest.log: trust ends at position {last} (byte {n} of {length}); the {k} bytes after it are cut; the board is unclaimed, and the cut took no signature
    ```
 
-   The open decides the ending by an edge every cut line lies above:
-   the greatest of the last trusted position (`{last}`); the one
-   before the position a torn line at the file's end names, where its
-   digits stand whole — a crash tears the line its own commit is
-   writing, and that line lies above the floor; and the board term's
-   position, `H.1`'s, since no write at or before it is attested (on
-   an unclaimed board, none is). Where those leave the edge below the
-   floor, the open reads `commits.log` between it and the floor: each
-   commit's line there says whether its entry was attested, so the
-   edge rises to the one before the first commit `commits.log`
-   records attested or cannot tell of — a bare line's, one at or
-   below its fence, one its open did not cover — and to the floor
-   where there is none, never past a line the cut is known to have
-   taken. An edge at or above the floor is the rebuilt ending. The
-   other two mean signatures held nowhere else are gone from the file —
-   between the edge and the floor, or above the floor where the
-   journal refused the rebuild, which a line of its own names:
+   Where the journal refused the rebuild beside it, the refusal's own
+   line, below, says what that refusal costs. The other two endings
+   mean signatures held nowhere else are gone from the file. The
+   refusal's own line follows them:
 
    ```
    failure: feed-attest.log: trust ends at position {last} (byte {n} of {length}); the {k} bytes after it are cut; the lines between position {edge} and the reclaim floor at position {floor} are LOST unless the board directory's backup is restored
@@ -773,52 +666,42 @@ checkpoint left to stand in, are answered in Upgrade, steps 3 and 4.
    failure: feed-attest.log: the journal refused the rebuild above position {last} ({account}): any attested commit in ({last}, {head}] serves attest: null, its line LOST at this store and not retried — restore this file and the segment the account names from a copy taken before this open (RUNBOOK §2)
    ```
 
-   The first goes on with what `commits.log` records between the
-   edge and the floor — what the copy you restore must hold: `;
-   commits.log records {n} attested commits there, positions
-   {first}–{last}`, each a signature held nowhere else; `;
-   commits.log cannot tell which commits there were attested,
-   positions {first}–{last}`, where its lines there are bare, fenced
-   off or lost; or both, `; commits.log records {n} attested commits
-   there, positions {first}–{last}, and cannot tell for positions
-   {first}–{last}`.
+   The first goes on with what `commits.log` records between
+   `{edge}` and the floor. The copy you restore must hold those
+   positions. The clause reads one of:
 
-   Where trust ended at a damaged line and not a torn one — a whole
-   line that does not read, which no crash leaves — the open keeps
-   the cut bytes beside the file before it cuts them, as
-   `feed-attest.log.cut-{n}` (`….{k}` where that name stood), and the
-   line says so: `…; the {k} bytes after it are cut, kept in
-   feed-attest.log.cut-{n}; …`, either LOST ending then reading `LOST
-   unless restored from feed-attest.log.cut-{n} or the board
-   directory's backup`, and going on with the whole lines the cut
-   took with it — the signatures the copy you restore must hold: `;
-   the cut took {n} whole lines with it, positions {first}–{last}`.
-   The kept file holds those lines as found, and is the first copy
-   to read them back from.
+   - `; commits.log records {n} attested commits there, positions {first}–{last}`;
+   - `; commits.log cannot tell which commits there were attested, positions {first}–{last}`;
+   - `; commits.log records {n} attested commits there, positions {first}–{last}, and cannot tell for positions {first}–{last}`.
 
-   Stop the daemon, put back `feed-attest.log` from a copy that
-   holds it whole and took it after its journal (Back up, step 1),
-   and start again. The same line on a board you did not restore,
-   after a disk fault, calls for the same act. A copy with no
-   `feed-attest.log` at all is begun afresh: the lines above the
-   reclaim floor are rebuilt, those below it are gone, and where one
-   of them can have held a signature — the journal reclaimed past
-   the board term's position, and `commits.log`, read from there to
-   the floor, records an attested commit or cannot tell of one — the
-   open says so, from `{edge}`, the position before the first such,
+   Where trust ended at a damaged line, the open first keeps the cut
+   bytes as `feed-attest.log.cut-{n}`, or `….{k}` where that name
+   stood. The line then reads `…; the {k} bytes after it are cut,
+   kept in feed-attest.log.cut-{n}; …`. Either LOST ending then reads
+   `LOST unless restored from feed-attest.log.cut-{n} or the board
+   directory's backup`. It goes on with the whole lines the cut took:
+   `; the cut took {n} whole lines with it, positions
+   {first}–{last}`. The copy you restore must hold those lines. The
+   kept file is the first copy to read them back from.
+
+   For a LOST ending, stop the daemon. Put back `feed-attest.log`
+   from a copy that holds it whole and took it after its journal
+   (Back up, step 1). Then start again. The same line on a board you
+   did not restore, after a disk fault, calls for the same act.
+
+   A copy with no `feed-attest.log` at all is begun afresh. The lines
+   above the reclaim floor are rebuilt, and those below it are gone.
+   Where one below could have held a signature, the open says so,
    with the same clause after it:
 
    ```
    failure: feed-attest.log was absent at this open and is begun afresh: the attested commits above the reclaim floor at position {floor} are rebuilt from the journal ({n} lines); every signature this board kept between position {edge} and position {floor} is LOST unless the board directory's backup is restored
    ```
 
-   Where `commits.log` records no attested commit there and nothing
-   it cannot tell of, the store held no signature below the floor,
-   and the open says nothing of it.
+   Without that line, the store held no signature below the floor.
 
-   A copy with no `commits.log` loses every commit's key and time,
-   which only that file holds; the walk behind the listener re-covers
-   each position as a bare entry, and the open says so:
+   A copy with no `commits.log` loses every commit's key and time.
+   The open says so:
 
    ```
    failure: commits.log was absent at this open and is begun afresh: every position in ({covered}, {head}] is walked from the journal as a bare entry, its op recovered where the journal names it — its key and its time are LOST unless the board directory's backup is restored
@@ -826,24 +709,18 @@ checkpoint left to stand in, are answered in Upgrade, steps 3 and 4.
 
    Put back `commits.log` from the copy, whole, and start again.
 
-   A copy with no `feed-index.log`, or one cut short, loses nothing:
-   the index is a projection of `commits.log` and the journal. The
-   open re-derives a recorded position's entry from its own record at
-   once, and the bare positions — the walk's own, their records
-   lost with `commits.log` — are sorted from the journal behind the
-   listener, a world reconstruction each, the board serving and
-   `/changes` refusing `503 feed_rebuilding` for a page that would
-   reach one until it lands (Restart, step 3). Nothing to put back:
-   where the copy holds a `feed-index.log`, restoring it beside
-   `commits.log` spares the sort.
+   A copy with no `feed-index.log`, or one cut short, loses nothing.
+   The open rebuilds it while the board serves. Until the rebuild
+   lands, `/changes` may refuse a page `503 feed_rebuilding`
+   (Restart, step 3). Where the copy holds a `feed-index.log`,
+   restoring it beside `commits.log` spares the rebuild.
 
    A copy taken while the daemon ran may hold lines past its own
-   journal's head. The open drops them, keeping them first beside
-   the file as `{file}.cut-{byte}`, and says so for the two files
-   whose lines it does not re-derive; after a journal tail cut that
-   took acknowledged commits (Start, step 3, item 8), they are the
-   cut commits' own, and the line ends by naming the journal's kept
-   file beside them — `, whose markers the journal's kept file
+   journal's head. The open drops them and keeps them as
+   `{file}.cut-{byte}`. It says so for `commits.log` and
+   `feed-attest.log`. After a journal tail cut that took acknowledged
+   commits (Start, step 3, item 8), they are the cut commits' own.
+   The line then ends `, whose markers the journal's kept file
    {segment}.cut-{byte} holds too`:
 
    ```
@@ -857,14 +734,14 @@ checkpoint left to stand in, are answered in Upgrade, steps 3 and 4.
    skepd pull --data-dir <DIR> --hash <HEX> <FILE>
    ```
 
-   With `--hash`, the hex taken from the inventory's `holes`, the
-   pull holds the file to that hash, leaves the journal unopened,
-   and can run beside a serving daemon. Without `--hash`, the pull
-   reads the board's journal, so the board must be stopped. It
-   refuses, exit 1, a file no committed cell names (without
-   `--hash`), a file whose bytes are not the hash named, and (with
-   `--hash`) a `--data-dir` where no directory stands, since it
-   makes none:
+   With `--hash`, take the hex from the inventory's `holes`. The pull
+   then holds the file to that hash, and can run beside a serving
+   daemon. Without `--hash`, the pull reads the board's journal, so
+   stop the board first. It refuses, exit 1:
+
+   - without `--hash`, a file no committed cell names;
+   - a file whose bytes are not the hash named;
+   - with `--hash`, a `--data-dir` where no directory stands.
 
    ```
    skepd pull: no committed reference cell names {hex}: the pull restores a file a cell already names and deposits nothing
@@ -872,11 +749,10 @@ checkpoint left to stand in, are answered in Upgrade, steps 3 and 4.
    skepd pull: nothing installed: no directory stands at {dir}: the pull installs into a board's own directory and makes none
    ```
 
-   Any other refusal before the install names the file and the act
-   that failed, `skepd pull: nothing installed: {file}: {act}:
-   {error}`. One past the install says the file now stands under
-   its hash and only its durability is owed; run the pull again
-   once the volume answers:
+   Any other refusal before the install names the file and the act:
+   `skepd pull: nothing installed: {file}: {act}: {error}`. A failure
+   past the install says the file stands, but its durability is
+   owed. Run the pull again once the volume answers:
 
    ```
    skepd pull: installed at blobs/blake3/{hex}, but {file}: fsync: {error}: the file stands under its hash and a power loss may yet take it; run the pull again once the volume answers
@@ -889,51 +765,51 @@ checkpoint left to stand in, are answered in Upgrade, steps 3 and 4.
    pulled {hex} ({bytes} bytes) into {path}
    ```
 
-   The pull writes no lease, no upload record, no journal entry and
-   no line of the daemon's, and it holds back no floor. Beside a
-   serving daemon, check first that the volume has room for the
-   file above the floor in force; each checkpoint's landing line
-   names both (The full volume, step 6).
+   The pull holds back no floor. Beside a serving daemon, first check
+   that the volume has room for the file above the floor in force.
+   Each checkpoint's landing line names both (The full volume, step
+   6).
 
 7. **Know what an older copy does.** A restore from an older copy
-   rewinds the board: later writes take positions it had already
-   used. The daemon writes nothing that tells a restored board from
-   one that ran on, so whatever holds a position from before the
-   restore has to notice for itself. What the daemon offers for it:
-   `GET /health` serves `log_position` and `chain_head`, and
-   `GET /chain?at={position}` serves the chain's value at a
-   position. A `(position, chain)` pair saved before that the board
-   now answers differently, or a position past its head
-   (`400 beyond_head`), marks the rewind. The verifying resolver's
-   mirror (`skep-resolve`) re-reads the board and will not resume a
-   copy the board no longer matches; a client that keeps its own
+   rewinds the board. Later writes take positions it had already
+   used. Nothing the daemon writes tells a restored board from one
+   that ran on. So whatever holds a position from before the restore
+   must notice for itself:
+
+   - `GET /health` serves `log_position` and `chain_head`;
+   - `GET /chain?at={position}` serves the chain's value at a
+     position;
+   - a saved `(position, chain)` pair the board now answers
+     differently marks the rewind;
+   - so does a saved position past its head, answered
+     `400 beyond_head`.
+
+   The verifying resolver's mirror, `skep-resolve`, will not resume a
+   copy the board no longer matches. A client that keeps its own
    index of the board may not check.
 
 8. **After a compromise, discard the blob store's two logs before
    the board serves again.** The deposited files stay; the records
-   that bind them go. A lease the compromise planted would let its
-   principal place a file that is not theirs — another account's
-   picture, published through this board — however many keys are
-   rotated since. With the daemon stopped (Stop):
+   that bind them go. With the daemon stopped (Stop):
 
-   - prove the files first: `skepd inventory --data-dir <DIR>`
-     re-hashes every file a cell names and lists the holes (Back
-     up, step 2); a link or a special file planted under `blobs/`
-     refuses it, and the open, naming each and the act (Start,
-     step 3);
+   - prove the files first with `skepd inventory --data-dir <DIR>`
+     (Back up, step 2). It lists the holes. A link or a special file
+     planted under `blobs/` makes it refuse, and the open too (Start,
+     step 3).
    - remove `blobs/uploads.log` and `blobs/leases.log`, and the
-     `.compact` file beside either where one stands — nothing else
-     under `blobs/`.
+     `.compact` file beside either where one stands. Remove nothing
+     else under `blobs/`.
 
-   Then start. The open makes both logs empty, removes every
-   partial upload under `blobs/blake3/` and every aside, and says
-   nothing of it, save a file it could not remove, which it leaves
-   where it stands and says (Start, step 3, item 9). The cost: every
-   upload in progress is gone, its client's resume answered `404
-   no_upload`; every deposit not yet placed in a cell is no deposit,
-   and the pruner's first pass unlinks its file, which its depositor
-   re-PUTs. A placed picture keeps its file, since its cell names it.
-   Put back each hole the inventory listed with the pull (step 6).
+   Then start. The cost:
+
+   - every upload in progress is gone, its client's resume answered
+     `404 no_upload`.
+   - every deposit not yet placed in a cell is no deposit. The
+     pruner's first pass unlinks its file, and its depositor PUTs it
+     again.
+
+   A placed picture keeps its file. Put back each hole the inventory
+   listed with the pull (step 6).
 
 ## 3. Start
 

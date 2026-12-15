@@ -12,7 +12,7 @@
 //! loads one. So are the figures the binary's constants supply, read
 //! through those constants, §3 step 2's variables, read off the binary's
 //! own help, §2's line for the journal damage a history read meets and step
-//! 5's reading of an attest cut, §1's line for a write refused for a cause
+//! 5's endings of an attest cut, §1's line for a write refused for a cause
 //! but room, its floor's line for a free space unread, its lines for a
 //! deposit's file unread and step 3's line for a pass that failed, and §1
 //! step 8's standing clauses. Every loopback
@@ -622,23 +622,19 @@ fn runbook_says_the_journal_damage_a_history_read_meets_and_its_standing_clause(
     );
 }
 
-/// Checks that §2 step 5 reads an attest cut by the edge its lines lie above.
+/// Checks that §2 step 5 quotes each ending of an attest cut.
 ///
 /// The step quotes the rebuilt ending first, as the binary writes it —
 /// `changes/mirror.rs` holds the binary to the words — then the two
-/// no-signature endings, said in place of any other where the open
-/// witnesses the cut took no signature, as skep-core's attest suite holds
-/// the binary to them; then it says the edge the open decides the side by:
-/// the last trusted position, the one before the position a torn line at
-/// the file's end names, the board term's position, none attested on an
-/// unclaimed board, and, where those leave it below the floor, what
-/// `commits.log` records up to the floor; it quotes the lost ending from
-/// that edge, the clause naming what `commits.log` records
+/// no-signature endings, said in place of any other, as skep-core's attest
+/// suite holds the binary to them, and says that where the journal refused
+/// the rebuild beside one, the refusal's own line gives its cost; then it
+/// quotes the lost ending, the clause naming what `commits.log` records
 /// there in each of its forms, the whole lines a damaged line's cut takes
-/// with it, and the begun-afresh line, its lost span opening at the edge the
-/// same read names, and said nowhere that read clears.
+/// with it, and the begun-afresh line, whose absence means the store held no
+/// signature below the floor.
 #[test]
-fn runbook_reads_an_attest_cut_by_the_edge_its_lines_lie_above() {
+fn runbook_quotes_each_ending_of_an_attest_cut() {
     let step = collapsed(&passage(
         "\n## 2. Restore",
         "5. **Read the open's report**",
@@ -648,8 +644,7 @@ fn runbook_reads_an_attest_cut_by_the_edge_its_lines_lie_above() {
         "failure: feed-attest.log: trust ends at position {last} (byte {n} of {length}); the {k} \
          bytes after it are cut; every cut line lies above the reclaim floor at position {floor} \
          and is rebuilt from the journal",
-        "said in place of any other, since the open witnesses that the cut took no signature at \
-         all",
+        "comes in place of any other, when the cut took no signature",
         "failure: feed-attest.log: trust ends at position {last} (byte {n} of {length}); the {k} \
          bytes after it are cut; they held an open's fence line alone, and the cut took no \
          signature",
@@ -657,13 +652,6 @@ fn runbook_reads_an_attest_cut_by_the_edge_its_lines_lie_above() {
          bytes after it are cut; the board is unclaimed, and the cut took no signature",
         "Where the journal refused the rebuild beside it, the refusal's own line, below, says \
          what that refusal costs",
-        "The open decides the ending by an edge every cut line lies above",
-        "the one before the position a torn line at the file's end names",
-        "the board term's position, `H.1`'s, since no write at or before it is attested (on an \
-         unclaimed board, none is)",
-        "Where those leave the edge below the floor, the open reads `commits.log` between it and \
-         the floor",
-        "never past a line the cut is known to have taken",
         "the lines between position {edge} and the reclaim floor at position {floor} are LOST \
          unless the board directory's backup is restored",
         "`; commits.log records {n} attested commits there, positions {first}–{last}`",
@@ -674,8 +662,7 @@ fn runbook_reads_an_attest_cut_by_the_edge_its_lines_lie_above() {
         "`; the cut took {n} whole lines with it, positions {first}–{last}`",
         "every signature this board kept between position {edge} and position {floor} is LOST \
          unless the board directory's backup is restored",
-        "Where `commits.log` records no attested commit there and nothing it cannot tell of, the \
-         store held no signature below the floor, and the open says nothing of it",
+        "Without that line, the store held no signature below the floor",
     ] {
         assert!(step.contains(fact), "§2 step 5 says {fact:?}: {step}");
     }
@@ -893,12 +880,10 @@ fn runbook_says_a_deposits_file_unread_and_what_ends_it() {
 /// it under the class the binary writes it with, each failure counted, the
 /// figures and the logs' sizes those of line 34's quote beside it, without
 /// the resident set's reading. It names each step by the words the binary
-/// gives it (`PassStep`'s own `Display`), the walk going on past an entry it
-/// could not remove and the count read beside the figures, the halts unread,
-/// the stopped log sent to step 5 with the partials step (a) counts removed
-/// all the same, and a partial the OS will not remove, which is tried at
-/// every pass, goes at the first pass after its cause is cleared and which
-/// the next open leaves and says rather than stops on.
+/// gives it (`PassStep`'s own `Display`), the count read beside the figures,
+/// the halts unread, a stopped log sent to step 5, and a partial the OS will
+/// not remove, which goes at the first pass after its cause is cleared and
+/// which the next open leaves and says.
 #[test]
 fn runbook_quotes_the_failed_pass_and_what_each_failure_leaves() {
     use skep_media::pruner::PassStep;
@@ -930,21 +915,16 @@ fn runbook_quotes_the_failed_pass_and_what_each_failure_leaves() {
         assert!(prose.contains(&format!("`{step}`")), "§1 step 3 names `{step}`: {prose}");
     }
     for fact in [
-        "Each step goes on past an entry it could not remove, and counts it",
         "every removal failing, with nothing removed, is the directory or the device; one \
          failing is one file",
         "`the unlink pass halted: the halts are unread, so no file is judged`",
-        "a cause that names a stopped log is step 5's",
-        "where step (a)'s cause names one, the expired partials the line counts were removed \
-         all the same",
+        "a cause that names a stopped log as step 5 says",
         "`a partial in blobs/{designation}/: remove: {error}`",
-        "it is tried at every pass",
-        "it goes at the first pass after its cause is cleared",
-        "a restart neither clears it nor is needed: the next open leaves it too, says so",
+        "goes at the first pass after its cause is cleared",
+        "A restart neither clears it nor is needed: the next open leaves it too, says so",
     ] {
         assert!(prose.contains(fact), "§1 step 3 says {fact:?}: {prose}");
     }
-    assert!(!prose.contains("the open stops on it"), "the open serves past the partial: {prose}");
 }
 
 /// §9.3 WINDOWS — A QUESTION, NO COMMAND (the runbook states only what this

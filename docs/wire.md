@@ -2073,15 +2073,21 @@ always carrying a machine `detail` token, and `permanent` at every token
 but the two attestation tokens, which carry their own classes
 (§Credential refusals below).
 
-Media (lanes A and B): a value naming the picture cell's kind at a
-published target answers `published_target` whatever the insert's
-declaration; a shot re-inserting one from a draft the caller does not own
-answers `not_owner` naming the draft; in a draft, and at the owner's own
-shot, a cell is ADMITTED where its hash is one this principal deposited
-under its own live lease and otherwise answers `credential_refused` with
-one of the media door's four tokens — unbound cell, unknown cell schema,
-and lease lapsed, `permanent` all three, and the rebuild window's index
-rebuilding, retry-class — spelled and tabled in §Media under §Operations.
+Media: the write door answers a value naming a media cell's kind (§Media
+under §Operations).
+
+- At a published target it answers `published_target`, whatever the
+  insert's declaration.
+- At a shot that re-inserts one from a draft the caller does not own, the
+  answer is `not_owner`, naming the draft.
+- In a draft, and at the owner's own shot, a picture's cell is admitted
+  where its hash is one of two. One is a hash the caller's own cells
+  already name. The other is a hash it deposited under its own live
+  lease. Either way, the file is whole at the cell's size.
+  <!-- design: asked DAEMON media-ops D4 -->
+- Else the door answers `credential_refused` with one of its four tokens.
+  Three are `permanent`: unbound cell, unknown cell schema and lease
+  lapsed. Index rebuilding is retry-class.
 
 The registry: registry refused answers a link write typed the registry's
 binding, its endpoint or a registration row that carries a deposit.
@@ -3390,14 +3396,16 @@ The gate stands ahead of the store, so a refused caller is told nothing
 of the address it named — not whether the node stands (`not_fresh`), not
 whether it is too deep (`too_deep`).
 
-**The media door's four tokens** (media lanes A and B; §Media under
-§Operations): `unbound_cell`, `unknown_cell_schema` and `lease_lapsed`,
-PERMANENT like the family's, and `index_rebuilding`, RETRY — the rebuild window's
-answer while the cell index is rebuilt at open, in the binding's position
-alone — answered at the write path's media step — behind every gate above
-and ahead of the store — to a value naming the picture cell's kind in a
-draft, or at the owner's own shot; stated with their faces and their
-interim standing at their own section.
+**The media door's four tokens** (§Media under §Operations):
+
+- `unbound_cell`, `unknown_cell_schema` and `lease_lapsed`, permanent like
+  the family's;
+- `index_rebuilding`, retry, while the cell index is rebuilt after an
+  open.
+
+The door answers them to a value naming a media cell's kind, in a draft
+or at the owner's own shot. Every gate above answers first. §Media tables
+the four, and pins their spellings.
 
 **The registry sequence's family** (§Registry under §Operations): a
 `make_link` typed the registry's binding or endpoint, or a registration
@@ -4827,189 +4835,110 @@ any of the five budgets. This example prices the publication above:
 {"base":"1.0.1.0.1.2","base_extent":"3","doc":"1.0.1.0.1","draft":"1.0.1.0.69","ispans":[{"i_start":"1.0.1.0.1.0.1.1","origin":"1.0.1.0.1","width":"3"},{"i_start":"1.0.1.0.69.0.1.1","origin":"1.0.1.0.69","width":"2"}],"links":[{"from":{"member":[{"ordinal":"4","width":"2"}]},"home":"member","old":"1.0.1.0.69.0.2.1","to":{"addrs":["1.0.1.0.64"]},"ty":{"addrs":["1.1.0.1.0.1.0.3.13"]}}],"op":"publish_cost","originals":[{"old":"1.0.1.0.69.0.2.2"}],"places":[null,{"ordinal":"4","subspace":"1"}],"read_with":["1.0.1.0.64"],"retract":["1.0.1.0.1.0.2.1"]}
 ```
 
-### Media — the reference cell and its door (lane A; the fence) and the upload (lane B)
+### Media — the reference cell and its door, the upload and the fetch
 
-A PICTURE is a document whose content is ONE REFERENCE CELL — a composite
-value (`{"atom": "<str>"}`, §Value encodings) whose bytes are one JSON
-object naming its kind (DOCTRINE D13): the cell's `type`, the `hash` of
-the file's bytes and the file's `size`, and nothing else. What this
-build carries is media's WRITE-PATH HALF, fenced before the first served
-board (the media record's §The publication seam; STOP-2) — the daemon
-PARSES the cell at every `insert` and every `publish`, by one parser
-under one rule, and admits one only where its hash is a deposit of the
-caller's own or a reference its own cells already make — THE UPLOAD: the
-resumable PUT, the blob store under `blobs/` in the data dir (the files,
-the partials, the upload records and the lease log), the gate's three
-scopes, and the deposit read — and, beside them, THE CELL INDEX the base
-and the pruner read, THE READINESS REFUSAL of its three readers, and THE
-PRUNER's pass (each below) — and THE FETCH: `GET /blob?i=<address>` serves
-a picture's whole file by the I-address of its cell, gated by the read's
-own predicate, the file checked against the cell before its first byte
-(below). A second cell kind rides beside the picture's: THE BLIND
-DOCUMENT's cell, a commitment the board holds no byte of a file for, read
-by the one classification the door and the fetch run for both (below).
+A picture is a document whose content is one reference cell. The cell is
+a composite value (`{"atom": "<str>"}`, §Value encodings). Its bytes are
+one JSON object, in the schema below. A blind document's cell is a second
+kind (below).
 
-**The cell's schema (v1).** ONE JSON object, three members in THIS
+**The cell's schema (v1).** One JSON object, three members in this
 order, no whitespace, nothing else:
 
 | member | JSON type | value |
 | --- | --- | --- |
-| `type` | string | the cell kind's address — INTERIM `1.1.0.1.0.1.0.3.89` (the pins below) |
-| `hash` | string | BLAKE3's default hash of the file's bytes: 32 bytes, written as 64 LOWERCASE hexadecimal characters |
+| `type` | string | the cell kind's address, `1.1.0.1.0.1.0.3.89` (the pins) |
+| `hash` | string | BLAKE3's default hash of the file's bytes: 32 bytes, as 64 lowercase hexadecimal characters |
 | `size` | number | the file's byte count: an integer, `0` to 2^53 − 1 |
 
 The canonical form is exactly
-`{"type":"1.1.0.1.0.1.0.3.89","hash":"<64 hex>","size":<count>}`, and
-THE ONE RULE at every parser of a cell — the daemon's, the shell's, the
-browser page's — is the record's own admission rule (§The claim ceremony
-and credentials) applied to the cell: `parse(b)` answers a cell only
-where `b == encode(parse(b))`. So a second `hash` member, a `size` as a
-string, an `extent` member (the v1 cell carries none — the extent is
-video-era), the members in any other order, uppercase hex, a hash of 63
-or 65 characters, a space, a trailing byte — each is NO CELL, at every
-parser alike, and a body past the cell's cap — 1024 bytes — is parsed by
-no reader of a cell at all. The admitted and refused strings are ONE
-VECTOR SET, `crates/skepd/tests/it/fixtures/media/cells.json`, which
-every parser of the cell runs in its own gate; a parser is never derived
-from another parser.
+`{"type":"1.1.0.1.0.1.0.3.89","hash":"<64 hex>","size":<count>}`.
+`parse(b)` answers a cell only where `b == encode(parse(b))`. Any other
+string is no cell. For example:
 
-A value NAMES THE KIND when its `type` member is the kind's address,
-whatever the rest of it holds — read by the parse within the cap and,
-past it, by THE CANONICAL OPENING every schema's canonical form writes
-first, `{"type":"<the kind's address>"`: the cap bounds the parse and
-never the classification. A value naming the kind that is no v1 cell — a
-second schema's form, a malformed one, the two-hash body, a body past the
-cap that opens as the kind — is one the daemon HALTS on at a permanent
-act, naming it (D13's carve-out), never one it admits as absent: admitted,
-it would stand unbound the day a second schema is pinned, whatever cap a
-later build pins. A value that does not name the kind — prose, a predicate
-def, a record of another kind, a body past the cap that opens as no kind
-— is an ordinary value and meets nothing here.
+- a second `hash` member, or an `extent` member;
+- a `size` written as a string;
+- the members in another order;
+- uppercase hex, or a hash of 63 or 65 characters;
+- a space, or a trailing byte.
 
-**The designation.** The cell's schema names its hash function
-`blake3`, and the hash is FROZEN as an algorithm tag is: a change is a
-second schema under the same kind, never an edit to this one. Where a
-hash becomes a key — the blob store's `blobs/<designation>/<hex>`, the
-lease, the index, from lane B — the designation and the hex are the key
-together, so a second schema's hash of the same width is never read
-under this one's rule.
+A body past the cell's cap, 1024 bytes, parses as no cell. The admitted
+and refused strings are one vector set,
+`crates/skepd/tests/it/fixtures/media/cells.json`.
 
-**The blind document's cell (v1).** A SECOND KIND beside the picture's,
-for a media document whose picture is kept on its OWNER's own machine: the
-board holds a COMMITMENT to the file and never its bytes. ONE JSON object,
-two members in THIS order, no whitespace, nothing else:
+A value names a kind when its `type` member is that kind's address. Past
+the cap, it names a kind when it opens `{"type":"<the kind's address>"`.
+A value that names a kind and is no cell of it answers
+`unknown_cell_schema`, at the door and at the fetch. A value that names
+no kind is an ordinary value.
+
+**The designation.** The cell's schema names its hash function `blake3`.
+The blob store files a deposit at `blobs/<designation>/<hex>`.
+
+**The blind document's cell (v1).** A second kind, for a media document
+whose picture its owner keeps. The board holds no byte of the file. One
+JSON object, two members in this order, no whitespace, nothing else:
 
 | member | JSON type | value |
 | --- | --- | --- |
-| `type` | string | the blind kind's address — INTERIM `1.1.0.1.0.1.0.3.88` (the pins below) |
-| `commitment` | string | 32 bytes as 64 LOWERCASE hexadecimal characters — a keyed hash the owner's client computes, confirming nothing to a holder of a candidate file |
+| `type` | string | the blind kind's address, `1.1.0.1.0.1.0.3.88` (the pins) |
+| `commitment` | string | 32 bytes as 64 lowercase hexadecimal characters: a keyed hash the owner's client computes |
 
-The blind cell carries NO `size` and NO `hash`: nothing in it names a file,
-and nothing the board does for one reads a file, a lease or an index entry.
-The canonical rule is the picture's — `parse(b)` answers a blind cell only
-where `b == encode(parse(b))` — so a `size` member, a `hash` member, a
-second `commitment`, the members reordered, uppercase hex, 63 or 65 hex
-characters, a space, a trailing byte each is NO CELL, and a body past the
-cap — the SAME 1024-byte cap, one for every media cell kind — is parsed by
-no reader of a cell at all. The blind cell's own vector set,
-`crates/skepd/tests/it/fixtures/media/blind-cells.json`, mirrors the
-picture's and is run by every parser in its own gate.
+`parse(b)` answers a blind cell only where `b == encode(parse(b))`. A
+`size` or a `hash` member makes it no cell. Its cap is the picture's.
+Its vector set is `crates/skepd/tests/it/fixtures/media/blind-cells.json`.
 
-ONE CLASSIFICATION reads both kinds: a value's `type` is read once, and the
-named kind's own schema check follows — so two kinds cost one JSON tree,
-under one cap. A value naming EITHER kind under no schema this build reads
-is the halt below; a value naming neither kind is ordinary.
+**The door.** The write door answers each value naming a media kind, in
+the table's order. It reads these values:
 
-**The door.** ONE step of the write path, taken after the plain
-sequence's admission — the mint class, the `replaces` fence, the
-board-state gate and the write-path check (§Credential refusals) all
-stand AHEAD of it — and before the store, on the locked snapshot the
-commit will read, so the check that passed and the commit it guards are
-one interval. It reads the op's values — an `insert`'s, and for a
-`publish` the values of the staging draft's own ispans, the ones the shot
-would re-insert as fresh identity, read only where the shot passes the
-store's own admission through its source gate, the draft is readable to
-the caller, and the re-insert is within the shot's two budgets, its
-positions and its units, by the store's own count (`too_many_values`,
-§The publish shot and head-float) — a shot past either, or one naming a
-position that holds no value (`dangling_source`), meets no arm here and
-is the store's to refuse, and a run of single bytes, which names no
-kind, is passed whole — and answers
-every value naming the kind, in this order:
+- an `insert`'s values;
+- at a `publish`, the values the shot would re-insert from its draft.
+
+At a `publish` it reads them only where all three hold:
+
+- the shot passes the store's own admission;
+- the draft is readable to the caller;
+- the re-insert is within the shot's two budgets (§The publish shot and
+  head-float).
+
+A shot past a budget, or one naming a position that holds no value, is
+the store's to refuse (`too_many_values`, `dangling_source`). A run of
+single bytes names no kind, and is passed. `copy` and `version` mint no
+cell, and meet no arm. Undecided: today the door also reads the values
+an `edit` or a `set_arrangement` mints, as an `insert`'s. `reinstate` and
+`stage` meet no arm. This may change.
+<!-- design: asked MEDIA cell-and-door B1 -->
 
 | code | op | disposition | when |
 | --- | --- | --- | --- |
-| `published_target` | `insert` | permanent | `doc` is a PUBLISHED document (or a member of one) the caller owns, WHATEVER the insert's `deposit` declaration: the declared deposit is M5's one door at a published target and it judges the TYPE, not the atom, so this arm is what refuses a cell declared under a deposit class — ahead of both refusals below, and the same code M5 answers an undeclared insert |
-| `credential_refused`, `detail` `unbound_cell` | `insert` into a draft; the owner's own `publish` | permanent | the value is a cell naming a hash this principal did not deposit under its own lease — THE BINDING's refusal (lane B), read off this principal's own lease record first and never off the file's presence: never deposited, lapsed past the horizon, another account's deposit of the same bytes, or a deposit whole on disk whose length the cell's `size` contradicts (the size check, at the same door); permanent for the request as sent — the act that exists is a PUT of the bytes, then the cell the PUT's answer spells |
-| `credential_refused`, `detail` `unknown_cell_schema` | `insert` into a draft; the owner's own `publish` | permanent | the value names the kind and parses under no schema this board reads — D13's halt at a permanent act, so no second schema ever finds an unbound cell planted under this one; the same bytes are never admitted, and the act that exists is a cell in the form above |
-| `credential_refused`, `detail` `lease_lapsed` | `insert` into a draft; the owner's own `publish` | permanent | the value is a cell naming a hash this principal DID deposit, and the deposit is gone: the lease lapsed within the horizon, or is live over a file that is not there or not whole — the binding's LAPSED arm, told apart from `unbound_cell` so a resume can be written against it; the act is a re-PUT of the bytes, which re-takes the lease. This build answers it too over a file whose size the store could not read, which is no absence — never admitted, and said on the operator stream — until the design gives a storage fault an answer of its own |
-| `credential_refused`, `detail` `index_rebuilding` | `insert` into a draft; the owner's own `publish` | retry | THE REBUILD WINDOW: the cell index's rebuild at open has not completed, and the lease arm alone would have answered `unbound_cell` or `lease_lapsed` — a verdict the index arm, unread, may overturn; the readiness token re-used in the binding's position, during the walk alone, retry-class as the readiness refusal is: the same request may be admitted once the walk completes. A cell the lease arm admits in the rebuild window is admitted |
+| `published_target` | `insert` | permanent | `doc` is a published document, or a member of one, that the caller owns. This holds whatever the insert's `deposit` declaration |
+| `credential_refused`, `detail` `unbound_cell` | `insert` into a draft; the owner's own `publish` | permanent | no deposit of this principal's backs the hash: none made, one past the horizon, or another account's. Or the file is whole at another size |
+| `credential_refused`, `detail` `unknown_cell_schema` | `insert` into a draft; the owner's own `publish` | permanent | the value names a media kind and parses under no schema this board reads |
+| `credential_refused`, `detail` `lease_lapsed` | `insert` into a draft; the owner's own `publish` | permanent | this principal deposited the hash, or its own cells name it, and the deposit is gone: lapsed within the horizon, or the file not whole |
+| `credential_refused`, `detail` `index_rebuilding` | `insert` into a draft; the owner's own `publish` | retry | the cell index is still being rebuilt after an open, and the caller's own lease does not admit the cell |
 
-A cell naming a hash this principal holds a LIVE lease on, over a whole
-file whose length the cell's `size` names, is ADMITTED: the insert commits
-and the draft holds the cell. THE BINDING READS THE CELL INDEX FIRST: a
-hash the requester's OWN cells already name is a REFERENCE, kept by no
-lease — admitted where the file is on disk whole at the cell's `size`,
-`unbound_cell` where the file is whole at the size those cells name and
-this cell contradicts it (the size check), `lease_lapsed` where the file
-is absent or not whole (the deposit is gone; the act is the PUT), and
-where its size the store could not read (this build's answer to a storage
-fault, said on the operator stream) — and only then the principal's own
-lease. The index arm is read at the requester's OWN account's hashes and
-never at the per-hash list of cells, so its answer and its time are the
-same whether or not another account's cell names the hash. So the owner's
-own `publish` of a draft holding an admitted cell is admitted after the
-lease lapsed, the cell's file standing, and a re-PUT of a file the
-account's cells name is charged nothing at its own scope. Until the
-index's rebuild at open completes (THE READINESS REFUSAL, below) the
-index arm is skipped and the lease arm alone ADMITS: the door is not one
-of the index's readers and never waits; where that arm alone would
-refuse, the door answers THE REBUILD WINDOW's state — `credential_refused`
-with `detail` `index_rebuilding`, `disposition` `retry` — never a
-permanent token, so the owner's shot of a draft whose lease lapsed, its
-file whole, made during the walk, is answered retry-class and admitted
-after the walk with no re-PUT.
+Undecided: today a file whose size the store cannot read counts as a
+deposit gone. The door answers `lease_lapsed`, and the deposit read says
+`lapsed`. It is never admitted. This may change.
+<!-- design: asked MEDIA cell-and-door B4 -->
 
-THE KIND COLUMN: the arms above are read PER KIND. The picture's cell meets
-every arm. THE BLIND DOCUMENT's cell meets `published_target` and
-`not_owner` and the halt as the picture's does — a blind cell into a
-published target is `published_target`, a reader's shot of a draft holding
-one is `not_owner`, a malformed blind body is `unknown_cell_schema` — and
-NEVER `unbound_cell` or `lease_lapsed`: it is ADMITTED into a draft and at
-the owner's own shot with no deposit consulted, the board holding no byte of
-a blind picture and there being no hash to bind. The same door, the same
-order, one classification ahead of it.
+A picture's cell is admitted, and the insert commits, where its hash is
+one of these:
 
-The faces (PUB-6.7), the client's to render, the wire carrying the token:
+- a hash the caller's own cells already name, its file whole at the
+  cell's `size`;
+- a hash the caller holds a live lease on, over a whole file of the
+  cell's `size`.
 
-* `unbound_cell` — "no deposit of yours here is this picture's cell as
-  written: upload the file, then place the cell its answer spells." The
-  face says that NO DEPOSIT OF THE PERSON's HERE IS THE CELL AS WRITTEN,
-  and never that none was made: it is the answer too to a person who did
-  deposit — past the horizon, or at an operator's honest nulls, a lease
-  store the remediation discarded or a restore brought back older than its
-  files. (P10's fence-only face, "this board takes no uploads", is RETIRED
-  with the store at this arm: the face now names the deposit the cell
-  lacks; on a board whose uploads are CLOSED the client keys the fence face
-  off `/health`'s echo before this face speaks — THE UPLOAD SETTING,
-  below.)
-* `unknown_cell_schema` — "this value names a media cell — a picture's or a
-  blind document's — in a form this board does not read." (The door's and
-  the fetch's, one face for both kinds.)
-* `lease_lapsed` — "this picture's deposit is gone: upload the file again."
-* `index_rebuilding` — the readiness face, retried: "this board is still
-  rebuilding its picture index after a start; try again shortly."
+A blind document's cell meets `published_target` and
+`unknown_cell_schema` as a picture's does. It never meets `unbound_cell`,
+`lease_lapsed` or `index_rebuilding`. It is admitted into a draft, and at
+the owner's own shot, with no deposit asked.
 
-Everything the store and the gates ahead already answer stands, each
-BEFORE this door: a stranger's `insert` into the owner's draft is
-`not_owner`, an unregistered `doc` `doc_not_registered`, a bare
-session's write into a published document on a claimed board
-`signed_session_required`, an unsigned shot `attestation_required`, a
-shot naming a draft the caller may not read `withheld`
-(`attestation_invalid:withheld` where the base carries the ispan) — and
-the door reads no value of a draft the caller may not read. A refused
-write commits nothing. `copy` and `version` share identity and mint no
-cell, so they take no arm. This example inserts a cell into a draft —
+Every refusal of the store and of the gates ahead answers before this
+door: for example `not_owner`, `doc_not_registered`,
+`signed_session_required`, `attestation_required` and `withheld`. A
+refused write commits nothing. This example inserts a cell into a draft —
 refused `unbound_cell` where the caller holds no lease on its hash:
 
 <!-- wire: request insert -->
@@ -5021,494 +4950,316 @@ refused `unbound_cell` where the caller holds no lease on its hash:
 {"code":"credential_refused","detail":"unbound_cell","disposition":"permanent","op":"insert","resp":"rejected"}
 ```
 
-**The upload — the PUT** (media lane B; the media record's Op inventory
-1, "THE RESUMABLE UPLOAD IS THE STANDARD SHAPE, STATED ONCE" — the tus
-protocol's SHAPE, its creation, offset resume, expiration and
-termination, and no byte of its wire). One path family, `/blob/upload`,
-every method of it TOKEN-ACCEPTING (the session token resolved as `/op`
-resolves it, the death signal carried the same) and CLASS-VARYING
-(`Cache-Control: no-store`, `Vary: Skepd-Session`), every answer on it a
-JSON body or a transport refusal — the family runs no `Op`, commits
-nothing to the journal and takes no `Serial`:
+**The upload.** One path family, `/blob/upload`. Every method of it is
+token-accepting (§Sessions) and class-varying (`Cache-Control: no-store`,
+`Vary: Skepd-Session`; §Cross-origin access). The family runs no `Op`,
+and commits nothing to the journal.
 
 | method & path | the act | answers |
 | --- | --- | --- |
-| `POST /blob/upload?length=<N>` | THE CREATION: admitted under the upload permit pool (THE PERMIT, below) — past it, `503 upload_busy`, retry-class, before any body byte, and NO upload is made; then `length` the upload's declared total in bytes, held against the per-file cap and the own scope BEFORE any body byte; then, before the partial and the record, THE STANDING-UPLOADS BOUND — the principal's standing uploads counted off its own records, a creation past the bound refused `507 deposit_refused` with `scope` `standing`, its `detail` naming the end of one of them as the act — and THE FLOOR read on NO declared length: the volume's free space already below the floor refuses the creation `scope` `floor`, an empty upload's and a creation-and-end loop's alike, so no record no scope counts is appended under the floor; the identifier minted and the record written. The body is optional: empty, the two-step shape; the first `K ≤ N` bytes, the standard's creation-with-upload, the identifier riding the `100 Continue` as `Upload-Id` where the client asked `Expect: 100-continue`, so it reaches the uploader before the first body byte and is persisted before the bytes that spend it | `200 {"expires":<unix ms>,"length":N,"offset":K,"upload":"<32 hex>"}` — the record, where the body stops short of `N`; the finish's answer where it reaches it |
-| `PATCH /blob/upload/<id>?offset=<K>` | THE RESUME: admitted under the upload permit pool — past it, `503 upload_busy`, retry-class, before any body byte, the upload KEPT where it stood; then the bytes from `K`, which must be the record's offset; `K` plus the body's length at most `N`; the own scope on what the upload leaves past `K` BEFORE the body (refused there, the upload is kept) | the record where the body stops short; the finish's answer — `200 {"designation":"blake3","hash":"<64 hex>","size":N}` — where the offset reaches the length, after the file is durable, the lease synced and the record retired |
-| `GET /blob/upload/<id>` | THE PROGRESS: the upload's record — the offset a resume continues from | `200 {"expires":…,"length":N,"offset":K,"upload":"<id>"}` |
-| `DELETE /blob/upload/<id>` | THE TERMINATION: the upload ended, nothing kept | `204` |
-| `GET /blob/upload` | THE DEPOSIT READ — no surface of its own (m-Q10): the requester's own standing deposits (hash, size, expiry, and `lapsed` where a live lease stands over a file that is not there or not whole, or whose size the store could not read — this build's answer to a storage fault, as at the door, said on the operator stream), its standing uploads (identifier, offset, length, expiry), its usage as two figures — the BASE, the cell index's number for its account (the distinct hashes its cells name, at their size), and its PENDING bytes (its live leases on hashes none of its cells names, and its uploads' bytes received) — the limits record's address as installed, and `per_account`, THE PER-ACCOUNT LIMIT IN FORCE in bytes whatever its source: the daemon's default where no record is installed, echoed as a written limit is, so a client reads the figure its own scope is held to before any refusal (R68); `null` only where a written record sets none; refused `503 index_rebuilding` until the index's rebuild at open completes | `200 {"base":<bytes>,"deposits":[…],"limits":null,"pending":<bytes>,"per_account":<bytes>,"uploads":[…]}` |
+| `POST /blob/upload?length=<N>` | The creation: mints the identifier, writes the record. `N` is the declared byte total. The body is empty, or the first `K ≤ N` bytes | `200 {"expires":<unix ms>,"length":N,"offset":K,"upload":"<32 hex>"}`, the record, where the body stops short of `N`; the finish's answer where it reaches it |
+| `PATCH /blob/upload/<id>?offset=<K>` | The resume: the bytes from `K`, which must be the record's offset. `K` plus the body's length is at most `N` | the record where the body stops short; the finish's answer, `200 {"designation":"blake3","hash":"<64 hex>","size":N}`, where the offset reaches the length |
+| `GET /blob/upload/<id>` | The progress read: the upload's record, with the offset a resume continues from | `200 {"expires":…,"length":N,"offset":K,"upload":"<id>"}` |
+| `DELETE /blob/upload/<id>` | The termination: the upload ended, nothing kept | `204` |
+| `GET /blob/upload` | The deposit read: the requester's own deposits and uploads, its usage and its limit | `200 {"base":<bytes>,"deposits":[…],"limits":null,"pending":<bytes>,"per_account":<bytes>,"uploads":[…]}` |
 
-The seven clauses, as the wire keeps them: (1) THE IDENTIFIER — 128 bits
-from the OS per upload, 32 lowercase hex, answered before any body byte
-(the two-step's creation, or the interim `Upload-Id`), and answering to
-the uploader alone: an identifier the requester's own records do not name
-is `404 no_upload` whoever minted it, exactly as an expired one. (2) THE
-PENDING QUOTA — the bytes received count in the uploader's pending bytes
-beside its live leases, read off its own record. (3) ONE EXPIRY — fixed
-from the last byte received, re-fixed by each byte and by nothing else; a
-byte is received once it is durable in the partial, fsynced at the grain
-below, the record's offset written after it, so the offset a resume
-continues from, the `offset` the read answers and the byte the expiry is
-fixed from are one figure. (4) REMOVED ON EXPIRY — past its expiry the
-identifier answers `no_upload` and the bytes count nothing; the partial is
-removed by the pruner's pass (below) and at the next open. A partial that
-neither the pass nor the open can remove stays until one can, and its
-upload answers `no_upload` all the same.
-(5) A STREAM CLAIMS ITS UPLOAD FIRST — a request naming an upload another
-stream holds is `409 upload_held` while it is held; a resume stating an
-offset other than the record's is `409 upload_offset` carrying the
-record's; a connection whose body stalls past the idle bound ends, its
-upload kept. (6) REFUSED IS ENDED — a PUT refused AS THE BODY IS WRITTEN,
-at its own scope, the venue's total or the floor, ends its upload and
-keeps nothing (`507 deposit_refused` with `ended: true`, `scope` the one
-that fired, `offset` the bytes it had taken — the venue total's priced
-residue, ms4-E1); a refusal BEFORE a request's first body byte keeps the
-upload (`ended: false`), resumable once there is room; its uploader may
-end it. (7) FINISHED, THE LEASE TAKES OVER — the file renamed onto its
-hash, the lease written and synced, the record retired, THEN the answer;
-a finished upload whose `insert` never landed is kept by the lease until
-its expiry. A finish cut BEFORE ITS RENAME — a failure there, a crash —
-leaves the upload standing over its partial, cut back at the next open to
-its record's offset, which the last byte received marked at the grain: an
-ordinary resume at that offset finishes it, re-sending at most a grain,
-and where the offset is already the length the progress read says so and
-an EMPTY resume at it — `PATCH` with no body — finishes and binds, no byte
-re-sent.
+The deposit read's members:
 
-The family's refusals, each a transport refusal (no `Op` ran):
+- `base`: the cell index's number for the account. It is the distinct
+  hashes its cells name, each at its size.
+- `pending`: its live leases on hashes none of its cells name, plus its
+  uploads' bytes received.
+- `deposits`: each live lease, with `designation`, `expires`, `hash`,
+  `lapsed` and `size`. `lapsed` is true where the file is absent or not
+  whole.
+- `uploads`: each standing upload, with `expires`, `length`, `offset` and
+  `upload`.
+- `limits`: the installed limits record's address, or `null`.
+- `per_account`: the per-account limit in force, in bytes, whatever its
+  source. It is `null` only where a written record sets none.
+
+**The order.** A creation or a resume is answered in this order:
+
+1. the session-layer gate: `403 upload_refused`, `detail`
+   `unauthenticated`, `claim_first` or `node_tier`;
+2. the upload setting: `403 upload_refused`, `detail` `uploads_closed`;
+3. the cell index: `503 index_failed`, then `503 index_rebuilding`;
+4. the permit: `503 upload_busy` past the upload pool;
+5. the query's shape: `400 malformed_blob`;
+6. at the creation: `413 payload_too_large` where `N` is past the
+   per-file cap, then `400 upload_length` where the body passes `N`;
+7. at the resume: `404 no_upload`, `409 upload_held`,
+   `409 upload_offset`, then `400 upload_length`;
+8. the own scope on the bytes the upload still lacks: `507
+   deposit_refused`, `scope` `own`;
+9. at the creation: `scope` `standing`, then `scope` `floor`;
+10. the body, chunk by chunk: `scope` `own`, `venue`, then `floor`.
+
+Every refusal before step 10 comes before any body byte. It keeps the
+upload where one stood, and a creation refused there makes none. Every
+method of the family meets step 1. The deposit read meets step 3 too. The
+progress read, the deposit read and the termination take no permit.
+
+**The upload's life.**
+
+- The identifier is 128 bits from the OS, as 32 lowercase hex. It is
+  answered before any body byte. Where the creation asks
+  `Expect: 100-continue`, the `100 Continue` carries it as `Upload-Id`.
+- An identifier the requester's own records do not name answers
+  `404 no_upload`. So does an expired or ended one.
+- An upload expires one lease interval after its creation, or after its
+  last byte received, whichever is later (the pins).
+- `offset` counts the bytes received and durable. A resume continues
+  from it.
+- A body that stalls past the idle bound ends its connection. The upload
+  is kept.
+- A refusal as the body is written ends the upload, and nothing is kept.
+  It answers `ended` true, and `offset` the bytes it had taken. A refusal
+  before the first body byte answers `ended` false.
+- The finish answers once the file is durable under its hash, and a
+  lease on it is synced.
+- A finish cut before its rename leaves the upload standing at its
+  record's offset. A resume finishes it. Where that offset is the length,
+  a `PATCH` with no body finishes it.
+- The finish's answer is the same whether or not the file was already
+  here.
+
+The family's refusals, each a transport refusal:
 
 | status | error | when |
 | --- | --- | --- |
 | 400 | `malformed_blob` | the query, the identifier or the method's shape |
-| 403 | `upload_refused` | `detail` `unauthenticated`, `claim_first`, `node_tier` or `uploads_closed` — the session-layer gate, then the upload setting (below), each before any body byte; `uploads_closed` at the creation and the resume alone, the upload kept where one stood |
+| 403 | `upload_refused` | `detail` `unauthenticated`, `claim_first`, `node_tier` or `uploads_closed`, each before any body byte. `uploads_closed` is answered at the creation and the resume alone |
 | 404 | `no_upload` | an identifier the requester's own records do not name |
 | 409 | `upload_held` | another stream holds the upload |
 | 409 | `upload_offset` | the stated offset is not the record's; carries `offset` |
 | 400 | `upload_length` | the request's bytes would pass the declared length |
 | 413 | `payload_too_large` | the declared `length`, or a request's `Content-Length`, past the per-file cap |
-| 507 | `deposit_refused` | the gate: `scope` — `own`, `venue`, `floor` or `standing` — `ended`, `offset`; at `standing` a `detail` naming the act |
+| 507 | `deposit_refused` | the gate refused the bytes. Carries `scope` (`own`, `venue`, `floor` or `standing`), `ended` and `offset`; at `standing`, a `detail` naming the act |
 | 500 | `blob_io` | the store refused I/O; the upload stands at its last durable point |
-| 503 | `index_rebuilding` | the creation, the resume or the deposit read while the cell index is being rebuilt from the board after an open — retry-class, as `history_busy` is; the progress read, the termination and every other request are served meanwhile |
-| 503 | `index_failed` | the creation, the resume or the deposit read after the cell index's rebuild at open DIED on its thread — the index FAILED for the life of the process, so the answer stands until a restart, the `detail` naming the state and that act, the operator's, and no act of the person's; the progress read, the termination and every other request are served meanwhile |
-| 503 | `upload_busy` | the creation or the resume past the upload permit pool — every permit in use; retry-class, as `fetch_busy` and `history_busy` are, before any body byte: a creation makes no upload, a resume keeps its upload where it stood; the progress read, the deposit read, the termination and every other request are served meanwhile |
+| 503 | `index_rebuilding` | the creation, the resume or the deposit read while the cell index is rebuilt after an open; retry-class |
+| 503 | `index_failed` | the creation, the resume or the deposit read after the cell index's rebuild at open died. It stands until a restart |
+| 503 | `upload_busy` | the creation or the resume past the upload pool, before any body byte; retry-class |
 
-THE PERMIT — the fetch's step 5's twin (M-I5 (f): bounded by a pool, never
-a queue; PATTERNS P29, P13): the creation and the resume, the two acts of
-the family that take bytes and no other, are admitted at most the upload
-permit pool at once, the permit taken after the session-layer gate, the
-upload setting and the readiness — the cheaper refusals, which spend none
-— and before the shape, the cap and every gate read, and held for the
-request's whole life, the body's stream and the finish included. Past the
-pool the answer is `503 upload_busy`, retry-class as `fetch_busy` and
-`history_busy` are, before any body byte, any record and any partial: a
-creation makes no upload and a resume keeps its upload where it stood; the
-refusal names the retry and no headroom and no holder. The progress read,
-the deposit read and the termination take no permit. What the pool bounds
-is worker occupancy — an admitted stream holds its worker to its end, up
-to the transfer bound, where a fetch's permit bounds the memory its whole
-file takes — and it is counted into the daemon's worker minimum beside the
-daemon's other pools and the per-document pool's waiting slots (the pins
-below), so a daemon whose every pool is saturated still answers `/health`,
-`/session` and the write path.
+Undecided: today a finish whose session died while its body streamed
+answers `403 upload_refused`, `detail` `unauthenticated`, with the death
+signal. It answers after the body, and the upload is ended. This may
+change.
+<!-- design: asked DAEMON media-ops B1 -->
 
-THE GATE's THREE SCOPES, in the order read — the requester's own record
-first: THE OWN SCOPE, the principal's BASE plus its PENDING BYTES against
-the per-account limit — the base the cell index's number for its account,
-the pending bytes its live leases on hashes none of its cells names plus
-its uploads' bytes received, so a hash a cell names moves from the pending
-to the base and the scope is one number either way — refused on the
-declared total before the body and re-checked as the body is written; THE
-VENUE TOTAL, the sum of every account's own scope — every base, every
-pending — record-derived and never the directory's bytes, enforced ONLY
-as the body is written; THE FLOOR, the volume's free space held above the
-floor below, read off the host and showing no figure — read AT THE
-CREATION on no declared length, before the partial and the record
-(`scope` `floor` AT THE CREATION, `ended: false`, no upload made), and per
-chunk as the body is written, so every record, lease and retirement the
-store appends descends from a creation or a body byte the floor admitted.
-Beside the own scope, THE STANDING-UPLOADS BOUND: a principal holds at
-most a pinned count of standing uploads (the pins below), counted off its
-own records at the creation, a creation past it refused `scope` `standing`
-before its partial and its record, its `detail` naming the end of one of
-them as the act the person holds. The refusal names the scope and reports
-no headroom. THE LIMITS RECORD — the per-account limit, the venue's total,
-the lease interval, a per-file cap at or below the route's — is installed
-by the serving layer as AUTH-4.70's list is; its kind, schema and channel
-are AUTH's docket's (OWED). UNTIL A RECORD IS INSTALLED THE DAEMON's
-DEFAULT STANDS, AND A PER-ACCOUNT LIMIT IS ALWAYS IN FORCE: the default
-per-account limit is ONE EIGHTH OF THE VOLUME's CAPACITY, read once at the
-daemon's start off the same read as the floor's, never below 256 MiB —
-the floor alone on a host that answers no capacity; the venue total
-unset; the lease interval below; the route's cap; no address. The deposit
-read echoes the limit in force as `per_account`, whatever its source, and
-the record's address or `null`; a written record overrides the default
-whole; the startup log names the record in force, or the default and the
-capacity it was read from.
+The gate's scopes, as `deposit_refused` names them:
 
-**The upload setting.** A boundary setting of the daemon's, echoed as
-`--local-trust` is: `--no-uploads` (`SKEPD_UPLOADS=false`) CLOSES the
-upload family, and OPEN is the default, the default per-account limit in
-force from start. `GET /health` echoes it as `media.uploads`, the `media`
-object beside `auth` — `{"uploads": true}` — the setting's one read, which
-a client makes BEFORE any face or statement that names an upload speaks: on a
-closed board the faces that named an upload name the operator's pull
-where they show a hole and elsewhere the acts that exist, or none. Where
-CLOSED the creation and the resume answer `403 upload_refused` with
-`detail` `uploads_closed` before any body byte, the upload kept where one
-stood; the progress read, the termination, the deposit read, the door's
-binding and the pruner's pass are served as before.
+- `own`: the principal's base plus its pending bytes would pass the
+  per-account limit. It is read on the declared total before the body,
+  and per chunk.
+- `venue`: the sum of every account's own scope would pass the venue
+  total. It is read per chunk alone.
+- `floor`: the volume's free space would fall below the floor. It is read
+  at the creation, and per chunk.
+- `standing`: the principal already holds the most standing uploads. It
+  is read at the creation.
 
-THE ORDER OF ONE FINISH (M-I5 (a)): the partial fsynced; where the name
-already holds a file, that file LINKED ASIDE — a second name no hex
-spells, `.retired-<hex>-<n>` in the same directory, so the rename below
-frees no blocks; the partial RENAMED onto `blobs/<designation>/<hex>` —
-REPLACE where the name exists, never a no-op, so a file holding the wrong
-bytes under the right name is repaired by a re-PUT of the right ones —
-that directory fsynced, `blobs/` itself where the designation directory
-is new, THEN the lease appended and synced, THEN the record retired, THEN
-the answer; under the credential lock's READ arm from the rename through
-the lease's sync, and never `Serial`. THE ASIDE IS UNLINKED AFTER THE
-ANSWER — the replaced instance's retirement is off the answer's path: the
-transport unlinks it once the reply is written, the pruner's pass removes
-one that step did not reach, and the next open removes every one a crash
-left; nothing names an aside, so no reader of the directory sees it. NO
-ANSWER OF THE UPLOAD SAYS WHETHER THE FILE WAS ALREADY HERE: the status,
-the body and the completion are one whether or not the file existed, and
-so is the time the answer takes — the time an answer takes is part of
-what it says — and a resume is keyed to the identifier alone.
+**The limits.** The per-account limit in force is the daemon's default,
+unless a limits record is installed. The default is the volume's
+capacity divided by 8, read once at start, and never below 256 MiB. On a
+host that answers no capacity it is 256 MiB. The default sets no venue
+total.
 
-**The cell index.** ONE DERIVED INDEX SERVES THE BASE AND THE PRUNER's
-REFERENCE TEST BOTH: per hash — the designation and the hex — the cells
-naming it; per account — ω of the cell's document, the principal seated
-at it — the DISTINCT hashes its cells name, each at its size, whose sum
-is THE BASE: record-derived, replayable, one number on every open and
-every mirror, a published picture's original and the cell its edition
-re-inserts counting once, a transclusion counting nothing. Held in the
-daemon's memory and in no store. ENTERED AT EVERY COMMIT THAT MINTS A
-CELL, whichever op minted it — an `insert`'s values, the values a
-`publish` re-inserts as fresh identity (`copy` and `version` mint none),
-read off the last addresses of the document's own content chain by
-stored piece, a run of single bytes skipped whole
-— under the commit's own serialization guard, before it drops, off the
-post-commit snapshot. REBUILT WHOLE AT EVERY OPEN from the world replayed
-there — every value, a checkpoint's below the retained journal among them
-— and never from the retained journal alone: a thread walks an immutable
-snapshot of the content store while every other request is served, each
-value put through a cheap prefix test (the canonical opening,
-`{"type":"<the kind's address>"`) before any parse. THE COMPOSITION
-CLAUSE: the walk's entries are ADDED INTO THE ONE COPY the commits since
-the open have entered their own into, and never installed in its place —
-an entry is idempotent per cell address, a cell being permanent, so a
-cell committed during the walk is in the index when the walk completes
-and its file outlives its lease. THE HALT MARK: a value naming the kind
-that parses under no schema this build pins is entered as a halt mark —
-its address and the fault — and counts in no base; the door refuses such
-a value at its own insert, so one stands only on a board another build
-wrote, and while it stands the pruner's unlink pass halts, naming it, and
-never reads it as absent (DOCTRINE D13's carve-out, ms5-T4).
+A limits record sets the per-account limit, the venue total, the lease
+interval and a per-file cap at or below the route's. It overrides the
+default whole. Undecided: today no request installs a limits record, so
+the default stands. This may change.
+<!-- design: asked MEDIA limits D1 -->
 
-**The readiness refusal** (ms5-R, the narrow reading): the daemon is NOT
-READY FOR THE INDEX's THREE READERS AND FOR NOTHING ELSE. Until the walk
-at open completes, the blob upload's creation and resume (their own scope
-reads the base) and the deposit read (its `base`) are answered `503
-{"error":"index_rebuilding","detail":"…"}` — retry-class, as
-`history_busy` answers past its permit pool — and the pruner's pass does
-not start; the progress read and the termination, every text read and
-write, `/changes`, the door's own binding arm — every other request — is
-served throughout (PATTERNS P22: a derived structure's loss is a slower
-answer, never an outage). The readiness is monotone: once ready, ready
-for the life of the process. Where the walk at open DIED — its panic
-caught, the index FAILED, a third state beside ready and not-ready,
-said once on the operator stream and re-said by its standing line — the
-three readers answer `503 {"error":"index_failed","detail":"…"}` for the
-life of the process, the `detail` naming the state and the one act that
-exists, a restart, the operator's, and nothing the person can do, so a
-client that re-asks `503`s stops at this one; the door answers the lease
-arm's own verdict as final — `lease_lapsed` where the deposit is gone, the
-re-PUT that would cure it refused `index_failed` at the family,
-`unbound_cell` where none was made — and the pruner runs no pass
-(PATTERNS P10; P22's honest-null arm for a structure this build cannot
-rebuild).
+**The upload setting.** `--no-uploads` (`SKEPD_UPLOADS=false`) closes
+the upload family. Open is the default. `GET /health` echoes the setting
+as `media.uploads`: the `media` object beside `auth`, `{"uploads": true}`.
+Where closed, the creation and the resume answer `403 upload_refused`,
+`detail` `uploads_closed`, before any body byte. An upload stays where it
+stood. Every other request is served as before.
 
-**The pruner.** THE PASS runs once the index is ready and then on a
-cadence — one hour (the pin below) — and does, in order: (a) THE EXPIRED
-PARTIALS — every upload record past its expiry and held by no stream is
-retired and its partial removed, off the record's expiry and the hold,
-reading no reference; (b) THE HALTS — a designation directory under
-`blobs/` outside the set this build pins (`blake3` alone), or a halt mark
-standing in the index, halts the unlink pass before its first unlink,
-with one operator line naming the directory or the schema, the partials'
-removal running regardless and the halt re-evaluated at the next pass;
-(c) THE UNREFERENCED FILES — for each file at a hex name under the pinned
-designation, UNDER THE CREDENTIAL LOCK's EXCLUSIVE ARM, ONE FILE PER
-ACQUISITION: the index re-read (no cell names the hash, and no halt mark
-stands), the lease log re-read (no key holds a live lease on it,
-whoever deposited it), the file RENAMED ASIDE to `.retired-<hex>-<n>`,
-the REPLACE's own aside name, the arm released — and the aside UNLINKED
-AFTER, under no arm, where the file's blocks are freed. A file a cell
-names or any live lease holds is KEPT (M-I5 (b): no housekeeping act
-creates a hole; a crash between the rename and the unlink leaves an aside
-the next open removes); the arm is held one re-read and one rename and
-never across an unlink, so a retirement never queues behind a drain's
-freeing (M-I5 (f)); a replace's aside the deferred step did not reach is
-removed under the same arm at the pass's end. (d) THE COMPACTION — each
-of the two logs, `uploads.log` and `leases.log`, rewritten to its current
-records as open rewrites it, where its lines have passed the compaction
-trigger (the pins below: a multiple of its current records, and never
-under a minimum, so a small log is not rewritten per pass), under the
-store's own lock on THAT log's appends alone and NO arm of the credential
-lock: an append that arrives during the rewrite waits on that lock and
-lands in the new file; a compaction that fails past its rename STOPS its
-log — it takes no append until a compaction completes, the next pass's,
-which rewrites a stopped log whatever its count — and the pass's line
-names the stopped log. EACH STEP GOES ON PAST AN ENTRY IT CANNOT REMOVE
-and leaves it for the next pass — an expired upload whose partial will not
-go, its record standing expired; a file whose rename aside fails, at its
-hex name; an aside whose unlink fails — and the pass's line names the
-step, its first failure in the store's words and how many of the step's
-acts failed (`— the first of {n} failures`); a listing that fails ends its
-step, there being nothing left to walk. The pass never touches a partial
-whose upload stands and reads no directory's bytes as a scope (M-I6: the
-scopes stay record-derived).
+**The readiness refusal.** The daemon rebuilds its cell index at every
+open. Until the rebuild completes, its three readers answer
+`503 {"error":"index_rebuilding","detail":"…"}`, retry-class. They are
+the creation, the resume and the deposit read. Every other request is
+served meanwhile, the door included.
 
-**THE FETCH** (media lane D; the media record's Op inventory 3; the ruled
-v1 cut — whole-file serving, the hash checked before the first byte):
-`GET /blob?i=<address>`, with `HEAD /blob?i=<address>` for the head alone.
-The one path beside the upload family, TOKEN-ACCEPTING (the session token
-resolved as `/op` resolves it, the death signal carried the same) and
-CLASS-VARYING; its answer the daemon's one streamed response. The query is
-exactly `i=<address>`, the address dotted-decimal. The order, in full:
+Where the rebuild died, the three answer
+`503 {"error":"index_failed","detail":"…"}` until a restart. Its
+`detail` names the state, and the operator's act: a restart. The door
+then answers `unbound_cell` or `lease_lapsed` in place of
+`index_rebuilding`.
 
-1. `i` names an ELEMENT position of some document, or `400 malformed_blob`.
-2. THE GATE is the read by identity: `retrieve_i` of the one span `{i, 1}`,
-   run as the presented session (the guest where none was). A rejection it
-   answers rides M10's own envelope — the `{"resp":"rejected"}` document,
-   the bytes `/op` would answer for the same read — under the HTTP status
-   its class takes on this byte route: `403` for `withheld`, the one M10
-   rejection the fetch's `{i, 1}` span reaches — the picture is one you may
-   not read, named by its home. Nothing of a value you may not read is
-   served (M-I2 (a): the fetch is gated by the same predicate as the read).
-   An address the read holds no value at — unminted, or under a document
-   the read minted nothing in — is `no_value` below, never a registration
-   refusal: the gate is the read, which mints nothing.
-3. THE VALUE at `i`, classified by the one classification (above):
-   `404 no_value` where the document minted none; `404 not_a_cell` where it
-   names no media kind; `404 unknown_cell_schema` where it names a media kind
-   under no schema this build reads; `404 blind_cell` where it is a blind
-   document's cell — its picture its owner's, no byte of it here, and no
-   store asked; else the picture's cell, whose `hash` and `size` the file is
-   held to.
-4. THE WHOLE FILE, checked before its first byte: the store's file under the
-   cell's hash, read whole, its length the cell's `size` and its BLAKE3 the
-   cell's `hash`, or `404 blob_missing` (no file) / `404 blob_damaged` (the
-   wrong length, or the wrong bytes under the right name) — each carrying
-   `hash` and `size`, the cell's own, which the requester could read at the
-   address already. One byte of a file the cell does not name is never
-   served, nor one byte of this one before the check completes.
-5. THE PERMIT: a fetch holds its whole file from the check to the last byte,
-   so the route admits at most a POOL of answers at once — `503 fetch_busy`,
-   retry-class as `history_busy` is, past the pool (M-I5 (f): bounded by a
-   pool, never a queue). The pool is the route's memory bound, the per-file
-   cap times the pool.
+**The pruner.** Once the index is ready, and then on a cadence (the
+pins), the daemon's pass removes:
 
-The admitted answer is `200` streaming the file: `Content-Type:
-application/octet-stream` (the daemon reads no type off the bytes and
-declares none it did not read; a page names the type from the cell's kind),
-`Content-Length` the file's size, the two inert headers (§Cross-origin
-access), and the body the file's bytes one chunk at a time. A `HEAD` is that
-head and no body. The requester is RE-RESOLVED MID-STREAM (M-I2 (g)): between
-chunks, at a byte interval or a time interval, whichever comes first, the
-token is resolved against the head again and the gate re-run — a stream whose
-requester died or whose gate now withholds is ended by a RESET, short of the
-declared length, never a clean close (§Transport). A `HEAD`'s or a refusal's
-body is JSON; only the `200` streams.
+- each expired upload, with its partial;
+- each file that no cell names and no live lease holds.
 
-**INTERIM PINS** — the subsystem design's, carried by the build and each
-confirmed at the media round (the board's sm-Q8):
+**The fetch.** `GET /blob?i=<address>` answers a picture's whole file, by
+the I-address of its cell. `HEAD /blob?i=<address>` answers its head
+alone. The route is token-accepting and class-varying. The query is
+exactly `i=<address>`, the address dotted-decimal. A fetch is answered
+in this order:
 
-* the cell kind's address, `1.1.0.1.0.1.0.3.89` — INTERIM, a TEST-ONLY
-  address under the commons media range 3.80–3.89, which is unallocated;
-  the allocation lands by one constant;
-* the blind document's kind, `1.1.0.1.0.1.0.3.88` — INTERIM, TEST-ONLY,
-  beside the picture's in the same range; and its `commitment`, 32 bytes as
-  64 lowercase hex, the only member beside `type`;
-* the designation, `blake3` — INTERIM in name, the hash itself ruled
-  (BLAKE3-256, 32 bytes as 64 lowercase hex);
-* the cell's cap, 1024 bytes — INTERIM; a canonical cell is under 140
-  bytes, and the cap bounds the JSON tree a hostile body naming the kind
-  can command before it is refused — one cap for every media cell kind;
-* the four refusal tokens of the door — `unbound_cell`,
-  `unknown_cell_schema` and `lease_lapsed`, PERMANENT for the request as
-  sent, and `index_rebuilding` in the binding's position during the walk
-  alone, RETRY — and the `unbound_cell` face's words;
-* the fetch's spellings — the path `/blob?i=<address>`, its two methods
-  (`GET`, `HEAD`), its query `i`, its seven refusal names with their
-  statuses above, the content type `application/octet-stream`, and the two
-  inert headers `X-Content-Type-Options: nosniff` and
-  `Content-Security-Policy: sandbox`;
-* the fetch pool, 2 — the most whole-file answers held at once, the memory
-  bound the per-file cap times it (128 MiB); and the mid-stream re-check's
-  two intervals, 1 MiB of bytes and 5 s on the media gate's clock,
-  whichever comes first;
-* the route's spellings — the family `/blob/upload`, its five method/path
-  pairs, the queries `length` and `offset`, the interim header
-  `Upload-Id`, the answers' members, and the eleven refusal names with
-  their statuses above;
-* the upload pool, 4 (`MAX_CONCURRENT_UPLOADS`) — the most creations and
-  resumes streaming a body at once, a bound on worker occupancy and not
-  memory (a stream holds one chunk, where a fetch holds its whole file);
-  counted into the worker minimum, `MIN_WORKERS`, 23 — one more than the
-  six pools' slots together, the write permit pool's 4
-  (`MAX_CONCURRENT_WRITES`, §The model) and the per-document pool's
-  ceiling and its waiting slots (`MAX_CONCURRENT_REGION_READS`,
-  `MAX_REGION_READ_WAITERS`, §Link discovery reads) among them — and the
-  default worker count, `DEFAULT_WORKERS`, 24, one above it;
-* the per-file cap, 64 MiB — the route's own, a venue's below it; sized
-  for v1's images (ms5-V1) and bounding disk and transfer, never memory;
-* the chunk, 64 KiB — the streaming arm's one buffer per in-flight upload;
-* the partial's fsync grain, 1 MiB — the most a dropped connection
-  re-sends, against two fsyncs per grain;
-* the identifier, 128 bits from the OS as 32 lowercase hex, and the
-  partial's name, `.upload-<identifier>` in the target's own designation
-  directory;
-* the lease interval's default, seven days — the upload's expiry interval
-  too; and the horizon, thirty days past a lease's expiry, within which a
-  lapsed lease answers `lease_lapsed` and past which it answers as none;
-* the idle bound, 30 s, and the transfer bound, 10 minutes, on a streamed
+1. The shape: `i` names an element position of a document, or
+   `400 malformed_blob`.
+2. The gate: the read by identity, `retrieve_i` of the one span
+   `{i, 1}`, run as the presented session. With none, it runs as the
+   guest. A rejection is answered with the bytes `/op` would answer for
+   the same read. Its status is the code's: `403` for `withheld`, `404`
+   for `doc_not_registered`, `400` for any other.
+   <!-- design: asked DAEMON media-ops D1 -->
+3. The value at `i`:
+   - `404 no_value`: no value is minted there.
+   - `404 not_a_cell`: the value names no media kind.
+   - `404 unknown_cell_schema`: it names a media kind under no schema
+     this board reads.
+   - `404 blind_cell`: it is a blind document's cell. No store is asked.
+   - Else it is the picture's cell.
+
+   Undecided: today the fetch asks no registration first. An address
+   under a document registered nowhere here answers `404 no_value`. This
+   may change.
+   <!-- design: asked MEDIA fetch D2 -->
+4. The permit: `503 fetch_busy` past the fetch pool, retry-class.
+5. The whole file, checked before its first byte. Its length must be the
+   cell's `size`, and its BLAKE3 the cell's `hash`.
+   - `404 blob_missing`: no file.
+   - `404 blob_damaged`: the wrong length, or the wrong bytes.
+   - `500 blob_io`: the store failed the read, for any cause but the
+     file's absence.
+
+   `blob_missing` and `blob_damaged` carry the cell's own `hash` and
+   `size`.
+
+A `HEAD` answers its `GET`'s head, and no body. A refusal's body is JSON.
+Only the `200` streams.
+<!-- design: asked DAEMON media-ops D2 -->
+
+The admitted answer is `200`, streaming the file:
+
+- `Content-Type: application/octet-stream`;
+- `Content-Length`, the file's size;
+- `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox`
+  (§Cross-origin access);
+- the body, the file's bytes.
+
+Between chunks, at the re-check's intervals (the pins), the daemon
+resolves the session again and re-runs the gate. A stream whose
+requester died, or whose gate now withholds, ends by a reset short of
+`Content-Length` (§Transport).
+
+**The pins.** Each figure and spelling below is interim:
+
+- the cell kind's address: `1.1.0.1.0.1.0.3.89`, test-only, in the media
+  range 3.80–3.89, which is unallocated;
+- the blind kind's address: `1.1.0.1.0.1.0.3.88`, test-only, in the same
+  range. Undecided: today the registry document also names both
+  addresses as link types. This may change.
+  <!-- design: asked MEDIA cell-and-door B5 -->
+- the designation's name: `blake3`. The hash, BLAKE3-256, is not interim;
+- the cell's cap: 1024 bytes, one for both kinds;
+- the door's four tokens: `unbound_cell`, `unknown_cell_schema` and
+  `lease_lapsed`, permanent; `index_rebuilding`, retry;
+- the fetch's spellings: the path `/blob?i=<address>`, its methods `GET`
+  and `HEAD`, its query `i`, and the content type
+  `application/octet-stream`. Its refusals, with their statuses above:
+  `malformed_blob`, `no_value`, `not_a_cell`, `unknown_cell_schema`,
+  `blind_cell`, `fetch_busy`, `blob_missing`, `blob_damaged` and
+  `blob_io`;
+  <!-- design: asked DAEMON media-ops D2 -->
+- the fetch pool: 2 answers at once. Its memory bound is the per-file
+  cap times the pool, 128 MiB;
+- the re-check's intervals: 1 MiB of bytes and 5 s, whichever comes
+  first;
+- the upload family's spellings: `/blob/upload` and its five method and
+  path pairs, the queries `length` and `offset`, and the header
+  `Upload-Id`;
+- the upload answers' members, and the family's refusal names with their
+  statuses above;
+- the upload pool: 4 creations and resumes at once;
+- the worker minimum, `MIN_WORKERS`, 23: one more than the slots of the
+  daemon's six permit pools. They include the upload pool and the
+  per-document pool's waiting slots (§The model; §Link discovery reads);
+- the default worker count, `DEFAULT_WORKERS`, 24;
+- the per-file cap: 64 MiB, the route's own. A limits record may set a
+  lower one;
+- the chunk: 64 KiB;
+- the partial's fsync grain: 1 MiB, the most a dropped connection
+  re-sends;
+- the identifier: 128 bits from the OS, as 32 lowercase hex. The
+  partial's name: `.upload-<identifier>`, in its designation directory;
+- the lease interval's default: seven days, the upload's expiry interval
+  too;
+- the horizon: thirty days past a lease's expiry. Within it a lapsed
+  lease answers `lease_lapsed`; past it, the lease counts as none;
+- the idle bound: 30 s; the transfer bound: 10 minutes, on a streamed
   body;
-* the floor, 256 MiB of the volume's free space as its CONSTANT HALF, the
-  floor IN FORCE the larger of that and twice the newest checkpoint's size
-  plus one maximal segment (128 MiB, the journal's reader ceiling), re-read
-  as each checkpoint lands — read once at the open off the start point's
-  checkpoint, the base the open loaded the world from (never a skipped
-  base's claimed size), named on the startup line beside the default limit
-  — at the creation on no length and per chunk; a guarantee that the
-  journal stays writable through its next checkpoint beside the cadence's
-  byte bound (a quarter of the newest checkpoint and no less than 24 MiB,
-  with one window of grace), which the daemon carries;
-* the default per-account limit, one eighth of the volume's capacity read
-  once at start and never below 256 MiB, the venue total unset; the
-  deposit read's `per_account`; the limits record's install channel
-  (AUTH-4.70), owed;
-* the standing-uploads bound, 8 per principal, its scope token `standing`
-  and its face's act;
-* the upload setting, `--no-uploads` (`SKEPD_UPLOADS=false`), open by
-  default; its `/health` echo, the `media` object `{"uploads": <bool>}`;
-  and the creation's and the resume's refusal on a closed board,
-  `upload_refused` with `detail` `uploads_closed`;
-* the readiness token, `index_rebuilding`, 503, retry-class — the one
-  refusal of the cell index's three readers — re-used at the door for the
-  rebuild window's answer;
-* the failed token, `index_failed`, 503 — the three readers' answer for
-  the life of a process whose index walk at open died, its `detail` the
-  state and the operator's act, a restart; the door emits no token for it,
-  answering the lease arm's verdict as final; and the failed face, not
-  retried: "this board's picture index did not build at this start;
-  uploads and the deposit read wait for a restart" (DRAFT — the
-  FRONTEND's reading face, in the lane's words);
-* the pruner's cadence, one hour between passes, the first once the index
-  is ready; the pinned designation set, `blake3` alone; the compaction
-  trigger, four times a log's current records, and its minimum, 1,024
-  lines;
-* the aside name, `.retired-<hex>-<n>` in the designation directory — a
-  replaced file's second name from the finish's link to the deferred
-  unlink, and a pruned file's from the pass's rename to its unlink — never
-  read by anything;
-* the operator's tools' spellings — `skepd inventory --data-dir <dir> [--no-rehash]`
-  and `skepd pull --data-dir <dir> [--hash <hex>] <file>` — and the
-  inventory's object (below).
+- the floor: the larger of 256 MiB of the volume's free space, and twice
+  the newest checkpoint's size plus one maximal segment (128 MiB). It is
+  re-read as each checkpoint lands;
+  <!-- design: asked DAEMON media-ops D5 -->
+- the standing-uploads bound: 8 per principal, its scope token
+  `standing`;
+- the upload setting: `--no-uploads` (`SKEPD_UPLOADS=false`), open by
+  default. Its echo is the `media` object, `{"uploads": <bool>}`. Its
+  refusal is `upload_refused`, `detail` `uploads_closed`;
+- the readiness token: `index_rebuilding`, 503, retry-class. The door
+  answers it in the rebuild window;
+- the failed token: `index_failed`, 503, for the life of the process;
+- the pruner's cadence: one hour. The pinned designation set: `blake3`
+  alone;
+- the compaction trigger: 4 times a log's current records, with a
+  minimum of 1024 lines. Past it the pass rewrites `uploads.log` or
+  `leases.log`;
+- the aside name: `.retired-<hex>-<n>`, in the designation directory;
+- the operator's tools' spellings, and the inventory's object (below).
 
-The set's second file, `crates/skepd/tests/it/fixtures/media/uploads.json`,
-carries these pins, the refusals, and the seven clauses as vectors over the
-wire — one set (PATTERNS P5), run by the daemon's suite and by a client's
-implementation of the shape.
+The vector set `crates/skepd/tests/it/fixtures/media/uploads.json`
+carries these pins and the refusals, with vectors over the wire. A
+client's implementation of the upload can run it too.
 
-**The H1 rows** (the record's presence cells; the register M-I2 (e)): a
-PUT of a file another account already holds answers byte-identically to a
-PUT of a fresh file; the deposit read never lists another account's
-deposit; an identifier another account's records name answers
-`no_upload` as a never-minted one does; and the write door's answer to a
-cell says nothing of whether another account deposited the file — a
-stranger's cell over a deposited hash is `unbound_cell`, as over any
-other, and over a hash another account's CELL names, that account's lease
-lapsed, in the same time: the index arm is read at the requester's own
-account's hashes and never at the per-hash list, and the timing row that
-measures it is reported and never asserted; the door's answer to a blind
-cell takes the same time with and without a file deposited under a lease
-whose hex equals the commitment's, the binding never asked for the kind.
-THE K2 RESIDUE: the time a PUT's answer takes at the common picture's
-size carries the presence fact until the cause is found — the 1 MB gap
-measured at +10.4 ms p50 and +64.0 ms p99 between a REPLACE and a create
-— carried here as a named residue beside dedup's two, reported by the
-timing row that measures it and never asserted.
+**The operator's tools.** Two subcommands of the `skepd` binary. Each
+runs over a board directory, with no server.
 
-**The operator's tools.** Two subcommands of the `skepd` binary, run over
-a board DIRECTORY with no server — no port, no session, no `/health`, no
-log line of the daemon's — and both the ORIGIN cell's: at a replica the
-reference cells are foreign and their bytes a cache's, which neither
-reads. Neither opens the store as the daemon does. `skepd inventory
---data-dir <dir> [--no-rehash]` — over a directory no daemon serves: a
-stopped board, a backup, one moment's copy — opens the journal through
-the engine's ordinary open (a directory a daemon serves is refused at the
-kernel's exclusion lock; a torn tail is cut and a stray `checkpoint.tmp`
-removed, as every open cuts and removes them, and nothing else of the
-daemon's is written: no checkpoint, no commit, no head, no feed sidecar —
-so the copy must be writable, and one the open cannot write, a read-only
-mount or a directory or file without its write bit, is refused by name:
-`the copy at <dir> is read-only: the inventory's open writes the kernel's
-lock and may cut a torn tail; run it over a writable copy`),
-rebuilds the cell index in memory from the replayed world as the daemon's
-open does, reads the blob store's four stores AS THEY STAND — the logs'
-torn tails cut in memory alone, nothing reconciled, compacted, swept,
-synced or created — and prints ONE JSON object to stdout, its members in
-sorted order: `holes`, every reference
-cell (the picture kind's; a blind cell is never a hole) whose file is
-absent at its hex (`fault` `absent`), present at a length other than the
-cell's `size` (`length`), or present and re-hashing to another hash
-(`hash` — one whole read per file, skipped by `--no-rehash`), each with
-its `hash`, `size`, `designation` and the `cells` naming it; `accounts`,
-per account its `principal`, its `account` address, its `base` (the
-index's number) and its `pending` bytes (its live leases on hashes none
-of its cells names plus its standing uploads' bytes received);
-`unattributed`, the bytes no account's scope holds — a live lease's or a
-standing upload's whose key spells no principal of this build; and
-`venue_total`, their sum with the unattributed bytes — the gate's own
-figure, under the gate's own pending rule, which the limits record is
-written against; `standing_uploads` and `expired_uploads` by count;
-`halts`, the halt marks, each with `at`, `kind` and `fault`;
-`foreign_designations`; `orphan_partials` and `asides`; `references`,
-`cells` and `values_walked`; `journal`, the `log_position`, the
-`start_point`, the `skipped_checkpoints`, `stray_checkpoint_removed`
-(the bytes of a half-written checkpoint the open removed, or `null`) and
-`tail_cut` (the bytes of a torn tail the open cut off the last segment —
-a count, `0` where the last committed marker ended the journal, since
-every open runs the cut); and
-`rehashed`. It writes nothing under `blobs/` and RECORDS NO READ
-anywhere (D9).
-`skepd pull --data-dir <dir> [--hash
-<hex>] <file>` takes a FILE, hashes it (BLAKE3) and INSTALLS it at
-`blobs/blake3/<hex>` as the PUT's order installs one — the temp file in
-the designation directory, named as a partial is so an open that meets
-it mid-pull removes it as an orphan, fsynced, renamed onto the hash name,
-REPLACE where a file stands, which ends any hole, the directory fsynced —
-ONLY WHERE A COMMITTED REFERENCE CELL NAMES THAT HASH: a restore, never a
-deposit, writing no lease, no record, no journal entry and no log line of
-the daemon's. Without `--hash` the board's journal is read as the
-inventory reads it and a file no committed cell names is REFUSED with one
-line; with `--hash <hex>` — the inventory's listing — the file is held to
-that hash, a file whose bytes hash to another refused with nothing
-installed, and the journal left unopened: the form that runs BESIDE A
-SERVING DAEMON holding none of its gates, the daemon's fetch serving the
-restored file at its next read. The subcommands' spellings and the
-inventory's object are INTERIM pins.
+`skepd inventory --data-dir <dir> [--no-rehash]` prints one JSON object
+to stdout.
 
-What this build does NOT carry, by name: the floor's scaling with the
-newest checkpoint and the cadence's byte bound beside it, owed; the
-video-era `extent` member (ms5-D2); and any media kind past the two. The
-door's armed set, the fetch's and the upload family's are each whole, so
-no later addition moves one state's answer from one code to another
-(PATTERNS P6).
+- It is refused over a directory a daemon serves.
+- It is refused, by name, over a copy it cannot write.
+- Its open may write the kernel's lock, cut a torn tail and remove a
+  stray `checkpoint.tmp`, as every open does. It writes nothing else.
+
+The inventory's members, in sorted order:
+
+| member | what it holds |
+| --- | --- |
+| `accounts` | per account: `account`, `base`, `pending` and `principal` |
+| `asides` | a count of the store's aside files |
+| `blob_logs` | the store's two logs, as read. Each has `absent`, `cut`, `lines`, `name` and `unread`. `cut` is `null`, or `at`, `damage`, `len` and `lines_after` |
+| `cells` | a count of the cells the walk read |
+| `expired_uploads` | a count |
+| `foreign_designations` | each designation directory outside the pinned set |
+| `halts` | each value naming a kind under no schema this build reads: `at`, `fault` and `kind` |
+| `holes` | each reference whose file is absent, the wrong length or, re-hashed, the wrong bytes: `cells`, `designation`, `fault`, `hash`, `size`. `fault` is `absent`, `length` or `hash` |
+| `journal` | `feed_from`, `kept_files`, `log_position`, `runs_passed_over`, `skipped_checkpoints`, `start_point`, `stray_checkpoint_removed`, `tail_cut`, `tail_cut_claimed`, `tail_cut_from`, `tail_cut_intact` and `tail_cut_kept`. `tail_cut_from` is `null`, or `byte` and `segment` |
+| `orphan_partials` | a count of the partials no upload record names |
+| `references` | a count of the files the cells name |
+| `rehashed` | whether the holes were re-hashed |
+| `standing_uploads` | a count |
+| `unattributed` | the bytes no account's scope holds |
+| `values_walked` | a count |
+| `venue_total` | every account's base and pending bytes, and the unattributed bytes, summed |
+
+`skepd pull --data-dir <dir> [--hash <hex>] <file>` hashes a file, and
+installs it at `blobs/blake3/<hex>`.
+
+- Without `--hash`, it reads the board's journal. It refuses a file no
+  committed reference cell names.
+- With `--hash <hex>`, it refuses a file whose bytes hash to another. It
+  leaves the journal unopened, so it runs beside a serving daemon.
+- It writes no lease, no record and no journal entry.
 
 ### Registry — the rows, the bodies and the record grade
 

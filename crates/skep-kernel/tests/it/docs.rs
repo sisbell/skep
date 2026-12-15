@@ -30,7 +30,7 @@ fn the_docs_restate_the_segment_ceiling_as_the_constant_sets_it() {
     assert_eq!(MAX_SEGMENT_LEN % MIB, 0, "the ceiling is whole MiB, as the docs spell it");
     let mib = MAX_SEGMENT_LEN / MIB;
     let wire = prose("../../docs/wire.md");
-    let clause = format!("plus one maximal segment ({mib} MiB, the journal's reader ceiling)");
+    let clause = format!("one maximal segment ({mib} MiB)");
     assert!(wire.contains(&clause), "docs/wire.md §Media does not say: {clause}");
     let runbook = prose("../../RUNBOOK.md");
     for clause in [

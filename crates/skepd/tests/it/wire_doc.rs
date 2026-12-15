@@ -1454,12 +1454,11 @@ fn doc_states_the_staged_bytes_term_of_the_publication_price() {
 /// both budgets' figures; the publish table states both causes of
 /// `too_many_values` — the positions, arithmetic on the request, and the
 /// units, counted off the drafts' stored values — each with M5's own figure,
-/// the order the two are asked in and where the count stops; the budget
+/// the order the two are asked in and where the count stops; and the budget
 /// paragraph prices a shot's values by the unit and a stray place by the
-/// records the caller may read; and §Media states the budgets the door
-/// reads within and the cell index's read by stored piece. The daemon's
-/// answers are pinned in `signed_ops.rs` and `publication_reads.rs`; this
-/// pins that the contract says so.
+/// records the caller may read. The store's message tells the two causes
+/// apart. The daemon's answers are pinned in `signed_ops.rs` and
+/// `publication_reads.rs`; this pins that the contract says so.
 #[test]
 fn doc_states_the_reinserts_two_budgets_under_one_code_and_what_is_read_by_the_unit() {
     let positions = skep_arrangement::MAX_REINSERTED_VALUES;
@@ -1483,15 +1482,6 @@ fn doc_states_the_reinserts_two_budgets_under_one_code_and_what_is_read_by_the_u
         "a stray place's per record covering it that the caller may read".to_string(),
     ] {
         assert!(shot.contains(&fact), "§The publish shot and head-float says {fact:?}");
-    }
-    let media = prose("\n### Media — the reference cell and its door", &["\n### Links (writes)"]);
-    for fact in [
-        "the re-insert is within the shot's two budgets, its positions and its units, by the store's own count",
-        "a shot past either, or one naming a position that holds no value (`dangling_source`), meets no arm here and is the store's to refuse",
-        "a run of single bytes, which names no kind, is passed whole",
-        "read off the last addresses of the document's own content chain by stored piece, a run of single bytes skipped whole",
-    ] {
-        assert!(media.contains(fact), "§Media says {fact:?}");
     }
     assert!(units < positions, "the units' budget is the tighter of the two");
     let by_positions = skep_arrangement::PublishError::TooManyValues.to_string();
@@ -1892,46 +1882,30 @@ fn doc_states_the_eleven_cells_and_the_stored_slot_row() {
     }
 }
 
-/// THE MEDIA SECTION (media lane A; the fence): §Media states the cell's
-/// schema row by row, the canonical rule, the designation, the cap and the
-/// kind's interim address, the door's four arms with their codes in a table,
-/// the P10 face's words — naming no deposit and no re-PUT — the vector set
-/// by path, and the INTERIM pins; and §Rejection codes and §Credential
-/// refusals each point at it. The daemon's answers are pinned end to end in
-/// `media.rs`; this pins that the contract says so, and that the fixture the
-/// section names pins the same three constants the section does.
+/// THE MEDIA CELL AND ITS DOOR: §Media states the cell's schema row by row,
+/// its canonical formula, the kind's address and the designation, each read
+/// through its constant in `skep_media::cell`, the vector set by path, and
+/// the door's table rows for `published_target`, `unbound_cell` and
+/// `unknown_cell_schema`. The vector set the section names pins the same
+/// kind and designation, and the cell's cap. The daemon's answers are
+/// pinned end to end in `media.rs`; this pins that the contract says so.
 #[test]
 fn doc_states_the_media_cell_and_its_door() {
     let media = prose("\n### Media — the reference cell and its door", &["\n### Links (writes)"]);
-    for fact in [
-        "ONE REFERENCE CELL",
-        "| `type` | string |",
-        "| `hash` | string |",
-        "| `size` | number |",
-        "`parse(b)` answers a cell only where `b == encode(parse(b))`",
-        "`blake3`",
-        "1024 bytes",
-        "`1.1.0.1.0.1.0.3.89`",
-        "crates/skepd/tests/it/fixtures/media/cells.json",
-        "| `published_target` | `insert` | permanent |",
-        "| `credential_refused`, `detail` `unbound_cell` |",
-        "| `credential_refused`, `detail` `unknown_cell_schema` |",
-        "no deposit of yours here is this picture's cell as written",
-        "never that none was made",
-        "the face now names the deposit the cell lacks",
-        "INTERIM PINS",
-        "What this build does NOT carry, by name",
+    for form in [
+        "| `type` | string |".to_string(),
+        "| `hash` | string |".to_string(),
+        "| `size` | number |".to_string(),
+        "`b == encode(parse(b))`".to_string(),
+        format!("`{}`", skep_media::cell::DESIGNATION),
+        format!("`{}`", skep_media::cell::KIND),
+        "crates/skepd/tests/it/fixtures/media/cells.json".to_string(),
+        "| `published_target` | `insert` | permanent |".to_string(),
+        "| `credential_refused`, `detail` `unbound_cell` |".to_string(),
+        "| `credential_refused`, `detail` `unknown_cell_schema` |".to_string(),
     ] {
-        assert!(media.contains(fact), "§Media says {fact:?}");
+        assert!(media.contains(&form), "§Media states {form:?}");
     }
-    assert!(
-        !media.contains("this picture's bytes were not deposited here under your account"),
-        "the face that said none was made is gone"
-    );
-    assert!(
-        !media.contains("| `not_owner`, `site.addr` the draft | `publish` | permanent |"),
-        "the draft-owner arm left the door: the shot's own admission asks it of every drafted shot"
-    );
     let fixture: Value = serde_json::from_str(
         &std::fs::read_to_string(
             Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/it/fixtures/media/cells.json"),
@@ -1939,45 +1913,29 @@ fn doc_states_the_media_cell_and_its_door() {
         .expect("the vector set the section names exists"),
     )
     .expect("the vector set is JSON");
-    assert_eq!(fixture["kind"].as_str(), Some("1.1.0.1.0.1.0.3.89"));
-    assert_eq!(fixture["designation"].as_str(), Some("blake3"));
+    assert_eq!(fixture["kind"].as_str(), Some(skep_media::cell::KIND));
+    assert_eq!(fixture["designation"].as_str(), Some(skep_media::cell::DESIGNATION));
     assert_eq!(fixture["cap"].as_u64(), Some(1024));
-    let codes = prose("\n### Rejection codes", &["\n### The version-chain refusals"]);
-    assert!(codes.contains("Media (lanes A and B"), "§Rejection codes points at §Media");
-    let refusals = prose("\n### Credential refusals", &["\n## Operations"]);
-    assert!(
-        refusals.contains("**The media door's four tokens**"),
-        "§Credential refusals points at §Media"
-    );
 }
 
-/// THE BLIND CELL AND THE FETCH (media lane D): §Media states the blind
-/// document's cell beside the picture's — its schema row, its kind's interim
-/// address, its vector set by path — the ONE classification, the door's kind
-/// column (the blind cell admitted with no deposit consulted), and THE FETCH
-/// in full: its path and two methods, its five-step order, the M10 gate's
-/// rejection riding M10's envelope under a byte-route status, the four
-/// 404 "not a file" refusals and `fetch_busy`, the content type, the inert
-/// pair, the pool and the two intervals; and §HTTP status codes carries the
-/// seven. The daemon's answers are pinned end to end in `blob_fetch.rs`;
-/// this pins that the contract says so, and that the blind vector set the
-/// section names pins the same kind and cap the section does.
+/// THE BLIND CELL AND THE FETCH: §Media states the blind document's cell —
+/// its `commitment` row, its kind's address and its vector set by path —
+/// and the fetch's forms: its path under both methods, `403` for
+/// `withheld`, the six 404 refusals and `fetch_busy` with their statuses,
+/// the content type, the two inert headers, and the fetch pool read through
+/// `MAX_CONCURRENT_FETCHES`; and §HTTP status codes carries the seven. The
+/// daemon's answers are pinned end to end in `blob_fetch.rs`; this pins
+/// that the contract says so, and that the blind vector set the section
+/// names pins the same kind and the cell's cap.
 #[test]
 fn doc_states_the_blind_cell_and_the_fetch() {
     let media = prose("\n### Media — the reference cell and its door", &["\n### Links (writes)"]);
-    for fact in [
-        "**The blind document's cell (v1).**",
+    for form in [
         "| `commitment` | string |",
         "`1.1.0.1.0.1.0.3.88`",
-        "carries NO `size` and NO `hash`",
         "crates/skepd/tests/it/fixtures/media/blind-cells.json",
-        "ONE CLASSIFICATION reads both kinds",
-        "THE KIND COLUMN",
-        "NEVER `unbound_cell` or `lease_lapsed`",
-        "**THE FETCH**",
         "`GET /blob?i=<address>`",
         "`HEAD /blob?i=<address>`",
-        "rides M10's own envelope",
         "`403` for `withheld`",
         "`404 no_value`",
         "`404 not_a_cell`",
@@ -1986,17 +1944,17 @@ fn doc_states_the_blind_cell_and_the_fetch() {
         "`404 blob_missing`",
         "`404 blob_damaged`",
         "`503 fetch_busy`",
-        "checked before its first byte",
         "`Content-Type: application/octet-stream`",
-        "RE-RESOLVED MID-STREAM",
-        "the fetch pool, 2",
-        "1 MiB of bytes and 5 s",
-        "the blind document's kind, `1.1.0.1.0.1.0.3.88`",
         "`X-Content-Type-Options: nosniff`",
         "`Content-Security-Policy: sandbox`",
     ] {
-        assert!(media.contains(fact), "§Media says {fact:?}");
+        assert!(media.contains(form), "§Media states {form:?}");
     }
+    assert_eq!(
+        figure_after(&media, "the fetch pool: "),
+        skep_media::limits::MAX_CONCURRENT_FETCHES,
+        "§Media's pins state the fetch pool"
+    );
     let fixture: Value = serde_json::from_str(
         &std::fs::read_to_string(
             Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/it/fixtures/media/blind-cells.json"),
@@ -2200,42 +2158,26 @@ fn doc_states_the_registry_rows_the_bodies_and_the_refusals() {
     }
 }
 
-/// THE UPLOAD: §Media states the PUT's path family and its five method/path
-/// pairs, the identifier's two carriers, the seven clauses each by number —
-/// clause (4) with the partial neither the pass nor the open can remove — the
-/// eleven refusals of the family with their statuses — the permit's
-/// `upload_busy` and the failed index's `index_failed` among them — THE PERMIT
-/// in the creation's and the resume's rows, the deposit read's members, the
-/// binding's three answers at the door with `lease_lapsed` the third token, the
-/// INTERIM pins the build carries — the cap, the chunk, the grain, the
-/// identifier's bits, the partial's name, the lease interval and the horizon,
-/// the idle and transfer bounds, the floor, the limits record's default and its
-/// owed channel, the upload pool's count and the two worker counts it is
-/// counted into, the failed face — and the H1 rows; the readiness paragraph's
-/// FAILED arm, which with the token's two rows names no retry; §Endpoints lists
-/// the family, §Transport the family's cap, read through its constant, §HTTP
-/// status codes the eleven; and the vector set the section names pins the same
-/// constants.
+/// THE UPLOAD: §Media states the upload family's five method and path
+/// pairs, the `Upload-Id` header, the twelve rows of the family's refusals
+/// with their statuses, the deposit read's answer, the door's
+/// `lease_lapsed` row, the partial's name and the vector set by path. Its
+/// pins state the per-file cap, the upload pool, the fsync grain and the
+/// identifier's bits, each read through its constant, and the two worker
+/// counts, read through theirs. §Endpoints lists the family, §Transport the
+/// family's cap read through its constant, and §HTTP status codes the
+/// eleven names, its `index_failed` row naming a restart and no retry. The
+/// vector set the section names pins the same constants.
 #[test]
 fn doc_states_the_upload_its_pins_and_its_refusals() {
     let media = prose("\n### Media — the reference cell and its door", &["\n### Links (writes)"]);
-    for fact in [
-        "**The upload — the PUT**",
+    for form in [
         "`POST /blob/upload?length=<N>`",
         "`PATCH /blob/upload/<id>?offset=<K>`",
         "`GET /blob/upload/<id>`",
         "`DELETE /blob/upload/<id>`",
         "`GET /blob/upload`",
         "`Upload-Id`",
-        "(1) THE IDENTIFIER",
-        "(2) THE PENDING QUOTA",
-        "(3) ONE EXPIRY",
-        "(4) REMOVED ON EXPIRY",
-        "A partial that neither the pass nor the open can remove stays until one can, and its \
-         upload answers `no_upload` all the same.",
-        "(5) A STREAM CLAIMS ITS UPLOAD FIRST",
-        "(6) REFUSED IS ENDED",
-        "(7) FINISHED, THE LEASE TAKES OVER",
         "| 400 | `malformed_blob` |",
         "| 403 | `upload_refused` |",
         "| 404 | `no_upload` |",
@@ -2248,41 +2190,23 @@ fn doc_states_the_upload_its_pins_and_its_refusals() {
         "| 503 | `index_rebuilding` |",
         "| 503 | `index_failed` |",
         "| 503 | `upload_busy` |",
-        "the eleven refusal names with their statuses above",
-        "the failed face, not retried:",
-        "admitted under the upload permit pool",
-        "`503 upload_busy`",
-        "THE PERMIT",
-        "bounded by a pool, never a queue",
-        "the upload pool, 4",
         "{\"base\":<bytes>,\"deposits\":[…],\"limits\":null,\"pending\":<bytes>,\"per_account\":<bytes>,\"uploads\":[…]}",
         "`credential_refused`, `detail` `lease_lapsed`",
-        "a hash this principal did not deposit under its own lease",
-        "NO ANSWER OF THE UPLOAD SAYS WHETHER THE FILE WAS ALREADY HERE",
-        "the per-file cap, 64 MiB",
-        "the chunk, 64 KiB",
-        "the partial's fsync grain, 1 MiB",
-        "128 bits",
         "`.upload-<identifier>`",
-        "the lease interval's default, seven days",
-        "the horizon, thirty days",
-        "the idle bound, 30 s",
-        "the transfer bound, 10 minutes",
-        "the floor, 256 MiB",
-        "CONSTANT HALF",
-        "twice the newest checkpoint's size plus one maximal segment",
-        "re-read as each checkpoint lands",
-        "the cadence's byte bound",
-        "AUTH-4.70",
-        "takes no `Serial`",
         "crates/skepd/tests/it/fixtures/media/uploads.json",
-        "**The H1 rows**",
     ] {
-        assert!(media.contains(fact), "§Media says {fact:?}");
+        assert!(media.contains(form), "§Media states {form:?}");
+    }
+    for (pin, figure) in [
+        ("the per-file cap: ", (skep_media::limits::MAX_BLOB_BYTES >> 20) as usize),
+        ("the upload pool: ", skep_media::limits::MAX_CONCURRENT_UPLOADS),
+        ("the partial's fsync grain: ", (skep_blobs::SYNC_GRAIN >> 20) as usize),
+        ("the identifier: ", skep_blobs::IDENTIFIER_BYTES * 8),
+    ] {
+        assert_eq!(figure_after(&media, pin), figure, "§Media's pins state {pin:?}");
     }
     // The two worker counts the pool is counted into, read THROUGH the
-    // constants: the pins passage moves with them (the ops lanes' D6, the
-    // write pool's landing moved both) and never ahead of or behind them.
+    // constants, so the pins move with them.
     for pin in [
         format!("`MIN_WORKERS`, {}", skepd::MIN_WORKERS),
         format!("`DEFAULT_WORKERS`, {}", skepd::DEFAULT_WORKERS),
@@ -2314,51 +2238,18 @@ fn doc_states_the_upload_its_pins_and_its_refusals() {
     ] {
         assert!(statuses.contains(&format!("`{name}`")), "§HTTP status codes lists {name}");
     }
-    // THE FAILED ARM (`operations.md` §4 row 26; PATTERNS P10): the
-    // readiness paragraph says where the walk died the three readers answer
-    // `index_failed` for the life of the process, the door the lease arm's
-    // verdict as final, the pruner no pass, the act a restart — and neither
-    // it nor the token's two rows names a retry: "retry" and "shortly"
-    // absent from each.
-    let readiness = media
-        .split("**The readiness refusal**")
+    // The failed index's row: a face of a state no retry cures names the
+    // act that exists, a restart, and no retry.
+    let failed = statuses
+        .split("| 503 | `index_failed` |")
         .nth(1)
-        .and_then(|rest| rest.split("**The pruner.**").next())
-        .expect("the readiness paragraph");
-    let failed_arm = readiness
-        .split("Where the walk at open DIED")
-        .nth(1)
-        .expect("the FAILED arm closes the readiness paragraph");
-    for fact in [
-        "`503 {\"error\":\"index_failed\",\"detail\":\"…\"}`",
-        "for the life of the process",
-        "the lease arm's own verdict as final",
-        "`lease_lapsed`",
-        "`unbound_cell`",
-        "the pruner runs no pass",
-        "a restart",
-    ] {
-        assert!(failed_arm.contains(fact), "the FAILED arm says {fact:?}: {failed_arm}");
-    }
-    let row_cell = |table: &str, row: &str| -> String {
-        table
-            .split(row)
-            .nth(1)
-            .and_then(|rest| rest.split(" | | ").next())
-            .unwrap_or_else(|| panic!("the row {row:?} and its cell"))
-            .to_string()
-    };
-    for text in [
-        row_cell(&statuses, "| 503 | `index_failed` |"),
-        row_cell(&media, "| 503 | `index_failed` |"),
-        failed_arm.to_string(),
-    ] {
-        assert!(text.contains("a restart"), "the act, a restart: {text}");
-        assert!(
-            !text.contains("retry") && !text.contains("shortly"),
-            "no retry hint (P10) in a face of the failed index: {text}"
-        );
-    }
+        .and_then(|rest| rest.split(" | | ").next())
+        .expect("the `index_failed` row and its cell");
+    assert!(failed.contains("a restart"), "the act, a restart: {failed}");
+    assert!(
+        !failed.contains("retry") && !failed.contains("shortly"),
+        "no retry hint in a face of the failed index: {failed}"
+    );
     let fixture: Value = serde_json::from_str(
         &std::fs::read_to_string(
             Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/it/fixtures/media/uploads.json"),
@@ -2366,10 +2257,10 @@ fn doc_states_the_upload_its_pins_and_its_refusals() {
         .expect("the vector set the section names exists"),
     )
     .expect("the vector set is JSON");
-    assert_eq!(fixture["pins"]["per_file_cap"].as_u64(), Some(64 * 1024 * 1024));
+    assert_eq!(fixture["pins"]["per_file_cap"].as_u64(), Some(skep_media::limits::MAX_BLOB_BYTES));
     assert_eq!(fixture["pins"]["lease_interval_ms"].as_u64(), Some(7 * 24 * 3600 * 1000));
     assert_eq!(fixture["pins"]["lease_horizon_ms"].as_u64(), Some(30 * 24 * 3600 * 1000));
-    assert_eq!(fixture["pins"]["upload_pool"].as_u64(), Some(4));
+    assert_eq!(fixture["pins"]["upload_pool"].as_u64(), Some(skep_media::limits::MAX_CONCURRENT_UPLOADS as u64));
     assert_eq!(fixture["pins"]["min_workers"].as_u64(), Some(skepd::MIN_WORKERS as u64));
     assert_eq!(fixture["pins"]["default_workers"].as_u64(), Some(skepd::DEFAULT_WORKERS as u64));
     assert_eq!(fixture["refusals"]["deposit_refused"].as_u64(), Some(507));
@@ -2420,13 +2311,11 @@ fn doc_states_the_feed_walk_behind_the_listener_and_its_token() {
 }
 
 /// THE WRITE PERMIT POOL: §HTTP status codes carries the token at 503,
-/// its row naming the member it carries, `op`; and §Media's pins passage
-/// counts the pool into the worker minimum — the six pools' slots
-/// together, the write permit pool's 4 by `MAX_CONCURRENT_WRITES` — and
-/// states `MIN_WORKERS` and `DEFAULT_WORKERS`, each read through its
-/// constant. The vector set pins the same two, and its note counts the
-/// write pool into the minimum. The write pool's figure in §The model is
-/// read back in the pools' sum, by
+/// its row naming the member it carries, `op`; and §Media's pins state
+/// `MIN_WORKERS` and `DEFAULT_WORKERS`, each read through its constant.
+/// The vector set pins the same two, and its note counts the write pool
+/// into the minimum. The write pool's figure in §The model is read back in
+/// the pools' sum, by
 /// `doc_states_the_reconstruction_pools_width_and_the_root_route_as_the_guest_reader`.
 /// The daemon's answers are pinned end to end in `write_pool.rs`; this
 /// pins that the contract says so.
@@ -2446,11 +2335,6 @@ fn doc_states_the_write_permit_pool_and_its_token() {
         .expect("the row's cell");
     assert!(row.contains("carries `op`"), "the row names the member it carries: {row}");
     let media = prose("\n### Media — the reference cell and its door", &["\n### Links (writes)"]);
-    for fact in
-        ["six pools' slots together", "the write permit pool's 4", "`MAX_CONCURRENT_WRITES`"]
-    {
-        assert!(media.contains(fact), "§Media's pins say {fact:?}");
-    }
     for pin in [
         format!("`MIN_WORKERS`, {}", skepd::MIN_WORKERS),
         format!("`DEFAULT_WORKERS`, {}", skepd::DEFAULT_WORKERS),
@@ -2976,93 +2860,47 @@ fn doc_states_the_durability_faces_words_and_the_feed_kept_whole() {
     assert!(!feed.contains("COMPACTED to the journal's reclaim floor"), "no feed file compacts");
 }
 
-/// THE UPLOAD SETTING, THE DEFAULT LIMIT, THE CREATION's GATE, THE REBUILD
-/// WINDOW, THE PRUNER's RENAME-ASIDE AND COMPACTION, AND THE OPERATOR's
-/// TOOLS (the owner's ruling on the default limit; sweep 6's rows s6-lam-a,
-/// b, c, e, f, s6-op-a, b, d, g, h; the register M-I5 (b), (c), (d), (e),
-/// (f), M-I6 (b), (d), (f), (h), M-I7 (e)): §Media states the setting with
-/// its flag, its variable and its `/health` echo; the default per-account
-/// limit's figure, its floor, its echo as `per_account` and the record that
-/// overrides it; the creation's two new refusals, `floor` on no length and
-/// `standing` with its face; the rebuild window's retry-class answer with
-/// its code; the past-cap classification; the pruner's rename aside under the
-/// arm and the compaction on its trigger; the empty resume; the H1 timing
-/// rows and the K2 residue by name; the INTERIM pins each; and a subsection
-/// of its own for the two tools, naming what neither writes. §The other
-/// endpoints carries the `media` object beside `auth`; §Credential refusals
-/// the fourth token and its class. The daemon's answers are pinned in
-/// `blob_routes.rs`, `media.rs`, `pruner.rs`, `hazard.rs` and `tools.rs`;
-/// this pins that the contract says so, and that the vector set names the
-/// same pins. The default limit's two words — one eighth of the volume's
-/// capacity, never below 256 MiB — are pinned at EACH of §Media's two sites,
-/// the paragraph and the pins list, as two slices, so an edit to either
-/// alone fails here.
+/// THE UPLOAD SETTING, THE DEFAULT LIMIT, THE CREATION's GATE AND THE
+/// OPERATOR's TOOLS: §Media states the setting with its flag, its variable
+/// and its `/health` echo, the deposit read's `per_account`, the
+/// `upload_refused` row with its four details, the creation's `floor` and
+/// `standing` scopes, the door's `index_rebuilding` row with its `retry`
+/// disposition, and the two tools' spellings. Its figures are read through
+/// their constants: the default limit's share and floor, the
+/// standing-uploads bound, and the compaction trigger and its minimum.
+/// §The other endpoints carries the `media` object beside `auth`, and
+/// §Credential refusals the door's `index_rebuilding`. The daemon's
+/// answers are pinned in `blob_routes.rs`, `media.rs`, `pruner.rs`,
+/// `hazard.rs` and `tools.rs`; this pins that the contract says so, and
+/// that the vector sets name the same pins.
 #[test]
 fn doc_states_the_upload_setting_the_default_limit_the_creations_gate_and_the_tools() {
     let media = prose("\n### Media — the reference cell and its door", &["\n### Links (writes)"]);
-    for fact in [
-        "**The upload setting.**",
+    for form in [
         "`--no-uploads`",
         "SKEPD_UPLOADS=false",
         "`media.uploads`",
         "`uploads_closed`",
         "`per_account`",
-        "the venue total unset",
         "| 403 | `upload_refused` | `detail` `unauthenticated`, `claim_first`, `node_tier` or `uploads_closed`",
-        "`scope` `floor` AT THE CREATION",
+        "`scope` `floor`",
         "`scope` `standing`",
-        "the end of one of them",
         "`credential_refused`, `detail` `index_rebuilding` |",
         "| retry |",
-        "the cap bounds the parse and never the classification",
-        "RENAMED ASIDE",
-        "the aside UNLINKED AFTER, under no arm",
-        "(d) THE COMPACTION",
-        "an EMPTY resume",
-        "in the same time",
-        "named residue",
-        "the standing-uploads bound, 8",
-        "the compaction trigger, four times",
-        "1,024 lines",
-        "**The operator's tools.**",
         "`skepd inventory --data-dir <dir> [--no-rehash]`",
         "`skepd pull --data-dir <dir> [--hash <hex>] <file>`",
-        "writes nothing under `blobs/`",
-        "no lease, no record, no journal entry",
-        "What this build does NOT carry, by name",
     ] {
-        assert!(media.contains(fact), "§Media says {fact:?}");
+        assert!(media.contains(form), "§Media states {form:?}");
     }
-    // THE DEFAULT LIMIT AT BOTH SITES: the paragraph that rules it (the
-    // owner's ruling, in capitals there) and the pins list that carries it
-    // — each slice must hold both words, so neither site can lose them
-    // while the other still says them.
-    let paragraph =
-        prose("UNTIL A RECORD IS INSTALLED THE DAEMON's", &["\n**The upload setting.**"]);
-    let pins = prose("**INTERIM PINS**", &["\nThe set's second file"]);
-    for (site, text) in [("the ruling paragraph", &paragraph), ("the pins list", &pins)] {
-        for words in ["one eighth of the volume's capacity", "never below 256 MiB"] {
-            assert!(
-                text.to_lowercase().contains(&words.to_lowercase()),
-                "§Media's {site} says {words:?}: {text}"
-            );
-        }
+    for (pin, figure) in [
+        ("capacity divided by ", skep_media::limits::DEFAULT_LIMIT_SHARE as usize),
+        ("never below ", (skep_media::limits::DEFAULT_LIMIT_FLOOR_BYTES >> 20) as usize),
+        ("the standing-uploads bound: ", skep_media::limits::MAX_STANDING_UPLOADS),
+        ("the compaction trigger: ", skep_media::limits::COMPACTION_TRIGGER),
+        ("a minimum of ", skep_media::limits::COMPACTION_MIN_LINES),
+    ] {
+        assert_eq!(figure_after(&media, pin), figure, "§Media states the figure after {pin:?}");
     }
-    assert!(
-        pins.contains("the default per-account limit, one eighth of the volume's capacity read once at start and never below 256 MiB"),
-        "the pins list's row, whole: {pins}"
-    );
-    // The upload permit pool is CARRIED (M-I5 (f)), so the list of what the
-    // build does not carry no longer names it.
-    let not_carried = media
-        .split("What this build does NOT carry, by name")
-        .nth(1)
-        .and_then(|rest| rest.split("\n\n").next())
-        .expect("the paragraph of what is not carried");
-    assert!(
-        !not_carried.contains("permit pool"),
-        "the upload permit pool is carried, and the list of what is not names it still: {not_carried}"
-    );
     let health = prose("\n## The other endpoints", &["\n## A first board, end to end"]);
     for fact in [
         "`media`",
@@ -3075,10 +2913,7 @@ fn doc_states_the_upload_setting_the_default_limit_the_creations_gate_and_the_to
         assert!(health.contains(fact), "§The other endpoints says {fact:?}");
     }
     let refusals = prose("\n### Credential refusals", &["\n## Operations"]);
-    assert!(refusals.contains("**The media door's four tokens**"), "§Credential refusals names the four");
     assert!(refusals.contains("`index_rebuilding`"), "§Credential refusals names the rebuild window's token");
-    let codes = prose("\n### Rejection codes", &["\n### The version-chain refusals"]);
-    assert!(codes.contains("four tokens"), "§Rejection codes counts four");
     let fixture: Value = serde_json::from_str(
         &std::fs::read_to_string(
             Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/it/fixtures/media/uploads.json"),
@@ -3086,11 +2921,23 @@ fn doc_states_the_upload_setting_the_default_limit_the_creations_gate_and_the_to
         .expect("the vector set exists"),
     )
     .expect("the vector set is JSON");
-    assert_eq!(fixture["pins"]["max_standing_uploads"].as_u64(), Some(8));
-    assert_eq!(fixture["pins"]["default_limit_share"].as_u64(), Some(8));
-    assert_eq!(fixture["pins"]["default_limit_floor_bytes"].as_u64(), Some(256 * 1024 * 1024));
-    assert_eq!(fixture["pins"]["compaction_trigger"].as_u64(), Some(4));
-    assert_eq!(fixture["pins"]["compaction_min_lines"].as_u64(), Some(1024));
+    assert_eq!(
+        fixture["pins"]["max_standing_uploads"].as_u64(),
+        Some(skep_media::limits::MAX_STANDING_UPLOADS as u64)
+    );
+    assert_eq!(fixture["pins"]["default_limit_share"].as_u64(), Some(skep_media::limits::DEFAULT_LIMIT_SHARE));
+    assert_eq!(
+        fixture["pins"]["default_limit_floor_bytes"].as_u64(),
+        Some(skep_media::limits::DEFAULT_LIMIT_FLOOR_BYTES)
+    );
+    assert_eq!(
+        fixture["pins"]["compaction_trigger"].as_u64(),
+        Some(skep_media::limits::COMPACTION_TRIGGER as u64)
+    );
+    assert_eq!(
+        fixture["pins"]["compaction_min_lines"].as_u64(),
+        Some(skep_media::limits::COMPACTION_MIN_LINES as u64)
+    );
     assert_eq!(fixture["pins"]["uploads_closed_detail"].as_str(), Some("uploads_closed"));
     let cells: Value = serde_json::from_str(
         &std::fs::read_to_string(
@@ -3103,57 +2950,20 @@ fn doc_states_the_upload_setting_the_default_limit_the_creations_gate_and_the_to
     assert_eq!(past["names_kind"].as_bool(), Some(true), "a past-cap body opening as the kind names it");
 }
 
-/// THE CELL INDEX, THE READINESS REFUSAL AND THE PRUNER (the register M-I5 (b),
-/// (f), M-I6 (a), (b); the rulings ms5-R and ms5-T4): §Media states the index —
-/// what it holds, the entry at commit and the walk at open, the composition
-/// clause, the halt mark — the readiness token and its exactly three readers,
-/// the pruner's pass with its arm, its grain, its halts, its cadence and its
-/// exit — each step going on past an entry it cannot remove, its failures
-/// counted — the deposit read's two figures, the own scope's two terms, the
-/// binding's index-first order, the replace's aside and its deferred unlink;
-/// and the status table carries the token. The daemon's answers are pinned in
-/// `media.rs`, `pruner.rs`, `blob_routes.rs` and `hazard.rs`; this pins that
-/// the contract says so.
+/// THE READINESS TOKEN AND THE PRUNER's NAMES: §Media states the
+/// readiness refusal's token, the aside name and the pinned designation;
+/// and §HTTP status codes carries the token at 503. The daemon's answers
+/// are pinned in `media.rs`, `pruner.rs`, `blob_routes.rs` and `hazard.rs`;
+/// this pins that the contract says so.
 #[test]
 fn doc_states_the_cell_index_the_readiness_refusal_and_the_pruner() {
     let media = prose("\n### Media — the reference cell and its door", &["\n### Links (writes)"]);
-    for fact in [
-        "**The cell index.**",
-        "ONE DERIVED INDEX SERVES THE BASE AND THE PRUNER's",
-        "ENTERED AT EVERY COMMIT THAT MINTS A",
-        "REBUILT WHOLE AT EVERY OPEN from the world replayed",
-        "never from the retained journal alone",
-        "THE COMPOSITION",
-        "never installed in its place",
-        "THE HALT MARK",
-        "**The readiness refusal**",
-        "READY FOR THE INDEX's THREE READERS AND FOR NOTHING ELSE",
-        "`index_rebuilding`",
-        "and the pruner's pass does",
-        "**The pruner.**",
-        "(a) THE EXPIRED",
-        "(b) THE HALTS",
-        "(c) THE UNREFERENCED FILES",
-        "UNDER THE CREDENTIAL LOCK's EXCLUSIVE ARM, ONE FILE PER",
-        "`blake3` alone",
-        "one hour",
-        "THE BINDING READS THE CELL INDEX FIRST",
-        "is a REFERENCE, kept by no",
-        "the principal's BASE plus its PENDING BYTES",
-        "LINKED ASIDE",
-        "`.retired-<hex>-<n>`",
-        "THE ASIDE IS UNLINKED AFTER THE",
-        "the time an answer takes is part of",
-        "the readiness token, `index_rebuilding`, 503, retry-class",
-        "the pruner's cadence, one hour between passes",
-        "RENAMED ASIDE",
-        "(d) THE COMPACTION",
-        "EACH STEP GOES ON PAST AN ENTRY IT CANNOT REMOVE and leaves it for the next pass",
-        "the pass's line names the step, its first failure in the store's words and how many of \
-         the step's acts failed (`— the first of {n} failures`)",
-        "a listing that fails ends its step",
+    for form in [
+        "`index_rebuilding`".to_string(),
+        "`.retired-<hex>-<n>`".to_string(),
+        format!("`{}`", skep_media::cell::DESIGNATION),
     ] {
-        assert!(media.contains(fact), "§Media says {fact:?}");
+        assert!(media.contains(&form), "§Media states {form:?}");
     }
     let statuses = prose("\n### HTTP status codes", &["\n### Determinism"]);
     assert!(

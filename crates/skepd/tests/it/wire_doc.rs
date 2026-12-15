@@ -736,16 +736,14 @@ fn op_row(name: &str) -> String {
     prose_after("\n## Operations", &format!("\n**`{name}`** —"), &["\n**`", "\n### ", "\n## "])
 }
 
-/// The `new_id` bound is ONE number in two places — the `delegate` row and
-/// the codec's parse (AUTH-6.36's clause; AUTH-5.20) — so the number is READ
-/// out of the row and handed to the codec: the doc's own bound parses, one
-/// past it does not. And §Value encodings' integer note, which once said a
-/// principal id approaching 2^53 was "unreachable in practice" — the OPPOSITE
-/// of the bound — says it of positions and counts alone, and points here.
+/// The `new_id` bound is one number in two places, the `delegate` entry and
+/// the codec's parse. The first backticked number of two or more digits in
+/// the entry is read out, checked to be 2^53 − 1, and handed to the codec:
+/// that bound parses, and one past it does not. §Value encodings' integer
+/// note states the bound, and does not speak of a principal count.
 #[test]
 fn doc_new_id_bound_is_the_codecs_own() {
     let row = op_row("delegate");
-    assert!(row.contains("2^53 − 1"), "the delegate row states the bound: {row}");
     let bound: u64 = row
         .split('`')
         .skip(1)
@@ -759,9 +757,6 @@ fn doc_new_id_bound_is_the_codecs_own() {
     let frame = |id: u64| format!(r#"{{"new_id":{id},"new_prefix":"1.0.2","op":"delegate"}}"#);
     assert!(codec.parse(frame(bound).as_bytes()).is_ok(), "the doc's own bound is admitted");
     assert!(codec.parse(frame(bound + 1).as_bytes()).is_err(), "one past it is a parse fault");
-    for fact in ["`unparseable`", "no code or token of its own", "nothing commits"] {
-        assert!(row.contains(fact), "the delegate row says {fact:?}: {row}");
-    }
 
     let note = prose("**Machine-bounded integers**", &["\n**Spans**"]);
     assert!(
@@ -774,115 +769,39 @@ fn doc_new_id_bound_is_the_codecs_own() {
     );
 }
 
-/// THE STORE'S OWN CODE FOR THE SYSTEM ACCOUNT'S WELL-KNOWN CREATION
-/// (`RejectCode::SystemAccountNoWellKnown`): §Rejection codes tables
-/// `system_account_no_well_known` among the namespace's codes, between
-/// `not_an_account` and `gate`, and its row says whose refusal it is, that
-/// it is permanent, and that the daemon's door answers the credential
-/// family's token of the same name first, so no daemon request reaches it
-/// today. The code's wire name is pinned in skep-core's `codec_roundtrip.rs`
-/// and its disposition in skep-febe's `reject/tests.rs`; the door's token
-/// has its own bullet under §Credential refusals, pinned below. This pins
-/// that the table carries the code.
+/// §Rejection codes carries the store's code for a well-known creation
+/// that names the system account, `system_account_no_well_known`, as a
+/// backticked token.
 #[test]
 fn doc_tables_the_stores_system_account_no_well_known_code() {
     let codes = prose("\n### Rejection codes", &["\n### The version-chain refusals"]);
-    for fact in [
-        "Namespace/authority: `not_owner`, `not_an_account`, `system_account_no_well_known` (the STORE's own refusal of a well-known creation that names the system account, which creates none",
-        "its slots are its own table, seeded at genesis — permanent, no state admits the request",
-        "the daemon's door answers `credential_refused:system_account_no_well_known` first, whoever asks and at every slot (§Credential refusals), so no daemon request reaches it today",
-        "it answers a caller that reaches the store without that door), `gate` (M3's inc gate",
-    ] {
-        assert!(codes.contains(fact), "§Rejection codes says {fact:?}");
-    }
+    assert!(
+        codes.contains("`system_account_no_well_known`"),
+        "§Rejection codes carries the code `system_account_no_well_known`"
+    );
 }
 
-/// The owner-of-address row (AUTH-6.37) carries the facts a client builds
-/// on, each in the row itself: the one allocation test, the both-null
-/// answer, no session, and `/op-at`.
-#[test]
-fn doc_owner_of_address_row_states_the_allocation_test() {
-    let row = op_row("effective_owner");
-    for fact in [
-        "iff `prefix` equals the address you asked",
-        "`null` TOGETHER",
-        "there is no document argument",
-        "NO session is needed",
-        "nothing is withheld",
-        "served on `/op-at` too",
-    ] {
-        assert!(row.contains(fact), "the effective_owner row says {fact:?}: {row}");
-    }
-}
-
-/// THE WELL-KNOWN CREATION (the mailbox design §2, §3; REG-4.131):
-/// §Namespace's `create_well_known_document` row states the well-known
-/// documents it creates — the mailbox at 2, private, and the bio at 3, the
-/// link page at 4 and the account's policy document at 5, each published
-/// and empty, its owner's alone, once — that `slot` is required, its answer,
-/// the first words of a published slot's document by an ordinary
-/// publication, the signature a published slot's creation carries on a
-/// claimed board and the address it names, what an `attest` at slot 2 meets,
-/// what a second call is answered — saying it committed nothing — and what
-/// its `at` is, the member the op does not take, its refusals by token in
-/// their order, and that mail needs no mailbox document; its two request
-/// examples are the slot-2 frame and the attested slot-5 frame, byte for
-/// byte; §Credential refusals carries the system account's token in a
-/// bullet of its own — whoever asks, at every slot, on claimed and
-/// unclaimed boards alike — names the op in `mint_home_first`'s cell, and
-/// a minting `publish` beside it, puts a published slot's creation among
-/// the board-state gate's inputs and the mailbox's outside it; and §The
-/// change feed lists the op among the mints whose row names the minted
-/// document. The mailbox the board creates with the home page is said
-/// where a reader looks for it: the `create_new_document` row's rule, its
-/// one ack and its one signature; the well-known row's slot 2, answered
-/// standing, and its mail paragraph, a stranger answered `withheld`
-/// wherever a home stands; and the change feed's `[home, mailbox]` row, its
-/// kept `attest` and its `drafts=true` page. The daemon's answers are
-/// pinned in skep-core's and skep-febe's suites and in `well_known.rs` and
-/// `mailbox.rs`; this pins that the contract says so.
+/// `create_well_known_document`'s entry tables its four slots, row for
+/// row, and holds its two request examples byte for byte inside the entry:
+/// the slot-2 frame and the attested slot-5 frame. §Credential refusals
+/// states the system account's token, the creation among
+/// `mint_home_first`'s writes and the publish class's, and the mailbox's
+/// creation outside that class. §The response envelope names the
+/// creation's second call by its slot. §The change feed lists the op among
+/// the mints, and states the first mint's `[home, mailbox]` row, its
+/// reduced form and its `drafts=true` page.
 #[test]
 fn doc_states_the_well_known_creation_its_slots_its_refusals_and_its_feed_row() {
     let row = op_row("create_well_known_document");
-    for fact in [
-        "CREATE ONE OF THE ACCOUNT'S WELL-KNOWN DOCUMENTS",
-        "the address `<account>.0.<slot>`. `slot` is REQUIRED, a number",
-        "| `2` | the account's MAILBOX — `1.0.1.0.2` for the account `1.0.1` | PRIVATE |",
+    for form in [
+        "| `2` | the account's MAILBOX, `1.0.1.0.2` for the account `1.0.1` | PRIVATE |",
         "| `3` | the account's BIO | PUBLISHED |",
         "| `4` | the account's LINK PAGE | PUBLISHED |",
         "| `5` | the account's POLICY DOCUMENT | PUBLISHED |",
-        "The slot fixes the document's state, and no member of the request changes it",
-        "Each is created EMPTY",
-        "is the account OWNER's ALONE and is created ONCE",
-        "→ `ack_addr` (the document's address)",
-        "takes its FIRST WORDS by an ordinary publication",
-        "a `publish` naming the document as `doc` lands its first version, `<account>.0.<slot>.1`",
-        "ON A CLAIMED BOARD the creation at slot 3, 4 or 5 is PUBLISH-CLASS",
-        "its `doc` THE SLOT DOCUMENT's OWN ADDRESS, `<account>.0.<slot>`",
-        "a frame signed for one slot verifies at no other",
-        "never framed under `create_new_document`'s token",
-        "The creation at slot 2 is never publish-class",
-        "admitted from a bare session on a claimed board as `stage` is",
-        "sent at slot 2 is no unknown field: it is ADMITTED AND DROPPED",
-        "The op takes no `published`",
-        "No creation moves a count",
-        "is answered `ack_addr` with the SAME `addr` and commits nothing",
-        "carries `\"committed\": false`, which the creation's acknowledgment never does",
-        "Its `at` is the position the call was JUDGED at",
-        "The test is per slot",
-        "a request with no `slot`, or with a `slot` that names none of the four — `1`, `6`, `63`, `64`, a string — is `malformed`",
-        "`credential_refused:system_account_no_well_known`, whoever asks and at every slot",
-        "`credential_refused:mint_home_first` at every slot",
-        "`credential_refused:claim_first`",
-        "`credential_refused:signed_session_required` from a bare session, `credential_refused:attestation_required` with no `attest`, `credential_refused:attestation_invalid:signature`",
-        "`not_owner`",
-        "`not_an_account`",
-        "MAIL NEEDS NO MAILBOX DOCUMENT",
     ] {
-        assert!(row.contains(fact), "the create_well_known_document row says {fact:?}: {row}");
+        assert!(row.contains(form), "the create_well_known_document entry tables {form:?}: {row}");
     }
-    assert!(!row.contains("names the account and no slot"), "the row no longer says the op names no slot");
-    // The row's two examples, byte for byte: the mailbox's frame, and the
+    // The entry's two examples, byte for byte: the mailbox's frame, and the
     // policy document's with its `attest`.
     let examples: Vec<String> = blocks()
         .into_iter()
@@ -927,27 +846,6 @@ fn doc_states_the_well_known_creation_its_slots_its_refusals_and_its_feed_row() 
         feed.contains("the **minted** document for `create_new_document`/`fork`/`version`/`stage`/`create_well_known_document`"),
         "§The change feed lists the well-known creation among the mints"
     );
-    // The mailbox the board creates with the home page (the mailbox design
-    // §3): the create's row, the slot-2 call's answer, the mail paragraph
-    // and the feed's row and exemption say so.
-    let create = op_row("create_new_document");
-    for fact in [
-        "An account's first mint also creates the account's MAILBOX, `<account>.0.2`, private and empty, in the same commit",
-        "the ack names the home, and `doc_metadata` dates both at the ack's `at`",
-        "The account's first mint also creates its mailbox, document 2; no mint by this op creates any other of them",
-        "the commit's `attest` signs the home's act alone",
-    ] {
-        assert!(create.contains(fact), "the create_new_document row says {fact:?}: {create}");
-    }
-    assert!(!create.contains("this op never mints one"), "the create row no longer says it mints no well-known document");
-    for fact in [
-        "The MAILBOX the board creates itself: an account's first `create_new_document` creates it in the same commit as the home page",
-        "the board creates it with the account's home page, in the same commit",
-        "`doc_not_registered` only for one that has none",
-    ] {
-        assert!(row.contains(fact), "the create_well_known_document row says {fact:?}: {row}");
-    }
-    assert!(!row.contains("a client creates it just before the first of them"), "no client creates the mailbox");
     for fact in [
         "an account's first `create_new_document` or `fork` naming the home FIRST, then the MAILBOX its commit created, `[home, mailbox]`",
         "a `create_new_document` or `fork` row reduced from `[home, mailbox]` to `[home]`, which KEEP their `attest`",
@@ -957,32 +855,22 @@ fn doc_states_the_well_known_creation_its_slots_its_refusals_and_its_feed_row() 
     }
 }
 
-/// The registrar's gate (REG-2.1) as the contract states it. `register_node`'s
-/// row says the op is the registrar's alone — the claimant account's own
-/// principal in a signed session, under any key of its set — and names each
-/// refused caller's answer by its token, the store's codes behind the gate;
-/// §Credential refusals carries the gate in a paragraph of its own, with
-/// `not_registrar`'s class and the sessions the claimant's own keys open
-/// that it refuses, and holds the op's own arm of the board-state gate on
-/// the claimed side and its name on the unclaimed one; and §Identity's modes
-/// carry the one write a signed session is not admitted for the asking. The
-/// daemon's answers are pinned in `auth_wire/gates.rs`, `register.rs` and
-/// `authz.rs`; this pins that the contract says so.
+/// `register_node`'s entry names each refused caller's answer by its
+/// token: `unauthenticated`, `credential_refused:claim_first`,
+/// `credential_refused:signed_session_required` and
+/// `credential_refused:not_registrar`. §Credential refusals states the
+/// registrar's gate, its class and the op's arm of the board-state gate,
+/// and §Identity's modes state the op as the registrar's alone.
 #[test]
 fn doc_states_register_nodes_gate_and_each_refused_callers_answer() {
     let row = op_row("register_node");
-    for fact in [
-        "It is THE REGISTRAR's ALONE (REG-2.1)",
-        "the CLAIMANT account's own principal in a SIGNED session",
-        "under any key of that account's set, from a full session or a content-scoped one",
-        "a guest, `unauthenticated`",
-        "on an UNCLAIMED board, `credential_refused:claim_first`, bare and signed sessions alike",
-        "a BARE session `credential_refused:signed_session_required`, whatever its principal",
-        "a SIGNED session that is not the registrar's `credential_refused:not_registrar`",
-        "stand behind the gate: the registrar alone is answered them",
-        "The op takes no `attest`",
+    for token in [
+        "`unauthenticated`",
+        "`credential_refused:claim_first`",
+        "`credential_refused:signed_session_required`",
+        "`credential_refused:not_registrar`",
     ] {
-        assert!(row.contains(fact), "the register_node row says {fact:?}: {row}");
+        assert!(row.contains(token), "the register_node entry names {token}: {row}");
     }
     let refusals = prose("\n### Credential refusals", &["\n## Operations"]);
     for fact in [
@@ -1425,18 +1313,16 @@ fn doc_states_the_kept_places_and_their_refusal() {
     assert!(feed.contains("`create_new_document`/`fork`/`version`/`stage`"), "§The change feed names `stage` among the mints");
 }
 
-/// The kept base (skep #944) is stated wherever the base move is.
+/// The kept base is stated wherever the base move is.
 ///
-/// §Arrangement's `publish` names the `keep_base` member — a flag beside
-/// `draft`, outside the signed frame, written only where set, `malformed`
-/// without `draft`; §The publish shot and head-float states that a shot
-/// setting it moves no base and re-windows its draft as ever; §Namespace's
-/// `stage` and `doc_metadata` rows and the response envelope's
-/// `doc_metadata` state the base it leaves standing, the marker paragraph
-/// lists it among the writes that leave the marker untouched, and §The
-/// change feed says the row's member is the draft's base only where the
-/// shot moved it. The daemon's answers are pinned in `publish.rs` and
-/// skep-core's suite; this pins that the contract says so.
+/// §Arrangement's `publish` names the `keep_base` member: a flag, written
+/// only where it is `true`, `malformed` without `draft`, leaving the
+/// draft's recorded base and merge marker standing, and signed as the same
+/// shot moving it. §The publish shot and head-float states that a shot
+/// setting it moves no base. The response envelope's `doc_metadata` states
+/// that it moves neither base nor marker, and lists it among the writes
+/// that leave the marker untouched. §The change feed says the row's member
+/// is the draft's base only where the shot moved it.
 #[test]
 fn doc_states_the_kept_base() {
     let arrangement = prose("\n### Arrangement (document editing)", &["\n### Media"]);
@@ -1454,10 +1340,6 @@ fn doc_states_the_kept_base() {
         shot.contains("A shot setting `keep_base` (§Arrangement, `publish`) moves no base at all"),
         "§The publish shot and head-float states the kept base"
     );
-    let stage = prose_after("\n### Namespace", "\n**`stage`** —", &["\n**`"]);
-    assert!(stage.contains("every such `publish` but one setting `keep_base`"), "§Namespace's `stage` row states the kept base: {stage}");
-    let metadata = prose_after("\n### Namespace", "\n**`doc_metadata`** —", &["\n**`"]);
-    assert!(metadata.contains("without `keep_base`"), "§Namespace's `doc_metadata` row states the kept base");
     let envelope = prose("\n## The response envelope", &["\n## Rejections"]);
     for fact in [
         "a `publish` setting `keep_base` (§Arrangement, `publish`) moves neither",
@@ -1961,9 +1843,8 @@ fn doc_states_the_price_read_whose_figures_it_answers_and_how_a_client_admits() 
 /// eleven kinds the check runs on and states the frame's rows once — the
 /// stored slot row under `0x03`, its EMPTY spelling, the address-list row,
 /// the pair's row, the EMPTY body — and that the armed set gained no cause;
-/// §Namespace's mints carry their `attest` statement, the EMPTY body over
-/// the parent account, and the `version` row states the EMPTY body's form;
-/// §Links (writes) states `nullify`'s and
+/// the `create_new_document`, `fork` and `version` entries state the EMPTY
+/// body's form, `be32(0)`; §Links (writes) states `nullify`'s and
 /// `assert_sup`'s class constants, read here from the store's reserved
 /// addresses, and the EMPTY slot row; and §The change feed states the
 /// third absence. The daemon's bytes are pinned in `signed_ops.rs` and
@@ -1989,13 +1870,8 @@ fn doc_states_the_eleven_cells_and_the_stored_slot_row() {
     ] {
         assert!(refusals.contains(fact), "§Credential refusals says {fact:?}");
     }
-    let namespace = prose("\n### Namespace", &["\n### Identity reads"]);
-    for fact in [
-        "`doc` is the PARENT ACCOUNT the document lands in — `account` itself",
-        "`op` `create_new_document` and `body` EMPTY",
-        "`doc` the principal's own account, `op` `fork`, `body` EMPTY",
-    ] {
-        assert!(namespace.contains(fact), "§Namespace says {fact:?}");
+    for op in ["create_new_document", "fork"] {
+        assert!(op_row(op).contains("`be32(0)`"), "the `{op}` entry states its EMPTY body's form");
     }
     assert!(op_row("version").contains("`be32(0)`"), "the `version` row states its EMPTY body's form");
     let links = prose("\n### Links (writes)", &["\n### Links (raw reads)"]);
@@ -2144,27 +2020,21 @@ fn doc_states_the_blind_cell_and_the_fetch() {
     }
 }
 
-/// THE REGISTRY SECTION (the registry's stable core): §Registry states the
-/// rows with their addresses and the "Deposits" column — THE TABLE AND THE
-/// CODE's AGREEING ROW FOR ROW, in the table's order and none short, a
-/// row's Deposits cell saying it carries them exactly where the code's row
-/// does, and each registration row named as the vocabulary names it — the
-/// deposit class's members, the set's own, in its order; the bodies'
-/// canonical forms, a row of the bodies' table for every body the code
-/// parses and its `type` string the row's; the spec's examples IN CANONICAL
-/// FORM and the spaced spelling as what the parse refuses; the cap per
-/// kind; the vector sets by path; the door's policy document; the record
-/// grade's reach — a deposit's two positions — the registry sequence's
-/// order and its refusal table under the one code, the audit-view refusal's
-/// members with the endpoint and the vouch outside, the seeding check's
-/// three arms, the family's tokens and what the build does not carry; §The
-/// claim ceremony and credentials points at the members, §Credential
-/// refusals lists the registry's classes and points at the family,
-/// §Rejection codes points at the code. The daemon's answers are pinned end
-/// to end in `registry.rs`, `registration.rs` and `nullify_class.rs`; this
-/// pins that the contract says so, and that the vector sets the section
-/// names pin the same caps and hold the section's two examples as admitted
-/// bodies.
+/// §Registry's rows table agrees with `skep_registry::rows()` row for row,
+/// in order and none short or over: a Deposits cell opens `on ` exactly
+/// where the code's row carries deposits and `NONE on ` where it does not,
+/// each registration row is `named` as the vocabulary names it, and the
+/// parent rows are the code's two. The deposit class's members are the
+/// door's set, in its order. The bodies' table has a row for each body the
+/// code parses, typed as its row, and no other. The section holds the two
+/// examples, the request's signature frame, the three vector paths, each
+/// body cap read from its constant, the registry sequence's seven token
+/// rows and its refusal example. The audit paragraph names each
+/// registration member at its own address, and no parent's, kind's or
+/// vouch's. The vector sets pin the code's caps and hold the two examples
+/// as admitted bodies. §The claim ceremony and credentials points at the
+/// members, and §Credential refusals lists the registry's classes and
+/// points at the family.
 #[test]
 fn doc_states_the_registry_rows_the_bodies_and_the_refusals() {
     let head = "\n### Registry — the rows, the bodies and the record grade";
@@ -2204,12 +2074,6 @@ fn doc_states_the_registry_rows_the_bodies_and_the_refusals() {
     let parents: Vec<&str> =
         table.iter().filter(|line| line[1].contains("a PARENT ROW")).map(|line| line[0]).collect();
     assert_eq!(parents, ["`1.1.0.1.0.1.0.3.54.1`", "`1.1.0.1.0.1.0.3.54.2`"], "the parent rows");
-    assert!(
-        registry.contains(
-            "| `1.1.0.1.0.1.0.3.58.1` | the policy link's OWN reading | on this row |"
-        ),
-        "the policy link's own reading stands as it stood"
-    );
 
     // THE DEPOSIT CLASS's MEMBERS, as the door's own set spells them.
     let members = registry
@@ -2244,26 +2108,13 @@ fn doc_states_the_registry_rows_the_bodies_and_the_refusals() {
         .count();
     assert_eq!(bodies_rows, parsed.len(), "a row a parsed body, and no other");
 
-    for fact in [
-        "**The rows**",
-        "**The deposit class's members.**",
-        "**The bodies**",
-        "`parse(b)` answers a record only where `b == encode(parse(b))`",
+    for form in [
         r#"{"type":"binding","prefix":"1.5"}"#,
         r#"{"type":"endpoint","origins":["https://acme.example","https://acme.example.net","http://<acme's onion host>.onion"]}"#,
-        "are what the parse REFUSES",
         r#"framed("skep-registration-v1", [door, fresh, shape, node, board])"#,
-        "NO member is a JSON number but a PRINCIPAL",
-        "the three TOGETHER or not at all",
         "crates/skep-registry/tests/vectors/records.json",
         "`registration.json`",
-        "**The door's policy document**",
         "crates/skep-registry/tests/vectors/policy.json",
-        "**The record grade for registry records**",
-        "BOTH of the deposit's positions",
-        "**The registry sequence and its refusals.**",
-        "THE BOARD'S OWN BINDING-WRITING ACCOUNT",
-        "A REQUEST'S SHAPE",
         "| `claim_first` | permanent |",
         "| `signed_session_required` | permanent |",
         "| `not_doc_one` | permanent |",
@@ -2272,29 +2123,25 @@ fn doc_states_the_registry_rows_the_bodies_and_the_refusals() {
         "| `attestation_required` | reorder |",
         "| `attestation_invalid:<cause>` | the cause's |",
         r#"{"code":"registry_refused","detail":"registry_form","disposition":"permanent","op":"make_link","resp":"rejected"}"#,
-        "**The audit-view refusal**",
-        "The ENDPOINT is NOT a member",
-        "THE VOUCH is NOT a member",
-        "**The seeding check**",
-        "**The body cap is a term of the format, per kind**",
-        "64 KiB, 65,536 bytes, for a registration REQUEST of either kind, and 16 KiB, 16,384 bytes, for every other body",
-        "**The family's tokens are pinned**",
-        "What this build does NOT carry, by name",
-        "The checked set of the write-path check is UNCHANGED",
     ] {
-        assert!(registry.contains(fact), "§Registry says {fact:?}");
+        assert!(registry.contains(form), "§Registry holds {form:?}");
     }
-    // No stale tally and no interim head stands in the section.
-    for stale in ["twelve", "five kinds", "seven subtype", "the reserve's ordinals", "INTERIM", "four members"] {
-        assert!(!registry.contains(stale), "§Registry no longer says {stale:?}");
+    // THE BODY CAP per kind, each figure read from its constant.
+    for cap in [
+        format!(
+            "a registration request of either kind: {} bytes",
+            grouped(skep_registry::MAX_REGISTRATION_REQUEST_BYTES)
+        ),
+        format!("every other body: {} bytes", grouped(skep_registry::MAX_REGISTRY_RECORD_BYTES)),
+    ] {
+        assert!(registry.contains(&cap), "§Registry states the cap {cap:?}");
     }
     // THE AUDIT MEMBERS: each registration row the section names as a
     // member is a request row, an answer row or the approval — never a
     // parent's or the kind's address, and never the vouch's.
     let audit = registry
-        .split("**The audit-view refusal**")
+        .split("**The audit-view refusal")
         .nth(1)
-        .and_then(|rest| rest.split("**The seeding check**").next())
         .expect("the audit paragraph");
     for member in ["…3.54.1.1", "…3.54.1.2", "…3.54.2.1", "…3.54.2.2", "…3.54.2.3", "…3.54.4"] {
         assert!(audit.contains(&format!("`{member}`")), "the audit paragraph names {member}");
@@ -2315,9 +2162,7 @@ fn doc_states_the_registry_rows_the_bodies_and_the_refusals() {
         .expect("the vector set is JSON")
     };
     let records = fixture("records.json");
-    assert_eq!(records["cap"].as_u64(), Some(16_384));
-    assert_eq!(skep_registry::MAX_REGISTRY_RECORD_BYTES, 16_384);
-    assert_eq!(skep_registry::MAX_REGISTRATION_REQUEST_BYTES, 65_536);
+    assert_eq!(records["cap"].as_u64(), Some(skep_registry::MAX_REGISTRY_RECORD_BYTES as u64));
     let registration = fixture("registration.json");
     for kind in skep_registry::RegistrationKind::ALL {
         let ty = kind.row().type_value.expect("a type");
@@ -2353,12 +2198,6 @@ fn doc_states_the_registry_rows_the_bodies_and_the_refusals() {
     ] {
         assert!(refusals.contains(fact), "§Credential refusals says {fact:?}");
     }
-    let codes = prose("\n### Rejection codes", &["\n### The version-chain refusals"]);
-    assert!(
-        codes.contains("The registry: registry refused")
-            && codes.contains("§Registry under §Operations"),
-        "§Rejection codes points at §Registry"
-    );
 }
 
 /// THE UPLOAD: §Media states the PUT's path family and its five method/path

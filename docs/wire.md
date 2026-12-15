@@ -2083,44 +2083,65 @@ one of the media door's four tokens — unbound cell, unknown cell schema,
 and lease lapsed, `permanent` all three, and the rebuild window's index
 rebuilding, retry-class — spelled and tabled in §Media under §Operations.
 
-The registry: registry refused — the registry sequence's one code, the
-credential family's shape under a code of its own, always carrying a
-machine detail token, permanent at every token but the two attestation
-tokens, which carry their own classes; a link write typed the registry's
-binding or endpoint, or a registration row that carries a deposit,
-answers it, spelled and tabled in §Registry under §Operations.
+The registry: registry refused answers a link write typed the registry's
+binding, its endpoint or a registration row that carries a deposit.
+§Registry under §Operations spells it and tables its tokens.
 
-Registration/residence: `home_not_registered`, `doc_not_registered`,
-`source_not_registered` (a copy spec's source, a version's source, a
-shot's base, a draft it names — the rendering draft, or one of the
-family's other drafts — or ispan origin, a reinstate's ispan origin, a
-set_arrangement's head, on every draft, or the base it names to record,
-asked ahead of the chain, or the origin of an ispan one of its changes
-places, that change named in `site.index`),
-`parent_not_registered`, `not_registered`, `original_not_resident`,
-`endpoint_not_resident`.
+Registration/residence:
 
-Namespace/authority: `not_owner`, `not_an_account`,
-`system_account_no_well_known` (the STORE's own refusal of a well-known
-creation that names the system account, which creates none: its slots
-are its own table, seeded at genesis — permanent, no state admits the
-request; the daemon's door answers
-`credential_refused:system_account_no_well_known` first, whoever asks
-and at every slot (§Credential refusals), so no daemon request reaches
-it today: it answers a caller that reaches the store without that
-door), `gate` (M3's inc
-gate, which every op that mints an address lowers — create-new-document,
-fork, insert, version, publish and the five link writes — with a fixed
-`detail` naming an operator condition, a corrupted frontier: M3
-documents the gate as defensive, so no well-formed request against a
-healthy store reaches it), `delegator_unknown`, `duplicate_id`,
-`not_ancestor`, `not_authorized`, `not_account_tier` (delegate: the new
-prefix is not account-tier — its zero component must be exactly one),
-`not_top_down` (delegate: a principal already sits strictly under the
-new prefix), `not_next_form`, `not_valid` (delegate: the new prefix is
-not T4-valid; register-node: the address is not), `not_node`,
-`too_deep`, `not_descendant_of_bootstrap` (register-node: the address is
-not a descendant of the bootstrap node, 1), `not_fresh`.
+- `home_not_registered`: a write's home is not a registered document.
+- `doc_not_registered`: a document the request names is not a registered
+  document.
+- `source_not_registered`: a source the write names is not a registered
+  document. The source is one of:
+  - a copy spec's source, or a version's source;
+  - a shot's base, its ispan origin, or a draft it names: the rendering
+    draft, or another of the family's drafts;
+  - a reinstate's ispan origin;
+  - a set_arrangement's head, on every draft, or the base it names to
+    record, asked ahead of the chain;
+  - the origin of an ispan one of a set_arrangement's changes places.
+    `site.index` names that change.
+- `parent_not_registered`: a delegated prefix's parent is not
+  registered.
+- `not_registered`: an emit's type names no registered coverage class.
+- `original_not_resident`: the link an edit supersedes is not resident.
+- `endpoint_not_resident`: a supersession claim's old or new link is not
+  resident.
+
+Namespace/authority:
+
+- `not_owner`: the caller is not the effective owner the write requires.
+- `not_an_account`: a document mint's target is not a registered
+  account.
+- `system_account_no_well_known`: a well-known creation names the system
+  account. Permanent. The daemon's door answers
+  `credential_refused:system_account_no_well_known` first (§Credential
+  refusals). So no request through the daemon meets this code.
+- `gate`: an op that mints an address met the store's increment gate, a
+  corrupted frontier. No well-formed request against a healthy store
+  reaches it. Its `detail` is fixed, and names an operator condition.
+- `delegator_unknown`: the delegating caller names no principal.
+- `duplicate_id`: a principal already carries the delegation's new id.
+- `not_ancestor`: the caller's prefix is not a strict ancestor of the
+  new prefix.
+- `not_authorized`: the caller is not the effective owner of the new
+  prefix.
+- `not_account_tier`: a delegated prefix is not account-tier. Its zero
+  components must be exactly one.
+- `not_top_down`: a principal already sits strictly under the new
+  prefix.
+- `not_next_form`: a delegated prefix is not the next one under its
+  parent.
+- `not_valid`: a delegated prefix, or a node address to admit, is not
+  T4-valid.
+- `not_node`: a node address to admit is not node-level.
+- `too_deep`: a delegated prefix, or a node address to admit, has too
+  many components.
+- `not_descendant_of_bootstrap`: a node address to admit is not under
+  the bootstrap node, 1.
+- `not_fresh`: the delegated prefix, or the node to admit, is already
+  allocated.
 
 Arrangement (§Arrangement (document editing)):
 
@@ -3721,14 +3742,10 @@ type (§The claim ceremony and credentials) — run a stricter order:
 
 ## Operations
 
-Arguments named `…address` must be T4-valid addresses; `…tumbler` fields
-(delegation prefixes, node addresses) are raw tumblers. The principal
-behind a write always comes from the session — it never appears in a frame.
-
 ### Namespace
 
-**`create_new_document`** — mint a fresh empty document in `account` (your
-account: resolve it once via `principal_prefix`). → `ack_addr`. The example
+**`create_new_document`** — mint an empty document in `account`, an
+account you own. → `ack_addr` (the new document's address). The example
 carries the optional idempotency `id`:
 
 <!-- wire: request create_new_document -->
@@ -3736,239 +3753,193 @@ carries the optional idempotency `id`:
 {"account":"1.0.1","id":"req-1","op":"create_new_document"}
 ```
 
-The optional `published` field is the three-valued publication flag:
-`true`, `false`, or absent (absent and `null` alike). The wire
-default is **private**. Absent resolves at the substrate: your account's
-**first** document is born **published** — it is your home page, where the
-board keeps your name and your keys — and every later flagless document is
-private. `true` publishes, `false` keeps it private. One refusal is pinned:
-an explicit `published:false` on the **first** mint into an empty account is
-refused `credential_refused:mint_home_public` (permanent) — the home is
-public from birth; create it first, then everything else is private by
-default.
+It takes the optional `published` flag: `true`, `false` or absent.
+`null` is absent.
 
-An account's first mint also creates the account's MAILBOX,
-`<account>.0.2`, private and empty, in the same commit: the ack names the
-home, and `doc_metadata` dates both at the ack's `at`, which is the
-commit's position — one record past where the home alone would put it.
-No later mint creates one. So every account that holds a home page holds
-its mailbox from the same position, and no client takes a step for it
-(`create_well_known_document` below).
+- Absent: the account's first document is born published, as its home
+  page. Every later one is private.
+- `true` publishes. `false` keeps the document private.
+- `credential_refused:mint_home_public`: `published:false` on the
+  account's first mint. Permanent.
+
+The account's first mint also creates its mailbox, `<account>.0.2`,
+private and empty, in the same commit. The ack names the home.
 
 The address answered follows the account's own count. The home page is
-document 1, and after it an account's documents are numbered from 64: a
-second document stands at the account's address followed by `.0.64`, a
-third at `.0.65`. Numbers 2–63 are reserved for well-known documents, in
-every account. The account's first mint also creates its mailbox,
-document 2; no mint by this op creates any other of them.
+document 1. A second document stands at the account's address followed
+by `.0.64`, a third at `.0.65`. Numbers 2 to 63 are kept for well-known
+documents, in every account.
 
-On a CLAIMED board a mint BORN PUBLISHED — an explicit `published:true`
-into an account that already holds a document, or an account's first
-mint from a SIGNED session, flagless or `published:true` — carries the
-optional top-level `attest` member (signed ops; §Credential refusals, the entry
-frame's rows): the entry signature over the frame whose `doc` is the
-PARENT ACCOUNT the document lands in — `account` itself, so the
-signature attests that this principal performed this kind of act on this
-board against this parent and nothing else — `op` `create_new_document`
-and `body` EMPTY: the member present and empty, `be32(0)`. No minted
-address enters the frame, so a client signs before the commit; two such
-mints by one principal sign identical bytes, which the design accepts. A
-later reader derives the parent account by `effective_owner` over the
-minted document and composes the same frame. On an account's first mint
-the commit's `attest` signs the home's act alone: the mailbox the same
-commit creates enters no frame, so the signature confirms nothing about
-it. The account's first mint —
-the home, flagless or `published:true` — is outside the publish class
-and takes no `attest` from a BARE session alone (PUB-6.43's exemption;
-the claim ceremony's own mint): from a SIGNED session it is
-publish-class — refused `attestation_required` without the member,
-admitted with it — so the home of an invited member, a hired agent or a
-handoff recipient reads SIGNED under its own key, never as the
-operator's unsigned word (PUB-8.21; RES-311).
+On a claimed board, a mint born published carries the optional top-level
+`attest` member, the entry signature (§Credential refusals). A mint is
+born published where it is:
 
-**`delegate`** — carve `new_prefix` off your account (or node) and register
-principal `new_id` as its owner, atomically. Obtain `new_prefix` from
-`next_account_prefix`; only the owner of the parent may delegate under it. A
-principal prefix names a delegation path, so it is capped at 64 components —
-deeper is `too_deep`. → `ack_addr` (the minted account address). A
-`new_prefix` that is not T4-valid is `not_valid`; one that is not
-account-tier (its zero component must be exactly one) is
-`not_account_tier`; one with a principal already registered strictly
-under it, `not_top_down`.
+- `published:true` into an account that already holds a document;
+- an account's first mint from a signed session, flagless or
+  `published:true`.
 
-`new_id` is bounded at the parse: a value above **2^53 − 1**
-(`9007199254740991`) is refused as any malformed frame is — the
-`unparseable` rejection, `malformed`, `permanent`; no code or token of its
-own — and nothing commits. That is the largest integer a JSON number carries
-exactly: past it every JavaScript-backed READER of the wire — the browser's
-guest reader among them, which reads a principal as a JSON number — rounds,
-and would show or link the WRONG account wherever it names one; the Rust
-frontend reads the number exactly (the browser opens no session and signs
-nothing). The bound is kept for the wire's JSON readers: an id such a reader
-cannot say back is registered by no board. A client minting `new_id` at
-random draws it inside the range — 53 random bits, never a full `u64`.
+Its frame's slots:
+
+- `doc`: the parent account, `account` itself;
+- `op`: `create_new_document`;
+- `body`: empty, `be32(0)`, the member present.
+
+Its refusals on a claimed board:
+
+- `credential_refused:signed_session_required`: a bare session's mint
+  born published, other than the account's first.
+- `credential_refused:attestation_required`: a signed session's mint
+  born published carries no `attest`.
+- An account's first mint from a bare session is outside the publish
+  class. It takes no `attest`.
+
+**`delegate`** — make the account `new_prefix` under an account or node
+you own, and seat principal `new_id` there, in one commit. → `ack_addr`
+(the new account's address).
+
+- `new_id`: a whole number no larger than `9007199254740991`, which is
+  2^53 − 1.
+- `new_prefix`: the next prefix under its parent. `next_account_prefix`
+  names it.
+
+Its refusals:
+
+- `malformed` under the op `unparseable`: `new_id` is past that bound.
+  It has no code or token of its own, and nothing commits.
+- `not_valid`: `new_prefix` is not T4-valid.
+- `not_account_tier`: `new_prefix` is not account-tier. Its zero
+  components must be exactly one.
+- `too_deep`: `new_prefix` has more than 64 components.
+- `not_top_down`: a principal already sits strictly under `new_prefix`.
+- `not_next_form`: `new_prefix` is not the next prefix under its parent.
+- `not_authorized`: you are not the effective owner of `new_prefix`. A
+  delegation that has landed answers this when it is sent again.
+
+§Rejection codes gives the rest, under Namespace/authority.
 
 <!-- wire: request delegate -->
 ```json
 {"new_id":2,"new_prefix":"1.0.2","op":"delegate"}
 ```
 
-**`register_node`** — admit a provisioned node address (bootstrap
-provisioning; the address is supplied, not minted). A node address names a
-provisioning path, so it is capped at 32 components — deeper is `too_deep`.
-→ `ack_addr`. An `addr` that is not T4-valid is `not_valid`; one that is
-not a descendant of the bootstrap node `1` is
-`not_descendant_of_bootstrap`.
+**`register_node`** — admit the node address `addr`, which provisioning
+chose. → `ack_addr`.
 
-It is THE REGISTRAR's ALONE (REG-2.1): the board admits a node from the
-CLAIMANT account's own principal in a SIGNED session — under any key of
-that account's set, from a full session or a content-scoped one — and
-from no one else. Every other caller is refused ahead of the store, by
-what it is, and nothing commits: a guest, `unauthenticated`; on an
-UNCLAIMED board, `credential_refused:claim_first`, bare and signed
-sessions alike; on a claimed board, a BARE session
-`credential_refused:signed_session_required`, whatever its principal,
-and a SIGNED session that is not the registrar's
-`credential_refused:not_registrar` — another account's, principal `0`'s,
-one of an account beneath the claimant's (§Credential refusals, the
-registrar's gate). Each is permanent. The store's own codes — `too_deep`,
-`not_valid`, `not_node`, `not_descendant_of_bootstrap`, and `not_fresh`
-for a node already admitted — stand behind the gate: the registrar alone
-is answered them. The op takes no `attest`.
+Only the registrar is admitted: the claimant account's own principal, in
+a signed session under any key of that account's set. Every other caller
+is refused, and nothing commits:
+
+- `unauthenticated`: a guest.
+- `credential_refused:claim_first`: the board is unclaimed, whatever the
+  session.
+- `credential_refused:signed_session_required`: a bare session on a
+  claimed board.
+- `credential_refused:not_registrar`: a signed session of any other
+  principal (§Credential refusals, the registrar's gate).
+
+Only the registrar meets the store's refusals:
+
+- `not_valid`: `addr` is not T4-valid.
+- `not_node`: `addr` is not node-level.
+- `too_deep`: `addr` has more than 32 components.
+- `not_fresh`: the node is already admitted.
+- `not_descendant_of_bootstrap`: `addr` is not under the bootstrap node
+  `1`.
+
+`attest` is an unknown field on `register_node`, and the frame is
+refused `malformed`.
 
 <!-- wire: request register_node -->
 ```json
 {"addr":"1.1","op":"register_node"}
 ```
 
-**`fork`** — mint a fresh **empty** account-tier document in your own
-account. Shares **no** content: the content-sharing fork is `version`.
-→ `ack_addr`.
+**`fork`** — mint an empty account-tier document in your own account. It
+shares no content: the content-sharing fork is `version`. → `ack_addr`.
 
 <!-- wire: request fork -->
 ```json
 {"op":"fork"}
 ```
 
-`fork` takes the same optional `published` flag as `create_new_document`
-(`true` | `false` | absent), resolved the same way at the substrate
-(the store's own resolution, the same as the create path's) — a
-first fork into an empty account is refused `mint_home_first` before the
-flag matters, and a later fork is private by default. A forked draft is
-the sibling draft the version-chain refusals point you to (§The
-version-chain refusals): edited in place, and versionless until it is
-published as an edition of its own. On a CLAIMED board a fork born
-published (`published:true`) carries the optional top-level `attest`
-member exactly as a mint born published does (`create_new_document`
-above): `doc` the principal's own account, `op` `fork`, `body` EMPTY.
+- `credential_refused:mint_home_first`: your account holds no document
+  yet.
 
-**`stage`** — THE STAGING ACT, one board operation: mint a fresh
-**private** account-tier document in your own account that holds
-`from`'s whole content by identity, and record in the board's own state
-where the draft began — its BASE, its SOURCE and the extent the copy
-took — all in ONE commit. The draft stands whole or not at all: there is
-no stop state between the mint and the copy, no resume at a later open,
-and no record the client writes to say where the draft began. It is the
-act of staging a change to a published document in a draft — `from` the
-version member you stage the change to, or the document itself while
-its chain is empty — and the act of starting an alternative of a draft
-of yours from where it stands — `from` that draft. → `ack_addr` (the new
-draft's address).
+`fork` takes the optional `published` flag, as `create_new_document`
+does. Absent keeps the fork private.
+
+On a claimed board, a fork with `published:true` carries `attest`, and
+meets the refusals a mint born published meets. Its frame's slots:
+
+- `doc`: your own account;
+- `op`: `fork`;
+- `body`: empty, `be32(0)`, the member present.
+
+**`stage`** — make a private draft in your own account that holds
+`from`'s whole content, and record where the draft began, in one commit.
+→ `ack_addr` (the new draft's address).
+
+`from` is any document you may read: a version member, a published
+document, or a draft. The draft takes `from`'s reading surface, as
+`version` does (§Arrangement). For a published document with versions,
+that is its head. No link is copied.
 
 <!-- wire: request stage -->
 ```json
 {"from":"1.0.1.0.1.1","op":"stage"}
 ```
 
-`stage` mints as `fork` mints — a document of your own account, refused
-`mint_home_first` into an empty one — and copies as `version` snapshots
-(§Arrangement): `from`'s READING SURFACE, so a bare published document
-with members stages its head, a version member itself, a draft itself;
-the link subspace is not shared. `from` is a source argument, consulted
-as `version`'s `d_src` is (§The read predicate): a document you may not
-read is `withheld` naming it, an address naming no document
-`source_not_registered`, and no ownership gate stands on it — a version
-of another's published document, the bare document while its chain is
-empty, and another draft of yours all pass. The draft is ALWAYS private,
-whatever `from`'s state: a stage is never publish-class, takes no
-`attest` (the member is an unknown field on it, as `published` is), is
-admitted from a bare session on a claimed board as a private `fork` is,
-and is the sibling draft the version-chain refusals point you to (§The
-version-chain refusals).
+- `credential_refused:mint_home_first`: your account holds no document
+  yet.
+- `withheld`: you may not read `from` (§The read predicate).
+- `source_not_registered`: `from` names no document.
 
-THE RECORD is `doc_metadata`'s `base`, `base_copied` and `source` for the
-draft (§The response envelope): for a member or a memberless published
-document, `base` that surface itself and `base_copied` its whole content
-count at the commit — what the copy took, measured, a memberless home's
-genesis atom counted where it stands; for a draft of yours, `base` and
-`base_copied` that draft's own recorded base and extent, inherited by
-identity, with that draft as the `source`, and the merge marker the
-draft carries inherited beside them with `at` THIS stage's position
-(`doc_metadata`'s `merge`: the alternative holds the merged words, and
-the position the marker was put on the alternative is its own mint's) —
-a draft the board records no base for leaves the alternative unrecorded,
-a free-standing draft of its own. THE BASE MOVES: at each `publish`
-naming the draft as its rendering `draft` that is the draft's own
-publication — every such `publish` but one setting `keep_base`
-(§Arrangement, `publish`), which leaves the base and the marker standing
-— the board moves the draft's
-base to the member the shot minted and `base_copied` to that member's
-whole count, keeping the source and clearing the marker, so a draft
-staged from version 3 that publishes version 4 publishes version 5 next,
-never a daughter of version 3; and at each `set_arrangement` naming a
-`base` to record (§Arrangement), which moves it to the pair named and
-sets or clears the marker with it. The record is the board's own fact,
-read on every device and by every reader of the draft; the shot's own
-`base` is still the request's statement (§Arrangement, `publish`), and
-nothing compares the two.
+The draft is always private. `stage` takes no `published` and no
+`attest`: either is an unknown field, and the frame is refused
+`malformed`. A bare session may stage on a claimed board.
 
-**`create_well_known_document`** — CREATE ONE OF THE ACCOUNT'S WELL-KNOWN
-DOCUMENTS: create the document at one of `account`'s four well-known
-slots, the address `<account>.0.<slot>`. `slot` is REQUIRED, a number, and
-names which:
+`doc_metadata` answers the draft's record: its `base`, `base_copied`,
+`source` and `merge` (§The response envelope). Undecided: today a shot's
+own `base` is taken as the request states it. Nothing compares it with
+the draft's recorded base. This may change.
+<!-- design: asked PUB publication B2 -->
+
+**`create_well_known_document`** — create the document at one of
+`account`'s four well-known slots, the address `<account>.0.<slot>`.
+`slot` is required, a number, and names which:
 
 | `slot` | the document | created |
 |---|---|---|
-| `2` | the account's MAILBOX — `1.0.1.0.2` for the account `1.0.1` | PRIVATE |
+| `2` | the account's MAILBOX, `1.0.1.0.2` for the account `1.0.1` | PRIVATE |
 | `3` | the account's BIO | PUBLISHED |
 | `4` | the account's LINK PAGE | PUBLISHED |
 | `5` | the account's POLICY DOCUMENT | PUBLISHED |
 
-The slot fixes the document's state, and no member of the request changes
-it: a document is published or private from its creation on, so a public
-page at a fixed address is created published. Each is created EMPTY — it
-holds no content and no version — is the account OWNER's ALONE and is
-created ONCE. → `ack_addr` (the document's address). The MAILBOX the board
-creates itself: an account's first `create_new_document` creates it in
-the same commit as the home page (§Namespace, `create_new_document`), so
-on an account that holds its home a call at slot 2 is answered the
-mailbox standing, `"committed": false`, as a second call is (below).
+Each is created empty, by the account's owner alone, once. → `ack_addr`
+(the document's address).
 
 <!-- wire: request create_well_known_document -->
 ```json
 {"account":"1.0.1","op":"create_well_known_document","slot":2}
 ```
 
-A PUBLISHED slot's document takes its FIRST WORDS by an ordinary
-publication, as an account's home page does: `stage` with `from` the
-document gives a private draft whose recorded base is the document itself
-(its chain holding no member yet), and a `publish` naming the document as
-`doc` lands its first version, `<account>.0.<slot>.1` (§Arrangement);
-every later version is the same act. Between its creation and that
-publication the document is published and holds nothing: every reader is
-answered its metadata, `published` and no `birth`, and an empty content.
+The account's first `create_new_document` creates the mailbox. So on an
+account that holds its home, a call at slot 2 is answered the mailbox
+standing, as a second call is (below).
 
-ON A CLAIMED BOARD the creation at slot 3, 4 or 5 is PUBLISH-CLASS: it is
-refused `credential_refused:signed_session_required` from a bare session,
-and from a signed one it carries the `attest` member — the entry signature
-(§Credential refusals) over the EMPTY body under this op's own token,
-`create_well_known_document`, the frame's `account` the session's own and
-its `doc` THE SLOT DOCUMENT's OWN ADDRESS, `<account>.0.<slot>`. That
-address is a function of the request, so a client signs before the commit
-with no round trip, and a frame signed for one slot verifies at no other:
-it is never the parent account a mint signs over, and never framed under
-`create_new_document`'s token. A second creation at a slot commits
-nothing, so no second act signs those bytes to effect.
+A published slot's first version, `<account>.0.<slot>.1`, comes by an
+ordinary `stage` and `publish` (§Arrangement). Until then the document
+is published and holds nothing.
+
+On a claimed board, the creation at slot 3, 4 or 5 is publish-class:
+
+- `credential_refused:signed_session_required`: a bare session.
+- From a signed session it carries `attest`, the entry signature
+  (§Credential refusals), with these slots:
+  - `account`: the session's own;
+  - `doc`: the slot document's own address, `<account>.0.<slot>`;
+  - `op`: `create_well_known_document`;
+  - `body`: empty, `be32(0)`, the member present.
 
 <!-- wire: request create_well_known_document attested -->
 ```json
@@ -3978,168 +3949,115 @@ nothing, so no second act signs those bytes to effect.
 (The example's `sig` is cut to one byte; the production row's is 6,746
 hex.)
 
-The creation at slot 2 is never publish-class: the mailbox is private, so
-it is admitted from a bare session on a claimed board as `stage` is, and
-signs nothing. The op is of the checked set at every slot, so an `attest`
-sent at slot 2 is no unknown field: it is ADMITTED AND DROPPED — never
-verified, never written, the commit's signature slot left empty — as on
-any write outside the publish class. The op takes no `published` (an
-unknown field on it, refused as on `stage`): the slot is the one input.
+The creation at slot 2 is never publish-class. A bare session may make
+it on a claimed board, and it signs nothing. An `attest` sent at slot 2
+is admitted and dropped: never verified, never written. `published` is
+an unknown field on this op, and the frame is refused `malformed`.
 
-No creation moves a count: the account's next `create_new_document`
-answers the number it would have answered.
+A second call at a slot is answered `ack_addr` with the same `addr`, and
+commits nothing. It carries `"committed": false` (§The response
+envelope). Its `at` is the position the call was judged at, not the
+creation's. A re-send under the first request's `id` is answered the
+first acknowledgment whole (§Correlation and idempotency).
 
-A SECOND CALL at a slot — another device, the loser of a race, a re-send
-with no `id` after an acknowledgment was lost — is answered `ack_addr`
-with the SAME `addr` and commits nothing: no record, no feed row. It
-carries `"committed": false`, which the creation's acknowledgment never
-does (§The response envelope). Its `at` is the position the call was
-JUDGED at, at or after the creation's, and not the creation's own: it
-does not say where the document was created, and it is some other write's
-position, never this call's. A re-send under the first request's `id` is
-answered from the memo (§Correlation and idempotency): the first
-acknowledgment whole, its `at` the creation's. The test is per slot: a
-document standing at one slot answers nothing for another, which is
-created as if the first were not there.
+Its refusals, in the order a caller meets them (§Credential refusals):
 
-Its refusals, in the order a caller meets them: a request with no `slot`,
-or with a `slot` that names none of the four — `1`, `6`, `63`, `64`, a
-string — is `malformed`, the frame unparsed (`op: unparseable`), before
-anything else is asked; a guest is `unauthenticated`; an `account` that is
-the system account `1.1.0.1` is
-`credential_refused:system_account_no_well_known`, whoever asks and at
-every slot; the
-owner of an account that holds no document is
-`credential_refused:mint_home_first` at every slot — mint the home page
-first (`create_new_document`), so the home page stays every account's
-first document; on an unclaimed board every call past those is
-`credential_refused:claim_first`; on a claimed board the owner's creation
-at slot 3, 4 or 5 then meets the publish class's own three, as a mint
-born published does — `credential_refused:signed_session_required` from a
-bare session, `credential_refused:attestation_required` with no `attest`,
-`credential_refused:attestation_invalid:signature` where the `attest`
-does not verify over the slot's own frame; a caller who does not own
-`account` is `not_owner`, and is told nothing of the account; and an
-`account` that names no registered account is `not_an_account`, answered
-to the one caller who owns the space it names (§Credential refusals, for
-the tokens and their order).
+- `malformed`, the frame unparsed (`op: unparseable`): no `slot`, or a
+  `slot` that names none of the four. Such a `slot` is `1`, `6`, `63`,
+  `64` or a string.
+- `unauthenticated`: a guest.
+- `credential_refused:system_account_no_well_known`: `account` is the
+  system account `1.1.0.1`, whoever asks, at every slot.
+- `credential_refused:mint_home_first`: the owner's account holds no
+  document yet.
+- `credential_refused:claim_first`: the board is unclaimed.
+- At slot 3, 4 or 5 on a claimed board:
+  `credential_refused:signed_session_required`,
+  `credential_refused:attestation_required`, or
+  `credential_refused:attestation_invalid:signature` where the `attest`
+  does not verify.
+- `not_owner`: the caller does not own `account`. It is told nothing of
+  the account.
+- `not_an_account`: `account` names no registered account. Only the
+  owner of the space it names is told this.
 
-MAIL NEEDS NO MAILBOX DOCUMENT. The address stands from the moment the
-account does: a link may point at `<account>.0.2` while nothing is
-minted there, so reaching a person, the search for their mail, a reply
-and a thread all work for an account whose mailbox is not yet created.
-The document is where its owner's own links about their mail are kept,
-and the board creates it with the account's home page, in the same
-commit. So `<account>.0.2` answers a stranger `withheld` for every
-account that has a home page, and `doc_not_registered` only for one that
-has none, which its home's own absence already shows. Slots 3, 4 and 5
-differ: `<account>.0.3`, `.0.4` and `.0.5` name their places before
-anything is created there, and answer `doc_not_registered` until it is.
+A stranger's read of `<account>.0.2` is answered `withheld` where the
+account has a home page, and `doc_not_registered` where it has none.
+`<account>.0.3`, `.0.4` and `.0.5` answer `doc_not_registered` until
+they are created.
 
-**`next_account_prefix`** — the next delegable prefix under `parent`
-(what `delegate` demands). → `maybe_addr` (`null` = ineligible parent, or a
-next slot past the 64-component depth cap).
+**`next_account_prefix`** — the next prefix a `delegate` under `parent`
+must name. → `maybe_addr`. It is `null` where `parent` is no registered
+node or account, or where the next prefix would pass the 64-component
+cap.
 
 <!-- wire: request next_account_prefix -->
 ```json
 {"op":"next_account_prefix","parent":"1"}
 ```
 
-**`principal_prefix`** — any principal's account address (public,
-immutable registry data). Pass your own principal number — the one echoed
-at session open — to resolve your own account. The argument is named
+**`principal_prefix`** — the address principal `principal` is seated at:
+its account, or the node `1` for principal 0. The argument is named
 `principal` on the wire (the envelope key `id` is the idempotency slot).
-→ `maybe_addr` (`null` = unknown principal).
+→ `maybe_addr`, `null` for a principal seated nowhere.
 
 <!-- wire: request principal_prefix -->
 ```json
 {"op":"principal_prefix","principal":2}
 ```
 
-**`effective_owner`** — who owns `addr`: the LONGEST registered prefix
-containing `addr`, and the principal seated at it, from one walk of the
-board's principal list. The one argument is `addr` — any address, in this
-board's own local form (the form `delegate` takes and `principal_prefix`
-answers); it need NOT be allocated, and there is no document argument.
-→ `effective_owner`: `{prefix, principal}`, both always present, carried
-together, and `null` TOGETHER only where no registered principal's prefix
-contains `addr` (an address not under this board's node `1`).
+**`effective_owner`** — who owns `addr`: the longest registered prefix
+that contains it, and the principal seated there. `addr` is any address
+in this board's own form. It need not be allocated, and it names no
+document. → `effective_owner`: `{prefix, principal}`.
 
-An account is **allocated** — a seat of its own — **iff `prefix` equals
-the address you asked**, and that equality is the one test to make. Any
-other `prefix` names the nearest seat ABOVE `addr`: an unallocated first
-sub-account `X.1` answers `X`'s own prefix and `X`'s own principal, never
-nothing, so a non-null answer alone says nothing about allocation. This is
-how a client resumes when its `delegate` of `X.1` answers `not_authorized`
-because the address is already a seat: read `effective_owner` of `X.1`,
-and take `principal` only where `prefix` is `X.1` itself.
+- Both members are always present.
+- Both are `null` only where no registered prefix contains `addr`: an
+  address not under the node `1`.
+- `prefix` equals `addr` only where `addr` is itself a seat.
+- No session is needed. Every caller gets the same answer.
+- `/op-at` serves it too, as of any committed position.
 
-Public, immutable registry data, like `principal_prefix`: NO session is
-needed and nothing is withheld — a guest and a bound principal are answered
-byte-identically — and it is served on `/op-at` too, as of any committed
-position (the seat above at a position before the `delegate` that
-allocated `addr`, the new seat from that position on).
-
-In the example `1.0.1.1` is NOT allocated: the answer (§The response
-envelope's `effective_owner` example) names `1.0.1`, the seat above it, and
-that seat's principal.
+In the example `1.0.1.1` is not allocated: the answer (§The response
+envelope's `effective_owner` example) names `1.0.1`, the seat above it,
+and that seat's principal.
 
 <!-- wire: request effective_owner -->
 ```json
 {"addr":"1.0.1.1","op":"effective_owner"}
 ```
 
-**`doc_metadata`** — the publication metadata a client needs to run
-PUB-3.19's admission test itself, for each document of `docs`, a list of
-addresses — a single document a list of one, up to 4,096 a request (the
-wire's list cap): read at one position,
-each answered in the request's order as a read of it alone answers it.
-Of each: whether the document is published, its
-owner account, the newest member of its chain (`head`), and its birth
-version with that
-version's birth content (`birth_extent`) — a client images one edition's
-content over positions `1` through `birth_extent` of the birth version
-to decide admission, and reads nothing else here. That extent is what
-the edition was BORN with: a deposit the edition took while its birth
-version was still the head lies past it and is no part of what a claim
-is compared against, so a deposited edition still matches. `source` is
-the address the document named was born sharing — the member or bare
-document a `version` snapshotted into it, or a `stage` copied into it —
-and `null` where neither minted it, served to whoever may read the
-address named, with `source_copied` beside it, the positions of it the
-copy took at the mint; a version member a `publish` shot minted answers
-its shot terms, the recorded base of its shot (`shot_base`) among them,
-with the stretches of that base its ispans replaced (`stretches`, `null`
-for a shot that sent its whole arrangement) and the depth of its chain
-of bases (`chain_depth`);
-`base` and `base_copied` are the draft base the board
-records for it — the member its next publication lands after and the
-positions the copy took of it, recorded by `stage` and moved by every
-`publish` naming the draft as its rendering `draft` without `keep_base`
-and by every `set_arrangement` naming a `base` — `null` together where
-it records none;
-`own_count` is the address named's own content count, never floated —
-for a published document with versions, the count of what it held
-before version 1, which `image` and `compare` read with `own`;
-`arranged_at` is the position the text a reader of the address named
-reads last changed at, the one member that floats — for a published
-document with versions, its newest version's — and the entry an edit
-landing in that text is checked against (§Arrangement, the typed state),
-`null` where the board keeps none;
-`at`, `time` and `time_from` are the age of the address named — the
-position of the commit that minted it, kept in the board's state, and
-the daemon's testimony of when it committed (§The response envelope,
-`doc_metadata`).
-Each document is a document argument, judged in its own entry's place
-(unreadable → `withheld`; unregistered → `doc_not_registered`), the list
-answered whatever one entry's verdict — no document fails the list, and a
-list past the cap is refused at the parse as every over-long wire list
-is, `malformed` under the op `unparseable`, its `detail` naming `docs`; a
-version member answers its DOCUMENT's state,
-and its OWN age. An address named twice is answered twice, and an empty
-list answers an empty `docs`. The frame names `docs` and nothing else: a
-frame naming one `doc` is refused as any unknown field is.
-→ `doc_metadata`.
+**`doc_metadata`** — the publication metadata of each document of
+`docs`. `docs` is a list of up to 4,096 addresses (the wire's list cap),
+a single document a list of one. The list is read at one position. Each
+entry is answered in the request's order, as a read of it alone is
+answered. → `doc_metadata`.
+
+Each entry gives (§The response envelope, `doc_metadata`):
+
+- `published`, `owner`, and `head`, the newest member of its chain;
+- `birth` and `birth_extent`, its birth version and that version's birth
+  content;
+- `source` and `source_copied`, what a `version` or a `stage` copied
+  into it;
+- a member's shot terms, `shot_base` and `stretches` among them, and
+  `chain_depth`;
+- `base`, `base_copied` and `merge`, a draft's recorded base (`stage`,
+  above);
+- `own_count`, `arranged_at`, and the address's age, `at`, `time` and
+  `time_from`.
+
+Each address is a document argument, judged in its own entry:
+
+- `withheld`: you may not read it.
+- `doc_not_registered`: it names no document.
+- A version member answers its document's state and its own age.
+- An address named twice is answered twice. An empty list answers an
+  empty `docs`.
+
+No entry fails the list. A list past the cap is refused at the parse,
+`malformed` under the op `unparseable`, its `detail` naming `docs`. A
+frame naming `doc` is refused as any unknown field is.
 
 <!-- wire: request doc_metadata -->
 ```json
@@ -4153,18 +4071,13 @@ frame naming one `doc` is refused as any unknown field is.
 
 ### Identity reads
 
-**`key_set`** — the credential table of `account`: who can sign for it,
-now and historically. Principal-free — exempt from the read predicate
-(§The read predicate; PUB-6.50: it reads credential records alone, born
-published by law), so NO session is needed and a guest and a bound
-principal are answered byte-identically; the no-session read is
-deliberate — and served on `/op-at` too, as of any committed position
-(the same
-dispatcher; the identity table rides in the reconstructed world, folded by
-the same replay in commit order, under the reconstruction budget like every
-historical answer). A non-account address rejects with the code
-`not_an_account` (`reorder`); a keyless account answers empty
-lists; an `id` is accepted and ignored, as on every read. → `key_set`.
+**`key_set`** — the credential table of `account`. → `key_set`.
+
+- No session is needed. Every caller gets the same answer.
+- `/op-at` serves it too, as of any committed position.
+- `not_an_account` (`reorder`): `account` is not an account.
+- An account with no keys answers empty lists.
+- An `id` is accepted and ignored, as on every read.
 
 ```json
 {"account":"1.0.1","op":"key_set"}
@@ -5599,112 +5512,65 @@ no later addition moves one state's answer from one code to another
 
 ### Registry — the rows, the bodies and the record grade
 
-The REGISTRY is a skep board under the account law: a registrar's console
-binds a prefix to a node account by a signed deposit into the registrar's
-own doc 1, an org deposits its endpoint into its node account's doc 1
-(REG-1.1, REG-1.9, REG-2.18), and a door's admission records — what an
-applicant asks of it, what the registry answers, who speaks for the
-applicant — are registry records of their own kind, kept apart from mail
-(REG-4.67). What this build carries is the registry's STABLE CORE on the
-daemon's side — the commons rows the registry allocates, the bodies the
-daemon parses under one canonical rule, the record grade for registry
-records at both of a deposit's positions, the audit-view refusal for the
-registry's classes, and the seeding check the daemon runs ahead of every
-genesis — the values of one crate, `skep-registry`, which a resolver
-reads too. No resolve, no console, no scribe, no takedown and no fork
-stands here.
-
-**The rows** (REG-1.14, REG-1.15, REG-1.24 to REG-1.26; commons-map's
-table of them): the registry's KINDS stand on the registry range's
-ordinals — `3.54`–`3.59` as the list stands, each kind on a bare ordinal
-of its own and no two on one — of the ghost document's type subspace
-`1.1.0.1.0.1.0.3`, where the credential kinds sit at `3.1`–`3.3`, and
-the SUBTYPE rows nest under their kinds by prefix (REG-1.20), each
-subtype its own wire type at the type slot (REG-1.21). How many kinds and
-rows there are is read off the one list and written as a tally in no
-rule: the table below is that list, row for row. A kind that reads ONE
-way carries its deposits on its bare ordinal; a kind that reads more than
-one way carries NONE there, every reading a row under it; and the test
-recurses to a row — a row that itself reads more than one way is a PARENT
-ROW, its readings rows at a prefix under its own address and its own
-address carrying no deposit, so a deposit rides a LEAF and never a row
-with rows beneath it (REG-1.18). The registration's `request` and `reply`
-are the parent rows: no record is typed either. The rows are PINS —
-compiled addresses the daemon keys on, as the credential types are.
-Nothing is ever minted AT a type's address — subspace 3 stays ghost — but
-every board NAMES every type the build knows: at every open the daemon
-writes into the registry document `1.1.0.1.0.1`, as the system account's
-principal, one section per type as content of a published member (the
-name alone on its first line, then the type's address, its purpose and
-its endset shape) and one `defines` link, typed `1.1.0.1.0.1.0.3.50`, in
-the document's link subspace 2, FROM that section TO the type's address —
-all of them on a fresh board, the missing ones on an upgraded or
-interrupted one, never two for a type that has one — so a guest resolves
-`3.13` to `citation` by one lookup (§Link discovery reads), and a board
-seeded before a row was added gains it at its next open and keeps its
-others. The vocabulary is `skep-registry`'s one table: the rows here, the
-credential kinds, the core set the seeding plan curates, `replaces`, the
-designations, the grant and its consumption marker, the rail record, the
-steward's classification and the two media cell kinds. A fresh board's
-first commits are therefore the seed's (§The change feed), each
-testifying `"system"`.
+**The rows.** Each row below is a link type. A board names every row,
+with the other types it knows, in the registry document `1.1.0.1.0.1`
+(§Link discovery reads).
 
 | Address | Row | Deposits |
 | --- | --- | --- |
-| `1.1.0.1.0.1.0.3.54` | the REGISTRATION — the kind, named `registration` | NONE on the bare ordinal (four readings) |
-| `1.1.0.1.0.1.0.3.54.1` | the REQUEST — a PARENT ROW, named `request` | NONE on this row (its kinds are rows beneath it) |
+| `1.1.0.1.0.1.0.3.54` | the REGISTRATION, the kind, named `registration` | NONE on the bare ordinal (four readings) |
+| `1.1.0.1.0.1.0.3.54.1` | the REQUEST, a PARENT ROW, named `request` | NONE on this row (its kinds are rows beneath it) |
 | `1.1.0.1.0.1.0.3.54.1.1` | the request's FRESH kind, named `fresh` | on this row |
 | `1.1.0.1.0.1.0.3.54.1.2` | the request's BOARD-CARRIES-ON kind, named `board-carries-on` | on this row |
-| `1.1.0.1.0.1.0.3.54.2` | the REPLY — a PARENT ROW, named `reply` | NONE on this row (its answers are rows beneath it) |
+| `1.1.0.1.0.1.0.3.54.2` | the REPLY, a PARENT ROW, named `reply` | NONE on this row (its answers are rows beneath it) |
 | `1.1.0.1.0.1.0.3.54.2.1` | the APPROVED answer, named `approved` | on this row |
 | `1.1.0.1.0.1.0.3.54.2.2` | the REFUSED answer, named `refused` | on this row |
 | `1.1.0.1.0.1.0.3.54.2.3` | the DENIED answer, named `denied` | on this row |
 | `1.1.0.1.0.1.0.3.54.3` | the VOUCH, named `vouch` | on this row |
-| `1.1.0.1.0.1.0.3.54.4` | the APPROVAL, named `approval` | on this row — a LINK ALONE, no atom |
-| `1.1.0.1.0.1.0.3.55` | the BINDING — the registration record | on the bare ordinal (one reading) |
+| `1.1.0.1.0.1.0.3.54.4` | the APPROVAL, named `approval` | on this row: a LINK ALONE, no atom |
+| `1.1.0.1.0.1.0.3.55` | the BINDING, the registration record | on the bare ordinal (one reading) |
 | `1.1.0.1.0.1.0.3.56` | the ENDPOINT | on the bare ordinal (one reading); no subtype row |
-| `1.1.0.1.0.1.0.3.57` | the TAKEDOWN RECORD — the kind | NONE on the bare ordinal (two readings) |
+| `1.1.0.1.0.1.0.3.57` | the TAKEDOWN RECORD, the kind | NONE on the bare ordinal (two readings) |
 | `1.1.0.1.0.1.0.3.57.1` | the takedown record's own BASE reading | on this row |
 | `1.1.0.1.0.1.0.3.57.2` | LIFTED | on this row |
-| `1.1.0.1.0.1.0.3.58` | the POLICY LINK — the kind | NONE on the bare ordinal (five readings) |
+| `1.1.0.1.0.1.0.3.58` | the POLICY LINK, the kind | NONE on the bare ordinal (five readings) |
 | `1.1.0.1.0.1.0.3.58.1` | the policy link's OWN reading | on this row |
 | `1.1.0.1.0.1.0.3.58.2` | the DISAVOWAL | on this row |
 | `1.1.0.1.0.1.0.3.58.3` | an expulsion's GROUND RECORD | on this row |
 | `1.1.0.1.0.1.0.3.58.4` | a succession's GROUND RECORD | on this row |
 | `1.1.0.1.0.1.0.3.58.5` | the ORG-CHOSEN SUCCESSION POLICY | on this row |
-| `1.1.0.1.0.1.0.3.59` | `successor-of` — the succession claim | on the bare ordinal (one reading) |
+| `1.1.0.1.0.1.0.3.59` | `successor-of`, the succession claim | on the bare ordinal (one reading) |
 
-**The deposit class's members.** The set the insert door tests a
-declared deposit's class type against (§The claim ceremony and
-credentials; §Arrangement) holds, in order: enroll `1.1.0.1.0.1.0.3.1`,
-retire `1.1.0.1.0.1.0.3.2`, the request's fresh kind
-`1.1.0.1.0.1.0.3.54.1.1` and its board-carries-on kind
-`1.1.0.1.0.1.0.3.54.1.2`, the approved answer `1.1.0.1.0.1.0.3.54.2.1`,
-the refused answer `1.1.0.1.0.1.0.3.54.2.2`, the denied answer
-`1.1.0.1.0.1.0.3.54.2.3`, the vouch `1.1.0.1.0.1.0.3.54.3`, the binding
-`1.1.0.1.0.1.0.3.55` and the endpoint `1.1.0.1.0.1.0.3.56` — the
-atom-bearing kinds whose records the daemon parses, each at its own
-address by equality (REG-1.23). A declared `insert` under any other
-registry row is refused `published_target` at the door: the five other
-body-bearing rows, until their schemas are pinned; the rows that carry
-no deposit at all — the bare ordinals of the kinds that read more than
-one way and the registration's parent rows, request and reply, which are
-never members however many members nest under them; and the link-alone
-rows (`…3.54.4`, `…3.57.2`, `…3.58.1`, `…3.59`), which carry no body
-ever.
+**The deposit class's members.** The insert door tests a declared
+deposit's class type against this set, by equality (§The claim ceremony
+and credentials; §Arrangement). Its members, in order:
 
-**The bodies** (REG-1.86). The atom of a binding, an endpoint and each
-deposit-carrying row of the registration kind is ONE JSON OBJECT naming
-its own row in `type` — a row under a parent row naming THAT row and
-never its parent, so no body is typed the parents' names — the row's own
-members beside it in the row's order, `replaces` where the row carries
-one, `sig` where signed, and NOTHING ELSE — under THE CANONICAL RULE,
-the credential record's own admission rule applied to the flat object:
-`parse(b)` answers a record only where `b == encode(parse(b))`. The
-canonical form is `{"type":"<the row's string>"`, then the row's
-members, then `replaces` where present, then `sig` where present, `}` —
-no whitespace outside strings, the shortest JSON escapes and no others,
-no byte after the brace. The members:
+- enroll `1.1.0.1.0.1.0.3.1`;
+- retire `1.1.0.1.0.1.0.3.2`;
+- the request's fresh kind `1.1.0.1.0.1.0.3.54.1.1`;
+- the request's board-carries-on kind `1.1.0.1.0.1.0.3.54.1.2`;
+- the approved answer `1.1.0.1.0.1.0.3.54.2.1`;
+- the refused answer `1.1.0.1.0.1.0.3.54.2.2`;
+- the denied answer `1.1.0.1.0.1.0.3.54.2.3`;
+- the vouch `1.1.0.1.0.1.0.3.54.3`;
+- the binding `1.1.0.1.0.1.0.3.55`;
+- the endpoint `1.1.0.1.0.1.0.3.56`.
+
+These are the atom-bearing kinds the daemon parses. A declared `insert`
+under any other registry row is refused `published_target`.
+
+**The bodies.** The atom of each row the bodies' table names is one JSON
+object. `parse(b)` answers a record only where `b == encode(parse(b))`.
+The canonical form, in this order:
+
+- `{"type":"<the row's string>"`;
+- the row's members, in the row's order;
+- `replaces`, where present;
+- `sig`, where present;
+- `}`.
+
+No whitespace stands outside strings. Escapes are the shortest JSON
+escapes, and no others. No byte follows the brace.
 
 | row | `type` | members, in order |
 | --- | --- | --- |
@@ -5717,31 +5583,23 @@ no byte after the brace. The members:
 | the denied answer | `"denied"` | `policy` — an address, the policy version cited; `clause` — a string of decimal digits, the ground's position in that version, counted from 1 |
 | the vouch | `"vouch"` | `fingerprints` — an array of strings, each 64 lowercase hex; `replaces` — a string, the link's address of the vouch this one follows, ABSENT on a first vouch |
 
-The daemon checks the FORM of every member and never its admissibility:
-`type` is the string of the row the link's type slot names, and a body
-whose `type` is another row's — or a parent row's name — is no record of
-the slot's row; NO member is a JSON number but a PRINCIPAL, the approved
-answer's `node_principal` and `board_principal`, each an integer inside
-the exactly-representable range, `0` to `2^53 − 1` (§`delegate`), in its
-one decimal spelling — every count and interval is a string of decimal
-digits, and a number at any other member, or a principal past the range,
-refuses the body; an address member parses as an address in its one
-spelling (no sign, no zero-padded component, the whole T4-valid);
-`origins` is non-empty; a hex member is hex of its stated width and
-case; a member that takes one of its row's stated values holds no other;
-`sig`, where present, is a string. What a member's value MEANS is its
-reader's: an origin's admissibility — https or a self-authenticating
-origin, the host term with it (REG-3.34, REG-3.35) — is the resolver's
-check; whether `replaces` names the deposit current at the record's
-position is the reader's currency rule — a later record naming one that
-is no longer current COMMITS and is inert at every reader (REG-1.10,
-REG-2.24); and of a request the daemon reads no further than its form —
-whether its `door` is this door's, its `fresh` unspent, its enrolments
-honored, its `signer` a key every enrolment present enrols and its
-`signature` good are the door's console's, as whether a vouch's
-`fingerprints`, in whatever order they stand, key a request is
-(REG-4.78, REG-4.84, REG-4.185). The two first examples, in canonical
-form — 33 and 116 bytes:
+The daemon checks each member's form, and refuses the body where one
+fails:
+
+- `type` is the string of the row the link's type slot names. Another
+  row's name, or a parent row's, is refused.
+- A JSON number stands only at a principal, the approved answer's
+  `node_principal` and `board_principal`. Each is an integer from `0` to
+  `2^53 − 1` (§Namespace, `delegate`), in its one decimal spelling.
+- Every count and interval is a string of decimal digits.
+- An address member is an address in its one spelling: no sign, no
+  zero-padded component, the whole T4-valid.
+- `origins` is not empty.
+- A hex member is hex of its stated width and case.
+- A member with stated values holds one of them.
+- `sig`, where present, is a string.
+
+The two first examples, in canonical form, 33 and 116 bytes:
 
 ```
 {"type":"binding","prefix":"1.5"}
@@ -5751,98 +5609,93 @@ form — 33 and 116 bytes:
 {"type":"endpoint","origins":["https://acme.example","https://acme.example.net","http://<acme's onion host>.onion"]}
 ```
 
-The same two with a space after each colon and comma — the spelling a
-specification prints them in — are what the parse REFUSES, as it refuses
-a member twice, a member out of order, a `\/` escape and a trailing
-newline: the admitted and refused bodies are ONE VECTOR SET in one
-scheme — `crates/skep-registry/tests/vectors/records.json` for the
-binding and the endpoint, `registration.json` beside it for the
-registration's six — which every parser of the bodies runs in its own
-gate; a parser is never derived from another parser.
+The parse refuses the same two with a space after each colon and comma.
+It refuses a member twice, a member out of order, a `\/` escape and a
+trailing newline too. The admitted and refused bodies are one vector
+set: `crates/skep-registry/tests/vectors/records.json` for the binding
+and the endpoint, and `registration.json` beside it for the
+registration's six.
 
-**The door's policy document** (REG-4.131) is no record of these rows and
-no deposit: the daemon reads no byte of it, and it carries no `sig`. Its
-whole content is one object in the bodies' form, `type`
-`"admission-policy"`, which a console, a sign-up page and a guest reader
-read through `skep-registry`'s one parser, held to
-`crates/skep-registry/tests/vectors/policy.json`: `admission`
-(`"invitation-only"`, `"n-vouches"` or `"open"`); `vouches`, decimal
-digits, present only with n-vouches; `approval`, the approval's hand —
-`"officer"`, or `"auto"`, which its reader honors only where `admission`
-is open, any other value opening no approval; `intake`, an array of
-addresses; `intake_rate`, `intake_window`, `intake_per_device`,
-`collection_interval`, `stale_request_interval` and
-`transcription_interval`, each decimal digits; `contact`, a string;
-`sponsors`, a string, at depth only; and `grounds`, an array of strings.
+Each body has a cap per kind, its `sig` member inside it:
 
-**The record grade for registry records** (signed ops; REG-1.86 (e)). A
-registry record is signed and never hashed: above the claim its `sig`
-member carries the hybrid signature blob in hex, as a credential record's
-does, made by the writing hand's key over the entry frame under the
-`record` grammar — `board` `H.1`'s pair, `account` the HOME's account (ω
-over the home: the claimant's for a binding in the registrar's doc 1,
-the node account's for an endpoint in its own, the writer's own for a
-request, an answer or a vouch in its doc 1), `doc` the home, and the
-`record` body's five rows: the link's type address, its target as stored
-(the account bound, the request answered, or none), the `replaces` row
-EMPTY (the member rides INSIDE the signed body where a kind carries one,
-and no `replaces` link is written with them), the lineage row EMPTY, and
-the SIG-LESS CANONICAL PROJECTION of the body. The record covers BOTH of
-the deposit's positions: the atom's `insert`, declared under the row's
-type, is exempt from the entry signature where it parses as a record of
-that row, carries its `sig` and lands in a doc 1 — a record of the row
-carrying none is refused at its `insert`, `record_sig_required` — and
-its `make_link`, routed to THE REGISTRY SEQUENCE, is where the `sig` is
-verified under THE SET THAT OPENS THE HOME'S ACCOUNT, at device grade (no
-rule names an anchor grade for a registry record), and commits with its
-marker slot EMPTY by route: the link's row on `/changes` carries neither
-`key` nor `attest`, as a credential deposit's does, and the atom's row
-carries `key`. The system account's doc 1 admits no registry record: a
-registry-kind `insert` into it is refused `system_account_keyless` as a
-credential-kind one is, and no atom can be read there for a link to
-name. THE APPROVAL is a link alone and no record: a `make_link` typed
+- a registration request of either kind: 65,536 bytes (64 KiB);
+- every other body: 16,384 bytes (16 KiB).
+
+A body past its row's cap is refused before any parse,
+`malformed_record:past_cap`.
+
+**The door's policy document** is no record of these rows and no
+deposit. The daemon reads none of it, and it carries no `sig`. Its whole
+content is one object in the bodies' form, `type` `"admission-policy"`.
+Its members:
+
+- `admission`: `"invitation-only"`, `"n-vouches"` or `"open"`;
+- `vouches`: decimal digits, present only with n-vouches;
+- `approval`: the approval's hand, `"officer"` or `"auto"`. Its reader
+  honors `"auto"` only where `admission` is open. Any other value opens
+  no approval.
+- `intake`: an array of addresses;
+- `intake_rate`, `intake_window`, `intake_per_device`,
+  `collection_interval`, `stale_request_interval` and
+  `transcription_interval`: each decimal digits;
+- `contact`: a string;
+- `sponsors`: a string, at depth only;
+- `grounds`: an array of strings.
+
+A console, a sign-up page and a guest reader read it through
+`skep-registry`'s one parser, held to
+`crates/skep-registry/tests/vectors/policy.json`.
+
+**The record grade for registry records.** A registry record is signed,
+never hashed. Above the claim its `sig` member carries the hybrid
+signature blob in hex, as a credential record's does. The writing hand's
+key signs the entry frame under the `record` grammar:
+
+- `board`: `H.1`'s pair;
+- `account`: the home's account:
+  - the claimant's, for a binding in the registrar's doc 1;
+  - the node account's, for an endpoint in its own doc 1;
+  - the writer's own, for a request, an answer or a vouch in its doc 1.
+- `doc`: the home;
+- the `record` body's five rows:
+  - the link's type address;
+  - its target as stored: the account bound, the request answered, or
+    none;
+  - the `replaces` row, EMPTY;
+  - the lineage row, EMPTY;
+  - the SIG-LESS CANONICAL PROJECTION of the body.
+
+Where a kind carries `replaces`, the member rides inside the signed
+body. No `replaces` link is written with it.
+
+The record covers both of the deposit's positions:
+
+- The atom's `insert` is declared under the row's type. It needs no
+  entry signature where it parses as a record of that row, carries its
+  `sig` and lands in a doc 1.
+- `credential_refused:record_sig_required`: that `insert` is a record of
+  the row, and carries no `sig`.
+- Its `make_link` takes the registry sequence (below). The `sig` is
+  verified there, under the set that opens the home's account, at device
+  grade.
+
+On `/changes`, the link's row carries neither `key` nor `attest`, as a
+credential deposit's does. The atom's row carries `key`.
+
+The approval is a link alone, not a record. A `make_link` typed
 `…3.54.4`, from the genesis the approval wrote to the request answered,
-takes the plain path at the entry grade, its row carrying `attest`.
+takes the plain path at the entry grade. Its row carries `attest`.
 
-**The registry sequence and its refusals.** A `make_link` whose type slot
-names a member of the deposit class that is a registry row — the
-binding, the endpoint, or a registration row that carries a deposit —
-takes the registry sequence — chosen off the op's own type slot ahead of
-any lock, after the credential route and before the plain one — under
-the serialization lock and the credential lock's read arm, in this
-order: above the claim only (`claim_first` on an unclaimed board) and
-from a signed session (`signed_session_required`); the HOME PIN — the
-home is a doc 1, else `not_doc_one`; THE FORM — an address-form
-`make_link` carrying no `replaces` member, its `from` ONE atom in the
-home's own space, its `to` EMPTY or ONE address and THE ROW'S: for a
-binding a registered account on this board (a targetless binding being
-the one spelling of "no account"), for an endpoint none, for a request of
-either kind and for a vouch THE BOARD'S OWN BINDING-WRITING ACCOUNT, its
-claimant, and no other, for an answer ONE address — the request's link's,
-of which the board checks that it is one and no more, whether it names a
-request being its reader's — else `registry_form`; THE RECORD VALUE — the
-atom's bytes parsed by the row the slot names and under that row's cap,
-else `malformed_record:<cause>` with the parser's cause joined
-(`wrong_type`, `number`, `unknown_member`, `missing_member:board`,
-`empty_origins`, `not_an_address:prefix`, `not_hex:fresh`,
-`not_digits:clause`, `unknown_value:fault`, `not_strings:fingerprints`,
-`not_a_number:node_principal`, `not_canonical`, `past_cap` and the
-rest), the cause THE DAEMON's parser's own, so a client reads the
-daemon's causes: two conforming parsers agree on what they ADMIT, the
-cause another parser names for a refused body is its own, and the vector
-set's causes are the daemon's (REG-1.86 (h)); A REQUEST'S SHAPE — the row
-its link is typed is the row its signed `shape` names, by that row's
-ordinal path, else `registry_form`, so a payload a transcribing hand
-typed another row than the applicant signed is refused before any
-approval (REG-4.104); NO `sig` → `attestation_required`; and THE TRIAL —
-`attestation_invalid:<cause>` with the record grade's own causes
-(`malformed`, `not_enrolled_at_position`, `signature`,
-`board_unavailable`). Every refusal is the ordinary `rejected` shape
-under ONE code of its own, `registry_refused`, with `detail` the token
-and `disposition` the refusal's class — PERMANENT but for
-`attestation_required` (REORDER) and `attestation_invalid`'s own classes
-— so a client tells the registry's family from the credential's; the
-tokens the two families share are spelled alike and never renamed:
+**The registry sequence and its refusals.** A `make_link` takes the
+registry sequence where its type slot names a registry row of the
+deposit class. Those rows are the binding, the endpoint, and each
+registration row that carries a deposit. A guest is answered
+`unauthenticated` first, ahead of every token below.
+
+Each refusal is the ordinary `rejected` shape under one code,
+`registry_refused`. Its `detail` is the token, and its `disposition` the
+refusal's class. The table gives the tokens in the order they are
+judged:
 
 | `detail` | disposition | when |
 | --- | --- | --- |
@@ -5858,70 +5711,48 @@ tokens the two families share are spelled alike and never renamed:
 {"code":"registry_refused","detail":"registry_form","disposition":"permanent","op":"make_link","resp":"rejected"}
 ```
 
-A refused link commits nothing; the atom it would have named stays an
-orphan no link names, which a reader renders undeterminable.
+The link's form, judged under `registry_form`:
 
-**The audit-view refusal** (REG-1.43, REG-1.44, REG-1.46). The write
-path's `nullify_audit_view` class (§Credential refusals) holds the
-registry's audit-view members and adds no code: the binding
-`1.1.0.1.0.1.0.3.55`, the takedown record `1.1.0.1.0.1.0.3.57` and the
-policy link `1.1.0.1.0.1.0.3.58`, each at its kind's address so every
-subtype row under the last two is a member by prefix; `successor-of`
-`1.1.0.1.0.1.0.3.59`; and THE REGISTRATION'S records read at their own
-positions — a request of either kind, each of the three answers and the
-approval link, each at ITS OWN address and never at a parent's or the
-kind's: `…3.54.1.1`, `…3.54.1.2`, `…3.54.2.1`, `…3.54.2.2`, `…3.54.2.3`
-and `…3.54.4`. A correction of one is a further answer, never a
-retraction. The ENDPOINT is NOT a member: it is read on the active view
-and its org's own `nullify` is EFFECTIVE — the deposit leaves the active
-view and the one before it stands (REG-1.11). THE VOUCH is NOT a member
-either: read on the active view, its voucher's own `nullify` lands and is
-its withdrawal (REG-4.185).
+- an address-form `make_link` with no `replaces` member;
+- `from`: one atom in the home's own space;
+- `to` for a binding: a registered account on this board, or none for no
+  account;
+- `to` for an endpoint: none;
+- `to` for a request of either kind, or for a vouch: the board's own
+  binding-writing account, its claimant;
+- `to` for an answer: one address, the request's link's. The board
+  checks only that it is one address.
 
-**The seeding check** (REG-1.28 to REG-1.32). Ahead of every open — a
-fresh data dir's genesis and a reopen alike — the daemon runs three arms
-over the registry's rows and every other commons row the build holds
-(the vocabulary's rows outside the registry's, the mail type, the
-credential types, the engine's pins and the media cell kinds among
-them): DISJOINTNESS at the subtree grain; COMPLETENESS against the kinds'
-home, every kind and every subtype row the one list names having a row at
-a prefix under the row it stands beneath — its kind's, or its parent
-row's; and THE COUNT, each kind's row a bare ordinal of its own inside
-the registry range and no two kinds on one ordinal, the kinds counted off
-the list and against no written number. A refusal is a genesis that does
-not complete — the daemon does not open, naming the arm — so a served
-board never holds a registry row that collides with another row or a
-subtype without a row.
+A request's link is typed the row its signed `shape` names, by that
+row's ordinal path. Else it is refused `registry_form`, after its record
+value is judged.
 
-**The body cap is a term of the format, per kind** (REG-1.86 (h)): 64
-KiB, 65,536 bytes, for a registration REQUEST of either kind, and 16 KiB,
-16,384 bytes, for every other body — the three answers, the vouch, the
-binding and the endpoint — the `sig` member inside it, each figure a wire
-constant frozen once a record is signed near it. A request carries one or
-two whole enrolments, which is what its larger cap is for; a binding's
-members are under a hundred bytes and an endpoint's a few hundred, and
-the production row's `sig` is 6,746 bytes of hex on its own, so a signed
-body of those is near seven kilobytes. A body past its row's cap is
-refused before any parse, `malformed_record:past_cap`.
+`malformed_record:<cause>` joins the daemon's own parser's cause:
+`wrong_type`, `number`, `unknown_member`, `missing_member:board`,
+`empty_origins`, `not_an_address:prefix`, `not_hex:fresh`,
+`not_digits:clause`, `unknown_value:fault`, `not_strings:fingerprints`,
+`not_a_number:node_principal`, `not_canonical`, `past_cap` and the rest.
+The vector sets' causes are the daemon's.
 
-**The family's tokens are pinned** — confirmed as built: the two tokens'
-spellings, `registry_form` and `malformed_record:<cause>`, and the
-family's code `registry_refused`.
+`attestation_invalid:<cause>` joins the record grade's own cause:
+`malformed`, `not_enrolled_at_position`, `signature` or
+`board_unavailable`.
 
-What this build does NOT carry, by name: the resolve from a root hint and
-the prefix → binding index, which are a resolver's; the five other
-body-bearing rows' schemas and their parse; the door's console, its
-intake scribe and its sign-up page — the admitted homes, the freshness
-set, the shape guard ahead of a request's bytes, the verification of a
-request's own signature, the vouch's count and every approval; the
-writing of a door's policy (its document, the door account's document 5,
-is created by `create_well_known_document`, §Namespace, and holds nothing
-until a policy is published into it); the takedown record and its lift
-(the blocked-prefix list reads the version address a takedown record
-would carry, and that record is not written here); the fork and the
-realm. The checked set of the write-path check is UNCHANGED by it: the
-eleven kinds, a registry deposit's two positions taking the record grade
-in their place.
+A refused link commits nothing.
+
+**The audit-view refusal.** A `nullify` of a link typed one of these
+rows is refused `nullify_audit_view` (§Credential refusals):
+
+- the binding `1.1.0.1.0.1.0.3.55`;
+- the takedown record `1.1.0.1.0.1.0.3.57`, and every row under it;
+- the policy link `1.1.0.1.0.1.0.3.58`, and every row under it;
+- `successor-of` `1.1.0.1.0.1.0.3.59`;
+- the registration's records, each at its own address: `…3.54.1.1`,
+  `…3.54.1.2`, `…3.54.2.1`, `…3.54.2.2`, `…3.54.2.3` and `…3.54.4`.
+
+The endpoint is not a member. Its org's own `nullify` lands, and the
+endpoint before it stands again. The vouch is not a member. Its
+voucher's own `nullify` lands, and withdraws it.
 
 ### Links (writes)
 

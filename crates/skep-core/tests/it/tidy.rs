@@ -1,13 +1,12 @@
 //! THE LAYERING, CHECKED: `AGENTS.md`'s "imports point down", kept by this
-//! crate for its own three layers, which `ARCHITECTURE.md` §The daemon's
-//! core draws — THE SESSION LAYER: `auth` and its files, which name the
+//! crate for its own three layers, which `ARCHITECTURE.md` §Rules that hold
+//! across files names — THE SESSION LAYER: `auth` and its files, which name the
 //! commits for one thing, the board term, and the leaves below; over THE
-//! COMMITS: the door, the record, the feed and the head, which name the
-//! leaves; over THE LEAVES: the wire codec, the bounds and the
-//! serialization lock, which name nothing of the crate. The daemon, the
-//! engine, the stores, the media resource and `skep-util` are other crates:
-//! a path into one is a path outside this crate, which this check reads as
-//! it reads any other crate's.
+//! COMMITS: the door, the record, the feed and the head, which name the leaves;
+//! over THE LEAVES: the wire codec, the bounds and the serialization lock,
+//! which name nothing of the crate. The daemon, the engine, the stores, the
+//! media resource and `skep-util` are other crates: a path into one is a path
+//! outside this crate, which this check reads as it reads any other crate's.
 //!
 //! Every in-crate module a `src/` file names in code — the leading module
 //! segments of each `crate::…`, `super::…` and `self::…` path, a brace
@@ -23,11 +22,10 @@
 //! through `crate::` would cross the layers unseen.
 //!
 //! Two consequences meet a reader as failures. A module that fits no row of
-//! [`LAYERS`] fails until it is placed, and placing it is the decision
-//! `ARCHITECTURE.md` records. And code names an in-crate item by its home
-//! module, never through a re-export of the crate root's: the root
-//! re-exports items of every layer, so a path through it hides the layer it
-//! reaches.
+//! [`LAYERS`] fails until it is placed, and placing it is the decision the row
+//! records. And code names an in-crate item by its home module, never through a
+//! re-export of the crate root's: the root re-exports items of every layer, so
+//! a path through it hides the layer it reaches.
 //!
 //! Then THE TEST HOOKS, GATED: every item this crate documents as a test
 //! hook or a test seam compiles only under the `test-hooks` feature — the
@@ -74,7 +72,7 @@ fn every_module_names_only_its_own_layer_and_below() {
     for (row, _) in LAYERS {
         assert!(
             modules.iter().any(|m| m.as_str() == *row || m.starts_with(&format!("{row}::"))),
-            "LAYERS row `{row}` names no module: drop it, and its line in ARCHITECTURE.md"
+            "LAYERS row `{row}` names no module: drop it"
         );
     }
     let lib = std::fs::read_to_string(src.join("lib.rs")).unwrap();
@@ -271,7 +269,7 @@ fn every_pub_item_is_named_in_the_readme_or_is_a_hidden_hook() {
 }
 
 /// A LINE FILE IS READ AND APPENDED THROUGH THE SUPPORT CRATE's MODULE
-/// (`skep_util::file`; ARCHITECTURE.md §The daemon's core): `commits.log`
+/// (`skep_util::file`; SP-3; `src/commits/sidecar.rs`): `commits.log`
 /// and the five feed files read, cut, keep, append and rewrite through the
 /// module — the one tail rule the blob store's logs and the client's files
 /// keep — so no code line under `src/` opens a file `append(true)` or
@@ -380,13 +378,12 @@ fn creates_a_document(line: &str) -> bool {
     DOCUMENT_CREATIONS.iter().any(|call| line.contains(call))
 }
 
-/// NO CODE OF THE CRATE CREATES A DOCUMENT (ARCHITECTURE.md §The daemon's
-/// core): the head writer, the link-type registry's seed and the time
-/// writer write into documents genesis seeds — the staging draft, `H`, the
-/// registry document and `T` — and a session's mint goes through
-/// `skep-febe`'s dispatch, a well-known document's as an ordinary one's, so no
-/// code line under `src/` calls either of the namespace's two creations,
-/// `.create_new_document(` or `.create_well_known_document(`
+/// NO CODE OF THE CRATE CREATES A DOCUMENT: the head writer, the link-type
+/// registry's seed and the time writer write into documents genesis seeds — the
+/// staging draft, `H`, the registry document and `T` — and a session's mint
+/// goes through `skep-febe`'s dispatch, a well-known document's as an ordinary
+/// one's, so no code line under `src/` calls either of the namespace's two
+/// creations, `.create_new_document(` or `.create_well_known_document(`
 /// ([`DOCUMENT_CREATIONS`]). Not code here, as the fourth check reads it: a
 /// `tests.rs` file whole, an inline `mod tests {` from its line on, a
 /// comment line, and a line inside an item under the test-hooks gate. No
@@ -786,7 +783,7 @@ fn layer(module: &str) -> u8 {
         .max_by_key(|(row, _)| row.len())
         .map(|&(_, layer)| layer)
         .unwrap_or_else(|| {
-            panic!("`{module}` is in no layer: place it in LAYERS and in ARCHITECTURE.md")
+            panic!("`{module}` is in no layer: place it in LAYERS")
         })
 }
 

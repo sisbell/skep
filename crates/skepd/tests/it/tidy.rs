@@ -1,15 +1,15 @@
-//! THE LAYERING, CHECKED: `AGENTS.md`'s "skepd is layered; imports point
-//! down", over the four layers `ARCHITECTURE.md` §The daemon draws. The
-//! session layer, the write path and three leaves — the wire codec, the
-//! serialization lock and the six bounds the core reads — are
-//! `skep-core`'s, the daemon's core, the crate below this one, whose own
-//! `tests/it/tidy.rs` holds its three layers; two leaves — the permit pool
-//! and the operator's notice line — and the codec's determinism helpers
-//! live in `skep-util`, the support crate below both; the media resource,
-//! once rows beside the write path, and its two leaf cells are
-//! `skep-media`'s, whose own `tests/it/tidy.rs` holds its two layers. A
-//! path into any of the three is a path outside this crate, which this
-//! check reads as it reads any other crate's, and no row names them.
+//! THE LAYERING, CHECKED: `AGENTS.md`'s "skepd is layered; imports point down",
+//! over the four layers `ARCHITECTURE.md` §Rules that hold across files names.
+//! The session layer, the write path and three leaves — the wire codec, the
+//! serialization lock and the six bounds the core reads — are `skep-core`'s,
+//! the daemon's core, the crate below this one, whose own `tests/it/tidy.rs`
+//! holds its three layers; two leaves — the permit pool and the operator's
+//! notice line — and the codec's determinism helpers live in `skep-util`, the
+//! support crate below both; the media resource, once rows beside the write
+//! path, and its two leaf cells are `skep-media`'s, whose own
+//! `tests/it/tidy.rs` holds its two layers. A path into any of the three is a
+//! path outside this crate, which this check reads as it reads any other
+//! crate's, and no row names them.
 //!
 //! Every in-crate module a `src/` file names in code — the leading module
 //! segments of each `crate::…`, `super::…` and `self::…` path, a brace
@@ -22,11 +22,11 @@
 //! checked too: a line after one is a line this check never reads.
 //!
 //! Two consequences meet a reader as failures. A module that fits no row of
-//! [`LAYERS`] fails until it is placed, and placing it is the decision
-//! `ARCHITECTURE.md` records. And code names an in-crate item by its home
-//! module (`crate::server::Daemon`), never through the crate root's
-//! re-export (`crate::Daemon`): the root re-exports items of every
-//! layer, so a path through it hides the layer it reaches.
+//! [`LAYERS`] fails until it is placed, and placing it is the decision the row
+//! records. And code names an in-crate item by its home module
+//! (`crate::server::Daemon`), never through the crate root's re-export
+//! (`crate::Daemon`): the root re-exports items of every layer, so a path
+//! through it hides the layer it reaches.
 //!
 //! And THE TEST HOOKS, GATED: every item documented as a test hook — here,
 //! and in `skep-signature` — compiles only under the `test-hooks` feature —
@@ -76,7 +76,7 @@ fn every_module_names_only_its_own_layer_and_below() {
     for (row, _) in LAYERS {
         assert!(
             modules.iter().any(|m| m.as_str() == *row || m.starts_with(&format!("{row}::"))),
-            "LAYERS row `{row}` names no module: drop it, and its line in ARCHITECTURE.md"
+            "LAYERS row `{row}` names no module: drop it"
         );
     }
     let lib = std::fs::read_to_string(src.join("lib.rs")).unwrap();
@@ -439,7 +439,7 @@ fn layer(module: &str) -> u8 {
         .max_by_key(|(row, _)| row.len())
         .map(|&(_, layer)| layer)
         .unwrap_or_else(|| {
-            panic!("`{module}` is in no layer: place it in LAYERS and in ARCHITECTURE.md")
+            panic!("`{module}` is in no layer: place it in LAYERS")
         })
 }
 

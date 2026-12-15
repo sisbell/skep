@@ -147,10 +147,8 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   nothing.
 
 Its modules, each with a line saying what it holds, are declared in
-`src/lib.rs`; the rules that hold across its files, in the workspace's
-`ARCHITECTURE.md` §The daemon's core; and `tests/it/tidy.rs` holds its
-three layers, every hook to the feature's gate, and every `pub` item to
-this list.
+`src/lib.rs`; and `tests/it/tidy.rs` holds its three layers, every hook to
+the feature's gate, and every `pub` item to this list.
 
 ## License
 

@@ -286,8 +286,8 @@ surface, 4 transport).
 `skep --help` lists each command's flags, and Settings, below, every
 value the two programs run with — its variable, its default and where it
 is read. The person doors, which refuse without a controlling terminal,
-and how the files fit are in the workspace's `ARCHITECTURE.md` §The
-command.
+are the commands marked so above; how the files fit is in the crate root,
+`src/main.rs`.
 
 Beside it the crate builds `skep-dev`, a dev binary over the same
 plumbing with two verbs. `skep-dev seed` dials a RUNNING board the

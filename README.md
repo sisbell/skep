@@ -15,49 +15,9 @@ and exported here as they converge.
 
 ## Workspace
 
-Twenty-eight crates; the boundaries are the architecture. Fourteen domain
-crates realize the spec's converged designs (the M1–M10 modules, the
-AUTH identity layer, signed ops, the registry and the blob store) and
-encode the composition contract's
-layering in the dependency graph itself — the
-compiler enforces what the design ruled (no store depends on the engine,
-type-only edges stay type-only, nothing depends on the engine but a
-binary). Beneath them, one support crate; above them, the daemon's media
-resource, one assembler, the transport adapters, the verifying registry
-resolver, the search index, the client library and the `skep` command;
-beside them, the differential-conformance harness.
-
-| crate | role |
-|---|---|
-| `skep-address` | M1 — tumblers, T4 addresses, span algebra (pure values) |
-| `skep-kernel` | M2 — transactions, journal/WAL, checkpoints, recovery |
-| `skep-namespace` | M3 — accounts, delegation, baptism, ownership |
-| `skep-content` | M4 — the permascroll: write-once address→value map |
-| `skep-arrangement` | M5 — document arrangements (V→I), provenance |
-| `skep-retrieval` | M6 — content/provenance queries |
-| `skep-links` | M7 — permanent typed links, supersession, retraction |
-| `skep-discovery` | M8 — link discovery, four-set queries, projection |
-| `skep-coordination` | M9 — predicate definitions & coordinator (stateless) |
-| `skep-febe` | M10 — the operation surface (`Operation<W>`), codec seam |
-| `skep-identity` | AUTH — credential records, key sets, the identity fold (pure) |
-| `skep-signature` | signed ops — the hybrid signature: key derivation, signing, verify |
-| `skep-registry` | the registry's commons rows, its record bodies and the door's policy document (pure values) |
-| `skep-blobs` | the blob store: deposited files, partial uploads, upload records, leases |
-| `skep-util` | the support crate below the daemon and the media crate: the counting permit pool, the operator's notice line, the JSON determinism helpers |
-| `skep-corpus` | the prose corpus a dev board is seeded from and the search budgets are measured over: a git repository read at one pinned commit through `git` alone, and the one deterministic cut into documents of 1–10 KiB — no skep crate, nothing but `std` and a `git` child process |
-| `skep-http` | the plain HTTP/1.1 subset two programs speak over loopback: one request per connection read under the caller's caps, the response written with `Connection: close` — no CORS, no event stream, no cap of its own |
-| `skep-media` | the daemon's media resource: the cell's one parser, the media door, the gate over the blob store, the cell index, the pruner, the fetch — generic over the world, no engine |
-| `skep-engine` | the one assembler: `World`, genesis, recovery, `world_at` |
-| `skep-core` | the daemon's core: the session layer, the commits (the door, the feed, the head), the wire codec; the daemon's two crates are what depends on the engine |
-| `skepd` | the daemon: HTTP/JSON wire v4, sessions, history, SSE |
-| `skep-mcp` | stdio MCP adapter for agent harnesses, over the shell's core: one signed session, every wire op by name but `publish`, the publication run as the shell's call family, search, a change pull, a blob fetch |
-| `skep-resolve` | the verifying registry resolver: a library a client embeds (no engine, no store, never `skepd`) |
-| `skep-search` | the search index: a library a client embeds — the document model, the tokenizer, the inverted index with positions (no engine, no store, never `skepd`) |
-| `skep-client` | the library every acting client embeds: the dialer, sessions, the key store, signing, the reader's verifier, the claim ceremony |
-| `skep-shell` | the shell's core, written once for the dev provider and the desktop shell: the bridge's twenty-four calls — §4b.1's twenty-two, the document index's listing and the change feed's page — and seven events over `skep-client`, the board and session references the page is handed in a credential's place, the feed consumer's thread per board, the TypeScript declarations of every value that crosses the bridge — no feature, no transport, never `skepd` |
-| `skep-cli` | the `skep` command over `skep-client`, twenty-five commands: keygen, claim, session, fingerprint, verify, health, bind, the ceremonies enroll, recover, retire, rotate, handoff, accept, hire, register, and merge, share, restore, hint, resolve, deposit, and the registrar's review, approve, deny, set-policy |
-| `skep-provision` | the service behind a hosted board's sign-up: the sign-up page and the claim form behind the proxy, the record checked in process, each board made through the host's `docker`, one proxy snippet per board, the live page and the follow-up mail — it holds no key |
-| `skep-conformance` | differential harness vs. `udanax-green` goldens + ratchet |
+Each crate stands in its own folder under `crates/`.
+[ARCHITECTURE.md](ARCHITECTURE.md) §Code map gives each one line, saying
+what it owns, in the order the crates depend in.
 
 Conventions: shared metadata and external-dependency versions live in
 `[workspace.package]` / `[workspace.dependencies]` (crates add features,

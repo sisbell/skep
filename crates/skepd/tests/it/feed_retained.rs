@@ -612,13 +612,12 @@ fn k4_a_hole_an_earlier_build_left_is_said_once_and_kept() {
     }
 }
 
-/// K5 — THE MIRROR (D5 (b): a mirror may begin at any age, from the feed).
-/// Over the board K1 drives — three landings, the journal reclaimed below
-/// its first commits — the resolver's walk of `/changes` from 0, following
-/// `last` and reading nothing else, reaches the head and reads every row
-/// it read before the landings; and the resolver's own mirror
-/// (`skep-resolve`, `ARCHITECTURE.md` §The resolver) opens cold at that
-/// age and reaches the same head. MUTANT: K1's.
+/// K5 — THE MIRROR (D5 (b): a mirror may begin at any age, from the feed). Over
+/// the board K1 drives — three landings, the journal reclaimed below its first
+/// commits — the resolver's walk of `/changes` from 0, following `last` and
+/// reading nothing else, reaches the head and reads every row it read before
+/// the landings; and the resolver's own mirror (`skep-resolve`) opens cold at
+/// that age and reaches the same head. MUTANT: K1's.
 #[test]
 fn k5_a_mirror_begins_from_genesis_after_the_board_reclaimed() {
     let dir = tempfile::tempdir().expect("tempdir");

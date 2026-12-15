@@ -42,9 +42,9 @@
 //! version of its policy document.
 //!
 //! The modules are declared in dependency order, each naming only those
-//! above it (`tests/it/tidy.rs`); `ARCHITECTURE.md` §The command draws how
-//! they fit. The crate's second binary, `skep-dev` (`src/dev/main.rs`),
-//! declares `args`, `terminal` and `shared` from the same files.
+//! above it (`tests/it/tidy.rs`). The crate's second binary, `skep-dev`
+//! (`src/dev/main.rs`), declares `args`, `terminal` and `shared` from the
+//! same files.
 
 #![forbid(unsafe_code)]
 

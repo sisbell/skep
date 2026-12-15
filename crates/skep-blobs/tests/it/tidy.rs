@@ -8,8 +8,7 @@
 //! `mod` line's gate — the seam module `src/store/hooks.rs`, whose five
 //! doors carry the marker besides. The layering check and the README check
 //! that stand beside the hook check in the media crate's suite are not here:
-//! `lib.rs` declares the store's modules in dependency order and
-//! `ARCHITECTURE.md` §The blob store states the rules across them, and the
+//! `lib.rs` declares the store's modules in dependency order, and the
 //! crate's surface is its `README.md`'s prose.
 //!
 //! A LINE FILE IS READ AND APPENDED THROUGH THE SUPPORT CRATE's MODULE: the
@@ -105,8 +104,8 @@ fn every_test_hook_compiles_only_under_test_hooks() {
 }
 
 /// A LINE FILE IS READ AND APPENDED THROUGH THE SUPPORT CRATE's MODULE
-/// (`skep_util::file`; ARCHITECTURE.md §The blob store, "A torn line is only
-/// ever a log's tail"): the two logs read, cut, append, keep and rewrite
+/// (`skep_util::file`; `PATTERNS.md` SP-3, "a torn line is only ever a
+/// file's tail"): the two logs read, cut, append, keep and rewrite
 /// through the module, so no code line under `src/` opens a file
 /// `append(true)` or `create_new(true)` — a raw append or an exclusive
 /// create no tail rule governs — save the sites allowed here by path and

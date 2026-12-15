@@ -69,7 +69,7 @@
 //! flags (`client.md` §4e) — is `skep-client`'s `search` module behind its
 //! default-off `search` feature, which takes this crate as an optional
 //! dependency. The crate's `README.md` says what remains outside both
-//! crates, and `ARCHITECTURE.md` §The search index the rules below.
+//! crates.
 //!
 //! ## Rules that hold across its files
 //!

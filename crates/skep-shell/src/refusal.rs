@@ -21,8 +21,7 @@
 //! The names the shell spells — the shell's own refusals and the armed names
 //! a halt's face takes — are [`Name`]'s constants and nothing else: its field
 //! is private to this file, so a call site names a refusal only by a
-//! constant declared here, and this list is the one the README and
-//! `ARCHITECTURE.md` point to.
+//! constant declared here, and this list is the one the README points to.
 
 use std::fmt;
 

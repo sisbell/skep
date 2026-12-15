@@ -4,7 +4,7 @@ The library every acting skep client embeds — the `skep` command, the
 bundled app's shell, the attendant. Its design is `client.md` in the
 skep-ux-design repository (lane 5.1a); its rules are the AUTH spec's, cited
 by id in every doc comment. How its modules fit, and the rules that cross
-them, are in the workspace's `ARCHITECTURE.md` §The client.
+them, are in its crate root (`src/lib.rs`) and `src/ceremony.rs`.
 
 ## What it holds
 

@@ -121,9 +121,9 @@
 
 #![forbid(unsafe_code)]
 
-// The layers, top to bottom. `ARCHITECTURE.md` §The daemon draws them and
-// `tests/it/tidy.rs` checks them: a module names only its own layer and the
-// layers below it.
+// The layers, top to bottom. `ARCHITECTURE.md` §Rules that hold across files
+// names them and `tests/it/tidy.rs` checks them: a module names only its own
+// layer and the layers below it.
 
 // The transport, the routes and their vocabulary.
 mod server;

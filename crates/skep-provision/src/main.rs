@@ -84,8 +84,7 @@
 //! version line or usage text that could not be written.
 //!
 //! The modules are declared below in dependency order, each naming only
-//! those above it — `tests/it/tidy.rs` checks it — and `ARCHITECTURE.md`
-//! §The provisioning service draws them.
+//! those above it; `tests/it/tidy.rs` checks it.
 
 #![forbid(unsafe_code)]
 // A binary exports nothing, so this holds the crate's own doc alone; every

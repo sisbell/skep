@@ -99,8 +99,7 @@ pub struct Ispan {
     // steps (`ops::allocate_for_placement` and
     // `ops::allocate_stretch_for_placement`) build runs, and the ispan-list
     // widens them, without the checked door; `Ispan::admits_start` lists those
-    // sites and what each keeps (ARCHITECTURE.md §The arrangement, "One door
-    // for an ispan").
+    // sites and what each keeps.
     pub(crate) i_start: Address,
     #[serde(with = "skep_address::written::natural")]
     pub(crate) width: Nat,

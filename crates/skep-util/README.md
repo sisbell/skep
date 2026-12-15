@@ -71,9 +71,9 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
 An item lives here if and only if at least two crates take it and it has
 no subject of its own — a constant is configuration, not a utility, and
 stays with the crate whose number it is. The crate names no store and no
-engine; its one dependency is `serde_json`. Its modules are in its crate
-root (`src/lib.rs`); the rules that hold across its files, in the
-workspace's `ARCHITECTURE.md` §The support crate.
+engine; its one dependency is `serde_json`. Its modules, its rule of
+membership and why its notice line spells the daemon's name are in its
+crate root (`src/lib.rs`).
 
 ## License
 

@@ -53,8 +53,8 @@ fn ed25519_dalek_is_linked_by_this_crate_alone() {
 /// skep-identity's syntax and the three signature libraries — by name;
 /// every other dependency is the manifest's "OPTIONAL, enabled by `sign`
 /// alone — the verify links none of them"; and of them all one is a skep
-/// crate, `skep-identity` (the manifest's card, the README, ARCHITECTURE.md's
-/// code map). The compiler holds none of it: a signer library made
+/// crate, `skep-identity` (the manifest's card, the README). The compiler
+/// holds none of it: a signer library made
 /// non-optional still builds, and the gate's no-feature check still passes.
 #[test]
 fn the_verify_only_build_links_the_verifys_four_and_no_signer_library() {

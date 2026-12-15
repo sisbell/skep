@@ -1,11 +1,11 @@
 //! THE LAYERING, CHECKED: `AGENTS.md`'s "imports point down", kept by this
-//! crate for its own two layers, which `ARCHITECTURE.md` §The media
-//! resource draws — THE RESOURCE: the door, the gate, the index, the pools,
+//! crate for its own two layers, which `ARCHITECTURE.md` §Rules that hold
+//! across files names — THE RESOURCE: the door, the gate, the index, the pools,
 //! the pruner and the serve, which name one another sideways and the leaves
 //! below; over THE LEAVES: the cell with its child the blind cell, and the
-//! limits, which name nothing of the resource. The daemon, the stores, the
-//! blob store and `skep-util` are other crates: a path into one is a path
-//! outside this crate, which this check reads as it reads any other crate's.
+//! limits, which name nothing of the resource. The daemon, the stores, the blob
+//! store and `skep-util` are other crates: a path into one is a path outside
+//! this crate, which this check reads as it reads any other crate's.
 //!
 //! Every in-crate module a `src/` file names in code — the leading module
 //! segments of each `crate::…`, `super::…` and `self::…` path, a brace
@@ -21,11 +21,10 @@
 //! through `crate::` would cross the layers unseen.
 //!
 //! Two consequences meet a reader as failures. A module that fits no row of
-//! [`LAYERS`] fails until it is placed, and placing it is the decision
-//! `ARCHITECTURE.md` records. And code names an in-crate item by its home
-//! module, never through a re-export of the crate root's: the root
-//! re-exports items of every layer, so a path through it hides the layer it
-//! reaches.
+//! [`LAYERS`] fails until it is placed, and placing it is the decision the row
+//! records. And code names an in-crate item by its home module, never through a
+//! re-export of the crate root's: the root re-exports items of every layer, so
+//! a path through it hides the layer it reaches.
 //!
 //! Then THE TEST HOOKS, GATED: every item this crate documents as a test
 //! hook or a test seam compiles only under the `test-hooks` feature — the
@@ -64,7 +63,7 @@ fn every_module_names_only_its_own_layer_and_below() {
     for (row, _) in LAYERS {
         assert!(
             modules.iter().any(|m| m.as_str() == *row || m.starts_with(&format!("{row}::"))),
-            "LAYERS row `{row}` names no module: drop it, and its line in ARCHITECTURE.md"
+            "LAYERS row `{row}` names no module: drop it"
         );
     }
     let lib = std::fs::read_to_string(src.join("lib.rs")).unwrap();
@@ -545,7 +544,7 @@ fn layer(module: &str) -> u8 {
         .max_by_key(|(row, _)| row.len())
         .map(|&(_, layer)| layer)
         .unwrap_or_else(|| {
-            panic!("`{module}` is in no layer: place it in LAYERS and in ARCHITECTURE.md")
+            panic!("`{module}` is in no layer: place it in LAYERS")
         })
 }
 

@@ -109,8 +109,8 @@ fn every_module_names_only_itself_and_modules_declared_above_it() {
     );
     assert!(
         faults.is_empty(),
-        "a module names one declared below it — move the item, or reorder src/lib.rs and \
-         ARCHITECTURE.md with it:\n{}",
+        "a module names one declared below it — move the item, or reorder src/lib.rs with \
+         it:\n{}",
         faults.join("\n")
     );
 }
@@ -119,15 +119,16 @@ fn every_module_names_only_itself_and_modules_declared_above_it() {
 /// `impl M5State` block, so a call from one into a method another defines
 /// records no path. Each such module calls only the methods defined in itself
 /// or in a holder declared above it. For the fold, which `state.rs` holds,
-/// that is ARCHITECTURE.md's rule: it reaches an arrangement through its own
-/// accessors and calls nothing the reads or the address form define, so an
-/// edit to either cannot change what replay folds. The holders are found by
-/// the order `src/lib.rs` declares, so a fourth joins the check by holding a
-/// block. Every `fn` name a holder defines is looked for as a method call
-/// (`.name(`) in the code of each holder above it — the holders' own files,
-/// not their tests, which read the fold's result through the reads. The scan
-/// also asserts that it found the slice, its reads and their names, so a scan
-/// that matches nothing fails rather than passing a clean tree.
+/// that is the rule its module doc states: it reaches an arrangement through
+/// its own accessors and calls nothing the reads or the address form define,
+/// so an edit to either cannot change what replay folds. The holders are
+/// found by the order `src/lib.rs` declares, so a fourth joins the check by
+/// holding a block. Every `fn` name a holder defines is looked for as a
+/// method call (`.name(`) in the code of each holder above it — the holders'
+/// own files, not their tests, which read the fold's result through the
+/// reads. The scan also asserts that it found the slice, its reads and their
+/// names, so a scan that matches nothing fails rather than passing a clean
+/// tree.
 #[test]
 fn each_module_calls_only_m5state_methods_defined_in_itself_or_above_it() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");

@@ -50,9 +50,7 @@ remove stops no open: it is left, counted and its first failure answered.
 Its root wants a volume that makes hard links — a re-PUT gives the file it
 replaces a second name — and the store's open refuses one that makes none,
 naming the act that clears it. Its modules, and its guarantees each linked
-to the item that keeps it, are in its crate root (`src/lib.rs`); the rules
-that hold across its files, in the workspace's `ARCHITECTURE.md` §The blob
-store.
+to the item that keeps it, are in its crate root (`src/lib.rs`).
 
 ## License
 

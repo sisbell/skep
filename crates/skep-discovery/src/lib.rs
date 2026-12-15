@@ -498,9 +498,7 @@
 // The modules in dependency order, each with a line saying what it holds.
 // Each names, in code, only modules above it, and an item by its home
 // module, never through the re-exports below; `tests/it/tidy.rs` checks
-// that, and that every file under `src/` is declared here with its line. The
-// rules that hold across them are in the workspace's ARCHITECTURE.md, §The
-// link reads.
+// that, and that every file under `src/` is declared here with its line.
 
 // The two budgets and their argument: the ispan budget with its square, and
 // the answer's span budget.

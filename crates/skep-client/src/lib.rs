@@ -4,8 +4,7 @@
 //! client — the `skep` command, the bundled app's shell, the attendant —
 //! needs to claim a board, open a signed session, keep its keys and check
 //! what a board holds for it, and nothing a frontend needs. The modules are
-//! §1.1's table, one each, listed bottom-up; `ARCHITECTURE.md` §The client
-//! draws how they fit and the rules that cross them.
+//! §1.1's table, one each, listed bottom-up.
 //!
 //! The reading half, in every build — all a daemon embedding the dialer
 //! takes:

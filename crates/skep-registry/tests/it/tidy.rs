@@ -1,20 +1,17 @@
 //! The crate's outer boundary, which the compiler holds none of: A LEAF, as
-//! `lib.rs`'s A LEAF paragraph, the manifest's description and
-//! ARCHITECTURE.md's code map state it.
+//! `lib.rs`'s A LEAF paragraph and the manifest's description state it.
 
 use std::collections::BTreeSet;
 use std::path::Path;
 
 /// A LEAF (`lib.rs`: "it depends on `skep-address` and `serde_json` and on
-/// nothing else — no engine, no daemon, no signature library"; the code map:
-/// "Of the skep crates it depends only on `skep-address`"), so the daemon's
-/// parse and a resolver that links no daemon read one table. The compiler
-/// holds none of it: a dependency added to the manifest builds, and every
-/// other test of the workspace stays green. Read off the manifest's own
-/// text, as skep-identity's `the_dependencies_are_auth_2_1s_five` reads its
-/// own: no dependency table but `[dependencies]` and `[dev-dependencies]`,
-/// so none arrives under a target or build table, and `[dependencies]` names
-/// the two.
+/// nothing else — no engine, no daemon, no signature library"), so the daemon's
+/// parse and a resolver that links no daemon read one table. The compiler holds
+/// none of it: a dependency added to the manifest builds, and every other test
+/// of the workspace stays green. Read off the manifest's own text, as
+/// skep-identity's `the_dependencies_are_auth_2_1s_five` reads its own: no
+/// dependency table but `[dependencies]` and `[dev-dependencies]`, so none
+/// arrives under a target or build table, and `[dependencies]` names the two.
 #[test]
 fn the_dependencies_are_skep_address_and_serde_json() {
     let manifest =

@@ -55,12 +55,11 @@
 //! built off this gate's reads.
 //!
 //! The media gate, the door, the index, the pruner, the pools and the serve
-//! sit at the write path's layer (`ARCHITECTURE.md` §The media resource,
-//! §The daemon), the daemon's second resource beside it — a crate of its
-//! own below the daemon and above the stores, generic over the world M10
-//! reads (`skep_febe::FebeWorld`, the one bound) and naming no engine, the
-//! daemon instantiating every world parameter at its `World`: the door
-//! reads the lease store, `blobs/` and the index through the media gate,
+//! sit at the write path's layer, the daemon's second resource beside it — a
+//! crate of its own below the daemon and above the stores, generic over the
+//! world M10 reads (`skep_febe::FebeWorld`, the one bound) and naming no
+//! engine, the daemon instantiating every world parameter at its `World`: the
+//! door reads the lease store, `blobs/` and the index through the media gate,
 //! which no producer of the session layer's admission may, so it is a step
 //! of its own; the write path enters the index at commit, a sideways step
 //! at its own layer; the PUT's routes (`server/blob_routes.rs`) reach the

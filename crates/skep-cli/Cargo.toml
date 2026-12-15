@@ -108,7 +108,7 @@ skep-http = { path = "../skep-http" }
 # The file under the tail rule (`skep_util::file`): the dev manifest's read
 # as lines and its append where the last whole line ends, a torn last line
 # cut off first. The support crate stands below every crate of the
-# workspace and names no store (ARCHITECTURE.md §The support crate); the
+# workspace and names no store (its crate doc's rule of membership); the
 # parse of a line and every word said stay here.
 skep-util = { path = "../skep-util" }
 # The daemon IN-PROCESS with its test hooks, behind `dev-hooks` alone (the

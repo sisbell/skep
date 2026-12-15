@@ -140,7 +140,7 @@ pub fn help() -> Result<(), Stop> {
 
 /// A person door: its `form` and the `moments` a person answers there.
 ///
-/// The doors are §2.4's; `ARCHITECTURE.md` §The command lists them.
+/// The doors are §2.4's; each makes its check by `require_terminal`.
 /// The form is as a command line spells it, and the moments are in §2.4's
 /// and §6's words — each named, so neither stands in the other's place.
 #[derive(Clone, Copy, Debug)]

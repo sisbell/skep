@@ -11,9 +11,9 @@
 //! depend on the engine (Engine Composition Contract); the as-built list of
 //! the engine's dependents is `skep-engine`'s crate doc.
 //!
-//! Its modules form three layers, which `ARCHITECTURE.md` §The daemon's
-//! core draws and `tests/it/tidy.rs` checks: a module names only its own
-//! layer and the layers below it. This root re-exports nothing — the
+//! Its modules form three layers, which `ARCHITECTURE.md` §Rules that hold
+//! across files names and `tests/it/tidy.rs` checks: a module names only its
+//! own layer and the layers below it. This root re-exports nothing — the
 //! daemon's root re-exports what its callers name — so code names an
 //! in-crate item by its home module.
 

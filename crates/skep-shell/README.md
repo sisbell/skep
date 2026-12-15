@@ -6,8 +6,8 @@ contract between the bundled app's shell and its page" — as a library over
 over loopback and the desktop shell later wraps, rewriting the transport
 alone. Its design is the dev provider record in the skep-ux-design
 repository (`_designs/CLIENT/2026-10-10-dev-provider.md`, §2.2) under the
-owner's rulings P-1 … P-12; how its modules fit, and the rules that cross
-them, are in the workspace's `ARCHITECTURE.md` §The shell's core.
+owner's rulings P-1 … P-12; its modules are listed in its crate root
+(`src/lib.rs`).
 
 Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substrate in the Project Xanadu lineage.
 

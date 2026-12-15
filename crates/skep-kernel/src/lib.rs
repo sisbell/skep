@@ -197,8 +197,7 @@
 
 // The modules in dependency order: each names only modules above it, and the
 // root's own `Seq`, `LockKey`, `WorldState`, `Step` and `Seam` — save
-// `error`, which names `checkpoint`'s `refused_at_decode`. The rules that hold
-// across them are in the workspace's ARCHITECTURE.md, §The kernel.
+// `error`, which names `checkpoint`'s `refused_at_decode`.
 
 // `KernelConfig` and its knobs, each validating itself; `SaltSource` draws the
 // chain's salt.

@@ -13,7 +13,7 @@
 //! links included; and tests — a `tests.rs` file, or everything from an
 //! inline `mod tests {` on. A module under `ceremony/` in neither row of
 //! [`WALKS`] and [`COMPOSITIONS`] fails until it is placed, and placing it
-//! is the decision `ARCHITECTURE.md` §The client records.
+//! is the decision those two rows record.
 //!
 //! THE SCRIPTED PERSON, GATED: `person::scripted` compiles only under the
 //! `test-hooks` feature (or `test`) — the second test below.
@@ -63,7 +63,7 @@ fn a_walk_names_no_other_walk_and_a_composition_names_none() {
     for row in WALKS.iter().chain(COMPOSITIONS) {
         assert!(
             modules.iter().any(|m| *m == format!("ceremony::{row}")),
-            "row `{row}` names no module under src/ceremony/: drop it, and its line in ARCHITECTURE.md"
+            "row `{row}` names no module under src/ceremony/: drop it"
         );
     }
     let mut faults = Vec::new();
@@ -77,7 +77,7 @@ fn a_walk_names_no_other_walk_and_a_composition_names_none() {
             Place::Root => continue, // the tree itself
             Place::Under(row) if !WALKS.contains(&row) && !COMPOSITIONS.contains(&row) => {
                 faults.push(format!(
-                    "src/{path}: `{module}` is in neither row: place it among WALKS or COMPOSITIONS, and in ARCHITECTURE.md"
+                    "src/{path}: `{module}` is in neither row: place it among WALKS or COMPOSITIONS"
                 ));
                 continue;
             }

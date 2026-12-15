@@ -42,7 +42,7 @@ parking_lot.workspace = true
 # their append where the last whole line ends with a failed write cut back,
 # and their rewrite through the `.compact` twin renamed over the log. The
 # support crate stands below every crate of the workspace and names no store
-# (ARCHITECTURE.md §The support crate); the parse of a line, the stop and
+# (its crate doc's rule of membership); the parse of a line, the stop and
 # every word said stay here.
 skep-util = { path = "../skep-util" }
 

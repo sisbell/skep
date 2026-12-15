@@ -183,9 +183,8 @@ bound (`SNIPPET_BOUND`, 240 bytes either side), §6's. Its rules —
 one class per index, cut once at `merge`, prepare under no lock and install
 by one swap, every bound a flag, one score and one order, nothing of the
 network, the keys or the board, one file in one spelling read whole, no
-file moved and no board read — are in its crate root (`src/lib.rs`) and in
-the workspace's `ARCHITECTURE.md` §The search index. It depends on
-`skep-address` and the two Unicode crates alone: NOT `skepd`, NOT
+file moved and no board read — are in its crate root (`src/lib.rs`). It
+depends on `skep-address` and the two Unicode crates alone: NOT `skepd`, NOT
 `skep-client`, NOT `serde_json`.
 
 ## 2. What remains

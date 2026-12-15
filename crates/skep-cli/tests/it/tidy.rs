@@ -1,4 +1,4 @@
-//! THE ARRANGEMENT, CHECKED: what `ARCHITECTURE.md` §The command says about
+//! THE ARRANGEMENT, CHECKED: what the crate root, `src/main.rs`, says about
 //! where this crate's code lives, read off its own source.
 //!
 //! THE TREE. Every file under `src/`, and under the test target's

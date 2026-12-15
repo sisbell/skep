@@ -492,8 +492,7 @@ pub struct M5State {
     // `fork_sources`, `draft_bases` and `source_copied` (below): only this
     // module builds an `M5State` — a default, a decoded checkpoint, or the
     // fold's output — and every other module reaches the arrangement map
-    // through `arrangement_of` (ARCHITECTURE.md §The arrangement, "One
-    // fold").
+    // through `arrangement_of`.
     // The slice's serde forms are written out below the type (`TableForm`,
     // `IspanSequences`), each field under the rule stated here.
     //
@@ -1188,12 +1187,12 @@ impl ShotTerms {
 /// its fields in order, with no framing (bincode), so a new variant is
 /// appended after the last and no variant is ever inserted or reordered —
 /// what keeps every other variant's records journaled decoding as they were
-/// written (ARCHITECTURE.md's rule for this slice's format). A change to a
-/// variant's own fields, or to a type one holds — [`ShotTerms`] beneath
-/// `ShotPlace` — is a format change to that variant: each of its records
-/// journaled before it fails to decode, and the kernel's replay refuses the
-/// record rather than misreading it, a change the owner's no-stamp ruling
-/// admits while no served board exists (the engine's `FormatStamp` card).
+/// written. A change to a variant's own fields, or to a type one holds —
+/// [`ShotTerms`] beneath `ShotPlace` — is a format change to that variant:
+/// each of its records journaled before it fails to decode, and the kernel's
+/// replay refuses the record rather than misreading it, a change the owner's
+/// no-stamp ruling admits while no served board exists (the engine's
+/// `FormatStamp` card).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum M5Rec {

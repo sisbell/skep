@@ -55,14 +55,13 @@ use super::state::State;
 
 /// A signed session as the search half takes it.
 ///
-/// It is the token the handshake answered, the principal it was opened as
-/// and the account it acts as — the three facts `ceremony::handshake::Session`
-/// lends through its getters (`token()`, `principal()`, `account()`), which
-/// the embedder hands in here, so this module stands beside the ceremonies
-/// and names none (`ARCHITECTURE.md` §The client: "Nothing outside
-/// `ceremony/` names it"; `tests/it/tidy.rs` checks it). The token never
-/// leaves the consumer: it rides the supplement's reads in `Skepd-Session`
-/// and nothing else.
+/// It is the token the handshake answered, the principal it was opened as and
+/// the account it acts as — the three facts `ceremony::handshake::Session`
+/// lends through its getters (`token()`, `principal()`, `account()`), which the
+/// embedder hands in here, so this module stands beside the ceremonies and
+/// names none (the ceremony module's rule between its layers, which
+/// `tests/it/tidy.rs` checks). The token never leaves the consumer: it rides
+/// the supplement's reads in `Skepd-Session` and nothing else.
 #[derive(Debug, Clone, Copy)]
 pub struct SessionRef<'a> {
     /// The session's token.

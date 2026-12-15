@@ -136,8 +136,8 @@ the codec's key-sorting `obj` and the caught panic — whose site the
 binary's panic hook notes for the walks' catches and a worker's death to
 say, and an embedder's own hook through the re-exported `note_site` — are
 [skep-util](../skep-util)'s, the support crate below both that the media
-crate shares; how its modules are layered is in
-[ARCHITECTURE.md](../../ARCHITECTURE.md).
+crate shares; how its modules are layered is in its crate root
+(`src/lib.rs`), and `tests/it/tidy.rs` checks it.
 
 The hook says a panic once per condition — its site and the route its
 thread was serving, named in the router's own words and never copied from

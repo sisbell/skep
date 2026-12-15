@@ -40,9 +40,8 @@ in; `Corpus::open` judges the repository, then the pin, before anything
 is read. It reads the pin, never the working tree (`git ls-tree` for the
 tier, `git cat-file --batch` for the bytes), copies nothing of the
 repository anywhere, and depends on nothing but `std` and a `git` on the
-path. Every failure is an `Error` a caller renders. The rules that hold
-across its files are in the workspace's `ARCHITECTURE.md` §The corpus
-crate.
+path. Every failure is an `Error` a caller renders. Its rules are stated
+in its crate root, `src/lib.rs`, its one module.
 
 ## License
 

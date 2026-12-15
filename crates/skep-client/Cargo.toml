@@ -11,12 +11,13 @@ readme = "README.md"
 [features]
 # `acting` — the ACTING half (client.md §1.1's graph): `sign`, `store`,
 # `ceremony`, `person`, `sheet`, the reader's `verify`, `share` — the grant
-# composed and read, which signs — the `skep-resolve` edge, the
-# `skep-registry` edge the registry record's composition takes its
-# canonical encoder by, and the wipe of the seed and of the sheet's text of
-# it. DEFAULT ON. It alone turns `skep-signature`'s `sign` on; a daemon
-# that embeds this crate's dialer takes it with `default-features = false`,
-# so its build graph holds no signer (AUTH-2.2 under feature unification).
+# composed and read, which signs — `publication`, a draft's one `publish`
+# request composed, `resolve`, the registry walk over the `skep-resolve` edge,
+# the `skep-registry` edge the registry record's composition takes its canonical
+# encoder by, and the wipe of the seed and of the sheet's text of it. DEFAULT
+# ON. It alone turns `skep-signature`'s `sign` on; a daemon that embeds this
+# crate's dialer takes it with `default-features = false`, so its build graph
+# holds no signer (AUTH-2.2 under feature unification).
 default = ["acting"]
 acting = ["skep-signature/sign", "dep:skep-resolve", "dep:skep-registry", "dep:getrandom", "dep:zeroize"]
 # `tls` — `https://` through rustls and the platform verifier (§9 item 12).
@@ -101,8 +102,8 @@ skep-search = { path = "../skep-search", optional = true }
 # whole line ends and its read as lines, the anchor export's write-once,
 # the ceremonies' removals that answer what they did, and the sweep of the
 # temps a killed generation left. The support crate stands below every
-# crate of the workspace and names no store (ARCHITECTURE.md §The support
-# crate); the parse of a line and every word said stay here.
+# crate of the workspace and names no store (its crate doc's rule of
+# membership); the parse of a line and every word said stay here.
 skep-util = { path = "../skep-util" }
 # The wire frames and the key file.
 serde_json.workspace = true

@@ -1,7 +1,8 @@
 //! THE MODULE ORDER, CHECKED: `src/lib.rs` declares this crate's modules in
 //! dependency order, each naming in code only the modules above it, and this
-//! is that sentence as a test — together with one of ARCHITECTURE.md's
-//! cross-file rules, the half of it no compiler error reports.
+//! is that sentence as a test — together with the one read predicate that
+//! `src/operation/door.rs`'s doc states, the half of it no compiler error
+//! reports.
 //!
 //! Every `crate::…` path a module's files name in code — its tests included,
 //! comments and doc links not — resolves to that module or to one declared
@@ -50,13 +51,14 @@ fn every_module_names_only_itself_and_modules_declared_above_it() {
     }
     assert!(
         faults.is_empty(),
-        "a module names one declared below it — move the item, or reorder src/lib.rs and \
-         ARCHITECTURE.md with it:\n{}",
+        "a module names one declared below it — move the item, or reorder src/lib.rs with \
+         it:\n{}",
         faults.join("\n")
     );
 }
 
-/// ARCHITECTURE.md's first rule, the half the compiler does not keep.
+/// The one read predicate `src/operation/door.rs`'s doc states, the half the
+/// compiler does not keep.
 /// `OperationSurface::readable`, where a supplied `ReadPredicate` overrides
 /// the world's own predicate, is private to `operation/door.rs`, so no other
 /// file can call it by name. The world's own predicate cannot be fenced the

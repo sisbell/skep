@@ -1,6 +1,5 @@
-//! THE ARRANGEMENT, CHECKED: what `src/lib.rs` and `ARCHITECTURE.md` §The
-//! shell's core promise about where code lives, read off the crate's own
-//! source.
+//! THE ARRANGEMENT, CHECKED: what `src/lib.rs` promises about where code
+//! lives, read off the crate's own source.
 //!
 //! THE ORDER. Every in-crate module a `src/` file names in code — the
 //! leading module segment of each `crate::…`, `super::…` and `self::…`

@@ -66,9 +66,8 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   conformance harness — name it.
 
 The daemon ([skepd](../skepd)) transports this surface over HTTP;
-other transports compose the same crate. How its modules are laid out,
-and the rules that hold across them, is in
-[ARCHITECTURE.md](../../ARCHITECTURE.md), §The operation surface.
+other transports compose the same crate. How its modules are laid out is
+in its crate root (`src/lib.rs`).
 
 ## License
 

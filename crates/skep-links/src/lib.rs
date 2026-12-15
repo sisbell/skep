@@ -96,8 +96,7 @@ use skep_namespace::HasM3;
 // Each names, in code, only modules above it, and an item by its home
 // module, never through the re-exports below — `LinkWorld`, defined in this
 // file, is the one exception. `tests/it/tidy.rs` checks that, and that every
-// file under `src/` is declared with its line. The rules that hold across
-// them are in the workspace's ARCHITECTURE.md, §The link store.
+// file under `src/` is declared with its line.
 
 // The stored value's carriers: `Endset`, the verbatim span sequence, with its
 // two walks and `enc`; `Link`, a positional sequence of endsets, with its

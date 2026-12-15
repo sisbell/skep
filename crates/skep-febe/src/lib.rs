@@ -169,8 +169,7 @@
 #![forbid(unsafe_code)]
 
 // The modules in dependency order: each names, in code, only modules above
-// it, which `tests/it/tidy.rs` checks. The rules that hold across them are in
-// the workspace's ARCHITECTURE.md, §The operation surface.
+// it, which `tests/it/tidy.rs` checks.
 
 // The parsed request — `Request`, the `Op` enum and its `OpKind` echo — and
 // the questions a request answers about its own shape.

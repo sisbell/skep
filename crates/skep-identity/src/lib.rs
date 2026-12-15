@@ -20,8 +20,9 @@
 //!
 //! Who depends on this crate, and for what: one bullet per dependent, at the
 //! grain of a role, so the list moves only when an edge does. What each does
-//! with what it takes is that crate's own to say, and the workspace's
-//! `ARCHITECTURE.md`, §Code map, draws every crate's edges.
+//! with what it takes is that crate's own to say, its manifest names the
+//! edge, and the workspace's `ARCHITECTURE.md`, §Code map, gives the order
+//! the crates depend in.
 //!
 //! * `skep-engine` seats the fold, as the spec casts it (AUTH-2.79–2.88): its
 //!   `World` carries the [`IdentityState`] as its identity slice — `Some` on
@@ -39,13 +40,13 @@
 //! * `skepd` reads the slice off whichever World snapshot it holds, through
 //!   [`HasIdentity`].
 //! * `skep-core`, the daemon's core, reads the slice the same way and guards
-//!   the write path from its session layer (`auth`; the workspace's
-//!   `ARCHITECTURE.md`, §The daemon's core): it prechecks each credential
-//!   deposit through the fold the engine's hook applies to the same deposit
-//!   at the commit, classifies a `nullify`'s target link, derives its
-//!   enforcement mode from the board's claim, and composes every preimage it
-//!   verifies — a session handshake's, and both signed-ops grades' — with
-//!   each signature and marker tag read against this crate's tables.
+//!   the write path from its session layer (`auth`, which its crate root
+//!   places there): it prechecks each credential deposit through the fold
+//!   the engine's hook applies to the same deposit at the commit, classifies
+//!   a `nullify`'s target link, derives its enforcement mode from the board's
+//!   claim, and composes every preimage it verifies — a session handshake's,
+//!   and both signed-ops grades' — with each signature and marker tag read
+//!   against this crate's tables.
 //! * `skep-signature`, the one crate that links the signature libraries
 //!   (AUTH-2.2), holds each marker tag's frozen rules — its verification and
 //!   its keygen-from-seed — over the marker-tag table's rows and a hybrid

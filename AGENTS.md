@@ -2,11 +2,16 @@
 
 ## The two files that describe the code
 
-`ARCHITECTURE.md` is the layout: the crates and what each owns, their
-modules and which names which, the direction of every dependency, and
-the rules of layout that hold across files. It changes only when the
-layout changes: a crate added, a module moved, an owner changed, a
-layering rule made or lifted. `PATTERNS.md` holds the rules of
+`ARCHITECTURE.md` is a short map of the layout: what skep is, one line
+for each crate saying what it owns, the order the crates depend in, the
+layers of the crates that have them, and the rules of layout that hold
+across crates. It names no module inside a crate, no file, no count and
+no figure, and says nothing of how a crate works: the crate's root doc
+and each module's `//!` doc say that, and the crate's `README.md` its
+surface. It changes only when a crate is added, removed or moved in the
+order, a layer is added or removed, or a rule of layout is made or
+lifted; a test holds it to its sections, its crates and its size.
+`PATTERNS.md` holds the rules of
 mechanism, numbered `SP-n`: what every site of a kind must do and the
 one component that does it for all. A module's own behaviour lives in
 its `//!` doc. History lives in the commit. What a change makes the code
@@ -37,14 +42,10 @@ or more it lives in the module's own `tests.rs` — `foo/tests.rs` beside
 
 ## skepd
 
-skepd is layered; imports point down. The layers are drawn in
-`ARCHITECTURE.md` §The daemon, and `crates/skepd/tests/it/tidy.rs` checks
-them; the media resource beside its write path is the crate `skep-media`,
-whose two layers — the resource over its two leaf cells — are drawn in
-§The media resource and checked by `crates/skep-media/tests/it/tidy.rs`;
-the daemon's core is the crate `skep-core`, whose three layers — the
-session layer over the commits over the leaves — are drawn in §The
-daemon's core and checked by `crates/skep-core/tests/it/tidy.rs`.
+skepd is layered; imports point down. Its layers, and those of
+`skep-media` and `skep-core`, are named in `ARCHITECTURE.md` §Rules that
+hold across files. Each crate's `tests/it/tidy.rs` holds which module
+stands in which layer, and checks it.
 
 ## Commits and comments
 

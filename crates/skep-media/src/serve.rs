@@ -56,10 +56,10 @@
 //! [`Admitted`] the transport streams from, and returns when that value
 //! drops, on every exit.
 //!
-//! Sits at the write path's layer beside the media gate and the door
-//! (`ARCHITECTURE.md` §The media resource): it reads the store through the
-//! media gate and M10 through its front door, and names nothing of the
-//! transport or the routes. Every pin here is interim.
+//! Sits at the write path's layer beside the media gate and the door: it
+//! reads the store through the media gate and M10 through its front door,
+//! and names nothing of the transport or the routes. Every pin here is
+//! interim.
 
 use std::fs::File;
 use std::io::{self, Read};

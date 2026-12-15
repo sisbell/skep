@@ -10,9 +10,8 @@
 //! whole, held to its `mod` line's gate — the seam module `src/hooks.rs`,
 //! whose items carry no marker of their own. The layering check and the
 //! README check that stand beside the hook check in the media crate's suite
-//! are not here: `lib.rs` declares the kernel's modules in dependency order
-//! and `ARCHITECTURE.md` §The kernel states the rules across them, and the
-//! crate's surface is its `README.md`'s prose.
+//! are not here: `lib.rs` declares the kernel's modules in dependency order,
+//! and the crate's surface is its `README.md`'s prose.
 //!
 //! **The modes have one home.** Every directory and file the library makes is
 //! born through `src/journal/segment.rs`'s `dir_builder` and `file_options`,

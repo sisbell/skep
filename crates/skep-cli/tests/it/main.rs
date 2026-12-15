@@ -41,8 +41,7 @@
 //! refusal to start through its first pass to its stop between two requests
 //! and its stop with an approval under way, the policy's four acts and the
 //! files it refuses, and a door with no policy; `tidy` reads
-//! the crate's own source for the arrangement
-//! `ARCHITECTURE.md` §The command states.
+//! the crate's own source for the arrangement `src/main.rs` states.
 
 mod ceremonies;
 mod cli;

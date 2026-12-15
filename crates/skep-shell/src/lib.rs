@@ -190,9 +190,8 @@
 //! The crate honours `skep-client`'s own rule — no async runtime, no HTTP
 //! crate, no argument-parsing crate: std and `serde_json` alone beside the
 //! workspace's crates — and holds no transport: the loopback server is the
-//! dev verb's, the native bridge the shell's. `ARCHITECTURE.md` §The shell's
-//! core draws how the modules fit and the rules that cross them, and
-//! `tests/it/tidy.rs` holds the crate to that arrangement.
+//! dev verb's, the native bridge the shell's. `tests/it/tidy.rs` holds the
+//! crate to the arrangement this root declares.
 
 #![forbid(unsafe_code)]
 

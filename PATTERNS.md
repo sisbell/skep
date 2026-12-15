@@ -343,8 +343,8 @@ today. The rule is the owner's, by an investigation; this list names
 the class, its issues and the question a rule would have to answer.
 
 - **A lock held across I/O.** #89, #206 (closed); #475, #499, #534,
-  #616 (open). The one decided site is the PUT's arm (`ARCHITECTURE.md`
-  §Rules, "The PUT takes no `Serial`"), and the notice door's queue is
+  #616 (open). The one decided site is the PUT's arm (`skep-media`'s
+  crate doc: the PUT "takes no `Serial`"), and the notice door's queue is
   one answer for one kind of write. The question: which I/O may a lock
   of the write path be held across, the journal's own barrier being held
   by design, and where each other read, unlink or dial moves: before the

@@ -32,7 +32,7 @@
 //! the state directory `0600`, its lock file among them. No Docker runs:
 //! every call is a script's, and the calls are read back after. Beside it,
 //! `tidy` reads the crate's own source and manifest for the arrangement
-//! `src/main.rs` and `ARCHITECTURE.md` §The provisioning service state.
+//! `src/main.rs` and the manifest state.
 
 #![cfg(unix)]
 

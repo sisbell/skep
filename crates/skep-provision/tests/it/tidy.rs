@@ -1,7 +1,6 @@
-//! THE ARRANGEMENT, CHECKED: what `src/main.rs` and `ARCHITECTURE.md` §The
-//! provisioning service say about where this crate's code lives and what it
-//! depends on, read off its own source and manifest — the compiler holds
-//! none of it.
+//! THE ARRANGEMENT, CHECKED: what `src/main.rs` and the manifest say about
+//! where this crate's code lives and what it depends on, read off its own
+//! source and manifest — the compiler holds none of it.
 //!
 //! THE TREE. Every file under `src/`, and under the test target's
 //! `tests/it/`, is a module its parent declares — the compiler never reads a
@@ -128,15 +127,15 @@ fn every_file_and_every_pub_item_says_what_it_is() {
     assert!(faults.is_empty(), "a file or a `pub` item says nothing of what it is — in a binary `#![deny(missing_docs)]` reaches neither:\n{}", faults.join("\n"));
 }
 
-/// THE EDGES (`ARCHITECTURE.md`'s code map: of the skep crates
-/// `skep-identity`, `skep-http` and `skep-signature`'s verify alone, never
-/// `skepd` or `skep-client`). The compiler holds none of it: a dependency
-/// added to the manifest builds, and every other test of the workspace
-/// stays green. Read off the manifest's own text, as skep-registry's
+/// THE EDGES (the manifest's `[dependencies]`, each with its comment: of the
+/// skep crates `skep-identity`, `skep-http` and `skep-signature`'s verify
+/// alone, never `skepd` or `skep-client`). The compiler holds none of it: a
+/// dependency added to the manifest builds, and every other test of the
+/// workspace stays green. Read off the manifest's own text, as skep-registry's
 /// `the_dependencies_are_skep_address_and_serde_json` reads its own: no
 /// dependency table but `[dependencies]` and `[dev-dependencies]`, so none
-/// arrives under a target or build table, and `[dependencies]` names the
-/// five. That `skep-signature` links no signer is the full gate's to show
+/// arrives under a target or build table, and `[dependencies]` names the five.
+/// That `skep-signature` links no signer is the full gate's to show
 /// (`scripts/gate-full.sh`), off the shipped build's own feature resolution.
 #[test]
 fn the_dependencies_are_the_five() {

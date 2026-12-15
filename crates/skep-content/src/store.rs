@@ -1047,7 +1047,7 @@ impl<'a> IntoIterator for &'a ContentStore {
 /// reordered, the address or the value encoded differently — leaves every
 /// content record already journaled unreadable: a committed record that does
 /// not decode is `Corruption`, which M2 must not skip. It is a format event
-/// by M2's rule (`ARCHITECTURE.md` §The kernel, "The formats are pinned"),
+/// by M2's rule (`skep-kernel`'s golden suite, `tests/it/golden.rs`),
 /// owed the bump of M2's `SKJ` and `SKC` stamps, so that a journal written
 /// before the change is refused by name at open, never replayed into
 /// `Corruption`. M2's golden journal holds content records, so its pin fails

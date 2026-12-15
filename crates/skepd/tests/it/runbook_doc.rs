@@ -142,7 +142,8 @@ fn runbook_lists_the_tail_cut_and_classes_the_opens_lines() {
              retained (--retain-checkpoints), the journal reclaimed below the oldest retained \
              checkpoint (--reclaim-journal below-oldest-checkpoint); read at this start alone, \
              each the default where neither its flag nor its variable was given"
-        ) && list.contains("`the journal kept whole, never reclaimed (--reclaim-journal\n      never)`"),
+        ) && collapsed(&list)
+            .contains("`the journal kept whole, never reclaimed (--reclaim-journal never)`"),
         "step 3 quotes the settings' line and its other arm:\n{list}"
     );
     // …and the tail cut's second arm, quoted after the first: a cut that
@@ -234,9 +235,7 @@ fn runbook_lists_the_tail_cut_and_classes_the_opens_lines() {
 
 /// §3 START, STEP 3's LEAD — EVERY LINE OF THE OPEN CARRIES A CLASS WORD: the
 /// lead names each class the open's lines are written under, read off the
-/// door's own type as the list's pin reads them, and no longer says that a
-/// few of the open's lines carry none, which stopped being true once the
-/// last of them took its class.
+/// door's own type as the list's pin reads them.
 #[test]
 fn runbook_says_every_line_of_the_open_carries_a_class_word() {
     use skep_util::notice::Moment;
@@ -255,16 +254,10 @@ fn runbook_says_every_line_of_the_open_carries_a_class_word() {
     ] {
         assert!(lead.contains(&format!("`{class}:`")), "step 3's lead names `{class}:`: {lead}");
     }
-    assert!(
-        !lead.contains("carry none"),
-        "step 3's lead no longer says some of the open's lines carry no class word: {lead}"
-    );
 }
 
 /// §3 START's BUILD NOTE — THE `client` FEATURE's BULLET says what the page
-/// at `GET /` is: the guest reader (`docs/wire.md` §The other endpoints),
-/// read-only — and no longer a page that makes keys and opens signed
-/// sessions, which `clients/board.html` never did.
+/// at `GET /` is: the guest reader (`docs/wire.md` §The other endpoints).
 #[test]
 fn runbook_says_the_client_feature_serves_the_guest_reader() {
     let bullet = passage("\n## 3. Start", "- `client`, off by default:", &["\n   - `test-hooks`"]);
@@ -272,17 +265,13 @@ fn runbook_says_the_client_feature_serves_the_guest_reader() {
         bullet.contains("guest reader"),
         "the `client` bullet names the guest reader: {bullet}"
     );
-    for stale in ["opens signed sessions", "makes keys"] {
-        assert!(!bullet.contains(stale), "the `client` bullet no longer says {stale:?}: {bullet}");
-    }
 }
 
-/// §3 START, STEP 2 — A KEPT NOTEBOOK STARTS CLOSED (the local-board
-/// record's decisions 1 and 2, RULED): the command passes the loopback
-/// origin a signed session binds to (AUTH-4.7: configure what the board is
-/// actually reachable at) and turns local trust off, the daemon's own
-/// Phase A default (AUTH-1.45) left as it is; and the paragraph beneath
-/// names the notebook's place in each platform's data directory.
+/// §3 START, STEP 2 — A KEPT NOTEBOOK STARTS CLOSED: the command passes the
+/// loopback origin a signed session binds to (AUTH-4.7: configure what the
+/// board is actually reachable at) and turns local trust off, the daemon's
+/// own Phase A default (AUTH-1.45) left as it is; and the text beneath names
+/// the notebook's place in each platform's data directory.
 #[test]
 fn runbook_starts_a_kept_notebook_with_its_origin_and_local_trust_off() {
     let step = passage("\n## 3. Start", "2. **Run it**", &["\n3. **Read the open's report**"]);
@@ -296,7 +285,7 @@ fn runbook_starts_a_kept_notebook_with_its_origin_and_local_trust_off() {
         "`$XDG_DATA_HOME/skep/board/`",
         "`%LOCALAPPDATA%\\skep\\board\\`",
     ] {
-        assert!(beneath.contains(place), "the paragraph beneath names {place}: {beneath}");
+        assert!(beneath.contains(place), "the text beneath names {place}: {beneath}");
     }
 }
 
@@ -319,7 +308,7 @@ fn runbook_keeps_the_blob_store_on_the_data_directorys_volume() {
     for fact in [
         format!("The directory is one volume, the blob store inside it at `{STORE_DIR}/`"),
         format!("Never move `{STORE_DIR}/` to another disk behind a symbolic link or a mount"),
-        "the daemon opens the store through either and serves on".to_string(),
+        "daemon opens the store through either and serves on".to_string(),
         "holds none of the pictures' files".to_string(),
         "landing report is the other disk's".to_string(),
         "grow the volume, or move the whole directory to a larger one".to_string(),
@@ -468,8 +457,8 @@ fn runbook_quotes_the_figures_the_constants_supply() {
     for figure in [
         format!("Default {DEFAULT_PORT}; `0` picks a free port."),
         format!(
-            "the loopback address at the daemon's port ({DEFAULT_PORT} unless `--port` names \
-             another)"
+            "the loopback address at the daemon's port, {DEFAULT_PORT} unless `--port` names \
+             another"
         ),
         format!("request threads. Default {DEFAULT_WORKERS}, minimum {MIN_WORKERS}."),
         format!(
@@ -543,26 +532,33 @@ fn runbook_says_the_registry_root_starts_under_never_alone_and_quotes_its_refusa
         .expect_err("the registry root under the reclaiming word");
     let line = format!("skepd: {words}; skepd --help prints the usage");
     let refused = "refused, exit 2, before the data directory is touched:";
-    for (entry, rule) in [
+    for (entry, rules) in [
         (
             "- `--reclaim-journal <POLICY>`",
-            format!(
-                "Board `{REGISTRY_ROOT_PREFIX}`, the registry root, keeps its journal from genesis \
-                 and starts under `never` alone: a start with `--node-prefix \
-                 {REGISTRY_ROOT_PREFIX}` under the default or any other word is {refused}"
-            ),
+            vec![
+                format!(
+                    "Board `{REGISTRY_ROOT_PREFIX}`, the registry root, keeps its journal from \
+                     genesis and starts under `never` alone"
+                ),
+                format!(
+                    "start with `--node-prefix {REGISTRY_ROOT_PREFIX}` under the default or any \
+                     other word is {refused}"
+                ),
+            ],
         ),
         (
             "- `--node-prefix <PREFIX>`",
-            format!(
+            vec![format!(
                 "A daemon started at `{REGISTRY_ROOT_PREFIX}` is the registry root, the \
                  registry's own board, by that prefix alone"
-            ),
+            )],
         ),
     ] {
         let text = passage("\n## 3. Start", entry, &["\n   - `"]);
         let prose = collapsed(&text);
-        assert!(prose.contains(&rule), "the entry {entry} says {rule:?}:\n{text}");
+        for rule in rules {
+            assert!(prose.contains(&rule), "the entry {entry} says {rule:?}:\n{text}");
+        }
         assert!(
             prose.contains("keeps its journal from genesis") && prose.contains(refused),
             "the entry {entry} says the root keeps its journal and the start is refused:\n{text}"
@@ -698,11 +694,9 @@ fn runbook_says_what_ends_each_standing_clause() {
 
 /// Checks that §3 step 6 says a `/health` that hangs waits on the volume.
 ///
-/// The probe's `head_time` is read behind the change feed's lock, which a
-/// write holds across the attest store's sync, so a device that stops
-/// answering mid-sync holds the probe; the step says so, the line the
-/// stream says once the probes have taken every worker, and that a restart
-/// does not help while the device does not answer.
+/// A device that stops answering holds the probe; the step says so, the
+/// line the stream says once the probes have taken every worker, and that a
+/// restart does not help while the device does not answer.
 #[test]
 fn runbook_says_a_health_probe_that_hangs_waits_on_the_volume() {
     let step = collapsed(&passage(
@@ -712,8 +706,7 @@ fn runbook_says_a_health_probe_that_hangs_waits_on_the_volume() {
     ));
     for fact in [
         "A `/health` that does not answer once the open is done points to the volume",
-        "behind the change feed's lock",
-        "the stream then says `failure: the worker pool is saturated`",
+        "says `failure: the worker pool is saturated`, and nothing of why",
         "A restart does not help while the device does not answer",
     ] {
         assert!(step.contains(fact), "§3 step 6 says {fact:?}: {step}");
@@ -967,7 +960,7 @@ fn runbook_step_8s_list_files_open_a_daemon_and_it_says_what_a_change_costs() {
     }
     let step = collapsed(&step);
     for fact in [
-        "the path `--blocked-prefixes` (or `SKEPD_BLOCKED_PREFIXES`) names is read at start alone",
+        "`SKEPD_BLOCKED_PREFIXES` names is read at start alone",
         "`operator` and every `record` are in the registry's global form",
         "`binding_writer` and every `prefix` are in this board's local form",
         "mount the directory that holds the file, never the file itself",

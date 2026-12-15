@@ -819,215 +819,192 @@ checkpoint left to stand in, are answered in Upgrade, steps 3 and 4.
    cargo build --release -p skepd
    ```
 
-   It lands at `target/release/skepd`. The other way to it is the
-   prebuilt archive for your platform, which README.md's Prebuilt
-   binaries section says how to check. Name `-p skepd` alone in
-   that command: Cargo unifies features across one build, and a
-   `--workspace` build that compiles the test suites turns the
-   signer on for everything it builds, where the daemon's own build
-   holds no signer and only verifies. The toolchain is pinned in
-   `rust-toolchain.toml` and the dependencies in `Cargo.lock`.
-   Three features matter:
+   It lands at `target/release/skepd`. Or take the prebuilt archive
+   for your platform, and check it as README.md's Prebuilt binaries
+   section says. Name `-p skepd` alone in that command, never
+   `--workspace`. Three features matter:
 
    - `observe`, on by default: the `GET /dump` route, a dump of the
      board's world. Build with `--no-default-features` to leave it
      out.
-   - `client`, off by default: the guest reader at `GET /`, one
-     self-contained page that reads the board and holds no key,
-     token or session. It is off so that a hosted image serves no
-     page unless you chose to; packaged notebook builds turn it on.
-   - `test-hooks`, off: the test suites' hooks. Never build a
-     binary you run with it. The one dev exception: `skep-dev serve
-     --own`, under skep-cli's `dev-hooks` feature, links a
-     `test-hooks` daemon IN-PROCESS for a throwaway board on a dev
-     machine, serving nothing to others.
+   - `client`, off by default: the guest reader at `GET /`, a page
+     that reads the board and holds no key.
+   - `test-hooks`, off: the test suites' hooks. Never build a binary
+     you run with it. The one exception is `skep-dev serve --own`,
+     under skep-cli's `dev-hooks` feature. It links one in-process,
+     for a throwaway board that serves no one else.
 
-2. **Run it**, for a notebook you keep, with its origin set and
-   local trust off:
+2. **Run it**, for a notebook you keep, with its origin set and local
+   trust off:
 
    ```
    skepd --data-dir <DIR> --create --origin http://127.0.0.1:8642 --no-local-trust
    ```
 
-   `<DIR>`, or `SKEPD_DATA_DIR`, is the board's directory, the one
-   setting the daemon requires; `--create` is the first start's
-   word, and every later start drops it. A notebook you keep lives in the
-   platform's data directory: on macOS
-   `~/Library/Application Support/skep/board/`; on Linux
-   `$XDG_DATA_HOME/skep/board/`, by default
-   `~/.local/share/skep/board/`; on Windows
-   `%LOCALAPPDATA%\skep\board\`, once the daemon builds there
-   (Running it as a service, 9.3). Any other path works on a
-   filesystem that makes hard links — APFS, HFS+, ext4, XFS, btrfs
-   and ZFS do; FAT, exFAT and some network shares do not, and the
-   daemon refuses to start on one (step 3) — outside a synced
-   folder (Back up, step 1). Under `--create` the directory is made
-   where it does not exist, readable by you alone — the directory
-   mode 700 and each file 600 — and the board begun at genesis,
-   said in the open's report (step 3, item 6). Every later start
-   names the directory alone and recovers the board there. A start
-   without `--create` on a directory holding no journal — a
-   mistyped path, a volume not mounted over its mount point, an
-   empty directory — is refused, exit 2, nothing created and no
-   port held, since the open would otherwise make and serve an
-   empty board there; `--create` on a directory holding a board is
-   refused the same way:
+   `<DIR>`, or `SKEPD_DATA_DIR`, is the board's directory. It is the
+   one setting the daemon requires. A notebook you keep lives in the
+   platform's data directory:
+
+   - on macOS, `~/Library/Application Support/skep/board/`;
+   - on Linux, `$XDG_DATA_HOME/skep/board/`, by default
+     `~/.local/share/skep/board/`;
+   - on Windows, `%LOCALAPPDATA%\skep\board\`, once the daemon builds
+     there (Running it as a service, 9.3).
+
+   Any other path works on a filesystem that makes hard links,
+   outside a synced folder (Back up, step 1). APFS, HFS+, ext4, XFS,
+   btrfs and ZFS make them. FAT, exFAT and some network shares do
+   not, and the daemon refuses to start on one (step 3).
+
+   Give `--create` to the first start alone. It makes the directory
+   where it does not exist, readable by you alone: the directory mode
+   700, each file 600. The board begins at genesis, and the open's
+   report says so (step 3, item 6). Every later start names the
+   directory alone and recovers the board there.
+
+   A start without `--create` on a directory holding no journal is
+   refused, exit 2. Nothing is created and no port is held. A
+   mistyped path, a volume not mounted over its mount point or an
+   empty directory meets this refusal. So does `--create` on a
+   directory holding a board:
 
    ```
    skepd: no board at {path}: no journal segment stands there; pass --create to begin one there, or name the board's directory; skepd --help prints the usage
    skepd: --create: a board stands at {path} already; start it without --create; skepd --help prints the usage
    ```
 
-   The directory is one volume, the blob store inside it at
-   `blobs/`. Never move `blobs/` to another disk behind a symbolic
-   link or a mount: the daemon opens the store through either and
-   serves on, but a snapshot of the data directory's volume (Back
-   up, step 1) then holds none of the pictures' files, nor does a
-   copy that keeps the link as a link, and the free space the open
-   and each checkpoint's landing report is the other disk's, so no
-   line says how near the journal's own volume is to full. For
-   room, grow the volume, or move the whole directory to a larger
-   one with the daemon stopped, starting it only once all of
-   `blobs/` has landed (Restore, step 4).
+   The directory is one volume, the blob store inside it at `blobs/`.
+   Never move `blobs/` to another disk behind a symbolic link or a
+   mount. The daemon opens the store through either and serves on.
+   But a snapshot of the data directory's volume (Back up, step 1)
+   then holds none of the pictures' files. Nor does a copy that keeps
+   the link as a link. Then the free space the open and each
+   checkpoint's landing report is the other disk's. For room, grow
+   the volume, or move the whole directory to a larger one with the
+   daemon stopped. Start it only once all of `blobs/` has landed
+   (Restore, step 4).
 
-   `--origin` names the origin a signed session binds to, the
-   loopback address at the daemon's port (8642 unless `--port`
-   names another): once the board is claimed, a signed session is
-   accepted from the configured origins alone, and a claimed board
-   with none refuses every one. `--no-local-trust` closes the door
-   any program on this machine could otherwise walk through as you:
-   once the board is claimed, a bare, unsigned session is refused,
-   where with local trust on any loopback party may write as any
-   principal. Leave local trust on only for a throwaway board you
-   develop against, whose dev provider opens a bare session
-   (`README.md`, Running a daemon for frontend development), knowing
-   that every program on this machine, and every other user of it,
-   can then read your drafts and write as you. `skep-mcp` needs none
-   of it: it opens a signed session with the key its store holds for
-   the agent's principal, so run it with local trust off, as you run
-   `skep`.
+   `--origin` names the origin a signed session binds to. For a
+   notebook that is the loopback address at the daemon's port, 8642
+   unless `--port` names another. Once the board is claimed, a signed
+   session is accepted from the configured origins alone. A claimed
+   board with none refuses every one.
 
-   The other settings follow, these two among them, each with its
-   environment variable where it has one; a flag beats its variable.
+   `--no-local-trust` refuses a bare, unsigned session once the board
+   is claimed. With local trust on, any loopback party may write as
+   any principal. Leave local trust on only for a throwaway board you
+   develop against (`README.md`, Running a daemon for frontend
+   development). Every program on this machine, and every other user
+   of it, can then read your drafts and write as you. Run `skep-mcp`
+   with local trust off too, as you run `skep`.
+
+   Every setting follows, these two among them, each with its
+   environment variable where it has one. A flag beats its variable.
    A `SKEPD_` variable the daemon does not read is refused at start,
-   named beside the ones it does, exit 2: a misspelled
-   `SKEPD_BLOCKED_PREFIX` would otherwise start the board with no
-   list, its open saying only that none was named.
+   exit 2. The refusal names it beside the ones the daemon reads.
 
-   - `--port <PORT>` (`SKEPD_PORT`): the TCP port, on the address
-     `--bind <ADDR>` (`SKEPD_BIND`) names — 127.0.0.1 by default, the
-     only safe value outside a container whose network is the
-     boundary (the hosted image: `README.md`, Running the hosted
-     image). Default 8642; `0` picks a free port.
-   - `--workers <N>` (`SKEPD_WORKERS`): request threads. Default
-     24, minimum 23. The minimum moves with the daemon's pools: a
-     binary that raises it refuses a start whose count is below it,
-     exit 2, naming the minimum, so a unit or an image that sets
-     `SKEPD_WORKERS` takes the new figure before the upgrade. Each
-     worker can hold one request body of up to 8 MiB on `/op` and
-     `/op-at`, which the daemon parses whole as JSON before any other
-     check, at about twenty times its size:
-     about 160 MiB of transient memory per worker reading a body at
-     the cap, so a count raised for more concurrent clients raises
-     the daemon's peak with it. `failure: the worker pool is
-     saturated` says every worker was busy at once and new
-     connections, `/health` among them, waited until one freed;
-     `landing: the worker pool has room again`, that they have stood
-     free a hold-down. A count raised gives more connections a
-     worker, at the memory figure above; where the line comes with a
-     `/health` that hangs on the volume (step 6), more workers park
-     as the rest did.
-   - `--checkpoint-every <COMMITS>` (`SKEPD_CHECKPOINT_EVERY`): a
-     checkpoint every this many commits, or sooner where the
-     journal's byte bound crosses first (a quarter of the newest
-     checkpoint's size, never below 24 MiB, which no setting moves).
-     Default 1,024; 0 is refused, exit 2. With the next setting it
-     decides how far behind the head the oldest kept checkpoint
-     stands: the oldest moment `/op-at` can rebuild where the
-     journal is reclaimed below it, and the most a walk behind the
-     listener re-covers of a lost `commits.log` (step 3, item 11).
-     Each checkpoint is a whole copy of the board, written on the
-     daemon's own thread: a smaller count costs more writes and
-     holds a shorter history on disk.
-   - `--retain-checkpoints <N>` (`SKEPD_RETAIN_CHECKPOINTS`): keep
-     the newest N checkpoints, each a whole copy of the board on the
-     volume. Default 2; 0 is refused, exit 2. The oldest is where the
-     open falls back to when a newer one refuses (step 3, item 5),
-     and the floor the journal is reclaimed below, where it is. The
-     state of each retained checkpoint the daemon wrote, or started
-     from, is also held in memory, sharing what has not changed since,
-     so a larger N costs resident memory too.
-   - `--reclaim-journal <POLICY>` (`SKEPD_RECLAIM_JOURNAL`): what a
-     checkpoint's landing does to the journal below the oldest kept
-     checkpoint. `below-oldest-checkpoint`, the default, reclaims
-     it, so a history read below that checkpoint answers `410
-     history_reclaimed` (the floor is the oldest moment still
-     readable); `never` keeps every journal segment since genesis
-     while the usual checkpoints stand, so every past state stays
-     readable at the journal's cost on disk (The full volume, step
-     7), a read far below the oldest checkpoint folding from genesis
-     through the kept journal. Any other word is refused, exit 2.
-     The three are read at every start and kept nowhere, so a board
-     run under `never` and restarted without the word reclaims at
-     its next landing; the open names the three in force (step 3,
-     item 4). Board `1.1`, the registry root, keeps its journal from
-     genesis and starts under `never` alone: a start with
-     `--node-prefix 1.1` under the default or any other word is
-     refused, exit 2, before the data directory is touched:
+   - `--port <PORT>`, variable `SKEPD_PORT`: the TCP port. Default
+     8642; `0` picks a free port.
+   - `--bind <ADDR>`, variable `SKEPD_BIND`: the address the port is
+     bound on. Default 127.0.0.1. Change it only inside a container
+     whose network is the boundary, as the hosted image does
+     (`README.md`, Running the hosted image).
+   - `--workers <N>`, variable `SKEPD_WORKERS`: request threads.
+     Default 24, minimum 23. A count below the minimum is refused,
+     exit 2, naming the minimum. A later build may raise the minimum,
+     so a unit or an image that sets `SKEPD_WORKERS` takes the new
+     figure before the upgrade. Each worker can hold one request body
+     of up to 8 MiB on `/op` and `/op-at`. That costs about 160 MiB
+     of transient memory per worker reading a body at the cap. So a
+     raised count raises the daemon's peak memory with it.
+     `failure: the worker pool is saturated` says every worker was
+     busy at once. New connections, `/health` among them, waited
+     until one freed. `landing: the worker pool has room again` says
+     they have stood free a hold-down. A raised count gives more
+     connections a worker, at the memory cost above. Where the line
+     comes with a `/health` that hangs on the volume (step 6), more
+     workers park as the rest did.
+   - `--checkpoint-every <COMMITS>`, variable
+     `SKEPD_CHECKPOINT_EVERY`: a checkpoint every this many commits,
+     or sooner at a byte bound no setting moves. Default 1,024; 0 is
+     refused, exit 2. A smaller count costs more writes and holds a
+     shorter history on disk. With the next setting, it sets how far
+     back the oldest kept checkpoint stands. That is the oldest
+     moment `/op-at` can rebuild where the journal is reclaimed. It
+     also bounds how much of a lost `commits.log` a walk re-covers
+     (step 3, item 11).
+   - `--retain-checkpoints <N>`, variable `SKEPD_RETAIN_CHECKPOINTS`:
+     keep the newest N checkpoints, each a whole copy of the board on
+     the volume. Default 2; 0 is refused, exit 2. The oldest is where
+     the open falls back to when a newer one refuses (step 3, item
+     5). Under the default, the journal is reclaimed below it. Each
+     retained checkpoint is also held in memory, so a larger N costs
+     resident memory too.
+   - `--reclaim-journal <POLICY>`, variable `SKEPD_RECLAIM_JOURNAL`:
+     what a checkpoint's landing does to the journal below the oldest
+     kept checkpoint. `below-oldest-checkpoint`, the default,
+     reclaims it. A history read below that checkpoint then answers
+     `410 history_reclaimed`. `never` keeps every journal segment
+     since genesis. Every past state then stays readable, at the cost
+     of the whole journal on disk. Each checkpoint's landing line
+     then reads `nothing reclaimed` (The full volume, step 6). Any
+     other word is refused, exit 2. The three checkpoint settings are
+     read at every start and kept nowhere. So a board run under
+     `never` and restarted without the word reclaims at its next
+     landing. The open names the three in force (step 3, item 4).
+     Board `1.1`, the registry root, keeps its journal from genesis
+     and starts under `never` alone. A start with `--node-prefix 1.1`
+     under the default or any other word is refused, exit 2, before
+     the data directory is touched:
 
      ```
      skepd: --node-prefix 1.1: board 1.1 is the registry root, which keeps its journal from genesis (REG-3.15); start it with --reclaim-journal never (or SKEPD_RECLAIM_JOURNAL=never); skepd --help prints the usage
      ```
-   - `--local-trust` or `--no-local-trust`
-     (`SKEPD_LOCAL_TRUST=true|false`): whether bare, unsigned
-     sessions from this machine are honoured once the board is
-     claimed. On by default; a board served to others must pass
-     `--no-local-trust`.
-   - `--uploads` or `--no-uploads` (`SKEPD_UPLOADS=true|false`):
-     the upload family, open by default. Closed, an upload's
-     creation and resume are refused `403 upload_refused` with the
-     `detail` `uploads_closed`, and everything else serves.
-   - `--origin <ORIGIN>` (`SKEPD_ORIGIN`, comma-separated): an
-     origin the board answers for, repeatable. Once the board is
-     claimed, a signed session is accepted from these alone. Any
-     `--origin` replaces the variable's list; repeated, the flags add
-     to one another.
-   - `--blocked-prefixes <FILE>` (`SKEPD_BLOCKED_PREFIXES`): the
-     blocked-prefix list. The path is read at start alone, so a
-     board started without one blocks nothing until a restart names
-     a file. The file is read at every start, before anything under
-     the data directory is touched: a file that cannot be read, or is
-     not a list, stops the start and leaves the directory as it found
-     it. It is read again whenever it is replaced, at the next
-     request: write the new list beside it and rename it over
-     (step 8).
-   - `--node-prefix <PREFIX>` (`SKEPD_NODE_PREFIX`): the board's
-     node prefix, `1.N`. Without it the blocked-prefix list's
-     off-board test is off. A daemon started at `1.1` is the
-     registry root, the registry's own board, by that prefix alone,
-     however it is spelled (`1.01` is `1.1`; `1.1.3`, beneath it, is
-     another board): it keeps its journal from genesis, so it starts
-     under `--reclaim-journal never` (`SKEPD_RECLAIM_JOURNAL=never`)
-     alone, and under the default or any other word it is refused,
-     exit 2, before the data directory is touched:
+   - `--local-trust` or `--no-local-trust`, variable
+     `SKEPD_LOCAL_TRUST=true|false`: whether bare, unsigned sessions
+     from this machine are honoured once the board is claimed. On by
+     default. A board served to others must pass `--no-local-trust`.
+   - `--uploads` or `--no-uploads`, variable
+     `SKEPD_UPLOADS=true|false`: the upload family, open by default.
+     Closed, an upload's creation and resume are refused
+     `403 upload_refused`, its `detail` `uploads_closed`. Everything
+     else serves.
+   - `--origin <ORIGIN>`, variable `SKEPD_ORIGIN`, comma-separated:
+     an origin the board answers for, repeatable. Any `--origin`
+     replaces the variable's list. Repeated, the flags add to one
+     another.
+   - `--blocked-prefixes <FILE>`, variable `SKEPD_BLOCKED_PREFIXES`:
+     the blocked-prefix list, read at start (step 8). A file that
+     cannot be read, or is not a list, stops the start and leaves the
+     directory as it found it. A replaced file is read again at the
+     next request.
+   - `--node-prefix <PREFIX>`, variable `SKEPD_NODE_PREFIX`: the
+     board's node prefix, `1.N`. Without it the blocked-prefix list's
+     off-board test is off. A daemon started at `1.1` is the registry
+     root, the registry's own board, by that prefix alone. So is one
+     started at `1.01`, while `1.1.3`, beneath it, is another board.
+     The root keeps its journal from genesis, so it starts under
+     `--reclaim-journal never` alone. Under the default or any other
+     word it is refused, exit 2, before the data directory is
+     touched:
 
      ```
      skepd: --node-prefix 1.1: board 1.1 is the registry root, which keeps its journal from genesis (REG-3.15); start it with --reclaim-journal never (or SKEPD_RECLAIM_JOURNAL=never); skepd --help prints the usage
      ```
-   - `--cut-damaged-tail` (`SKEPD_CUT_DAMAGED_TAIL=true|false`):
-     accept, for this one start, the cut of a journal tail the open
-     refuses as damage (step 3, item 8), every byte of it kept
-     beside the journal first. Give it to one start, by hand, and
-     never keep it in a unit file: a start that needs no cut says
-     so, and a later damage would then be cut unasked.
-   - `--create`: begin a board where none stands, as above. A flag
-     and no variable: it is the first start's alone.
-   - `--allow-preview-keys`: a development setting, with no
-     variable. A served board runs without it.
+   - `--cut-damaged-tail`, variable
+     `SKEPD_CUT_DAMAGED_TAIL=true|false`: accept, for this one start,
+     the cut of a journal tail the open refuses as damage (step 3,
+     item 8). Every byte of it is kept beside the journal first. Give
+     it to one start, by hand, and never keep it in a unit file. Left
+     there, a later damage would be cut unasked.
+   - `--create`: begin a board where none stands, as above. It is a
+     flag with no variable, for the first start alone.
+   - `--allow-preview-keys`: a development setting, with no variable.
+     A served board runs without it.
 
    `skepd --help` prints the whole text. A command line the daemon
-   cannot read is refused with one line, exit 2 — and, where stderr
-   is a terminal, the whole text after it. Anywhere else, a service
+   cannot read is refused with one line, exit 2. Where stderr is a
+   terminal, the whole text follows it. Anywhere else, a service
    manager's log among them, the one line ends by naming `--help`:
 
    ```
@@ -1037,51 +1014,39 @@ checkpoint left to stand in, are answered in Upgrade, steps 3 and 4.
 3. **Read the open's report** on stderr. After the prefix and the
    time, each line opens with a class word: `open:` for the report,
    `warning (at open):` or `warning (at start):`, `failure:`,
-   `landing:`. The binary's
-   own refusals, written as it exits, carry neither a time nor a
-   class word; they are quoted whole, from `skepd:`. In the order
-   the daemon writes them:
+   `landing:`. The binary's own refusals, written as it exits, carry
+   neither a time nor a class word. They are quoted whole, from
+   `skepd:`. In the order the daemon writes them:
 
-   1. The port is bound first, at the address `--bind` names,
-      127.0.0.1 unless another is given. A port another process
-      holds refuses the start at once, exit 1, before anything in
-      the data directory is read or written:
+   1. The port, bound first, at the address `--bind` names. A port
+      another process holds refuses the start, exit 1, before
+      anything in the data directory is read or written:
 
       ```
       skepd: bind {address}:{port}: {error}
       ```
 
-   2. A data directory that other users can read is refused,
-      exit 1:
+   2. A data directory that other users can read is refused, exit 1:
 
       ```
       skepd: the data directory {path} is mode {mode}: other users of this machine can read the board; chmod 700 {path} and start again
       ```
 
    3. The build's version and commit, as `skepd --version` names
-      them, the formats this build reads and the features it was
-      built with come first of the open's own lines:
+      them, the formats it reads and its features:
 
       ```
       open: version {version} ({commit}); this build reads journal format SKJ4, checkpoint format SKC4 and world format 0x534b505700000001; built with {features}
       ```
 
-      `{commit}` tells two builds of one version apart; a build
-      that named none reads `unknown`. `{features}` names the
-      optional features the binary was built with — `observe`,
-      `client`, `test-hooks`, in that order — or reads
-      `no optional feature`: step 1's build reads `observe`, and a
-      binary you run never names `test-hooks` (step 1).
+      `{commit}` tells two builds of one version apart, and reads
+      `unknown` where the build named none. Then `{features}` lists
+      `observe`, `client` and `test-hooks`, in that order, or reads
+      `no optional feature`. Step 1's build reads `observe`. A binary
+      you run never names `test-hooks` (step 1).
 
    4. The directory, before anything is read from it, then the three
-      checkpoint settings this start runs under (step 2) — the
-      cadence's count, the checkpoints kept and the journal's
-      reclamation, each the flag's or the variable's where one was
-      given and the default otherwise — said once the blocked-prefix
-      list has been read and before the engine opens under them, so
-      a start the engine refuses shows what it was refused under,
-      and a start the list refuses (step 2) says the version, the
-      directory and the refusal alone:
+      checkpoint settings this start runs under (step 2):
 
       ```
       open: data-dir {path}
@@ -1091,7 +1056,7 @@ checkpoint left to stand in, are answered in Upgrade, steps 3 and 4.
       Under `--reclaim-journal never` the reclamation clause reads
       `the journal kept whole, never reclaimed (--reclaim-journal
       never)`. A board that ran under `never` and comes up without
-      the word reads the default here, and reclaims at its next
+      the word reads the default here. It reclaims at its next
       landing.
 
    5. Each retained checkpoint the open passed over:
@@ -1101,29 +1066,29 @@ checkpoint left to stand in, are answered in Upgrade, steps 3 and 4.
       ```
 
       `{why}` is the checkpoint's own refusal. One written before a
-      change to the world's layout, which the world format does not
-      mark while every board is a development artifact (Upgrade,
-      step 4), reads `a body in another layout of world format
-      {format}, an older build's most often: its {slice} slice does
-      not decode under this build's layout (the decoder's words:
-      …)`. The board opened whole from `{base}`: nothing is to undo.
+      change to the world's layout reads `a body in another layout of
+      world format {format}, an older build's most often: its {slice}
+      slice does not decode under this build's layout (the decoder's
+      words: …)` (Upgrade, step 4). The board opened whole from
+      `{base}`, so nothing is to undo.
 
-      And, after them, the corrupt runs the open read below its
-      start point and passed over (`{runs} corrupt runs lie below …
-      and were PASSED OVER — the first: …` where there are several):
+      After them, the corrupt runs the open read below its start
+      point and passed over:
 
       ```
       warning (at open): a corrupt run lies below the start point {base} and was PASSED OVER — corrupt run {span}, holding no position above position {n}: a history read from a base below position {n}, or an open that falls back to one, meets it and refuses; {act}
       ```
 
-      The board serves: `{base}` holds every position the run does.
-      But a history read from an older base refuses at the run, and
-      so would this open the day `{base}` fails to load. Do the act
-      the line names while `{base}` stands: a run in closed segments
-      is cleared by restoring those files alone from a copy that
-      holds the segment named after them; a run in the active
-      segment stays until that segment has closed and a landing
-      reclaims the journal below it.
+      Where there are several, the line opens `{runs} corrupt runs
+      lie below … and were PASSED OVER — the first: …`. The board
+      serves. A history read from an older base refuses at the run.
+      So would this open, the day `{base}` fails to load. Do the act
+      the line names while `{base}` stands:
+
+      - a run in closed segments: restore those files alone from a
+        copy that holds the segment named after them;
+      - a run in the active segment: it stays until that segment has
+        closed and a landing reclaims the journal below it.
 
    6. The recovery, `{base}` being `checkpoint.{n}` or `genesis`:
 
@@ -1131,30 +1096,16 @@ checkpoint left to stand in, are answered in Upgrade, steps 3 and 4.
       open: recovered from {base} to position {position}, {n} commits replayed, in {ms} ms
       ```
 
-      `{position}` is the committed head the open came back at:
-      every write acknowledged at or below it stands. On a large
-      board the open takes a while, and the board answers nothing
-      until it is done. This line says how long the recovery took.
+      `{position}` is the committed head the open came back at. Every
+      write acknowledged at or below it stands. On a large board the
+      open takes a while. The line says how long it took.
 
-      Where no journal stood in the data directory, no segment and
-      no checkpoint, the open began a new board rather than
-      recovering one, and says so after this line — the first
-      start's landing under `--create`, the one word the binary
-      begins a board under (step 2):
+      Where no journal stood, the open began a new board under
+      `--create` (step 2). It says so after the recovery's line:
 
       ```
       open: no journal stood in the data directory: this open began a new board at genesis, as --create asked; start it again without --create
       ```
-
-      The binary says no other form of it: a start without
-      `--create` on a directory holding no journal is refused
-      before the open (step 2), so a board that had a journal is
-      never silently begun again. A program that embeds the
-      daemon's library opens without the word and begins a board
-      unasked; its line is the tell of a wrong directory instead,
-      saying that on a board that had one the directory named
-      above is not where it lives, and to stop the daemon before a
-      write lands on the new board.
 
    7. A checkpoint a crash left half-written, now removed:
 
@@ -1163,55 +1114,53 @@ checkpoint left to stand in, are answered in Upgrade, steps 3 and 4.
       ```
 
    8. A write caught before its commit was durable, cut from the
-      journal's tail. Said only where bytes were cut; an open after
-      a clean stop says nothing here:
+      journal's tail. Said only where bytes were cut:
 
       ```
       open: journal tail cut ({bytes} bytes, beginning at byte {byte} of {segment}, past position {position}): the un-acked tail a crash or a kill left past the last committed marker — a write caught before its commit was durable, never acknowledged — removed by the open; every acknowledged write stands
       ```
 
-      `{position}` is the committed head the open left: every write
-      at or below it stands. A crash's tail is one interrupted
-      append's bytes — the records of one write and at most one
-      short or failing frame, never more than 67,174,400 bytes —
-      and every open cuts it of its own accord, keeping nothing.
+      `{position}` is the committed head the open left. Every write
+      at or below it stands. A crash leaves at most one interrupted
+      append, and every open cuts it of its own accord, keeping
+      nothing.
 
-      A tail of any other shape is damage, and the write it holds
-      may have been acknowledged: an intact commit marker that
-      commits nothing, its records failing their check — rot in the
-      last acknowledged write, or a rewrite of it; a frame that
-      passes its check and does not decode, which no torn write
-      leaves; or no intact frame over more bytes than one append
-      leaves. The open refuses it, exit 1, the journal as it found
-      it, and the refusal says which, the position the tail
-      claims, that nothing was cut, and the two acts:
+      A tail of any other shape is damage, and the write it holds may
+      have been acknowledged. The open refuses it, exit 1, and leaves
+      the journal as it found it. The refusal says which shape, the
+      position the tail claims, that nothing was cut, and the two
+      acts:
 
       ```
       skepd: engine open: durable committed data cannot be read; position {claimed} names the damage: damaged journal tail: the {bytes} bytes after the last committed marker at position {position}, from byte {byte} of {segment}, are not a crash's — {tell}; nothing was cut. Two acts: restore {segment} from a copy, or open once accepting the cut, which first keeps every one of the {bytes} bytes beside the journal as {segment}.cut-{byte} and then cuts them, handing out no position the tail claims; under skepd the one-start flag is --cut-damaged-tail (SKEPD_CUT_DAMAGED_TAIL=true), given to one start and never kept in a unit file
       ```
 
-      `{tell}` is one of three: `the intact commit marker at byte
-      {byte} of {segment} commits nothing — the records it closes
-      fail their check — and claims position {claimed}, the position
-      the write it closed was acknowledged at: rot in that write's
-      records, or a rewrite of them`; `the frame at byte {byte} of
-      {segment} passes its CRC and does not decode, which no torn
-      write leaves: a rewrite, or a frame this build does not read`;
-      or `no intact frame stands among them and they are longer than
-      one interrupted append leaves (67174400 bytes: a transaction at
-      the budget and its signature slot at the cap): decay over the
-      journal's trailing bytes, or bytes no writer of this journal
-      left`. `{claimed}` is the position an intact marker in the tail
-      claims — the one that write's acknowledgement named, and `GET
-      /changes` named it by while it stood — or, where no marker
-      reads, the first position above the head. The refusal repeats
-      at every start until one of the two acts, and under a unit
-      that restarts on failure each attempt refuses and touches
-      nothing (Running it as a service). Restore `{segment}` from a
-      copy that holds it whole (Restore), and the write stands; or,
-      where no copy does, start once under `--cut-damaged-tail`
-      (step 2), which keeps, cuts and says so as a failure, since
-      the cut may have taken a write the daemon acknowledged:
+      `{tell}` is one of three:
+
+      - `the intact commit marker at byte {byte} of {segment} commits
+        nothing — the records it closes fail their check — and claims
+        position {claimed}, the position the write it closed was
+        acknowledged at: rot in that write's records, or a rewrite of
+        them`;
+      - `the frame at byte {byte} of {segment} passes its CRC and
+        does not decode, which no torn write leaves: a rewrite, or a
+        frame this build does not read`;
+      - `no intact frame stands among them and they are longer than
+        one interrupted append leaves (67174400 bytes: a transaction
+        at the budget and its signature slot at the cap): decay over
+        the journal's trailing bytes, or bytes no writer of this
+        journal left`.
+
+      `{claimed}` is the position an intact marker in the tail
+      claims. Where no marker reads, it is the first position above
+      the head. The refusal repeats at every start until one of the
+      two acts is done. Under a unit that restarts on failure, each
+      attempt refuses and touches nothing (Running it as a service).
+
+      Restore `{segment}` from a copy that holds it whole (Restore),
+      and the write stands. Where no copy does, start once under
+      `--cut-damaged-tail` (step 2). That start keeps the bytes, cuts
+      them and says so as a failure:
 
       ```
       failure: journal tail cut ({bytes} bytes, beginning at byte {byte} of {segment}, past position {position}), {n} of its frames intact on disk — a commit marker whose records failed their check, or a frame no writer of this format writes, the signature of rot in or a rewrite of the journal's last transaction rather than of a crash — cut under --cut-damaged-tail: a write this daemon acknowledged may be among the cut, at position {claimed}, the position an intact commit marker in the cut claims; the open kept the cut bytes in {kept}, beside the journal in the data directory, where no open reads, moves or removes it — copy it off the volume before you remove it; positions ({position}, {claimed}] are left a gap and the next write takes position {next}, so a client holding that acknowledgement is answered a missing write, never another's; check the volume and its device
@@ -1224,82 +1173,66 @@ checkpoint left to stand in, are answered in Upgrade, steps 3 and 4.
       left, rather than a crash — cut under --cut-damaged-tail: …`
       instead.
 
-      `{claimed}` is the position that write's acknowledgement named,
-      and `GET /changes` named it by while it stood: a client holding
-      an acknowledgement at that position holds the write the cut
-      took. The order starts past it: positions `({position},
-      {claimed}]` are never given out again, and the next write
-      takes `{next}`, the one after the claim, so that client is
-      answered a missing write at its position, and never another's
-      write under the position its own was acknowledged at. Where
-      no intact marker in the cut claims a position above the head,
-      the line reads `at a position above {position}` instead; and
-      there, as where the claim is one the cut's bytes could not
-      have carried — more positions above the head than its frames
-      could hold — the line ends `; the next write takes position
-      {next}`, the one after the head, since the tail claimed
-      nothing the order can be held to.
+      Where no intact marker in the cut claims a position above the
+      head, the line reads `at a position above {position}` instead.
+      There, and where the claim is more positions above the head
+      than the cut's frames could hold, the line ends
+      `; the next write takes position {next}`. That `{next}` is the
+      one after the head.
 
-      The cut bytes are gone from the journal, and every one of them
-      was kept first, before a byte was cut: `{kept}` names the files,
-      in the data directory beside the journal —
-      `{segment}.cut-{byte}` for the cut segment's bytes from byte
-      `{byte}` on, and `seg-{n}.wal.cut-0` for each later segment the
-      cut took whole, a name already standing passed over for
-      `….1`, `….2`. Where the cut kept several, the line names them
-      all. They are the one copy of the write the cut may have taken,
-      and the evidence of what befell it: a flipped bit in a record
-      that fails its check points at the disk, an intact frame that
-      no writer writes at a rewrite. No open reads, moves, removes or
-      writes over them, and the journal goes on as if the tail were
-      gone. Copy them off the volume, keep them until the write is
-      accounted for, then remove them. Never move one back under its
-      segment's name: the positions it holds are the next commits'
-      to take again, and the segment that name may since have been
-      given is theirs.
+      `{kept}` names each file the cut kept, beside the journal in
+      the data directory:
 
-      The change feed's files held that write's lines too, above the
-      head the cut left: the open drops them and keeps them beside
-      each file the same way (item 11; Restore, step 5), and the
-      listing at the end of the change feed's lines names them with
-      the journal's.
+      - `{segment}.cut-{byte}`, the cut segment's bytes from byte
+        `{byte}` on;
+      - `seg-{n}.wal.cut-0` for each later segment the cut took
+        whole;
+      - `….1`, `….2` where a name already stood.
+
+      They are the one copy of the write the cut may have taken. Copy
+      them off the volume, keep them until the write is accounted
+      for, then remove them. Never move one back under its segment's
+      name. The open also drops the change feed's lines above the
+      cut's head. It keeps them beside each file the same way (item
+      11; Restore, step 5).
 
       The flag is for that one start. The next start, without it,
-      recovers as every start does and lists the kept files again
-      (item 11). Given to a start that finds no damage — a clean
-      tail, or a crash's, cut as every open cuts it — it keeps
-      nothing and says so, and the start goes on:
+      lists the kept files again (item 11). Given to a start that
+      finds no damage, the flag keeps nothing and says so, and the
+      start goes on:
 
       ```
       open: --cut-damaged-tail was given and no damaged tail stood: nothing was kept; the flag is for one start — remove it from the command line or the unit file
       ```
 
-      The board already serves by the time the cut's line is read:
-      check the volume and its device now.
+      The board serves by the time you read the cut's line. Check the
+      volume and its device now.
 
-      The inventory reports the bytes cut as `journal.tail_cut`, the
-      position the cut claimed as `journal.tail_cut_claimed` and the
-      kept files as `journal.tail_cut_kept` (Stop, step 2; Back up,
-      step 2); over a copy whose tail is damage it refuses, as the
-      open does, and cuts nothing.
+      The inventory reports the cut (Stop, step 2; Back up, step 2):
+
+      - `journal.tail_cut`, the bytes cut;
+      - `journal.tail_cut_claimed`, the position the cut claimed;
+      - `journal.tail_cut_kept`, the kept files.
+
+      Over a copy whose tail is damage, the inventory refuses as the
+      open does and cuts nothing.
 
    9. What the blob store's open found of its two logs,
-      `blobs/uploads.log` and `blobs/leases.log`, where anything —
-      a crash's torn last line, its newline unwritten, cut as the
-      open's own repair:
+      `blobs/uploads.log` and `blobs/leases.log`. A crash's torn last
+      line is cut as the open's own repair:
 
       ```
       open: {log}: a torn last line cut ({n} bytes), a crash's or a kill's, never answered over; every acknowledged {upload | lease} stands
       ```
 
-      and, as failures, a whole line that does not read — damage to
-      a record the store answered over, cut with every whole line
-      after it and kept first beside the log as `{log}.cut-{at}`
-      (`….{k}` where that name stood) — lines another build wrote,
-      or damaged ones, read as no record and removed by the open's
-      compaction, and a log absent beside a standing store — one a
-      deposit had reached, or whose other log stood; a `blobs/` made
-      by hand before the first start is no store — begun empty:
+      As failures, the open says three things:
+
+      - a whole line that does not read, cut with every whole line
+        after it, and kept first as `{log}.cut-{at}`, or `….{k}`
+        where that name stood;
+      - lines another build wrote, or damaged ones, removed by the
+        open's compaction;
+      - a log absent beside a standing store, begun empty.
 
       ```
       failure: {log}: trust ends at byte {at} of {len}; the {n} bytes after it are cut, kept in {log}.cut-{at}: a whole line that does not read, which no crash leaves — damage to {upload | lease}s the store answered over, {m} whole lines after it cut with it; each lost {upload | lease} reads as none, cured by a re-PUT
@@ -1307,74 +1240,75 @@ checkpoint left to stand in, are answered in Upgrade, steps 3 and 4.
       failure: {log} was absent beside a standing store, and is begun empty: every {upload | lease} it held reads as none, cured by a re-PUT
       ```
 
-      A lost upload record is no upload: its partial is removed as
-      an orphan, and its client's resume is answered `404
-      no_upload`. A lost lease is no lease, and the pruner's pass
-      would take the file it held as unreferenced: so where the
-      lease log's line is a failure, the open halts the pass's
-      unlinking for this uptime, said once the open is done, with
-      `{reason}` restating the lease log's failure; the pass's own
-      line carries the halt each hour (The full volume, step 3),
-      and the next start, its open reading the log whole, lifts it.
-      The depositors' re-PUTs restore the leases meanwhile:
+      A lost upload's client is answered `404 no_upload` at its
+      resume. Where the lease log's line is a failure, the open halts
+      the pruner's unlinking for this uptime. It says so once the
+      open is done, `{reason}` restating the lease log's failure. The
+      depositors' re-PUTs restore the leases meanwhile:
 
       ```
       failure: pruner: the unlink pass is halted for this uptime — {reason}: a lease the open lost holds no file in memory, so the pass would unlink files their depositors hold; expired partials are still removed and the logs compacted at each pass; the next start, its open reading the log whole, lifts it
       ```
 
-      Before it asks the volume for room, the open removes the
-      leftovers nothing will read again: an expired upload's partial,
-      a partial no record names (an orphan a crash or a copy left),
-      and an aside, the second name a replace or the pruner left on a
-      file. One the volume refuses to remove it leaves where it
-      stands — an expired upload's record beside its partial — and
-      says so once, after the logs' lines, and the board serves:
+      The pass's own line carries the halt each hour (The full
+      volume, step 3). The next start lifts it.
+
+      The open removes the leftovers nothing will read again:
+
+      - an expired upload's partial;
+      - an orphan partial, one no record names, which a crash or a
+        copy left;
+      - an aside, the second name a replace or the pruner left on a
+        file.
+
+      One the volume refuses to remove stands, and the board serves.
+      The open says so once, after the logs' lines:
 
       ```
       failure: blob store: the open could not remove every leftover file: {cause}; {k} of the {m} it found stand ({e} expired partials, {o} orphan partials, {a} asides), and the board serves; once that cause is cleared, the pruner's next pass removes the expired partials and the next open the rest
       ```
 
       `{cause}` is the store's words for the first removal that
-      failed, `{file}: {act}: {error}`, a partial named by its
-      directory alone (`a partial in blobs/blake3/: remove: {error}`).
-      Where `{k}` is `0`, every file went and only a directory's fsync
-      after the removals failed: the cause names the directory, and
-      the device is what to check. The board serves beside what
-      stands: an expired upload answers `404 no_upload`, counts in no
-      scope and among no account's standing uploads, whether or not
-      its file is gone, and only the floor's free-space read sees the
-      room a left file holds. Find the one
-      bad entry among `blobs/blake3/.upload-*`, or among the asides
-      `blobs/blake3/.retired-*`, by what the cause names: a flag such
-      as immutable (`lsattr` on Linux, `ls -lO` on macOS), a mode, or
-      a directory standing at the name. Clear that cause, and nothing
-      else is owed. Delete no other partial by hand: the line cannot
-      say which file is the left one, and a partial whose upload still
-      stands holds a client's bytes.
+      failed, `{file}: {act}: {error}`. A partial is named by its
+      directory alone, as in
+      `a partial in blobs/blake3/: remove: {error}`. Where `{k}` is
+      `0`, only a directory's fsync failed: check the device.
 
-      Then the media limits and the floor in force, and the
-      volume's free space beside it:
+      Find the bad entry among `blobs/blake3/.upload-*`, or among the
+      asides `blobs/blake3/.retired-*`, by what the cause names:
+
+      - a flag such as immutable, seen with `lsattr` on Linux or
+        `ls -lO` on macOS;
+      - a mode;
+      - a directory standing at the name.
+
+      Clear that cause, and nothing else is owed. Delete no other
+      partial by hand: one whose upload still stands holds a client's
+      bytes.
+
+      Then the media limits and the floor in force, and the volume's
+      free space:
 
       ```
       open: media limits: no record installed — the daemon's default stands: per-account {bytes} (one part in 8 of the volume's capacity of {bytes} bytes, never below 268435456 bytes), venue total none, lease interval 604800000 ms, per-file cap 67108864; the floor in force {floor} bytes of the volume's free space (never below the constant 268435456 bytes; twice the newest checkpoint's size plus one maximal segment of 134217728 bytes above it, re-read as each checkpoint lands)
       open: the volume's free space at start: {free} bytes
       ```
 
-      The capacity it names is read once, here: a volume grown or
-      shrunk while the daemon runs moves the default per-account
-      limit only at the next start. No setting of this build moves
-      the per-account limit, the venue total, the lease interval or
-      the per-file cap: the limits record that would is installed
-      through a channel this build does not carry (AUTH-4.70), so
-      every board runs at the figures this line names. Where the
-      free space stands below the floor, the second line goes on:
-      `…, below the floor in force {floor}: every deposit is refused
-      until room stands; every other write serves` — make room (The
-      full volume, step 2). Where the host refused the read, it
-      names the cause in place of a figure: `open: the volume's free
-      space at start: unread ({cause}): every deposit is refused
-      until the read answers; every other write serves` — clear the
-      cause (The full volume, step 1).
+      The capacity is read once, here. A volume grown or shrunk while
+      the daemon runs moves the default per-account limit only at the
+      next start. No setting of this build moves the per-account
+      limit, the venue total, the lease interval or the per-file cap.
+      Every board runs at the figures this line names.
+
+      Where the free space stands below the floor, the second line
+      goes on `…, below the floor in force {floor}: every deposit is
+      refused until room stands; every other write serves`. Make room
+      (The full volume, step 2).
+
+      Where the host refused the read, the line reads `open: the
+      volume's free space at start: unread ({cause}): every deposit
+      is refused until the read answers; every other write serves`.
+      Clear the cause (The full volume, step 1).
 
    10. The upload setting, `{source}` being `the default`, the flag
        as typed, or the variable with its value:
@@ -1385,146 +1319,127 @@ checkpoint left to stand in, are answered in Upgrade, steps 3 and 4.
        ```
 
    11. Each change-feed file the open had to cut, and ahead of it a
-       rewrite's temp file standing beside a file — a rewrite a crash
-       or a failure cut short before its rename, the file itself whole
-       as it stood before that rewrite:
+       rewrite's temp file a crash or a failure left beside a file:
 
        ```
        open: {file}.compact stands ({bytes} bytes): a rewrite cut short before its rename left it, {file} as it stood before that rewrite; its next rewrite overwrites it
        failure: {file}: trust ends at position {last} (byte {n} of {length}); the {k} bytes after it are cut; {what follows}
        ```
 
-       Where trust ended at a damaged line rather than a torn one —
-       a whole line that does not read, which no crash leaves — the
-       open keeps the cut bytes beside the file before it cuts them,
-       as `{file}.cut-{n}` (`….{k}` where that name stood), and the
-       line goes on `, kept in {file}.cut-{n}` ahead of the `;`.
-       What follows is, for `commits.log`:
-       `the cut part is re-derived as bare entries`, and after a
-       damaged line, `; the cut took {n} whole lines with it,
-       positions {first}–{last}: their keys and times are LOST to the
-       feed and stand in commits.log.cut-{n} alone` — the walk brings
-       each back bare, so read the kept file, or put back that copy's
-       `commits.log` (Restore), where the testimony matters; for the
-       four index files: `the cut part is re-derived`; and for
-       `feed-attest.log`, one of the four endings in Restore,
-       step 5. What a file holds that this daemon cannot read is
-       said once per open:
+       Where trust ended at a damaged line, a whole line that does
+       not read, the open first keeps the cut bytes beside the file.
+       It keeps them as `{file}.cut-{n}`, or `….{k}` where that name
+       stood. The line then goes on `, kept in {file}.cut-{n}` ahead
+       of the `;`. Then `{what follows}` is:
+
+       - for `commits.log`,
+         `the cut part is re-derived as bare entries`. After a
+         damaged line it goes on `; the cut took {n} whole lines with
+         it, positions {first}–{last}: their keys and times are LOST
+         to the feed and stand in commits.log.cut-{n} alone`. Where
+         those keys and times matter, read the kept file, or put back
+         that copy's `commits.log` (Restore);
+       - for the four index files, `the cut part is re-derived`;
+       - for `feed-attest.log`, one of the four endings in Restore,
+         step 5.
+
+       What a file holds that this daemon cannot read is said once
+       per open:
 
        ```
        failure: feed-attest.log: {n} slots this daemon cannot read, the first at position {position}; their rows serve attest: null, the lines kept as written
        failure: {file}: {n} positions carry malformed document names, the first at position {position}
        ```
 
-       For `commits.log` the second goes on `; those positions serve
-       as bare entries`; for `feed-index.log`, `; {r} of them answer
-       from commits.log's testimony, and {b} bare ones stay
-       unclassified, each shown to any class that reaches it`. Lines a
-       file holds past the journal's head are dropped, `commits.log`'s
-       and `feed-attest.log`'s said (Restore, step 5). The change
-       feed's files are kept whole from genesis — no line is dropped
-       for the journal's reclamation, at the open or at any landing —
-       and where they open with a hole instead, a fence an earlier
-       build's compaction wrote below its oldest line or one a walk the
-       journal refused left (Restart, step 3), the open says so once:
+       For `commits.log` the second goes on
+       `; those positions serve as bare entries`. For
+       `feed-index.log` it goes on `; {r} of them answer from
+       commits.log's testimony, and {b} bare ones stay unclassified,
+       each shown to any class that reaches it`.
+
+       Lines a file holds past the journal's head are dropped. Those
+       of `commits.log` and `feed-attest.log` are said (Restore, step
+       5). Where the change feed's files open with a hole, the open
+       says so once (Restart, step 3):
 
        ```
        open: the change feed's files hold no line at or below position {fence}: an earlier build's compaction, or a walk the journal refused, left the fence there; /changes answers 410 history_reclaimed for every since below position {floor}, the first line held
        ```
 
-       The fence is kept as found: nothing below it comes back, and
-       nothing above it is ever dropped.
+       The fence is kept as found: nothing below it comes back.
 
-       The bare positions `feed-index.log` lost — the positions
-       `commits.log` holds bare above the index's coverage, a world
-       reconstruction each and one below each run of them — are not
-       classified by the open: it serves at once, and the walk thread
-       sorts them behind the listener, saying its three lines as it
-       does for a lost `commits.log` (Restart, step 3), `/changes`
-       answering `503 feed_rebuilding` for a page that would reach one
-       until it lands. The open's last line names what waits on the
-       walk — `positions ({covered}, {head}]`, `{n} bare positions the
-       index lost`, or both — beside how far back the feed answers:
+       The bare positions `feed-index.log` lost are sorted by a walk
+       behind the listener, while the board serves (Restart, step 3).
+       Until it lands, `/changes` answers `503 feed_rebuilding` for a
+       page that would reach one. The change feed's last line names
+       what waits on the walk, `positions ({covered}, {head}]`,
+       `{n} bare positions the index lost`, or both:
 
        ```
        open: the change feed answers from position {floor} to position {head}: commits.log {n} entries, {b} of them bare; {what} wait on the walk, in {ms} ms
        ```
 
-       Where the journal refuses `feed-attest.log`'s rebuild (Restore,
-       step 5):
+       Where the journal refuses `feed-attest.log`'s rebuild
+       (Restore, step 5):
 
        ```
        failure: feed-attest.log: the journal refused the rebuild above position {covered} ({account}): …
        ```
 
-       Then `feed-attest.log`'s size — a line per attested commit for
-       the life of the board, never compacted, as none of the change
-       feed's files is — its slots resident, a signature for each
-       attested commit inside the feed's window of 2,048 positions,
-       and what the open wrote back to it:
+       Then `feed-attest.log`'s size, its slots resident, and what
+       the open wrote back to it:
 
        ```
        open: feed-attest.log: {bytes} bytes, never compacted, {n} slots resident; {n} lines rebuilt from the journal's markers (positions {first}–{last}), in {ms} ms
        ```
 
-       The open asks the journal only after a loss — a store line
-       lost, torn or never written, a bare position, a region of
-       `commits.log` still to walk. Where no line of `commits.log`
-       above the store's coverage records a filled slot, as on the
-       reopen after a run of unattested writes, nothing is read for
-       the store and the line says so in place of the count:
+       Where no line of `commits.log` above the store's coverage
+       records a filled slot, the journal is not asked:
 
        ```
        open: feed-attest.log: {bytes} bytes, never compacted, {n} slots resident; the journal not asked: no line of commits.log above position {covered} records a filled slot, in {ms} ms
        ```
 
-       Last of the change feed's, how far back `/changes` answers —
-       `{floor}` the oldest position a `410 history_reclaimed` names —
-       what `commits.log` holds, the region the walk has yet to
-       re-cover where one is pending, and how long the change feed's
-       open took:
+       Last of the change feed's lines, how far back `/changes`
+       answers, what `commits.log` holds and any region still to
+       walk:
 
        ```
        open: the change feed answers from position {floor} to position {head}: commits.log {n} entries, {b} of them bare; positions ({covered}, {head}] wait on the walk, in {ms} ms
        ```
 
-       With no walk pending the region clause is absent; a change
-       feed holding nothing says `open: the change feed answers no
-       position yet, the head at position {head}, in {ms} ms`. Where
-       `commits.log` was lost or torn, the open also starts a walk
-       that re-covers it while the board serves (Restart, step 3).
+       Its `{floor}` is the oldest position a `410 history_reclaimed`
+       names. With no walk pending the region clause is absent. A
+       change feed holding nothing says `open: the change feed
+       answers no position yet, the head at position {head}, in {ms}
+       ms`. Where `commits.log` was lost or torn, a walk re-covers it
+       while the board serves (Restart, step 3).
 
-       Last of the report on the board's files, where any kept file
-       stands beside the journal or the logs — this open's, and every
-       earlier open's you have not yet removed — the listing, said at
-       every open while one stands and by the standing line each hour
-       (The full volume, step 8), each named within the data
-       directory:
+       Last of the report on the board's files, the kept files beside
+       the journal or the logs. Each open lists them while one
+       stands, this open's and every earlier open's you have not
+       removed. The standing line names them each hour too (The full
+       volume, step 8):
 
        ```
        open: kept files beside the journal and the logs: {n} — {names}; each holds bytes an open cut as damage: copy them off the volume, and remove them once the writes they held are accounted for
        ```
 
-       Then the link-type registry (wire §Registry): what the registry
-       document `1.1.0.1.0.1` lacks of the build's vocabulary — a named
-       section and a `defines` link per link type — is written now, as
-       the system account's principal, before anything is served, and
-       said where anything was written: every type on a fresh board, the
-       types a later build added on a board that stands, and nothing on
-       a board that holds them all, which says nothing here:
+       Then the link-type registry (wire §Registry). What the
+       registry document `1.1.0.1.0.1` lacks of this build's link
+       types is written now, before anything is served. The line
+       comes only where a type was written:
 
        ```
        open: link-type registry 1.1.0.1.0.1: {written} of {total} types written, {stood} stood, in {ms} ms
        ```
 
-       Where the journal refuses one of the seed's commits the seed
-       stops there, said once, the board serves on, and the next open
-       writes the rest — `{op}` the commit the refusal met (`insert` for
-       the sections, `publish` for the member, `make_link` for a type's
-       link), the type by its address and its name, the cause as a
-       client would read it. Not the `registry seeding:` refusal below,
-       which is the compiled check's and ends the start; this never
-       refuses the open:
+       Where the journal refuses one of the seed's commits, the seed
+       stops there and the board serves on. The next open writes the
+       rest. `{op}` is `insert` for the sections, `publish` for the
+       member, or `make_link` for a type's link. This line never
+       refuses the open, unlike the `registry seeding:` refusal
+       below:
 
        ```
        failure: link-type registry: the {op} for the type {address} ({name}) was refused ({cause}); {n} of {total} types stand, the rest wait for the next open; the board serves
@@ -1537,24 +1452,23 @@ checkpoint left to stand in, are answered in Upgrade, steps 3 and 4.
        landing: the board is claimed and its journal held no head: H.1 written at open at position {position} in {ms} ms, naming the committed pair at position {position}
        ```
 
-       Where the head writer refuses it, the open goes on and says,
-       `{op}` the head's commit the refusal met — `insert` for the
-       record, `publish` for the shot into `H`, which leaves the record
-       an orphan in the draft:
+       Where the head writer refuses it, the open goes on and says
+       so. Its `{op}` is `insert` for the record, or `publish` for
+       the shot into `H`:
 
        ```
        failure: head writer: the head at position {position} was refused at its {op} ({cause}); no head written this cycle; no head stands yet, so a claimed board refuses every attested write attestation_invalid:board_unavailable until one lands — tried again at every write's turn, and on a claimed board by the daemon within a minute
        ```
 
-       When a head next lands, the refusals are cleared once, with
-       every attempt refused and how long they stood:
+       When a head next lands, it says so once, with the refusals it
+       ends:
 
        ```
        landing: head writer: a head landed at position {position}; {n} refused attempts since position {position}, over {ms} ms, are cleared
        ```
 
-   13. With the open done, the configuration warnings, each where
-       it applies:
+   13. With the open done, the configuration warnings, each where it
+       applies:
 
        ```
        warning (at start): board is claimed with --local-trust still on: any loopback party may write as any principal (CLAIMED-PERMISSIVE); where that is not meant, restart with --no-local-trust (SKEPD_LOCAL_TRUST=false)
@@ -1563,10 +1477,10 @@ checkpoint left to stand in, are answered in Upgrade, steps 3 and 4.
        warning (at start): the dev setting --allow-preview-keys is on: the enrollment of a preview key (the tag-3 row, fndsa512-preview-ed25519) is admitted, a genesis included — a served board runs without it; drop the flag and restart
        ```
 
-   14. The board's mode and its origins, `{mode}` being
-       `unclaimed`, `CLAIMED-ENFORCING` or `CLAIMED-PERMISSIVE`,
-       an empty list reading `none`, and the configured set's
-       `{source}` being `--origin`, `SKEPD_ORIGIN` or `the default`:
+   14. The board's mode and its origins. `{mode}` is `unclaimed`,
+       `CLAIMED-ENFORCING` or `CLAIMED-PERMISSIVE`. An empty list
+       reads `none`. The configured set's `{source}` is `--origin`,
+       `SKEPD_ORIGIN` or `the default`:
 
        ```
        open: auth: {mode} (--local-trust {on|off}, {source}); configured origins {origins} ({source}); signed origins {origins}
@@ -1579,19 +1493,17 @@ checkpoint left to stand in, are answered in Upgrade, steps 3 and 4.
        open: no --node-prefix: the off-board test is off (every operator account reads as this board's own); a hosted board must supply one (--node-prefix or SKEPD_NODE_PREFIX) at a restart
        ```
 
-   16. The blocked-prefix list in force. Where a file was named,
-       `open: blocked-prefix list (at start, {path}):`, and beneath
-       it the count of entries in force and each inert entry (step
-       8). Where none was, the line says so, and that no prefix can
-       be blocked until a restart names a file:
+   16. The blocked-prefix list in force. Where a file was named, the
+       line is `open: blocked-prefix list (at start, {path}):`.
+       Beneath it come the count of entries in force and each inert
+       entry (step 8). Where none was, it says so:
 
        ```
        open: no --blocked-prefixes (or SKEPD_BLOCKED_PREFIXES): no prefix is blocked, and none can be until a restart names a file — a board that may need a takedown starts with one holding {"entries": []}
        ```
 
    17. The worker threads, started last. A worker thread the OS
-       refuses stops the start, exit 1, before the pruner and the
-       checkpoint thread start:
+       refuses stops the start, exit 1:
 
        ```
        skepd: the OS refused a worker thread at start: {error}; the workers that started are stopped, the port and the data directory released, and nothing serves; retry under a higher thread limit
@@ -1605,32 +1517,30 @@ checkpoint left to stand in, are answered in Upgrade, steps 3 and 4.
        failure: checkpoint thread: the OS refused it ({error}); …
        ```
 
-       The cell index's walk takes its thread earlier, as the open's
-       last act, and where the OS refuses it the open says so, ahead
-       of item 13's warnings:
+       Earlier, ahead of item 13's warnings, a refused thread for the
+       cell index's walk is said:
 
        ```
        failure: cell index: the OS refused the rebuild's thread ({error}); the walk runs at open
        ```
 
-       The open then walks the board itself and goes on once the walk
-       lands (item 18), so the board answers nothing until then: on a
-       large board the start takes that much longer. `{error}` is the
-       OS's own words for the limit the spawn met. Where the worker
-       refusal above follows it, the limit still holds: retry under a
-       higher one, as that line says.
+       The open then walks the board itself, and the board answers
+       nothing until the walk lands (item 18). On a large board the
+       start takes that much longer. `{error}` is the OS's own words
+       for the limit. Where the worker refusal above follows it,
+       retry under a higher limit.
 
-   18. Later, on a thread of its own — or at the open, ahead of item
-       13, where the OS refused that thread (item 17) — the rebuilt
-       cell index:
+   18. The rebuilt cell index, later, on a thread of its own. Where
+       the OS refused that thread (item 17), it comes at the open,
+       ahead of item 13:
 
        ```
        landing: cell index rebuilt at open: {n} values walked, {n} cells, {n} halt marks, {ms} ms ({ms} ms past the prefix test)
        ```
 
-       Until then an upload's creation and resume, and the listing
-       of one's deposits (`GET /blob/upload`), are answered
-       `503 index_rebuilding`; every other request is served. Where
+       Until then, an upload's creation and resume, and the listing
+       of one's deposits, `GET /blob/upload`, are answered
+       `503 index_rebuilding`. Every other request is served. Where
        the rebuild fails, the daemon says so, and those three are
        answered `503 index_failed` until a restart:
 
@@ -1639,74 +1549,65 @@ checkpoint left to stand in, are answered in Upgrade, steps 3 and 4.
        ```
 
        `{location}` is where the walk died, as the line before it
-       names it — `failure: skepd-cell-index: a thread panicked at
-       {location}` (`main` in place of `skepd-cell-index` where the
-       walk ran at the open) — and `: {message}` follows it only where
-       the code wrote the panic's message as a literal. Where a restart
-       meets the same failure, the act is the build's fix: keep both
-       lines for it.
+       names it: `failure: skepd-cell-index: a thread panicked at
+       {location}`. Where the walk ran at the open, that line names
+       `main` in place of `skepd-cell-index`. Where a restart meets
+       the same failure, the act is the build's fix: keep both lines
+       for it.
 
        The pruner's first pass follows (The full volume, step 3).
 
    An open that fails says why on one line and exits 1. A refusal
-   from the journal reads `skepd: engine open: {reason}`; a second
-   daemon on the same directory, for one, is refused at the
-   kernel's lock, and the line says what holds it:
+   from the journal reads `skepd: engine open: {reason}`. A second
+   daemon on the same directory is refused at the kernel's lock, and
+   the line says what holds it:
 
    ```
    skepd: engine open: journal open/recovery I/O failure: kernel.lock: lock: another process holds it — a second kernel open over this journal directory, a daemon or a tool; stop it, or open another directory: {error}
    ```
 
-   Every other I/O refusal of the journal's names its file, by its
-   name in the data directory (the directory itself as `the journal
-   directory`, never by its path), and the act that failed, the OS's
-   cause last: `journal open/recovery I/O failure: {file}: {act}:
-   {error}`. A refusal that the journal's data cannot be read is
-   answered at the head of Restore.
+   Every other I/O refusal of the journal's reads `journal
+   open/recovery I/O failure: {file}: {act}: {error}`. Its `{file}`
+   is the file's name in the data directory, or
+   `the journal directory` for the directory itself. A refusal that
+   the journal's data cannot be read is answered at the head of
+   Restore.
 
    Every other refusal names what refused, after the `skepd: `:
    `registry seeding:`, `blob store:`, `change-feed sidecar:` or
-   `blocked-prefix list:`. The list's refusal comes before the open
-   touches the data directory — it follows the `data-dir` line, with
-   no recovery line between — so nothing in the directory has moved:
-   mend the file, or name the one the board was started with, and
-   start again. Under a unit that restarts on exit 1 the refusal
-   repeats until then, each attempt touching nothing, and the start
-   that serves is the one that makes the open's repairs and says
-   them. The blob store's refusal names the file, by its place in
-   the data directory, and the act that failed, the OS's cause last;
-   a partial is named by its directory alone:
+   `blocked-prefix list:`. The list's refusal follows the `data-dir`
+   line, with no recovery line between. Nothing in the directory has
+   moved. Mend the file, or name the one the board was started with,
+   and start again. Under a unit that restarts on exit 1, the refusal
+   repeats until then, each attempt touching nothing.
 
-   ```
-   skepd: blob store: {file}: {act}: {error}
-   ```
+   The blob store's refusal names the file, by its place in the data
+   directory, and the act that failed, the OS's cause last. A partial
+   is named by its directory alone. The line opens
+   `skepd: blob store: {file}` (The full volume, step 4).
 
    Where `blobs/` holds a symbolic link, a special file or a second
-   link to a file the store writes in place, the open follows and
-   writes through none of them, and its one refusal counts every one
-   it found, names up to eight — the partials of one directory as
-   one, by the directory — counts the rest by kind, and gives the act
-   for each kind at its end, so the line stays whole however many it
-   found:
+   link to a file the store writes in place, the open refuses. It
+   follows and writes through none of them. Its one line names up to
+   eight, counts the rest by kind, and gives the act for each kind at
+   its end:
 
    ```
    skepd: blob store: blobs/ holds {n} entries the blob store never makes, and nothing was followed or written through them: {file} has {n} links; {n} partials in blobs/blake3/ have {n} links; {file} is a symbolic link; …; and {n} more symbolic links. …
    ```
 
-   A second link comes from a hard-link copy (`cp -al`, `ln`, an
-   `rsync --link-dest` backup): give the copy bytes of its own
-   (`cp -a`), or remove the link. A symbolic link or a special
-   file: remove it, and put the store's file back from the board
-   directory's copy (Restore). Then start again.
+   - A second link comes from a hard-link copy, such as `cp -al`,
+     `ln` or an `rsync --link-dest` backup. Give the copy bytes of
+     its own with `cp -a`, or remove the link.
+   - A symbolic link or a special file: remove it, and put the
+     store's file back from the board directory's copy (Restore).
+
+   Then start again.
 
    Where `blobs/uploads.log` holds an upload record under a hash
-   function this build does not compute — a log another build
-   wrote, restored here, or a newer build's under an older binary
-   (Upgrade, step 5) — that upload is the other build's: its
-   partial stands in that build's directory under `blobs/`, and a
-   finish here would name its file and its lease by a hash that
-   function did not make. The open acts on none of it, and refuses
-   with nothing changed:
+   function this build does not compute, the open refuses with
+   nothing changed. Such a log is another build's, restored here, or
+   a newer build's under an older binary (Upgrade, step 5):
 
    ```
    skepd: blob store: blobs/uploads.log: read: {n} upload records name {designation}, a hash function this build does not compute (it computes blake3), so a finish here would name a file and its lease under {designation} by a hash that function did not make; nothing was changed: start the board with the build that wrote this log, one that computes {designation}
@@ -1714,84 +1615,85 @@ checkpoint left to stand in, are answered in Upgrade, steps 3 and 4.
 
    Start the board with the build that wrote the log. To serve it
    under this build instead, remove `blobs/uploads.log` while no
-   daemon runs: every upload in progress then reads as none, its
-   client's resume answered `404 no_upload` (the cost Restore, step
-   8, names), and the other build's directory under `blobs/` halts
-   the pruner's unlinking while it stands (The full volume, step 3).
+   daemon runs. Every upload in progress then reads as none, and its
+   client's resume is answered `404 no_upload` (Restore, step 8). The
+   other build's directory under `blobs/` halts the pruner's
+   unlinking while it stands (The full volume, step 3).
 
-   A volume that makes no hard link refuses the start: a re-PUT of
-   a file the board holds gives the file it replaces a second name,
-   so the open probes for one before it serves, in a `.link-probe/`
-   directory under `blobs/` that it removes again:
+   A volume that makes no hard link refuses the start. The open
+   probes for one in a `.link-probe/` directory under `blobs/`, which
+   it removes again:
 
    ```
    skepd: blob store: blobs/: link: {error}: the volume under blobs/ makes no second name for a file (a hard link), which a re-PUT of a file the board holds needs; put the data directory on a filesystem that makes hard links — APFS, HFS+, ext4, XFS, btrfs, ZFS; not FAT or exFAT, nor a share that refuses them — and start again
    ```
 
-4. **Read the one line on stdout**, written once the report is
-   out. It is the one line that names the port under `--port 0`,
-   and the address bound:
+4. **Read the one line on stdout**, written once the report is out.
+   It names the address and the port bound:
 
    ```
    skepd: serving http://{address}:{port}/ data-dir {path} log-position {position} workers {n}
    ```
 
-5. **Expect a wait, not a refusal, while it opens.** The port is
-   bound from the first moment, but nothing answers until the
-   workers start, so a connection made during the open waits. A
-   health check during a long open meets a hang; the `open:` lines
-   on stderr say how far the open has got.
+   Under `--port 0` it gives the port picked. On an unclaimed board,
+   the `auth:` line's signed origins name it too (step 3, item 14).
 
-6. **Check from outside** with `GET /health`: `ok` is `true`;
-   `log_position` equals the stdout line's; `auth.claimant` is the
-   claiming account, or `null` while the board is unclaimed;
-   `media.uploads` matches the setting; `writes.halted` is `false`.
+5. **Expect a wait, not a refusal, while it opens.** The port is
+   bound at once, but nothing answers until the workers start. A
+   connection made during the open waits. A health check during a
+   long open meets a hang. The `open:` lines on stderr say how far
+   the open has got.
+
+6. **Check from outside** with `GET /health`:
+
+   - `ok` is `true`;
+   - `log_position` equals the stdout line's;
+   - `auth.claimant` is the claiming account, or `null` while the
+     board is unclaimed;
+   - `media.uploads` matches the setting;
+   - `writes.halted` is `false`.
 
    A `/health` that does not answer once the open is done points to
-   the volume. Its `head_time` is read behind the change feed's lock,
-   which a write holds across the attest store's sync and a `/changes`
-   page below the feed's window holds across its read of the files; so a device
-   that stops answering mid-sync holds every probe and every
-   `/changes` page, each on a worker of its own, until no worker is
-   left for the reads at the head, which read no file; the stream then
-   says `failure: the worker pool is saturated`, and nothing of why.
-   Read the OS's log for the device (`dmesg`). A restart does not help
-   while the device does not answer, since the open reads and writes
-   it first.
+   the volume. A device that stops answering holds every probe and
+   every `/changes` page, each on a worker of its own. Once no worker
+   is left, the stream says `failure: the worker pool is saturated`,
+   and nothing of why. Read the OS's log for the device with `dmesg`.
+   A restart does not help while the device does not answer.
 
-7. **Claim it, the first time.** While `auth.claimant` is `null`,
-   any process that can reach the port can claim the board, so claim
-   the notebook you keep before anything else runs against it, at a
-   terminal, with the `skep` command (`cargo build --release -p
-   skep-cli --bin skep`, or the prebuilt archive's):
+7. **Claim it, the first time.** While `auth.claimant` is `null`, any
+   process that can reach the port can claim the board. So claim the
+   notebook you keep before anything else runs against it. Use the
+   `skep` command, at a terminal. Build it with
+   `cargo build --release -p skep-cli --bin skep`, or take the
+   prebuilt archive's:
 
    ```
    skep keygen
    skep claim --board http://127.0.0.1:8642
    ```
 
-   `skep keygen` makes this device's key in `~/.skep`, asking the
+   `skep keygen` makes this device's key in `~/.skep`. It asks the
    device's name, a permanent byline. Name the board to `skep claim`
-   exactly as step 2's `--origin` names it, character for character:
-   the key store keys each binding by the origin as written, so
-   `localhost` is another board to it than `127.0.0.1`, and a claimed
-   board takes a signed session only at its configured origins. The
-   claim asks each of the two anchors its name, offering this
-   machine's name and today's date, and a DIRECTORY for its file, with
-   no default — an anchor's file is a key's seed, so name two places
-   you control, apart, outside `~/.skep` and outside any synced folder
-   (Back up, step 1). Then `skep health --board
-   http://127.0.0.1:8642` shows `auth.claimant`, the claiming account,
-   and says the mode on stderr: `ENFORCING`, with step 2's local trust
-   off. `crates/skep-cli/README.md` tables every setting the command
+   exactly as step 2's `--origin` names it, character for character.
+   To the key store, `localhost` is another board than `127.0.0.1`.
+
+   The claim asks each of the two anchors its name, and a directory
+   for its file, with no default. An anchor's file is a key's seed.
+   Name two places you control, apart, outside `~/.skep` and outside
+   any synced folder (Back up, step 1).
+
+   Then `skep health --board http://127.0.0.1:8642` shows
+   `auth.claimant`, the claiming account. It says the mode on stderr:
+   `ENFORCING`, with step 2's local trust off.
+   `crates/skep-cli/README.md` tables every setting the command
    reads.
 
 8. **Block or lift a prefix.** The blocked-prefix list is the one
-   setting the daemon takes while it runs, and only from the file a
-   start named: the path `--blocked-prefixes` (or
-   `SKEPD_BLOCKED_PREFIXES`) names is read at start alone. A board
+   setting the daemon takes while it runs. It comes from the file a
+   start named. The path `--blocked-prefixes` or
+   `SKEPD_BLOCKED_PREFIXES` names is read at start alone. A board
    started without one blocks nothing, and its open says so (step 3,
-   item 16); a takedown on it waits for a restart that names a file.
+   item 16). A takedown on it waits for a restart that names a file.
    So start any board that may need one on a file that holds the
    empty list:
 
@@ -1799,16 +1701,22 @@ checkpoint left to stand in, are answered in Upgrade, steps 3 and 4.
    {"entries": []}
    ```
 
-   The file is one JSON object: `entries`, required, each entry the
-   `prefix` it blocks and the `record`, the version address of the
-   takedown record it cites; and two optional header fields,
-   `operator` and `binding_writer`. Each field has its form.
-   `operator` and every `record` are in the registry's global form,
-   the board's node prefix in place of the local form's leading `1`:
-   local `1.0.7` under `--node-prefix 1.3` is `1.3.0.7`.
-   `binding_writer` and every `prefix` are in this board's local
-   form, as its accounts are. The daemon checks no form and reads
-   each address as written, so a header in the wrong form misjudges
+   The file is one JSON object:
+
+   - `entries`, required: each entry the `prefix` it blocks and the
+     `record`, the version address of the takedown record it cites;
+   - `operator` and `binding_writer`, two optional header fields.
+
+   Each field has its form:
+
+   - `operator` and every `record` are in the registry's global form.
+     The board's node prefix stands in place of the local form's
+     leading `1`: local `1.0.7` under `--node-prefix 1.3` is
+     `1.3.0.7`.
+   - `binding_writer` and every `prefix` are in this board's local
+     form, as its accounts are.
+
+   The daemon checks no form. A header in the wrong form misjudges
    which entries it exempts. To block the account `1.0.7`:
 
    ```
@@ -1816,45 +1724,46 @@ checkpoint left to stand in, are answered in Upgrade, steps 3 and 4.
    ```
 
    Write each new issue beside the file, in the same directory, and
-   rename it over the old one (`mv blocked.json.new blocked.json`):
-   the daemon watches the file's identity, a rename is a new file,
-   and an edit in place can be read half written, which is refused.
-   Under a container, mount the directory that holds the file, never
-   the file itself: a mounted file keeps the identity it had when the
-   container started, so a rename on the host is never seen, and the
-   old list stays in force with nothing said. Keep the file on a
-   filesystem local to the host, as the data directory is: the daemon
-   looks at the file's identity at the head of every request,
-   `/health` and `/events` included, so a mount that stops answering
-   holds every request until the pool reports itself saturated, and a
-   start waits in the same read.
+   rename it over the old one: `mv blocked.json.new blocked.json`.
+   Never edit it in place: it can be read half written, which is
+   refused.
 
-   The next request installs the new list, before it resolves its
-   own session; on a quiet board send one (`curl -s
-   http://127.0.0.1:8642/health`). From then a session whose account
-   sits at or under a listed prefix is refused `403 prefix_blocked`
-   naming the entry's record, and a live one ends at its next
-   request. The install says the list in force:
+   Under a container, mount the directory that holds the file, never
+   the file itself. With the file mounted, a rename on the host is
+   never seen, and the old list stays in force with nothing said.
+
+   Keep the file on a filesystem local to the host, as the data
+   directory is. A mount that stops answering holds every request,
+   `/health` and `/events` included, until the pool reports itself
+   saturated. A start waits in the same read.
+
+   The next request installs the new list. On a quiet board, send
+   one: `curl -s http://127.0.0.1:8642/health`. From then, a session
+   whose account sits at or under a listed prefix is refused
+   `403 prefix_blocked`, naming the entry's record. A live one ends
+   at its next request. The install says the list in force:
 
    ```
    landing: blocked-prefix list (reissued, {path}):
    ```
 
-   and beneath it the count of entries in force and each entry it
-   holds INERT, ignored: one that covers the operator's account, or,
-   where that account is off-board, the account that writes the
-   board's bindings. An entry you meant to block that reads inert
-   names a header in the wrong form. A file the daemon cannot read,
-   or that is no list, installs nothing, and the list in force
-   stands:
+   Beneath it come the count of entries in force and each entry it
+   holds INERT, ignored. An entry is inert where it covers the
+   operator's account. Where that account is off-board, one that
+   covers the account that writes the board's bindings is inert. An
+   entry you meant to block that reads inert names a header in the
+   wrong form.
+
+   A file the daemon cannot read, or that is no list, installs
+   nothing, and the list in force stands:
 
    ```
    failure: blocked-prefix list: reissue REFUSED — {error}; the list in force stands until a restart, and the next start REFUSES until a valid list stands at {path}: an empty "entries" lifts every block, an absent file lifts none
    ```
 
    Lift a block with an issue that drops its entry, and every block
-   with the empty list, never by deleting the file: a start refuses
-   a named file that is gone.
+   with the empty list, never by deleting the file. A start refuses a
+   named file that is gone.
 
 ## 4. Stop
 

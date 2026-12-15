@@ -207,161 +207,94 @@ document) — proposing a change is forking, never editing in place.
 
 ### The read predicate
 
-**Reads are class-gated**: every read answers through ONE predicate —
+**Reads are class-gated.** Every read answers through one predicate,
 `readable(doc, principal) =
 published(doc) ∨ principal ∈ owner_subtree(doc) ∨ grant_exists(doc,
-principal)` — evaluated against the one committed snapshot the read is
-answered from. The reader classes: the GUEST (no token, or a dead one)
-sees published documents alone; a session principal additionally sees
-every document of its own account, of the accounts above it and of the
-accounts beneath it — the subtree runs BOTH WAYS (PUB-1.32), two prefix
-compares, so a sub-account reads its parent account's drafts and a
-parent account reads its sub-accounts' drafts, each transitively; a read
-and never ownership (§Identity: a parent account still owns none of a
-sub-account's documents); org members are siblings to each other and
-read nothing of each other's, and the node-tier principal 0 — seated at
-the node, above every account — is excluded by name and reads no draft
-by subtree, by grant alone; a GRANT-HOLDER sees
-what a grant record opens to it. A grant is an ordinary `make_link` in
-the owner's doc 1: `ty` the grants class `1.1.0.1.0.1.0.3.90`, `from`
-the content-prefix (a document, or an account — covering every document
-under it, those minted later included), `to` the grantee account, or
-empty for EVERY bound principal. Opening a draft to every bound principal
-this way is PRIVASHING (PUB-5.108): the draft stays a draft, its readers
-every account and never a guest, until revoked. A grant never opens
-anything to the guest. A later grant whose `from` names an earlier grant's own address
-revokes it, and a record whose `from` is anything else but a document or
-an account — a grant already revoked, a revoking record, a node, a
-version, any other address — is neither a grant nor a revocation: it
-opens nothing and lifts no revocation. A grant homed anywhere but the
-issuer's own doc 1, or issued by anyone but the document's owner, opens
-nothing. And a grant opens only where the state it REPLACES is its
-KEY's current one (PUB-5.15 (iv)): the key is the issuer, the
-content-prefix and the grantee; a grant written with no `replaces`
-member names the EMPTY state and opens only where no record of that key
-has ever stood — no grant, live or revoked, and no revocation, a
-retracted one still counting — and a re-share, written with `replaces`
-naming the revocation it follows (§Links, `make_link`), opens only where
-that revocation is the key's latest record. So a share REPLAYED after
-its revocation — the same request re-sent, signature and all — opens
-nothing, and neither does the duplicate of a grant that stands, a
-re-share naming a revocation a later one has passed, or the second of two
-re-shares naming one revocation: each is deposited and acknowledged, and
-honored for nothing. The grant a revocation withdrew is never re-opened;
-a re-share is a fresh grant beside it.
+principal)`. It is judged against the one committed state the read is
+answered from.
+
+- A guest (no token, or a dead one) reads published documents alone.
+- A session's principal also reads every document of its own account,
+  and of the accounts above it and beneath it.
+- The node's principal 0 reads no draft through the accounts beneath
+  it. Only a grant opens one to it.
+- A grant opens a document to the principal it names. It opens nothing
+  to a guest.
+
+A grant is a `make_link` in the owner's doc 1:
+
+- `ty` is the grants class, `1.1.0.1.0.1.0.3.90`;
+- `from` is the content prefix: a document, or an account, which covers
+  every document under it, those minted later included;
+- `to` is the grantee account, or empty for every bound principal.
+
+A revocation is a later grant whose `from` names the earlier grant's own
+address. A re-share is a grant whose `replaces` names the revocation it
+follows (§Links (writes), `make_link`).
 
 How a masked read answers:
 
-* **A document argument you may not read is the `withheld` rejection**
-  (§Rejections): `disposition` reorder, `site.addr` the document, no
-  `detail`, ever. Every document argument of a read is consulted, in
-  declaration order, before the read runs — save a `doc_metadata` list's,
-  each consulted in its own entry's place, where the same `withheld`
-  answers for that document and the list is answered. An UNREGISTERED
-  address is never masked — it answers the store's own
-  `doc_not_registered` — so a withheld answer is only ever a registered
-  private document.
-* **A result set is filtered** at your class: `find_links_v`,
-  `find_links_ftt`, `count_v`, `count_ftt`, `window_v`, `window_ftt`,
-  `count_v_by_home`, `find_links_v_history`, `retrieve_endsets`,
-  `find_docs_containing` and `delete_orphans` answer the rows whose home
-  you may read — the census counts the filtered set, the page turns over
-  it, the count by home counts the readable homes, and the retracted-links
-  read lists a retracted link by ITS home while the position of a
-  retraction homed where you may not read still crosses on its row
-  (§Link discovery reads).
-* **A link address you may not read is absent**: `read_link` answers
-  `link: null` in that address's entry, `follow_link` answers `{"err": "invalid"}`, `project` and
-  `discoverable_from` answer `not_a_link` — exactly as a never-deposited
-  address, never a distinct signal. Where a read carries both a document
-  and a link address (`project`, `discoverable_from`), the document is
-  consulted FIRST.
-* **A delivery masks per ispan**: a published arrangement that windows a
-  draft you may not read delivers the `withheld` item at that ispan's own
-  position (§Value encodings); extents are never shrunk.
-* **A line read masks per ispan too**: `line_numbers` counts NO line break
-  of an ispan you may not read, and flags `masked` on each number such an ispan
-  lies at or before, so its numbers are the ones you would count in the
-  delivery you are served (§Content & provenance reads).
-* The namespace reads (`next_account_prefix`, `principal_prefix`,
-  `effective_owner`) are exempt — registry data, served to every class
-  (AUTH-6.37) — and so is `key_set` (§Identity reads), which reads
-  credential records alone, born published by law: PUB-6.50's rule, a
-  surface exempt iff its answer is invariant across classes, and these
-  four answer a guest and a bound principal byte-identically.
-  `universal_grants` (§Grants) is NOT exempt and is no class scan either:
-  it names no document and walks no link store, and it is gated by class
-  at the door — every bound principal is answered the same rows, the
-  guest `rows: []`, an answer and never a rejection (PUB-8.47,
-  PUB-5.109). The lineage reads
-  (`in_claims`, `out_claims`) are NOT: each takes the result-set filter
-  at the claim's HOME (PUB-6.13) — a claim homed in a document you may
-  not read is absent from the answer; `y`/`x` is a filter value, never
-  a consulted address, and a shown claim's `old`/`new` are the addresses
-  it names, as recorded.
-* **The change feed is masked per entry** (§The change feed): an
-  entry every one of whose `docs` you may not read is OMITTED from your
-  page, and a shown entry's `docs` are REDUCED to the ones you may read;
-  `limit`, `last` and `more` are computed over what you see. `/events` is
-  untouched — positions are class-invariant.
+- **A document argument you may not read is refused `withheld`**
+  (§Rejections). Its `disposition` is `reorder`, and `site.addr` names
+  the document. It never carries a `detail`.
+- Every document argument of a read is consulted before the read runs,
+  in declaration order. The first you may not read is the one named.
+- A `doc_metadata` list is judged one entry at a time instead
+  (§Namespace).
+- An address no mint produced is never masked. It answers the store's
+  own `doc_not_registered`.
+- **A result set is filtered.** These reads answer only the links whose
+  home you may read, and the documents you may read. They are
+  `find_links_v`, `find_links_ftt`, `count_v`, `count_ftt`, `window_v`,
+  `window_ftt`, `count_v_by_home`, `find_links_v_history`,
+  `retrieve_endsets`, `find_docs_containing` and `delete_orphans`. Counts
+  and pages are taken over what you may read.
+- **A link address you may not read is absent**, as an address no link
+  holds:
+  - `read_link` answers `link: null` in its entry;
+  - `follow_link` answers `{"err": "invalid"}`;
+  - `project` and `discoverable_from` answer `not_a_link`. They consult
+    the document first.
+- **A delivery masks per ispan.** An ispan you may not read is delivered
+  as a `withheld` item at its own position (§Value encodings). Extents
+  are never shrunk.
+- **A line read masks per ispan too** (§Content & provenance reads,
+  `line_numbers`).
+- The namespace reads (`next_account_prefix`, `principal_prefix`,
+  `effective_owner`) and `key_set` (§Identity reads) consult nothing.
+  They answer a guest and a bound principal alike.
+- `in_claims` and `out_claims` leave out a claim homed in a document you
+  may not read. Their `y` or `x` is never consulted.
 
-The two publication reads take the consult too:
-each document of `doc_metadata`'s `docs` and `edition_claims`'s `target`
-are each a document argument — unreadable is `withheld`, unregistered is
-`doc_not_registered`, a `doc_metadata` document's answered in that
-document's own entry's place, the list answered (§The response envelope,
-`doc_metadata`) — and `edition_claims` additionally filters its
-result set at your class, dropping every claim whose HOME (the edition)
-you may not read, so a draft edition's claim is invisible to a stranger
-and listed for its owner (PUB-6.13).
+**Writes that read a source take the same predicate.** These sources are
+consulted at the write door, before any content of a source is read:
 
-The same predicate answers `/op-at` (against the HEAD's sets, §Reading
-history) and the source gate of `publish` (§The publish shot and
-head-float).
+- `copy`'s `specs[].source`;
+- the origins of the ispans that `reinstate`, `set_arrangement` and
+  `edit` place, the destination's own excepted;
+- `version`'s `d_src`;
+- `stage`'s `from`;
+- every V-SPEC slot of `make_link` and of `edit_link`'s successor.
 
-**Writes that READ a source take the same predicate** (PUB-6.23,
-PUB-6.24): `copy`'s `specs[].source`, `version`'s
-`d_src`, and every V-SPEC slot of `make_link` and of `edit_link`'s
-successor are consulted at the write door, pre-dispatch, before any
-content of the source is read. A source the session principal may not
-read is the `withheld` rejection — `reorder`, `site.addr` the FIRST
-unreadable source in declared order (`copy`'s specs by index; the link
-writes' slots `from`, `to`, `ty`, specs by index within a slot), no
-`detail`, ever. The gate is per ARGUMENT document and delivery stays per
-ORIGIN: a principal MAY copy, fork or link from a PUBLIC document over ispans
-whose origin is a draft it cannot read, and the minted document holds
-those I-positions withheld to it exactly as the source does. ADDRESS-FORM
-and I-SPAN slots (§Links (writes)) are ungated — an address is not secret
-and needs no read to write, and an I-span is an address with a width:
-nothing of the document an I-span names is read at the write, so naming
-positions you cannot read tells you nothing of them (the read check,
-§Links (writes)).
-`fork` reads no source and takes no gate. The consult stands BEHIND the
-destination's `not_owner`, MINT-FIRST, the publish-class gate
-(§Credential refusals) and the model's in-place refusal
-(PUB-6.36 slot 5 ahead of slot 6): a `copy` from a source you may not
-read INTO a published destination you own answers `published_target`,
-the door pre-evaluating the destination's publication state, in the
-store's own bytes, before it consults the source — a session refused the
-write is never told whether it may read the source (the store's own
-refusal stands behind the door's). The consult stands ahead of the
-store's read of the source; registration stands ahead of it too — an
-unregistered source answers the
-store's own `source_not_registered`, never `withheld`. The link-address
-rule reaches the write side too:
-`edit_link`'s `original` and `assert_sup`'s `old`/`new` homed in a
-document you may not read answer the op's own `original_not_resident` /
-`endpoint_not_resident` — exactly as for a never-deposited address, never
-a `withheld` that confirms a draft-homed link exists (§Links (writes)).
-`nullify`'s `target` takes no such rule; its ω-first order stands.
+A source you may not read is refused `withheld`:
 
-**The serving bound** (PUB-8.43): the wire serves the subtree clause,
-the read-surface sweep above, the routed write refusals
-(`published_target` and its two siblings), the write side's source
-consult, the audit-view edition-claim lookup
-(`edition_claims`, PUB-8.46) and the doc-metadata read (`doc_metadata`,
-PUB-8.12) the client's own admission test needs. That interval is
-CLOSED.
+- Its `disposition` is `reorder`, and it never carries a `detail`.
+- `site.addr` names the FIRST unreadable source, in the order the
+  request states them. A link write's slots go `from`, `to`, `ty`, specs
+  by index within a slot.
+- An address-form or I-span slot (§Links (writes)) is not consulted.
+- The destination's own refusals come first: `not_owner`, the
+  credential refusals (§Credential refusals) and `published_target`. So a
+  `copy` from a source you may not read into a published document you
+  own answers `published_target`.
+- An unregistered source answers its write's own refusal, never
+  `withheld`. That is `source_not_registered`, or `ill_formed_spec` for
+  a `make_link` V-spec.
+
+In a link write, a link homed where you may not read answers as an
+address no link holds (§Links (writes)). An `edit_link`'s `original`
+answers `original_not_resident`. An `assert_sup`'s `old` or `new`
+answers `endpoint_not_resident`.
 
 ### Cross-origin access — a scope decision
 
@@ -2338,102 +2271,88 @@ Links (§Links (writes)):
 All are permanent but `bad_target` and `source_not_registered`, which
 answer reorder.
 
-Content/provenance reads: `no_such_subspace`, `empty_subspace`,
-`depth_incompatible`, `range_not_present` (also a line read's listed
-position at ordinal 0 or more than one past its document's end, never
-clipped — `site.index` its place in the request's list of positions, as
-it is for the arrangement's `not_content_subspace`, which a line read
-answers for a listed position outside the content subspace),
-`malformed_span`, and M6's
-four budget refusals — `too_many_blocks` (a compare operand NAMES more
-than `MAX_COMPARE_OPERAND_BLOCKS` = 4096 spans, one resolution apiece
-whatever it yields; refused before a span is walked, ρ₁ counted first.
-NO operand is refused for the ispans it RESOLVES: past 4096 of them the
-read answers in pages, §Content & provenance reads), `too_many_pairs`
-(one answer of a compare — the report, or one page of it — would exceed
-`MAX_COMPARE_PAIRS` = 65536 correspondences: a fan-out is the content's
-own repetition, which no page of ispans divides, so it stays a refusal
-and the reader asks narrower operands), `too_much_coverage`
-(the find family's request passes `MAX_FIND_COVERAGE_SPANS` = 4096 on
-either of its two counts: more region spans handed to the arrangement or
-more coverage spans produced; refused as the request resolves, before
-the candidate scan runs), `too_many_items` (a retrieve-v delivery would
-exceed `MAX_DELIVERY_ITEMS` = 131072 items — one per delivered position,
-one per withheld ispan; refused as the delivery is produced, a delivered
-ispan's positions admitted as one batch, so a single spec naming a document
-whose extent transclusion has multiplied is refused rather than built; a
-read by identity's spans, their widths summed, past the same number,
-refused before the first position is read; a read-link list whose
-link values would carry more than the same number of spans in all — every
-slot's spans of every link answered, an address answered `link: null`
-counting none — refused whole before any value is built, and one whose
-answer would weigh more than a client reads of one, 8454144 bytes head
-and body, refused whole at the entry that would pass it, with no entry
-and no cursor, so a reader sends fewer links a request, §Links (raw
-reads); a find by four-set whose answer would hold more than 65536
-links, counted before the answer is built, which a reader pages with the
-window form instead; and a window's page of values whose first row alone
-would weigh more than an answer may, §Link discovery reads).
-None of the three operations is refused for the way to its spans: the
-arrangement reaches a span by a descent, whatever the document holds
-left of it, and reads from there the ispans the span yields, so a request
-of spans that each resolve to nothing — one opening past the arranged
-end, a depth-incompatible one — is answered, empty, however fragmented
-the documents it names. A compare's CONTINUATION answers two codes of
-the link-discovery reads' continuations, below: `page_moved`, and
-`bad_region` for a go-on that names no place in its operand or an
-arrangement that is not the one read there. One read is priced by its document's
-fragmentation, at `MAX_COMPARE_OPERAND_BLOCKS`² = 16777216 ispans: a line
-read answers `too_many_items`
-where its document holds more content ispans than that. It walks them once,
-whatever its two lists hold, so its price is the document's ispan count and
-no narrower request passes — the act is a version of fewer ispans.
-All permanent — no retry shrinks the request.
+Content and provenance reads (§Content & provenance reads):
 
-Link-discovery reads: `not_a_link`, `bad_region` (also a paged read's
-continuation — the image read's, the project read's, the
-discoverable-from read's — naming an arrangement that is not its
-document's own nor a version its readers floated to, or whose region
-does not begin where its go-on says the rest does; and a
-discoverable-from region that names a content span after a link span),
-`page_moved` (a paged read's continuation — the image read's, the
-project read's, the discoverable-from read's, the compare's —
-of a draft or a private document written since its page was read: the
-go-on names the arrangement's position, that position has moved, and
-the pages read and the page asked for would be of two states — nothing
-is answered, the site naming the document. Permanent: a position only
-rises, so the same continuation is never answered, and the read that is
-answered is begun again from its first page. A compare's continuation
-answers it for ANY arrangement an operand reads that has changed since
-the first page, a published one's among them: a deposit on it, or a
-version landed that a region's readers now float to), `image_too_large` (a
-read past the ispan budget its own work is held to — each read counting
-the ispans that work multiplies: on the region family — find-links-v,
-count-v, window-v, retrieve-endsets — the ispans its spans
-resolve, summed across the spans and counted as M5's lazy resolution
-pulls them — the ispan past the budget refused as it is pulled, before the
-next is built, so no region materializes a fragmented surface whole —
-past M8's `MAX_IMAGE_ISPANS` = 4096, where the image read, the project
-read and the discoverable-from read, never refused for those ispans, end
-a page and name where the rest begins (§Link discovery reads), and
-none is refused for how far along its document a region lies, the
-arrangement reaching each span by a descent; on the
-project read and the discoverable-from read, only a link whose OWN
-coverage is past the product one ispan's page is held to — a slot of
-more than `MAX_ANSWER_SPANS` = 65536 spans projected, or a link of more
-than `MAX_IMAGE_ISPANS`² = 16777216 spans over its slots — which no
-deposit the link store admits holds (`slot_too_large`, at 4096 spans a
-slot), so no request reaches it today; and on the delete-orphans
-preview, the document's own ispans as the range splits them — content and
-link, plus a piece for each ispan an end of the range cuts — past
-`MAX_PLACED_ISPANS` = 65536, the number one placement is held to
-(`too_many_ispans`, above), the preview's own refusal lowered to this
-code: the preview is ONE answer and has no page, and a document within
-that number is previewed whatever its fragmentation), `endsets_too_large` (a
-retrieve-endsets answer would carry more than M8's `MAX_ANSWER_SPANS` =
-65536 spans — the answer budget, priced on what the store hands back
-rather than on what the request names; a page of the project read is
-sized to the same number and is never refused for it).
+- `no_such_subspace`: a show-origin span starts in neither the content
+  nor the link subspace.
+- `empty_subspace`: a show-origin span starts in a subspace that holds
+  no position.
+- `depth_incompatible`: a show-origin span is not of depth 2.
+- `range_not_present`: a show-origin span names a position its document
+  does not hold.
+  - It also answers a line read's listed position at ordinal 0, or more
+    than one past its document's end. Its `site.index` is the position's
+    place in the request's list.
+  - A listed position outside the content subspace answers
+    `not_content_subspace`, with `site.index` too.
+- `malformed_span`: a span the read names is not well formed.
+- `too_many_blocks`: a compare operand names more than
+  `MAX_COMPARE_OPERAND_BLOCKS` = 4096 spans. It is refused before a span
+  is walked. No operand is refused for the ispans its spans resolve.
+- `too_many_pairs`: one answer of a compare, or one page of it, would
+  hold more than `MAX_COMPARE_PAIRS` = 65536 pairs.
+  <!-- design: asked DAEMON read-ops D3 -->
+- `too_much_coverage`: a find-docs-containing request passes
+  `MAX_FIND_COVERAGE_SPANS` = 4096 on either of two counts:
+  - the region spans it hands the arrangement;
+  - the coverage spans they produce.
+- `too_many_items`: a read passes one of these bounds:
+  - a retrieve-v delivery of more than `MAX_DELIVERY_ITEMS` = 131072
+    items, one per delivered position and one per withheld ispan;
+  - a read by identity whose spans' widths, summed, pass that number;
+  - a read-link list whose links would carry more than that number of
+    spans in all. An absent link counts none;
+  - a read-link list whose answer would weigh more than 8454144 bytes,
+    head and body (§Links (raw reads));
+  - a find by four-set whose answer would hold more than 65536 links;
+  - a window's page of values whose first row alone would weigh more
+    than an answer may (§Link discovery reads);
+  - a line read of a document that holds more than
+    `MAX_COMPARE_OPERAND_BLOCKS`² = 16777216 content ispans.
+
+All are permanent.
+
+Link discovery reads (§Link discovery reads):
+
+- `not_a_link`: the link a project or discoverable-from read names is no
+  link you may read.
+- `bad_region`, any of:
+  - a continuation of the image, project or discoverable-from read names
+    an arrangement that is neither its document's own nor a version its
+    readers floated to;
+  - such a continuation's region does not begin where its go-on says;
+  - a discoverable-from region names a content span after a link span;
+  - a compare continuation's go-on names no place in its operand, or an
+    arrangement other than the one read there.
+- `page_moved`: a continuation of the image, project, discoverable-from
+  or compare read finds that the state its first page read has moved.
+  - For the image, project and discoverable-from reads, that is a draft
+    or a private document written since.
+  - For a compare, it is any arrangement an operand reads, a published
+    one's among them.
+  - Nothing is answered, and `site.addr` names the document. The read is
+    begun again from its first page.
+- `image_too_large`: a read passes the ispan budget its work is held to:
+  - a region read (find-links-v, count-v, window-v, count-v-by-home,
+    find-links-v-history, retrieve-endsets) whose spans resolve more than
+    `MAX_IMAGE_ISPANS` = 4096 ispans, summed across its spans. The image,
+    project and discoverable-from reads are never refused so: they end a
+    page instead;
+  - a delete-orphans preview of a document whose ispans, as the range
+    splits them, pass `MAX_PLACED_ISPANS` = 65536 (`too_many_ispans`,
+    above);
+  - a project read's slot of more than `MAX_ANSWER_SPANS` = 65536
+    spans;
+  - a discoverable-from read's link of more than `MAX_IMAGE_ISPANS`² =
+    16777216 spans over its slots.
+
+  No link the store admits reaches the last two: `slot_too_large` holds
+  a slot to `MAX_SLOT_SPANS` spans.
+- `endsets_too_large`: a retrieve-endsets answer would carry more than
+  `MAX_ANSWER_SPANS` = 65536 spans. A page of the project read is held to
+  the same number, and is never refused for it.
+
+All are permanent.
 
 ### The version-chain refusals
 
@@ -5792,42 +5711,40 @@ up to 4,096 link addresses. A single link is a list of one.
 
 **`retrieve_v`** — deliver the content of the given (doc, span) specs, in
 submitted order. → `delivery`. A delivery past `MAX_DELIVERY_ITEMS` =
-131072 items is refused whole, never truncated (`too_many_items`,
-§Rejection codes).
+131072 items is refused whole: `too_many_items` (§Rejection codes).
 
 <!-- wire: request retrieve_v -->
 ```json
 {"op":"retrieve_v","specs":[{"doc":"1.0.1.0.1","span":{"start":"1.1","width":"0.11"}}]}
 ```
 
-**`retrieve_i`** — THE READ BY IDENTITY (AUTH-6.38–6.40): deliver the
-values at the I-ADDRESSES the `spans` name, each `{start, width}` an ispan of
-`width` content positions from the element address `start`, in span order.
-`start` is a T4-valid ELEMENT address of a document's content subspace and
-`width` a natural; a span whose `start` is any other level is
-`not_content_subspace` and an empty `width` is `empty_width`, each by index
-(§Rejection codes). → `i_delivery`, one item per stretch of the positions
-— a run of single-byte values, a composite value, or a run where the
-document minted none (positions never minted, or link positions), `null`
-— each with its first address and its width. The read is gated by the SAME predicate the
-arrangement reads take (§The read predicate): each span's document is
-DERIVED from its `start` and consulted before the read, so a span into a
-document you may not read is `withheld` naming that document, and nothing
-of a value you may not read is delivered. A read of more than
-`MAX_DELIVERY_ITEMS` = 131072 positions — the spans' widths, summed — is
-refused whole (`too_many_items`), whatever its items would number.
+**`retrieve_i`** — THE READ BY IDENTITY: deliver the values at the
+I-ADDRESSES the `spans` name. → `i_delivery`.
+
+- Each span is `{start, width}`: an ispan of `width` content positions
+  from the element address `start`, in span order.
+- `start` must be an ELEMENT address of a document's content subspace,
+  else `not_content_subspace`. An empty `width` is `empty_width`. Each
+  names the span by index (§Rejection codes).
+- The answer holds one item per stretch of the positions. A stretch is
+  a run of single-byte values, a composite value, or `null`.
+- A `null` stretch is positions the document never minted, or link
+  positions.
+- Each item carries its first address and its width.
+- Each span's document is DERIVED from its `start` and consulted before
+  the read (§The read predicate). A span into a document you may not read
+  is refused `withheld`, naming that document.
+- A read of more than `MAX_DELIVERY_ITEMS` = 131072 positions, the spans'
+  widths summed, is refused whole: `too_many_items`.
 
 <!-- wire: request retrieve_i -->
 ```json
 {"op":"retrieve_i","spans":[{"start":"1.0.1.0.1.0.1.1","width":"5"}]}
 ```
 
-**`content_frontier`** — the next unminted content ordinal under `doc` —
-its mint count plus one, the home's content chain peeked and not advanced
-(AUTH-6.38). `doc` is a document argument: unreadable is `withheld`,
-unregistered is `doc_not_registered`. → `frontier`. Every value `doc` ever
-minted — arranged, deleted, or never placed — lies below the frontier, so
-the read says how many it minted and nothing of what they hold.
+**`content_frontier`** — the next unminted content ordinal under `doc`:
+its mint count plus one. → `frontier`. Its `doc` is a document argument:
+unreadable is `withheld`, unregistered is `doc_not_registered`.
 
 <!-- wire: request content_frontier -->
 ```json
@@ -5842,10 +5759,10 @@ arrangement. → `span_set`.
 {"doc":"1.0.1.0.1","op":"retrieve_doc_v_span"}
 ```
 
-**`retrieve_doc_v_span_set`** — `doc`'s exact per-subspace extents: one
-span per occupied subspace (`[S,1]` with width = that subspace's position
-count; content before links), empty for a registered-empty document.
-→ `span_set`.
+**`retrieve_doc_v_span_set`** — `doc`'s exact per-subspace extents.
+→ `span_set`: one span per occupied subspace, content before links. Each
+is `[S,1]`, its width that subspace's position count. A
+registered-empty document answers an empty set.
 
 <!-- wire: request retrieve_doc_v_span_set -->
 ```json
@@ -5853,54 +5770,40 @@ count; content before links), empty for a registered-empty document.
 ```
 
 **`line_numbers`** — THE LINE READ: `doc`'s line numbers, and no text.
-Three questions of one document's content, any of them alone: the line
-each of `positions` lies on, the position each of `lines` starts at, and
-the document's line count, which is always answered. `positions` is a
-list of content V-positions, each in `insert`'s `at` form, and `lines` a
-list of naturals; each is optional — absent, `null` and `[]` are one
-request — and each is ONE WIRE LIST, held to the codec's wire-list cap,
-`MAX_SLOT_SPANS` = 4096 entries, and refused past it at the parse as
-every over-long list is, `malformed` under the op `unparseable`.
-→ `line_numbers`, one item for each entry, in request order.
+→ `line_numbers`, one item for each entry, in request order. It answers
+three questions of one document's content:
 
-THE RULE. A LINE BREAK is a content position whose value is the single
-byte `0x0A`: one byte of a per-byte run. Nothing else is one — not `\r`,
-not U+2028, and never an atom, whatever its bytes: an atom is one
-position, and holds no line break. Line 1 starts at position 1, and line
-N one position past line break N − 1. Text after the last line break is a
-line, and a document that ENDS in a line break has NO empty last line: its
-line count is its line breaks, where any other non-empty document's is
-its line breaks plus one. An empty document has no line, and the link
-subspace has none.
+- the line each of `positions` lies on;
+- the position each of `lines` starts at;
+- the document's line count.
 
-A position is answered from 1 to ONE PAST THE END — the position an
-insert at the end would land on, which is on the line after the last
-where the document ends in a line break, on the last line where it does
-not, and on line 1 of an empty document. Any other position is REFUSED,
-never clipped: one outside the content subspace is `not_content_subspace`,
-and one at ordinal 0 or further past the end is `range_not_present`, each
-with `site.index` its place in `positions`, the first faulty one in
-request order speaking (§Rejection codes). A line faults nothing: line 0,
-and every line past the count, is answered `null` in its place.
+Its members and when each answers:
 
-`doc` is a document argument — unreadable is `withheld`, unregistered is
-`doc_not_registered` — and a bare published address answers its trunk
-head, as `retrieve_v` does (§The publish shot and head-float). THE NUMBERS
-ARE MASKED AS A DELIVERY IS (§The read predicate): an ispan whose origin you
-may not read counts NO line break — its width is already yours to see,
-and numbering lines through it would say where each line break inside it
-falls — so every number is the one you would count in the delivery
-`retrieve_v` serves you, and each carries `masked`, `true` where such an
-ispan lies at or before what it numbers: at or before the position asked,
-at or before the position a line starts at, and anywhere in the document
-for the count. A position inside such an ispan is on the line the ispan starts
-on. A line number is therefore YOUR VIEW and never a name: hand another
-reader a position with its `as_of`, or a permanent address.
-
-The read moves no text and walks the document's ispans ONCE, whatever its
-two lists hold; a document of more content ispans than the walk budget is
-refused whole (`too_many_items`, §Rejection codes). Served on `/op-at` as
-every read is, numbering the document as it stood (§Reading history).
+- `positions` is a list of content V-positions, each in `insert`'s `at`
+  form. `lines` is a list of naturals.
+- Each list is optional: absent, `null` and `[]` are one request. The
+  line count is always answered.
+- Each list is ONE WIRE LIST, held to `MAX_SLOT_SPANS` = 4096 entries.
+  A longer one fails to parse: `malformed`, under the op `unparseable`.
+- A position is answered from 1 to one past the end. Any other is
+  refused, never clipped, with `site.index` its place in `positions`.
+  The first faulty one in request order answers:
+  - outside the content subspace: `not_content_subspace`;
+  - at ordinal 0, or further past the end: `range_not_present`.
+- A line 0, or a line past the count, is answered `null` in its place.
+- `doc` is a document argument: unreadable is `withheld`, unregistered
+  is `doc_not_registered`. A bare published address answers its trunk
+  head, as `retrieve_v` does (§The publish shot and head-float).
+- The numbers are masked as a delivery is (§The read predicate). An
+  ispan whose origin you may not read counts no line break. A position
+  inside such an ispan is on the line the ispan starts on.
+- Each number carries `masked`. It is `true` where such an ispan lies at
+  or before what it numbers. For the count, that is anywhere in the
+  document.
+- A document of more content ispans than the line read's walk budget is
+  refused whole: `too_many_items` (§Rejection codes).
+- It is served on `/op-at` too, numbering the document as it stood
+  (§Reading history).
 
 <!-- wire: request line_numbers -->
 ```json
@@ -5924,91 +5827,79 @@ directions. → `deletions`.
 ```
 
 **`compare`** — the shared-content correspondence between two region sets.
-→ `compare`; or, where an operand resolves more than
-`MAX_COMPARE_OPERAND_BLOCKS` = 4096 ispans, `compare_page`: one page of
-each operand joined, and `next`, where the rest begins. NEVER REFUSED
-FOR THE ISPANS ITS OPERANDS RESOLVE: two operands of R₁ and R₂ ispans
-are read whole in ⌈R₁ ÷ 4096⌉ × ⌈R₂ ÷ 4096⌉ frames, each answered.
+→ `compare`. Where an operand resolves more than
+`MAX_COMPARE_OPERAND_BLOCKS` = 4096 ispans, it answers `compare_page`:
+one page of each operand joined, and `next`, where the rest begins. It
+is never refused for the ispans its operands resolve.
 
 <!-- wire: request compare -->
 ```json
 {"op":"compare","rho1":[{"doc":"1.0.1.0.1","spans":[{"start":"1.1","width":"0.5"}]}],"rho2":[{"doc":"1.0.1.0.64","spans":[{"start":"1.1","width":"0.5"}]}]}
 ```
 
-A region may carry `own: true`: it reads the arrangement of the
+A region may carry `own: true`. It then reads the arrangement of the
 document it names, never that document's head (§The publish shot and
-head-float). For a published document with versions that is the
-arrangement it held before version 1; on every other document it reads
-as the region without the member reads. The member rides each region on
-its own, so one operand can read a base as named beside regions that
-float; absent, `null` and `false` alike leave it unset, and the canonical
-form carries it only where set. A pair's foot names the region's document
-either way, so a client asking for one document both ways puts the two
-regions in different operands, where the slot tells them apart, or in
-different requests. Every region's document is checked by the read
-predicate whichever arrangement it reads. Here the first document's own
-arrangement is compared with a draft's:
+head-float).
+
+- For a published document with versions, that is the arrangement it
+  held before version 1. On any other document, the region reads as it
+  does without the member.
+- The member rides each region on its own.
+- Absent, `null` and `false` alike leave it unset. The canonical form
+  carries it only where set.
+- Every region's document is consulted, whichever arrangement it reads.
+
+Here the first document's own arrangement is compared with a draft's:
 
 <!-- wire: request compare -->
 ```json
 {"op":"compare","rho1":[{"doc":"1.0.1.0.1","own":true,"spans":[{"start":"1.1","width":"0.3"}]}],"rho2":[{"doc":"1.0.1.0.64","spans":[{"start":"1.1","width":"0.3"}]}]}
 ```
 
-THE PAGES. Each operand is read in its own order — its regions as sent,
-each region's spans in order, each span's ispans in V-order — 4096
-ispans a page, EVERY ISPAN WHOLE. One frame joins one page of `rho1`
-against one page of `rho2`, and the frames walk the grid of them: every
-page of `rho2` against a page of `rho1`, then `rho2` from its start
-against the next page of `rho1`. An operand within one page is read
-whole at every frame, and two operands within one are the one frame,
-answered `compare`. THE CONTINUATION is the SAME FRAME — both operands
-as first sent, the reader cutting nothing — with the page's `next` sent
-back whole as `cur` (§Value encodings, **Go-ons**): one go-on an
-operand, its `at` the place in the operand its next page begins at. It
-answers the next page: `compare_page` again, or `compare`, the last.
+THE PAGES. Each operand is read in its own order: its regions as sent,
+each region's spans in order, each span's ispans in V-order. A page holds
+`MAX_COMPARE_OPERAND_BLOCKS` ispans of an operand, EVERY ISPAN WHOLE.
+
+- One frame joins one page of `rho1` against one page of `rho2`.
+- The frames walk the grid: every page of `rho2` against a page of
+  `rho1`, then `rho2` from its start against the next page of `rho1`.
+- Two operands within one page each are one frame, answered `compare`.
+- THE CONTINUATION is the SAME FRAME, both operands as first sent, with
+  the page's `next` sent back whole as `cur` (§Value encodings,
+  **Go-ons**). It holds one go-on an operand. Its `at` is the place in
+  the operand where its next page begins.
+- It answers the next page: `compare_page` again, or `compare`, the last.
 
 <!-- wire: request compare -->
 ```json
 {"cur":{"rho1":{"arranged_at":7,"at":"1","surface":"1.0.1.0.1"},"rho2":{"arranged_at":8,"at":"4097","surface":"1.0.1.0.64"}},"op":"compare","rho1":[{"doc":"1.0.1.0.1","spans":[{"start":"1.1","width":"0.5000"}]}],"rho2":[{"doc":"1.0.1.0.64","spans":[{"start":"1.1","width":"0.5000"}]}]}
 ```
 
-THE PAGES ARE THE REPORT. No pair is answered on two pages, a frame
-being one cell of the grid, and each page's pairs stand in the report's
-own order (§The response envelope, **`compare`**), which orders pairs
-by their five members. So a reader that wants the report takes every
-page's pairs together and sorts them by that order: the listing is the
-one a single answer of the same operands would carry, whatever pages it
-was read in.
+A continuation is refused:
 
-A PAGE SET IS ONE STATE. Each region is read from the arrangement its
-readers see, or the one it names under `own`, settled at each frame, and
-a continuation is answered only while EVERY arrangement its operands
-read stands as the first page read it: each go-on carries the latest
-`arranged_at` among its operand's arrangements, and a draft written
-since, a deposit on a member an operand reads, or a version landed that
-a region's readers now float to moves it. The continuation is then
-refused `page_moved` — `site.addr` the document named by the first
-region found changed, `permanent` — with NOTHING answered, and the
-reader begins again from its first frame; one that keeps meeting it
-reads at one position (§Reading history), where no state moves. That is
-stricter than `image`, which answers a published document's
-continuation across a landing: a compare reads many arrangements under
-one go-on an operand, so it holds them all still. A `cur` whose go-on
-names no place in its operand — `at` zero, or past the positions its
-spans name — or whose `surface` is not the arrangement read at that
-place, is `bad_region`.
+- `page_moved` where any arrangement its operands read has moved since
+  the first page. A draft written, a deposit on a member an operand
+  reads, or a version landed that a region's readers now float to each
+  moves it. Its `site.addr` names the document of the first region found
+  changed. Nothing is answered.
+- `bad_region` where a go-on's `at` is zero, or past the positions its
+  operand's spans name.
+- `bad_region` where a go-on's `surface` is not the arrangement read at
+  that place.
 
-TWO REFUSALS FOR SIZE REMAIN (§Rejection codes). `too_many_blocks`: an
-operand that NAMES more than 4096 spans, refused before a span is
-walked. `too_many_pairs`: a frame whose two pages report more than
-`MAX_COMPARE_PAIRS` = 65536 pairs — the first frame's or a later one's,
-the read ending there. A fan-out is the content's own repetition — one
-passage each operand holds many times over — and no page of ispans
-divides it; the reader asks narrower operands.
+The compare's two size refusals (§Rejection codes):
+
+- `too_many_blocks`: an operand NAMES more than
+  `MAX_COMPARE_OPERAND_BLOCKS` spans. It is refused before a span is
+  walked.
+- `too_many_pairs`: a frame whose two pages report more than
+  `MAX_COMPARE_PAIRS` = 65536 pairs, the first frame or a later one. The
+  read ends there.
+  <!-- design: asked DAEMON read-ops D3 -->
 
 **`find_docs_containing`** — the documents whose arrangements contain the
-given regions' content. Its regions read the address named and carry no
-`own`: the member is refused as an unknown field. → `addrs`.
+given regions' content. Its regions read the address named. They carry
+no `own`: the member is refused as an unknown field. → `addrs`.
 
 <!-- wire: request find_docs_containing -->
 ```json
@@ -6020,73 +5911,64 @@ given regions' content. Its regions read the address named and carry no
 `region` arguments are arrays of depth-2 content V-spans in `d`.
 
 **`image`** — the V→I image of the region (which permanent addresses sit
-at those positions). → `ispans`; or, where the region resolves more than
-`MAX_IMAGE_ISPANS` = 4096 ispans, `image_page`: the first 4096, each whole,
-and `next`, where the rest begins. NEVER REFUSED FOR THE ISPANS IT
-RESOLVES: a document in R ispans is read whole in ⌈R ÷ 4096⌉ frames, each
-answered.
+at those positions). → `ispans`. Where the region resolves more than
+`MAX_IMAGE_ISPANS` = 4096 ispans, it answers `image_page`: the first
+4096, each whole, and `next`, where the rest begins. It is never refused
+for the ispans its region resolves.
 
 <!-- wire: request image -->
 ```json
 {"d":"1.0.1.0.1","op":"image","region":[{"start":"1.1","width":"0.5"}]}
 ```
 
-THE CONTINUATION is the same frame with the rest of the region and the
-page's `next` sent back whole as `cur` (§Value encodings, **Go-ons**):
-`region`'s first span begins at `cur.at` — the rest of the span the page
-stopped in — and any spans after that one follow, as they stood. It
-answers the next page: `image_page` again, or `ispans`, the last.
+THE CONTINUATION is the same frame with the rest of the region, and the
+page's `next` sent back whole as `cur` (§Value encodings, **Go-ons**).
+Its `region`'s first span begins at `cur.at`. Any spans after that one
+follow as they stood. It answers the next page: `image_page` again, or
+`ispans`, the last.
 
 <!-- wire: request image -->
 ```json
 {"cur":{"arranged_at":7,"at":"4097","surface":"1.0.1.0.1"},"d":"1.0.1.0.1","op":"image","region":[{"start":"1.4097","width":"0.904"}]}
 ```
 
-A PAGE SET IS ONE STATE, whoever reads it. The continuation is read from
-`cur.surface`, not from wherever `d`'s readers float by then: for a bare
-published `d` the pages after the first come from the version the first
-floated to, whatever has been published since, a version's content
-never moving under a reader (a deposit lands past its end); a
-continuation of a version named itself, and one under `own`, are
-answered across a landing likewise. Where `cur.surface` is a draft or a
-private document, it is answered only while that document's
-`arranged_at` is still `cur.arranged_at`; written since, the
-continuation is refused `page_moved` — `site.addr` the document,
-`permanent`: the same continuation is never answered — with NOTHING
-answered, and the reader begins again from its first page:
+A PAGE SET IS ONE STATE. The continuation is read from `cur.surface`,
+not from wherever `d`'s readers float by then.
+
+- For a bare published `d`, the pages after the first come from the
+  version the first page floated to.
+- A continuation of a version named itself, or under `own`, is answered
+  across a landing too.
+- Where `cur.surface` is a draft or a private document, a continuation
+  is answered only while that document's `arranged_at` is still
+  `cur.arranged_at`. Written since, it is refused `page_moved`, with
+  `site.addr` the document and nothing answered:
 
 <!-- wire: response rejected_page_moved -->
 ```json
 {"code":"page_moved","disposition":"permanent","op":"image","resp":"rejected","site":{"addr":"1.0.1.0.64"}}
 ```
 
-A reader that
-keeps meeting it reads at one position instead (§Reading history), where
-a state does not move. `cur.surface` is `d` itself or, for a read that
-floats, a version of the bare published `d`'s own chain — the only
-arrangements a first page of this read is answered from; any other, and
-a `region` that does not begin at `cur.at`, is `bad_region`. `d` is the
-one document consulted (§The read predicate): a version reads as its
-document does.
+A continuation is refused `bad_region`:
 
-A region of several spans is paged in region order: the page ends where
-the budget does, `next.at` an ordinal of the span the first ispan not
-answered belongs to — that span's own start where the page ended with
-the span before it — and the continuation's region is the rest of that
-span and the spans after it. Which span that is, a reader finds as it
-tells any several-span answer's ispans apart, by their widths; one that
-cannot — spans that overlap, or one reaching past the document's end —
-asks one span a frame.
+- where `cur.surface` is neither `d` nor a version of the bare published
+  `d`'s own chain;
+- where its `region` does not begin at `cur.at`.
+
+The one document consulted is `d` (§The read predicate). A version reads
+as its document does.
+
+A region of several spans is paged in region order. Its `next.at` is an
+ordinal of the span the rest begins in. The continuation's region is the
+rest of that span, and the spans after it.
 
 With `own: true` the region resolves through `d`'s own arrangement,
-never its head (§The publish shot and head-float): for a published
-document with versions, the arrangement it held before version 1, which
-`doc_metadata`'s `own_count` counts; on every other document the answer
-is the one without the member. The refusals, their order and the
-pages are the same, over the arrangement read, and `d` is
-checked by the read predicate as it is without the member. Absent,
-`null` and `false` alike leave it unset, and the canonical form carries
-it only where set:
+never its head (§The publish shot and head-float). For a published
+document with versions, that is the arrangement it held before
+version 1. On any other document, the answer is the one without the
+member. The refusals and the pages are the same. Absent, `null` and
+`false` alike leave it unset, and the canonical form carries it only
+where set:
 
 <!-- wire: request image -->
 ```json
@@ -6101,104 +5983,72 @@ it only where set:
 {"d":"1.0.1.0.1","op":"find_links_v","region":[{"start":"1.1","width":"0.5"}]}
 ```
 
-**`find_links_ftt`** — four-set descriptor query. → `addrs`. THE ANSWER
-IS BOUNDED: a query whose answer would hold more than 65,536 links is
-refused whole (`too_many_items`, §Rejection codes), never cut short — the
-links counted before the answer is built, so a refused query costs the
-daemon a count and no answer, and the links of homes you may not read
-are never counted, the refusal telling nothing of them. Page such a set
-with `window_ftt`, below: its pages are the same links in the same
-order, 4,096 a page at most, and its `"values": true` form answers the
-links themselves.
+**`find_links_ftt`** — four-set descriptor query. → `addrs`.
+
+- A query whose answer would hold more than 65,536 links is refused
+  whole: `too_many_items` (§Rejection codes). A link of a home you may
+  not read is never counted.
+- Page such a set with `window_ftt`, below. Its pages are the same links
+  in the same order, and its `"values": true` form answers the links
+  themselves.
 
 <!-- wire: request find_links_ftt -->
 ```json
 {"op":"find_links_ftt","q":{"from":[{"start":"1.0.1.0.1.0.1.1","width":"0.0.0.0.0.0.0.5"}],"home":"any","to":"any","ty":"empty"}}
 ```
 
-**The class-scan bound** (PUB-8.36, PUB-8.37; the home-index record's D3
-and D4). THE COST AS BUILT: the link store's
-coverage index is grouped by HOME and carries a directory of the homes a
-query could meet, so every link read — `find_links_ftt`, `count_ftt` and
-`window_ftt` in every shape, the region family, `retrieve_endsets` and
-`delete_orphans` — is served home by home. The homes some link of which
-could meet the query are named without visiting a link: off the
-directory for a `from` or `to` constraint and a region's spans, off the
-typed slices for `ty`, off the store's own key order for a `home` slot
-and for the all-`"any"` query; the read predicate is asked of each ONCE,
-ahead of its links; and an admitted home's links alone are read — stabbed
-within the home for a link slot or a region, a `home` slot beside a link
-slot included, and read as one key range for a `home` slot alone. Where
-two link slots are constrained, the one naming fewer homes drives, found
-by a bounded walk of the directory. So a read's cost is its candidate homes
-and the readable homes' links, and an unreadable home's links are never
-read, whatever the board or the class holds: a `home` slot naming a
-document or a version member reads that home's links alone — its hits on
-a link slot constrained beside, never its whole chain — one whose span
-holds more than one document's homes still walks every home between the
-span's start and its reach, one test apiece — an account's or the node's
-span every home under it, and so a span that starts at a document, at a
-member or at a position inside one and reaches across the document's
-siblings — and a `ty`-only or all-`"any"` four-set still walks every home of the
-class or the board, one test apiece. A window pays for the links it
-returns and the homes it passes, its cursor naming the home it resumes
-in. The residual an answer's timing carries is the count of homes the
-reader may not read that hold a filing in the query's blocks — the
-directory groups a content axis by blocks of sixty-four positions — at
-one directory step and one predicate test each: draft existence under
-the queried span and nothing finer (PUB-7.18).
+**The class-scan bound** counts the SHAPE of a request alone, by two
+pools.
 
-The bound counts the SHAPE of a request alone, by two pools. THE CLASS
-POOL bounds the CLASS SCANS — a `find_links_ftt`, `count_ftt` or
-`window_ftt` whose four-set still walks every home of a class or of the
-board: `ty` constrained and `home`, `from` and `to` all `"any"` (the
-design's directory shape, `{ty: T_grant, home/from/to: any}`, PUB-6.54,
-and its siblings, PUB-6.55, PUB-6.56; a `ty` of `"empty"` is the same
-shape, answered off its own slots); the all-`"any"` four-set, the whole
-store, that shape's superset; and a four-set whose `home` slot holds a
-span that DOES NOT LIE INSIDE ONE DOCUMENT, which walks every home
-between the span's start and its reach whatever its other slots hold,
-since the `home` slot drives wherever it is constrained. A `home` span is
-judged by its START AND ITS REACH, never by its start alone: it lies
-inside one document where its start is at or under a document — the
-document, a version member of it, or any position beneath either — and
-its reach is no further than the end of that document's subtree, its
-members included. So a span at an ACCOUNT or the NODE is a class scan,
-its start under no document; so is one that starts at a document, at a
-member or at a link or content position and reaches across the
-document's siblings; and so is one whose start is no address at all. A
-class scan is a SHAPE, not a type list: any class queried that way is
-one, and the cursor and `n` of a `window_ftt` narrow the page, never the
-population. `/op` admits at most
-**`MAX_CONCURRENT_CLASS_SCANS` = 2** class scans at once, across
-`find_links_ftt`, `count_ftt` and `window_ftt` alike, across every type
-class, and across every session and the guest — one pool for the board,
-no per-principal quota. THE PER-DOCUMENT POOL bounds the REGION READS —
-`find_links_v`, `count_v`, `window_v`, `count_v_by_home`,
-`find_links_v_history`, `retrieve_endsets` and `delete_orphans`, each of
-whose frames names the
-document `d` whose spans it walks, and each of which costs the homes
-touching that page and their readable links: a flooded PUBLIC page costs
-its population, which satisfies the request, so the read is sized by its
-page (the count by home's budget bounds its share of that population, the
-retracted-links read's window bounds its share of the audit population;
-each one's directory walk is still the page's). It is keyed by
-`d`: at most **`MAX_REGION_READS_PER_DOCUMENT` = 2** region reads of one
-document at once, inside a ceiling of
-**`MAX_CONCURRENT_REGION_READS` = 6** region reads across every document,
-so one page's readers contend among themselves — the readers of a flooded
-page never refuse a read of any other page, which has its own two — and
-the pools cannot multiply past the workers, the ceiling and the waiting
-slots below being the terms the worker minimum counts. Every other link
-read takes NO permit: a four-set constraining a `from` or a `to`, with or
-without `ty` — the narrowest-slot pins bound it, the constraint naming
-fewer homes driving — or a `home` whose every span lies inside one
-document — a document's unit span, which reads its chain and its
-members', a member's, which reads one chain, a span beneath a document,
-which names no home; `in_claims` and `out_claims`, answered off the
-index at the key's own span; `edition_claims`; and `image`, `project`,
-`discoverable_from`, `read_link` and `follow_link`, which walk no link
-store.
+THE CLASS POOL bounds the CLASS SCANS. A class scan is a
+`find_links_ftt`, `count_ftt` or `window_ftt` whose four-set is one of
+these. Its `cur`, its `n` and its type class change nothing:
+
+- `ty` is constrained, and `home`, `from` and `to` are all `"any"`. A
+  `ty` of `"empty"` is the same shape.
+- Every slot is `"any"`.
+- The `home` slot holds a span that does NOT LIE INSIDE ONE DOCUMENT.
+
+A `home` span is judged by its START AND ITS REACH. It lies inside one
+document where both hold:
+
+- its start is at or under a document: the document, a version member of
+  it, or any position beneath either. A start that is no address, but
+  begins with the document's own address, is under it too;
+- its reach is no further than the end of that document's subtree, its
+  members included.
+
+So these `home` spans are class scans:
+
+- a span at an ACCOUNT or the NODE;
+- a span whose start is no address and lies under no document, such as
+  an account followed by a separator;
+- a span that starts at or under a document and reaches past that
+  document's subtree.
+<!-- design: asked DAEMON read-ops D5 -->
+
+`/op` admits at most **`MAX_CONCURRENT_CLASS_SCANS` = 2** class scans at
+once. The pool is one for the board: it holds across `find_links_ftt`,
+`count_ftt` and `window_ftt`, across every type class, and across every
+session and the guest.
+
+THE PER-DOCUMENT POOL bounds the REGION READS: `find_links_v`,
+`count_v`, `window_v`, `count_v_by_home`, `find_links_v_history`,
+`retrieve_endsets` and `delete_orphans`. Each names the document `d`
+whose spans it walks, and the pool is keyed by `d`:
+
+- at most **`MAX_REGION_READS_PER_DOCUMENT` = 2** region reads of one
+  document at once;
+- inside a ceiling of **`MAX_CONCURRENT_REGION_READS` = 6** region reads
+  across every document.
+
+Every other read takes NO permit. Among them are:
+
+- a four-set whose `home` is `"any"` and which constrains `from` or `to`;
+- a four-set whose every `home` span lies inside one document;
+- `in_claims`, `out_claims`, `edition_claims`, `image`, `project`,
+  `discoverable_from`, `read_link` and `follow_link`;
+- any read on `/op-at`.
 
 A read that finds no permit in the pool it draws on is refused with
 
@@ -6206,89 +6056,66 @@ A read that finds no permit in the pool it draws on is refused with
 {"detail":"all class-scan permits are in use; retry shortly","error":"scan_busy","op":"find_links_ftt"}
 ```
 
-at `503` — a retry-class refusal, its `op` naming the refused frame, its
-`detail` one fixed sentence naming the bound that refused: `all
-class-scan permits are in use; retry shortly` for the class pool, as
-above; `all region-read permits of this document are in use; retry
-shortly` for a document holding its width; and `all region-read permits
-across every document are in use; retry shortly` for the ceiling. A class
-scan that finds every class-scan permit in use is refused AT ONCE, and so
-is a region read whose document has room but whose board holds its six.
-A region read whose document holds its two region reads WAITS first,
-holding its worker: **`REGION_READ_WAIT` = 2 ms** at most, in one of
-**`MAX_REGION_READ_WAITERS` = 2** waiting slots across the board,
-admitted the moment one of its document's permits returns, and refused
-where its document still holds its width when the wait ends, or where it
-finds every waiting slot taken. The wait is a bound and never a queue: no
-order is kept among the waiting reads, a flooded page — whose permits come
-free only as its long answers end — refuses its reader after the wait as
-before it, and past the wait the client is the one that waits. A refused
-read costs the parse and, at its document's width, at most the wait; an
-admitted read holds its permit for the WHOLE answer and returns it on
-every exit, an answer the read predicate filtered to empty or a rejection
-included. This is a CONCURRENCY bound and NOT a rate statement (PUB-8.37):
-a refused read may be reissued at once, and an admitted read's answer is
-byte-for-byte what the same frame answers unbounded — the bound admits or
-refuses a request and never alters an answer, and the stores are not told
-a query is bounded. The
-pool is DISJOINT from the reconstruction pool (§Reading history, whose
-width `MAX_CONCURRENT_RECONSTRUCTIONS` states beside `history_busy`), and
-the two pools here are disjoint from each other: a scan spends no
-reconstruction permit, a reconstruction spends no scan permit, and a
-region read spends no class permit, so history panes and mirror
-bootstraps are never starved by directory scans, nor the reverse, nor a
-directory by a flooded page. `/op-at` takes no permit of either pool: a
-historical read is bounded by the reconstruction permit its whole answer
-already holds. The five figures — the three counts, the wait and the
-waiting slots — are daemon constants this document names; raising one is
-a configuration question, not a change to this contract.
+at `503`, retry-class. Its `op` names the refused frame. Its `detail` is
+one fixed sentence naming the bound that refused:
 
-**The name of a type** (the link-type registry, §Registry). Every type
-the build knows has one `defines` link in the registry document
-`1.1.0.1.0.1`, typed `1.1.0.1.0.1.0.3.50` — `defines`, the meta-type, the
-first type seeded and the type of its own definition — FROM the type's
-section in that document's latest member TO the type's address. A client
-resolves a type `T` by one `find_links_ftt` constrained in THREE slots —
-the registry document's unit span in `home`, the type's unit span in `to`
-and the meta-type's in `ty`, `from` `"any"` — served from the registry
-document's own links and no class scan, a document's unit span lying
-inside one document, then reads the
-answered link's `from` span: `project` the link's slot 1 into
-`1.1.0.1.0.1` and `retrieve_v` the span there, or `read_link` and
-`retrieve_i` the I-span as stored; the first line of the text is the name
-(§A first board shows the exchange). A unit span is the address as `start`
-and a width of as many components, zeros then `1`; a type's span covers
-its subtypes' (L10: hierarchy is prefix), so the answer for a type with
-subtypes carries their links too, and the client keeps the link whose
-stored `to` is `T`'s own span AND whose home is the registry document —
-the home of every `defines` link the daemon writes, which the lookup's
-`home` slot holds every answered link to. THE HOME IS NAMED BECAUSE
-`defines` HAS NO SOLE WRITER: any account may deposit a link of the
-meta-type aimed at a type, homed in a document of its own, and a lookup
-with `home` `"any"` answers that look-alike beside the registry's link,
-its `to` the same span; the registry document's links are the system's
-own, and no other account's link is homed there. Both reads answer a
-guest. The lookup for `3.13`:
+- `all class-scan permits are in use; retry shortly` for the class pool;
+- `all region-read permits of this document are in use; retry shortly`
+  for a document that holds its width;
+- `all region-read permits across every document are in use; retry shortly`
+  for the ceiling.
+
+When it is refused:
+
+- A class scan that finds every class-scan permit in use is refused at
+  once.
+- A region read whose document has room, but whose board holds its six,
+  is refused at once.
+- A region read whose document holds its two waits first, holding its
+  worker. It waits **`REGION_READ_WAIT` = 2 ms** at most, in one of
+  **`MAX_REGION_READ_WAITERS` = 2** waiting slots across the board.
+- It is admitted the moment one of its document's permits returns.
+- It is refused where its document still holds its width when the wait
+  ends, or where it finds every waiting slot taken.
+
+**The name of a type** (the link-type registry, §Registry). Every type the
+build knows has one `defines` link in the registry document
+`1.1.0.1.0.1`, typed `1.1.0.1.0.1.0.3.50`, the meta-type. It runs FROM
+the type's section in that document's latest member TO the type's
+address. A client reads a type `T`'s name by two reads. Both answer a
+guest.
+
+- One `find_links_ftt` constrained in three slots: `home` the registry
+  document's unit span, `to` `T`'s unit span, and `ty` the meta-type's,
+  with `from` `"any"`. It takes no permit: a document's unit span lies
+  inside one document.
+- A read of the answered link's `from` span. Either `project` its slot 1
+  into `1.1.0.1.0.1` and `retrieve_v` the span there, or `read_link` and
+  `retrieve_i` the I-span as stored. The first line of the text is the
+  name (§A first board shows the exchange).
+
+A unit span is the address as `start`, and a width of as many components,
+zeros then `1`. The answer for a type with subtypes carries their links
+too. Keep the link whose stored `to` is `T`'s own span and whose home is
+the registry document. A lookup with `home` `"any"` also answers any
+account's link of the meta-type aimed at `T`, homed in its own document.
+The lookup for `3.13`:
 
 <!-- wire: request find_links_ftt -->
 ```json
 {"op":"find_links_ftt","q":{"from":"any","home":[{"start":"1.1.0.1.0.1","width":"0.0.0.0.0.1"}],"to":[{"start":"1.1.0.1.0.1.0.3.13","width":"0.0.0.0.0.0.0.0.1"}],"ty":[{"start":"1.1.0.1.0.1.0.3.50","width":"0.0.0.0.0.0.0.0.1"}]}}
 ```
 
-Routed, not yet in the protocol: a POSITION FENCE on this query —
-answer only records committed past a caller-supplied position, so a
-polling consumer fetches only what is new to it — is reserved as a
-later delta. Its composition note is pinned with it: a fenced
-read must be composed with a client-held honored set, held whole from
-unfenced reads, since a record LEAVING that set appears in no fenced
-answer — without the held set the departure face is underivable. No
-fence field exists today (an unknown field is a parse failure, as
-everywhere).
+Undecided: today `find_links_ftt` takes no position fence. A frame that
+names one fails to parse, as a frame naming any unknown field does. This
+may change.
+<!-- design: asked DAEMON read-ops D1 -->
 
 **`count_v`** / **`count_ftt`** — the census forms of the two queries.
-→ `count`. `count_ftt` takes the class-scan bound above exactly as
-`find_links_ftt` does: a `ty`-only (or all-`"any"`) four-set is a class
-scan. `count_v` draws on the per-document pool as `find_links_v` does.
+→ `count`.
+
+- `count_ftt` takes the class-scan bound as `find_links_ftt` does.
+- `count_v` draws on the per-document pool.
 
 <!-- wire: request count_v -->
 ```json
@@ -6301,38 +6128,32 @@ scan. `count_v` draws on the per-document pool as `find_links_v` does.
 ```
 
 **`window_v`** / **`window_ftt`** — the windowed forms: up to `n`
-addresses past cursor `cur`. → `page`. `window_ftt` takes the class-scan
-bound above too — the cursor narrows the page, never the population, so
-a `ty`-only (or all-`"any"`) four-set is a class scan whatever `cur` and
-`n` say; `window_v` draws on the per-document pool as `find_links_v`
-does. WHAT A PAGE COSTS the daemon is the homes it passes and its own
-links: each home it reads is read from the cursor on and no further than
-the page holds, never whole — `window_ftt`'s homes, `window_v`'s and
-`find_links_v_history`'s alike — so a listing of one home by pages asks
-of the daemon in all what one find of that home does, whatever the home
-holds; where a link slot is constrained beside the home a `window_ftt`
-page still looks at every hit of the home on that slot, and keeps its
-own. THE REGION IS STILL BOUNDED: `window_v` resolves its region as
-`find_links_v` does and is refused as it is where the region resolves
-past 4,096 ispans (`too_much_coverage`, §Rejection codes) — paging
-divides the answer, never the region, so a reader of a wide region asks
-it in parts.
+addresses past cursor `cur`. → `page`.
 
-THE MEMBER `values`. `"values": true` on either frame asks for the links
-themselves and answers `link_value_page`, a row a link, in place of
-`page` (§The response envelope, `link_value_page`, which states what a
-page of rows promises): the same links in the same order as the plain
-frame answers, under the same reader, each row what `read_link` of its
-address answers at the page's position. The member changes what is
-answered and nothing of what is asked: the four-set or the region, the
-cursor and `n` mean what they mean without it, the frame draws on the
-pool its own shape names — a `ty`-only four-set is a class scan with it
-as without — and a pass of pages is read one state at a time, as the
-plain window's is: read it on `/op-at` for one position throughout. A
-page holds at most 4,096 rows whatever `n` says, and ends before the row
-that would take its answer past what a client reads. Absent, `null` and
-`false` alike leave the member unset, the answer then `page` exactly as
-before, and the canonical form carries it only where set.
+- `window_ftt` takes the class-scan bound as `find_links_ftt` does,
+  whatever `cur` and `n` say.
+- `window_v` draws on the per-document pool.
+- `window_v` resolves its whole region at every page. A region that
+  resolves past `MAX_IMAGE_ISPANS` = 4096 ispans is refused
+  `image_too_large`, whatever page is asked.
+  <!-- design: asked DAEMON read-ops D2 -->
+
+THE MEMBER `values`. `"values": true` on either frame answers
+`link_value_page`, a row a link, in place of `page` (§The response
+envelope, `link_value_page`).
+
+- The rows are the links the plain frame answers, in the same order,
+  under the same reader.
+- Each row is what `read_link` of its address answers at the page's
+  position.
+- The four-set or the region, the cursor and `n` mean what they mean
+  without the member. The frame draws on the pool its own shape names.
+- A pass of pages is read one state at a time, as the plain window's
+  is. Read it on `/op-at` for one position throughout.
+- A page holds at most 4,096 rows, whatever `n` says. It ends before the
+  row that would take its answer past what a client reads.
+- Absent, `null` and `false` alike leave the member unset, and the answer
+  is `page`. The canonical form carries it only where set.
 
 <!-- wire: request window_v -->
 ```json
@@ -6357,30 +6178,26 @@ a row a link (→ `link_value_page`):
 {"cur":null,"n":4096,"op":"window_ftt","q":{"from":"any","home":[{"start":"1.0.1.0.1","width":"0.0.0.0.1"}],"to":"any","ty":"any"},"values":true}
 ```
 
-**`count_v_by_home`** — THE COUNT BY HOME THAT LIFTS NO LINK: per readable
-home holding an active link that touches the region, in ascending address
-order, how many DISTINCT links it has there — a link touching at two slots
-counted once — counted without lifting one; the homes `except` names are
-passed unasked, unstabbed and uncounted, the sets a page already reads by
-home; and the walk stops at the home whose count brings the rows' sum to
-the budget `n`, counting that home whole. → `homes`: one row `{home, n}`
-per home counted, and `exhausted` — `true` where the walk ended under `n`,
-so the rows are every readable home not excepted and their sum is the
-exact count of the links in sets not applied; `false` where the sum
-reached `n`, so more may follow (a corner draws "+⟨sum⟩⁺"). `n` is the
-request's, as `window_v`'s is, `0` read as `1`; `except` is one wire list
-of home addresses, absent or `null` read as none, held to the codec's
-wire-list cap — as many entries as a slot may hold spans, the
-`MAX_SLOT_SPANS` that `slot_too_large` names (§Rejection codes) — and
-refused past it at the parse as every over-long list is, `malformed`
-under the op `unparseable`, the cap named in `detail`. `d` is a document argument (unreadable → `withheld`); a home in
-`except` is never consulted and never answers anything. It draws on the
-per-document pool as `find_links_v` does, and COSTS the homes ahead of its
-budget: the directory's steps and a test per candidate home, and for each
-admitted, unexcepted home its stab and sort — bounded by `n` hits plus one
-home's share, never by a flooded page's whole population, which `count_v`
-pays in full. With no budget to spare and nothing excepted, the rows' sum
-is `count_v`'s answer to the same reader.
+**`count_v_by_home`** — THE COUNT BY HOME THAT LIFTS NO LINK. → `homes`.
+
+- It counts, per readable home holding an active link that touches the
+  region, how many DISTINCT links it has there. A link touching at two
+  slots is counted once.
+- Its rows `{home, n}` come in ascending address order.
+- The homes `except` names are passed unasked, unstabbed and uncounted.
+- The walk stops at the home whose count brings the rows' sum to the
+  budget `n`, counting that home whole.
+- `exhausted` is `true` where the walk ended under `n`: the rows are then
+  every readable home not excepted. It is `false` where the sum reached
+  `n`, and more may follow.
+- `n` is the request's, as `window_v`'s is. `0` reads as `1`.
+- `except` is one wire list of home addresses. Absent or `null` reads as
+  none. It is held to `MAX_SLOT_SPANS` entries, the cap `slot_too_large`
+  names (§Rejection codes). A longer one fails to parse: `malformed`,
+  under the op `unparseable`, the cap named in `detail`.
+- `d` is a document argument (unreadable → `withheld`). A home in
+  `except` is never consulted.
+- It draws on the per-document pool.
 
 <!-- wire: request count_v_by_home -->
 ```json
@@ -6388,50 +6205,24 @@ is `count_v`'s answer to the same reader.
 ```
 
 **`find_links_v_history`** — THE RETRACTED-LINKS READ: every link ever
-made whose endsets touch the region, active or RETRACTED — THE AUDIT VIEW,
-where every other region read answers the active one — windowed over homes
-as `window_v` is, up to `n` rows strictly past the cursor `cur` in
-ascending address order, `n` the request's and `0` read as `1`, the cursor
-a link address and every address a legal cursor. → `links`: one row
-`{a, at, retracted_at}` per link — `at` the position of the commit that
-minted it, `retracted_at` the position of its earliest retraction, `null`
-where it is active — with `next` and `exhausted` as a `page`'s. Its input
-is the "as published" switch's: a reader at version k asks it once over
-the version's whole extent and keeps, by position alone, the links made
-before the version's tenure ended and not retracted before it — a link
-retracted AFTER the tenure shows, one retracted before it is off — so the
-switch's retracted half is one live read of the present board at any age,
-and `/op-at` stays the forensic replay (§Reading history). THE EARLIEST
-RETRACTION DECIDES: a link may be retracted more than once — a second
-home's `nullify` of one target mints a distinct retraction record, and a
-publication's `retract` entry another — and `retracted_at` is the LEAST
-position among every record that retracted it, whatever home each sits
-in, since "not retracted before that point" is a fact of the world and
-not of a home. Positions only, no time: how old a link or its retraction
-is stays `read_link`'s `time` at the act. `null` where a position predates
-the position map — a link, or every retraction of a link, a build before
-the map minted — as `read_link`'s `at` is `null` for such a link; a row
-so served cannot be told from an active one. THE MASK is at each LINK's
-home (§The read predicate): a link homed where you may not read is
-neither a row nor paid for, retracted or not; a retraction homed where you
-may not read — a draft-homed `nullify` of a public link, which the write
-admits — still shows ON THE LINK'S ROW as its position, class-invariant as
-every position is and as the change feed's straddle already shows it
-(§The change feed), and this read serves NO retraction's address at all:
-PUB-6.47's bound restated — what crosses of such a retraction is its
-commit position and never its home, its record or a byte of it, the
-record itself findable by `read_link` only where you may read its home.
-`d` is a document argument (unreadable → `withheld`). It draws on the
-per-document pool as `find_links_v` does, and COSTS the region family's
-walk over the audit slice: the directory's steps and a test per candidate
-home, and per admitted home its stab under the audit view — the home's
-links ever made on the region, A POPULATION THAT ONLY GROWS, since a
-retraction removes nothing from it — the window no further than the home
-that fills its `n`, plus two position lookups per row, the link's and its
-retractions'; so a window is bounded by `n` rows and the homes it passes,
-never by the audit population, and a pass over a crowded passage costs
-every link ever made on it. The active rows of its answer — those with no
-`retracted_at` — are `find_links_v`'s answer to the same reader.
+made whose endsets touch the region, active or RETRACTED. → `links`.
+
+- It is windowed over homes as `window_v` is: up to `n` rows strictly
+  past the cursor `cur`, in ascending address order.
+- Its `n` is the request's, and `0` reads as `1`. The cursor is a link
+  address, and every address is a legal cursor.
+- Each row is `{a, at, retracted_at}`. Its `at` is the position of the
+  commit that minted the link.
+- Its `retracted_at` is the position of the link's earliest retraction,
+  or `null` where it is active.
+- `next` and `exhausted` are as a `page`'s.
+- `at` and `retracted_at` are `null` where a position predates the
+  position map.
+- A link homed where you may not read is no row (§The read predicate). A
+  retraction homed where you may not read still shows on the link's row,
+  as its `retracted_at`.
+- `d` is a document argument (unreadable → `withheld`). It draws on the
+  per-document pool.
 
 <!-- wire: request find_links_v_history -->
 ```json
@@ -6439,8 +6230,7 @@ every link ever made on it. The active rows of its answer — those with no
 ```
 
 **`retrieve_endsets`** — the endset fragments of active links falling in
-the region, per slot. → `endsets`. It draws on the per-document pool as
-`find_links_v` does.
+the region, per slot. → `endsets`. It draws on the per-document pool.
 
 <!-- wire: request retrieve_endsets -->
 ```json
@@ -6448,61 +6238,56 @@ the region, per slot. → `endsets`. It draws on the per-document pool as
 ```
 
 **`project`** — the I→V projection of link `a`'s slot `slot` into document
-`d` (where that endset content sits in `d` now), over the content
-positions `region` names. → `span_set`; or, where the region resolves
-more ispans than one page joins against the slot, `project_page`: the
-footprint among the page's ispans, and `next`, where the rest begins.
-NEVER REFUSED FOR THE ISPANS ITS REGION RESOLVES. `region` is REQUIRED:
-content V-spans of `d`, as `image`'s, and a region from the first
-position reaching past the last asks the whole content, a span being
-clipped to what `d` arranges.
+`d`, over the content positions `region` names. → `span_set`.
+
+- A region of more ispans than one page joins against the slot answers
+  `project_page`. It holds the footprint among the page's ispans, and
+  `next`, where the rest begins.
+- It is never refused for the ispans its region resolves.
+- `region` is REQUIRED: content V-spans of `d`, as `image`'s. A span is
+  clipped to what `d` arranges, so a region from the first position past
+  the last asks the whole content.
+- A page holds at most `MAX_IMAGE_ISPANS` = 4096 ispans, EVERY ISPAN
+  WHOLE. Where the slot holds S spans, it holds at most
+  ⌊`MAX_ANSWER_SPANS` ÷ S⌋ of them (`MAX_ANSWER_SPANS` = 65536).
+- A slot of no span answers the empty `span_set`.
 
 <!-- wire: request project -->
 ```json
 {"a":"1.0.1.0.1.0.2.1","d":"1.0.1.0.64","op":"project","region":[{"start":"1.1","width":"0.5"}],"slot":2}
 ```
 
-A PAGE is the ispans whose join with the slot stays inside the answer
-budget: at most `MAX_IMAGE_ISPANS` = 4096 of them, and at most
-⌊`MAX_ANSWER_SPANS` ÷ S⌋ where the slot holds S spans — 65536 ÷ S, so
-4096 ispans a page up to a slot of sixteen spans and 16 at a slot of
-4096 — EVERY ISPAN WHOLE. THE CONTINUATION is `image`'s (above): the
-same frame with the rest of the region, its first span beginning at
-`cur.at`, and the page's `next` sent back whole as `cur`. It answers
-the next page: `project_page` again, or `span_set`, the last. The
-pages' sets together are the slot's footprint in the region; where it
-runs across a page's end the two pages hold two spans that abut, which
-a reader joins.
+THE CONTINUATION is `image`'s. It is the same frame with the rest of the
+region, its first span beginning at `cur.at`. The page's `next` is sent
+back whole as `cur`. It answers the next page: `project_page` again, or
+`span_set`, the last.
+
+- The pages' sets together are the slot's footprint in the region.
+  Where it runs across a page's end, the two pages hold two spans that
+  abut.
+- A continuation is refused as `image`'s is: `page_moved`, or
+  `bad_region`.
+- The link is consulted at every page, after the document. An `a` that
+  names no link you may read answers `not_a_link`, at a continuation as
+  at a first page.
 
 <!-- wire: request project -->
 ```json
 {"a":"1.0.1.0.1.0.2.1","cur":{"arranged_at":7,"at":"4097","surface":"1.0.1.0.64"},"d":"1.0.1.0.64","op":"project","region":[{"start":"1.4097","width":"0.904"}],"slot":2}
 ```
 
-A PAGE SET IS ONE STATE, held as an image's is: the continuation is read
-from `cur.surface`, answered across a landing where that is a published
-document's member, and where it is a draft or a private document only
-while its `arranged_at` is still `cur.arranged_at` — written since, the
-continuation is refused `page_moved`, NOTHING answered, and the reader
-begins again from its first page, or reads at one position (§Reading
-history). Another `cur.surface`, and a `region` that does not begin at
-`cur.at`, is `bad_region`. The link is consulted at every page, after
-the document: an `a` that names no link the reader may read answers a
-continuation `not_a_link` as it answers a first page. A slot of no span
-projects nothing and answers the empty `span_set` at once.
-
 **`discoverable_from`** — is link `a` arrangement-reachable AND active
-from `d`, over the positions `region` names? → `bool`; or, where the
-region resolves more ispans than one page tests and the page found no
-touch, `discoverable_from_page`: `next` alone, where the rest begins.
-NEVER REFUSED FOR THE ISPANS ITS REGION RESOLVES. `region` is REQUIRED:
-content V-spans of `d` and then LINK V-spans of it (subspace `2`), each
-the shape `image`'s region carries in its own subspace — link spans
-after content spans, a content span after a link span refused
-`bad_region`. A link reaches a document through either subspace, so the
-whole question is a region of both: the content from its first position
-and the link positions from theirs, each reaching past the last, a span
-being clipped to what `d` arranges.
+from `d`, over the positions `region` names? → `bool`.
+
+- A region of more ispans than one page tests, where the page found no
+  touch, answers `discoverable_from_page`. It holds `next` alone, where
+  the rest begins.
+- It is never refused for the ispans its region resolves.
+- `region` is REQUIRED: content V-spans of `d`, then LINK V-spans of it
+  (subspace `2`), each of `image`'s region's shape in its own subspace.
+  A content span after a link span is refused `bad_region`.
+- A span is clipped to what `d` arranges. So a region of both subspaces,
+  each from its first position past its last, asks the whole question.
 
 <!-- wire: request discoverable_from -->
 ```json
@@ -6510,48 +6295,42 @@ being clipped to what `d` arranges.
 ```
 
 THE READ STOPS AT ITS FIRST TOUCH. A page tests the link's every span
-against its ispans: at most `MAX_IMAGE_ISPANS` = 4096 of them, and at
-most ⌊`MAX_IMAGE_ISPANS`² ÷ S⌋ where the link's slots hold S spans in
-all, every ispan whole. A page that finds a touch answers `bool` `true`,
-whatever the region still holds. A page that finds none and has read
-the region's last ispan answers `bool` `false` — the read's one
-`false`. A page that finds none with more to read answers
-`discoverable_from_page`. A retracted link, and a link of no span,
-answer `bool` `false` at the first frame with no ispan read.
+against at most `MAX_IMAGE_ISPANS` = 4096 ispans, every ispan whole.
+Where the link's slots hold S spans in all, it tests at most
+⌊`MAX_IMAGE_ISPANS`² ÷ S⌋ of them.
 
-A region one page holds is ONE page, both subspaces together; one it
-cannot is read a subspace at a time. The page of a region that opens
-with a content span ends among its content ispans or with the last of
-them, never inside a link span, and past the content its `next.at` is
-the first link span's own START. So `next.at` names the link span where
-it is that span's start, and otherwise the content span it lies in — a
-reader of the whole surface, whose two spans both open at ordinal 1,
-reads `at` 1 as the link span and any other as the content's — and a
-page that opens with a link span ends inside it. A reader whose link
-span opens at an ordinal a content span of its region also holds past
-its start, or opens at behind another, cannot tell the two, and asks one
-subspace a frame. THE CONTINUATION is `image`'s: the
-rest of the region — the rest of the span `next.at` names, then the
-spans after it — with the page's `next` sent back whole as `cur`.
+- A page that finds a touch answers `bool` `true`.
+- A page that finds none, and has read the region's last ispan, answers
+  `bool` `false`.
+- A page that finds none, with more to read, answers
+  `discoverable_from_page`.
+- A retracted link, and a link of no span, answer `bool` `false` at the
+  first frame, with no ispan read.
+- A region one page holds is one page, both subspaces together. One it
+  cannot hold is read a subspace at a time.
+- A page ends among the content ispans or at their end, never inside a
+  link span. Past the content, `next.at` is the first link span's own
+  start.
+
+THE CONTINUATION is `image`'s. Its region is the rest of the span
+`next.at` names, then the spans after it. The page's `next` is sent back
+whole as `cur`.
 
 <!-- wire: request discoverable_from -->
 ```json
 {"a":"1.0.1.0.1.0.2.1","cur":{"arranged_at":7,"at":"4097","surface":"1.0.1.0.1"},"d":"1.0.1.0.1","op":"discoverable_from","region":[{"start":"1.4097","width":"0.904"},{"start":"2.1","width":"0.1"}]}
 ```
 
-A PAGE SET IS ONE STATE, held as `project`'s is, by the same two
-refusals. The position a go-on carries is the CONTENT arrangement's: a
-link seated in `d` between two pages lands past the last link position,
-moves none already read, and is read where the region reaches it.
+A continuation is refused as `project`'s is. The position a go-on carries
+is the content arrangement's.
 
 **`delete_orphans`** — preview: which links would the delete of `width`
-positions at `p` in `d` orphan? Nothing is written. → `orphans`. It draws
-on the per-document pool above as `find_links_v` does, keyed by `d`.
-ONE ANSWER, never a page: the link index is asked about the REMOVED
-stretch alone, and each link found there is tested against what `d`
-keeps, so the preview's work follows the stretch and the links it
-touches. It is refused `image_too_large` only where `d`'s ispans as the
-range splits them pass `MAX_PLACED_ISPANS` = 65536 (§Rejection codes).
+positions at `p` in `d` orphan? Nothing is written. → `orphans`.
+
+- It is ONE ANSWER, never a page.
+- It draws on the per-document pool, keyed by `d`.
+- It is refused `image_too_large` only where `d`'s ispans, as the range
+  splits them, pass `MAX_PLACED_ISPANS` = 65536 (§Rejection codes).
 
 <!-- wire: request delete_orphans -->
 ```json
@@ -6559,14 +6338,16 @@ range splits them pass `MAX_PLACED_ISPANS` = 65536 (§Rejection codes).
 ```
 
 **`in_claims`** / **`out_claims`** — supersession lineage: claims whose
-`old` is `y` / whose `new` is `x`, under the given view. → `claims`. The
-key is a link, or a VERSION MEMBER: `in_claims{y: a daughter}` answers
-the claims publications deposited over it (`publish`'s `supersede`,
-§The publish shot and head-float, the deposits), each `new` the member
-that took it in and each `home` the document's trunk, and
-`out_claims{x: a member}` the daughters it took in; a key that is
-neither a resident link nor a registered member answers `[]`, the
-answer for an address no claim can conform to.
+`old` is `y` / whose `new` is `x`, under the given view. → `claims`.
+
+- The key is a link, or a VERSION MEMBER.
+- `in_claims{y: a daughter}` answers the claims publications deposited
+  over it (`publish`'s `supersede`, §The publish shot and head-float).
+  Each `new` is the member that took it in, and each `home` the
+  document's trunk.
+- `out_claims{x: a member}` answers the daughters it took in.
+- A key that is neither a resident link nor a registered member answers
+  `[]`.
 
 <!-- wire: request in_claims -->
 ```json
@@ -6578,17 +6359,17 @@ answer for an address no claim can conform to.
 {"op":"out_claims","view":"audit","x":"1.0.1.0.1.0.2.2"}
 ```
 
-**`edition_claims`** — the audit-view edition-claim lookup
-(PUB-8.46): every admitted, unsuperseded claim of the
-edition class (`ty` under `1.1.0.1.0.1.0.3.14`, its descriptive subtypes
-included) whose `to` slot denotes `target` — the document or a version
-of it — WHETHER OR NOT RETRACTED, each with its home (the edition) and
-its `active` flag. `target` is a document argument (unreadable →
-`withheld`); rows are then filtered to those whose home you may read
-(§The read predicate), so a draft edition's claim is invisible to a
-stranger. Retraction is by the home's `nullify` of the claim; supersession
-is by `assert_sup` in the managed class, which drops the superseded claim
-from this answer. → `edition_claims`.
+**`edition_claims`** — the audit-view edition-claim lookup. → `edition_claims`.
+
+- It answers every unsuperseded claim of the edition class (`ty` under
+  `1.1.0.1.0.1.0.3.14`, its subtypes included) whose `to` slot overlaps
+  `target`'s subtree, retracted or not.
+- Each row carries the claim's home (the edition) and its `active` flag.
+- `target` is a document argument (unreadable → `withheld`).
+- Rows are filtered to those whose home you may read (§The read
+  predicate).
+- A claim is retracted by its home's `nullify`. A claim superseded by
+  `assert_sup` in the managed class is not answered.
 
 <!-- wire: request edition_claims -->
 ```json
@@ -6597,39 +6378,22 @@ from this answer. → `edition_claims`.
 
 ### Grants
 
-**`universal_grants`** — the any-principal discovery read (PUB-8.47): the
-grant fold's LIVE universal set — every content prefix an admitted,
-unrevoked grant with an EMPTY `to` names, a document or an account
-(§The read predicate) — with the issuers who granted it, one row per
-prefix in prefix order, each issuer list in address order. It takes no
-argument: the set is a board population, not yours, and every bound
-principal — a bare session or a signed one, the issuer or a stranger — is
-answered the same rows. It is empty for a guest (`rows: []`, an answer and
-never a rejection): a grant reaches principals alone, and this read hands
-a guest nothing a guest could read.
+**`universal_grants`** — the any-principal discovery read. →
+`universal_grants`.
 
-Here the served prefix is the covered one, never the stored prefix: a row
-is the fold's index entry narrowed to what the fold ANSWERS from — the
-`from` prefix as deposited where it is the prefix the registry's
-`effective_owner` answers the issuer for, or the issuer's own account where
-the `from` is wider — so every issuer listed owns the prefix beside it. A
-record whose `from` names a document under someone else's account is
-admitted, stands in the fold (`/dump`'s `grants` section lists it) and is
-NO row here: the two are disjoint. An agent `X.1`'s grant whose `from` is
-its hirer's account `X` is served at `X.1`, the agent's own space, grouped
-with every other share served there. A hirer's grant whose `from` lies
-under its registered sub-account `X.1` is NO row: `X.1`'s documents are
-`X.1`'s (§Namespace, `effective_owner`). What you are handed is
-therefore the set the daemon's own read predicate answers from, never a
-superset to render as a face; it decides what a client may DISPLAY — the
-arrival face, the any-principal arm, a back-fill — and nothing about what
-is served, the change feed applying the same live set itself (§The change
-feed). Revocation is immediate: a withdrawn grant's row is gone at the next
-read. It is served on `/op-at` too, as of any committed position — present
-at a position before the revocation, gone from it on — bound or guest
-exactly as `/op` answers. Its cost is the live set's own size plus one
-registry walk per stored row (`effective_owner`), never a scan of the
-grants class. → `universal_grants`.
+- It answers the grant fold's live universal set. That is each content
+  prefix a live grant with an EMPTY `to` names (§The read predicate),
+  with the issuers who granted it.
+- One row per prefix, in prefix order. Each issuer list is in address
+  order.
+- It takes no argument. Every bound principal is answered the same rows.
+- A guest is answered `rows: []`, an answer and never a rejection.
+- A row's prefix is the covered one. It is the grant's `from` where
+  `effective_owner` answers the issuer for it, or the issuer's own
+  account where the `from` is wider. A grant over a document under
+  another account is no row.
+- A revoked grant's row is gone at the next read.
+- It is served on `/op-at` too, as of any committed position.
 
 <!-- wire: request universal_grants -->
 ```json

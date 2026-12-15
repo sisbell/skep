@@ -898,25 +898,12 @@ fn doc_states_register_nodes_gate_and_each_refused_callers_answer() {
     }
 }
 
-/// The any-principal discovery row (PUB-8.47) carries the facts a client
-/// builds on, each in the row itself: no argument, prefix order, empty for
-/// a guest, the served prefix the COVERED one and never the stored prefix,
-/// and `/op-at`. And the envelope lists the shape with its tested examples,
-/// as it lists `effective_owner`'s — the list whole, no shape documented
-/// under its op alone.
+/// §The response envelope heads each shape a client must decode,
+/// `universal_grants`'s and `effective_owner`'s among them: the list whole,
+/// no shape documented under its op alone. `rejected` is left to its own
+/// section.
 #[test]
 fn doc_universal_grants_row_states_the_covered_prefix_and_the_guests_empty_answer() {
-    let row = op_row("universal_grants");
-    for fact in [
-        "takes no argument",
-        "in prefix order",
-        "empty for a guest",
-        "the served prefix is the covered one",
-        "never the stored prefix",
-        "served on `/op-at`",
-    ] {
-        assert!(row.contains(fact), "the universal_grants row says {fact:?}: {row}");
-    }
     let envelope = prose("\n## The response envelope", &["\n## Rejections"]);
     for shape in REQUIRED_SHAPES {
         if shape == "rejected" {
@@ -929,50 +916,18 @@ fn doc_universal_grants_row_states_the_covered_prefix_and_the_guests_empty_answe
     }
 }
 
-/// The line read's row states its rule, its masking and its refusals.
+/// The line read's cap, its place in head-float, and its answer's shape.
 ///
-/// §Content & provenance reads' `line_numbers` row carries what a client
-/// builds on: the three questions, the two optional lists and their cap, the
-/// rule that counts a line and the end of a document, the positions it
-/// answers and the two it refuses by index, the `null` a line that names
-/// none takes, the masking and its flag, the one walk and its refusal, and
-/// `/op-at`. The cap is one number in two places, so it is read out of the
-/// row and handed to the codec: a list of that many entries parses and one
-/// more does not. §The read predicate lists the read among the masked ones,
-/// §Rejection codes gives it the walk refusal, and head-float names it. The
+/// The cap on `line_numbers`' two lists is one number in two places, so it
+/// is read out of the entry and handed to the codec: a list of that many
+/// entries parses and one more does not. Head-float names the read among
+/// the reads that float. §The response envelope's `line_numbers` shape
+/// states its three members and the `null` of a line that names none. The
 /// daemon's answers are pinned in `line_numbers.rs`; this pins that the
 /// contract says so.
 #[test]
 fn doc_states_the_line_read_its_rule_its_masking_and_its_refusals() {
     let row = op_row("line_numbers");
-    for fact in [
-        "THE LINE READ: `doc`'s line numbers, and no text",
-        "the line each of `positions` lies on, the position each of `lines` starts at, and the document's line count, which is always answered",
-        "absent, `null` and `[]` are one request",
-        "`malformed` under the op `unparseable`",
-        "→ `line_numbers`, one item for each entry, in request order",
-        "A LINE BREAK is a content position whose value is the single byte `0x0A`",
-        "never an atom, whatever its bytes",
-        "Line 1 starts at position 1, and line N one position past line break N − 1",
-        "a document that ENDS in a line break has NO empty last line",
-        "An empty document has no line, and the link subspace has none",
-        "A position is answered from 1 to ONE PAST THE END",
-        "one outside the content subspace is `not_content_subspace`",
-        "one at ordinal 0 or further past the end is `range_not_present`",
-        "`site.index` its place in `positions`, the first faulty one in request order speaking",
-        "is answered `null` in its place",
-        "unreadable is `withheld`, unregistered is `doc_not_registered`",
-        "a bare published address answers its trunk head",
-        "an ispan whose origin you may not read counts NO line break",
-        "each carries `masked`, `true` where such an ispan lies at or before what it numbers",
-        "A position inside such an ispan is on the line the ispan starts on",
-        "YOUR VIEW and never a name",
-        "walks the document's ispans ONCE, whatever its two lists hold",
-        "refused whole (`too_many_items`, §Rejection codes)",
-        "Served on `/op-at` as every read is, numbering the document as it stood",
-    ] {
-        assert!(row.contains(fact), "the line_numbers row says {fact:?}: {row}");
-    }
     let cap = figure_after(&row, "`MAX_SLOT_SPANS` = ");
     let codec = JsonCodec;
     let frame = |entries: usize| {
@@ -982,20 +937,6 @@ fn doc_states_the_line_read_its_rule_its_masking_and_its_refusals() {
     assert!(codec.parse(frame(cap).as_bytes()).is_ok(), "a list at the row's own cap is admitted");
     assert!(codec.parse(frame(cap + 1).as_bytes()).is_err(), "one entry past it is a parse fault");
 
-    let masked =
-        prose("How a masked read answers:", &["\nThe two publication reads take the consult too"]);
-    assert!(
-        masked.contains("**A line read masks per ispan too**: `line_numbers` counts NO line break of an ispan you may not read"),
-        "§The read predicate lists the line read among the masked reads: {masked}"
-    );
-    let codes = prose("\n### Rejection codes", &["\n### The version-chain refusals"]);
-    for fact in [
-        "`range_not_present` (also a line read's listed position at ordinal 0 or more than one past its document's end, never clipped",
-        "a line read answers `too_many_items` where its document holds more content ispans than that",
-        "no narrower request passes",
-    ] {
-        assert!(codes.contains(fact), "§Rejection codes says {fact:?}");
-    }
     let float =
         prose("**Head-float** (PUB-2.49, PUB-2.50, PUB-2.53).", &["\n**The deposit cell**"]);
     assert!(
@@ -1188,18 +1129,17 @@ fn doc_states_the_private_rider_and_its_token() {
     assert!(feed.contains("the private home of an original the `originals` rider ended"), "§The change feed names the ended original's home");
 }
 
-/// THE SUPERSESSION CLAIM A PUBLICATION CARRIES (skep #805, #806):
-/// §Arrangement's `publish` names the `supersede` member — the daughters by
-/// address, each one claim homed in `doc`'s trunk onto the trunk's next
-/// member, skipped where a claim of yours already names it; §The publish
-/// shot and head-float sets the supersede list aside from the destination's
-/// no-refusal rule and states the plan's (6) with its four causes —
-/// `head_moved` first, the list refused whole with the trunk's head — the
-/// claim's home and stored form, the fifth kind byte and its group with the
-/// member BY TAG, the race's refusal ahead of the signature check, the
-/// reads and the permanence; §Rejection codes carries the token; §Link
-/// discovery reads states `in_claims` over a member;
-/// §Credential refusals names the merged version's claim among the class.
+/// THE SUPERSESSION CLAIM A PUBLICATION CARRIES: §Arrangement's `publish`
+/// names the `supersede` member — the daughters by address, each one claim
+/// homed in `doc`'s trunk onto the trunk's next member, skipped where a
+/// claim of yours already names it; §The publish shot and head-float sets
+/// the supersede list aside from the destination's no-refusal rule and
+/// states its check (6) with its four causes — `head_moved` first, the list
+/// refused whole with the trunk's head — the claim's home and stored form,
+/// the fifth kind byte and its group with the member BY TAG, the race's
+/// refusal ahead of the signature check, the reads and the permanence;
+/// §Rejection codes carries the token; §Credential refusals names the
+/// merged version's claim among the class.
 /// The daemon's answers are pinned in `publish.rs` and `nullify_class.rs`;
 /// this pins that the contract says so.
 #[test]
@@ -1243,9 +1183,6 @@ fn doc_states_the_supersession_claim_a_publication_carries() {
     }
     let codes = prose("\n### Rejection codes", &["\n### The version-chain refusals"]);
     assert!(codes.contains("`supersede_refused`"), "§Rejection codes carries the token");
-    let discovery = prose("\n### Link discovery reads", &["\n### Grants"]);
-    assert!(discovery.contains("`in_claims{y: a daughter}` answers the claims publications deposited over it"), "§Link discovery reads states the member key");
-    assert!(discovery.contains("neither a resident link nor a registered member answers `[]`"), "§Link discovery reads states the empty answer");
     let credentials = prose("\n### Credential refusals", &["\n## Operations"]);
     assert!(credentials.contains("a merged version's claim over the daughter it took in"), "§Credential refusals names the merged version's claim");
     assert!(credentials.contains("so a published merge's claim is never retractable by its owner"), "§Credential refusals states the permanence");
@@ -1494,14 +1431,13 @@ fn doc_states_the_reinserts_two_budgets_under_one_code_and_what_is_read_by_the_u
 
 /// ONE CAUSE EACH, AND NO PRICED WAY TO A SPAN: §Rejection codes states
 /// the placement's budget, `MAX_PLACED_ISPANS`, `slot_too_large`'s,
-/// `MAX_SLOT_SPANS`, and a compare operand's, each figure the store's own
-/// (the list's budget is checked by
+/// `MAX_SLOT_SPANS`, and a compare operand's, `MAX_COMPARE_OPERAND_BLOCKS`,
+/// each figure the store's own (the list's budget is checked by
 /// `doc_states_the_cap_on_an_ispan_list_and_each_write_it_refuses` below);
-/// says the reads that resolve spans and the region reads are never refused
-/// for the way to a span; and keeps one read priced by its document's
-/// fragmentation, the line read, at the figure its refusal renders. The
-/// section prices nothing in ispan-list steps and names no ispan-list walk,
-/// and the document names neither budget of steps. The `reinstate` row
+/// and it states the line read's price, `MAX_COMPARE_OPERAND_BLOCKS`², at
+/// the figure its refusal renders. The section prices nothing in ispan-list
+/// steps and names no ispan-list walk, and the document names neither
+/// budget of steps. The `reinstate` row
 /// states the frame's own figure, the wire's list cap, and the codec holds
 /// a reinstate to it. The stores' answers are pinned in each crate's own
 /// budget cells; this checks the document's figures and causes against
@@ -1513,19 +1449,14 @@ fn doc_states_one_cause_each_for_the_ispan_and_slot_refusals_and_prices_no_way_t
     let walked = skep_retrieval::MAX_COMPARE_OPERAND_BLOCKS * skep_retrieval::MAX_COMPARE_OPERAND_BLOCKS;
     let codes = prose("\n### Rejection codes", &["\n### The version-chain refusals"]);
     assert_eq!(figure_after(&codes, "`MAX_PLACED_ISPANS` = "), placed, "§Rejection codes states the placement's budget");
-    for fact in [
-        format!("`slot_too_large`: a slot holds more than `MAX_SLOT_SPANS` = {spans} spans"),
-        format!(
-            "a compare operand NAMES more than `MAX_COMPARE_OPERAND_BLOCKS` = {} spans, one resolution apiece whatever it yields; refused before a span is walked",
-            skep_retrieval::MAX_COMPARE_OPERAND_BLOCKS
-        ),
-        "None of the three operations is refused for the way to its spans".to_string(),
-        "a request of spans that each resolve to nothing — one opening past the arranged end, a depth-incompatible one — is answered, empty, however fragmented the documents it names".to_string(),
-        format!("One read is priced by its document's fragmentation, at `MAX_COMPARE_OPERAND_BLOCKS`² = {walked} ispans: a line read answers `too_many_items`"),
-        "none is refused for how far along its document a region lies, the arrangement reaching each span by a descent".to_string(),
-    ] {
-        assert!(codes.contains(&fact), "§Rejection codes says {fact:?}");
-    }
+    let slot = format!("`slot_too_large`: a slot holds more than `MAX_SLOT_SPANS` = {spans} spans");
+    assert!(codes.contains(&slot), "§Rejection codes says {slot:?}");
+    assert_eq!(
+        figure_after(&codes, "`MAX_COMPARE_OPERAND_BLOCKS` = "),
+        skep_retrieval::MAX_COMPARE_OPERAND_BLOCKS,
+        "§Rejection codes states a compare operand's budget"
+    );
+    assert_eq!(figure_after(&codes, "`MAX_COMPARE_OPERAND_BLOCKS`² = "), walked, "§Rejection codes states the line read's price");
     for retired in ["ispan-list steps", "ispan-list walk", "whole ispan count", "RESOLVE_STEPS", "resolution walk"] {
         assert!(!codes.contains(retired), "§Rejection codes prices no way to a span, and says {retired:?}");
     }
@@ -2385,37 +2316,19 @@ fn doc_states_the_largest_single_answer() {
 }
 
 /// **The image in pages, as the document states it.** §Link discovery reads'
-/// `image` row says a region past the ispan budget is never refused for its
-/// ispans and answers `image_page`, names the continuation — the rest of the
-/// region and the page's `next` sent back whole as `cur` — and the one
-/// state a page set is of: read from `cur.surface`, a draft's refused
-/// `page_moved` once written, a published document's answered from the
-/// version its first page read, another arrangement or another place
-/// `bad_region`; §Value encodings states the go-on's three members;
-/// §The response envelope states the page's shape and why it is no `ispans`;
-/// and §Rejection codes lists `page_moved` for every paged read and says
-/// the image read is not refused for the ispans its region resolves. The
-/// examples are held to the
-/// codec by the marker tests; the continuation's parses to the go-on it
-/// spells.
+/// `image` entry states the page's budget, `MAX_IMAGE_ISPANS`, at the
+/// crate's own figure; §Value encodings states the go-on's three members;
+/// and §The response envelope states the page's shape and why it is no
+/// `ispans`. The examples are held to the codec by the marker tests; the
+/// continuation's parses to the go-on it spells.
 #[test]
 fn doc_states_the_image_in_pages_its_continuation_and_the_one_state_of_a_page_set() {
     let row = op_row("image");
-    for fact in [
-        "→ `ispans`; or, where the region resolves more than `MAX_IMAGE_ISPANS` = 4096 ispans, `image_page`",
-        "NEVER REFUSED FOR THE ISPANS IT RESOLVES",
-        "a document in R ispans is read whole in ⌈R ÷ 4096⌉ frames, each answered",
-        "THE CONTINUATION is the same frame with the rest of the region and the page's `next` sent back whole as `cur`",
-        "`region`'s first span begins at `cur.at`",
-        "A PAGE SET IS ONE STATE, whoever reads it",
-        "The continuation is read from `cur.surface`, not from wherever `d`'s readers float by then",
-        "it is answered only while that document's `arranged_at` is still `cur.arranged_at`",
-        "the continuation is refused `page_moved` — `site.addr` the document, `permanent`",
-        "any other, and a `region` that does not begin at `cur.at`, is `bad_region`",
-        "A region of several spans is paged in region order",
-    ] {
-        assert!(row.contains(fact), "the image row says {fact:?}: {row}");
-    }
+    assert_eq!(
+        figure_after(&row, "`MAX_IMAGE_ISPANS` = "),
+        skep_discovery::MAX_IMAGE_ISPANS,
+        "the image entry states the page's budget: {row}"
+    );
     let encodings = prose("\n## Value encodings", &["\n## The request envelope"]);
     for fact in [
         "**Go-ons** (a paged read) are `{\"at\": <nat>, \"surface\": <address>, \"arranged_at\": <position or null>}`",
@@ -2433,13 +2346,6 @@ fn doc_states_the_image_in_pages_its_continuation_and_the_one_state_of_a_page_se
     ] {
         assert!(envelope.contains(fact), "§The response envelope says {fact:?}");
     }
-    let codes = prose("\n### Rejection codes", &["\n### ", "\n## "]);
-    for fact in [
-        "`page_moved` (a paged read's continuation — the image read's, the project read's, the discoverable-from read's, the compare's — of a draft or a private document written since its page was read",
-        "where the image read, the project read and the discoverable-from read, never refused for those ispans, end a page and name where the rest begins",
-    ] {
-        assert!(codes.contains(fact), "§Rejection codes says {fact:?}");
-    }
     // The continuation's example carries the go-on the page's example hands
     // back, in the one form.
     let codec = JsonCodec;
@@ -2452,21 +2358,17 @@ fn doc_states_the_image_in_pages_its_continuation_and_the_one_state_of_a_page_se
 }
 
 /// **The other reads in pages, and the preview's number, as the document
-/// states them.** §Link discovery reads' `project` and `discoverable_from`
-/// rows say each takes a required `region`, is never refused for the ispans
-/// it resolves, answers its own short page past one page's ispans — sized
-/// by the budget its join multiplies, the figures the crates' own — and is
-/// continued as an image is; the `discoverable_from` row says the read
-/// stops at its first touch, that a page carries no `val`, and where a
-/// page of both subspaces ends; §Content & provenance reads' `compare` row
-/// says the frames walk the grid of the two operands' pages with both
-/// operands as first sent, that the pages sorted are the report, the state
-/// a page set is held to and the two refusals for size that remain; the
-/// `delete_orphans` row and §Rejection codes say the preview is one answer
-/// held to the placement's number, never the image's; §Value encodings
-/// names every paged read and the compare's go-on; and §The response
-/// envelope says why each page is a shape of its own. Each continuation's
-/// example parses to the go-on it spells, its region beginning there.
+/// states them.** Each figure is the crates' own. The `project` entry
+/// states a page's ispans, `MAX_IMAGE_ISPANS`, and its join's budget,
+/// `MAX_ANSWER_SPANS`; the `discoverable_from` entry states a page's
+/// ispans; the `compare` entry states an operand's page,
+/// `MAX_COMPARE_OPERAND_BLOCKS`, and its pair budget, `MAX_COMPARE_PAIRS`;
+/// the `delete_orphans` entry and §Rejection codes' `image_too_large` state
+/// the preview's number, `MAX_PLACED_ISPANS`; and §Rejection codes states a
+/// compare operand's budget. §Value encodings names every paged read and
+/// the compare's go-on; and §The response envelope says why each page is a
+/// shape of its own. Each continuation's example parses to the go-on it
+/// spells, its region beginning there.
 #[test]
 fn doc_states_the_other_reads_in_pages_and_the_previews_number() {
     use skep_arrangement::MAX_PLACED_ISPANS;
@@ -2474,77 +2376,34 @@ fn doc_states_the_other_reads_in_pages_and_the_previews_number() {
     use skep_retrieval::{MAX_COMPARE_OPERAND_BLOCKS, MAX_COMPARE_PAIRS};
 
     let project = op_row("project");
-    for fact in [
-        "→ `span_set`; or, where the region resolves more ispans than one page joins against the slot, `project_page`".to_string(),
-        "NEVER REFUSED FOR THE ISPANS ITS REGION RESOLVES. `region` is REQUIRED".to_string(),
-        "a region from the first position reaching past the last asks the whole content".to_string(),
-        format!("at most `MAX_IMAGE_ISPANS` = {MAX_IMAGE_ISPANS} of them, and at most ⌊`MAX_ANSWER_SPANS` ÷ S⌋ where the slot holds S spans — {MAX_ANSWER_SPANS} ÷ S"),
-        "EVERY ISPAN WHOLE".to_string(),
-        "It answers the next page: `project_page` again, or `span_set`, the last".to_string(),
-        "the continuation is refused `page_moved`, NOTHING answered".to_string(),
-        "a `region` that does not begin at `cur.at`, is `bad_region`".to_string(),
-        "answers a continuation `not_a_link` as it answers a first page".to_string(),
-    ] {
-        assert!(project.contains(&fact), "the project row says {fact:?}: {project}");
-    }
+    assert_eq!(figure_after(&project, "`MAX_IMAGE_ISPANS` = "), MAX_IMAGE_ISPANS, "the project entry states a page's ispans: {project}");
+    assert_eq!(figure_after(&project, "`MAX_ANSWER_SPANS` = "), MAX_ANSWER_SPANS, "the project entry states its join's budget: {project}");
     let discoverable = op_row("discoverable_from");
-    for fact in [
-        "→ `bool`; or, where the region resolves more ispans than one page tests and the page found no touch, `discoverable_from_page`: `next` alone".to_string(),
-        "NEVER REFUSED FOR THE ISPANS ITS REGION RESOLVES. `region` is REQUIRED".to_string(),
-        "content V-spans of `d` and then LINK V-spans of it (subspace `2`)".to_string(),
-        "a content span after a link span refused `bad_region`".to_string(),
-        "THE READ STOPS AT ITS FIRST TOUCH".to_string(),
-        format!("at most `MAX_IMAGE_ISPANS` = {MAX_IMAGE_ISPANS} of them, and at most ⌊`MAX_IMAGE_ISPANS`² ÷ S⌋ where the link's slots hold S spans in all"),
-        "answers `bool` `false` — the read's one `false`".to_string(),
-        "A region one page holds is ONE page, both subspaces together".to_string(),
-        "never inside a link span, and past the content its `next.at` is the first link span's own START".to_string(),
-        "asks one subspace a frame".to_string(),
-        "The position a go-on carries is the CONTENT arrangement's".to_string(),
-    ] {
-        assert!(discoverable.contains(&fact), "the discoverable_from row says {fact:?}: {discoverable}");
-    }
+    assert_eq!(
+        figure_after(&discoverable, "`MAX_IMAGE_ISPANS` = "),
+        MAX_IMAGE_ISPANS,
+        "the discoverable_from entry states a page's ispans: {discoverable}"
+    );
     let compare = op_row("compare");
-    for fact in [
-        format!("→ `compare`; or, where an operand resolves more than `MAX_COMPARE_OPERAND_BLOCKS` = {MAX_COMPARE_OPERAND_BLOCKS} ispans, `compare_page`"),
-        "NEVER REFUSED FOR THE ISPANS ITS OPERANDS RESOLVE".to_string(),
-        format!("⌈R₁ ÷ {MAX_COMPARE_OPERAND_BLOCKS}⌉ × ⌈R₂ ÷ {MAX_COMPARE_OPERAND_BLOCKS}⌉ frames"),
-        "every page of `rho2` against a page of `rho1`, then `rho2` from its start against the next page of `rho1`".to_string(),
-        "THE CONTINUATION is the SAME FRAME — both operands as first sent, the reader cutting nothing".to_string(),
-        "THE PAGES ARE THE REPORT. No pair is answered on two pages".to_string(),
-        "takes every page's pairs together and sorts them by that order".to_string(),
-        "a continuation is answered only while EVERY arrangement its operands read stands as the first page read it".to_string(),
-        "refused `page_moved` — `site.addr` the document named by the first region found changed, `permanent`".to_string(),
-        "or whose `surface` is not the arrangement read at that place, is `bad_region`".to_string(),
-        format!("`too_many_blocks`: an operand that NAMES more than {MAX_COMPARE_OPERAND_BLOCKS} spans"),
-        format!("`too_many_pairs`: a frame whose two pages report more than `MAX_COMPARE_PAIRS` = {MAX_COMPARE_PAIRS} pairs"),
-    ] {
-        assert!(compare.contains(&fact), "the compare row says {fact:?}: {compare}");
-    }
+    assert_eq!(
+        figure_after(&compare, "`MAX_COMPARE_OPERAND_BLOCKS` = "),
+        MAX_COMPARE_OPERAND_BLOCKS,
+        "the compare entry states an operand's page: {compare}"
+    );
+    assert_eq!(figure_after(&compare, "`MAX_COMPARE_PAIRS` = "), MAX_COMPARE_PAIRS, "the compare entry states its pair budget: {compare}");
     let preview = op_row("delete_orphans");
-    for fact in [
-        "ONE ANSWER, never a page".to_string(),
-        "the link index is asked about the REMOVED stretch alone".to_string(),
-        format!("pass `MAX_PLACED_ISPANS` = {MAX_PLACED_ISPANS}"),
-    ] {
-        assert!(preview.contains(&fact), "the delete_orphans row says {fact:?}: {preview}");
-    }
+    assert_eq!(figure_after(&preview, "`MAX_PLACED_ISPANS` = "), MAX_PLACED_ISPANS, "the delete_orphans entry states the preview's number: {preview}");
     let codes = prose("\n### Rejection codes", &["\n### ", "\n## "]);
-    for fact in [
-        format!("`too_many_blocks` (a compare operand NAMES more than `MAX_COMPARE_OPERAND_BLOCKS` = {MAX_COMPARE_OPERAND_BLOCKS} spans"),
-        "NO operand is refused for the ispans it RESOLVES".to_string(),
-        "`too_many_pairs` (one answer of a compare — the report, or one page of it — would exceed".to_string(),
-        "A compare's continuation answers it for ANY arrangement an operand reads that has changed since the first page".to_string(),
-        "which no deposit the link store admits holds (`slot_too_large`, at 4096 spans a slot), so no request reaches it today".to_string(),
-        format!(
-            "plus a piece for each ispan an end of the range cuts — past `MAX_PLACED_ISPANS` = {MAX_PLACED_ISPANS}, the number one placement is held to"
-        ),
-        "the preview is ONE answer and has no page".to_string(),
-    ] {
-        assert!(codes.contains(&fact), "§Rejection codes says {fact:?}");
-    }
-    assert!(
-        !codes.contains(&format!("an end of the range cuts — past {MAX_IMAGE_ISPANS}")),
-        "the preview is held to the placement's number, never the image's"
+    assert_eq!(
+        figure_after(&codes, "`MAX_COMPARE_OPERAND_BLOCKS` = "),
+        MAX_COMPARE_OPERAND_BLOCKS,
+        "§Rejection codes states a compare operand's budget"
+    );
+    let image_too_large = prose_after("\n### Rejection codes", "\n- `image_too_large`:", &["\n### ", "\n## "]);
+    assert_eq!(
+        figure_after(&image_too_large, "`MAX_PLACED_ISPANS` = "),
+        MAX_PLACED_ISPANS,
+        "§Rejection codes holds the preview to the placement's number"
     );
     let encodings = prose("\n## Value encodings", &["\n## The request envelope"]);
     for fact in [
@@ -2687,21 +2546,20 @@ fn doc_states_a_paged_past_read_is_one_reconstruction_and_when_it_is_let_go() {
 }
 
 /// THE RECONSTRUCTION POOL's WIDTH BESIDE THE CLASS-SCAN POOL's, AND THE
-/// ROOT ROUTE's BUILD: §Reading history spells the pool's width as §Link
-/// discovery reads spells the class-scan pool's —
-/// **`MAX_CONCURRENT_RECONSTRUCTIONS` = 2** — where `history_busy`'s
-/// condition is explained, the class-scan paragraph points at it from
-/// "DISJOINT from the reconstruction pool", and the endpoint table's
-/// `GET /` row names the build the route is in, `client` builds only. The
-/// width is `history.rs`'s crate-private constant, pinned as its literal
-/// and held by arithmetic the test CAN reach: `MIN_WORKERS` is one more
-/// than the six pools' slots together, so the figures this document spells — the
-/// two widths here, and the per-document pool's ceiling and its waiting
-/// slots, `MAX_CONCURRENT_REGION_READS` and `MAX_REGION_READ_WAITERS`, read
-/// off §Link discovery reads as the class-scan pool's width is — and the
-/// write pool's figure (§The model), with the two media pools' constants,
-/// must sum to it — a pool whose constant moved without its sentence fails
-/// here.
+/// ROOT ROUTE's BUILD: §Reading history spells the pool's width,
+/// **`MAX_CONCURRENT_RECONSTRUCTIONS` = 2**, where `history_busy`'s
+/// condition is explained, and says it names it as it names the class-scan
+/// pool's; and the endpoint table's `GET /` row names the build the route
+/// is in, `client` builds only. The width is `history.rs`'s crate-private
+/// constant, pinned as its literal and held by arithmetic the test CAN
+/// reach: `MIN_WORKERS` is one more than the six pools' slots together. So
+/// the figures this document spells must sum to it: the reconstruction
+/// pool's width; the class-scan pool's width and the per-document pool's
+/// ceiling and waiting slots, `MAX_CONCURRENT_CLASS_SCANS`,
+/// `MAX_CONCURRENT_REGION_READS` and `MAX_REGION_READ_WAITERS`, read off
+/// §Link discovery reads; and the write pool's figure (§The model), with
+/// the two media pools' constants. A pool whose constant moved without its
+/// sentence fails here.
 #[test]
 fn doc_states_the_reconstruction_pools_width_and_the_root_route_as_the_guest_reader() {
     let history = prose("\n## Reading history", &["\n## The commit stream"]);
@@ -2717,12 +2575,6 @@ fn doc_states_the_reconstruction_pools_width_and_the_root_route_as_the_guest_rea
         "the bare figure gave way to the constant's spelling"
     );
     let scans = prose("\n### Link discovery reads", &["\n### Grants"]);
-    for fact in [
-        "**`MAX_CONCURRENT_CLASS_SCANS` = 2**",
-        "The pool is DISJOINT from the reconstruction pool (§Reading history, whose width `MAX_CONCURRENT_RECONSTRUCTIONS` states beside `history_busy`)",
-    ] {
-        assert!(scans.contains(fact), "§Link discovery reads says {fact:?}");
-    }
     let model = prose("\n## The model", &["\n### Endpoints"]);
     let reconstructions = figure_after(&history, "**`MAX_CONCURRENT_RECONSTRUCTIONS` = ");
     let class_scans = figure_after(&scans, "**`MAX_CONCURRENT_CLASS_SCANS` = ");
@@ -2750,44 +2602,13 @@ fn doc_states_the_reconstruction_pools_width_and_the_root_route_as_the_guest_rea
     assert!(row.contains("only in `client` builds"), "the root-route row names its build: {row}");
 }
 
-/// Checks that §Link discovery reads states the region read's bounded wait.
-///
-/// The ruling (the home-index record's D3 (b)) keeps the refusal and adds a
-/// bounded wait before it: a region read whose document holds its width
-/// waits **`REGION_READ_WAIT` = 2 ms** at most, in one of
-/// **`MAX_REGION_READ_WAITERS` = 2** waiting slots across the board,
-/// admitted as one of its document's permits returns and refused when the
-/// wait ends; the class pool and the ceiling refuse at once, and the wait is
-/// a bound and never a queue. The paragraph says each, every read is no
-/// longer said to be refused at once, and §HTTP status codes' `scan_busy`
-/// row names the wait at the paragraph's figure. The figures are held to the
-/// daemon's constants by the scan module's own unit test, which also pins
-/// the wait's behaviour.
+/// Checks that §HTTP status codes' `scan_busy` row names the region read's
+/// bounded wait at the figure §Link discovery reads states for it,
+/// **`REGION_READ_WAIT`**. The scan module's own unit test holds that figure
+/// to the daemon's constant, and pins the wait's behaviour.
 #[test]
 fn doc_states_the_region_reads_bounded_wait() {
     let scans = prose("\n### Link discovery reads", &["\n### Grants"]);
-    for fact in [
-        "A class scan that finds every class-scan permit in use is refused AT ONCE",
-        "and so is a region read whose document has room but whose board holds its six",
-        "A region read whose document holds its two region reads WAITS first, holding its worker",
-        "**`REGION_READ_WAIT` = 2 ms** at most",
-        "in one of **`MAX_REGION_READ_WAITERS` = 2** waiting slots across the board",
-        "admitted the moment one of its document's permits returns",
-        "refused where its document still holds its width when the wait ends, or where it finds \
-         every waiting slot taken",
-        "The wait is a bound and never a queue",
-        "no order is kept among the waiting reads",
-        "refuses its reader after the wait as before it",
-        "A refused read costs the parse and, at its document's width, at most the wait",
-        "The five figures — the three counts, the wait and the waiting slots — are daemon \
-         constants this document names",
-    ] {
-        assert!(scans.contains(fact), "§Link discovery reads says {fact:?}");
-    }
-    assert!(
-        !scans.contains("is refused at once with"),
-        "FINDING (#658): every read is no longer refused at once: {scans}"
-    );
     let wait = figure_after(&scans, "**`REGION_READ_WAIT` = ");
     let statuses = prose("\n### HTTP status codes", &["\n### Determinism"]);
     let row = statuses
@@ -3431,8 +3252,8 @@ fn the_identity_span_has_one_name_in_the_document_the_codec_and_the_source() {
 
 /// Checks the doc states a link read's state and the type lookup's home.
 ///
-/// §The response envelope, `link_value`; §Link discovery reads, the name of a
-/// type; §A first board. Every `link_value` example's every entry carries
+/// §The response envelope, `link_value`; the type lookup's example
+/// (§Link discovery reads); §A first board. Every `link_value` example's every entry carries
 /// `retracted_at`, a position or `null`, and `null` wherever its `link` is; one
 /// example shows a retracted link; and each parses and marshals to itself
 /// through the codec's own fixtures (`doc_response_examples…`). The
@@ -3482,10 +3303,6 @@ fn doc_states_a_link_reads_state_and_the_type_lookups_home() {
         .collect();
     assert_eq!(lookups.len(), 1, "the type lookup's one example");
     assert_eq!(lookups[0]["q"]["home"], registry, "the lookup names the registry document's unit span as its home");
-    let lookup = prose("\n**The name of a type**", &["\nRouted, not yet in the protocol"]);
-    for said in ["the registry document's unit span in `home`", "whose home is the registry document", "THE HOME IS NAMED BECAUSE `defines` HAS NO SOLE WRITER"] {
-        assert!(lookup.contains(said), "the name of a type says `{said}`: {lookup}");
-    }
     let first_board = prose("\n## A first board, end to end", &[]);
     assert!(first_board.contains(r#""home": [{"start": "1.1.0.1.0.1", "width": "0.0.0.0.0.1"}]"#), "the first board's lookup names the registry document's home");
     let whole = wire_md().split_whitespace().collect::<Vec<_>>().join(" ");

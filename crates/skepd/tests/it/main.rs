@@ -56,6 +56,7 @@ mod modes;
 mod nullify_class;
 mod open;
 mod ownership;
+mod patterns_doc;
 mod properties;
 mod pruner;
 mod publication_reads;

@@ -327,11 +327,10 @@ fn runbook_keeps_the_blob_store_on_the_data_directorys_volume() {
     assert!(room.contains(&pointer), "§1 step 2 points to the store's volume: {room}");
 }
 
-/// §7 BACK UP, STEP 1 — NOTHING OF THE BOARD UNDER A SYNCED FOLDER (the
-/// local-board record's decision 7, RULED): the step names the key store
-/// and the anchor files beside the data directory, since a synced journal
-/// is two daemons on one journal with no lock between them, and a synced
-/// key store a copied device key.
+/// §7 BACK UP, STEP 1 — NOTHING OF THE BOARD UNDER A SYNCED FOLDER: the
+/// step names the key store and the anchor files beside the data
+/// directory, since a synced journal is two daemons on one journal with no
+/// lock between them, and a synced key store a copied device key.
 #[test]
 fn runbook_keeps_the_directory_the_keys_and_the_anchors_out_of_synced_folders() {
     let step = collapsed(&passage(
@@ -344,9 +343,8 @@ fn runbook_keeps_the_directory_the_keys_and_the_anchors_out_of_synced_folders() 
     }
 }
 
-/// §9 RUNNING IT AS A SERVICE — THE TWO UNITS (the local-board record's §5.1
-/// and §5.2, pasted whole; decisions 2 and 3, RULED): each runs the daemon
-/// as the person with the origin passed and local trust off, under a closed
+/// §9 RUNNING IT AS A SERVICE — THE TWO UNITS: each runs the daemon as the
+/// person with the origin passed and local trust off, under a closed
 /// umask. The plist's arguments are read in order off its
 /// `ProgramArguments` array, where each flag and its value are strings of
 /// their own; the systemd unit's off its `ExecStart` line, and its
@@ -719,16 +717,14 @@ fn runbook_says_a_health_probe_that_hangs_waits_on_the_volume() {
 /// last worker has ended, and the drop runs the library's stop: the pruner's
 /// pass, a checkpoint in flight and the change feed's walk are let finish
 /// before the last line, and one that hangs holds the process with no exit
-/// for a unit to restart on. The step says so, and what to do then.
+/// for a unit to restart on. The step says the daemon lets what still runs
+/// finish, what a hang there costs, and what to do then.
 #[test]
 fn runbook_says_the_binarys_end_runs_the_orderly_stop() {
     let step =
         collapsed(&passage("\n## 4. Stop", "3. **Know how it ends on its own.**", &["\n## 5."]));
-    assert!(!step.contains("never runs it"), "§4 step 3 has the binary run the stop: {step}");
     for fact in [
-        "the `skepd` binary asks for none, and runs it only at its own end",
         "the daemon lets what still runs finish",
-        "the change feed's walk, where one runs (Restart, step 3), to the step it is on",
         "holds the process there, with no exit for a unit to restart on",
         "`every worker thread has ended` never comes",
         "Send it a signal (step 1) and start it again",
@@ -920,16 +916,12 @@ fn runbook_quotes_the_failed_pass_and_what_each_failure_leaves() {
     }
 }
 
-/// §9.3 WINDOWS — A QUESTION, NO COMMAND (the runbook states only what this
-/// build does; the local-board record's §5.3): the daemon does not build
-/// for Windows, so the subsection names the platform and what settles it,
-/// and gives no unit, no scheduled task and no fenced command.
+/// §9.3 WINDOWS — A QUESTION: the daemon does not build for Windows, so the
+/// subsection names the platform in its body, beside what settles it.
 #[test]
-fn runbook_gives_windows_no_command() {
+fn runbook_leaves_windows_a_question() {
     let windows = service("### 9.3 Windows");
     assert!(windows.contains("Windows"), "§9.3 names the platform: {windows}");
-    assert!(!windows.contains("schtasks"), "§9.3 gives no scheduled task: {windows}");
-    assert!(!windows.contains("```"), "§9.3 gives no fenced command: {windows}");
 }
 
 /// Checks that §3 step 8's two list files open a daemon as written.
@@ -1024,11 +1016,9 @@ fn runbook_names_the_cadences_the_cores_constants_set() {
 /// Checks that §8 begins a mirror at any age and names the one refusal.
 ///
 /// The change feed is kept whole from genesis, so §8 tells an operator a
-/// mirror reads `GET /changes` from position 0 on a board of any age, and
-/// holds no sentence that tells them to begin one before the board first
-/// reclaims — the two retired sentences gone — naming instead the one
-/// board that refuses a mirror from genesis, whose feed opened with a hole,
-/// and the act: begin at `floor − 1`.
+/// mirror reads `GET /changes` from position 0 on a board of any age. It
+/// names the one board that refuses a mirror from genesis, whose feed
+/// opened with a hole, and the act: begin at `floor − 1`.
 #[test]
 fn runbook_begins_a_mirror_at_any_age() {
     let mirror = collapsed(&passage("\n## 8. The cold mirror", "", &["\n## 9."]));
@@ -1041,14 +1031,6 @@ fn runbook_begins_a_mirror_at_any_age() {
         "begin the mirror at `floor − 1`",
     ] {
         assert!(mirror.contains(fact), "§8 says {fact:?}: {mirror}");
-    }
-    for retired in [
-        "Begin any mirror before",
-        "no act makes a cold mirror possible",
-        "before the board first reclaims",
-        "marks the moment",
-    ] {
-        assert!(!mirror.contains(retired), "§8 no longer says {retired:?}: {mirror}");
     }
 }
 

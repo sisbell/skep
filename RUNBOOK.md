@@ -1767,18 +1767,15 @@ checkpoint left to stand in, are answered in Upgrade, steps 3 and 4.
 
 ## 4. Stop
 
-1. **Send the process a signal.** There is no stop command, and the
-   daemon handles no signal, so a signal that ends a process,
-   SIGTERM from `kill <pid>` or SIGINT from Ctrl-C at a terminal,
-   ends it at once. So does SIGHUP, which many daemons read as a
-   reload: this one reloads nothing on a signal — a changed setting
-   takes a restart, and the blocked-prefix list, the one file it
-   re-reads while it runs, is re-read when it is replaced. The
-   daemon says nothing as it stops. The next start recovers, and
+1. **Send the process a signal.** There is no stop command. SIGTERM
+   from `kill <pid>`, or SIGINT from Ctrl-C at a terminal, ends the
+   daemon at once. So does SIGHUP, which reloads nothing. A changed
+   setting takes a restart. The blocked-prefix list is read again when
+   its file is replaced (Start, step 8). The next start recovers, and
    every write the daemon acknowledged is kept. Under 9.2's unit,
-   systemd counts a death by SIGHUP, SIGINT or SIGTERM a clean stop
-   and does not start the daemon again: `systemctl --user start
-   skepd`.
+   systemd counts a death by SIGHUP, SIGINT or SIGTERM a clean stop,
+   and does not start the daemon again. Start it with
+   `systemctl --user start skepd`.
 
 2. **Know what a stop leaves**, by what was in flight, and what the
    next open does with it:
@@ -1787,55 +1784,52 @@ checkpoint left to stand in, are answered in Upgrade, steps 3 and 4.
      open removes it and says so (Start, step 3). The journal that
      checkpoint would have freed is freed when a later one lands.
    - A change-feed file being rewritten leaves a `.compact` file
-     beside it, such as `commits.log.compact`, the file itself whole as
-     it stood before that rewrite. The next open says it with its size
-     (Start, step 3, item 11), and the next rewrite of the file
-     overwrites it.
+     beside it, such as `commits.log.compact`. The file itself stands
+     whole, as it was before that rewrite. The next open says the
+     `.compact` file with its size (Start, step 3, item 11). The next
+     rewrite of the file overwrites it.
    - An upload being finished: the next open reconciles the blob
-     store with what the stop left. Nothing is said.
+     store with what the stop left.
    - The pruner's pass may leave an aside, a `.retired-` file under
-     `blobs/`, which the next open removes. Nothing is said.
+     `blobs/`, which the next open removes.
    - An open stopped while it probes the volume's hard links leaves
-     `blobs/.link-probe/` (Start, step 3), which the next open
-     removes; until then the inventory lists it among
-     `foreign_designations`. Nothing is said.
+     `blobs/.link-probe/` (Start, step 3). The next open removes it.
+     Until then the inventory lists it among `foreign_designations`.
    - A write caught before its commit was durable is cut from the
-     journal's tail at the next open, which says the bytes it cut,
-     where the cut began and the position it lies past (`journal
-     tail cut ({bytes} bytes, beginning at byte {byte} of {segment},
-     past position {position}): …`, Start, step 3); the inventory
-     reports the bytes as `journal.tail_cut`. A tail that is not a
-     crash's — damage in or a rewrite of the last acknowledged
-     write, or bytes no writer left — halts the next open until a
-     start accepts the cut by name, which keeps every byte of it
-     first (Start, step 3, item 8); the inventory refuses such a
-     copy as the open does.
-   - A claim stopped before its first head: the next open writes
-     the head and says so (Start, step 3).
-   - The walk that re-covers a lost `commits.log` (Restart,
-     step 3): the file is left as the open found it, and the next
-     open walks again. Writes made during the walk come back as
-     bare entries: their key and their time are lost, and their
-     operation too, save where the journal names it.
+     journal's tail at the next open. The open says the bytes it cut,
+     where the cut began and the position it lies past: `journal tail
+     cut ({bytes} bytes, beginning at byte {byte} of {segment}, past
+     position {position}): …` (Start, step 3). The inventory reports
+     the bytes as `journal.tail_cut`. A tail that is not a crash's
+     halts the next open until a start accepts the cut by name (Start,
+     step 3, item 8). That start keeps every byte of the cut first. The
+     inventory refuses such a copy as the open does.
+   - A claim stopped before its first head: the next open writes the
+     head and says so (Start, step 3).
+   - The walk that re-covers a lost `commits.log` (Restart, step 3):
+     the file is left as the open found it. The next open walks again.
+     Writes made during the walk come back as bare entries. Their key
+     and their time are lost. So is their operation, save where the
+     journal names it.
 
-3. **Know how it ends on its own.** The library's orderly stop is for
-   programs that embed the daemon; the `skepd` binary asks for none,
-   and runs it only at its own end. The binary ends by itself only
-   once every worker thread has ended. A panic is said on one line the
-   first time it comes at its site — on whichever thread, and once for
-   each route a worker was serving there (`while serving {route}`) —
-   and the panics after it there, on any thread, are counted and said
-   within the hour: on the hourly `standing:` line (`{n} more panics
-   at {location} since its last line`; The full volume, step 8), or on
-   the site's next line where no standing line has come for an hour
-   (`; {n} more at this site since its last line`). A worker thread's
-   death is said on a line of its own, with the panic's site and the
-   workers left. When the last worker is gone, the daemon lets what
-   still runs finish — the pruner's pass and a checkpoint in flight
-   run to their end, the change feed's walk, where one runs (Restart,
-   step 3), to the step it is on, and an event stream whose reader
-   stopped draining is waited on to its write timeout — then says the
-   counts not yet said, then the last line below, and exits 1:
+3. **Know how it ends on its own.** The binary ends by itself only
+   once every worker thread has ended.
+
+   A panic is said on one line the first time it comes at its site. On
+   a worker, that line names the route it was serving,
+   `while serving {route}`, and comes once for each route. Then the
+   panics after it there, on any thread, are counted and said within
+   the hour:
+
+   - on the hourly `standing:` line, as `{n} more panics at {location}
+     since its last line` (The full volume, step 8);
+   - or, where no standing line has come for an hour, on the site's
+     next line: `; {n} more at this site since its last line`.
+
+   A worker thread's death is said on a line of its own, with the
+   panic's site and the workers left. When the last worker is gone,
+   the daemon lets what still runs finish. Then it says the counts not
+   yet said and the last line below, and exits 1:
 
    ```
    failure: {thread}: a thread panicked at {location}
@@ -1844,65 +1838,65 @@ checkpoint left to stand in, are answered in Upgrade, steps 3 and 4.
    failure: every worker thread has ended; the board serves nothing
    ```
 
-   A disk I/O that hangs under one of those, or a deadlock, holds the
-   process there, with no exit for a unit to restart on: the workers'
-   deaths are said, and `every worker thread has ended` never comes.
-   Send it a signal (step 1) and start it again. Where a device does
-   not answer, the process can stay past the signal until it does, and
-   a restart does not help while it does not: check the volume and its
+   A hung disk I/O, or a deadlock, holds the process there, with no
+   exit for a unit to restart on. The workers' deaths are said, and
+   `every worker thread has ended` never comes. Send it a signal
+   (step 1) and start it again. Where a device does not answer, the
+   process can stay past the signal until it does. A restart does not
+   help while the device does not answer: check the volume and its
    device first.
 
-   A panic on the binary's own thread, `main` — in the open, before
-   any worker starts — ends it at once, exit 101, after its line and
-   the open's before it reach the stream. A unit that restarts on
-   failure runs the open again each time; where the same line comes
-   at each attempt, it is a defect of the build, which a restart does
-   not mend: stop the unit and keep the line.
+   A panic on the binary's own thread, `main`, ends it at once, exit
+   101. Such a panic comes in the open, before any worker starts. Its
+   line, and the open's lines before it, reach the stream first. A
+   unit that restarts on failure runs the open again each time. Where
+   the same line comes at each attempt, it is a defect of the build,
+   which a restart does not mend. Stop the unit and keep the line.
 
-   Two such panics are caught, and the daemon goes on: the cell
-   index's walk, where it ran at the open because the OS refused its
-   thread (Start, step 3, item 17) — its line names `main`, the
-   walk's own line follows it (Start, step 3, item 18), and the board
-   serves, uploads and the listing of one's deposits answered `503
-   index_failed` until a restart; and the change feed's walk, where
-   it ran at the open for the same reason — its line names `main`,
-   `failure: the feed walk ended: …` follows it, and `GET /changes`
-   refuses pages into the positions it left uncovered until a
-   restart (Restart, step 3).
+   Two such panics are caught, and the daemon goes on. Each comes from
+   a walk the open ran itself, because the OS refused the walk its
+   thread:
+
+   - The cell index's walk (Start, step 3, item 17). Its line names
+     `main`, and the walk's own line follows it (Start, step 3, item
+     18). The board serves. Uploads and the listing of one's deposits
+     are answered `503 index_failed` until a restart.
+   - The change feed's walk. Its line names `main`, and
+     `failure: the feed walk ended: …` follows it. `GET /changes`
+     refuses pages into the positions it left uncovered until a
+     restart (Restart, step 3).
 
 ## 5. Restart
 
-1. **Stop, then start** (Stop; Start). A restart runs the open's
-   housekeeping once: it compacts the blob store's logs and reconciles
-   the blob store's partial uploads; once the cell index is rebuilt,
-   the pruner's pass runs. That is why a restart is how to run the
-   pass early (The full volume, step 3). The change feed's files it
-   leaves whole: nothing compacts them.
+1. **Stop, then start** (Stop; Start). A restart compacts the blob
+   store's logs and reconciles its partial uploads. Once the cell
+   index is rebuilt, the pruner's pass runs. So a restart is how to run
+   the pass early (The full volume, step 3). It leaves the change
+   feed's files whole.
 
 2. **Expect the open's cost.** The board answers nothing until the
-   open is done. The open loads the newest checkpoint and replays
-   the journal above it, so its cost grows with the board, and the
-   recovery line says how long that took (Start, step 3). Then the
-   cell index is rebuilt on its own thread, and until it is done an
-   upload's creation and resume, and the listing of one's deposits,
-   are answered `503 index_rebuilding`.
+   open is done. The open's cost grows with the board. The recovery
+   line says how long it took (Start, step 3). Then the cell index is
+   rebuilt. Until it is done, an upload's creation and resume, and the
+   listing of one's deposits, are answered `503 index_rebuilding`.
 
 3. **Where `commits.log` was lost or torn, or `feed-index.log` was**,
-   the open re-covers the positions the log no longer holds, and sorts
-   the bare positions the index no longer classifies, by walking the
-   journal behind the listener: reads are served and writes accepted
-   meanwhile. `GET /changes` answers `503 feed_rebuilding` for a page
-   that reaches into the positions not yet covered or not yet sorted;
-   `/events` is untouched. A torn file is cut first, said as a `failure:` line,
-   and a damaged one — a whole line that does not read — is kept
-   beside the file before the cut (Start, step 3, item 11). An
-   absent one is said first too, by the
-   `failure:` line that names the positions walked back as bare
-   entries (Restore, step 5); there `{covered}` below is the fence
-   under which `/changes` answers `410 history_reclaimed`, not a
-   position the file held. The walk then says three things, the
-   `progress:` line every 1,000 boundaries or ten seconds, whichever
-   comes first:
+   the open re-covers the positions the log no longer holds. It also
+   sorts the bare positions the index no longer classifies. It does
+   both by walking the journal behind the listener. Reads are served
+   and writes accepted meanwhile. A page of `GET /changes` that reaches
+   into the positions not yet covered or not yet sorted is answered
+   `503 feed_rebuilding`. The `/events` stream is untouched.
+
+   A torn file is cut first, said as a `failure:` line. A damaged one
+   is kept beside the file before the cut (Start, step 3, item 11). An
+   absent one is said first too, by the `failure:` line that names the
+   positions walked back as bare entries (Restore, step 5). There, the
+   `{covered}` below is the fence under which `/changes` answers
+   `410 history_reclaimed`. It is not a position the file held.
+
+   The walk then says three things, the `progress:` line every 1,000
+   boundaries or ten seconds, whichever comes first:
 
    ```
    open: commits.log covers to position {covered}; walking {n} boundaries to position {head}
@@ -1910,45 +1904,43 @@ checkpoint left to stand in, are answered in Upgrade, steps 3 and 4.
    landing: commits.log re-covered positions ({covered}, {head}]: {n} boundaries walked, {k} of them unclassifiable and served to every class, in {ms} ms; the landing held the change feed's lock {ms} ms
    ```
 
-   Boundaries lie unevenly among positions, so `boundary {i} of {n}`
-   is how far the walk has come: each boundary is one reconstruction
-   of the world.
+   Read how far the walk has come by `boundary {i} of {n}`. Boundaries
+   lie unevenly among positions. The `{k}` counts the boundaries whose
+   world the journal could not answer. Each is served to every class,
+   its position alone.
 
-   `{k}` counts the boundaries whose world below the journal could not
-   answer: each is served to every class, its position alone. Where
-   the landing's fence stands inside the region — a checkpoint
-   reclaimed below it while the walk ran, or the journal refused a
-   boundary — the line goes on `; the fence stands at position {fence}:
-   /changes answers 410 history_reclaimed for every since below it`;
-   where the landing's rewrite failed, the region is re-covered `in
-   memory alone`. A refusal by the journal is said where the walk
-   meets it, the first one alone, with the fence as it stands then, and
-   the walk goes on; `the boundaries above position {position}` where
-   it refused the list itself, said right after the walk's first line:
+   Where the landing's fence stands inside the region, the line goes
+   on: `; the fence stands at position {fence}: /changes answers 410
+   history_reclaimed for every since below it`. Where the landing's
+   rewrite failed, the region is re-covered `in memory alone`.
+
+   Only the journal's first refusal is said, where the walk meets it,
+   with the fence as it stands then. The walk goes on. Where the
+   journal refused the list itself, the line names
+   `the boundaries above position {position}`. It then comes right
+   after the walk's first line:
 
    ```
    failure: commits.log's walk: the journal refused position {position} ({account}): once the walk lands the change feed answers 410 history_reclaimed for every since below position {fence}; the walk goes on, and its landing writes that fence into commits.log, which a segment restored alone does not move — to re-cover the positions, stop the daemon, put back the segment the account names and commits.log from a copy taken before this open, and start again (RUNBOOK §2)
    ```
 
-   A refused list leaves the head alone to prove, so the landing
-   follows the line at once. The fence is then in `commits.log`, and
-   every later open reads it back: the segment restored alone mends
-   the journal and nothing of the feed. Put back `commits.log` beside
-   it, from a copy taken before this open, and the next open walks the
-   positions again; every write since this open then comes back as a
-   bare entry, its key and its time lost.
+   After a refused list, the landing follows the line at once. The
+   fence is then in `commits.log`, and every later open reads it back.
+   A segment restored alone mends the journal and nothing of the feed.
+   Put back `commits.log` beside it, from a copy taken before this
+   open. The next open then walks the positions again. Every write
+   since this open comes back as a bare entry, its key and its time
+   lost.
 
-   Where `feed-index.log` was lost or cut, the bare positions it no
-   longer classifies — those `commits.log` holds bare above the
-   index's coverage, a lost sidecar's walked positions among them —
-   are the same thread's: it says three lines of its own, before or
-   beside the log's — while it sorts, a line every 1,000 positions or
-   ten seconds, whichever comes first — and lands each position as it
-   is sorted, so a restart part-way keeps the progress and the next
-   open pends the rest; `{r}` counts the world reconstructions it will pay,
-   one a position and one below each run of them, and the landing's
-   `{ms}` over its `{k}` bounds what one costs on this board, the
-   figure to size the next such sort by:
+   Where `feed-index.log` was lost or cut, the same thread sorts the
+   bare positions it no longer classifies. It says three lines of its
+   own, before or beside the log's. While it sorts, it says a line
+   every 1,000 positions or ten seconds, whichever comes first. It
+   lands each position as it is sorted. So a restart part-way keeps
+   the progress, and the next open pends the rest. The `{r}` counts
+   the world reconstructions it will pay. The landing's `{ms}` over its
+   `{k}` bounds what one costs on this board. Size the next such sort
+   by that figure:
 
    ```
    open: feed-index.log covers to position {covered}: {n} bare positions are classified from the journal behind the listener, {r} world reconstructions in all
@@ -1957,24 +1949,18 @@ checkpoint left to stand in, are answered in Upgrade, steps 3 and 4.
    ```
 
    Until a position lands, a `/changes` page that would reach it is
-   refused `503 feed_rebuilding`; the sorted positions on either side
-   of it serve, and a write made meanwhile takes its line in
-   `commits.log` and in no index file until the landing, which
-   rewrites the four whole — nothing is lost, and nothing comes back
-   bare. Where the journal refuses a position's classification, that
-   position is served to every class, its position alone, said once
-   after the sort:
+   refused `503 feed_rebuilding`. The sorted positions on either side
+   of it serve. A write made meanwhile is not lost, and nothing comes
+   back bare. Where the journal refuses a position's classification,
+   that position is served to every class, its position alone. That is
+   said once, after the sort:
 
    ```
    failure: feed-index.log: the journal refused to classify {n} bare positions, the first at position {position} ({account}): each is served to every class, its position alone
    ```
 
    A landing rewrite that fails before its rename is said once per
-   file, and the file takes no further line. `commits.log` stands as
-   the open found it, so the next open walks the positions again; an
-   index file stands fenced where it was, short of what the walk
-   landed, so the next open re-derives above its fence, sorting the
-   bare positions behind the listener as above:
+   file, and the file takes no further line:
 
    ```
    failure: commits.log: the walk's landing rewrite failed before its rename: {error}; the file stands as it was and takes no further line, so the next open walks again from position {covered}; every write since this open is held in memory alone, its key and its time lost at that open — restart soon
@@ -1985,58 +1971,53 @@ checkpoint left to stand in, are answered in Upgrade, steps 3 and 4.
    file's line does (The full volume, step 1).
 
    A restart while the walk has positions to re-cover walks them
-   again, and every write made since the open comes back as a bare
-   entry, its key and its time lost: until the landing those writes
-   are held in memory alone. Where a line asks for a restart while
-   the walk runs — `feed-attest.log`'s, the kernel's halt — let the
+   again. Every write made since the open then comes back as a bare
+   entry, its key and its time lost. Until the landing, those writes
+   are held in memory alone. A line may ask for a restart while the
+   walk runs, such as `feed-attest.log`'s or the kernel's halt. Let the
    walk's `landing:` line come first, after making room where the
-   volume is full; neither halt stops the walk.
+   volume is full. Neither halt stops the walk.
 
-   Where the walk's thread dies, the positions stay uncovered, and the
-   bare positions the index lost unsorted, until a restart:
+   Where the walk's thread dies, what it had left stays uncovered or
+   unsorted until a restart:
 
    ```
    failure: the feed walk ended: a panic at {location}: {message}; positions ({low}, {head}] stay uncovered — /changes refuses pages into them until a restart, which walks again; until that restart commits.log takes no line: every write since this open is held in memory alone, and the restart's walk re-covers each as a bare entry, its key and its time lost — restart soon
    failure: the feed walk ended: a panic at {location}: {message}; {n} bare positions the index lost stay unsorted — /changes refuses pages reaching them until a restart, which sorts them again; until that restart the change feed's index files take no line: every write since this open enters the feed's memory alone, which the restart's open re-derives from commits.log — restart soon
    ```
 
-   Restart soon, as the first line says: every write meanwhile is held
+   Restart soon, as the first line says. Every write meanwhile is held
    in memory alone, as after `commits.log`'s stop (The full volume,
-   step 5); under the second alone nothing is lost, `commits.log`
-   taking every line, and the restart sorts what is left. Where both
-   pended, the first line names the set after the region. `{location}`
-   is where the walk died, as the hook's line before it names it
-   (Stop, step 3), and `: {message}` follows it only where the code
-   wrote the panic's words as a literal.
+   step 5). Under the second line alone, nothing is lost, and the
+   restart sorts what is left. Where both pended, the first line names
+   the set after the region. The `{location}` is where the walk died,
+   as the hook's line before it names it (Stop, step 3). The panic's
+   words follow it, as `: {message}`, only where the code wrote them
+   as a literal.
 
 4. **Read the report as at a start.** A restart under a new
-   `--node-prefix` moves the blocked-prefix list's off-board test,
-   and the list is read again. If the daemon refused a replaced list
-   while it ran, the next start refuses too, until a valid list
-   stands at the path:
-
-   ```
-   failure: blocked-prefix list: reissue REFUSED — {error}; the list in force stands until a restart, and the next start REFUSES until a valid list stands at {path}: an empty "entries" lifts every block, an absent file lifts none
-   ```
+   `--node-prefix` moves the blocked-prefix list's off-board test. The
+   list is read again. If the daemon refused a replaced list while
+   it ran, the next start refuses too, until a valid list stands at
+   the path. The refusal said while it ran opens
+   `failure: blocked-prefix list: reissue REFUSED` (Start, step 8).
 
 ## 6. Upgrade
 
 1. **Take a copy first** (Back up). It is the one way back.
 
 2. **Build the new binary** (Start, step 1) and start it over the
-   same directory. An upgrade is a new binary over the same files,
-   and their format stamps decide whether it opens, as does the
-   world's layout: while every board is a development artifact, a
-   change to it lands under the same world format, and a checkpoint
-   written before the change is refused (step 4). The change feed's
-   files and the blob store's two logs carry no stamp (step 5).
-   Its first line names the build, by version and commit, and the
-   formats this build reads, so the stream says which binary opened
-   the board, and the commit tells it from the one before:
+   same directory. The files' format stamps decide whether it opens,
+   and so does the world's layout. A change to the layout lands under
+   the same world format. A checkpoint written before such a change is
+   refused (step 4). The change feed's files and the blob store's two
+   logs carry no stamp (step 5).
 
-   ```
-   open: version {version} ({commit}); this build reads journal format SKJ4, checkpoint format SKC4 and world format 0x534b505700000001; built with {features}
-   ```
+   The open's first line names the build, by version and commit, and
+   the formats this build reads. It opens
+   `open: version {version} ({commit})` (Start, step 3, item 3). So
+   the stream says which binary opened the board, and the commit tells
+   it from the one before.
 
 3. **A journal of another format is refused by name**, newer or
    older, before the journal is scanned or written, exit 1:
@@ -2045,132 +2026,114 @@ checkpoint left to stand in, are answered in Upgrade, steps 3 and 4.
    skepd: engine open: journal is not this build's format: {segment} opens with the stamp `{found}`, this build reads and writes `{expected}` only; there is no migration path …
    ```
 
-   `{segment}` is the file the stamp was read from, the first
-   segment the scan reads. The line ends by saying to delete the
-   data directory and start over. Nothing of the journal was
-   written, so the binary that last served the board still opens
-   it, and the copy from step 1 stands besides.
+   The `{segment}` is the file the stamp was read from, the first
+   segment the scan reads. The line ends by saying to delete the data
+   directory and start over. Nothing of the journal was written. So
+   the binary that last served the board still opens it, and the copy
+   from step 1 stands as well.
 
 4. **A checkpoint the new build cannot use is passed over**, with
-   the warning in Start, step 3, item 5, and the open replays from
-   an older checkpoint, or from genesis while the journal still
-   reaches it: slower, once. Where no checkpoint loads and the
-   journal no longer reaches genesis, the open is refused, exit 1;
-   restore from a copy, or start over:
+   the warning in Start, step 3, item 5. The open replays from an
+   older checkpoint, or from genesis while the journal still reaches
+   it: slower, once. Where no checkpoint loads and the journal no
+   longer reaches genesis, the open is refused, exit 1. Restore from a
+   copy, or start over:
 
    ```
    skepd: engine open: no retained checkpoint loads and genesis is unreachable; the newest refused: checkpoint.{n}: {cause}
    ```
 
-   `checkpoint.{n}` is the newest retained checkpoint, the one the
-   open most wanted; `{cause}` is why it refused. A checkpoint
+   The `checkpoint.{n}` is the newest retained checkpoint, the one the
+   open most wanted. The `{cause}` is why it refused. A checkpoint
    written before a change to the world's layout carries the world
-   format this build reads and still does not decode, and its
-   `{cause}` says so, then the line ends on the one remedy:
+   format this build reads, and still does not decode. Its `{cause}`
+   says so, and the line ends on the one remedy:
 
    ```
    skepd: engine open: no retained checkpoint loads and genesis is unreachable; the newest refused: checkpoint.{n}: a body in another layout of world format {format}, an older build's most often: its {slice} slice does not decode under this build's layout (the decoder's words: {words}); there is no migration path — every board is a development artifact: delete the data directory and start over
    ```
 
-   `{slice}` is where the decode stopped, not always the part that
-   changed. No copy helps here: one written by the same older build
-   is refused the same way, and the binary that wrote it still
-   reads it.
+   The `{slice}` is where the decode stopped, not always the part that
+   changed. No copy helps here. A copy written by the same older build
+   is refused the same way. The binary that wrote it still reads it.
 
 5. **Never open a board directory with an older binary than the
-   one that last served it.** The change feed's files carry no
-   format stamp. An open that meets a line it cannot parse cuts the
-   file there and says so, and a cut in `feed-attest.log` below the
-   reclaim floor loses signatures held nowhere else. The blob
-   store's two logs, `blobs/uploads.log` and `blobs/leases.log`,
-   carry no stamp either, and an open that meets lines of a shape
-   its build does not read — an older build's under a newer binary
-   as much as a newer build's under an older one — keeps none of
-   them, and says how many (`failure: {log}: {n} lines read as no
-   …`, Start, step 3, item 9). An upload whose record is lost is no
-   upload: its partial is removed as an orphan, and its client's
-   resume is answered `404 no_upload`. A deposit whose lease is
-   lost is no deposit: the pruner takes its file unless a cell
-   names it or another live lease holds it, and the cure is the
-   depositor's re-PUT. The open's compaction then removes the lines
-   for good. An upload record under a hash function the older
-   binary does not compute is refused instead, the log left whole
-   (Start, step 3). Go back to an older binary only with the copy
-   from step 1.
+   one that last served it.** The change feed's files carry no format
+   stamp. An open that meets a line it cannot parse cuts the file
+   there and says so. A cut in `feed-attest.log` below the reclaim
+   floor loses signatures held nowhere else.
+
+   The blob store's two logs, `blobs/uploads.log` and
+   `blobs/leases.log`, carry no stamp either. An open keeps none of
+   their lines of a shape its build does not read. It says how many:
+   `failure: {log}: {n} lines read as no …` (Start, step 3, item 9).
+   An older build's lines under a newer binary are dropped the same
+   way.
+
+   - An upload whose record is lost is no upload. Its client's resume
+     is answered `404 no_upload`.
+   - A deposit whose lease is lost is no deposit. The pruner takes its
+     file unless a cell names it or another live lease holds it. The
+     cure is the depositor's re-PUT.
+
+   The open's compaction then removes the lines for good. An upload
+   record under a hash function the older binary does not compute is
+   refused instead, the log left whole (Start, step 3). Go back to an
+   older binary only with the copy from step 1.
 
 ## 7. Back up
 
 1. **Take one moment's copy of the whole data directory.** The
-   directory is one unit, backed up and moved together: the
-   journal, the change feed's files with `feed-attest.log` among
+   directory is one unit, backed up and moved together. Its parts are
+   the journal, the change feed's files with `feed-attest.log` among
    them, and `blobs/`. It holds the board's state and none of its
-   settings: keep beside each copy the command line or the
-   environment the board runs under — its origins, `--no-local-trust`,
-   `--node-prefix`, the upload setting — and a copy of the file
-   `--blocked-prefixes` names, which lives outside the directory and
-   which a restore needs in place (Restore, step 3). Take the copy
-   one of three ways:
+   settings. Keep beside each copy:
+
+   - the command line or the environment the board runs under: its
+     origins, `--no-local-trust`, `--node-prefix`, the upload setting;
+   - a copy of the file `--blocked-prefixes` names. It lives outside
+     the directory, and a restore needs it in place (Restore, step 3).
+
+   Take the copy one of three ways:
 
    - a snapshot of the volume;
    - a copy with the daemon stopped;
-   - a live copy, in this order: first the journal, its
-     `checkpoint.<n>` files and then its `seg-<n>.wal` files; then
-     the daemon's own files, `commits.log`, the four index files
-     `feed-index.log`, `feed-offsets.log`, `feed-masked.log` and
-     `feed-streams.log`, and `feed-attest.log`; then `blobs/`, its
-     designation directories (`blobs/blake3/`) first, then
-     `blobs/uploads.log`, then `blobs/leases.log`. Once the
-     journal's files are copied, check that no checkpoint landed
-     while they were: the `checkpoint.<n>` names in the directory
-     are still the ones you copied, and no `landing: checkpoint at
-     position …` line fell between the copy's start and its end.
-     Where one did, take the journal's files again.
+   - a live copy, in this order:
+     - the journal: its `checkpoint.<n>` files, then its `seg-<n>.wal`
+       files;
+     - the daemon's own files: `commits.log`, the four index files
+       `feed-index.log`, `feed-offsets.log`, `feed-masked.log` and
+       `feed-streams.log`, and `feed-attest.log`;
+     - `blobs/`: its designation directories, such as `blobs/blake3/`,
+       first, then `blobs/uploads.log`, then `blobs/leases.log`.
 
-   The order is what makes a live copy one moment. A checkpoint's
-   landing is the one act that removes journal files while the board
-   serves: it removes the oldest checkpoint, and the segments below
-   the oldest one it keeps. A copy of the segments taken before a
-   landing and of the checkpoints after it holds a checkpoint newer
-   than its last segment; a copy the other way round holds a
-   checkpoint whose segments are gone. Either opens, and fails only
-   later, when a read or a fallback reaches below the newest
-   checkpoint; the check after the journal's copy is what catches
-   both. Every file a cell in the copied journal names was on disk
-   before the cell
-   committed, so the later copy of `blobs/` holds it, where a
-   `blobs/` copied first misses every picture that committed while
-   it ran. Within `blobs/` the lease log goes last, because a
-   finished upload writes its lease only once its file is in place.
-   `feed-attest.log` syncs each line before the next write can
-   begin: taken after the journal, it holds a line for every
-   position the journal copy holds, where taken before, it can miss
-   the only copy of a signature. The change feed's six files are the
-   board's permanent record of events, kept whole from genesis —
-   `feed-attest.log` was the first kept, and `commits.log` and the
-   four index files are kept the same way now — so a copy that lacks a
-   line of `commits.log` loses that commit's time and hand for good:
-   the position comes back as a bare entry, without its operation or
-   key, the walk re-deriving it from the journal where the journal
-   still reaches it and from nowhere else. The four index files are
-   rebuilt at the next open whenever they were taken.
+   In a live copy, once the journal's files are copied, check that no
+   checkpoint landed while they were:
 
-   A copy taken while a checkpoint lands may hold a
-   `checkpoint.tmp`, and a `feed-attest.log` with lines past the
-   journal's head. Both are harmless: the copy's open removes the
-   first and says so, and drops the second. What the landing does to
-   the journal's own files is not harmless, and the check in the
-   live copy's bullet is what catches it.
+   - the `checkpoint.<n>` names in the directory are still the ones
+     you copied;
+   - no `landing: checkpoint at position …` line fell between the
+     copy's start and its end.
 
-   A copy holds bytes of its own. Never take it by hard links
-   (`cp -al`, an `rsync --link-dest` backup) or by symbolic links
-   into another directory: the blob store writes its logs and its
-   partials in place, so a second name would carry the board's next
-   writes into the copy, and both the open and the inventory refuse
-   a `blobs/` that holds one (Start, step 3).
+   Where one did, take the journal's files again. A copy across a
+   landing opens, and fails only later, when a read or a fallback
+   reaches below the newest checkpoint.
 
-   Never keep the data directory, the key store (`~/.skep/`) or the
-   claim's anchor files under a synced folder (Dropbox, iCloud
-   Drive, OneDrive): sync corrupts journals and copies keys.
+   A copy taken while a checkpoint lands may hold a `checkpoint.tmp`,
+   and a `feed-attest.log` with lines past the journal's head. Both
+   are harmless: the copy's open removes the first and says so, and
+   drops the second.
+
+   A copy holds bytes of its own. Never take it by hard links, such as
+   `cp -al` or an `rsync --link-dest` backup, or by symbolic links into
+   another directory. A second name would carry the board's next
+   writes into the copy. Both the open and the inventory refuse a
+   `blobs/` that holds one (Start, step 3).
+
+   Never keep the data directory, the key store at `~/.skep/`, or the
+   claim's anchor files under a synced folder. Such folders include
+   Dropbox, iCloud Drive and OneDrive. Sync corrupts journals and
+   copies keys.
 
 2. **Prove the copy with the inventory**, over the copy and never
    over the served directory:
@@ -2179,176 +2142,187 @@ checkpoint left to stand in, are answered in Upgrade, steps 3 and 4.
    skepd inventory --data-dir <COPY>
    ```
 
-   It prints one JSON object: the holes, every picture whose file
-   is absent, of the wrong length, or, re-hashed one whole read per
-   file, of other bytes (`--no-rehash` checks lengths alone); each
-   account's base and pending bytes, the unattributed bytes and the
-   venue total they sum to; the standing and expired uploads; the
-   halt marks and any foreign designation directory; under
-   `blob_logs`, each of the blob store's two logs as read — whether
-   it stood, its whole lines, the lines read as no record, and the
-   cut the open would make, its `damage` saying whether the first
-   untrusted line was whole (Start, step 3, item 9); and under
-   `journal`, its `log_position`, `start_point`,
-   `skipped_checkpoints`, `runs_passed_over`, `feed_from` — the first
-   position the change feed's `commits.log` holds a line for, `null`
-   where it holds none — `tail_cut` with
-   `tail_cut_from`, `tail_cut_intact`, `tail_cut_claimed` and
-   `tail_cut_kept` beside it, `stray_checkpoint_removed`, and
-   `kept_files`, every kept file the copy holds beside the journal
-   and the logs (Start, step 3, item 8). It proves the copy's newest
-   checkpoint and the journal above it, not the older checkpoint a
-   damaged newest falls back to; step 1's check is what keeps that
-   one whole. A served directory is refused at the kernel's lock,
-   exit 1:
+   It prints one JSON object:
+
+   - the holes: every picture whose file is absent, of the wrong
+     length, or of other bytes. It re-hashes each file in one whole
+     read, and `--no-rehash` checks lengths alone;
+   - the halt marks and any foreign designation directory;
+   - under `blob_logs`, each of the blob store's two logs as read, with
+     the cut the open would make. Its `damage` says whether the first
+     untrusted line was whole (Start, step 3, item 9);
+   - under `journal`, its `log_position`, `start_point`,
+     `skipped_checkpoints`, `runs_passed_over`, `feed_from`, `tail_cut`
+     with `tail_cut_from`, `tail_cut_intact`, `tail_cut_claimed` and
+     `tail_cut_kept`, `stray_checkpoint_removed`, and `kept_files`. The
+     last names every kept file the copy holds beside the journal and
+     the logs (Start, step 3, item 8).
+
+   It proves the copy's newest checkpoint and the journal above it. It
+   does not prove the older checkpoint a damaged newest falls back to.
+   Step 1's check is what keeps that one whole. A served directory is
+   refused at the kernel's lock, exit 1:
 
    ```
    skepd inventory: the journal at {dir} is held by a running daemon: run the inventory over a copy or a stopped board, and pass --hash <hex> from its listing to pull beside the daemon
    ```
 
-   The inventory writes nothing under `blobs/`, but its open does
-   to the journal what every open does. It takes the kernel's lock,
-   creating `kernel.lock`; it cuts a crash's torn tail, reported as
-   `journal.tail_cut` (`0` where nothing was cut); and it removes a
-   stray `checkpoint.tmp`, reported as
-   `journal.stray_checkpoint_removed` (`null` where none stood). A
-   tail that is damage it refuses as the open does, the copy as
-   found and nothing kept — `journal.tail_cut_kept` never names a
-   file the inventory kept — exit 1, `{refusal}` being the open's
-   own line (Start, step 3, item 8): prove such a copy by restoring
-   the segment the refusal names, or run the daemon over the copy
-   once under `--cut-damaged-tail` and prove what that left.
+   The inventory writes nothing under `blobs/`. Its open does to the
+   journal what every open does:
+
+   - It takes the kernel's lock, creating `kernel.lock`.
+   - It cuts a crash's torn tail, reported as `journal.tail_cut`, and
+     `0` where nothing was cut.
+   - It removes a stray `checkpoint.tmp`, reported as
+     `journal.stray_checkpoint_removed`, and `null` where none stood.
+
+   It refuses a tail that is damage as the open does, exit 1. It leaves
+   the copy as found and keeps nothing. Its `{refusal}` is the open's
+   own line (Start, step 3, item 8):
 
    ```
    skepd inventory: the journal could not be opened: engine open: {refusal}
    ```
 
-   So it needs a copy it can write. One it cannot is refused,
-   exit 1:
+   Prove such a copy by restoring the segment the refusal names. Or run
+   the daemon over the copy once under `--cut-damaged-tail`, and prove
+   what that left.
+
+   The inventory needs a copy it can write. One it cannot write is
+   refused, exit 1:
 
    ```
    skepd inventory: the copy at {dir} is read-only: the inventory's open writes the kernel's lock and may cut a torn tail; run it over a writable copy
    ```
 
-   A snapshot mounted read-only is proved only once copied to
-   storage that can be written. The inventory reads one change-feed
-   file, `commits.log`, for `journal.feed_from` alone — the first
-   position the change feed holds a line for, `null` where the copy
-   holds none, and the failure's words, `unread: {error}`, where the
-   file could not be read — and no other, so a copy that lacks
-   `feed-attest.log`, or holds it torn, still proves clean (Restore,
-   step 5). It refuses, exit 1, a copy
-   whose `blobs/` holds a link or a special file the store never
-   makes, counting and naming them as the open's refusal does
-   (Start, step 3):
+   A snapshot mounted read-only is proved only once copied to storage
+   that can be written.
+
+   The inventory reads one change-feed file, `commits.log`, for
+   `journal.feed_from` alone. That is the first position the change
+   feed holds a line for, and `null` where the copy holds none. Where
+   the file could not be read, the field holds the failure's words,
+   `unread: {error}`. So a copy that lacks `feed-attest.log`, or holds
+   it torn, still proves clean (Restore, step 5).
+
+   It refuses a copy whose `blobs/` holds a link or a special file the
+   store never makes, exit 1. It counts and names them as the open's
+   refusal does (Start, step 3):
 
    ```
    skepd inventory: blobs/ holds {n} entries the blob store never makes, and nothing was followed or written through them: {file} has {n} links; … Then try again.
    ```
 
-   Of the blob store's two logs it reports what its reading found,
-   under `blob_logs`, and cuts and keeps nothing: it counts the
-   uploads and leases their whole lines hold, so a copy whose
-   `uploads.log` or `leases.log` is torn or damaged still proves
-   clean, its `cut` saying what the daemon's open would cut, keep
-   where it is damage, and say (Start, step 3, item 9).
+   Of the blob store's two logs, it reports what its reading found
+   under `blob_logs`, and cuts and keeps nothing. So a copy whose
+   `uploads.log` or `leases.log` is torn or damaged still proves clean.
+   Its `cut` says what the daemon's open would cut, keep where it is
+   damage, and say (Start, step 3, item 9).
 
-3. **Label the copy.** The daemon writes no line that marks a
-   moment to copy at. The nearest is a checkpoint's landing line,
-   `landing: checkpoint at position {position} landed (…`, whose
-   position serves as a label; the inventory's
-   `journal.log_position` is the copy's own position.
+3. **Label the copy.** Label it by the position of the checkpoint
+   landing nearest it:
+   `landing: checkpoint at position {position} landed (…`. The
+   inventory's `journal.log_position` is the copy's own position.
+
+4. **Keep the keys apart from the board.** The board and the key
+   store are two sets. Back up the board. Back up the key store, at
+   `~/.skep/`, only where you must. Keep the claim's anchor files
+   apart from both.
 
 ## 8. The cold mirror
 
-1. **Begin a mirror at any age.** A mirror, the verifying resolver's
-   (`skep-resolve`) or any client that copies the board's change
-   feed, reads `GET /changes` from position 0 and nothing else. The
-   change feed's files are kept whole from genesis: no checkpoint
-   landing drops a line of them, so a page from position 0 serves the
-   board's first commit on a board of any age, and a mirror begun
-   today reads the rows a mirror begun on the board's first day read.
+1. **Begin a mirror at any age.** A mirror is the verifying
+   resolver's, `skep-resolve`, or any client that copies the board's
+   change feed. It reads `GET /changes` from position 0 and nothing
+   else. The change feed's files are kept whole from genesis. So a
+   mirror begun today reads the rows a mirror begun on the board's
+   first day read.
+
    The journal's reclamation bounds the reads of an earlier position
-   alone (`POST /op-at`, `GET /chain?at`, `GET /dump?at`), and the
+   alone: `POST /op-at`, `GET /chain?at` and `GET /dump?at`. The
    feed's rows need none of them. The verifying resolver's mirror
-   makes two of them, each at one point. When it opens over a copy it
-   already holds, it asks `GET /chain?at` at every head position that
-   copy saved, one for each sync that moved its head. And where a
-   record's atom stands neither at its home's head nor in any version
-   of that home (the home was published again without it), it reads
-   the home as of the record's own position through `POST /op-at`,
-   its last recourse. Below the journal's reclaim floor both answer
-   `410 history_reclaimed`, and the mirror stops with `history
-   reclaimed below position {floor}`: a held copy at its open, where
-   a mirror begun again in an empty directory reads every row; and a
-   record's read at its row, past which only a mirror already holding
-   that record's bytes goes. A board run under `--reclaim-journal
-   never` answers both reads at every position (Start, step 2). So
-   the landing line's `{bytes} journal bytes reclaimed` marks nothing
-   for the rows a mirror copies; for those two reads it marks a
-   landing that raised the floor they are refused below.
+   makes two of them. It asks `GET /chain?at` when it opens over a
+   copy it already holds. It asks `POST /op-at` for a record its rows
+   cannot place, as a last recourse.
+
+   Below the journal's reclaim floor, both answer
+   `410 history_reclaimed`, and the mirror stops with
+   `history reclaimed below position {floor}`:
+
+   - at its open over a held copy, where a mirror begun again in an
+     empty directory reads every row;
+   - at a record's row, past which only a mirror already holding that
+     record's bytes goes.
+
+   A board run under `--reclaim-journal never` answers both reads at
+   every position (Start, step 2). The landing line's
+   `{bytes} journal bytes reclaimed` marks nothing for the rows a
+   mirror copies. For the two reads, it marks a landing that raised
+   the floor they are refused below.
 
 2. **The one board that refuses a mirror from genesis** is one whose
-   change feed opened with a hole: a `commits.log` an earlier build
-   compacted to the journal's reclaim floor, or a region a lost or
-   torn `commits.log` left that the journal could no longer re-cover
-   (Start, step 3, item 11; Restart, step 3). Its open says so once,
-   and a page from position 0 is answered `410 history_reclaimed`,
-   naming as `floor` the first position the feed holds; begin the
-   mirror at `floor − 1`. The rows below the hole are gone from the
-   board for good — a copy taken before the compaction or the loss
-   holds them (Restore).
+   change feed opened with a hole. The hole is one of two:
+
+   - a `commits.log` an earlier build compacted to the journal's
+     reclaim floor;
+   - a region a lost or torn `commits.log` left, which the journal
+     could no longer re-cover (Start, step 3, item 11; Restart, step
+     3).
+
+   Its open says so once. A page from position 0 is answered
+   `410 history_reclaimed`, naming as `floor` the first position the
+   feed holds. Then begin the mirror at `floor − 1`. The rows below
+   the hole are gone from the board for good. A copy taken before the
+   compaction or the loss holds them (Restore).
 
 ## 9. Running it as a service
 
-A notebook you keep can run under the platform's service manager,
-which starts the daemon at login and again after a failure. The two
-units below are written from what the daemon does and are untested:
-neither has been loaded on a machine, and each names what to
-confirm on the first one. What every unit here shares:
+A notebook you keep can run under the platform's service manager. It
+starts the daemon at login, and again after a failure. The two units
+below are written from what the daemon does, and are untested.
+Neither has been loaded on a machine. Each names what to confirm on
+the first one. What every unit here shares:
 
-- **Your own user.** The daemon runs as you, so the directory is
-  yours to copy (Back up, step 1) and `skepd pull` runs over it
+- **Your own user.** The daemon runs as you. So the directory is
+  yours to copy (Back up, step 1), and `skepd pull` runs over it
   without `sudo`.
-- **No secret.** The daemon holds no key, and the unit passes it
-  only a path, a port, an origin and local trust off.
+- **No secret.** The unit passes the daemon only a path, a port, an
+  origin and local trust off.
 - **A closed umask**, `077`, so every file the daemon makes is 600
-  under a directory at 700. The daemon sets those modes itself
-  (Start, step 2); the umask is a second guard beside them.
-- **SIGTERM to stop.** The daemon handles no signal, so SIGTERM
-  ends it at once, and the next start recovers (Stop, step 1);
-  SIGHUP and SIGINT end it the same way, and 9.2's unit restarts
-  none of the three.
-- **A restart on failure, never after a stop.** An exit other than
-  0, or a crash, starts the daemon again; a stop through the
-  service manager does not. A start the daemon refuses is retried
-  at the unit's pace, its refusal written to the log each time —
-  save a command line it cannot read (exit 2), which 9.2's unit
-  leaves failed and 9.1's agent retries. A damaged journal tail
-  (Start, step 3, item 8) is such a refusal, exit 1: each attempt
-  refuses, the same line each time, and touches nothing. Stop the
-  unit, act by hand — restore the segment the line names, or run
-  the binary once with `--cut-damaged-tail` and the unit's other
-  flags, and stop it once its serving line shows — then start the
-  unit again. Never add `--cut-damaged-tail` to a unit: it would
-  cut the next damage unasked.
-- **The first start by hand.** Neither unit carries `--create`:
-  begin the board before you enable one, with `skepd --data-dir
-  <DIR> --create` and the unit's other flags (Start, step 2),
-  stopped once its serving line shows. A unit started on a
-  directory holding no board is refused, exit 2, which 9.2's unit
-  leaves failed; and `--create` kept in a unit is refused at every
-  start after the first.
+  under a directory at 700.
+- **SIGTERM to stop.** SIGTERM ends the daemon at once, and the next
+  start recovers (Stop, step 1). SIGHUP and SIGINT end it the same
+  way, and 9.2's unit restarts none of the three.
+- **A restart on failure, never after a stop.** An exit other than 0,
+  or a crash, starts the daemon again. A stop through the service
+  manager does not. A start the daemon refuses is retried at the
+  unit's pace, its refusal written to the log each time. A command
+  line it cannot read, exit 2, is the exception: 9.2's unit leaves it
+  failed, and 9.1's agent retries it. A damaged journal tail (Start,
+  step 3, item 8) is such a refusal, exit 1. Each attempt refuses with
+  the same line, and touches nothing. Stop the unit and act by hand.
+  Restore the segment the line names. Or run the binary once with
+  `--cut-damaged-tail` and the unit's other flags, and stop it once
+  its serving line shows. Then start the unit again. Never add
+  `--cut-damaged-tail` to a unit: it would cut the next damage
+  unasked.
+- **The first start by hand.** Neither unit carries `--create`. Begin
+  the board before you enable one, with
+  `skepd --data-dir <DIR> --create` and the unit's other flags (Start,
+  step 2). Stop it once its serving line shows. A unit started on a
+  directory holding no board is refused, exit 2, and 9.2's unit leaves
+  it failed. A unit that keeps `--create` is refused at every start
+  after the first.
 - **Room for descriptors.** The unit sets the open-file limit to
-  1,024; the daemon sizes its 64 live event streams against a
-  limit of 256.
+  1,024. The daemon sizes its 64 live event streams against a limit
+  of 256.
 
 ### 9.1 macOS: a launchd agent
 
-Save the agent as `~/Library/LaunchAgents/io.skep.skepd.plist`; it
-starts at login and runs as you. Put your login name for
-`USERNAME`, and the path of the binary you built (Start, step 1)
-for `/usr/local/bin/skepd`:
+Save the agent as `~/Library/LaunchAgents/io.skep.skepd.plist`. It
+starts at login and runs as you. Put your login name for `USERNAME`,
+and the path of the binary you built (Start, step 1) for
+`/usr/local/bin/skepd`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -2381,14 +2355,14 @@ for `/usr/local/bin/skepd`:
 </plist>
 ```
 
-Make its working directory before the first load; the daemon makes
+Make its working directory before the first load. The daemon makes
 `board/` inside it:
 
 ```
 mkdir -p -m 700 "$HOME/Library/Application Support/skep"
 ```
 
-Load the agent, which starts the daemon; restart it; stop it, which
+Load the agent, which starts the daemon. Restart it. Stop it, which
 sends SIGTERM and unloads the agent:
 
 ```
@@ -2397,24 +2371,25 @@ launchctl kickstart -k gui/$(id -u)/io.skep.skepd
 launchctl bootout gui/$(id -u)/io.skep.skepd
 ```
 
-The daemon's stderr goes to `~/Library/Logs/skepd.log`, and its one
-stdout line to `~/Library/Logs/skepd.out.log`. The `Umask` integer's
-encoding is unverified: after the first start, `ls -l` the directory
-and confirm `-rw-------` and `drwx------`.
+The daemon's stderr goes to `~/Library/Logs/skepd.log`. Its one
+stdout line goes to `~/Library/Logs/skepd.out.log`. The `Umask`
+integer's encoding is unverified. After the first start, `ls -l` the
+directory and confirm `-rw-------` and `drwx------`.
 
-launchd has no key that spares one exit code: an agent whose
-arguments the daemon cannot read restarts every ten seconds, its
-one-line refusal in `~/Library/Logs/skepd.log` each time, and
-`launchctl print gui/$(id -u)/io.skep.skepd` shows `last exit code =
-2`. `launchctl bootout` it, mend the plist, and load it again.
+launchd has no key that spares one exit code. An agent whose
+arguments the daemon cannot read restarts every ten seconds. Its
+one-line refusal goes to `~/Library/Logs/skepd.log` each time. Then
+`launchctl print gui/$(id -u)/io.skep.skepd` shows
+`last exit code = 2`. Run `launchctl bootout` on it, mend the plist,
+and load it again.
 
 ### 9.2 Linux: a systemd user unit
 
-Save the unit as `~/.config/systemd/user/skepd.service`; it starts
-at login and runs as you. Put the path of the binary you built
-(Start, step 1) for `/usr/local/bin/skepd`. The unit names
-`~/.local/share` as `%h/.local/share`; where `XDG_DATA_HOME` points
-elsewhere, change both its paths:
+Save the unit as `~/.config/systemd/user/skepd.service`. It starts at
+login and runs as you. Put the path of the binary you built (Start,
+step 1) for `/usr/local/bin/skepd`. The unit names `~/.local/share`
+as `%h/.local/share`. Where `XDG_DATA_HOME` points elsewhere, change
+both its paths:
 
 ```ini
 [Unit]
@@ -2442,15 +2417,15 @@ StandardError=journal
 WantedBy=default.target
 ```
 
-Make its working directory before the first start; the daemon makes
+Make its working directory before the first start. The daemon makes
 `board/` inside it:
 
 ```
 mkdir -p -m 700 ~/.local/share/skep
 ```
 
-Enable it, which starts it now and at each login; restart it; stop
-it, which sends SIGTERM; follow its log:
+Enable it, which starts it now and at each login. Restart it. Stop
+it, which sends SIGTERM. Follow its log:
 
 ```
 systemctl --user enable --now skepd
@@ -2459,94 +2434,96 @@ systemctl --user stop skepd
 journalctl --user -u skepd -f
 ```
 
-A user unit runs while you are logged in, and
-`loginctl enable-linger $USER` keeps it running with no session
-open. Confirm three things on the first machine it runs on, and for
-9.1's agent too: a stop during a checkpoint is followed at the next
-start by the `checkpoint.tmp` line (Start, step 3, item 7); with 64
-`GET /events` streams open, `/health` still answers and the daemon
-closes a 65th; and another user of the machine is refused a bare
-session on the claimed board, and a read of its files.
+A user unit runs while you are logged in. The command
+`loginctl enable-linger $USER` keeps it running with no session open.
+Confirm three things on the first machine it runs on, and for 9.1's
+agent too:
 
-Under `Restart=on-failure` an open the journal refuses — a damaged
-journal tail among them (Start, step 3, item 8) — is tried again
-every five seconds, each attempt the same line in the journal and
-nothing touched, until `systemctl --user stop skepd` and the act by
-hand the list above gives; the unit never carries
+- a stop during a checkpoint is followed at the next start by the
+  `checkpoint.tmp` line (Start, step 3, item 7);
+- with 64 `GET /events` streams open, `/health` still answers, and
+  the daemon closes a 65th;
+- another user of the machine is refused a bare session on the
+  claimed board, and a read of its files.
+
+Under `Restart=on-failure`, an open the journal refuses is tried
+again every five seconds. A damaged journal tail is one such refusal
+(Start, step 3, item 8). Each attempt writes the same line to the
+journal and touches nothing. Run `systemctl --user stop skepd`, then
+take the act by hand the list above gives. The unit never carries
 `--cut-damaged-tail`.
 
-A dedicated user is an option on Linux, never the recipe: a system
-unit that runs the daemon as a `_skepd` user owning the data
-directory, made with
-`install -d -m 700 -o _skepd -g _skepd /var/lib/skepd`, keeps the
-board's files from every program you run. Its cost: the files are
-no longer yours, so a copy of the directory and `skepd pull` run
-under `sudo -u _skepd`; and the key store stays yours, so whatever
-runs as you still holds your key and still signs as you.
+A dedicated user is an option on Linux, never the recipe. A system
+unit can run the daemon as a `_skepd` user that owns the data
+directory. Make the directory with
+`install -d -m 700 -o _skepd -g _skepd /var/lib/skepd`. That keeps
+the board's files from every program you run. Its cost:
+
+- the files are no longer yours, so a copy of the directory and
+  `skepd pull` run under `sudo -u _skepd`;
+- the key store stays yours, so whatever runs as you still holds your
+  key and still signs as you.
 
 ### 9.3 Windows
 
 Windows is a question, and this file gives it no unit. `skepd` does
-not build for Windows: the blob store reads the volume's free space
-and capacity through `rustix::fs::statvfs`, which `rustix` leaves
-out of its Windows build. What settles it: a Windows reading of
-those two figures, or a Windows build without the media resource;
-then `skepd` built for a Windows target; then, on Windows, a second
-daemon refused at the kernel's lock on a directory one already
-serves, and a killed daemon's lock taken by the next start.
+not build for Windows. The blob store reads the volume's free space
+and capacity through a call `rustix` leaves out of its Windows build.
+What settles it:
+
+- a Windows reading of those two figures, or a Windows build without
+  the media resource;
+- then `skepd` built for a Windows target;
+- then, on Windows, a second daemon refused at the kernel's lock on a
+  directory one already serves;
+- and, on Windows, a killed daemon's lock taken by the next start.
 
 ### 9.4 A registry's unattended hand, in a container
 
 A registry whose door is open, and whose policy names the `auto`
 hand, answers its queue with `skep approve --auto`
-(`crates/skep-cli/README.md`). It is no daemon: it is a client of
-the registry's board that holds one key, and it runs in the
-foreground until it is stopped. The note below is written from what
-the command does and is untested in a container: the suite runs it
-on pipes with no terminal and sends it both signals, and no image
-was built or run for it. What a container owes it:
+(`crates/skep-cli/README.md`). It is no daemon. It is a client of the
+registry's board that holds one key. It runs in the foreground until
+it is stopped. The note below is written from what the command does,
+and is untested in a container. What a container owes it:
 
 - **The key store is a mounted folder, never in the image.** Mount
-  it, name it with `SKEP_KEYSTORE` (or `--dir`), and name the key
-  with `SKEP_KEY` (or `--key`): the registrar's labeled device key,
-  a device key enrolled at the registrar's own account for this one
-  purpose, its file under the folder's `keys/`. An anchor's file is
-  refused. Mount the folder writable: before the command makes an
-  account it writes that account's number into the folder's
-  `bindings` file, and where it cannot, it stops before anything is
-  made.
-- **No terminal.** It asks no person anything, so the container
-  needs no `-t` and no stdin.
-- **A stop grace period of about 60 seconds.** It catches SIGTERM
-  and SIGINT itself, as a container's first process must, and a
-  signal only asks it to stop between two requests: an approval
-  under way runs to its end — the account, its first key record,
-  the binding and its read-back, the answer — and the process then
-  exits 0, saying it stopped. Docker's default waits 10 seconds
-  before it kills; give it about 60.
-- **A kill inside an approval is safe.** Every act is found by
-  reading before it is made, so the next start finishes the approval
-  that was cut and makes no second account, binding or answer.
+  it, and name it with `SKEP_KEYSTORE` or `--dir`. Name the key with
+  `SKEP_KEY` or `--key`. The key is the registrar's labeled device
+  key: a device key enrolled at the registrar's own account for this
+  one purpose. Its file is under the folder's `keys/`. An anchor's file is
+  refused. Mount the folder writable. Before the command makes an
+  account, it writes that account's number into the folder's
+  `bindings` file. Where it cannot, it stops before anything is made.
+- **No terminal.** It asks no person anything, so the container needs
+  no `-t` and no stdin.
+- **A stop grace period of about 60 seconds.** It catches SIGTERM and
+  SIGINT itself. A signal only asks it to stop between two requests.
+  An approval under way runs to its end, and the process then exits
+  0, saying it stopped. Docker's default waits 10 seconds before it
+  kills. Give it about 60.
+- **A kill inside an approval is safe.** The next start finishes the
+  approval that was cut. It makes no second account, binding or
+  answer.
 - **`restart: always`.** Once it is watching the door, a pass the
-  board does not answer is said and tried again 10 seconds later.
-  Any other halt ends the process, non-zero — a board that does not
-  answer at the start among them — and the restart resumes by
-  reading. It ends by itself, exit 3, where the policy standing does
-  not open the unattended hand — at its start, or when a later
-  version withdraws it — and each restart then refuses the same way
-  and writes nothing, until the container is stopped or the policy
-  the door means is published (`skep set-policy <file>`).
-- **The board's origin.** `SKEP_BOARD` (or `--board`) is an origin
-  the registry's daemon accepts signed sessions at (Start, step 2),
-  spelled the same at every run: the key store's lines are kept by
-  the origin as written. The `skep-cli` image target is built
-  without `tls`, for a sidecar in the daemon's own network
-  namespace; an `https://` board takes an image built with the
-  default features.
+  board does not answer is said and tried again 10 seconds later. Any
+  other halt ends the process, non-zero. A board that does not answer
+  at the start is one such halt. The restart resumes by reading. It
+  ends by itself, exit 3, where the policy standing does not open the
+  unattended hand. That can be at its start, or when a later version
+  withdraws it. Each restart then refuses the same way and writes
+  nothing. That lasts until the container is stopped, or until the
+  policy the door means is published with `skep set-policy <file>`.
+- **The board's origin.** `SKEP_BOARD` or `--board` names an origin
+  the registry's daemon accepts signed sessions at (Start, step 2).
+  Spell it the same at every run: the key store's lines are kept by
+  the origin as written. The `skep-cli` image target is built without
+  `tls`, for a sidecar in the daemon's own network namespace. An
+  `https://` board takes an image built with the default features.
 
-In a compose file, as a sidecar of a daemon service named `skepd`
-that counts the loopback origin among its own — the image, the
-service and the paths yours to name:
+In a compose file, run it as a sidecar of a daemon service named
+`skepd`. That service counts the loopback origin among its own. The
+image, the service and the paths are yours to name:
 
 ```yaml
 services:
@@ -2564,11 +2541,11 @@ services:
     restart: always
 ```
 
-Its stdout is one line an act — `approved`, `refused` or `yielded`,
-then the request's address — and its stderr what it did and why:
-keep both. An officer may answer the same queue by hand while it
-runs (`skep approve <request>`, `skep deny <request> --clause <n>`):
-where both take one request, one answer is written.
+Its stdout is one line an act: `approved`, `refused` or `yielded`,
+then the request's address. Its stderr says what it did and why. Keep
+both. An officer may answer the same queue by hand while it runs, with
+`skep approve <request>` or `skep deny <request> --clause <n>`. Where
+both take one request, one answer is written.
 
 ## 10. Hosting boards for other people: the provisioning service
 

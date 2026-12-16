@@ -367,8 +367,7 @@ fn the_finishes_run_one_at_a_time() {
 /// `NotFound`, the partial named by its directory and never its
 /// identifier, and the act that ends the upload said in the error a client
 /// reads in `blob_io`'s detail — its end and a PUT of its bytes again, no
-/// resume continuing it however much room returns — which `RUNBOOK.md`
-/// keys the operator's act to.
+/// resume continuing it however much room returns.
 #[test]
 fn a_finish_that_failed_past_its_rename_leaves_no_handle_on_the_hashs_file() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -398,9 +397,31 @@ fn a_finish_that_failed_past_its_rename_leaves_no_handle_on_the_hashs_file() {
         "the act that ends it, said where a client reads it: {text}"
     );
     assert!(!text.contains(&rec.id.to_hex()), "never by its identifier: {text}");
-    let runbook = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../RUNBOOK.md")).unwrap();
-    assert!(runbook.contains("no partial stands for this upload"), "RUNBOOK.md keys the operator's act to it");
     assert_eq!(fs::read(&at_hash).unwrap(), bytes, "the hash's file untouched");
+}
+
+/// The runbook keys the operator's act to the missing partial.
+///
+/// A resume after a finish that failed past its rename is refused with a
+/// clause that says no partial stands for the upload; `RUNBOOK.md` quotes
+/// that clause, up to its first comma, as the line its act is keyed to.
+#[test]
+fn runbook_keys_the_act_to_the_missing_partial() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let store = open(&dir.path().join("blobs"), 0);
+    let bytes = b"the bytes the rename named".to_vec();
+    let rec = store.create_upload("k", HashFunction::Blake3, bytes.len() as u64, INTERVAL, 1).unwrap();
+    let mut stream = store.resume("k", &rec.id, 0, 1).unwrap();
+    stream.append(&bytes, 1).unwrap();
+    store.fail_at(Some(Step::DirSync));
+    assert!(matches!(stream.finish(INTERVAL, 1), Err(BlobError::Io(_))));
+    store.fail_at(None);
+    let Err(BlobError::Io(gone)) = store.resume("k", &rec.id, 0, 2) else { panic!("the resume answers I/O") };
+    let text = gone.to_string();
+    let (_, act) = text.split_once("; ").unwrap_or_else(|| panic!("the refusal says its act: {text}"));
+    let (clause, _) = act.split_once(',').unwrap_or_else(|| panic!("the act's first clause: {act}"));
+    let runbook = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../RUNBOOK.md")).unwrap();
+    assert!(runbook.contains(&format!("`{clause}`")), "RUNBOOK.md quotes the clause {clause:?}");
 }
 
 /// A STOPPED LEASE LOG REFUSES THE FINISH BEFORE ITS RENAME, AND THE UPLOAD

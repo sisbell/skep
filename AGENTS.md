@@ -30,6 +30,17 @@ a heading `## Proposed rule` — what must hold, and the sites it binds —
 and the owner adds it. Only a brief that names the rule to land
 lands it.
 
+## The runbook
+
+`RUNBOOK.md` is the operator's steps: what to do, the command, and each
+line the daemon or `skep-provision` writes, quoted as the binary writes
+it. It says no reason a step has beyond what the operator needs to
+choose, and nothing of how the daemon works; the crate docs say how, and
+the line itself names its cause. Each sentence is short, one fact, with
+no aside; a list is bullets. A change adds a step or a quoted line, or
+cuts one. A test holds the file to its sections, its size, its sentences
+and every place that cites a section and step.
+
 ## Tests
 
 Unit tests live in the module they test, under `#[cfg(test)] mod tests`.

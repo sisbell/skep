@@ -2549,86 +2549,80 @@ both take one request, one answer is written.
 
 ## 10. Hosting boards for other people: the provisioning service
 
-This section is for an operator hosting boards for other people,
-the shape README.md's Running the hosted image describes: one
-container per board, behind Caddy. `skep-provision` is the service
-behind its sign-up. It serves the sign-up page and the claim form,
-judges the record a person pastes, makes the board through the
-host's `docker`, writes the board's proxy snippet and reloads Caddy,
-then shows the person the live reply and mails it to them. It holds
-no key. Its verbs, flags, requests and files are its own README's
-(`crates/skep-provision/README.md`); this section is how to run it
-on the VM. The unit and the steps below are written from what the
-service does and are UNTESTED on a VM: none has run on one, and the
-deployment notes' TO TEST list, in the design repository, names
-them. The service's lines begin `skep-provision: ` and carry no time
-of their own; the journal adds it.
+This section is for an operator hosting boards for other people. The
+shape is README.md's Running the hosted image: one container per
+board, behind Caddy. `skep-provision` is the service behind its
+sign-up. It serves the sign-up page and the claim form, makes each
+board through `docker`, routes it through Caddy and mails the person
+the reply. Its own README gives its verbs, flags, requests and files
+(`crates/skep-provision/README.md`). The unit and the steps below are
+UNTESTED on a VM: none has run on one. The list at the end of this
+section names what to confirm on the first VM. The service's lines
+begin `skep-provision: ` and carry no time of their own. The journal
+adds it.
 
 1. **Ready the host.** Before the service's first start:
 
-   - Docker Engine, with its `docker` command and its `docker`
-     group, and the bridge the boards and Caddy share, made once:
+   - Docker Engine, with its `docker` command and its `docker` group.
+     Make the bridge the boards and Caddy share, once:
      `docker network create skep`.
-   - The images the service runs, `skep-hosted` and `skep-cli`,
-     built as README.md's Running the hosted image says, from the
-     repository at the release's tag — the commit
-     `skep-provision --version` names. The service reads the sidecar's
-     lines and a board's `/health` as its own build's `skep` and
-     `skepd` print them, so the binary and both images are one
-     commit: an image from another may answer in lines this binary
-     does not read, and every board then fails after its claim run is
-     made. An image names its commit,
-     `docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' skep-cli`,
-     its first twelve characters the binary's, and the binaries in the
-     images say the same twelve: `docker run --rm skep-cli skep
-     --version` and `docker run --rm skep-hosted --version` each end
-     in the `(<commit>)` that `skep-provision --version` ends in. Keep
-     both images, and the `:previous` tags step 13 makes, through every
-     cleanup of the host: `skep-cli` runs a moment per board, so between
-     boards no container uses it, and `docker image prune -a` or
-     `docker system prune -a` — the room a full disk tempts — removes
-     it, after which every board fails at its dark claim, the sidecar's
-     lines naming the image not found, until it is built again; and
-     `docker system prune` or `docker container prune` removes every run
-     that stands stopped — each board's, after the Engine's restart
-     (step 12) — its volume left. Make room on this host with
-     `docker builder prune` and `docker image prune` without `-a`, each
-     leaving every tagged image and every container, by trimming the
-     system's logs, or with a larger disk.
-   - Caddy, run as the deployment notes' §4a runs it: a container on
-     the `skep` bridge publishing 443 alone, its Caddyfile importing
-     `/etc/caddy/boards/*.caddy` for the boards, and its `skep.host`
-     block forwarding to the service with
-     `reverse_proxy <address>:8842`, where `<address>` is the host's
-     address on the `skep` bridge, the gateway
-     `docker network inspect skep` names. UNTESTED: that Caddy
-     reaches the host there.
-   - For the mail, OPTIONAL: a relay client, `msmtp` or `sendmail`,
-     installed, and configured once its user stands (step 2): the
-     relay's credentials, a second secret on the host beside the
-     socket's reach, and the sending domain's SPF, DKIM and DMARC
-     records, so a mail lands and is not junked. The service runs the
-     client as `<program> -t`, each message on its standard input.
-     Without one no mail is sent, and the person reads the reply on
-     their status page alone.
+   - The images the service runs, `skep-hosted` and `skep-cli`. Build
+     them as README.md's Running the hosted image says, from the
+     repository at the release's tag. That is the commit
+     `skep-provision --version` names. An image from another commit
+     can fail every board after its claim run. An image names its
+     commit in a label, whose first twelve characters are the
+     binary's:
+     `docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' skep-cli`.
+     The binaries in the images say the same twelve:
+     `docker run --rm skep-cli skep --version` and
+     `docker run --rm skep-hosted --version` each end in the
+     `(<commit>)` that `skep-provision --version` ends in.
+   - Keep both images, and the `:previous` tags step 13 makes, through
+     every cleanup of the host. Two cleanups break the boards:
+     - `docker image prune -a` or `docker system prune -a` removes
+       `skep-cli`. Every board then fails at its dark claim until it is
+       built again, the sidecar's lines naming the image not found.
+     - `docker system prune` or `docker container prune` removes every
+       stopped run. After the Engine's restart (step 12), that is each
+       board's run, its volume left.
 
-   Five of the service's settings are each one half of a pair whose
-   other half is set here, and the two change together or not at all,
-   never while boards stand: `--listen`'s port and the
-   `reverse_proxy <address>:8842` of Caddy's `skep.host` block;
-   `--network` and the bridge Caddy's run line joins; `--caddy` and
-   Caddy's container's name; `--boards-dir` and the Caddyfile's
-   `import /etc/caddy/boards/*.caddy`, through Caddy's mount of
-   `/etc/caddy`, where the service's reload reads
-   `/etc/caddy/Caddyfile`; `--suffix` and the Caddyfile's two site
-   blocks, the DNS wildcard and every `invite`'s `--suffix` (step 7).
-   The service reloads Caddy as `docker exec <caddy> caddy reload`
-   and routes each board at `<name>:8642` on the bridge: Caddy as a
-   container on the bridge is the one shape it runs. Every board's
-   route change reloads Caddy's configuration, so change the
-   Caddyfile beside itself and prove it before it is the one loaded —
-   a Caddyfile that does not load fails each board's reload, and the
-   board with it:
+     Make room with `docker builder prune` and `docker image prune`
+     without `-a`, by trimming the system's logs, or with a larger
+     disk.
+   - Caddy, as a container on the `skep` bridge publishing 443 alone.
+     Its Caddyfile imports `/etc/caddy/boards/*.caddy` for the boards.
+     Its `skep.host` block forwards to the service with
+     `reverse_proxy <address>:8842`. `<address>` is the host's address
+     on the `skep` bridge, the gateway `docker network inspect skep`
+     names.
+   - For the mail, OPTIONAL: a relay client, `msmtp` or `sendmail`.
+     Configure it once its user stands (step 2), with the relay's
+     credentials. Give the sending domain SPF, DKIM and DMARC records,
+     so a mail lands and is not junked. The service runs the client as
+     `<program> -t`. Without one no mail is sent, and the person reads
+     the reply on their status page alone.
+
+   Five of the service's settings are each one half of a pair. Change
+   the two halves together or not at all, and never while boards
+   stand:
+
+   - `--listen`'s port and the `reverse_proxy <address>:8842` of
+     Caddy's `skep.host` block;
+   - `--network` and the bridge Caddy's run line joins;
+   - `--caddy` and Caddy's container's name;
+   - `--boards-dir` and the Caddyfile's
+     `import /etc/caddy/boards/*.caddy`, through Caddy's mount of
+     `/etc/caddy`, where the service's reload reads
+     `/etc/caddy/Caddyfile`;
+   - `--suffix` and the Caddyfile's two site blocks, the DNS wildcard
+     and every `invite`'s `--suffix` (step 7).
+
+   The service reloads Caddy as `docker exec <caddy> caddy reload`. It
+   routes each board at `<name>:8642` on the bridge. Caddy as a
+   container on the bridge is the one shape it runs. A Caddyfile that
+   does not load fails every board's reload, and the board with it.
+   So prove a changed Caddyfile beside the loaded one first:
 
    ```
    sudo cp /etc/caddy/Caddyfile /etc/caddy/Caddyfile.new
@@ -2638,31 +2632,26 @@ of their own; the journal adds it.
    docker exec caddy caddy reload --config /etc/caddy/Caddyfile
    ```
 
-   UNTESTED: `caddy validate` on the VM's Caddy build.
-
 2. **Make the service's user**, a system user with no home and no
-   login, in the `docker` group (UNTESTED; the forms Debian and
-   Ubuntu take):
+   login, in the `docker` group. These are the forms Debian and Ubuntu
+   take:
 
    ```
    sudo useradd --system --no-create-home --shell /usr/sbin/nologin skep-provision
    sudo usermod -aG docker skep-provision
    ```
 
-   The unit gives the service the group itself
-   (`SupplementaryGroups=docker`); the membership gives it to a
-   command run as the user by hand, such as
-   `sudo -u skep-provision docker volume ls`, which lists what the
-   service sees. The group is the Engine's socket, the host's root
-   in effect: the user owns the service's two directories and
-   nothing else, and runs the service and nothing else.
+   The membership lets you run `docker` as the user by hand:
+   `sudo -u skep-provision docker volume ls` lists what the service
+   sees. The group is the host's root in effect. So the user owns the
+   service's two directories and nothing else, and runs nothing but
+   the service.
 
-   For the mail, the relay client's configuration where the service's
-   user reads it. The user has no home, so the client's system file is
-   the one read — msmtp's `/etc/msmtprc` (sendmail's is its own),
-   holding the relay's account — owned by root and readable by the
-   service's group alone; then prove it as the service's user before
-   the service's first start, the mail landing:
+   For the mail, the user has no home, so the client reads its system
+   file. For msmtp it is `/etc/msmtprc`, holding the relay's account.
+   Sendmail's is its own. Make it owned by root and readable by the
+   service's group alone. Prove it as the service's user before the
+   service's first start, the mail landing:
 
    ```
    sudo chown root:skep-provision /etc/msmtprc
@@ -2671,9 +2660,8 @@ of their own; the journal adds it.
    ```
 
    The start proves only that the client can be run, never that it is
-   configured, and the client reads its file at every send, so a
-   credential's change needs no restart. UNTESTED: that msmtp reads
-   `/etc/msmtprc` for a user with no `~/.msmtprc`.
+   configured. The client reads its file at every send, so a
+   credential's change needs no restart.
 
 3. **Make the snippet directory**, which the service writes and
    Caddy reads, the service's user its owner:
@@ -2683,23 +2671,27 @@ of their own; the journal adds it.
    ```
 
    A start that cannot read it, or cannot write it, is refused,
-   exit 1. The service writes each board's snippet there `0644`,
-   whatever its umask, because Caddy reads it through its read-only
-   mount of `/etc/caddy`.
+   exit 1.
 
-   The directory is also the service's list of boards: at every
-   start the sweep (step 9) removes each volume under its label with
-   no snippet here, its run and the volume both. So a start over an
-   emptier directory removes every board it lacks. Never change
-   `--boards-dir`, empty the directory, or start the service on a VM
-   restored with its volumes but not this directory: restore the
-   directory with the volumes (step 14), or write each board's snippet
-   again from the deployment notes' §4a template before the first
-   start.
-   To take a board's route down and keep its volume, stop its run
-   (`docker stop <name>`) and leave its snippet — Caddy then answers
-   503 for the name — or copy the volume out before removing the
-   snippet.
+   The directory is also the service's list of boards. At every start
+   the sweep (step 9) removes each volume under its label with no
+   snippet here, and its run. So a start over an emptier directory
+   removes every board it lacks.
+
+   - Never change `--boards-dir`, and never empty the directory.
+   - Never start the service on a VM restored with its volumes but not
+     this directory. Restore the directory with the volumes (step 14).
+     Or write each board's snippet again before the first start.
+
+   To write a board's snippet by hand, copy a standing board's
+   `<name>.caddy` to the board's own name. In the copy's first three
+   lines, put the board's name where the other's stands. Where no
+   snippet stands, write the text `caddy::snippet` writes, in
+   `crates/skep-provision/src/caddy.rs`.
+
+   To take a board's route down and keep its volume, stop its run,
+   `docker stop <name>`, and leave its snippet. Caddy then answers 503
+   for the name. Or copy the volume out before removing the snippet.
 
 4. **Install the binary** from the release archive for the VM's
    platform, `x86_64-unknown-linux-gnu` on an x86-64 VM, checked
@@ -2714,14 +2706,17 @@ of their own; the journal adds it.
    the commit every binary in the archive answers.
 
 5. **Install the unit**, `deploy/skep-provision.service` in the
-   repository at the release's tag. In the installed copy, put the
-   owner's mailbox for `<OWNER-MAILBOX>` (the failure page names it,
-   and an answer to the mail goes to it) and the mail's sending
-   address for `noreply@skep.host`; to run without mail, drop the
-   `--mailer` and `--from` lines together. `<OWNER-MAILBOX>` is no
-   address, so a unit installed without it replaced refuses to start,
-   naming `--reply-to`. Then load it, start it now and at every boot,
-   see its status, and follow its log:
+   repository at the release's tag. In the installed copy:
+
+   - Put the owner's mailbox for `<OWNER-MAILBOX>`. The failure page
+     names it, and an answer to the mail goes to it. A unit installed
+     with it left refuses to start, naming `--reply-to`.
+   - Put the mail's sending address for `noreply@skep.host`.
+   - To run without mail, drop the `--mailer` and `--from` lines
+     together.
+
+   Then load it, start it now and at every boot, see its status, and
+   follow its log:
 
    ```
    sudo install -m 644 deploy/skep-provision.service /etc/systemd/system/
@@ -2732,43 +2727,34 @@ of their own; the journal adds it.
    sudo journalctl -u skep-provision -f
    ```
 
-   Every setting is on the unit's `ExecStart=` and read once, at start
-   — the service reads no environment variable for one: to change
-   one, `sudoedit` the installed unit, `sudo systemctl daemon-reload`,
-   and restart when step 12 allows. A setting fixed into each board at
-   its making — the image, the bridge, the suffix, the log rotation —
-   reaches the boards made after the restart alone (step 13).
+   Every setting is on the unit's `ExecStart=`, read once at start.
+   The service reads no environment variable for one. To change one,
+   `sudoedit` the installed unit, run `sudo systemctl daemon-reload`,
+   and restart when step 12 allows. The image, the bridge, the suffix
+   and the log rotation are fixed into each board at its making. A
+   change to one reaches only the boards made after the restart
+   (step 13).
 
-   It is a system unit, where §9.2's is a user unit, and it keeps
-   what every unit in §9 shares with three departures: it runs as
-   the service's own user, not yours; it HOLDS A POWER, the `docker`
-   group, where the daemon holds none; and systemd makes its state
-   directory, `/var/lib/skep-provision`, for the user at `0700`
-   (`StateDirectory=`; UNTESTED), the service refusing at start a
-   state directory other users can read. It binds `0.0.0.0:8842`,
-   every interface, because Caddy runs in a container and cannot
-   reach the host's loopback; the VM's firewall admits 443 alone
-   (the deployment notes' §6), so the port is reached from the
-   bridge and never from outside the VM. UNTESTED: that the Engine's
-   unit is `docker.service`, which the unit requires.
+   It is a system unit, where §9.2's is a user unit. It runs as the
+   service's own user, not yours. It HOLDS A POWER, the `docker`
+   group, where the daemon holds none. Its state directory,
+   `/var/lib/skep-provision`, is made by systemd for the user at
+   `0700`. The service refuses at start a state directory other users
+   can read.
 
-   Run ONE SERVICE PER VM. The label on its volumes is the Engine's,
-   the same on every `skep-provision serve`'s, and the service tells a
-   half-made board by its own snippet directory alone: a second one on
-   the Engine would read this one's boards being made as half-made at
-   its start (step 9) and remove them, and under another snippet
-   directory its live boards too. A second `serve` over this one's
-   state directory — the binary started by hand beside the unit — is
-   refused at its start before its sweep,
-   `another serve holds /var/lib/skep-provision/serve.lock`, and so
-   is one on its port; one under another state directory and another
-   port, a staging service, nothing in a volume tells apart, and the
-   operator keeps it.
+   It binds `0.0.0.0:8842`, every interface. Let the VM's firewall
+   admit 443 alone, so the port is reached from the bridge and never
+   from outside the VM.
 
-6. **Read the start.** The service says its version first, then the
-   settings every board is made with and the sign-up file's fill,
-   binds its address, sweeps (step 9), and says one line on stdout,
-   the serving line; with the unit's settings:
+   Run ONE SERVICE PER VM. A second one on the Engine would remove this
+   one's boards being made at its start (step 9). Under another
+   snippet directory it would remove the live boards too. A second
+   `serve` over this one's state directory is refused at its start,
+   before its sweep: `another serve holds /var/lib/skep-provision/serve.lock`.
+   So is one on its port. Nothing refuses a staging service under
+   another state directory and port: run it on another VM.
+
+6. **Read the start.** With the unit's settings, the start says:
 
    ```
    skep-provision: version <version> (<commit>)
@@ -2780,252 +2766,273 @@ of their own; the journal adds it.
    skep-provision: serving http://0.0.0.0:8842/ state-dir /var/lib/skep-provision boards-dir /etc/caddy/boards suffix skep.host live 0 swept 0 workers 3 connections 16 mail on
    ```
 
-   The version line names the binary an upgrade's restart now runs;
-   the settings line, what the serving line leaves out — a wrong
-   `--network` or `--caddy` is read there, before a board fails on
-   it. The sweep names its listing before it asks the Engine for it,
-   so a start whose last line that is, no serving line after it, is an
-   Engine that has not answered (step 12). The sweep's last line says
-   what it listed and did, and how long the start waited on it
-   (step 9). `live` counts the boards whose
-   snippets it found, `swept` the half-made ones it cleared, `workers`
-   the boards it makes at once, and `connections` the requests it
-   serves at once, a connection past them waiting its turn. Without
-   the mail lines the settings line
-   says `no mail` and the serving line ends
+   - The version line names the binary an upgrade's restart now runs.
+   - The settings line says what every board is made with. Read a
+     wrong `--network` or `--caddy` there, before a board fails on it.
+   - The sweep (step 9) names its listing before it asks the Engine.
+     A start that ends on that line, with no serving line, is an
+     Engine that has not answered (step 12).
+   - The sweep's last line says what it listed and did, and how long
+     the start waited on it.
+   - The serving line is the start's one line on stdout. On it:
+     - `live` is the boards whose snippets it found;
+     - `swept` is the half-made boards it cleared;
+     - `workers` is the boards it makes at once;
+     - `connections` is the requests it serves at once, a connection
+       past them waiting its turn.
+
+   Without the mail lines, the settings line says `no mail`. The
+   serving line then ends
    `mail OFF (no --mailer and --from): no follow-up mail is sent`.
-   A refused start is one line on stderr and exit 1, naming its
-   cause: a state directory other users can read, one another user
-   owns, or one it cannot make or that is no directory; another
-   `serve` holding it; a `--mailer` it cannot run; a snippet directory
-   it cannot read or write; an address it cannot bind; a thread the
-   machine will not give. All but the last are refused before the
-   sweep. The unit retries it every five seconds, the refusal written
-   to the journal each time. A usage refusal, exit 2 — the unit's
-   command line misspelt, its `<OWNER-MAILBOX>` left — is not
-   retried: `systemctl status` shows the unit failed and the journal
-   the usage text once; mend the line, `daemon-reload`, and start it.
+
+   A refused start is one line on stderr and exit 1, naming its cause:
+
+   - a state directory other users can read, one another user owns, or
+     one it cannot make or that is no directory;
+   - another `serve` holding it;
+   - a `--mailer` it cannot run;
+   - a snippet directory it cannot read or write;
+   - an address it cannot bind;
+   - a thread the machine will not give.
+
+   All but the last are refused before the sweep. The unit retries a
+   refused start every five seconds, each refusal in the journal. A
+   usage refusal is exit 2: the unit's command line misspelt, or its
+   `<OWNER-MAILBOX>` left. It is not retried. `systemctl status` shows
+   the unit failed, and the journal the usage text once. Mend the
+   line, `daemon-reload`, and start it.
 
 7. **Admit a person.** A sign-up is one line in
    `/var/lib/skep-provision/signups`, `<address> <date>`, and sends
-   nothing. The owner reads the file and, for each person to admit,
-   mints an invite as the service's user, then mails the one line it
-   prints by hand:
+   nothing. Read the file. For each person to admit, mint an invite as
+   the service's user, and mail them the one line it prints, by hand:
 
    ```
    sudo cat /var/lib/skep-provision/signups
    sudo -u skep-provision skep-provision invite --address <address> --state-dir /var/lib/skep-provision
    ```
 
-   The line is the invite link, the claim form's URL carrying the
-   code, `https://skep.host/claim?invite=<code>`. Where the unit's
-   `serve` takes `--suffix`, give `invite` the same: the link carries
-   it. Mint as the service's user, never as root: each change
-   replaces the invite file whole, owner-only and owned by whoever
-   made the change, and a file root made is one the service cannot
-   read — so a mint by any user but the state directory's owner is
-   refused at its door, naming both owners, and nothing in the
-   directory is touched. Minting while the service runs is safe: the
-   two take turns at `invites.lock`. The person
-   opens the link on their own device, names the board and
-   pastes their record; the service makes the board, and spends the
-   invite once the board is live. A failed board leaves the invite
-   issued, and the person posts again.
+   The line is the invite link, the claim form's URL carrying the code:
+   `https://skep.host/claim?invite=<code>`. Where the unit's `serve`
+   takes `--suffix`, give `invite` the same, for the link carries it.
 
-8. **Know what it keeps, and what it never logs.** In the state
-   directory, `signups` and `invites`, each born `0600`: one line per
-   sign-up, and one per invite, issued or spent with its board's
-   name; beside them `invites.lock`, `0600` too, held over each
-   rewrite of the invite file, and `serve.lock`, held by a running
-   `serve` for its life. In the snippet directory, one
-   `<name>.caddy` per live board, from which each start rebuilds its
-   list of live boards. On the Engine, every volume it made, labelled
-   `skep.provision=1`. The sign-up address is the one personal datum
-   it keeps; how long it is kept is the operator's to decide and say.
+   Mint as the service's user, never as root. A mint by any user but
+   the state directory's owner is refused at its door, naming both
+   owners, and touches nothing. Minting while the service runs is
+   safe.
+
+   The service spends the invite once the person's board is live. A
+   failed board leaves it issued, and the person posts again.
+
+8. **Know what it keeps, and what it never logs.** It keeps:
+
+   - in the state directory, `signups`, one line per sign-up, and
+     `invites`, one line per invite, issued or spent with its board's
+     name, each born `0600`;
+   - beside them, `invites.lock`, `0600` too, held over each rewrite of
+     the invite file, and `serve.lock`, held by a running `serve`;
+   - in the snippet directory, one `<name>.caddy` per live board, from
+     which each start rebuilds its list of live boards;
+   - on the Engine, every volume it made, labelled `skep.provision=1`.
+
+   The sign-up address is the one personal datum it keeps. How long it
+   is kept is the operator's to decide and say.
+
    Its log names the board, the step, each call's exit code and the
-   sidecar's stderr — which names each entry of the record by its
-   fingerprint and its label, the person's own words, already on the
-   board with the record — and never carries the record whole or a
-   key of it, a person's address, an invite code or a status token.
+   sidecar's stderr. That stderr names each entry of the record by its
+   fingerprint and its label, the person's own words. The log never
+   carries the record whole or a key of it, a person's address, an
+   invite code or a status token.
 
 9. **Know what a stop leaves.** The service handles no signal:
-   SIGTERM, which `systemctl stop` sends, ends it at once. Every file
-   it keeps is replaced whole by a rename, so a stop tears none. A
-   board a stop cuts off before its snippet is written leaves its
-   volume, and perhaps a run, under its name with no snippet. At the
-   next start, its address bound and before it serves, the service
-   lists the volumes under its label, removes each one with no
-   snippet and any run under its name — the snippet directory is the
-   list of boards it spares (step 3) — and counts those it cleared on
-   the serving line as `swept`. The sweep ends on a line of its own —
-   the volumes listed, the half-made among them, those cleared, the
-   names it left INCOMPLETE for the operator to clear (below), and the
-   time it took:
+   SIGTERM, which `systemctl stop` sends, ends it at once. A stop
+   tears none of the files it keeps.
+
+   A board a stop cuts off before its snippet is written leaves its
+   volume, and perhaps a run, with no snippet. The next start's sweep
+   removes each volume under its label with no snippet, and any run
+   under its name. It counts those on the serving line as `swept`. It
+   ends on a line of its own:
 
    ```
    skep-provision: sweep: 3 volumes under the label, 2 of them half-made and 1 cleared; left INCOMPLETE: bob; in 412 ms
    ```
 
-   A snippet that stands with no volume under the label is said and left,
-   `<name>: its snippet stands with no volume under the label …`: a
-   route to no board, its name taken for good — remove the snippet and
-   reload Caddy, as below — or a board made by hand, outside the
-   label, which `docker volume inspect <name>` finds. A listing that
-   fails skips the sweep, and the line that says so says what it
-   leaves: such a board stays taken until a start whose listing
-   answers. A board a stop cuts off after its snippet is written
-   stands, routed now or at Caddy's next reload, and the next start
-   counts it `live`, leaves it, and names it,
-   `<name>: routed at start with no invite line spent under it …`,
-   until its invite is marked spent (step 11); reload Caddy, as below,
-   to route it now. A failed board's cleanup logs what its run said,
-   before it removes the run, each line
-   `<name>: cleanup: the run said: …`: the board's own daemon's
-   account of the failure, kept nowhere else once the run is gone.
-   After the sweep's removals, and after a failed board's cleanup, the
-   service looks at what stands under the name; where something still
-   stands — a removal that itself failed — the log line says
-   INCOMPLETE and names it, and the name stays taken until the
-   operator clears it: the snippet,
-   `sudo rm /etc/caddy/boards/<name>.caddy` and then
-   `docker exec caddy caddy reload --config /etc/caddy/Caddyfile`; the
-   run, `docker rm -f <name>`; the volume, `docker volume rm <name>` —
-   a volume left with no snippet the next start's sweep clears too. A
-   verdict `INCOMPLETE — the look at what stands could not be made: …`
-   names the look's source, `docker could not run` or the snippet
-   directory by its path; once a look can be made, what stands is the
-   operator's to clear, as above. The queue, the status URLs, a mail
-   not yet sent and the invite codes its posts hold live in memory and
-   end with the process: a status URL from before a stop answers 404,
-   its page saying a restart most often ends one and what the person
-   may do — post again, or, where their name now meets "That name is
-   taken", write to the owner, for the board under it may be theirs;
-   and a live board's code the invite file still says issued — its
-   spend could not be written, or the stop came between its snippet's
-   write and its spend — is admitted again at the next start unless
-   the operator has marked it spent (step 11); the log names the board
-   (`<name>: the invite could not be marked spent`, or
-   `<name>: snippet: written` with no `<name>: the invite is spent`
-   after it, and at the next start
-   `<name>: routed at start with no invite line spent under it …`),
-   never the code.
+   A snippet that stands with no volume under the label is said and
+   left: `<name>: its snippet stands with no volume under the label …`.
+   It is a route to no board, its name taken for good: remove the
+   snippet and reload Caddy, as below. Or it is a board made by hand,
+   outside the label, which `docker volume inspect <name>` finds.
+
+   A listing that fails skips the sweep, and its line says so. A
+   half-made board then stays taken until a start whose listing
+   answers.
+
+   A board a stop cuts off after its snippet is written stands. Caddy
+   routes it now or at its next reload. The next start counts it
+   `live`, leaves it, and names it:
+   `<name>: routed at start with no invite line spent under it …`.
+   Mark its invite spent (step 11). Reload Caddy, as below, to route
+   it now.
+
+   A failed board's cleanup logs what its run said before it removes
+   the run, each line `<name>: cleanup: the run said: …`. That is the
+   board's own daemon's account of the failure, kept nowhere else
+   once the run is gone.
+
+   Where a removal by the sweep or by a failed board's cleanup itself
+   fails, the log line says INCOMPLETE and names what stands. The name
+   stays taken until the operator clears it:
+
+   - the snippet: `sudo rm /etc/caddy/boards/<name>.caddy`, then
+     `docker exec caddy caddy reload --config /etc/caddy/Caddyfile`;
+   - the run: `docker rm -f <name>`;
+   - the volume: `docker volume rm <name>`. The next start's sweep
+     clears a volume left with no snippet too.
+
+   A verdict `INCOMPLETE — the look at what stands could not be made: …`
+   names the look's source: `docker could not run`, or the snippet
+   directory by its path. Once a look can be made, clear what stands,
+   as above.
+
+   A stop ends the queue, the status URLs, any mail not yet sent and
+   the invite codes its posts hold. A status URL from before a stop
+   answers 404. Its page tells the person to post again. Where their
+   name now meets "That name is taken", it tells them to write to the
+   owner, for the board may be theirs.
+
+   The invite file may still say issued for a live board's code: its
+   spend was not written, or the stop came before it. From the next
+   start, a post on that code is admitted again, until the operator
+   marks it spent (step 11). The log names the board, never the code:
+
+   - `<name>: the invite could not be marked spent`;
+   - `<name>: snippet: written` with no `<name>: the invite is spent`
+     after it;
+   - at the next start,
+     `<name>: routed at start with no invite line spent under it …`.
 
 10. **Know what this version does not do.** It serves no TLS of its
     own: Caddy terminates TLS for `skep.host`. It limits no request's
-    rate: a post must name an issued invite, four posts at most look at
-    what stands under their names at once, one per invite, and four at
-    most wait for a worker, a fifth told to try again later; a sign-up,
-    which needs no invite, is limited by the sign-up file's 256 KiB cap
-    alone: past it a sign-up is refused until the owner trims the file,
-    the cap said once and its end once. It serves sixteen requests at
-    once (`--connections`), each request in and each answer out given a
-    minute, so a client that trickles its bytes is cut off; one that
-    holds all sixteen keeps everyone else waiting, and a limit per
-    client is the proxy's to set. The log says it, once as the pool
-    fills and once a thread has stood free for fifteen seconds after:
+    rate. These bound the posts and the sign-ups instead:
+
+    - A post must name an issued invite.
+    - Four posts at most look at what stands under their names at
+      once, one per invite.
+    - Four at most wait for a worker. A fifth is told to try again
+      later.
+    - A sign-up needs no invite. The sign-up file's 256 KiB cap alone
+      limits it. Past the cap a sign-up is refused until the owner
+      trims the file. The cap is said once, and its end once.
+
+    It serves sixteen requests at once, as `--connections` sets. Each
+    request in and each answer out is given a minute, so a client that
+    trickles its bytes is cut off. One that holds all sixteen keeps
+    everyone else waiting. A limit per client is the proxy's to set.
+    The log says when the pool fills, and when a thread has stood free
+    for fifteen seconds after:
 
     ```
     skep-provision: connections: all 16 threads serving; a connection past them waits in the listener's queue
     skep-provision: connections: a thread free again after all 16 stood serving 3 times, across 2841 ms
     ```
 
-    Its log is bounded too, so a stranger's requests cannot drown the
-    lines these steps read: a refusal no invite bounds — a post with no
-    code of the code's form, a code the invite file does not hold or
-    holds spent, a sign-up with no address — is said at most once a
-    minute with the count of like ones since
-    (`— <n> more since the last said`); and a failure met at every
-    request — the invite file unread, the sign-up file unkept, a look
-    at a name not made — once as it starts, naming the file and what
-    it refuses, and once as it ends, with the requests it refused. It
-    sends no mail without the relay client.
+    Its log is bounded too:
+
+    - A refusal no invite bounds is said at most once a minute, with
+      the count of like ones since: `— <n> more since the last said`.
+      It is a post with no code of the code's form, or a code the
+      invite file does not hold or holds spent. Or it is a sign-up
+      with no address.
+    - A failure met at every request is said once as it starts, naming
+      the file and what it refuses. It is said again as it ends, with
+      the requests it refused. It is the invite file unread, the
+      sign-up file unkept, or a look at a name not made.
+
+    It sends no mail without the relay client.
 
 11. **Do by hand what the log asks**, as the service's user and never
-    as root: a state file root writes is one the service cannot read,
-    and a mint as root is refused at the state directory's door.
+    as root. A state file root writes is one the service cannot read.
+    A mint as root is refused at the state directory's door.
 
     - `<name>: the invite could not be marked spent (…)`, a
       `<name>: snippet: written` with no `<name>: the invite is spent`
       after it, or at a start
-      `<name>: routed at start with no invite line spent under it …`:
-      mark the invite spent as the service's user — before any
-      restart, for the next start admits a post on it until it is
-      marked — holding the invite file's lock so the service's own
-      rewrite waits, a board going live meanwhile waiting at its spend:
+      `<name>: routed at start with no invite line spent under it …`.
+      Mark the invite spent as the service's user, before any restart.
+      Until then the next start admits a post on it. Hold the invite
+      file's lock, so the service's own rewrite waits. A board going
+      live meanwhile waits at its spend:
 
       ```
       sudo -u skep-provision flock /var/lib/skep-provision/invites.lock vi /var/lib/skep-provision/invites
       ```
 
-      rewriting the line `<code> <address> issued <date>` of the
-      person who asked for the name as
-      `<code> <address> spent <name> <today>`; the log names the
-      line's issue date — at the board's admission,
-      `<name>: admitted; … its invite issued <date>`, and again at the
-      failed spend — never its code or its address. Until it is
-      marked, a post naming the code is refused, its line naming the
-      board that holds the code:
+      Rewrite the line `<code> <address> issued <date>` of the person
+      who asked for the name as `<code> <address> spent <name> <today>`.
+      Find the line by its issue date. The log names it at the board's
+      admission, `<name>: admitted; … its invite issued <date>`, and
+      again at the failed spend. It never names the code or the
+      address. Until the line is marked, a post naming the code is
+      refused, naming the board that holds it:
       `its invite is held by <name>'s board, live, …`.
     - `a sign-up refused: the sign-up file is at its … cap`, said once
-      until a sign-up is kept again: trim the file as the service's
-      user, `sudo -u skep-provision vi /var/lib/skep-provision/signups`;
-      a sign-up made during the edit may be lost. The start says the
-      file's fill against its cap, so it is read filling before it is
-      full.
+      until a sign-up is kept again. Trim the file as the service's
+      user: `sudo -u skep-provision vi /var/lib/skep-provision/signups`.
+      A sign-up made during the edit may be lost. The start says the
+      file's fill against its cap, so read it filling before it is full.
     - `<name>: mail: given up …`: write to the person yourself. Their
-      address is on the invite file's line spent under the name; the
-      reply's facts are `https://<name>.skep.host`, account `1.0.1`,
-      principal `1`, and its whole text stands on the post's status
-      page until the service stops. Each refused try names the relay
-      client's exit code with its `sysexits.h` name where it has one —
-      `exit 75 (EX_TEMPFAIL)`, the relay unreachable or deferring;
-      `exit 77 (EX_NOPERM)`, refused for the sender;
-      `exit 78 (EX_CONFIG)`, the client's own configuration (UNTESTED:
-      the codes the VM's client gives) — and never the relay's words,
-      which name the recipient. A try by hand as the service's user,
-      the one step 2 proves the client by, says why the relay refused:
+      address is on the invite file's line spent under the name. The
+      reply's facts are `https://<name>.skep.host`, account `1.0.1` and
+      principal `1`. Its whole text stands on the post's status page
+      until the service stops. Each refused try names the relay
+      client's exit code, with its `sysexits.h` name where it has one:
+      - `exit 75 (EX_TEMPFAIL)`: the relay unreachable or deferring;
+      - `exit 77 (EX_NOPERM)`: refused for the sender;
+      - `exit 78 (EX_CONFIG)`: the client's own configuration.
 
-      ```
-      printf 'To: <you>\nSubject: test\n\ntest\n' | sudo -u skep-provision /usr/bin/msmtp -t
-      ```
-
+      A try's line never carries the relay's words, which name the
+      recipient. To see why the relay refused, run step 2's mail try
+      by hand, the `printf` line piped to `msmtp -t`.
     - `connections: accept failed (Too many open files …)`, said once
-      until `connections: accept recovered after <n> failures, …`, with
-      the span the failures took, new connections waiting in the
-      listener's queue meanwhile: `--connections` past what the unit's
-      `LimitNOFILE=` covers, or descriptors leaked; lower the one or
-      raise the other, and restart (step 12).
-
-    UNTESTED: that `flock(1)` and the service's lock are one lock (the
-    service's is `flock(2)` on Linux); an editor that writes the file
-    by a rename leaves it the service's user's, and the service's next
-    rewrite of it is `0600` again.
+      until `connections: accept recovered after <n> failures, …` with
+      the span the failures took. New connections wait in the
+      listener's queue meanwhile. The cause is `--connections` past
+      what the unit's `LimitNOFILE=` covers, or descriptors leaked.
+      Lower the one or raise the other, and restart (step 12).
 
 12. **Restart or upgrade knowing what a stop ends.** Restart when no
-    board is in flight: every `taken by a worker` in the log has its
-    `LIVE` or `FAILED` after it, and every `LIVE` its
-    `the invite is spent`. A stop that comes sooner — or that is no
-    one's choice: a crash, the Engine's restart, a reboot — leaves each
-    board where it was cut. One cut before its `snippet: written` is
-    swept at the next start; its person's page answers 404, and they may
-    post again. One cut after it stands, routed now or at Caddy's next
-    reload, its invite still issued: the next start names it,
-    `<name>: routed at start with no invite line spent under it …`, and
-    until its invite is marked a post on it is admitted again — its
-    person, whose page answers 404 and whose name now meets D-4, may
-    post another name and make a second board on one invite. For each
-    board the start so names, reload Caddy
-    (`docker exec caddy caddy reload --config /etc/caddy/Caddyfile`) and
-    mark its invite spent (step 11). A post `admitted` with no
-    `taken by a worker` after it waited in the queue, which a stop drops
-    too, its page answering 404. A mail with no `sent` or `given up`
-    line is dropped. With mail off, every live board's reply stands on
-    its status page alone, and a stop ends every status page. The
-    start's first line names the version it runs. A board's lines carry
-    their times, so a board's length and the queue's are read from them,
-    and every step says something at least once a minute — the `/health`
-    wait, the longest, says its bound as it begins and what it sees at
-    every fifteenth try:
+    board is in flight. Every `taken by a worker` in the log then has
+    its `LIVE` or `FAILED` after it, and every `LIVE` its
+    `the invite is spent`. A sooner stop leaves each board where it was
+    cut. So does a stop that is no one's choice: a crash, the Engine's
+    restart, a reboot.
+
+    - A board cut before its `snippet: written` is swept at the next
+      start. Its person's page answers 404, and they may post again.
+    - A board cut after its `snippet: written` stands, routed now or
+      at Caddy's next reload, its invite still issued. The next start
+      names it:
+      `<name>: routed at start with no invite line spent under it …`.
+      Until its invite is marked, a post on it is admitted again. Its
+      person, whose page answers 404 and whose name now meets "That
+      name is taken", may post another name. That makes a second board
+      on one invite.
+
+    For each board the start so names, reload Caddy,
+    `docker exec caddy caddy reload --config /etc/caddy/Caddyfile`.
+    Then mark its invite spent (step 11).
+
+    A post `admitted` with no `taken by a worker` after it waited in
+    the queue, which a stop drops too, its page answering 404. A mail
+    with no `sent` or `given up` line is dropped. With mail off, every
+    live board's reply stands on its status page alone, and a stop
+    ends every status page.
+
+    A board's lines say how long each wait took, so read a board's
+    length and the queue's from them. Every step says something at
+    least once a minute. The `/health` wait, the longest, says its
+    bound as it begins and what it sees at every fifteenth try:
 
     ```
     skep-provision: alice: taken by a worker 1840 ms after its admission; 2 still waiting
@@ -3036,18 +3043,16 @@ of their own; the journal adds it.
     ```
 
     A board `taken by a worker` with no further line for a minute is a
-    `docker` call that has not returned:
-    `sudo -u skep-provision docker ps` hangs too; restart the Engine,
-    which restarts the service with it (`Requires=`). A start whose last
-    line is `sweep: listing the volumes under the label`, with no
-    serving line for a minute after it, is the same: a `docker` call
-    that has not returned.
+    `docker` call that has not returned. `sudo -u skep-provision docker ps`
+    hangs too. Restart the Engine, which restarts the service with it.
+    A start whose last line is `sweep: listing the volumes under the label`,
+    with no serving line for a minute after it, is the same.
 
-    An Engine restart stops every container, and by Docker's
-    documentation `--restart on-failure` — the policy every board's
-    serving run and Caddy's run carry — restarts none the Engine's own
-    restart stopped, nor any after a reboot (UNTESTED). After either,
-    start what stands stopped, Caddy first, then each board:
+    An Engine restart stops every container. By Docker's documentation,
+    `--restart on-failure` restarts none the Engine's own restart
+    stopped, nor any after a reboot. Every board's serving run and
+    Caddy's run carry that policy. After either, start what stands
+    stopped, Caddy first, then each board:
 
     ```
     docker ps -a --filter status=exited --format '{{.Names}}'
@@ -3059,20 +3064,20 @@ of their own; the journal adds it.
     `live`, its run running or not.
 
     A board `LIVE` with no `the invite is spent` after it for a minute
-    waits at the invite file's lock: an editor step 11 opened holds
-    it, the board's worker and its mail waiting behind it. Close the
-    editor; never restart for it, for a stop there leaves the board
-    standing and its invite issued. A hand-over whose count of mails
-    ahead climbs from one board to the next is a relay client that has
-    not returned, every later mail waiting behind it.
+    waits at the invite file's lock. An editor step 11 opened holds it,
+    the board's worker and its mail waiting behind it. Close the
+    editor. Never restart for it: a stop there leaves the board
+    standing and its invite issued. Where the count of mails ahead
+    climbs from one board's hand-over to the next, the relay client has
+    not returned. Every later mail waits behind it.
 
 13. **Upgrade the service and its boards together.** The binary and
     the two images are one release, at one commit (step 1).
 
-    - Before: copy each board's volume (§7, a snapshot of the volume),
-      and keep the images in service under tags of their own, kept out
-      of every prune (step 1), so a board the new image refuses can run
-      the old one again:
+    - Before: copy each board's volume (§7, a snapshot of the volume).
+      Keep the images in service under tags of their own, out of every
+      prune (step 1). A board the new image refuses can then run the
+      old one again:
 
       ```
       docker tag skep-hosted skep-hosted:previous
@@ -3081,16 +3086,16 @@ of their own; the journal adds it.
 
     - Build both images at the release's tag (step 1) and install the
       binary (step 4). Compare the release's
-      `deploy/skep-provision.service` with the installed copy — a
-      release's change to the unit reaches the VM only by hand — and
-      carry it across, keeping the installed mailbox and sending
-      address. Then `sudo systemctl daemon-reload` and restart
-      (step 12); the version line names the binary.
+      `deploy/skep-provision.service` with the installed copy, since a
+      release's change to the unit reaches the VM only by hand. Carry
+      it across, keeping the installed mailbox and sending address.
+      Then `sudo systemctl daemon-reload` and restart (step 12). The
+      version line names the binary.
     - Boards made from then on run the new image. A board made before
-      keeps the image it was made with — Docker's restart restarts
-      that container — until its serving run is made again on its own
-      volume, by the line the service makes it with, the settings
-      line's values in place of these defaults:
+      keeps its image through Docker's restarts. To move it, make its
+      serving run again on its own volume. Use the line the service
+      makes it with, the settings line's values in place of these
+      defaults:
 
       ```
       docker stop <name>
@@ -3098,59 +3103,77 @@ of their own; the journal adds it.
       docker run -d --init --name <name> --read-only --cap-drop ALL --security-opt no-new-privileges --ulimit nofile=1024:1024 --restart on-failure --log-opt max-size=10m --log-opt max-file=5 --network skep -v <name>:/var/lib/skepd -e SKEPD_ORIGIN=https://<name>.skep.host --label host=<name>.skep.host skep-hosted
       ```
 
-      The service's suite holds this line to the one it runs. Between
-      the stop and the run the name answers no board, and Caddy routes
-      it again once the new run's `/health` answers the pair. A journal
-      the new image refuses (§6 step 3) runs `skep-hosted:previous` by
-      the same line, its last word that tag; never run the old image
-      over a volume the new one has served (§6 step 5).
+      Between the stop and the run the name answers no board. Caddy
+      routes it again once the new run's `/health` answers the pair.
+      Where the new image refuses a journal (§6 step 3), run
+      `skep-hosted:previous` by the same line, its last word that tag.
+      Never run the old image over a volume the new one has served
+      (§6 step 5).
 
 14. **Back up and restore the host's boards as one moment.** Three
-    things make the service's picture of its boards and move together:
-    the state directory (`/var/lib/skep-provision`: the invites and
-    the sign-ups), `/etc/caddy` (the Caddyfile and the snippet
-    directory, the list of boards the sweep spares, step 3), and the
-    Engine's volumes under the label (the boards). A snapshot of the
-    VM's disk takes them at one moment where they share it (the
-    deployment notes' §6); where boards' volumes stand on disks of
-    their own, snapshot every disk with the service stopped
-    (`sudo systemctl stop skep-provision`).
+    things make the service's picture of its boards, and they move
+    together:
 
-    Restore all three from one moment, never one alone. A snippet
-    directory older than the volumes leaves each board made since with
-    a volume and no snippet, which the first start's sweep removes,
-    its data with it. An invite file older than the boards says issued
-    for codes boards have spent since, which a post spends again on a
-    second board — the first start names each such board,
-    `<name>: routed at start with no invite line spent under it …`:
-    mark each such line spent (step 11), finding it by its issue date
-    in the service's log, `journalctl -u skep-provision`:
-    `<name>: admitted; … its invite issued <date>`. Before the first
-    start after a restore, with the service stopped, set the two lists
-    side by side, and write the snippet of each board to keep that has
-    a volume and no `<name>.caddy`, from the deployment notes' §4a
-    template:
+    - the state directory, `/var/lib/skep-provision`: the invites and
+      the sign-ups;
+    - `/etc/caddy`: the Caddyfile and the snippet directory, the list
+      of boards the sweep spares (step 3);
+    - the Engine's volumes under the label: the boards.
+
+    A snapshot of the VM's disk takes them at one moment where they
+    share it. Where boards' volumes stand on disks of their own, stop
+    the service, `sudo systemctl stop skep-provision`, and snapshot
+    every disk.
+
+    Restore all three from one moment, never one alone:
+
+    - A snippet directory older than the volumes leaves each board made
+      since with a volume and no snippet. The first start's sweep
+      removes it, its data with it.
+    - An invite file older than the boards says issued for codes boards
+      have spent since. A post then spends such a code again on a
+      second board. The first start names each such board:
+      `<name>: routed at start with no invite line spent under it …`.
+      Mark each such line spent (step 11). Find it by its issue date in
+      the service's log, `journalctl -u skep-provision`:
+      `<name>: admitted; … its invite issued <date>`.
+
+    Before the first start after a restore, with the service stopped,
+    set the two lists side by side:
 
     ```
     sudo -u skep-provision docker volume ls -q --filter label=skep.provision=1
     ls /etc/caddy/boards
     ```
 
-Confirm on the first VM what the unit and these steps assume, beside
-the deployment notes' TO TEST list: that the Engine's unit is
-`docker.service`; that `SupplementaryGroups=docker` gives the service
-the socket, so the sweep's listing logs `sweep: volumes: exit 0`, and
-no refusal, before the first serving line; that systemd makes
-`/var/lib/skep-provision` `0700` and the user's; that
-`RestartPreventExitStatus=2` leaves a usage refusal failed and
-unretried; whether a board's serving run and Caddy's run,
-`--restart on-failure` both, run again after
-`sudo systemctl restart docker` and after a reboot (step 12); that
-`docker logs --tail 20 <name>` reads a failed run's lines back under
-the Engine's log driver; that Caddy reaches the service at the
-bridge's gateway on port 8842, and nothing outside the VM reaches that
-port; that the relay client reads its configuration where step 2 puts
-it; that a board's busiest hour fills less than its log files hold,
-five files of `10m`, so a rotation keeps the hour a standing state is
-said again in; the `useradd` and `usermod` lines on the VM's
-distribution; and a real mail landing in an inbox.
+    Write the snippet of each board to keep that has a volume and no
+    `<name>.caddy`, as step 3 says.
+
+Confirm on the first VM what the unit and these steps assume:
+
+- that the Engine's unit is `docker.service`, which the unit requires
+  (step 5);
+- that `SupplementaryGroups=docker` gives the service the socket
+  (step 2), so the sweep's listing logs `sweep: volumes: exit 0`, and
+  no refusal, before the first serving line;
+- that systemd makes `/var/lib/skep-provision` `0700` and the user's,
+  by `StateDirectory=` (step 5);
+- that `RestartPreventExitStatus=2` leaves a usage refusal failed and
+  unretried (step 6);
+- whether a board's serving run and Caddy's run, `--restart on-failure`
+  both, run again after `sudo systemctl restart docker` and after a
+  reboot (step 12);
+- that `docker logs --tail 20 <name>` reads a failed run's lines back
+  under the Engine's log driver (step 9);
+- that Caddy reaches the service at the bridge's gateway on port 8842,
+  and nothing outside the VM reaches that port (steps 1 and 5);
+- that `caddy validate` runs on the VM's Caddy build (step 1);
+- that the relay client reads its configuration where step 2 puts it,
+  msmtp's `/etc/msmtprc` for a user with no `~/.msmtprc`;
+- the codes the VM's relay client exits with (step 11);
+- that `flock(1)` and the service's lock are one lock, the service's
+  being `flock(2)` on Linux (step 11);
+- that a board's busiest hour fills less than its five log files of
+  `10m` hold, so they keep its last hourly `standing:` line;
+- the `useradd` and `usermod` lines on the VM's distribution (step 2);
+- and a real mail landing in an inbox.

@@ -311,9 +311,9 @@ fn the_images_port_and_volume_are_the_dockerfiles() {
 /// They are the README's hosted section — the baked `SKEPD_PORT`, the
 /// bridge's port the proxy reaches, and every loopback origin it gives: the
 /// sidecar's `--board` inside the claim run's namespace, the `origin` line
-/// it prints, the debug tag's `wget`, the rehearsal's published port — and
-/// RUNBOOK §10's route at `<name>:`, so an operator claiming or probing a
-/// board by hand dials where the image listens.
+/// it prints, the debug tag's `wget`, the rehearsal's published port — so
+/// an operator claiming or probing a board by hand dials where the image
+/// listens.
 #[test]
 fn the_documents_name_the_images_port() {
     let read = |file: &str| std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(file)).unwrap_or_else(|e| panic!("{file}: {e}"));
@@ -327,7 +327,17 @@ fn the_documents_name_the_images_port() {
     }
     let ports = loopback_ports(&hosted);
     assert!(!ports.is_empty() && ports.iter().all(|p| *p == BOARD_PORT.to_string()), "the hosted section's loopback ports: {ports:?}");
-    let runbook = collapsed(&read("RUNBOOK.md"));
+}
+
+/// Checks that the runbook routes each board at the image's port.
+///
+/// RUNBOOK §10 step 1 says the service routes each board at `<name>:` and
+/// `BOARD_PORT` on the bridge, so an operator's proxy and the service agree
+/// on where the image listens.
+#[test]
+fn runbook_routes_each_board_at_the_images_port() {
+    let runbook = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../RUNBOOK.md")).expect("the RUNBOOK");
+    let runbook = runbook.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(runbook.contains(&format!("routes each board at `<name>:{BOARD_PORT}` on the bridge")), "RUNBOOK §10 routes each board at the image's port");
 }
 

@@ -18,8 +18,15 @@
 //! step 8's standing clauses. Every loopback
 //! origin §3 and §9 dial is held to the daemon's default port, read through
 //! its constant.
+//!
+//! The file is held to its form too, each check reading its text at test
+//! runtime: its headings, in order; a bound on its size; no prose sentence
+//! past thirty words, a code span counted as one; and every citation of one
+//! of its sections and steps, across the workspace and in the file itself,
+//! naming a section, a step and an item it has.
 
-use std::path::Path;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
 use skep_util::notice::Class;
 use skepd::DEFAULT_PORT;
@@ -75,23 +82,22 @@ fn service(heading: &str) -> String {
     passage("\n## 9. Running it as a service", heading, &["\n### ", "\n## "])
 }
 
-/// §3 START, STEP 3's LIST — THE OPEN's LINES AS THE BINARY WRITES THEM
-/// (`operations.md` §1.1 m3; §4 row 8; CUT 1): the list carries the tail
-/// cut's line, `open: journal tail cut (`, after the stray `checkpoint.tmp`'s
-/// and before the media limits', where the open says it, with the
-/// inventory's `journal.tail_cut` beside it, and its second arm — a tail
-/// holding intact frames, under `failure:` — after it; the beginning's line,
-/// after the recovery's landing it qualifies; the open's two warnings, the
-/// skipped base's and the runs passed over below the start point after it,
-/// under `warning (at open):`; the blob store's line for the leftover files
-/// its open could not remove, in the words `server.rs`'s `LeftoversLine`
-/// writes, under `failure:`, after the blob logs' lines and before the media
-/// limits'; and each line the binary classes that the list once quoted bare
-/// — the stray `checkpoint.tmp`'s and the media limits' under `open:`, the
-/// first head's and the cell index's landing under `landing:`, the pruner's
-/// refused thread under `failure:` — opens with the class word the door
-/// spells, read off the door's own type, so a word spelled another way here
-/// fails.
+/// §3 START, STEP 3's LIST — THE OPEN's LINES AS THE BINARY WRITES THEM:
+/// the list carries the tail cut's line, `open: journal tail cut (`, after
+/// the stray `checkpoint.tmp`'s and before the media limits', where the open
+/// says it, with the inventory's `journal.tail_cut` beside it, and its second
+/// arm — a tail holding intact frames, under `failure:` — after it; the
+/// beginning's line, after the recovery's landing it qualifies; the open's
+/// two warnings, the skipped base's and the runs passed over below the start
+/// point after it, under `warning (at open):`; the blob store's line for the
+/// leftover files its open could not remove, in the words `server.rs`'s
+/// `LeftoversLine` writes, under `failure:`, after the blob logs' lines and
+/// before the media limits'; and each line the binary classes that the list
+/// once quoted bare — the stray `checkpoint.tmp`'s and the media limits'
+/// under `open:`, the first head's and the cell index's landing under
+/// `landing:`, the pruner's refused thread under `failure:` — opens with the
+/// class word the door spells, read off the door's own type, so a word
+/// spelled another way here fails.
 #[test]
 fn runbook_lists_the_tail_cut_and_classes_the_opens_lines() {
     let list = passage(
@@ -189,7 +195,7 @@ fn runbook_lists_the_tail_cut_and_classes_the_opens_lines() {
     );
     classed("media limits:", Class::Open);
     // The volume's free space, after the media limits' line that names the
-    // floor it is read beside (m4).
+    // floor it is read beside.
     classed("the volume's free space at start:", Class::Open);
     assert!(
         at("media limits:") < at("the volume's free space at start:"),
@@ -433,13 +439,13 @@ fn runbook_dials_the_daemon_at_its_default_port() {
 /// paragraph names beside it — and its worker count, the default and the
 /// minimum, which moves by itself with the permit pools; and the default
 /// per-account limit's share and floor where §1 step 2 and §3 step 3's
-/// media line name them (`operations.md` §2.3 F1 and F4; §1.1 row 7). Each
-/// is read here through the library's own constant and never a literal, as
-/// the binary's help renders it, so a figure that moves fails here rather
-/// than leaving the runbook naming the old one. Beside the worker count,
-/// what each worker can hold: one frame body at the frame routes' cap,
-/// parsed whole at about twenty times its size, the multiple
-/// `skep_core::limits::MAX_REQUEST_BODY`'s own card prices.
+/// media line name them. Each is read here through the library's own
+/// constant and never a literal, as the binary's help renders it, so a
+/// figure that moves fails here rather than leaving the runbook naming the
+/// old one. Beside the worker count, what each worker can hold: one frame
+/// body at the frame routes' cap, parsed whole at about twenty times its
+/// size, the multiple `skep_core::limits::MAX_REQUEST_BODY`'s own card
+/// prices.
 #[test]
 fn runbook_quotes_the_figures_the_constants_supply() {
     use skep_core::limits::MAX_REQUEST_BODY;
@@ -1067,4 +1073,603 @@ fn runbook_keeps_the_settings_and_the_blocked_list_beside_each_copy() {
     ] {
         assert!(restore.contains(fact), "§2 step 3 says {fact:?}: {restore}");
     }
+}
+
+/// The file's name, as its form's checks name it.
+const NAME: &str = "RUNBOOK.md";
+
+/// The most words a prose sentence of the file may hold, a code span
+/// counted as one.
+const MOST_WORDS: usize = 30;
+
+/// The words of a line after its list marker, `- ` or digits then `. `, or
+/// `None` where it opens no list item.
+fn list_item(trimmed: &str) -> Option<&str> {
+    if let Some(rest) = trimmed.strip_prefix("- ") {
+        return Some(rest);
+    }
+    let digits = trimmed.chars().take_while(char::is_ascii_digit).count();
+    if digits == 0 {
+        return None;
+    }
+    trimmed[digits..].strip_prefix(". ")
+}
+
+/// The file's prose, unit by unit: a paragraph or a list item, its marker
+/// taken off and its lines joined by a space, with the number of each line
+/// and the offset at which that line's text starts. A unit ends at a blank
+/// line, a heading, a fence and the next item's opening. A heading and the
+/// lines inside a fence are not prose.
+fn units(text: &str) -> Vec<(Vec<(usize, usize)>, String)> {
+    let mut found: Vec<(Vec<(usize, usize)>, String)> = Vec::new();
+    let (mut open, mut fenced) = (false, false);
+    for (at, line) in text.lines().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("```") {
+            fenced = !fenced;
+            open = false;
+            continue;
+        }
+        if fenced || trimmed.is_empty() || trimmed.starts_with('#') {
+            open = false;
+            continue;
+        }
+        let (opens, words) = match list_item(trimmed) {
+            Some(words) => (true, words),
+            None => (false, trimmed),
+        };
+        if !open || opens {
+            found.push((Vec::new(), String::new()));
+            open = true;
+        }
+        let (starts, joined) = found.last_mut().expect("a unit is open");
+        if !joined.is_empty() {
+            joined.push(' ');
+        }
+        starts.push((at + 1, joined.len()));
+        joined.push_str(words);
+    }
+    found
+}
+
+/// The sentences of a unit, each with its offset in the unit. A sentence ends
+/// after `.`, `!` or `?` where white space follows, then at most one of
+/// `` ` ``, `"`, `“`, `(` and `*`, then a capital letter.
+fn sentences(unit: &str) -> Vec<(usize, &str)> {
+    let chars: Vec<(usize, char)> = unit.char_indices().collect();
+    let (mut found, mut from) = (Vec::new(), 0);
+    for (at, &(offset, stop)) in chars.iter().enumerate() {
+        if !matches!(stop, '.' | '!' | '?') {
+            continue;
+        }
+        let next = chars[at + 1..].iter().position(|(_, c)| !c.is_whitespace()).map(|n| at + 1 + n);
+        let Some(next) = next.filter(|next| *next > at + 1) else { continue };
+        let opener = matches!(chars[next].1, '`' | '"' | '“' | '(' | '*');
+        let capital = chars.get(if opener { next + 1 } else { next }).map(|(_, c)| *c);
+        if capital.is_some_and(|c| c.is_ascii_uppercase()) {
+            found.push((from, &unit[from..offset + stop.len_utf8()]));
+            from = chars[next].0;
+        }
+    }
+    found.push((from, &unit[from..]));
+    found
+}
+
+/// A sentence's words: its white-space tokens, each code span counted as one.
+fn words(sentence: &str) -> usize {
+    let (mut spanless, mut rest) = (String::new(), sentence);
+    while let Some(open) = rest.find('`') {
+        let Some(close) = rest[open + 1..].find('`') else { break };
+        spanless.push_str(&rest[..open]);
+        spanless.push('X');
+        rest = &rest[open + 1 + close + 1..];
+    }
+    spanless.push_str(rest);
+    spanless.split_whitespace().count()
+}
+
+#[test]
+fn no_sentence_runs_past_thirty_words() {
+    // A sentence of thirty words, one of them a code span of several, is
+    // within the bound, and one word more is past it.
+    let thirty: Vec<String> = (1..=29).map(|n| format!("w{n}")).collect();
+    let within = format!("{} `a span of five words`.", thirty.join(" "));
+    assert_eq!(words(&within), 30, "{within}");
+    assert_eq!(words(&format!("w0 {within}")), 31, "one word more");
+    // A sentence ends at a stop, white space, then a capital, a code span's
+    // or a bracket's opening before it allowed; not at a stop before a small
+    // letter, nor at one a bold title's closing marks follow.
+    let control = "**A title.** It holds. `Code` opens. a small one. (See) it. Yes! `{k}` counts.";
+    let split: Vec<&str> = sentences(control).into_iter().map(|(_, sentence)| sentence).collect();
+    assert_eq!(
+        split,
+        ["**A title.** It holds.", "`Code` opens. a small one.", "(See) it.", "Yes! `{k}` counts."],
+        "the reader splits sentences where they end"
+    );
+    // A unit is a paragraph or an item over its wrapped lines, its marker off;
+    // headings and fenced lines are no prose.
+    let control = "# Title\n\nOne\ntwo.\n\n1. **Do.** It\n   wraps.\n   - An item.\n\n   ```\n   Not. Prose.\n   ```\n## 2.";
+    let joined: Vec<String> = units(control).into_iter().map(|(_, unit)| unit).collect();
+    assert_eq!(joined, ["One two.", "**Do.** It wraps.", "An item."], "the units of the file");
+
+    let text = runbook_md();
+    let (mut read, mut long) = (0, Vec::new());
+    for (starts, unit) in units(&text) {
+        for (offset, sentence) in sentences(&unit) {
+            read += 1;
+            let counted = words(sentence);
+            if counted > MOST_WORDS {
+                let line = starts
+                    .iter()
+                    .rev()
+                    .find(|(_, start)| *start <= offset)
+                    .map_or(starts[0].0, |(line, _)| *line);
+                long.push(format!("{NAME}:{line}: a sentence of {counted} words: {sentence}"));
+            }
+        }
+    }
+    assert!(read > 0, "this check read no sentence in {NAME}: the form it reads has moved");
+    assert!(
+        long.is_empty(),
+        "no prose sentence in {NAME} runs past {MOST_WORDS} words, a code span counted as one: say one \
+         fact a sentence, or a list as bullets:\n{}",
+        long.join("\n")
+    );
+}
+
+/// The file's headings, in order: its title, its ten sections and the four
+/// parts of §9.
+const SECTIONS: [&str; 15] = [
+    "# Running a board",
+    "## 1. The full volume",
+    "## 2. Restore",
+    "## 3. Start",
+    "## 4. Stop",
+    "## 5. Restart",
+    "## 6. Upgrade",
+    "## 7. Back up",
+    "## 8. The cold mirror",
+    "## 9. Running it as a service",
+    "### 9.1 macOS: a launchd agent",
+    "### 9.2 Linux: a systemd user unit",
+    "### 9.3 Windows",
+    "### 9.4 A registry's unattended hand, in a container",
+    "## 10. Hosting boards for other people: the provisioning service",
+];
+
+/// The most bytes the file may hold: room for its steps and the lines it
+/// quotes, and none for an account of how the daemon works.
+const BOUND: usize = 163_840;
+
+/// The lines of `text` that open with `#`, outside fences.
+fn headings(text: &str) -> Vec<&str> {
+    let mut fenced = false;
+    let mut found = Vec::new();
+    for line in text.lines() {
+        if line.trim_start().starts_with("```") {
+            fenced = !fenced;
+        } else if !fenced && line.starts_with('#') {
+            found.push(line);
+        }
+    }
+    found
+}
+
+#[test]
+fn the_file_keeps_its_sections_in_order() {
+    let control = "# Title\n\n```\n# a comment in a unit\n```\n\n## 1. One\n### 1.1 Part";
+    assert_eq!(
+        headings(control),
+        ["# Title", "## 1. One", "### 1.1 Part"],
+        "a fenced line is no heading"
+    );
+    assert_eq!(
+        headings(&runbook_md()),
+        SECTIONS,
+        "{NAME}'s headings are these, in this order, and no other: a step goes under the section it \
+         serves, and a citation names the section by its number"
+    );
+}
+
+#[test]
+fn the_file_stays_within_its_bound() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(NAME);
+    let size = std::fs::read(&path)
+        .unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()))
+        .len();
+    assert!(size > 0, "{NAME} is empty");
+    assert!(
+        size <= BOUND,
+        "{NAME} is {size} bytes, past its bound of {BOUND}: it holds steps and quoted lines, and how the \
+         daemon works goes in the crate's own docs"
+    );
+}
+
+/// The file's outline: each section by its number, `n` for a `## n.`
+/// section and `n.m` for a `### n.m` part, with its title; and under each,
+/// its steps, the items numbered at the margin, each with its items, those
+/// numbered three spaces in. Fenced lines are no outline.
+struct Outline {
+    titles: Vec<(String, String)>,
+    steps: BTreeMap<String, BTreeMap<usize, BTreeSet<usize>>>,
+}
+
+/// The number a line opens with, digits then `. `, and what follows it.
+fn numbered(line: &str) -> Option<usize> {
+    let digits = line.chars().take_while(char::is_ascii_digit).count();
+    (digits > 0 && line[digits..].starts_with(". ")).then(|| line[..digits].parse().ok()).flatten()
+}
+
+/// A heading's section number, its trailing `.` off, and its title.
+fn section_of(line: &str) -> Option<(String, String)> {
+    let heading = line.strip_prefix("## ").or_else(|| line.strip_prefix("### "))?;
+    let (number, title) = heading.split_once(' ')?;
+    Some((number.trim_end_matches('.').to_string(), title.to_string()))
+}
+
+fn outline(text: &str) -> Outline {
+    let mut outline = Outline { titles: Vec::new(), steps: BTreeMap::new() };
+    let (mut section, mut step, mut fenced) = (None, None, false);
+    for line in text.lines() {
+        if line.trim_start().starts_with("```") {
+            fenced = !fenced;
+            continue;
+        }
+        if fenced {
+            continue;
+        }
+        if let Some((number, title)) = section_of(line) {
+            outline.titles.push((title, number.clone()));
+            outline.steps.insert(number.clone(), BTreeMap::new());
+            (section, step) = (Some(number), None);
+            continue;
+        }
+        let Some(steps) = section.as_ref().and_then(|number| outline.steps.get_mut(number)) else {
+            continue;
+        };
+        if let Some(n) = numbered(line) {
+            steps.insert(n, BTreeSet::new());
+            step = Some(n);
+        } else if let (Some(item), Some(n)) = (line.strip_prefix("   ").and_then(numbered), step) {
+            steps.entry(n).or_default().insert(item);
+        }
+    }
+    outline
+}
+
+/// One citation of the file: a section's number, the steps it names under
+/// it, and the item it names under its one step.
+#[derive(Debug, PartialEq)]
+struct Cited {
+    section: String,
+    steps: Vec<usize>,
+    item: Option<usize>,
+}
+
+impl Cited {
+    fn shown(&self) -> String {
+        let mut shown = format!("§{}", self.section);
+        match self.steps.as_slice() {
+            [] => {}
+            [step] => shown.push_str(&format!(" step {step}")),
+            steps => {
+                let steps: Vec<String> = steps.iter().map(ToString::to_string).collect();
+                shown.push_str(&format!(" steps {}", steps.join(" and ")));
+            }
+        }
+        if let Some(item) = self.item {
+            shown.push_str(&format!(" item {item}"));
+        }
+        shown
+    }
+}
+
+/// The digits `text` opens with, as a number, and what follows them.
+fn leading_number(text: &str) -> Option<(usize, &str)> {
+    let digits = text.chars().take_while(char::is_ascii_digit).count();
+    Some((text[..digits].parse().ok()?, &text[digits..]))
+}
+
+/// The steps and the item named after a section: `step m` or `steps m and
+/// k`, a comma before it allowed, then `item i`, a comma before it allowed.
+fn steps_cited(section: &str, rest: &str) -> Cited {
+    let mut cited = Cited { section: section.to_string(), steps: Vec::new(), item: None };
+    let rest = rest.strip_prefix(',').unwrap_or(rest).trim_start();
+    let Some(mut rest) = rest.strip_prefix("steps ").or_else(|| rest.strip_prefix("step ")) else {
+        return cited;
+    };
+    while let Some((step, after)) = leading_number(rest.trim_start()) {
+        cited.steps.push(step);
+        rest = after;
+        let joined =
+            [", and ", " and ", ", ", " to "].iter().find_map(|joint| rest.strip_prefix(joint));
+        match joined.filter(|after| after.trim_start().starts_with(|c: char| c.is_ascii_digit())) {
+            Some(after) => rest = after,
+            None => break,
+        }
+    }
+    let rest = rest.strip_prefix(',').unwrap_or(rest).trim_start();
+    cited.item = rest.strip_prefix("item ").and_then(leading_number).map(|(item, _)| item);
+    cited
+}
+
+/// A section's number after its `§`, one space allowed: `n` or `n.m`.
+fn section_number(text: &str) -> Option<(String, &str)> {
+    let text = text.strip_prefix(' ').unwrap_or(text);
+    let (_, after) = leading_number(text)?;
+    let end = match after.strip_prefix('.').and_then(leading_number) {
+        Some((_, rest)) => text.len() - rest.len(),
+        None => text.len() - after.len(),
+    };
+    Some((text[..end].to_string(), &text[end..]))
+}
+
+/// The citation that follows the file's name in `rest`, if one does: an
+/// optional `.md`, closing backtick and Markdown link's target, then a comma
+/// or a colon, then `§` and a section's number, or a section's title.
+fn after_name(rest: &str, titles: &[(String, String)]) -> Option<Cited> {
+    let rest = rest.strip_prefix(".md").unwrap_or(rest);
+    let rest = rest.strip_prefix('`').unwrap_or(rest);
+    let rest = match rest.strip_prefix("](") {
+        Some(target) => &target[target.find(')')? + 1..],
+        None => rest,
+    };
+    let rest = rest.strip_prefix([',', ':']).unwrap_or(rest).trim_start();
+    if let Some(after) = rest.strip_prefix('§') {
+        let (section, after) = section_number(after)?;
+        return Some(steps_cited(&section, after));
+    }
+    titles.iter().find_map(|(title, number)| {
+        let after = rest.strip_prefix(title.as_str())?;
+        (after.is_empty() || after.starts_with([' ', ',', ';', '.', ')']))
+            .then(|| steps_cited(number, after))
+    })
+}
+
+/// Each citation that follows the file's name, `RUNBOOK`, in `text`, with
+/// its line: the name's line read on into the next, past a string's `\` and
+/// the next line's comment leader, so a citation that wraps is read whole.
+fn cited_after_the_name(text: &str, titles: &[(String, String)]) -> Vec<(usize, Cited)> {
+    let word = NAME.trim_end_matches(".md");
+    let lines: Vec<&str> = text.lines().collect();
+    let mut found = Vec::new();
+    for (at, line) in lines.iter().enumerate() {
+        for (start, _) in line.match_indices(word) {
+            let rest = line[start + word.len()..].trim_end();
+            let rest = rest.strip_suffix('\\').unwrap_or(rest);
+            let next = lines.get(at + 1).map_or("", |next| unled(next));
+            let window = format!("{rest} {next}");
+            let window = window.split_whitespace().collect::<Vec<_>>().join(" ");
+            if let Some(cited) = after_name(&window, titles) {
+                found.push((at + 1, cited));
+            }
+        }
+    }
+    found
+}
+
+/// A line with a comment's leader, `//!`, `///`, `//` or `#`, and the space
+/// before and after it, taken off.
+fn unled(line: &str) -> &str {
+    let line = line.trim_start();
+    ["//!", "///", "//", "#"]
+        .iter()
+        .find_map(|leader| line.strip_prefix(leader))
+        .map_or(line, str::trim_start)
+}
+
+/// Each citation the file's own prose makes, with its line: `(Title, step
+/// m)`, `(step m)` of the section it stands in, and `§n step m`, outside
+/// fences, each read on into the next line. A `§` right after the file's
+/// name is [`cited_after_the_name`]'s.
+fn cited_within(text: &str, titles: &[(String, String)]) -> Vec<(usize, Cited)> {
+    let lines: Vec<&str> = text.lines().collect();
+    let (mut found, mut section, mut fenced) = (Vec::new(), String::new(), false);
+    for (at, line) in lines.iter().enumerate() {
+        if line.trim_start().starts_with("```") {
+            fenced = !fenced;
+            continue;
+        }
+        if fenced {
+            continue;
+        }
+        if let Some((number, _)) = section_of(line) {
+            section = number;
+            continue;
+        }
+        let window = format!("{line} {}", lines.get(at + 1).map_or("", |next| next.trim()));
+        for (open, _) in line.match_indices('(') {
+            let rest = &window[open + 1..];
+            if rest.starts_with("step ") || rest.starts_with("steps ") {
+                found.push((at + 1, steps_cited(&section, rest)));
+                continue;
+            }
+            let titled = titles.iter().find_map(|(title, number)| {
+                let after = rest.strip_prefix(title.as_str())?;
+                after.starts_with([',', ')']).then(|| steps_cited(number, after))
+            });
+            found.extend(titled.map(|cited| (at + 1, cited)));
+        }
+        for (mark, _) in line.match_indices('§') {
+            let before = line[..mark].trim_end().trim_end_matches(['`', ',']);
+            if before.ends_with(NAME.trim_end_matches(".md")) || before.ends_with(NAME) {
+                continue;
+            }
+            if let Some((number, after)) = section_number(&window[mark + '§'.len_utf8()..]) {
+                found.push((at + 1, steps_cited(&number, after)));
+            }
+        }
+    }
+    found
+}
+
+/// Whether the file has the section a citation names, each step it names
+/// under that section, and the item it names under its one step.
+fn resolves(outline: &Outline, cited: &Cited) -> bool {
+    let Some(steps) = outline.steps.get(&cited.section) else { return false };
+    if !cited.steps.iter().all(|step| steps.contains_key(step)) {
+        return false;
+    }
+    match (cited.item, cited.steps.as_slice()) {
+        (None, _) => true,
+        (Some(item), [step]) => steps[step].contains(&item),
+        (Some(_), _) => false,
+    }
+}
+
+/// Each file a citation of the file may stand in: every `.rs` and `.md`
+/// file, and every file under `deploy/` and `scripts/`, outside the build's
+/// `target/` and any hidden folder.
+fn cited_from(root: &Path, dir: &Path, files: &mut Vec<PathBuf>) {
+    let entries =
+        std::fs::read_dir(dir).unwrap_or_else(|e| panic!("cannot list {}: {e}", dir.display()));
+    for entry in entries {
+        let entry = entry.expect("a directory entry");
+        let (path, name) = (entry.path(), entry.file_name().to_string_lossy().into_owned());
+        if path.is_dir() {
+            if !name.starts_with('.') && name != "target" {
+                cited_from(root, &path, files);
+            }
+        } else if path.extension().is_some_and(|ext| ext == "rs" || ext == "md")
+            || path
+                .strip_prefix(root)
+                .is_ok_and(|at| at.starts_with("deploy") || at.starts_with("scripts"))
+        {
+            files.push(path);
+        }
+    }
+}
+
+#[test]
+fn every_citation_names_a_step_the_file_has() {
+    // The outline reads the sections, the steps at the margin and their
+    // items, and no fenced line.
+    let control = "# T\n\n## 1. One\n\n1. **A.** (step 2) and (Two, step 1, item 1)\n   1. first\n   2. \
+                   second\n2. **B.** As §2 step 1\n   says.\n\n```\n3. (step 9)\n```\n\n## 2. Two\n\n1. **C.** \
+                   (steps 1 and 2)\n\n### 2.1 Part\n\n1. **D.**\n";
+    let control_outline = outline(control);
+    let titles: Vec<(&str, &str)> = control_outline
+        .titles
+        .iter()
+        .map(|(title, number)| (title.as_str(), number.as_str()))
+        .collect();
+    assert_eq!(
+        titles,
+        [("One", "1"), ("Two", "2"), ("Part", "2.1")],
+        "the sections and their titles"
+    );
+    let steps: Vec<(&str, Vec<(usize, Vec<usize>)>)> = control_outline
+        .steps
+        .iter()
+        .map(|(section, steps)| {
+            (
+                section.as_str(),
+                steps
+                    .iter()
+                    .map(|(step, items)| (*step, items.iter().copied().collect()))
+                    .collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        steps,
+        [
+            ("1", vec![(1, vec![1, 2]), (2, vec![])]),
+            ("2", vec![(1, vec![])]),
+            ("2.1", vec![(1, vec![])])
+        ],
+        "the steps and their items"
+    );
+    // The file's own prose cites a step of its section, a titled one and a
+    // numbered one, each across a line, and nothing in a fence; one of them
+    // names a step the section lacks.
+    let within: Vec<(usize, String, bool)> = cited_within(control, &control_outline.titles)
+        .into_iter()
+        .map(|(line, cited)| (line, cited.shown(), resolves(&control_outline, &cited)))
+        .collect();
+    assert_eq!(
+        within,
+        [
+            (5, "§1 step 2".to_string(), true),
+            (5, "§2 step 1 item 1".to_string(), false),
+            (8, "§2 step 1".to_string(), true),
+            (17, "§2 steps 1 and 2".to_string(), false),
+        ],
+        "the citations the file's prose makes"
+    );
+    // After the file's name, each form a citation takes is read, across a
+    // comment leader and a string's `\`; and a mention that cites nothing
+    // reads nothing.
+    let titles = [("Start".to_string(), "3".to_string())];
+    for (text, shown) in [
+        (format!("(`{NAME}` §10 step 13)"), "§10 step 13"),
+        (format!("{NAME} §1, steps 4 and 5"), "§1 steps 4 and 5"),
+        (format!("[{NAME}]({NAME}): Start, step 2, and §9"), "§3 step 2"),
+        (format!("spent ({NAME} §10\n# step 9)"), "§10 step 9"),
+        (format!("is then down ({NAME} \\\n     §1, steps 4 and 5);"), "§1 steps 4 and 5"),
+        (format!("repairing nothing ({NAME} Start step 3 item 2;"), "§3 step 3 item 2"),
+        (format!("that\n//! port as {NAME}\n//! §10 name it"), "§10"),
+        (format!("where {NAME} §9.2's unit"), "§9.2"),
+    ] {
+        let found: Vec<String> =
+            cited_after_the_name(&text, &titles).iter().map(|(_, cited)| cited.shown()).collect();
+        assert_eq!(found, [shown], "the reader reads one citation in {text:?}");
+    }
+    for text in
+        [format!("{NAME} no longer carries it"), format!("{NAME}'s steps"), "§4 step 2".to_string()]
+    {
+        assert!(
+            cited_after_the_name(&text, &titles).is_empty(),
+            "{text:?} cites nothing of the file"
+        );
+    }
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let outline = outline(&runbook_md());
+    let mut files = Vec::new();
+    cited_from(&root, &root, &mut files);
+    files.sort();
+    let mut read: Vec<(String, usize, Cited)> = Vec::new();
+    for file in &files {
+        let bytes =
+            std::fs::read(file).unwrap_or_else(|e| panic!("cannot read {}: {e}", file.display()));
+        let text = String::from_utf8_lossy(&bytes);
+        let shown = file.strip_prefix(&root).unwrap_or(file).display().to_string();
+        let mut cited = cited_after_the_name(&text, &outline.titles);
+        if shown == NAME {
+            cited.extend(cited_within(&text, &outline.titles));
+        }
+        read.extend(cited.into_iter().map(|(line, cited)| (shown.clone(), line, cited)));
+    }
+    // Known citations the reader must find where they stand, the wrapped
+    // ones among them: a reader gone blind fails here, not as a clean tree.
+    for (file, shown) in [
+        ("crates/skep-provision/README.md", "§10 step 13"),
+        ("crates/skep-provision/README.md", "§10 step 14"),
+        ("crates/skep-provision/src/docker/tests.rs", "§10 step 13"),
+        ("crates/skep-provision/src/docker/tests.rs", "§10"),
+        ("deploy/skep-provision.service", "§10 step 9"),
+        ("scripts/release-pack.sh", "§3 step 1"),
+        ("crates/skep-cli/src/shared.rs", "§1 steps 4 and 5"),
+        ("README.md", "§3"),
+        ("scripts/docker-smoke.sh", "§3 step 3 item 2"),
+        (NAME, "§10 step 11"),
+        (NAME, "§3 step 3 item 8"),
+    ] {
+        assert!(
+            read.iter().any(|(at, _, cited)| at == file && cited.shown() == shown),
+            "the reader no longer reads `{shown}` in {file}: the forms it reads have moved, or the citation has"
+        );
+    }
+    let stale: Vec<String> = read
+        .iter()
+        .filter(|(_, _, cited)| !resolves(&outline, cited))
+        .map(|(file, line, cited)| format!("{file}:{line}: {}", cited.shown()))
+        .collect();
+    assert!(
+        stale.is_empty(),
+        "a citation names a section, step or item {NAME} does not have: point it at the step that holds \
+         the act, or renumber nothing:\n{}",
+        stale.join("\n")
+    );
 }

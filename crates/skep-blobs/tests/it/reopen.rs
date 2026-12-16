@@ -362,13 +362,12 @@ fn a_record_line_whose_designation_climbs_out_of_the_root_is_no_record() {
 /// where its reconciliation would cut the standing ones back and remove the
 /// expired one's partial in the other build's directory, and no log begun;
 /// the refusal names the log, the function and the build to start, never an
-/// identifier, a principal or a path, and `RUNBOOK.md` quotes it whole; the
-/// read-alone door answers it alike, and over a root that does not stand
-/// answers `Ok` and makes nothing. An expired record of that build's alone
-/// refuses the open too, its partial's removal an act in that build's
-/// directory; with both retired — no upload of that build's left — the open
-/// serves, its own upload reconciled and the other build's directory left
-/// as found.
+/// identifier, a principal or a path; the read-alone door answers it alike,
+/// and over a root that does not stand answers `Ok` and makes nothing. An
+/// expired record of that build's alone refuses the open too, its partial's
+/// removal an act in that build's directory; with both retired — no upload
+/// of that build's left — the open serves, its own upload reconciled and the
+/// other build's directory left as found.
 #[test]
 fn an_upload_log_naming_a_function_this_build_does_not_compute_refuses_the_open() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -437,9 +436,6 @@ fn an_upload_log_naming_a_function_this_build_does_not_compute_refuses_the_open(
     let absent = dir.path().join("absent");
     assert!(Store::refuse_uploads_of_another_function(&absent).is_ok(), "a root that does not stand holds nothing");
     assert!(!absent.exists(), "and is not made");
-    let runbook = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../RUNBOOK.md")).unwrap();
-    let quoted = text.replace("sha256-tree", "{designation}").replace("2 upload records", "{n} upload records");
-    assert!(runbook.contains(&format!("skepd: blob store: {quoted}\n")), "RUNBOOK.md quotes it whole: {quoted}");
     // That build's standing record retired: its expired one alone still
     // refuses the open.
     append(retirement(&standing_there));
@@ -460,6 +456,32 @@ fn an_upload_log_naming_a_function_this_build_does_not_compute_refuses_the_open(
     assert_eq!(fs::read(partial("sha256-tree", &standing_there)).unwrap(), b"another build's bytes", "left as found");
     assert_eq!(fs::read(partial("sha256-tree", &expired_there)).unwrap(), b"another build's, expired");
     assert_eq!(fs::read_to_string(&log).unwrap().lines().count(), 1, "compacted to this build's one record");
+}
+
+/// The runbook quotes the upload log's refusal of another build's function
+/// whole: two standing upload records under `sha256-tree` refuse the open,
+/// and `RUNBOOK.md` carries its words on a line of their own, after the
+/// daemon's `skepd: blob store: `, with `{designation}` and `{n}` in place.
+#[test]
+fn runbook_quotes_the_upload_logs_refusal_of_another_function_whole() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path().join("blobs");
+    fs::create_dir_all(root.join("sha256-tree")).unwrap();
+    let record = |n: u8| {
+        let id = UploadId::parse(&hex_of(&[n])[..32]).expect("32 lowercase hex");
+        let v = serde_json::json!({
+            "designation": "sha256-tree", "expires": 9_999, "id": id.to_hex(),
+            "interval": 1_000, "key": "p-4242", "length": 100, "offset": 3,
+        });
+        format!("{v}\n")
+    };
+    fs::write(root.join("uploads.log"), record(0) + &record(1)).unwrap();
+    let refused = Store::open(&root, HORIZON, 10).map(drop).expect_err("another build's uploads refuse the open");
+    let text = refused.to_string();
+    assert!(text.contains("2 upload records name sha256-tree"), "{text}");
+    let quoted = text.replace("sha256-tree", "{designation}").replace("2 upload records", "{n} upload records");
+    let runbook = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../RUNBOOK.md")).unwrap();
+    assert!(runbook.contains(&format!("skepd: blob store: {quoted}\n")), "RUNBOOK.md quotes it whole: {quoted}");
 }
 
 /// (1) A RECORD LINE WHOSE OFFSET PASSES ITS LENGTH IS NO RECORD

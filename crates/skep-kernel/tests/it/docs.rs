@@ -21,17 +21,26 @@ fn prose(relative: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// THE SEGMENT CEILING AS THE DOCS SAY IT: `docs/wire.md` §Media in MiB, and
-/// `RUNBOOK.md` twice — the floor's own step in MiB, and the open's media
-/// line it quotes in bytes — each the figure the constant sets.
+/// The bytes in a MiB, the unit the docs spell the ceiling in.
+const MIB: u64 = 1024 * 1024;
+
+/// THE SEGMENT CEILING AS THE WIRE DOCUMENT SAYS IT: `docs/wire.md` §Media in
+/// MiB, the figure the constant sets.
 #[test]
 fn the_docs_restate_the_segment_ceiling_as_the_constant_sets_it() {
-    const MIB: u64 = 1024 * 1024;
     assert_eq!(MAX_SEGMENT_LEN % MIB, 0, "the ceiling is whole MiB, as the docs spell it");
     let mib = MAX_SEGMENT_LEN / MIB;
     let wire = prose("../../docs/wire.md");
     let clause = format!("one maximal segment ({mib} MiB)");
     assert!(wire.contains(&clause), "docs/wire.md §Media does not say: {clause}");
+}
+
+/// THE SEGMENT CEILING AS THE RUNBOOK SAYS IT, twice: the floor's own step in
+/// MiB, and the open's media line it quotes in bytes, each the figure the
+/// constant sets.
+#[test]
+fn runbook_restates_the_segment_ceiling_as_the_constant_sets_it() {
+    let mib = MAX_SEGMENT_LEN / MIB;
     let runbook = prose("../../RUNBOOK.md");
     for clause in [
         format!("twice the newest checkpoint's size plus {mib} MiB"),

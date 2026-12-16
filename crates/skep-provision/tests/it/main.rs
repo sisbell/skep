@@ -780,37 +780,64 @@ fn the_serving_line_is_the_runbooks_with_mail_and_without() {
 
 /// THE START SAYS WHAT IT RUNS: its version first, above anything else it
 /// says — a refusal among it — then, before the serving line, the settings
-/// every board is made with, the RUNBOOK's quoted line clause for clause up
-/// to its mail, the sign-up file's fill against its cap, the sweep's
-/// listing named before it is made — the start's last line where the Engine
-/// never answers — and the sweep's summary after its answer, the RUNBOOK's
-/// quoted lines, the time the sweep took in its place.
+/// every board is made with, this run's own clause for clause, the sign-up
+/// file's fill against its cap, the sweep's listing named before it is made
+/// — the start's last line where the Engine never answers — and the sweep's
+/// summary after its answer, the time the sweep took in its place.
 #[test]
 fn the_start_says_its_version_and_its_settings_above_the_serving_line() {
-    let runbook = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../RUNBOOK.md")).expect("the RUNBOOK");
-    let quoted = runbook.lines().map(str::trim).find(|l| l.starts_with("skep-provision: boards made from image ")).expect("the RUNBOOK's settings line").to_owned();
-    let (boards_made, _) = quoted.split_once("; mail through ").expect("the RUNBOOK's mail clause");
-    let listing = runbook.lines().map(str::trim).find(|l| l.starts_with("skep-provision: sweep: listing ")).expect("the RUNBOOK's listing line").to_owned();
-    let quoted_sweep = runbook.lines().map(str::trim).find(|l| l.starts_with("skep-provision: sweep: 0 volumes under the label")).expect("the RUNBOOK's sweep summary").to_owned();
-    let (sweep_opening, sweep_closing) = quoted_sweep.split_once("<d>").expect("the summary's time");
     let dir = Scratch::new();
     std::fs::create_dir(dir.path().join("boards")).expect("the snippet directory");
     let script = dir.path().join("docker.script");
     std::fs::write(&script, script_line("labelled_volumes", "-", 0, "")).expect("the script");
     let mail_log = dir.path().join("mail.log");
-    let service = Service::start(dir.path(), &script, &mail_log, &[]);
+    let (image, sidecar, bridge, proxy, size, kept) = ("img:2", "cli:2", "net2", "proxy2", "50m", "3");
+    let flags = ["--image", image, "--cli-image", sidecar, "--network", bridge, "--caddy", proxy, "--log-max-size", size, "--log-max-file", kept];
+    let service = Service::start(dir.path(), &script, &mail_log, &flags);
+    let listing = "skep-provision: sweep: listing the volumes under the label";
+    let sweep_opening = "skep-provision: sweep: 0 volumes under the label, 0 of them half-made and 0 cleared; in ";
     let log = until("the start's lines", || Some(service.log()).filter(|l| l.lines().any(|l| l.starts_with(sweep_opening))));
     let first = log.lines().next().expect("a first line");
     assert!(first.starts_with(&format!("skep-provision: version {} (", env!("CARGO_PKG_VERSION"))) && first.ends_with(')'), "the version first: {log}");
-    let settings = format!("{boards_made}; mail into the mail fake {} from noreply@skep.host; the failure page names owner@skep.host", mail_log.display());
+    let settings = format!(
+        "skep-provision: boards made from image {image} with the sidecar {sidecar}, on the bridge {bridge} behind the proxy container {proxy}, each serving run's log in files of {size}, {kept} kept; mail into the mail fake {} from noreply@skep.host; the failure page names owner@skep.host",
+        mail_log.display()
+    );
     let at = |line: &str| log.lines().position(|l| l == line).unwrap_or_else(|| panic!("{line}: {log}"));
     assert!(at(&settings) < at("skep-provision: sweep: volumes: exit 0"), "the settings said after the sweep: {log}");
-    assert!(at(&settings) < at(&listing) && at(&listing) < at("skep-provision: sweep: volumes: exit 0"), "the listing named after the settings and before its answer: {log}");
+    assert!(at(&settings) < at(listing) && at(listing) < at("skep-provision: sweep: volumes: exit 0"), "the listing named after the settings and before its answer: {log}");
     assert!(log.lines().any(|l| l == "skep-provision: the sign-up file holds 0 of its 262144 bytes"), "{log}");
     let summary = log.lines().find(|l| l.starts_with(sweep_opening)).expect("the sweep's summary");
-    let took = summary.strip_prefix(sweep_opening).and_then(|rest| rest.strip_suffix(sweep_closing));
-    assert!(took.is_some_and(|ms| ms.parse::<u64>().is_ok()), "the sweep's summary as the RUNBOOK quotes it, a time in its place: {summary}");
+    let took = summary.strip_prefix(sweep_opening).and_then(|rest| rest.strip_suffix(" ms"));
+    assert!(took.is_some_and(|ms| ms.parse::<u64>().is_ok()), "the sweep's summary, a time in its place: {summary}");
     assert!(at("skep-provision: sweep: volumes: exit 0") < at(summary), "the summary said after the listing: {log}");
+    service.terminate();
+}
+
+/// THE RUNBOOK QUOTES THE START's LINES as the service writes them: RUNBOOK
+/// §10 step 6's settings line up to its mail clause, its sweep's listing, and
+/// its sweep's summary with `<d>` for the time it took, each read back at
+/// test time and held to what a start with the unit's defaults writes.
+#[test]
+fn runbook_quotes_the_starts_settings_listing_and_sweep_lines() {
+    let runbook = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../RUNBOOK.md")).expect("the RUNBOOK");
+    let quoted = |opening: &str| runbook.lines().map(str::trim).find(|l| l.starts_with(opening)).unwrap_or_else(|| panic!("the RUNBOOK's line opening {opening:?}")).to_owned();
+    let settings = quoted("skep-provision: boards made from image ");
+    let (boards_made, _) = settings.split_once("; mail through ").expect("the RUNBOOK's mail clause");
+    let listing = quoted("skep-provision: sweep: listing ");
+    let summary = quoted("skep-provision: sweep: 0 volumes under the label");
+    let (sweep_opening, sweep_closing) = summary.split_once("<d>").expect("the summary's time");
+    let dir = Scratch::new();
+    std::fs::create_dir(dir.path().join("boards")).expect("the snippet directory");
+    let script = dir.path().join("docker.script");
+    std::fs::write(&script, script_line("labelled_volumes", "-", 0, "")).expect("the script");
+    let service = Service::start(dir.path(), &script, &dir.path().join("mail.log"), &[]);
+    let log = until("the start's lines", || Some(service.log()).filter(|l| l.lines().any(|l| l.starts_with(sweep_opening))));
+    assert!(log.lines().any(|l| l.starts_with(&format!("{boards_made}; mail "))), "the settings line as the RUNBOOK quotes it, to its mail clause: {boards_made}\n{log}");
+    assert!(log.lines().any(|l| l == listing), "the listing as the RUNBOOK quotes it: {listing}\n{log}");
+    let written = log.lines().find(|l| l.starts_with(sweep_opening)).expect("the sweep's summary");
+    let took = written.strip_prefix(sweep_opening).and_then(|rest| rest.strip_suffix(sweep_closing));
+    assert!(took.is_some_and(|ms| ms.parse::<u64>().is_ok()), "the sweep's summary as the RUNBOOK quotes it, a time in its place: {written}");
     service.terminate();
 }
 

@@ -787,9 +787,7 @@ fn doc_tables_the_stores_system_account_no_well_known_code() {
 /// states the system account's token, the creation among
 /// `mint_home_first`'s writes and the publish class's, and the mailbox's
 /// creation outside that class. §The response envelope names the
-/// creation's second call by its slot. §The change feed lists the op among
-/// the mints, and states the first mint's `[home, mailbox]` row, its
-/// reduced form and its `drafts=true` page.
+/// creation's second call by its slot.
 #[test]
 fn doc_states_the_well_known_creation_its_slots_its_refusals_and_its_feed_row() {
     let row = op_row("create_well_known_document");
@@ -841,18 +839,6 @@ fn doc_states_the_well_known_creation_its_slots_its_refusals_and_its_feed_row() 
         envelope.contains("`create_well_known_document` that found its slot's document standing"),
         "§The response envelope names the creation's second call by its slot"
     );
-    let feed = prose("\n## The change feed", &["\n## The other endpoints"]);
-    assert!(
-        feed.contains("the **minted** document for `create_new_document`/`fork`/`version`/`stage`/`create_well_known_document`"),
-        "§The change feed lists the well-known creation among the mints"
-    );
-    for fact in [
-        "an account's first `create_new_document` or `fork` naming the home FIRST, then the MAILBOX its commit created, `[home, mailbox]`",
-        "a `create_new_document` or `fork` row reduced from `[home, mailbox]` to `[home]`, which KEEP their `attest`",
-        "An account's first-mint row names its mailbox, a draft, so the account holder's `drafts=true` page carries it",
-    ] {
-        assert!(feed.contains(fact), "§The change feed says {fact:?}");
-    }
 }
 
 /// `register_node`'s entry names each refused caller's answer by its
@@ -1035,9 +1021,9 @@ fn doc_states_the_correspondence_fence() {
 /// in the signed body, the memo ahead of the admission, and the eight
 /// tokens' rows, each permanent, with their sites; §Rejection codes
 /// carries the eight tokens; §Links (writes) the `retract` entry's token;
-/// §Correlation and idempotency the memo's place; §The change feed the
-/// row's homes. The daemon's answers are pinned in `publish.rs` and
-/// `signed_ops.rs`; this pins that the contract says so.
+/// and §Correlation and idempotency the memo's place. The daemon's answers
+/// are pinned in `publish.rs` and `signed_ops.rs`; this pins that the
+/// contract says so.
 #[test]
 fn doc_states_the_deposits_their_body_and_their_tokens() {
     let arrangement = prose("\n### Arrangement (document editing)", &["\n### Media"]);
@@ -1075,8 +1061,6 @@ fn doc_states_the_deposits_their_body_and_their_tokens() {
     assert!(links.contains("`retract_refused`"), "§Links (writes) names the retract entry's token");
     let memo = prose("\n### Correlation and idempotency", &["\n### HTTP status codes"]);
     assert!(memo.contains("the memo is read BEFORE the write is judged"), "§Correlation states the memo's place");
-    let feed = prose("\n## The change feed", &["\n## The other endpoints"]);
-    assert!(feed.contains("then every other home the commit's"), "§The change feed states the row's homes");
 }
 
 /// THE PRIVATE RIDER (skep #894): §Arrangement's `publish` names
@@ -1086,10 +1070,9 @@ fn doc_states_the_deposits_their_body_and_their_tokens() {
 /// in the one commit after the deposits and ahead of the re-window, the
 /// fresh mark ahead of the retraction, states the plan's (4′) with its nine
 /// causes and the skip, and keeps the rider out of the signed groups;
-/// §Rejection codes carries the token; §Links (writes) names the rider's
-/// token; §The change feed names the ended original's home. The daemon's
-/// answers are pinned in `publish.rs`; this pins that the contract says
-/// so.
+/// §Rejection codes carries the token; and §Links (writes) names the
+/// rider's token. The daemon's answers are pinned in `publish.rs`; this
+/// pins that the contract says so.
 #[test]
 fn doc_states_the_private_rider_and_its_token() {
     let arrangement = prose("\n### Arrangement (document editing)", &["\n### Media"]);
@@ -1125,8 +1108,6 @@ fn doc_states_the_private_rider_and_its_token() {
     assert!(codes.contains("`original_refused`"), "§Rejection codes carries the token");
     let links = prose("\n### Links (writes)", &["\n### Links (raw reads)"]);
     assert!(links.contains("`original_refused`"), "§Links (writes) names the rider's token");
-    let feed = prose("\n## The change feed", &["\n## The other endpoints"]);
-    assert!(feed.contains("the private home of an original the `originals` rider ended"), "§The change feed names the ended original's home");
 }
 
 /// THE SUPERSESSION CLAIM A PUBLICATION CARRIES: §Arrangement's `publish`
@@ -1197,9 +1178,9 @@ fn doc_states_the_supersession_claim_a_publication_carries() {
 /// draft at its own places, its order, its check by membership, that no
 /// `also` draft's recorded base moves, and its refusal with the entry AND
 /// the draft; §Rejections states `site.addr` on the two re-window codes;
-/// §Rejection codes carries the token; and §The change feed names a
-/// re-windowed `also` draft on the row. The daemon's answers are pinned in
-/// `publish.rs` and skep-core's suite; this pins that the contract says so.
+/// and §Rejection codes carries the token. The daemon's answers are pinned
+/// in `publish.rs` and skep-core's suite; this pins that the contract says
+/// so.
 #[test]
 fn doc_states_the_kept_places_and_their_refusal() {
     let arrangement = prose("\n### Arrangement (document editing)", &["\n### Media"]);
@@ -1242,12 +1223,6 @@ fn doc_states_the_kept_places_and_their_refusal() {
     );
     let codes = prose("\n### Rejection codes", &["\n### The version-chain refusals"]);
     assert!(codes.contains("`kept_place_moved`"), "§Rejection codes carries the token");
-    let feed = prose("\n## The change feed", &["\n## The other endpoints"]);
-    assert!(
-        feed.contains("or re-windowed it at a place its `also_places` entry carries (minting nothing in it)"),
-        "§The change feed names a re-windowed `also` draft on the row"
-    );
-    assert!(feed.contains("`create_new_document`/`fork`/`version`/`stage`"), "§The change feed names `stage` among the mints");
 }
 
 /// The kept base is stated wherever the base move is.
@@ -1258,8 +1233,7 @@ fn doc_states_the_kept_places_and_their_refusal() {
 /// shot moving it. §The publish shot and head-float states that a shot
 /// setting it moves no base. The response envelope's `doc_metadata` states
 /// that it moves neither base nor marker, and lists it among the writes
-/// that leave the marker untouched. §The change feed says the row's member
-/// is the draft's base only where the shot moved it.
+/// that leave the marker untouched.
 #[test]
 fn doc_states_the_kept_base() {
     let arrangement = prose("\n### Arrangement (document editing)", &["\n### Media"]);
@@ -1284,21 +1258,15 @@ fn doc_states_the_kept_base() {
     ] {
         assert!(envelope.contains(fact), "§The response envelope says {fact:?}");
     }
-    let feed = prose("\n## The change feed", &["\n## The other endpoints"]);
-    assert!(
-        feed.contains("the draft's recorded base where the shot moved it and not where the shot set `keep_base`"),
-        "§The change feed states which member is the draft's base"
-    );
 }
 
 /// The contract states the marker put back (skep #870).
 ///
 /// The `set_arrangement` row names `merge.at` and the token of its
-/// refusal; §Rejection codes carries the token; the response envelope's
-/// `doc_metadata` keeps the position through a take-back's undo; and §The
-/// change feed's row names the position put back. The daemon's answers are
-/// pinned in `set_arrangement.rs` and the stores' suites; this pins that
-/// the contract says so.
+/// refusal; §Rejection codes carries the token; and the response
+/// envelope's `doc_metadata` keeps the position through a take-back's
+/// undo. The daemon's answers are pinned in `set_arrangement.rs` and the
+/// stores' suites; this pins that the contract says so.
 #[test]
 fn doc_states_the_marker_put_back() {
     let landing = op_row("set_arrangement");
@@ -1309,8 +1277,6 @@ fn doc_states_the_marker_put_back() {
     assert!(codes.contains("`marker_not_restorable`"), "§Rejection codes carries the token");
     let envelope = prose("\n## The response envelope", &["\n## Rejections"]);
     assert!(envelope.contains("PUT BACK as it stood by one whose `merge` names the marker's `at`"), "§The response envelope keeps the position");
-    let feed = prose("\n## The change feed", &["\n## The other endpoints"]);
-    assert!(feed.contains("from a merge PUT BACK (`merge.at` the landing's position)"), "§The change feed names the position put back");
 }
 
 /// THE STRAY PLACES (the link-sets design §5.7, "AND THE STRAY PLACES WITH
@@ -1582,8 +1548,8 @@ fn doc_states_a_drafts_tree_height_and_an_originals_type_are_priced_at_the_calle
 /// and what a member-position end's ordinals count; §The response
 /// envelope's `doc_metadata` entry states the stretch list in the member's
 /// terms, where the positions stand, and the depth of the chain with the
-/// bound no board enforces; the feed's `publish` row says it carries
-/// neither; `set_arrangement`'s row states the ispans one frame places; and
+/// bound no board enforces; `set_arrangement`'s row states the ispans one
+/// frame places; and
 /// §The publish shot says what a shot journals and what no member stores.
 /// The daemon's behaviour is pinned in `publish.rs` and `signed_ops.rs`;
 /// this pins that the contract says so.
@@ -1627,14 +1593,6 @@ fn doc_states_the_stretch_list_its_signed_row_and_the_terms_a_member_serves() {
         "All five are `null` where the address named carries no terms",
     ] {
         assert!(entry.contains(fact), "the `doc_metadata` entry says {fact:?}");
-    }
-    let feed = prose("\n## The change feed", &["\n## "]);
-    for fact in [
-        "these three are what a verifier composing the entry frame of a shot that named no `stretches` still needs from the feed alone",
-        "THE ROW CARRIES NEITHER THE LIST NOR THE DEPTH",
-        "a verifier reads `stretches` off the minted member's `doc_metadata`, where `chain_depth` stands beside it",
-    ] {
-        assert!(feed.contains(fact), "§The change feed says {fact:?}");
     }
     let placed = format!("{} ispans", grouped(skep_arrangement::MAX_PLACED_ISPANS));
     assert!(op_row("set_arrangement").contains(&placed), "the `set_arrangement` row states the ispans one frame places, {placed:?}");
@@ -1767,9 +1725,9 @@ fn doc_states_the_price_read_whose_figures_it_answers_and_how_a_client_admits() 
 /// the `create_new_document`, `fork` and `version` entries state the EMPTY
 /// body's form, `be32(0)`; §Links (writes) states `nullify`'s and
 /// `assert_sup`'s class constants, read here from the store's reserved
-/// addresses, and the EMPTY slot row; and §The change feed states the
-/// third absence. The daemon's bytes are pinned in `signed_ops.rs` and
-/// `feed_class.rs`; this pins that the contract says so.
+/// addresses, and the EMPTY slot row. The daemon's bytes are pinned in
+/// `signed_ops.rs` and `feed_class.rs`; this pins that the contract says
+/// so.
 #[test]
 fn doc_states_the_eleven_cells_and_the_stored_slot_row() {
     let refusals = prose("\n### Credential refusals", &["\n## Operations"]);
@@ -1803,13 +1761,6 @@ fn doc_states_the_eleven_cells_and_the_stored_slot_row() {
         "`0x03 ‖ be64(0)`".to_string(),
     ] {
         assert!(links.contains(&form), "§Links (writes) states {form}");
-    }
-    let feed = prose("\n## The change feed", &["\n## The other endpoints"]);
-    for fact in [
-        "a row whose `docs` your class REDUCES carries no `attest` member — ABSENT, not `null`",
-        "ABSENT on a row whose `docs` your class REDUCES (the straddle renderings above), the third absence",
-    ] {
-        assert!(feed.contains(fact), "§The change feed says {fact:?}");
     }
 }
 
@@ -2203,13 +2154,9 @@ fn doc_states_the_upload_its_pins_and_its_refusals() {
 /// THE WALK BEHIND THE LISTENER: §HTTP status codes carries
 /// `feed_rebuilding` at 503, its row naming the file whose loss leaves the
 /// positions uncovered (`commits.log`), the stream it leaves untouched
-/// (`/events`) and the refusal whose retry it shares (`history_busy`); and
-/// §The change feed's **Rebuilding.** paragraph says the walk's shape: the
-/// refusal's body, that it is retry-class as `history_busy` is, that pages
-/// above and below serve, `/events` is untouched, that one rewrite lands
-/// it, and that a dead walk's region stays uncovered until a restart, its
-/// `detail` saying so. The daemon's answers are
-/// pinned end to end in `feed_walk.rs`; this pins that the contract says so.
+/// (`/events`) and the refusal whose retry it shares (`history_busy`). The
+/// daemon's answers are pinned end to end in `feed_walk.rs`; this pins that
+/// the contract says so.
 #[test]
 fn doc_states_the_feed_walk_behind_the_listener_and_its_token() {
     let statuses = prose("\n### HTTP status codes", &["\n### Determinism"]);
@@ -2224,20 +2171,6 @@ fn doc_states_the_feed_walk_behind_the_listener_and_its_token() {
         .expect("the row's cell");
     for form in ["`commits.log`", "`/events`", "`history_busy`"] {
         assert!(row.contains(form), "the row names {form}: {row}");
-    }
-    let feed = prose("\n## The change feed", &["\n## The other endpoints"]);
-    for fact in [
-        "**Rebuilding.**",
-        "re-covered behind the listener",
-        "`503 {\"error\": \"feed_rebuilding\", \"detail\": …}`",
-        "retry-class, as `history_busy` is",
-        "above and below the region serve",
-        "`/events` is untouched",
-        "ONE rewrite",
-        "Where the walk's thread dies, the region stays uncovered",
-        "no retry succeeds",
-    ] {
-        assert!(feed.contains(fact), "§The change feed says {fact:?}");
     }
 }
 
@@ -2485,15 +2418,11 @@ fn doc_states_an_edit_carries_no_landing_and_the_codec_refuses_one() {
     }
 }
 
-/// **A paged past read is one reconstruction, and when it is let go.** §Reading
-/// history says a read at a position that answers a short page — an
-/// `image`, a `project`, a `discoverable_from`, a `compare` — keeps the
-/// state and its slot for the continuation, which rebuilds nothing and is
-/// never refused `history_busy`; that the kept state is let go at the
-/// read's end, when its reader begins that read again, and after
-/// **`KEPT_READ_IDLE` = 10 s** with no page asked — at the next historical
-/// request, before it asks for a slot. The figure is `history.rs`'s
-/// crate-private constant, held by the daemon's own behaviour: a read left
+/// **A paged past read is one reconstruction, and when it is let go.**
+/// §Reading history spells the idle bound, **`KEPT_READ_IDLE`**, after
+/// which a kept read with no page asked is let go by the next historical
+/// request. The figure is `history.rs`'s crate-private constant, read here
+/// off the document and held by the daemon's own behaviour: a read left
 /// after its first page keeps its slot half-way to the document's figure
 /// and has lost it at the figure, the edge clock driven through its seam;
 /// the bound to the millisecond is `history.rs`'s own unit test's.
@@ -2502,24 +2431,6 @@ fn doc_states_a_paged_past_read_is_one_reconstruction_and_when_it_is_let_go() {
     use crate::common::{acked_at, draft_with, edit_frame, expect_resp, image_frame, insert_text, op, op_at_ok, open_session, spanset_frame, spawn, CLAIMANT_PRINCIPAL};
 
     let history = prose("\n## Reading history", &["\n## The commit stream"]);
-    for fact in [
-        "**A paged read is one reconstruction.**",
-        "is answered from the kept state, and so on to the last page",
-        "It rebuilds nothing and asks no slot, so it is never refused `history_busy`",
-        "ONE reconstruction and ⌈R ÷ 4096⌉ frames",
-        "holds one of the pool's slots from its first page to its last",
-        "is rebuilt as every other historical read is, and answered the same page",
-        "when the read ends — its last page, whose `resp` is the read's whole answer (`ispans`, `span_set`, `bool`, `compare`), or a rejection the read itself answers",
-        "an `image` of the same `d` with the same `own`; a `project` of the same `a`, `slot` and `d`; a `discoverable_from` of the same `a` and `d`; a `compare` of the same two operands, as first sent",
-        "a compare of two operands past a page is one reconstruction for every frame of its grid",
-        "`withheld`, decided ahead of the read (§The read predicate), reaches no kept state — when its reader sends that read's first page again",
-        "**`KEPT_READ_IDLE` = 10 s**",
-        "the next historical request lets an idle read go before it asks for a slot",
-        "A past state does not move, so a read at a position meets no `page_moved`",
-        "per request, with no answer kept, a paged read's reconstruction aside (above)",
-    ] {
-        assert!(history.contains(fact), "§Reading history says {fact:?}");
-    }
     let idle_ms = figure_after(&history, "**`KEPT_READ_IDLE` = ") as u64 * 1_000;
     let dir = tempfile::tempdir().expect("tempdir");
     let sd = spawn(dir.path());
@@ -2547,10 +2458,9 @@ fn doc_states_a_paged_past_read_is_one_reconstruction_and_when_it_is_let_go() {
 
 /// THE RECONSTRUCTION POOL's WIDTH BESIDE THE CLASS-SCAN POOL's, AND THE
 /// ROOT ROUTE's BUILD: §Reading history spells the pool's width,
-/// **`MAX_CONCURRENT_RECONSTRUCTIONS` = 2**, where `history_busy`'s
-/// condition is explained, and says it names it as it names the class-scan
-/// pool's; and the endpoint table's `GET /` row names the build the route
-/// is in, `client` builds only. The width is `history.rs`'s crate-private
+/// **`MAX_CONCURRENT_RECONSTRUCTIONS`**, where `history_busy`'s condition
+/// is stated; and the endpoint table's `GET /` row names the build the
+/// route is in, `client` builds only. The width is `history.rs`'s crate-private
 /// constant, pinned as its literal and held by arithmetic the test CAN
 /// reach: `MIN_WORKERS` is one more than the six pools' slots together. So
 /// the figures this document spells must sum to it: the reconstruction
@@ -2563,17 +2473,6 @@ fn doc_states_a_paged_past_read_is_one_reconstruction_and_when_it_is_let_go() {
 #[test]
 fn doc_states_the_reconstruction_pools_width_and_the_root_route_as_the_guest_reader() {
     let history = prose("\n## Reading history", &["\n## The commit stream"]);
-    for fact in [
-        "Reconstruction is bounded: at most **`MAX_CONCURRENT_RECONSTRUCTIONS` = 2** run concurrently",
-        "the pool's width, a daemon constant this document names as it names the class-scan pool's (§Link discovery reads)",
-        "`503 {\"error\": \"history_busy\"}`",
-    ] {
-        assert!(history.contains(fact), "§Reading history says {fact:?}");
-    }
-    assert!(
-        !history.contains("at most **2** ispan"),
-        "the bare figure gave way to the constant's spelling"
-    );
     let scans = prose("\n### Link discovery reads", &["\n### Grants"]);
     let model = prose("\n## The model", &["\n### Endpoints"]);
     let reconstructions = figure_after(&history, "**`MAX_CONCURRENT_RECONSTRUCTIONS` = ");
@@ -2630,21 +2529,16 @@ fn figure_after(text: &str, marker: &str) -> usize {
     digits.parse().unwrap_or_else(|_| panic!("no figure follows {marker:?}: {rest:.40}"))
 }
 
-/// THE `durability` FACE AND THE FEED's COMPACTION AT THE CHECKPOINT (P10:
-/// no face names a retry that cannot succeed; jw-R3, jw-R4): §Rejections'
-/// `retry` row says what a retry-class answer at a full volume means — the
-/// operation did nothing, no reissue succeeds until the operator frees the
-/// room, the operator stream names it, the person's act is to tell the
-/// operator — and §Rejection codes' `durability` entry says the same of the
-/// code, the disposition staying `retry`; the old "durability hiccup" is
-/// gone from both. §The change feed says the feed is kept whole from
-/// genesis — never compacted to the journal's reclaim floor, `/changes`
-/// from 0 at any age, `410` on `/changes` for a hole alone and never for a
-/// position the journal reclaimed — with the stop a rewrite failed past
-/// its rename carries. The daemon's words are pinned in `changes.rs` and
-/// `feed_retained.rs`; this pins that the contract says so.
+/// THE `durability` FACE (no face names a retry that cannot succeed):
+/// §Rejections' `retry` row says what a retry-class answer
+/// at a full volume means — the operation did nothing, no reissue succeeds
+/// until the operator frees the room, the operator stream names it, the
+/// person's act is to tell the operator — and §Rejection codes'
+/// `durability` entry says the same of the code, the disposition staying
+/// `retry`; the old "durability hiccup" is gone from both. The daemon's
+/// words are pinned in `changes.rs`; this pins that the contract says so.
 #[test]
-fn doc_states_the_durability_faces_words_and_the_feed_kept_whole() {
+fn doc_states_the_durability_faces_words() {
     let rejections = prose("\n## Rejections", &["\n### Rejection codes"]);
     for fact in [
         "`\"retry\"` — the operation did nothing",
@@ -2666,19 +2560,6 @@ fn doc_states_the_durability_faces_words_and_the_feed_kept_whole() {
         assert!(codes.contains(fact), "§Rejection codes says {fact:?}");
     }
     assert!(!codes.contains("hiccup"));
-    let feed = prose("\n## The change feed", &["\n## The other endpoints"]);
-    for fact in [
-        "The feed is kept whole from genesis",
-        "never compacted to the journal's reclaim floor",
-        "`GET /changes?since=0` reads a board's whole record of events from its first commit",
-        "never for a position the journal has reclaimed but the feed still holds",
-        "The five are KEPT WHOLE from genesis",
-        "STOPS that file for the uptime",
-        "fails no write",
-    ] {
-        assert!(feed.contains(fact), "§The change feed says {fact:?}");
-    }
-    assert!(!feed.contains("COMPACTED to the journal's reclaim floor"), "no feed file compacts");
 }
 
 /// THE UPLOAD SETTING, THE DEFAULT LIMIT, THE CREATION's GATE AND THE
@@ -2689,8 +2570,7 @@ fn doc_states_the_durability_faces_words_and_the_feed_kept_whole() {
 /// disposition, and the two tools' spellings. Its figures are read through
 /// their constants: the default limit's share and floor, the
 /// standing-uploads bound, and the compaction trigger and its minimum.
-/// §The other endpoints carries the `media` object beside `auth`, and
-/// §Credential refusals the door's `index_rebuilding`. The daemon's
+/// §Credential refusals carries the door's `index_rebuilding`. The daemon's
 /// answers are pinned in `blob_routes.rs`, `media.rs`, `pruner.rs`,
 /// `hazard.rs` and `tools.rs`; this pins that the contract says so, and
 /// that the vector sets name the same pins.
@@ -2721,17 +2601,6 @@ fn doc_states_the_upload_setting_the_default_limit_the_creations_gate_and_the_to
         ("a minimum of ", skep_media::limits::COMPACTION_MIN_LINES),
     ] {
         assert_eq!(figure_after(&media, pin), figure, "§Media states the figure after {pin:?}");
-    }
-    let health = prose("\n## The other endpoints", &["\n## A first board, end to end"]);
-    for fact in [
-        "`media`",
-        "`media.uploads`",
-        "\"media\":{\"uploads\":true}",
-        "`writes`",
-        "`writes.halted`",
-        "\"writes\":{\"halted\":false}",
-    ] {
-        assert!(health.contains(fact), "§The other endpoints says {fact:?}");
     }
     let refusals = prose("\n### Credential refusals", &["\n## Operations"]);
     assert!(refusals.contains("`index_rebuilding`"), "§Credential refusals names the rebuild window's token");
@@ -2793,11 +2662,7 @@ fn doc_states_the_cell_index_the_readiness_refusal_and_the_pruner() {
     );
 }
 
-/// D23 — `/health`'s `writes` MEMBER (wire.md §The other endpoints; op-D10
-/// (a)), its `conditions` MEMBER (the link-sets design §5.7, W8 (5); lane
-/// S4) and the object's ORDER RULE: the section names the two members, the
-/// one boolean `halted`, what the boolean means, the array's object and
-/// when it clears, and the count of members a consumer is written to; its
+/// `/health`'s example and the object's ORDER RULE: §The other endpoints'
 /// example carries `"conditions":[]` and `"writes":{"halted":false}` in
 /// their places; the example's top-level keys stand in the order the
 /// daemon's key-sorting `obj` writes them — alphabetical, `conditions`
@@ -2806,24 +2671,6 @@ fn doc_states_the_cell_index_the_readiness_refusal_and_the_pruner() {
 /// `conditions` empty on a healthy board.
 #[test]
 fn doc_states_the_writes_member_and_the_health_examples_keys_are_the_daemons_in_its_order() {
-    let health = prose("\n## The other endpoints", &["\n## A first board, end to end"]);
-    for fact in [
-        "`writes` is an object with one boolean, `halted`",
-        "`writes.halted` is `false` on a healthy board",
-        "`conditions` is an array, EMPTY on a healthy board, else one object per system producer whose last shot was refused",
-        "the published head's writer, the time writer and the registry seed",
-        "Each object carries `producer` (`head`, `time` or `registry`), `act`",
-        "`position` (the committed position the refused shot was to stand above",
-        "`attempts` (the attempts refused since the producer last landed",
-        "clears when that producer NEXT LANDS",
-        "A refusal is not a halt: `writes.halted` stands beside it as before",
-        r#"`{"act":"insert","attempts":3,"code":"durability","detail":"the volume is full","position":42,"producer":"head"}`"#,
-        "the operator stream's standing line carries the same fact as its clause",
-        "these eight members",
-        "must not treat a ninth as a violation",
-    ] {
-        assert!(health.contains(fact), "§The other endpoints says {fact:?}");
-    }
     // The example off the document's own lines: `prose` collapses the
     // section's whitespace, and the example is the one line opening on
     // the `auth` member.

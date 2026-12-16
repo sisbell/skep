@@ -6402,22 +6402,15 @@ positions at `p` in `d` orphan? Nothing is written. → `orphans`.
 
 ## Reading history
 
-Every response names where it sits in the one committed log — `at` on a
-write acknowledgment, `as_of` on a read. Those numbers are **positions**:
-durable coordinates of committed states, stable across daemon restarts.
-`0` is the empty genesis state. A client that keeps the positions from its
-own history can ask for any read to be answered as of any of them; a past
-STATE comes from the substrate's journal itself, never from a client-side
-reconstruction, and is bounded by the journal's retention (below), while
-the record of EVENTS — what changed at each position, when and by whose
-hand — is the change feed's (§The change feed), kept whole from genesis
-whatever the journal reclaims.
+A write's acknowledgment carries its position as `at`. A read's answer
+carries its position as `as_of`. A refusal carries neither. Position `0`
+is the empty genesis state.
 
 **`POST /op-at`** — body `{"at": <position>, "frame": {…}}`, where `frame`
-is an ordinary `/op` frame (§Operations, same codec; the session token is
-honored exactly as on `/op`, so present one to read as its principal —
-without one the read runs as the guest). The answer is the ordinary
-response document for that operation, its `as_of` reporting `at`:
+is an ordinary `/op` frame (§Operations, same codec). The session token is
+honored exactly as on `/op`. Without one, the read runs as the guest. The
+answer is the ordinary response document for that operation, its `as_of`
+reporting `at`:
 
 <!-- wire: op_at retrieve_v -->
 ```json
@@ -6426,24 +6419,26 @@ response document for that operation, its `as_of` reporting `at`:
 
 Rules:
 
-* **Read operations only.** History is not a place you can act. A write
-  frame is refused at the transport before anything runs:
+* **Read operations only.** A write frame is refused:
 
   <!-- wire: error write_at_history -->
   ```json
   {"error":"write_at_history"}
   ```
 
-* `at` must be a position you were given — a value some response's
-  `at`/`as_of` carried, or `0`. A number beyond the committed head:
+  Undecided: today a write frame is refused at the transport, before
+  anything runs. This may change.
+  <!-- design: asked PUB door B3 -->
+
+* `at` must be a committed position: a value some response's `at` or
+  `as_of` carried, or `0`. A number beyond the committed head:
 
   <!-- wire: error beyond_head -->
   ```json
   {"error":"beyond_head","head":12}
   ```
 
-  A number that falls *between* positions (inside a multi-record commit —
-  such numbers never appear in responses):
+  A number that falls *between* positions, inside a multi-record commit:
 
   <!-- wire: error not_a_position -->
   ```json
@@ -6452,53 +6447,42 @@ Rules:
 
   `nearest` is the greatest position at or below the number you sent.
 
-* **Rejections are history too.** A read that would have been rejected at
-  that position is rejected the same way now: asking about a document at a
-  position before its creation gets that position's own
-  `doc_not_registered`. Read the rejection's `disposition` as describing
-  that frozen state — a `reorder` cannot resolve by waiting; reissue at a
-  later position instead.
+  Undecided: today a `doc_metadata` list the head withholds whole is
+  answered at any number, as the list's rule below says. This may change.
+  <!-- design: asked PUB door B3 -->
 
-* **A draft's earlier arrangement and base read here.** `image` and
-  `doc_metadata` of a draft at a position answer the arrangement, the
-  `base`, `base_copied` and `merge` the draft held THEN — at the position
-  before a `set_arrangement` landed, which is the `nearest` the board
-  answers for its ack's `at` − 1 (a landing is one commit of two or three
-  records, so `at` − 1 lies inside it and is `not_a_position`), the
-  arrangement and base it replaced, `merge` null where none stood — which
-  is what an undo of a landing sends back in one `set_arrangement`
-  (§Arrangement). A marker inherited at a `stage` names the stage's own
-  position, so reading before it the same way meets the draft's own
-  `doc_not_registered`: there is nothing of the alternative's to take
-  back.
+* **Rejections are history too.** A read is rejected as it would have been
+  at that position. A document asked about before its creation answers
+  that position's own `doc_not_registered`. A `reorder` there cannot
+  resolve by waiting; reissue at a later position instead.
 
-* **The reader's class is the presented session's; the predicate is the
-  HEAD's**. The content is the position's, but the sets that
-  decide what you may read — publication and grants (§The read
-  predicate) — are the CURRENT head's, never the position's: a grant made
-  after the position opens the draft at every position it exists at, and
-  a revocation closes it everywhere. A document argument you may not read
-  at the head answers `withheld` before anything is rebuilt — ahead of
-  `history_busy`, `history_reclaimed` and the position's own
-  `doc_not_registered` — and consumes no reconstruction slot. A masked
-  `withheld` is a reorder that CAN resolve by waiting: for a grant.
+* **A draft's earlier terms read here.** At a position, a draft's `image`
+  and `doc_metadata` answer the terms it held then. These are its
+  arrangement, `base`, `base_copied` and `merge`.
+
+* **The sets are the head's.** Publication and grants (§The read
+  predicate) are judged at the current head, never at the position. The
+  reader's class is the presented session's. A document you may not read
+  at the head answers `withheld` before anything is rebuilt. That answer
+  comes ahead of `history_busy`, `history_reclaimed` and
+  `doc_not_registered`, and takes no reconstruction slot.
 
 * **A `doc_metadata` list is judged one entry a document, the head's check
-  first.** Each document the head's sets refuse you answers `withheld` in
-  its own entry's place, before anything is rebuilt; a list every
-  document of which is so answered — an empty one among them — is
-  answered at once, `as_of` the `at` you asked, and consumes no
-  reconstruction slot. Otherwise the position is rebuilt ONCE for the
-  whole list, and each document is answered as a read of it alone at that
-  position answers — a refused one `withheld` again, one created after
-  the position that position's own `doc_not_registered`. Where the
-  rebuild is refused for its load — every slot in use, or the position
-  reclaimed — the list is answered all the same, `200`, `as_of` the `at`
-  you asked: each `withheld` entry stands, and each document the position
-  was needed for answers that refusal in its place, its name under `code`
-  with the members the refusal carries beside its name and no
-  `disposition` — never the `{"error": …}` body, and no status of its
-  own — so retry those entries as the refusal says:
+  first.** Each document the head refuses you answers `withheld` in its
+  entry's place. A list every document of which is so answered is answered
+  at once, `as_of` the `at` you asked, and takes no reconstruction slot.
+  Otherwise the position is rebuilt once for the whole list. Each document
+  is answered as a read of it alone at that position answers. Where the
+  rebuild is refused for its load, `history_busy` or `history_reclaimed`,
+  the list is still answered `200`, `as_of` the `at` you asked:
+
+  - each `withheld` entry stands;
+  - each document the position was needed for answers that refusal in its
+    place: its name under `code`, the refusal's members beside it, and no
+    `disposition`.
+
+  Such an entry is never the `{"error": …}` body, and has no status of its
+  own. Retry those entries as the refusal says:
 
   <!-- wire: response doc_metadata_busy -->
   ```json
@@ -6511,172 +6495,108 @@ Rules:
   ```
 
   `floor` rides where the refusal names one. Every other refusal of the
-  rebuild — `beyond_head`, `not_a_position`, `no_journal`,
-  `history_io`, `history_corrupt` — is the position's or the journal's
-  verdict, and refuses the whole request as it refuses any other read.
+  rebuild refuses the whole request, as it refuses any other read:
+  `beyond_head`, `not_a_position`, `no_journal`, `history_io` and
+  `history_corrupt`.
 
-* Envelope faults (missing or non-integer `at`, missing `frame`, unknown
-  fields) are `400 {"error": "malformed_op_at", "detail": …}`. An
-  unparseable `frame` is answered exactly as `/op` answers it: `200` with
-  the `unparseable` rejection. An `id` inside the frame is accepted and
-  ignored — reads are never memoized (§Correlation and idempotency).
+  Undecided: today a list the head withholds whole, an empty one among
+  them, is answered at once at any number, stamped with it. Every other
+  read is told such a number is no position. This may change.
+  <!-- design: asked PUB door B3 -->
 
-**Determinism.** The same `at` with the same frame, read at the same
-class, yields a byte-identical response body — across repeats and across
-daemon restarts (sessions are uptime-scoped; the same principal under a
-fresh token is the same class). A freshly started daemon answers
-positions committed long before it started. `/op-at` at the current head
-is byte-identical to the same frame on `/op`.
+* Envelope faults are `400 {"error": "malformed_op_at", "detail": …}`:
 
-**A paged read is one reconstruction.** A read at a position that
-answers a short page — an `image`'s `image_page`, a `project`'s
-`project_page`, a `discoverable_from`'s `discoverable_from_page` (§Link
-discovery reads) or a `compare`'s `compare_page` (§Content & provenance
-reads) — keeps the state it was
-answered from, and its slot of the pool below, for the continuation: the
-frame that sends that page's `next` back as `cur` — of the SAME READ,
-at the same `at`, under the same reader — is
-answered from the kept state, and so on to the last page. The same read
-is the same question, its page apart: an `image` of the same `d` with
-the same `own`; a `project` of the same `a`, `slot` and `d`; a
-`discoverable_from` of the same `a` and `d`; a `compare` of the same two
-operands, as first sent. It rebuilds
-nothing and asks no slot, so it is never refused `history_busy`. An
-image of a document in R ispans read whole at a position is therefore ONE
-reconstruction and ⌈R ÷ 4096⌉ frames, and holds one of the pool's slots
-from its first page to its last; a compare of two operands past a page
-is one reconstruction for every frame of its grid. Each page's `as_of` is `at`, and each is
-byte-identical to the page a reconstruction of its own answers, the state
-being the position's either way: a continuation that joins no kept read —
-another position, another document, another reader, a `next` no kept
-read handed back, or a read let go — is rebuilt as every other
-historical read is, and answered the same page. The kept state is let go
-when the read ends — its last page, whose `resp` is the read's whole
-answer (`ispans`, `span_set`, `bool`, `compare`), or a rejection
-the read itself answers; `withheld`, decided ahead of the read (§The read predicate),
-reaches no kept state — when its reader sends that read's first page
-again, and when no page has been asked of it for
-**`KEPT_READ_IDLE` = 10 s**: the next historical request lets an idle
-read go before it asks for a slot, so a reader that stopped mid-read
-holds none past that. A past state does not move, so a read at
-a position meets no `page_moved`; a reader refused it at the head a few
-times over reads here, at its first page's `as_of`. The predicate is
-each frame's own, the head's as it then stands.
+  - a body that is not a JSON object;
+  - a missing or non-integer `at`;
+  - a missing `frame`, or a `frame` that is not a JSON object;
+  - an unknown field.
 
-**Cost and retention.** Each historical read rebuilds the state at `at` by
-folding the journal forward from the nearest retained checkpoint at or
-below it — held in memory where the daemon wrote or started from it, and
-otherwise read from disk — per request, with no answer kept, a paged
-read's reconstruction aside (above). This is an
-observation surface, not a
-serving path: fine for history panes and diff tooling, wrong for a hot
-loop — and never the "as published" switch, whose retracted half is the
-live `find_links_v_history` read of the present board (§Link discovery
-reads), `/op-at` staying the forensic replay of a past state. Reconstruction is bounded: at most
-**`MAX_CONCURRENT_RECONSTRUCTIONS` = 2** run concurrently — the pool's
-width, a daemon constant this document names as it names the class-scan
-pool's (§Link discovery reads) — and a
-call that finds every slot taken is refused at once with
-`503 {"error": "history_busy"}` — a retry-class refusal, never a queue —
-so historical reads cannot pin the whole worker pool. Live reads (`/op`,
-plain `GET /dump`) never take a reconstruction permit; the one bound on
-`/op` is the class-scan pool (§Link discovery reads), a SEPARATE
-pool of the same shape — a scan spends no reconstruction permit and a
-reconstruction spends no scan permit, so neither surface can starve the
-other, and a historical class scan (`/op-at` over a `ty`-only four-set)
-is bounded by the reconstruction permit alone. Retention is exactly what
-the journal already provides: the daemon
-retains recent checkpoints and reclaims journal segments below the oldest
-retained one, so a sufficiently old position can stop being derivable —
-how many it retains, how often it checkpoints and whether it reclaims at
-all are the operator's settings (`--retain-checkpoints`,
-`--checkpoint-every`, `--reclaim-journal`; RUNBOOK §3), and a board run
-under `--reclaim-journal never` keeps its journal whole and answers every
-position. Asking for one the journal has reclaimed:
+  A `frame` object the codec cannot parse is answered exactly as `/op`
+  answers it: `200` with the `unparseable` rejection. An `id` inside the
+  frame is accepted and ignored (§Correlation and idempotency).
+
+**A paged read is one reconstruction.** A read at a position that answers
+a short page keeps its state and slot for the continuation. The short
+pages are `image_page`, `project_page`, `discoverable_from_page` (§Link
+discovery reads) and `compare_page` (§Content & provenance reads). A
+continuation sends that page's `next` back as `cur`. Of the same read, at
+the same `at` and under the same reader, it is answered from the kept
+state. It rebuilds nothing and asks no slot, so it is never refused
+`history_busy`. An image of a document in R ispans read whole at a
+position is therefore ONE reconstruction and ⌈R ÷ 4096⌉ frames. Each
+page's `as_of` is `at`; a continuation that joins no kept read is rebuilt
+and answers the same page.
+
+The kept state is let go:
+
+- at the read's last page, whose `resp` is the read's whole answer
+  (`ispans`, `span_set`, `bool` or `compare`);
+- at a rejection the read itself answers;
+- when its reader sends that read's first page again.
+
+Undecided: today a kept read with no page asked of it
+for **`KEPT_READ_IDLE` = 10 s** is let go by the next historical request.
+That request lets it go before it asks for a slot. This may change.
+<!-- design: asked OPS workers-and-pools B5 -->
+
+A read whose pages are all asked at one position meets no `page_moved`. A
+continuation sent at another position can meet it, where the draft moved
+in between. Each page is judged by the head's sets as they then stand.
+
+**Cost and retention.** At most **`MAX_CONCURRENT_RECONSTRUCTIONS` = 2**
+reconstructions run at once. A call that finds every slot taken is refused
+at once with `503 {"error": "history_busy"}`. It is a retry-class refusal,
+never a queue. Live reads on `/op` and plain `GET /dump` never take a
+reconstruction slot. A historical class scan (`/op-at` over a `ty`-only
+four-set) takes a reconstruction slot alone, and no class-scan slot (§Link
+discovery reads).
+
+How far back a position answers is the operator's setting:
+`--retain-checkpoints`, `--checkpoint-every` and `--reclaim-journal`
+(RUNBOOK §3). A board run under `--reclaim-journal never` keeps its
+journal whole and answers every position. Asking for one the journal has
+reclaimed:
 
 <!-- wire: error history_reclaimed -->
 ```json
 {"error":"history_reclaimed","floor":2048}
 ```
 
-`floor` (when known) is the oldest position still answerable. Nothing in
-this surface extends retention.
+`floor` (when known) is the oldest position still answerable.
 
-**`GET /dump?at=<position>`** (only in `observe` builds) — the
-deterministic world dump (§The other endpoints) of the state at that
-position, AT THE PRESENTED TOKEN'S CLASS. Two worlds ride it
-(PUB-6.48, as on `/op-at`): the STATE dumped is the position's — its
-content, arrangements, links, and its as-of-N publication slice — and
-the PREDICATE it is filtered through is the HEAD's, so a grant committed
-after `at` opens a draft's sections at `/dump?at=N` exactly as it
-satisfies a read there. Two calls with equal `at` at one class are
-byte-equal; `at` = the current head is byte-equal to plain `GET /dump`
-at that class. Position errors are `/op-at`'s, the reconstruction bound
-included (`503 history_busy`); a malformed query is `400 {"error":
-"malformed_at", "detail": …}`.
+**`GET /dump?at=<position>`** (only in `observe` builds) — the world dump
+(§The other endpoints) of the state at that position, at the presented
+token's class. The state is the position's; the sets that filter it are
+the head's. Its position refusals are `/op-at`'s, `503 history_busy`
+included. A malformed query is
+`400 {"error": "malformed_at", "detail": …}`.
 
-**`GET /chain?at=<position>`** — the commit chain's value AS OF that
-position: `200 {"at": N, "chain": "<64 lowercase hex>"}`, the value
-`/health` serves as `chain_head` for the head (§The other endpoints), at
-any committed position, RECOMPUTED by the kernel off its own journal
-under the verification a historical read runs — every link from the
-checkpoint it selects at or below `at` to the journal's END, so a
-position below the newest checkpoint verifies the whole surviving
-journal from the base it selects — that base loaded, as a historical
-read loads it, and no world folded from it.
-Token-blind and class-invariant like `/health`: every link's preimage
-carries a per-transaction SALT — thirty-two random bytes stored in the
-commit marker (`SKJ4`) and served by no route — so a served chain value
-confirms no guess at a transaction's bytes, even to a reader holding the
-value before it and able to enumerate the transaction's candidates, and
-`/health` already serves the head's value to everyone. Every link's
-preimage also carries, last, a SHA-256 digest of the marker's SIGNATURE
-SLOT exactly as the marker holds it — the tag, the blob's length prefix,
-the blob; the empty slot's nine bytes at an unsigned transaction — so an
-entry signature stripped from a committed marker, or altered in it, is a
-chain break at that transaction: the board does not open, its history
-reads refuse, and any saved pair contradicts it (signed ops; the design
-record's r6-2c). At the current head it equals `chain_head` beside
-`log_position`, at a retained checkpoint's own position it is that
-checkpoint's header value, and at `0` it is the genesis seed. Position
-errors are `/op-at`'s — `beyond_head`, `not_a_position`,
-`history_reclaimed`, the reconstruction bound `503 history_busy` (it
-rides the same permit pool, conservatively: the scan reads what a
-reconstruction reads), `history_io` / `history_corrupt` — and a malformed
-or ABSENT query is `400 {"error": "malformed_at", "detail": …}`. What it
-is for: any `(position, chain)` pair a client holds — a `/health` reading
-it saved, a published head's own members, a pair another peer relayed —
-is checkable against the board's recomputation while the position is
-above the reclaim floor. A journal re-chained after the fact — a
-signature stripped and every later link re-chained included — answers
-the forged value here, which the saved pair contradicts, where a stored
-head record the forger left untouched still re-reads byte-equal; a tail
-cut answers `beyond_head` or a different value. Below the floor nothing
-answers, and the answer is the serving daemon's word, as every answer
-here is.
-
-The I-ADDRESSED value read lands here: `retrieve_i` (the read by identity)
-and `content_frontier` (the home's mint frontier) are reads like any other,
-so `/op-at` answers each as of a committed position — the frontier at N plus
-the values under it, a fact no arrangement-addressed read composes (an
-address minted and later un-arranged answers like one never minted). Their
-consumers are the mirror fold and realm verification, and the blob fetch's
-own gate (§Media). The live forms are on `/op` (§Content & provenance
-reads).
+**`GET /chain?at=<position>`** — the commit chain's value as of that
+position: `200 {"at": N, "chain": "<64 lowercase hex>"}`. It is the value
+`/health` serves as `chain_head` (§The other endpoints), at any committed
+position. It is token-blind and class-invariant, like `/health`. At the
+current head it equals `chain_head` beside `log_position`. At `0` it is
+the genesis seed. Its position refusals are `/op-at`'s: `beyond_head`,
+`not_a_position`, `history_reclaimed`, `503 history_busy`, `history_io`
+and `history_corrupt`. A malformed or absent query is
+`400 {"error": "malformed_at", "detail": …}`.
 
 ## The commit stream
 
 **`GET /events`** answers `200 Content-Type: text/event-stream` and never
-ends on its own: it is the daemon's push channel for log movement, so
-clients stop polling `/health`. No session is needed — the stream carries
-positions alone, nothing the read predicate gates — but the route is
-token-accepting (§Sessions): a dead
-or unknown token presented here meets `Skepd-Session: closed` on the
-stream's own head, written once, at open. On connect the daemon
-immediately sends one event
-carrying the current committed head; thereafter it sends an event whenever
-the head advances. Every event has this framing (`data` is compact JSON,
-the position alone):
+ends on its own. No session is needed. The route is token-accepting
+(§Sessions): a dead or unknown token meets `Skepd-Session: closed` on the
+stream's own head, written once, at open.
+
+On connect the daemon sends one event at once. It then sends an event
+whenever a new position is announced.
+
+Undecided: today the first event carries the last position announced, not
+the kernel's newest. A position is announced only once its change-feed row
+is written. This may change.
+<!-- design: asked PUB feed B11 -->
+
+Every event has this framing (`data` is compact JSON, the position alone):
 
 <!-- wire: sse commit_event -->
 ```
@@ -6684,9 +6604,8 @@ event: commit
 data: {"log_position":460}
 ```
 
-A worked exchange on a board the registry seed and the claim ceremony
-have left at 459 (§The change feed) — connect, receive the initial head
-(459), then a write elsewhere commits at 460:
+A worked exchange on a board at 459, where a write elsewhere then commits
+at 460:
 
 ```
 GET /events HTTP/1.1
@@ -6710,387 +6629,205 @@ data: {"log_position":460}
 
 Rules:
 
-* **Coalescing is expected.** Under load, several commits may collapse
-  into one event: the promise is a strictly increasing sequence of
-  positions whose last value converges on the true head — not one event
-  per commit. A commit is reflected promptly (the daemon notifies on the
-  write path rather than polling — well inside 250 ms). Coalescing is
-  also the stream's stated wake-rate mitigation: every subscriber wakes
-  on every event, board-wide, so a daemon may deliberately coalesce a
-  burst to one wake per quiet interval rather than one per commit — an
-  allowance this contract already grants (promptness as stated above),
-  not a mechanism the current daemon adds.
-* **No payload beyond the position in v1**: no op kinds, no document
-  addresses, no per-document filtering. React to movement by re-querying
-  what you care about — reads are cheap, and answer at your session's
-  class.
+* Several commits may arrive as one event. The positions strictly
+  increase, and the last one converges on the head.
+* An event carries the position alone: no op kind, no document address and
+  no filter.
 * **Keepalive.** After 15 seconds of silence the daemon writes the comment
-  line `:ka` (followed by a blank line). Treat a stream silent well past
-  that as dead, and reconnect.
-* **Client guidance:** on `commit`, re-read; on reconnect, treat the
-  initial event as potentially having skipped history.
-* The stream ends when the daemon shuts down — subscribers see a clean
-  connection close. Reconnect on close.
+  line `:ka` (followed by a blank line).
+* After a reconnect, the first event may follow commits you never saw.
+* The stream ends with a clean close when the daemon shuts down.
 
 ## The change feed
 
 **`GET /changes?since=N`** answers the committed **write** positions in
-`(N, head]`, oldest first — what changed, where, and when — so clients
-refresh what they display instead of re-walking the world on every
-`/events` tick: standing queries become delta scans, and a document-history
-view takes its revision positions from the substrate rather than
-reconstructing them client-side.
+`(N, head]`, oldest first.
 
 Each entry:
 
 * `at` — the committed position (the same coordinate `/op-at` accepts).
 * `op` — the snake_case op kind of the write, or `null` (below).
-* `docs` — the document(s) whose state that commit touched, or `null`:
-  the write's target doc for
-  `insert`/`delete`/`copy`/`reinstate`/`rearrange`/`edit`/`set_arrangement`;
-  a link write names its **home** (`edit_link` both its homes, successor's first;
-  `nullify` — PUB-6.46 — its home AND the target link's home, a
-  SET with each document named once, so a same-home retraction carries
-  one name); the **minted** document for
-  `create_new_document`/`fork`/`version`/`stage`/`create_well_known_document`
-  — an account's first `create_new_document` or `fork` naming the home
-  FIRST, then the MAILBOX its commit created, `[home, mailbox]`, which a
-  reader who cannot read the mailbox sees reduced to `[home]` —
-  and for `publish` the minted MEMBER (`1.0.1.0.1.2`, whose
-  trunk is the document it advances) FIRST, then, at the mint form, the
-  EDITION it was minted under, then the RENDERING draft, ALWAYS, whether
-  the shot minted a correspondence record in it, re-windowed it at a kept
-  place the request sent, or wrote nothing in it — a shot that only removes
-  or reorders published words names it too, so a draft's newest
-  publication row names the member it made (B3-S10), the draft's recorded
-  base where the shot moved it and not where the shot set `keep_base`
-  (§Arrangement, `publish`) — then each other
-  draft `also` named that the commit WROTE: where the shot minted a
-  correspondence record in it, or re-windowed it at a place its
-  `also_places` entry carries (minting nothing in it), in the request's
-  order, so a draft whose arrangement the commit moved is on the row and
-  an `also` draft written alone never stands where the rendering draft
-  does:
-  "the drafts the shot named, the rendering draft first among them"
-  (B3-S10), `[member, D, A, …]`, the
-  member first by rule, the order a mirror reads the member by (§The
-  publish shot and head-float) — then every other home the commit's
-  deposits touched, in address order, each once: a links entry's home
-  named by address, the private home of an original whose claim landed,
-  a retracted link's home, the private home of an original the
-  `originals` rider ended, a set the read-with landed in — never a home
-  whose entry the plan skipped (§The publish shot and head-float, the
-  deposits); reduced to the documents the reader may read, the member
-  alone for a reader who can read none of the rest; `delegate` and `register_node`
-  touch no document and carry `[]`. A declared deposit into a
-  published chain names the address the `insert` was written to,
-  though the arrangement it lands in is the chain's head member (§The
-  publish shot and head-float) — a client refreshing the head re-reads
-  the bare address, which floats. The list you see is REDUCED to the
-  documents you may read (below).
-* `key` — the write's AUTH testimony (AUTH-6.15), PRESENT IFF THE ENTRY IS
-  UNSIGNED, with four values: the 64-hex fingerprint of the enrolled key
-  whose signed session committed it; `"bare"` for a bare-session write;
-  `"system"` for a write the board's own daemon makes in-process with no
-  session, as the system account's principal — its three producers' writes,
-  the published head document's writer's, the time writer's and the registry
-  seed's, on `H`, the time document `T`, the registry document `1.1.0.1.0.1`
-  and the staging draft they share, and no session's write, whichever
-  principal the session binds (§The other endpoints, §Registry, PUB-6.65);
-  `null` ONLY for lost metadata (a bare entry, or a
-  record written before testimony existed) — never for a bare write, and
-  never invented. ABSENT, never null, on a row whose entry carries a
-  signature — in its marker slot (the row then carries `attest`, below) or
-  in its record's own `sig` member (a credential record deposit's LINK
-  row, the `make_link` naming the atom, where the record grade judged the
-  `sig`; §The claim ceremony and credentials) — on every feed, the
-  origin's own included: a signed entry has one authority for its hand,
-  its own signature, and the daemon asserts no second beside it. PRESENT
-  on the deposit's ATOM row, the `insert`: the daemon's testimony of the
-  writing session, the one asserted hand an orphan atom keeps when every
-  link naming it is refused. Served on every other row too — draft writes,
-  `delegate`, `register_node`, the claim ceremony's own rows and the
-  daemon's own `system` rows. Forward rule, pinned now: on a feed served by
-  a daemon that did not itself commit the entry (a future mirror), the
-  field is ABSENT on unsigned rows too — a consumer written to the four
-  values must not treat absence as a protocol violation (AUTH-6.16).
-* `time` — the commit's wall-clock unix milliseconds, or `null` (below).
-  It is THE EXACT SOURCE of a position's time: `read_link`'s and
-  `doc_metadata`'s `time` answer this row's value, by position, for the
-  commit that minted the address (`time_from: "feed"`), and fall back on
-  the hourly time document only where this row is gone (§The other
-  endpoints).
-* `attest` — the entry's signature as its commit marker holds it (signed
-  ops): `{"alg": <an ALGS token>, "sig": <hex>}`, byte-equal to the `attest`
-  the request presented (§Operations) — `alg` the token the request took,
-  `sig` the blob as hex — on a row whose entry's marker slot is filled;
-  `null` ONLY where the daemon recorded the marker filled and its store of
-  slots (`feed-attest.log`, below) cannot answer — LOST, which a reader
-  renders undeterminable and never as unsigned; ABSENT on every other row:
-  an unsigned entry, a credential record deposit's two rows (the deposit's
-  slot is empty; its signature is the record's own `sig`, fetched with the
-  atom), the ceremony's rows, the daemon's own `system` rows — and ABSENT
-  on a row whose `docs` your class REDUCES (the straddle renderings
-  above), the third absence: there the entry may well be signed, and its
-  verdict is undeterminable from your feed alone — save a `publish` row
-  reduced from `[member, D]` to `[member]`, and a `create_new_document`
-  or `fork` row reduced from `[home, mailbox]` to `[home]`, which KEEP
-  their `attest`: THE EXEMPTION, a row keeping its signature where THE
-  PREIMAGE NAMES NO MEMBER THE REDUCTION WITHHOLDS — the shot signs the
-  member's ispans by value and the base, never the draft, so a reader of
-  the member composes the body from public reads alone and the signature
-  confirms nothing about the draft; a home's mint signs its parent
-  account over an empty body, never the mailbox its commit creates, so a
-  reader of the home composes the frame from the home's
-  `effective_owner` alone and the signature confirms nothing about the
-  mailbox. On the
-  origin's own feed an absent `attest` above the claim on a row served
-  WHOLE is a verdict — the entry is unsigned — so a party re-serving this
-  feed carries the member as it received it and never drops it. On a bare
-  entry the member is served wherever the store holds the slot: the slot
-  is the journal's own fact, and the null testimony beside it stays lost.
-* `new_prefix`, `new_id` — on a `delegate` row (AUTH-6.36): the minted
-  account address in the board's local form — the `ack_addr` the op
-  answered — and the principal id it seated, a JSON number in the wire's
-  exactly-representable range (at most 2^53 − 1, held at the parse). A
-  feed-only mirror builds the board's principal list Π from these rows
-  alone, never from the node registry; `effective_owner` (§Operations)
-  stays the board's own authority for ω. On a bare row, the JOURNAL's
-  answer (below); absent on every other op's row.
+* `docs` — the documents the commit wrote, cut to those you may read
+  (below), or `null` on a bare row:
+  - `insert`/`delete`/`copy`/`reinstate`/`rearrange`/`edit`/`set_arrangement`
+    name the target document;
+  - a link write names its **home**; `edit_link` names both homes, the
+    successor's first;
+  - `nullify` names its home and the target link's home, each document
+    once;
+  - `create_new_document`/`fork`/`version`/`stage`/`create_well_known_document`
+    name the **minted** document;
+  - an account's first `create_new_document` or `fork` names the home
+    first, then the mailbox its commit created: `[home, mailbox]`;
+  - a declared deposit into a published chain names the address its
+    `insert` was written to;
+  - `delegate` and `register_node` touch no document and carry `[]`.
+
+  A `publish` names, in this order:
+  - the minted member, such as `1.0.1.0.1.2`;
+  - the edition it was minted under, at the mint form;
+  - the rendering draft, always;
+  - each other `also` draft the commit wrote, in the request's order;
+  - every other home the commit's deposits touched, in address order, each
+    once.
+
+  Outside the mint form a `publish` row reads `[member, D, A, …]`, with `D`
+  the rendering draft and `A` an `also` draft.
+* `key` — the write's testimony, present only on an unsigned entry's row.
+  It takes one of four values:
+  - the 64-hex fingerprint of the enrolled key whose signed session
+    committed it;
+  - `"bare"` for a bare-session write;
+  - `"system"` for a write the board's own daemon makes with no session,
+    as the system account's principal;
+  - `null` only for lost metadata, on a bare row.
+
+  A row whose entry carries a signature has no `key`. The signature sits
+  in its marker slot, or in its record's own `sig` (§The claim ceremony
+  and credentials). A credential record deposit's atom row, the `insert`,
+  keeps its `key`.
+* `time` — the daemon's clock at the commit in unix milliseconds, never
+  below an earlier row's `time`, or `null` on a bare row. The `time` of
+  `read_link` and of `doc_metadata` answers this value, with
+  `time_from: "feed"`, where the row stands.
+* `attest` — the entry's signature as its commit marker holds it:
+  `{"alg": <token>, "sig": <hex>}`. Its `alg` is the algorithm's token, or
+  `<unknown tag N>` for a tag this daemon has no token for. Its `sig` is
+  the blob in lowercase hex.
+  - It is present where the entry's marker slot is filled, on a bare row
+    too where the store holds the slot.
+  - It is `null` only where the daemon recorded the slot filled and its
+    store cannot answer: lost, never unsigned.
+  - It is absent on every other row: an unsigned entry, a credential
+    record deposit's two rows, the ceremony's rows and the daemon's own
+    `system` rows.
+  - It is absent, too, on a row whose `docs` your class REDUCES, the third
+    absence. A `publish` row reduced from `[member, D]` to `[member]` keeps
+    it. So does a first-mint row reduced from `[home, mailbox]` to `[home]`.
+* `new_prefix`, `new_id` — on a `delegate` row: the minted account
+  address, the `ack_addr` the op answered, and the principal id it seated.
+  The id is a JSON number, at most 2^53 − 1. Absent on every other op's
+  row.
 * `link` — on a `make_link` row: the link the op minted, the `ack_addr` it
-  answered. For a replacing grant (§Links (writes), `replaces`) this
-  is the RECORD's address; its `replaces` link sits at the next address in
-  the same home, read by adjacency. The claim link's row therefore names
-  the claim link's address, which is how a reader maps the link
-  `find_links` answers to its commit position. On a bare row, the
-  journal's answer (below); absent on every other op's row — `emit`'s,
-  `assert_sup`'s and `edit_link`'s, each of which mints a link too: a
-  reader finds a supersession claim by `in_claims` or `out_claims`
-  (§Link discovery reads).
+  answered. For a replacing grant (§Links (writes), `replaces`) it is the
+  RECORD's address; its `replaces` link sits at the next address in the
+  same home. Absent on every other op's row, `emit`'s, `assert_sup`'s and
+  `edit_link`'s among them.
 * `placed`, `base_extent`, `base` — on a `publish` row: the shot's three
-  client terms exactly as `doc_metadata` serves them for the minted member
-  (§Operations), its `base` there `shot_base` — `placed` the count of
-  positions the client placed (the sum of the shot's ispans' widths, the
-  count its signed body leads with), a decimal string; `base_extent` the
-  extent of the base the staged copy took, a decimal string; and `base`
-  the member or memberless document the shot was made against, as the
-  board recorded it, an address — the two `null` in the birth shape (the
-  shot carried no `base`; the absence is the birth bit), and `base`
-  `null` too on a row written before the board recorded it. The base and
-  its extent are the signed base group, so these three are what a
-  verifier composing the entry frame of a shot that named no `stretches`
-  still needs from the feed alone. A shot that named its stretches signs
-  them too, in the stretch row, and THE ROW CARRIES NEITHER THE LIST NOR
-  THE DEPTH: 4,096 entries would pass a row's 8 KiB bound, so a verifier
-  reads `stretches` off the minted member's `doc_metadata`, where
-  `chain_depth` stands beside it — and that read is what tells the two
-  forms apart, `stretches` being `null` there for a shot that named
-  none. On
-  a bare row, the journal's answer (below); absent on every other op's
-  row but `base` on an `edit`'s and a `set_arrangement`'s.
+  client terms as `doc_metadata` serves them for the minted member
+  (§Operations), `base` there named `shot_base`.
+  - `placed` is the count of positions the client placed, a decimal
+    string.
+  - `base_extent` is the extent of the base the staged copy took, a
+    decimal string.
+  - `base` is the member or memberless document the shot was made against,
+    an address.
+  - `base_extent` and `base` are `null` in the birth shape, a shot that
+    carried no `base`. The `base` is `null` too on a row written before
+    the board recorded it.
+
+  The row carries neither `stretches` nor `chain_depth`: 4,096 entries
+  would pass the 8 KiB an ordinary row stays under. Read both off the
+  minted member's `doc_metadata`, where `stretches` is `null` for a shot
+  that named none. Absent on every other op's row, but `base` on an
+  `edit`'s and a `set_arrangement`'s.
 * `base`, `merge` — on an `edit` row and a `set_arrangement` row
-  (§Arrangement), the one operation's two names, a row named as its frame
-  was: an `edit` row is a list of changes that mint, a text edit's
-  among them, and a `set_arrangement` row a landing, a take-back or a
-  restore, whose changes place ispans by identity. A call of several changes
-  is ONE row, at its one commit. `base` is the base
-  the write recorded, an address, or `null` where it recorded none; and
-  the request's `merge` beside its `head`, `{"sides": [addresses], "head":
-  <address>}`, present on EVERY landing whether or not the board recorded
-  a marker of it, with `"at": <position>` beside them where the write
-  put a marker back (§Arrangement, `merge.at`), or `null` where the
-  request named no `merge` — an undo, a withdrawal, a plain
-  re-arrangement. So a reader tells a merge's LANDING (`merge` present,
-  no `at` in it) from a merge PUT BACK (`merge.at` the landing's
-  position) from an UNDO or a withdrawal on a draft with a recorded base
-  (`merge` null, `base` present) from a plain re-arrangement (both null)
-  without reading the draft, and finds the
-  latest landing on a document the board records no base for by its row,
-  the one place the board keeps that landing's position; an undo on such
-  a document names neither and reads as a plain re-arrangement does. Both
-  present on every `edit` row and every `set_arrangement` row, each the
-  request's own term — both `null` on a text edit's, which names neither;
-  a landing's readers key on the `set_arrangement` name, so a merge is
-  landed, taken back and restored under that name and never under
-  `edit`; on
-  a bare row both `null`, the journal naming neither (below); absent on
-  every other op's row but `base` on a `publish`'s.
+  (§Arrangement). A call of several changes is ONE row, at its one commit.
+  - `base` is the base the write recorded, an address, or `null` where it
+    recorded none.
+  - `merge` is the request's `{"sides": [addresses], "head": <address>}`,
+    present on every landing. `"at": <position>` stands beside them where
+    the write put a marker back (§Arrangement, `merge.at`). It is `null`
+    where the request named no `merge`.
 
-A client MUST ignore an entry member it does not know, and a member of
-the page object likewise: an entry gains members by later deltas (the
-eight above joined the original five under this rule), and a consumer
-written to today's thirteen must not treat a fourteenth as a protocol
-violation.
+  Both are present on every `edit` row and every `set_arrangement` row.
+  Both are `null` on a text edit's row and on a bare row. A merge is
+  landed, taken back and restored under `set_arrangement`, never under
+  `edit`. Absent on every other op's row, but `base` on a `publish`'s.
 
-Only writes appear: reads are not in the journal and never enter the feed.
-Rejected operations committed nothing and never appear. An idempotent
-retry re-acknowledges the original commit — one entry per commit, ever.
+Undecided: today the feed asks a client to ignore an entry member, or a
+page member, it does not know. Each commit has one row, and a call that
+committed nothing has none: reads, rejected operations and idempotent
+retries add no row. This may change.
+<!-- design: asked PUB feed B12 -->
 
-**The feed is class-gated** (PUB-6.44–6.47).
-The route accepts `Skepd-Session` like every read (an absent or dead token
-is the GUEST), and every entry is classified over its `docs` — the target
-for arrangement writes, the HOME for link writes, the MINTED document for
-mints — never over sources read, against the read predicate (§The read
-predicate) at the presented token's class, off the one head snapshot the
-page is answered from:
+**The feed is class-gated.** The route accepts `Skepd-Session` like every
+read; an absent or dead token is the GUEST. Each row is judged over its
+`docs` by the read predicate (§The read predicate), at the presented
+token's class, off one head snapshot per page:
 
-* an entry whose `docs` is non-empty and none of them readable to you is
-  MASKED — OMITTED from the page, never present with nulled fields (null
-  is reserved for lost metadata, below); otherwise it is shown with
-  `docs` REDUCED to the ones you may read, in the record's own order;
-* `[]`-docs entries (`delegate`, `register_node`) are never masked;
-* `limit`, `last` and `more` are computed over the VISIBLE stream: a
-  page is never short of `limit` before the head, paging cannot stall on
-  a masked ispan, and `last` is a visible position or your `since` echoed;
-* a bare entry (lost testimony) classifies FROM THE JOURNAL — the daemon
-  reconstructs the documents the commit touched (the drafts it minted,
-  the homes of the links it deposited, the drafts whose arrangement it
-  moved) and masks it exactly as it would the record — so a lost sidecar
-  never unmasks a draft write; its testimony fields, `docs`, `key` and
-  `time`, still read `null`. THE OP'S TERMS ARE THE JOURNAL'S TOO (signed
-  ops, round 7): a bare row carries what the journal's own records
-  answer, exactly as the recorded row would have — a `delegate`'s
-  `new_prefix` and `new_id` with `op: "delegate"` (a principal seated),
-  a `publish`'s `placed`, `base_extent` and `base` with `op: "publish"` (a member
-  minted with its placing record; a member minted without one is a
-  `version`), a replacing `make_link`'s `link` with its `op`, a `nullify`
-  by its `op` alone, and `link` for the one link any other link write
-  deposited, its `op` left `null` (a plain `make_link`, an `assert_sup`
-  and an `emit` deposit one link alike, so a bare `emit` or `assert_sup`
-  row carries a `link` its recorded row does not). A member the journal
-  rules out is ABSENT as on the recorded row; one it cannot decide — the
-  op of an arrangement write or a document mint, and with it a
-  `set_arrangement` row's `base` and `merge`, a `delegate` under a
-  node `register_node` admitted that no walk from the board's own nodes
-  reaches, a `publish` under such a node — stays `null`. So a feed-only mirror's Π is whole across a bare
-  span; where it is not — a bare span whose rows name no `delegate` where
-  one was committed — Π is UNDETERMINABLE for every entry under it, and
-  so is every verdict ω composes there: the mirror's rule, stated here and
-  built nowhere;
-* the two STRADDLE renderings, accepted residues (PUB-6.47): a
-  draft-homed `nullify` of a public link in `T` is a `[D, T]` entry a
-  guest sees as `{"op":"nullify","docs":["T"]}` — never omitted, and
-  indistinguishable from a same-home retraction, which reduces to `[T]`
-  identically; an `edit_link` with `d_s` public and `d_a` a draft
-  reduces to `[P]` under `op: "edit_link"`. From either a guest learns
-  that a draft-homed record EXISTS — its type, its target or public
-  `new`, its commit position — never its home, `old`, or a byte; and
-  NEVER ITS SIGNATURE: a row whose `docs` your class REDUCES carries no
-  `attest` member — ABSENT, not `null` — the entry's signature being a
-  function of the home the row withholds, which served would confirm a
-  guess at that home; the row carries no `key` either, so its verdict is
-  undeterminable from your feed, and whole on the owner's. The reduced
-  rows that keep their `attest` are a `publish`'s whose reduction dropped
-  the staging draft alone, and a `create_new_document`'s or a `fork`'s
-  whose reduction dropped the mailbox alone (the `attest` member above):
-  their preimage names no member the reduction withholds.
+* a row none of whose `docs` you may read is MASKED: left out of the page,
+  never served with nulled fields;
+* otherwise its `docs` is REDUCED to the documents you may read, in the
+  row's own order;
+* a row with `docs: []` (`delegate`, `register_node`) is never masked;
+* `limit`, `last` and `more` count the rows you are shown, so a page is
+  never short of `limit` before the head;
+* a bare row is masked by the documents the journal shows its commit
+  touched;
+* a draft-homed `nullify` of a public link in `T` is a `[D, T]` entry, and
+  a reader of `T` alone sees `{"op":"nullify","docs":["T"]}`;
+* an `edit_link` with `d_s` a public `P` and `d_a` a draft reduces to
+  `[P]` under `op: "edit_link"`.
 
-A principal's page is its SUPPLEMENT merged over the published stream:
-its own account's draft writes, its ancestor accounts' and its
-descendant accounts' — every owner account beneath its own (the subtree
-clause runs both ways, PUB-7.24; principal 0, seated at the node, has
-neither) — those of the drafts a grant to it names, and — for
-every bound principal, never the guest — the drafts under a live
-ANY-PRINCIPAL grant, derived at serve from the grant fold, so a
-revocation leaves the next page with no restart. Each position appears
-once.
+**Paging.** `limit` defaults to **`DEFAULT_CHANGES_LIMIT` = 256** and is
+at most **`MAX_CHANGES_LIMIT` = 4096**. An out-of-range value is refused,
+never clamped. A page whose entries would marshal past the page byte
+budget, **`MAX_CHANGES_PAGE_BYTES`** (2 MiB), is REFUSED whole:
+`400 {"error": "malformed_changes", "budget": 2097152, "fits": N, "detail": …}`.
+Its `fits` is the largest `limit` whose page from the same `since` fits
+the budget. Re-ask with `limit=N`, and the page is served whole. The
+budget is 256 rows of 8 KiB, the bound a row of ordinary addresses stays
+under. An attested row under tag 1 carries ~6.9 KB of `sig` hex, so a
+reader of a signed feed pages at or below ~300 rows. The response carries
+`last`, the final entry's position or your `since` echoed when the page
+is empty, and `more`. Pass `last` as the next request's `since` to page.
+`since` is a fence, not necessarily a position:
+`since ≥ head` answers the empty page.
 
-**Timestamps are transport metadata, never substrate state.** They are the
-daemon's testimony about when *it* committed each transaction — two
-daemons replaying one journal still converge on byte-identical worlds,
-and times ride beside the world, not in it. A position whose testimony
-was lost answers `null`, never an invented value.
+**Narrowings.** `under=<address-or-prefix>`, a dotted-decimal tumbler,
+keeps the entries whose reduced `docs` name a document at or under it. For
+a draft you cannot read the page is empty, `last` your fence. A bare entry
+for an arrangement write or a mint into a published document names no
+published document, an account's first mint aside. It is therefore absent
+from that document's `under=` pages. The plain feed stays complete.
 
-**Paging.** `limit` (default 256, maximum 4096; out-of-range values are
-refused, not clamped) caps the page, and THE PAGE BYTE BUDGET caps its
-bytes (signed ops, round 7; SO-I9): a page whose entries would marshal
-past 2 MiB — 256 rows, the default page, × 8 KiB, the bound on a row the
-wire admits, an attested row under tag 1 being ~6.9 KB of `sig` hex — is
-REFUSED whole, `400 {"error": "malformed_changes", "budget": 2097152,
-"fits": N, "detail": …}`, `fits` the largest `limit` whose page from the
-same `since` fits the budget: re-ask with `limit=N` and the page is served
-whole. Never a page shorter than `limit` before the head. The default
-page of attested rows always fits; a reader of a signed feed pages at or
-below ~300 rows. The response carries `last` — the
-final entry's position, or your `since` echoed when the page is empty —
-and `more`; pass `last` as the next request's `since` to page. `since` is
-a fence, not necessarily a position: any number works, and `since ≥ head`
-answers the empty page. Determinism is PER CLASS (§Determinism, PUB-8.26):
-the same `(since, limit, under, drafts)` against the same journal, at the
-same head publication and grant state and the same class, answers
-byte-identically, across repeats and restarts.
+Undecided: today a bare `publish` entry whose shot wrote nothing in its
+rendering draft is absent from that draft's `under=` and `drafts=true`
+pages. This may change.
+<!-- design: asked PUB feed B13 -->
 
-**Narrowings** (PUB-7.31, PUB-7.35). `under=<address-or-prefix>` —
-a dotted-decimal tumbler, an account prefix or a document — narrows the
-feed to the entries whose REDUCED `docs` name a document at or under it,
-masked exactly as the plain feed is: for a draft you cannot read the
-page is empty, `last` your fence. Two residues of lost testimony
-(PUB-7.21), each silent incompleteness, never a wrong answer: a bare
-entry re-derived from the journal for an arrangement write or a mint
-into a PUBLISHED document names no document — the journal enumerates
-the drafts and link homes a commit touched, never a published document
-an arrangement write or a mint touched, save the home an account's first
-mint created beside its mailbox, which it names first as the recorded
-row does — and so is absent from the plain `under=` narrowing; and a bare `publish` entry whose shot wrote
-nothing in its rendering draft is absent from that draft's `under=` and
-`drafts=true` pages, the journal witnessing no write there. The plain
-feed stays complete.
-`drafts=true` narrows to the entries
-whose reduced `docs` name a DRAFT you may read — your supplement alone,
-empty for a guest by construction, the live universally-granted history
-included and the revoked never. An account's first-mint row names its
-mailbox, a draft, so the account holder's `drafts=true` page carries it,
-the published home named first beside it. The two compose. Their consumers are the
-client's own rules, stated once here: RESUME-BY-READ (PUB-8.32) —
-`/changes?under=<own prefix>` from your last known position BEFORE any
-re-mint, a minting op having no cross-restart memo; and the widening
-triggers (PUB-7.36–7.38) — a grant naming you (or ANY-PRINCIPAL)
-committed after your `since`, or a change of your own class (sign-in,
-principal switch, session death), is your trigger to fetch
-`drafts=true` per range the wider class adds (`under=` your own,
-ancestor and descendant account prefixes — a descendant's lies under
-your own, so your own prefix covers them all — and each grant's
-prefix), from your own
-last-held position per range and from the floor only where the range is
-new to you, deduplicating by position with the wider rendering winning
-(a straddle held as `[T]` re-arrives as `[D, T]`). Fetched entries are
-history — place them by position, never surface them as new activity.
+`drafts=true` keeps the entries whose reduced `docs` name a DRAFT you may
+read. It is empty for a guest. An account's first-mint row names its
+mailbox, a draft, so the account holder's `drafts=true` page carries it.
+The two narrowings compose.
 
-The examples below are produced by this flow on a fresh board, asserted
-against live daemon bytes (the `time` values are illustrative — the one
-normalized field). A fresh board's first commits are the link-type
-registry's seed (§Registry), the board's own daemon's at its first open:
-the one insert of every type's section into the system account's
-staging draft at 3 — a write into that account's private draft, masked
-at every class but the system's — then the publish of the
-member that holds the sections into `1.1.0.1.0.1` at 10 (seven records:
-the shot's four and its correspondence record's three, the record homed
-in the staging draft — the row's `docs` the member alone to every class
-but the system's, which sees the draft beside it) and one `defines`
-link per type, three records apart, to 436, each a public entry with
-`key: "system"`, so a fresh board stands at 436 before any client writes.
-The claim ceremony's five commits follow (§A first board): positions 438,
-440, 443, 446, 449 — the delegate, the home mint (two records: the home
-and the mailbox the account's first mint creates beside it), the record
-insert, the genesis link, the claim link — and the claim's own step then
-writes the board's first head `H.1` (§The other endpoints, the published
-head document): the head record's insert into the staging draft at 452 —
-the draft stands from genesis, so the claim's head mints none — and the
-publish into `H` at 459, seven records with its correspondence record,
-the publish a public entry with `key: "system"`,
-the insert masked at every class but the system's. The flow behind the
-examples then runs on that base, from bare sessions (CLAIMED-PERMISSIVE,
-so every `key` reads `"bare"`, and no entry is signed, so no row carries
-`attest`): `delegate` commits at position 461 — its row carrying the
-minted pair —, the home mint at 463 — its row naming the home and then
-the mailbox its commit created —, a second — private — document at 464
-(the account's doc 1 is born published, where bare writes are gated by
-design, so the flow's content goes to a draft document), a two-byte
-`insert` at 467 (one range mint, one stretch, one placement), `make_link`
-at 470 — its row carrying the minted link's address. The feed past the
-seed, the ceremony and its head, `GET /changes?since=459`, read AS
-PRINCIPAL 1 — the owner of the private documents, whose class sees every
-one of these:
+The examples below are live daemon bytes; only the `time` values are
+illustrative. A fresh board stands at 436 before any client writes, and at
+459 once claimed:
+
+- the link-type registry's seed (§Registry) inserts into the system
+  account's staging draft at 3, masked at every class but the system's;
+- it publishes into `1.1.0.1.0.1` at 10, the row naming the member alone
+  to every class but the system's;
+- one `defines` link per type follows, three records apart, to 436, each
+  a public entry with `key: "system"`;
+- the claim ceremony's five commits (§A first board) stand at 438, 440,
+  443, 446 and 449;
+- the first head `H.1` (below) inserts into the staging draft at 452 and
+  publishes into `H` at 459, with `key: "system"`.
+
+The flow then runs from 459 in bare sessions on a CLAIMED-PERMISSIVE
+board, so every `key` reads `"bare"` and no row carries `attest`:
+
+- `delegate` at 461, its row carrying the minted pair;
+- the home mint at 463, its row naming the home and then the mailbox;
+- a second, private document at 464;
+- a two-byte `insert` at 467;
+- `make_link` at 470, its row carrying the minted link's address.
+
+The feed past 459, `GET /changes?since=459`, read AS PRINCIPAL 1, the
+owner of the private documents:
 
 <!-- wire: changes feed -->
 ```json
@@ -7104,237 +6841,200 @@ The first page of the same feed, `GET /changes?since=459&limit=2`:
 {"changes":[{"at":461,"docs":[],"key":"bare","new_id":1,"new_prefix":"1.0.2","op":"delegate","time":1786838400000},{"at":463,"docs":["1.0.2.0.1","1.0.2.0.2"],"key":"bare","op":"create_new_document","time":1786838400012}],"last":463,"more":true}
 ```
 
-The same feed read as the GUEST (no token): the home mint's row is
-served reduced to the home, the private mailbox withheld, and the private
-document's mint, insert and link are masked — omitted, with `last` the
-last visible position and `more` false, since nothing visible remains:
+The same feed read as the GUEST, with no token. The home mint's row is
+served reduced to the home. The private document's mint, insert and link
+are masked, so `last` is the last visible position and `more` is false:
 
 <!-- wire: changes feed_guest -->
 ```json
 {"changes":[{"at":461,"docs":[],"key":"bare","new_id":1,"new_prefix":"1.0.2","op":"delegate","time":1786838400000},{"at":463,"docs":["1.0.2.0.1"],"key":"bare","op":"create_new_document","time":1786838400012}],"last":463,"more":false}
 ```
 
-A SIGNED entry's row, for contrast — a grant link deposited into the
-claimant's published doc 1 from a signed session on a claimed board, its
-`attest` the request's own, byte for byte, and no `key` (illustrative:
-the blob is 6,746 hex characters under `mldsa65-ed25519`, elided here,
-and the position and time are a board's own; the change-feed suite
-asserts the row's members against live daemon bytes):
+A SIGNED entry's row, for contrast: a grant link deposited into the
+claimant's published doc 1 from a signed session on a claimed board. It
+carries the request's `attest` and no `key`. The row is illustrative: the
+blob is 6,746 hex characters under `mldsa65-ed25519`, elided here, and the
+position and time are a board's own:
 
 ```json
 {"at":21,"attest":{"alg":"mldsa65-ed25519","sig":"<6746 hex>"},"docs":["1.0.1.0.1"],"link":"1.0.1.0.1.0.2.3","op":"make_link","time":1786838400052}
 ```
 
-**Bare entries.** A position whose metadata the daemon never observed — a
-data dir written before this feature existed, or a record lost to a crash
-— still appears, reconstructed from the journal itself, with every
-metadata field `null` — the op's own terms included, its op being unknown
-— (and masked at your class from what the journal shows it touched); its
-`attest` is served where the store still holds the slot, and is otherwise
-absent. A pre-feature data dir holding three writes (a delegate at 2, an
-account's first mint at 4 — the home and the mailbox its commit creates —
-and an insert at 7 — written by the engine directly, before any daemon;
-each with the published home first among what it touched, so every class
-sees them), then
-opened by this daemon, whose open seeds the link-type registry above them
-(§Registry): the first page of three, `GET /changes?since=0&limit=3`,
-byte-exact, `more` true for the seed's rows past it:
+**Bare entries.** A position whose metadata the daemon never observed
+still appears, rebuilt from the journal. Such a position comes from a data
+dir written before this feature existed, or from a record lost to a crash.
+Its `docs`, `key` and `time` are `null`. Its `attest` is served where the
+store still holds the slot, and is otherwise absent. Its op and terms are
+the journal's answer:
+
+- a `delegate` carries `new_prefix` and `new_id` with `op: "delegate"`,
+  where a walk from the board's own nodes reaches the account;
+- a `publish` carries `placed`, `base_extent` and `base` with
+  `op: "publish"`;
+- a replacing `make_link` carries `link` with its `op`, and a `nullify`
+  its `op` alone;
+- every other link write carries `link`, its `op` `null`;
+- a term the journal rules out is absent, and one it cannot decide is
+  `null`.
+
+A data dir holds three writes the engine made before any daemon ran. They
+are a delegate at 2, an account's first mint at 4 and an insert at 7. This
+daemon's open then seeds the link-type registry above them (§Registry).
+The first page of three, `GET /changes?since=0&limit=3`, carries `more`
+true for the seed's rows past it:
 
 <!-- wire: changes bare -->
 ```json
 {"changes":[{"at":2,"docs":null,"key":null,"new_id":1,"new_prefix":"1.0.1","op":"delegate","time":null},{"at":4,"base":null,"base_extent":null,"docs":null,"key":null,"link":null,"merge":null,"new_id":null,"new_prefix":null,"op":null,"placed":null,"time":null},{"at":7,"base":null,"base_extent":null,"docs":null,"key":null,"link":null,"merge":null,"new_id":null,"new_prefix":null,"op":null,"placed":null,"time":null}],"last":7,"more":true}
 ```
 
-**Retention.** The feed is kept whole from genesis: the daemon's
-`commits.log` sidecar and its four derived files are never compacted to
-the journal's reclaim floor, so every position that ever had an entry —
-its time, its hand, its op, its documents, its link address and its
-publish terms — answers at any age, and `GET /changes?since=0` reads a
-board's whole record of events from its first commit however many
-checkpoints have landed. The journal's reclamation bounds the board's
-STATES alone: `/op-at` below the floor answers `410 history_reclaimed` as
-§Reading history says, while `/changes` at the same positions serves
-their rows. The daemon holds a window of the newest positions' entries in
-memory (`FEED_RESIDENT_WINDOW` = 2,048 positions, a daemon constant) and
-reads the rest from its files by position, so a page's bytes never depend
-on which side of the window its positions lie, and the files grow by
-about one line per file per commit for the life of the board (RUNBOOK §1
-gives the figure to size a volume by). `410 {"error":
-"history_reclaimed", "floor": F?}` is answered on `/changes` for one
-condition alone: a `since` below the first line the feed's files hold —
-a hole an earlier build's compaction left, which this build keeps as it
-found it, or a region a lost or torn `commits.log` left that the journal
-could not re-cover (Rebuilding, below) — `F` the first position held,
-the same for every class (positions are class-invariant); never for a
-position the journal has reclaimed but the feed still holds. A page below
-the window whose files the OS will not read is `500 {"error":
-"history_io", "detail": …}`, the history surface's own refusal for a
-record it cannot read. A malformed query (missing `since`, a non-integer,
-an out-of-range `limit`, an `under` that is not a dotted-decimal tumbler,
-a `drafts` that is neither `true` nor `false`, a repeated or unknown
-parameter) is `400 {"error": "malformed_changes", "detail": …}` — as is
-a `limit` whose page would pass the byte budget (Paging, above), that
-body carrying `budget` and `fits`.
+Undecided: today this example is compared with the daemon's answer as a
+JSON value, as every marked example is. Its key order and spacing go
+unchecked. This may change.
+<!-- design: asked DAEMON grammar B1 -->
 
-**Rebuilding.** A lost or torn `commits.log` is re-covered behind the
-listener: the open records the positions the file does not cover and
-serves, and a thread of the daemon's reconstructs them from the journal
-while reads are served and writes admitted, landing them by ONE rewrite of
-the file. A lost or cut `feed-index.log` is made good the same way: the
-bare positions it no longer classifies — each one a world reconstruction —
-are recorded as pending and the open serves at once; the same thread
-classifies them from the journal and lands each as it is sorted, so a
-restart part-way keeps the progress and sorts the rest. Until a position
-lands, a page whose rows would reach it — the uncovered region, or an
-unsorted position — is `503 {"error": "feed_rebuilding", "detail": …}` —
-retry-class, as `history_busy` is: the page may be perfectly good and the
-walk momentarily unfinished — and not only a page whose `since` lies at
-such a position: one starting below it that would reach it is refused
-too, so no position is skipped in silence. Served instead, a page over an
-unsorted position would skip it, or, read off the index files that stood,
-carry rows a class may not see — an issuer's draft stream taken whole, a
-straddling row's `attest` — which is why the refusal is the one answer.
-Pages above and below the region serve meanwhile, and the sorted positions
-on either side of an unsorted one, a page served below answering `more:
-true`; `/events` is untouched, announcing every commit as ever; the landed
-positions are bare entries, as above. Where the walk's thread dies, the
-region stays uncovered, and the set unsorted, for the life of the process:
-the refusal keeps its token, and its `detail` says the walk ended and
-names the restart, before which no retry succeeds.
+**Retention.** The feed is kept whole from genesis. `GET /changes?since=0`
+reads every row from the board's first commit, however old. The journal's
+reclamation bounds `/op-at` alone: below the journal's floor `/op-at`
+answers `410 history_reclaimed` (§Reading history), while `/changes` still
+serves those rows. On `/changes`,
+`410 {"error": "history_reclaimed", "floor": F?}` answers a `since` below
+the feed's fence. A fence stands only where the feed lost rows:
 
-**The feed's files.** Beside `commits.log` the daemon keeps four derived
-sidecars in the data dir — `feed-index.log` (document → positions),
-`feed-offsets.log` (position → byte offset into `commits.log`),
-`feed-masked.log` (the positions masked at commit) and `feed-streams.log`
-(position → the owner accounts whose drafts it names) — appended at
-commit outside the journal transaction, tail-checked against the head at
-open and rebuilt from `commits.log` and the journal on loss. The five are
-KEPT WHOLE from genesis (Retention, above): no line is dropped for the
-journal's reclamation, and the one rewrite any of them takes — the walk's
-landing after a lost or torn `commits.log` (Rebuilding, above) — writes
-every line the file held and adds the landed ones; a rewrite that fails
-past its rename there STOPS that file for the uptime, said once on the
-operator stream, the next open re-deriving it, and fails no write. The
-four persist nothing about the world and decide nothing about what you
-may see: an entry's class is the read predicate's, re-applied per
-rendered entry. A fifth file in their shape has a class of its own:
-`feed-attest.log`, THE ATTEST STORE (position → the marker slot's `alg`
-tag and `sig` hex, one line per attested commit), appended at commit from
-the very value the write-path check admitted and rebuilt from the
-journal's markers above the reclaim floor. Below the floor the
-checkpoint holds no marker, so a line there is an entry signature's only
-copy at the origin, primary state and not a projection, backed up with
-the board directory as `blobs/` is — the class the other five now share,
-the attest store having been the first kept — and a row below the floor
-takes its `attest` off that line; a line lost there is served as
-`attest: null`. `commits.log` records only THAT an entry was signed and
-by which carrier, never the signature itself; a bare line of it carries
-the journal's answer for its row under one `journal` member, written by
-the open that reconstructed the position, so the reconstruction is paid
-once.
+- a hole an earlier build's compaction left;
+- a region a lost or torn `commits.log` left that the journal could not
+  re-cover (Rebuilding, below).
 
-**Residues, named** (PUB-6.52): `/events` and `/health`'s `head_time`
-move on masked commits too — board-wide draft-write cardinality and
-timing, never which document — positions being durable coordinates that
-are never renumbered per class; and the two straddle renderings above.
+`F` is the first position held above the fence, the same for every class.
+A `since` at the fence is served, and so is every `since` on a board that
+lost nothing. A row the feed's files hold at or below the fence is served
+by no page.
+<!-- design: asked DAEMON positions D5 -->
+
+The daemon holds the newest positions' entries in memory
+(`FEED_RESIDENT_WINDOW` = 2,048 positions) and reads the rest from its
+files by position. A page's bytes never depend on which side of the window
+its positions lie. A page below the window whose files cannot be read is
+`500 {"error": "history_io", "detail": …}`.
+
+Undecided: today that refusal's `detail` is the system's own account of
+the failed read, served to any reader. This may change.
+<!-- design: asked PUB feed B18 -->
+
+A malformed query is `400 {"error": "malformed_changes", "detail": …}`:
+
+- a missing `since`, or a non-integer;
+- an out-of-range `limit`;
+- an `under` that is not a dotted-decimal tumbler;
+- a `drafts` that is neither `true` nor `false`;
+- a repeated or unknown parameter;
+- a `limit` whose page would pass the byte budget (Paging, above), that
+  body carrying `budget` and `fits`.
+
+**Rebuilding.** A lost or torn `commits.log`, or a lost or cut
+`feed-index.log`, is rebuilt from the journal behind the listener. Reads
+are served and writes admitted meanwhile. Until a position lands, a page
+whose rows would reach it is
+`503 {"error": "feed_rebuilding", "detail": …}`. It is retry-class, as
+`history_busy` is. A page that starts below such a position and would
+reach it is refused too.
+
+Pages above and below the region are served meanwhile, and so are the
+sorted positions on either side of an unsorted one. The stream on
+`/events` is untouched, announcing every commit as ever. Each landed
+position is a bare entry.
+
+Undecided: today a page served below a position still to be rebuilt
+answers `more: true`, whether or not a row you may see lies past it. This
+may change.
+<!-- design: asked PUB feed B1 -->
+
+Where the walk's thread dies, the refusal keeps its token until a restart,
+and its `detail` says the walk ended.
+
+**The feed's files.** `commits.log` records whether an entry was signed,
+and by which carrier, never the signature itself. A bare line of it
+carries the journal's answer for its row under one `journal` member.
+
+`/events` and `/health`'s `head_time` move on masked commits too.
 
 ## The other endpoints
 
 **`GET /health`** → `200` with `ok`, `log_position`, `head_time`,
-`chain_head`, `conditions`, the `auth` object and the `media` and
-`writes` objects. Token-blind, and
-class-invariant (§Cross-origin access: it carries neither cache header —
-the one answer for every requester). `head_time` is the newest recorded
-commit's wall-clock unix milliseconds (§The change feed's timestamp
-scope: transport metadata) — `null` on a fresh world or when the head
-position's record is bare. `chain_head` is the commit chain's value at
-the COMMITTED HEAD: a string of 64 lowercase hex characters, the 32-byte
-SHA-256 link
-the kernel's journal computes at every commit over the previous link and
-that transaction's canonical record frames and marker fields — its salt,
-and a digest of its signature slot (§Reading history, `/chain`) — from a
-genesis seed of thirty-two zero bytes. It is the kernel's value, served
-as the journal holds it and never recomputed by the daemon; and it is
-the chain OF THE `log_position` BESIDE IT — the two are read off ONE
-kernel snapshot (the root carries the position and the chain together),
-so the pair names one committed state: the value the
-published head is to carry — not yet in the protocol — and what a peer
-holding an older head will check a newer history extends. A fresh world
-answers the seed, sixty-four `0`s at `log_position` 0 — never `null`; a
-kernel running in-memory would answer the seed at every position, there
-being no frames to hash, but this daemon always journals, its test
-harness included. `head_time` and `auth` are separate reads under no
-lock, so either may straddle one in-flight commit against the pair — a
-`head_time` one position behind, or a claim visible in one field before
-the other — and every such reading corrects itself on the next probe.
-The forward rule the change feed states for its own members (§The change
-feed: "a client MUST ignore an entry member it does not know … a consumer
-written to today's members must not treat a later one as a protocol
-violation") holds here too: a consumer written to these eight members
-must not treat a ninth as a violation. A claimed board configured with
-one origin answers, illustratively:
+`chain_head`, `conditions`, the `auth` object and the `media` and `writes`
+objects. It is token-blind and class-invariant: it carries neither cache
+header, the one answer for every requester (§Cross-origin access).
+
+`head_time` is the head row's `time` (§The change feed). It is `null`:
+
+- on a fresh world;
+- when the head position's row is bare;
+- while the head lies in a stretch the feed is still rebuilding.
+
+`chain_head` is the commit chain's value at the COMMITTED HEAD: a string
+of 64 lowercase hex characters (§Reading history, `/chain`). It is the
+32-byte SHA-256 link the kernel's journal computes at every commit, the
+chain OF THE `log_position` BESIDE IT. The two are read off one kernel
+snapshot, so the pair names one committed state. A fresh world answers the
+seed, sixty-four `0`s at `log_position` 0, never `null`.
+
+The published head document carries such a pair: the chain at its own
+position (below).
+<!-- design: asked DAEMON positions D1 -->
+
+Undecided: today `head_time` and `auth` are read apart from that pair, so
+either may trail one in-flight commit; the next probe corrects it. Reading
+`head_time` waits on the change feed's lock. This may change.
+<!-- design: asked OPS monitoring B2 -->
+
+A client ignores a member it does not know. A claimed board configured
+with one origin answers, illustratively:
 
 ```json
 {"auth":{"claimant":"1.0.1","local_trust":true,"origins":["http://127.0.0.1:8642","http://[::1]:8642","http://localhost:8642","https://board.example"],"signed_origins":["https://board.example"]},"chain_head":"a65b74b44f6e7c4338342b8a6a8760b6d73e753b57492fc43b3ab2599f7b75b7","conditions":[],"head_time":1786838400047,"log_position":24,"media":{"uploads":true},"ok":true,"writes":{"halted":false}}
 ```
 
-`auth.claimant` is the claiming account's address, `null` while
-unclaimed; `auth.local_trust` echoes the flag; and TWO origin lists ride
-side by side, each published VERBATIM from its own arm's rule so a
-refused handshake is diagnosable from the list its arm actually
-consulted: `origins` is the BARE arm's set (configured ∪ the three
-loopback defaults, in every mode), `signed_origins` the SIGNED arm's
-(configured alone once claimed; the bare set before) — the two differ
-exactly on a claimed board. There is deliberately NO `mode` field:
-derive the mode from the `(claimant, local_trust)` pair (§Identity).
-`media` is the media resource's settings as the daemon was launched with,
-daemon config like `auth.local_trust` and never board state:
-`media.uploads` echoes the upload setting (§Media, THE UPLOAD SETTING —
-`--no-uploads` closes the upload family), the one read a client makes
-before any face that names an upload speaks. `writes` is an object with
-one boolean, `halted`: whether the daemon refuses every write until a
-restart — the write path's halt, where an entry signature's line could
-not be made durable, or the kernel's poison, where a commit's repair
-could not complete — while reads serve; `writes.halted` is `false` on a
-healthy board, `true` for the rest of the uptime once either halt stands
-(every write then answers `poisoned` at the `halt` disposition, §Rejection
-codes), and `ok` stays `true` throughout, since the daemon is serving.
-`conditions` is an array, EMPTY on a healthy board, else one object per
-system producer whose last shot was refused — the board's own writers,
-which shoot from the system account's staging draft with no person and
-no face (§The publish shot and head-float, the correspondence records):
-the published head's writer, the time writer and the registry seed —
-echoed here as the write halt is, so a client reading `H` or the
-vocabulary derives "stale" from the echo and never from silence. Each
-object carries `producer` (`head`, `time` or `registry`), `act` (the op
-of the producer's commit the refusal met, as this document names the
-op: `insert`, `publish` or `make_link`), `code`
-(the refusal's code as §Rejection codes spells it) and `detail` (its
-detail, `null` where none rides), `position` (the committed position
-the refused shot was to stand above — the position the head or the time
-record would have named) and `attempts` (the attempts refused since the
-producer last landed, the ones its once-per-cause line on the operator
-stream kept unsaid among them); a consumer ignores an object member it
-does not know, as the forward rule says. The object is read off the
-producer's own memo and clears when that producer NEXT LANDS: the head
-writer's at the write whose turn lands a head, the time writer's at its
-next record, the registry seed's at the next open, which seeds the rows
-it lacks. A refusal is not a halt: `writes.halted` stands beside it as
-before, and a halted board's producers show here refused `poisoned`. A
-refused head writer answers, illustratively,
-`{"act":"insert","attempts":3,"code":"durability","detail":"the volume is full","position":42,"producer":"head"}`
-in the array, and the operator stream's standing line carries the same
-fact as its clause.
-The operator stream names each halt's cause and the act.
+`auth.claimant` is the claiming account's address, `null` while unclaimed.
+`auth.local_trust` echoes the flag. TWO origin lists ride side by side,
+each its own arm's set:
 
-The hosted image (the repository's `Dockerfile`; `README.md`, Running the
-hosted image) bakes `SKEPD_LOCAL_TRUST=false` (AUTH-4.57 pin (i)) and
-`SKEPD_BIND=0.0.0.0`, runs the daemon as a user of its own over a data
-directory the daemon itself creates `0700`/`0600`, is CLAIMED on a
-loopback-bound first ispan before the override is set (AUTH-4.57 (a)) with
-the origin the run command's, and is routed to by its proxy only while
-this endpoint answers `auth.claimant != null` and `auth.local_trust ==
-false` (AUTH-4.57 (d)).
+- `origins` is the BARE arm's: the configured origins and the three
+  loopback defaults, in every mode;
+- `signed_origins` is the SIGNED arm's: the configured origins alone once
+  claimed, the bare set before.
+
+There is no `mode` member: derive the mode from the
+`(claimant, local_trust)` pair (§Identity). `media.uploads` echoes the
+upload setting (§Media).
+
+`writes` is an object with one boolean, `halted`. It is `false` on a
+healthy board. It is `true` once the daemon refuses every write until a
+restart, and every write then answers `poisoned` at the `halt` disposition
+(§Rejection codes). Reads still serve, and `ok` stays `true`.
+
+`conditions` is an array, EMPTY on a healthy board. Otherwise it holds one
+object for each system producer whose last shot was refused: the published
+head's writer, the time writer and the registry seed. Each object carries:
+
+- `producer`: `head`, `time` or `registry`;
+- `act`: the op of the refused commit, `insert`, `publish` or `make_link`;
+- `code`: the refusal's code (§Rejection codes);
+- `detail`: its detail, or `null` where none rides;
+- `position`: the committed position the refused shot was to stand above;
+- `attempts`: the attempts refused since the producer last landed.
+
+An object clears when its producer next lands. The head writer lands at
+its next head, the time writer at its next record, and the registry seed
+at the next open. A refusal is not a halt: `writes.halted` is read beside
+it. On a halted board, a producer that shoots after the halt shows here
+refused `poisoned`. A refused head writer answers, illustratively,
+`{"act":"insert","attempts":3,"code":"durability","detail":"the volume is full","position":42,"producer":"head"}`.
+
+The hosted image (`README.md`, Running the hosted image) bakes
+`SKEPD_LOCAL_TRUST=false` and `SKEPD_BIND=0.0.0.0`. The daemon creates
+its data directory `0700` and every file `0600`. Its proxy routes to it
+only while this endpoint answers `auth.claimant != null` and
+`auth.local_trust == false`.
 
 **The published head document** — `1.1.0.1.0.2`, the version-chain document
 `H` (PUB-6.65). The board's OWN daemon writes `H` as
@@ -7418,33 +7118,33 @@ feature, `/` is an unknown path and answers `404 no_such_endpoint`.
 
 **`GET /dump`** (only in builds with the `observe` feature; absent
 otherwise, so a plain build answers 404) → `200 text/plain`: the engine's
-deterministic world dump — format **`skep-world-dump v5`**, the banner
-the code emits — AT THE PRESENTED TOKEN'S CLASS. The hints section
-carries `publication.drafts` (PUB-8.29/PUB-8.30), and the root a
-`publication` SECTION — the authoritative draft slice, address-sorted,
-the state the hint is a derived index over
-— and a `grants` SECTION — the grant fold's operative set, each grant by
-its link address with its home, issuer, content-prefix and grantee.
-The dump is PER-CLASS: the GUEST (an absent, unparseable, unknown or
-dead token) sees the published world alone — its `publication` slice
-renders empty, and no draft's content lines, arrangement, link or hint
-appears; a session principal additionally sees every draft its class
-reads (its own subtree, and those a grant opens to it). A supersession
-edge in `hints.supersession` is kept only where a CLAIM asserting it is
-homed in a document the class reads (PUB-6.13, PUB-6.22): a
-draft-homed `assert_sup` over two public links leaves the guest's dump
-entirely, as it leaves `in_claims`. The identity
-section (M3) and the `grants` section are kept whole for every class.
-Byte-comparable across processes AND across equal classes for run
-reconstruction: two dumps of equal worlds at one class are byte-equal.
-As built the dump carries NO dedicated identity section: the identity
-table is DERIVED state — a pure function of the credential deposits,
-which are ordinary links already in the dump's links slice — so
-byte-equal dumps imply equal identity tables, and `key_set` (not the
-dump) is the identity read surface. `GET /dump?at=N` serves a historical
-position at the head's class (§Reading history). The route is
-token-accepting (the death signal rides it), and the dump is filtered at
-the presented token's class.
+deterministic world dump. Its format is **`skep-world-dump v5`**, and it
+is cut AT THE PRESENTED TOKEN'S CLASS. Its sections:
+
+- the hints section carries `publication.drafts`;
+- the root carries a `publication` SECTION, the draft slice,
+  address-sorted;
+- the root carries a `grants` SECTION, the grant fold's operative set:
+  each grant by its link address, with its home, issuer, content-prefix
+  and grantee.
+
+The dump is PER-CLASS. The GUEST, an absent, unparseable, unknown or dead
+token, sees the published world alone. Its `publication` slice renders
+empty, and no draft's content lines, arrangement, link or hint appears. A
+session principal also sees every draft its class reads. An edge in
+`hints.supersession` is kept only where a CLAIM asserting it is homed in a
+document the class reads.
+
+The `grants` section is kept whole for every class. The dump carries no
+identity section; `key_set` is the identity read.
+<!-- design: asked DAEMON positions D2 -->
+
+Undecided: today the `authoritative.namespace` slice is kept whole for
+every class, the guest among them. This may change.
+<!-- design: asked PUB feed C1 -->
+
+`GET /dump?at=N` serves a past position (§Reading history). The route is
+token-accepting (§Sessions).
 
 ## A first board, end to end
 

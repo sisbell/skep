@@ -143,67 +143,56 @@ is today's figure, and is set to change.
 
 ### Identity — modes, principals, credentials
 
-Identity has two layers. A **principal** (a small integer) is the account
-system's actor: principal `0` is the bootstrap principal, which owns the
-root of the namespace; any other principal must first be minted with a
-`delegate` operation before its writes will be accepted by the stores.
-Each distinct principal is its own account, so every write is attributed.
-A **credential** is a public key enrolled for an account, of one of the
-TWO `ALGS` kinds §The claim ceremony and credentials lists — the HYBRID
-keys `mldsa65-ed25519` (ML-DSA-65 + Ed25519, 1,984 raw bytes; the
-production kind) and `fndsa512-preview-ed25519` (FN-DSA-512 + Ed25519,
-929 raw bytes; a preview) — each ONE key over one concatenated raw
-value, the post-quantum key then the Ed25519 key. There is no classical
-`ed25519` kind: every board is hybrid from its genesis, and tag `2`'s
-token `fndsa512-ed25519` is reserved with no kind yet. Keys ride the wire
-as lowercase hex of the raw key (3,968 and 1,858 hex), and a key is named
-by its **fingerprint** — 64 lowercase hex of `SHA-256("skep-key-v1" ‖
-be32-framed alg token ‖ be32-framed raw key)` — the flat form every
-identity surface below emits (grouping is a client display convention).
+A **principal** is a small integer naming an actor. Principal `0` is the
+bootstrap principal, which owns the root of the namespace. Any other
+principal is minted by a `delegate` operation before its writes are
+accepted.
 
-The board is always in exactly one of three MODES, derived from two facts
-`GET /health` publishes (`auth.claimant` and `auth.local_trust` — there
-is deliberately no `mode` field; clients derive it from the pair):
+A **credential** is a public key enrolled for an account. It is one key
+over one raw value: the post-quantum key, then the Ed25519 key. Its kind
+is one of the two `ALGS` tokens (§The claim ceremony and credentials):
 
-* **UNCLAIMED** — no claimant yet. Bare sessions bind on loopback, and
-  the write surface admits only the claim ceremony's own opening shape —
-  everything else refuses `claim_first`, and the claim itself refuses
+- `mldsa65-ed25519`: ML-DSA-65 + Ed25519, 1,984 raw bytes, the production
+  kind;
+- `fndsa512-preview-ed25519`: FN-DSA-512 + Ed25519, 929 raw bytes, a
+  preview.
+
+A key rides the wire as lowercase hex of the raw key: 3,968 and 1,858 hex.
+A key is named by its **fingerprint**: 64 lowercase hex of
+`SHA-256("skep-key-v1" ‖ be32-framed alg token ‖ be32-framed raw key)`.
+Every identity surface below emits that flat form.
+
+The board is always in one of three MODES. There is no `mode` member: a
+client derives the mode from `GET /health`'s `auth.claimant` and
+`auth.local_trust`.
+
+- **UNCLAIMED**: no claimant yet. Only the claim ceremony's writes are
+  admitted; every other write answers `claim_first`. The claim answers
   `claim_residue` over a second top-level principal (§Credential
   refusals). Reads are open throughout.
-* **CLAIMED-PERMISSIVE** — claimed, `--local-trust` on (the default). A
-  bare session still binds on loopback: any local party may write as any
-  principal. That is the default's disclosed cost, and the daemon warns
-  about it at startup and again at the claim flip. Credential deposits,
-  bare writes landing in the published world and a bare `register_node`
-  still refuse (`signed_session_required`).
-* **ENFORCING** — claimed, `--local-trust` off. Bare sessions are
+- **CLAIMED-PERMISSIVE**: claimed, with `--local-trust` on (the default).
+  A bare session still binds, as any principal. A bare session's
+  credential deposit, its write into the published world and its
+  `register_node` answer `signed_session_required`.
+- **ENFORCING**: claimed, with `--local-trust` off. A bare session is
   refused; only signed sessions write.
 
-One write is admitted from ONE account's signed sessions and no other's,
-in either claimed mode: `register_node` is the board's REGISTRAR's alone
-— the claimant account's own principal in a signed session — and a
+In either claimed mode, `register_node` is admitted only from the board's
+REGISTRAR: the claimant account's own principal, in a signed session. A
 signed session of anyone else is refused `not_registrar` (§Credential
 refusals, the registrar's gate).
 
-The signed session is cryptographic identity — a challenge signed by a
-key enrolled for the account the session authenticates against
-(§Sessions). The bare session is **local trust**, a mode rather than the
-whole model; the daemon binds `--bind` (default `127.0.0.1`), and a bare
-session's loopback is the PEER's, read off the socket whatever the bind,
-so a Remote peer's bare bind is refused in every mode.
+The daemon listens on `--bind`, default `127.0.0.1`. A bare session binds
+only from a loopback peer, read off the socket whatever the bind address
+(§Sessions).
 
-**Ownership**: attribution gates. A write into a document's
-space — its content arrangement or its link subspace — is accepted only
-from the document's owner: the principal whose account is **exactly** the
-document's account (the nearest registered account prefix of its address —
-never mere prefix containment, so a parent account does not own a
-sub-delegated account's documents and a sub-account does not own its
-parent's). Anything else is the `not_owner` rejection with the failing
-address in `site.addr`. Reads answer through the read predicate (§The read
-predicate). The sanctioned way to
-build on someone else's document is `version` (fork it into your own
-account, content shared) and `copy` (transclude their content into your own
-document) — proposing a change is forking, never editing in place.
+**Ownership**: attribution gates. A write into a document's content or its
+links is accepted only from the document's owner. The owner is the
+principal whose account is exactly the document's account: the nearest
+registered account prefix of its address. A parent account does not own a
+sub-account's documents, and a sub-account does not own its parent's. Any
+other writer is refused `not_owner`, with the failing address in
+`site.addr`.
 
 ### The read predicate
 
@@ -469,36 +458,34 @@ class (§The read predicate). A write is rejected `unauthenticated`
 
 ### The claim ceremony and credentials
 
-Credential state is written THROUGH the ordinary link surface — no
-write op of its own exists. A **credential deposit** is a `make_link` whose type
-slot names one of three reserved credential type addresses — ghost
-tumblers in subspace 3 of the same ghost document that carries the
-reserved link classes; nothing is ever minted at them, and a resolved
-content span can never equal them:
+Credential state is written through the ordinary link surface; no write op
+of its own exists. A **credential deposit** is a `make_link` whose type
+slot names one of three reserved credential type addresses:
 
 | Kind | Type address | Deposit shape |
 |------|--------------|---------------|
-| enroll | `1.1.0.1.0.1.0.3.1` | `from` = the record's positions (in the home's own space), `to` = the subject account (one address), homed in a **doc 1** — the subject's own for a holder act, its delegator's (the genesis registry) for the first seeding |
-| retire | `1.1.0.1.0.1.0.3.2` | the same shape, homed in the subject's OWN doc 1 only — no ancestor retires a holder's keys |
-| claim | `1.1.0.1.0.1.0.3.3` | `from` = the claiming account (one address), `to` = `[]`, no payload, homed in that account's doc 1 |
+| enroll | `1.1.0.1.0.1.0.3.1` | `from` = the record's positions; `to` = the subject account (one address); homed in the subject's **doc 1**, or its delegator's at the first seeding |
+| retire | `1.1.0.1.0.1.0.3.2` | the same shape, homed in the subject's OWN doc 1 only |
+| claim | `1.1.0.1.0.1.0.3.3` | `from` = the claiming account (one address); `to` = `[]`; no payload; homed in that account's doc 1 |
 
-Deposit slots are **address-form only** (`{"addrs": […]}`): a V-spec
-`from`/`to` refuses `resolved_from`, a credential-typed `emit` always
-refuses `emit_not_make_link`, and a credential-typed `edit_link` always
-refuses `resolved_from` (§Credential refusals). The home pin (RES-17):
-a credential link homed in any document of its account other than
-doc 1 refuses `not_doc_one`. The deposit class the insert door tests a
-declared deposit's class type against holds enroll and retire beside
-the registry's parsed rows — the binding, the endpoint and the
-registration's deposit-carrying rows — its members stated once at
-§Registry under §Operations, where the registry's own record grade is.
+Deposit slots are **address-form only** (`{"addrs": […]}`):
+
+- a credential `make_link` with a V-spec `from` or `to` refuses
+  `resolved_from`;
+- a credential-typed `emit` always refuses `emit_not_make_link`;
+- a credential-typed `edit_link` always refuses `resolved_from`.
+
+A credential link homed in any document of its account other than doc 1
+refuses `not_doc_one` (§Credential refusals). The deposit class the insert
+door tests a declared deposit against holds enroll and retire, beside the
+registry's rows. Its members are listed at §Registry under §Operations.
 
 The records themselves are plain content. Write the record's bytes into
-the home document first — the convention is ONE composite atom, so one
-address names the whole record — then deposit a link whose `from` names
-those positions (endset order, bytes concatenated; every named position
-must be in the home's own space and occupied). A record is capped at
-128 KiB and is ONE JSON OBJECT, admitted only in its canonical encoding:
+the home document first, as ONE atom, so one address names the whole
+record. Then deposit a link whose `from` names those positions: the record
+is their bytes, in endset order. Every named position must be in the
+home's own space and occupied. A record is ONE JSON OBJECT of at most
+128 KiB, admitted only in its canonical encoding:
 
 ```
 {"type":"skep-enroll","keys":[{"alg":"mldsa65-ed25519","key":"<3968 hex public key>","anchor":true,"label":"<label>"},{"alg":"mldsa65-ed25519","key":"<3968 hex public key>","anchor":false}]}
@@ -508,86 +495,92 @@ must be in the home's own space and occupied). A record is capped at
 {"type":"skep-retire","fingerprints":["<64 hex fingerprint>"]}
 ```
 
-`type` is the record kind, byte-exact and keyed to the link's type slot;
-`keys` (or `fingerprints`) is a non-empty array in the record's own
-order; each key entry is `{alg, key, anchor, label?}` in that member
-order — `anchor` a REQUIRED boolean marking an anchor key (the flag is
-fixed for the fingerprint's lifetime), `label` OPTIONAL (present only
-where a label exists, never empty, never containing a newline, and at
-most 128 bytes of UTF-8, counted in bytes — a longer label is
-`bad_record`, as any other grammar fault is). The
-optional `sig` member, canonically LAST, is THE RECORD'S OWN SIGNATURE
-(signed ops; the record grade, below): IGNORED by the fold whatever it
-holds, and above the claim verified at the record's deposit — a record
-carrying none is refused there. `alg` is an `ALGS` token, matched as bytes,
-lowercase, and the token set is frozen (adding one is a coordinated
-grammar upgrade): the two HYBRID tokens, each ONE entry over ONE
-concatenated raw value — the post-quantum public key THEN the Ed25519
-public key — with one fingerprint and one label per sheet:
-`mldsa65-ed25519` (ML-DSA-65 + Ed25519, 1,952 + 32 = 1,984 bytes, 3,968
-hex; the PRODUCTION kind, the marker tag `1`) and
-`fndsa512-preview-ed25519` (FN-DSA-512 + Ed25519 under `fn-dsa` 0.4.0's
-pre-standard format, 897 + 32 = 929 bytes, 1,858 hex; a PREVIEW, the
-marker tag `3`, whose ENROLLMENT the daemon refuses unless launched with
-`--allow-preview-keys` — §Credential refusals, `preview_key`). There is
-no classical `ed25519` token: a record naming it is
-`bad_record`; tag `2`'s token `fndsa512-ed25519` (the final FIPS 206 +
-Ed25519) is RESERVED and has no kind yet. A hybrid entry opens sessions
-(§Sessions) and signs entries (the `attest` member, §Operations) under
-both halves; each tag names one exact, frozen verification rule and one
-frozen keygen-from-seed rule, never edited — a change to what verifies,
-or to what a seed derives, is a new tag and a new token. The canonical encoding pins members in schema order,
-no whitespace outside strings, lowercase hex, the shortest JSON escapes
-and no others, and no byte after the closing brace — a record is
-admitted only where its bytes are that encoding of every member it
-carries, `sig` included. An unparseable or non-canonical record makes
-the deposit permanently inert — the daemon refuses it up front as
-`malformed_payload:<sub>` (§Credential refusals).
+- `type` is the record kind, byte-exact, and agrees with the link's type
+  slot.
+- `keys` (or `fingerprints`) is a non-empty array, in the record's own
+  order.
+- Each key entry is `{alg, key, anchor, label?}`, in that member order.
+- `anchor` is a REQUIRED boolean marking an anchor key.
+- `label` is OPTIONAL: present only where a label exists, never empty,
+  never holding a newline, and at most 128 bytes of UTF-8. A longer label
+  is `bad_record`, as any other grammar fault is.
+- `sig` is optional and canonically LAST: THE RECORD'S OWN SIGNATURE (the
+  record grade, below).
+- `alg` is an `ALGS` token, matched as bytes, lowercase. A record naming
+  any other token is `bad_record`; there is no classical `ed25519` token.
 
-**The record's own signature — the record grade** (signed ops, 2a).
-ABOVE THE CLAIM on a claimed board, an enrolment or retirement record
-carries in `sig` the hybrid signature blob in hex (the post-quantum
-signature then the Ed25519 signature, as `attest` carries one; 6,746 hex
-under tag `1`, 1,460 under tag `3` — the blob's width says the row, and
-the record names no `alg` beside it), made by the WRITING HAND's key
-over the entry frame under the `record` grammar:
-`framed("skep-entry-v1", [alg, board, account, doc, "record", body])` —
-`alg` the signing key's token, `board` the head document `H.1`'s
-`(position, chain)` pair, `account` the HOME's account (the record's own
-doc 1 belongs to it — the delegator's for a genesis, the subject's for a
-holder act — never the acting session's), `doc` the home, `op` the token
-`record` (a grammar token: no wire op spells it), and `body` FIVE rows in
-this order: (1) the link's TYPE address as an address-form slot row of
-one element; (2) the link's `to` slot as an address-form slot row — the
-subject account, EMPTY at a targetless kind; (3) the `replaces` row —
-one length-delimited group, EMPTY, since a credential deposit carries no
-`replaces` member (below); (4) the LINEAGE row — the same form, EMPTY,
-no lineage having forked; (5) the SIG-LESS CANONICAL RECORD — the record
-with its `sig` member removed — as one length-delimited element. `from`
-is no row: the atom's address does not exist when the `sig` is made. The
-hand signs at THE GRADE THE ACT NEEDS: an ANCHOR of the set that opens
-the home's account where the act is anchor-grade (an anchor retirement,
-an anchor-flagged enrolment, a handoff — the `anchor_session_required`
-cases, §Credential refusals), any enrolled key of that set otherwise.
-Then the client inserts the atom (its `insert` takes no `attest`) and
-deposits the `make_link` naming it, which carries no `attest` either:
-the record's `sig` covers both positions, and the daemon VERIFIES it at
-that `make_link` — the frame composed from the stored atom and the
-link's own slots and address, the candidates the enrolled keys of the
-set that opens the home's account as of the link's base, the anchors
-alone at an anchor-grade act — refusing `attestation_required` where the
-record carries no `sig` and `attestation_invalid:<cause>` where it
-carries one no such key verifies (§Credential refusals). A record carried
-into ANOTHER account's doc 1 on this board, or onto another board,
-verifies under nothing: the frame names the home, its account and `H.1`.
-A mirror composes the same bytes from the stored link and atom alone
-(`read_link`, `retrieve_v`, `H.1`'s pair, `effective_owner` of the
-home). At or below the claim nothing runs: the ceremony's own genesis
-record carries no `sig`, and the claim deposit carries no record.
+The `ALGS` tokens are two HYBRID kinds. Each is ONE entry over ONE raw
+value, the post-quantum public key THEN the Ed25519 public key, with one
+fingerprint and one label:
 
-**The keygen-from-seed rule** each tag names, stated. ONE 32-byte seed —
-the paper backup's 64 hex — derives both halves of a key, and neither
-half is ever handed the seed itself: each half's own 32 bytes are
+- `mldsa65-ed25519`: ML-DSA-65 + Ed25519, 1,952 + 32 = 1,984 bytes,
+  3,968 hex. The PRODUCTION kind, marker tag `1`.
+- `fndsa512-preview-ed25519`: FN-DSA-512 + Ed25519 under `fn-dsa` 0.4.0's
+  pre-standard format, 897 + 32 = 929 bytes, 1,858 hex. A PREVIEW, marker
+  tag `3`. The daemon refuses its ENROLLMENT unless launched with
+  `--allow-preview-keys` (§Credential refusals, `preview_key`).
+
+Tag `2`'s token, `fndsa512-ed25519`, is RESERVED for the final FIPS 206 +
+Ed25519, and has no kind.
+
+The canonical encoding is:
+
+- members in schema order;
+- no whitespace outside strings;
+- lowercase hex;
+- the shortest JSON escapes, and no others;
+- no byte after the closing brace.
+
+A record is admitted only where its bytes are that encoding of every
+member it carries, `sig` included. The daemon refuses an unparseable or
+non-canonical record up front as `malformed_payload:<sub>` (§Credential
+refusals).
+
+**The record's own signature: the record grade.** ABOVE THE CLAIM on a
+claimed board, an enrolment or retirement record carries its own signature
+in `sig`. It is the hybrid signature blob in hex, as `attest` carries one:
+the post-quantum signature, then the Ed25519 signature. It is 6,746 hex
+under tag `1` and 1,460 under tag `3`. The record names no `alg`. The
+daemon tries each candidate key whose row's blob has the `sig`'s width,
+under that key's own row. The WRITING HAND's key makes it over the entry
+frame under the `record` grammar,
+`framed("skep-entry-v1", [alg, board, account, doc, "record", body])`:
+
+- `alg` is the signing key's token.
+- `board` is the head document `H.1`'s `(position, chain)` pair.
+- `account` is the HOME's account: the delegator's for a genesis, the
+  subject's for a holder act, never the acting session's.
+- `doc` is the home.
+- `op` is the token `record`, a grammar token that no wire op spells.
+- `body` is FIVE rows, in this order:
+  1. the link's TYPE address, as an address-form slot row of one element;
+  2. the link's `to` slot, as an address-form slot row: the subject
+     account, EMPTY at a targetless kind;
+  3. the `replaces` row: one length-delimited group, EMPTY, since a
+     credential deposit carries no `replaces` member;
+  4. the LINEAGE row: the same form, EMPTY;
+  5. the SIG-LESS CANONICAL RECORD, the record with its `sig` member
+     removed, as one length-delimited element.
+
+`from` is no row. The hand signs at THE GRADE THE ACT NEEDS. At an
+anchor-grade act it is an ANCHOR of the set that opens the home's account;
+otherwise it is any enrolled key of that set. The anchor-grade acts are
+the `anchor_session_required` cases (§Credential refusals).
+
+The client inserts the atom, then deposits the `make_link` naming it.
+Neither carries `attest`. The daemon VERIFIES the record's `sig` at that
+`make_link`. It composes the frame from the stored atom and the link's own
+slots and address. The candidates are the enrolled keys of the set that
+opens the home's account, as of the link's base. At an anchor-grade act,
+only its anchors are candidates. A record with no `sig` answers
+`attestation_required`, and one no candidate verifies answers
+`attestation_invalid:<cause>` (§Credential refusals). At or below the
+claim no record is checked. The ceremony's own genesis record carries no
+`sig`, and the claim deposit carries no record.
+
+**The keygen-from-seed rule** each tag names. ONE 32-byte seed, the paper
+backup's 64 hex, derives both halves of a key. Each half's own 32 bytes
+are
 
 ```
 half_seed = HKDF-SHA-256(salt = "skep-kdf-v1", IKM = seed,
@@ -595,111 +588,64 @@ half_seed = HKDF-SHA-256(salt = "skep-kdf-v1", IKM = seed,
 ```
 
 with the half labels `ed25519` for the Ed25519 half and, for the
-post-quantum half, `ml-dsa-65` under tag `1` and `fn-dsa-512` under tag
-`3` — the token is in the `info`, so one seed derives different Ed25519
-halves under the two tags. The Ed25519 half's 32 bytes are its private
-key; the ML-DSA-65 half's are FIPS 204's ξ, its keygen
-`ML-DSA.KeyGen_internal(ξ)`; the FN-DSA-512 half's are the one 32-byte
-draw `fn-dsa` 0.4.0's keygen makes, and nothing else. The raw public key
-is the post-quantum key THEN the Ed25519 key's 32 bytes; a signature blob
-is the post-quantum signature THEN the Ed25519 signature's 64 bytes, both
-over the same bytes, two fixed-width fields with no length prefix. The
-vectors: the seed
+post-quantum half, `ml-dsa-65` under tag `1` and `fn-dsa-512` under
+tag `3`. The Ed25519 half's 32 bytes are its private key. The ML-DSA-65
+half's are FIPS 204's ξ, its keygen `ML-DSA.KeyGen_internal(ξ)`. The
+FN-DSA-512 half's are the one 32-byte draw `fn-dsa` 0.4.0's keygen makes,
+and nothing else. The raw public key is the post-quantum key THEN the
+Ed25519 key's 32 bytes; a signature blob is the post-quantum signature
+THEN the Ed25519 signature's 64 bytes, both over the same bytes, two
+fixed-width fields with no length prefix. The vectors: the seed
 `000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f`
 derives, under tag `1` (`mldsa65-ed25519`), the key whose fingerprint is
 `8c7d0b0e21969ffa5039ccebce2c857614740c3be9498ab8c697bc9320c30623`, and
 under tag `3` (`fndsa512-preview-ed25519`), the key whose fingerprint is
 `d38e5be29f0c62fe1a51cb09d00250ea18bfd2ba799536c0596077d1d1d65fca`.
 
-**The ceremony** is the unclaimed board's one admitted write sequence
-(worked end-to-end in §A first board): `delegate` from principal 0 →
-the home mint (`create_new_document`, which becomes doc 1) → the record
-`insert` into doc 1 (declared under the enroll type, `deposit:
-"1.1.0.1.0.1.0.3.1"` — the home is published from birth, and a record
-atom declared under its class's type is the deposit-class write it
-admits, §Arrangement) → the genesis enroll deposit, its `ty` that same
-type → the claim deposit.
-The genesis deposit seeds the account's key set (the enrolled-set cap
-does not bind it — though ONE genesis record names at most **16** keys, a
-bound on the record and not on the set, past which it is refused
-`too_many_enrolled` too, §Credential refusals — and the anchor gate is
-exempt of THIS genesis — the seeding hand records the initial set, flags
-included: a top-level
-account's own genesis, with no keyed account above it; a genesis that
-hands a SUB-account away is anchor-grade wherever the set that opens the
-account holds an anchor, the hire, the spawn and a forked seat's
-admission apart — AUTH-3.21, §Credential refusals); the claim deposit
-flips the board claimed — first claim wins, permanently. Only a top-level
-(bootstrap-delegated) account with a non-empty key set can claim. The
-ceremony's convention signs the claim with a just-enrolled key, proving
-custody before the flip; the unclaimed window itself admits the deposit
-from a bare session too. THE CLAIM REFUSES OVER RESIDUE
-(PUB-6.63): it is admitted only where the top-level account space holds
-exactly one principal above the genesis floor — the one this ceremony's
-own `delegate` minted — and refuses `claim_residue` otherwise
-(§Credential refusals), so a board that a second hand's partial, or a
-crashed ceremony's own retry, has left with two top-level principals is
-claimable by nobody, and its one cure is re-genesis. A client can read
-the same fact ahead of step 1 off `next_account_prefix` under node `1`,
-which answers `1.0.1` on a board with no residue.
+**The ceremony** is the unclaimed board's one admitted write sequence,
+worked end to end in §A first board:
 
-**Origins, and the claim-time drop.** Origins are configured at launch
-(`--origin`, repeatable) and published verbatim by `GET /health`
-(§The other endpoints); the canonical form is lowercase
-`scheme://host[:port]`, no path, no trailing slash, the scheme's
-default port omitted. Two sets derive from the config:
+1. `delegate` from principal 0;
+2. the home mint, `create_new_document`, which becomes doc 1;
+3. the record's `insert` into doc 1, declared under the enroll type
+   (`deposit: "1.1.0.1.0.1.0.3.1"`, §Arrangement);
+4. the genesis enroll deposit, its `ty` that same type;
+5. the claim deposit.
 
-* the **bare set** — configured ∪ the three loopback defaults of the
-  bound port (`http://127.0.0.1:P`, `http://[::1]:P`,
-  `http://localhost:P`) — in every mode;
-* the **signed set** — the bare set while unclaimed; **the configured
-  origins alone** once claimed. The drop is the point: a signed
-  handshake binds its origin inside the signature, and after the claim
-  only origins the operator affirmatively configured are signable.
+The claim deposit flips the board claimed, for good. It is admitted from a
+bare session too. Its refusals are at §Credential refusals:
+`claim_residue`, `already_claimed`, `claimant_keyless` and
+`claimant_not_top_level`.
 
-The empty-origins consequence: a board claimed with NO `--origin` has
-an empty signed set, so **every signed session is refused** (the one
-401) until the daemon is relaunched with an origin. The daemon says so
-— at startup and again, unconditionally, at the claim flip it warns:
-`board is claimed with no configured origin: signed_origins is empty
-and every signed session will be refused`. Its two sibling warnings:
-claimed with `--local-trust` still on (any loopback party may write as
-any principal — CLAIMED-PERMISSIVE), and a configured loopback-host
-origin naming a port the daemon is not bound to (re-issue the origin for
-the bound port, at a restart, origins being read at start; no key strands
-— a key is bound to no origin).
+**Origins.** Origins are configured at launch (`--origin`, repeatable).
+Two sets derive from them, and `GET /health` publishes both (§The other
+endpoints):
 
-**The preview-key setting.** `--allow-preview-keys`, a DEV setting
-beside `--local-trust` and off by default: with it the daemon admits the
-ENROLLMENT of keys of the preview kind (`fndsa512-preview-ed25519`, the
-marker tag `3`); without it every enrollment record naming one — a
-genesis included — is refused `preview_key` (§Credential refusals). It
-gates enrollment alone: verification of tag `3` stays compiled in, an
-already-enrolled preview key opens sessions and signs entries as any
-other, and the record grammar admits the token as syntax. A served board
-is launched without it; the test fixtures run with it on. It is daemon
-config, never board state, and `GET /health` publishes nothing of it.
+- the **bare set**: the configured origins and the three loopback defaults
+  of the bound port, `http://127.0.0.1:P`, `http://[::1]:P` and
+  `http://localhost:P`, in every mode;
+- the **signed set**: the bare set while unclaimed, and **the configured
+  origins alone** once claimed.
+
+A board claimed with NO `--origin` has an empty signed set. **Every signed
+session is refused** (the one 401) until the daemon is relaunched with an
+origin.
+
+**The preview-key setting.** `--allow-preview-keys` is off by default.
+With it the daemon admits the ENROLLMENT of `fndsa512-preview-ed25519`
+keys. Without it, every enrollment record naming one, a genesis included,
+is refused `preview_key` (§Credential refusals). An already-enrolled
+preview key still opens sessions and signs entries.
 
 **The node prefix.** `--node-prefix 1.N` (env `SKEPD_NODE_PREFIX`),
-optional, names the board's full node prefix in the registry: a node
-address under the root `1` — an org's `1.3`, a subnode's `1.3.2` —
-never the root itself, and nothing under another first component. It
-is EGRESS AND ASSERTION CONFIG (REG-1.69): per daemon, supplied at
-launch as `--origin` is, in no record, journal, sidecar or fold, and
-never a journaled genesis fact — a board carries on under a fresh
-prefix by a reconfigure and restart (REG-1.70), the journal untouched.
-What this daemon decides by it is TWO things. The blocked-prefix list's
-off-board test (§Sessions) — whether the list's configured operator
-account is an account of this board — runs against this prefix and
-never against the local `1`, under which every address in the
-registry's global form would read as this board's own. And a daemon
-started at `1.1` is the REGISTRY ROOT, the registry's own board, by
-that prefix alone (REG-1.69), which keeps its journal from genesis: it
-starts under `--reclaim-journal never` alone, and under any other word
-the start is refused before anything is served (REG-3.15). The
-daemon's start-up log names the prefix in force or its absence; with
-none supplied that test is off, every operator reads as on-board, and a
-hosted board must supply one.
+optional, names the board's full node prefix in the registry. It is a node
+address under the root `1`, such as an org's `1.3` or a subnode's `1.3.2`.
+It is never the root itself, and never under another first component. The
+blocked-prefix list's off-board test (§Sessions) runs against this prefix.
+With none supplied, that test is off and every operator reads as on-board.
+A daemon started at `1.1` is the REGISTRY ROOT, the registry's own board.
+It starts only under `--reclaim-journal never`. Under any other word the
+start is refused before anything is served.
 
 ### Correlation and idempotency
 
@@ -1984,27 +1930,32 @@ address…) is answered on the same channel:
 
 ### Rejection codes
 
-Transport/lifecycle: `unauthenticated`, `malformed`, `durability` (the
-commit's durability barrier failed and the operation did nothing — retry
-class, since the code is one many transient faults share; where the cause
-is a FULL VOLUME the same request fails the same way until the operator
-frees room, which the operator stream says, so the act is the operator's
-and no retry succeeds before it), `txn_unencodable` (a record the operation staged could not be encoded
-into a journal frame at all — permanent; reissuing the same request
-stages the same record), `txn_over_budget` (the request's records all
-encode, but the transaction as a whole exceeds the kernel's
-per-transaction byte budget — permanent; split the request), `poisoned`
-(the board has stopped accepting writes — halt: the kernel halted its
-write paths, or the daemon's attest store (§The change feed) failed to
-write or sync a signature's line, after which every write is refused
-until a restart, whose open rebuilds the line from the journal — the
-repeat of an acknowledged write included, unless a credential deposit's
-own memo answers it; reads are served throughout).
+Transport and lifecycle:
 
-Credentials: `credential_refused` — the auth work's one new code,
-always carrying a machine `detail` token, and `permanent` at every token
-but the two attestation tokens, which carry their own classes
-(§Credential refusals below).
+- `unauthenticated`: a write with no live session (§Sessions).
+- `malformed`: a frame that does not parse.
+- `durability`: the commit's durability barrier failed, and the operation
+  did nothing. Disposition retry. Where the cause is a FULL VOLUME, the
+  same request fails the same way until the operator frees room, and no
+  retry succeeds before it.
+- `txn_unencodable`: a record the operation staged cannot be encoded into
+  a journal frame. Permanent: the same request stages the same record.
+- `txn_over_budget`: the request's records all encode, but the transaction
+  exceeds the kernel's per-transaction byte budget. Permanent: split the
+  request.
+- `poisoned`: the board has stopped accepting writes. The kernel halted
+  its write paths, or the attest store (§The change feed) failed to write
+  or sync a signature's line. Disposition halt: every write is refused
+  until a restart. Reads are served throughout.
+
+  Undecided: today a write repeated after its acknowledgement was lost can
+  get that acknowledgement from a memo, ahead of the halt. A repeat that
+  no memo answers first meets the halt. This may change.
+  <!-- design: asked OPS failure-modes B7 -->
+
+Credentials: `credential_refused`. It always carries one machine `detail`
+token. It is `permanent` at every token but the two attestation tokens,
+which carry their own classes (§Credential refusals below).
 
 Media: the write door answers a value naming a media cell's kind (§Media
 under §Operations).
@@ -3121,199 +3072,176 @@ document named and ⟨O⟩ the origin withheld:
 
 ### Credential refusals
 
-Every `credential_refused` is the ordinary `rejected` shape with
-`disposition: "permanent"` uniformly — the two attestation codes below
-excepted, each carrying its own class — and `detail` carrying exactly one
-machine token — key client behavior on the token, never on prose. A
-bare session depositing a credential on a claimed board, for example:
+Every `credential_refused` is the ordinary `rejected` shape. `detail`
+carries exactly one machine token: key client behavior on the token, never
+on prose. The disposition is `"permanent"`, but at the two attestation
+codes below, which carry their own classes. A bare session depositing a
+credential on a claimed board, for example:
 
 ```json
 {"code":"credential_refused","detail":"signed_session_required","disposition":"permanent","op":"make_link","resp":"rejected"}
 ```
 
-**The two attestation codes** (signed ops; the write-path check, which
-runs on every CLAIMED board, with no operator switch, on a dispatched
-publish-class write of the ELEVEN KINDS that have an entry frame —
-`create_new_document`, `fork`, `version`, `create_well_known_document`,
-`insert`, `publish`, `make_link`, `emit`, `nullify`, `assert_sup`,
-`edit_link` — ABOVE the
-claim entry, from a signed session, BEFORE the transaction — beside the
-publish-class gate below, after it, and ahead of the store's own gates
-(`delete`, `copy`, `reinstate` and `rearrange` have no frame: a published
-document admits none of them, `published_target`); and, at THE RECORD
-GRADE, on
-every credential deposit above the claim, over the record's own `sig` at
-the deposit's `make_link` — §The claim ceremony and credentials):
+**The two attestation codes** answer the write-path check. It runs on a
+CLAIMED board, above the claim entry, before the transaction. It judges:
 
-* `attestation_required` — the write carries no `attest` member.
-  Disposition REORDER: the answer is a different request, the same
-  content signed and attached — under ATTACH WHEN IN DOUBT the ordinary
-  path, since the publish class is the daemon's classification over the
-  resolved publication state and not a property of an op kind. An
-  `attest` on a write outside the class, or on the UNCLAIMED board, is
-  DROPPED — never verified, never written, never refused. AND, at a
-  credential deposit above the claim, THE RECORD CARRIES NO `sig` AT ALL —
-  the record grade's fence, answered at the deposit's `make_link` (the
-  record's `sig` member is its one carrier) — a fence with NO POPULATION
-  on a conforming daemon: a record-kind atom carrying no `sig` is refused
-  at its own `insert`, `record_sig_required` (below), and lands nowhere,
-  so the only atom this reaches was deposited below the claim or past the
-  check by the operator's hand; REORDER, the act that exists being a new
-  record composed with its `sig`, inserted and linked.
-* `attestation_invalid:<cause>` — the `attest` does not verify; the
-  `detail` is the code joined to its cause: `signature` (no enrolled key
-  of the algorithm verifies both halves over the frame the daemon
-  composed — wrong bytes, a wrong `board` term, a body composed
-  otherwise, a `publish` re-submitted over another base; PERMANENT: the
-  same request is refused the same, and the client's next act is a
-  different one, the frame re-composed and re-signed),
-  `not_enrolled_at_position` (the set
-  that opens the writer's account as of the write's base holds no key of
-  the algorithm — an empty set included; PERMANENT, no retry under that
-  key succeeds), `malformed` (the blob is not the tag's fixed width;
-  PERMANENT, a re-compose), `board_unavailable` (the board has no `H.1`, so the frame's
-  `board` term has no value — on a claimed board only while a refused
-  `H.1` is owed: the next write's own turn writes the head, or the daemon
-  does with no write sent, whichever comes first — its first try 5 s after
-  the refusal, its tries never more than a minute apart — so at most the
-  ONE write that comes before the head meets this (§The other endpoints);
-  or on a journal damaged below `H.1`; REORDER: the retry is
-  admitted), `withheld` (a `publish` COPIES IN an ispan whose origin the
-  writer may not read — a staging draft's ispan onto a draft the read
-  predicate withholds from it — and the store would admit the shot, the
-  base carrying the ispan: no frame is composed over a value its author may
-  not read, so no signature is verified over one; REORDER, as the store's
-  `withheld` is — re-compose without the ispan, or re-send once a grant lets
-  you read its origin), `frame_too_large` (a `publish` whose entry-frame
-  body — the values its copied ispans name, read off the store — would pass
-  the body budget, 8 MiB at parity with the frame routes' request cap;
-  PERMANENT, as `too_many_values` is: a member is born whole, so publish
-  in smaller parts). At a
-  credential deposit above the claim the same causes over the record's
-  `sig`, each with its class: `signature` (no key of the set that opens
-  the record's HOME — the anchors alone where the act is anchor-grade —
-  verifies it over the `record` frame the daemon composed: the record was
-  signed over another home, another board, or by no key of that set),
-  `not_enrolled_at_position` (that set, at that grade, holds no key of the
-  blob's row), `malformed` (the `sig` is no hybrid blob's hex — an odd or
-  non-hex string, or a width no row takes), `board_unavailable` (as for an
-  entry).
+- a publish-class write of the ELEVEN KINDS that have an entry frame, from
+  a signed session. The kinds: `create_new_document`, `fork`, `version`,
+  `create_well_known_document`, `insert`, `publish`, `make_link`, `emit`,
+  `nullify`, `assert_sup`, `edit_link`;
+- at THE RECORD GRADE, every credential deposit above the claim, over the
+  record's own `sig`, at the deposit's `make_link` (§The claim ceremony
+  and credentials).
 
-**The entry frame's rows** (signed ops; the design record's one table,
-stated by encoding). Every entry signature is made over
-`framed("skep-entry-v1", [alg, board, account, doc, op, body])` — the tag,
-then each member `be32(len) ‖ bytes`: `alg` the signing key's token;
-`board` the head document `H.1`'s `(position, chain)` pair, `be64(position)
-‖ chain` (§The other endpoints); `account` the writer's account in the
-board's local form, dotted decimal; `doc` per op (below), one address in
-dotted decimal — or, for `edit_link` alone, THE PAIR'S ROW, its two homes
-as an address-list row of two: `0x01 ‖ be64(2) ‖ be32(len) ‖ d_s ‖ be32(len)
-‖ d_a`, the successor's home then the claim's, no separator and no other
-form byte; `op` the op-kind token as this document spells it; `body` per
-op. The body's rows: THE SLOT ROW, a link slot AS THE STORE HOLDS IT — the
-stored endset's spans, verbatim and in stored order — `0x03 ‖ be64(n) ‖ per
-span: be32(len) ‖ start ‖ be32(len) ‖ width`, each tumbler in dotted
-decimal; a slot given by ADDRESS stores as one unit span per address (the
-address as the start, the unit at the address's own length as the width —
-`1.0.1` is the span from `1.0.1` of width `0.0.1`), and a slot given as
-V-SPECS stores as the I-extents the store resolves them to, which the
-signer reads through `image` over each source before signing, against the
-base the transaction will take, and which a later reader takes off
-`read_link` or `find_links`; the EMPTY slot has one spelling, `0x03 ‖
-be64(0)`; a slot signed over a resolution the base has since moved is
-refused `attestation_invalid:signature`, re-composed and re-signed. THE
-ADDRESS-LIST ROW, `0x01 ‖ be64(n) ‖ each address be32(len) ‖ dotted
-decimal` — never a link slot's row: the `record` body's two slot rows (the
-credential grade's, address-form by its own refusal), the one address an
-optional row names, the base group's member, the pair's row. THE
-OPTIONAL-ADDRESS ROW, one length-delimited group, EMPTY (`be32(0)`) where
-no address is named, else the address as an address-list row of one. THE
-VALUE-SEQUENCE ROW, `be64(count)` then each value `be32(len) ‖ bytes`. THE
-EMPTY BODY, the three mints' and the well-known creation's: the member
-PRESENT and empty, `be32(0)` in the frame, each under its op's own token.
-Each op's `doc` and `body` are stated at the op: the mints' and the
-well-known creation's (§Namespace, `version` under §Arrangement) — a
-mint's `doc` the parent account, the creation's THE SLOT DOCUMENT's OWN
-ADDRESS, `<account>.0.<slot>` — `insert`'s and `publish`'s
-(§Arrangement), the five link writes' (§Links (writes)), the record
-grade's (§The claim ceremony and credentials). The armed set of
-`attestation_invalid`'s causes above is the whole of it: the widening to
-the eleven kinds added no cause.
+Undecided: today `create_well_known_document` is one of the eleven. It is
+checked where its slot's document is born published; at the mailbox's slot
+its `attest` is dropped. This may change.
+<!-- design: asked SIGNED-OPS write-path B1 -->
 
-**Round 7's two refusals** (signed ops; `credential_refused`, PERMANENT
-like the family's, each naming the act that exists):
+The check runs behind the publish-class gate below, and ahead of the
+store's own gates. Writes at or below the claim are outside it, and so are
+the daemon's own writes as the system account. Six publish-class kinds
+have no frame: `delete`, `copy`, `reinstate`, `rearrange`,
+`set_arrangement` and `edit`. A published document admits none of them:
+the store answers `published_target`.
 
-* `record_sig_required` — an `insert` above the claim DECLARED under a
-  credential kind whose one value PARSES as a record of that kind and
-  carries no `sig` member. Refused at the `insert`, the earliest act the
-  fault is decidable from: nothing lands, no orphan atom is minted. The
-  act that exists is a different record — the same entries composed WITH
-  their `sig` over the `record` frame (§The claim ceremony and
-  credentials) — inserted and linked. Beside it, the check's reading of a
-  declared deposit as a whole: an `insert` declared under a credential
-  kind is EXEMPT from the entry signature only where its one value parses
-  as a record of that kind, carries its `sig`, and lands in a doc 1 (the
-  home a credential link can name); prose or any other bytes declared
-  under the kind, and a signed record landed outside a doc 1, take the
-  entry signature like any `insert` — `attestation_required` unsigned,
-  committed SIGNED with `attest` otherwise.
-* `system_account_keyless` — a credential deposit whose SUBJECT (the
+- `attestation_required`: the write carries no `attest` member.
+  Disposition REORDER: send the same content signed and attached. An
+  `attest` is DROPPED on a write of the eleven kinds outside the publish
+  class, and on the UNCLAIMED board. It is never verified, written or
+  refused. On any other op `attest` is an unknown field, refused
+  `malformed`. At a credential deposit above the claim, a record that
+  carries no `sig` answers `attestation_required` at the deposit's
+  `make_link`.
+
+  Undecided: today that answer has disposition reorder. This may change.
+  <!-- design: asked SIGNED-OPS record-grade B2 -->
+
+- `attestation_invalid:<cause>`: the `attest` does not verify. The
+  `detail` is the code joined to its cause:
+  - `signature`: no enrolled key of the algorithm verifies both halves
+    over the frame the daemon composed. A `publish` re-submitted over
+    another base fails so. PERMANENT: re-compose and re-sign.
+  - `not_enrolled_at_position`: the set that opens the writer's account,
+    as of the write's base, holds no key of the algorithm. An empty set
+    answers it too. PERMANENT.
+  - `malformed`: the blob is not the tag's fixed width. PERMANENT.
+  - `board_unavailable`: the board has no `H.1`, so the frame's `board`
+    term has no value. REORDER: the retry is admitted. On a claimed board
+    this holds only while a refused `H.1` is owed, or on a journal damaged
+    below `H.1`. The next write's own turn writes the head, so at most ONE
+    write meets it. The daemon also writes it with no write sent. It
+    retries on its own: its first try 5 s after the refusal, its tries
+    never more than a minute apart (§The other endpoints).
+  - `withheld`: a `publish` COPIES IN an ispan whose origin the writer may
+    not read, and the store would admit the shot. REORDER: re-compose
+    without the ispan, or re-send once a grant lets you read its origin.
+  - `frame_too_large`: a `publish` whose entry-frame body would pass the
+    body budget, 8 MiB. PERMANENT: publish in smaller parts.
+
+  At a credential deposit above the claim, the same causes judge the
+  record's `sig`, each in the same class:
+  - `signature`: no key of the set that opens the record's HOME verifies
+    it over the `record` frame the daemon composed. The anchors alone
+    count where the act is anchor-grade.
+  - `not_enrolled_at_position`: that set, at that grade, holds no key
+    whose row's blob has the `sig`'s width.
+  - `malformed`: the `sig` is no hybrid blob's hex: an odd or non-hex
+    string, or a width no row takes.
+  - `board_unavailable`: as for an entry.
+
+**The entry frame's rows**. Every entry signature is made over
+`framed("skep-entry-v1", [alg, board, account, doc, op, body])`: the tag,
+then each member as `be32(len) ‖ bytes`.
+
+- `alg`: the signing key's token.
+- `board`: the head document `H.1`'s `(position, chain)` pair,
+  `be64(position) ‖ chain` (§The other endpoints).
+- `account`: the writer's account in the board's local form, dotted
+  decimal.
+- `doc`: per op (below), one address in dotted decimal. For `edit_link`
+  alone it is THE PAIR'S ROW: its two homes as an address-list row of two,
+  `0x01 ‖ be64(2) ‖ be32(len) ‖ d_s ‖ be32(len) ‖ d_a`. The successor's
+  home comes first, then the claim's.
+- `op`: the op-kind token as this document spells it.
+- `body`: per op.
+
+The body's rows:
+
+- THE SLOT ROW, a link slot AS THE STORE HOLDS IT, its stored spans
+  verbatim and in stored order:
+  `0x03 ‖ be64(n) ‖ per span: be32(len) ‖ start ‖ be32(len) ‖ width`, each
+  tumbler in dotted decimal. A slot given by ADDRESS stores one unit span
+  per address. The address is the start; the width is the unit at the
+  address's own length. `1.0.1` is the span from `1.0.1` of width `0.0.1`.
+  A slot given as V-SPECS stores the I-extents the store resolves them to,
+  against the base the transaction will take. A later reader takes them
+  off `read_link` or `find_links`. The EMPTY slot has one spelling,
+  `0x03 ‖ be64(0)`. A slot signed over a resolution the base has since
+  moved is refused `attestation_invalid:signature`.
+
+  Undecided: today a signer reads that resolution through `image` over
+  each source; no read answers a slot's stored form. This may change.
+  <!-- design: asked SIGNED-OPS frame D2 -->
+
+- THE ADDRESS-LIST ROW,
+  `0x01 ‖ be64(n) ‖ each address be32(len) ‖ dotted decimal`, never a link
+  slot's row. It carries the `record` body's two slot rows, the one
+  address an optional row names, the base group's member, and the pair's
+  row.
+- THE OPTIONAL-ADDRESS ROW, one length-delimited group: EMPTY (`be32(0)`)
+  where no address is named, else the address as an address-list row of
+  one.
+- THE VALUE-SEQUENCE ROW, `be64(count)`, then each value
+  `be32(len) ‖ bytes`.
+- THE EMPTY BODY, the three mints' and the well-known creation's: the
+  member PRESENT and empty, `be32(0)` in the frame, each under its op's
+  own token.
+
+Each op's `doc` and `body` are stated at the op. The mints' and the
+well-known creation's are in §Namespace, with `version` under
+§Arrangement. `insert`'s and `publish`'s are in §Arrangement, and the five
+link writes' in §Links (writes). The record grade's is in §The claim
+ceremony and credentials. A mint's `doc` is the parent account. The
+creation's is THE SLOT DOCUMENT's OWN ADDRESS, `<account>.0.<slot>`.
+
+**Three more tokens** (`credential_refused`, PERMANENT):
+
+- `record_sig_required`: an `insert` above the claim, DECLARED under a
+  credential kind. Its one value PARSES as a record of that kind and
+  carries no `sig` member. Nothing lands. Compose the record WITH its
+  `sig` over the `record` frame, then insert and link it. One `insert`
+  declared under a credential kind takes no entry signature. Its one value
+  parses as a record of that kind, carries its `sig`, and lands in a
+  doc 1. Any other bytes declared under the kind, or a signed record
+  landed outside a doc 1, take the entry signature as any `insert` does.
+- `system_account_keyless`: a credential deposit whose SUBJECT (the
   account the link's `to` names) or whose HOME's owner is the system
-  account `1.1.0.1` (§The other endpoints, PUB-6.65): the system account
-  holds no key and enrols none, ever. Refused ahead of the fold's own
-  verdict on claimed and unclaimed boards alike, and — on the unclaimed
-  board — a declared credential-kind `insert` into that account's doc 1 is
-  refused the same at the pre-claim gate. The head writer's own rows are
-  no credential deposits and never meet it. The act that exists is an
-  enrolment under an account of your own.
+  account `1.1.0.1`. It answers ahead of the fold's own verdict, on
+  claimed and unclaimed boards alike. On the unclaimed board, a declared
+  credential-kind `insert` into that account's doc 1 answers it too.
+- `system_account_no_well_known`: a `create_well_known_document`
+  (§Namespace) whose `account` is the system account `1.1.0.1`, at EVERY
+  `slot`. It answers WHOEVER ASKS, on claimed and unclaimed boards alike.
+  It stands in the MINT class of the write order below, so no caller meets
+  `claim_first`, a signature demand or `not_owner` first.
 
-**The system account's well-known refusal** (`credential_refused`,
-PERMANENT like the family's, naming the act that exists), beside
-`system_account_keyless`:
-
-* `system_account_no_well_known` — a `create_well_known_document`
-  (§Namespace) whose `account` is the system account `1.1.0.1`, at
-  EVERY `slot`. The system account's documents stand from the board's
-  birth, at their fixed addresses, so it has no well-known document to
-  create: its document 2 is the head document (§The other endpoints),
-  no mailbox, its documents 3 and 4 the board's own staging draft and
-  time document, and its number 5 holds no document, ever.
-  Refused WHOEVER ASKS — the token reads the request's `account` and
-  nothing of the caller, the system account's own principal included —
-  on claimed and unclaimed boards alike: it stands in the MINT class of
-  the write order below, ahead of the board-state gate, so no caller is
-  asked to claim first, to sign or to attach an `attest`, and none is
-  told `not_owner`. The act that exists is a well-known document of an
-  account of your own.
-
-**The registrar's gate** (`credential_refused`; REG-2.1): `register_node`
-(§Namespace) admits a node address to the board, and only the board's
-REGISTRAR runs it — the CLAIMANT account's own principal in a SIGNED
-session, under ANY key of that account's enrolled set: an anchor, a
-device key, the labeled device key an unattended console signs with. A
+**The registrar's gate.** `register_node` (§Namespace) is admitted only
+from the board's REGISTRAR. That is the CLAIMANT account's own principal,
+in a SIGNED session, under ANY key of that account's enrolled set. A
 content-scoped session of the registrar's (§Sessions) is admitted as a
-full one is. Every other caller is answered by what it is, at the
-board-state gate of the write order below, and commits nothing:
+full one is. Every other caller commits nothing, and answers:
 
-* on an UNCLAIMED board, `claim_first` — from bare and signed sessions
-  alike, the claimant-to-be's own included: a board with no claimant has
-  no registrar.
-* from a BARE session on a claimed board, `signed_session_required` —
-  whatever principal it binds, the claimant's own and principal `0`
-  included.
-* `not_registrar` — from a SIGNED session on a claimed board that is not
-  the registrar's: another account's; principal `0`'s; and one of a
-  keyless account beneath the claimant's. The last two are opened by the
-  claimant's own keys (§Sessions) and are refused all the same — the gate
-  reads the principal the session names, never the key set that opened
-  it. PERMANENT like the family's: a session's principal is fixed at its
-  open and a board's claimant never changes, so the same request is never
-  admitted; the act that exists is the registrar's own.
+- on an UNCLAIMED board, `claim_first`, from bare and signed sessions
+  alike;
+- from a BARE session on a claimed board, `signed_session_required`,
+  whatever principal it binds;
+- from any other SIGNED session on a claimed board, `not_registrar`:
+  another account's, principal `0`'s, or a keyless account's beneath the
+  claimant's. PERMANENT.
 
-A guest answers `unauthenticated` ahead of all three, as on every write.
-The gate stands ahead of the store, so a refused caller is told nothing
-of the address it named — not whether the node stands (`not_fresh`), not
-whether it is too deep (`too_deep`).
+A guest answers `unauthenticated` ahead of all three. A refused caller is
+told nothing of the address it named: not `not_fresh`, and not `too_deep`.
 
 **The media door's four tokens** (§Media under §Operations):
 
@@ -3327,345 +3255,253 @@ or at the owner's own shot. Every gate above answers first. §Media tables
 the four, and pins their spellings.
 
 **The registry sequence's family** (§Registry under §Operations): a
-`make_link` typed the registry's binding or endpoint, or a registration
-row that carries a deposit, takes a sequence of its own, whose refusals
+`make_link` typed the registry's binding or endpoint takes a sequence of
+its own. So does a registration row that carries a deposit. Its refusals
 ride the same `rejected` shape under a code of its own,
-`registry_refused` — `claim_first`, `signed_session_required`,
+`registry_refused`: `claim_first`, `signed_session_required`,
 `not_doc_one`, `registry_form`, `malformed_record:<cause>`,
-`attestation_required` and `attestation_invalid:<cause>` — the tokens
-that family shares with this one spelled alike and never renamed, and
-tabled with their classes at that section. The registry record's ATOM
-takes this family's `record_sig_required` at its `insert`, as a
-credential record's does: a record of the declared kind carrying no `sig`
-lands nowhere.
+`attestation_required` and `attestation_invalid:<cause>`. A token the two
+families share is spelled alike. §Registry tables them with their classes.
+A registry record's ATOM takes this family's `record_sig_required` at its
+`insert`, as a credential record's does.
 
-Every publish-class write of the eleven kinds on a claimed board is judged;
-the board's own daemon's writes as the system account's principal (the
-head document's, the time document's and the registry's, in documents
-`1.1.0.1` owns) are exempt by ownership and never dispatched. Every other
-write, and every write at or below the claim, is outside the check and
-answers as it does without one. Every credential deposit above the claim
-is judged at the record grade; the ceremony's own deposits, at or below
-it, are not.
+**The write order.** `unauthenticated` comes first on every path. A guest
+write (no token, an unknown token, a dead entry) answers it, never a
+credential token. `not_owner` is the store's own code, never a
+`credential_refused` detail.
 
-The write order, as built. `unauthenticated` is slot 0 on every path: a
-guest write (no token, unknown token, dead entry) answers M10's own
-`unauthenticated` and never reaches a credential token. `not_owner`
-stays `execute`'s own code — never a `credential_refused` detail — and
-resolves AFTER every token below.
-
-**Ordinary (non-deposit) writes** pass five gates, in the built order
-(PUB-6.36 as RES-195 places the `nullify` cells), after the actor resolves:
+**Ordinary (non-deposit) writes** pass five gates, in this order, after
+the actor resolves:
 
 1. The MINT class:
-   * `mint_home_first` — MINT-FIRST: a `fork`, a `version` or a `stage`
-     by a principal whose account's space has never held a document; a
-     `create_well_known_document` (§Namespace) by the owner of the
-     `account` it names, at any `slot`, where that account holds no
-     document; and a `publish` at its mint form (`mint: true`, §The
-     publish shot and head-float) by the owner of the `account` it names,
-     where that account holds no document — its edition would be the
-     account's doc 1. Mint the home first (`create_new_document`, which
-     becomes the account's doc 1 and creates its mailbox in the same
-     commit). The well-known creation's cell and the minting publish's
-     answer the account's OWNER alone: anyone else falls through to the
-     gates below and to `not_owner`, and is never told whether the
-     account is empty.
-   * `mint_home_public` — the first-mint publication door (PUB-8.20): an
-     explicit `published:false` on the **first** `create_new_document`
-     into an empty account you own. The home is public from birth;
-     create it flagless (or `published:true`), then later documents may
-     be private. A non-owner answers `not_owner` instead, and a later
-     mint refuses nothing.
-2. The `replaces` class — `replaces_not_standalone` (PUB-5.15; RES-309,
-   RES-310): a link write whose OWN type slot names the `replaces` type
-   `1.1.0.1.0.1.0.3.12` — a `make_link`'s `ty`, an `emit`'s, an
-   `edit_link` successor's, alone or beside a subtype of its own. The
-   type has ONE writer, `make_link`'s `replaces` member (§Links), which
-   deposits the link beside its record in one transaction; nothing
-   deposits one by itself. PERMANENT. It answers the owner of every home
-   the write names; anyone else falls through to `execute`'s own
-   `not_owner` (or `home_not_registered`), as for any link. Ahead of the
-   board-state gate, so the owner is told before being asked to claim,
-   to sign or to attach an `attest`.
-3. The correspondence class — `correspondence_not_standalone` (the
-   link-sets design §5.7, "the CLASS HAS ONE WRITER"; PUB-6.64's member):
-   a link write whose OWN type slot names the correspondence record's type
-   `1.1.0.1.0.1.0.3.102.1` — a `make_link`'s `ty`, an `emit`'s, an
-   `edit_link` successor's, alone or beside a subtype of its own; the
-   parent `counterpart` `1.1.0.1.0.1.0.3.102` is no member and stays the
-   ordinary type a picker lists. The type has ONE writer, the `publish`
-   shot's own record class — one record per ispan of draft identity the
-   shot re-minted, `from` the ispan's draft-native span and `to` the
-   member's span it became, minted in the shot's own transaction and
-   homed in the draft (§The publish shot and head-float, the
-   correspondence records); nothing deposits one by itself. PERMANENT. It answers
-   the owner of every home the write names; anyone else falls through to
-   `execute`'s own `not_owner` (or `home_not_registered`), as for any
-   link. Ahead of the board-state gate, beside the `replaces` fence, so
-   the owner is told before being asked to claim, to sign or to attach an
-   `attest`. Its `nullify` is refused `nullify_audit_view` (item 5): the
-   records are read on the ACTIVE view, so a retraction would
-   un-correspond an ispan the version already holds.
+   * `mint_home_first`, one of:
+     - a `fork`, a `version` or a `stage` by a principal whose account's
+       space has never held a document;
+     - a `create_well_known_document` (§Namespace) by the owner of the
+       `account` it names, at any `slot`, where that account holds no
+       document;
+     - a `publish` at its mint form (`mint: true`, §The publish shot and
+       head-float) by the `account`'s owner, where that account holds no
+       document.
+
+     Mint the home first: `create_new_document` becomes the account's
+     doc 1 and creates its mailbox in the same commit. At the last two,
+     anyone but the owner falls through to the gates below and to
+     `not_owner`.
+   * `mint_home_public`: an explicit `published:false` on the **first**
+     `create_new_document` into an empty account you own. Create the home
+     flagless or `published:true`. A non-owner answers `not_owner`
+     instead, and a later mint refuses nothing.
+   * `system_account_no_well_known` (above) stands in this class too.
+2. The `replaces` class, `replaces_not_standalone`: a link write whose OWN
+   type slot names the `replaces` type `1.1.0.1.0.1.0.3.12`, alone or
+   beside a subtype of its own. That is a `make_link`'s `ty`, an `emit`'s,
+   or an `edit_link` successor's. The type has ONE writer, `make_link`'s
+   `replaces` member (§Links). PERMANENT. It answers the owner of every
+   home the write names, ahead of the board-state gate. Anyone else meets
+   the write's own answer: `not_owner` (or `home_not_registered`) at a
+   `make_link` or an `edit_link`, and `dc_violation` at an `emit`.
+3. The correspondence class, `correspondence_not_standalone`: a link write
+   whose OWN type slot names the correspondence record's type
+   `1.1.0.1.0.1.0.3.102.1`. It names it alone or beside a subtype of its
+   own, in the same three places. The parent `counterpart`,
+   `1.1.0.1.0.1.0.3.102`, is no member. The type has ONE writer, the
+   `publish` shot's own record class (§The publish shot and head-float,
+   the correspondence records). PERMANENT. It answers as the `replaces`
+   class does, beside it. Its `nullify` is refused `nullify_audit_view`
+   (item 5).
 4. The board-state gate, one arm per mode:
-   * claimed — `signed_session_required` (the publish class): a
-     bare-session op whose write lands in the PUBLISHED world. The
-     inputs (PUB-6.43): an **explicit** `published:true` on any mint
-     (`create`/`fork`/`version`) except the content-empty home mint — an
-     account's FIRST `create_new_document`, exempt from a BARE session
-     ALONE (RES-311): from a SIGNED session it is publish-class whatever
-     its flag, the flagless first mint being the home born published
-     (PUB-8.21), and takes the write-path check (§Credential refusals);
-     a `create_well_known_document` by the account's owner at a slot
-     whose document is created PUBLISHED — the bio's (3), the link
-     page's (4), the policy document's (5); the slot's own state is the
-     input, no member of the request, and no first-mint exemption
-     reaches it, an account with no home being refused in the MINT class
-     above (§Namespace);
-     a flagless `version` of a **published** source (the inherit
-     resolving published); an
-     `insert`/`delete`/`copy`/`reinstate`/`rearrange`
-     whose `doc` is a published document the caller owns — a version
-     member reading as its document (PUB-2.15, §Arrangement); a link
-     write homed in one (`edit_link` reads BOTH its deposits' homes
-     — the successor's `d_s` and the supersession claim's `d_a` — a
-     bare edit refused where either is published, registration and ω on
-     both standing ahead); and — PUB-6.43's `nullify` row — a
-     `nullify` whose record `home` OR whose
-     `target` link's own home is published (a retraction LANDS at its
-     target, so a draft-homed record against a published-homed link is a
-     published write, while a draft-homed record against a draft-homed
-     target stays a draft write). A foreign or unregistered argument
-     answers `execute`'s own code instead (`not_owner`,
-     `*_not_registered`) — for `nullify`, ω on BOTH the home and the
-     target stands ahead of the gate, so a caller owning either alone
-     answers `not_owner` and is never told what is published. Signed
-     sessions, draft mints (flagless or `published:false`, into an account
-     holding a document), the mailbox's creation
-     (`create_well_known_document` at slot 2, the one slot whose document
-     is private), draft writes, bare
-     reads, `delegate` and the home mint from a bare session are outside
-     the gate; the home mint from a signed session is publish-class and
-     takes the check (§Namespace). ONE write is judged by none of this and
-     takes the arm below, from every session: `register_node`.
-   * claimed, `register_node` alone — THE REGISTRAR'S ARM (REG-2.1; the
-     registrar's gate, above): `signed_session_required` from a BARE
-     session, whatever its principal, and `not_registrar` from a SIGNED
-     session that is not the registrar's, the claimant account's own
-     principal under any key of its set. The registrar's `register_node`
-     is admitted and carries no `attest`: the op is none of the eleven kinds,
-     and a member presented beside it is dropped, never verified.
-   * unclaimed — `claim_first`: an unclaimed daemon admits only the
-     ceremony's own shape — `delegate` from principal 0, a
-     `create_new_document` into an account holding no documents, an
-     `insert` into the caller's own doc 1 — from bare and signed
-     sessions alike; every other write refuses, `register_node` among
-     them. Reads are untouched.
-5. The `nullify` CLASS — three cells, one for each class of target link
-   the write path recognizes off its own type-recognition input (the
-   credential kinds, the GRANTS class, and PUB-6.64's audit-view classes;
-   a subtype by prefix is its class's member). Evaluated **behind** the
-   board-state gate (PUB-6.36 slot 5 behind slot 4): a session that may
-   not write here is never told what the target link is — so pre-claim
-   any `nullify` answers `claim_first` (the unclaimed arm), and once
-   claimed a BARE owner's retraction that lands in the published world
-   answers `signed_session_required` (the gate's `nullify` row above),
-   never a class token. Once claimed and admitted by the gate, the
-   record's OWNER gets the token while any other caller falls through and
-   answers plain `not_owner`, byte-identical to its answer on a plain link
-   (an entitlement scope, not a second rule; PUB-6.9's ω-first order):
-   * `nullify_not_retraction` — the target is CREDENTIAL-typed: retraction
-     never edits the key table (PUB-6.10; the token reaches the owner of
-     the home the record is filed in).
-   * `nullify_not_revocation` (PUB-6.30) — the target is GRANT-typed
-     (`1.1.0.1.0.1.0.3.90`, §The read predicate). The grant fold reads
-     the audit view, so retraction is
-     never a second revocation path — a share is withdrawn by REVOKING it
-     (a superseding grant record naming the grant's address). The token
-     reaches the owner of BOTH the record's home and the target.
-   * `nullify_audit_view` (PUB-6.64) — the target is of a class whose
-     honored state is read under the AUDIT view, so a landed retraction
-     would drop the record
-     from the active-view reads that serve it (`find_links_*`, `count_*`,
-     `window_*`) while the record still counted: the succession pair —
-     `successor-of` `1.1.0.1.0.1.0.3.59` and the delegator endorsement
-     (`endorse`, `1.1.0.1.0.1.0.3.42`); the consumption marker
-     (`1.1.0.1.0.1.0.3.91`) and the journal designation
-     (`1.1.0.1.0.1.0.3.22`); the rail record (`1.1.0.1.0.1.0.3.60`);
-     the steward's classification link (`1.1.0.1.0.1.0.3.61`) where the
-     LINK's OWN HOME is published — draft-homed, it is an ordinary link
-     and its owner's retraction lands; the `replaces` link a grant is
-     deposited with (`1.1.0.1.0.1.0.3.12`, §The read predicate): its
-     retraction would leave every active-view read of the pair naming the
-     EMPTY state for a grant that named a revocation; and the registry's
-     classes (§Registry under §Operations) — the binding
-     (`1.1.0.1.0.1.0.3.55`), the takedown record (`1.1.0.1.0.1.0.3.57`)
-     and the policy link (`1.1.0.1.0.1.0.3.58`), each with its subtype
-     rows by prefix, and the registration's request rows, answer rows and
-     approval link, each at its own address (`1.1.0.1.0.1.0.3.54.1.1`,
-     `…3.54.1.2`, `…3.54.2.1`, `…3.54.2.2`, `…3.54.2.3`, `…3.54.4`) —
-     the endpoint (`1.1.0.1.0.1.0.3.56`) OUTSIDE by the
-     same test, read on the active view with its org's own retraction
-     landing, and the registration's vouch (`1.1.0.1.0.1.0.3.54.3`)
-     OUTSIDE with it, its own retraction its withdrawal; and the
-     SUPERSESSION CLAIM — `assert_sup`'s and
-     `edit_link`'s, typed the supersedes ghost tumbler
-     `1.1.0.1.0.1.0.1.4` — where the claim's `new` (its `to`, one
-     address) is homed in a PUBLISHED document and its `old` (its `from`)
-     is the claim's owner's own: a CREDENTIAL-typed link whose SUBJECT —
-     the one address its `to` denotes — is the account that owns the
-     claim, wherever that credential is homed, or any other link owned by
-     the account that owns the claim itself — or, where the claim is the
-     one a publication deposits over two VERSION MEMBERS (`publish`'s
-     `supersede`, §The publish shot and head-float, the deposits), a
-     member of the claim's owner's own chain, the daughter the member
-     took in. Its ground is not the view
-     it is read on but what it records: a claim that its owner's public
-     copy supersedes its owner's own original is a fact of a past act
-     that no act legitimately retracts — among them a rotation's trail
-     (AUTH-5.59 step 2) over the genesis enrollment that seeded its
-     owner, which its registrar homed in the registrar's own doc 1, and
-     a merged version's claim over the daughter it took in, the member
-     standing for good as every version does —
-     refused, the claim keeps the ACTIVE view's claim reads (`in_claims`,
-     `out_claims`) exact, a published copy leaving that view by its own
-     retraction alone. The second key is RES-207's shape on the claim's
-     other end — the TYPE and `published(document_of(new))`, a version
-     member being published as its chain is — and the
-     third reads `old`'s own link: credential-typed, its subject is
-     compared with the account that owns the claim; otherwise its owner
-     is compared with the claim's owner — a version member having no
-     link to read, its owner is its chain's, read by ω as any address's,
-     so a published merge's claim is never retractable by its owner.
-     Outside them the claim is an
-     ordinary link, its owner's retraction landing — the one correction
-     path for a wrong claim — both where its `new` is PRIVATE (a
-     correction inside the owner's own notes) and where it was asserted
-     over ANOTHER account's ordinary link, or over a credential naming
-     another account: the claim's write gates ownership of its homes
-     alone, so an agent may name its hirer's public link `old`, and the
-     agent retracts that claim, or the hirer in a session as that agent,
-     while the owner of that `old`, owning no part of the claim, answers
-     `not_owner`. ONE code for the class list; a client splits
-     the face by the target's type, which the owner can read. The classes
-     are the members' list, never the boundary: the next audit-view class
-     joins the list and inherits the code. The R20 edition claim
-     (`…3.14`) is OUTSIDE by the same test — read under the ACTIVE view,
-     so its owner's retraction clears the state its faces read and is
-     admitted. The token reaches the owner of BOTH the record's home and
-     the target.
+   * claimed: `signed_session_required`, the publish class: a bare-session
+     op whose write lands in the PUBLISHED world. The inputs:
+     - an **explicit** `published:true` on any mint
+       (`create`/`fork`/`version`), other than an account's first
+       `create_new_document`;
+     - a `create_well_known_document` by the account's owner at a slot
+       whose document is created PUBLISHED: the bio's (3), the link page's
+       (4), the policy document's (5);
+     - a flagless `version` of a **published** source;
+     - an `insert`, `delete`, `copy`, `reinstate`, `rearrange`,
+       `set_arrangement` or `edit` whose `doc` is a published document the
+       caller owns. A version member reads as its document (§Arrangement);
+     - a link write homed in one, where `edit_link` reads BOTH its homes,
+       `d_s` and `d_a`;
+     - a `nullify` whose record `home` OR whose `target` link's own home
+       is published.
 
-**Credential deposits** — a write whose TYPE slot names a credential
-type (§The claim ceremony and credentials) — run a stricter order:
+     A foreign or unregistered argument answers the store's own code
+     instead (`not_owner`, `*_not_registered`). For `nullify`, both its
+     home and its target are judged so, ahead of this gate. Outside the
+     gate: signed sessions, draft mints and draft writes, bare reads,
+     `delegate`, and the home mint from a bare session. The mailbox's
+     creation (`create_well_known_document` at slot 2) is outside it too.
+     From a signed session the home mint is publish-class.
+   * claimed, `register_node` alone: THE REGISTRAR'S ARM (the registrar's
+     gate, above). A BARE session answers `signed_session_required`,
+     whatever its principal; a SIGNED session not the registrar's answers
+     `not_registrar`. The registrar's `register_node` is admitted and
+     carries no `attest`: on it `attest` is an unknown field, refused
+     `malformed`.
+   * unclaimed: `claim_first`. The unclaimed daemon admits only the
+     ceremony's own shape, from bare and signed sessions alike:
+     - `delegate` from principal 0;
+     - a `create_new_document` into an account holding no documents;
+     - an `insert` into the caller's own doc 1.
 
-* Ahead of any lock, the shape slots: `emit_not_make_link` (every
-  credential-typed `emit`, unconditionally — the emit path's dedup
-  could phantom-ack an act `key_set` never shows), `resolved_from`
-  (a credential `make_link` whose `from` or `to` is the V-spec form or
-  the I-span form — deposit slots are address-form — and every
-  credential-typed `edit_link`), and `replaces_not_credential` (a credential-typed
-  `make_link` carrying a `replaces` member: a credential deposit's
-  `replaces` row is EMPTY by kind — the credential class's fold is a
-  set — so the member names a state no credential record replaces, and
-  the record's `sig`, made over the empty row, could cover no link it
-  would deposit; PERMANENT, from every hand).
-* Under the credential write lock, the identity fold's own verdict —
-  a deposit the fold would record but never honor is refused up front
-  with the fold's token: `malformed_shape`; `not_doc_one` (the home
-  pin: a credential link homed in a document of its account other than
-  doc 1); `no_holder`; `not_genesis_registry`; `not_holder_retirement`;
-  `would_empty` (a retirement naming the whole enrolled set);
-  `nothing_changed`; `already_claimed`; `claimant_keyless`;
-  `claimant_not_top_level`; `unpublished` (the deposit's home is a DRAFT
-  document — read off the journaled bit, ahead of the home pin and of the
-  payload parse, so a draft-homed deposit answers it whatever its record
-  says); and the payload joins
-  `malformed_payload:<sub>` with `<sub>` one of `too_large`,
-  `foreign_content`, `missing_value`, `not_utf8`, `bad_record`,
-  `duplicate_key:<n>`, `empty` (`<n>` a 1-based ENTRY index into the
-  record's `keys`/`fingerprints` array).
-* Then the daemon's own slots, in order: ONE slot holding TWO tokens, in
-  this order — `preview_key` FIRST (an enrollment record naming ANY key
-  of the preview kind, `fndsa512-preview-ed25519`, on a daemon launched
-  without `--allow-preview-keys` (§The claim ceremony and credentials) —
-  EVERY enrollment record, a genesis included; the test reads the
-  entry's `alg` and decodes nothing, so a preview key that also fails to
-  decode answers this token; the face: "this is a PREVIEW key, and this
-  board enrolls no preview keys — make a key with a released client and
-  enroll that"), then `undecodable_key` (valid-hex key bytes ANY HALF of
-  which does not decode — the Ed25519 half to no point, the post-quantum
-  half to no key, the FN-DSA half's header byte among its checks — can
-  never sign, no half carrying a signature alone; refused at enrollment
-  rather than discovered at a handshake);
-  `too_many_enrolled` (the enrolled-set cap, **16** — daemon policy,
-  raisable without format consequence; the enroll arm only, the
-  ceremony's genesis exempt from the SET's cap — and held to its own
-  bound on ONE record: a genesis record naming more than **16** keys is
-  refused this token too, since a signed `POST /session` walks the set
-  it seeds in full); then ONE slot holding TWO tokens, in this
-  order — `content_session` FIRST (ANY credential-typed deposit — an
-  enrollment, a retirement or a claim — from a CONTENT-scoped session,
-  §Sessions: whatever key opened the session and whether or not the act
-  is an anchor act, so an anchor key's content session answers this and
-  never the token behind it; the act needs a FULL session), and behind
-  it `anchor_session_required` (an anchor retirement, or a post-genesis
-  anchor-flagged enrollment, requires a session an ANCHOR key of that
-  account established — a bare session never satisfies it. A genesis is
-  exempt — the seeding hand records the initial set, flags included —
-  EXCEPT AT A HANDOFF, which the daemon tells by ADDRESS and by nothing
-  else: a genesis is measured at the nearest KEYED account above its
-  address, the account whose keys open it. Beneath that account's agent
-  space — a child of its first sub-account `X.1` — it is a HIRE's;
-  beneath an AGENT — a keyed account itself standing at `P.1.n` beneath
-  its own nearest keyed account `P` — a SPAWN's; into a direct child of
-  a forked lineage's SEAT — the blocked-prefix list's binding-writing
-  account where the operator's header names one that is not the
-  claimant, that seat's own first sub-account apart — an ADMISSION's:
-  each device-grade, committing from any signed session. ANYWHERE ELSE
-  beneath a party's keys — that account's first sub-account ITSELF, the
-  agents' home, included, wherever the fold honors the genesis at all: a
-  bootstrap-delegated, top-level account's first sub-account takes none,
-  the fold's own verdict above answering `not_genesis_registry` from
-  every hand, an anchor session included, and standing ahead of this
-  slot — it is that party's HANDOFF, and wherever the
-  set that opens the account holds an anchor it requires a session an
-  ANCHOR of THAT set established, a bare session never satisfying it;
-  where that set holds no anchor the handoff stays device-grade. A
-  top-level account's own genesis — the ceremony's, an invite's — has no
-  keyed account above it and meets no gate here); and the two
-  board-state arms again — claimed: `signed_session_required` for ANY
-  bare-session deposit, genesis included, and then, still claimed, THE
-  RECORD GRADE (signed ops, 2a; §The claim ceremony and credentials):
-  `attestation_required` where the record carries no `sig`, and
-  `attestation_invalid:<cause>` where it carries one that no key of the
-  set that opens the record's home — the anchors alone where the act is
-  anchor-grade — verifies over the `record` frame as of the deposit's
-  base (`signature`, `not_enrolled_at_position`, `malformed`, above);
-  unclaimed: `claim_first` for any deposit other than the ceremony's own
-  genesis and claim. The tokens ahead of `content_session` stay ahead: a
-  content session's retry of an act another session committed still
-  answers the fold's own token (`nothing_changed`, `already_claimed`).
-* Behind the unclaimed arm, the CLAIM's own admission — `claim_residue`
-  (PUB-6.63, PUB-6.35 clause (b); AUTH RES-202; beside `claim_first` in
-  the pre-claim tokens'
-  convention): the claim deposit is admitted only where the top-level
-  account space — the accounts delegated under the claimant's node —
-  holds EXACTLY ONE principal above the genesis floor, the one this
-  ceremony's own `delegate` minted, and is refused otherwise from every
-  hand, bare and signed alike, the cure verbatim: "this board carries
-  pre-claim residue — re-genesis before claiming." The residue is another
-  hand's keyed partial (steps 1–4 by a stranger at an exposed port) or
-  the operator's own abandoned partial beside its lost-state retry; the
-  input is the same frontier `next_account_prefix` answers under the node
-  (`1.0.1` on a board with no residue) — cardinality and never provenance
-  (the latch, not the id's secrecy, is what makes the one counted
-  principal claimable by its minter alone); the floor is what the
-  daemon's own genesis seeded — no top-level account today, computed from
-  the genesis rather than assumed. A refused claim commits nothing and
-  the board stays unclaimed, claimable by nobody until re-genesis. The
-  fold's own verdicts stand ahead of it: an `already_claimed`,
-  `claimant_keyless` or `claimant_not_top_level` claim never reaches this
-  token.
+     Every other write refuses, `register_node` among them. Reads are
+     untouched.
+
+     Undecided: today that `insert` is admitted by its address, whatever
+     it carries. This may change.
+     <!-- design: asked SIGNED-OPS write-path B2 -->
+5. The `nullify` class, three cells, one for each class of target link. A
+   subtype by prefix is its class's member. It stands behind the
+   board-state gate. Before the claim any `nullify` answers `claim_first`.
+   Once claimed, a BARE owner's retraction landing in the published world
+   answers `signed_session_required`. Once admitted, the record's OWNER
+   gets the token, and any other caller answers plain `not_owner`:
+   * `nullify_not_retraction`: the target is CREDENTIAL-typed. The token
+     reaches the owner of the home the record is filed in.
+   * `nullify_not_revocation`: the target is GRANT-typed
+     (`1.1.0.1.0.1.0.3.90`, §The read predicate). A grant is withdrawn by
+     its revocation. The token reaches the owner of BOTH the record's home
+     and the target.
+     <!-- design: asked LINK-TYPES supersedes-and-replaces D3 -->
+   * `nullify_audit_view`: the target is of a class whose honored state is
+     read under the AUDIT view. The token reaches the owner of BOTH the
+     record's home and the target. The classes:
+     - the succession pair: `successor-of` `1.1.0.1.0.1.0.3.59` and the
+       delegator endorsement (`endorse`, `1.1.0.1.0.1.0.3.42`);
+     - the consumption marker (`1.1.0.1.0.1.0.3.91`) and the journal
+       designation (`1.1.0.1.0.1.0.3.22`);
+     - the rail record (`1.1.0.1.0.1.0.3.60`);
+     - the steward's classification link (`1.1.0.1.0.1.0.3.61`), where the
+       LINK's OWN HOME is published;
+     - the `replaces` link a grant is deposited with
+       (`1.1.0.1.0.1.0.3.12`, §The read predicate);
+     - the registry's classes (§Registry under §Operations): the binding
+       (`1.1.0.1.0.1.0.3.55`), the takedown record (`1.1.0.1.0.1.0.3.57`)
+       and the policy link (`1.1.0.1.0.1.0.3.58`), each with its subtype
+       rows by prefix;
+     - the registration's request rows, answer rows and approval link,
+       each at its own address (`1.1.0.1.0.1.0.3.54.1.1`, `…3.54.1.2`,
+       `…3.54.2.1`, `…3.54.2.2`, `…3.54.2.3`, `…3.54.4`);
+     - the SUPERSESSION CLAIM, `assert_sup`'s and `edit_link`'s, typed
+       `1.1.0.1.0.1.0.1.4`, where both of these hold:
+       - its `new` (its `to`, one address) is homed in a PUBLISHED
+         document, a version member being published as its chain is;
+       - its `old` (its `from`) is the claim's owner's own: a link that
+         owner owns, or a version member of that owner's own chain.
+         `publish`'s `supersede` names such a member (§The publish shot
+         and head-float).
+
+       Undecided: today a CREDENTIAL-typed `old` counts as the owner's own
+       where its SUBJECT is the account that owns the claim, wherever it
+       is homed. This may change.
+       <!-- design: asked PUB records B2 -->
+
+   OUTSIDE the list, each an ordinary link whose owner's retraction lands:
+   * the endpoint (`1.1.0.1.0.1.0.3.56`);
+   * the registration's vouch (`1.1.0.1.0.1.0.3.54.3`);
+   * the edition claim (`…3.14`);
+   * a draft-homed classification link;
+   * any other supersession claim.
+
+   ONE code covers the list; a client splits the face by the target's
+   type, which the owner can read.
+
+**Credential deposits**, writes whose TYPE slot names a credential type
+(§The claim ceremony and credentials), run a stricter order:
+
+* Ahead of any lock, the shape slots:
+  - `emit_not_make_link`: every credential-typed `emit`;
+  - `resolved_from`: a credential `make_link` whose `from` or `to` is the
+    V-spec form or the I-span form, and every credential-typed
+    `edit_link`;
+  - `replaces_not_credential`: a credential-typed `make_link` carrying a
+    `replaces` member. PERMANENT, from every hand.
+* Under the credential write lock, the identity fold's own verdict. A
+  deposit the fold would record but never honor is refused up front with
+  the fold's token:
+  - `malformed_shape`;
+  - `not_doc_one`: a credential link homed in a document of its account
+    other than doc 1;
+  - `no_holder`, `not_genesis_registry`, `not_holder_retirement`;
+  - `would_empty`: a retirement naming the whole enrolled set;
+  - `nothing_changed`, `already_claimed`, `claimant_keyless`,
+    `claimant_not_top_level`;
+  - `unpublished`: the deposit's home is a DRAFT document. It is read
+    ahead of the home pin and of the payload parse, so a draft-homed
+    deposit answers it whatever its record says;
+  - `malformed_payload:<sub>`, with `<sub>` one of `too_large`,
+    `foreign_content`, `missing_value`, `not_utf8`, `bad_record`,
+    `duplicate_key:<n>` and `empty`. `<n>` is a 1-based ENTRY index into
+    the record's `keys` or `fingerprints` array.
+* Then the daemon's own slots, in order:
+  1. ONE slot holding TWO tokens, in this order:
+     - `preview_key` FIRST: an enrollment record naming ANY key of the
+       preview kind, `fndsa512-preview-ed25519`, on a daemon launched
+       without `--allow-preview-keys` (§The claim ceremony and
+       credentials). It reaches EVERY enrollment record, a genesis
+       included. The test reads the entry's `alg` and decodes nothing, so
+       a preview key that also fails to decode answers this token.
+     - `undecodable_key`: valid-hex key bytes ANY HALF of which does not
+       decode. The Ed25519 half decodes to no point, the post-quantum half
+       to no key; the FN-DSA half's header byte is among its checks.
+       <!-- design: asked AUTH refusals D8 -->
+  2. `too_many_enrolled`: the enrolled-set cap, **16**, on the enroll arm
+     only. The ceremony's genesis is exempt from the SET's cap, but ONE
+     genesis record naming more than **16** keys answers this token too.
+  3. ONE slot holding TWO tokens, in this order:
+     - `content_session` FIRST: ANY credential-typed deposit (an
+       enrollment, a retirement or a claim) from a CONTENT-scoped session
+       (§Sessions), whatever key opened it. The act needs a FULL session.
+     - `anchor_session_required`: an anchor act from a session no ANCHOR
+       key of the account established. A bare session never satisfies it.
+       The anchor acts are:
+       - an anchor retirement;
+       - a post-genesis anchor-flagged enrollment;
+       - a genesis that is a HANDOFF, where the set that opens the account
+         holds an anchor.
+
+       A genesis is measured at the nearest KEYED account above its
+       address, the account whose keys open it. It is device-grade, from
+       any signed session, where it is one of:
+       - a HIRE's: beneath that account's agent space, a child of its
+         first sub-account `X.1`;
+       - a SPAWN's: beneath an AGENT, a keyed account standing at `P.1.n`
+         beneath its own nearest keyed account `P`;
+       - an ADMISSION's: a direct child of a forked lineage's SEAT, other
+         than that seat's own first sub-account. The seat is the
+         blocked-prefix list's binding-writing account, where the
+         operator's header names one that is not the claimant.
+
+       ANYWHERE ELSE beneath a party's keys it is that party's HANDOFF,
+       the first sub-account ITSELF included. A genesis into a top-level
+       account's first sub-account answers `not_genesis_registry` (above)
+       instead, from every hand. A top-level account's own genesis meets
+       no gate here.
+  4. The two board-state arms again:
+     - claimed: `signed_session_required` for ANY bare-session deposit,
+       genesis included. Then, still claimed, THE RECORD GRADE:
+       `attestation_required` where the record carries no `sig`. And
+       `attestation_invalid:<cause>` answers where no key verifies it as
+       of the deposit's base (`signature`, `not_enrolled_at_position`,
+       `malformed`, above);
+     - unclaimed: `claim_first` for any deposit other than the ceremony's
+       own genesis and claim.
+
+  The tokens ahead of `content_session` stay ahead: a content session's
+  retry of an act another session committed still answers the fold's own
+  token (`nothing_changed`, `already_claimed`).
+* Behind the unclaimed arm, the CLAIM's own admission, `claim_residue`.
+  The claim deposit is admitted only where the top-level account space
+  holds EXACTLY ONE principal above the genesis floor. It must be the one
+  this ceremony's own `delegate` minted. Otherwise it is refused, from
+  every hand, bare and signed alike. `next_account_prefix` under the node
+  answers the same frontier: `1.0.1` on a board with no residue. A refused
+  claim commits nothing, and the board stays unclaimed. The fold's own
+  verdicts stand ahead: an `already_claimed`, `claimant_keyless` or
+  `claimant_not_top_level` claim never reaches this token.
 
 ## Operations
 
@@ -7036,79 +6872,72 @@ its data directory `0700` and every file `0600`. Its proxy routes to it
 only while this endpoint answers `auth.claimant != null` and
 `auth.local_trust == false`.
 
-**The published head document** — `1.1.0.1.0.2`, the version-chain document
-`H` (PUB-6.65). The board's OWN daemon writes `H` as
-a NEW PUBLISHED VERSION of itself on the write path's cadence, a `skep-head`
-record: ONE JSON object whose members are, in this order and no other, `type`
-(`"skep-head"`), `format` (the journal stamp the `chain` was computed under,
-`"SKJ4"` today), `position`, `chain` (64 lowercase hex), `base` (the newest
-retained checkpoint at or below `position` — `seq`, `chain`, `body_hash` — or
-`null` before the first) and `prev` (the previous head's `position` and
-`chain`, or `null` at the first). No timestamp (two heads of one board at one
-position are byte-identical) and no `sig` — the head is UNSIGNED. THE CLAIM
-WRITES `H.1`: the board's first head is committed by the daemon in the claim's
-own serialized step, right after the claim link and before any later write is
-admitted, naming the claim's own position — so a claimed board has the board
-term every attested write's entry frame names (§Sessions,
-`attestation_invalid`) from the claim's step, or, after a refused `H.1`,
-from the next write's turn or the daemon's own try, whichever comes
-first: where the head writer's driver refuses it the claim stands and the
-head is OWED; the daemon tries it again with no write sent — the first try
-5 s after the refusal, each refused try doubling the wait, never more than a
-minute apart — under the write path's own serialization, so it is ordered
-against every write; an attested write that comes before the head answers
-`attestation_invalid:board_unavailable`, that write's own turn writes `H.1`
-(the "claimed, no head" test runs at every turn of the write path, a refused
-write's included, ahead of the cadence's triggers) and its retry is admitted
-— and a daemon that opens a claimed board whose journal
-holds no head (a crash between the claim and its head) writes `H.1` before it
-serves; where the cadence below already wrote a head before or at the claim,
-the claim writes none. Every later head is written when 64 commits that are
-not the writer's own have landed since the last head, OR the newest retained
-checkpoint moved, OR an hour has passed and the position moved — never on a
-peer's request, never twice for one position.
-`/health` is the LIVE pair (this instant, no address, uncopyable); `H` is the
-DURABLE record — addressable, guest-readable (`retrieve_v` on the bare `H`,
-no token, floats to the latest head; `H.k`, the k-th version member, is pinned
-forever), versioned and mirror-carried, and it survives reclamation as
-checkpoint state. It is what a peer holding an older head re-reads to check a
-newer history EXTENDS it: re-read `H.k` byte-equal and the board still stands
-by that `chain` at that `position`; different, gone, or superseded by an older
-newest head, and it does not. And a saved pair — a head's own `(position,
-chain)`, or a `/health` reading — is checked against the board's
-RECOMPUTATION at `GET /chain?at=<position>` (§Reading history), which a
-re-chained journal cannot pass while the byte compare of an untouched
-`H.k` still does. Each head shows on `/changes` as one public `publish` entry
-with `key: "system"`; the staging draft the record is composed in is a private
-document of the system account, masked at every class but the system's.
+**The published head document** is `1.1.0.1.0.2`, the version-chain
+document `H`. The board's own daemon writes each head as a new published
+version of `H`. Each is a `skep-head` record, ONE JSON object whose
+members are, in this order and no other:
 
-**The time document** — `1.1.0.1.0.4`, the version-chain document `T`,
-doc 4 of the system account, beside `H`. The board's OWN daemon writes `T`
-as a NEW PUBLISHED VERSION of itself on the write path's cadence, a
-`skep-time` record: ONE JSON object whose members are, in this order and
-no other, `type` (`"skep-time"`), `position` (the committed head at the
-write, read before the record's own write opens) and `time` (the
-daemon's clock at the write, unix milliseconds, never below the record
-before it). No `sig`. It is the sparse TIME ANCHOR: written when an hour
-has passed since the last record AND the position moved — never on a
-peer's request, never while the position stands still, never twice for
-one position, and never at the open, so a board younger than an hour
-holds none — through the same staging draft and the same door as the
-head, as a published member of `T`, so it survives reclamation as
-checkpoint state and a lost or torn `commits.log` alike. The head record
-is UNTOUCHED by it: `H.k` carries no timestamp, so two heads of one board
-at one position stay byte-identical. What the anchor is for: the
-`/changes` row's `time` is the EXACT source of a position's time, and
-where that row is gone — the feed lost below the walk's re-covered
-window — a read of a link's or a member's age (`read_link`'s and
-`doc_metadata`'s `time`, `time_from: "anchor"`) answers the newest record
-at or below the position, so every address minted after the first record
-is dated forever, to the hour. `T` is seeded at genesis, published and
-guest-readable, and holds no record until the first is written
-(`retrieve_v` on the bare `T` floats to the latest record, and delivers
-nothing before the first; `T.k` is pinned); each record shows on
-`/changes` as one public `publish` entry with `key: "system"`, its insert
-into the staging draft masked at every class but the system's.
+- `type`: `"skep-head"`;
+- `format`: the journal stamp the `chain` was computed under, `"SKJ4"`
+  today;
+- `position` and `chain` (64 lowercase hex): the commit chain at the
+  head's own position;
+- `base`: the newest retained checkpoint at or below `position`, as `seq`,
+  `chain` and `body_hash`, or `null` before the first;
+- `prev`: the previous head's `position` and `chain`, or `null` at the
+  first.
+
+<!-- design: asked DAEMON positions D1 -->
+
+The record carries no timestamp and no `sig`: the head is UNSIGNED.
+
+The claim's own step writes `H.1`, the board's first head, before any
+later write is admitted. Where that write is refused, the claim stands and
+the head is OWED. The daemon tries again with no write sent. Each refused
+try doubles the wait: the first try 5 s after the refusal, never more than
+a minute apart. Each write's own turn also writes an owed head. An
+attested write that comes before it answers
+`attestation_invalid:board_unavailable`, and its retry is admitted. A
+daemon that opens a claimed board whose journal holds no head writes `H.1`
+before it serves.
+
+Every later head is written when one of these holds, never on a peer's
+request and never twice for one position:
+
+- 64 commits that are not the writer's own have landed since the last
+  head;
+- the newest retained checkpoint moved;
+- an hour has passed, and the position moved.
+
+`H` is guest-readable. `retrieve_v` on the bare `H` floats to the latest
+head; `H.k`, the k-th version member, is pinned forever. Each head shows
+on `/changes` as one public `publish` entry with `key: "system"`.
+
+**The time document** is `1.1.0.1.0.4`, the version-chain document `T`,
+doc 4 of the system account. The board's own daemon writes each record as
+a new published version of `T`. Each is a `skep-time` record, ONE JSON
+object whose members are, in this order and no other:
+
+- `type`: `"skep-time"`;
+- `position`: the committed head at the write, read before the record's
+  own write opens;
+- `time`: the daemon's clock at the write, unix milliseconds, never below
+  the record before it.
+
+No `sig`. A `/changes` row's `time` is the exact source of a position's
+time. Where that row is gone, `read_link`'s and `doc_metadata`'s `time`
+answers the newest record at or below the position, with
+`time_from: "anchor"`. `T` stands from genesis, published and
+guest-readable. `retrieve_v` on the bare `T` floats to the latest record
+and delivers nothing before the first; `T.k` is pinned. Each record shows
+on `/changes` as one public `publish` entry with `key: "system"`.
+<!-- design: asked OPS monitoring D3 -->
+
+Undecided: today the daemon writes a record once an hour has passed since
+the last one and the position has moved. It never writes two for one
+position. It writes none at the open, so a board younger than an hour
+holds none. This may change.
+<!-- design: asked DAEMON write-path B1 -->
 
 **`GET /`** (only in builds with the `client` feature) →
 `200 text/html`: the guest reader, a web page. The page presents no
@@ -7148,10 +6977,9 @@ token-accepting (§Sessions).
 
 ## A first board, end to end
 
-A fresh board is UNCLAIMED, and an unclaimed daemon admits only the
-opening below — every other write refuses `claim_first` (§Credential
-refusals); reads are open throughout. The claim ceremony, entirely in
-ordinary wire ops:
+A fresh board is UNCLAIMED. It admits only the opening below; every other
+write refuses `claim_first` (§Credential refusals). Reads are open
+throughout. The claim ceremony, entirely in ordinary wire ops:
 
 ```
 POST /session          {"principal": 0}                # bootstrap, bare
@@ -7161,9 +6989,9 @@ POST /session          {"principal": 900}              # the owner, bare
 POST /op   (session)   {"op": "create_new_document", "account": <account>}    # doc 1 — the home mint, and the mailbox <account>.0.2 in its commit
 ```
 
-Compose the enrollment record (§The claim ceremony and credentials) and
-seat it in doc 1 as ONE composite value — one position, so one address
-names the whole record:
+Compose the enrollment record (§The claim ceremony and credentials). Seat
+it in doc 1 as ONE composite value, one position, so one address names the
+whole record:
 
 ```
 POST /op   (session)   {"op": "insert", "doc": <doc 1>, "at": {"subspace": "1", "ordinal": "1"},
@@ -7171,17 +6999,13 @@ POST /op   (session)   {"op": "insert", "doc": <doc 1>, "at": {"subspace": "1", 
                         "values": [{"atom": "{\"type\":\"skep-enroll\",\"keys\":[{\"alg\":\"mldsa65-ed25519\",\"key\":\"<3968 hex>\",\"anchor\":true,\"label\":\"paper\"},{\"alg\":\"mldsa65-ed25519\",\"key\":\"<3968 hex>\",\"anchor\":false,\"label\":\"notebook\"}]}"}]}
 ```
 
-The insert is DECLARED under the record's class type (`"deposit":
-"1.1.0.1.0.1.0.3.1"`, T_enroll; §Arrangement): doc 1 is born published,
-and a record atom declared under a type the deposit class holds is the
-write a published document admits — an undeclared insert into it, or one
-declared under any other type, is the in-place edit the store refuses
-`published_target`. The store's test is session-blind, so this bare
-pre-claim insert is admitted on it. The `make_link` below carries the
-SAME type (PUB-2.63).
+The insert is DECLARED under the record's class type,
+`"deposit": "1.1.0.1.0.1.0.3.1"` (T_enroll; §Arrangement). Doc 1 is born
+published. An undeclared insert into it, or one declared under any other
+type, is refused `published_target`. The `make_link` below carries the
+SAME type.
 
-Deposit it — the genesis enrollment, then (from a signed session,
-proving custody before the flip) the claim:
+Deposit the genesis enrollment, then the claim from a signed session:
 
 ```
 POST /op   (session)   {"op": "make_link", "home": <doc 1>,
@@ -7195,8 +7019,8 @@ POST /op   (signed)    {"op": "make_link", "home": <doc 1>,
                         "ty":   {"addrs": ["1.1.0.1.0.1.0.3.3"]}}       # T_claim — the board flips claimed
 ```
 
-And the board names its link types to anyone, from its first open
-(§Registry; §Link discovery reads) — a guest, no session:
+Any guest, with no session, can read the board's link types from its first
+open (§Registry; §Link discovery reads):
 
 ```
 POST /op               {"op": "find_links_ftt", "q": {"from": "any",
@@ -7211,9 +7035,8 @@ POST /op               {"op": "retrieve_v", "specs": [{"doc": "1.1.0.1.0.1", "sp
                                                                   # → the section: "citation" on its first line
 ```
 
-Then ordinary work — remembering that doc 1 is born published, so on
-the claimed board its content takes a signed session; a bare session
-(CLAIMED-PERMISSIVE) writes drafts:
+Then ordinary work. Doc 1 is born published, so on the claimed board its
+content takes a signed session; a bare session writes drafts:
 
 ```
 POST /op   (session)   {"op": "create_new_document", "account": <account>}    # a draft document
@@ -7222,5 +7045,5 @@ POST /op               {"op": "retrieve_v", "specs": [{"doc": <doc>, "span": {"s
 ```
 
 The insert seats five single-byte values at positions 1..=5 (§Content
-values), which is exactly why the retrieve's width is `"0.5"` and the
-delivery is `[{"content": "hello"}]`.
+values), so the retrieve's width is `"0.5"` and the delivery is
+`[{"content": "hello"}]`.

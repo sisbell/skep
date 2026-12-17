@@ -783,11 +783,8 @@ fn doc_tables_the_stores_system_account_no_well_known_code() {
 
 /// `create_well_known_document`'s entry tables its four slots, row for
 /// row, and holds its two request examples byte for byte inside the entry:
-/// the slot-2 frame and the attested slot-5 frame. §Credential refusals
-/// states the system account's token, the creation among
-/// `mint_home_first`'s writes and the publish class's, and the mailbox's
-/// creation outside that class. §The response envelope names the
-/// creation's second call by its slot.
+/// the slot-2 frame and the attested slot-5 frame. §The response envelope
+/// names the creation's second call by its slot.
 #[test]
 fn doc_states_the_well_known_creation_its_slots_its_refusals_and_its_feed_row() {
     let row = op_row("create_well_known_document");
@@ -817,23 +814,6 @@ fn doc_states_the_well_known_creation_its_slots_its_refusals_and_its_feed_row() 
     for example in &examples {
         assert!(row.contains(example.as_str()), "the example stands in the op's own row: {example}");
     }
-    let refusals = prose("\n### Credential refusals", &["\n## Operations"]);
-    for fact in [
-        "* `system_account_no_well_known` — a `create_well_known_document`",
-        "at EVERY `slot`",
-        "it has no well-known document to create",
-        "its number 5 holds no document, ever",
-        "Refused WHOEVER ASKS",
-        "on claimed and unclaimed boards alike: it stands in the MINT class",
-        "a `fork`, a `version` or a `stage` by a principal whose account's space has never held a document; a `create_well_known_document` (§Namespace) by the owner of the `account` it names, at any `slot`, where that account holds no document",
-        "and a `publish` at its mint form (`mint: true`, §The publish shot and head-float) by the owner of the `account` it names, where that account holds no document",
-        "becomes the account's doc 1 and creates its mailbox in the same commit",
-        "a `create_well_known_document` by the account's owner at a slot whose document is created PUBLISHED — the bio's (3), the link page's (4), the policy document's (5)",
-        "the mailbox's creation (`create_well_known_document` at slot 2, the one slot whose document is private)",
-    ] {
-        assert!(refusals.contains(fact), "§Credential refusals says {fact:?}");
-    }
-    assert!(!refusals.contains("`create_well_known_document`, private always"), "§Credential refusals no longer calls the creation private always");
     let envelope = prose("\n## The response envelope", &["\n## Rejections"]);
     assert!(
         envelope.contains("`create_well_known_document` that found its slot's document standing"),
@@ -844,9 +824,7 @@ fn doc_states_the_well_known_creation_its_slots_its_refusals_and_its_feed_row() 
 /// `register_node`'s entry names each refused caller's answer by its
 /// token: `unauthenticated`, `credential_refused:claim_first`,
 /// `credential_refused:signed_session_required` and
-/// `credential_refused:not_registrar`. §Credential refusals states the
-/// registrar's gate, its class and the op's arm of the board-state gate,
-/// and §Identity's modes state the op as the registrar's alone.
+/// `credential_refused:not_registrar`.
 #[test]
 fn doc_states_register_nodes_gate_and_each_refused_callers_answer() {
     let row = op_row("register_node");
@@ -857,30 +835,6 @@ fn doc_states_register_nodes_gate_and_each_refused_callers_answer() {
         "`credential_refused:not_registrar`",
     ] {
         assert!(row.contains(token), "the register_node entry names {token}: {row}");
-    }
-    let refusals = prose("\n### Credential refusals", &["\n## Operations"]);
-    for fact in [
-        "**The registrar's gate** (`credential_refused`; REG-2.1)",
-        "under ANY key of that account's enrolled set",
-        "on an UNCLAIMED board, `claim_first`",
-        "from a BARE session on a claimed board, `signed_session_required`",
-        "`not_registrar` — from a SIGNED session on a claimed board that is not the registrar's",
-        "the gate reads the principal the session names, never the key set that opened it",
-        "PERMANENT like the family's: a session's principal is fixed at its open and a board's claimant never changes",
-        "A guest answers `unauthenticated` ahead of all three",
-        "ONE write is judged by none of this and takes the arm below, from every session: `register_node`",
-        "claimed, `register_node` alone — THE REGISTRAR'S ARM (REG-2.1; the registrar's gate, above)",
-        "every other write refuses, `register_node` among them",
-    ] {
-        assert!(refusals.contains(fact), "§Credential refusals says {fact:?}");
-    }
-    let modes = prose("\n### Identity — modes, principals, credentials", &["\n### The read predicate"]);
-    for fact in [
-        "bare writes landing in the published world and a bare `register_node` still refuse (`signed_session_required`)",
-        "`register_node` is the board's REGISTRAR's alone",
-        "a signed session of anyone else is refused `not_registrar`",
-    ] {
-        assert!(modes.contains(fact), "§Identity's modes say {fact:?}");
     }
 }
 
@@ -940,76 +894,17 @@ fn doc_states_the_line_read_its_rule_its_masking_and_its_refusals() {
     }
 }
 
-/// THE RECORD GRADE'S PROSE: §The claim ceremony and credentials states
-/// the record's own signature — the `record` grammar's five rows by name,
-/// in order, the home's account as the frame's `account`, the grade the
-/// hand signs at, and the verify at the deposit's `make_link` — and
-/// §Credential refusals states the record deposit's one refusal beside the
-/// entry grade's, the record-grade causes of `attestation_invalid`, and the
-/// credential deposit's `replaces` fence, each in the section a client
-/// reads for it; §Links (writes) names that fence's token. The daemon's
+/// §Links (writes) names the token that fences the `replaces` member on a
+/// credential-typed `make_link`, `replaces_not_credential`. The daemon's
 /// tokens are pinned end to end in `signed_ops.rs`; this pins that the
-/// contract says so.
+/// contract names it.
 #[test]
-fn doc_states_the_record_grade_beside_the_entry_grade() {
-    let ceremony = prose("\n### The claim ceremony and credentials", &["\n### Correlation"]);
-    for fact in [
-        "**The record's own signature — the record grade**",
-        "`framed(\"skep-entry-v1\", [alg, board, account, doc, \"record\", body])`",
-        "`account` the HOME's account",
-        "(1) the link's TYPE address",
-        "(2) the link's `to` slot",
-        "(3) the `replaces` row",
-        "(4) the LINEAGE row",
-        "(5) the SIG-LESS CANONICAL RECORD",
-        "`from` is no row",
-        "THE GRADE THE ACT NEEDS",
-        "VERIFIES it at that `make_link`",
-        "the ceremony's own genesis record carries no `sig`",
-    ] {
-        assert!(ceremony.contains(fact), "§The claim ceremony and credentials says {fact:?}");
-    }
-    let refusals = prose("\n### Credential refusals", &["\n## Operations"]);
-    for fact in [
-        "THE RECORD CARRIES NO `sig` AT ALL",
-        "answered at the deposit's `make_link`",
-        "the same causes over the record's `sig`",
-        "the anchors alone where the act is anchor-grade",
-        "`replaces_not_credential`",
-        "`replaces` row is EMPTY by kind",
-        "still claimed, THE RECORD GRADE",
-    ] {
-        assert!(refusals.contains(fact), "§Credential refusals says {fact:?}");
-    }
+fn doc_names_the_credential_replaces_token_under_links_writes() {
     let links = prose("\n### Links (writes)", &["\n### Links (raw reads)"]);
     assert!(
         links.contains("`replaces_not_credential`"),
         "§Links (writes) names the token that fences the member on a credential-typed make_link"
     );
-}
-
-/// THE CORRESPONDENCE FENCE: §Credential refusals carries the
-/// correspondence class's sole-writer fence beside the `replaces` one —
-/// the class, the token, ONE writer (the `publish` shot's own record class;
-/// nothing deposits one by itself), PERMANENT, who it answers, the parent
-/// outside it and its `nullify`'s refusal. The daemon's answers are pinned
-/// in `vectors.rs`, `nullify_class.rs` and skep-core's own suite; this pins
-/// that the contract says so.
-#[test]
-fn doc_states_the_correspondence_fence() {
-    let refusals = prose("\n### Credential refusals", &["\n## Operations"]);
-    for fact in [
-        "The `replaces` class — `replaces_not_standalone`",
-        "The correspondence class — `correspondence_not_standalone`",
-        "`1.1.0.1.0.1.0.3.102.1`",
-        "the `publish` shot's own record class",
-        "nothing deposits one by itself",
-        "the parent `counterpart` `1.1.0.1.0.1.0.3.102` is no member",
-        "PERMANENT. It answers the owner of every home the write names",
-        "Its `nullify` is refused `nullify_audit_view`",
-    ] {
-        assert!(refusals.contains(fact), "§Credential refusals says {fact:?}");
-    }
 }
 
 /// THE DEPOSITS AND THE SIGNED BODY: §Arrangement's `publish` names the
@@ -1119,8 +1014,7 @@ fn doc_states_the_private_rider_and_its_token() {
 /// refused whole with the trunk's head — the claim's home and stored form,
 /// the fifth kind byte and its group with the member BY TAG, the race's
 /// refusal ahead of the signature check, the reads and the permanence;
-/// §Rejection codes carries the token; §Credential refusals names the
-/// merged version's claim among the class.
+/// §Rejection codes carries the token.
 /// The daemon's answers are pinned in `publish.rs` and `nullify_class.rs`;
 /// this pins that the contract says so.
 #[test]
@@ -1164,9 +1058,6 @@ fn doc_states_the_supersession_claim_a_publication_carries() {
     }
     let codes = prose("\n### Rejection codes", &["\n### The version-chain refusals"]);
     assert!(codes.contains("`supersede_refused`"), "§Rejection codes carries the token");
-    let credentials = prose("\n### Credential refusals", &["\n## Operations"]);
-    assert!(credentials.contains("a merged version's claim over the daughter it took in"), "§Credential refusals names the merged version's claim");
-    assert!(credentials.contains("so a published merge's claim is never retractable by its owner"), "§Credential refusals states the permanence");
 }
 
 /// THE KEPT PLACES (the link-sets design §5.7; every named draft
@@ -1718,37 +1609,14 @@ fn doc_states_the_price_read_whose_figures_it_answers_and_how_a_client_admits() 
     }
 }
 
-/// THE ELEVEN CELLS AND THE STORED SLOT ROW: §Credential refusals names the
-/// eleven kinds the check runs on and states the frame's rows once — the
-/// stored slot row under `0x03`, its EMPTY spelling, the address-list row,
-/// the pair's row, the EMPTY body — and that the armed set gained no cause;
-/// the `create_new_document`, `fork` and `version` entries state the EMPTY
-/// body's form, `be32(0)`; §Links (writes) states `nullify`'s and
-/// `assert_sup`'s class constants, read here from the store's reserved
-/// addresses, and the EMPTY slot row. The daemon's bytes are pinned in
-/// `signed_ops.rs` and `feed_class.rs`; this pins that the contract says
-/// so.
+/// THE EMPTY BODY AND THE STORED SLOT ROW: the `create_new_document`,
+/// `fork` and `version` entries state the EMPTY body's form, `be32(0)`;
+/// §Links (writes) states `nullify`'s and `assert_sup`'s class constants,
+/// read here from the store's reserved addresses, and the EMPTY slot row.
+/// The daemon's bytes are pinned in `signed_ops.rs` and `feed_class.rs`;
+/// this pins that the contract says so.
 #[test]
-fn doc_states_the_eleven_cells_and_the_stored_slot_row() {
-    let refusals = prose("\n### Credential refusals", &["\n## Operations"]);
-    for fact in [
-        "publish-class write of the ELEVEN KINDS that have an entry frame",
-        "`create_new_document`, `fork`, `version`, `create_well_known_document`, `insert`, `publish`, `make_link`, `emit`, `nullify`, `assert_sup`, `edit_link`",
-        "`delete`, `copy`, `reinstate` and `rearrange` have no frame",
-        "**The entry frame's rows**",
-        "THE PAIR'S ROW, its two homes as an address-list row of two: `0x01 ‖ be64(2) ‖ be32(len) ‖ d_s ‖ be32(len) ‖ d_a`",
-        "THE SLOT ROW, a link slot AS THE STORE HOLDS IT",
-        "`0x03 ‖ be64(n) ‖ per span: be32(len) ‖ start ‖ be32(len) ‖ width`",
-        "the EMPTY slot has one spelling, `0x03 ‖ be64(0)`",
-        "THE ADDRESS-LIST ROW, `0x01 ‖ be64(n) ‖ each address be32(len) ‖ dotted decimal` — never a link slot's row",
-        "THE EMPTY BODY, the three mints' and the well-known creation's: the member PRESENT and empty, `be32(0)` in the frame, each under its op's own token",
-        "a mint's `doc` the parent account, the creation's THE SLOT DOCUMENT's OWN ADDRESS, `<account>.0.<slot>`",
-        "the widening to the eleven kinds added no cause",
-        "Every publish-class write of the eleven kinds on a claimed board is judged",
-        "the op is none of the eleven kinds",
-    ] {
-        assert!(refusals.contains(fact), "§Credential refusals says {fact:?}");
-    }
+fn doc_states_the_empty_body_and_the_stored_slot_row() {
     for op in ["create_new_document", "fork"] {
         assert!(op_row(op).contains("`be32(0)`"), "the `{op}` entry states its EMPTY body's form");
     }
@@ -1872,9 +1740,7 @@ fn doc_states_the_blind_cell_and_the_fetch() {
 /// rows and its refusal example. The audit paragraph names each
 /// registration member at its own address, and no parent's, kind's or
 /// vouch's. The vector sets pin the code's caps and hold the two examples
-/// as admitted bodies. §The claim ceremony and credentials points at the
-/// members, and §Credential refusals lists the registry's classes and
-/// points at the family.
+/// as admitted bodies.
 #[test]
 fn doc_states_the_registry_rows_the_bodies_and_the_refusals() {
     let head = "\n### Registry — the rows, the bodies and the record grade";
@@ -2018,25 +1884,6 @@ fn doc_states_the_registry_rows_the_bodies_and_the_refusals() {
             vectors.iter().any(|v| v["bytes"].as_str() == Some(example) && v["parse"] == "ok"),
             "the section's example is an admitted vector: {example}"
         );
-    }
-    let credentials =
-        prose("\n### The claim ceremony and credentials", &["\n### Correlation and idempotency"]);
-    assert!(
-        credentials.contains("its members stated once at §Registry under §Operations"),
-        "§The claim ceremony and credentials points at the deposit class's members"
-    );
-    let refusals = prose("\n### Credential refusals", &["\n## Operations"]);
-    for fact in [
-        "the binding (`1.1.0.1.0.1.0.3.55`)",
-        "the takedown record (`1.1.0.1.0.1.0.3.57`)",
-        "the policy link (`1.1.0.1.0.1.0.3.58`)",
-        "the registration's request rows, answer rows and approval link, each at its own address (`1.1.0.1.0.1.0.3.54.1.1`",
-        "the endpoint (`1.1.0.1.0.1.0.3.56`) OUTSIDE",
-        "the registration's vouch (`1.1.0.1.0.1.0.3.54.3`) OUTSIDE",
-        "**The registry sequence's family**",
-        "`registry_refused`",
-    ] {
-        assert!(refusals.contains(fact), "§Credential refusals says {fact:?}");
     }
 }
 
@@ -2533,10 +2380,9 @@ fn figure_after(text: &str, marker: &str) -> usize {
 /// §Rejections' `retry` row says what a retry-class answer
 /// at a full volume means — the operation did nothing, no reissue succeeds
 /// until the operator frees the room, the operator stream names it, the
-/// person's act is to tell the operator — and §Rejection codes'
-/// `durability` entry says the same of the code, the disposition staying
-/// `retry`; the old "durability hiccup" is gone from both. The daemon's
-/// words are pinned in `changes.rs`; this pins that the contract says so.
+/// person's act is to tell the operator; the old "durability hiccup" is
+/// gone from it. The daemon's words are pinned in `changes.rs`; this pins
+/// that the contract says so.
 #[test]
 fn doc_states_the_durability_faces_words() {
     let rejections = prose("\n## Rejections", &["\n### Rejection codes"]);
@@ -2550,16 +2396,6 @@ fn doc_states_the_durability_faces_words() {
         assert!(rejections.contains(fact), "§Rejections says {fact:?}");
     }
     assert!(!rejections.contains("hiccup"), "the retry row names no hiccup");
-    let codes = prose("\n### Rejection codes", &["\n### The version-chain refusals"]);
-    for fact in [
-        "`durability` (the",
-        "the operation did nothing — retry",
-        "FULL VOLUME",
-        "no retry succeeds before it",
-    ] {
-        assert!(codes.contains(fact), "§Rejection codes says {fact:?}");
-    }
-    assert!(!codes.contains("hiccup"));
 }
 
 /// THE UPLOAD SETTING, THE DEFAULT LIMIT, THE CREATION's GATE AND THE

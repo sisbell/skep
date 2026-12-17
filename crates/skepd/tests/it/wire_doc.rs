@@ -739,8 +739,7 @@ fn op_row(name: &str) -> String {
 /// The `new_id` bound is one number in two places, the `delegate` entry and
 /// the codec's parse. The first backticked number of two or more digits in
 /// the entry is read out, checked to be 2^53 − 1, and handed to the codec:
-/// that bound parses, and one past it does not. §Value encodings' integer
-/// note states the bound, and does not speak of a principal count.
+/// that bound parses, and one past it does not.
 #[test]
 fn doc_new_id_bound_is_the_codecs_own() {
     let row = op_row("delegate");
@@ -757,16 +756,6 @@ fn doc_new_id_bound_is_the_codecs_own() {
     let frame = |id: u64| format!(r#"{{"new_id":{id},"new_prefix":"1.0.2","op":"delegate"}}"#);
     assert!(codec.parse(frame(bound).as_bytes()).is_ok(), "the doc's own bound is admitted");
     assert!(codec.parse(frame(bound + 1).as_bytes()).is_err(), "one past it is a parse fault");
-
-    let note = prose("**Machine-bounded integers**", &["\n**Spans**"]);
-    assert!(
-        !note.contains("principal count"),
-        "the integer note no longer calls a principal id unreachable: {note}"
-    );
-    assert!(
-        note.contains("`delegate` refuses a `new_id` above 2^53 − 1 at the parse"),
-        "the integer note states the bound: {note}"
-    );
 }
 
 /// §Rejection codes carries the store's code for a well-known creation
@@ -783,8 +772,7 @@ fn doc_tables_the_stores_system_account_no_well_known_code() {
 
 /// `create_well_known_document`'s entry tables its four slots, row for
 /// row, and holds its two request examples byte for byte inside the entry:
-/// the slot-2 frame and the attested slot-5 frame. §The response envelope
-/// names the creation's second call by its slot.
+/// the slot-2 frame and the attested slot-5 frame.
 #[test]
 fn doc_states_the_well_known_creation_its_slots_its_refusals_and_its_feed_row() {
     let row = op_row("create_well_known_document");
@@ -814,11 +802,6 @@ fn doc_states_the_well_known_creation_its_slots_its_refusals_and_its_feed_row() 
     for example in &examples {
         assert!(row.contains(example.as_str()), "the example stands in the op's own row: {example}");
     }
-    let envelope = prose("\n## The response envelope", &["\n## Rejections"]);
-    assert!(
-        envelope.contains("`create_well_known_document` that found its slot's document standing"),
-        "§The response envelope names the creation's second call by its slot"
-    );
 }
 
 /// `register_node`'s entry names each refused caller's answer by its
@@ -856,15 +839,13 @@ fn doc_universal_grants_row_states_the_covered_prefix_and_the_guests_empty_answe
     }
 }
 
-/// The line read's cap, its place in head-float, and its answer's shape.
+/// The line read's cap and its place in head-float.
 ///
 /// The cap on `line_numbers`' two lists is one number in two places, so it
 /// is read out of the entry and handed to the codec: a list of that many
 /// entries parses and one more does not. Head-float names the read among
-/// the reads that float. §The response envelope's `line_numbers` shape
-/// states its three members and the `null` of a line that names none. The
-/// daemon's answers are pinned in `line_numbers.rs`; this pins that the
-/// contract says so.
+/// the reads that float. The daemon's answers are pinned in
+/// `line_numbers.rs`; this pins that the contract says so.
 #[test]
 fn doc_states_the_line_read_its_rule_its_masking_and_its_refusals() {
     let row = op_row("line_numbers");
@@ -883,15 +864,6 @@ fn doc_states_the_line_read_its_rule_its_masking_and_its_refusals() {
         float.contains("`retrieve_v`, `line_numbers`, `retrieve_doc_v_span`"),
         "head-float names the read: {float}"
     );
-    let shape = prose("\n**`line_numbers`** — line_numbers", &["\n**`span_set`**"]);
-    for fact in [
-        "`positions` is one `{line, masked}` for each position asked",
-        "`lines` one `{start, masked}` for each line asked",
-        "or `null`, in the line's own place, where the number names no line of the document",
-        "`count` is `{n, masked}`, the document's line count, always present",
-    ] {
-        assert!(shape.contains(fact), "the line_numbers shape says {fact:?}: {shape}");
-    }
 }
 
 /// §Links (writes) names the token that fences the `replaces` member on a
@@ -915,10 +887,9 @@ fn doc_names_the_credential_replaces_token_under_links_writes() {
 /// home, the plan with its two skips, that a skipped entry has no group
 /// in the signed body, the memo ahead of the admission, and the eight
 /// tokens' rows, each permanent, with their sites; §Rejection codes
-/// carries the eight tokens; §Links (writes) the `retract` entry's token;
-/// and §Correlation and idempotency the memo's place. The daemon's answers
-/// are pinned in `publish.rs` and `signed_ops.rs`; this pins that the
-/// contract says so.
+/// carries the eight tokens; and §Links (writes) the `retract` entry's
+/// token. The daemon's answers are pinned in `publish.rs` and
+/// `signed_ops.rs`; this pins that the contract says so.
 #[test]
 fn doc_states_the_deposits_their_body_and_their_tokens() {
     let arrangement = prose("\n### Arrangement (document editing)", &["\n### Media"]);
@@ -954,8 +925,6 @@ fn doc_states_the_deposits_their_body_and_their_tokens() {
     }
     let links = prose("\n### Links (writes)", &["\n### Links (raw reads)"]);
     assert!(links.contains("`retract_refused`"), "§Links (writes) names the retract entry's token");
-    let memo = prose("\n### Correlation and idempotency", &["\n### HTTP status codes"]);
-    assert!(memo.contains("the memo is read BEFORE the write is judged"), "§Correlation states the memo's place");
 }
 
 /// THE PRIVATE RIDER (skep #894): §Arrangement's `publish` names
@@ -1068,10 +1037,9 @@ fn doc_states_the_supersession_claim_a_publication_carries() {
 /// §The publish shot and head-float states the re-window of EVERY named
 /// draft at its own places, its order, its check by membership, that no
 /// `also` draft's recorded base moves, and its refusal with the entry AND
-/// the draft; §Rejections states `site.addr` on the two re-window codes;
-/// and §Rejection codes carries the token. The daemon's answers are pinned
-/// in `publish.rs` and skep-core's suite; this pins that the contract says
-/// so.
+/// the draft; and §Rejection codes carries the token. The daemon's answers
+/// are pinned in `publish.rs` and skep-core's suite; this pins that the
+/// contract says so.
 #[test]
 fn doc_states_the_kept_places_and_their_refusal() {
     let arrangement = prose("\n### Arrangement (document editing)", &["\n### Media"]);
@@ -1107,11 +1075,6 @@ fn doc_states_the_kept_places_and_their_refusal() {
     ] {
         assert!(shot.contains(fact), "§The publish shot and head-float says {fact:?}");
     }
-    let rejections = prose("\n## Rejections", &["\n### Rejection codes"]);
-    assert!(
-        rejections.contains("On the publication's two re-window refusals, `kept_place_moved` and `stray_place_unrecorded`, `addr` names the draft being re-windowed"),
-        "§Rejections states `site.addr` on the two re-window codes"
-    );
     let codes = prose("\n### Rejection codes", &["\n### The version-chain refusals"]);
     assert!(codes.contains("`kept_place_moved`"), "§Rejection codes carries the token");
 }
@@ -1122,9 +1085,7 @@ fn doc_states_the_kept_places_and_their_refusal() {
 /// only where it is `true`, `malformed` without `draft`, leaving the
 /// draft's recorded base and merge marker standing, and signed as the same
 /// shot moving it. §The publish shot and head-float states that a shot
-/// setting it moves no base. The response envelope's `doc_metadata` states
-/// that it moves neither base nor marker, and lists it among the writes
-/// that leave the marker untouched.
+/// setting it moves no base.
 #[test]
 fn doc_states_the_kept_base() {
     let arrangement = prose("\n### Arrangement (document editing)", &["\n### Media"]);
@@ -1142,22 +1103,14 @@ fn doc_states_the_kept_base() {
         shot.contains("A shot setting `keep_base` (§Arrangement, `publish`) moves no base at all"),
         "§The publish shot and head-float states the kept base"
     );
-    let envelope = prose("\n## The response envelope", &["\n## Rejections"]);
-    for fact in [
-        "a `publish` setting `keep_base` (§Arrangement, `publish`) moves neither",
-        "and a `publish` setting `keep_base` among them",
-    ] {
-        assert!(envelope.contains(fact), "§The response envelope says {fact:?}");
-    }
 }
 
 /// The contract states the marker put back (skep #870).
 ///
 /// The `set_arrangement` row names `merge.at` and the token of its
-/// refusal; §Rejection codes carries the token; and the response
-/// envelope's `doc_metadata` keeps the position through a take-back's
-/// undo. The daemon's answers are pinned in `set_arrangement.rs` and the
-/// stores' suites; this pins that the contract says so.
+/// refusal; and §Rejection codes carries the token. The daemon's answers
+/// are pinned in `set_arrangement.rs` and the stores' suites; this pins
+/// that the contract says so.
 #[test]
 fn doc_states_the_marker_put_back() {
     let landing = op_row("set_arrangement");
@@ -1166,8 +1119,6 @@ fn doc_states_the_marker_put_back() {
     }
     let codes = prose("\n### Rejection codes", &["\n### ", "\n## "]);
     assert!(codes.contains("`marker_not_restorable`"), "§Rejection codes carries the token");
-    let envelope = prose("\n## The response envelope", &["\n## Rejections"]);
-    assert!(envelope.contains("PUT BACK as it stood by one whose `merge` names the marker's `at`"), "§The response envelope keeps the position");
 }
 
 /// THE STRAY PLACES (the link-sets design §5.7, "AND THE STRAY PLACES WITH
@@ -1436,11 +1387,8 @@ fn doc_states_a_drafts_tree_height_and_an_originals_type_are_priced_at_the_calle
 /// shapes refused whole, that absent and `null` are the whole form, and
 /// each cap in its unit — the stretch row of the signed body and that a
 /// shot naming none signs as before, what a reader composes the body from,
-/// and what a member-position end's ordinals count; §The response
-/// envelope's `doc_metadata` entry states the stretch list in the member's
-/// terms, where the positions stand, and the depth of the chain with the
-/// bound no board enforces; `set_arrangement`'s row states the ispans one
-/// frame places; and
+/// and what a member-position end's ordinals count; `set_arrangement`'s
+/// row states the ispans one frame places; and
 /// §The publish shot says what a shot journals and what no member stores.
 /// The daemon's behaviour is pinned in `publish.rs` and `signed_ops.rs`;
 /// this pins that the contract says so.
@@ -1472,19 +1420,6 @@ fn doc_states_the_stretch_list_its_signed_row_and_the_terms_a_member_serves() {
     ] {
         assert!(row.contains(fact), "the `publish` row says {fact:?}");
     }
-    let entry = prose_after("\n## The response envelope", "\n**`doc_metadata`** —", &["\n**`", "\n## "]);
-    for fact in [
-        "`stretches` is THE SHOT's STRETCH LIST IN THE MEMBER's TERMS: `null` for a member whose shot named none",
-        "a list of `{\"start\", \"width\", \"placed\"}`, decimal strings, one entry per stretch the request named, in its order",
-        "each stretch's `placed` positions open at its `start` plus the positions the stretches before it placed, less the widths they replaced",
-        "`chain_depth` is THE DEPTH OF THE MEMBER's CHAIN OF BASES, a number",
-        "`0` for a member of a shot that named none, and for one that named them one more than its base's",
-        "The board enforces no bound on it",
-        "the client library's landers once in 64",
-        "All five are `null` where the address named carries no terms",
-    ] {
-        assert!(entry.contains(fact), "the `doc_metadata` entry says {fact:?}");
-    }
     let placed = format!("{} ispans", grouped(skep_arrangement::MAX_PLACED_ISPANS));
     assert!(op_row("set_arrangement").contains(&placed), "the `set_arrangement` row states the ispans one frame places, {placed:?}");
     let shot = prose("\n### The publish shot and head-float", &["\n### Credential refusals"]);
@@ -1509,7 +1444,7 @@ fn doc_states_the_stretch_list_its_signed_row_and_the_terms_a_member_serves() {
 }
 
 /// THE PRICE READ. §Arrangement's `publish_cost` row and §The response
-/// envelope's entry carry what a client builds on. The row: the members are
+/// envelope's example carry what a client builds on. The row: the members are
 /// a `publish`'s, each parsed as `publish` parses it; no `attest`; the
 /// figures are the refusal's own, by the one function, answered whether or
 /// not a budget is passed; nothing is written and neither a permit nor a
@@ -1519,10 +1454,7 @@ fn doc_states_the_stretch_list_its_signed_row_and_the_terms_a_member_serves() {
 /// nothing; a guest is priced with no
 /// homes; the class the price is taken at, which counts no record of a
 /// document the caller may not read; and the rule a client admits a request
-/// by. The entry: the six figures the refusal names with what each counts,
-/// the three budgets they are held to, the units of the re-insert with the
-/// two budgets the store holds it to, and that the read never answers
-/// either refusal. The entry's example is a price a client admits by that
+/// by. The entry's example is a price a client admits by that
 /// rule, its five budgets the daemon's own, its units a unit a re-inserted
 /// ispan and its re-window the budget paragraph's worked figure — a draft's
 /// ispans and the pieces placed, summed — and the budget paragraph points a
@@ -1556,30 +1488,6 @@ fn doc_states_the_price_read_whose_figures_it_answers_and_how_a_client_admits() 
         "keeps no copy of any of the five budgets",
     ] {
         assert!(row.contains(fact), "the publish_cost row says {fact:?}: {row}");
-    }
-    let entry = prose_after("\n## The response envelope", "\n**`publish_cost`** —", &["\n<!-- wire:"]);
-    for fact in [
-        "`homes`, your link-holding homes",
-        "`entries`, the `links`, `originals`, `read_with` and `supersede` entries, summed",
-        "The six figures of the price a `publish` is refused `publication_over_budget` on",
-        "`rewindow`, per draft the commit re-windows a bound on what the commit reads at its places",
-        "`fence`, one per re-inserted ispan",
-        "`by_reference`, one per ispan placed by reference, each ispan the shot does not re-insert",
-        "`staged_bytes`, the bytes the commit would stage",
-        "`read_budget`, which `homes × entries + rewindow + fence + by_reference` is held to",
-        "`entry_budget`, which `homes × entries` is held to by itself, inside the reads', so a request may be past it with reads to spare",
-        "`byte_budget`, which `staged_bytes` is",
-        "`units`, the units the shot's draft-native ispans would be staged as — an atom, or a whole run of single bytes, two records each",
-        "`unit_budget`, which `units` is held to",
-        "`position_budget`, which the distinct positions those ispans name are held to",
-        "`0` for a shot naming no draft, and for one whose positions pass `position_budget`, where no stored value is read",
-        "`unit_budget` and one more where the units pass it",
-        "the units standing ahead of the first position that holds no value",
-        "A stray place counts the records you may read and no other, so no figure moves with what a document you may not read holds",
-        "Each is a JSON integer",
-        "the read never answers `publication_over_budget`, nor `too_many_values`",
-    ] {
-        assert!(entry.contains(fact), "§The response envelope's publish_cost entry says {fact:?}: {entry}");
     }
     let example = blocks().into_iter().find(|(kind, name, _)| kind == "response" && name == "publish_cost").map(|(_, _, body)| body).expect("the entry's example");
     let example: serde_json::Value = serde_json::from_str(&example).expect("the example is JSON");
@@ -2096,11 +2004,10 @@ fn doc_states_the_largest_single_answer() {
 }
 
 /// **The image in pages, as the document states it.** §Link discovery reads'
-/// `image` entry states the page's budget, `MAX_IMAGE_ISPANS`, at the
-/// crate's own figure; §Value encodings states the go-on's three members;
-/// and §The response envelope states the page's shape and why it is no
-/// `ispans`. The examples are held to the codec by the marker tests; the
-/// continuation's parses to the go-on it spells.
+/// `image` entry and §The response envelope's `ispans` entry state the
+/// page's budget, `MAX_IMAGE_ISPANS`, at the crate's own figure. The
+/// examples are held to the codec by the marker tests; the continuation's
+/// parses to the go-on it spells.
 #[test]
 fn doc_states_the_image_in_pages_its_continuation_and_the_one_state_of_a_page_set() {
     let row = op_row("image");
@@ -2109,23 +2016,12 @@ fn doc_states_the_image_in_pages_its_continuation_and_the_one_state_of_a_page_se
         skep_discovery::MAX_IMAGE_ISPANS,
         "the image entry states the page's budget: {row}"
     );
-    let encodings = prose("\n## Value encodings", &["\n## The request envelope"]);
-    for fact in [
-        "**Go-ons** (a paged read) are `{\"at\": <nat>, \"surface\": <address>, \"arranged_at\": <position or null>}`",
-        "the continuation sends it back WHOLE under `cur`",
-        "The board holds no iterator here either",
-    ] {
-        assert!(encodings.contains(fact), "§Value encodings says {fact:?}");
-    }
-    let envelope = prose("\n## The response envelope", &["\n## Rejections"]);
-    for fact in [
-        "`ispans` is its first 4096 ispans",
-        "EVERY ONE WHOLE — a page ends at an ispan's reach, never inside one",
-        "The whole image and a page carry the one member, `ispans`, and are told apart by `resp` alone",
-        "a reader takes an answer for the whole image only where its `resp` is `ispans`",
-    ] {
-        assert!(envelope.contains(fact), "§The response envelope says {fact:?}");
-    }
+    let whole = prose_after("\n## The response envelope", "\n**`ispans`** —", &["\n<!-- wire:"]);
+    assert_eq!(
+        figure_after(&whole, "`MAX_IMAGE_ISPANS` = "),
+        skep_discovery::MAX_IMAGE_ISPANS,
+        "the `ispans` shape states the page's budget: {whole}"
+    );
     // The continuation's example carries the go-on the page's example hands
     // back, in the one form.
     let codec = JsonCodec;
@@ -2145,10 +2041,8 @@ fn doc_states_the_image_in_pages_its_continuation_and_the_one_state_of_a_page_se
 /// `MAX_COMPARE_OPERAND_BLOCKS`, and its pair budget, `MAX_COMPARE_PAIRS`;
 /// the `delete_orphans` entry and §Rejection codes' `image_too_large` state
 /// the preview's number, `MAX_PLACED_ISPANS`; and §Rejection codes states a
-/// compare operand's budget. §Value encodings names every paged read and
-/// the compare's go-on; and §The response envelope says why each page is a
-/// shape of its own. Each continuation's example parses to the go-on it
-/// spells, its region beginning there.
+/// compare operand's budget. Each continuation's example parses to the
+/// go-on it spells, its region beginning there.
 #[test]
 fn doc_states_the_other_reads_in_pages_and_the_previews_number() {
     use skep_arrangement::MAX_PLACED_ISPANS;
@@ -2185,24 +2079,6 @@ fn doc_states_the_other_reads_in_pages_and_the_previews_number() {
         MAX_PLACED_ISPANS,
         "§Rejection codes holds the preview to the placement's number"
     );
-    let encodings = prose("\n## Value encodings", &["\n## The request envelope"]);
-    for fact in [
-        "THREE READS of one document page so (§Link discovery reads) — `image`, `project` and `discoverable_from`",
-        "`compare` pages over TWO OPERANDS",
-        "hands back one go-on an operand, `{\"rho1\": <go-on>, \"rho2\": <go-on>}`",
-        "There `at` is a PLACE in the operand — the positions its spans name, end to end in the order sent and counted from 1",
-    ] {
-        assert!(encodings.contains(fact), "§Value encodings says {fact:?}");
-    }
-    let envelope = prose("\n## The response envelope", &["\n## Rejections"]);
-    for fact in [
-        "a reader takes an answer for the projection over its whole region only where its `resp` is `span_set`",
-        "It carries NO `val` — nothing is found yet, and `false` is the last page's to say",
-        "by `d1`, `u1`, `d2`, `u2` and then `width`",
-        "a reader takes an answer for the whole report only where its `resp` is `compare`",
-    ] {
-        assert!(envelope.contains(fact), "§The response envelope says {fact:?}");
-    }
     // Each continuation's example carries a go-on in the one form, and its
     // region begins where the go-on says.
     let codec = JsonCodec;
@@ -2376,28 +2252,6 @@ fn figure_after(text: &str, marker: &str) -> usize {
     digits.parse().unwrap_or_else(|_| panic!("no figure follows {marker:?}: {rest:.40}"))
 }
 
-/// THE `durability` FACE (no face names a retry that cannot succeed):
-/// §Rejections' `retry` row says what a retry-class answer
-/// at a full volume means — the operation did nothing, no reissue succeeds
-/// until the operator frees the room, the operator stream names it, the
-/// person's act is to tell the operator; the old "durability hiccup" is
-/// gone from it. The daemon's words are pinned in `changes.rs`; this pins
-/// that the contract says so.
-#[test]
-fn doc_states_the_durability_faces_words() {
-    let rejections = prose("\n## Rejections", &["\n### Rejection codes"]);
-    for fact in [
-        "`\"retry\"` — the operation did nothing",
-        "where the cause is the volume's room",
-        "NO reissue succeeds until the operator frees it",
-        "the operator stream names it",
-        "never to reissue blindly",
-    ] {
-        assert!(rejections.contains(fact), "§Rejections says {fact:?}");
-    }
-    assert!(!rejections.contains("hiccup"), "the retry row names no hiccup");
-}
-
 /// THE UPLOAD SETTING, THE DEFAULT LIMIT, THE CREATION's GATE AND THE
 /// OPERATOR's TOOLS: §Media states the setting with its flag, its variable
 /// and its `/health` echo, the deposit read's `per_account`, the
@@ -2537,12 +2391,9 @@ fn doc_states_the_writes_member_and_the_health_examples_keys_are_the_daemons_in_
     sd.shutdown();
 }
 
-/// Checks the pending frame, the in-lock reads' budget and the fenced read.
+/// Checks the in-lock reads' budget and the fenced read.
 ///
-/// §Correlation and idempotency states that a re-ask under a pending
-/// frame's `id` waits at the serialization lock and is answered the
-/// acknowledgment from the memo, a refusal judged afresh, the `500` the one
-/// gap; §The publish shot and head-float states the in-lock reads' budget
+/// §The publish shot and head-float states the in-lock reads' budget
 /// — the five terms, the re-window's a bound on what the commit reads,
 /// the constant, the refusal ahead of the permit and the locks, its table
 /// row — and the position-fenced read, the ordinals'
@@ -2550,17 +2401,7 @@ fn doc_states_the_writes_member_and_the_health_examples_keys_are_the_daemons_in_
 /// codes carries the budget's token with the constant. The daemon's
 /// answers are pinned in `publish.rs`; this pins that the contract says so.
 #[test]
-fn doc_states_the_pending_frame_the_reads_budget_and_the_fenced_read() {
-    let memo = prose("\n### Correlation and idempotency", &["\n### HTTP status codes"]);
-    for fact in [
-        "THE `id` ANSWERS A PENDING FRAME",
-        "WAITS at that lock for the first frame's turn",
-        "an acknowledgment is answered from the memo, executing nothing, never a second execution queued behind the first",
-        "a refusal is not memoized, so the re-ask is judged afresh",
-        "a client reads the board before any re-send after a `500`",
-    ] {
-        assert!(memo.contains(fact), "§Correlation and idempotency says {fact:?}");
-    }
+fn doc_states_the_reads_budget_and_the_fenced_read() {
     let shot = prose("\n### The publish shot and head-float", &["\n### Credential refusals"]);
     for fact in [
         "**The in-lock reads' budget**".to_string(),
@@ -2939,10 +2780,8 @@ fn the_identity_span_has_one_name_in_the_document_the_codec_and_the_source() {
 /// (§Link discovery reads); §A first board. Every `link_value` example's every entry carries
 /// `retracted_at`, a position or `null`, and `null` wherever its `link` is; one
 /// example shows a retracted link; and each parses and marshals to itself
-/// through the codec's own fixtures (`doc_response_examples…`). The
-/// `link_value` entry says that a client asks "already retracted" of the member
-/// and never of a search, and what crosses of a retraction homed where the
-/// reader may not read. The lookup of a type's name — the `find_links_ftt`
+/// through the codec's own fixtures (`doc_response_examples…`). The lookup
+/// of a type's name — the `find_links_ftt`
 /// example whose `ty` is the meta-type, and the first board's frame — names the
 /// registry document's unit span as its `home`, and no example or frame of it
 /// leaves `home` `"any"`.
@@ -2965,15 +2804,6 @@ fn doc_states_a_link_reads_state_and_the_type_lookups_home() {
         assert_eq!(String::from_utf8(JsonCodec.marshal(&fixture(name))).expect("UTF-8"), serde_json::to_string(example).expect("JSON"), "{name}: the example is what the codec marshals");
     }
     assert_eq!(retracted, 1, "one example shows a retracted link");
-    let entry = prose_after("\n## The response envelope", "\n**`link_value`** —", &["\n**`follow`**"]);
-    for said in [
-        "`retracted_at` is the POSITION of the link's EARLIEST retraction",
-        "IT IS HOW A CLIENT ASKS \"ALREADY RETRACTED\", and never by a search",
-        "`retracted_at` is `null` wherever `link` is",
-        "its commit position, on the link's own entry, and never its home, its record or a byte of it",
-    ] {
-        assert!(entry.contains(said), "the `link_value` entry says `{said}`: {entry}");
-    }
     // The type lookup: the example whose `ty` is the meta-type, and the
     // first board's frame.
     const META_TYPE: &str = "1.1.0.1.0.1.0.3.50";

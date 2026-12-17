@@ -1,24 +1,20 @@
 # skepd wire protocol
 
-The HTTP/JSON contract between `skepd` and its clients. This document is
-written for a client author who will never read the Rust; it is also
-executable documentation — every fenced JSON example annotated with a
-`<!-- wire: … -->` marker is asserted byte-for-byte-canonically by
-`skep/crates/skepd/tests/it/wire_doc.rs`, so an example that drifts from the
-daemon fails the build. (Two exceptions: the commit-stream event example is
-asserted structurally — its framing, not its illustrative position — and
-the change-feed examples are asserted against live daemon bytes in
-`tests/it/changes.rs` with the `time` values normalized, the one field a live
-daemon cannot reproduce; the bare-entry example is byte-exact.) The
-keygen-from-seed rule (§The claim ceremony and credentials) — its formula,
-recomputed from RFC 5869; its key and blob layout, rebuilt without the
-signer; and its two vectors — is asserted against the KDF, each half's
-keygen, the signer and the verify by
-`skep/crates/skep-signature/tests/it/wire_doc.rs`.
+Each fenced JSON example marked with a `<!-- wire: … -->` comment is
+checked by `skep/crates/skepd/tests/it/wire_doc.rs`. An example that
+drifts from the daemon fails the build.
 
-The wire is in DEVELOPMENT: this document is the contract as it stands at
-HEAD, and no compatibility with an earlier reading is promised.
-Versioning begins at the first release.
+Undecided: today the suite compares each marked example as a JSON value,
+so its key order and spacing go unchecked. The change-feed examples are
+compared with a live daemon's pages in `tests/it/changes.rs`, each
+`time` set aside. The commit-stream event example is checked for its
+framing alone. This may change.
+<!-- design: asked DAEMON grammar B1 -->
+
+`skep/crates/skep-signature/tests/it/wire_doc.rs` checks the
+keygen-from-seed rule (§The claim ceremony and credentials) against the
+code. It checks the formula, recomputed from RFC 5869, the key and blob
+layout, and the two vectors.
 
 ## The model
 
@@ -649,48 +645,35 @@ start is refused before anything is served.
 
 ### Correlation and idempotency
 
-The HTTP request/response exchange **is** the correlation envelope: the
-answer to your `POST /op` is the response to that frame, and nothing else
-rides in it. Responses never echo a request id.
+The answer to a `POST /op` is the response to that frame, and nothing
+else rides in it. No answer echoes a request id.
 
-The optional envelope field `"id"` is a **per-session idempotency key** (any
-string, unique within your session). If a committed write's acknowledgment
-is lost and you repeat the identical request with the same `id` on the same
-session, the daemon returns the original acknowledgment instead of
-re-executing — whole, its `at` the original's, and an `ack_addr` that
-said `"committed": false` saying it again (§The response envelope). It
-is a best-effort hint: it does not survive a daemon
-restart, it is never applied to reads or rejections (a `reorder`/`retry`
-reissue always re-executes), an `id` reused across different op kinds
-misses, and a write answered `500 internal_panic` may have committed with
-its acknowledgment never memoized, so its retry may re-execute (§HTTP
-status codes). One credential-path difference: a credential deposit (§The
-claim ceremony and credentials) rides its own per-session memo with the
-same contract — the original acknowledgment, byte-identical, no
-re-execution — except the hit is KIND-BLIND (`id` already ran on this
-session) and the memo dies with its session, close included. On the
-plain path the memo is read BEFORE the write is judged, under the same
-locks the judgment takes: a retry of a committed `publish` that carried
-deposits is answered its acknowledgment and is never refused for what
-its own commit changed (§The publish shot and head-float, the
-deposits).
+The optional envelope field `"id"` is a per-session idempotency key: any
+string.
 
-THE `id` ANSWERS A PENDING FRAME. A re-ask under an `id` whose frame the
-daemon has admitted and not yet answered — one still waiting at the
-serialization lock behind another's commit, its connection closed or
-not (§Transport) — WAITS at that lock for the first frame's turn and is
-judged on the state it left: an acknowledgment is answered from the
-memo, executing nothing, never a second execution queued behind the
-first; a refusal is not memoized, so the re-ask is judged afresh on the
-same state and meets the same refusal. The one gap is the `500` above: a
-first frame that committed and was then answered `500 internal_panic`
-left no memo, so a re-ask after it re-executes — which is why a client
-reads the board before any re-send after a `500`, and never the memo
-alone. A frame refused `arrangement_moved` (§Arrangement, the typed
-state) is a refusal like any other: not memoized, so a re-send under
-the same `id` — the same frame, or one re-typed against a fresh read —
-is judged afresh. The memo is the best-effort hint it was: nothing here
-survives a restart.
+A repeat of a committed write under the same `id`, on the same session,
+is answered the original acknowledgment, whole. Nothing runs again. An
+`ack_addr` that said `"committed": false` says it again.
+
+Undecided: today the memo matches a repeat by its session, its `id` and
+its operation's kind alone. A different request of the same kind under a
+used `id` is answered the first one's acknowledgment. This may change.
+<!-- design: asked PUB resume B1 -->
+
+A read or a refusal is never memoized, so its repeat runs again. A
+`reorder` or `retry` reissue runs again too. The memo is lost at a
+daemon restart and when its session ends.
+
+A write answered `500 internal_panic` may have committed with no memo,
+so its repeat may run again (§HTTP status codes). After a `500`, read
+the board before any re-send: the memo alone cannot tell.
+
+A credential deposit (§The claim ceremony and credentials) has a memo of
+its own, matched by its session and its `id` alone.
+
+A repeat under the `id` of a frame still waiting at the serialization
+lock waits for it. It is then answered from the memo, or judged afresh
+where the first was refused.
 
 ### HTTP status codes
 
@@ -747,214 +730,199 @@ own rejection document (§Media, THE FETCH):
 
 ### Determinism
 
-Response marshaling is canonical: object keys are emitted in sorted
-(alphabetical) order, with no insignificant whitespace, and two marshals of
-one response are byte-identical. Clients may hash or diff response bodies.
-Request parsing is lenient about field order and accepts the documented
-lenient forms (numbers for naturals, uppercase hex); the daemon's own output
-always uses the canonical forms.
+The daemon writes every answer canonically: object keys in sorted order,
+and no whitespace between tokens. Two writings of one answer are
+byte-identical.
 
-One pin rides beside the marshal: the **base determinism conditioning**
-of the positioned reads. The byte-identity promises this document makes
-— `/op-at` (same `at`, same frame), `GET /dump?at` (same `at`),
-`GET /changes` (same `since`, same `limit`) — hold across repeats and
-across daemon restarts **while the position, or the history behind the
-fence, remains within retained history**. `GET /dump` conditions on one
-term more (PUB-8.26): its bytes are a function of the world AND the
-reader's class — the head's publication state, its grant state, and the
-presented token's principal — so two dumps are byte-equal when those
-agree, and a guest's dump differs from an owner's of the same world by
-design. `GET /changes` takes the same term (PUB-8.26): a page is a
-function of the journal, the sidecar, AND the reader's class — the head's
-publication state (which only grows), its grant state, and the presented
-token's principal — so two pages at one class agree byte for byte, across
-repeats, restarts and daemons over one journal, and a guest's page
-differs from an owner's of the same feed by design. The reclaim floor advances
-between repeats; a position that has aged out answers
-`410 history_reclaimed`, never different bytes. That conditioning is the
-wire's own base; a surface that widens it states any further
-conditioning terms of its own on top of it.
+A frame is read whatever the order of its members, and in the lenient
+forms §Value encodings names. The daemon always writes the canonical
+forms.
+
+A positioned read answers the same bytes across repeats and daemon
+restarts:
+
+- `POST /op-at`, for the same `at` and the same frame;
+- `GET /dump?at`, for the same `at`;
+- `GET /changes`, for the same `since`, `limit`, `under` and `drafts`.
+
+`GET /dump` and `GET /changes` depend on the reader's class too: the
+head's publication state, its grant state and the presented token's
+principal. Two readers of one class get the same bytes, and a guest's
+answer differs from an owner's.
+
+Below the journal's floor, `/op-at` and `/dump?at` answer
+`410 history_reclaimed`, never different bytes. The change feed is kept
+whole from genesis: a position the journal has reclaimed still answers
+its row on `/changes` (§The change feed).
+<!-- design: asked DAEMON positions D3 -->
 
 ## Value encodings
 
-**Tumblers and addresses** are dotted-decimal strings — `"1.1.0.1.0.2"` —
-one decimal natural per component, zeros explicit, no leading zeros in
-canonical form. An *address* is a tumbler that passes the address validator;
-where a field is documented as an address, a non-address tumbler is a parse
-failure.
+**Tumblers and addresses** are dotted-decimal strings, such as
+`"1.1.0.1.0.2"`. Each component is a decimal natural, zeros explicit.
+The daemon writes no leading zeros. A tumbler carries at most 256
+components.
 
-**Naturals** (widths, V-position components) are unbounded, so they ride as
-decimal **strings**: `"width": "3"`. On parse, a non-negative JSON integer
-is also accepted; canonical output is always the string form.
+Undecided: today a component sent with leading zeros is read as its
+value, so `"1.01"` names `1.1`. This may change.
+<!-- design: asked SIGNED-OPS replay D15 -->
 
-**Machine-bounded integers** (`at`/`as_of` log positions, `slot`, `n`,
-counts, principal ids) are plain JSON numbers. They are `u64` server-side,
-and a value beyond 2^53 − 1 would lose precision in every
-JavaScript-backed READER of the wire — the browser's guest reader among
-them, which reads a number as a JSON number; the Rust frontend reads it
-exactly. A log position or a count approaching that is unreachable in
-practice: both are bounded by what a board has committed. A **principal
-id** is not a count: it is a number a client CHOOSES (`delegate`'s
-`new_id`), so the board bounds it where it is minted: `delegate` refuses a
-`new_id` above 2^53 − 1 at the parse (§Namespace), and so registers no id a
-client cannot read exactly.
+Where a member is documented as an address, a tumbler that is no address
+fails the parse.
 
-**Spans** are `{"start": "<tumbler>", "width": "<tumbler>"}` — half-open
-intervals of the tumbler order. A zero-width span is invalid and rejected at
-parse. A depth-2 content V-span looks like
-`{"start": "1.1", "width": "0.5"}`: subspace 1 (content), ordinal 1, five
-elements.
+**Naturals** ride as decimal **strings**: `"width": "3"`. A non-negative
+JSON integer is read too, and the daemon always writes the string.
+Naturals are widths, ordinals, subspaces, content counts and line
+numbers. The line read's count `n`, a frontier's `next` and an identity
+item's `width` are naturals too. A natural carries at most 4,096 digits,
+a tumbler's component among them.
 
-**Span sets and endsets** are JSON arrays of spans, order preserved
-verbatim.
+A value past either cap fails the parse. In a frame, the `unparseable`
+rejection answers, its `detail` naming the cap. In a query, the route's
+own `400` refusal answers.
 
-**V-positions** are `{"subspace": "<nat>", "ordinal": "<nat>"}` (subspace 1
-= content, 2 = links; ordinals are 1-based).
+**Machine-bounded integers** are plain JSON numbers, each within a
+`u64`:
 
-**V-specs** (a span of some document's arrangement) are
-`{"source": "<address>", "span": {…}}`. **Specs** for `retrieve_v` are
-`{"doc": "<address>", "span": {…}}`. **Regions** are
+- log positions: `as_of`, an acknowledgment's `at`, `arranged_at`,
+  `retracted_at` and the like;
+- times in milliseconds;
+- `slot`, `index` and `region` within a request;
+- a window's `n`, and the counts of links and homes that `count` and
+  `homes` answer;
+- `chain_depth`, and the figures `publish_cost` answers;
+- principal ids.
+
+`delegate` refuses a `new_id` above 2^53 − 1 at the parse (§Namespace).
+
+**Spans** are `{"start": "<tumbler>", "width": "<tumbler>"}`, half-open
+intervals of the tumbler order. A span of zero width fails the parse. A
+depth-2 content V-span of five elements from ordinal 1 is
+`{"start": "1.1", "width": "0.5"}`.
+
+**Span sets and endsets** are JSON arrays of spans, in the order sent.
+
+**V-positions** are `{"subspace": "<nat>", "ordinal": "<nat>"}`.
+Subspace `1` holds content and `2` links; ordinals count from 1.
+
+**V-specs** are `{"source": "<address>", "span": {…}}`. **Specs** for
+`retrieve_v` are `{"doc": "<address>", "span": {…}}`. **Regions** are
 `{"doc": "<address>", "spans": [{…}, …]}`.
 
-**Content values** carry granularity explicitly. The store holds
-a sequence of *values*, each an opaque byte payload occupying **one
-V-position**; a value's interior has no addresses of its own. The
-substrate's text discipline is one single-byte value per position — the
-granularity under which V-span widths measure exact bytes and any byte
-range can be linked, partially transcluded, or compared. The wire defaults
-to it and requires the coarse choice to be spelled out.
+**Content values** carry granularity explicitly. Each element of an
+`insert`'s or an `edit`'s `values` array is one of four *write forms*:
 
-*Write forms* — each element of an `insert`'s `values` array is one of:
-
-* `"str"` — one single-byte value per UTF-8 **byte** of the string.
-  `"hello"` is five values at five positions; a two-byte character like `é`
-  is two values.
-* `{"hex": "<hex>"}` — one single-byte value per byte of the payload.
-* `{"atom": "<str>"}` — a **single composite value** holding the string's
-  UTF-8 bytes, at one position.
-* `{"atom_hex": "<hex>"}` — a single composite value of those raw bytes, at
+- `"str"`: one single-byte value per UTF-8 byte of the string. `"hello"`
+  is five values at five positions; a two-byte character like `é` is
+  two.
+- `{"hex": "<hex>"}`: one single-byte value per byte of the payload.
+- `{"atom": "<str>"}`: one composite value holding the string's UTF-8
+  bytes, at one position.
+- `{"atom_hex": "<hex>"}`: one composite value of those raw bytes, at
   one position.
 
-Mixed arrays are legal and concatenate in order. `""` and `{"hex": ""}`
-contribute zero values (vacuous in the array; an insert whose total is zero
-values is still rejected by the store with `empty_content`). `{"atom": ""}`
-and `{"atom_hex": ""}` are parse failures — a zero-byte atom is not
-expressible. A one-byte atom is the same write as its per-byte form
-(granularity distinguishes only multi-byte payloads) and canonicalizes to
-it. Hex is lowercase canonically; uppercase parses.
+The forms may mix, and concatenate in order. `""` and `{"hex": ""}` add
+no value. An `insert` whose values total none is refused
+`empty_content`.
 
-**What a composite value does.** I-addresses are write-once, so a composite
-value's interior bytes are **permanently unaddressable**: no link can ever
-target inside it, no transclusion can carry part of it, and no compare can
-align against its interior — for the value's whole lifetime, in every
-document that ever transcludes it. That is the operation's meaning, not
-advice; write an atom only for a payload that is indivisible in your data
-model.
+`{"atom": ""}` and `{"atom_hex": ""}` fail the parse. A one-byte atom is
+the same write as its per-byte form, and is written back in that form.
+Hex is written lowercase; uppercase is read too.
 
-*Read form* (`delivery` items) — injective and canonical: two different
-position-value sequences never render alike.
+The *read form*, the items of a `delivery`:
 
-* A **maximal run of consecutive single-byte values** renders as ONE item —
-  `{"content": "<str>"}` when the run's concatenated bytes are valid UTF-8
-  (validity is judged on the whole run: per-byte values routinely
-  concatenate into multi-byte UTF-8 characters), else `{"hex": "<hex>"}`.
-* A **composite value** renders as its own item — `{"atom": "<str>"}` when
-  its bytes are valid UTF-8, else `{"atom_hex": "<hex>"}` — exactly one
-  value per item, never coalesced.
-* A **link position** renders `{"ref": "<address>"}`.
+- A **maximal run of consecutive single-byte values** is one item:
+  `{"content": "<str>"}` where the whole run is UTF-8, else
+  `{"hex": "<hex>"}`. It spans one position per byte.
+- A **composite value** is an item of its own, at one position:
+  `{"atom": "<str>"}` where its bytes are UTF-8, else
+  `{"atom_hex": "<hex>"}`.
+- A **link position** is `{"ref": "<address>"}`.
+- A **withheld ispan** is
+  `{"withheld": {"origin": "<address>", "width": "<nat>"}}`: an ispan
+  the reader may not read, at its own position. `origin` is the ispan's
+  origin document and `width` its position count. Each withheld ispan is
+  one item, even two from one origin. Only `retrieve_v` emits it.
 
-* A **withheld ispan** renders `{"withheld": {"origin": "<address>",
-  "width": "<nat>"}}`: an ispan the reading
-  principal may not read, emitted at its OWN position rather than
-  dropped — `origin` the ispan's origin DOCUMENT, `width` its position
-  count. One item per withheld ISPAN: two non-contiguous withheld ispans,
-  even from one origin, are two items, never one coalesced item of the
-  summed width. Only `retrieve_v` emits it (the extent forms deliver no
-  positions); a masked ispan is the reader's, not the named document's —
-  a document the reader may not read at all is a `withheld` REJECTION
-  (§Rejections), never a delivery.
-
-* **An item kind you do not know** is no fault of the delivery: a client
-  MUST NOT fail the read on it. Keep the item at its own place in the
-  sequence — never dropped, never coalesced into a neighbour, the items
-  after it still read — and show it as not rendered. A later delta adds
-  position-preserving item kinds beside `withheld` (PUB-8.38), and such a
-  kind carries its `width`, as `withheld` does, so a client's position
-  count runs past it. The daemon stays strict about what it is SENT
-  (§The request envelope); this is what a client does with what it is
-  HANDED.
+A read naming a document the reader may not read at all is refused
+`withheld` (§Rejections).
 
 Count positions, not items: `{"content": "hello"}` spans five positions,
-`{"atom": "hello"}` spans one.
+and `{"atom": "hello"}` spans one.
 
-The canonical *request* rendering (the form this document's examples are
-asserted in) applies the same coalescing: maximal per-byte runs as one bare
-string (or one `{"hex"}` when the run is not UTF-8), each composite value
-as its atom form.
+A canonical request joins values the same way. A maximal per-byte run is
+one bare string, or one `{"hex"}` where it is not UTF-8. A composite
+value takes its atom form.
 
-**Views** are `"audit"` (everything ever created), `"active"` (not
-retracted), or `"default"`.
+**Views** are `"audit"`, `"active"` or `"default"`. `"audit"` shows
+everything ever created, and `"active"` what is not retracted.
 
-**Slot constraints** (in four-set queries) are `"any"` (unconstrained),
-`"empty"` (constrained to nothing — annihilates the query), or a nonempty
-span array. An empty array is the empty constraint and is read as
+**Slot constraints** (in four-set queries) are `"any"`, `"empty"`, or a
+non-empty span array. `"any"` leaves the slot open. `"empty"` matches
+nothing, so the query answers nothing. An empty array is read as
 `"empty"`.
 
-**Four-set descriptors** are `{"home": <slot>, "from": <slot>, "to":
-<slot>, "ty": <slot>}` — all four required.
+**Four-set descriptors** are
+`{"home": <slot>, "from": <slot>, "to": <slot>, "ty": <slot>}`. A
+four-set missing any of the four fails the parse.
 
-**Cursors** (windowed enumeration) are `null` (start) or a link address
-(resume strictly past it). An absent `cur` field means `null`. The whole
-continuation is the cursor value you hold; there is no server-side
-iterator.
+**Cursors** (windowed enumeration) are `null` (start) or a link address,
+resumed strictly past. An absent `cur` field means `null`. The board
+keeps no iterator.
 
-**Go-ons** (a paged read) are `{"at": <nat>, "surface": <address>,
-"arranged_at": <position or null>}`: where a read cut short at a budget
-goes on, and the ONE STATE its pages are of. `at` is where the next page
-begins — the ordinal the first position not read sits at, in the span of
-the region the page stopped in; `surface` the arrangement the page was answered
-from — the address the read named, or the trunk head a bare published
-document's readers floated to when the first page was read; and
-`arranged_at` that arrangement's position as the page read it
-(`doc_metadata`'s member of that name, asked of `surface`), `null` where
-the board keeps none. A short page hands one back as `next`; the
-continuation sends it back WHOLE under `cur`, the one member name a
-continuation rides on this wire, and absent or `null` it is a first
-page. The board holds no iterator here either: a continuation is
-answered from what it carries — read from `surface`, wherever the
-document's readers float by then, and for an arrangement that changes in
-place, a draft's or a private document's, only while its `arranged_at`
-is still the one sent, else refused with the page-moved code
-(§Rejection codes), nothing answered. A published document's arrangement
-and a version's take no in-place edit, only a deposit past their end, so
-their continuation is answered whatever has landed since. THREE READS of
-one document page so (§Link discovery reads) — `image`, `project` and
-`discoverable_from` — each under a short page's own `resp`,
-`image_page`, `project_page` and `discoverable_from_page`, beside the
-`resp` it answers whole. `compare` pages over TWO OPERANDS (§Content &
-provenance reads): its short page, `compare_page`, hands back one go-on
-an operand, `{"rho1": <go-on>, "rho2": <go-on>}`, sent back whole under
-`cur` as the others are. There `at` is a PLACE in the operand — the
-positions its spans name, end to end in the order sent and counted from
-1 — `surface` the arrangement read at that place, and `arranged_at` the
-latest position among the arrangements the operand reads, so that
-continuation is answered only while EVERY one of them stands as the
-first page read it, a published one's among them. A page read at a past
-position is the one place the board keeps something between two frames,
-the position's reconstruction (§Reading history).
+**Go-ons** (a paged read) are
+`{"at": <nat>, "surface": <address>, "arranged_at": <position or null>}`:
 
-**Windows** are `{"batch": [addresses…], "exhausted": bool, "next":
-cursor}` — `batch` in ascending address order; `exhausted: true` (a batch
-shorter than `n`) is the terminal signal. A window asked for its links'
-values answers `link_value_page` in place of a window: rows under
-`links`, with `next` and `exhausted` beside them, and there `exhausted`
-is said by the read and never told by the rows' count.
+- `at` is where the next page begins: the ordinal of the first position
+  not read, in the span the page stopped in;
+- `surface` is the arrangement the page was answered from. It is the
+  address the read named, or the trunk head a bare published document's
+  readers floated to at the first page;
+- `arranged_at` is that arrangement's position as the page read it
+  (`doc_metadata`'s member of that name), `null` where the board keeps
+  none.
 
-**Links** (read back raw) are `{"slots": [<endset>, …]}` — positional,
-1-based on the wire: slot 1 = FROM, slot 2 = TO, slot 3 = TYPE.
+A short page hands a go-on back as `next`. The continuation sends it
+back whole under `cur`. An absent or `null` `cur` asks for the first
+page. A continuation is read from `surface`, wherever the document's
+readers float by then.
 
-**Ispans** (V→I images) are `{"i_start": "<address>", "width": "<nat>"}` —
-`width` consecutive permanent I-addresses starting at `i_start`.
+A continuation over a draft or a private document is refused
+`page_moved` once its `arranged_at` has moved (§Rejection codes).
+Nothing is answered. A continuation over a published document or a
+version is answered whatever has landed since.
+
+Three reads of one document page so (§Link discovery reads). Each
+answers a short page under a `resp` of its own, beside the `resp` it
+answers whole:
+
+- `image`: `image_page`;
+- `project`: `project_page`;
+- `discoverable_from`: `discoverable_from_page`.
+
+`compare` pages over two operands (§Content & provenance reads). Its
+short page, `compare_page`, hands back one go-on an operand,
+`{"rho1": <go-on>, "rho2": <go-on>}`, sent back whole under `cur`. There
+`at` is a place in the operand: the positions its spans name, end to end
+in the order sent, counted from 1. `surface` is the arrangement read at
+that place. `arranged_at` is the latest position among the arrangements
+the operand reads.
+
+A compare continuation is refused `page_moved` once any arrangement an
+operand reads has moved, a published one's among them.
+
+**Windows** are
+`{"batch": [addresses…], "exhausted": bool, "next": cursor}`. `batch` is
+in ascending address order. `exhausted` is `true` where the batch is
+shorter than `n`: the last page. A window asked `"values": true` answers
+`link_value_page` instead (§The response envelope).
+
+**Links** (read back raw) are `{"slots": [<endset>, …]}`, numbered from
+1 on the wire: slot 1 = FROM, slot 2 = TO, slot 3 = TYPE.
+
+**Ispans** (V→I images) are
+`{"i_start": "<address>", "width": "<nat>"}`: `width` consecutive
+I-addresses from `i_start` on.
 
 ## The request envelope
 
@@ -964,18 +932,18 @@ A frame is a single JSON object:
 {"op": "<name>", "id": "<idempotency key>"?, …operation arguments…}
 ```
 
-`op` is the snake_case operation name. Unknown `op` values and **unknown or
-misspelled fields are parse failures** — the daemon never silently ignores
-part of a frame. A frame that fails to parse still gets exactly one
-response: the `unparseable` rejection (see §Rejections).
+`op` is the snake_case operation name. An unknown `op`, and an unknown
+or misspelled field, fail the parse. A frame that fails to parse still
+gets exactly one response: the `unparseable` rejection (§Rejections).
 
 ## The response envelope
 
-Every response is a single JSON object tagged by `resp`. The shapes, each
-with its tested example:
+Every response is a single JSON object tagged by `resp`. The shapes,
+each with its tested example:
 
-**`ack`** — delete / copy / reinstate / rearrange succeeded, or an
-`edit` or a `set_arrangement` that minted nothing; committed at `at`.
+**`ack`** — answers `delete`, `copy`, `reinstate` and `rearrange`, and
+an `edit` or a `set_arrangement` that minted nothing. `at` is the
+position it committed at.
 
 <!-- wire: response ack -->
 ```json
@@ -984,24 +952,23 @@ with its tested example:
 
 An `edit` or a `set_arrangement` that named a `head` the trunk has since
 moved past carries `head_moved`, the trunk's current head (§Arrangement,
-`edit`: the write landed all the same, recorded on the head
-named, and this is the tell that a newer version stands); the member is
-ABSENT where the head named is the trunk's head, and on every other
-op's `ack`. A consumer reads it where present and dispatches on `resp`
-and `at` as before:
+`edit`). The member is absent on every other `ack`:
 
 <!-- wire: response ack_head_moved -->
 ```json
 {"at":14,"head_moved":"1.0.1.0.1.3","resp":"ack"}
 ```
 
-**`ack_addr`** — a write that minted (or found) an address:
-create_new_document / insert (start address) / edit, where it minted
-(the first address minted) / version / publish (the
-member) / make_link / emit / nullify / assert_sup / fork / stage /
-create_well_known_document / delegate / register_node. Not to be read
-for `ack_edit`, below, which is `edit_link`'s: an `edit` answers `ack`
-or `ack_addr`, never that.
+**`ack_addr`** — a write that minted, or found, an address. `addr` is:
+
+- for `insert`, the start address;
+- for an `edit` that minted, the first address minted;
+- for `publish`, the member;
+- for `create_new_document`, `version`, `fork`, `stage`, `make_link`,
+  `emit`, `nullify`, `assert_sup`, `create_well_known_document`,
+  `delegate` and `register_node`, the address minted or found.
+
+An `edit` answers `ack` or `ack_addr`, never `ack_edit`.
 
 <!-- wire: response ack_addr -->
 ```json
@@ -1009,121 +976,125 @@ or `ack_addr`, never that.
 ```
 
 An `edit` that minted and named a `head` the trunk has since moved past
-carries `head_moved` beside the address, as its `ack` does where it
-mints nothing; the member is ABSENT on every other `ack_addr`:
+carries `head_moved` beside the address. The member is absent on every
+other `ack_addr`:
 
 <!-- wire: response ack_addr_head_moved -->
 ```json
 {"addr":"1.0.1.0.64.0.1.3","at":14,"head_moved":"1.0.1.0.1.3","resp":"ack_addr"}
 ```
 
-A write that found its work done carries `committed`, `false`: an
-`emit`, `nullify` or `assert_sup` answered with the incumbent it
-deduplicated against (§Links (writes)), and a
-`create_well_known_document` that found its slot's document standing
-(§Namespace). Nothing committed: `addr` is the address that stands, and
-`at` the position the call was judged at — the board's head then, where
-some other write committed. A client counts no such `at` as a position
-it wrote at: the `/changes` row there is that other write's. The member
-is ABSENT on every `ack_addr` that committed:
+A write that found its work done carries `committed`, `false`:
+
+- an `emit`, `nullify` or `assert_sup` that found the incumbent it
+  deduplicates against (§Links (writes));
+- a `create_well_known_document` that found its slot's document standing
+  (§Namespace).
+
+Nothing committed. `addr` is the address that stands. `at` is the
+position the call was judged at: the board's head then, where another
+write committed. The `/changes` row at that `at` is the other write's.
+The member is absent on every `ack_addr` that committed:
 
 <!-- wire: response ack_addr_committed_nothing -->
 ```json
 {"addr":"1.0.1.0.2","at":9,"committed":false,"resp":"ack_addr"}
 ```
 
-**`ack_edit`** — edit_link: the successor link and its supersession claim.
+**`ack_edit`** — edit_link: `successor` is the successor link, and
+`claim` its supersession claim.
 
 <!-- wire: response ack_edit -->
 ```json
 {"at":7,"claim":"1.0.1.0.1.0.2.3","resp":"ack_edit","successor":"1.0.1.0.1.0.2.2"}
 ```
 
-**`delivery`** — retrieve_v: items in submitted-spec order, granularity
-intact (§Content values): a maximal run of single-byte values is one
-`content` item (or `hex` when the run is not UTF-8), a composite value is
-its own `atom`/`atom_hex` item, a link position is a `ref`. This example
-delivers five per-byte positions and one link position:
+**`delivery`** — retrieve_v: `items` in the order the specs were sent.
+Each is a `content`, `hex`, `atom`, `atom_hex`, `ref` or `withheld` item
+(§Content values). This example delivers five per-byte positions and one
+link position:
 
 <!-- wire: response delivery -->
 ```json
 {"as_of":9,"items":[{"content":"hello"},{"ref":"1.0.1.0.1.0.2.1"}],"resp":"delivery"}
 ```
 
-Two per-byte positions followed by one composite value — the atom is never
-coalesced into the run beside it:
+Two per-byte positions, then one composite value. The atom is never
+joined to the run beside it:
 
 <!-- wire: response delivery_atom -->
 ```json
 {"as_of":9,"items":[{"content":"hi"},{"atom":"chunk"}],"resp":"delivery"}
 ```
 
-One readable per-byte position, then an ISPAN the reader may not read — a
-withheld item at its own position, never coalesced:
+One readable per-byte position, then an ispan the reader may not read,
+as a withheld item at its own position:
 
 <!-- wire: response delivery_withheld -->
 ```json
 {"as_of":9,"items":[{"content":"a"},{"withheld":{"origin":"1.0.1.0.64","width":"3"}}],"resp":"delivery"}
 ```
 
-**`i_delivery`** — retrieve_i (the read by identity): the positions
-asked, in span order, at `delivery`'s granularity: one item per STRETCH
-of them, `at` the stretch's first I-address, `width` its positions — a
-natural, as every count rides the wire — and `value` what M4 holds
-there. A maximal run of single-byte values is one `content` item (or
-`hex` when the run is not UTF-8), whichever stored values hold the
-bytes; a composite value is its own `atom`/`atom_hex` item, one position
-wide, never coalesced into the run beside it; and a run of positions
-holding no value — never minted, or link positions — is one item whose
-`value` is `null`. No item runs from one span of the request into the
-next, and the widths sum to the positions asked. The address of position
-`k` of an item is `at` with `k` added to its last component, so a reader
-that wants a value at an address it asked takes it by arithmetic. This
-example answers two per-byte values, a composite value and three
-positions holding nothing:
+**`i_delivery`** — retrieve_i, the read by identity. `items` holds one
+item for each stretch of the positions asked, in span order:
+
+- `at` is the stretch's first I-address;
+- `width` is its positions, a natural;
+- `value` renders the stretch at `delivery`'s granularity (§Content
+  values). It is `null` where the positions hold no value: never minted,
+  or link positions.
+
+A run of single bytes is one item, whichever stored values hold them. A
+composite value is an item one position wide. No item runs from one span
+of the request into the next, and the widths sum to the positions asked.
+Position `k` of an item stands at `at` with `k` added to its last
+component. This example answers two per-byte values, a composite value
+and three positions holding nothing:
 
 <!-- wire: response i_delivery -->
 ```json
 {"as_of":9,"items":[{"at":"1.0.1.0.1.0.1.1","value":{"content":"hi"},"width":"2"},{"at":"1.0.1.0.1.0.1.3","value":{"atom":"chunk"},"width":"1"},{"at":"1.0.1.0.1.0.1.4","value":null,"width":"3"}],"resp":"i_delivery"}
 ```
 
-**`frontier`** — content_frontier: `next`, the next unminted content
-ordinal under the document — its mint count plus one — a natural as every
-count rides the wire.
+**`frontier`** — content_frontier: `next` is the next unminted content
+ordinal under the document, its mint count plus one. It is a natural.
 
 <!-- wire: response frontier -->
 ```json
 {"as_of":9,"next":"5","resp":"frontier"}
 ```
 
-**`line_numbers`** — line_numbers (§Content & provenance reads): the line
-read's numbers, each a natural as every count rides the wire, each beside
-`masked` — `true` where an ispan you may not read lies at or before what the
-number numbers, its line breaks then counted nowhere. `positions` is one
-`{line, masked}` for each position asked, and `lines` one `{start,
-masked}` for each line asked — `start` the V-position the line begins at
-— or `null`, in the line's own place, where the number names no line of
-the document; both in request order, a repeated entry answered each time
-it is asked. `count` is `{n, masked}`, the document's line count, always
-present. This example asks position 3 and lines 2 and 9 of a document
-holding `a`, a line break, `b`, a line break:
+**`line_numbers`** — line_numbers (§Content & provenance reads). Each
+number is a natural, beside a `masked` flag:
+
+- `positions` holds one `{line, masked}` for each position asked;
+- `lines` holds one `{start, masked}` for each line asked, `start` the
+  V-position the line begins at. It holds `null` in the line's place
+  where the number names no line;
+- `count` is `{n, masked}`, the document's line count, always present.
+
+Both lists are in request order, and a repeated entry is answered each
+time. `masked` is `true` where an ispan you may not read lies at or
+before what the number numbers. That ispan's line breaks are then
+counted nowhere. This example asks position 3 and lines 2 and 9 of a
+document holding `a`, a line break, `b`, a line break:
 
 <!-- wire: response line_numbers -->
 ```json
 {"as_of":9,"count":{"masked":false,"n":"2"},"lines":[{"masked":false,"start":{"ordinal":"3","subspace":"1"}},null],"positions":[{"line":"2","masked":false}],"resp":"line_numbers"}
 ```
 
-The same request from a reader who may not read the ispan at that
-document's first position: the ispan holds no line break here, so the
-numbers agree, and it lies before every one of them, so each is flagged:
+The same request from a reader who may not read the ispan at the
+document's first position. That ispan holds no line break, so the
+numbers agree. It lies before each of them, so each is flagged:
 
 <!-- wire: response line_numbers_masked -->
 ```json
 {"as_of":9,"count":{"masked":true,"n":"2"},"lines":[{"masked":true,"start":{"ordinal":"3","subspace":"1"}},null],"positions":[{"line":"2","masked":true}],"resp":"line_numbers"}
 ```
 
-**`span_set`** — retrieve_doc_v_span / retrieve_doc_v_span_set / project,
-and the last page of a projection read in pages.
+**`span_set`** — retrieve_doc_v_span / retrieve_doc_v_span_set /
+project, and the last page of a projection read in pages.
 
 <!-- wire: response span_set -->
 ```json
@@ -1131,15 +1102,12 @@ and the last page of a projection read in pages.
 ```
 
 **`project_page`** — project, cut short: the region resolves more ispans
-than one page joins against the slot, and this is the page that fits.
-`set` is the slot's footprint among the ispans the page read, in the
-form the whole projection carries, EVERY ISPAN READ WHOLE — a page ends
-at an ispan's reach, never inside one. `next` is the go-on (§Value
-encodings, **Go-ons**): `at` the content ordinal the first ispan not
-read sits at. The whole projection and a page carry the one member,
-`set`, and are told apart by `resp` alone: a reader takes an answer for
-the projection over its whole region only where its `resp` is
-`span_set`, so it cannot take a first page for it.
+than one page joins against the slot. `set` is the slot's footprint
+among the ispans the page read, in the whole projection's form. A page
+ends at an ispan's reach, never inside one. `next` is the go-on (§Value
+encodings, **Go-ons**): its `at` is the content ordinal of the first
+ispan not read. Only `resp` tells a page from the whole projection,
+`span_set`.
 
 <!-- wire: response project_page -->
 ```json
@@ -1154,8 +1122,8 @@ find_links_ftt.
 {"addrs":["1.0.1.0.1.0.2.1"],"as_of":9,"resp":"addrs"}
 ```
 
-**`maybe_addr`** — next_account_prefix / principal_prefix. `addr` is always
-present; `null` means absent/ineligible (not an error).
+**`maybe_addr`** — next_account_prefix / principal_prefix. `addr` is
+always present; `null` means absent or ineligible, not an error.
 
 <!-- wire: response maybe_addr -->
 ```json
@@ -1167,12 +1135,12 @@ present; `null` means absent/ineligible (not an error).
 {"addr":null,"as_of":9,"resp":"maybe_addr"}
 ```
 
-**`effective_owner`** — effective_owner (§Namespace): who owns the address
-asked — `prefix` the LONGEST registered prefix containing it and
-`principal` the principal seated there. Both are always present, carried
-together, and `null` TOGETHER only where no registered principal's prefix
-contains the address; the address is an allocated seat iff `prefix` equals
-it (the row states the test).
+**`effective_owner`** — effective_owner (§Namespace): who owns the
+address asked. `prefix` is the longest registered prefix containing it,
+and `principal` the principal seated there. Both are always present, and
+`null` together only where no registered principal's prefix contains the
+address. The address is an allocated seat exactly where `prefix` equals
+it.
 
 <!-- wire: response effective_owner -->
 ```json
@@ -1198,53 +1166,54 @@ it (the row states the test).
 {"as_of":9,"resp":"page","window":{"batch":["1.0.1.0.1.0.2.1"],"exhausted":true,"next":"1.0.1.0.1.0.2.1"}}
 ```
 
-**`link_value_page`** — window_v / window_ftt asked `"values": true`: one
-page of THE LINKS THEMSELVES, under a `resp` of its own, so a reader that
-takes `page` for a window's answer never takes rows for addresses.
-`links` holds one row a link, in ascending address order strictly past
-the cursor — `a` the link's address; `link` the link as a `link_value`
-entry carries one, every slot whole and none clipped; `at` the POSITION
-of the commit that minted it, as `read_link`'s `at` is, `null` for a link
-a build before the position map minted — and `next` and `exhausted` stand
-beside the rows as a `page`'s window carries them, the cursor a link
-address. A ROW IS WHAT `read_link` OF ITS ADDRESS ANSWERS you at this
-`as_of`, less the time: no `time`, no `time_from` and no `retracted_at`,
-which stay `read_link`'s. A row's `link` is NEVER `null`: a link homed
-where you may not read is no row at all, so a page spells nothing of it,
-and the count of its rows tells nothing of how many it left out (§The
-read predicate). WHAT A PAGE PROMISES: the rows are a PREFIX of the batch
-the plain window answers the same frame — the same links, in the same
-order, under the same reader; there are at most 4,096 of them, whatever
-`n` says; and the page ENDS BEFORE the row that would take the answer
-past what a client reads of one, 8,454,144 bytes head and body, or its
-rows past 65,536 spans in all — never a refusal, and never a clipped
-slot. So `exhausted` is SAID here, never read off the rows' count: it is
-`true` only where the read ran out of links, and `false` wherever a bound
-ended the page, which then carries at least one row, its `next` the last
-of them, the next page beginning with the row the bound stopped at. A
-page shorter than `n` is the last one only where it says so — the one
-place this page and `page` differ. Every member but `as_of` is taken over
-the rows you may read, so none of them moves for a link you may not. One
-refusal: where the single row a page would BEGIN with weighs more than an
-answer may — one link of thousands of spans at very deep addresses — the
-page is refused with the list reads' own code for an answer too large
-(§Rejection codes), as a `read_link` of that one link is; step past it
-with the plain window, and read it a slot at a time with `follow_link`.
-This example's page of one row is the last:
+**`link_value_page`** — window_v / window_ftt asked `"values": true`:
+one page of the links themselves. `links` holds one row a link, in
+ascending address order strictly past the cursor:
+
+- `a` is the link's address;
+- `link` is the link as a `link_value` entry carries it, every slot
+  whole;
+- `at` is the position of the commit that minted it, as `read_link`'s
+  `at` is. It is `null` for a link a build before the position map
+  minted.
+
+`next` and `exhausted` stand beside the rows, as a `page`'s window
+carries them, the cursor a link address. A row is what `read_link` of
+its address answers you at this `as_of`, less `time`, `time_from` and
+`retracted_at`. A row's `link` is never `null`: a link homed where you
+may not read is no row. Every member but `as_of` is taken over the rows
+you may read.
+
+The rows are a prefix of the batch the plain window answers the same
+frame. A page holds at most 4,096 rows, whatever `n` says. It ends
+before the row that would take the answer past 8,454,144 bytes, head and
+body, or its rows past 65,536 spans in all. A bound ends a page; it
+never refuses it, and never clips a slot.
+
+`exhausted` is `true` only where the read ran out of links. It is
+`false` wherever a bound ended the page, which then carries at least one
+row. Its `next` is then the last row, and the next page begins with the
+row the bound stopped at. A page shorter than `n` is the last only where
+it says so.
+
+A page is refused `too_many_items` where its first row weighs more than
+an answer may. A `read_link` of that link is refused so too. Step past
+it with the plain window, and read it a slot at a time with
+`follow_link`. This example's page of one row is the last:
 
 <!-- wire: response link_value_page -->
 ```json
 {"as_of":9,"exhausted":true,"links":[{"a":"1.0.1.0.1.0.2.1","at":7,"link":{"slots":[[{"start":"1.0.1.0.1.0.1.1","width":"0.0.0.0.0.0.0.5"}],[{"start":"1.0.1.0.64.0.1.1","width":"0.0.0.0.0.0.0.6"}],[{"start":"1.0.1.0.65.0.1.1","width":"0.0.0.0.0.0.0.1"}]]}}],"next":"1.0.1.0.1.0.2.1","resp":"link_value_page"}
 ```
 
-**`homes`** — count_v_by_home: one row per home counted, `home` the home
-and `n` how many of its distinct active links touch the region, in
-ascending address order, a row only for a home holding one; `exhausted`
-`true` where the walk ended under the budget — the rows are every readable
-home the request did not except — and `false` where their sum reached it,
-the home that filled it counted whole and more homes possibly past it
-(§Link discovery reads). This example counts two homes and ends under its
-budget:
+**`homes`** — count_v_by_home: one row per home holding a link that
+touches the region, in ascending address order. `home` is the home, and
+`n` how many of its distinct active links touch the region. `exhausted`
+is `true` where the walk ended under the budget (§Link discovery reads):
+the rows are every readable home the request did not except. It is
+`false` where the rows' sum reached the budget. The home that filled it
+is counted whole, and more homes may stand past it. This example counts
+two homes and ends under its budget:
 
 <!-- wire: response homes -->
 ```json
@@ -1252,35 +1221,39 @@ budget:
 ```
 
 **`links`** — find_links_v_history: one window of the retracted-links
-read, `links` one row per link in ascending address order strictly past
-the cursor — `a` the link; `at` the POSITION of the commit that minted
-it, as `read_link`'s `at` is, `null` for a link a build before the
-position map minted; `retracted_at` the position of its EARLIEST
-retraction across every home, `null` where the link is active and `null`
-where every retraction of it predates the position map — and `next` and
-`exhausted` as a `page`'s window carries them, the cursor a link address.
-Positions only, no time: how old a link is stays `read_link`'s `time` at
-the act. A retraction's address is never carried, so a link retracted
-from a draft you may not read shows its retraction's position and nothing
-of its home (§Link discovery reads). This example's window of two is
-full: an active link beside one retracted at position 8:
+read. `links` holds one row per link, in ascending address order
+strictly past the cursor:
+
+- `a` is the link;
+- `at` is the position of the commit that minted it, as `read_link`'s
+  `at` is, `null` for a link a build before the position map minted;
+- `retracted_at` is the position of its earliest retraction across every
+  home, `null` where the link is active.
+
+`next` and `exhausted` are as a `page`'s window carries them, the cursor
+a link address. A row carries no time. It never carries a retraction's
+address. A link retracted in a draft you may not read shows its
+retraction's position, and nothing of its home (§Link discovery reads).
+This example's window of two is full: an active link beside one
+retracted at position 8:
 
 <!-- wire: response links -->
 ```json
 {"as_of":9,"exhausted":false,"links":[{"a":"1.0.1.0.1.0.2.1","at":5,"retracted_at":null},{"a":"1.0.1.0.1.0.2.2","at":6,"retracted_at":8}],"next":"1.0.1.0.1.0.2.2","resp":"links"}
 ```
 
-**`endsets`** — retrieve_endsets: `(slot, endset)` pairs.
+**`endsets`** — retrieve_endsets: `pairs` holds `(slot, endset)` pairs.
 
 <!-- wire: response endsets -->
 ```json
 {"as_of":9,"pairs":[{"endset":[{"start":"1.1","width":"0.5"}],"slot":1}],"resp":"endsets"}
 ```
 
-**`ispans`** — image: the V→I image of the region — its positions in order,
-never a set: an ispan the document places twice appears twice, at each place.
-The whole image of the region, always: at most `MAX_IMAGE_ISPANS` = 4096
-ispans, and the last page of an image read in pages.
+**`ispans`** — image: the V→I image of the region, its ispans in
+position order. It is never a set: an ispan the document places twice
+appears twice, at each place. It is the whole image, always: at most
+`MAX_IMAGE_ISPANS` = 4096 ispans. Also the last page of an image read in
+pages.
 
 <!-- wire: response ispans -->
 ```json
@@ -1288,25 +1261,21 @@ ispans, and the last page of an image read in pages.
 ```
 
 **`image_page`** — image, cut short: the region resolves more than
-`MAX_IMAGE_ISPANS` ispans, and this is the page that fits. `ispans` is its
-first 4096 ispans, each `{"i_start", "width"}` in the form the whole image
-carries, its V-position given by the order, EVERY ONE WHOLE — a
-page ends at an ispan's reach, never inside one. `next` is the go-on (§Value
-encodings, **Go-ons**): `at` the ordinal the first ispan not answered sits
-at, `surface` the arrangement the page was read from and `arranged_at`
-its position. The whole image and a page carry the one member, `ispans`,
-and are told apart by `resp` alone: a reader takes an answer for the whole
-image only where its `resp` is `ispans`, so it cannot take a first page —
-`resp` `image_page`, its `next` beside its `ispans` — for the document.
+`MAX_IMAGE_ISPANS` ispans. `ispans` holds the first `MAX_IMAGE_ISPANS`
+of them, each `{"i_start", "width"}` in the whole image's form, its
+V-position given by the order. A page ends at an ispan's reach, never
+inside one. `next` is the go-on (§Value encodings, **Go-ons**): its `at`
+is the ordinal of the first ispan not answered. Only `resp` tells a page
+from the whole image, `ispans`.
 
 <!-- wire: response image_page -->
 ```json
 {"as_of":9,"ispans":[{"i_start":"1.0.1.0.1.0.1.1","width":"5"}],"next":{"arranged_at":7,"at":"6","surface":"1.0.1.0.1"},"resp":"image_page"}
 ```
 
-**`bool`** — discoverable_from: the read's answer, `true` from the page
-that finds a touch and `false` from the page that reads the region's
-last ispan and finds none.
+**`bool`** — discoverable_from: `val` is the read's answer. It is `true`
+from the page that finds a touch, and `false` from the page that reads
+the region's last ispan and finds none.
 
 <!-- wire: response bool -->
 ```json
@@ -1314,12 +1283,10 @@ last ispan and finds none.
 ```
 
 **`discoverable_from_page`** — discoverable_from, cut short: the page
-found no touch and the region holds more. It carries NO `val` — nothing
-is found yet, and `false` is the last page's to say — so a reader cannot
-take a page for the answer: only `next`, the go-on (§Value encodings,
-**Go-ons**), `at` the ordinal the first ispan not read sits at, in the
-content span or the link span the rest begins in (§Link discovery
-reads).
+found no touch, and the region holds more. It carries no `val`, only
+`next`, the go-on (§Value encodings, **Go-ons**). Its `at` is the
+ordinal of the first ispan not read, in the content or link span the
+rest begins in (§Link discovery reads).
 
 <!-- wire: response discoverable_from_page -->
 ```json
@@ -1327,55 +1294,44 @@ reads).
 ```
 
 **`link_value`** — read_link: `links`, one entry an address the request
-listed, in its order, each what a read of that one address answers — an
-address named twice answered twice — and `as_of` once, the one position
-the list was read at. Every address is answered in its place and none
-fails the list. An entry's `link` is always present; `null` means no
-link resides at that address. Beside it, THE LINK'S AGE, three members
-always present: `at` is the POSITION of the commit that minted the link —
-the same coordinate the `/changes` row for that commit carries as `at`,
-and the one `/op-at` answers the link at (at `at − 1` the address is
-`link: null`; at `at` it is the link) — kept IN THE WORLD, in the name
-space's position map, so it is answered at any age, below the journal's
-reclaim floor and after a lost feed alike; `time` is the daemon's
-testimony of when that position committed, unix milliseconds, and
-`time_from` says which testimony it is: `"feed"` where the change feed
-holds the row for `at` — the row's own `time`, exact to the minute
-(§The change feed, which is kept whole from genesis) — else `"anchor"`,
-the `time` of the newest hourly `skep-time` record at or below `at` (§The
-other endpoints, the time document), exact to the hour, which survives a
-lost `commits.log` as checkpoint state. `time` and `time_from` are
-`null` together where neither testimony holds a reading — a board
-younger than an hour whose feed line is gone — and all three are `null`
-where `link` is: a never-deposited address and a link homed where you
-may not read are one absence (§The read predicate), and so is a link a
-build before the position map minted. Served to whoever may read the
-link, as the link is. And THE LINK'S STATE, a fifth member always
-present: `retracted_at` is the POSITION of the link's EARLIEST
-retraction — the least position among every record that retracted it,
-whatever home each sits in, as `find_links_v_history`'s rows carry it
-(§Link discovery reads) — and `null` for a link that stands. It is the
-board's own word on the link, the tombstone a `publish` judges a
-`retract` entry's target by, so IT IS HOW A CLIENT ASKS "ALREADY
-RETRACTED", and never by a search: a `find_links_ftt` over the retraction
-type aimed at the link matches by overlap, so it answers a link typed by
-an ancestor of that type too — one such link aimed at the node answers it
-for every link on the board — and it answers nothing for a link whose
-retraction was itself retracted, which is retracted still, a retraction
-restoring nothing. `retracted_at` is `null` wherever `link` is: a
-retracted link homed where you may not read answers every member `null`,
-the entry of an address no link was ever deposited at, so the member says
-nothing a link's presence would. PUB-6.47's bound holds here as at the
-history read: what crosses of a retraction homed where you may not read
-— a draft-homed `nullify` of a public link, which the write admits — is
-its commit position, on the link's own entry, and never its home, its
-record or a byte of it, the record itself findable by `read_link` only
-where you may read its home. A position and no time: how old a
-retraction is stays its own record's `time`, where you may read it.
-`null` too where every retraction of the link was minted by a build
-before the position map; an entry so served cannot be told from an
-active link's. The example's link was minted at 7, the row still
-in the feed, and stands, read as a list of one:
+listed, in its order. An address named twice is answered twice. `as_of`
+is the one position the list was read at. Every address is answered in
+its place, and none fails the list. Each entry carries five members,
+always present:
+
+- `link` is the link, or `null` where no link resides at that address. A
+  link homed where you may not read is the same `null` (§The read
+  predicate).
+- `at` is the position of the commit that minted the link, the `at` its
+  `/changes` row carries. On `/op-at`, the address answers `link: null`
+  at `at − 1`, and the link at `at`.
+- `time` is the daemon's testimony of when that position committed, in
+  unix milliseconds.
+- `time_from` names the testimony. It is `"feed"` where the change feed
+  holds the row for `at`: the row's own `time`, exact to the minute
+  (§The change feed). Else it is `"anchor"`: the `time` of the newest
+  hourly `skep-time` record at or below `at`, exact to the hour (§The
+  other endpoints).
+- `retracted_at` is the position of the link's earliest retraction, over
+  every home, or `null` for a link that stands.
+
+`time` and `time_from` are `null` together where neither testimony holds
+a reading: a board younger than an hour whose feed line is gone. `at` is
+`null` too for a link a build before the position map minted. All five
+are `null` where `link` is.
+
+`retracted_at` is the board's word on whether a link is retracted: a
+`publish` judges a `retract` entry's target by it. It is answered even
+where the retraction is homed in a document you may not read. Its home
+and its record are not, and no time is answered for it.
+
+Undecided: today `read_link` answers, for a link at any age, the
+position it was minted at and when that position committed. This may
+change.
+<!-- design: asked PUB journal B1 -->
+
+The example's link was minted at 7, its row still in the feed, and
+stands, read as a list of one:
 
 <!-- wire: response link_value -->
 ```json
@@ -1387,17 +1343,17 @@ in the feed, and stands, read as a list of one:
 {"as_of":9,"links":[{"at":null,"link":null,"retracted_at":null,"time":null,"time_from":null}],"resp":"link_value"}
 ```
 
-A list of two — the link above read after its retraction at 8, and an
-address no link you may read holds, answered in its place:
+A list of two: the link above, read after its retraction at 8, and an
+address holding no link you may read:
 
 <!-- wire: response link_value_two -->
 ```json
 {"as_of":9,"links":[{"at":7,"link":{"slots":[[{"start":"1.0.1.0.1.0.1.1","width":"0.0.0.0.0.0.0.5"}],[{"start":"1.0.1.0.64.0.1.1","width":"0.0.0.0.0.0.0.6"}],[{"start":"1.0.1.0.65.0.1.1","width":"0.0.0.0.0.0.0.1"}]]},"retracted_at":8,"time":1786838400047,"time_from":"feed"},{"at":null,"link":null,"retracted_at":null,"time":null,"time_from":null}],"resp":"link_value"}
 ```
 
-**`follow`** — follow_link. The result is in-band because "empty endset"
-and "no such link/slot" are *different defined answers*: `{"ok": [spans…]}`
-(possibly empty) versus `{"err": "invalid"}`.
+**`follow`** — follow_link. The result rides in band:
+`{"ok": [spans…]}`, possibly empty, or `{"err": "invalid"}` where the
+link or the slot is not there.
 
 <!-- wire: response follow -->
 ```json
@@ -1417,12 +1373,12 @@ deleted from one document yet current in the other.
 {"as_of":9,"rep":{"a_with_b":["1.0.1.0.1.0.1.1"],"b_with_a":[]},"resp":"deletions"}
 ```
 
-**`compare`** — compare: correspondences; each pair names a shared ispan of
-`width` positions at `u1` in `d1` and `u2` in `d2`. The pairs stand in
-ONE ORDER: by `d1`, `u1`, `d2`, `u2` and then `width` — addresses in
-tumbler order, a position by its subspace and then its ordinal — the
-pair's own five members, so two pairs the order does not separate are
-the same pair. Also the last page of a compare read in pages.
+**`compare`** — compare: correspondences. Each pair names a shared ispan
+of `width` positions at `u1` in `d1` and `u2` in `d2`. The pairs are in
+one order: by `d1`, `u1`, `d2`, `u2`, then `width`. Addresses sort in
+tumbler order, and a position by its subspace, then its ordinal. Two
+pairs the order does not separate are the same pair. Also the last page
+of a compare read in pages.
 
 <!-- wire: response compare -->
 ```json
@@ -1430,21 +1386,18 @@ the same pair. Also the last page of a compare read in pages.
 ```
 
 **`compare_page`** — compare, cut short: an operand resolves more than
-`MAX_COMPARE_OPERAND_BLOCKS` = 4096 ispans, and this is one page of each
-operand joined. `pairs` is that page's correspondences, each in the form
-the whole report carries and in its order; `next` is one go-on an
-operand (§Value encodings, **Go-ons**). The report and a page carry the
-one member, `pairs`, and are told apart by `resp` alone: a reader takes
-an answer for the whole report only where its `resp` is `compare`, so it
-cannot take a first page for it.
+`MAX_COMPARE_OPERAND_BLOCKS` = 4096 ispans. `pairs` holds one page of
+each operand joined, in the whole report's form and order. `next` is one
+go-on an operand (§Value encodings, **Go-ons**). Only `resp` tells a
+page from the whole report, `compare`.
 
 <!-- wire: response compare_page -->
 ```json
 {"as_of":9,"next":{"rho1":{"arranged_at":7,"at":"1","surface":"1.0.1.0.1"},"rho2":{"arranged_at":8,"at":"4097","surface":"1.0.1.0.64"}},"pairs":[{"d1":"1.0.1.0.1","d2":"1.0.1.0.64","u1":{"ordinal":"1","subspace":"1"},"u2":{"ordinal":"3","subspace":"1"},"width":"5"}],"resp":"compare_page"}
 ```
 
-**`orphans`** — delete_orphans: the links the proposed delete would orphan
-in that document (a preview; nothing is written).
+**`orphans`** — delete_orphans: the links the proposed delete would
+orphan in that document. It is a preview: nothing is written.
 
 <!-- wire: response orphans -->
 ```json
@@ -1459,248 +1412,130 @@ in that document (a preview; nothing is written).
 ```
 
 **`doc_metadata`** — doc_metadata (§Namespace): `docs`, one entry a
-document the request listed, in its order — an address named twice
-answered twice — and `as_of` once, the one position the list was read
-at. A document read answers its METADATA, below. A document refused
-answers, in its place, the refusal a read of it alone answers less `resp`
-and `op`, which the answer and the request say: its `code`, its
-`disposition`, and `site` and `detail` where that refusal carries them —
-`withheld` for a document you may not read (`reorder`, `site.addr` the
-document, no `detail`), `doc_not_registered` for an address no document
-holds — and the list is answered: no entry fails it. The METADATA is the
-publication state a
-client's own admission tests need, and the shot terms a verifier of a
-member's entry signature needs. `doc` is the trunk document the
-argument projects to (a version member answers its document's state);
-`head` is THE NEWEST MEMBER OF THAT DOCUMENT'S CHAIN — the trunk member
-`D.k` of the greatest `k`, the member a head-moving `publish` lands
-after — the same whichever address of the document is named, a member
-or a daughter among them, `null` while the chain holds no member, and on
-`/op-at` the head as it stood at the position; a reader finds a
-document's newest version in this one read, never by asking member after
-member, and an entry refused in its place carries none;
-`published` its publication bit; `owner` its owner account (always
-present for a registered document); `birth` its birth version `D.1` and
-`birth_extent` that version's BIRTH CONTENT — the content `D.1` was
-minted with, the leading ispans of its arrangement at the mint, counted; a
-deposit is no part of it — both present together once the document has a
-chain member and both `null` before it. `birth_extent` is FROZEN at the
-mint (PUB-3.19): while `D.1` is still the chain's head a declared
-deposit appends to its arrangement (`insert`, §Arrangement), so its
-arranged content count grows and this value does not — the same at every
-later position, on `/op-at` as on `/op` — and a client subtracts
-nothing. A `publish` with NO ispans journals its placing record all the
-same, so a birth version born EMPTY that way answers `0` for good; no
-conforming mint is empty.
+document the request listed, in its order. An address named twice is
+answered twice. `as_of` is the one position the list was read at. No
+entry fails the list.
 
-`placed`, `base_extent`, `shot_base` and `stretches` are THE SHOT TERMS
-OF THE ADDRESS NAMED (signed ops; the design record's D25, arm (c′)),
-and `chain_depth` stands beside them: asked of
-a version member the `publish` shot minted, `placed` is the number of
-content positions the shot's client runs covered, `base_extent` is the
-shot's own
-`base_extent`, the positions of its base the staged copy took, and
-`shot_base` is the shot's own `base`, the member or memberless document
-the shot was made against, as the board RECORDED it at the shot.
-`stretches` is THE SHOT's STRETCH LIST IN THE MEMBER's TERMS: `null` for
-a member whose shot named none — the whole form, positions `1` through
-`placed` of the member the client's ispans and the base's carried tail
-following them — and else a list of `{"start", "width", "placed"}`,
-decimal strings, one entry per stretch the request named, in its order:
-`width` positions of the base from `start` on were replaced by `placed`
-positions of the shot's ispans — the request's `count` of ispans read as the
-positions those ispans hold, which is what a member can be read back by,
-its ispan boundaries being the arrangement's and never the request's. The
-positions the client placed are then THE STRETCHES' IMAGES in the
-member: each stretch's `placed` positions open at its `start` plus the
-positions the stretches before it placed, less the widths they
-replaced; `placed` is their sum; and between and past the images stand
-the base's own positions, its carried tail among them. `chain_depth` is
-THE DEPTH OF THE MEMBER's CHAIN OF BASES, a number: how many shots that
-named `stretches` stand between the member and the nearest base none
-minted — `0` for a member of a shot that named none, and for one that
-named them one more than its base's, a base no shot minted counting
-`0`. It is how many changes a verifier of the member's WHOLE arrangement
-composes before it meets one spelled whole, each a signature, a
-`doc_metadata` read and the ispans of one change. The board enforces no
-bound on it: a lander keeps it under one of its own by sending the
-whole form with its base once in so many landings (the client library's
-landers once in 64), and a member past any bound verifies as every
-other does, by a longer walk.
-`base_extent` and `shot_base` are `null` together for a member the
-birth shape minted (no base — the `null`s ARE the birth bit, and there
-`placed` is the birth extent). All five are `null` where the address
-named carries no terms: the trunk document itself, a birth version an
-owned `version` minted, a member minted before the record carried them.
-Journaled in the shot's own placing record, so they ride the commit
-chain, every checkpoint and every replica. With the member's ispans they
-are everything a reader needs to re-compose the `publish` signature's
-frame (§Arrangement, `publish`): the stretch row is `stretches`, absent
-where it is `null`, and the base group is `shot_base` with
-`base_extent` — the recorded base, never one read off the member's
-address, which does not name it in every case: a draft begun from the
-memberless document `D` and published once `D.1` stands lands as
-`D.1`'s daughter `D.1.k`, and its `shot_base` is `D`.
+A document read answers its metadata, below. A document refused answers,
+in its place, the refusal a read of it alone answers, less `resp` and
+`op`. That is its `code`, its `disposition`, and `site` and `detail`
+where the refusal carries them:
 
-`source` is THE SOURCE OF THE ADDRESS NAMED: the address whose
-arrangement a `version` snapshotted into it at the mint — the version
-member where `d_src` had a chain (its head, pinned then, or the member
-`d_src` named), the bare document where it had none — or a `stage`
-copied into it (§Namespace): the member or memberless document staged
-from, or the draft an alternative was made from; and `null` where
-neither minted the address named: the trunk document itself, a member a
-`publish` shot minted, a document `create_new_document` or `fork`
-minted. It is answered for an owned version, a cross-owner fork and a
-staged draft alike, ONE HOP — a fork of a fork names the fork it was
-taken from, an alternative of an alternative the alternative — and the
-same at every position from the mint on. It is kept in the board's
-state, so it outlives the journal entry that recorded it, and it is
-served to every reader who may read the address named, whether or not
-they may read the source: an address is not secret, and a reader who
-wants more of the source asks the source under its own gate. A merge of
-a cross-account fork takes the fork's anchor (the merge record's case
-(j)) from where the board records it standing: its `base` where the
-board records one — a staged draft, whose base each landing into it
-moves — else this source, where it names the trunk being merged or a
-member of its chain.
+- `withheld` for a document you may not read (`reorder`, `site.addr` the
+  document, no `detail`);
+- `doc_not_registered` for an address no document holds.
 
-`source_copied` is beside it, `null` exactly where `source` is: the
-number of content positions of the source the copy took, a decimal
-string, noted at the mint and never moved. A source that is a trunk's
-head or a memberless edition keeps growing by declared deposits after
-the copy, and this count stays where the copy ended: it says how much of
-the source the document held at its mint. For a staged draft it is the
-count its own copy took: the recorded base's `base_copied` at the stage
-where the draft was staged from a published surface, and its source
-draft's whole count where it is an alternative, whose `base_copied` is
-inherited; it stays put when the draft's publications or landings move
-`base_copied`. It is the document's own content count at its mint, so
-it tells a reader of the address named nothing of the source that
-document did not hold, and is served as `source` is.
+The metadata's members are each always present:
 
-`base` and `base_copied` are THE DRAFT BASE OF THE ADDRESS NAMED (the
-staging act, `stage` in §Namespace): `base` the member — or the
-memberless document — the draft's next publication lands after, as the
-board records it, and `base_copied` the number of content positions the
-copy took of it, a decimal string. Recorded by the `stage` that minted
-the draft — the surface copied at its count, measured at the commit, or
-an alternative's inherited base — and MOVED by every `publish` naming the
-draft as its rendering `draft` that is the draft's own publication: `base`
-to the member the shot minted and `base_copied` to that member's whole
-count, so the next publication lands after it and `base_copied` is the
-`base_extent` a shot off that base carries — a `publish` setting
-`keep_base` (§Arrangement, `publish`) moves neither, the draft standing
-behind the member it published; and by every `set_arrangement` naming
-a `base` to record (§Arrangement): `base` and `base_copied` to the pair
-the frame named —
-the head a merge was composed on at the extent read, or the old base an
-undo restores. Both `null` where the board records no base: a document
-`create_new_document` or `fork` minted and never published as a draft,
-an alternative of a draft the board held no base for, a version member,
-the trunk itself; a draft whose own first publication minted its edition
-gains that edition's first member as its base at the shot. Kept in the
-board's state and carried by every checkpoint, so `/op-at` answers it as
-of any position — the base that stood there, whatever later publications
-and landings moved it to — and served to every reader who may read the
-draft, as `source` is — never read off a record the client wrote and
-never the trunk's head where the board records none.
+- `doc` is the trunk document the address named projects to. A version
+  member answers its document's state.
+- `head` is the newest member of that document's chain, `D.k` of the
+  greatest `k`. It is the same whichever of its addresses is named. It
+  is `null` while the chain holds no member. On `/op-at`, it is the head
+  as it stood at the position.
+- `published` is the publication bit, and `owner` the owner account.
+- `birth` is the birth version `D.1`, and `birth_extent` the content it
+  was minted with, a natural frozen at the mint. A deposit is no part of
+  it. Both are `null` until the document has a chain member.
+- `placed`, `base_extent`, `shot_base` and `stretches` are the shot
+  terms of the address named. `placed` is the content positions the
+  shot's client ispans covered. `base_extent` is the base's positions
+  the staged copy took. `shot_base` is the shot's base, as the board
+  recorded it.
+- `stretches` is `null` for a member whose shot named none. Else it is a
+  list of `{"start", "width", "placed"}`, decimal strings, one per
+  stretch the request named, in its order. `width` positions of the base
+  from `start` on were replaced by `placed` positions of the shot.
+- `chain_depth` is a number: `0` for a member of a shot that named no
+  `stretches`, else one more than its base's. A base no shot minted
+  counts `0`.
 
-`merge` is THE MERGE THE DRAFT CARRIES, the marker beside the base: an
-object `{"sides": [addresses], "head": <address>, "head_copied": <nat>,
-"at": <position>}` — `sides` the sides merged, by address, possibly empty
-(the draft itself was the side); `head` the version the merge was
-composed on and `head_copied` that version's content count AS READ at
-the compose, which is what the base beside it records; `at` the position
-of the commit that first put the marker on THIS document — a landing's,
-or a stage's for an inherited marker — kept when a `set_arrangement`
-puts the marker back after a take-back (`merge.at`, §Arrangement) — or
-`null` where the draft carries no merge. It TRAVELS WITH THE BASE: set
-or cleared by a `set_arrangement` that names a `base` (set where the
-frame carries `merge`, cleared where it does not — the undo's shape),
-PUT BACK as it stood by one whose `merge` names the marker's `at`,
-INHERITED by a
-`stage` of a marked draft beside the base it inherits, with `at` the
-stage's own position — the position the marker was put on the
-alternative, so an undo of the alternative that reads before `at` (the
-`nearest` `/op-at` answers for `at − 1`, which lies inside the stage's
-one commit) reads before the alternative's own mint — CLEARED by the
-`publish` that moves the base (the merge is the member's now), and
-untouched by every write
-that leaves the base untouched, a plain `set_arrangement` naming no
-`base`, the publication's re-window of an `also` draft and a `publish`
-setting `keep_base` among them.
-Its content is the client's statement, as the shot's `base` is: the
-board checks that the head is a registered member of the draft's chain
-and nothing against the ispans. Served as `base` is; a client that decodes neither `base` nor
-`merge` ignores both.
+Undecided: today a base a `version` minted counts `0`, so the depth
+stops there. This may change.
+<!-- design: asked SIGNED-OPS publish-body D2 -->
 
-`own_count` is THE ADDRESS NAMED'S OWN CONTENT COUNT, a decimal string,
-always present: the number of content positions in the arrangement of
-the address itself, never floated to a head (§The publish shot and
-head-float, head-float). For a version member, a draft or a private
-document it is that document's own count. For a bare published document
-whose chain has a member it is the count of the arrangement the document
-held before its first version — what its declared deposits placed while
-it had no member — frozen since that version's mint, since a published
-document refuses every in-place edit and a later deposit lands in the
-head. That arrangement is what a draft begun before version 1 was copied
-from, and what a shot naming the bare document as its base reads
-`base_extent` against; `image` and a `compare` region carrying `own`
-read it (§Link discovery reads, §Content & provenance reads). On most
-documents it is `"0"`: a published document is born empty and holds
-words of its own only by a declared deposit before its first version, so
-a client reads the arrangement only where this count is above `0`. Its
-cost is a sum over the address's content ispans, as the content extent of
-`retrieve_doc_v_span_set` is. Served as `source` is.
+`base_extent` and `shot_base` are `null` together for a member the birth
+shape minted, and there `placed` is the birth extent.
 
-`arranged_at` is THE POSITION THE TEXT A READER OF THE ADDRESS NAMED
-READS LAST CHANGED AT, a number as `at` and `as_of` are: the commit
-position of the last placement, removal, rearrangement or shot into that
-arrangement, or of the `version` or `stage` that minted it; a link write
-homed in the document never moves it. It is the one member of this
-response that FLOATS (§The publish shot and head-float, head-float): a
-version member, a private document and a published document with no
-member yet answer their own entry, and a bare published document whose
-chain has a member answers its trunk head's, so a new head, or a
-declared deposit landing in the head, moves it. A client holding a
-position `p` reads `arranged_at > p` as that text having changed since
-`p`. It is the entry the typed state is checked against (§Arrangement,
-the typed state) for an owner's in-place edit or `set_arrangement` of a
-draft and for a declared deposit naming the bare document or its head:
-a frame whose `as_of` is at or past it passes that check, and one below
-it is refused — `arrangement_moved`, its `site.current` this entry,
-wherever no refusal standing ahead of the typed state answers first. A
-deposit naming an older member is checked against the head's entry,
-which the bare document answers. `null` where the board keeps no entry —
-a document never arranged since its mint (one `create_new_document` or
-`fork` minted and nobody has edited), or one a build before the position
-map minted and nothing has arranged since — and then no frame is refused
-for its typed state. Kept in the board's state, so `/op-at` answers it
-as of any position. Served as `source` is.
+Undecided: today all five are `null` where the address named carries no
+shot terms. Those are the trunk document, any member an owned `version`
+minted, and a member minted before the record carried them. This may
+change.
+<!-- design: asked LINK-SETS as-published N6 -->
 
-`at`, `time` and `time_from` are THE AGE OF THE ADDRESS NAMED, exactly as
-`link_value` carries a link's: `at` the position of the commit that
-minted it — a version member answers ITS OWN mint, not its document's,
-so a `version`'s member and a `publish` shot's member each date
-themselves, and the trunk document dates its own creation — kept in the
-board's state, so it is answered at any age and `/op-at` at `at − 1`
-answers the address `doc_not_registered`; `time` the daemon's testimony
-of when that position committed and `time_from` which testimony,
-`"feed"` (the `/changes` row's own `time`, the exact source) or
-`"anchor"` (the newest hourly `skep-time` record at or below `at`),
-`null` together where neither holds a reading; and `at` `null` — the two
-with it — for an address a build before the position map minted. Served
-to whoever may read the address named, as `source` is. The system
-account's four seeded documents answer `at: 0`, the genesis coordinate,
-with no time.
+- `source` is the address whose arrangement a `version` snapshotted, or
+  a `stage` copied, into the address named, one hop back. It is `null`
+  where neither minted it: the trunk document, a member a `publish` shot
+  minted, a document `create_new_document` or `fork` minted. It is
+  answered to every reader of the address named, whether or not they may
+  read the source.
+- `source_copied` is the source's content positions the copy took, a
+  natural, never moved. It is `null` exactly where `source` is.
+- `base` is the draft base: the member, or memberless document, the
+  draft's next publication lands after, as the board records it.
+  `base_copied` is the content positions the copy took of it, a natural.
+  Both are `null` where the board records no base.
+- `merge` is the merge the draft carries, or `null`:
+  `{"sides": [addresses], "head": <address>, "head_copied": <nat>, "at": <position>}`.
+  `sides` are the sides merged, possibly empty. `head` is the version
+  the merge was composed on, and `head_copied` its content count as
+  read. `at` is the position of the commit that first put the marker on
+  this document.
+- `own_count` is the content count of the address named's own
+  arrangement, a natural, never floated to a head. For a bare published
+  document with a chain member, it counts the arrangement held before
+  its first version.
+- `arranged_at` is the position the text a reader of the address reads
+  last changed at, a number. A link write homed in the document never
+  moves it. A client holding a position `p` reads `arranged_at > p` as
+  that text having changed since `p`. It is the one member of this entry
+  that floats: a bare published document with a chain member answers its
+  trunk head's. It is `null` where the board keeps no entry, and then no
+  frame is refused for its typed state.
+- `at`, `time` and `time_from` are the age of the address named, as
+  `link_value` carries a link's. `at` is the address's own mint
+  position, and `/op-at` at `at − 1` answers the address
+  `doc_not_registered`. The system account's four seeded documents
+  answer `at: 0`, with no time.
+
+What moves `base` and `base_copied`:
+
+- the `stage` that minted the draft records them;
+- the draft's own `publish` moves them to the member it minted and that
+  member's whole count, but a `publish` setting `keep_base` moves
+  neither;
+- a draft whose first publication minted its edition takes that
+  edition's first member as its base;
+- a `set_arrangement` naming a `base` moves them to the pair the frame
+  named.
+
+What moves `merge`:
+
+- a `set_arrangement` naming a `base` sets it where the frame carries
+  `merge`, and clears it where it does not;
+- one whose `merge` names the marker's `at` puts it back as it stood;
+- a `stage` of a marked draft inherits it, with `at` the stage's own
+  position;
+- the `publish` that moves the base clears it;
+- every other write leaves it, a `publish` setting `keep_base` among
+  them.
+
+The board checks only that `head` is a registered member of the draft's
+chain.
+
+`arranged_at` is the entry the typed state is checked against
+(§Arrangement, the typed state). A frame whose `as_of` is below it is
+refused `arrangement_moved`, its `site.current` this entry. A deposit
+naming an older member is checked against the head's entry, which the
+bare document answers.
 
 Each example below is a list of one. This one is asked of the birth
-version `1.0.1.0.1.1`, which a shot
-placing five positions minted from the memberless document taken at
-three — its `shot_base` that document — a shot member, so `source` is
-`null` and the board records no base for it, its own arrangement the
-five positions the shot placed — the shot at 7, which is both its `at`
-and its `arranged_at`, its row still in the feed:
+version `1.0.1.0.1.1`. A shot placing five positions minted it from the
+memberless document, taken at three, which is its `shot_base`. As a shot
+member, its `source` is `null`, and the board records no base for it.
+Its own arrangement is the five positions the shot placed. The shot was
+at 7, both its `at` and its `arranged_at`, and its row is still in the
+feed:
 
 <!-- wire: response doc_metadata -->
 ```json
@@ -1708,11 +1543,11 @@ and its `arranged_at`, its row still in the feed:
 ```
 
 The trunk's second member, asked by its own address after a shot at 12
-that named its change against the birth version — its fourth position
-replaced by two of the shot's own, so `placed` is 2 and `stretches`
-says where they stand; `base_extent` is the five positions the copy
-took and `shot_base` the birth version; the member is one deep in its
-chain of bases, its base a whole arrangement's; and it holds six
+that named its change against the birth version. The shot replaced the
+base's fourth position by two of its own, so `placed` is 2 and
+`stretches` says where they stand. `base_extent` is the five positions
+the copy took, and `shot_base` the birth version. The member is one deep
+in its chain of bases, its base a whole arrangement's. It holds six
 positions, the base's five with the one replaced by two:
 
 <!-- wire: response doc_metadata_change -->
@@ -1720,49 +1555,49 @@ positions, the base's five with the one replaced by two:
 {"as_of":13,"docs":[{"arranged_at":12,"at":12,"base":null,"base_copied":null,"base_extent":"5","birth":"1.0.1.0.1.1","birth_extent":"5","chain_depth":1,"doc":"1.0.1.0.1","head":"1.0.1.0.1.2","merge":null,"own_count":"6","owner":"1.0.1","placed":"2","published":true,"shot_base":"1.0.1.0.1.1","source":null,"source_copied":null,"stretches":[{"placed":"2","start":"4","width":"1"}],"time":1786838400061,"time_from":"feed"}],"resp":"doc_metadata"}
 ```
 
-A private draft the staging act minted at 8 off that birth version —
-`source` the member copied and `source_copied` the five positions the
-copy took, `base` that member and `base_copied` the same five, so a
-`publish` off it carries `base_extent` 5, its own count the same five,
-and its arrangement last changed by that stage, so `arranged_at` is 8
-too — whose feed line is gone, dated by the hour's anchor:
+A private draft the staging act minted at 8 off that birth version.
+`source` is the member copied, and `source_copied` the five positions
+the copy took. `base` is that member and `base_copied` the same five, so
+a `publish` off it carries `base_extent` 5. Its own count is the same
+five. That stage last changed its arrangement, so `arranged_at` is 8
+too. Its feed line is gone, so the hour's anchor dates it:
 
 <!-- wire: response doc_metadata_unborn -->
 ```json
 {"as_of":9,"docs":[{"arranged_at":8,"at":8,"base":"1.0.1.0.1.1","base_copied":"5","base_extent":null,"birth":null,"birth_extent":null,"chain_depth":null,"doc":"1.0.1.0.64","head":null,"merge":null,"own_count":"5","owner":"1.0.1","placed":null,"published":false,"shot_base":null,"source":"1.0.1.0.1.1","source_copied":"5","stretches":null,"time":1786838400052,"time_from":"anchor"}],"resp":"doc_metadata"}
 ```
 
-A cross-owner fork — a private document of another account, minted by
-`version` off `1.0.1.0.1` while `1.0.1.0.1.1` headed its chain, so born
-sharing that member, which is its `source`, the five positions its copy
-took its `source_copied` and its own count; its own chain has no member,
-no shot minted it and no staging act recorded a base for it — and minted
-by a build before the position map, which also predates the arranged-at
-positions, so neither its age nor its `arranged_at` is known:
+A cross-owner fork: a private document of another account, minted by
+`version` off `1.0.1.0.1` while `1.0.1.0.1.1` headed its chain. It was
+born sharing that member, which is its `source`. The five positions its
+copy took are its `source_copied` and its own count. Its own chain has
+no member, no shot minted it, and no staging act recorded a base for it.
+A build before the position map minted it, before the arranged-at
+positions too, so neither its age nor its `arranged_at` is known:
 
 <!-- wire: response doc_metadata_fork -->
 ```json
 {"as_of":9,"docs":[{"arranged_at":null,"at":null,"base":null,"base_copied":null,"base_extent":null,"birth":null,"birth_extent":null,"chain_depth":null,"doc":"1.0.2.0.1","head":null,"merge":null,"own_count":"5","owner":"1.0.2","placed":null,"published":false,"shot_base":null,"source":"1.0.1.0.1.1","source_copied":"5","stretches":null,"time":null,"time_from":null}],"resp":"doc_metadata"}
 ```
 
-The staged draft above after a merge's landing: a `set_arrangement` at
-14, composed on version 2 read at six positions with the daughter
-`1.0.1.0.1.1.1` as its one side, moved the draft's base to that version
-and put the marker beside it — the draft stands behind nothing until
-version 3 is published, when the landing's ack tells it (`ack`'s
-`head_moved`), and the marker ends at the draft's next `publish`; its
+The staged draft above after a merge's landing. A `set_arrangement` at
+14 was composed on version 2, read at six positions, with the daughter
+`1.0.1.0.1.1.1` as its one side. It moved the draft's base to that
+version and put the marker beside it. The draft stands behind nothing
+until version 3 is published, when the landing's ack tells it (`ack`'s
+`head_moved`). The marker ends at the draft's next `publish`. Its
 `source_copied` is still the five its stage copied, beside the six the
-landing moved `base_copied` to, and the landing left it holding seven
-positions, its `own_count`, and is the last change to its arrangement,
-its `arranged_at` 14 beside the `at` 8 of its mint:
+landing moved `base_copied` to. The landing left it holding seven
+positions, its `own_count`. The landing is the last change to its
+arrangement: its `arranged_at` is 14, beside the `at` 8 of its mint:
 
 <!-- wire: response doc_metadata_marked -->
 ```json
 {"as_of":15,"docs":[{"arranged_at":14,"at":8,"base":"1.0.1.0.1.2","base_copied":"6","base_extent":null,"birth":null,"birth_extent":null,"chain_depth":null,"doc":"1.0.1.0.64","head":null,"merge":{"at":14,"head":"1.0.1.0.1.2","head_copied":"6","sides":["1.0.1.0.1.1.1"]},"own_count":"7","owner":"1.0.1","placed":null,"published":false,"shot_base":null,"source":"1.0.1.0.1.1","source_copied":"5","stretches":null,"time":1786838400052,"time_from":"anchor"}],"resp":"doc_metadata"}
 ```
 
-A list of two — the birth version above, and the staged draft
-`1.0.1.0.64` asked by a reader who may not read it, refused in its place:
+A list of two: the birth version above, and the staged draft
+`1.0.1.0.64` refused in its place. The reader may not read the draft:
 
 <!-- wire: response doc_metadata_withheld -->
 ```json
@@ -1770,23 +1605,33 @@ A list of two — the birth version above, and the staged draft
 ```
 
 **`edition_claims`** — edition_claims (§Link discovery reads): the
-audit-view edition-claim lookup over `target`. Each row is one admitted,
-unsuperseded claim of the edition class — `claim` the link's address,
-`home` the edition it is homed in, `to` the endset it denotes, `active`
-false when the home has retracted it (the audit view lists it either
-way). Only rows whose home you may read are returned.
+audit-view edition-claim lookup over `target`. `claims` holds one row a
+claim:
+
+- `claim` is the link's address;
+- `home` is the edition it is homed in;
+- `to` is its `to` endset;
+- `active` is `false` where the home has retracted it. The row is listed
+  either way.
+
+Only rows whose home you may read are returned.
+
+Undecided: today a row is any unsuperseded claim of the edition class
+whose `to` overlaps `target`'s subtree. A claim naming `target`'s
+account or node is a row too. The board tests only a claim's class,
+never its home. This may change.
+<!-- design: asked PUB edition-claim B1 -->
 
 <!-- wire: response edition_claims -->
 ```json
 {"as_of":9,"claims":[{"active":true,"claim":"1.0.1.0.67.0.2.1","home":"1.0.1.0.67","to":[{"start":"1.0.1.0.1","width":"0.0.0.0.1"}]}],"resp":"edition_claims"}
 ```
 
-**`universal_grants`** — universal_grants (§Grants): the grant fold's live
-any-principal set, as a bound principal may display it. `rows` is always
-present: one row per COVERED content prefix — `prefix`, a document or an
-account — with the `issuers` who granted it to every principal, in prefix
-order, each issuer list in address order; `[]` for a guest, under this
-same tag — an answer, never a rejection.
+**`universal_grants`** — universal_grants (§Grants): the grant fold's
+live any-principal set. `rows` is always present: one row per covered
+content prefix, a document or an account, in prefix order. A row's
+`issuers` granted it to every principal, in address order. A guest gets
+`[]` under the same tag: an answer, never a rejection.
 
 <!-- wire: response universal_grants -->
 ```json
@@ -1798,37 +1643,51 @@ same tag — an answer, never a rejection.
 {"as_of":9,"resp":"universal_grants","rows":[]}
 ```
 
-**`publish_cost`** — publish_cost (§Arrangement): what a publication is
-priced at, before it is sent. The six figures of the price a `publish`
-is refused `publication_over_budget` on (§The publish shot and
-head-float, the in-lock reads' budget) — `homes`, your link-holding
-homes; `entries`, the `links`, `originals`, `read_with` and `supersede`
-entries, summed; `rewindow`, per draft the commit re-windows a bound on
-what the commit reads at its places; `fence`, one per
-re-inserted ispan; `by_reference`, one per ispan placed by reference, each
-ispan the shot does not re-insert; `staged_bytes`, the bytes the commit
-would stage — and
-the three budgets they are held to: `read_budget`, which
-`homes × entries + rewindow + fence + by_reference` is held to;
-`entry_budget`, which `homes × entries` is held to by itself, inside
-the reads', so a request may be past it with reads to spare; and
-`byte_budget`, which `staged_bytes` is. Beside them, the re-insert the store itself refuses `too_many_values`
-on: `units`, the units the shot's draft-native ispans would be staged as —
-an atom, or a whole run of single bytes, two records each, counted off
-the drafts' stored values as the commit will stage them — with
-`unit_budget`, which `units` is held to, and `position_budget`, which
-the distinct positions those ispans name are held to; the positions are
-the request's own arithmetic, a position two ispans name counted once, and
-no figure here. `units` is the count as far as the store would take it:
-`0` for a shot naming no draft, and for one whose positions pass
-`position_budget`, where no stored value is read; `unit_budget` and one
-more where the units pass it, the count stopping there; and the units
-standing ahead of the first position that holds no value, where one
-does not. A stray place counts the records you may read and no other, so
-no figure moves with what a document you may not read holds. Each is a
-JSON integer. The answer is the same shape inside the
-budgets and past them: the read never answers `publication_over_budget`,
-nor `too_many_values`.
+**`publish_cost`** — publish_cost (§Arrangement): the price of a
+publication, before it is sent. Six figures are those a `publish` is
+refused `publication_over_budget` on (§The publish shot and head-float,
+the in-lock reads' budget):
+
+- `homes`: your link-holding homes;
+- `entries`: the `links`, `originals`, `read_with` and `supersede`
+  entries, summed;
+- `rewindow`: per draft the commit re-windows, a bound on what it reads
+  at its places;
+- `fence`: one per re-inserted ispan;
+- `by_reference`: one per ispan placed by reference, each ispan the shot
+  does not re-insert;
+- `staged_bytes`: the bytes the commit would stage.
+
+Three budgets hold them:
+
+- `read_budget` holds
+  `homes × entries + rewindow + fence + by_reference`;
+- `entry_budget` holds `homes × entries` alone, inside the reads'
+  budget: a request may pass it with reads to spare;
+- `byte_budget` holds `staged_bytes`.
+
+Beside them is the re-insert the store refuses `too_many_values` on:
+
+- `units`: the units the shot's draft-native ispans would be staged as,
+  each an atom or a whole run of single bytes, two records each;
+- `unit_budget`, which holds `units`;
+- `position_budget`, which holds the distinct positions those ispans
+  name. A client counts them itself, a position two ispans name counted
+  once.
+
+`units` is the count as far as the store would take it:
+
+- `0` for a shot naming no draft, and for one past `position_budget`;
+- `unit_budget` plus one where the units pass it;
+- where a position holds no value, the units ahead of the first such
+  position.
+
+A stray place counts only records you may read, so no figure moves with
+what a document you may not read holds.
+
+Each figure is a JSON integer. The answer has one shape inside the
+budgets and past them. The read never answers `publication_over_budget`
+or `too_many_values`.
 
 <!-- wire: response publish_cost -->
 ```json
@@ -1836,11 +1695,11 @@ nor `too_many_values`.
 ```
 
 **`key_set`** — key_set: an account's credential table (§Identity
-reads). `enrolled` and `retired` entries ride in fingerprint order;
-`anchor` per entry is the flag the fingerprint was ENROLLED under,
+reads). `enrolled` and `retired` entries are in fingerprint order.
+`anchor` on each entry is the flag the fingerprint was enrolled under,
 retired entries included. A keyless account answers two empty arrays.
-(The example is illustrative — this shape is asserted by the daemon's
-auth suite against live bytes, not by the codec fixtures.)
+The example is illustrative: the daemon's auth suite checks this shape
+against live answers.
 
 ```json
 {"as_of":9,"enrolled":[{"alg":"mldsa65-ed25519","anchor":true,"fingerprint":"abababababababababababababababababababababababababababababababab","key":"<3968 hex — the ML-DSA-65 public key then the Ed25519 public key>"}],"resp":"key_set","retired":[{"anchor":false,"fingerprint":"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"}]}
@@ -1848,9 +1707,8 @@ auth suite against live bytes, not by the codec fixtures.)
 
 ## Rejections
 
-Every failure of a parsed operation — and every unparseable frame — is the
-`rejected` shape. **A client that cannot decode a rejection has been
-silently failed; decode this first.**
+Every failure of a parsed operation, and every unparseable frame, is
+answered in the `rejected` shape.
 
 <!-- wire: response rejected -->
 ```json
@@ -1860,60 +1718,50 @@ silently failed; decode this first.**
 Fields:
 
 * `op` — the snake_case operation name the rejection answers, or
-  `"unparseable"` when the frame never became an operation.
-* `code` — the authoritative machine-readable cause (full list below).
-* `disposition` — an **advisory** retry hint:
-  * `"permanent"` — reissuing the same request cannot succeed;
-  * `"reorder"` — a *future* committed state may satisfy the precondition
-    (e.g. the document it names isn't registered *yet*); reissue after the
-    state you're waiting on commits;
-  * `"retry"` — the operation did nothing. A transient fault may clear on
-    reissue; but where the cause is the volume's room — `durability` at a
-    full volume, below — NO reissue succeeds until the operator frees it,
-    and the operator stream names it. The person's act is to tell the
-    operator, never to reissue blindly;
-  * `"halt"` — the board has stopped accepting writes (operator
-    condition): its kernel halted, or the daemon's attest store failed a
-    signature's line (`poisoned`, below); reads still work.
-  The code is authoritative; a client that knows its own context may
-  reissue despite a conservative hint. Note `not_next_form`/`not_fresh` are
-  `permanent` *by design*: recover by re-deriving a fresh prefix via
-  `next_account_prefix` and issuing a *different* request.
-* `site` — optional fault localization, present only when the store
-  reported one: `{"operand": "first"|"second"?, "region": n?, "slot": n?,
-  "index": n?, "fault": "<span fault>"?, "addr": "<address>"?,
-  "as_of": n?, "current": n?}`.
-  `index`/`fault` localize a malformed span in a multi-span request;
-  `operand`/`region` localize compare inputs; `slot` localizes an
-  `edit_link` successor fault to one of its three slots, in the read-back
-  slot numbering (`1` = from, `2` = to, `3` = ty), so the `index` beside it
-  is a position *within* that slot; `addr` names the offending document in
-  multi-document lookups — on a `not_owner` rejection, the document
-  (or target link) that failed the ownership check; on a `withheld`
-  rejection, the origin DOCUMENT a `publish` shot may not read,
-  or the document argument a READ may not — a read carrying
-  several document arguments names the first, in declaration order;
-  `as_of` and `current` ride an `arrangement_moved` rejection alone, as
-  positions — the document state the refused edit named, echoed, and
-  the position the document's arrangement last changed at (§Arrangement,
-  the typed state), the state a writer reads again before placing its
-  text afresh — served ahead of any write as `doc_metadata`'s
-  `arranged_at` of the address the edit names, or of the bare document
-  for a deposit naming an older member (§The response envelope).
-  Span faults: `not_ordinal_level`, `not_level_uniform`,
-  `start_not_zero_free`, `start_too_shallow`. On the publication's two
-  re-window refusals, `kept_place_moved` and `stray_place_unrecorded`,
-  `addr` names the draft being re-windowed at the place `index` names —
-  the rendering `draft`, or a draft `also` names whose `also_places`
-  entry carries it (§The publish shot and head-float, the kept places).
-* `detail` — optional message (always present on `unparseable`, where
-  it says what failed to parse). On `credential_refused` the field is a
-  MACHINE token — the code:detail convention, one pinned token per
-  refusal, e.g. `signed_session_required` — and the one place clients
-  dispatch on `detail` (§Credential refusals). One exclusion is
-  pinned: `withheld` carries no `detail`, ever — its whole diagnosis is
-  `code` plus `site.addr` — so no daemon drifts into describing, one
-  field over, the extent that code exists to withhold.
+  `"unparseable"` where the frame never became an operation.
+* `code` — the cause, on which a client dispatches (§Rejection codes).
+* `disposition` — an advisory retry hint:
+  * `"permanent"`: reissuing the same request cannot succeed. After
+    `not_next_form` or `not_fresh`, re-derive a prefix with
+    `next_account_prefix` and send a different request;
+  * `"reorder"`: a future committed state may satisfy it, such as a
+    document not registered yet;
+  * `"retry"`: the operation did nothing, and a reissue may succeed.
+    Where the volume is full (`durability`), no reissue succeeds until
+    the operator frees room;
+  * `"halt"`: the board has stopped accepting writes, its kernel halted
+    or the attest store failed (`poisoned`, §Rejection codes). Reads
+    still work.
+* `site` — optional fault localization, present only where the store
+  reported one:
+  `{"operand": "first"|"second"?, "region": n?, "slot": n?, "index": n?, "fault": "<span fault>"?, "addr": "<address>"?, "as_of": n?, "current": n?}`.
+  * `index` and `fault` place a malformed span in a multi-span request.
+    Span faults are `not_ordinal_level`, `not_level_uniform`,
+    `start_not_zero_free` and `start_too_shallow`.
+  * `operand` and `region` place a compare's input.
+  * `slot` places an `edit_link` successor's fault in one of its three
+    slots, numbered as read back (`1` = from, `2` = to, `3` = ty). The
+    `index` beside it counts within that slot.
+  * `addr` names the document at fault in a multi-document lookup. On
+    `not_owner`, it is the document, or target link, that failed the
+    ownership check. On `withheld`, it is the document a read may not
+    read, the first in declaration order. For a `publish` shot, it is
+    the origin the shot may not read.
+  * On `kept_place_moved` and `stray_place_unrecorded`, `addr` names the
+    draft re-windowed at the place `index` names. That is the rendering
+    `draft`, or a draft `also` names whose `also_places` entry carries
+    the place (§The publish shot and head-float, the kept places).
+  * `as_of` and `current` ride `arrangement_moved` alone. `as_of` echoes
+    the state the edit named. `current` is the position the arrangement
+    last changed at (§Arrangement, the typed state). It is
+    `doc_metadata`'s `arranged_at` of the address the edit names, or of
+    the bare document for a deposit naming an older member.
+* `detail` — an optional message, always present on `unparseable`, where
+  it says what failed to parse. On `credential_refused` it is a machine
+  token, one a refusal, such as `signed_session_required`. It is the one
+  place a client dispatches on `detail` (§Credential refusals).
+  `withheld` never carries `detail`: its diagnosis is `code` and
+  `site.addr` alone.
 
 <!-- wire: response rejected_site -->
 ```json

@@ -481,7 +481,7 @@ the home document first, as ONE atom, so one address names the whole
 record. Then deposit a link whose `from` names those positions: the record
 is their bytes, in endset order. Every named position must be in the
 home's own space and occupied. A record is ONE JSON OBJECT of at most
-128 KiB, admitted only in its canonical encoding:
+128 KiB (`MAX_RECORD_BYTES`), admitted only in its canonical encoding:
 
 ```
 {"type":"skep-enroll","keys":[{"alg":"mldsa65-ed25519","key":"<3968 hex public key>","anchor":true,"label":"<label>"},{"alg":"mldsa65-ed25519","key":"<3968 hex public key>","anchor":false}]}
@@ -719,7 +719,7 @@ own rejection document (§Media, THE FETCH):
 | 404    | `blob_missing`              | the fetch's cell names a hash the store has no file for; carries `hash` and `size`, the cell's (§Media, THE FETCH) |
 | 404    | `blob_damaged`              | the fetch's file is not the deposit the cell names: the wrong length, or the wrong bytes under the right name. It carries `hash` and `size` (§Media, THE FETCH) |
 | 503    | `fetch_busy`                | all fetch permits are in use; retry shortly (§Media, THE FETCH) |
-| 503    | `upload_busy`               | all upload permits are in use: a blob upload's creation or resume past the upload pool, before any body byte. Retry shortly (§Media, THE PERMIT) |
+| 503    | `upload_busy`               | all upload permits are in use: a blob upload's creation or resume past the upload pool, before any body byte. Retry shortly (§Media, **The order.**, step 4) |
 | 410    | `history_reclaimed`         | the position (`/op-at`) predates the journal's retained history, or the `since` (`/changes`) lies below the lowest the change feed can answer (§The change feed). It carries `floor`, the oldest position still answerable, when there is one. Never for an `/op-at` `doc_metadata` list, whose entries carry the code instead (§Reading history) |
 | 503    | `history_busy`              | all historical-reconstruction permits (`/op-at`, `/dump?at`, `/chain?at`) are in use; retry shortly. Never for an `/op-at` `doc_metadata` list, whose entries carry the code instead (§Reading history) |
 | 503    | `scan_busy`                 | the class-scan bound refused the read (§Link discovery reads). A `find_links_ftt`/`count_ftt`/`window_ftt` on `/op` whose four-set is a class scan found every class-scan permit in use. A class scan is `ty` alone, all-`"any"`, or a `home` span that does not lie inside one document. Or a `find_links_v`/`count_v`/`window_v`/`count_v_by_home`/`find_links_v_history`/`retrieve_endsets`/`delete_orphans` found its document still holding its two region reads after a bounded wait (2 ms at most). Or it found its board holding its six. `detail` names the bound that refused (the class pool, the document's width or the ceiling) in one fixed sentence each. It carries `op`; retry shortly. <!-- design: asked DAEMON read-ops D4 --> |
@@ -1185,9 +1185,10 @@ may not read is no row. Every member but `as_of` is taken over the rows
 you may read.
 
 The rows are a prefix of the batch the plain window answers the same
-frame. A page holds at most 4,096 rows, whatever `n` says. It ends
-before the row that would take the answer past 8,454,144 bytes, head and
-body, or its rows past 65,536 spans in all. A bound ends a page; it
+frame. A page holds at most 4,096 rows (`MAX_PAGE_ROWS`), whatever `n`
+says. It ends before the row that would take the answer past 8,454,144
+bytes (`MAX_ANSWER_BYTES`), head and body, or its rows past 65,536 spans
+(`MAX_ANSWER_SPANS`) in all. A bound ends a page; it
 never refuses it, and never clips a slot.
 
 `exhausted` is `true` only where the read ran out of links. It is
@@ -2101,9 +2102,10 @@ Content and provenance reads (§Content & provenance reads):
   - a read by identity whose spans' widths, summed, pass that number;
   - a read-link list whose links would carry more than that number of
     spans in all. An absent link counts none;
-  - a read-link list whose answer would weigh more than 8454144 bytes,
-    head and body (§Links (raw reads));
-  - a find by four-set whose answer would hold more than 65536 links;
+  - a read-link list whose answer would weigh more than
+    `MAX_ANSWER_BYTES` = 8454144 bytes, head and body (§Links (raw reads));
+  - a find by four-set whose answer would hold more than
+    `MAX_FOUND_LINKS` = 65536 links;
   - a window's page of values whose first row alone would weigh more
     than an answer may (§Link discovery reads);
   - a line read of a document that holds more than
@@ -2171,453 +2173,235 @@ refusals).
 
 ### The publish shot and head-float
 
-A published document advances by the **shot**: `publish`
-(§Arrangement) appends the next member of `doc`'s
-version chain, born published, in ONE commit, its arrangement taken
-from the ispans the client supplies (PUB-2.33, PUB-8.1) and from nothing
-any draft holds at commit. The draft is the client's rendering surface;
-what it holds when the shot lands is not read.
+This section gives what a `publish` (§Arrangement) lands, its deposits,
+its price and its refusals. It ends with how a published document's
+reads float to its head.
 
-**Destination** (PUB-2.37, PUB-2.39, PUB-2.44, PUB-2.55): the next
-member of the chain anchored at `base`, decided at commit. A base that
-is still the trunk head yields the trunk's next member (`1.0.1.0.1.2`
-after `1.0.1.0.1.1`); a base the trunk has moved past yields the base's
-own DAUGHTER, in the nested form (`1.0.1.0.1.1.1`) — so two shots
-staged off one head both land, the first on the trunk and the second
-under it, and nothing is refused for want of a base, a shot carrying
-`supersede` aside: its claims name the trunk's next member, so once a
-member stands, off any base but the head it is refused `head_moved`
-(the deposits, below). A memberless
-document is its own base (`base` = `doc`), and `base` absent is that
-same **birth version** (PUB-2.34): the chain's first member, `.1`,
-either way while the chain is empty. Once a member exists the two part:
-the memberless base — a draft begun before any version — yields the
-FIRST member's daughter, in the nested form (`1.0.1.0.1.1.1`), its
-`base_extent` and its carried tail read against the document's own
-pre-chain arrangement, the one its copy was taken from, and the board
-records `doc` as its base (`doc_metadata`'s `shot_base`), which the
-daughter's address does not name; `base` absent
-names nothing to land under and is refused (`base_superseded`) — the
-one shape that code names. A member address given as `doc` is the
-document's shot.
+**Destination**. The shot mints the next member of the chain its `base`
+anchors:
 
-**The member's arrangement** (PUB-2.40, PUB-2.41, PUB-2.42): `ispans` is
-the client's WHOLE rendered arrangement, in order, each ispan its
-`origin`, its `i_start` and its `width` — or, where the shot names
-`stretches` (§Arrangement, `publish`), THE CHANGE: the ispans that replace
-the stretches of the base the list names, the member the base with
-those stretches replaced. An ispan is placed alike under either form, and
-what follows of the ispans is said of the ispans the request carries. An ispan is placed by its
-origin's relation to `doc`: the document's own I-space (its own chain
-or any member's) by reference; a NAMED draft's — the rendering
-`draft`'s, or one `also` names — RE-INSERTED as
-fresh identity under the document's own I-space — one content mint
-and one write per maximal run of single-byte values and per atom, the
-bytes read at the draft's addresses, EACH DRAFT IDENTITY ONCE PER SHOT
-across every named draft:
-in `ispans`' order the shot mints a draft-native ispan the first time it
-meets it and places every later occurrence of it, whole or in part, by
-reference to the fresh identity it minted (an ispan overlapping an earlier
-one in part splits into a referenced piece and a minted piece), so one
-draft identity has one fresh identity in the member and words a draft
-holds as one text stay one text in the edition — so no address of any
-named draft survives in the member; any OTHER document's
-stays a window, answering its origin. Every named draft must be the
-caller's OWN: a shot naming a draft the session principal does not own
-— as `draft` or among `also`; a grantee's, an ancestor's or a
-descendant's, readable or not — is refused `not_owner` with `site.addr`
-that draft, each named draft judged in the request's order right after
-its own registration and ahead of the next draft, the ispans and every
-readability question, since the records below are homed in the named
-drafts. `origin` must be the document
-that minted the ispan's addresses (`bad_ispan` otherwise; a link element is
-no content ispan). Then the composite APPENDS the base's positions past
-`base_extent` — the extent the staged copy took: a published member
-changes only by declared deposits at fresh positions (PUB-2.43), so
-what lies past that extent is exactly the deposits the render
-post-dates, carried unchanged after the client's ispans (PUB-2.45,
-PUB-2.67). That is how the whole-arrangement reading (PUB-2.33) and the
-deposit cell (PUB-2.42) hold together: the client renders, the
-composite appends what the client could not have seen; nothing is
-positionally applied to an advanced head. A shot naming `stretches`
-appends nothing and loses nothing: its member is built from the base's
-own arrangement, read at the commit, so every position of the base no
-stretch names stands in it where the base holds it — those past
-`base_extent` among them, the same deposits the whole form carries.
-`base` and `base_extent`
-travel together — either both or neither. An empty `ispans` with no
-`stretches` lands an empty member.
+- A base that is still the trunk's head mints the trunk's next member:
+  `1.0.1.0.1.2` after `1.0.1.0.1.1`.
+- A base the trunk has moved past mints the base's daughter, in the
+  nested form: `1.0.1.0.1.1.1`.
+- While the chain is empty, `base` = `doc` and `base` absent both mint
+  the first member, `.1`.
+- Once a member stands, `base` = `doc` mints the first member's
+  daughter, `1.0.1.0.1.1.1`. `doc_metadata`'s `shot_base` then records
+  `doc` as its base.
+- Once a member stands, `base` absent is refused `base_superseded`.
+- A shot carrying `supersede` off a base other than the head is refused
+  `supersede_refused`, `detail` `head_moved` (the deposits, below).
+- A member address given as `doc` publishes into its document.
 
-**What a shot journals and keeps.** The commit's placing record carries
-THE ISPANS THE SHOT PLACED and its stretch list in positions — never the
-member's arrangement — so a shot that names its change journals its
-change: a one-ispan change into a document of five thousand ispans is the
-same bytes as into one of a thousand, where the whole form journals an
-ispan's bytes for every ispan of the document. The member's arrangement is
-built from its base's when the record is folded, every stretch replaced
-in one build that reads the base's list at the stretches alone and
-shares the rest of it with the base. And the board stores NO SPAN OF A
-MEMBER's PROVENANCE: a published member's arrangement only grows — an
-edit of it is refused and a deposit lands at fresh positions past its
-arranged extent — so what a member ever contained is what it arranges,
-and the reads that ask (`show_deletions`, the candidates of
-`find_docs_containing`) take it from the arrangement. A `stage`, a
-`version` and a fork likewise append none: what the new document was
-born holding is the list it shares with its source, kept as it stood,
-and only what it places afterwards is recorded span by span.
+**The correspondence records**. For each piece of draft words a shot
+re-inserts, its commit writes one record. The record is homed in the
+named draft the piece came from. It is a link typed the correspondence
+class `1.1.0.1.0.1.0.3.102.1`:
 
-**The correspondence records** (the link-sets design §5.5, §5.7). The
-shot's ONE commit carries, for every piece of draft identity it minted,
-one private record homed in the named draft whose identity the piece
-was — the rendering `draft` for its own, a draft `also` names for its
-(A-328: the client writes none): a link typed the
-correspondence class `1.1.0.1.0.1.0.3.102.1` (§Credential refusals —
-the class's one writer is this shot; no request deposits one), `from`
-the piece's draft-native I-span and `to` the member's I-span it became,
-both stored as the permanent I-spans they are and of one width, so a
-position of either maps onto the other by its offset; the records are
-seated in their draft's link subspace in minting order, and each
-draft's readers read them as they read any link of that draft
-(`read_link`, `find_links_ftt` with `home` the draft and `ty` the class
-— per draft, the rendering draft's records for the ispans of its identity
-and each other named draft's for the ispans of its own — each row
-kept by the stored type slot's exact test, the parent `counterpart`
-being an ordinary type). They lie outside the shot's signed preimage,
-which spells a draft-native ispan by its values and never by a draft
-address. THE TWIN FENCE: a draft-native ispan of a later shot — of
-whichever named draft, from whichever draft of the family it is shot —
-whose I-span overlaps a span a record homed in that ispan's own draft
-already names as its `from`
-— any part of it, so a sub-ispan of published words split from its ispan by
-an edit on a stale device is no way past — is refused
-`already_published`, permanent, `site.addr` the member the record's `to`
-was minted into, nothing committed; the client re-composes such an ispan
-by reference to the record's `to`, at the ispan's offset into the
-record's `from`. The fence reads each named draft's own records alone —
-the rendering draft's for the ispans of its identity, then each `also`
-draft's for its, in the request's order — one
-stab per ispan, inside the transaction — so a second shot of the same
-new words from a stale device, a restarted runtime or a raw op commits
-nothing, at every principal. A shot naming no draft at all, or
-re-inserting nothing, mints no record and commits as the shot alone. The board's own
+- `from` is the piece's draft-native I-span;
+- `to` is the member's I-span the piece became, of the same width.
+
+A draft's readers read its records as they read any link of it:
+`read_link`, or `find_links_ftt` with `home` the draft and `ty` the
+class. Each row is kept by the stored type slot's exact test. The parent
+`counterpart` is an ordinary type.
+
+**The twin fence**. A later shot is refused `already_published` where a
+draft-native ispan overlaps the `from` of a record homed in its own
+draft. Any overlap counts. It is permanent and commits nothing.
+`site.addr` is the member the record's `to` lies in. To publish such
+words, send the ispan by reference to the record's `to`, at the ispan's
+offset into the record's `from`.
+
+The board's own
 producers — the published head document's writer, the time writer and
 the registry seed — shoot from the system account's staging draft and
 mint their records there (§The other endpoints; §Registry; §The change
 feed's positions), each ispan fresh, so the fence never meets them.
 
-**The kept places** (the link-sets design §5.7 (viii); B3-S11 P5;
-skep #739, EVERY NAMED DRAFT RE-WINDOWED). The request may carry,
-per ispan of ANY named draft's identity — the rendering `draft`'s own,
-or a draft `also` names, which the rendering draft holds by identity —
-the V-place the ispan held in the RENDERING draft when the client composed
-the request — `places`, beside `ispans` (§Arrangement), read off that
-draft's image at the confirmation — and, per draft `also` names, THAT
-DRAFT's OWN kept places — `also_places`, one entry per `also` draft
-re-windowed, each a list parallel to `ispans` the same way, read off that
-draft's image — and the shot's ONE commit then RE-WINDOWS EVERY NAMED
-DRAFT at its own places, after the records: the rendering draft first,
-then each `also` draft in `also`'s order. For each place it checks
-that the draft still arranges that ispan's identity at that place, by
-identity — the V-span of the ispan's width at the place resolves to
-exactly the ispan's addresses, in its order — and replaces it THERE by
-the fresh ispan the member holds. Every place of a draft is checked on
-one pass over its arrangement, and all of them are replaced by one
-record of that draft, an ispan a piece, each as wide as the words it
-replaces, so no place moves another: each re-windowed draft reads the same bytes at
-every position afterwards and arranges the member's identity where it
-arranged its own, at every principal, with no client step between the
-version and the re-window and no crash that leaves a draft showing
-published words as its own. The pieces are the same whichever named
-draft is re-windowed at an ispan: an ispan of an `also` draft's identity is
-that draft's own words and, in the rendering draft, words it holds by
-identity, and both drafts window the one fresh ispan the shot minted for
-it. A named draft no list carries a place for is left as it stands —
-"each shows the words it contributed as a COUNTERPART from then on,
-through the record the shot homed in it (P57) … and is healed at its
-own next shot by the stray path" (B3-S11 P5) — and no `also` draft's
-RECORDED BASE MOVES: the shot moves the rendering draft's base alone to
-the member it renders (§Namespace, `stage`; `doc_metadata`), so a
-re-windowed `also` draft stands behind the member it now windows, its
-next publication a daughter's. A shot setting `keep_base` (§Arrangement,
-`publish`) moves no base at all: its rendering draft is re-windowed at
-`places` as ever and stands behind the member as an `also` draft does.
-The check is by MEMBERSHIP of the named place: a draft arranging an
-ispan's identity twice is re-windowed at the place the
-request names and left standing at the other, which the twin fence
-meets at its own publication; an ispan named twice in `ispans` with a place
-on each re-windows both onto the one fresh ispan the first entry minted.
-Every place of a draft is judged against the draft as it stood before
-any of them was replaced, and the entry that answers is the earliest in
-`ispans`' order that fails, so of two places in one list whose V-spans
-overlap the later is refused `kept_place_moved`; a client names
-no place overlapping another in its list, an ispan lying inside a place
-another entry names taking none, that entry's re-window covering its
-words.
-Where the check fails in any draft — that draft moved the ispan, split
-it, deleted it, or arranges it elsewhere or in another order since the
-place was read — the whole publication is refused `kept_place_moved`,
-permanent, `site.index` the `ispans` entry and `site.addr` THE DRAFT that
-no longer honours the place — the rendering draft, or the `also` draft
-whose entry failed — nothing committed, every other draft's re-window
-discarded with it: the client re-reads that draft and composes its
-places afresh (the editor orders its own bursts around the act, and the
-race face that names whose write moved the ispan is the client's, read
-off the change feed under the draft `site.addr` names). AND THE STRAY PLACES WITH
-THEM: where the draft arranges words a correspondence record the
-caller may read already names as its `from` — a record homed in the
-draft itself, its words left there by an act the editor's mapping does
-not reach, a second device's undo made before it learned the records,
-an agent's raw `reinstate`; or a record homed in another draft the
-caller reads — the quoted draft's, an `also` draft's, a granted
-draft's — whose words the draft holds by transclusion and an earlier
-shot of that draft published, into this document or into another (the
-link-sets design §5.5, the counterpart first) — the client re-composes
-such an ispan BY REFERENCE to the record's `to`, the published identity
-(an ispan whose `origin` is `doc`'s own trunk, or the other published
-document the record's `to` lies in), and sends its kept place beside
-it as it sends a draft-native ispan's — in `places` for the rendering
-draft, in a draft's `also_places` entry for a stray ispan that draft
-arranges; the commit reads every
-correspondence record the caller may read whose `to` covers the ispan,
-wherever homed — one record, a piece of one at its offset, or several
-adjoining records a piece each, the two slots of a record being of
-one width — checks that the draft still arranges the record's `from`
-words at the place, by identity as above, and re-windows them there
-onto the record's `to` in the same transaction: the member places the
-ispan by reference as any ispan of a published document, no identity is
-minted and no record written, the draft's link ispan-list is untouched
-(links move with identity), and the words show as published wherever
-the draft is read from then on. A record the caller may not read is
-never used. A stray ispan no record the caller may read covers whole is
-refused `stray_place_unrecorded`, permanent, `site.index` the `ispans`
-entry and `site.addr` the draft being re-windowed at it, nothing
-committed — a place beside an ordinary
-window onto another document, which no record names, among them: a
-placed window is re-windowed through a record or refused, never
-silently kept; a record names fresh identity once, at the publication
-that minted it, so the client re-reads the records and re-composes the
-ispan by them. A request that sends no places, or `null` at every entry,
-in either list is the shot as before: every draft is left as it
-stands. The shape is the codec's, refused ahead of every store: a
-`places` list longer than `ispans`, a place in a request naming no
-`draft`, one outside the content subspace, or one that is no
-V-position is `malformed` with `site.index` the entry; a place in
-`places` stands beside any ispan, at either form, and whether it
-re-windows is the commit's to decide. For `also_places` (§Arrangement,
-`publish`): an entry naming a draft `also` does not name, repeating an
-earlier entry's draft, or that is no object of `draft` and `places`,
-and more entries than `also` names drafts, are `malformed` with
-`site.index` the ENTRY; a list longer than `ispans`, a place that is no
-content V-position, and a place beside an ispan of the rendering draft's
-or of another `also` draft's identity — which that draft alone is
-re-windowed at, through its own list — are `malformed` with
-`site.index` the PLACE within the entry's list. The board's own
-producers send none.
+**The kept places**. `places` and `also_places` (§Arrangement,
+`publish`) carry a V-position per ispan: for the rendering draft, and
+for each `also` draft. With a place, the commit re-windows that draft
+there, onto the member's ispan. Their refusals are `kept_place_moved`
+and `stray_place_unrecorded` (the table, below).
+The board's own producers send none.
 
-**The deposits** (the link-sets design §5.7). A publication may carry,
-beside its shot, THE LINKS it accepts, THE RETRACTIONS it makes, THE
-READ-WITHS it declares and THE DAUGHTERS it supersedes — `links`,
-`retract`, `read_with`, `supersede`
-(§Arrangement) — and THE EDITION CLAIM (`claim: true`, typed `3.14`,
-`from` the edition, `to` the `draft`), homed in the edition the commit
-mints OR names: its target may be THE MINT FORM, an edition minted
-under `account` in the same commit with its first member, the claim
-homed in it; or the document form's `doc` may be an edition holding no
-member yet, the claim then homed in `doc` and landing with its first
-version. The claim is a first version's alone: where `doc` already
-holds a member the publication is refused `claim_refused`, permanent,
-`detail` `member_stands`, `site.addr` the edition, nothing committed —
-read with the plan, behind the shot's own table and the twin fence —
-and the act that exists is the shot without its claim. All of it lands
-in the shot's ONE commit, in one order: the mint, the shot's own table
-through the source gate, the twin fence, THE PLAN — the validation
-below, the first refused entry refusing the whole, nothing committed —
-the shot, the records, then the deposits per home (the member first,
-then a minted edition, then every other home in address order, an
-edition `doc` names among them; inside a home the edition claim, the
-copies, the retractions, the read-withs, the supersession claims, each
-list in its declared order), then THE ORIGINALS the private rider
-`originals` ends, in declared order, each at its own home — over a
-rest, the fresh mark of the original's type first, seated as any draft
-formatting is, then the original's retraction, `nullify`'s tuple,
-unseated — then the re-window. Within one commit a home's link
-addresses RISE in that order, so a reader sorting a home's links by
-address reads them as the signed entry lists them. THE PLAN, read on
-the committed state the transaction opens on: (3) each `links` entry's
-home is the tag `member` or a registered, published trunk document of
-yours (`link_home_refused`; another's home `not_owner` naming it); its
-slots take the make-link checks — the content clause by slot, the
-budget, an empty type, the retraction class and the three fenced
-classes (`not_content_subspace`, `slot_too_large`,
-`empty_type_resolution`, `retraction_class`, `dc_violation` — the two
-commons fences answering `credential_refused` with their own tokens
-ahead of the store, as a `make_link`'s do), each with `site.index` the
-entry; a type naming the read-with is `read_with_in_links`; its `old`,
-where named, must be resident, private, active and yours, standing on
-the words the shot publishes through a content span — an original
-reaching them through a whole-work end alone, a unit span at a
-document's address or an account's, is refused with `whole_work`: the
-corner's link, which no panel offers — and not superseded by an active
-claim of yours naming a public successor homed in a published document
-of yours whose ends cover every published content span of the entry
-that the member the request's `base` names does not arrange over its
-positions 1..`base_extent` — a span the base holds is no successor's to
-cover, so an original is offered again only at a version that brings in
-words of it its copy does not reach, and every published span held, the
-claim supersedes it; the bare document and a request with no base hold
-none — an entry with an end on the shot's own new words never so
-superseded, as nothing standing covers fresh words, nor, where `old` is
-itself a successor, its own original superseded by such a claim over the
-entry's published content spans whole, whatever new words the entry
-holds (`old_refused`, `detail` the cause); a second
-entry naming one `old` is `duplicate_original` at the second. (4) each
-`retract` entry names a resident link of yours homed in a published
-document of yours (`retract_refused`: absent, not_owner,
-not_published), and one of a class the nullify class refuses to
-retract (§Links (writes)) is `retract_refused` with that class's token
-— audit_view, not_retraction, not_revocation; a target ALREADY
-RETRACTED is SKIPPED, the entry committing nothing. (4′) each
-`originals` entry — THE PRIVATE RIDER beside `retract` — names a
-resident link of yours homed in a PRIVATE document of yours
-(`original_refused`: absent, not_owner, public), once (duplicate at the
-second); its `rest`, where it names one, content I-spans within the
-slot budget (not_content_span, too_large) of an original whose type is
-no class the open surface never writes — the retraction, supersession,
-`replaces` and correspondence classes, each with one writer that is
-never a fresh mark (fenced_type) — each span within some content span
-of the original's ends (rest_outside), the fresh mark then the
-original's type over the rest's spans, each in the end of the original
-it lies within; and an ACTIVE claim of yours names the original as
-`old` and, as `new`, a mark of THIS request's `retract` list, as sent
-(unclaimed) — so only the original of a mark taken off in this commit
-can ride, never an arbitrary private retraction; one of a class the
-nullify class refuses to retract is `original_refused` with that
-class's token, as a `retract` entry is; an original ALREADY RETRACTED
-is SKIPPED, the entry committing nothing, as (4) skips its target. (5) each
-`read_with` entry names a registered trunk document of yours,
-published (`read_with_refused`: not_registered, not_document,
-not_owner, not_published); a read-with from the edition to it already
-standing in a published home of yours is SKIPPED; at the mint form
-none can stand, and every entry is written. (6) a `supersede` list
-stands only beside a shot that lands on the TRUNK: where a member
-stands and the base is not the trunk's head — an older member, a
-daughter, or the bare document, each landing as a daughter (the
-destination, above) — the list is refused whole, ahead of every
-entry's own check (`supersede_refused`, `detail` `head_moved`,
-`site.index` 0 and `site.addr` the trunk's head); then each `supersede`
-entry names a REGISTERED VERSION MEMBER of `doc`'s own chain
-(`supersede_refused`, `detail` `not_member`: the trunk itself, a
-document or member outside the chain, an element address, a member not
-yet minted, and every entry at the mint form, whose edition has no
-chain before the commit), other than the member the shot appends to —
-its base (`detail` `base`) — and once (a second entry naming one
-daughter is `detail` `duplicate` at the second); a daughter an ACTIVE
-claim of yours already names as its `old`, homed in any document of
-yours and whatever its `new`, is SKIPPED, never refused — the entry
-commits nothing, the publication lands. A copy is homed where the
-entry says, typed as given, its ends as stored — the tags resolved to
-the addresses the commit mints, a member-position end to the I-spans
-the shot's own ispans hold at those positions as the commit placed them,
-the ordinals counted over `ispans` (the member's leading positions for a
-shot naming no `stretches`, the positions of its change for one naming
-them, the same I-spans under either form) — and its original's supersession
-claim beside it in the original's home; a retraction is `nullify`'s
-tuple at the target's home; a read-with is typed `3.71`, `from` the
-edition, `to` the set, homed in the set; a supersession claim is
-`assert_sup`'s tuple — typed the supersedes class `1.1.0.1.0.1.0.1.4`,
-`from` the daughter's unit span, `to` the unit span of THE MEMBER THIS
-COMMIT MINTED — homed in `doc`'s TRUNK (the edition's own link
-subspace, where the edition claim lands at the document form: one home
-for every daughter's claim, a key that stands before the commit, the
-signer naming it from the request's `doc` alone, the feed row naming it
-as it names the edition), unseated as `assert_sup` leaves its claim,
-the one writer of a claim over two version members. The deposits are IN THE
-SIGNED FRAME (§Arrangement, `publish`'s body): behind the shot's rows,
-one group per PUBLIC deposit in the order above — the home, one
-length-delimited element, the tag `member` or `edition` where the
-commit mints the home, else its address; the kind, one byte, `0x01`
-the edition claim, `0x02` a copy, `0x03` a retraction, `0x04` a
-read-with, `0x05` a supersession claim; then the four rows the deposit's own act signs — the type,
-`from` and `to` slots as the store will hold them in the `0x03` slot
-row, a tag spelled as its token where a span's start goes and the EMPTY
-element where its width goes, or, for a member-position end, the
-`0x04` row `be64(n) ‖ (be64(ordinal) ‖ be64(width))*` as the request
-spells it; then the `replaces` row EMPTY. A supersession claim's group
-is the trunk's address delimited, `0x05`, the supersedes class's one
-unit span, the daughter's unit span, and `to` ONE TAG ELEMENT, `member`
-— the member the commit mints, whose address no signer holds before the
-commit — then the EMPTY row. A skipped entry has no
-group — the signer reads the skip as the board does — and the private
-claims are in no group, nor is the `originals` rider: its writes are
-private, a retraction and a fresh mark at the original's own home, so a
-request carrying the rider alone signs today's body byte for byte,
-while the board plans it and refuses it by entry ahead of the signature
-check as it does every deposit. A request carrying no deposit signs today's
-body byte for byte. A signature over a body missing a deposit's rows,
-or naming a skipped one, is `attestation_invalid:signature`. A retry
-of a committed publication under the same `id` on the same session is
-answered from the retry memo BEFORE the admission judges it — the
-originals its own commit made public would refuse it `old_refused`
-otherwise (§Correlation and idempotency). The feed row of the commit
-names the member first, then the edition at the mint form, then the
-draft where a record landed in it, then every other home the deposits
-touched in address order — the edition `doc` names, where the claim
-landed in it or where a supersession claim landed in it, among them;
-a skipped daughter names no home (§The change feed). THE EDITION CLAIM's
-reader is `edition_claims` (§Namespace), and a minting publication's
-member is `E.1` of the edition `E` the ack's address lies under, as a
-first version claimed into an empty edition is `E.1` of the `doc` it
-named. THE SUPERSESSION CLAIM's readers are `in_claims` at the
-daughter and `out_claims` at the member (§Link discovery reads):
-`in_claims{y: the daughter, view: active}` answers the claim, its
-`new` the member and its `home` the trunk, so a client that lands a
-merged version and loses the acknowledgment reads whether the shot
-landed off the daughter — a landed shot carried its claim.
+**The deposits**. Beside its shot, a publication may carry the links it
+accepts and the retractions it makes. It may also carry the read-withs it
+declares, the daughters it supersedes and the edition claim
+(§Arrangement, `publish`).
+Each lands in the shot's commit as a link:
 
-**The race at a supersession claim.** The claim's `new` is the member
-BY TAG — the one address of the claim no signer holds before the
-commit — and that member is always the TRUNK's next. Where the head
-moved under the shot, so that the commit would mint the BASE's
-DAUGHTER (the destination, above), a request carrying `supersede` is
-refused whole: `supersede_refused`, permanent, `detail` `head_moved`,
-`site.index` 0 and `site.addr` the trunk's head, nothing committed. No
-claim names a side version: one would stand for good (the permanence,
-below), and a later publication naming the daughter would be SKIPPED on
-it. The refusal is the plan's (6), which the daemon runs as it composes
-the body a signature is checked against, ahead of that check: a signed
-request over the old head is answered this code with its signature
-unchecked, never `attestation_invalid`. The client composes the merge
-again on the head `site.addr` names and signs the new body. A shot
-carrying no `supersede` keeps the destination's rule and lands as the
-base's daughter.
+- A copy is homed where its `links` entry says, typed as given, its ends
+  as stored. A tag resolves to the address the commit mints. A
+  member-position end resolves to the I-spans the shot's ispans hold at
+  those positions.
+- Where the entry names an `old`, the original takes a supersession
+  claim beside the copy, in the original's home.
+- A retraction is `nullify`'s tuple at the target's home.
+- A read-with is typed `3.71`, `from` the edition and `to` the set,
+  homed in the set.
+- A supersession claim is `assert_sup`'s tuple, typed the supersedes
+  class `1.1.0.1.0.1.0.1.4`. Its `from` is the daughter's unit span and
+  its `to` the unit span of the member this commit mints. It is homed in
+  `doc`'s trunk. Its `nullify` is refused `nullify_audit_view`
+  (§Credential refusals, item 5).
+- An `originals` entry ends its original at the original's own home.
+  Over a `rest`, a fresh mark of the original's type comes first. Then
+  comes the original's retraction, `nullify`'s tuple.
+- The edition claim (`claim: true`) is typed `3.14`, `from` the edition
+  and `to` the `draft`. It is homed in the edition: the one the mint
+  form mints, or `doc` at the document form.
 
-**The permanence of a supersession claim over members** (§Credential
-refusals, item 5, the supersession claim): its `new` is a published
-member and its `old` a member of the claim's owner's own chain, so the
-claim joins the class `nullify` refuses to retract — a merged version
-stands for good, and so does the fact that it took the daughter in; the
-owner's `nullify` of it is `nullify_audit_view`, and no act retracts it.
+Undecided: today the claim runs from the edition's own address, one span
+over the whole document, to the rendering `draft` alone. This may change.
+<!-- design: asked PUB edition-claim B5 -->
+<!-- design: asked PUB edition-claim D1 -->
 
-**The in-lock reads' budget** (the link-sets design §5.7). The reads
-the one commit makes under the daemon's serialization lock — the claim
-read per `links` entry and per `originals` entry, the presence read per
-`read_with` entry and the claim read per `supersede` entry, each over
-the caller's link-holding homes; the twin fence's stab per re-inserted
-ispan; the shot's lookup of each ispan placed by reference, that every
-address it names holds a value; and the re-window's ispan-list steps, the
-check of every kept place
-of each re-windowed draft and the one record that replaces them — are
-PRICED BEFORE THE LOCK IS TAKEN, off a lock-free snapshot of the head:
-the caller's link-holding home count × (`links` entries + `originals`
-entries + `read_with` entries + `supersede` entries), plus, per draft the
-commit re-windows — the rendering draft where `places` carries a place,
-each `also` draft where its `also_places` entry does — A BOUND ON WHAT
-THE COMMIT READS AT ITS PLACES, whatever the draft holds and wherever
-the places fall. The check descends to each kept place that stands
-apart from the one before it and steps along the list to one that opens
-where the one before it ends, reading no ispan between two; the record's
-one fold splices the list where the places cut it, at its push — the
-board answers a transaction's seal itself and folds no record again. With `E` the ispans the
+Where `doc` already holds a member, a claim is refused `claim_refused`,
+permanent, `detail` `member_stands`, `site.addr` the edition. Nothing is
+committed.
+
+**The deposits' refusals**. Each is permanent and commits nothing. Each
+answers with `site.index` the entry in its own list, unless it says
+otherwise.
+
+A `links` entry:
+
+- `link_home_refused`: its `home` is neither the tag `member` nor a
+  registered, published trunk document of yours. A home of another's
+  answers `not_owner`, naming it.
+- Its slots take `make_link`'s checks: `not_content_subspace`,
+  `slot_too_large`, `empty_type_resolution`, `retraction_class` and
+  `dc_violation`. The two commons fences answer `credential_refused`
+  with their own tokens, as at `make_link`.
+- `read_with_in_links`: its type names the read-with.
+- `duplicate_original`: a second entry names the same `old`.
+- `old_refused`, with the cause as `detail`:
+  - `absent`: no link stands at `old`;
+  - `not_owner`: `old` is not yours;
+  - `public`: `old` is homed in a published document;
+  - `retracted`: `old` is retracted;
+  - `whole_work`: `old` reaches the shot's words through a whole-work
+    end alone, a unit span at a document's address or an account's;
+  - `superseded`: an active claim of yours names `old` and a public copy
+    of it, homed in a published document of yours. The copy's ends cover
+    every published content span of the entry, but those the base
+    arranges over its positions 1..`base_extent`. An entry with an end on
+    the shot's own new words is never so refused;
+  - `superseded` too: `old` revises another link. A claim of yours so
+    supersedes that original over the entry's published content spans,
+    whatever new words the entry holds.
+
+<!-- design: asked LINK-SETS one-commit C1 -->
+
+Undecided: today a revision is refused only where the copy of the link it
+revises covers the entry's published words. This may change.
+<!-- design: asked PUB publication D6 -->
+
+A `retract` entry:
+
+- `retract_refused`, with the cause as `detail`: `absent`, `not_owner`
+  or `not_published`, the target not homed in a published document of
+  yours. A target whose class `nullify` refuses to retract answers that
+  class's token: `audit_view`, `not_retraction` or `not_revocation`
+  (§Links (writes)).
+- A target already retracted is skipped. The entry commits nothing.
+
+An `originals` entry:
+
+- `original_refused`, with the cause as `detail`:
+  - `absent`, `not_owner` or `public`: the original is no link of yours
+    homed in a private document;
+  - `duplicate`: a second entry names the same original;
+  - `not_content_span` or `too_large`: a `rest` span is no content
+    I-span, or the rest passes the slot budget;
+  - `fenced_type`: the original's type is a class the open surface never
+    writes, the retraction, supersession, `replaces` or correspondence
+    class;
+  - `rest_outside`: a `rest` span lies within no content span of the
+    original's ends;
+  - `unclaimed`: no active claim of yours names the original as `old`
+    and a mark of this request's `retract` list, as sent, as `new`;
+  - `audit_view`, `not_retraction` or `not_revocation`: the original's
+    class, as `retract_refused` carries it.
+- An original already retracted is skipped.
+
+A `read_with` entry:
+
+- `read_with_refused`, with the cause as `detail`: `not_registered`,
+  `not_document`, `not_owner` or `not_published`. The set must be a
+  registered trunk document of yours, published.
+- A read-with from the edition to the set, already standing in a
+  published home of yours, is skipped.
+
+A `supersede` entry:
+
+- `supersede_refused`, with the cause as `detail`:
+  - `head_moved`: a member stands and the base is not the trunk's head.
+    The list is refused whole, `site.index` 0 and `site.addr` the trunk's
+    head;
+  - `not_member`: the entry is no registered version member of `doc`'s
+    own chain. Every entry at the mint form answers so;
+  - `base`: the entry is the shot's base;
+  - `duplicate`: a second entry names the same daughter.
+- A daughter an active claim of yours already names as its `old` is
+  skipped.
+
+**The race at a supersession claim.** Where the head moved under a shot
+carrying `supersede`, the request is refused whole: `supersede_refused`,
+`detail` `head_moved`. A signed request is answered so with its
+signature unchecked, never `attestation_invalid`.
+
+**The deposits in the signed body**. Each public deposit adds one group
+to `publish`'s signed body, behind the shot's rows (§Arrangement,
+`publish`). The groups stand home by home: the member first, then a
+minted edition, then every other home in address order. Inside a home
+they stand as the edition claim, the copies, the retractions, the
+read-withs and the supersession claims, each list in its order. A group
+holds:
+
+- the home, one length-delimited element: the tag `member` or `edition`
+  where the commit mints the home, else its address;
+- the kind, one byte: `0x01` the edition claim, `0x02` a copy, `0x03` a
+  retraction, `0x04` a read-with, `0x05` a supersession claim;
+- the four rows the deposit's own act signs: the type, `from` and `to`
+  slots, as the store will hold them in the `0x03` slot row. Then the
+  `replaces` row, EMPTY.
+
+A tag stands as its token where a span's start goes, with the EMPTY
+element where its width goes. A member-position end is the `0x04` row
+`be64(n) ‖ (be64(ordinal) ‖ be64(width))*`, as the request spells it. A
+supersession claim's group is the trunk's address delimited, then
+`0x05`. Then come the supersedes class's one unit span, the daughter's
+unit span, `to` ONE TAG ELEMENT, `member`, and the EMPTY row.
+
+- A skipped entry has no group.
+- The private claims and the `originals` rider are in no group.
+- A request carrying no deposit signs the shot's body alone.
+- A signature over a body missing a deposit's rows, or naming a skipped
+  one, is `attestation_invalid:signature`.
+
+**The in-lock reads' budget**. A publication is priced off a lock-free
+snapshot of the head, before the daemon takes its lock. Its reads come
+to five figures, as `publish_cost` answers them (§Arrangement):
+
+- `homes`: the documents under your principal's seat that hold a link
+  and that you may read;
+- `entries`: the `links`, `originals`, `read_with` and `supersede`
+  entries;
+- `rewindow`: per draft the commit re-windows, a bound on what the
+  commit reads at its places;
+- `fence`: one per re-inserted ispan;
+- `by_reference`: one per ispan placed by reference, each looked up once
+  at most. The walk under a lookup is priced by no term.
+
+A draft is re-windowed where `places`, or its `also_places` entry,
+carries a place. The check descends to each kept place that stands
+apart from the one before it. It steps along the list to one that opens
+where the one before it ends, reading no ispan between two.
+With `E` the ispans the
 draft's lists carry a place at, `P` their pieces, `A` the places that do
 not open where the place before them, in the request's order, ends, and
 `L` the height of the draft's ispan-list's tree and one — a level for
@@ -2627,92 +2411,26 @@ steps (`17 × (A + 1)` in place of the kept stretches' last two terms where
 the draft's list is one leaf, sixteen ispans or fewer), and the commit
 that refuses, a place having moved, `E × (2 × L + 18) + 3 × P + ⌈(P + E)
 ÷ 7⌉` for its check alone, every place found by a descent; the term is
-the greater. So the places are priced at the places, few or many, with
-no step for an ispan no place reaches, and the charge is within four times
-what the commit takes in a draft past one leaf;
-plus one per re-inserted ispan; plus one per ispan placed by reference —
-every ispan the shot does not re-insert, each looked up once at most,
-where the walk under a lookup, a step a stored piece of the words the
-ispan windows, is priced by no term — against
-`MAX_PUBLICATION_READS` = 708608 (173 × `MAX_SLOT_SPANS`), THE FIRST TERM
-HELD BESIDES BY ITSELF: the home count × the entries against
-`MAX_PUBLICATION_ENTRY_READS` = 65536 (16 × `MAX_SLOT_SPANS`), since a
-probe of a home is no step of a list, and as many probes as the reads'
-budget has steps hold the lock far longer than those steps do — an ispan no list
-places costs the re-window nothing, and a piece is an ispan's share of the
-pairing, or a stray ispan's per record covering it that the caller may
-read, a record homed in a document the caller may not read counting for
-nothing; and the height of a draft's tree is read
-only where the caller may read that draft, a draft the caller may not
-read adding the pieces placed in it and nothing of its own, whatever it
-holds; and a link-holding home is
-counted only where the caller may read it, a home the caller may not
-read counting nothing, whatever it holds — every home under its account
-for a principal seated at one, and for the node's own principal, seated
-above every account, the homes it may read and no private draft of
-another account's — AND THE STAGED
-BYTES, beside the reads (the link-sets design §5.6, M6): the
-bytes the one commit
-would stage, priced from the worst-case table off the request, every
-ispan of the request at the bytes of the addresses it is journaled with —
-per draft-native ispan its placement and its correspondence record, per
-piece the pairing cuts it into, the words placed as the fresh identity
-they become and the record in the draft the words were, and its values
-BY THE UNIT: an atom, or a
-whole run of single bytes, each priced one fixed figure and its own
-bytes, the units being the ones M5's count answers (`too_many_values`,
-below), so a long run of typed bytes is priced near its length and
-never a record a byte, and counted only where the caller may read every
-draft the request names — the price is taken ahead of the store's own
-judgment of who owns a draft, so of a draft the caller may not read it
-counts no unit and reads no value, whatever that draft holds; per draft
-the commit
-re-windows its one record of kept places, and per kept place that
-record's change per piece, a stray place's per record covering
-it that the caller may read; per `links` entry its copy at the spans its slots spell (an address
-as its unit span, an I-span as itself, a member-position span as up to
-the fewer of its width, the request's ispans and one slot's 4096 spans —
-the commit resolves such an end no further than one span past a slot's
-budget before it refuses it `slot_too_large`) and its claim; a
-retraction per `retract` entry, a read-with per `read_with` entry, a
-claim per `supersede` entry; a retraction per `originals` entry and,
-where the entry names a `rest`, a fresh mark at the rest's spans and the
-original's stored type — the type read only where the caller may read
-the original's home, a link homed where the caller may not read priced
-as an address where no link stands; the
-shot's own records — its placing record carrying an ispan's bytes per ispan
-the request places, an ispan placed by reference at its own start and
-width as the request spells them, 104 bytes at eight components and
-some three kilobytes at the 256 an address may have, and one entry per
-stretch of `stretches`, so a shot
-that names its change is priced at the ispans of the change and one that
-sends its whole arrangement at every ispan of it; the member's own
-address in its mint and in that record, a daughter's a component longer
-than a trunk member's, twelve bytes in each — and, at the mint form,
-the edition's mint and claim
-— against the kernel's transaction budget, `MAX_TXN_BYTES` = 67108864
-(64 MiB), an upper bound on what the kernel charges, so the kernel's
-own `txn_over_budget` is met only by a bug or a race; and a request
-past any of the three is refused `publication_over_budget` — permanent,
-no `site`, `detail` naming each bound passed with its figures: the
-entries' reads and their budget, the five
-read terms, their total and budget, the bytes and the transaction
-budget — ahead of the write permit, both locks and every other refusal
-of a publication's, the publish-class gate included, so a refused
-request costs no permit, parks behind no writer and commits nothing.
-The counts may move between the pricing and the commit: the budget is
-conservative by design, a request it admits may cost a little more
-under the lock and one it refuses would have cost at least its price.
-The budget is the 65536 reads were first held to, raised by what the
-re-window's term rose by when it became a bound: a first publication
-placed ispan for ispan was charged three steps an ispan — the ispan, its piece,
-its fence stab — and is charged `2 × L + 21` and two sevenths an ispan, the
-commit that refuses finding each place by a descent, with its fence
-stab 32 2/7 at five levels, the tallest a draft of 21,845 ispans stands
-and what one typed in order does: 10.76 times, and sixteen times that
-is 172.2, so 173, the least that admits those ispans still.
+the greater. The charge is within four times what the commit takes in a
+draft past one leaf. A piece is an ispan's share of the pairing. A stray
+ispan has a piece per record covering it that you may read.
+
+The budgets:
+
+- `homes × entries + rewindow + fence + by_reference` is held to
+  `MAX_PUBLICATION_READS` = 708608 (173 × `MAX_SLOT_SPANS`);
+- `homes × entries` is held besides to `MAX_PUBLICATION_ENTRY_READS` =
+  65536 (16 × `MAX_SLOT_SPANS`).
+
+The figure 173 is sixteen times 32 2/7 over three, rounded up: 172.2, so
+173. A first publication placed ispan for ispan is charged `2 × L + 21`
+steps and two sevenths an ispan. With its fence stab that is 32 2/7 at
+five levels. Five levels is the tallest a draft of 21,845 ispans stands,
+and what one typed in order does.
 What the entries' budget admits: 4096 entries over 16 link-holding
-homes, 1024 over 64, 16384 — four lists at their cap — over 4. What the reads admit beside them: one typed word — one placed ispan — in a draft of
+homes, 1024 over 64, 16384 — four lists at their cap — over 4.
+What the reads admit beside them: one typed word — one placed ispan —
+in a draft of
 any length, at its place: 60 steps in a draft of one leaf, 108 in a draft
 of 4,096 ispans and 115 in one of 65,536, their leaves full, seven steps
 a level where a draft built by edits stands taller, and its one fence
@@ -2727,40 +2445,54 @@ fewer an ispan; which is inside the 65,536 ispans one request's
 list carries, so a publication that re-windows a draft at more places
 than that is refused here though its frame parses; every ispan one
 request carries placed by reference, 65,536 lookups; the terms share
-the one budget. What the bytes refuse that the
-caps alone do not: a request within the 8 MiB body can command far more
-staged bytes than one
-transaction holds — a `links` entry's member-position slot is up to
-4096 stored spans for 36 bytes of body, a stored span is about ten
-times its spelling, and an ispan re-supplying the positions of many
-earlier ispans is re-windowed a piece each — so the price, not the
-body cap, is what keeps a publication's staging inside the budget. The
-same board prices the same request the same, so the act that exists is
-a narrower request — fewer entries, narrower slots, or fewer places —
-which the ceremony prices before the act: `publish_cost` (§Arrangement)
-answers a request's six figures and the three budgets, by the function
-this refusal reads, to a client that asks before it sends — and, beside
-them, the units its re-insert comes to and the two budgets the store
-holds that to, the shot's own refusal (`too_many_values`, below). Off the same
-snapshot, a request whose `links` name an `old` has its BASE read too:
-the ispans the member its `base` names arranges over its positions
-1..`base_extent`, which (3) leaves out of what a successor must cover. A
-published member's positions never change, so the read the lock does
-not cover is the read the commit would make, and it is no term of the
-price.
+the one budget.
 
-**The position-fenced read** (the link-sets design §5.7). A home's link
-ordinals RISE WITH COMMIT POSITION — within one commit in the order
-above, and across commits: the frontier a mint reads is folded state,
-moved by every committed mint and by nothing else, so a later commit's
-links in a home take ordinals above every ordinal an earlier commit
-minted there, and `read_link`'s `at` rises with the ordinal. A commit's
-deposits in a home are therefore ONE CONTIGUOUS ISPAN of the home's
-ordinals — those whose `at` is the row's position — and a verifier or a
-log holding the row's position and its `docs` finds them home by home
-with `O(log n)` `read_link`s: a binary search over the home's ordinals
-for the first whose `at` is at or past the position, and for the first
-past it. No read serves a home's link frontier by itself: `read_link`
+**The staged bytes**. Beside the reads, the price counts the bytes the
+commit would stage. They come from a worst-case table off the request.
+Each ispan is priced at the bytes of the addresses it is journaled with.
+The table counts:
+
+- per draft-native ispan, its placement and its correspondence record.
+  Per piece the pairing cuts it into, the words placed as fresh identity
+  and the record in the draft;
+- its values BY THE UNIT: an atom, or a whole run of single bytes, each
+  priced one fixed figure and its own bytes;
+- per re-windowed draft, its one record of kept places; per kept place,
+  that record's change per piece;
+- per `links` entry, its copy at the spans its slots spell, and its
+  claim. An address is its unit span, and an I-span is itself. A
+  member-position span is up to the fewer of its width, the request's
+  ispans and one slot's 4096 spans;
+- a retraction per `retract` entry, a read-with per `read_with` entry
+  and a claim per `supersede` entry;
+- per `originals` entry, a retraction. With a `rest`, a fresh mark at
+  the rest's spans and the original's stored type;
+- the shot's own records: its placing record, with an ispan's bytes per
+  ispan the request places and one entry per stretch of `stretches`.
+  The member's own address counts in its mint and in that record;
+- at the mint form, the edition's mint and claim.
+
+An ispan placed by reference is priced at its own start and width, as
+the request spells them. A daughter's address is a component longer than
+a trunk member's, and is priced so. A member-position end of more spans
+than a slot holds is refused `slot_too_large`.
+
+The bytes are held to the kernel's transaction budget, `MAX_TXN_BYTES` =
+67108864 (64 MiB). The price bounds what the kernel charges, so the
+kernel's own `txn_over_budget` is met only by a bug or a race.
+
+A request past any of the three budgets is refused
+`publication_over_budget`: permanent, no `site`. Its `detail` names each
+bound passed, with its figures. The figures are the entries' reads and
+budget; the five read terms, their total and budget; and the bytes and
+the transaction budget. A refused request takes no write permit and
+commits nothing.
+`publish_cost` (§Arrangement) answers the same figures and budgets
+before the act. A request whose `links` name an `old` also reads its
+base's ispans off the same snapshot. That read is no term of the price.
+
+**The position-fenced read**.
+No read serves a home's link frontier by itself: `read_link`
 past the frontier answers `link_value` with a null `link` and a null `at`,
 exactly as an address in a home the reader may not read does, so a
 reader of a home it may read finds the frontier by a galloping probe —
@@ -2769,154 +2501,86 @@ the last link and the first null — `O(log n)` `read_link`s more; a
 retracted link still answers its value and its `at`, so the ispan has no
 hole.
 
-**Head-float** (PUB-2.49, PUB-2.50, PUB-2.53). Every arrangement reader
-of a bare DOCUMENT address answers the document's trunk HEAD — the
-latest trunk member — and not the pre-chain arrangement a shot
-superseded, unless the request asks for it (below): `retrieve_v`,
-`line_numbers`, `retrieve_doc_v_span`,
-`retrieve_doc_v_span_set`, `show_origin`, `compare`, the whole region
-family — `image`, `find_links_v`, `count_v`, `window_v`,
-`count_v_by_home`, `find_links_v_history`, `retrieve_endsets` — and the
-pointwise pair, `project` and
-`discoverable_from`, which read the link against the arrangement a
-reader of `d` sees, so a projection's V-coordinates are the head's, as
-`image`'s are; `version` of a bare address shares the head's
-arrangement; and `doc_metadata`'s `arranged_at` is the head's entry —
-when the text a reader of the bare address reads last changed — though
-its `own_count` does not float (below). Daughters never float: the bare
-address is the trunk's.
-A VERSION address answers its own member, forever. A memberless
-published document answers its own arrangement — the pin taken here:
-until the first shot, the document's pre-chain arrangement (the home's
-ceremony atom, say) IS its reading surface, and the birth version then
-carries what the client re-supplies of it. A private document is
-untouched: it has no chain, and a stamped member under one does not
-move it. The registration check runs on the address named, ahead of
-the float (PUB-6.37). NOT floated, pinned as the seam it is:
-`show_deletions`, `find_docs_containing`, `delete_orphans`, `copy`'s
-source spans, and `image` and each `compare` region carrying `own: true`
-read the address named — a client comparing versions names the members.
+**Head-float**. Every arrangement reader of a bare document address
+answers the document's trunk head, the latest trunk member. These reads
+float: `retrieve_v`, `line_numbers`, `retrieve_doc_v_span`,
+`retrieve_doc_v_span_set`, `show_origin`, `compare`, the region family
+(`image`, `find_links_v`, `count_v`, `window_v`, `count_v_by_home`,
+`find_links_v_history`, `retrieve_endsets`), `project` and
+`discoverable_from`. A projection's V-coordinates are the head's, as
+`image`'s are. `version` of a bare address shares the head's
+arrangement. `doc_metadata`'s `arranged_at` is the head's entry; its
+`own_count` does not float.
 
-The pre-chain arrangement is KEPT, and `own` is how a reader asks for
-it (PUB-2.66). Once a published document has a member, its own
-arrangement is frozen: an in-place edit is refused on every address of
-the chain, and a declared deposit lands in the head. It is what a draft
-begun before version 1 was copied from, and what a shot naming the bare
-document as its base reads `base_extent` against. `image` with
+`own: true` reads a published document's pre-chain arrangement.
+`image` with
 `own: true`, and a `compare` region with `own: true`, read it
 un-floated; `doc_metadata`'s `own_count` is its count, `"0"` on most
-documents, so a client reads it only where that count is above `0`. On
-every other address — a version
-member, a draft, a private document, a memberless published document —
-the address named is its own reading surface and `own` changes nothing.
-The read check is the one the document's other reads take: whoever may
-read the document reads this arrangement too.
+documents, so a client reads it only where that count is above `0`.
 
-**The deposit cell** (PUB-2.65, PUB-2.66). A declared deposit into a
+Undecided: today the pre-chain arrangement is kept once a member stands,
+and `own: true` reads it. This may change.
+<!-- design: asked PUB version-chain B3 -->
+
+**The deposit cell**. A declared deposit into a
 published chain — `insert` with `deposit` naming a deposit-class type
 (§Arrangement), named by the bare address, by the head, or by a pinned
 older member — lands in the HEAD member's arrangement and nowhere else,
 judged fresh against the head's extent; the atom's identity is minted under the chain of the address
 named (`1.0.1.0.1.0.1.4` for the bare address, `1.0.1.0.1.1.0.1.1` for
-the member). A pinned member's arrangement never grows. The in-place
-refusal (`published_target`) stands on every address of the chain.
-The change feed's entry for the deposit names the address
-written to (§The change feed).
+the member).
 
-**The source gate** (PUB-8.1's second constraint, PUB-8.4, PUB-8.5,
-PUB-6.23, PUB-6.24). Every ispan's origin must be readable to the
-session principal, consulted per DISTINCT origin in ispan order, after
-ownership and before any existence answer: the FIRST unreadable
-origin refuses `withheld` — disposition reorder (a later grant is the
-one event that fills it), `site.addr` the origin's DOCUMENT, no
-`detail` and no other site field, whether or not the ispan's addresses
-exist. The document's own I-space needs no consult, and an ispan the base
-already arranges is carried without one. The consult is the read
-predicate (§The read predicate): an origin is readable when
-published, or in the reader's subtree, or granted to the reader — a
-sharing grant widens what the consult admits without changing this
-shape.
+Undecided: today the atom is minted under the chain of the address
+named, not the member it lands in. This may change.
+<!-- design: asked PUB version-chain B5 -->
 
-The shot's refusals, in the order they answer — the table is in ANSWER
-order, the store's door putting the destination's registration ahead of
-its ownership (PUB-6.37) and PUB-6.36's slots following — every one
-commits nothing:
+**The source gate**. An ispan whose origin you may not read is refused
+`withheld`. `site.addr` names the first such origin's document, with no
+`detail`. An ispan of `doc`'s own I-space, or one the base already
+arranges, takes no consult.
+
+The shot's refusals. Each commits nothing.
 
 | code | disposition | `site` | when |
 | --- | --- | --- | --- |
-| `publication_over_budget` | permanent | — | the request's in-lock reads are priced past `MAX_PUBLICATION_READS`, or the bytes its commit would stage past the kernel's `MAX_TXN_BYTES` (the in-lock reads' budget, above) — off a lock-free snapshot ahead of the write permit, both locks and every refusal below, the daemon's publish-class gate included; `detail` names the bound passed with its figures, the reads' five terms — the ispans placed by reference the last of them — or the bytes |
-| `doc_not_registered` | reorder | — | `doc` is not registered — answered ahead of ownership, so an unregistered address never discloses an ownership verdict |
-| `not_owner` | permanent | `addr` = `doc` | the session principal does not own `doc` (PUB-6.36's slot 1, judged once `doc` is registered) |
-| `source_not_registered` | reorder | — | `base`, `draft`, each draft `also` names in its order, or an ispan's `origin` is not registered (in that order) |
-| `not_owner` | permanent | `addr` = the named draft at fault | the session principal does not own a draft the shot names — `draft`, or one among `also` — the unowned-draft edge PER HOME: each named draft asked in the request's order right after its own registration and ahead of the next draft, the ispans, the source gate and every readability question |
+| `publication_over_budget` | permanent | — | the in-lock reads are priced past `MAX_PUBLICATION_READS`, their `homes × entries` past `MAX_PUBLICATION_ENTRY_READS`, or the staged bytes past `MAX_TXN_BYTES` (the in-lock reads' budget, above). `detail` names each bound passed, with its figures |
+| `doc_not_registered` | reorder | — | `doc` is not registered; at the mint form, `account` is no registered account |
+| `not_owner` | permanent | `addr` = `doc` | the session principal does not own `doc` |
+| `source_not_registered` | reorder | — | `base`, a named draft, or an ispan's `origin` is not registered |
+| `not_owner` | permanent | `addr` = the named draft at fault | the session principal does not own a draft the shot names: `draft`, or one in `also` |
 | `bad_ispan` | permanent | — | an ispan's `origin` is not the document that minted its `i_start`, or `i_start` is not a content element |
-| `private_source_versionless` | permanent | — | `doc` is PRIVATE — a private document has no chain (PUB-2.9's flag-`true` face) |
-| `base_not_in_chain` | permanent | — | `base` is a document, or a member, outside `doc`'s chain |
+| `private_source_versionless` | permanent | — | `doc` is private: a private document has no chain |
+| `base_not_in_chain` | permanent | — | `base` is a document, or a member, outside `doc`'s chain; or the mint form names a `base` |
 | `base_superseded` | permanent | — | the shot names no base and `doc` already has a member |
 | `base_extent_too_large` | permanent | — | `base_extent` exceeds the base's arranged content count |
 | `withheld` | reorder | `addr` = the origin's document | an ispan's origin is not readable to the session principal |
-| `already_published` | permanent | `addr` = the member the words were published into | a draft-native ispan overlaps the `from` of a correspondence record homed in the draft (the twin fence, above) — read inside the transaction, after the shot's own table through the source gate and ahead of the count and the existence walk |
-| `too_many_values` | permanent | — | the distinct positions the draft-native ispans name exceed the re-insert's position budget (M5's `MAX_REINSERTED_VALUES` = 1048576 positions; a position two ispans name counts once) — arithmetic on the request, asked ahead of every stored value |
-| `too_many_values` | permanent | — | the units those positions come to exceed the re-insert's unit budget (M5's `MAX_REINSERTED_UNITS` = 131072 units: a value that is not one byte, or a whole ispan of one-byte values standing together in a stretch of positions the shot mints at one time, two staged records either way) — counted off the drafts' stored values as the commit will stage them, in the ispans' order, ahead of anything staged; the count stops at the first unit past the budget or at the first position that holds no value, whichever it meets first; the code of the row above, told apart by the store's message |
-| `dangling_source` | permanent | — | an address an ispan names holds no value — a draft-native ispan's met by the count above where it stands ahead of a unit past the budget, any other ispan's asked after the count |
+| `already_published` | permanent | `addr` = the member the words were published into | a draft-native ispan overlaps the `from` of a correspondence record homed in its own draft (the twin fence, above) |
+| `too_many_values` | permanent | — | the distinct positions the draft-native ispans name exceed `MAX_REINSERTED_VALUES` = 1048576 positions. A position two ispans name counts once |
+| `too_many_values` | permanent | — | the units those positions come to exceed `MAX_REINSERTED_UNITS` = 131072 units. A unit is a value that is not one byte, or a whole run of one-byte values the shot mints together. The count stops at the first unit past the budget, or at the first position holding no value. Neither row carries a `detail`, so the wire does not tell them apart |
+| `dangling_source` | permanent | — | an address an ispan names holds no value |
 | `too_many_ispans` | permanent | — | the placement exceeds the arrangement's ispan budget |
-| `too_many_ispans` | permanent | `addr` = the document whose list it is | the list cap (§Rejection codes): the member the shot would mint would hold more ispans than an ispan list may (M5's `MAX_LIST_ISPANS` = 262144; its base's list with every stretch spliced in, which no count of the shot's own ispans tells) — `addr` the `doc` the shot names, judged at the end of the shot's own table; or a draft the commit re-windows would — `addr` that draft, judged at the end of its re-window; or a record's seat would leave its home's link list longer — `addr` the home; `detail` the count the write would have left beside the cap; the code of the row above, told apart by its site |
-| `kept_place_moved` | permanent | `index` = the `ispans` entry, `addr` = the draft | the draft `addr` names — the rendering `draft`, or a draft `also` names — no longer arranges the entry's draft words at the kept place the request carries for it in that draft's list (the kept places, above) — a draft-native ispan's own identity, a stray ispan's record `from` — checked inside the transaction, last, draft by draft (the rendering draft first, then each `also` draft in `also`'s order), the earliest failing entry in `ispans`' order answering; a published document named as the `draft` answers `published_target` instead, ahead of every entry's check |
-| `stray_place_unrecorded` | permanent | `index` = the `ispans` entry, `addr` = the draft | a kept place in the draft `addr` names stands beside an ispan of published identity the shot does not mint — `doc`'s own, or another document's words — and no correspondence record the caller may read names that identity whole as its `to`, wherever homed (the stray places, above) — read inside the transaction at that draft's re-window, ahead of the entry's check |
-| `not_owner` | permanent | `addr` = the account | the mint form's parent account is not the session principal's (the deposits, above) — the shot's slot 1 on the account the edition is minted under |
-| `claim_refused` | permanent | `addr` = the edition | the document form carries `claim: true` and `doc` already holds a member (the claim is a first version's alone; the deposits, above) — read inside the transaction with the plan, after the twin fence and ahead of the shot; `detail` is `member_stands` |
-| `link_home_refused`, `old_refused`, `duplicate_original`, `read_with_in_links`, `retract_refused`, `read_with_refused` | permanent | `index` = the entry in its own list | the plan's refusal of a deposit (the deposits, above) — read inside the transaction after the twin fence and ahead of the shot, the first refused entry answering; `old_refused`, `retract_refused` and `read_with_refused` carry the cause as `detail` |
-| `supersede_refused` | permanent | `index` = the entry in `supersede`; at `head_moved`, `index` = 0 and `addr` = the trunk's head | the plan's refusal of a `supersede` entry (the deposits, above) — read as the other lists' are, after them, the cause as `detail`: `head_moved` (a member stands and the base is not the trunk's head, so the shot would mint the base's daughter: the list refused whole, ahead of every entry's own check), then `not_member`, `base`, `duplicate` |
-| `original_refused` | permanent | `index` = the entry in `originals` | the plan's refusal of an entry of the private rider (the deposits, above) — read after the retract list's and ahead of the read-with list's, the cause as `detail`: `absent`, `not_owner`, `public`, `duplicate`, `not_content_span`, `too_large`, `fenced_type`, `rest_outside`, `unclaimed`; or the target's class, the daemon's own cell ahead of the store, as `retract_refused` carries it: `audit_view`, `not_retraction`, `not_revocation` |
+| `too_many_ispans` | permanent | `addr` = the document whose list it is | an ispan list would pass `MAX_LIST_ISPANS` = 262144 ispans (§Rejection codes): the member's, `addr` = `doc`; a re-windowed draft's, `addr` that draft; or a home's link list, `addr` the home. `detail` gives the count beside the cap. Its `site` tells it from the row above |
+| `kept_place_moved` | permanent | `index` = the `ispans` entry, `addr` = the draft | the draft `addr` names, the rendering `draft` or an `also` draft, no longer arranges the entry's words at the kept place its list carries (the kept places, above) |
+| `stray_place_unrecorded` | permanent | `index` = the `ispans` entry, `addr` = the draft | a kept place in the draft `addr` names stands beside an ispan of published words the shot does not mint, and no correspondence record you may read names those words whole as its `to` |
+| `not_owner` | permanent | `addr` = the account | the mint form's parent account is not the session principal's |
+| `claim_refused` | permanent | `addr` = the edition | the document form carries `claim: true` and `doc` already holds a member; `detail` is `member_stands` |
+| `link_home_refused`, `old_refused`, `duplicate_original`, `read_with_in_links`, `retract_refused`, `read_with_refused` | permanent | `index` = the entry in its own list | a deposit's entry is refused (the deposits' refusals, above); `old_refused`, `retract_refused` and `read_with_refused` carry the cause as `detail` |
+| `supersede_refused` | permanent | `index` = the entry in `supersede`; at `head_moved`, `index` = 0 and `addr` = the trunk's head | a `supersede` entry is refused, the cause as `detail`: `head_moved`, `not_member`, `base` or `duplicate` |
+| `original_refused` | permanent | `index` = the entry in `originals` | an entry of the private rider is refused, the cause as `detail`: `absent`, `not_owner`, `public`, `duplicate`, `not_content_span`, `too_large`, `fenced_type`, `rest_outside`, `unclaimed`; or the original's class: `audit_view`, `not_retraction`, `not_revocation` |
 
-The daemon's mint class stands ahead of every row above: a `publish` at
-the mint form by the owner of an `account` that holds no document is
-refused `credential_refused:mint_home_first` (§Credential refusals) —
-the edition would be the account's doc 1, and an account's doc 1 is its
-home, minted by `create_new_document` with the mailbox beside it.
-The daemon's own publish-class gate (`signed_session_required`, slot 4)
-stands ahead of the store: a shot is publication's own act whatever
-`doc`'s state, so from a bare session it is refused there even on a
-private document — and the in-lock reads' price stands ahead of the
-gate, before the daemon takes any lock. The faces (PUB-6.7), ⟨D⟩ the
-document named and ⟨O⟩ the origin withheld:
+Undecided: today a published document may be named as the `draft`. With
+a place in it, the publication is refused `published_target`, ahead of
+every entry's check. With no place, the shot lands. This may change.
+<!-- design: asked PUB publication B1 -->
 
-* `withheld` — "⟨O⟩ is not shared with you — the shot windows it.
-  Remove that window, or wait for its owner's grant." Nothing about
-  how much of ⟨O⟩ the shot named (PUB-8.5).
-* `base_superseded` — "the publish names no base and ⟨D⟩ has versions
-  now — name the version the draft was staged from."
-* `base_not_in_chain` — "the base is not a version of ⟨D⟩."
-* `bad_ispan`, `base_extent_too_large` — the client's own arithmetic is
-  wrong; there is no user-facing act to offer.
-* `already_published` — "these words are already published as version
-  ⟨k⟩ — reload this draft, and publish again only what you have changed
-  since" (the link-sets design's DRAFT face; the member `site.addr`
-  names is ⟨k⟩).
-* `kept_place_moved` — "⟨D⟩ changed under this publication — the words
-  you selected moved since you read them; look again and publish" (the
-  DRAFT face, ⟨D⟩ the draft `site.addr` names — the one being
-  published from, or another of the family it names; the race face that
-  names whose write moved them is the client's, read off the change
-  feed under that draft).
-* `stray_place_unrecorded` — the client's own arithmetic is wrong: it
-  re-composed an ispan by reference to published words no record the
-  person may read names, wherever homed, or sent a place beside a
-  window no record names; there is no user-facing act to offer, the
-  client re-reads the records.
-* `not_owner` naming a draft — ⟨D⟩ the named draft at fault, `draft` or
-  one `also` names; the DRAFT face stands — "⟨D⟩ is not yours — a
-  publication keeps its records in the draft it was staged in; publish
-  from a draft of your own" (DRAFT).
-* `private_source_versionless` on `publish` — the flag-`true` face of
-  §The version-chain refusals: "⟨D⟩ is private — publishing means
-  minting a separate edition."
-* `old_refused` with `superseded` — "this link was already accepted
-  into an earlier version — reload and offer only what is new" (the
-  deposits, above; the DRAFT face); `old_refused` with `whole_work` is
-  the client's own arithmetic — the composition offers no whole-work
-  link, so no request it sends names one as an original — and so are the
-  other deposit codes, with no user-facing act to offer.
+Two of the daemon's own refusals answer a shot too (§Credential
+refusals):
+
+- `credential_refused:mint_home_first`: a `publish` at the mint form, by
+  the owner of an `account` that holds no document.
+- `credential_refused:signed_session_required`: on a claimed board, a
+  `publish` from a bare session by the owner of `doc`, or of the mint
+  form's `account`. A private `doc` is no exception.
 
 ### Credential refusals
 
@@ -2985,7 +2649,8 @@ the store answers `published_target`.
     not read, and the store would admit the shot. REORDER: re-compose
     without the ispan, or re-send once a grant lets you read its origin.
   - `frame_too_large`: a `publish` whose entry-frame body would pass the
-    body budget, 8 MiB. PERMANENT: publish in smaller parts.
+    body budget, 8 MiB (`MAX_REQUEST_BODY`). PERMANENT: publish in
+    smaller parts.
 
   At a credential deposit above the claim, the same causes judge the
   record's `sig`, each in the same class:
@@ -3144,15 +2809,17 @@ the actor resolves:
 2. The `replaces` class, `replaces_not_standalone`: a link write whose OWN
    type slot names the `replaces` type `1.1.0.1.0.1.0.3.12`, alone or
    beside a subtype of its own. That is a `make_link`'s `ty`, an `emit`'s,
-   or an `edit_link` successor's. The type has ONE writer, `make_link`'s
+   an `edit_link` successor's, or a `publish` `links` entry's `ty` in the
+   address form. The type has ONE writer, `make_link`'s
    `replaces` member (§Links). PERMANENT. It answers the owner of every
    home the write names, ahead of the board-state gate. Anyone else meets
    the write's own answer: `not_owner` (or `home_not_registered`) at a
-   `make_link` or an `edit_link`, and `dc_violation` at an `emit`.
+   `make_link` or an `edit_link`, `dc_violation` at an `emit`, and the
+   shot's own refusals at a `publish`.
 3. The correspondence class, `correspondence_not_standalone`: a link write
    whose OWN type slot names the correspondence record's type
    `1.1.0.1.0.1.0.3.102.1`. It names it alone or beside a subtype of its
-   own, in the same three places. The parent `counterpart`,
+   own, in the same four places. The parent `counterpart`,
    `1.1.0.1.0.1.0.3.102`, is no member. The type has ONE writer, the
    `publish` shot's own record class (§The publish shot and head-float,
    the correspondence records). PERMANENT. It answers as the `replaces`
@@ -4084,281 +3751,302 @@ these slots:
 
 `d_src` enters no slot.
 
+Undecided: today the body is empty and binds no source. This may
+change.
+<!-- design: asked SIGNED-OPS frame D1 -->
+
 **`publish`** — the SHOT: append the next member of `doc`'s
-version chain, born published, in one commit, its arrangement the
-client's own `ispans` — or, where the shot names `stretches`, its base
-with those stretches replaced by the ispans (§The publish shot and
-head-float). `base` is the
-member the draft was staged from — `doc` itself where the draft was
-staged before any version — with `base_extent` the number of content
-positions the staged copy took, both present or neither (neither is
-the birth version);
-`stretches`, optional, is THE STRETCH LIST, by which a shot names its
-CHANGE against its base and not its whole arrangement: a list of
-`{"start", "width", "count"}`, three naturals as decimal strings —
-`width` positions of the base from the 1-based `start` on are replaced
-by the next `count` entries of `ispans`. The member is then the base
-member with every stretch replaced, each position of the base no
-stretch names standing where the base holds it, the base's positions
-past `base_extent` among them, and `ispans` holds the ispans of the change
-alone, stretch after stretch in V-order. A stretch of `width` `0`
-places its ispans before `start` — at `base_extent + 1`, past the
-positions the copy took — and one of `count` `0` only removes. The list
-is held to the request by its own arithmetic, `malformed` before any
-read with `site.index` the entry at fault: the entries are in the
-base's coordinates, ascending and apart — each `start` at least `1` and
-at or past `start + width` of the entry before it, so two may touch —
-no `start` past `base_extent + 1`, no `start + width − 1` past
-`base_extent`, and the `count`s sum to the length of `ispans`, each
-stretch taking the next `count` ispans and together every one. A list
-carried without `base` is `malformed`, and so is the EMPTY list: a shot
-that sends its whole arrangement leaves the member out. Absent and
-`null` alike are THE WHOLE FORM — `ispans` the member's whole
-arrangement, the base's positions past `base_extent` carried after it —
-which is the one stretch over the base's positions `1` through
-`base_extent`, spelled by no list: the birth version's form, which has
-no base, and that of a shot naming a base and sending everything. The
-two forms mint ONE member from the same facts, and every index into
-`ispans` counts the ispans the request carries under either: a kept
-place's, a refusal's `site.index`, and the ordinals of a `links` entry's
-member-position end, below. THE CAPS, each in its unit: `stretches` is
-one wire list, at most 4,096 entries; `ispans` — the whole arrangement or
-the change — is at most 65,536 ispans, the store's own number for what
-one request places, `malformed` past it with the count and never split
-(`places` and each `also_places` list ride it, no longer than `ispans`);
-and the frame is the transport's 8 MiB whatever it lists.
-`draft` names the RENDERING draft — the draft whose arrangement the
-ispans render, the home of the kept places and of the records for its own
-identity — whose ispans are re-inserted as fresh identity under `doc`'s
-own I-space; `also`, optional, names THE FAMILY's OTHER DRAFTS (the
-Nelson way, B3-S10): a list of addresses, the other private drafts of
-the caller's own whose identity this shot re-mints beside the rendering
-draft's — the staging draft and the alternatives made from it, never a
-notes document — each judged by the board by registration and ω alone,
-in the list's order. Each draft identity once per shot across every
-named draft, every named draft the caller's own, and for each piece
-re-inserted one correspondence record homed in the draft whose identity
-the piece was, in the shot's one commit; an ispan a record of its own draft
-already names is refused `already_published` (§The publish shot and
-head-float, the correspondence records); each ispan is `origin`,
-`i_start`, `width`. The shape of `also` is the codec's, refused ahead of
-every store: `also` without `draft`, an entry that is the `draft`
-itself, a repeated entry, or an entry that is no address is `malformed`
-naming the member, `site.index` the entry where one is at fault. `also`
-lies OUTSIDE the signed frame, as `draft` does: the body spells every
-re-minted ispan by its values and names no draft, so a shot naming the
-family's other drafts signs as the same shot naming none. `keep_base`,
-optional, is a flag: `true` publishes the rendering draft's words
-without being that draft's own publication — the merge's shot from the
-head, whose member holds words the draft never had (skep #944) — and
-leaves the draft's RECORDED BASE and its merge marker standing
-(§Namespace, `stage`, THE BASE MOVES), as every `also` draft's stand;
-nothing else changes: the draft's ispans are re-inserted, its
-correspondence records homed in it and its kept places re-windowed as at
-its own publication. Absent, `null` and `false` alike are the draft's own
-publication, and the canonical form writes the flag only where it is
-`true`. `keep_base` without `draft` is `malformed` naming the member, as
-`also` without `draft` is. It lies OUTSIDE the signed frame, as `draft`
-does: a shot keeping its draft's base signs as the same shot moving it.
-`places`, optional, is the draft's KEPT PLACES (§The publish shot and
-head-float, the kept places): a list parallel to `ispans`
-by index, each entry a V-position as `reinstate`'s `at` is spelled —
-for an ispan of the `draft`, or of a draft `also` names which the `draft`
-holds by identity, the place it held in the `draft` when the client
-composed the request, read off the draft's image (`image`) at the
-confirmation; or, for a STRAY ispan — an ispan of `doc`'s own identity, or
-of another published document's words the draft holds, the client
-re-composed by reference to a correspondence record the caller may
-read, wherever homed, the record's published words, where the draft
-still arranges the record's draft words — the place those words hold —
-or `null`; a shorter list is padded with `null`, and absent or
-all-`null` is the shot as before, writing nothing of the draft. With a
-place the commit re-windows the draft there, the published identity
-replacing the draft's own words, and refuses the publication
-`kept_place_moved` where the draft no longer arranges those words at
-it, or `stray_place_unrecorded` where no record the caller may read
-names a stray ispan's identity whole — a place beside an ordinary window
-onto another document, which no record names, is refused so, never
-silently kept. A place in a request naming no `draft`, one outside the
-content subspace, or one past the ispans is `malformed`, `site.index` the
-entry; a place stands beside any ispan, in a request naming a `draft`, at
-either form. `also_places`, optional, is EACH `also` DRAFT's OWN KEPT
-PLACES (§The publish shot and head-float, the kept places; skep #739):
-a list of entries `{"draft": ⟨address⟩, "places": [⟨V-position⟩ |
-null, …]}` — at most one entry per draft, each `draft` one `also`
-names, each `places` parallel to `ispans` by index as the draft's own is
-and no longer than `ispans`, a non-null entry the content V-position the
-ispan held IN THAT DRAFT when the client composed the request, read off
-that draft's image — a place beside an ispan of that draft's own identity,
-or beside a stray ispan it arranges; a place beside an ispan of the
-rendering `draft`'s or of another `also` draft's identity is
-`malformed`, that draft alone being re-windowed at its ispan through its
-own list. An entry whose list is all `null` is dropped, a shorter list
-padded with `null`; absent, or every entry dropped, re-windows no
-`also` draft. The commit re-windows each named draft at its own list
-after the rendering draft, in `also`'s order, refusing the whole
-publication `kept_place_moved` naming the draft (`site.addr`) and the
-entry (`site.index`) where that draft no longer arranges the ispan's
-words at its place. The shape is the codec's, refused `malformed` ahead
-of every store: an entry naming a draft `also` does not name, a
-repeated draft, an entry that is no object of `draft` and `places`, or
-more entries than drafts `also` names, `site.index` the entry; a list
-longer than `ispans`, a place that is no content V-position, or one
-beside the rendering draft's or another `also` draft's ispan,
-`site.index` the place within the entry's list. The canonical form
-writes `also_places` only where some entry carries a place, those
-entries in `also`'s order. The places lie OUTSIDE the signed frame, as
-`draft` does — both lists: a shot with places in either signs as the
-same shot without them. Owner-gated, and the publish class's input
-from any session.
-THE TARGET takes one of two forms: `doc`, the published document whose
-chain the shot appends — the form above — or THE MINT FORM, `account`
-with `mint: true` and no `doc` (§The publish shot and head-float, the
-deposits): the commit mints a published EDITION under that parent
-account, the shot its birth version; a frame naming both forms or
-neither is `malformed`. `claim: true` rides either form and writes the
-edition claim, `to` the `draft`, which is then required beside it
-(`malformed` otherwise): at the mint form homed in the edition the
-commit mints; at the document form homed in `doc`, where `doc` is an
-edition holding no member yet, the claim landing in the same commit as
-its first version — where a member already stands the publication is
-refused `claim_refused` (`detail` `member_stands`, `site.addr` the
-edition, nothing committed): the claim is a first version's alone, and
-the shot without it is the act that exists. THE DEPOSITS, four
-optional lists beside the shot, land in the shot's one commit (§The
-publish shot and head-float, the deposits; the seven codes in §Rejection
-codes): `links`, one entry per accepted link — `{home, ty, from, to,
-old?}`, `home` the tag `member` (the member the commit mints) or a
-published document of yours, `old` the private original the copy stands
-for, whose supersession claim the commit writes in the original's home;
-`retract`, link addresses of yours to retract from their homes — and
-beside it THE PRIVATE RIDER `originals`, no deposit and no term of the
-count, outside the signed preimage as `draft` is: one entry per
-original of a mark of the formatting types this request's `retract`
-list retracts, `{old, rest?}`, `old` the original's address — a private
-link of yours whose own accept claim names a mark of `retract` as its
-`new` — and `rest`, where one stands, the original's words NO COPY OF
-IT HAS EVER COVERED, in the I-span form; the commit ends each original
-at its own home beside the mark's retraction, writing first, over a
-rest, a fresh mark of the original's type over exactly those words, so
-the mark taken off is drawn nowhere after and the words never published
-keep their formatting as the draft's own (§The publish shot and
-head-float, the originals; refused `original_refused` by entry, §Rejection
-codes);
-`read_with`, published documents of yours the edition is newly read
-with; and `supersede`, THE DAUGHTERS the member takes in (the merge
-bridge lane; skep #805) — version members of `doc`'s own chain, a
-merged version's sides, by address — each deposited as ONE SUPERSESSION
-CLAIM in `assert_sup`'s shape, `old` the daughter and `new` THE MEMBER
-THIS COMMIT MINTS, homed in `doc`'s trunk and signed in the body as the
-edition claim is, so the daughter is marked superseded in the commit
-that lands the member and `in_claims` at the daughter answers it; that
-member is the trunk's next, a shot off a base the trunk moved past
-being refused whole `supersede_refused` with `detail` `head_moved`; a
-daughter a claim of yours already names is SKIPPED, never refused;
-`supersede` is the document form's alone (a minted edition has no chain,
-so every entry is `supersede_refused` there) and never lands beside the
-edition claim, a first version having no daughter to take in. Each end of a `links` entry is the address form `{"addrs": […]}` —
-the tags `member` and, at the mint form, `edition` admitted among the
-addresses — the I-span form `{"spans": […]}`, or THE MEMBER-POSITION
-FORM `{"member": [{"ordinal": "4", "width": "2"}, …]}`, spans of
-positions inside `[1, placed]`, 1-based, COUNTED OVER THE SHOT's OWN
-`ispans` in order — the member's own leading positions where the shot
-names no `stretches`, and where it names them the positions of its
-change, which stand in the member at its stretches' images
-(`doc_metadata`'s `stretches`), an end on words the change does not
-carry taking the I-span form — for an end on the
-shot's own new words, which must be CANONICAL: the lowest such
-positions holding each value, consecutive positions merged, else
-`malformed` naming the spelling owed; `ty` takes the first two forms
-over addresses alone. A V-spec is admitted in no entry. A `supersede`
-entry is an address, the daughter's; whether it is a member of `doc`'s
-chain is the plan's question, not the codec's. A refused entry
-of any of the four lists is `malformed` with `site.index` the entry.
-Absent, `null` and the empty list alike, each list is empty, and the
-shot is the shot as before; the canonical form writes a list only where
-it holds an entry.
+version chain, born published, in one commit. → `ack_addr` (the
+member's address, at both forms). At the mint form, the member is `E.1`
+of the edition `E` the commit mints.
+
+The member's arrangement is the client's `ispans`. Where the shot names
+`stretches`, it is the base with those stretches replaced by the
+`ispans`. §The publish shot and head-float gives what the shot lands,
+its deposits, its price and its refusals.
+
+THE TARGET takes one of two forms:
+
+- `doc`: the published document whose chain the shot appends.
+- THE MINT FORM: `account` with `mint: true`, and no `doc`. The commit
+  mints a published edition under that account, the shot its birth
+  version.
+- A frame naming both forms or neither is `malformed`. So is `account`
+  without `mint`, and `mint` without `account`.
+
+Undecided: today the mint form mints the edition, writes its claim and
+its links, and re-windows the draft, in one commit. This may change.
+<!-- design: asked MEDIA placing B1 -->
+
+`claim: true` rides either form. It writes the edition claim, `to` the
+`draft`:
+
+- `claim` without `draft` is `malformed`.
+- At the mint form, the claim is homed in the edition the commit mints.
+- At the document form, it is homed in `doc`, where `doc` is an edition
+  holding no member yet.
+- `claim_refused`, `detail` `member_stands`: a member already stands.
+  `site.addr` is the edition, and nothing is committed.
+
+`base` is the member the draft was staged from, or `doc` where the draft
+was staged before any version. `base_extent` is the number of content
+positions the staged copy took.
+
+- `base` and `base_extent` are both present or neither. Neither is the
+  birth version.
+- One without the other is `malformed`.
+
+`stretches`, optional, is THE STRETCH LIST: the shot names its change
+against its base. It is a list of `{"start", "width", "count"}`, three
+naturals as decimal strings:
+
+- `width` positions of the base from the 1-based `start` on are
+  replaced by the next `count` entries of `ispans`.
+- `ispans` then holds the change alone, stretch after stretch in
+  V-order.
+- A stretch of `width` `0` places its ispans before `start`. At
+  `base_extent + 1`, that is past the positions the copy took.
+- A stretch of `count` `0` only removes.
+- Absent and `null` alike are THE WHOLE FORM: `ispans` is the member's
+  whole arrangement.
+
+Each of these is `malformed` before any read, `site.index` the entry at
+fault:
+
+- an entry whose `start` is below `1`, or below the `start + width` of
+  the entry before it (two may touch);
+- an entry whose `start` passes `base_extent + 1`;
+- an entry whose `start + width − 1` passes `base_extent`;
+- `count`s that do not sum to the length of `ispans`.
+
+A list carried without `base` is `malformed`, and so is the empty list.
+
+Every index into `ispans` counts the ispans the request carries, at
+either form. That holds for a kept place, a refusal's `site.index` and a
+member-position end's ordinals.
+
+THE CAPS:
+
+- `stretches` and `also` are each one wire list, at most 4,096 entries.
+- `ispans` holds at most 65,536 ispans. Past that it is `malformed`,
+  with the count.
+- `places` and each `also_places` list are no longer than `ispans`.
+- The frame is the transport's 8 MiB.
+
+Each ispan is `origin`, `i_start`, `width`.
+
+`draft` names the RENDERING draft: the draft whose arrangement the
+ispans render. Its ispans are re-inserted as fresh identity under
+`doc`'s own I-space. It homes the kept places and the records for its
+own words.
+
+`also`, optional, names the family's other drafts: a list of addresses,
+other private drafts of yours whose identity this shot re-mints beside
+the rendering draft's.
+
+- `also` without `draft` is `malformed`, naming the member.
+- An entry that is the `draft` itself, a repeated entry, or an entry
+  that is no address is `malformed`, `site.index` the entry.
+
+`keep_base`, optional, is a flag. `true` publishes the rendering draft's
+words without moving that draft's base:
+
+- the draft's recorded base and its merge marker stand (§The response
+  envelope, `doc_metadata`), as every `also` draft's stand;
+- the draft's ispans are re-inserted, its records homed in it and its
+  kept places re-windowed, as at its own publication.
+- Absent, `null` and `false` alike are the draft's own publication. The
+  canonical form writes the flag only where it is `true`.
+- `keep_base` without `draft` is `malformed`, naming the member.
+
+`places`, optional, is the rendering draft's KEPT PLACES (§The publish
+shot and head-float, the kept places). It is a list parallel to `ispans`
+by index. Each entry is a V-position, spelled as `reinstate`'s `at`, or
+`null`:
+
+- beside an ispan of the `draft`, or of an `also` draft the `draft`
+  holds by identity: its place in the `draft`. It is read off the
+  draft's `image` when the client composes the request;
+- beside a STRAY ispan: an ispan of `doc`'s own identity, or of another
+  published document's words. The client re-composed it by reference to
+  a correspondence record you may read. The place is where the draft
+  still arranges the record's draft words.
+- A shorter list is padded with `null`. Absent or all `null` writes
+  nothing of the draft.
+- A place stands beside any ispan, in a request naming a `draft`, at
+  either form.
+
+A place is `malformed`, `site.index` the entry, where:
+
+- the request names no `draft`;
+- it lies outside the content subspace;
+- it stands past the ispans.
+
+`also_places`, optional, is each `also` draft's own kept places. It is a
+list of entries
+`{"draft": ⟨address⟩, "places": [⟨V-position⟩ | null, …]}`:
+
+- each `draft` is one `also` names, with at most one entry each;
+- each `places` is parallel to `ispans` by index, as the rendering
+  draft's is;
+- a non-null entry is the content V-position the ispan held in that
+  draft, read off that draft's image;
+- a place stands beside an ispan of that draft's own identity, or beside
+  a stray ispan it arranges.
+- An entry whose list is all `null` is dropped. A shorter list is padded
+  with `null`. Absent, or every entry dropped, re-windows no `also`
+  draft.
+- The canonical form writes `also_places` only where some entry carries
+  a place, those entries in `also`'s order.
+
+These are `malformed`, `site.index` the entry:
+
+- an entry naming a draft `also` does not name;
+- a repeated draft;
+- an entry that is no object of `draft` and `places`;
+- more entries than `also` names drafts.
+
+These are `malformed`, `site.index` the place within the entry's list:
+
+- a list longer than `ispans`;
+- a place that is no content V-position;
+- a place beside an ispan of the rendering draft's identity, or of
+  another `also` draft's.
+
+THE DEPOSITS are four optional lists beside the shot. They land in the
+shot's one commit (§The publish shot and head-float, the deposits):
+
+- `links`: one entry per accepted link, `{home, ty, from, to, old?}`.
+  `home` is the tag `member`, the member the commit mints, or a
+  published document of yours. `old` is the private original the copy
+  stands for.
+- `retract`: link addresses of yours to retract from their homes.
+- `read_with`: published documents of yours the edition is newly read
+  with.
+- `supersede`: THE DAUGHTERS the member takes in. Each is an address,
+  a version member of `doc`'s own chain.
+
+Undecided: today a `links` entry whose `old` is sent as `null` is
+refused `malformed`. This may change.
+<!-- design: asked DAEMON publication-ops B1 -->
+
+THE PRIVATE RIDER `originals` rides beside `retract`. It is no deposit
+and no term of the count. Each entry is `{old, rest?}`:
+
+- `old`: the original's address, a private link of yours whose own
+  accept claim names a mark of `retract` as its `new`;
+- `rest`, where one stands: the original's words no copy of it has ever
+  covered, in the I-span form.
+- Its refusal is `original_refused`, by entry (§Rejection codes).
+
+Each end of a `links` entry takes one of three forms:
+
+- the address form `{"addrs": […]}`. The tag `member` is admitted among
+  the addresses, and `edition` at the mint form.
+- the I-span form `{"spans": […]}`;
+- THE MEMBER-POSITION FORM
+  `{"member": [{"ordinal": "4", "width": "2"}, …]}`, for an end on the
+  shot's own new words.
+
+A member-position end holds spans of positions inside `[1, placed]`,
+1-based, counted over the shot's own `ispans` in order:
+
+- With no `stretches`, these are the member's own leading positions.
+- With `stretches`, they are the positions of the change. The change
+  stands in the member at its stretches' images (`doc_metadata`'s
+  `stretches`).
+- An end on words the change does not carry takes the I-span form.
+- The spelling must be CANONICAL: the lowest positions holding each
+  value, consecutive positions merged. Otherwise it is `malformed`,
+  naming the spelling owed.
+
+Undecided: today, where the spelling owed passes one list, the refusal
+names its first 4,096 spans and says the spelling runs on. This may
+change.
+<!-- design: asked DAEMON publication-ops B2 -->
+
+- `ty` takes the first two forms over addresses alone.
+- A V-spec is admitted in no entry.
+
+Undecided: today a form member sent as `null` counts as that form
+named. `{"spans": […], "addrs": null}` is refused `malformed`, as naming
+two forms. This may change.
+<!-- design: asked DAEMON publication-ops B3 -->
+
+A `supersede` entry's membership of `doc`'s chain is judged by the plan,
+not the codec (`supersede_refused`, §The publish shot and head-float).
+
+- A refused entry of any list is `malformed`, `site.index` the entry.
+- Absent, `null` and the empty list alike are an empty list. The
+  canonical form writes a list only where it holds an entry.
+
 On a CLAIMED board the shot carries the optional top-level `attest`
-member (signed ops; the object `insert` describes): the entry signature
-over the frame whose `doc` is the trunk document, `op` `publish` and
-`body` THE COUNT, THE ISPANS THE CLIENT PLACED IN THE ADDRESS FORM, AND
-THE BASE EXTENT (the design record's V, l6-A4 and D25 — the publish
-signature binds its base extent, and the ispans are signed as the MEMBER
-holds them): first `be64(placed)`, the number of positions the ispans
-cover; then the ispans in V-order as SEGMENTS, each opening with one class
-byte — `0x02` a VALUE STRETCH, the maximal ispan of consecutive positions
-the commit COPIES IN (an ispan of `doc`'s own I-space placed by reference,
-and an ispan of the staging `draft` re-inserted as fresh identity — at the
-member, one origin, the document's own), spelled `be64(count)` then each
-value `be32(len) ‖ bytes`; `0x01` a WINDOW, one ispan onto ANOTHER
-document's I-space, which the commit keeps as a reference, spelled
-`be32(len) ‖ its i_start's dotted decimal ‖ be64(width)` — two I-adjacent
-windows in a row being ONE segment, as the member's arrangement merges
-them; then THE BASE GROUP, one length-delimited group — EMPTY (`be32(0)`)
-where the shot has no base, else the base MEMBER's address as an
-address-form slot row of one element (`0x01 ‖ be64(1) ‖ be32(len) ‖ the
-dotted decimal`, the form the `record` body's optional rows take) followed
-by `be64(base_extent)`; then, ONLY for a shot that carries `stretches`,
-THE STRETCH ROW: the token `stretches` length-delimited
-(`be32(9) ‖ stretches`), `be64(n)`, then each of the `n` stretches in
-the list's order as `be64(start) ‖ be64(width) ‖ be64(placed)` —
-`placed` the positions its `count` of the ispans holds, the stretch in the
-member's terms, as `doc_metadata` serves it. And A STRETCH BOUNDARY
-CLOSES A SEGMENT: the open value stretch ends where a stretch's ispans
-end, and no window is one segment across two stretches, so two
-I-adjacent windows of two stretches are two segments, for the signer
-and for a verifier reading the member stretch by stretch alike. A shot
-carrying NO `stretches` spells no row and closes no segment: its body is
-byte for byte what it was before the row existed — the birth version's,
-and a whole-form shot's with its base — and the row is never empty, so
-the two forms never spell one body. Then, for a publication carrying
-deposits, THE
-DEPOSIT ROWS (§The publish shot and head-float, the deposits), one
-group per public deposit in the signed order — nothing for a request
-carrying none, so a shot alone signs as before. So the signature binds
-the base, member and
-extent both, and with `stretches` the stretches of it the ispans replace
-— a shot that names its change is signed AGAINST ITS BASE, its member's
-whole arrangement attested by its own change and then by its base's,
-back to a member born of a whole arrangement (THE CHAIN OF BASES,
-`doc_metadata`'s `chain_depth`): `base` is no member of the frame, but a verifier READS it
-as the board recorded it at the shot — `doc_metadata`'s `shot_base`
-beside `base_extent`, never the minted member's address, which a draft
-begun before version 1 and landed as its daughter `D.1.k` does not name
-— and composes it INTO the preimage; the same signed
-shot re-submitted naming another base, the trunk's current head say,
-spells another group and is refused `attestation_invalid:signature`. A
-window is signed by WHERE it quotes from and never by its bytes, so the
-author attests a window it may no longer read; the origin's own entry
-binds the bytes. The daemon composes the same body off its snapshot — the
-values of the copied ispans read there, the windows spelled from the
-request, the base as the request names it — and verifies before the
-transaction; a reader holding the member later composes it again from
-the member's ispans at the positions its shot placed and its
-`doc_metadata` terms — `placed`, `base_extent`, `shot_base` and
-`stretches` — with no request in hand (§Namespace, `doc_metadata`):
-where `stretches` is `null` the ispans are the member's first `placed`
-positions, and where it holds the list they are each stretch's `placed`
-positions at its image — its `start` moved by what the stretches before
-it placed and replaced — read image by image, an ispan the member holds
-across two images spelled in each image's part and never joined. A REPLAYED shot verifies as it did and names a `base`
-its own commit left no longer the head, so the store's rule mints that
-base's DAUGHTER, never the trunk's next: the document's current text does
-not move — where it re-inserts nothing from a draft; a replayed shot
-that does meets the twin fence instead, refused `already_published`
-with the member its words were published into, nothing minted (§The
-publish shot and head-float, the correspondence records).
-→ `ack_addr` (the member's address, at both forms). `content` and `gate`
-are defences, as at `insert` (§Rejection codes). This example publishes
-a draft staged off the second member: the edition's own three positions
-by reference and the draft's two as fresh identity, with the draft's
-ispan's kept place beside the ispans — `null` for the edition's own — so the
-commit re-windows the draft at its ordinal 4; and beside the shot one
-accepted link homed in the member, `from` the member's own fourth and
-fifth positions (the draft's new words, by the member-position form)
-and `to` another document, its private original named, one link
-retracted with the private original it stands for ended by the rider,
-and one read-with:
+member (signed ops; the object `insert` describes). It is the entry
+signature over the frame whose `doc` is the trunk document and whose
+`op` is `publish`. Its `body` is THE COUNT, THE ISPANS THE CLIENT PLACED
+IN THE ADDRESS FORM, AND THE BASE EXTENT, in this order:
+
+1. `be64(placed)`, the number of positions the ispans cover.
+2. The ispans in V-order as SEGMENTS. Each opens with one class byte:
+   - `0x02` a VALUE STRETCH: the maximal ispan of consecutive positions
+     the commit COPIES IN. That is an ispan of `doc`'s own I-space placed
+     by reference, or one of the `draft` re-inserted as fresh identity.
+     It is spelled `be64(count)`, then each value `be32(len) ‖ bytes`.
+   - `0x01` a WINDOW: one ispan onto ANOTHER document's I-space, which
+     the commit keeps as a reference. It is spelled
+     `be32(len) ‖ its i_start's dotted decimal ‖ be64(width)`. Two
+     I-adjacent windows in a row are ONE segment.
+3. THE BASE GROUP, one length-delimited group. It is EMPTY (`be32(0)`)
+   where the shot has no base. Otherwise it is the base MEMBER's address
+   as an address-form slot row of one element,
+   `0x01 ‖ be64(1) ‖ be32(len) ‖ the dotted decimal`, then
+   `be64(base_extent)`.
+4. THE STRETCH ROW, only for a shot that carries `stretches`: the token
+   `stretches` length-delimited (`be32(9) ‖ stretches`), `be64(n)`, then
+   each stretch in the list's order as
+   `be64(start) ‖ be64(width) ‖ be64(placed)`. `placed` is the positions
+   its `count` of the ispans holds, as `doc_metadata` serves it.
+5. THE DEPOSIT ROWS, one group per public deposit in the signed order
+   (§The publish shot and head-float, the deposits). A request carrying
+   no deposit has none.
+
+- A STRETCH BOUNDARY CLOSES A SEGMENT. Two I-adjacent windows of two
+  stretches are two segments.
+- A shot carrying no `stretches` spells no row and closes no segment.
+- `base` is no member of the frame. A verifier reads it as
+  `doc_metadata`'s `shot_base`, beside `base_extent`, and composes it
+  into the preimage.
+- A window is signed by where it quotes from, never by its bytes.
+- The same signed shot sent again naming another base spells another
+  group. It is refused `attestation_invalid:signature`.
+
+A reader holding the member composes the body again from its
+`doc_metadata` terms: `placed`, `base_extent`, `shot_base` and
+`stretches` (§The response envelope, `doc_metadata`):
+
+- where `stretches` is `null`, the ispans are the member's first
+  `placed` positions;
+- where it holds the list, they are each stretch's `placed` positions at
+  its image, read image by image;
+- an ispan the member holds across two images is spelled in each image's
+  part, never joined.
+
+A REPLAYED shot verifies as it did. Its `base` is no longer the head, so
+it mints that base's daughter, never the trunk's next. A replayed shot
+that re-inserts words from a draft meets the twin fence instead:
+`already_published`, nothing minted.
+
+`content` and `gate` are defences, as at `insert` (§Rejection codes).
+
+This example publishes a draft staged off the second member: the
+edition's own three positions by reference and the draft's two as fresh
+identity, with the draft's ispan's kept place beside the ispans — `null`
+for the edition's own — so the commit re-windows the draft at its
+ordinal 4; and beside the shot one accepted link homed in the member,
+`from` the member's own fourth and fifth positions (the draft's new
+words, by the member-position form) and `to` another document, its
+private original named, one link retracted with the private original it
+stands for ended by the rider, and one read-with:
 
 <!-- wire: request publish -->
 ```json
@@ -4376,62 +4064,58 @@ positions with that one replaced, and no ispan the base holds is sent:
 {"base":"1.0.1.0.1.3","base_extent":"5","doc":"1.0.1.0.1","draft":"1.0.1.0.69","ispans":[{"i_start":"1.0.1.0.69.0.1.3","origin":"1.0.1.0.69","width":"1"}],"op":"publish","places":[{"ordinal":"4","subspace":"1"}],"stretches":[{"count":"1","start":"4","width":"1"}]}
 ```
 
-**`publish_cost`** — THE PRICE OF A PUBLICATION, asked before the act: a
-read that carries a `publish`'s members — `doc`, or `mint` with
-`account`; `claim`; `base` and `base_extent`; `draft`, `also` and
-`keep_base`; `ispans`; `places` and `also_places`; `links`, `retract`,
-`originals`, `read_with` and `supersede` — each parsed as `publish`
-parses it, so a frame is priced exactly where it would be admitted, and
-one the codec refuses as a `publish` is refused here the same,
-`malformed`. It carries no `attest`: a price is signed by no one, and
-the member is an unknown field here as on every read. It answers what
-the daemon prices that `publish` at over the state the read pins (§The
-publish shot and head-float, the in-lock reads' budget), by the function
-its `publication_over_budget` refusal reads, so the figures are that
-refusal's own — answered whether or not a budget is passed. It writes
-nothing: no position moves and the change feed gains no row; it takes no
-write permit and no lock, so the board may move between a price and the
-`publish`, which the daemon prices again ahead of its own lock. The
-drafts the frame names — `draft`, then each of `also`, in that order —
-are document arguments: the answer is priced off the height of each
-re-windowed draft's tree, so one you may not read
-answers `withheld`, `site.addr` that
-draft; and so, by derivation, is the home of each `originals` entry,
-whose stored type the bytes are priced from. The `homes` are the
-documents under the session's principal's seat that hold a link, counted
-at your own read rights: a home you may not read counts nothing,
-whatever it holds. A principal seated at an account reads every home
-under it, so its count is all of them; the node's own principal, seated
-above every account, is counted the homes it may read and no other; a
-guest holds no account and is priced with none.
-The price is taken at your own read rights, the ones a `publish` of the
-same members would be committed at: a kept place beside an ispan of
-published words counts the correspondence records you may read that name
-them, and a record homed in a document you may not read counts for
-nothing, in any figure. The named drafts' stored values are read for
-`units`, by the count the store refuses a shot on, and nothing of a
-shot past `position_budget` is read at all. A MINT FORM NAMING NO `draft`
-is priced as a NEW DOCUMENT's publication is written: such a document is
-published through a draft — the draft minted first, its publication then
-minting the edition and naming the draft — and its frame, held before the
-draft exists, cannot name it. So `staged_bytes` counts the draft at the
-number the account's chain hands out next, in the slot a named draft's
-address takes, and the edition at the number after it: the bytes the same
-frame answers once the draft is minted there and named, a mint landing
-between the price and that mint moving both numbers on. A `publish` sent
-with no draft at all stages no more than this.
-→ `publish_cost` (§The response envelope): `homes`, `entries`,
-`rewindow`, `fence`, `by_reference`, `staged_bytes`, `units`, the
-budgets `read_budget`, `entry_budget`,
-`byte_budget`, `unit_budget` and `position_budget`, and `as_of`. A
-client admits a request where `homes ×
-entries + rewindow + fence + by_reference` is at most `read_budget`,
-`homes × entries` at most `entry_budget` and
-`staged_bytes`
-at most `byte_budget`, `units` at most `unit_budget` and the distinct
-positions its draft-native ispans name — which it counts itself — at most
-`position_budget`, by the answer's own numbers, and keeps no copy of
-any of the five budgets. This example prices the publication above:
+**`publish_cost`** — THE PRICE OF A PUBLICATION, asked before the act.
+→ `publish_cost` (§The response envelope).
+
+It carries a `publish`'s members, each parsed as `publish` parses it:
+
+- `doc`, or `mint` with `account`;
+- `claim`;
+- `base` and `base_extent`;
+- `draft`, `also` and `keep_base`;
+- `ispans`;
+- `places` and `also_places`;
+- `links`, `retract`, `originals`, `read_with` and `supersede`.
+
+What answers when:
+
+- A frame the codec refuses as a `publish` is refused here the same,
+  `malformed`.
+- `attest` is an unknown field here, as on every read.
+- It answers what a `publish` of these members would be priced at,
+  over the state the read pins (§The publish shot and head-float). It
+  answers whether or not a budget is passed.
+- It writes nothing, and takes no write permit and no lock. The daemon
+  prices the `publish` again ahead of its own lock.
+- The drafts the frame names, `draft` then each of `also`, are document
+  arguments. One you may not read answers `withheld`, `site.addr` that
+  draft.
+- The home of each `originals` entry is a document argument too.
+- `homes` counts the documents under your principal's seat that hold a
+  link and that you may read. A guest holds no account and is priced
+  with none.
+- The price is taken at your own read rights, the ones a `publish` of
+  the same members would be committed at.
+
+A MINT FORM NAMING NO `draft` is priced as a new document's publication
+is written. `staged_bytes` counts a draft at the number the account's
+chain hands out next, and the edition at the number after it. A
+`publish` sent with no draft at all stages no more than this.
+
+The answer carries `homes`, `entries`, `rewindow`, `fence`,
+`by_reference`, `staged_bytes`, `units`, the budgets `read_budget`,
+`entry_budget`, `byte_budget`, `unit_budget` and `position_budget`, and
+`as_of`. A client admits a request where:
+
+- `homes × entries + rewindow + fence + by_reference` is at most
+  `read_budget`;
+- `homes × entries` is at most `entry_budget`;
+- `staged_bytes` is at most `byte_budget`;
+- `units` is at most `unit_budget`;
+- the distinct positions its draft-native ispans name, which it counts
+  itself, are at most `position_budget`.
+
+This example prices the publication above:
 
 <!-- wire: request publish_cost -->
 ```json
@@ -5210,6 +4894,11 @@ What answers when:
   be empty.
 - A `ty` in the retraction class is refused `retraction_class`. One in
   the supersession class is refused `dc_violation`.
+- A `ty` in the address form naming the correspondence record's type
+  `1.1.0.1.0.1.0.3.102.1`, alone or beside a subtype of its own, is
+  refused `correspondence_not_standalone` (§Credential refusals). It
+  answers a caller who owns `home`. Any other caller meets the home's
+  refusal first.
 - A seat that would leave `home`'s link list longer than 262,144 ispans
   (`MAX_LIST_ISPANS`) is refused `too_many_ispans`, naming `home`
   (§Rejection codes).
@@ -5669,9 +5358,9 @@ where set:
 
 **`find_links_ftt`** — four-set descriptor query. → `addrs`.
 
-- A query whose answer would hold more than 65,536 links is refused
-  whole: `too_many_items` (§Rejection codes). A link of a home you may
-  not read is never counted.
+- A query whose answer would hold more than 65,536 links
+  (`MAX_FOUND_LINKS`) is refused whole: `too_many_items` (§Rejection
+  codes). A link of a home you may not read is never counted.
 - Page such a set with `window_ftt`, below. Its pages are the same links
   in the same order, and its `"values": true` form answers the links
   themselves.
@@ -5834,8 +5523,9 @@ envelope, `link_value_page`).
   without the member. The frame draws on the pool its own shape names.
 - A pass of pages is read one state at a time, as the plain window's
   is. Read it on `/op-at` for one position throughout.
-- A page holds at most 4,096 rows, whatever `n` says. It ends before the
-  row that would take its answer past what a client reads.
+- A page holds at most 4,096 rows (`MAX_PAGE_ROWS`), whatever `n` says.
+  It ends before the row that would take its answer past what a client
+  reads.
 - Absent, `null` and `false` alike leave the member unset, and the answer
   is `page`. The canonical form carries it only where set.
 
@@ -6048,8 +5738,14 @@ positions at `p` in `d` orphan? Nothing is written. → `orphans`.
 - It answers every unsuperseded claim of the edition class (`ty` under
   `1.1.0.1.0.1.0.3.14`, its subtypes included) whose `to` slot overlaps
   `target`'s subtree, retracted or not.
+  Undecided: today a claim whose `to` names `target`'s account or node
+  answers too. This may change.
+  <!-- design: asked PUB edition-claim B1 -->
 - Each row carries the claim's home (the edition) and its `active` flag.
 - `target` is a document argument (unreadable → `withheld`).
+  Undecided: today a reader who may not read `target` is refused
+  before any row is read. This may change.
+  <!-- design: asked PUB delivery D5 -->
 - Rows are filtered to those whose home you may read (§The read
   predicate).
 - A claim is retracted by its home's `nullify`. A claim superseded by
@@ -6378,6 +6074,9 @@ Each entry:
   `{"alg": <token>, "sig": <hex>}`. Its `alg` is the algorithm's token, or
   `<unknown tag N>` for a tag this daemon has no token for. Its `sig` is
   the blob in lowercase hex.
+  Undecided: today a tag with no token is served as `<unknown tag N>`.
+  This may change.
+  <!-- design: asked SIGNED-OPS feed B1 -->
   - It is present where the entry's marker slot is filled, on a bare row
     too where the store holds the slot.
   - It is `null` only where the daemon recorded the slot filled and its
@@ -6462,8 +6161,8 @@ budget, **`MAX_CHANGES_PAGE_BYTES`** (2 MiB), is REFUSED whole:
 Its `fits` is the largest `limit` whose page from the same `since` fits
 the budget. Re-ask with `limit=N`, and the page is served whole. The
 budget is 256 rows of 8 KiB, the bound a row of ordinary addresses stays
-under. An attested row under tag 1 carries ~6.9 KB of `sig` hex, so a
-reader of a signed feed pages at or below ~300 rows. The response carries
+under. An attested row under tag 1 is under 7.2 KiB, so a reader of a
+signed feed pages at or below ~300 rows. The response carries
 `last`, the final entry's position or your `since` echoed when the page
 is empty, and `more`. Pass `last` as the next request's `since` to page.
 `since` is a fence, not necessarily a position:
@@ -6654,6 +6353,10 @@ header, the one answer for every requester (§Cross-origin access).
 - on a fresh world;
 - when the head position's row is bare;
 - while the head lies in a stretch the feed is still rebuilding.
+
+Undecided: today `head_time` is `null` while the head lies in that
+stretch. This may change.
+<!-- design: asked OPS monitoring B1 -->
 
 `chain_head` is the commit chain's value at the COMMITTED HEAD: a string
 of 64 lowercase hex characters (§Reading history, `/chain`). It is the

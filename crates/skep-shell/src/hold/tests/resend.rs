@@ -189,6 +189,71 @@
 
 use super::*;
 
+/// A writer's ground over a fake board that `arm` arms before it opens.
+fn armed(arm: impl FnOnce(&Fake)) -> Ground {
+    let fake = Fake::new();
+    arm(&fake);
+    let store = TempDir::new().unwrap();
+    let facts = writer_facts(&store);
+    ground_over(fake, store, facts, 0)
+}
+
+/// A writer's ground over `store`, a fake board `arm` arms before it opens.
+fn armed_over(store: TempDir, arm: impl FnOnce(&Fake)) -> Ground {
+    let fake = Fake::new();
+    arm(&fake);
+    let facts = writer_facts(&store);
+    ground_over(fake, store, facts, 0)
+}
+
+/// Arms the fake board to leave its head's read unanswered.
+fn head_unreachable(fake: &Fake) {
+    fake.head_unreachable.store(true, Ordering::SeqCst);
+}
+
+/// Arms the fake board to serve its head garbled.
+fn head_garbled(fake: &Fake) {
+    fake.head_garbled.store(true, Ordering::SeqCst);
+}
+
+/// Arms the fake board to answer its head's read with no head record.
+fn head_record_damaged(fake: &Fake) {
+    *fake.head_answer.lock().unwrap() = Some((200, json!({"resp": "delivery", "items": [{"atom": "not a head record"}]})));
+}
+
+/// Arms the fake board as one no one has claimed, serving no head record.
+fn unclaimed(fake: &Fake) {
+    fake.no_head.store(true, Ordering::SeqCst);
+    fake.unclaimed.store(true, Ordering::SeqCst);
+}
+
+/// Relaunches the shell over the ground's fake board and store.
+fn relaunch(g: Ground) -> Ground {
+    relaunch_after(g, |_| {})
+}
+
+/// Relaunches the shell, running `between` once its holds are dropped.
+///
+/// The new ground opens over the same fake board and store, under the
+/// session's facts.
+fn relaunch_after(g: Ground, between: impl FnOnce(&Fake)) -> Ground {
+    let Ground { holds, fake, session, store, .. } = g;
+    drop(holds);
+    between(&fake);
+    ground_over(fake, store, session.facts.clone(), 0)
+}
+
+/// Opens a session of `facts` at the ground's board, opened at `opened_at`.
+///
+/// It is registered and opened at the holds as the shell opens one.
+fn session_of(g: &Ground, facts: Facts, opened_at: u64) -> Arc<SessionEntry> {
+    let open = Open { token: Token::parse(&"8e".repeat(16)).unwrap(), facts, opened_at };
+    let board = BoardEntry { reference: g.session.board_reference.clone(), board: Arc::clone(&g.session.board) };
+    let session = g.holds.sessions.register(&board, open, &mut NoSupplements);
+    g.holds.open_session(&session);
+    session
+}
+
 /// Checks outcome (i): no row since `base` sends the burst from the head.
 ///
 /// The held burst is sent and acked, the line resolved, the document's
@@ -219,17 +284,7 @@ fn outcome_i_no_row_sends_from_the_head() {
 /// insert no anchor names leaves the page an image read of its own to make).
 #[test]
 fn outcome_ii_a_landed_burst_is_kept_not_resent() {
-    let g = ground();
-    *g.fake.text.lock().unwrap() = "hello".into();
-    *g.fake.image.lock().unwrap() = vec![ispan(&i(100), 5)];
-    *g.fake.rows.lock().unwrap() = vec![json!({"at": 77, "op": "insert", "key": g.own_key(), "docs": [DOC]})];
-    g.hold(&insert(DOC, json!(["hello"]), g.fake.head()), "unreachable", true);
-    let site_at = g.fake.head();
-    g.holds.probe("b-1");
-    assert_eq!(g.fake.sends(), 0, "the landed head is NOT re-sent: {:?}", g.fake.sends.lock().unwrap());
-    assert!(g.lines().is_empty(), "the line is done kept");
-    assert_eq!(*g.fake.at_reads.lock().unwrap(), [site_at], "one address read, at the site read's position");
-    let said = held_events(&g);
+    let said = a_landed_burst_kept(|at| insert(DOC, json!(["hello"]), at));
     let states: Vec<&str> = said.iter().filter_map(|e| e["state"].as_str()).collect();
     assert!(states.contains(&"kept") && !states.contains(&"moved"), "{states:?}");
     let kept = said.iter().find(|e| e["state"] == "kept").expect("the document kept");
@@ -249,6 +304,25 @@ fn at_in_integers(mut frame: Value) -> Value {
     frame
 }
 
+/// Holds a sent insert of `hello` that landed, and checks the probe keeps it.
+///
+/// `frame` spells the insert against the board's head. Its row is the
+/// session's own at 77, its values stand at its site and its words were
+/// minted at 100. It answers the `held` events said.
+fn a_landed_burst_kept(frame: impl Fn(u64) -> Value) -> Vec<Value> {
+    let g = ground();
+    *g.fake.text.lock().unwrap() = "hello".into();
+    *g.fake.image.lock().unwrap() = vec![ispan(&i(100), 5)];
+    *g.fake.rows.lock().unwrap() = vec![json!({"at": 77, "op": "insert", "key": g.own_key(), "docs": [DOC]})];
+    g.hold(&frame(g.fake.head()), "unreachable", true);
+    let site_at = g.fake.head();
+    g.holds.probe("b-1");
+    assert_eq!(g.fake.sends(), 0, "the landed head is NOT re-sent: {:?}", g.fake.sends.lock().unwrap());
+    assert!(g.lines().is_empty(), "the line is done kept");
+    assert_eq!(*g.fake.at_reads.lock().unwrap(), [site_at], "one address read, at the site read's position");
+    held_events(&g)
+}
+
 /// Checks that a landed insert whose `at` is in JSON integers is kept.
 ///
 /// It is outcome (ii) for an agent's insert (skep #1100): its five values
@@ -260,17 +334,7 @@ fn at_in_integers(mut frame: Value) -> Value {
 /// line with no address and makes no image read).
 #[test]
 fn a_landed_insert_whose_at_is_in_integers_is_kept_at_its_words_address() {
-    let g = ground();
-    *g.fake.text.lock().unwrap() = "hello".into();
-    *g.fake.image.lock().unwrap() = vec![ispan(&i(100), 5)];
-    *g.fake.rows.lock().unwrap() = vec![json!({"at": 77, "op": "insert", "key": g.own_key(), "docs": [DOC]})];
-    g.hold(&at_in_integers(insert(DOC, json!(["hello"]), g.fake.head())), "unreachable", true);
-    let site_at = g.fake.head();
-    g.holds.probe("b-1");
-    assert_eq!(g.fake.sends(), 0, "the landed head is NOT re-sent: {:?}", g.fake.sends.lock().unwrap());
-    assert!(g.lines().is_empty(), "the line is done kept");
-    assert_eq!(*g.fake.at_reads.lock().unwrap(), [site_at], "one address read, at the site read's position");
-    let said = held_events(&g);
+    let said = a_landed_burst_kept(|at| at_in_integers(insert(DOC, json!(["hello"]), at)));
     let kept = said.iter().find(|e| e["state"] == "kept").expect("the document kept");
     assert_eq!(kept["landed"], json!([{"held": 1, "at": 77, "addr": i(100)}]), "the line the read found landed, at its row's position and its words' address: {kept}");
 }
@@ -379,9 +443,7 @@ fn a_line_dials_one_dial_id_across_its_resends_and_a_relaunch() {
     g.holds.probe("b-1");
     let text = std::fs::read_to_string(held_file(&g)).unwrap();
     let carried = file_lines(&text).last().and_then(|line| line["dial"].as_str().map(str::to_owned)).unwrap_or_else(|| panic!("the held file carries the dial id: {text}"));
-    let Ground { holds, fake, session, store, .. } = g;
-    drop(holds);
-    let g = ground_over(fake, store, session.facts.clone(), 0);
+    let g = relaunch(g);
     g.holds.probe("b-1");
     assert_eq!(dialed_ids(&g), [carried.clone(), carried.clone(), carried], "one id at each resend, before the relaunch and after");
     assert!(g.lines().is_empty(), "kept");
@@ -400,17 +462,12 @@ fn a_line_dials_one_dial_id_across_its_resends_and_a_relaunch() {
 #[test]
 fn an_earlier_runs_line_renumbered_at_the_join_dials_the_id_its_file_carried() {
     let store = TempDir::new().unwrap();
-    let dir = HeldDir::new(store.path(), Chain::parse(&"ab".repeat(32)).unwrap());
-    dir.ensure().unwrap();
-    let Opened::Live { mut queue, .. } = dir.open_file(1, "1.0.1").unwrap() else { panic!("a fresh file") };
+    let mut queue = the_boards_own_file(&store);
     let k = queue.hold_next(OTHER, None, 0, insert(OTHER, json!(["earlier"]), 0), None, Reason::of("unreachable", false)).unwrap().k;
     let (carried, refused) = queue.ready_to_resend(k).expect("the earlier run's line stands");
     assert!(refused.is_none(), "{refused:?}");
     drop(queue);
-    let fake = Fake::new();
-    fake.head_garbled.store(true, Ordering::SeqCst);
-    let facts = writer_facts(&store);
-    let g = ground_over(fake, store, facts, 0);
+    let g = armed_over(store, head_garbled);
     let OpAnswer::Answered(Ok(held)) = g.holds.send_burst(&g.session, insert(DOC, json!(["x"]), g.fake.head()), None) else { panic!("held") };
     assert_eq!(held["held"], 1, "{held}");
     g.fake.head_garbled.store(false, Ordering::SeqCst);
@@ -610,8 +667,7 @@ fn a_death_at_a_resends_shift_or_its_read_of_the_hands_leaves_its_line_standing(
         assert!(said_containing(&g, "held as moved").is_empty(), "{cell}: nothing said of a move: {:?}", g.said.lock().unwrap());
         closed.store(false, Ordering::SeqCst);
         g.holds.probe("b-1");
-        let said: Vec<Value> = g.rx.try_iter().filter(|e| e.name == EventName::Held).map(|e| e.data).collect();
-        said.iter().for_each(assert_held_event_declared);
+        let said = held_events(&g);
         let sent = g.fake.sends.lock().unwrap().clone();
         if anchored {
             assert_eq!((sent.len(), sent[2]["at"]["ordinal"].as_str(), sent[2]["as_of"].as_u64()), (3, Some("4"), Some(77)), "{cell}: refused once more, shifted and sent: {sent:?}");
@@ -664,11 +720,7 @@ fn a_resend_answered_internal_panic_reads_before_it_sends_again() {
 #[test]
 fn a_probe_resends_every_principals_lines() {
     let g = ground();
-    let facts = writer_facts_as(&g.store, 2, "1.0.2");
-    let open = Open { token: Token::parse(&"8e".repeat(16)).unwrap(), facts, opened_at: 0 };
-    let board = BoardEntry { reference: g.session.board_reference.clone(), board: Arc::clone(&g.session.board) };
-    let second = g.holds.sessions.register(&board, open, &mut NoSupplements);
-    g.holds.open_session(&second);
+    let second = session_of(&g, writer_facts_as(&g.store, 2, "1.0.2"), 0);
     g.hold(&insert(DOC, json!(["a"]), g.fake.head()), "unreachable", false);
     g.holds.hold(&second, Burst::admit(insert("1.0.2.0.1", json!(["b"]), g.fake.head()), &second).unwrap(), Reason::of("unreachable", false), None, second.opened_at).answered().unwrap();
     g.holds.probe("b-1");
@@ -717,10 +769,7 @@ fn a_bare_session_resends_no_held_line() {
     assert_eq!((g.fake.health_reads.load(Ordering::SeqCst), g.fake.sends()), (1, 0), "the board is read, and nothing is sent under the bare session");
     assert_eq!(g.lines().len(), 1, "the line stands");
     assert_eq!(g.states(), ["holding"], "and nothing past its hold is said");
-    let open = Open { token: Token::parse(&"8e".repeat(16)).unwrap(), facts: writer_facts(&g.store), opened_at: 0 };
-    let board = BoardEntry { reference: g.session.board_reference.clone(), board: Arc::clone(&g.session.board) };
-    let writer = g.holds.sessions.register(&board, open, &mut NoSupplements);
-    g.holds.open_session(&writer);
+    let _writer = session_of(&g, writer_facts(&g.store), 0);
     g.holds.probe("b-1");
     let sent = g.fake.sends.lock().unwrap().clone();
     assert_eq!(sent.len(), 1, "the writer sends the line: {sent:?}");
@@ -770,10 +819,7 @@ fn the_keyless_sessions_discard_drops_a_line_in_any_state_and_a_writer_resends_t
     let text = std::fs::read_to_string(held_file(&g)).unwrap();
     assert_eq!(text.matches("\"as\":\"dropped\"").count(), 2, "both drops on the held file: {text}");
     assert_eq!(g.fake.sends(), 0, "nothing is dialed on a drop");
-    let open = Open { token: Token::parse(&"8e".repeat(16)).unwrap(), facts: writer_facts(&g.store), opened_at: 0 };
-    let board = BoardEntry { reference: g.session.board_reference.clone(), board: Arc::clone(&g.session.board) };
-    let writer = g.holds.sessions.register(&board, open, &mut NoSupplements);
-    g.holds.open_session(&writer);
+    let _writer = session_of(&g, writer_facts(&g.store), 0);
     g.holds.probe("b-1");
     let sent = g.fake.sends.lock().unwrap().clone();
     assert_eq!(sent.len(), 1, "the writer sends the line left: {sent:?}");
@@ -1085,11 +1131,7 @@ fn another_shells_lock_makes_the_store_its_own_and_this_shell_reads_alone() {
 /// pending lock go leaves another shell free to write beside this one).
 #[test]
 fn lines_held_on_the_pending_file_before_another_shells_lock_is_found_are_counted_and_resent_from_it() {
-    let fake = Fake::new();
-    fake.head_unreachable.store(true, Ordering::SeqCst);
-    let store = TempDir::new().unwrap();
-    let facts = writer_facts(&store);
-    let g = ground_over(fake, store, facts, 0);
+    let g = armed(head_unreachable);
     assert!(!g.holds.another_window("b-1"), "premise: the board away at the open, the pending store this shell's");
     assert!(edges(&g.rx).is_empty(), "the open finds no state, and emits nothing");
     let answer = g.hold(&insert(DOC, json!(["hello"]), g.fake.head()), "unreachable", false);
@@ -1131,11 +1173,7 @@ fn lines_held_on_the_pending_file_before_another_shells_lock_is_found_are_counte
 /// never stood).
 #[test]
 fn a_board_away_at_the_first_touch_holds_on_the_pending_file_and_moves_its_lines_to_the_boards_file_later() {
-    let fake = Fake::new();
-    fake.head_unreachable.store(true, Ordering::SeqCst);
-    let store = TempDir::new().unwrap();
-    let facts = writer_facts(&store);
-    let g = ground_over(fake, store, facts, 0);
+    let g = armed(head_unreachable);
     let pending_store = HeldDir::pending(g.store.path(), g.session.board.dialed());
     assert!(pending_store.try_lock().unwrap().is_none(), "the pending directory is made and locked at the first touch");
     let answer = g.hold(&insert(DOC, json!(["a"]), g.fake.head()), "unreachable", false);
@@ -1184,11 +1222,7 @@ fn a_board_away_at_the_first_touch_holds_on_the_pending_file_and_moves_its_lines
 /// leaves the page unaware of either edge).
 #[test]
 fn a_pending_store_whose_boards_own_lock_another_shell_holds_reads_alone_and_sends_its_lines_from_the_pending_file() {
-    let fake = Fake::new();
-    *fake.head_answer.lock().unwrap() = Some((200, json!({"resp": "delivery", "items": [{"atom": "not a head record"}]})));
-    let store = TempDir::new().unwrap();
-    let facts = writer_facts(&store);
-    let g = ground_over(fake, store, facts, 0);
+    let g = armed(head_record_damaged);
     let OpAnswer::Answered(Ok(held)) = g.holds.send_burst(&g.session, insert(DOC, json!(["a"]), g.fake.head()), None) else { panic!("held, not faced") };
     assert_eq!(held["cause"], "head_unreadable", "{held}");
     let pending = pending_file(&g);
@@ -1221,10 +1255,7 @@ fn a_pending_store_whose_boards_own_lock_another_shell_holds_reads_alone_and_sen
     // The other shell lets go: the next session's open takes the board's own
     // lock.
     drop(other_shell);
-    let open = Open { token: Token::parse(&"8e".repeat(16)).unwrap(), facts: writer_facts(&g.store), opened_at: 0 };
-    let board = BoardEntry { reference: g.session.board_reference.clone(), board: Arc::clone(&g.session.board) };
-    let next_session = g.holds.sessions.register(&board, open, &mut NoSupplements);
-    g.holds.open_session(&next_session);
+    let _next_session = session_of(&g, writer_facts(&g.store), 0);
     assert!(!g.holds.another_window("b-1"), "the next session's open takes the board's own lock");
     assert_eq!(said_containing(&g, "held store now"), [THIS_SHELLS_STORE], "said once as it ends");
     assert_eq!(edges(&probed), [false], "emitted once as it ends");
@@ -1275,10 +1306,7 @@ fn a_head_that_reads_beside_another_shells_pending_lock_takes_no_lock_and_reads_
     assert!(g.lines().is_empty() && !held_file(&g).exists() && !pending_file(&g).exists(), "no file is opened, nothing listed");
     // The other shell lets go: the next session's open takes both locks.
     drop(other_shell);
-    let open = Open { token: Token::parse(&"8e".repeat(16)).unwrap(), facts: writer_facts(&g.store), opened_at: 0 };
-    let board = BoardEntry { reference: g.session.board_reference.clone(), board: Arc::clone(&g.session.board) };
-    let next_session = g.holds.sessions.register(&board, open, &mut NoSupplements);
-    g.holds.open_session(&next_session);
+    let _next_session = session_of(&g, writer_facts(&g.store), 0);
     assert!(!g.holds.another_window("b-1"), "the next session's open takes the store");
     assert_eq!(said_containing(&g, "held store now"), [THIS_SHELLS_STORE], "said once as it ends");
     assert_eq!(edges(&later), [false], "emitted once as it ends");
@@ -1339,11 +1367,7 @@ fn unseal(sealed: &Path) {
 #[test]
 fn the_boards_own_store_the_device_refuses_keeps_the_lines_on_the_pending_file_until_it_can_be_made() {
     use std::os::unix::fs::PermissionsExt;
-    let fake = Fake::new();
-    fake.head_unreachable.store(true, Ordering::SeqCst);
-    let store = TempDir::new().unwrap();
-    let facts = writer_facts(&store);
-    let g = ground_over(fake, store, facts, 0);
+    let g = armed(head_unreachable);
     let first = g.hold(&insert(DOC, json!(["a"]), g.fake.head()), "unreachable", false);
     assert!(first.get("unwritable").is_none(), "held on the pending file, the board away: {first}");
     let pending = pending_file(&g);
@@ -1614,11 +1638,7 @@ fn a_first_moved_face_names_every_hand_since_the_typed_state_though_the_base_sta
 /// under the same key, opened at the same position — registered and opened
 /// at the holds as the shell opens one.
 fn sibling_of(g: &Ground) -> Arc<SessionEntry> {
-    let open = Open { token: Token::parse(&"8e".repeat(16)).unwrap(), facts: g.session.facts.clone(), opened_at: g.session.opened_at };
-    let board = BoardEntry { reference: g.session.board_reference.clone(), board: Arc::clone(&g.session.board) };
-    let sibling = g.holds.sessions.register(&board, open, &mut NoSupplements);
-    g.holds.open_session(&sibling);
-    sibling
+    session_of(g, g.session.facts.clone(), g.session.opened_at)
 }
 
 /// Checks that an own landing followed by a later row of anyone's is kept
@@ -2336,12 +2356,7 @@ fn every_read_answer_meets_the_drop_of_a_line_that_may_have_landed_as_the_table_
 /// that names no address holds the page's next edit on its own image read.
 #[test]
 fn a_drop_of_a_handed_over_line_whose_write_landed_keeps_it_and_sends_the_line_behind() {
-    let g = ground();
-    let k = g.hold(&insert(DOC, json!(["hello"]), g.fake.head()), "unreachable", true)["held"].as_u64().unwrap();
-    g.fake.op_refused.next(1, (500, json!({"error": "internal_panic"})));
-    g.holds.probe("b-1");
-    g.holds.advance(HAND_OVER_DEADLINE);
-    g.holds.probe("b-1");
+    let (g, k) = handed_over_at_its_deadline();
     assert_eq!((g.lines()[0]["cause"].as_str(), g.lines()[0]["sent"].as_bool()), (Some("answers_lost"), Some(true)), "handed to the person");
     let OpAnswer::Answered(Ok(behind)) = g.holds.send_burst(&g.session, insert_at(DOC, 6, json!([" world"]), g.fake.head()), None) else { panic!("held behind the line handed over") };
     assert_eq!(behind["cause"], "behind", "{behind}");
@@ -2400,6 +2415,17 @@ fn a_landing_moved_since(g: &Ground, later: WordsMoved) -> Value {
     g.fake.move_arrangement(DOC, 78);
     g.fake.next_at.store(79, Ordering::SeqCst);
     frame
+}
+
+/// A writer's ground whose sent `hello` was handed over, and its ordinal.
+fn handed_over_at_its_deadline() -> (Ground, u64) {
+    let g = ground();
+    let k = g.hold(&insert(DOC, json!(["hello"]), g.fake.head()), "unreachable", true)["held"].as_u64().unwrap();
+    g.fake.op_refused.next(1, (500, json!({"error": "internal_panic"})));
+    g.holds.probe("b-1");
+    g.holds.advance(HAND_OVER_DEADLINE);
+    g.holds.probe("b-1");
+    (g, k)
 }
 
 /// Checks that a landing a later write moved is kept at its row's position.
@@ -2941,9 +2967,7 @@ fn an_outages_resends_write_nothing_past_the_first_and_a_relaunch_reads_before_t
     assert_eq!(length(&g), readied, "no resend after the first writes a line");
     assert_eq!((g.fake.sends(), g.lines()[0]["sent"].as_bool()), (0, Some(true)), "no request left, the line marked `sent`");
     // The relaunch: this run's holds gone, the line read `sent` from its file.
-    let Ground { holds, fake, session, store, .. } = g;
-    drop(holds);
-    let g = ground_over(fake, store, session.facts.clone(), 0);
+    let g = relaunch(g);
     assert_eq!(g.lines()[0]["sent"].as_bool(), Some(true), "the relaunch reads the line `sent`");
     let reads = g.fake.changes_reads.load(Ordering::SeqCst);
     assert_eq!(g.holds.resolve(&g.session, k, ResolveAct::Drop).unwrap(), Resolved::dropped(&[]));
@@ -3265,20 +3289,10 @@ fn a_quiet_boards_halt_and_its_clearing_are_told_once_each() {
 /// finds a head its board stopped serving only when a write is held for it).
 #[test]
 fn a_head_that_will_not_read_is_told_with_its_reason_before_any_write() {
-    let garbled = |fake: &Fake| fake.head_garbled.store(true, Ordering::SeqCst);
-    let unclaimed = |fake: &Fake| {
-        fake.no_head.store(true, Ordering::SeqCst);
-        fake.unclaimed.store(true, Ordering::SeqCst);
-    };
-    type Arm<'a> = &'a dyn Fn(&Fake);
-    let cells: [(&str, Arm<'_>, bool, &str); 2] =
-        [("garbled from the open", &garbled, false, "served garbled"), ("unclaimed at the open, a claimant named after", &unclaimed, true, "serves no head record")];
+    type Arm = fn(&Fake);
+    let cells: [(&str, Arm, bool, &str); 2] = [("garbled from the open", head_garbled, false, "served garbled"), ("unclaimed at the open, a claimant named after", unclaimed, true, "serves no head record")];
     for (cell, arm, named_after, why) in cells {
-        let fake = Fake::new();
-        arm(&fake);
-        let store = TempDir::new().unwrap();
-        let facts = writer_facts(&store);
-        let g = ground_over(fake, store, facts, 0);
+        let g = armed(arm);
         if named_after {
             assert_eq!(g.holds.state_change("b-1"), None, "{cell}: an unclaimed board owes no head");
             g.fake.unclaimed.store(false, Ordering::SeqCst);
@@ -3310,11 +3324,7 @@ fn a_head_that_will_not_read_is_told_with_its_reason_before_any_write() {
 /// takes no write at every tick).
 #[test]
 fn a_board_halted_whose_head_will_not_read_says_halted_then_head_unreadable_then_running() {
-    let fake = Fake::new();
-    fake.head_garbled.store(true, Ordering::SeqCst);
-    let store = TempDir::new().unwrap();
-    let facts = writer_facts(&store);
-    let g = ground_over(fake, store, facts, 0);
+    let g = armed(head_garbled);
     g.fake.writes_halted.store(true, Ordering::SeqCst);
     let head_reads = g.fake.head_reads.load(Ordering::SeqCst);
     g.holds.probe("b-1");
@@ -3533,12 +3543,7 @@ fn a_line_whose_resends_lose_their_answer_is_handed_to_the_person() {
 /// line `sent: false` faces the person's own text `moved`).
 #[test]
 fn a_handed_over_line_whose_write_landed_is_kept_at_the_persons_send() {
-    let g = ground();
-    let k = g.hold(&insert(DOC, json!(["hello"]), g.fake.head()), "unreachable", true)["held"].as_u64().unwrap();
-    g.fake.op_refused.next(1, (500, json!({"error": "internal_panic"})));
-    g.holds.probe("b-1");
-    g.holds.advance(HAND_OVER_DEADLINE);
-    g.holds.probe("b-1");
+    let (g, k) = handed_over_at_its_deadline();
     assert_eq!(g.lines()[0]["cause"], "answers_lost", "handed to the person");
     *g.fake.rows.lock().unwrap() = vec![lost_row()];
     *g.fake.text.lock().unwrap() = "hello".into();
@@ -3628,13 +3633,9 @@ fn a_connection_never_made_starts_no_clock() {
 fn a_pass_ends_at_the_first_request_the_board_gives_no_answer_to() {
     let cells = ["the send times out", "the board hangs up", "no connection is made", "the read goes unanswered", "the site's read goes unanswered", "the head's read goes unanswered"];
     for cell in cells {
-        let fake = Fake::new();
         // The head's read unanswered from the open, so no head is held.
         let head = cell == "the head's read goes unanswered";
-        fake.head_unreachable.store(head, Ordering::SeqCst);
-        let store = TempDir::new().unwrap();
-        let facts = writer_facts(&store);
-        let g = ground_over(fake, store, facts, 0);
+        let g = armed(|fake| fake.head_unreachable.store(head, Ordering::SeqCst));
         let read = matches!(cell, "the read goes unanswered" | "the site's read goes unanswered");
         g.hold(&insert(DOC, json!(["a"]), g.fake.head()), "unreachable", read);
         g.hold(&insert(OTHER, json!(["b"]), g.fake.head()), "behind", false);
@@ -3654,8 +3655,7 @@ fn a_pass_ends_at_the_first_request_the_board_gives_no_answer_to() {
         g.holds.probe("b-1");
         let dialed = |doc: &str| g.fake.sends.lock().unwrap().iter().filter(|frame| frame["doc"] == doc).count();
         assert_eq!((dialed(OTHER), g.fake.changes_reads.load(Ordering::SeqCst)), (0, usize::from(read)), "{cell}: nothing dialed or read at `OTHER`");
-        let said: Vec<Value> = g.rx.try_iter().filter(|e| e.name == EventName::Held).map(|e| e.data).collect();
-        said.iter().for_each(assert_held_event_declared);
+        let said = held_events(&g);
         assert!(said.iter().all(|e| e["doc"] == DOC), "{cell}: no `held` event at `OTHER`: {said:?}");
         let lines = g.lines();
         if matches!(cell, "the send times out" | "the board hangs up" | "no connection is made") {
@@ -3668,9 +3668,7 @@ fn a_pass_ends_at_the_first_request_the_board_gives_no_answer_to() {
         }
         assert!(said_containing(&g, "was not taken").is_empty(), "{cell}: nothing said of the line: {:?}", g.said.lock().unwrap());
         // Another principal's burst is held at once, the verdict pending.
-        let open = Open { token: Token::parse(&"8e".repeat(16)).unwrap(), facts: writer_facts_as(&g.store, 2, "1.0.2"), opened_at: 0 };
-        let second = g.sessions.register(&g.entry, open, &mut NoSupplements);
-        g.holds.open_session(&second);
+        let second = session_of(&g, writer_facts_as(&g.store, 2, "1.0.2"), 0);
         let sends = g.fake.sends();
         let OpAnswer::Answered(Ok(held)) = g.holds.send(&second, insert("1.0.2.0.1", json!(["c"]), g.fake.head()), None) else { panic!("{cell}: held") };
         assert_eq!((held["cause"].as_str(), g.fake.sends()), (Some("unreachable"), sends), "{cell}: held at once, undialed: {held}");
@@ -3823,20 +3821,15 @@ fn a_moved_face_whose_hands_read_goes_unanswered_says_hands_not_read_and_names_t
     g.fake.move_arrangement(DOC, 77);
     g.fake.changes_unanswered.store(true, Ordering::SeqCst);
     let _ = g.states();
-    let held = |g: &Ground| -> Vec<Value> {
-        let said: Vec<Value> = g.rx.try_iter().filter(|e| e.name == EventName::Held).map(|e| e.data).collect();
-        said.iter().for_each(assert_held_event_declared);
-        said
-    };
     g.holds.probe("b-1");
-    let said = held(&g);
+    let said = held_events(&g);
     let moved = said.iter().find(|e| e["state"] == "moved").unwrap_or_else(|| panic!("faced moved on the board's verdict: {said:?}"));
     assert_eq!(moved["hands"], json!([{"key": "unread"}]), "its hands not read: {moved}");
     let lines = g.lines();
     assert_eq!((lines[0]["cause"].as_str(), &lines[0]["refusal"]), (Some("moved"), &arrangement_moved_on("insert", typed, 77)), "{lines:?}");
     g.fake.changes_unanswered.store(false, Ordering::SeqCst);
     g.holds.probe("b-1");
-    let said = held(&g);
+    let said = held_events(&g);
     assert_eq!(said.len(), 1, "the face said once more: {said:?}");
     assert_eq!((&said[0]["state"], &said[0]["hands"]), (&json!("moved"), &json!([{"key": "other", "fingerprint": ff}])), "the hand named: {said:?}");
     assert_eq!(g.fake.sends(), 1, "the line awaits the person's act");
@@ -3856,6 +3849,19 @@ fn edited_elsewhere() -> Vec<Value> {
 /// The image the anchors [`between_one_and_two`] no longer stand adjacent in.
 fn span_cut() -> Vec<Value> {
     vec![ispan(&i(1), 1), ispan(&i(10), 1), ispan(&i(2), 2)]
+}
+
+/// A writer's ground whose insert was held `moved` by `key`'s cut at 77.
+fn cut_at_its_first_dial(key: &str) -> Ground {
+    let g = ground();
+    let typed = g.fake.head();
+    *g.fake.rows.lock().unwrap() = vec![json!({"at": 77, "op": "insert", "key": key, "docs": [DOC]})];
+    *g.fake.image.lock().unwrap() = span_cut();
+    g.fake.move_arrangement(DOC, 77);
+    let OpAnswer::Answered(Ok(held)) = g.holds.send_burst(&g.session, insert_at(DOC, 2, json!(["x"]), typed), Some(between_one_and_two())) else { panic!("held") };
+    assert_eq!(held["cause"], "moved", "{held}");
+    let _ = held_events(&g);
+    g
 }
 
 /// The documents a drafts read named, as the feed thread hands them over.
@@ -3880,6 +3886,15 @@ fn held_events(g: &Ground) -> Vec<Value> {
 /// The image reads the ground's board has served.
 fn image_reads(g: &Ground) -> usize {
     g.fake.image_reads.load(Ordering::SeqCst)
+}
+
+/// A writer's ground whose insert at 2 is held `moved`, the image `image`.
+fn moved_line(image: Vec<Value>) -> Ground {
+    let g = ground();
+    let typed = g.fake.head();
+    *g.fake.image.lock().unwrap() = image;
+    g.hold_anchored(&insert_at(DOC, 2, json!(["x"]), typed), between_one_and_two(), "moved", false);
+    g
 }
 
 /// Checks that `sendable` says what a `send` would do, and a `send` does it.
@@ -3997,14 +4012,7 @@ fn a_resends_moved_hold_is_its_own_shift_test() {
 #[test]
 fn an_edit_restoring_the_span_flips_sendable_with_one_event_naming_the_hands() {
     let ff = "ff".repeat(32);
-    let g = ground();
-    let typed = g.fake.head();
-    *g.fake.rows.lock().unwrap() = vec![json!({"at": 77, "op": "insert", "key": ff, "docs": [DOC]})];
-    *g.fake.image.lock().unwrap() = span_cut();
-    g.fake.move_arrangement(DOC, 77);
-    let OpAnswer::Answered(Ok(held)) = g.holds.send_burst(&g.session, insert_at(DOC, 2, json!(["x"]), typed), Some(between_one_and_two())) else { panic!("held") };
-    assert_eq!(held["cause"], "moved", "{held}");
-    let _ = held_events(&g);
+    let g = cut_at_its_first_dial(&ff);
     let hands = json!([{"key": "other", "fingerprint": ff}]);
     *g.fake.image.lock().unwrap() = vec![ispan(&i(1), 3)];
     g.holds.note_rows("b-1", 1, &rows_naming(&[DOC]));
@@ -4037,10 +4045,7 @@ fn an_edit_restoring_the_span_flips_sendable_with_one_event_naming_the_hands() {
 /// hold moved).
 #[test]
 fn an_unanswered_shift_test_leaves_sendable_absent_until_a_read_answers() {
-    let g = ground();
-    let typed = g.fake.head();
-    *g.fake.image.lock().unwrap() = edited_elsewhere();
-    g.hold_anchored(&insert_at(DOC, 2, json!(["x"]), typed), between_one_and_two(), "moved", false);
+    let g = moved_line(edited_elsewhere());
     let _ = held_events(&g);
     g.fake.image_unread.store(true, Ordering::SeqCst);
     assert_eq!(g.holds.probe("b-1"), Turn::Unanswered, "the pass ends at the read");
@@ -4104,15 +4109,10 @@ fn a_refused_shift_test_is_not_read_again_until_a_row_names_the_document() {
 /// leaves a relaunched line's act inert until the document next changes).
 #[test]
 fn a_relaunched_moved_line_is_tested_at_its_first_probe() {
-    let g = ground();
-    let typed = g.fake.head();
-    *g.fake.image.lock().unwrap() = edited_elsewhere();
-    g.hold_anchored(&insert_at(DOC, 2, json!(["x"]), typed), between_one_and_two(), "moved", false);
+    let g = moved_line(edited_elsewhere());
     g.holds.probe("b-1");
     assert_eq!(row_sendable(&g), Some(true));
-    let Ground { holds, fake, session, store, .. } = g;
-    drop(holds);
-    let g = ground_over(fake, store, session.facts.clone(), 0);
+    let g = relaunch(g);
     assert_eq!((row_sendable(&g), held_events(&g).len()), (None, 0), "the open tests nothing and says nothing");
     g.holds.probe("b-1");
     let said = held_events(&g);
@@ -4193,14 +4193,7 @@ fn only_a_moved_documents_first_line_carries_the_mark_and_the_keyless_session_no
 #[test]
 fn a_flip_whose_hands_read_goes_unanswered_says_them_not_read_and_names_them_after() {
     let ff = "ff".repeat(32);
-    let g = ground();
-    let typed = g.fake.head();
-    *g.fake.rows.lock().unwrap() = vec![json!({"at": 77, "op": "insert", "key": ff, "docs": [DOC]})];
-    *g.fake.image.lock().unwrap() = span_cut();
-    g.fake.move_arrangement(DOC, 77);
-    let OpAnswer::Answered(Ok(held)) = g.holds.send_burst(&g.session, insert_at(DOC, 2, json!(["x"]), typed), Some(between_one_and_two())) else { panic!("held") };
-    assert_eq!(held["cause"], "moved", "{held}");
-    let _ = held_events(&g);
+    let g = cut_at_its_first_dial(&ff);
     *g.fake.image.lock().unwrap() = vec![ispan(&i(1), 3)];
     g.holds.note_rows("b-1", 1, &rows_naming(&[DOC]));
     g.fake.changes_unanswered.store(true, Ordering::SeqCst);
@@ -4257,10 +4250,7 @@ fn the_death_signal_at_a_shift_test_leaves_it_owed() {
 #[test]
 fn a_send_made_while_a_shift_test_reads_leaves_it_nothing_to_say() {
     for (cell, unanswered) in [("the read answered", false), ("the read unanswered", true)] {
-        let g = ground();
-        let typed = g.fake.head();
-        *g.fake.image.lock().unwrap() = edited_elsewhere();
-        g.hold_anchored(&insert_at(DOC, 2, json!(["x"]), typed), between_one_and_two(), "moved", false);
+        let g = moved_line(edited_elsewhere());
         let _ = held_events(&g);
         g.fake.image_unread.store(unanswered, Ordering::SeqCst);
         let (holds, session) = (Arc::downgrade(&g.holds), Arc::clone(&g.session));
@@ -4286,10 +4276,7 @@ fn a_send_made_while_a_shift_test_reads_leaves_it_nothing_to_say() {
 /// send would have done before it, and owes the line no test).
 #[test]
 fn the_persons_send_takes_the_shift_test_with_it() {
-    let g = ground();
-    let typed = g.fake.head();
-    *g.fake.image.lock().unwrap() = vec![ispan(&i(1), 3)];
-    g.hold_anchored(&insert_at(DOC, 2, json!(["x"]), typed), between_one_and_two(), "moved", false);
+    let g = moved_line(vec![ispan(&i(1), 3)]);
     g.holds.probe("b-1");
     assert_eq!(row_sendable(&g), Some(true));
     let (fake, holds) = (Arc::clone(&g.fake), Arc::downgrade(&g.holds));
@@ -4368,13 +4355,7 @@ fn a_pass_the_boards_silence_cut_announces_nothing_while_its_health_answers() {
 #[test]
 fn a_line_that_may_have_landed_stays_so_through_resends_that_never_left() {
     for (cell, unreadable_head, cause) in [("a head record that cannot be read", true, "head_unreadable"), ("a connection never made", false, "unreachable")] {
-        let fake = Fake::new();
-        if unreadable_head {
-            *fake.head_answer.lock().unwrap() = Some((200, json!({"resp": "delivery", "items": [{"atom": "not a head record"}]})));
-        }
-        let store = TempDir::new().unwrap();
-        let facts = writer_facts(&store);
-        let g = ground_over(fake, store, facts, 0);
+        let g = armed(|fake| if unreadable_head { head_record_damaged(fake) });
         g.fake.op_unreachable.store(!unreadable_head, Ordering::SeqCst);
         g.hold(&insert(DOC, json!(["hello"]), g.fake.head()), "unreachable", true);
         for _ in 0..3 {
@@ -4645,11 +4626,7 @@ fn a_resend_marks_its_line_sent_on_disk_before_it_dials() {
         assert_eq!(again, text, "sent {sent}: a line carrying both is written no line more");
         assert!(g.lines().is_empty() && g.states().contains(&"kept".to_string()), "sent {sent}: acked and kept");
     }
-    let fake = Fake::new();
-    *fake.head_answer.lock().unwrap() = Some((200, json!({"resp": "delivery", "items": [{"atom": "not a head record"}]})));
-    let store = TempDir::new().unwrap();
-    let facts = writer_facts(&store);
-    let g = ground_over(fake, store, facts, 0);
+    let g = armed(head_record_damaged);
     g.hold(&insert(DOC, json!(["hello"]), g.fake.head()), "unreachable", false);
     g.holds.probe("b-1");
     let lines = g.lines();
@@ -4687,13 +4664,12 @@ fn a_line_acked_whose_done_was_refused_relaunches_sent_and_is_kept() {
     assert!(said.iter().any(|line| line.starts_with("held: principal 1's held line 1's `done` could not be copied to its held file")), "the owed `done` is said: {said:?}");
     // The relaunch: this run's holds gone, the file standing as the refused
     // `done` left it, the board serving the line's own landing at its ack.
-    let Ground { holds, fake, session, store, .. } = g;
-    drop(holds);
-    std::fs::remove_dir(&file).unwrap();
-    std::fs::rename(&aside, &file).unwrap();
-    *fake.rows.lock().unwrap() = vec![json!({"at": 50, "op": "insert", "key": own, "docs": [DOC]})];
-    *fake.text.lock().unwrap() = "hello".into();
-    let g = ground_over(fake, store, session.facts.clone(), 0);
+    let g = relaunch_after(g, |fake| {
+        std::fs::remove_dir(&file).unwrap();
+        std::fs::rename(&aside, &file).unwrap();
+        *fake.rows.lock().unwrap() = vec![json!({"at": 50, "op": "insert", "key": own, "docs": [DOC]})];
+        *fake.text.lock().unwrap() = "hello".into();
+    });
     let lines = g.lines();
     assert_eq!((lines.len(), lines[0]["sent"].as_bool()), (1, Some(true)), "the relaunch reads the line as one that may have landed: {lines:?}");
     g.holds.probe("b-1");
@@ -4735,9 +4711,7 @@ fn a_resends_sent_mark_the_device_refused_is_written_at_the_probe_and_a_relaunch
     assert_eq!(g.fake.sends(), 1, "nothing dialed while the node is stopped");
     assert_eq!(said_containing(&g, "wait in memory no more").len(), 1, "the mark written, said once: {:?}", g.said.lock().unwrap());
     // The relaunch: this run's holds gone, the file as the retry left it.
-    let Ground { holds, fake, session, store, .. } = g;
-    drop(holds);
-    let g = ground_over(fake, store, session.facts.clone(), 0);
+    let g = relaunch(g);
     let lines = g.lines();
     assert_eq!((lines.len(), lines[0]["sent"].as_bool()), (1, Some(true)), "the relaunch reads the line as one whose dial may have landed: {lines:?}");
 }
@@ -5002,9 +4976,7 @@ fn hand_ff() -> Value {
 /// Returns the `held` events said `moved` since the last look, each held to
 /// its declaration.
 fn moved_faces(g: &Ground) -> Vec<Value> {
-    let said: Vec<Value> = g.rx.try_iter().filter(|e| e.name == EventName::Held).map(|e| e.data).collect();
-    said.iter().for_each(assert_held_event_declared);
-    said.into_iter().filter(|e| e["state"] == "moved").collect()
+    held_events(g).into_iter().filter(|e| e["state"] == "moved").collect()
 }
 
 /// Returns a writer's ground whose moved document the person has sent.
@@ -5230,11 +5202,7 @@ fn after_the_persons_send_an_anchored_resend_whose_span_is_whole_is_shifted_and_
 /// stays unreadable).
 #[test]
 fn one_probe_over_two_head_unreadable_documents_makes_one_head_read_and_reads_no_document() {
-    let fake = Fake::new();
-    fake.head_garbled.store(true, Ordering::SeqCst);
-    let store = TempDir::new().unwrap();
-    let facts = writer_facts(&store);
-    let g = ground_over(fake, store, facts, 0);
+    let g = armed(head_garbled);
     let unreadable = |sent: bool| Reason { cause: "head_unreadable".into(), refusal: Some(json!({"kind": "halt", "name": "head_unreadable"})), sent };
     g.hold_for(&insert(DOC, json!(["a"]), g.fake.head()), unreadable(true)).unwrap();
     g.hold_for(&insert(OTHER, json!(["b"]), g.fake.head()), unreadable(true)).unwrap();
@@ -5258,11 +5226,7 @@ fn one_probe_over_two_head_unreadable_documents_makes_one_head_read_and_reads_no
 /// probe shows the page a `sending` that never leads anywhere).
 #[test]
 fn the_held_event_and_the_heads_talk_line_are_said_once_per_change_of_state() {
-    let fake = Fake::new();
-    fake.head_garbled.store(true, Ordering::SeqCst);
-    let store = TempDir::new().unwrap();
-    let facts = writer_facts(&store);
-    let g = ground_over(fake, store, facts, 0);
+    let g = armed(head_garbled);
     assert_eq!(said_containing(&g, "cannot be read").len(), 1, "the head's state, said once at the session's open: {:?}", g.said.lock().unwrap());
     let OpAnswer::Answered(Ok(held)) = g.holds.send_burst(&g.session, insert(DOC, json!(["a"]), g.fake.head()), None) else { panic!("held") };
     assert_eq!(held["cause"], "head_unreadable", "{held}");
@@ -5294,11 +5258,7 @@ fn the_held_event_and_the_heads_talk_line_are_said_once_per_change_of_state() {
 /// later burst before an earlier one).
 #[test]
 fn at_the_heads_first_read_the_pending_lines_join_and_are_sent_in_order() {
-    let fake = Fake::new();
-    *fake.head_answer.lock().unwrap() = Some((200, json!({"resp": "delivery", "items": [{"atom": "not a head record"}]})));
-    let store = TempDir::new().unwrap();
-    let facts = writer_facts(&store);
-    let g = ground_over(fake, store, facts, 0);
+    let g = armed(head_record_damaged);
     for (doc, value) in [(DOC, "a"), (OTHER, "b"), (DOC, "c")] {
         let OpAnswer::Answered(Ok(held)) = g.holds.send_burst(&g.session, insert(doc, json!([value]), g.fake.head()), None) else { panic!("{value}: held") };
         assert_eq!(held["resp"], "held", "{held}");
@@ -5341,15 +5301,10 @@ fn at_the_heads_first_read_the_pending_lines_join_and_are_sent_in_order() {
 #[test]
 fn an_earlier_runs_file_first_read_at_the_join_takes_fresh_ordinals_past_this_runs_and_walks_after_them() {
     let store = TempDir::new().unwrap();
-    let dir = HeldDir::new(store.path(), Chain::parse(&"ab".repeat(32)).unwrap());
-    dir.ensure().unwrap();
-    let Opened::Live { mut queue, .. } = dir.open_file(1, "1.0.1").unwrap() else { panic!("a fresh file") };
+    let mut queue = the_boards_own_file(&store);
     assert!(queue.hold_next(DOC, None, 0, insert(DOC, json!(["earlier"]), 0), None, Reason::of("unreachable", false)).unwrap().unwritten.is_none());
     drop(queue);
-    let fake = Fake::new();
-    fake.head_garbled.store(true, Ordering::SeqCst);
-    let facts = writer_facts(&store);
-    let g = ground_over(fake, store, facts, 0);
+    let g = armed_over(store, head_garbled);
     for value in ["x", "y"] {
         let OpAnswer::Answered(Ok(held)) = g.holds.send_burst(&g.session, insert(OTHER, json!([value]), g.fake.head()), None) else { panic!("{value}: held") };
         assert_eq!(held["resp"], "held", "{held}");
@@ -5402,16 +5357,10 @@ fn an_earlier_runs_file_first_read_at_the_join_takes_fresh_ordinals_past_this_ru
 #[test]
 fn a_memory_queue_joined_behind_an_earlier_runs_line_keeps_its_ordinals_and_resolve_acts_on_the_same_line() {
     let store = TempDir::new().unwrap();
-    let dir = HeldDir::new(store.path(), Chain::parse(&"ab".repeat(32)).unwrap());
-    dir.ensure().unwrap();
-    let Opened::Live { mut queue, .. } = dir.open_file(1, "1.0.1").unwrap() else { panic!("a fresh file") };
+    let mut queue = the_boards_own_file(&store);
     assert!(queue.hold_next(OTHER, None, 0, insert(OTHER, json!(["earlier"]), 0), None, Reason::of("unreachable", false)).unwrap().unwritten.is_none());
     drop(queue);
-    let fake = Fake::new();
-    fake.no_head.store(true, Ordering::SeqCst);
-    fake.unclaimed.store(true, Ordering::SeqCst);
-    let facts = writer_facts(&store);
-    let g = ground_over(fake, store, facts, 0);
+    let g = armed_over(store, unclaimed);
     let verdict = json!({"resp": "rejected", "code": "out_of_bounds", "disposition": "permanent", "op": "insert"});
     let head = g.hold_for(&insert(DOC, json!(["x"]), g.fake.head()), Reason::refused("out_of_bounds", verdict)).unwrap();
     let behind = g.hold(&insert(DOC, json!(["y"]), g.fake.head()), "behind", false);
@@ -5451,16 +5400,10 @@ fn a_memory_queue_joined_behind_an_earlier_runs_line_keeps_its_ordinals_and_reso
 #[test]
 fn a_renumbering_the_device_refuses_enters_nothing_and_lands_at_a_later_probe() {
     let store = TempDir::new().unwrap();
-    let dir = HeldDir::new(store.path(), Chain::parse(&"ab".repeat(32)).unwrap());
-    dir.ensure().unwrap();
-    let Opened::Live { mut queue, .. } = dir.open_file(1, "1.0.1").unwrap() else { panic!("a fresh file") };
+    let mut queue = the_boards_own_file(&store);
     assert!(queue.hold_next(OTHER, None, 0, insert(OTHER, json!(["earlier"]), 0), None, Reason::of("unreachable", false)).unwrap().unwritten.is_none());
     drop(queue);
-    let fake = Fake::new();
-    fake.no_head.store(true, Ordering::SeqCst);
-    fake.unclaimed.store(true, Ordering::SeqCst);
-    let facts = writer_facts(&store);
-    let g = ground_over(fake, store, facts, 0);
+    let g = armed_over(store, unclaimed);
     for value in ["a", "b"] {
         g.hold(&insert(DOC, json!([value]), g.fake.head()), "unreachable", false);
     }
@@ -5492,10 +5435,16 @@ fn a_renumbering_the_device_refuses_enters_nothing_and_lands_at_a_later_probe() 
 /// It is `value`, on `OTHER`, under ordinal `k`, the file closed as a relaunch
 /// finds it.
 fn an_earlier_runs_line(store: &TempDir, k: u64, value: &str) {
+    let mut queue = the_boards_own_file(store);
+    assert!(queue.hold(k, OTHER, None, 0, insert(OTHER, json!([value]), 0), None, Reason::of("unreachable", false)).unwrap().unwritten.is_none());
+}
+
+/// Opens the board's own held file under `store` fresh, at the fake's chain.
+fn the_boards_own_file(store: &TempDir) -> HeldQueue {
     let dir = HeldDir::new(store.path(), Chain::parse(&"ab".repeat(32)).unwrap());
     dir.ensure().unwrap();
-    let Opened::Live { mut queue, .. } = dir.open_file(1, "1.0.1").unwrap() else { panic!("a fresh file") };
-    assert!(queue.hold(k, OTHER, None, 0, insert(OTHER, json!([value]), 0), None, Reason::of("unreachable", false)).unwrap().unwritten.is_none());
+    let Opened::Live { queue, .. } = dir.open_file(1, "1.0.1").unwrap() else { panic!("a fresh file") };
+    queue
 }
 
 /// Returns `held(session)`'s lines, each as its ordinal and its first value.
@@ -5505,14 +5454,26 @@ fn ordinals(g: &Ground) -> Vec<(u64, String)> {
 
 /// Opens another session of the ground's principal, as a second tab does.
 fn open_another_session(g: &Ground) {
-    let open = Open { token: Token::parse(&"8e".repeat(16)).unwrap(), facts: g.session.facts.clone(), opened_at: 0 };
-    let another = g.sessions.register(&g.entry, open, &mut NoSupplements);
-    g.holds.open_session(&another);
+    session_of(g, g.session.facts.clone(), 0);
 }
 
 /// Returns a refused burst's verdict: the board's `out_of_bounds`.
 fn out_of_bounds() -> Value {
     json!({"resp": "rejected", "code": "out_of_bounds", "disposition": "permanent", "op": "insert"})
+}
+
+/// A writer's ground beside an earlier run's line `k` in the board's file.
+///
+/// `arm` arms the fake board before the ground opens. A refused burst's head
+/// is then held under ordinal 1 and dropped: this run settled the ordinal.
+fn settled_beside_an_earlier_line(k: u64, arm: impl FnOnce(&Fake)) -> Ground {
+    let store = TempDir::new().unwrap();
+    an_earlier_runs_line(&store, k, "earlier");
+    let g = armed_over(store, arm);
+    let settled = g.hold_for(&insert(DOC, json!(["x"]), g.fake.head()), Reason::refused("out_of_bounds", out_of_bounds())).unwrap();
+    assert_eq!(settled["held"], 1, "{settled}");
+    assert_eq!(g.holds.resolve(&g.session, 1, ResolveAct::Drop).unwrap(), Resolved::dropped(&[]));
+    g
 }
 
 /// Checks that an ordinal settled before the join names no earlier line.
@@ -5534,16 +5495,7 @@ fn out_of_bounds() -> Value {
 /// dropped reaches it, and walks it ahead of this run's line).
 #[test]
 fn an_ordinal_settled_before_the_join_names_no_earlier_runs_line_and_the_earlier_line_walks_after() {
-    let store = TempDir::new().unwrap();
-    an_earlier_runs_line(&store, 1, "earlier");
-    let fake = Fake::new();
-    fake.no_head.store(true, Ordering::SeqCst);
-    fake.unclaimed.store(true, Ordering::SeqCst);
-    let facts = writer_facts(&store);
-    let g = ground_over(fake, store, facts, 0);
-    let settled = g.hold_for(&insert(DOC, json!(["x"]), g.fake.head()), Reason::refused("out_of_bounds", out_of_bounds())).unwrap();
-    assert_eq!(settled["held"], 1, "{settled}");
-    assert_eq!(g.holds.resolve(&g.session, 1, ResolveAct::Drop).unwrap(), Resolved::dropped(&[]));
+    let g = settled_beside_an_earlier_line(1, unclaimed);
     let standing = g.hold(&insert(DOC, json!(["y"]), g.fake.head()), "unreachable", false);
     assert_eq!(standing["held"], 2, "the ordinals run on past the settled one: {standing}");
     g.fake.no_head.store(false, Ordering::SeqCst);
@@ -5578,10 +5530,7 @@ fn an_ordinal_settled_before_the_join_names_no_earlier_runs_line_and_the_earlier
 fn a_pending_queue_emptied_before_the_head_reads_joins_a_file_renumbered_past_the_ordinal_it_settled() {
     let store = TempDir::new().unwrap();
     an_earlier_runs_line(&store, 1, "earlier");
-    let fake = Fake::new();
-    fake.head_garbled.store(true, Ordering::SeqCst);
-    let facts = writer_facts(&store);
-    let g = ground_over(fake, store, facts, 0);
+    let g = armed_over(store, head_garbled);
     let OpAnswer::Answered(Ok(held)) = g.holds.send_burst(&g.session, insert(DOC, json!(["x"]), g.fake.head()), None) else { panic!("held") };
     assert_eq!((held["held"].as_u64(), held["cause"].as_str()), (Some(1), Some("head_unreadable")), "{held}");
     assert_eq!(g.holds.resolve(&g.session, 1, ResolveAct::Drop).unwrap(), Resolved::dropped(&[]));
@@ -5618,10 +5567,7 @@ fn a_pending_file_read_at_the_first_touch_keeps_its_ordinals_and_the_boards_file
     let Opened::Live { mut queue, .. } = pending.open_file(1, "1.0.1").unwrap() else { panic!("a fresh file") };
     assert!(queue.hold(1, DOC, None, 0, insert(DOC, json!(["pending"]), 0), None, Reason::of("head_unreadable", false)).unwrap().unwritten.is_none());
     drop(queue);
-    let fake = Fake::new();
-    fake.head_unreachable.store(true, Ordering::SeqCst);
-    let facts = writer_facts(&store);
-    let g = ground_over(fake, store, facts, 0);
+    let g = armed_over(store, head_unreachable);
     assert_eq!(ordinals(&g), [(1, "pending".to_string())], "premise: the pending file read at the first touch, its line under its own ordinal");
     let settled = g.hold_for(&insert(DOC, json!(["x"]), g.fake.head()), Reason::refused("out_of_bounds", out_of_bounds())).unwrap();
     assert_eq!(settled["held"], 2, "premise: past the pending file's 1: {settled}");
@@ -5650,15 +5596,7 @@ fn a_pending_file_read_at_the_first_touch_keeps_its_ordinals_and_the_boards_file
 /// the ordinal the page dropped).
 #[test]
 fn the_doors_later_open_renumbers_the_boards_file_past_the_ordinal_this_run_settled() {
-    let store = TempDir::new().unwrap();
-    an_earlier_runs_line(&store, 1, "earlier");
-    let fake = Fake::new();
-    fake.head_unreachable.store(true, Ordering::SeqCst);
-    let facts = writer_facts(&store);
-    let g = ground_over(fake, store, facts, 0);
-    let settled = g.hold_for(&insert(DOC, json!(["x"]), g.fake.head()), Reason::refused("out_of_bounds", out_of_bounds())).unwrap();
-    assert_eq!(settled["held"], 1, "{settled}");
-    assert_eq!(g.holds.resolve(&g.session, 1, ResolveAct::Drop).unwrap(), Resolved::dropped(&[]));
+    let g = settled_beside_an_earlier_line(1, head_unreachable);
     g.fake.head_unreachable.store(false, Ordering::SeqCst);
     open_another_session(&g);
     assert!(said_containing(&g, "joined the board's held file").is_empty(), "premise: no join ran: {:?}", g.said.lock().unwrap());
@@ -5684,15 +5622,7 @@ fn the_doors_later_open_renumbers_the_boards_file_past_the_ordinal_this_run_sett
 /// under the ordinal the page dropped).
 #[test]
 fn a_renumbering_the_doors_later_open_could_not_write_is_said_once_and_lands_at_a_later_probe() {
-    let store = TempDir::new().unwrap();
-    an_earlier_runs_line(&store, 1, "earlier");
-    let fake = Fake::new();
-    fake.head_unreachable.store(true, Ordering::SeqCst);
-    let facts = writer_facts(&store);
-    let g = ground_over(fake, store, facts, 0);
-    let settled = g.hold_for(&insert(DOC, json!(["x"]), g.fake.head()), Reason::refused("out_of_bounds", out_of_bounds())).unwrap();
-    assert_eq!(settled["held"], 1, "{settled}");
-    assert_eq!(g.holds.resolve(&g.session, 1, ResolveAct::Drop).unwrap(), Resolved::dropped(&[]));
+    let g = settled_beside_an_earlier_line(1, head_unreachable);
     g.fake.head_unreachable.store(false, Ordering::SeqCst);
     crate::held::tests::refuse_copies_after(0);
     open_another_session(&g);
@@ -5725,15 +5655,7 @@ fn a_renumbering_the_doors_later_open_could_not_write_is_said_once_and_lands_at_
 /// needs).
 #[test]
 fn a_file_whose_lines_stand_at_or_past_the_counter_keeps_its_ordinals() {
-    let store = TempDir::new().unwrap();
-    an_earlier_runs_line(&store, 2, "earlier");
-    let fake = Fake::new();
-    fake.head_unreachable.store(true, Ordering::SeqCst);
-    let facts = writer_facts(&store);
-    let g = ground_over(fake, store, facts, 0);
-    let settled = g.hold_for(&insert(DOC, json!(["x"]), g.fake.head()), Reason::refused("out_of_bounds", out_of_bounds())).unwrap();
-    assert_eq!(settled["held"], 1, "{settled}");
-    assert_eq!(g.holds.resolve(&g.session, 1, ResolveAct::Drop).unwrap(), Resolved::dropped(&[]));
+    let g = settled_beside_an_earlier_line(2, head_unreachable);
     g.fake.head_unreachable.store(false, Ordering::SeqCst);
     open_another_session(&g);
     assert_eq!(ordinals(&g), [(2, "earlier".to_string())], "the file's own ordinal kept");
@@ -5765,11 +5687,7 @@ fn a_file_whose_lines_stand_at_or_past_the_counter_keeps_its_ordinals() {
 #[cfg(unix)]
 #[test]
 fn the_changes_copy_the_device_refuses_parks_the_lines_on_the_pending_file_until_it_lands() {
-    let fake = Fake::new();
-    *fake.head_answer.lock().unwrap() = Some((200, json!({"resp": "delivery", "items": [{"atom": "not a head record"}]})));
-    let store = TempDir::new().unwrap();
-    let facts = writer_facts(&store);
-    let g = ground_over(fake, store, facts, 0);
+    let g = armed(head_record_damaged);
     let OpAnswer::Answered(Ok(held)) = g.holds.send_burst(&g.session, insert(DOC, json!(["a"]), g.fake.head()), None) else { panic!("held, not faced") };
     assert_eq!(held["cause"], "head_unreadable", "{held}");
     let pending = pending_file(&g);
@@ -5812,12 +5730,7 @@ fn the_changes_copy_the_device_refuses_parks_the_lines_on_the_pending_file_until
 /// nothing of a line that returns from the pending file).
 #[test]
 fn a_done_the_pending_file_owed_is_counted_across_the_change() {
-    let fake = Fake::new();
-    fake.no_head.store(true, Ordering::SeqCst);
-    fake.unclaimed.store(true, Ordering::SeqCst);
-    let store = TempDir::new().unwrap();
-    let facts = writer_facts(&store);
-    let g = ground_over(fake, store, facts, 0);
+    let g = armed(unclaimed);
     let verdict = json!({"resp": "rejected", "code": "out_of_bounds", "disposition": "permanent", "op": "insert"});
     g.hold_for(&insert(OTHER, json!(["r"]), g.fake.head()), Reason::refused("out_of_bounds", verdict)).unwrap();
     g.hold(&insert(DOC, json!(["a"]), g.fake.head()), "unreachable", false);
@@ -5861,10 +5774,7 @@ fn a_done_the_pending_file_owed_is_counted_across_the_change() {
 fn the_changes_copy_refused_with_its_cut_back_leaves_nothing_a_relaunch_reads_twice() {
     let store = TempDir::new().unwrap();
     an_earlier_runs_line(&store, 9, "earlier");
-    let fake = Fake::new();
-    fake.head_unreachable.store(true, Ordering::SeqCst);
-    let facts = writer_facts(&store);
-    let g = ground_over(fake, store, facts, 0);
+    let g = armed_over(store, head_unreachable);
     for value in ["a", "b"] {
         let answer = g.hold(&insert(DOC, json!([value]), g.fake.head()), "unreachable", false);
         assert!(answer.get("unwritable").is_none(), "held on the pending file, the board away: {answer}");
@@ -5886,9 +5796,7 @@ fn the_changes_copy_refused_with_its_cut_back_leaves_nothing_a_relaunch_reads_tw
     assert_eq!(sent_values(&g), ["earlier", "a", "b"], "each burst dialed once");
     assert!(g.lines().is_empty() && !held_file(&g).exists() && !pending.exists(), "every line kept, both files gone");
     // A relaunch over the store reads no line.
-    let Ground { holds, fake, session, store, .. } = g;
-    drop(holds);
-    let g = ground_over(fake, store, session.facts.clone(), 0);
+    let g = relaunch(g);
     assert!(g.lines().is_empty(), "a relaunch reads no line: {:?}", g.lines());
 }
 
@@ -5906,16 +5814,7 @@ fn the_changes_copy_refused_with_its_cut_back_leaves_nothing_a_relaunch_reads_tw
 #[test]
 fn a_board_away_or_unclaimed_at_the_first_touch_holds_on_the_pending_file_before_it_answers() {
     for (cell, away) in [("the board away", true), ("the board unclaimed", false)] {
-        let fake = Fake::new();
-        if away {
-            fake.head_unreachable.store(true, Ordering::SeqCst);
-        } else {
-            fake.no_head.store(true, Ordering::SeqCst);
-            fake.unclaimed.store(true, Ordering::SeqCst);
-        }
-        let store = TempDir::new().unwrap();
-        let facts = writer_facts(&store);
-        let g = ground_over(fake, store, facts, 0);
+        let g = armed(|fake| if away { head_unreachable(fake) } else { unclaimed(fake) });
         let pending_store = HeldDir::pending(g.store.path(), g.session.board.dialed());
         assert!(pending_store.try_lock().unwrap().is_none(), "{cell}: the pending directory is made and locked at the first touch");
         let pending = pending_file(&g);
@@ -5928,9 +5827,7 @@ fn a_board_away_or_unclaimed_at_the_first_touch_holds_on_the_pending_file_before
         assert!(answer.get("unwritable").is_none(), "{cell}: on disk: {answer}");
         assert!(at_sync.lock().unwrap().iter().any(|text| text.contains("\"values\":[\"a\"]")), "{cell}: the line was in the pending file at its sync, before the answer: {:?}", at_sync.lock().unwrap());
         // A relaunch over the store lists it.
-        let Ground { holds, fake, session, store, .. } = g;
-        drop(holds);
-        let g = ground_over(fake, store, session.facts.clone(), 0);
+        let g = relaunch(g);
         let listed: Vec<Value> = g.lines().iter().map(|line| line["frame"]["values"].clone()).collect();
         assert_eq!(listed, [json!(["a"])], "{cell}: a relaunch lists the line from the pending file");
     }
@@ -5980,10 +5877,7 @@ fn a_boards_file_found_halted_at_the_change_halts_the_principal_and_a_relaunch_l
     g.holds.probe("b-1");
     assert_eq!((g.fake.sends(), said_containing(&g, "is halted").len()), (0, 1), "a later probe sends nothing and says nothing more");
     // The halted file moved aside, the relaunch lists every line.
-    let Ground { holds, fake, session, store, .. } = g;
-    drop(holds);
-    std::fs::rename(&file, file.with_extension("held.aside")).unwrap();
-    let g = ground_over(fake, store, session.facts.clone(), 0);
+    let g = relaunch_after(g, |_| std::fs::rename(&file, file.with_extension("held.aside")).unwrap());
     let listed: Vec<Value> = g.lines().iter().map(|line| line["frame"]["values"].clone()).collect();
     assert_eq!(listed, [json!(["a"]), json!(["b"])], "a relaunch lists every line");
 }
@@ -6056,11 +5950,7 @@ fn the_changes_copy_refused_part_way_keeps_what_landed_and_writes_the_rest_at_a_
 #[test]
 fn a_crash_between_the_changes_copy_and_the_pending_files_removal_doubles_no_line_at_the_relaunch() {
     use std::os::unix::fs::PermissionsExt;
-    let fake = Fake::new();
-    fake.head_unreachable.store(true, Ordering::SeqCst);
-    let store = TempDir::new().unwrap();
-    let facts = writer_facts(&store);
-    let g = ground_over(fake, store, facts, 0);
+    let g = armed(head_unreachable);
     for value in ["a", "b"] {
         let answer = g.hold(&insert(DOC, json!([value]), g.fake.head()), "unreachable", false);
         assert!(answer.get("unwritable").is_none(), "held on the pending file: {answer}");
@@ -6077,11 +5967,10 @@ fn a_crash_between_the_changes_copy_and_the_pending_files_removal_doubles_no_lin
     assert_eq!(said_containing(&g, "could not be removed").len(), 1, "the refused removal said once: {:?}", g.said.lock().unwrap());
     std::fs::set_permissions(&pending_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
     // The relaunch, both files standing.
-    let Ground { holds, fake, session, store, .. } = g;
-    drop(holds);
-    fake.sends.lock().unwrap().clear();
-    fake.op_refused.clear();
-    let g = ground_over(fake, store, session.facts.clone(), 0);
+    let g = relaunch_after(g, |fake| {
+        fake.sends.lock().unwrap().clear();
+        fake.op_refused.clear();
+    });
     let listed: Vec<Value> = g.lines().iter().map(|line| line["frame"]["values"].clone()).collect();
     assert_eq!(listed, [json!(["a"]), json!(["b"])], "each line once at the relaunch");
     assert!(!pending.exists(), "the pending file removed at the relaunch's first touch, nothing to enter");
@@ -6546,9 +6435,7 @@ fn a_burst_naming_held_words_survives_a_relaunch_and_is_placed_at_their_ack_afte
         assert_eq!(held["cause"], "stopped", "{held}");
     }
     let before = g.lines();
-    let Ground { holds, fake, session, store, .. } = g;
-    drop(holds);
-    let g = ground_over(fake, store, session.facts.clone(), 0);
+    let g = relaunch(g);
     assert_eq!(g.lines(), before, "the relaunch reads the lines back whole, the pieces among them");
     g.fake.minting.store(true, Ordering::SeqCst);
     *g.fake.image.lock().unwrap() = vec![ispan(&i(1), 3), ispan(&i(100), 3)];

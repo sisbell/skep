@@ -4,3 +4,5 @@
 /board/
 # The throwaway key store a developer makes (`skep keygen --dir ./store`).
 /store/
+# A JetBrains IDE's project folder (RustRover, IntelliJ).
+/.idea/

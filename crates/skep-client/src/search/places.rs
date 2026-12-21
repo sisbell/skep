@@ -81,16 +81,6 @@ impl Places {
         Places::default()
     }
 
-    /// Returns how many documents are held.
-    pub fn len(&self) -> usize {
-        self.docs.len()
-    }
-
-    /// Returns whether no document is held.
-    pub fn is_empty(&self) -> bool {
-        self.docs.is_empty()
-    }
-
     /// Records the row for `doc`, replacing any earlier one.
     pub fn record(&mut self, doc: Address, record: PlaceRecord) {
         self.docs.insert(doc, record);

@@ -149,15 +149,6 @@ impl Side {
         }
     }
 
-    /// Returns the side's role in the record's `sides` (§4).
-    pub fn role(&self) -> Role {
-        match self {
-            Side::Member(_) => Role::Alternative,
-            Side::Draft { .. } => Role::Draft,
-            Side::Fork(_) => Role::Fork,
-        }
-    }
-
     /// Returns the position a draft side is read at.
     pub(super) fn position(&self) -> Option<u64> {
         match self {

@@ -1375,21 +1375,6 @@ pub(crate) fn disjoint_places(ispans: &[Ispan], places: &[Option<u64>]) -> Vec<O
     kept
 }
 
-/// Returns the V-spans the placements cover, sorted and merged where
-/// adjacent.
-pub fn region_of(placed: &[Placement], selection: &[Ispan]) -> Vec<(u64, u64)> {
-    let mut spans: Vec<(u64, u64)> = Vec::new();
-    for (p, ispan) in placed.iter().zip(selection) {
-        match p {
-            Placement::Whole { ordinal } => spans.push((*ordinal, ispan.width)),
-            Placement::Places(ordinals) => spans.extend(ordinals.iter().map(|o| (*o, ispan.width))),
-            Placement::Split(pieces) => spans.extend(pieces.iter().map(|(o, _, w)| (*o, *w))),
-            Placement::Absent => {}
-        }
-    }
-    merged(spans)
-}
-
 /// Returns `spans` sorted and merged where adjacent or overlapping.
 pub(crate) fn merged(mut spans: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
     spans.sort_unstable();

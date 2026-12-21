@@ -762,20 +762,6 @@ impl Daemon {
         self.pruner.arm_prune_hold();
     }
 
-    /// Runs the deferred step now and answers how many asides it unlinked.
-    ///
-    /// **Test hook** (the same standing). It is the replaced files' deferred
-    /// step — what the transport runs after a blob reply; the socket-free
-    /// router runs none itself.
-    ///
-    /// # Panics
-    ///
-    /// Panics where the store's unlink fails: the test seam's drain.
-    #[doc(hidden)]
-    pub fn retire_asides_now(&self) -> usize {
-        self.media.store().unlink_asides().expect("the test seam's drain")
-    }
-
     /// Returns the pruner passes this daemon has completed.
     ///
     /// **Test hook** (the same standing). It counts the cadence's and the

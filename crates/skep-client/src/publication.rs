@@ -433,18 +433,6 @@ pub struct Inputs {
 }
 
 impl Inputs {
-    /// Returns the trunk the member is minted under — `doc` at the document
-    /// form, `None` at the mint form (minted in the commit).
-    pub fn trunk(&self) -> Option<&Address> {
-        self.doc.as_ref()
-    }
-
-    /// Returns the term the entry frame's `doc` row names: the trunk, or the
-    /// account at the mint form.
-    pub fn term(&self) -> Option<&Address> {
-        self.doc.as_ref().or(self.mint.as_ref())
-    }
-
     /// Returns THE NAMED DRAFTS: the rendering draft first, then each draft
     /// `also` names, in the request's order — the family whose identity the
     /// shot re-mints, as M5's `Shot::named_drafts` yields them.

@@ -445,11 +445,6 @@ impl<'b> Consumer<'b> {
         Ok(consumer)
     }
 
-    /// Returns the board this consumer feeds from.
-    pub fn board(&self) -> &'b Board {
-        self.board
-    }
-
     /// Returns the search directory.
     pub fn dir(&self) -> &SearchDir {
         &self.dir

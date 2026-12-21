@@ -92,6 +92,53 @@ fn spawn_at(dir: &Path, local_trust: bool, port: u16) -> Skepd {
     sd
 }
 
+/// Returns a fresh directory and the daemon [`spawn`] starts over it.
+///
+/// Bound in one pattern, `let (dir, sd) = daemon();`, the daemon drops
+/// before its directory: a pattern's bindings drop last first.
+fn daemon() -> (TempDir, Skepd) {
+    let dir = TempDir::new().unwrap();
+    let sd = spawn(&dir.path().join("board"), true);
+    (dir, sd)
+}
+
+/// A suite's ground over a [`daemon`] of its own: it reads as that ground.
+///
+/// Its fields drop in the order they stand: the ground first, whose shell's
+/// `Drop` runs `Shell::shutdown`, then the daemon, whose `Drop` runs the
+/// stop `Skepd::shutdown` runs, and the directory last.
+struct OverDaemon<G> {
+    g: G,
+    sd: Skepd,
+    dir: TempDir,
+}
+
+impl<G> std::ops::Deref for OverDaemon<G> {
+    type Target = G;
+
+    fn deref(&self) -> &G {
+        &self.g
+    }
+}
+
+/// Returns the ground `build` builds over a [`daemon`] of its own.
+fn over_daemon<G>(build: impl FnOnce(&TempDir, &Skepd) -> G) -> OverDaemon<G> {
+    let (dir, sd) = daemon();
+    let g = build(&dir, &sd);
+    OverDaemon { g, sd, dir }
+}
+
+/// Claims the board `sd` serves, over the store under `dir`.
+///
+/// The claim is [`claim_board`]'s. It answers the board's origin and the
+/// store, which holds the claim's key.
+fn claimed(dir: &TempDir, sd: &Skepd) -> (String, PathBuf) {
+    let origin = format!("http://127.0.0.1:{}", sd.port());
+    let store = dir.path().join("store");
+    claim_board(&origin, &store);
+    (origin, store)
+}
+
 fn talk() -> (Talk, Arc<Mutex<Vec<String>>>) {
     let lines = Arc::new(Mutex::new(Vec::new()));
     let kept = Arc::clone(&lines);

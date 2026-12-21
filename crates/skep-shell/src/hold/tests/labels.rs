@@ -395,12 +395,7 @@ fn a_read_that_fails_names_the_fingerprint_says_one_line_and_leaves_the_session(
 /// session makes a read of the head no state hears of).
 #[test]
 fn the_head_a_label_read_makes_feeds_the_boards_state() {
-    let fake = Fake::new();
-    fake.no_head.store(true, Ordering::SeqCst);
-    fake.unclaimed.store(true, Ordering::SeqCst);
-    let store = TempDir::new().unwrap();
-    let facts = writer_facts(&store);
-    let g = ground_over(fake, store, facts, 0);
+    let g = armed(unclaimed);
     assert_eq!(g.holds.state("b-1"), BoardState::Running, "the board no one has claimed, its head owed nothing");
     g.fake.unclaimed.store(false, Ordering::SeqCst);
     g.fake.no_head.store(false, Ordering::SeqCst);

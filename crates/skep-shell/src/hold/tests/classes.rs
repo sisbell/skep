@@ -53,20 +53,16 @@ use super::*;
 /// settled kept in the call's place, the call's own burst left `moved`).
 #[test]
 fn i13_an_ordinal_held_across_the_shifts_read_names_the_line_it_held_when_a_join_renumbers() {
-    let fake = Fake::new();
-    fake.no_head.store(true, Ordering::SeqCst);
-    fake.unclaimed.store(true, Ordering::SeqCst);
-    *fake.image.lock().unwrap() = vec![ispan(&i(10), 2), ispan(&i(1), 3)];
-    fake.move_arrangement(DOC, 77);
     let store = TempDir::new().unwrap();
     // The earlier run's line, under the board's chain, ordinal 1.
-    let dir = HeldDir::new(store.path(), Chain::parse(&"ab".repeat(32)).unwrap());
-    dir.ensure().unwrap();
-    let Opened::Live { mut queue, .. } = dir.open_file(1, "1.0.1").unwrap() else { panic!("a fresh file") };
+    let mut queue = the_boards_own_file(&store);
     assert!(queue.hold_next(DOC, None, 0, insert(DOC, json!(["earlier"]), 0), None, Reason::of("unreachable", false)).unwrap().unwritten.is_none());
     drop(queue);
-    let facts = writer_facts(&store);
-    let g = ground_over(fake, store, facts, 0);
+    let g = armed_over(store, |fake| {
+        unclaimed(fake);
+        *fake.image.lock().unwrap() = vec![ispan(&i(10), 2), ispan(&i(1), 3)];
+        fake.move_arrangement(DOC, 77);
+    });
     let typed = g.fake.head();
     // Another session of the principal's, whose open the look runs on a
     // thread of its own as the shift's read reaches the board.
@@ -113,16 +109,13 @@ fn i13_an_ordinal_held_across_the_shifts_read_names_the_line_it_held_when_a_join
 /// next touch, the queue empty).
 #[test]
 fn i8_a_halt_found_as_the_directory_is_established_halts_the_lines_held_in_memory_before_it() {
-    let fake = Fake::new();
-    fake.head_unreachable.store(true, Ordering::SeqCst);
     let store = TempDir::new().unwrap();
     let chain = "ab".repeat(32);
     HeldDir::new(store.path(), Chain::parse(&chain).unwrap()).ensure().unwrap();
     let file = store.path().join("held").join(&chain).join("principal-1.held");
     let newer = format!("{{\"type\":\"skep-held-bursts\",\"v\":2,\"board\":\"{chain}\",\"principal\":1,\"account\":\"1.0.1\"}}\n");
     std::fs::write(&file, &newer).unwrap();
-    let facts = writer_facts(&store);
-    let g = ground_over(fake, store, facts, 0);
+    let g = armed_over(store, head_unreachable);
     match g.hold_for(&insert(DOC, json!(["a"]), g.fake.head()), Reason::of("unreachable", false)) {
         Ok(held) => assert!(held.get("unwritable").is_none(), "premise: held on the pending file, the board away: {held}"),
         Err(refused) => assert_eq!(refused.name(), "store_halted", "premise: a hold at a halted principal is refused the halt, or held on the pending file: {refused}"),

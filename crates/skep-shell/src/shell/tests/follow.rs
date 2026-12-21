@@ -44,9 +44,7 @@ struct FollowGround {
 /// Builds the ground: a claimed board, a signed shell over it — the board
 /// its own node where `own_node` — a session and a draft.
 fn follow_ground(dir: &TempDir, sd: &Skepd, own_node: bool) -> FollowGround {
-    let origin = format!("http://127.0.0.1:{}", sd.port());
-    let store = dir.path().join("store");
-    claim_board(&origin, &store);
+    let (origin, store) = claimed(dir, sd);
     let (talk, lines) = talk();
     let mut opts = ShellOptions::new(vec![Origin::parse(&origin).unwrap()], store.clone(), SessionMode::Signed { principal: 1 }, talk);
     if own_node {
@@ -60,6 +58,53 @@ fn follow_ground(dir: &TempDir, sd: &Skepd, own_node: bool) -> FollowGround {
     let minted = shell.call("op", &json!({"session": session, "frame": {"op": "create_new_document", "account": "1.0.1"}})).unwrap();
     let (draft, at) = (minted["addr"].as_str().unwrap().to_string(), minted["at"].as_u64().unwrap());
     FollowGround { shell, lines, seen, origin, store, session, draft, at }
+}
+
+/// Returns the [`follow_ground`] over a daemon of its own.
+fn followed(own_node: bool) -> OverDaemon<FollowGround> {
+    over_daemon(|dir, sd| follow_ground(dir, sd, own_node))
+}
+
+/// Runs the shell's stop while a follower of a burst in flight waits on it.
+///
+/// An insert of "hello" is acked; a burst of the same insert carrying `id`
+/// is entered as the `op` row enters one and stands unanswered; `follow`
+/// sends the follower, which waits on the burst; the stop, begun on another
+/// thread, waits on the follower; and the burst is answered while it waits,
+/// with the insert's real ack. It answers that ack and the follower's
+/// answer.
+fn stopped_while_following(g: &FollowGround, id: &str, follow: impl FnOnce() -> Result<Value, Refusal> + Send) -> (Value, Value) {
+    let words = g.op(g.insert(None, "hello")).unwrap();
+    let in_flight = json!({"op": "insert", "id": id, "doc": g.draft, "at": {"subspace": "1", "ordinal": "1"}, "values": ["hello"], "as_of": g.at});
+    let sent = g.shell.followers.sent(&g.session, &in_flight, || true).expect("a burst with an id is kept");
+    let answer = thread::scope(|scope| {
+        let follower = scope.spawn(follow);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while g.shell.followers.waiting() == 0 {
+            assert!(Instant::now() < deadline, "the follower never arrived");
+            thread::sleep(Duration::from_millis(5));
+        }
+        let stop = scope.spawn(|| g.shell.shutdown());
+        while !g.shell.followers.stopping() {
+            assert!(Instant::now() < deadline, "the stop never reached its followers");
+            thread::sleep(Duration::from_millis(5));
+        }
+        sent.settle(&Ok(words.clone()));
+        stop.join().unwrap();
+        follower.join().unwrap()
+    });
+    let answer = answer.unwrap_or_else(|r| panic!("{r}\n{}", g.talk()));
+    (words, answer)
+}
+
+/// Returns a fresh shell over the ground's store and a session it opened.
+///
+/// It reads what landed before the ground's shell stopped.
+fn fresh_session(g: &FollowGround) -> (Shell, String) {
+    let (fresh, _) = open_shell(&g.origin, &g.store, SessionMode::Signed { principal: 1 });
+    let board = fresh.call("boards", &json!({})).unwrap()[0]["board"].as_str().unwrap().to_string();
+    let session = fresh.call("session", &json!({"board": board})).unwrap()["session"].as_str().unwrap().to_string();
+    (fresh, session)
 }
 
 impl FollowGround {
@@ -184,9 +229,7 @@ fn draft_text(shell: &Shell, session: &str, draft: &str) -> String {
 /// `{"spans"}` slot refuses it `attest_not_composed`).
 #[test]
 fn a_follower_of_an_acked_insert_lands_on_its_words() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = follow_ground(&dir, &sd, false);
+    let g = followed(false);
     let words = g.op(g.insert(Some("b-1"), "hello world")).unwrap();
     assert_eq!(words["resp"], "ack_addr", "{words}");
     let mark = g.follow("b-1", g.mark(json!([{"burst": "b-1", "offset": 6, "width": 5}]))).unwrap_or_else(|r| panic!("{r}\n{}", g.talk()));
@@ -194,8 +237,6 @@ fn a_follower_of_an_acked_insert_lands_on_its_words() {
     let (to, text) = to_of(&g.shell, &g.session, &mark["addr"]);
     let start = advanced(words["addr"].as_str().unwrap(), 6);
     assert_eq!((to[0]["start"].as_str(), to.as_array().map(Vec::len), text.as_str()), (Some(start.as_str()), Some(1), "world"), "{to}");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a delete follower of an acked insert takes its words back.
@@ -211,17 +252,13 @@ fn a_follower_of_an_acked_insert_lands_on_its_words() {
 /// person took back stands).
 #[test]
 fn a_delete_follower_of_an_acked_insert_takes_its_words_back() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = follow_ground(&dir, &sd, false);
+    let g = followed(false);
     let words = g.op(g.insert(Some("b-6"), "hello world")).unwrap();
     assert_eq!(words["resp"], "ack_addr", "{words}");
     let undone = g.follow_with("b-6", g.delete(7, 5), world_undone("b-6")).unwrap_or_else(|r| panic!("{r}\n{}", g.talk()));
     assert_eq!(undone["resp"], "ack", "the delete is acked within its call: {undone}");
     assert!(g.shell.call("held", &json!({"session": g.session})).unwrap().as_array().unwrap().is_empty(), "no line stands");
     assert_eq!(draft_text(&g.shell, &g.session, &g.draft), "hello ", "the words the person took back are gone");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a delete follower whose dial meets the death is held, and
@@ -238,9 +275,7 @@ fn a_delete_follower_of_an_acked_insert_takes_its_words_back() {
 /// unanswered, and the page is told the delete was lost).
 #[test]
 fn a_delete_follower_whose_dial_meets_the_death_is_held_and_lands_under_the_reopened_session() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = follow_ground(&dir, &sd, false);
+    let g = followed(false);
     let words = g.op(g.insert(Some("b-8"), "hello world")).unwrap();
     assert_eq!(words["resp"], "ack_addr", "{words}");
     g.until_quiet();
@@ -253,8 +288,6 @@ fn a_delete_follower_whose_dial_meets_the_death_is_held_and_lands_under_the_reop
     let reopened = died.data["reason"]["session"].as_str().expect("the restart arm re-opened the session").to_string();
     wait_for(&g.seen, |e| e.name == EventName::Held && e.data["doc"] == g.draft && e.data["state"] == "kept" && e.data["session"] == reopened);
     assert_eq!(draft_text(&g.shell, &reopened, &g.draft), "hello ", "the delete landed once its session stood again");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a follower of a held burst is refused and nothing is written.
@@ -270,9 +303,7 @@ fn a_delete_follower_whose_dial_meets_the_death_is_held_and_lands_under_the_reop
 /// words the board does not hold, and holds a delete of them).
 #[test]
 fn a_follower_of_a_held_burst_is_refused_and_nothing_is_written() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = follow_ground(&dir, &sd, true);
+    let g = followed(true);
     g.shell.set_node_state(NodeState::Stopped);
     let held = g.op(g.insert(Some("b-2"), "hello")).unwrap();
     assert_eq!((held["resp"].as_str(), held["cause"].as_str()), (Some("held"), Some("stopped")), "{held}");
@@ -285,8 +316,6 @@ fn a_follower_of_a_held_burst_is_refused_and_nothing_is_written() {
     assert_eq!((undone["name"].as_str(), undone["why"].as_str(), undone["cause"].as_str()), (Some("not_followed"), Some("burst"), Some("stopped")), "{undone}");
     let rows = g.shell.call("held", &json!({"session": g.session})).unwrap();
     assert_eq!((rows.as_array().map(Vec::len), rows[0]["frame"]["op"].as_str()), (Some(1), Some("insert")), "the insert's line alone: {rows}");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a `nullify` follows a `delete`, and a piece after a `delete`
@@ -301,9 +330,7 @@ fn a_follower_of_a_held_burst_is_refused_and_nothing_is_written() {
 /// typo's delete).
 #[test]
 fn a_nullify_follows_a_delete_and_a_piece_after_a_delete_is_refused() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = follow_ground(&dir, &sd, false);
+    let g = followed(false);
     let words = g.op(g.insert(None, "abc")).unwrap();
     let link = g.op(json!({"op": "make_link", "home": g.draft, "from": {"spans": []}, "to": {"addrs": [g.draft]}, "ty": {"addrs": [MARK_TYPE]}})).unwrap();
     let delete = json!({"op": "delete", "id": "b-3", "doc": g.draft, "p": {"subspace": "1", "ordinal": "1"}, "width": "1", "as_of": words["at"]});
@@ -312,8 +339,6 @@ fn a_nullify_follows_a_delete_and_a_piece_after_a_delete_is_refused() {
     assert_eq!(nullified["resp"], "ack_addr", "{nullified}");
     let refused = g.follow("b-3", g.mark(json!([{"burst": "b-3", "offset": 0, "width": 1}]))).unwrap_err().to_value();
     assert_eq!((refused["name"].as_str(), refused["what"].as_str()), (Some("malformed_args"), Some("frame.to")), "{refused}");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a follower that overtakes its insert waits for it and lands.
@@ -324,9 +349,7 @@ fn a_nullify_follows_a_delete_and_a_piece_after_a_delete_is_refused() {
 /// refuses at once answers `no_such_burst`, and the mark is lost).
 #[test]
 fn a_follower_that_overtakes_its_insert_waits_for_it_and_lands() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = follow_ground(&dir, &sd, false);
+    let g = followed(false);
     let (mark, words) = thread::scope(|scope| {
         let follower = scope.spawn(|| g.follow("b-4", g.mark(json!([{"burst": "b-4", "offset": 0, "width": 2}]))));
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -341,8 +364,6 @@ fn a_follower_that_overtakes_its_insert_waits_for_it_and_lands() {
     let mark = mark.unwrap_or_else(|r| panic!("{r}\n{}", g.talk()));
     let (to, text) = to_of(&g.shell, &g.session, &mark["addr"]);
     assert_eq!((to[0]["start"].as_str(), text.as_str()), (words["addr"].as_str(), "hi"), "{to}");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that the shell's stop finishes a follower before its sessions
@@ -358,37 +379,12 @@ fn a_follower_that_overtakes_its_insert_waits_for_it_and_lands() {
 /// follower with its session: `session_died`, and no mark).
 #[test]
 fn the_stop_finishes_a_follower_before_its_sessions_close() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = follow_ground(&dir, &sd, false);
-    let words = g.op(g.insert(None, "hello")).unwrap();
-    let in_flight = json!({"op": "insert", "id": "b-5", "doc": g.draft, "at": {"subspace": "1", "ordinal": "1"}, "values": ["hello"], "as_of": g.at});
-    let sent = g.shell.followers.sent(&g.session, &in_flight, || true).expect("a burst with an id is kept");
-    let mark = thread::scope(|scope| {
-        let follower = scope.spawn(|| g.follow("b-5", g.mark(json!([{"burst": "b-5", "offset": 1, "width": 3}]))));
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while g.shell.followers.waiting() == 0 {
-            assert!(Instant::now() < deadline, "the follower never arrived");
-            thread::sleep(Duration::from_millis(5));
-        }
-        let stop = scope.spawn(|| g.shell.shutdown());
-        while !g.shell.followers.stopping() {
-            assert!(Instant::now() < deadline, "the stop never reached its followers");
-            thread::sleep(Duration::from_millis(5));
-        }
-        sent.settle(&Ok(words.clone()));
-        stop.join().unwrap();
-        follower.join().unwrap()
-    });
-    let mark = mark.unwrap_or_else(|r| panic!("{r}\n{}", g.talk()));
+    let g = followed(false);
+    let (words, mark) = stopped_while_following(&g, "b-5", || g.follow("b-5", g.mark(json!([{"burst": "b-5", "offset": 1, "width": 3}]))));
     assert_eq!(mark["resp"], "ack_addr", "{mark}");
-    let (fresh, _) = open_shell(&g.origin, &g.store, SessionMode::Signed { principal: 1 });
-    let board = fresh.call("boards", &json!({})).unwrap()[0]["board"].as_str().unwrap().to_string();
-    let session = fresh.call("session", &json!({"board": board})).unwrap()["session"].as_str().unwrap().to_string();
+    let (fresh, session) = fresh_session(&g);
     let (to, text) = to_of(&fresh, &session, &mark["addr"]);
     assert_eq!((to[0]["start"].as_str(), text.as_str()), (Some(advanced(words["addr"].as_str().unwrap(), 1).as_str()), "ell"), "{to}");
-    fresh.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that the shell's stop finishes a delete follower before its
@@ -406,37 +402,12 @@ fn the_stop_finishes_a_follower_before_its_sessions_close() {
 /// first ends the follower with its session, and the words stand).
 #[test]
 fn the_stop_finishes_a_delete_follower_before_its_sessions_close() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = follow_ground(&dir, &sd, false);
-    let words = g.op(g.insert(None, "hello")).unwrap();
-    let in_flight = json!({"op": "insert", "id": "b-7", "doc": g.draft, "at": {"subspace": "1", "ordinal": "1"}, "values": ["hello"], "as_of": g.at});
-    let sent = g.shell.followers.sent(&g.session, &in_flight, || true).expect("a burst with an id is kept");
+    let g = followed(false);
     let anchors = json!({"before": {"burst": "b-7", "offset": 0}, "after": {"burst": "b-7", "offset": 4}, "span": [{"burst": "b-7", "offset": 1, "width": 3}]});
-    let undone = thread::scope(|scope| {
-        let follower = scope.spawn(|| g.follow_with("b-7", g.delete(2, 3), anchors.clone()));
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while g.shell.followers.waiting() == 0 {
-            assert!(Instant::now() < deadline, "the follower never arrived");
-            thread::sleep(Duration::from_millis(5));
-        }
-        let stop = scope.spawn(|| g.shell.shutdown());
-        while !g.shell.followers.stopping() {
-            assert!(Instant::now() < deadline, "the stop never reached its followers");
-            thread::sleep(Duration::from_millis(5));
-        }
-        sent.settle(&Ok(words.clone()));
-        stop.join().unwrap();
-        follower.join().unwrap()
-    });
-    let undone = undone.unwrap_or_else(|r| panic!("{r}\n{}", g.talk()));
+    let (_, undone) = stopped_while_following(&g, "b-7", || g.follow_with("b-7", g.delete(2, 3), anchors.clone()));
     assert_eq!(undone["resp"], "ack", "{undone}");
-    let (fresh, _) = open_shell(&g.origin, &g.store, SessionMode::Signed { principal: 1 });
-    let board = fresh.call("boards", &json!({})).unwrap()[0]["board"].as_str().unwrap().to_string();
-    let session = fresh.call("session", &json!({"board": board})).unwrap()["session"].as_str().unwrap().to_string();
+    let (fresh, session) = fresh_session(&g);
     assert_eq!(draft_text(&fresh, &session, &g.draft), "ho", "the delete landed before the stop closed its session");
-    fresh.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a follower a close carries lands after its burst.
@@ -452,9 +423,7 @@ fn the_stop_finishes_a_delete_follower_before_its_sessions_close() {
 /// undo, and the word the person took back stands).
 #[test]
 fn a_follower_a_close_carries_lands_after_its_burst() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = follow_ground(&dir, &sd, false);
+    let g = followed(false);
     let frames = json!([{"frame": g.insert(Some("b-10"), "hello world")}, {"frame": g.delete(7, 5), "anchors": world_undone("b-10"), "after": "b-10"}]);
     let closed = g.shell.call("close", &json!({"session": g.session, "frames": frames})).unwrap_or_else(|r| panic!("{r}\n{}", g.talk()));
     crate::shapes::assert_declared("CloseSent", &closed);
@@ -462,8 +431,6 @@ fn a_follower_a_close_carries_lands_after_its_burst() {
     let board = g.shell.call("boards", &json!({})).unwrap()[0]["board"].as_str().unwrap().to_string();
     let fresh = g.shell.call("session", &json!({"board": board})).unwrap()["session"].as_str().unwrap().to_string();
     assert_eq!(draft_text(&g.shell, &fresh, &g.draft), "hello ", "the words the person took back are gone");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that the stop waits on a close under way, whose frames land.
@@ -478,9 +445,7 @@ fn a_follower_a_close_carries_lands_after_its_burst() {
 /// a close closes the session under it, and the "!" is refused).
 #[test]
 fn the_stop_waits_on_a_close_under_way_whose_frames_land() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = follow_ground(&dir, &sd, false);
+    let g = followed(false);
     let words = g.op(g.insert(None, "hello")).unwrap();
     let in_flight = json!({"op": "insert", "id": "b-11", "doc": g.draft, "at": {"subspace": "1", "ordinal": "1"}, "values": ["hello"], "as_of": g.at});
     let sent = g.shell.followers.sent(&g.session, &in_flight, || true).expect("a burst with an id is kept");
@@ -505,12 +470,8 @@ fn the_stop_waits_on_a_close_under_way_whose_frames_land() {
     });
     let closed = closed.unwrap_or_else(|r| panic!("{r}\n{}", g.talk()));
     assert_eq!(closed["sent"][0]["resp"], "ack_addr", "{closed}\n{}", g.talk());
-    let (fresh, _) = open_shell(&g.origin, &g.store, SessionMode::Signed { principal: 1 });
-    let board = fresh.call("boards", &json!({})).unwrap()[0]["board"].as_str().unwrap().to_string();
-    let session = fresh.call("session", &json!({"board": board})).unwrap()["session"].as_str().unwrap().to_string();
+    let (fresh, session) = fresh_session(&g);
     assert_eq!(draft_text(&fresh, &session, &g.draft), "hello!", "the close's frame landed before the stop closed its session");
-    fresh.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that the page's close finishes a delete follower first.
@@ -526,9 +487,7 @@ fn the_stop_waits_on_a_close_under_way_whose_frames_land() {
 /// took back stand).
 #[test]
 fn the_pages_close_finishes_a_delete_follower_before_its_session_ends() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = follow_ground(&dir, &sd, false);
+    let g = followed(false);
     let words = g.op(g.insert(None, "hello")).unwrap();
     let in_flight = json!({"op": "insert", "id": "b-12", "doc": g.draft, "at": {"subspace": "1", "ordinal": "1"}, "values": ["hello"], "as_of": g.at});
     let sent = g.shell.followers.sent(&g.session, &in_flight, || true).expect("a burst with an id is kept");
@@ -554,10 +513,6 @@ fn the_pages_close_finishes_a_delete_follower_before_its_session_ends() {
     assert_eq!(undone["resp"], "ack", "{undone}");
     assert_eq!(closed.unwrap_or_else(|r| panic!("{r}")), json!({}), "a close carrying no frames answers `{{}}`");
     g.shell.shutdown();
-    let (fresh, _) = open_shell(&g.origin, &g.store, SessionMode::Signed { principal: 1 });
-    let board = fresh.call("boards", &json!({})).unwrap()[0]["board"].as_str().unwrap().to_string();
-    let session = fresh.call("session", &json!({"board": board})).unwrap()["session"].as_str().unwrap().to_string();
+    let (fresh, session) = fresh_session(&g);
     assert_eq!(draft_text(&fresh, &session, &g.draft), "ho", "the delete landed before the close ended its session");
-    fresh.shutdown();
-    sd.shutdown();
 }

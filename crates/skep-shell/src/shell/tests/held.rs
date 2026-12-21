@@ -77,9 +77,7 @@ fn held_ground(dir: &TempDir, sd: &Skepd) -> HeldGround {
 
 /// Builds [`held_ground`]'s ground, the shell's TALK lines beside it.
 fn held_ground_said(dir: &TempDir, sd: &Skepd) -> (HeldGround, Arc<Mutex<Vec<String>>>) {
-    let origin = format!("http://127.0.0.1:{}", sd.port());
-    let store = dir.path().join("store");
-    claim_board(&origin, &store);
+    let (origin, store) = claimed(dir, sd);
     let (shell, lines) = open_shell(&origin, &store, SessionMode::Signed { principal: 1 });
     let seen = Arc::new(Mutex::new(Vec::new()));
     let _answerer = answer_moments(shell.subscribe(), Arc::clone(&shell.pending), Arc::clone(&seen));
@@ -105,8 +103,7 @@ fn held_ground_said(dir: &TempDir, sd: &Skepd) -> (HeldGround, Arc<Mutex<Vec<Str
 /// two cells below.
 #[test]
 fn a_held_burst_is_resent_after_a_restart_and_kept() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
+    let (dir, sd) = daemon();
     let port = sd.port();
     let HeldGround { shell, seen, board, session, draft, at } = held_ground(&dir, &sd);
     // Stop the daemon; the next burst's dial fails `unreachable` and is held.
@@ -170,8 +167,7 @@ fn a_held_burst_is_resent_after_a_restart_and_kept() {
 /// it `unreachable` says the board is away while it answers).
 #[test]
 fn a_burst_whose_dial_meets_the_death_is_held_and_kept_under_the_reopened_session() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
+    let (dir, sd) = daemon();
     let origin = format!("http://127.0.0.1:{}", sd.port());
     let HeldGround { shell, seen, board, session, draft, at } = held_ground(&dir, &sd);
     // The feed widens the session's supplement, then falls quiet: nothing
@@ -221,8 +217,6 @@ fn a_burst_whose_dial_meets_the_death_is_held_and_kept_under_the_reopened_sessio
     assert_eq!(text_of(&read), "ab", "the burst is on the board: {read}");
     let rows = changes_under(&entry.board, &entry.token, &draft, at);
     assert_eq!(rows.len(), 1, "the burst landed once: {rows:?}");
-    shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a burst whose reissue meets `write_busy` again is held, and
@@ -240,8 +234,7 @@ fn a_burst_whose_dial_meets_the_death_is_held_and_kept_under_the_reopened_sessio
 /// later).
 #[test]
 fn a_burst_whose_reissue_meets_write_busy_again_is_held_and_kept_once_the_board_takes_writes() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
+    let (dir, sd) = daemon();
     let HeldGround { shell, seen, board, session, draft, at } = held_ground(&dir, &sd);
     let mut permits = Vec::new();
     while let Some(permit) = sd.daemon().try_hold_write_permit() {
@@ -258,8 +251,6 @@ fn a_burst_whose_reissue_meets_write_busy_again_is_held_and_kept_once_the_board_
     assert_eq!(text_of(&read), "ab", "the burst is on the board: {read}");
     let entry = shell.sessions.get(&session).unwrap();
     assert_eq!(changes_under(&entry.board, &entry.token, &draft, at).len(), 1, "the burst landed once");
-    shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that the poisoned write path holds bursts `poisoned`, then `halted`.
@@ -275,8 +266,7 @@ fn a_burst_whose_reissue_meets_write_busy_again_is_held_and_kept_once_the_board_
 /// §3c.4 draws.
 #[test]
 fn the_poisoned_write_path_holds_bursts_poisoned_then_halted() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
+    let (dir, sd) = daemon();
     let HeldGround { shell, session, draft, at, .. } = held_ground(&dir, &sd);
     sd.daemon().fail_the_next_checkpoint_step(Step::JournalBarrier, std::io::ErrorKind::Other);
     sd.daemon().fail_the_next_checkpoint_step(Step::JournalRepair, std::io::ErrorKind::Other);
@@ -296,8 +286,6 @@ fn the_poisoned_write_path_holds_bursts_poisoned_then_halted() {
         thread::sleep(Duration::from_millis(100));
     };
     assert_eq!(halted["resp"], "held", "{halted}");
-    shell.shutdown();
-    sd.shutdown();
 }
 
 /// Returns the acting principal's held file under `store`, where one stands.
@@ -328,8 +316,7 @@ fn text_of(delivery: &Value) -> String {
 /// text `moved`).
 #[test]
 fn a_poisoned_burst_lands_at_the_restart_and_is_kept() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
+    let (dir, sd) = daemon();
     let port = sd.port();
     let HeldGround { shell, seen, board, session, draft, at } = held_ground(&dir, &sd);
     let store = dir.path().join("store");
@@ -390,8 +377,7 @@ fn a_poisoned_burst_lands_at_the_restart_and_is_kept() {
 /// text `moved`).
 #[test]
 fn a_burst_that_committed_then_panicked_is_kept_and_sent_once() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
+    let (dir, sd) = daemon();
     let HeldGround { shell, seen, session, draft, at, .. } = held_ground(&dir, &sd);
     let insert = |ordinal: &str, value: &str, as_of: u64| json!({"session": session, "frame": {"op": "insert", "doc": draft, "at": {"subspace": "1", "ordinal": ordinal}, "values": [value], "as_of": as_of}});
     // The thread held and every commit crossing: the next commit sets the
@@ -417,8 +403,6 @@ fn a_burst_that_committed_then_panicked_is_kept_and_sent_once() {
     // write that panicked past its commit bare, its testimony lost.
     assert!(rows[0]["key"].is_null() && rows[0]["op"].is_null() && rows[0]["docs"].is_null(), "the panicked commit's testimony is lost: {:?}", rows[0]);
     sd.daemon().release_the_checkpoint_thread();
-    shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a burst typed next to held words names them, and lands at
@@ -437,11 +421,8 @@ fn a_burst_that_committed_then_panicked_is_kept_and_sent_once() {
 /// the pieces unplaced holds it moved for good).
 #[test]
 fn a_burst_typed_next_to_held_words_names_them_and_lands_at_them_once_the_node_runs() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let origin = format!("http://127.0.0.1:{}", sd.port());
-    let store = dir.path().join("store");
-    claim_board(&origin, &store);
+    let (dir, sd) = daemon();
+    let (origin, store) = claimed(&dir, &sd);
     let (talk, lines) = talk();
     let mut opts = ShellOptions::new(vec![Origin::parse(&origin).unwrap()], store, SessionMode::Signed { principal: 1 }, talk);
     opts.own_node = Some(Origin::parse(&origin).unwrap());
@@ -470,8 +451,6 @@ fn a_burst_typed_next_to_held_words_names_them_and_lands_at_them_once_the_node_r
     let read = shell.call("op", &json!({"session": session, "frame": skep_client::board::frames::retrieve_v(&draft, 1, 5)})).unwrap();
     assert_eq!(text_of(&read), "aX!YZ", "{read}\n{}", lines.lock().unwrap().join("\n"));
     assert!(shell.call("held", &json!({"session": session})).unwrap().as_array().unwrap().is_empty(), "no line stands");
-    shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that two held lines under one page `id` each land their own words.
@@ -488,11 +467,8 @@ fn a_burst_typed_next_to_held_words_names_them_and_lands_at_them_once_the_node_r
 /// draft never takes its word).
 #[test]
 fn two_held_lines_under_one_page_id_each_land_their_own_words() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let origin = format!("http://127.0.0.1:{}", sd.port());
-    let store = dir.path().join("store");
-    claim_board(&origin, &store);
+    let (dir, sd) = daemon();
+    let (origin, store) = claimed(&dir, &sd);
     let (talk, lines) = talk();
     let mut opts = ShellOptions::new(vec![Origin::parse(&origin).unwrap()], store, SessionMode::Signed { principal: 1 }, talk);
     opts.own_node = Some(Origin::parse(&origin).unwrap());
@@ -529,8 +505,6 @@ fn two_held_lines_under_one_page_id_each_land_their_own_words() {
     assert!(landed.iter().all(|line| line["burst"] == "b-1"), "each line named by the page's `id`: {landed:?}");
     assert_ne!(landed[0]["at"], landed[1]["at"], "each line kept at a position of its own: {landed:?}");
     assert!(tabs.iter().all(|session| shell.call("held", &json!({"session": session})).unwrap().as_array().unwrap().is_empty()), "no line stands");
-    shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a burst naming the words of a poisoned burst lands at them
@@ -548,8 +522,7 @@ fn two_held_lines_under_one_page_id_each_land_their_own_words() {
 /// the address at no position the site read gave reads another state).
 #[test]
 fn a_burst_naming_the_words_of_a_poisoned_burst_lands_at_them_once_the_restart_lands_it() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
+    let (dir, sd) = daemon();
     let port = sd.port();
     let HeldGround { shell, seen, board, session, draft, at } = held_ground(&dir, &sd);
     let insert = |ordinal: &str, value: &str, id: &str| json!({"op": "insert", "doc": draft, "at": {"subspace": "1", "ordinal": ordinal}, "values": [value], "as_of": at, "id": id});
@@ -590,12 +563,9 @@ fn a_burst_naming_the_words_of_a_poisoned_burst_lands_at_them_once_the_restart_l
 /// so the shell saw no ack, then held `sent: true` as a lost answer is.
 #[test]
 fn a_signed_sessions_landed_burst_is_kept_by_the_resend() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
+    let (dir, sd) = daemon();
     let port = sd.port();
-    let origin = format!("http://127.0.0.1:{port}");
-    let store = dir.path().join("store");
-    claim_board(&origin, &store);
+    let (origin, store) = claimed(&dir, &sd);
     let (signed, lines) = open_shell(&origin, &store, SessionMode::Signed { principal: 1 });
     let seen = Arc::new(Mutex::new(Vec::new()));
     let answerer = answer_moments(signed.subscribe(), Arc::clone(&signed.pending), Arc::clone(&seen));
@@ -661,8 +631,7 @@ fn a_signed_sessions_landed_burst_is_kept_by_the_resend() {
 /// burst's line, though marked `sent`, has not landed (skep #993).
 #[test]
 fn a_refused_run_holds_behind_it_and_resolve_acts_on_it() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
+    let (dir, sd) = daemon();
     let HeldGround { shell, seen, session, draft, at, .. } = held_ground(&dir, &sd);
     // A burst past the draft's head: `out_of_bounds`, a permanent refusal → a
     // refused burst (an insert at a far ordinal the draft has no room for).
@@ -712,8 +681,6 @@ fn a_refused_run_holds_behind_it_and_resolve_acts_on_it() {
     assert_eq!(rows[0]["sent"], true, "premise: the send marked the burst's line `sent`: {rows}");
     assert_eq!(shell.call("resolve", &json!({"session": session, "held": k, "act": "drop"})).unwrap(), json!({}));
     assert!(shell.call("held", &json!({"session": session})).unwrap().as_array().unwrap().is_empty(), "the burst and its behind line are dropped");
-    shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a drop of a refused or a moved line that landed names it.
@@ -728,8 +695,7 @@ fn a_refused_run_holds_behind_it_and_resolve_acts_on_it() {
 /// board holds are gone).
 #[test]
 fn a_drop_of_a_refused_or_moved_line_that_landed_names_it() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
+    let (dir, sd) = daemon();
     let HeldGround { shell, session, draft, at, .. } = held_ground(&dir, &sd);
     let entry = shell.sessions.get(&session).unwrap();
     let (mut typed, mut text) = (at, String::from("a"));
@@ -757,8 +723,6 @@ fn a_drop_of_a_refused_or_moved_line_that_landed_names_it() {
         assert_eq!(changes_under(&entry.board, &entry.token, &draft, 0).len(), rows, "{cell}: nothing written by the drop");
         typed = landed_at;
     }
-    shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a drop of a handed-over line whose write landed answers kept.
@@ -773,8 +737,7 @@ fn a_drop_of_a_refused_or_moved_line_that_landed_names_it() {
 /// the board holds).
 #[test]
 fn a_drop_of_a_handed_over_line_whose_write_landed_answers_kept() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
+    let (dir, sd) = daemon();
     let HeldGround { shell, session, draft, at, .. } = held_ground(&dir, &sd);
     let entry = shell.sessions.get(&session).unwrap();
     let frame = json!({"op": "insert", "doc": draft, "at": {"subspace": "1", "ordinal": "2"}, "values": ["bc"], "as_of": at});
@@ -790,8 +753,6 @@ fn a_drop_of_a_handed_over_line_whose_write_landed_answers_kept() {
     let read = shell.call("op", &json!({"session": session, "frame": skep_client::board::frames::retrieve_v(&draft, 1, 3)})).unwrap();
     assert_eq!(text_of(&read), "abc", "the words stand on the board: {read}");
     assert_eq!(changes_under(&entry.board, &entry.token, &draft, at).len(), 1, "written once");
-    shell.shutdown();
-    sd.shutdown();
 }
 
 /// Dials `frame` under `entry` past the shell's hold, and returns its position.
@@ -820,8 +781,7 @@ fn dial_past_the_hold(shell: &Shell, entry: &SessionEntry, frame: &Value) -> u64
 /// `landing_unread` `undecided`).
 #[test]
 fn a_drop_of_a_handed_over_line_keeps_a_landing_a_later_write_moved() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
+    let (dir, sd) = daemon();
     let HeldGround { shell, session, draft, at, .. } = held_ground(&dir, &sd);
     let entry = shell.sessions.get(&session).unwrap();
     let frame = json!({"op": "insert", "doc": draft, "at": {"subspace": "1", "ordinal": "2"}, "values": ["bc"], "as_of": at});
@@ -836,8 +796,6 @@ fn a_drop_of_a_handed_over_line_keeps_a_landing_a_later_write_moved() {
     let read = shell.call("op", &json!({"session": session, "frame": skep_client::board::frames::retrieve_v(&draft, 1, 2)})).unwrap();
     assert_eq!(text_of(&read), "bc", "the words stand on the board, moved: {read}");
     assert_eq!(changes_under(&entry.board, &entry.token, &draft, at).len(), 2, "the landing and the delete, nothing written by the drop");
-    shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a resend keeps a landing whose words a later write deleted.
@@ -858,8 +816,7 @@ fn a_drop_of_a_handed_over_line_keeps_a_landing_a_later_write_moved() {
 /// a second time, undoing the delete).
 #[test]
 fn a_resend_keeps_a_landing_whose_words_a_later_write_deleted() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
+    let (dir, sd) = daemon();
     let ground = held_ground(&dir, &sd);
     let a = identity_of_a(&ground);
     let HeldGround { shell, seen, board, session, draft, at } = ground;
@@ -879,8 +836,6 @@ fn a_resend_keeps_a_landing_whose_words_a_later_write_deleted() {
     let read = shell.call("op", &json!({"session": session, "frame": skep_client::board::frames::retrieve_v(&draft, 1, 3)})).unwrap();
     assert_eq!(text_of(&read), "a", "the delete stands, the words landed once: {read}");
     assert_eq!(changes_under(&entry.board, &entry.token, &draft, at).len(), 2, "the landing and the delete, nothing resent");
-    shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks the close order: the held line persists and the relaunch lists it.
@@ -892,8 +847,7 @@ fn a_resend_keeps_a_landing_whose_words_a_later_write_deleted() {
 /// open.
 #[test]
 fn the_close_persists_the_held_line_and_the_relaunch_lists_it() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
+    let (dir, sd) = daemon();
     let port = sd.port();
     let origin = format!("http://127.0.0.1:{port}");
     let store = dir.path().join("store");
@@ -962,8 +916,7 @@ fn read_afresh(shell: &Shell, board: &str, draft: &str) -> String {
 /// neither, and answers `{}`).
 #[test]
 fn a_close_carrying_a_replacements_two_frames_lands_both_in_their_order() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
+    let (dir, sd) = daemon();
     let ground = held_ground(&dir, &sd);
     let a = identity_of_a(&ground);
     let HeldGround { shell, seen, board, session, draft, at } = ground;
@@ -981,8 +934,6 @@ fn a_close_carrying_a_replacements_two_frames_lands_both_in_their_order() {
     let later = shell.call("session", &json!({"board": board})).unwrap()["session"].as_str().unwrap().to_string();
     assert!(shell.call("held", &json!({"session": later})).unwrap().as_array().unwrap().is_empty(), "no line held");
     assert!(!seen.lock().unwrap().iter().any(|e| e.name == EventName::Held && e.data["state"] == "moved"), "no `moved` said");
-    shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a close's frame at a silent board is held and listed next.
@@ -996,8 +947,7 @@ fn a_close_carrying_a_replacements_two_frames_lands_both_in_their_order() {
 /// page that is gone).
 #[test]
 fn a_close_carrying_a_frame_while_its_board_is_silent_holds_the_line_and_the_next_session_lists_it() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
+    let (dir, sd) = daemon();
     let port = sd.port();
     let (HeldGround { shell, seen, session, draft, at, .. }, said) = held_ground_said(&dir, &sd);
     sd.shutdown();
@@ -1040,8 +990,7 @@ fn a_close_carrying_a_frame_while_its_board_is_silent_holds_the_line_and_the_nex
 /// entry's anchors loses them too).
 #[test]
 fn a_close_sends_every_frame_whatever_the_one_before_it_answered() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
+    let (dir, sd) = daemon();
     let (HeldGround { shell, seen, board, session, draft, at }, said) = held_ground_said(&dir, &sd);
     let minted = shell.call("op", &json!({"session": session, "frame": {"op": "create_new_document", "account": "1.0.1"}})).unwrap();
     let other = minted["addr"].as_str().unwrap().to_string();
@@ -1067,8 +1016,6 @@ fn a_close_sends_every_frame_whatever_the_one_before_it_answered() {
         assert!(talk.contains(&line), "the refused frame is said, {line}: {talk}");
     }
     assert_eq!((read_afresh(&shell, &board, &draft), read_afresh(&shell, &board, &other)), ("ax".to_string(), "y".to_string()));
-    shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a close sends its frames once its `after` bursts answer.
@@ -1084,8 +1031,7 @@ fn a_close_sends_every_frame_whatever_the_one_before_it_answered() {
 /// holds the delete moved).
 #[test]
 fn a_close_sends_its_frames_once_the_bursts_its_after_names_are_answered() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
+    let (dir, sd) = daemon();
     let ground = held_ground(&dir, &sd);
     let a = identity_of_a(&ground);
     let HeldGround { shell, seen, board, session, draft, at } = ground;
@@ -1115,8 +1061,6 @@ fn a_close_sends_its_frames_once_the_bursts_its_after_names_are_answered() {
     assert_eq!(closed["sent"][0]["resp"], "ack_addr", "the insert, shifted through the delete: {closed}");
     assert_eq!(read_afresh(&shell, &board, &draft), "b", "the replacement landed whole");
     assert!(!seen.lock().unwrap().iter().any(|e| e.name == EventName::Held && e.data["state"] == "moved"), "no `moved` said");
-    shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a close's frames after a death are answered `session_died`.
@@ -1133,8 +1077,7 @@ fn a_close_sends_its_frames_once_the_bursts_its_after_names_are_answered() {
 /// after a death answers `session_ended` and loses the list).
 #[test]
 fn a_close_whose_first_frame_meets_the_death_answers_each_later_frame_session_died() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
+    let (dir, sd) = daemon();
     let origin = format!("http://127.0.0.1:{}", sd.port());
     let (HeldGround { shell, seen, board, session, draft, at }, said) = held_ground_said(&dir, &sd);
     // The feed widens the session's supplement, then falls quiet: nothing
@@ -1174,8 +1117,6 @@ fn a_close_whose_first_frame_meets_the_death_answers_each_later_frame_session_di
     wait_for(&seen, |e| e.name == EventName::Held && e.data["doc"] == draft && e.data["state"] == "kept" && e.data["session"] == reopened);
     let read = shell.call("op", &json!({"session": reopened, "frame": skep_client::board::frames::retrieve_v(&draft, 1, 3)})).unwrap();
     assert_eq!(text_of(&read), "ab", "the held frame landed, and the unsent one never: {read}");
-    shell.shutdown();
-    sd.shutdown();
 }
 
 /// Returns a directory's shape: the file names and sizes under it, sorted.
@@ -1213,11 +1154,8 @@ fn dir_signature(root: &Path) -> Vec<(String, u64)> {
 /// now, which resends none of it.
 #[test]
 fn a_second_principals_file_is_untouched_and_unlisted() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let origin = format!("http://127.0.0.1:{}", sd.port());
-    let store = dir.path().join("store");
-    claim_board(&origin, &store);
+    let (dir, sd) = daemon();
+    let (origin, store) = claimed(&dir, &sd);
     // Principal 2's file, held before this shell opened: one line.
     let term = Board::new(Origin::parse(&origin).unwrap(), skep_client::PlainHttp::new()).board_term().unwrap().expect("H.1 stands on a claimed board");
     let held_dir = HeldDir::new(&store, skep_search::Chain::from_bytes(term.chain));
@@ -1290,11 +1228,8 @@ fn a_second_principals_file_is_untouched_and_unlisted() {
 /// file.
 #[test]
 fn a_halted_files_path_crosses_the_bridge_never_and_the_page_asks_to_show_it() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let origin = format!("http://127.0.0.1:{}", sd.port());
-    let store = dir.path().join("store");
-    claim_board(&origin, &store);
+    let (dir, sd) = daemon();
+    let (origin, store) = claimed(&dir, &sd);
     let term = Board::new(Origin::parse(&origin).unwrap(), skep_client::PlainHttp::new()).board_term().unwrap().expect("H.1 stands on a claimed board");
     let chain = skep_search::Chain::from_bytes(term.chain);
     HeldDir::new(&store, chain).ensure().unwrap();
@@ -1334,8 +1269,6 @@ fn a_halted_files_path_crosses_the_bridge_never_and_the_page_asks_to_show_it() {
     let crossed: Vec<String> = refusals.iter().chain(&answers).map(Value::to_string).chain(rx.try_iter().map(|e| e.data.to_string())).collect();
     let store_dir = store.display().to_string();
     assert!(crossed.iter().all(|text| !text.contains(&store_dir) && !text.contains("/held/") && !text.contains("principal-1.held")), "no path crosses: {crossed:?}");
-    shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a burst on a draft just minted is kept after a restart.
@@ -1348,12 +1281,9 @@ fn a_halted_files_path_crosses_the_bridge_never_and_the_page_asks_to_show_it() {
 /// mint's own row and faces the person's text).
 #[test]
 fn a_burst_held_on_a_draft_just_minted_is_kept_after_a_restart() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
+    let (dir, sd) = daemon();
     let port = sd.port();
-    let origin = format!("http://127.0.0.1:{port}");
-    let store = dir.path().join("store");
-    claim_board(&origin, &store);
+    let (origin, store) = claimed(&dir, &sd);
     let (shell, _lines) = open_shell(&origin, &store, SessionMode::Signed { principal: 1 });
     let seen = Arc::new(Mutex::new(Vec::new()));
     let _answerer = answer_moments(shell.subscribe(), Arc::clone(&shell.pending), Arc::clone(&seen));
@@ -1391,8 +1321,7 @@ fn a_burst_held_on_a_draft_just_minted_is_kept_after_a_restart() {
 /// account in its header, never an empty one.
 #[test]
 fn a_relaunch_with_its_board_down_lists_and_resends_the_held_line() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
+    let (dir, sd) = daemon();
     let port = sd.port();
     let origin = format!("http://127.0.0.1:{port}");
     let store = dir.path().join("store");
@@ -1452,8 +1381,7 @@ fn a_relaunch_with_its_board_down_lists_and_resends_the_held_line() {
 /// wake never probes while the commits come).
 #[test]
 fn the_probe_keeps_its_cadence_while_the_board_keeps_committing() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
+    let (dir, sd) = daemon();
     let HeldGround { shell, seen, board, session, draft, at } = held_ground(&dir, &sd);
     let writer = shell.call("session", &json!({"board": board})).unwrap()["session"].as_str().unwrap().to_string();
     let entry = shell.sessions.get(&session).unwrap();
@@ -1483,8 +1411,6 @@ fn the_probe_keeps_its_cadence_while_the_board_keeps_committing() {
     assert!(kept, "the line was not kept within three probe cadences while the board kept committing");
     let read = shell.call("op", &json!({"session": session, "frame": skep_client::board::frames::retrieve_v(&draft, 1, 2)})).unwrap();
     assert_eq!(text_of(&read), "ab", "{read}");
-    shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a stale burst is held moved and nothing of it lands.
@@ -1507,8 +1433,7 @@ fn the_probe_keeps_its_cadence_while_the_board_keeps_committing() {
 /// one that lists none shows every later window the document moved by no one).
 #[test]
 fn a_burst_typed_against_an_older_state_is_held_moved_and_nothing_lands() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
+    let (dir, sd) = daemon();
     let HeldGround { shell, seen, board, session, draft, at } = held_ground(&dir, &sd);
     // Another write on the draft: the ground's state `at` is older now.
     let moved = shell.call("op", &json!({"session": session, "frame": {"op": "insert", "doc": draft, "at": {"subspace": "1", "ordinal": "2"}, "values": ["b"], "as_of": at}})).unwrap();
@@ -1546,8 +1471,6 @@ fn a_burst_typed_against_an_older_state_is_held_moved_and_nothing_lands() {
     assert_eq!(landed["resp"], "ack_addr", "{landed}");
     let read = shell.call("op", &json!({"session": session, "frame": skep_client::board::frames::retrieve_v(&draft, 1, 3)})).unwrap();
     assert_eq!(text_of(&read), "axb", "{read}");
-    shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a document moved by a second device names its recorded label.
@@ -1561,8 +1484,7 @@ fn a_burst_typed_against_an_older_state_is_held_moved_and_nothing_lands() {
 /// device by hex).
 #[test]
 fn a_document_moved_by_a_second_device_names_its_recorded_label() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
+    let (dir, sd) = daemon();
     let origin = format!("http://127.0.0.1:{}", sd.port());
     let (store_a, store_b) = (dir.path().join("store-a"), dir.path().join("store-b"));
     claim_board(&origin, &store_a);
@@ -1614,8 +1536,7 @@ fn a_document_moved_by_a_second_device_names_its_recorded_label() {
 /// by nothing lands `x` before `a`).
 #[test]
 fn a_stale_burst_carrying_its_anchors_is_shifted_through_another_writers_change_and_lands_once() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
+    let (dir, sd) = daemon();
     let HeldGround { shell, seen, session, draft, at, .. } = held_ground(&dir, &sd);
     let image = shell.call("op", &json!({"session": session, "frame": skep_client::board::frames::image(&draft, 1, 1)})).unwrap();
     let a = image["ispans"][0]["i_start"].as_str().unwrap_or_else(|| panic!("the identity of `a`: {image}")).to_string();
@@ -1632,8 +1553,6 @@ fn a_stale_burst_carrying_its_anchors_is_shifted_through_another_writers_change_
     assert!(shell.call("held", &json!({"session": session})).unwrap().as_array().unwrap().is_empty(), "no line stands");
     assert!(!seen.lock().unwrap().iter().any(|e| e.name == EventName::Held), "no held event for a line entered, shifted and settled within one call");
     assert!(held_path(&dir.path().join("store")).is_none(), "the held file is gone");
-    shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a stale delete or rearrange is shifted by its span's units.
@@ -1654,8 +1573,7 @@ fn a_stale_burst_carrying_its_anchors_is_shifted_through_another_writers_change_
 /// place).
 #[test]
 fn a_stale_delete_or_rearrange_is_shifted_by_its_spans_own_units_and_lands_once() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
+    let (dir, sd) = daemon();
     let HeldGround { shell, session, .. } = held_ground(&dir, &sd);
     let op = |frame: Value, anchors: Option<&Value>| {
         let mut args = json!({"session": session, "frame": frame});
@@ -1700,8 +1618,6 @@ fn a_stale_delete_or_rearrange_is_shifted_by_its_spans_own_units_and_lands_once(
     assert!(changes_under(&shell.boards[0].board, &token, &draft, refilled).is_empty(), "a refusal commits nothing");
     let rows = shell.call("held", &json!({"session": session})).unwrap();
     assert_eq!((rows.as_array().unwrap().len(), rows[0]["cause"].as_str(), &rows[0]["anchors"]), (1, Some("moved"), &anchors), "{rows}");
-    shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that the shift reads an ispan placed twice at each place (skep #753).
@@ -1722,8 +1638,7 @@ fn a_stale_delete_or_rearrange_is_shifted_by_its_spans_own_units_and_lands_once(
 /// whole, `b` and `c` again, and deletes `b` and the other writer's `z`).
 #[test]
 fn a_stale_burst_is_shifted_through_a_run_the_document_places_twice() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
+    let (dir, sd) = daemon();
     let HeldGround { shell, session, .. } = held_ground(&dir, &sd);
     let op = |frame: Value, anchors: Option<&Value>| {
         let mut args = json!({"session": session, "frame": frame});
@@ -1777,8 +1692,6 @@ fn a_stale_burst_is_shifted_through_a_run_the_document_places_twice() {
     let held = op(json!({"op": "delete", "doc": zabcd, "p": position(3), "width": "2", "as_of": typed}), Some(&anchors));
     assert_eq!((held["resp"].as_str(), held["cause"].as_str()), (Some("held"), Some("moved")), "a delete whose span the other writer's copy cut is held moved: {held}");
     assert_eq!(text(&zabcd), "zabzcd", "nothing of it lands: the other writer's unit stands");
-    shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that the person's `send` on a moved document acknowledges the
@@ -1803,8 +1716,7 @@ fn a_stale_burst_is_shifted_through_a_run_the_document_places_twice() {
 /// resend).
 #[test]
 fn the_persons_send_on_a_moved_document_names_only_the_changes_since_it() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
+    let (dir, sd) = daemon();
     let HeldGround { shell, seen, session, draft, at, .. } = held_ground(&dir, &sd);
     let entry = shell.sessions.get(&session).unwrap();
     let SessionKind::Signed { fingerprint, .. } = entry.facts.kind.clone() else { panic!("a signed session holds a key") };
@@ -1855,8 +1767,6 @@ fn the_persons_send_on_a_moved_document_names_only_the_changes_since_it() {
     // Nothing of the burst landed.
     let read = shell.call("op", &json!({"session": session, "frame": skep_client::board::frames::retrieve_v(&draft, 1, 4)})).unwrap();
     assert_eq!(text_of(&read), "abc", "{read}");
-    shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that `probe()` answers the halt the `daemon` event said.
@@ -1868,8 +1778,7 @@ fn the_persons_send_on_a_moved_document_names_only_the_changes_since_it() {
 /// no write).
 #[test]
 fn probe_answers_the_halt_the_daemon_event_said() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
+    let (dir, sd) = daemon();
     let HeldGround { shell, session, draft, at, .. } = held_ground(&dir, &sd);
     let seen = Arc::new(Mutex::new(Vec::new()));
     let _answerer = answer_moments(shell.subscribe(), Arc::clone(&shell.pending), Arc::clone(&seen));
@@ -1896,8 +1805,7 @@ fn probe_answers_the_halt_the_daemon_event_said() {
 /// behind a held line says nothing until a write is held for it).
 #[test]
 fn a_head_that_will_not_read_is_told_before_any_write_and_probe_answers_it() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
+    let (dir, sd) = daemon();
     let origin = format!("http://127.0.0.1:{}", sd.port());
     let store = dir.path().join("store");
     let (library, bare) = claim_with_the_head_refused(&sd, &origin, &store);
@@ -2009,8 +1917,7 @@ fn claim_with_the_head_refused(sd: &Skepd, origin: &str, store: &Path) -> (Board
 #[test]
 fn a_burst_held_while_the_head_will_not_read_survives_a_relaunch_and_is_sent_once_it_reads() {
     use sha2::{Digest, Sha256};
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
+    let (dir, sd) = daemon();
     let origin = format!("http://127.0.0.1:{}", sd.port());
     let store = dir.path().join("store");
     let (library, bare) = claim_with_the_head_refused(&sd, &origin, &store);
@@ -2066,8 +1973,6 @@ fn a_burst_held_while_the_head_will_not_read_survives_a_relaunch_and_is_sent_onc
     assert!(held_path(&store).is_none(), "the board's file compacted away");
     let talk = lines.lock().unwrap().join("\n");
     assert!(talk.contains("1 held line joined the board's held file"), "the join said once: {talk}");
-    shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a second shell over the data directory reads alone at a
@@ -2089,8 +1994,7 @@ fn a_burst_held_while_the_head_will_not_read_survives_a_relaunch_and_is_sent_onc
 /// door of the past state's read refuses it `another_window`).
 #[test]
 fn a_second_shell_over_the_data_directory_refuses_every_write_and_holds_nothing() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
+    let (dir, sd) = daemon();
     let origin = format!("http://127.0.0.1:{}", sd.port());
     let store = dir.path().join("store");
     let HeldGround { shell, draft, at, .. } = held_ground(&dir, &sd);
@@ -2163,11 +2067,8 @@ fn a_second_shell_over_the_data_directory_refuses_every_write_and_holds_nothing(
 /// write).
 #[test]
 fn a_second_shell_is_told_another_shells_store_at_the_open_and_at_each_edge() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let origin = format!("http://127.0.0.1:{}", sd.port());
-    let store = dir.path().join("store");
-    claim_board(&origin, &store);
+    let (dir, sd) = daemon();
+    let (origin, store) = claimed(&dir, &sd);
     let open = |shell: &Shell, board: &str| -> Value {
         let opened = shell.call("session", &json!({"board": board})).unwrap();
         crate::shapes::assert_declared("SessionOpened", &opened);
@@ -2226,8 +2127,7 @@ fn a_second_shell_is_told_another_shells_store_at_the_open_and_at_each_edge() {
 /// a lock A holds).
 #[test]
 fn two_windows_across_a_boards_two_locks_leave_one_writer_and_never_none() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
+    let (dir, sd) = daemon();
     let origin = format!("http://127.0.0.1:{}", sd.port());
     let store = dir.path().join("store");
     let (library, bare) = claim_with_the_head_refused(&sd, &origin, &store);

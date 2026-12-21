@@ -260,11 +260,7 @@ fn the_merge_rows_are_refused_under_a_standing_hold_before_any_read() {
 /// document names a count the draft does not hold).
 #[test]
 fn a_confirm_over_a_held_line_of_the_rendering_draft_or_of_a_draft_also_names_is_refused_held_lines_until_it_clears() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let edition = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
-    let d = g.staged(&edition, "the quick brown fox");
+    let (g, edition, d) = staged_ground("the quick brown fox");
     g.call("publication.open", json!({"session": g.session, "draft": d, "doc": edition, "readable_drafts": [d], "published": [edition]})).unwrap_or_else(|r| panic!("{r}"));
     let first = g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
     assert_eq!(first["member"].as_str(), Some(format!("{edition}.1").as_str()), "{first}");
@@ -298,8 +294,6 @@ fn a_confirm_over_a_held_line_of_the_rendering_draft_or_of_a_draft_also_names_is
     // The lines gone, the shot goes out.
     let acked = g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("the lines gone, the confirm goes out: {r}"));
     assert_eq!((acked["outcome"].as_str(), acked["member"].as_str()), (Some("acknowledged"), Some(format!("{edition}.2").as_str())), "{acked}");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks the family's answers where no panel stands, and the row's members.
@@ -398,6 +392,22 @@ pub(super) struct Ground {
 
 pub(super) fn ground(dir: &TempDir, sd: &Skepd) -> Ground {
     ground_under(dir, sd, ArmConfig::default())
+}
+
+/// Returns the [`ground`] over a daemon of its own and a published edition.
+fn published_ground() -> (OverDaemon<Ground>, String) {
+    let g = over_daemon(ground);
+    let edition = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
+    (g, edition)
+}
+
+/// Returns the [`published_ground`] and a draft staged from its edition.
+///
+/// The draft holds `text` at its head (`Ground::staged`).
+fn staged_ground(text: &str) -> (OverDaemon<Ground>, String, String) {
+    let (g, edition) = published_ground();
+    let draft = g.staged(&edition, text);
+    (g, edition, draft)
 }
 
 /// [`ground`] with its shell opened under `arm`: `ArmConfig::Refuse` for a
@@ -671,11 +681,7 @@ pub(super) fn other_account(g: &Ground) -> Other {
 /// crossing as answered, nothing re-sent.
 #[test]
 fn the_family_publishes_a_drafts_links_and_answers_as_data() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let edition = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
-    let draft = g.staged(&edition, "the quick brown fox");
+    let (g, edition, draft) = staged_ground("the quick brown fox");
     let notes = g.draft("notes here");
     let set = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
     let citation = "1.1.0.1.0.1.0.3.13";
@@ -797,8 +803,6 @@ fn the_family_publishes_a_drafts_links_and_answers_as_data() {
     assert_eq!(g.position(), before, "a refusal commits nothing, and nothing is re-sent");
     let states = g.states_once(10);
     assert!(states.ends_with(&["sent".to_string(), "refused".to_string()]), "{states:?}");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that the open and the count answer THE FOLD (E4 1.8) and whether
@@ -815,11 +819,7 @@ fn the_family_publishes_a_drafts_links_and_answers_as_data() {
 /// the open and at the count.
 #[test]
 fn the_open_and_the_count_answer_the_fold_and_whether_p3_stands() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let edition = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
-    let draft = g.staged(&edition, "the quick brown fox");
+    let (g, edition, draft) = staged_ground("the quick brown fox");
     let notes = g.draft("notes here");
     let citation = "1.1.0.1.0.1.0.3.13";
     let link = g.addr(json!({"op": "make_link", "home": notes, "from": [{"source": draft, "span": {"start": "1.5", "width": "0.5"}}], "to": {"addrs": []}, "ty": {"addrs": [citation]}}));
@@ -858,8 +858,6 @@ fn the_open_and_the_count_answer_the_fold_and_whether_p3_stands() {
     assert_eq!(panel["p3_stands"], true, "a row folded by change");
     let counted = g.call("publication.count", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
     assert_eq!((counted["rows"][0]["changed_types"].clone(), counted["rows"][0]["unchanged_types"].clone()), (marks, citations), "the count answers the two folds as the open does: {counted}");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that the open and the count answer the document's own links.
@@ -909,9 +907,7 @@ fn the_open_and_the_count_answer_the_documents_own_links() {
 /// not stand.
 #[test]
 fn a_claimed_drafts_next_version_counts_no_own_link() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
+    let g = over_daemon(ground);
     let free = g.draft("a free-standing draft");
     let minting =
         g.call("publication.open", json!({"session": g.session, "draft": free, "mint": "1.0.1", "claim": true, "readable_drafts": [free], "published": []})).unwrap_or_else(|r| panic!("{r}"));
@@ -924,8 +920,6 @@ fn a_claimed_drafts_next_version_counts_no_own_link() {
     assert_eq!(homed_in_edition, 1, "the premise: the region read answers the edition claim through its whole-work end: {region}");
     let panel = g.call("publication.open", json!({"session": g.session, "draft": free, "doc": edition, "readable_drafts": [free], "published": [edition]})).unwrap_or_else(|r| panic!("{r}"));
     assert_eq!((panel["edition_links"].clone(), panel["p3_stands"].clone()), (json!(0), json!(false)), "the claim is no link on the new words: {panel}");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks the family's members are read in their form before the session
@@ -993,10 +987,7 @@ fn the_familys_members_are_read_in_their_form_before_the_session() {
 #[test]
 fn the_family_publishes_another_drafts_words_as_the_documents_own_and_a_draft_behind_the_head_lands_a_daughter_on_any_device() {
     use skep_client::board::frames::{find_links_four, read_link, retrieve_v, unit_span, Slot, T_CORRESPONDENCE};
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let edition = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
+    let (g, edition) = published_ground();
     // D, staged from the bare document, publishes E.1.
     let d = g.staged(&edition, "the quick brown fox");
     g.call("publication.open", json!({"session": g.session, "draft": d, "doc": edition, "readable_drafts": [d], "published": [edition]})).unwrap_or_else(|r| panic!("{r}"));
@@ -1050,7 +1041,7 @@ fn the_family_publishes_another_drafts_words_as_the_documents_own_and_a_draft_be
     // directory of its own holding the same key (`second_device`), D behind
     // the head, the page's `base` read by nothing — the daughter landing.
     g.shell.shutdown();
-    let g = second_device(&dir, &sd);
+    let g = second_device(&g.dir, &g.sd);
     let behind = g.call("publication.open", json!({"session": g.session, "draft": d, "doc": edition, "base": e2, "readable_drafts": [d], "published": [edition]})).unwrap_or_else(|r| panic!("{r}"));
     assert_eq!((behind["windows"].clone(), behind["inherited"].clone()), (json!([]), json!([])), "{behind}");
     assert_eq!((&behind["standing"], &behind["left_behind"]), (&json!("behind"), &json!([])), "told, never refused; a daughter leaves no draft behind: {behind}");
@@ -1078,8 +1069,6 @@ fn the_family_publishes_another_drafts_words_as_the_documents_own_and_a_draft_be
     crate::shapes::assert_declared("PublicationPanel", &minted);
     assert_eq!((minted.get("standing"), &minted["left_behind"]), (None, &json!([])), "no chain, no standing: {minted}");
     assert_eq!(g.call("publication.cancel", json!({"session": g.session})).unwrap(), json!({}));
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks a family confirm over a draft `also` names that moved since the
@@ -1099,11 +1088,7 @@ fn the_family_publishes_another_drafts_words_as_the_documents_own_and_a_draft_be
 #[test]
 fn a_family_confirm_over_an_also_draft_moved_since_the_panel_sends_no_place_for_it_and_leaves_it_as_it_stands() {
     use skep_client::board::frames::image;
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let edition = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
-    let d = g.staged(&edition, "the quick brown fox");
+    let (g, edition, d) = staged_ground("the quick brown fox");
     g.call("publication.open", json!({"session": g.session, "draft": d, "doc": edition, "readable_drafts": [d], "published": [edition]})).unwrap_or_else(|r| panic!("{r}"));
     g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
     g.op(json!({"op": "insert", "doc": d, "at": {"subspace": "1", "ordinal": "20"}, "values": [" again"], "as_of": g.position()}));
@@ -1125,8 +1110,6 @@ fn a_family_confirm_over_an_also_draft_moved_since_the_panel_sends_no_place_for_
     let rows = changes_under(&entry.board, &entry.token, &edition, at - 1);
     let row = rows.iter().find(|r| r["at"] == at && r["op"] == "publish").unwrap_or_else(|| panic!("the publish row at {at}: {rows:?}"));
     assert_eq!(row["docs"], json!([e2, a_draft, d]), "D named for the record homed in it: {row}");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks the answers at a window's parts against the daemon (B3-S11 P2
@@ -1145,11 +1128,7 @@ fn a_family_confirm_over_an_also_draft_moved_since_the_panel_sends_no_place_for_
 /// on the edition's words.
 #[test]
 fn a_windows_parts_take_their_own_answers_and_each_answer_re_keys_the_panel() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let edition = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
-    let draft = g.staged(&edition, "the quick brown fox");
+    let (g, edition, draft) = staged_ground("the quick brown fox");
     let origin = g.draft("quote");
     let notes = g.draft("notes here");
     let citation = "1.1.0.1.0.1.0.3.13";
@@ -1188,8 +1167,6 @@ fn a_windows_parts_take_their_own_answers_and_each_answer_re_keys_the_panel() {
     let acked = g.call("publication.confirm", json!({"session": g.session, "switches": {"on": [notes]}, "answers": {"1.0": "counterpart"}})).unwrap_or_else(|r| panic!("{r}"));
     crate::shapes::assert_declared("Acknowledged", &acked);
     assert_eq!(acked["member"], format!("{edition}.1"), "{acked}");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks the lineage re-statement's face, as `confirm` composes it and as
@@ -1250,11 +1227,7 @@ fn the_refusals_that_name_a_draft_carry_it() {
 /// never the daughter E.1.1 its first base alone would place it under.
 #[test]
 fn a_publication_that_only_removes_words_leaves_the_next_landing_after_the_version_it_made() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let edition = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
-    let first = g.staged(&edition, "the quick brown fox");
+    let (g, edition, first) = staged_ground("the quick brown fox");
     g.call("publication.open", json!({"session": g.session, "draft": first, "doc": edition, "readable_drafts": [first], "published": [edition]})).unwrap_or_else(|r| panic!("{r}"));
     let e1 = g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"))["member"].as_str().expect("E.1").to_string();
     // D, staged from E.1: its words by identity, its base E.1.
@@ -1277,8 +1250,6 @@ fn a_publication_that_only_removes_words_leaves_the_next_landing_after_the_versi
         landed.push(member);
     }
     assert_eq!(landed, [format!("{edition}.2"), format!("{edition}.3")], "after the version the first shot made, never the daughter E.1.1");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a draft staged through `stage` publishes from the base the
@@ -1297,10 +1268,7 @@ fn a_publication_that_only_removes_words_leaves_the_next_landing_after_the_versi
 #[test]
 fn a_staged_draft_publishes_from_the_base_the_board_recorded_and_a_fork_alone_is_unrecorded() {
     use skep_client::board::frames::{doc_metadata, find_links_four, retrieve_v, stage, unit_span, Slot};
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let edition = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
+    let (g, edition) = published_ground();
     let open = |draft: &str| g.call("publication.open", json!({"session": g.session, "draft": draft, "doc": edition, "readable_drafts": [draft], "published": [edition]}));
     let confirm = || g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
     // D, staged from the bare document, publishes E.1, then E.2.
@@ -1333,8 +1301,6 @@ fn a_staged_draft_publishes_from_the_base_the_board_recorded_and_a_fork_alone_is
     let unrecorded = open(&f).unwrap_err();
     let v = unrecorded.to_value();
     assert_eq!((unrecorded.name(), v["draft"].as_str(), v["doc"].as_str(), v["reason"].as_str()), ("base_unrecorded", Some(f.as_str()), Some(edition.as_str()), Some("no_record")), "{v}");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks a first draft's standing and the family it leaves behind (D4 (a);
@@ -1355,10 +1321,7 @@ fn a_staged_draft_publishes_from_the_base_the_board_recorded_and_a_fork_alone_is
 #[test]
 fn a_first_drafts_standing_is_typed_and_once_version_one_stands_it_publishes_beside_it() {
     use skep_client::board::frames::retrieve_v;
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let edition = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
+    let (g, edition) = published_ground();
     let open = |draft: &str| g.call("publication.open", json!({"session": g.session, "draft": draft, "doc": edition, "readable_drafts": [draft], "published": [edition]}));
     let confirm = || g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
     let read = |doc: &str, width: u64| g.call("op", json!({"guest": true, "board": g.board, "frame": retrieve_v(doc, 1, width)})).unwrap()["items"][0]["content"].clone();
@@ -1394,8 +1357,6 @@ fn a_first_drafts_standing_is_typed_and_once_version_one_stands_it_publishes_bes
     assert_eq!(read(&e12, 14), "an early start");
     assert_eq!(read(&edition, 19), "the quick brown fox", "the edition still reads version 1: a daughter moves no head");
     assert_eq!(g.call("publication.count", json!({"session": g.session})).unwrap_err().name(), "no_panel", "the panels went with their acknowledgments");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that version 1 landing between a first draft's open and its
@@ -1413,16 +1374,13 @@ fn a_first_drafts_standing_is_typed_and_once_version_one_stands_it_publishes_bes
 /// `superseded_first` is told, never refused.
 #[test]
 fn version_one_landing_between_a_first_drafts_open_and_its_confirm_is_restated_and_the_daughter_lands_next() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let edition = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
+    let (g, edition) = published_ground();
     let open = |g: &Ground, draft: &str| g.call("publication.open", json!({"session": g.session, "draft": draft, "doc": edition, "readable_drafts": [draft], "published": [edition]})).unwrap_or_else(|r| panic!("{r}"));
     let b = g.staged(&edition, "an early start");
     let d = g.staged(&edition, "the quick brown fox");
     assert_eq!(open(&g, &b)["standing"], "first", "the bare document's chain is empty");
     // The second device publishes D as version 1 while B's panel stands here.
-    let second = second_device(&dir, &sd);
+    let second = second_device(&g.dir, &g.sd);
     open(&second, &d);
     let e1 = format!("{edition}.1");
     let sibling = second.call("publication.confirm", json!({"session": second.session})).unwrap_or_else(|r| panic!("{r}"));
@@ -1440,8 +1398,6 @@ fn version_one_landing_between_a_first_drafts_open_and_its_confirm_is_restated_a
     assert_eq!(g.states_once(3), ["restated", "sent", "acknowledged"], "{:?}", g.states());
     let read = g.call("op", json!({"guest": true, "board": g.board, "frame": skep_client::board::frames::retrieve_v(&e11, 1, 14)})).unwrap();
     assert_eq!(read["items"][0]["content"], "an early start");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a sibling's shot landing while a panel stands is re-stated at
@@ -1457,10 +1413,7 @@ fn version_one_landing_between_a_first_drafts_open_and_its_confirm_is_restated_a
 /// told, never refused.
 #[test]
 fn a_siblings_shot_between_the_open_and_the_confirm_is_restated_and_nothing_lands() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let edition = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
+    let (g, edition) = published_ground();
     let open = |g: &Ground, draft: &str| g.call("publication.open", json!({"session": g.session, "draft": draft, "doc": edition, "readable_drafts": [draft], "published": [edition]})).unwrap_or_else(|r| panic!("{r}"));
     let d = g.staged(&edition, "the quick brown fox");
     open(&g, &d);
@@ -1470,7 +1423,7 @@ fn a_siblings_shot_between_the_open_and_the_confirm_is_restated_and_nothing_land
     let t = g.staged(&e1, "another sibling ");
     assert_eq!(open(&g, &s)["standing"], "at_head", "S's base E.1 heads the chain");
     // The second device publishes T while S's panel stands here.
-    let second = second_device(&dir, &sd);
+    let second = second_device(&g.dir, &g.sd);
     open(&second, &t);
     let sibling = second.call("publication.confirm", json!({"session": second.session})).unwrap_or_else(|r| panic!("{r}"));
     assert_eq!(sibling["member"].as_str(), Some(format!("{edition}.2").as_str()), "{sibling}");
@@ -1483,8 +1436,6 @@ fn a_siblings_shot_between_the_open_and_the_confirm_is_restated_and_nothing_land
     assert_eq!(g.states_once(3), ["sent", "acknowledged", "restated"], "{:?}", g.states());
     let daughter = g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
     assert_eq!((daughter["outcome"].as_str(), daughter["member"].as_str()), (Some("acknowledged"), Some(format!("{e1}.1").as_str())), "behind is told, never refused: {daughter}");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a draft's standing is read alone, names the head, and holds
@@ -1510,10 +1461,7 @@ fn a_siblings_shot_between_the_open_and_the_confirm_is_restated_and_nothing_land
 /// standing's name holds sends over a newer head unsaid).
 #[test]
 fn the_standing_is_read_alone_and_names_the_head() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let edition = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
+    let (g, edition) = published_ground();
     let standing = |draft: &str, also: &[&str]| g.call("publication.standing", json!({"session": g.session, "draft": draft, "doc": edition, "also": also})).unwrap_or_else(|r| panic!("{draft}: {r}"));
     let open = |g: &Ground, draft: &str| g.call("publication.open", json!({"session": g.session, "draft": draft, "doc": edition, "readable_drafts": [draft], "published": [edition]})).unwrap_or_else(|r| panic!("{draft}: {r}"));
     let confirm = |g: &Ground| g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
@@ -1542,7 +1490,7 @@ fn the_standing_is_read_alone_and_names_the_head() {
     assert!(again.get("hold").is_none(), "nothing put in front of T's panel: {again}");
     g.call("publication.cancel", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
     // T lands E.2 from a second device: S is behind, E.2 named.
-    let second = second_device(&dir, &sd);
+    let second = second_device(&g.dir, &g.sd);
     let e2 = format!("{edition}.2");
     assert_eq!(publish(&second, &t)["member"].as_str(), Some(e2.as_str()));
     let behind = standing(&s, &[]);
@@ -1577,7 +1525,7 @@ fn the_standing_is_read_alone_and_names_the_head() {
     let elsewhere = g.call("publication.standing", json!({"session": g.session, "draft": s, "doc": other})).unwrap_err();
     assert_eq!((elsewhere.name(), elsewhere.to_value()["reason"].as_str()), ("base_unrecorded", Some("other_chain")), "{elsewhere}");
     // A second window over the store reads alone: the standing is a read.
-    let (window, _) = open_shell(&format!("http://127.0.0.1:{}", sd.port()), &dir.path().join("store"), SessionMode::Signed { principal: 1 });
+    let (window, _) = open_shell(&format!("http://127.0.0.1:{}", g.sd.port()), &g.dir.path().join("store"), SessionMode::Signed { principal: 1 });
     let board = window.board_references().remove(0);
     let opened = window.call("session", &json!({"board": board})).unwrap_or_else(|r| panic!("{r}"));
     assert_eq!(opened["another_window"], true, "premise: another shell holds the store: {opened}");
@@ -1585,9 +1533,6 @@ fn the_standing_is_read_alone_and_names_the_head() {
     assert_eq!((there["standing"].as_str(), there["head"].as_str()), (Some("behind"), Some(e3.as_str())), "{there}");
     let refused = window.call("publication.open", &json!({"session": opened["session"], "draft": s, "doc": edition})).unwrap_err();
     assert_eq!(refused.name(), "another_window", "the panel's open meets the door, the read does not: {refused}");
-    window.shutdown();
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that the family left behind holds the person's own drafts alone,
@@ -1605,11 +1550,7 @@ fn the_standing_is_read_alone_and_names_the_head() {
 /// published documents alone).
 #[test]
 fn a_sub_accounts_draft_on_the_base_is_never_in_the_family_left_behind() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let edition = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
-    let d = g.staged(&edition, "the quick brown fox");
+    let (g, edition, d) = staged_ground("the quick brown fox");
     g.call("publication.open", json!({"session": g.session, "draft": d, "doc": edition, "readable_drafts": [d], "published": [edition]})).unwrap_or_else(|r| panic!("{r}"));
     let e1 = format!("{edition}.1");
     let acked = g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
@@ -1626,8 +1567,6 @@ fn a_sub_accounts_draft_on_the_base_is_never_in_the_family_left_behind() {
     let panel = g.call("publication.open", json!({"session": g.session, "draft": s, "doc": edition})).unwrap_or_else(|r| panic!("{r}"));
     crate::shapes::assert_declared("PublicationPanel", &panel);
     assert_eq!((&panel["standing"], &panel["left_behind"]), (&json!("at_head"), &json!([d, t])), "the same family off the shell's own list: {panel}");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that the shell's own list of published documents holds the
@@ -1647,11 +1586,7 @@ fn a_sub_accounts_draft_on_the_base_is_never_in_the_family_left_behind() {
 /// tests the account exactly for the drafts alone).
 #[test]
 fn a_sub_accounts_published_home_is_no_read_with_key_and_no_destination() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let edition = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
-    let draft = g.staged(&edition, "the quick brown fox");
+    let (g, edition, draft) = staged_ground("the quick brown fox");
     let notes = g.draft("notes here");
     let set = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
     g.addr(json!({"op": "make_link", "home": notes, "from": [{"source": draft, "span": {"start": "1.5", "width": "0.5"}}], "to": {"addrs": []}, "ty": {"addrs": ["1.1.0.1.0.1.0.3.13"]}}));
@@ -1670,8 +1605,6 @@ fn a_sub_accounts_published_home_is_no_read_with_key_and_no_destination() {
     }
     let counted = count(&set).unwrap_or_else(|r| panic!("{r}"));
     assert_eq!(counted["count"]["read_with"], json!([set]), "the person's set, a destination the board admits: {counted}");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a base moved since the panel at an unmoved standing is
@@ -1692,11 +1625,7 @@ fn a_sub_accounts_published_home_is_no_read_with_key_and_no_destination() {
 /// and never lands).
 #[test]
 fn a_moved_base_at_an_unmoved_standing_is_restated_and_the_next_confirm_sends_against_it() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let edition = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
-    let d = g.staged(&edition, "the quick brown fox");
+    let (g, edition, d) = staged_ground("the quick brown fox");
     g.call("publication.open", json!({"session": g.session, "draft": d, "doc": edition, "readable_drafts": [d], "published": [edition]})).unwrap_or_else(|r| panic!("{r}"));
     let e1 = format!("{edition}.1");
     assert_eq!(g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"))["member"].as_str(), Some(e1.as_str()));
@@ -1704,7 +1633,7 @@ fn a_moved_base_at_an_unmoved_standing_is_restated_and_the_next_confirm_sends_ag
     let open = |g: &Ground, first_word: u64| g.call("publication.open", json!({"session": g.session, "draft": s, "doc": edition, "selection": [{"origin": s, "i_start": first_word, "width": 6}], "readable_drafts": [s], "published": [edition]})).unwrap_or_else(|r| panic!("{r}"));
     assert_eq!(open(&g, 7)["standing"], "at_head", "S's base E.1 heads the chain");
     // The second device publishes S's first six words while this panel stands.
-    let second = second_device(&dir, &sd);
+    let second = second_device(&g.dir, &g.sd);
     open(&second, 1);
     let e2 = format!("{edition}.2");
     let sibling = second.call("publication.confirm", json!({"session": second.session})).unwrap_or_else(|r| panic!("{r}"));
@@ -1722,8 +1651,6 @@ fn a_moved_base_at_an_unmoved_standing_is_restated_and_the_next_confirm_sends_ag
     let e3 = format!("{edition}.3");
     assert_eq!((acked["outcome"].as_str(), acked["member"].as_str()), (Some("acknowledged"), Some(e3.as_str())), "the next member after the moved base, never E.1's daughter: {acked}");
     assert_eq!(g.text(&e3, 6), "ghijkl", "the held words are what the member holds");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a base differing from the panel's by its extent alone is
@@ -1741,11 +1668,7 @@ fn a_moved_base_at_an_unmoved_standing_is_restated_and_the_next_confirm_sends_ag
 #[test]
 fn a_base_moved_by_its_extent_alone_is_re_stated() {
     use skep_client::board::frames::{image, placed, set_arrangement, shot_ispan};
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let edition = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
-    let d = g.staged(&edition, "the quick brown fox");
+    let (g, edition, d) = staged_ground("the quick brown fox");
     g.call("publication.open", json!({"session": g.session, "draft": d, "doc": edition, "readable_drafts": [d], "published": [edition]})).unwrap_or_else(|r| panic!("{r}"));
     let e1 = format!("{edition}.1");
     assert_eq!(g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"))["member"].as_str(), Some(e1.as_str()));
@@ -1774,8 +1697,6 @@ fn a_base_moved_by_its_extent_alone_is_re_stated() {
     let rows = changes_under(&entry.board, &entry.token, &edition, at - 1);
     let row = rows.iter().find(|r| r["at"] == at && r["op"] == "publish").unwrap_or_else(|| panic!("the publish row at {at}: {rows:?}"));
     assert_eq!(row["base_extent"].as_str(), Some("5"), "the extent the re-read named: {row}");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// The whole-draft read follows the image's pages: a draft cut into 5,001
@@ -1785,9 +1706,7 @@ fn a_base_moved_by_its_extent_alone_is_re_stated() {
 /// the draft).
 #[test]
 fn the_whole_draft_read_follows_the_images_pages() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
+    let g = over_daemon(ground);
     let d = g.draft(&"a".repeat(2_501));
     let cuts: Vec<Value> = (2..=2_501).map(|at| frames::minted(at, 0, "b")).collect();
     g.op(frames::edit(&d, &cuts, g.position(), None));
@@ -1823,11 +1742,7 @@ fn the_whole_draft_read_follows_the_images_pages() {
 /// difference says ispans moved that the panel re-took).
 #[test]
 fn a_whole_draft_panel_re_takes_the_draft_when_its_base_moves() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let edition = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
-    let d = g.staged(&edition, "the quick brown fox");
+    let (g, edition, d) = staged_ground("the quick brown fox");
     let open = |g: &Ground, draft: &str| g.call("publication.open", json!({"session": g.session, "draft": draft, "doc": edition, "readable_drafts": [draft], "published": [edition]})).unwrap_or_else(|r| panic!("{r}"));
     let confirm = |g: &Ground| g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
     let restated = |base: &str, standing: Option<&str>| {
@@ -1839,7 +1754,7 @@ fn a_whole_draft_panel_re_takes_the_draft_when_its_base_moves() {
     };
     let unchanged = |refused: Value| assert_eq!((refused["outcome"].as_str(), refused["arm"].as_str(), refused["inert"].as_str()), (Some("refused"), Some("inert"), Some("unchanged")), "{refused}");
     assert_eq!(open(&g, &d)["standing"], "first", "the panel of the whole draft, the bare document's chain empty");
-    let second = second_device(&dir, &sd);
+    let second = second_device(&g.dir, &g.sd);
     open(&second, &d);
     let e1 = format!("{edition}.1");
     assert_eq!(confirm(&second)["member"].as_str(), Some(e1.as_str()), "the whole draft published from the second device");
@@ -1885,8 +1800,6 @@ fn a_whole_draft_panel_re_takes_the_draft_when_its_base_moves() {
     let e4 = format!("{edition}.4");
     assert_eq!((acked["outcome"].as_str(), acked["member"].as_str()), (Some("acknowledged"), Some(e4.as_str())), "the whole of S as it now stands, against E.3: {acked}");
     assert_eq!(g.text(&e4, 12), "abcdefghijkl", "the words a whole-draft command publishes, the published six among them");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a held selection the draft has wholly left is re-stated and
@@ -1905,11 +1818,7 @@ fn a_whole_draft_panel_re_takes_the_draft_when_its_base_moves() {
 /// member too).
 #[test]
 fn a_held_selection_the_draft_has_wholly_left_is_re_stated_and_then_refused() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let edition = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
-    let d = g.staged(&edition, "the quick brown fox");
+    let (g, edition, d) = staged_ground("the quick brown fox");
     let open = |g: &Ground, draft: &str, selection: Option<Value>| {
         let mut args = json!({"session": g.session, "draft": draft, "doc": edition, "readable_drafts": [draft], "published": [edition]});
         if let Some(selection) = selection {
@@ -1925,7 +1834,7 @@ fn a_held_selection_the_draft_has_wholly_left_is_re_stated_and_then_refused() {
     // D's fresh words are the draft's own ispan past E.1's nineteen: the open's
     // strict read is the premise that it stands whole there.
     open(&g, &d, Some(json!([{"origin": d, "i_start": 20, "width": 6}])));
-    let second = second_device(&dir, &sd);
+    let second = second_device(&g.dir, &g.sd);
     open(&second, &d, None);
     let e2 = format!("{edition}.2");
     assert_eq!(confirm(&second).unwrap_or_else(|r| panic!("{r}"))["member"].as_str(), Some(e2.as_str()), "the second device publishes the whole draft, the held ispan re-windowed");
@@ -1956,8 +1865,6 @@ fn a_held_selection_the_draft_has_wholly_left_is_re_stated_and_then_refused() {
     let refused = confirm(&g).unwrap_err();
     assert_eq!(refused.name(), "selection_not_arranged", "{refused}");
     assert_eq!(g.position(), before, "nothing sent: no empty version");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks the open's read of the draft's merge marker and the claim it
@@ -1985,10 +1892,7 @@ fn a_held_selection_the_draft_has_wholly_left_is_re_stated_and_then_refused() {
 /// composes the claim from `sides` unfiltered claims a private draft).
 #[test]
 fn the_open_on_a_marked_draft_carries_the_claim_only_where_the_markers_head_is_the_trunks() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let edition = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
+    let (g, edition) = published_ground();
     let open = |g: &Ground, draft: &str| g.call("publication.open", json!({"session": g.session, "draft": draft, "doc": edition, "readable_drafts": [draft], "published": [edition]})).unwrap_or_else(|r| panic!("{r}"));
     let confirm = |g: &Ground| g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
     // D publishes E.1, then E.2; S, behind at E.1, publishes the daughter
@@ -2039,7 +1943,7 @@ fn the_open_on_a_marked_draft_carries_the_claim_only_where_the_markers_head_is_t
     let l2 = g.addr(skep_client::board::frames::stage(&e3, None));
     let landed = g.call("merge.compose", json!({"session": g.session, "doc": edition, "alternative": e21, "into": l2})).unwrap_or_else(|r| panic!("{r}"));
     assert_eq!(landed["outcome"].as_str(), Some("landed"), "{landed}");
-    let second = second_device(&dir, &sd);
+    let second = second_device(&g.dir, &g.sd);
     let t = second.addr(skep_client::board::frames::stage(&e3, None));
     second.op(json!({"op": "insert", "doc": t, "at": {"subspace": "1", "ordinal": "20"}, "values": ["!"], "as_of": second.position()}));
     open(&second, &t);
@@ -2057,8 +1961,6 @@ fn the_open_on_a_marked_draft_carries_the_claim_only_where_the_markers_head_is_t
     assert_eq!(unmarked["count"]["supersede"], json!([]), "{unmarked}");
     let acked = confirm(&g);
     assert_eq!((acked["member"].as_str(), acked["supersede"].clone()), (Some(format!("{edition}.5").as_str()), json!([])), "{acked}");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a draft placing one ispan twice publishes whole (skep #753).
@@ -2073,11 +1975,7 @@ fn the_open_on_a_marked_draft_carries_the_claim_only_where_the_markers_head_is_t
 #[test]
 fn a_draft_placing_an_ispan_of_its_own_words_twice_publishes_whole() {
     use skep_client::board::frames::retrieve_v;
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let edition = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
-    let draft = g.staged(&edition, "abcd");
+    let (g, edition, draft) = staged_ground("abcd");
     let text = |read: &Value| -> String { read["items"].as_array().unwrap().iter().map(|i| i["content"].as_str().unwrap_or("")).collect() };
     g.op(json!({"op": "copy", "doc": draft, "at": {"subspace": "1", "ordinal": "5"}, "specs": [{"source": draft, "span": {"start": "1.1", "width": "0.4"}}], "as_of": g.position()}));
     assert_eq!(text(&g.op(retrieve_v(&draft, 1, 9))), "abcdabcd");
@@ -2087,8 +1985,6 @@ fn a_draft_placing_an_ispan_of_its_own_words_twice_publishes_whole() {
     assert_eq!((acked["outcome"].as_str(), acked["member"].as_str()), (Some("acknowledged"), Some(e1.as_str())), "{acked}");
     let member = g.call("op", json!({"guest": true, "board": g.board, "frame": retrieve_v(&e1, 1, 9)})).unwrap();
     assert_eq!(text(&member), "abcdabcd", "the member holds the ispan at both places: {member}");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a held ispan arranged at a second place since the panel is
@@ -2101,11 +1997,7 @@ fn a_draft_placing_an_ispan_of_its_own_words_twice_publishes_whole() {
 #[test]
 fn an_ispan_arranged_at_a_second_place_since_the_panel_is_re_stated_and_lands_at_both() {
     use skep_client::board::frames::retrieve_v;
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let edition = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
-    let draft = g.staged(&edition, "abcd");
+    let (g, edition, draft) = staged_ground("abcd");
     g.call("publication.open", json!({"session": g.session, "draft": draft, "doc": edition, "readable_drafts": [draft], "published": [edition]})).unwrap_or_else(|r| panic!("{r}"));
     g.op(json!({"op": "copy", "doc": draft, "at": {"subspace": "1", "ordinal": "5"}, "specs": [{"source": draft, "span": {"start": "1.1", "width": "0.4"}}], "as_of": g.position()}));
     assert_eq!(g.text(&draft, 9), "abcdabcd", "the premise: the ispan twice since the panel");
@@ -2121,8 +2013,6 @@ fn an_ispan_arranged_at_a_second_place_since_the_panel_is_re_stated_and_lands_at
     let member = g.call("op", json!({"guest": true, "board": g.board, "frame": retrieve_v(&e1, 1, 9)})).unwrap();
     assert_eq!(member["items"].as_array().unwrap().iter().map(|i| i["content"].as_str().unwrap_or("")).collect::<String>(), "abcdabcd", "the version holds what the draft shows: {member}");
     assert_eq!(g.states_once(3), ["restated", "sent", "acknowledged"], "{:?}", g.states());
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a held panel's re-open keeps a second place the re-statement
@@ -2136,11 +2026,7 @@ fn an_ispan_arranged_at_a_second_place_since_the_panel_is_re_stated_and_lands_at
 #[test]
 fn a_held_panels_re_open_keeps_a_second_place_the_re_statement_showed() {
     use skep_client::board::frames::retrieve_v;
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let edition = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
-    let draft = g.staged(&edition, "abcd");
+    let (g, edition, draft) = staged_ground("abcd");
     let origin = g.draft("quote");
     g.op(json!({"op": "copy", "doc": draft, "at": {"subspace": "1", "ordinal": "5"}, "specs": [{"source": origin, "span": {"start": "1.1", "width": "0.5"}}], "as_of": g.position()}));
     let open_draft = json!({"session": g.session, "draft": draft, "doc": edition, "readable_drafts": [draft, origin], "published": [edition]});
@@ -2161,8 +2047,6 @@ fn a_held_panels_re_open_keeps_a_second_place_the_re_statement_showed() {
     let e1 = format!("{edition}.1");
     let member = g.call("op", json!({"guest": true, "board": g.board, "frame": retrieve_v(&e1, 1, 14)})).unwrap();
     assert_eq!(member["items"].as_array().unwrap().iter().map(|i| i["content"].as_str().unwrap_or("")).collect::<String>(), "abcdquoteabcd", "the ispan at both places, the window by its counterpart: {member}");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that an open in another form than a held panel's is refused.
@@ -2179,11 +2063,7 @@ fn a_held_panels_re_open_keeps_a_second_place_the_re_statement_showed() {
 /// or drop the panel at the refusal, and that compare ahead of the selection).
 #[test]
 fn an_open_in_another_form_than_a_held_panels_is_refused_and_every_panel_stands_as_it_stood() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let edition = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
-    let a = g.staged(&edition, "abcd");
+    let (g, edition, a) = staged_ground("abcd");
     let b = g.draft("elsewhere");
     let mint = |draft: &str| json!({"session": g.session, "draft": draft, "mint": "1.0.1", "readable_drafts": [draft], "published": [edition]});
     g.call("publication.open", mint(&a)).unwrap_or_else(|r| panic!("{r}"));
@@ -2204,8 +2084,6 @@ fn an_open_in_another_form_than_a_held_panels_is_refused_and_every_panel_stands_
         .call("publication.open", json!({"session": g.session, "draft": a, "doc": edition, "selection": selection, "readable_drafts": [a], "published": [edition]}))
         .unwrap_or_else(|r| panic!("a differing selection ends the hold: {r}"));
     assert_eq!((fresh["standing"].as_str(), fresh.get("hold")), (Some("first"), None), "opened afresh at the document form: {fresh}");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that each member a re-open passes is compared with the panel's.
@@ -2224,10 +2102,7 @@ fn an_open_in_another_form_than_a_held_panels_is_refused_and_every_panel_stands_
 /// `readable_drafts` without the draft).
 #[test]
 fn every_member_a_re_open_passes_is_the_panels_and_one_left_out_is_its_own() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let edition = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
+    let (g, edition) = published_ground();
     let other = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
     let a = g.staged(&edition, "abcd");
     let b = g.draft("elsewhere");
@@ -2259,8 +2134,6 @@ fn every_member_a_re_open_passes_is_the_panels_and_one_left_out_is_its_own() {
     g.call("publication.open", open_b).unwrap_or_else(|r| panic!("{r}"));
     let left_out = open_a(json!({"doc": edition})).unwrap_or_else(|r| panic!("the members left out the panel's own: {r}"));
     assert_eq!((left_out["hold"]["since"].is_u64(), left_out["count"]["claim"].as_bool()), (true, Some(true)), "re-opened with the claim it holds: {left_out}");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that the same open after a `restated` confirm re-opens the panel.
@@ -2275,11 +2148,7 @@ fn every_member_a_re_open_passes_is_the_panels_and_one_left_out_is_its_own() {
 /// joining it refuses the re-open).
 #[test]
 fn the_same_open_after_a_restated_confirm_re_opens_the_panel_and_lands() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let edition = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
-    let draft = g.staged(&edition, "abcd");
+    let (g, edition, draft) = staged_ground("abcd");
     let inputs = json!({"session": g.session, "draft": draft, "doc": edition, "readable_drafts": [], "published": [edition]});
     g.call("publication.open", inputs.clone()).unwrap_or_else(|r| panic!("{r}"));
     g.op(json!({"op": "copy", "doc": draft, "at": {"subspace": "1", "ordinal": "5"}, "specs": [{"source": draft, "span": {"start": "1.1", "width": "0.4"}}], "as_of": g.position()}));
@@ -2291,8 +2160,6 @@ fn the_same_open_after_a_restated_confirm_re_opens_the_panel_and_lands() {
     assert_eq!((acked["outcome"].as_str(), acked["member"].as_str()), (Some("acknowledged"), Some(e1.as_str())), "{acked}");
     let member = g.call("op", json!({"guest": true, "board": g.board, "frame": skep_client::board::frames::retrieve_v(&e1, 1, 9)})).unwrap();
     assert_eq!(member["items"].as_array().unwrap().iter().map(|i| i["content"].as_str().unwrap_or("")).collect::<String>(), "abcdabcd", "{member}");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// THE PRIVATE RIDER through the shell (the link-sets design §5.7 (vi′);
@@ -2308,11 +2175,7 @@ fn the_same_open_after_a_restated_confirm_re_opens_the_panel_and_lands() {
 fn a_held_removals_original_is_answered_under_its_shape_and_ended_by_the_confirm() {
     use skep_client::board::frames::{find_links_ftt, T_HELD_REMOVAL};
     use skep_client::board::T_RETRACTION;
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let edition = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
-    let draft = g.staged(&edition, "the quick brown fox");
+    let (g, edition, draft) = staged_ground("the quick brown fox");
     let inputs = json!({"session": g.session, "draft": draft, "doc": edition, "readable_drafts": [draft], "published": [edition]});
     g.call("publication.open", inputs.clone()).unwrap_or_else(|r| panic!("{r}"));
     let first = g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
@@ -2413,9 +2276,7 @@ fn interleaved(g: &Ground, x: &str, draft: &str, own: u64, ispans: u64) -> Strin
 /// `publication.count` answers each panel its price again.
 #[test]
 fn the_open_and_the_count_answer_a_panel_and_a_price_for_a_draft_past_the_ispan_budget() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
+    let g = over_daemon(ground);
     let budget = 1u64 << 12;
     let opened = |case: &str, args: Value| -> Value {
         let panel = g.call("publication.open", args).unwrap_or_else(|r| panic!("{case}: {r}"));
@@ -2481,8 +2342,6 @@ fn the_open_and_the_count_answer_a_panel_and_a_price_for_a_draft_past_the_ispan_
         let panel = opened("mint, typed words in 65,536 ispans", json!({"session": g.session, "draft": many, "mint": "1.0.1", "claim": true, "readable_drafts": [many], "published": [x]}));
         assert_eq!(price(&panel), (Some(longest), Some(own), Some(words(own)), over), "{own} words: priced at their places: {}", panel["price"]);
     }
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// THE PANEL's OWN READ PAST THE ISPAN BUDGET, against the daemon: the
@@ -2499,9 +2358,7 @@ fn the_open_and_the_count_answer_a_panel_and_a_price_for_a_draft_past_the_ispan_
 /// the one span resolving more ispans than a region read answers.
 #[test]
 fn the_open_counts_the_documents_own_links_on_re_inserted_words_past_the_ispan_budget() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
+    let g = over_daemon(ground);
     let citation = "1.1.0.1.0.1.0.3.13";
     // An edition, its first version published from the draft staged off it.
     let versioned = || -> (String, String, String) {
@@ -2558,8 +2415,6 @@ fn the_open_counts_the_documents_own_links_on_re_inserted_words_past_the_ispan_b
     let reads = 99 * own + own.div_ceil(7) + 22 + own + (longest - own);
     assert_eq!((panel["price"]["reads"].as_u64(), &panel["price"]["over"]), (Some(reads), &json!([])), "and the price, inside the reads' budget at the words' places: {}", panel["price"]);
     assert!(reads < 708_608 && 99 * 6_487 + 6_487u64.div_ceil(7) + 22 + longest > 708_608, "the premise: 5,000 words inside the budget, 6,487 past it");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Returns what a raw `publish_cost` answer prices its request at, as the
@@ -2660,11 +2515,7 @@ fn a_price_with_no_panel_is_the_boards_price_of_the_request_an_open_composes() {
 /// drops the panel a differing selection names).
 #[test]
 fn a_price_with_no_panel_keys_as_the_count_does_and_leaves_every_panel_as_it_stood() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let edition = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
-    let draft = g.staged(&edition, "the quick brown fox");
+    let (g, edition, draft) = staged_ground("the quick brown fox");
     let origin = g.draft("quote");
     let notes = g.draft("notes here");
     let citation = "1.1.0.1.0.1.0.3.13";
@@ -2722,8 +2573,6 @@ fn a_price_with_no_panel_keys_as_the_count_does_and_leaves_every_panel_as_it_sto
     assert!(reopened["hold"]["since"].is_u64(), "the held panel re-opened as held, never composed afresh: {reopened}");
     assert!(reopened["rows"].as_array().unwrap().iter().any(|row| row["home"] == notes), "its answers kept, the counterpart still offering the note's row: {}", reopened["rows"]);
     assert_eq!(count(), counted, "and its next count as before");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// THE PRICE OF A PUBLICATION GIVEN AS ITS OWN FRAME, against the daemon. A
@@ -2901,11 +2750,7 @@ fn a_new_modules_frame_is_priced_as_the_draft_its_publication_mints() {
 fn a_publication_takes_a_mark_off_past_a_look_alike_and_spends_one_whose_retraction_was_retracted() {
     use skep_client::board::frames::{find_links_ftt, read_link, T_HELD_REMOVAL};
     use skep_client::board::T_RETRACTION;
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let edition = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
-    let draft = g.staged(&edition, "the quick brown fox");
+    let (g, edition, draft) = staged_ground("the quick brown fox");
     let inputs = json!({"session": g.session, "draft": draft, "doc": edition, "readable_drafts": [draft], "published": [edition]});
     g.call("publication.open", inputs.clone()).unwrap_or_else(|r| panic!("{r}"));
     let first = g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));

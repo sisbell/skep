@@ -189,71 +189,6 @@
 
 use super::*;
 
-/// A writer's ground over a fake board that `arm` arms before it opens.
-fn armed(arm: impl FnOnce(&Fake)) -> Ground {
-    let fake = Fake::new();
-    arm(&fake);
-    let store = TempDir::new().unwrap();
-    let facts = writer_facts(&store);
-    ground_over(fake, store, facts, 0)
-}
-
-/// A writer's ground over `store`, a fake board `arm` arms before it opens.
-fn armed_over(store: TempDir, arm: impl FnOnce(&Fake)) -> Ground {
-    let fake = Fake::new();
-    arm(&fake);
-    let facts = writer_facts(&store);
-    ground_over(fake, store, facts, 0)
-}
-
-/// Arms the fake board to leave its head's read unanswered.
-fn head_unreachable(fake: &Fake) {
-    fake.head_unreachable.store(true, Ordering::SeqCst);
-}
-
-/// Arms the fake board to serve its head garbled.
-fn head_garbled(fake: &Fake) {
-    fake.head_garbled.store(true, Ordering::SeqCst);
-}
-
-/// Arms the fake board to answer its head's read with no head record.
-fn head_record_damaged(fake: &Fake) {
-    *fake.head_answer.lock().unwrap() = Some((200, json!({"resp": "delivery", "items": [{"atom": "not a head record"}]})));
-}
-
-/// Arms the fake board as one no one has claimed, serving no head record.
-fn unclaimed(fake: &Fake) {
-    fake.no_head.store(true, Ordering::SeqCst);
-    fake.unclaimed.store(true, Ordering::SeqCst);
-}
-
-/// Relaunches the shell over the ground's fake board and store.
-fn relaunch(g: Ground) -> Ground {
-    relaunch_after(g, |_| {})
-}
-
-/// Relaunches the shell, running `between` once its holds are dropped.
-///
-/// The new ground opens over the same fake board and store, under the
-/// session's facts.
-fn relaunch_after(g: Ground, between: impl FnOnce(&Fake)) -> Ground {
-    let Ground { holds, fake, session, store, .. } = g;
-    drop(holds);
-    between(&fake);
-    ground_over(fake, store, session.facts.clone(), 0)
-}
-
-/// Opens a session of `facts` at the ground's board, opened at `opened_at`.
-///
-/// It is registered and opened at the holds as the shell opens one.
-fn session_of(g: &Ground, facts: Facts, opened_at: u64) -> Arc<SessionEntry> {
-    let open = Open { token: Token::parse(&"8e".repeat(16)).unwrap(), facts, opened_at };
-    let board = BoardEntry { reference: g.session.board_reference.clone(), board: Arc::clone(&g.session.board) };
-    let session = g.holds.sessions.register(&board, open, &mut NoSupplements);
-    g.holds.open_session(&session);
-    session
-}
-
 /// Checks outcome (i): no row since `base` sends the burst from the head.
 ///
 /// The held burst is sent and acked, the line resolved, the document's
@@ -3876,13 +3811,6 @@ fn row_sendable(g: &Ground) -> Option<bool> {
     g.lines()[0].get("sendable").map(|sendable| sendable.as_bool().expect("a boolean"))
 }
 
-/// The `held` events since the last look, each held to its declaration.
-fn held_events(g: &Ground) -> Vec<Value> {
-    let said: Vec<Value> = g.rx.try_iter().filter(|e| e.name == EventName::Held).map(|e| e.data).collect();
-    said.iter().for_each(assert_held_event_declared);
-    said
-}
-
 /// The image reads the ground's board has served.
 fn image_reads(g: &Ground) -> usize {
     g.fake.image_reads.load(Ordering::SeqCst)
@@ -5437,14 +5365,6 @@ fn a_renumbering_the_device_refuses_enters_nothing_and_lands_at_a_later_probe() 
 fn an_earlier_runs_line(store: &TempDir, k: u64, value: &str) {
     let mut queue = the_boards_own_file(store);
     assert!(queue.hold(k, OTHER, None, 0, insert(OTHER, json!([value]), 0), None, Reason::of("unreachable", false)).unwrap().unwritten.is_none());
-}
-
-/// Opens the board's own held file under `store` fresh, at the fake's chain.
-fn the_boards_own_file(store: &TempDir) -> HeldQueue {
-    let dir = HeldDir::new(store.path(), Chain::parse(&"ab".repeat(32)).unwrap());
-    dir.ensure().unwrap();
-    let Opened::Live { queue, .. } = dir.open_file(1, "1.0.1").unwrap() else { panic!("a fresh file") };
-    queue
 }
 
 /// Returns `held(session)`'s lines, each as its ordinal and its first value.

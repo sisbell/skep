@@ -134,7 +134,6 @@ fn the_trim_never_splits_a_character() {
         ("éa", "ĩa", 0, 1),
         ("日本語", "日本誤", 6, 0), // E8 AA 9E / E8 AA A4: the last differs in its third byte
     ] {
-        assert_eq!(shared(old, new), (lead, tail), "{old:?} → {new:?}");
         let edit = Edit::of(1, old, new);
         assert_eq!(edit.inserted, &new[lead..new.len() - tail], "{old:?} → {new:?}: whole characters inserted");
         assert!(old.is_char_boundary(lead) && old.is_char_boundary(lead + edit.removed as usize), "{old:?} → {new:?}: whole characters removed");

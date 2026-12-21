@@ -238,6 +238,18 @@ fn live(opened: Opened) -> HeldQueue {
     }
 }
 
+/// Returns a fresh store, its chain's directory and principal 1's live queue.
+///
+/// Bound in one pattern, `let (tmp, d, mut queue) = fresh_queue();`, the
+/// queue drops first and the store last: a pattern's bindings drop last
+/// first.
+fn fresh_queue() -> (TempDir, HeldDir, HeldQueue) {
+    let tmp = TempDir::new().unwrap();
+    let d = dir(&tmp);
+    let queue = live(d.open_file(1, "1.0.1").unwrap());
+    (tmp, d, queue)
+}
+
 /// The ordinals standing in a queue, in order.
 fn ks(queue: &HeldQueue) -> Vec<u64> {
     queue.lines().iter().map(|l| l.k).collect()
@@ -457,9 +469,7 @@ fn the_lock_admits_one_holder_at_a_time() {
 /// `held` line is refused by the writer.
 #[test]
 fn the_file_compacts_once_every_line_is_done() {
-    let tmp = TempDir::new().unwrap();
-    let d = dir(&tmp);
-    let mut queue = live(d.open_file(1, "1.0.1").unwrap());
+    let (tmp, _d, mut queue) = fresh_queue();
     let k1 = queue.hold_next("1.0.1.0.1", None, 0, json!({"op": "insert"}), None, Reason::of("stopped", false)).unwrap().k;
     let k2 = queue.hold_next("1.0.1.0.64", None, 0, json!({"op": "delete"}), None, Reason::of("behind", false)).unwrap().k;
     let k3 = queue.hold_next("1.0.1.0.65", None, 0, json!({"op": "insert"}), None, Reason::of("behind", false)).unwrap().k;
@@ -494,9 +504,7 @@ fn the_file_compacts_once_every_line_is_done() {
 /// after).
 #[test]
 fn an_appends_line_is_on_disk_before_its_answer() {
-    let tmp = TempDir::new().unwrap();
-    let d = dir(&tmp);
-    let mut queue = live(d.open_file(1, "1.0.1").unwrap());
+    let (tmp, d, mut queue) = fresh_queue();
 
     // The successful append: the seam, run after the sync, finds the line.
     let seen = Arc::new(Mutex::new(false));
@@ -567,9 +575,7 @@ fn a_queue_whose_file_is_not_yet_read_keeps_its_lines_and_writes_nothing() {
 /// one lists the burst twice and re-projects the person's text twice).
 #[test]
 fn a_remarked_line_reads_back_once_with_its_new_cause() {
-    let tmp = TempDir::new().unwrap();
-    let d = dir(&tmp);
-    let mut queue = live(d.open_file(1, "1.0.1").unwrap());
+    let (_tmp, d, mut queue) = fresh_queue();
     let k = queue.hold_next("1.0.1.0.1", None, 4, json!({"op": "insert"}), None, Reason::of("unreachable", true)).unwrap().k;
     queue.hold_next("1.0.1.0.64", None, 4, json!({"op": "insert"}), None, Reason::of("behind", false)).unwrap();
     queue.remark(k, Reason::of("moved", false)).unwrap();
@@ -594,9 +600,7 @@ fn a_remarked_line_reads_back_once_with_its_new_cause() {
 #[test]
 fn a_done_the_device_refused_settles_its_line_and_is_owed_until_the_retry_writes_it() {
     for done in [Done::Kept { at: Some(9) }, Done::Dropped] {
-        let tmp = TempDir::new().unwrap();
-        let d = dir(&tmp);
-        let mut queue = live(d.open_file(1, "1.0.1").unwrap());
+        let (_tmp, d, mut queue) = fresh_queue();
         let k1 = queue.hold_next("1.0.1.0.1", None, 0, json!({"op": "insert"}), None, Reason::of("unreachable", false)).unwrap().k;
         let k2 = queue.hold_next("1.0.1.0.1", None, 0, json!({"op": "insert"}), None, Reason::of("behind", false)).unwrap().k;
         FAIL_SYNC.with(|f| f.set(true));
@@ -682,9 +686,7 @@ fn a_torn_last_line_is_cut_before_the_next_line_is_written() {
 /// hold, glued to the retry's copy).
 #[test]
 fn a_copy_cut_short_leaves_the_file_as_it_was() {
-    let tmp = TempDir::new().unwrap();
-    let d = dir(&tmp);
-    let mut queue = live(d.open_file(1, "1.0.1").unwrap());
+    let (tmp, d, mut queue) = fresh_queue();
     assert!(queue.hold_next("1.0.1.0.1", None, 0, json!({"op": "insert"}), None, Reason::of("unreachable", false)).unwrap().unwritten.is_none());
     let before = fs::read(file_path(&tmp)).unwrap();
     TORN_WRITE.with(|t| t.set(Some(20)));
@@ -707,9 +709,7 @@ fn a_copy_cut_short_leaves_the_file_as_it_was() {
 #[test]
 fn a_header_the_device_did_not_take_whole_leaves_no_file() {
     for torn in [true, false] {
-        let tmp = TempDir::new().unwrap();
-        let d = dir(&tmp);
-        let mut queue = live(d.open_file(1, "1.0.1").unwrap());
+        let (_tmp, d, mut queue) = fresh_queue();
         if torn {
             TORN_WRITE.with(|t| t.set(Some(5)));
         } else {
@@ -736,9 +736,7 @@ fn a_header_the_device_did_not_take_whole_leaves_no_file() {
 /// page an ordinal it was told was kept).
 #[test]
 fn after_compaction_the_next_line_recreates_the_file_header_first() {
-    let tmp = TempDir::new().unwrap();
-    let d = dir(&tmp);
-    let mut queue = live(d.open_file(1, "1.0.1").unwrap());
+    let (tmp, d, mut queue) = fresh_queue();
     let k = queue.hold_next("1.0.1.0.1", None, 0, json!({"op": "insert"}), None, Reason::of("stopped", false)).unwrap().k;
     queue.done(k, Done::Dropped).unwrap();
     assert!(!queue.on_disk(), "the file compacted away");
@@ -763,9 +761,7 @@ fn after_compaction_the_next_line_recreates_the_file_header_first() {
 /// burst gone).
 #[test]
 fn a_reopened_queue_takes_an_ordinal_past_every_one_its_file_names() {
-    let tmp = TempDir::new().unwrap();
-    let d = dir(&tmp);
-    let mut queue = live(d.open_file(1, "1.0.1").unwrap());
+    let (_tmp, d, mut queue) = fresh_queue();
     for doc in ["1.0.1.0.1", "1.0.1.0.64", "1.0.1.0.65"] {
         queue.hold_next(doc, None, 0, json!({"op": "insert"}), None, Reason::of("unreachable", false)).unwrap();
     }
@@ -789,9 +785,7 @@ fn a_reopened_queue_takes_an_ordinal_past_every_one_its_file_names() {
 /// the position, or forget the raise at a reopen).
 #[test]
 fn a_line_kept_at_a_position_is_the_base_of_the_lines_behind_it() {
-    let tmp = TempDir::new().unwrap();
-    let d = dir(&tmp);
-    let mut queue = live(d.open_file(1, "1.0.1").unwrap());
+    let (_tmp, d, mut queue) = fresh_queue();
     let held: Vec<u64> = [("1.0.1.0.1", 0), ("1.0.1.0.1", 0), ("1.0.1.0.1", 0), ("1.0.1.0.64", 0), ("1.0.1.0.1", 99)]
         .into_iter()
         .map(|(doc, base)| queue.hold_next(doc, None, base, json!({"op": "insert"}), None, Reason::of("unreachable", false)).unwrap().k)
@@ -819,9 +813,7 @@ fn bases(queue: &HeldQueue) -> Vec<(u64, u64)> {
 /// for its own landing starts past that landing).
 #[test]
 fn a_line_held_after_a_kept_line_keeps_its_own_base() {
-    let tmp = TempDir::new().unwrap();
-    let d = dir(&tmp);
-    let mut queue = live(d.open_file(1, "1.0.1").unwrap());
+    let (_tmp, d, mut queue) = fresh_queue();
     let hold = |queue: &mut HeldQueue, base: u64| queue.hold_next("1.0.1.0.1", None, base, json!({"op": "insert"}), None, Reason::of("unreachable", false)).unwrap().k;
     let (a, b) = (hold(&mut queue, 0), hold(&mut queue, 0));
     queue.done(a, Done::Kept { at: Some(50) }).unwrap();
@@ -846,9 +838,7 @@ fn a_line_held_after_a_kept_line_keeps_its_own_base() {
 /// them lifts the fourth to 50).
 #[test]
 fn a_kept_line_below_an_earlier_raise_raises_only_the_lines_it_stood_with() {
-    let tmp = TempDir::new().unwrap();
-    let d = dir(&tmp);
-    let mut queue = live(d.open_file(1, "1.0.1").unwrap());
+    let (_tmp, d, mut queue) = fresh_queue();
     let hold = |queue: &mut HeldQueue| queue.hold_next("1.0.1.0.1", None, 0, json!({"op": "insert"}), None, Reason::of("unreachable", false)).unwrap().k;
     let (a, b, c) = (hold(&mut queue), hold(&mut queue), hold(&mut queue));
     queue.done(a, Done::Kept { at: Some(50) }).unwrap();
@@ -1080,9 +1070,7 @@ fn every_lines_base_is_the_eager_raises_in_memory() {
 /// line before it).
 #[test]
 fn every_lines_base_is_the_eager_raises_at_each_reopen() {
-    let tmp = TempDir::new().unwrap();
-    let d = dir(&tmp);
-    let mut queue = live(d.open_file(1, "1.0.1").unwrap());
+    let (_tmp, d, mut queue) = fresh_queue();
     modeled_acts(&mut queue, &d, 400, 0x2545_f491_4f6c_dd1d, 20, || Some(live(d.open_file(1, "1.0.1").unwrap()).lines()));
 }
 
@@ -1106,9 +1094,7 @@ fn every_lines_base_is_the_eager_raises_at_each_reopen() {
 /// passed for its own landing again).
 #[test]
 fn a_raised_remark_reads_back_with_its_base_and_no_later_done_lowers_it() {
-    let tmp = TempDir::new().unwrap();
-    let d = dir(&tmp);
-    let mut queue = live(d.open_file(1, "1.0.1").unwrap());
+    let (tmp, d, mut queue) = fresh_queue();
     let verdict = json!({"resp": "rejected", "op": "insert", "code": "arrangement_moved", "disposition": "permanent", "site": {"as_of": 2, "current": 40}});
     let moved = Reason { cause: "moved".into(), refusal: Some(verdict), sent: true };
     let k1 = queue.hold_next("1.0.1.0.1", None, 4, json!({"op": "insert"}), None, moved).unwrap().k;
@@ -1156,9 +1142,7 @@ fn a_raised_remark_reads_back_with_its_base_and_no_later_done_lowers_it() {
 /// lines).
 #[test]
 fn every_line_form_reads_back_as_it_was_held() {
-    let tmp = TempDir::new().unwrap();
-    let d = dir(&tmp);
-    let mut queue = live(d.open_file(1, "1.0.1").unwrap());
+    let (_tmp, d, mut queue) = fresh_queue();
     let verdict = json!({"resp": "rejected", "code": "out_of_bounds", "disposition": "permanent", "detail": "past \"the\" end"});
     let reasons = [Reason::of("unreachable", false), Reason::of("poisoned", true), Reason::refused("out_of_bounds", verdict)];
     let anchored = [
@@ -1206,9 +1190,7 @@ fn every_line_form_reads_back_as_it_was_held() {
 /// placed anchors lets the queue's budget drift from its file's lines).
 #[test]
 fn a_piece_binds_to_the_line_it_names_and_a_reopen_places_it_as_the_queue_did() {
-    let tmp = TempDir::new().unwrap();
-    let d = dir(&tmp);
-    let mut queue = live(d.open_file(1, "1.0.1").unwrap());
+    let (tmp, d, mut queue) = fresh_queue();
     let id = "b-\"1\"\\";
     let frame = |n: u64| json!({"op": "insert", "values": ["XYZ"], "n": n});
     let named = |offset: u64| Anchors::of(&json!({"before": {"burst": id, "offset": offset}, "after": "1.0.1.0.1.0.1.9"})).expect("the anchors' form");
@@ -1267,9 +1249,7 @@ fn spanned(before: Option<&str>, after: Option<&str>, runs: &[(&str, u64)]) -> A
 /// and the landed test reads the wrong site).
 #[test]
 fn a_rewritten_frame_reads_back_under_its_ordinal_and_spends_the_remark_budget() {
-    let tmp = TempDir::new().unwrap();
-    let d = dir(&tmp);
-    let mut queue = live(d.open_file(1, "1.0.1").unwrap());
+    let (tmp, d, mut queue) = fresh_queue();
     let typed = json!({"op": "insert", "doc": "1.0.1.0.1", "at": {"subspace": "1", "ordinal": "2"}, "values": ["x"], "as_of": 4});
     let shifted = json!({"op": "insert", "doc": "1.0.1.0.1", "at": {"subspace": "1", "ordinal": "7"}, "values": ["x"], "as_of": 9});
     let held = anchors(Some("1.0.1.0.1.0.1.1"), Some("1.0.1.0.1.0.1.2"));
@@ -1290,9 +1270,7 @@ fn a_rewritten_frame_reads_back_under_its_ordinal_and_spends_the_remark_budget()
     assert_eq!(reopened.lines(), queue.lines(), "the reopened queue is the queue that was rewritten");
 
     // The budget: a large frame rewritten until the file's re-marks pass it.
-    let tmp = TempDir::new().unwrap();
-    let d = dir(&tmp);
-    let mut queue = live(d.open_file(1, "1.0.1").unwrap());
+    let (_tmp, d, mut queue) = fresh_queue();
     let k = queue.hold_next("1.0.1.0.1", None, 0, sized_frame(MAX_HELD_REMARK_BYTES / 4), None, Reason::of("unreachable", false)).unwrap().k;
     let frames: Vec<Value> = (1..=8).map(|n| json!({"op": "insert", "values": ["x".repeat(MAX_HELD_REMARK_BYTES / 4 - 40 + n)]})).collect();
     let copied = frames.iter().filter(|frame| queue.rewrite(k, (*frame).clone()).is_ok()).count();
@@ -1352,9 +1330,7 @@ fn anchors_of_len(bytes: usize) -> Anchors {
 /// cap, and keeps it nowhere).
 #[test]
 fn the_queue_holds_its_frames_and_anchors_within_its_budget_and_writes_nothing_past_it() {
-    let tmp = TempDir::new().unwrap();
-    let d = dir(&tmp);
-    let mut queue = live(d.open_file(1, "1.0.1").unwrap());
+    let (tmp, _d, mut queue) = fresh_queue();
     let first = queue.hold_next("1.0.1.0.1", None, 0, sized_frame(MAX_FRAME_BYTES), None, Reason::of("stopped", false)).unwrap().k;
     for _ in 0..2 {
         let beside = queue.hold_next("1.0.1.0.1", None, 0, sized_frame(MAX_FRAME_BYTES), None, Reason::of("behind", false));
@@ -1384,9 +1360,7 @@ fn the_queue_holds_its_frames_and_anchors_within_its_budget_and_writes_nothing_p
 /// back at each launch — or refuse for good).
 #[test]
 fn the_queue_counts_each_lines_anchors_beside_its_frame() {
-    let tmp = TempDir::new().unwrap();
-    let d = dir(&tmp);
-    let mut queue = live(d.open_file(1, "1.0.1").unwrap());
+    let (tmp, d, mut queue) = fresh_queue();
     let (frame, each) = (json!({"op": "insert"}), anchors_of_len(MAX_ANCHOR_BYTES * 3 / 4));
     let fits = MAX_HELD_BYTES / (json_len(&frame) + each.bytes());
     assert!(fits >= 2, "the budget holds {fits} such lines, the frames a few bytes of them");
@@ -1419,9 +1393,7 @@ fn the_queue_counts_each_lines_anchors_beside_its_frame() {
 /// keeps the line in memory alone, `unwritten`, and a relaunch loses it).
 #[test]
 fn a_line_at_every_members_bound_is_written_and_read_back() {
-    let tmp = TempDir::new().unwrap();
-    let d = dir(&tmp);
-    let mut queue = live(d.open_file(1, "1.0.1").unwrap());
+    let (_tmp, d, mut queue) = fresh_queue();
     let id = "x".repeat(MAX_FRAME_BYTES - json_len(&json!({"op": "insert", "id": ""})));
     let frame = json!({"op": "insert", "id": id});
     assert_eq!(json_len(&frame), MAX_FRAME_BYTES, "the frame at the board's frame cap");
@@ -1491,9 +1463,7 @@ fn the_queue_holds_no_ordinal_past_the_pages() {
 /// refused `Unreadable` and written nowhere.
 #[test]
 fn the_writer_holds_no_line_its_reader_refuses() {
-    let tmp = TempDir::new().unwrap();
-    let d = dir(&tmp);
-    let mut queue = live(d.open_file(1, "1.0.1").unwrap());
+    let (_tmp, _d, mut queue) = fresh_queue();
     for (doc, frame) in [("d1", json!({"op": "insert"})), ("01.0.1.0.1", json!({"op": "insert"})), ("1.0.1", json!({"op": "insert"})), ("1.0.1.0.1", json!(["insert"]))] {
         assert_eq!(queue.hold_next(doc, None, 0, frame, None, Reason::of("stopped", false)).unwrap_err(), Unheld::Unreadable, "{doc}");
     }
@@ -1506,9 +1476,7 @@ fn the_writer_holds_no_line_its_reader_refuses() {
 /// says so); a new reason is written as before.
 #[test]
 fn an_unchanged_remark_writes_nothing() {
-    let tmp = TempDir::new().unwrap();
-    let d = dir(&tmp);
-    let mut queue = live(d.open_file(1, "1.0.1").unwrap());
+    let (tmp, _d, mut queue) = fresh_queue();
     let k = queue.hold_next("1.0.1.0.1", None, 0, json!({"op": "insert"}), None, Reason::of("unreachable", true)).unwrap().k;
     let written = file_len(&tmp);
     for _ in 0..3 {
@@ -1531,9 +1499,7 @@ fn an_unchanged_remark_writes_nothing() {
 /// afresh at each open fills it a budget per relaunch).
 #[test]
 fn a_board_flapping_between_two_causes_grows_no_file_past_its_remark_budget() {
-    let tmp = TempDir::new().unwrap();
-    let d = dir(&tmp);
-    let mut queue = live(d.open_file(1, "1.0.1").unwrap());
+    let (tmp, d, mut queue) = fresh_queue();
     let k = queue.hold_next("1.0.1.0.1", None, 0, sized_frame(MAX_HELD_REMARK_BYTES / 4), None, Reason::of("unreachable", true)).unwrap().k;
     let written = file_len(&tmp);
     let flaps = [Reason::of("poisoned", true), Reason::of("durability", true)];
@@ -1573,9 +1539,7 @@ fn a_board_flapping_between_two_causes_grows_no_file_past_its_remark_budget() {
 /// flapping between two causes).
 #[test]
 fn a_lines_mark_of_sent_spends_none_of_the_remark_budget() {
-    let tmp = TempDir::new().unwrap();
-    let d = dir(&tmp);
-    let mut queue = live(d.open_file(1, "1.0.1").unwrap());
+    let (tmp, d, mut queue) = fresh_queue();
     let spent = |queue: &HeldQueue| queue.disk.remark_bytes;
     let refused = |n: u64| Reason { sent: true, ..Reason::refused("out_of_bounds", json!({"n": n})) };
     // The large line spells a quarter of the budget less ten bytes: its frame
@@ -1614,9 +1578,7 @@ fn a_lines_mark_of_sent_spends_none_of_the_remark_budget() {
 /// `id` no earlier resend dialed).
 #[test]
 fn a_resends_readying_names_one_dial_id_in_one_copy_and_every_copy_after_carries_it() {
-    let tmp = TempDir::new().unwrap();
-    let d = dir(&tmp);
-    let mut queue = live(d.open_file(1, "1.0.1").unwrap());
+    let (tmp, d, mut queue) = fresh_queue();
     let k = queue.hold_next("1.0.1.0.1", Some("b-1"), 0, json!({"op": "insert"}), None, Reason::of("unreachable", false)).unwrap().k;
     let copies = count_copies();
     let (dial_id, refused) = queue.ready_to_resend(k).expect("the line stands");
@@ -1665,9 +1627,7 @@ fn a_resends_readying_names_one_dial_id_in_one_copy_and_every_copy_after_carries
 /// line naming no id).
 #[test]
 fn naming_a_dial_id_spends_none_of_the_remark_budget() {
-    let tmp = TempDir::new().unwrap();
-    let d = dir(&tmp);
-    let mut queue = live(d.open_file(1, "1.0.1").unwrap());
+    let (tmp, d, mut queue) = fresh_queue();
     let spent = |queue: &HeldQueue| queue.disk.remark_bytes;
     let refused = |n: u64| Reason { sent: true, ..Reason::refused("out_of_bounds", json!({"n": n})) };
     let spelled = HeldLine { k: 1, doc: "1.0.1.0.1".into(), id: None, dial_id: None, base: 0, frame: json!({}), anchors: None, reason: refused(1), time: now_ms() };
@@ -1857,9 +1817,7 @@ fn a_line_past_the_line_bound_halts_the_reader_and_is_never_written() {
     let mut long = vec![b'x'; MAX_HELD_LINE_BYTES + 1];
     long.push(b'\n');
     assert!(matches!(opened_over(&tmp, &long), Opened::Halted { why: HaltWhy::Damaged, .. }));
-    let tmp = TempDir::new().unwrap();
-    let d = dir(&tmp);
-    let mut queue = live(d.open_file(1, "1.0.1").unwrap());
+    let (_tmp, _d, mut queue) = fresh_queue();
     let verdict = json!({"resp": "rejected", "code": "out_of_bounds", "detail": "x".repeat(MAX_HELD_LINE_BYTES)});
     let held = queue.hold_next("1.0.1.0.1", None, 0, json!({"op": "insert"}), None, Reason::refused("out_of_bounds", verdict)).unwrap();
     assert_eq!(held.unwritten.map(|e| e.kind()), Some(std::io::ErrorKind::InvalidInput), "the line is answered unwritten");
@@ -1912,9 +1870,7 @@ fn verdict_past_the_line_bound() -> Value {
 /// copies each line apart pays a sync a line).
 #[test]
 fn a_refused_line_and_every_line_after_it_are_copied_as_one_copy_in_k_order_once_the_device_takes_them() {
-    let tmp = TempDir::new().unwrap();
-    let d = dir(&tmp);
-    let mut queue = live(d.open_file(1, "1.0.1").unwrap());
+    let (tmp, d, mut queue) = fresh_queue();
     FAIL_SYNC.with(|f| f.set(true));
     for doc in ["1.0.1.0.1", "1.0.1.0.64"] {
         let held = queue.hold_next(doc, None, 0, json!({"op": "insert"}), None, Reason::of("unreachable", false)).unwrap();
@@ -1949,9 +1905,7 @@ fn a_refused_line_and_every_line_after_it_are_copied_as_one_copy_in_k_order_once
 /// without the first).
 #[test]
 fn the_one_copy_refused_falls_back_to_a_copy_a_line_up_to_the_first_refused_again() {
-    let tmp = TempDir::new().unwrap();
-    let d = dir(&tmp);
-    let mut queue = live(d.open_file(1, "1.0.1").unwrap());
+    let (tmp, d, mut queue) = fresh_queue();
     assert!(queue.hold_next("1.0.1.0.1", None, 0, json!({"op": "insert"}), None, Reason::of("unreachable", false)).unwrap().unwritten.is_none());
     FAIL_SYNC.with(|f| f.set(true));
     for doc in ["1.0.1.0.64", "1.0.1.0.65", "1.0.1.0.66"] {
@@ -1993,9 +1947,7 @@ fn the_one_copy_refused_falls_back_to_a_copy_a_line_up_to_the_first_refused_agai
 /// refuses it, and copies the four a sync each).
 #[test]
 fn the_one_copy_passes_the_line_bound_where_each_of_its_lines_is_within_it() {
-    let tmp = TempDir::new().unwrap();
-    let d = dir(&tmp);
-    let mut queue = live(d.open_file(1, "1.0.1").unwrap());
+    let (tmp, d, mut queue) = fresh_queue();
     assert!(queue.hold_next("1.0.1.0.1", None, 0, json!({"op": "insert"}), None, Reason::of("unreachable", false)).unwrap().unwritten.is_none());
     FAIL_SYNC.with(|f| f.set(true));
     for _ in 0..4 {
@@ -2024,9 +1976,7 @@ fn the_one_copy_passes_the_line_bound_where_each_of_its_lines_is_within_it() {
 /// names an ordinal the file never held).
 #[test]
 fn a_line_behind_a_refused_one_waits_until_it_leaves() {
-    let tmp = TempDir::new().unwrap();
-    let d = dir(&tmp);
-    let mut queue = live(d.open_file(1, "1.0.1").unwrap());
+    let (tmp, d, mut queue) = fresh_queue();
     let first = queue.hold_next("1.0.1.0.1", None, 0, json!({"op": "insert"}), None, Reason::refused("out_of_bounds", verdict_past_the_line_bound())).unwrap();
     let refused = first.unwritten.map(|e| (e.kind(), e.to_string())).expect("the writer refuses the line past its bound");
     let behind = queue.hold_next("1.0.1.0.64", None, 0, json!({"op": "insert"}), None, Reason::of("behind", false)).unwrap();
@@ -2054,9 +2004,7 @@ fn a_line_behind_a_refused_one_waits_until_it_leaves() {
 /// spends the budget on a first copy refuses re-marks the file never held).
 #[test]
 fn a_waiting_lines_change_is_copied_once_by_the_retry() {
-    let tmp = TempDir::new().unwrap();
-    let d = dir(&tmp);
-    let mut queue = live(d.open_file(1, "1.0.1").unwrap());
+    let (tmp, d, mut queue) = fresh_queue();
     queue.hold_next("1.0.1.0.1", None, 0, json!({"op": "insert"}), None, Reason::of("unreachable", false)).unwrap();
     FAIL_SYNC.with(|f| f.set(true));
     let second = queue.hold_next("1.0.1.0.64", None, 0, json!({"op": "insert"}), None, Reason::of("unreachable", false)).unwrap().k;
@@ -2093,9 +2041,7 @@ fn a_waiting_lines_change_is_copied_once_by_the_retry() {
 /// page was answered off the queue).
 #[test]
 fn a_queue_whose_lines_wait_copies_nothing_joined_ahead_of_them() {
-    let tmp = TempDir::new().unwrap();
-    let d = dir(&tmp);
-    let mut chain = live(d.open_file(1, "1.0.1").unwrap());
+    let (_tmp, d, mut chain) = fresh_queue();
     let waiting = chain.hold_next("1.0.1.0.1", None, 0, json!({"op": "insert"}), None, Reason::refused("out_of_bounds", verdict_past_the_line_bound())).unwrap().k;
     let mut ours = HeldQueue::unopened(&d, 1, "1.0.1");
     ours.hold(2, "1.0.1.0.64", None, 0, json!({"op": "insert"}), None, Reason::of("unreachable", false)).unwrap();
@@ -2125,9 +2071,7 @@ fn a_queue_whose_lines_wait_copies_nothing_joined_ahead_of_them() {
 /// budget at the retry refuses the mark there).
 #[test]
 fn a_sent_mark_the_device_refused_is_written_by_the_retry_past_a_spent_budget() {
-    let tmp = TempDir::new().unwrap();
-    let d = dir(&tmp);
-    let mut queue = live(d.open_file(1, "1.0.1").unwrap());
+    let (_tmp, d, mut queue) = fresh_queue();
     let spent = |queue: &HeldQueue| queue.disk.remark_bytes;
     let refused = |n: u64| Reason { sent: true, ..Reason::refused("out_of_bounds", json!({"n": n})) };
     let spelled = HeldLine { k: 1, doc: "1.0.1.0.1".into(), id: None, dial_id: None, base: 0, frame: json!({}), anchors: None, reason: refused(1), time: now_ms() };
@@ -2163,9 +2107,7 @@ fn a_sent_mark_the_device_refused_is_written_by_the_retry_past_a_spent_budget() 
 /// the `done`'s place loses the `done`).
 #[test]
 fn an_owed_remark_gives_way_to_its_lines_done() {
-    let tmp = TempDir::new().unwrap();
-    let d = dir(&tmp);
-    let mut queue = live(d.open_file(1, "1.0.1").unwrap());
+    let (tmp, d, mut queue) = fresh_queue();
     let k = queue.hold_next("1.0.1.0.1", None, 0, json!({"op": "insert"}), None, Reason::of("unreachable", false)).unwrap().k;
     let behind = queue.hold_next("1.0.1.0.1", None, 0, json!({"op": "delete"}), None, Reason::of("behind", false)).unwrap().k;
     FAIL_SYNC.with(|f| f.set(true));
@@ -2198,9 +2140,7 @@ fn an_owed_remark_gives_way_to_its_lines_done() {
 /// of a line apart writes the second's twice, and spends the budget on each).
 #[test]
 fn owed_copies_go_first_in_k_order_and_a_change_rides_its_owed_copy() {
-    let tmp = TempDir::new().unwrap();
-    let d = dir(&tmp);
-    let mut queue = live(d.open_file(1, "1.0.1").unwrap());
+    let (tmp, d, mut queue) = fresh_queue();
     let spent = |queue: &HeldQueue| queue.disk.remark_bytes;
     let k1 = queue.hold_next("1.0.1.0.1", None, 0, json!({"op": "insert"}), None, Reason::of("unreachable", false)).unwrap().k;
     let k2 = queue.hold_next("1.0.1.0.64", None, 0, json!({"op": "insert"}), None, Reason::of("unreachable", false)).unwrap().k;
@@ -2246,9 +2186,7 @@ fn owed_copies_go_first_in_k_order_and_a_change_rides_its_owed_copy() {
 /// them all).
 #[test]
 fn an_owed_done_keeps_its_line_in_the_budget_until_it_lands() {
-    let tmp = TempDir::new().unwrap();
-    let d = dir(&tmp);
-    let mut queue = live(d.open_file(1, "1.0.1").unwrap());
+    let (_tmp, _d, mut queue) = fresh_queue();
     let first = queue.hold_next("1.0.1.0.1", None, 0, sized_frame(MAX_FRAME_BYTES), None, Reason::of("stopped", false)).unwrap().k;
     for _ in 0..2 {
         queue.hold_next("1.0.1.0.1", None, 0, sized_frame(MAX_FRAME_BYTES), None, Reason::of("behind", false)).unwrap();
@@ -2266,9 +2204,7 @@ fn an_owed_done_keeps_its_line_in_the_budget_until_it_lands() {
     assert!(queue.hold_next("1.0.1.0.1", None, 0, sized_frame(200), None, Reason::of("behind", false)).is_ok(), "its room given back");
 
     // The last line's `done` refused: the file goes, and nothing is owed.
-    let tmp = TempDir::new().unwrap();
-    let d = dir(&tmp);
-    let mut queue = live(d.open_file(1, "1.0.1").unwrap());
+    let (_tmp, _d, mut queue) = fresh_queue();
     let k = queue.hold_next("1.0.1.0.1", None, 0, json!({"op": "insert"}), None, Reason::of("unreachable", false)).unwrap().k;
     FAIL_SYNC.with(|f| f.set(true));
     let settled = queue.done(k, Done::Dropped).unwrap();
@@ -2290,9 +2226,7 @@ fn an_owed_done_keeps_its_line_in_the_budget_until_it_lands() {
 /// it).
 #[test]
 fn a_queue_owing_a_copy_writes_it_before_a_line_joined_behind_it() {
-    let tmp = TempDir::new().unwrap();
-    let d = dir(&tmp);
-    let mut chain = live(d.open_file(1, "1.0.1").unwrap());
+    let (tmp, d, mut chain) = fresh_queue();
     let k = chain.hold_next("1.0.1.0.1", None, 0, json!({"op": "insert"}), None, Reason::of("unreachable", false)).unwrap().k;
     FAIL_SYNC.with(|f| f.set(true));
     chain.remark(k, Reason::of("unreachable", true)).unwrap();
@@ -2326,9 +2260,7 @@ fn a_queue_owing_a_copy_writes_it_before_a_line_joined_behind_it() {
 /// a line twice).
 #[test]
 fn a_join_the_device_refuses_enters_its_lines_owed_and_the_retry_writes_them_once_it_takes_copies() {
-    let tmp = TempDir::new().unwrap();
-    let d = dir(&tmp);
-    let mut chain = live(d.open_file(1, "1.0.1").unwrap());
+    let (tmp, d, mut chain) = fresh_queue();
     chain.hold_next("1.0.1.0.71", None, 0, json!({"op": "insert"}), None, Reason::of("unreachable", false)).unwrap();
     let mut ours = HeldQueue::unopened(&d, 1, "1.0.1");
     ours.hold(2, "1.0.1.0.1", None, 0, json!({"op": "insert", "v": 1}), None, Reason::of("unreachable", false)).unwrap();
@@ -2403,9 +2335,7 @@ fn within_one_run_a_join_enters_a_line_it_holds_once_and_keeps_equal_lines_of_ot
     let joined = chain.join(&ours, Joining::ThisRun);
     assert_eq!((joined.entered.len(), joined.repeated), (3, 0), "into a fresh file every line enters");
     assert_eq!(live(d.open_file(1, "1.0.1").unwrap()).lines().iter().filter(|l| l.frame == equal).count(), 3, "a reopen reads the three equal lines");
-    let tmp = TempDir::new().unwrap();
-    let d = dir(&tmp);
-    let mut chain = live(d.open_file(1, "1.0.1").unwrap());
+    let (_tmp, d, mut chain) = fresh_queue();
     chain.hold(1, "1.0.1.0.1", None, 0, equal.clone(), None, Reason::of("unreachable", false)).unwrap();
     let joined = chain.join(&ours, Joining::ThisRun);
     assert_eq!((joined.entered, joined.repeated), (vec![(2, 2), (3, 3)], 1), "the line held already passed over, the equal lines of other ordinals entered");
@@ -2429,9 +2359,7 @@ fn within_one_run_a_join_enters_a_line_it_holds_once_and_keeps_equal_lines_of_ot
 /// its re-mark, or holds the line twice).
 #[test]
 fn a_copys_bytes_left_by_a_refused_cut_back_are_cut_by_the_retry_before_it_writes() {
-    let tmp = TempDir::new().unwrap();
-    let d = dir(&tmp);
-    let mut chain = live(d.open_file(1, "1.0.1").unwrap());
+    let (tmp, d, mut chain) = fresh_queue();
     chain.hold_next("1.0.1.0.71", None, 0, json!({"op": "insert"}), None, Reason::of("unreachable", false)).unwrap();
     let mut ours = HeldQueue::unopened(&d, 1, "1.0.1");
     ours.hold(2, "1.0.1.0.1", None, 0, json!({"op": "insert", "v": 1}), None, Reason::of("unreachable", false)).unwrap();
@@ -2462,9 +2390,7 @@ fn a_copys_bytes_left_by_a_refused_cut_back_are_cut_by_the_retry_before_it_write
 /// its reason is).
 #[test]
 fn what_the_file_owes_is_counted_until_the_retry_writes_it() {
-    let tmp = TempDir::new().unwrap();
-    let d = dir(&tmp);
-    let mut queue = live(d.open_file(1, "1.0.1").unwrap());
+    let (_tmp, _d, mut queue) = fresh_queue();
     let hold = |queue: &mut HeldQueue, doc: &str| queue.hold_next(doc, None, 0, json!({"op": "insert"}), None, Reason::of("unreachable", false)).unwrap().k;
     let (k1, k2, k3) = (hold(&mut queue, "1.0.1.0.1"), hold(&mut queue, "1.0.1.0.64"), hold(&mut queue, "1.0.1.0.65"));
     assert_eq!(queue.copies_owed(), CopiesOwed::default(), "every line on disk");
@@ -2492,9 +2418,7 @@ fn what_the_file_owes_is_counted_until_the_retry_writes_it() {
 /// holds).
 #[test]
 fn the_compaction_takes_the_dones_it_owes_with_the_file() {
-    let tmp = TempDir::new().unwrap();
-    let d = dir(&tmp);
-    let mut queue = live(d.open_file(1, "1.0.1").unwrap());
+    let (_tmp, _d, mut queue) = fresh_queue();
     let k = queue.hold_next("1.0.1.0.1", None, 0, json!({"op": "insert"}), None, Reason::of("unreachable", false)).unwrap().k;
     FAIL_SYNC.with(|f| f.set(true));
     let settled = queue.done(k, Done::Dropped).unwrap();
@@ -2541,9 +2465,7 @@ fn a_done_stays_counted_where_the_file_cannot_be_removed() {
 /// of a line that returns from the pending file).
 #[test]
 fn a_parked_line_has_its_copy_and_what_its_file_never_wrote_is_counted() {
-    let tmp = TempDir::new().unwrap();
-    let (pending, chain_dir) = (pending_dir(&tmp), dir(&tmp));
-    let mut from = live(pending.open_file(1, "1.0.1").unwrap());
+    let (_tmp, _pending, chain_dir, mut from) = fresh_pending();
     let hold = |queue: &mut HeldQueue, doc: &str| queue.hold_next(doc, None, 0, json!({"op": "insert"}), None, Reason::of("head_unreadable", false)).unwrap().k;
     let (k1, k2, k3) = (hold(&mut from, "1.0.1.0.1"), hold(&mut from, "1.0.1.0.64"), hold(&mut from, "1.0.1.0.65"));
     FAIL_SYNC.with(|f| f.set(true));
@@ -2575,9 +2497,7 @@ fn a_parked_line_has_its_copy_and_what_its_file_never_wrote_is_counted() {
 /// answers false for a document whose waiting line lies beyond it).
 #[test]
 fn a_documents_waiting_is_read_among_lines_of_other_ordinals() {
-    let tmp = TempDir::new().unwrap();
-    let d = dir(&tmp);
-    let mut chain = live(d.open_file(1, "1.0.1").unwrap());
+    let (_tmp, d, mut chain) = fresh_queue();
     let on_disk = |doc: &str, k: u64, chain: &mut HeldQueue| assert!(chain.hold(k, doc, None, 0, json!({"op": "insert"}), None, Reason::of("unreachable", false)).unwrap().unwritten.is_none());
     on_disk("1.0.1.0.1", 8, &mut chain);
     on_disk("1.0.1.0.64", 9, &mut chain);
@@ -2695,6 +2615,17 @@ fn pending_dir(tmp: &TempDir) -> HeldDir {
     d
 }
 
+/// Returns a fresh store, its pending and chain directories and a live queue.
+///
+/// The queue is principal 1's, in the [`pending_dir`]. The four are bound as
+/// [`fresh_queue`]'s are.
+fn fresh_pending() -> (TempDir, HeldDir, HeldDir, HeldQueue) {
+    let tmp = TempDir::new().unwrap();
+    let (pending, chain_dir) = (pending_dir(&tmp), dir(&tmp));
+    let from = live(pending.open_file(1, "1.0.1").unwrap());
+    (tmp, pending, chain_dir, from)
+}
+
 /// The hash a pending directory is named by: the lowercase hex SHA-256 of the
 /// origin as `Board::dialed` spells it.
 fn hash_of(origin: &str) -> Chain {
@@ -2796,9 +2727,7 @@ fn this_runs_lines_keep_their_ordinals_into_a_fresh_file_and_into_one_that_holds
     assert!(!pending_path(&tmp).exists() && into.superseded().is_none(), "the pending file removed once nothing is owed");
 
     // Into a file that holds lines under 1 and 9: inserted where they fall.
-    let tmp = TempDir::new().unwrap();
-    let (pending, chain_dir) = (pending_dir(&tmp), dir(&tmp));
-    let mut from = live(pending.open_file(1, "1.0.1").unwrap());
+    let (tmp, _pending, chain_dir, mut from) = fresh_pending();
     from.hold(3, "1.0.1.0.1", None, 0, json!({"op": "insert", "v": 3}), None, Reason::of("head_unreadable", false)).unwrap();
     from.hold(5, "1.0.1.0.1", None, 0, json!({"op": "insert", "v": 5}), None, Reason::of("behind", false)).unwrap();
     let mut into = live(chain_dir.open_file(1, "1.0.1").unwrap());
@@ -2914,9 +2843,7 @@ fn an_earlier_runs_lines_take_fresh_ordinals_from_the_counter_in_their_files_ord
 /// line's first copy as a re-mark).
 #[test]
 fn a_file_holding_lower_ordinals_after_higher_ones_reopens_to_the_same_queue() {
-    let tmp = TempDir::new().unwrap();
-    let d = dir(&tmp);
-    let mut queue = live(d.open_file(1, "1.0.1").unwrap());
+    let (_tmp, d, mut queue) = fresh_queue();
     for (k, doc) in [(5, "1.0.1.0.1"), (6, "1.0.1.0.1"), (7, "1.0.1.0.64")] {
         queue.hold(k, doc, None, 0, json!({"op": "insert", "k": k}), None, Reason::of("unreachable", false)).unwrap();
     }
@@ -2957,9 +2884,7 @@ fn a_file_holding_lower_ordinals_after_higher_ones_reopens_to_the_same_queue() {
 /// ordinals).
 #[test]
 fn a_join_cut_before_the_pending_files_removal_joins_again_without_doubling_a_line() {
-    let tmp = TempDir::new().unwrap();
-    let (pending, chain_dir) = (pending_dir(&tmp), dir(&tmp));
-    let mut from = live(pending.open_file(1, "1.0.1").unwrap());
+    let (tmp, pending, chain_dir, mut from) = fresh_pending();
     from.hold_next("1.0.1.0.1", Some("a"), 0, json!({"op": "insert", "v": 1}), None, Reason::of("head_unreadable", false)).unwrap();
     from.hold_next("1.0.1.0.1", Some("b"), 0, json!({"op": "insert", "v": 2}), None, Reason::of("behind", false)).unwrap();
     let mut chain = live(chain_dir.open_file(1, "1.0.1").unwrap());
@@ -2977,9 +2902,7 @@ fn a_join_cut_before_the_pending_files_removal_joins_again_without_doubling_a_li
 
     // A crash after one of two writes: the second alone enters, under the
     // next fresh ordinal.
-    let tmp = TempDir::new().unwrap();
-    let (pending, chain_dir) = (pending_dir(&tmp), dir(&tmp));
-    let mut from = live(pending.open_file(1, "1.0.1").unwrap());
+    let (_tmp, _pending, chain_dir, mut from) = fresh_pending();
     from.hold_next("1.0.1.0.1", Some("a"), 0, json!({"op": "insert", "v": 1}), None, Reason::of("head_unreadable", false)).unwrap();
     from.hold_next("1.0.1.0.64", Some("b"), 0, json!({"op": "insert", "v": 2}), None, Reason::of("behind", false)).unwrap();
     let mut chain = live(chain_dir.open_file(1, "1.0.1").unwrap());
@@ -3009,9 +2932,7 @@ fn a_join_cut_before_the_pending_files_removal_joins_again_without_doubling_a_li
 fn a_join_the_device_refuses_enters_its_lines_owed_and_keeps_the_pending_file_until_they_land() {
     let header = header_bytes(&Named::Chain(chain()), 1, "1.0.1");
     for (state, holding) in [("no file", false), ("a file holding no line", false), ("a file holding a line", true)] {
-        let tmp = TempDir::new().unwrap();
-        let (pending, chain_dir) = (pending_dir(&tmp), dir(&tmp));
-        let mut from = live(pending.open_file(1, "1.0.1").unwrap());
+        let (tmp, pending, chain_dir, mut from) = fresh_pending();
         from.hold_next("1.0.1.0.1", None, 0, json!({"op": "insert", "v": 1}), None, Reason::of("head_unreadable", false)).unwrap();
         from.hold_next("1.0.1.0.64", None, 0, json!({"op": "insert", "v": 2}), None, Reason::of("behind", false)).unwrap();
         if state == "a file holding no line" {
@@ -3058,9 +2979,7 @@ fn a_join_the_device_refuses_enters_its_lines_owed_and_keeps_the_pending_file_un
 /// two).
 #[test]
 fn a_join_cut_before_its_sync_joins_again_and_doubles_no_line() {
-    let tmp = TempDir::new().unwrap();
-    let (pending, chain_dir) = (pending_dir(&tmp), dir(&tmp));
-    let mut from = live(pending.open_file(1, "1.0.1").unwrap());
+    let (tmp, pending, chain_dir, mut from) = fresh_pending();
     let equal = json!({"op": "delete", "doc": "1.0.1.0.1", "as_of": 4});
     for frame in [json!({"op": "insert", "v": 1}), equal.clone(), equal.clone(), json!({"op": "insert", "v": 4})] {
         from.hold_next("1.0.1.0.1", None, 0, frame, None, Reason::of("head_unreadable", false)).unwrap();

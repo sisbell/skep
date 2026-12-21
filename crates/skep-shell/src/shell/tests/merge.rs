@@ -199,6 +199,41 @@ fn family_with(g: &Ground, head: impl Fn(&str), side: impl Fn(&str)) -> Family {
     Family { edition, e1, e2, e11 }
 }
 
+/// The ground over a daemon of its own, in a temporary directory of its
+/// own: it reads as that [`Ground`].
+///
+/// Its fields drop in the order they stand: the shell first, whose `Drop`
+/// runs `Shell::shutdown`, then the daemon, whose `Drop` runs the stop
+/// `Skepd::shutdown` runs, and the directory last.
+struct DaemonGround {
+    g: Ground,
+    sd: Skepd,
+    dir: TempDir,
+}
+
+impl std::ops::Deref for DaemonGround {
+    type Target = Ground;
+
+    fn deref(&self) -> &Ground {
+        &self.g
+    }
+}
+
+/// Spawns a daemon over a fresh directory and claims the ground over it.
+fn daemon_ground() -> DaemonGround {
+    let dir = TempDir::new().unwrap();
+    let sd = spawn(&dir.path().join("board"), true);
+    let g = ground(&dir, &sd);
+    DaemonGround { g, sd, dir }
+}
+
+/// Stages the [`family`] over a [`daemon_ground`].
+fn family_ground() -> (DaemonGround, Family) {
+    let g = daemon_ground();
+    let f = family(&g);
+    (g, f)
+}
+
 /// Holds a report to its declaration, every member of it.
 fn assert_report_declared(report: &Value) {
     crate::shapes::assert_declared("MergeReport", report);
@@ -301,6 +336,16 @@ fn assert_prior_is(g: &Ground, f: &Family, link: &str) {
     assert_eq!(prior.as_deref(), Some(link), "the premise: the other account's record is the composition's prior");
 }
 
+/// Opens a shell over no daemon, its store in a temporary directory of its
+/// own, and registers a signed session in it: answers the directory, the
+/// shell and the session's reference.
+fn over_nowhere() -> (TempDir, Shell, String) {
+    let dir = TempDir::new().unwrap();
+    let (shell, _) = open_shell(&super::door::nowhere(), &dir.path().join("store"), SessionMode::Bare { principal: 1 });
+    let standing = register(&shell, "8e", signed_facts(2));
+    (dir, shell, standing)
+}
+
 /// Checks the rows' own members and the family's answers with nothing
 /// composed, with no daemon behind the shell.
 ///
@@ -318,9 +363,7 @@ fn assert_prior_is(g: &Ground, f: &Family, link: &str) {
 /// `session_ended` or dial).
 #[test]
 fn the_rows_read_their_members_first_and_answer_no_merge_with_nothing_composed() {
-    let dir = TempDir::new().unwrap();
-    let (shell, _) = open_shell(&super::door::nowhere(), &dir.path().join("store"), SessionMode::Bare { principal: 1 });
-    let signed = register(&shell, "8e", signed_facts(2));
+    let (_dir, shell, signed) = over_nowhere();
     let bare = register(&shell, "9f", Facts { principal: 1, account: Some("1.0.1".into()), kind: SessionKind::Bare });
     let what = |args: Value| {
         let refused = shell.call("merge.compose", &args).unwrap_err();
@@ -379,9 +422,7 @@ fn the_rows_read_their_members_first_and_answer_no_merge_with_nothing_composed()
 /// reference standing).
 #[test]
 fn only_the_librarys_typed_session_end_ends_the_session() {
-    let dir = TempDir::new().unwrap();
-    let (shell, _) = open_shell(&super::door::nowhere(), &dir.path().join("store"), SessionMode::Bare { principal: 1 });
-    let standing = register(&shell, "8e", signed_facts(2));
+    let (_dir, shell, standing) = over_nowhere();
     let ending = register(&shell, "7d", signed_facts(3));
     let board_fault = Halt::face(
         "a token-free read met the death signal",
@@ -400,7 +441,6 @@ fn only_the_librarys_typed_session_end_ends_the_session() {
     let v = died.to_value();
     assert_eq!((died.name(), v["session"].as_str()), ("session_died", Some(ending.as_str())), "{v}");
     assert_eq!(shell.call("merge.land", &json!({"session": ending})).unwrap_err().name(), "session_died", "a later call on the reference is answered the end");
-    shell.shutdown();
 }
 
 /// Checks that a published journal crosses as typed data naming it.
@@ -410,15 +450,12 @@ fn only_the_librarys_typed_session_end_ends_the_session() {
 /// it from data, and the session stands.
 #[test]
 fn a_published_journal_crosses_as_typed_data_naming_it() {
-    let dir = TempDir::new().unwrap();
-    let (shell, _) = open_shell(&super::door::nowhere(), &dir.path().join("store"), SessionMode::Bare { principal: 1 });
-    let standing = register(&shell, "8e", signed_facts(2));
+    let (_dir, shell, standing) = over_nowhere();
     let journal = skep_client::address::parse_address("1.0.1.0.1").expect("an address");
     let crossed = shell.merge_refusal(&shell.sessions.get(&standing).unwrap(), Library::PublishedJournal { journal });
     let v = crossed.to_value();
     assert_eq!((crossed.name(), v["arm"].as_str(), v["journal"].as_str()), ("merge_refused", Some("published_journal"), Some("1.0.1.0.1")), "{v}");
     assert_eq!(shell.call("merge.land", &json!({"session": standing})).unwrap_err().name(), "no_merge", "the session stands");
-    shell.shutdown();
 }
 
 /// Checks that the refusals of a side and of its line of recorded bases
@@ -434,9 +471,7 @@ fn a_published_journal_crosses_as_typed_data_naming_it() {
 /// cross a refusal as a halt).
 #[test]
 fn the_refusals_of_a_sides_line_cross_as_typed_data_naming_their_members() {
-    let dir = TempDir::new().unwrap();
-    let (shell, _) = open_shell(&super::door::nowhere(), &dir.path().join("store"), SessionMode::Bare { principal: 1 });
-    let standing = register(&shell, "8e", signed_facts(2));
+    let (_dir, shell, standing) = over_nowhere();
     let entry = shell.sessions.get(&standing).unwrap();
     let parse = |text: &str| skep_client::address::parse_address(text).expect("an address");
     let (doc, daughter, draft) = ("1.0.1.0.64", "1.0.1.0.64.1.1", "1.0.1.0.66");
@@ -464,7 +499,6 @@ fn the_refusals_of_a_sides_line_cross_as_typed_data_naming_their_members() {
         json!({"kind": "shell", "name": "base_unknown", "reason": "base_disagrees", "named": "1.0.1.0.64.1", "served": doc})
     );
     assert_eq!(shell.call("merge.land", &json!({"session": standing})).unwrap_err().name(), "no_merge", "the session stands");
-    shell.shutdown();
 }
 
 /// Checks that the twin fence met again past the shot's one re-read crosses
@@ -474,15 +508,12 @@ fn the_refusals_of_a_sides_line_cross_as_typed_data_naming_their_members() {
 /// `already_published`, so a page words it from data, and the session stands.
 #[test]
 fn already_published_crosses_as_typed_data_naming_the_draft_and_the_member() {
-    let dir = TempDir::new().unwrap();
-    let (shell, _) = open_shell(&super::door::nowhere(), &dir.path().join("store"), SessionMode::Bare { principal: 1 });
-    let standing = register(&shell, "8e", signed_facts(2));
+    let (_dir, shell, standing) = over_nowhere();
     let parse = |text: &str| skep_client::address::parse_address(text).expect("an address");
     let crossed = shell.merge_refusal(&shell.sessions.get(&standing).unwrap(), Library::AlreadyPublished { draft: parse("1.0.1.0.64"), member: parse("1.0.1.0.65.1") });
     let v = crossed.to_value();
     assert_eq!((crossed.name(), v["arm"].as_str(), v["draft"].as_str(), v["member"].as_str()), ("merge_refused", Some("already_published"), Some("1.0.1.0.64"), Some("1.0.1.0.65.1")), "{v}");
     assert_eq!(shell.call("merge.land", &json!({"session": standing})).unwrap_err().name(), "no_merge", "the session stands");
-    shell.shutdown();
 }
 
 /// Checks that a write's ispan windowing a document the person may not read
@@ -495,13 +526,7 @@ fn already_published_crosses_as_typed_data_naming_the_draft_and_the_member() {
 /// stands.
 #[test]
 fn a_window_withheld_crosses_as_typed_data_naming_the_origin_and_its_words() {
-    let dir = TempDir::new().unwrap();
-    let (shell, _) = open_shell(
-        &super::door::nowhere(),
-        &dir.path().join("store"),
-        SessionMode::Bare { principal: 1 },
-    );
-    let standing = register(&shell, "8e", signed_facts(2));
+    let (_dir, shell, standing) = over_nowhere();
     let origin = skep_client::address::parse_address("1.0.2.0.65").expect("an address");
     let session = shell.sessions.get(&standing).unwrap();
     let crossed = shell.merge_refusal(
@@ -528,7 +553,6 @@ fn a_window_withheld_crosses_as_typed_data_naming_the_origin_and_its_words() {
         "no_merge",
         "the session stands"
     );
-    shell.shutdown();
 }
 
 /// Checks that a window withheld in the text the line rule reads crosses
@@ -544,9 +568,7 @@ fn a_window_withheld_crosses_as_typed_data_naming_the_origin_and_its_words() {
 /// an anchor).
 #[test]
 fn a_line_text_withheld_crosses_as_typed_data_naming_the_window_and_its_place() {
-    let dir = TempDir::new().unwrap();
-    let (shell, _) = open_shell(&super::door::nowhere(), &dir.path().join("store"), SessionMode::Bare { principal: 1 });
-    let standing = register(&shell, "8e", signed_facts(2));
+    let (_dir, shell, standing) = over_nowhere();
     let parse = |text: &str| parse_address(text).expect("an address");
     let session = shell.sessions.get(&standing).unwrap();
     let (window, start, end) = ("1.0.1.3.0.64", "1.0.1.0.65.0.1.1", "1.0.1.0.65.0.1.4");
@@ -562,7 +584,6 @@ fn a_line_text_withheld_crosses_as_typed_data_naming_the_window_and_its_place() 
     let side = shell.merge_refusal(&session, Library::Unreadable(parse(window))).to_value();
     assert_eq!(side, json!({"kind": "shell", "name": "unreadable", "doc": window}), "a side unreadable");
     assert_eq!(shell.call("merge.land", &json!({"session": standing})).unwrap_err().name(), "no_merge", "the session stands");
-    shell.shutdown();
 }
 
 /// Checks that a side that changed while the composition read it crosses
@@ -576,9 +597,7 @@ fn a_line_text_withheld_crosses_as_typed_data_naming_the_window_and_its_place() 
 /// cross the refusal as a halt).
 #[test]
 fn a_side_moved_crosses_as_typed_data_naming_the_side_and_its_two_states() {
-    let dir = TempDir::new().unwrap();
-    let (shell, _) = open_shell(&super::door::nowhere(), &dir.path().join("store"), SessionMode::Bare { principal: 1 });
-    let standing = register(&shell, "8e", signed_facts(2));
+    let (_dir, shell, standing) = over_nowhere();
     let side = skep_client::address::parse_address("1.0.1.0.66").expect("an address");
     let session = shell.sessions.get(&standing).unwrap();
     let crossed = shell.merge_refusal(&session, Library::SideMoved { side: side.clone(), at: 13, before: Some(13), after: Some(14) });
@@ -591,7 +610,6 @@ fn a_side_moved_crosses_as_typed_data_naming_the_side_and_its_two_states() {
     let never_arranged = shell.merge_refusal(&session, Library::SideMoved { side, at: 13, before: None, after: Some(14) }).to_value();
     assert_eq!((&never_arranged["before"], &never_arranged["after"]), (&json!(null), &json!(14)), "{never_arranged}");
     assert_eq!(shell.call("merge.land", &json!({"session": standing})).unwrap_err().name(), "no_merge", "the session stands");
-    shell.shutdown();
 }
 
 /// Returns a board whose trunk `doc` holds `members`, and the frames sent it.
@@ -737,9 +755,7 @@ fn the_head_read_is_one_read_and_hands_the_composition_the_newest_member() {
 /// arrangement).
 #[test]
 fn a_merged_list_past_4_096_ispans_composes_under_the_cap_and_lands_in_its_draft() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
+    let g = daemon_ground();
     // The words the windows name: a published document of the claimant's.
     let x = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
     g.op(json!({"op": "insert", "doc": x, "at": {"subspace": "1", "ordinal": "1"}, "values": ["x".repeat(9_000)], "deposit": skep_client::board::T_ENROLL, "as_of": g.position()}));
@@ -793,9 +809,7 @@ fn a_merged_list_past_4_096_ispans_composes_under_the_cap_and_lands_in_its_draft
 /// board's `image_too_large`.
 #[test]
 fn a_merge_past_4_096_ispans_composed_through_the_shell_lands_its_member() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
+    let g = daemon_ground();
     let x = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
     g.op(json!({"op": "insert", "doc": x, "at": {"subspace": "1", "ordinal": "1"}, "values": ["x".repeat(24_000)], "deposit": skep_client::board::T_ENROLL, "as_of": g.position()}));
     let windows = |first: u64, count: u64| -> Vec<Value> { (0..count).map(|k| frames::shot_ispan(&x, &format!("{x}.0.1.{}", first + 2 * k), 1)).collect() };
@@ -850,8 +864,6 @@ fn a_merge_past_4_096_ispans_composed_through_the_shell_lands_its_member() {
         let again = g.call("merge.compose", json!({"session": g.session, "doc": edition, "alternative": e11})).unwrap_or_else(|r| panic!("{merged} ispans: {r}"));
         assert_eq!((again["outcome"].as_str(), again["member"].as_str(), again["record_link"].as_str()), (Some("merged"), Some(e3.as_str()), landed["record"].as_str()), "{merged} ispans: the standing record names the member");
     }
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// The most board ops one `merge.land` dials in the cell above.
@@ -891,10 +903,7 @@ const LAND_DIALS_MOST: usize = 96;
 #[test]
 fn the_family_lands_a_daughter_into_a_fresh_draft_and_into_a_named_one_and_takes_each_back_by_one_write() {
     use skep_client::board::frames::doc_metadata;
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
+    let (g, f) = family_ground();
     // A fresh draft: staged from the head first, then the one write.
     let before = g.position();
     let report = g.call("merge.compose", json!({"session": g.session, "doc": f.edition, "alternative": f.e11})).unwrap_or_else(|r| panic!("{r}"));
@@ -973,8 +982,6 @@ fn the_family_lands_a_daughter_into_a_fresh_draft_and_into_a_named_one_and_takes
     assert_eq!((undone["draft"].as_str(), undone["restored"].clone()), (Some(l.as_str()), json!({"base": f.e2, "extent": 13})), "{undone}");
     assert_eq!(g.text(&l, 13), "the fox jumps", "L as it stood before the landing");
     assert!(sole(&g.op(doc_metadata(&[&l])))["merge"].is_null(), "the marker gone");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Returns `merge.undo(session)`'s answer and the marker it put back.
@@ -1056,18 +1063,13 @@ fn assert_taken_back_a_landing_at_a_time(g: &Ground, f: &Family, draft: &str, ma
 /// keeps one composition aside per draft, the third).
 #[test]
 fn undo_after_undo_takes_the_merges_landed_in_a_named_draft_back_a_landing_at_a_time() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
+    let (g, f) = family_ground();
     let (e12, e13) = (another_daughter(&g, &f, " later"), another_daughter(&g, &f, " again"));
     let l = g.addr(frames::stage(&f.e2, None));
     let landed_at = |side: &str| merged_into(&g, &f, side, &l)["position"].as_u64().expect("the landing's position");
     let (p1, p2, p3) = (landed_at(&f.e11), landed_at(&e12), landed_at(&e13));
     assert!(p1 < p2 && p2 < p3, "the premise: three landings in L");
     assert_taken_back_a_landing_at_a_time(&g, &f, &l, &[(&e12, p2, " later"), (&f.e11, p1, " today")]);
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that undo after undo takes back a merge the fresh path re-landed.
@@ -1088,10 +1090,7 @@ fn undo_after_undo_takes_the_merges_landed_in_a_named_draft_back_a_landing_at_a_
 /// landing it took out.
 #[test]
 fn undo_after_undo_takes_a_merge_landed_again_by_the_fresh_path_back_a_landing_at_a_time() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
+    let (g, f) = family_ground();
     let e12 = another_daughter(&g, &f, " later");
     let (b, _) = draft_side(&g, &f);
     let compose = |on: &Ground| on.call("merge.compose", json!({"session": on.session, "doc": f.edition, "draft": b})).unwrap_or_else(|r| panic!("{r}"));
@@ -1112,7 +1111,7 @@ fn undo_after_undo_takes_a_merge_landed_again_by_the_fresh_path_back_a_landing_a
     assert_eq!(replaced, [(14, 6)], "E.1.2's \" later\", F's ordinals 14 to 19: {again}");
     assert_undone_once(&g, &f, &fresh, Some((&e12, p2, " later")));
     assert_undone_once(&g, &f, &fresh, Some((&b, p1, " quietly")));
-    let second = second_device(&dir, &sd);
+    let second = second_device(&g.dir, &g.sd);
     let before = g.position();
     let reopened = compose(&second);
     assert_eq!(
@@ -1124,8 +1123,6 @@ fn undo_after_undo_takes_a_merge_landed_again_by_the_fresh_path_back_a_landing_a
     second.shell.shutdown();
     assert_undone_once(&g, &f, &fresh, None);
     assert_no_merge(&g, &g.session);
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a compose naming no `into` never lands over another landing
@@ -1142,17 +1139,14 @@ fn undo_after_undo_takes_a_merge_landed_again_by_the_fresh_path_back_a_landing_a
 /// its words gone and named nowhere).
 #[test]
 fn a_compose_naming_no_into_never_lands_over_another_landing_in_its_records_draft() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
+    let (g, f) = family_ground();
     let e12 = another_daughter(&g, &f, " later");
     let compose = || g.call("merge.compose", json!({"session": g.session, "doc": f.edition, "alternative": f.e11})).unwrap_or_else(|r| panic!("{r}"));
     let first = compose();
     assert_eq!((first["outcome"].as_str(), first["fresh"].as_bool()), (Some("landed"), Some(true)), "{first}");
     let fresh = first["into"].as_str().expect("the fresh draft").to_string();
     let p1 = first["position"].as_u64().expect("the landing's position");
-    let second = second_device(&dir, &sd);
+    let second = second_device(&g.dir, &g.sd);
     let theirs = second.call("merge.compose", json!({"session": second.session, "doc": f.edition, "alternative": e12, "into": fresh})).unwrap_or_else(|r| panic!("{r}"));
     assert_eq!((theirs["outcome"].as_str(), theirs["into"].as_str()), (Some("landed"), Some(fresh.as_str())), "the premise: the device's landing in F: {theirs}");
     let p2 = theirs["position"].as_u64().expect("the device's landing");
@@ -1170,8 +1164,6 @@ fn a_compose_naming_no_into_never_lands_over_another_landing_in_its_records_draf
     let (undone, marker) = undo_once(&second, &second.session);
     assert_eq!((undone["draft"].as_str(), marker), (Some(fresh.as_str()), Some((json!([f.e11]), p1))), "the device takes its own landing back: {undone}");
     second.shell.shutdown();
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that the composition an undo stands again is the earlier merge's.
@@ -1184,13 +1176,9 @@ fn a_compose_naming_no_into_never_lands_over_another_landing_in_its_records_draf
 /// standing records E.1.2's merge, no claim read back at its side).
 #[test]
 fn the_composition_an_undo_stands_again_is_the_earlier_merges_and_lands_with_its_record() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
+    let (g, f) = family_ground();
     let e12 = another_daughter(&g, &f, " later");
-    let l = g.addr(frames::stage(&f.e2, None));
-    merged_into(&g, &f, &f.e11, &l);
+    let (l, _) = merged_into_l(&g, &f);
     merged_into(&g, &f, &e12, &l);
     let (undone, marker) = undo_once(&g, &g.session);
     assert_eq!(marker.map(|m| m.0), Some(json!([f.e11])), "the premise: E.1.1's marker back: {undone}");
@@ -1204,8 +1192,6 @@ fn the_composition_an_undo_stands_again_is_the_earlier_merges_and_lands_with_its
     let merged = g.call("merge.compose", json!({"session": g.session, "doc": f.edition, "alternative": f.e11})).unwrap_or_else(|r| panic!("{r}"));
     assert_eq!((merged["outcome"].as_str(), merged["member"].as_str(), merged["record_link"].as_str()), (Some("merged"), Some(e3.as_str()), landed["record"].as_str()), "{merged}");
     assert_eq!(g.position(), before, "nothing written");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a stage-copied marker put back stands no composition again.
@@ -1219,13 +1205,10 @@ fn the_composition_an_undo_stands_again_is_the_earlier_merges_and_lands_with_its
 /// wherever a marker comes back answers `nothing_to_undo`).
 #[test]
 fn a_marker_the_drafts_stage_copied_put_back_stands_nothing_again() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
+    let (g, f) = family_ground();
     let e12 = another_daughter(&g, &f, " later");
-    let l = g.addr(frames::stage(&f.e2, None));
-    let p1 = merged_into(&g, &f, &f.e11, &l)["position"].as_u64().expect("the landing's position");
+    let (l, landed) = merged_into_l(&g, &f);
+    let p1 = landed["position"].as_u64().expect("the landing's position");
     let staged = g.op(frames::stage(&l, None));
     let (copy, s) = (staged["addr"].as_str().expect("L′").to_string(), staged["at"].as_u64().expect("its mint"));
     assert_eq!(sole(&g.op(frames::doc_metadata(&[&copy])))["merge"]["at"].as_u64(), Some(s), "the premise: the marker copied, stamped at L′'s mint");
@@ -1234,8 +1217,6 @@ fn a_marker_the_drafts_stage_copied_put_back_stands_nothing_again() {
     assert_eq!((undone["draft"].as_str(), marker), (Some(copy.as_str()), Some((json!([f.e11]), s))), "the copy put back: {undone}");
     assert_no_merge(&g, &g.session);
     assert_eq!(sole(&g.op(frames::doc_metadata(&[&l])))["merge"]["at"].as_u64(), Some(p1), "L's merge stands");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a composition a landing set aside dies with its session.
@@ -1249,13 +1230,10 @@ fn a_marker_the_drafts_stage_copied_put_back_stands_nothing_again() {
 /// and takes L's landing back).
 #[test]
 fn a_composition_a_landing_set_aside_dies_with_its_session() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
+    let (g, f) = family_ground();
     let e12 = another_daughter(&g, &f, " later");
-    let l = g.addr(frames::stage(&f.e2, None));
-    let p1 = merged_into(&g, &f, &f.e11, &l)["position"].as_u64().expect("the landing's position");
+    let (l, landed) = merged_into_l(&g, &f);
+    let p1 = landed["position"].as_u64().expect("the landing's position");
     merged_into(&g, &f, &e12, &l);
     g.call("close", json!({"session": g.session})).unwrap();
     let session = g.call("session", json!({"board": g.board})).unwrap()["session"].as_str().unwrap().to_string();
@@ -1266,8 +1244,6 @@ fn a_composition_a_landing_set_aside_dies_with_its_session() {
     assert_no_merge(&g, &session);
     let meta = g.call("op", json!({"session": session, "frame": frames::doc_metadata(&[&l])})).unwrap_or_else(|r| panic!("{r}"));
     assert_eq!(sole(&meta)["merge"]["at"].as_u64(), Some(p1), "L's merge stands: {meta}");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a landing over another hand's merge sets nothing aside.
@@ -1288,29 +1264,16 @@ fn a_composition_a_landing_set_aside_dies_with_its_session() {
 #[test]
 fn a_landing_over_another_hands_merge_in_the_draft_sets_nothing_aside() {
     let cell = |since: SinceTheCompose| {
-        let dir = TempDir::new().unwrap();
-        let sd = spawn(&dir.path().join("board"), true);
-        let g = ground(&dir, &sd);
-        let f = family(&g);
+        let (g, f) = family_ground();
         let e13 = another_daughter(&g, &f, " again");
-        let l = g.addr(frames::stage(&f.e2, None));
-        let landed_at = merged_into(&g, &f, &f.e11, &l)["position"].as_u64().expect("the landing's position");
+        let (l, landed) = merged_into_l(&g, &f);
+        let landed_at = landed["position"].as_u64().expect("the landing's position");
         let (side, p2) = match since {
-            SinceTheCompose::MarkedOnANewerHead => {
-                let e3 = the_next_version(&g, &f);
-                let entry = g.shell.sessions.get(&g.session).unwrap();
-                let a = |s: &str| parse_address(s).unwrap();
-                let inputs = Inputs { doc: a(&f.edition), head: a(&e3), base: None, sides: vec![Side::Member(a(&f.e11))], options: skep_client::merge::Options::default(), kind: a(KIND) };
-                let merged = skep_client::merge::compose(&entry.board, Some(&entry.token), &inputs).unwrap_or_else(|r| panic!("{r:?}"));
-                (f.e11.clone(), mark(&g, &bare(&g, 1), &l, &merged, &f.e11))
-            }
+            SinceTheCompose::MarkedOnANewerHead => (f.e11.clone(), marked_on_a_newer_head(&g, &f, &l).1),
             SinceTheCompose::MarkedOnTheSameHead => (f.e11.clone(), marked_again(&g, &f, &l, landed_at)),
             SinceTheCompose::Landed => {
                 let e12 = another_daughter(&g, &f, " later");
-                let second = second_device(&dir, &sd);
-                let landed = second.call("merge.compose", json!({"session": second.session, "doc": f.edition, "alternative": e12, "into": l})).unwrap_or_else(|r| panic!("{r}"));
-                assert_eq!((landed["outcome"].as_str(), landed["into"].as_str()), (Some("landed"), Some(l.as_str())), "the premise: the device's landing in L: {landed}");
-                second.shell.shutdown();
+                let landed = the_devices_landing(&g, &f, &e12, &l, "L");
                 (e12, landed["position"].as_u64().expect("the device's landing"))
             }
             SinceTheCompose::LandedUnderThePagesPanel | SinceTheCompose::Withdrawn => unreachable!("no cell of this test: {since:?}"),
@@ -1320,8 +1283,6 @@ fn a_landing_over_another_hands_merge_in_the_draft_sets_nothing_aside() {
         assert_eq!(marker, Some((json!([side]), p2)), "{since:?}: the other hand's marker back: {undone}");
         assert_no_merge(&g, &g.session);
         assert_eq!(sole(&g.op(frames::doc_metadata(&[&l])))["merge"]["at"].as_u64(), Some(p2), "{since:?}: the other hand's merge stands");
-        g.shell.shutdown();
-        sd.shutdown();
     };
     cell(SinceTheCompose::Landed);
     cell(SinceTheCompose::MarkedOnANewerHead);
@@ -1343,15 +1304,12 @@ fn a_landing_over_another_hands_merge_in_the_draft_sets_nothing_aside() {
 /// session while E.1.1's merge stands in L).
 #[test]
 fn another_devices_undo_stands_again_the_composition_a_landing_set_aside() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
+    let (g, f) = family_ground();
     let e12 = another_daughter(&g, &f, " later");
-    let l = g.addr(frames::stage(&f.e2, None));
-    let p1 = merged_into(&g, &f, &f.e11, &l)["position"].as_u64().expect("the landing's position");
+    let (l, landed) = merged_into_l(&g, &f);
+    let p1 = landed["position"].as_u64().expect("the landing's position");
     merged_into(&g, &f, &e12, &l);
-    let second = second_device(&dir, &sd);
+    let second = second_device(&g.dir, &g.sd);
     let reopened = second.call("merge.compose", json!({"session": second.session, "doc": f.edition, "alternative": e12, "into": l})).unwrap_or_else(|r| panic!("{r}"));
     assert_eq!(reopened["outcome"].as_str(), Some("reopened"), "the premise: the device re-opens E.1.2's merge in L: {reopened}");
     let (undone, marker) = undo_once(&second, &second.session);
@@ -1370,8 +1328,6 @@ fn another_devices_undo_stands_again_the_composition_a_landing_set_aside() {
     assert_eq!(g.text(&l, 20), "the fox jumps", "L as staged");
     assert!(sole(&g.op(frames::doc_metadata(&[&l])))["merge"].is_null(), "no marker");
     assert_no_merge(&g, &g.session);
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a composition set aside stands again where nothing stands,
@@ -1393,15 +1349,12 @@ fn another_devices_undo_stands_again_the_composition_a_landing_set_aside() {
 #[test]
 fn a_composition_set_aside_stands_again_with_nothing_standing_where_its_landing_is_back() {
     let cell = |land: bool| {
-        let dir = TempDir::new().unwrap();
-        let sd = spawn(&dir.path().join("board"), true);
-        let g = ground(&dir, &sd);
-        let f = family(&g);
+        let (g, f) = family_ground();
         let (e12, e13) = (another_daughter(&g, &f, " later"), another_daughter(&g, &f, " again"));
-        let l = g.addr(frames::stage(&f.e2, None));
-        let p1 = merged_into(&g, &f, &f.e11, &l)["position"].as_u64().expect("the landing's position");
+        let (l, landed) = merged_into_l(&g, &f);
+        let p1 = landed["position"].as_u64().expect("the landing's position");
         merged_into(&g, &f, &e12, &l);
-        let second = second_device(&dir, &sd);
+        let second = second_device(&g.dir, &g.sd);
         let reopened = second.call("merge.compose", json!({"session": second.session, "doc": f.edition, "alternative": e12, "into": l})).unwrap_or_else(|r| panic!("{r}"));
         assert_eq!(reopened["outcome"].as_str(), Some("reopened"), "the premise: the device re-opens E.1.2's merge in L: {reopened}");
         let theirs = second.call("merge.compose", json!({"session": second.session, "doc": f.edition, "alternative": e13, "into": l})).unwrap_or_else(|r| panic!("{r}"));
@@ -1423,8 +1376,6 @@ fn a_composition_set_aside_stands_again_with_nothing_standing_where_its_landing_
             assert_undone_once(&g, &f, &l, None);
             assert_no_merge(&g, &g.session);
         }
-        g.shell.shutdown();
-        sd.shutdown();
     };
     cell(false);
     cell(true);
@@ -1443,19 +1394,16 @@ fn a_composition_set_aside_stands_again_with_nothing_standing_where_its_landing_
 /// steps for one undo).
 #[test]
 fn an_undo_never_takes_back_another_landing_of_its_merge_standing_beneath() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
-    let l = g.addr(frames::stage(&f.e2, None));
-    let p1 = merged_into(&g, &f, &f.e11, &l)["position"].as_u64().expect("the landing's position");
+    let (g, f) = family_ground();
+    let (l, landed) = merged_into_l(&g, &f);
+    let p1 = landed["position"].as_u64().expect("the landing's position");
     let p2 = marked_again(&g, &f, &l, p1);
     let reopen = |on: &Ground| {
         let report = on.call("merge.compose", json!({"session": on.session, "doc": f.edition, "alternative": f.e11, "into": l})).unwrap_or_else(|r| panic!("{r}"));
         assert_eq!((report["outcome"].as_str(), report["position"].as_u64()), (Some("reopened"), Some(p2)), "the premise: L re-opened at p2: {report}");
     };
     reopen(&g);
-    let second = second_device(&dir, &sd);
+    let second = second_device(&g.dir, &g.sd);
     reopen(&second);
     let (undone, marker) = undo_once(&second, &second.session);
     assert_eq!(marker, Some((json!([f.e11]), p1)), "the premise: the device puts p1's marker back: {undone}");
@@ -1466,8 +1414,6 @@ fn an_undo_never_takes_back_another_landing_of_its_merge_standing_beneath() {
     assert_eq!(g.position(), before, "nothing sent");
     assert_eq!(sole(&g.op(frames::doc_metadata(&[&l])))["merge"]["at"].as_u64(), Some(p1), "L's merge stands at p1");
     assert_holds_the_merge(&g, &l, "L holds the merge p1 landed");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a withdrawal's undo refused `remarked` stands again the
@@ -1486,14 +1432,11 @@ fn an_undo_never_takes_back_another_landing_of_its_merge_standing_beneath() {
 /// merge stands in L).
 #[test]
 fn a_withdrawals_undo_refused_remarked_stands_again_the_composition_it_took_aside() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
-    let l = g.addr(frames::stage(&f.e2, None));
-    let p1 = merged_into(&g, &f, &f.e11, &l)["position"].as_u64().expect("the landing's position");
+    let (g, f) = family_ground();
+    let (l, landed) = merged_into_l(&g, &f);
+    let p1 = landed["position"].as_u64().expect("the landing's position");
     let withdrawn = g.call("merge.withdraw", json!({"session": g.session, "draft": l})).unwrap_or_else(|r| panic!("{r}"));
-    let second = second_device(&dir, &sd);
+    let second = second_device(&g.dir, &g.sd);
     second.call("merge.undo", json!({"session": second.session, "draft": l, "withdrawal": withdrawn["position"]})).unwrap_or_else(|r| panic!("{r}"));
     second.shell.shutdown();
     assert_eq!(sole(&g.op(frames::doc_metadata(&[&l])))["merge"]["at"].as_u64(), Some(p1), "the premise: the device put the merge back as it stood");
@@ -1503,8 +1446,6 @@ fn a_withdrawals_undo_refused_remarked_stands_again_the_composition_it_took_asid
     assert_eq!(g.position(), before, "nothing sent");
     assert_undone_once(&g, &f, &l, None);
     assert_no_merge(&g, &g.session);
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a compose naming no `into` re-opens the landing an undo
@@ -1521,10 +1462,7 @@ fn a_withdrawals_undo_refused_remarked_stands_again_the_composition_it_took_asid
 /// land in).
 #[test]
 fn a_compose_naming_no_into_re_opens_the_landing_an_undo_elsewhere_left_standing() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
+    let (g, f) = family_ground();
     let (t, u) = (g.addr(frames::stage(&f.e2, None)), g.addr(frames::stage(&f.e2, None)));
     let in_t = merged_into(&g, &f, &f.e11, &t)["position"].as_u64().expect("the landing's position");
     merged_into(&g, &f, &f.e11, &u);
@@ -1540,8 +1478,6 @@ fn a_compose_naming_no_into_re_opens_the_landing_an_undo_elsewhere_left_standing
         "{report}"
     );
     assert_eq!(g.position(), before, "nothing staged or written");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a re-open of a draft whose landing a record stands for
@@ -1556,10 +1492,7 @@ fn a_compose_naming_no_into_re_opens_the_landing_an_undo_elsewhere_left_standing
 /// record at each re-open, the newest flipping between the two drafts).
 #[test]
 fn a_re_open_of_a_draft_whose_landing_a_record_stands_for_writes_nothing() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
+    let (g, f) = family_ground();
     let (t, u) = (g.addr(frames::stage(&f.e2, None)), g.addr(frames::stage(&f.e2, None)));
     let in_t = merged_into(&g, &f, &f.e11, &t)["position"].as_u64().expect("T's landing");
     let in_u = merged_into(&g, &f, &f.e11, &u)["position"].as_u64().expect("U's landing");
@@ -1574,8 +1507,6 @@ fn a_re_open_of_a_draft_whose_landing_a_record_stands_for_writes_nothing() {
         );
         assert_eq!(g.position(), before, "{draft}: nothing written");
     }
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// What another hand did to L after the composition landed in it.
@@ -1611,6 +1542,42 @@ fn marked_again(g: &Ground, f: &Family, draft: &str, landed_at: u64) -> u64 {
     again
 }
 
+/// Publishes E.3 and marks the merge of E.3 with E.1.1 in `draft` by hand,
+/// the library's one write: answers E.3 and the write's position.
+fn marked_on_a_newer_head(g: &Ground, f: &Family, draft: &str) -> (String, u64) {
+    let e3 = the_next_version(g, f);
+    let entry = g.shell.sessions.get(&g.session).unwrap();
+    let a = |s: &str| parse_address(s).unwrap();
+    let inputs = Inputs { doc: a(&f.edition), head: a(&e3), base: None, sides: vec![Side::Member(a(&f.e11))], options: skep_client::merge::Options::default(), kind: a(KIND) };
+    let merged = skep_client::merge::compose(&entry.board, Some(&entry.token), &inputs).unwrap_or_else(|r| panic!("{r:?}"));
+    let at = mark(g, &bare(g, 1), draft, &merged, &f.e11);
+    (e3, at)
+}
+
+/// Lands the merge of the head with `side` in `draft` from a second device,
+/// whose shell is then shut down: answers the landing.
+///
+/// `name` names the draft in the premise the landing is held to.
+fn the_devices_landing(g: &DaemonGround, f: &Family, side: &str, draft: &str, name: &str) -> Value {
+    let second = second_device(&g.dir, &g.sd);
+    let landed = second.call("merge.compose", json!({"session": second.session, "doc": f.edition, "alternative": side, "into": draft})).unwrap_or_else(|r| panic!("{r}"));
+    assert_eq!((landed["outcome"].as_str(), landed["into"].as_str()), (Some("landed"), Some(draft)), "the premise: the device's landing in {name}: {landed}");
+    second.shell.shutdown();
+    landed
+}
+
+/// Seats the agent, which stages S from E.1, writes " quietly" after "the
+/// fox" and lands the merge with E.2 into S itself: answers the agent, S
+/// and the landing.
+fn the_agents_fork_landed_in_itself(g: &DaemonGround, f: &Family) -> (Ground, String, Value) {
+    let agent = agent_seat(&g.dir, &g.sd, g);
+    let stage = agent.op(frames::stage(&f.e1, None));
+    let s = stage["addr"].as_str().expect("an ack_addr").to_string();
+    agent.op(json!({"op": "insert", "doc": s, "at": {"subspace": "1", "ordinal": "8"}, "values": [" quietly"], "as_of": stage["at"]}));
+    let landed = agent.call("merge.compose", json!({"session": agent.session, "doc": f.edition, "fork": s, "into": s})).unwrap_or_else(|r| panic!("{r}"));
+    (agent, s, landed)
+}
+
 /// Checks that a landing over a draft that no longer carries its merge is
 /// refused `no_merge` naming the draft (skep #992).
 ///
@@ -1634,13 +1601,10 @@ fn marked_again(g: &Ground, f: &Family, draft: &str, landed_at: u64) -> u64 {
 #[test]
 fn a_landing_over_a_draft_no_longer_carrying_its_merge_is_refused_naming_the_draft() {
     let cell = |since: SinceTheCompose| {
-        let dir = TempDir::new().unwrap();
-        let sd = spawn(&dir.path().join("board"), true);
-        let g = ground(&dir, &sd);
-        let f = family(&g);
+        let (g, f) = family_ground();
         let e12 = another_daughter(&g, &f, " later");
-        let l = g.addr(frames::stage(&f.e2, None));
-        let landed_at = merged_into(&g, &f, &f.e11, &l)["position"].as_u64().expect("the landing's position");
+        let (l, landed) = merged_into_l(&g, &f);
+        let landed_at = landed["position"].as_u64().expect("the landing's position");
         let mut next = format!("{}.3", f.edition);
         match since {
             SinceTheCompose::Landed | SinceTheCompose::LandedUnderThePagesPanel => {
@@ -1648,19 +1612,11 @@ fn a_landing_over_a_draft_no_longer_carrying_its_merge_is_refused_naming_the_dra
                     let panel = page_panel(&g, &f, &l);
                     assert_eq!(panel["count"]["supersede"], json!([f.e11]), "the premise: the page's panel read under E.1.1's merge: {panel}");
                 }
-                let second = second_device(&dir, &sd);
-                let landed = second.call("merge.compose", json!({"session": second.session, "doc": f.edition, "alternative": e12, "into": l})).unwrap_or_else(|r| panic!("{r}"));
-                assert_eq!((landed["outcome"].as_str(), landed["into"].as_str()), (Some("landed"), Some(l.as_str())), "the premise: the device's landing in L: {landed}");
-                second.shell.shutdown();
+                the_devices_landing(&g, &f, &e12, &l, "L");
                 assert_eq!(sole(&g.op(frames::doc_metadata(&[&l])))["merge"]["sides"], json!([e12]), "{since:?}: the premise: L carries E.1.2's merge");
             }
             SinceTheCompose::MarkedOnANewerHead => {
-                let e3 = the_next_version(&g, &f);
-                let entry = g.shell.sessions.get(&g.session).unwrap();
-                let a = |s: &str| parse_address(s).unwrap();
-                let inputs = Inputs { doc: a(&f.edition), head: a(&e3), base: None, sides: vec![Side::Member(a(&f.e11))], options: skep_client::merge::Options::default(), kind: a(KIND) };
-                let merged = skep_client::merge::compose(&entry.board, Some(&entry.token), &inputs).unwrap_or_else(|r| panic!("{r:?}"));
-                mark(&g, &bare(&g, 1), &l, &merged, &f.e11);
+                let (e3, _) = marked_on_a_newer_head(&g, &f, &l);
                 let marker = sole(&g.op(frames::doc_metadata(&[&l])))["merge"].clone();
                 assert_eq!((marker["sides"].clone(), marker["head"].as_str()), (json!([f.e11]), Some(e3.as_str())), "the premise: L carries E.1.1's merge on E.3: {marker}");
                 next = format!("{}.4", f.edition);
@@ -1669,7 +1625,7 @@ fn a_landing_over_a_draft_no_longer_carrying_its_merge_is_refused_naming_the_dra
                 marked_again(&g, &f, &l, landed_at);
             }
             SinceTheCompose::Withdrawn => {
-                let second = second_device(&dir, &sd);
+                let second = second_device(&g.dir, &g.sd);
                 second.call("merge.withdraw", json!({"session": second.session, "draft": l})).unwrap_or_else(|r| panic!("{r}"));
                 second.shell.shutdown();
                 assert!(sole(&g.op(frames::doc_metadata(&[&l])))["merge"].is_null(), "the premise: L carries no merge");
@@ -1698,8 +1654,6 @@ fn a_landing_over_a_draft_no_longer_carrying_its_merge_is_refused_naming_the_dra
         }
         assert_eq!(g.position(), before, "{since:?}: nothing sent");
         assert_eq!(sole(&g.op(frames::doc_metadata(&[&l])))["merge"], marker, "{since:?}: L's marker as the other hand left it");
-        g.shell.shutdown();
-        sd.shutdown();
     };
     cell(SinceTheCompose::Landed);
     cell(SinceTheCompose::LandedUnderThePagesPanel);
@@ -1739,32 +1693,21 @@ fn a_landing_over_a_draft_no_longer_carrying_its_merge_is_refused_naming_the_dra
 #[test]
 fn an_undo_over_a_draft_whose_latest_landing_is_another_merge_is_refused_naming_the_draft() {
     let cell = |since: SinceTheCompose| {
-        let dir = TempDir::new().unwrap();
-        let sd = spawn(&dir.path().join("board"), true);
-        let g = ground(&dir, &sd);
-        let f = family(&g);
+        let (g, f) = family_ground();
         let e12 = another_daughter(&g, &f, " later");
-        let l = g.addr(frames::stage(&f.e2, None));
-        let landed_at = merged_into(&g, &f, &f.e11, &l)["position"].as_u64().expect("the landing's position");
+        let (l, landed) = merged_into_l(&g, &f);
+        let landed_at = landed["position"].as_u64().expect("the landing's position");
         // The device that withdrew L's merge, kept to put it back, and the
         // withdrawal's position.
         let withdrawn = match since {
             // An undo reads no panel, so the panel's cell is the landing's alone.
             SinceTheCompose::Landed | SinceTheCompose::LandedUnderThePagesPanel => {
-                let second = second_device(&dir, &sd);
-                let landed = second.call("merge.compose", json!({"session": second.session, "doc": f.edition, "alternative": e12, "into": l})).unwrap_or_else(|r| panic!("{r}"));
-                assert_eq!((landed["outcome"].as_str(), landed["into"].as_str()), (Some("landed"), Some(l.as_str())), "the premise: the device's landing in L: {landed}");
-                second.shell.shutdown();
+                the_devices_landing(&g, &f, &e12, &l, "L");
                 assert_eq!(sole(&g.op(frames::doc_metadata(&[&l])))["merge"]["sides"], json!([e12]), "the premise: L carries E.1.2's merge");
                 None
             }
             SinceTheCompose::MarkedOnANewerHead => {
-                let e3 = the_next_version(&g, &f);
-                let entry = g.shell.sessions.get(&g.session).unwrap();
-                let a = |s: &str| parse_address(s).unwrap();
-                let inputs = Inputs { doc: a(&f.edition), head: a(&e3), base: None, sides: vec![Side::Member(a(&f.e11))], options: skep_client::merge::Options::default(), kind: a(KIND) };
-                let merged = skep_client::merge::compose(&entry.board, Some(&entry.token), &inputs).unwrap_or_else(|r| panic!("{r:?}"));
-                mark(&g, &bare(&g, 1), &l, &merged, &f.e11);
+                let (e3, _) = marked_on_a_newer_head(&g, &f, &l);
                 let marker = sole(&g.op(frames::doc_metadata(&[&l])))["merge"].clone();
                 assert_eq!((marker["sides"].clone(), marker["head"].as_str()), (json!([f.e11]), Some(e3.as_str())), "the premise: L carries E.1.1's merge on E.3: {marker}");
                 None
@@ -1774,7 +1717,7 @@ fn an_undo_over_a_draft_whose_latest_landing_is_another_merge_is_refused_naming_
                 None
             }
             SinceTheCompose::Withdrawn => {
-                let second = second_device(&dir, &sd);
+                let second = second_device(&g.dir, &g.sd);
                 let withdrawn = second.call("merge.withdraw", json!({"session": second.session, "draft": l})).unwrap_or_else(|r| panic!("{r}"));
                 assert!(sole(&g.op(frames::doc_metadata(&[&l])))["merge"].is_null(), "the premise: L carries no merge");
                 Some((second, withdrawn["position"].clone()))
@@ -1805,25 +1748,17 @@ fn an_undo_over_a_draft_whose_latest_landing_is_another_merge_is_refused_naming_
                 assert_eq!(g.text(&l, 20), "the fox jumps", "L as staged");
             }
         }
-        g.shell.shutdown();
-        sd.shutdown();
     };
     cell(SinceTheCompose::Landed);
     cell(SinceTheCompose::MarkedOnANewerHead);
     cell(SinceTheCompose::MarkedOnTheSameHead);
     cell(SinceTheCompose::Withdrawn);
     // X, never staged: the landing standing in it is the device's.
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
+    let (g, f) = family_ground();
     let e12 = another_daughter(&g, &f, " later");
     let x = g.draft("the hen");
     merged_into(&g, &f, &f.e11, &x);
-    let second = second_device(&dir, &sd);
-    let landed = second.call("merge.compose", json!({"session": second.session, "doc": f.edition, "alternative": e12, "into": x})).unwrap_or_else(|r| panic!("{r}"));
-    assert_eq!((landed["outcome"].as_str(), landed["into"].as_str()), (Some("landed"), Some(x.as_str())), "the premise: the device's landing in X: {landed}");
-    second.shell.shutdown();
+    the_devices_landing(&g, &f, &e12, &x, "X");
     let meta = sole(&g.op(frames::doc_metadata(&[&x])));
     assert!(meta["base"].is_null() && meta["merge"].is_null(), "the premise: X records no base and carries no marker: {meta}");
     let words = g.text(&x, 20);
@@ -1833,18 +1768,14 @@ fn an_undo_over_a_draft_whose_latest_landing_is_another_merge_is_refused_naming_
     assert_eq!(g.position(), before, "nothing sent");
     assert_eq!(g.text(&x, 20), words, "X's words stand");
     assert_no_merge(&g, &g.session);
-    g.shell.shutdown();
-    sd.shutdown();
+    drop(g);
     // X again, the device's landing taken back by the device: the session's
     // own landing stands again (skep #914), and its undo takes it back.
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
+    let (g, f) = family_ground();
     let e12 = another_daughter(&g, &f, " later");
     let x = g.draft("the hen");
     merged_into(&g, &f, &f.e11, &x);
-    let second = second_device(&dir, &sd);
+    let second = second_device(&g.dir, &g.sd);
     let landed = second.call("merge.compose", json!({"session": second.session, "doc": f.edition, "alternative": e12, "into": x})).unwrap_or_else(|r| panic!("{r}"));
     assert_eq!((landed["outcome"].as_str(), landed["into"].as_str()), (Some("landed"), Some(x.as_str())), "the premise: the device's landing in X: {landed}");
     let (taken, _) = undo_once(&second, &second.session);
@@ -1857,8 +1788,6 @@ fn an_undo_over_a_draft_whose_latest_landing_is_another_merge_is_refused_naming_
         "the session's own landing, standing again, taken back: {undone}"
     );
     assert_eq!(g.text(&x, 20), "the hen", "X as it stood before the session's landing");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that an undo takes back its own landing in a draft the board
@@ -1879,10 +1808,7 @@ fn an_undo_over_a_draft_whose_latest_landing_is_another_merge_is_refused_naming_
 /// `no_merge` and drop its composition).
 #[test]
 fn an_undo_takes_back_its_own_landing_in_a_draft_with_no_base_and_in_a_fork_landed_in_itself() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
+    let (g, f) = family_ground();
     // A draft never staged: no base recorded, so no marker.
     let x = g.draft("the hen");
     merged_into(&g, &f, &f.e11, &x);
@@ -1894,11 +1820,7 @@ fn an_undo_takes_back_its_own_landing_in_a_draft_with_no_base_and_in_a_fork_land
     assert_eq!(g.text(&x, 20), "the hen", "X as it stood before the landing");
     assert_eq!(arrangement_rows(&g, &x, since), [(false, false)], "one arrangement row, no base and no merge");
     // The agent's staged fork, landed in itself.
-    let agent = agent_seat(&dir, &sd, &g);
-    let stage = agent.op(frames::stage(&f.e1, None));
-    let s = stage["addr"].as_str().expect("an ack_addr").to_string();
-    agent.op(json!({"op": "insert", "doc": s, "at": {"subspace": "1", "ordinal": "8"}, "values": [" quietly"], "as_of": stage["at"]}));
-    let landed = agent.call("merge.compose", json!({"session": agent.session, "doc": f.edition, "fork": s, "into": s})).unwrap_or_else(|r| panic!("{r}"));
+    let (agent, s, landed) = the_agents_fork_landed_in_itself(&g, &f);
     assert_eq!((landed["outcome"].as_str(), landed["into"].as_str()), (Some("landed"), Some(s.as_str())), "{landed}");
     let meta = sole(&agent.op(frames::doc_metadata(&[&s])));
     assert_eq!(
@@ -1919,8 +1841,6 @@ fn an_undo_takes_back_its_own_landing_in_a_draft_with_no_base_and_in_a_fork_land
     let meta = sole(&agent.op(frames::doc_metadata(&[&s])));
     assert_eq!((meta["base"].as_str(), &meta["merge"]), (Some(f.e1.as_str()), &Value::Null), "S's base and marker as they stood: {meta}");
     agent.shell.shutdown();
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a draft the board records no base for is read by its rows at
@@ -1940,10 +1860,7 @@ fn an_undo_takes_back_its_own_landing_in_a_draft_with_no_base_and_in_a_fork_land
 /// second undo).
 #[test]
 fn a_draft_with_no_recorded_base_is_read_by_its_rows_at_a_re_open_and_after_an_undo() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
+    let (g, f) = family_ground();
     let x = g.draft("the hen");
     let x1 = merged_into(&g, &f, &f.e11, &x)["position"].as_u64().expect("the landing's position");
     g.op(json!({"op": "insert", "doc": x, "at": {"subspace": "1", "ordinal": "20"}, "values": ["!"], "as_of": g.position()}));
@@ -1958,13 +1875,9 @@ fn a_draft_with_no_recorded_base_is_read_by_its_rows_at_a_re_open_and_after_an_u
     );
     assert_eq!(g.position(), before, "nothing written");
     assert_eq!(g.text(&x, 21), "the fox jumps today!", "the person's edit kept");
-    g.shell.shutdown();
-    sd.shutdown();
+    drop(g);
     // E.1.1's merge, then E.1.2's, taken back a landing at a time.
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
+    let (g, f) = family_ground();
     let e12 = another_daughter(&g, &f, " later");
     let x = g.draft("the hen");
     merged_into(&g, &f, &f.e11, &x);
@@ -1976,8 +1889,6 @@ fn a_draft_with_no_recorded_base_is_read_by_its_rows_at_a_re_open_and_after_an_u
     assert_eq!((undone["draft"].as_str(), undone["restored"].clone(), marker), (Some(x.as_str()), Value::Null, None), "E.1.1's landing taken back: {undone}");
     assert_eq!(g.text(&x, 20), "the hen", "X as it stood before the merges");
     assert_no_merge(&g, &g.session);
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a compose naming no `into` re-opens a landing the library
@@ -1996,10 +1907,7 @@ fn a_draft_with_no_recorded_base_is_read_by_its_rows_at_a_re_open_and_after_an_u
 /// X a second time).
 #[test]
 fn a_landing_the_library_cannot_judge_is_re_opened_never_made_a_second_time() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
+    let (g, f) = family_ground();
     let e12 = another_daughter(&g, &f, " later");
     let x = g.draft("the hen");
     let x1 = merged_into(&g, &f, &f.e11, &x)["position"].as_u64().expect("E.1.1's landing");
@@ -2023,7 +1931,7 @@ fn a_landing_the_library_cannot_judge_is_re_opened_never_made_a_second_time() {
         for _ in 0..3 {
             g.op(json!({"op": "insert", "doc": filler, "at": {"subspace": "1", "ordinal": "1"}, "values": [bulk], "as_of": g.position()}));
         }
-        sd.daemon().service_the_checkpoint_now();
+        g.sd.daemon().service_the_checkpoint_now();
     }
     let entry = g.shell.sessions.get(&g.session).unwrap();
     let walked = skep_client::merge::baseless_landing(&entry.board, Some(&entry.token), &parse_address(&x).unwrap());
@@ -2036,8 +1944,6 @@ fn a_landing_the_library_cannot_judge_is_re_opened_never_made_a_second_time() {
     assert_eq!(g.position(), before, "nothing written");
     assert_eq!(arrangement_rows(&g, &x, 0).len(), rows, "X's rows as they stood");
     assert_holds_the_merge(&g, &x, "X as it stood");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that the landing, the undo, the withdrawal and a compose into the
@@ -2062,10 +1968,7 @@ fn a_landing_the_library_cannot_judge_is_re_opened_never_made_a_second_time() {
 #[test]
 fn the_landing_the_undo_and_the_withdrawal_are_refused_over_the_drafts_held_lines_and_a_burst_is_held_behind() {
     use skep_client::board::frames::doc_metadata;
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
+    let (g, f) = family_ground();
     let l = g.addr(skep_client::board::frames::stage(&f.e2, None));
     let landed = g.call("merge.compose", json!({"session": g.session, "doc": f.edition, "alternative": f.e11, "into": l})).unwrap_or_else(|r| panic!("{r}"));
     let landed_at = landed["position"].as_u64().expect("the landing's position");
@@ -2097,8 +2000,6 @@ fn the_landing_the_undo_and_the_withdrawal_are_refused_over_the_drafts_held_line
     crate::shapes::assert_declared("Undone", &undone);
     assert_eq!(g.text(&l, 20), "the fox jumps", "{undone}");
     assert!(sole(&g.op(doc_metadata(&[&l])))["merge"].is_null(), "the marker gone");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that the merge rows are refused under a stopped node and under a
@@ -2117,10 +2018,7 @@ fn the_landing_the_undo_and_the_withdrawal_are_refused_over_the_drafts_held_line
 /// one that asks it under the wrong op misnames the write).
 #[test]
 fn the_merge_rows_are_refused_under_a_stopped_node_and_a_poisoned_path_with_nothing_dialed() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
+    let (g, f) = family_ground();
     let l = g.addr(skep_client::board::frames::stage(&f.e2, None));
     g.call("merge.compose", json!({"session": g.session, "doc": f.edition, "alternative": f.e11, "into": l})).unwrap_or_else(|r| panic!("{r}"));
     let other = g.draft("elsewhere");
@@ -2147,13 +2045,11 @@ fn the_merge_rows_are_refused_under_a_stopped_node_and_a_poisoned_path_with_noth
     g.shell.set_node_state(NodeState::Running);
     // The poisoned write path: the kernel's next checkpoint fails and its
     // repair with it, so the next write is refused `poisoned` and held.
-    sd.daemon().fail_the_next_checkpoint_step(Step::JournalBarrier, std::io::ErrorKind::Other);
-    sd.daemon().fail_the_next_checkpoint_step(Step::JournalRepair, std::io::ErrorKind::Other);
+    g.sd.daemon().fail_the_next_checkpoint_step(Step::JournalBarrier, std::io::ErrorKind::Other);
+    g.sd.daemon().fail_the_next_checkpoint_step(Step::JournalRepair, std::io::ErrorKind::Other);
     let held = g.op(json!({"op": "insert", "doc": other, "at": {"subspace": "1", "ordinal": "2"}, "values": ["b"], "as_of": g.position()}));
     assert_eq!((held["resp"].as_str(), held["cause"].as_str()), (Some("held"), Some("poisoned")), "premise: the write path is poisoned: {held}");
     refused_each("poisoned");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks `merge.undo`'s typing against the daemon (P3; skep #811).
@@ -2171,17 +2067,14 @@ fn the_merge_rows_are_refused_under_a_stopped_node_and_a_poisoned_path_with_noth
 #[test]
 fn merge_undo_is_typed_at_the_editors_own_last_arrangement_write_and_refused_past_another_hands() {
     use skep_client::board::frames::doc_metadata;
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
+    let (g, f) = family_ground();
     let l = g.addr(skep_client::board::frames::stage(&f.e2, None));
     let landed = g.call("merge.compose", json!({"session": g.session, "doc": f.edition, "alternative": f.e11, "into": l})).unwrap_or_else(|r| panic!("{r}"));
     let landed_at = landed["position"].as_u64().expect("the landing's position");
     // The editor's burst on L, then a second device's write after it.
     let burst = g.op(json!({"op": "insert", "doc": l, "at": {"subspace": "1", "ordinal": "20"}, "values": ["!"], "as_of": g.position()}));
     let burst_at = burst["at"].as_u64().expect("the burst's position");
-    let second = second_device(&dir, &sd);
+    let second = second_device(&g.dir, &g.sd);
     let theirs = second.op(json!({"op": "insert", "doc": l, "at": {"subspace": "1", "ordinal": "1"}, "values": ["#"], "as_of": second.position()}));
     let theirs_at = theirs["at"].as_u64().expect("the other hand's position");
     second.shell.shutdown();
@@ -2202,8 +2095,6 @@ fn merge_undo_is_typed_at_the_editors_own_last_arrangement_write_and_refused_pas
     let link = g.op(json!({"op": "make_link", "home": l, "from": [{"source": l, "span": {"start": "1.2", "width": "0.3"}}], "to": {"addrs": []}, "ty": {"addrs": ["1.1.0.1.0.1.0.3.13"]}}));
     assert!(link["at"].as_u64().is_some_and(|at| at > theirs_at), "the premise: the link lands past the other hand's write: {link}");
     refused("after the editor's own link, the composition standing");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks the re-open, the resolutions and the landing on the trunk against
@@ -2226,10 +2117,7 @@ fn merge_undo_is_typed_at_the_editors_own_last_arrangement_write_and_refused_pas
 /// or write the record twice).
 #[test]
 fn the_re_open_lands_nothing_and_a_checked_resolution_lands_on_the_trunk_with_the_claim_and_its_record() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
+    let (g, f) = family_ground();
     let l = g.addr(skep_client::board::frames::stage(&f.e2, None));
     let compose = || g.call("merge.compose", json!({"session": g.session, "doc": f.edition, "alternative": f.e11, "into": l})).unwrap_or_else(|r| panic!("{r}"));
     let landed = compose();
@@ -2277,8 +2165,6 @@ fn the_re_open_lands_nothing_and_a_checked_resolution_lands_on_the_trunk_with_th
     assert_eq!((record_gap["resolved_by"].as_str(), record_gap["placed"].as_str()), (Some("person"), Some("omitted")), "the person's resolution in the record: {merged}");
     assert_eq!(g.position(), before, "nothing landed, nothing written");
     assert_eq!(g.call("merge.land", json!({"session": g.session})).unwrap_err().name(), "no_merge", "a merged daughter composes nothing to land");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a re-open after a newer version answers the marker's head
@@ -2294,10 +2180,7 @@ fn the_re_open_lands_nothing_and_a_checked_resolution_lands_on_the_trunk_with_th
 /// E.3 there).
 #[test]
 fn a_re_open_after_a_newer_version_answers_the_markers_head_and_tells_no_newer_head() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
+    let (g, f) = family_ground();
     let l = g.addr(frames::stage(&f.e2, None));
     let compose = || g.call("merge.compose", json!({"session": g.session, "doc": f.edition, "alternative": f.e11, "into": l})).unwrap_or_else(|r| panic!("{r}"));
     let landed = compose();
@@ -2310,8 +2193,6 @@ fn a_re_open_after_a_newer_version_answers_the_markers_head_and_tells_no_newer_h
     assert_eq!((reopened["head"].as_str(), &reopened["head_moved"]), (Some(f.e2.as_str()), &Value::Null), "the marker's head, no newer head told, E.3 standing: {reopened}");
     assert_ne!(reopened["head"].as_str(), Some(e3.as_str()));
     assert_eq!(g.position(), before, "nothing landed");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Asserts that the record of the merge `report` composed names gap `gap`
@@ -2353,12 +2234,8 @@ fn assert_recorded_by(g: &Ground, report: &Value, gap: u64, placed: Value, by: V
 #[test]
 fn an_edit_into_another_choice_is_read_off_the_draft_and_recorded_at_the_landing() {
     let cell = |label: &str, edit: &dyn Fn(&str, u64) -> Value, text: &str, placed: Value| {
-        let dir = TempDir::new().unwrap();
-        let sd = spawn(&dir.path().join("board"), true);
-        let g = ground(&dir, &sd);
-        let f = family(&g);
-        let l = g.addr(frames::stage(&f.e2, None));
-        let landed = merged_into(&g, &f, &f.e11, &l);
+        let (g, f) = family_ground();
+        let (l, landed) = merged_into_l(&g, &f);
         let gap = landed["gaps"][0]["id"].as_u64().expect("the order gap");
         g.op(edit(&l, g.position()));
         let width = text.len() as u64;
@@ -2376,8 +2253,6 @@ fn an_edit_into_another_choice_is_read_off_the_draft_and_recorded_at_the_landing
         assert_eq!((published["outcome"].as_str(), published["member"].as_str(), &published["defaults"]), (Some("landed"), Some(e3.as_str()), &json!([])), "{label}: {published}");
         assert_eq!(g.text(&e3, width), text, "{label}: E.3 holds L's words");
         assert_recorded(&g, &landed, gap, placed);
-        g.shell.shutdown();
-        sd.shutdown();
     };
     let delete = |width: u64| move |doc: &str, as_of: u64| json!({"op": "delete", "doc": doc, "p": {"subspace": "1", "ordinal": "8"}, "width": width.to_string(), "as_of": as_of});
     cell("both deleted", &delete(12), "the fox", json!("omitted"));
@@ -2397,12 +2272,8 @@ fn an_edit_into_another_choice_is_read_off_the_draft_and_recorded_at_the_landing
 /// choice is named records the default and verifies `Differs`).
 #[test]
 fn a_landing_reads_an_edit_off_the_words_it_publishes_with_no_compose_between() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
-    let l = g.addr(frames::stage(&f.e2, None));
-    let landed = merged_into(&g, &f, &f.e11, &l);
+    let (g, f) = family_ground();
+    let (l, landed) = merged_into_l(&g, &f);
     let gap = landed["gaps"][0]["id"].as_u64().expect("the order gap");
     g.op(frames::rearrange(&l, &[8, 14, 20], g.position(), None));
     assert_eq!(g.text(&l, 19), "the fox today jumps", "the premise: the two additions swapped");
@@ -2412,8 +2283,6 @@ fn a_landing_reads_an_edit_off_the_words_it_publishes_with_no_compose_between() 
     assert_eq!((published["outcome"].as_str(), published["member"].as_str(), &published["defaults"]), (Some("landed"), Some(e3.as_str()), &json!([])), "{published}");
     assert_eq!(g.text(&e3, 19), "the fox today jumps");
     assert_recorded(&g, &landed, gap, json!([1, 0]));
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that the re-open's reading of an edit stands no choice with the
@@ -2433,18 +2302,14 @@ fn a_landing_reads_an_edit_off_the_words_it_publishes_with_no_compose_between() 
 /// over words in the default's order).
 #[test]
 fn the_re_opens_reading_of_an_edit_stands_no_choice_with_the_composition() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
+    let (g, f) = family_ground();
     let compose = |into: &str| g.call("merge.compose", json!({"session": g.session, "doc": f.edition, "alternative": f.e11, "into": into})).unwrap_or_else(|r| panic!("{r}"));
     let delete = |doc: &str, width: u64| g.op(json!({"op": "delete", "doc": doc, "p": {"subspace": "1", "ordinal": "8"}, "width": width.to_string(), "as_of": g.position()}));
     let swap = |doc: &str| g.op(frames::rearrange(doc, &[8, 14, 20], g.position(), None));
     let read = |report: &Value| (report["outcome"].as_str().map(str::to_string), report["gaps"][0]["settled"].as_bool(), report["gaps"][0]["resolved_by"].clone(), report["gaps"][0]["placed"].clone());
     let reopened = |settled: bool, by: Value, placed: Value| (Some("reopened".to_string()), Some(settled), by, placed);
     // L1: both additions deleted; `keep_both` asks the default.
-    let l1 = g.addr(frames::stage(&f.e2, None));
-    let landed = merged_into(&g, &f, &f.e11, &l1);
+    let (l1, landed) = merged_into_l(&g, &f);
     let gap = landed["gaps"][0]["id"].as_u64().expect("the order gap");
     delete(&l1, 12);
     let omitted = compose(&l1);
@@ -2454,15 +2319,13 @@ fn the_re_opens_reading_of_an_edit_stands_no_choice_with_the_composition() {
     assert_eq!((refused["name"].as_str(), refused["what"].as_str()), (Some("malformed_args"), Some("resolutions")), "keep_both is the default: {refused}");
     assert_eq!(g.position(), before, "nothing sent");
     // L2: an edit inside an ispan's words.
-    let l2 = g.addr(frames::stage(&f.e2, None));
-    merged_into(&g, &f, &f.e11, &l2);
+    let (l2, _) = merged_into_l(&g, &f);
     delete(&l2, 1);
     assert_eq!(g.text(&l2, 18), "the foxjumps today");
     let inside = compose(&l2);
     assert_eq!(read(&inside), reopened(false, Value::Null, json!([0, 1])), "{inside}");
     // L3: swapped, composed, swapped back.
-    let l3 = g.addr(frames::stage(&f.e2, None));
-    merged_into(&g, &f, &f.e11, &l3);
+    let (l3, _) = merged_into_l(&g, &f);
     swap(&l3);
     let swapped = compose(&l3);
     assert_eq!(read(&swapped), reopened(true, json!("person"), json!([1, 0])), "{swapped}");
@@ -2475,8 +2338,6 @@ fn the_re_opens_reading_of_an_edit_stands_no_choice_with_the_composition() {
     assert_eq!((defaults.len(), defaults[0]["id"].as_u64(), &defaults[0]["placed"]), (1, Some(gap), &json!([0, 1])), "the gap at its default: {published}");
     assert_eq!(g.text(&e3, 19), "the fox jumps today");
     assert_recorded_by(&g, &landed, gap, json!([0, 1]), Value::Null);
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that `merge.land` records only a choice the draft holds, against
@@ -2492,12 +2353,8 @@ fn the_re_opens_reading_of_an_edit_stands_no_choice_with_the_composition() {
 /// choice lands `omit` over both sides' words).
 #[test]
 fn a_choice_the_draft_does_not_hold_is_refused_and_one_it_holds_is_recorded() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
-    let l = g.addr(frames::stage(&f.e2, None));
-    let landed = merged_into(&g, &f, &f.e11, &l);
+    let (g, f) = family_ground();
+    let (l, landed) = merged_into_l(&g, &f);
     assert_eq!(g.text(&l, 19), "the fox jumps today", "the premise: M at its default");
     let gap = landed["gaps"][0]["id"].as_u64().expect("the order gap");
     assert_eq!((landed["gaps"][0]["kind"].as_str(), &landed["gaps"][0]["placed"]), (Some("order"), &json!([0, 1])), "{landed}");
@@ -2513,8 +2370,6 @@ fn a_choice_the_draft_does_not_hold_is_refused_and_one_it_holds_is_recorded() {
     assert_eq!((published["outcome"].as_str(), published["member"].as_str(), &published["defaults"]), (Some("landed"), Some(e3.as_str()), &json!([])), "{published}");
     assert_eq!(g.text(&e3, 19), "the fox jumps today");
     assert_recorded(&g, &landed, gap, json!([0, 1]));
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a choice an edit of the draft made is recorded as named,
@@ -2529,12 +2384,8 @@ fn a_choice_the_draft_does_not_hold_is_refused_and_one_it_holds_is_recorded() {
 /// alone).
 #[test]
 fn a_choice_an_edit_of_the_draft_made_is_recorded_as_named() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
-    let l = g.addr(frames::stage(&f.e2, None));
-    let landed = merged_into(&g, &f, &f.e11, &l);
+    let (g, f) = family_ground();
+    let (l, landed) = merged_into_l(&g, &f);
     let gap = landed["gaps"][0]["id"].as_u64().expect("the order gap");
     g.op(json!({"op": "delete", "doc": l, "p": {"subspace": "1", "ordinal": "8"}, "width": "6", "as_of": g.position()}));
     assert_eq!(g.text(&l, 13), "the fox today");
@@ -2547,8 +2398,6 @@ fn a_choice_an_edit_of_the_draft_made_is_recorded_as_named() {
     assert_eq!((published["outcome"].as_str(), published["member"].as_str(), &published["defaults"]), (Some("landed"), Some(e3.as_str()), &json!([])), "{published}");
     assert_eq!(g.text(&e3, 13), "the fox today");
     assert_recorded(&g, &landed, gap, json!([1]));
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a choice a re-statement carried to the next call is read
@@ -2567,12 +2416,8 @@ fn a_choice_an_edit_of_the_draft_made_is_recorded_as_named() {
 /// alone).
 #[test]
 fn a_choice_a_re_statement_carried_is_read_off_the_draft_again() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
-    let l = g.addr(frames::stage(&f.e2, None));
-    let landed = merged_into(&g, &f, &f.e11, &l);
+    let (g, f) = family_ground();
+    let (l, landed) = merged_into_l(&g, &f);
     let gap = landed["gaps"][0]["id"].as_u64().expect("the order gap");
     page_panel(&g, &f, &l);
     g.op(json!({"op": "delete", "doc": l, "p": {"subspace": "1", "ordinal": "8"}, "width": "6", "as_of": g.position()}));
@@ -2596,8 +2441,6 @@ fn a_choice_a_re_statement_carried_is_read_off_the_draft_again() {
     assert_eq!((published["outcome"].as_str(), published["member"].as_str(), &published["defaults"]), (Some("landed"), Some(e3.as_str()), &json!([])), "{published}");
     assert_eq!(g.text(&e3, 19), "the fox jumps today");
     assert_recorded(&g, &landed, gap, json!([0, 1]));
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a choice is read off the words a selection the page passed
@@ -2616,10 +2459,7 @@ fn a_choice_a_re_statement_carried_is_read_off_the_draft_again() {
 /// the composition, refusing the call after it).
 #[test]
 fn a_choice_is_read_off_the_words_a_selection_the_page_passed_publishes() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
+    let (g, f) = family_ground();
     let l = g.addr(frames::stage(&f.e1, None));
     g.call(
         "publication.open",
@@ -2640,8 +2480,6 @@ fn a_choice_is_read_off_the_words_a_selection_the_page_passed_publishes() {
     assert_eq!((published["outcome"].as_str(), published["member"].as_str(), &published["defaults"]), (Some("landed"), Some(e3.as_str()), &json!([])), "{published}");
     assert_eq!(g.text(&e3, 19), "the fox", "the selection alone");
     assert_recorded(&g, &landed, gap, json!("omitted"));
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a choice over the page's panel of the whole draft opened
@@ -2658,10 +2496,7 @@ fn a_choice_is_read_off_the_words_a_selection_the_page_passed_publishes() {
 /// takes the head's words alone and refuses `keep_both`).
 #[test]
 fn a_choice_over_a_panel_of_the_whole_draft_opened_before_the_compose_is_read_off_the_draft() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
+    let (g, f) = family_ground();
     let l = g.addr(frames::stage(&f.e2, None));
     page_panel(&g, &f, &l);
     let landed = merged_into(&g, &f, &f.e11, &l);
@@ -2675,8 +2510,6 @@ fn a_choice_over_a_panel_of_the_whole_draft_opened_before_the_compose_is_read_of
     assert_eq!((published["outcome"].as_str(), published["member"].as_str(), published["supersede"].clone()), (Some("landed"), Some(e3.as_str()), json!([f.e11])), "{published}");
     assert_eq!(g.text(&e3, 19), "the fox jumps today");
     assert_recorded(&g, &landed, gap, json!([0, 1]));
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Stages the family with words both sides add alike: D deletes the "f" of
@@ -2720,9 +2553,7 @@ fn kept_once(g: &Ground) -> Family {
 /// or refuse only at a kept-once `order` gap, letting the anchor's through).
 #[test]
 fn words_both_sides_added_alike_are_kept_once_named_in_both_answers_and_take_no_resolution() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
+    let g = daemon_ground();
     let f = kept_once(&g);
     assert_eq!((g.text(&f.e2, 12), g.text(&f.e11, 17)), ("the ox jumps".to_string(), "the sly fox jumps".to_string()), "the premise: the sides' texts");
     let report = g.call("merge.compose", json!({"session": g.session, "doc": f.edition, "alternative": f.e11})).unwrap_or_else(|r| panic!("{r}"));
@@ -2764,8 +2595,6 @@ fn words_both_sides_added_alike_are_kept_once_named_in_both_answers_and_take_no_
     let record = &merged["record"];
     assert_eq!((record["gaps"][1]["resolved_by"].as_str(), &record["gaps"][1]["placed"], &record["values"]["applied"]), (Some("rule"), &json!([0]), &json!([2])), "{record}");
     assert_eq!(merged["deduped"], report["deduped"], "the merged arm's own composition: {merged}");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks a merge made with no person present against the daemon: the
@@ -2913,9 +2742,7 @@ fn quote(g: &Ground, z1: &str, doc: &str, at: u64) {
 #[test]
 fn a_quote_two_sides_place_apart_is_settled_by_moving_it_and_recorded_with_the_gap_it_meets() {
     use skep_client::merge::{current, verify, Record, Verdict};
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
+    let g = daemon_ground();
     let a = quoted_apart(&g);
     let l = g.addr(frames::stage(&a.e2, None));
     let compose = || {
@@ -2972,8 +2799,6 @@ fn a_quote_two_sides_place_apart_is_settled_by_moving_it_and_recorded_with_the_g
     let body = record.to_value();
     assert_eq!((body["gaps"][0]["placed"].clone(), body["gaps"][0]["resolved_by"].as_str(), body["gaps"][1]["kind"].as_str()), (json!([1]), Some("person"), Some("order")), "{body}");
     assert_eq!(verify(&entry.board, Some(&entry.token), &record), Ok(Verdict::Equal), "the record names what E.3 holds");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a quote moved since its composition refuses the landing
@@ -2995,9 +2820,7 @@ fn a_quote_two_sides_place_apart_is_settled_by_moving_it_and_recorded_with_the_g
 #[test]
 fn a_quote_moved_since_its_composition_refuses_the_landing_until_composed_again() {
     use skep_client::merge::{current, verify, Record, Verdict};
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
+    let g = daemon_ground();
     let a = quoted_apart(&g);
     let l = g.addr(frames::stage(&a.e2, None));
     let compose = || g.call("merge.compose", json!({"session": g.session, "doc": a.edition, "draft": a.s, "into": l})).unwrap_or_else(|r| panic!("{r}"));
@@ -3046,8 +2869,6 @@ fn a_quote_moved_since_its_composition_refuses_the_landing_until_composed_again(
     let body = record.to_value();
     assert_eq!((body["gaps"][0]["placed"].clone(), body["gaps"][0]["resolved_by"].as_str()), (json!([1]), Some("person")), "{body}");
     assert_eq!(verify(&entry.board, Some(&entry.token), &record), Ok(Verdict::Equal), "the record names what E.3 holds");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Returns the merged list a composition laid as `cells`.
@@ -3862,9 +3683,7 @@ fn a_selections_words_read_in_the_drafts_order_cut_to_what_it_holds() {
 #[test]
 fn a_quote_two_sides_place_apart_lands_at_its_default_naming_both_places() {
     use skep_client::merge::{current, verify, Record, Verdict};
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
+    let g = daemon_ground();
     let a = quoted_apart(&g);
     g.op(json!({"op": "insert", "doc": a.s, "at": {"subspace": "1", "ordinal": "1"}, "values": ["so "], "as_of": g.position()}));
     let l = g.addr(frames::stage(&a.e2, None));
@@ -3894,8 +3713,6 @@ fn a_quote_two_sides_place_apart_lands_at_its_default_naming_both_places() {
     let entry = g.shell.sessions.get(&g.session).unwrap();
     let record = current(&entry.board, Some(&entry.token), &parse_address(KIND).unwrap(), &key).expect("the lookup").expect("E.3's record");
     assert_eq!(verify(&entry.board, Some(&entry.token), &record), Ok(Verdict::Equal), "the record names what E.3 holds");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a merge landed in a panel's draft since its open is
@@ -3916,16 +3733,12 @@ fn a_quote_two_sides_place_apart_lands_at_its_default_naming_both_places() {
 /// keeps the open's price counts nothing).
 #[test]
 fn a_merge_landed_in_a_panels_draft_since_its_open_is_re_stated_and_lands_with_its_claim() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
+    let (g, f) = family_ground();
     let l = g.addr(frames::stage(&f.e1, None));
     let panel = g.call("publication.open", json!({"session": g.session, "draft": l, "doc": f.edition, "readable_drafts": [l], "published": [f.edition]})).unwrap_or_else(|r| panic!("{r}"));
     assert_eq!(panel["standing"], "behind", "L stands behind the head E.2: {panel}");
-    let second = second_device(&dir, &sd);
-    let landed = second.call("merge.compose", json!({"session": second.session, "doc": f.edition, "alternative": f.e11, "into": l})).unwrap_or_else(|r| panic!("{r}"));
-    assert_eq!((landed["outcome"].as_str(), landed["into"].as_str()), (Some("landed"), Some(l.as_str())), "{landed}");
+    let second = second_device(&g.dir, &g.sd);
+    merged_into(&second, &f, &f.e11, &l);
     second.shell.shutdown();
     let before = g.position();
     let restated = g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
@@ -3941,8 +3754,6 @@ fn a_merge_landed_in_a_panels_draft_since_its_open_is_re_stated_and_lands_with_i
     assert_eq!((acked["outcome"].as_str(), acked["member"].as_str(), acked["supersede"].clone()), (Some("acknowledged"), Some(e3.as_str()), json!([f.e11])), "the next confirm lands on the moved base with the merge's claim: {acked}");
     let text = g.text(&e3, 19);
     assert!(text.starts_with("the fox") && text.contains(" jumps") && text.contains(" today") && text.len() == 19, "the merged words, not the held old ones: {text:?}");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a merge landed on the draft's own head is re-stated.
@@ -3964,10 +3775,7 @@ fn a_merge_landed_in_a_panels_draft_since_its_open_is_re_stated_and_lands_with_i
 #[test]
 fn a_merge_landed_on_the_drafts_own_head_since_the_panel_is_re_stated() {
     let cell = |reopened: bool| {
-        let dir = TempDir::new().unwrap();
-        let sd = spawn(&dir.path().join("board"), true);
-        let g = ground(&dir, &sd);
-        let f = family(&g);
+        let (g, f) = family_ground();
         let l = g.addr(frames::stage(&f.e2, None));
         g.op(json!({"op": "delete", "doc": l, "p": {"subspace": "1", "ordinal": "8"}, "width": "6", "as_of": g.position()}));
         let panel = page_panel(&g, &f, &l);
@@ -3997,8 +3805,6 @@ fn a_merge_landed_on_the_drafts_own_head_since_the_panel_is_re_stated() {
         let e3 = format!("{}.3", f.edition);
         assert_eq!((acked["outcome"].as_str(), acked["member"].as_str(), acked["supersede"].clone()), (Some("acknowledged"), Some(e3.as_str()), json!([f.e11])), "reopened {reopened}: {acked}");
         assert_holds_the_merge(&g, &e3, &format!("reopened {reopened}"));
-        g.shell.shutdown();
-        sd.shutdown();
     };
     cell(false);
     cell(true);
@@ -4024,12 +3830,8 @@ fn a_merge_landed_on_the_drafts_own_head_since_the_panel_is_re_stated() {
 #[test]
 fn a_merge_taken_out_since_the_panel_is_re_stated_and_lands_no_claim() {
     let cell = |undone: bool| {
-        let dir = TempDir::new().unwrap();
-        let sd = spawn(&dir.path().join("board"), true);
-        let g = ground(&dir, &sd);
-        let f = family(&g);
-        let l = g.addr(frames::stage(&f.e2, None));
-        merged_into(&g, &f, &f.e11, &l);
+        let (g, f) = family_ground();
+        let (l, _) = merged_into_l(&g, &f);
         let panel = page_panel(&g, &f, &l);
         assert_eq!(panel["count"]["supersede"], json!([f.e11]), "undone {undone}: the premise: the panel claims the merge: {panel}");
         if undone {
@@ -4059,8 +3861,6 @@ fn a_merge_taken_out_since_the_panel_is_re_stated_and_lands_no_claim() {
             assert_eq!((next["outcome"].as_str(), next["member"].as_str(), next["supersede"].clone()), (Some("acknowledged"), Some(e3.as_str()), json!([])), "the merged words, no claim: {next}");
             assert_holds_the_merge(&g, &e3, "withdrawn");
         }
-        g.shell.shutdown();
-        sd.shutdown();
     };
     cell(false);
     cell(true);
@@ -4077,6 +3877,14 @@ fn merged_into(g: &Ground, f: &Family, side: &str, draft: &str) -> Value {
     let landed = g.call("merge.compose", json!({"session": g.session, "doc": f.edition, "alternative": side, "into": draft})).unwrap_or_else(|r| panic!("{r}"));
     assert_eq!((landed["outcome"].as_str(), landed["into"].as_str()), (Some("landed"), Some(draft)), "{landed}");
     landed
+}
+
+/// Stages L from the head E.2 and lands the merge of E.2 with E.1.1 in it:
+/// answers L and the landing's answer.
+fn merged_into_l(g: &Ground, f: &Family) -> (String, Value) {
+    let l = g.addr(frames::stage(&f.e2, None));
+    let landed = merged_into(g, f, &f.e11, &l);
+    (l, landed)
 }
 
 /// Publishes another daughter of E.1, `words` at its end: answers the
@@ -4115,10 +3923,7 @@ fn assert_holds_the_merge(g: &Ground, member: &str, label: &str) {
 #[test]
 fn a_landing_over_a_panel_opened_before_the_compose_lands_the_merge_with_its_claim() {
     let cell = |label: &str, from_head: bool, deleted: bool, standing: &str| {
-        let dir = TempDir::new().unwrap();
-        let sd = spawn(&dir.path().join("board"), true);
-        let g = ground(&dir, &sd);
-        let f = family(&g);
+        let (g, f) = family_ground();
         let l = g.addr(frames::stage(if from_head { &f.e2 } else { &f.e1 }, None));
         if deleted {
             g.op(json!({"op": "delete", "doc": l, "p": {"subspace": "1", "ordinal": "8"}, "width": "6", "as_of": g.position()}));
@@ -4133,8 +3938,6 @@ fn a_landing_over_a_panel_opened_before_the_compose_lands_the_merge_with_its_cla
         assert!(landed["record"].is_string() && landed.get("unrecorded").is_none(), "{label}: the merge's record: {landed}");
         assert_holds_the_merge(&g, &e3, label);
         assert_eq!(g.call("merge.land", json!({"session": g.session})).unwrap_err().name(), "no_merge", "{label}: the composition went with the landing");
-        g.shell.shutdown();
-        sd.shutdown();
     };
     cell("level and untouched", true, false, "at_head");
     cell("words deleted", true, true, "at_head");
@@ -4151,13 +3954,8 @@ fn a_landing_over_a_panel_opened_before_the_compose_lands_the_merge_with_its_cla
 /// `inert`, or leave B out of `also`, refusing `window_parts_owed`).
 #[test]
 fn a_draft_side_landing_over_an_earlier_panel_names_the_side_also() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
-    let b = g.addr(frames::stage(&f.e1, None));
-    g.op(json!({"op": "insert", "doc": b, "at": {"subspace": "1", "ordinal": "8"}, "values": [" quietly"], "as_of": g.position()}));
-    let l = g.addr(frames::stage(&f.e2, None));
+    let (g, f) = family_ground();
+    let (b, l) = draft_side(&g, &f);
     page_panel(&g, &f, &l);
     let landed = g.call("merge.compose", json!({"session": g.session, "doc": f.edition, "draft": b, "into": l})).unwrap_or_else(|r| panic!("{r}"));
     assert_eq!((landed["outcome"].as_str(), landed["form"].as_str()), (Some("landed"), Some("draft")), "{landed}");
@@ -4169,8 +3967,6 @@ fn a_draft_side_landing_over_an_earlier_panel_names_the_side_also() {
     let image = g.op(frames::image(&e3, 1, 21));
     let ispans = image["ispans"].as_array().unwrap_or_else(|| panic!("the image: {image}"));
     assert!(ispans.iter().all(|r| r["i_start"].as_str().and_then(document_of).as_deref() == Some(f.edition.as_str())), "B's words are the document's own: {image}");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a selection the page passed is kept held at a landing over
@@ -4190,10 +3986,7 @@ fn a_draft_side_landing_over_an_earlier_panel_names_the_side_also() {
 #[test]
 fn a_selection_the_page_passed_is_kept_held_and_re_stated_at_the_landing() {
     let cell = |own_alone: bool| {
-        let dir = TempDir::new().unwrap();
-        let sd = spawn(&dir.path().join("board"), true);
-        let g = ground(&dir, &sd);
-        let f = family(&g);
+        let (g, f) = family_ground();
         let l = g.addr(frames::stage(&f.e2, None));
         g.op(json!({"op": "insert", "doc": l, "at": {"subspace": "1", "ordinal": "14"}, "values": [" quick"], "as_of": g.position()}));
         let own = json!({"origin": l, "i_start": 1, "width": 6});
@@ -4220,8 +4013,6 @@ fn a_selection_the_page_passed_is_kept_held_and_re_stated_at_the_landing() {
             assert_eq!((landed["outcome"].as_str(), landed["member"].as_str(), landed["supersede"].clone()), (Some("landed"), Some(e3.as_str()), json!([f.e11])), "{landed}");
             assert_eq!(g.text(&e3, 13), "the fox jumps", "the held selection");
         }
-        g.shell.shutdown();
-        sd.shutdown();
     };
     cell(false);
     cell(true);
@@ -4237,10 +4028,7 @@ fn a_selection_the_page_passed_is_kept_held_and_re_stated_at_the_landing() {
 /// holding the selection, the claim composed off the marker.
 #[test]
 fn a_selection_the_page_passed_re_states_a_base_the_compose_moved() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
+    let (g, f) = family_ground();
     let l = g.addr(frames::stage(&f.e1, None));
     let panel = g.call("publication.open", json!({"session": g.session, "draft": l, "doc": f.edition, "selection": [{"origin": f.edition, "i_start": 1, "width": 7}], "readable_drafts": [l], "published": [f.edition]})).unwrap_or_else(|r| panic!("{r}"));
     assert_eq!(panel["standing"], "behind", "{panel}");
@@ -4254,8 +4042,6 @@ fn a_selection_the_page_passed_re_states_a_base_the_compose_moved() {
     let e3 = format!("{}.3", f.edition);
     assert_eq!((landed["outcome"].as_str(), landed["member"].as_str(), landed["supersede"].clone()), (Some("landed"), Some(e3.as_str()), json!([f.e11])), "{landed}");
     assert_eq!(g.text(&e3, 7), "the fox", "the selection");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a panel opened after the compose over a selection the page
@@ -4263,12 +4049,8 @@ fn a_selection_the_page_passed_re_states_a_base_the_compose_moved() {
 /// composed off the marker, nothing re-stated and nothing re-taken.
 #[test]
 fn a_panel_opened_after_the_compose_keeps_its_selection() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
-    let l = g.addr(frames::stage(&f.e2, None));
-    merged_into(&g, &f, &f.e11, &l);
+    let (g, f) = family_ground();
+    let (l, _) = merged_into_l(&g, &f);
     let panel = g.call("publication.open", json!({"session": g.session, "draft": l, "doc": f.edition, "selection": [{"origin": f.edition, "i_start": 1, "width": 7}], "readable_drafts": [l], "published": [f.edition]})).unwrap_or_else(|r| panic!("{r}"));
     assert_eq!(panel["count"]["supersede"], json!([f.e11]), "{panel}");
     let landed = g.call("merge.land", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
@@ -4277,8 +4059,6 @@ fn a_panel_opened_after_the_compose_keeps_its_selection() {
     assert_eq!(g.text(&e3, 7), "the fox", "the selection the page chose");
     let extent = g.op(frames::span_set(&e3));
     assert_eq!(extent["set"][0]["width"].as_str().and_then(|w| w.rsplit('.').next()), Some("7"), "the selection alone: {extent}");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a panel of the whole draft opened after the compose is met
@@ -4288,12 +4068,8 @@ fn a_panel_opened_after_the_compose_keeps_its_selection() {
 /// behind the panel and lands an edit the person was never told of).
 #[test]
 fn a_panel_opened_after_the_compose_is_re_stated_at_the_landing_as_a_confirm_is() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
-    let l = g.addr(frames::stage(&f.e2, None));
-    merged_into(&g, &f, &f.e11, &l);
+    let (g, f) = family_ground();
+    let (l, _) = merged_into_l(&g, &f);
     page_panel(&g, &f, &l);
     g.op(json!({"op": "delete", "doc": l, "p": {"subspace": "1", "ordinal": "14"}, "width": "6", "as_of": g.position()}));
     let before = g.position();
@@ -4302,8 +4078,6 @@ fn a_panel_opened_after_the_compose_is_re_stated_at_the_landing_as_a_confirm_is(
     assert_eq!(restated["outcome"].as_str(), Some("restated"), "{restated}");
     assert_eq!((restated["selection"][0]["ispan"].as_u64(), restated["selection"][0]["placement"]["split"].is_array()), (Some(0), true), "the held ispan, cut by the edit: {restated}");
     assert_eq!(g.position(), before, "nothing sent");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a panel re-opened after the compose lands the merge, not the
@@ -4315,10 +4089,7 @@ fn a_panel_opened_after_the_compose_is_re_stated_at_the_landing_as_a_confirm_is(
 /// E.3 with " today" missing and E.1.1 marked superseded by it).
 #[test]
 fn a_panel_re_opened_after_the_compose_lands_the_merge_not_its_old_words() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
+    let (g, f) = family_ground();
     let l = g.addr(frames::stage(&f.e2, None));
     page_panel(&g, &f, &l);
     merged_into(&g, &f, &f.e11, &l);
@@ -4328,8 +4099,6 @@ fn a_panel_re_opened_after_the_compose_lands_the_merge_not_its_old_words() {
     let e3 = format!("{}.3", f.edition);
     assert_eq!((landed["outcome"].as_str(), landed["member"].as_str(), landed["supersede"].clone()), (Some("landed"), Some(e3.as_str()), json!([f.e11])), "{landed}");
     assert_holds_the_merge(&g, &e3, "re-opened");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a second compose re-keys a panel read under the first.
@@ -4341,13 +4110,9 @@ fn a_panel_re_opened_after_the_compose_lands_the_merge_not_its_old_words() {
 /// merge's ispans, re-stated as moved).
 #[test]
 fn a_second_compose_re_keys_a_panel_read_under_the_first() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
+    let (g, f) = family_ground();
     let e12 = another_daughter(&g, &f, " later");
-    let l = g.addr(frames::stage(&f.e2, None));
-    merged_into(&g, &f, &f.e11, &l);
+    let (l, _) = merged_into_l(&g, &f);
     let panel = page_panel(&g, &f, &l);
     assert_eq!(panel["count"]["supersede"], json!([f.e11]), "{panel}");
     merged_into(&g, &f, &e12, &l);
@@ -4356,8 +4121,6 @@ fn a_second_compose_re_keys_a_panel_read_under_the_first() {
     assert_eq!((landed["outcome"].as_str(), landed["member"].as_str(), landed["supersede"].clone()), (Some("landed"), Some(e3.as_str()), json!([e12])), "the second merge's claim alone: {landed}");
     let text = g.text(&e3, 19);
     assert!(text.starts_with("the fox") && text.contains(" jumps") && text.contains(" later") && !text.contains(" today"), "the second merge's words: {text:?}");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that links the merge brought onto a switched-on row are re-stated
@@ -4374,10 +4137,7 @@ fn a_second_compose_re_keys_a_panel_read_under_the_first() {
 #[test]
 fn a_row_switched_on_before_the_compose_re_states_the_links_the_merge_brought() {
     let cell = |switched: bool| {
-        let dir = TempDir::new().unwrap();
-        let sd = spawn(&dir.path().join("board"), true);
-        let g = ground(&dir, &sd);
-        let f = family(&g);
+        let (g, f) = family_ground();
         let l = g.addr(frames::stage(&f.e2, None));
         let citation = "1.1.0.1.0.1.0.3.13";
         let notes = g.draft("notes here");
@@ -4407,8 +4167,6 @@ fn a_row_switched_on_before_the_compose_re_states_the_links_the_merge_brought() 
         let private = if switched { json!([]) } else { json!([{"set": notes, "links": 2}]) };
         assert_eq!(landed["left_private"], private, "{landed}");
         assert_holds_the_merge(&g, &e3, "the landing");
-        g.shell.shutdown();
-        sd.shutdown();
     };
     cell(true);
     cell(false);
@@ -4426,14 +4184,8 @@ fn a_row_switched_on_before_the_compose_re_states_the_links_the_merge_brought() 
 /// next two ask the window and land.
 #[test]
 fn a_re_statement_over_a_re_taken_selection_names_no_ispan_and_no_part() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
-    let o = g.draft("quote");
-    let b = g.addr(frames::stage(&f.e1, None));
-    g.op(json!({"op": "insert", "doc": b, "at": {"subspace": "1", "ordinal": "8"}, "values": [" quietly"], "as_of": g.position()}));
-    g.op(json!({"op": "copy", "doc": b, "at": {"subspace": "1", "ordinal": "16"}, "specs": [{"source": o, "span": {"start": "1.1", "width": "0.5"}}], "as_of": g.position()}));
+    let (g, f) = family_ground();
+    let (_, b) = windowing_side(&g, &f);
     let l = g.addr(frames::stage(&f.e2, None));
     g.op(json!({"op": "insert", "doc": l, "at": {"subspace": "1", "ordinal": "1"}, "values": ["Very "], "as_of": g.position()}));
     let citation = "1.1.0.1.0.1.0.3.13";
@@ -4443,8 +4195,7 @@ fn a_re_statement_over_a_re_taken_selection_names_no_ispan_and_no_part() {
     let panel = g.call("publication.open", json!({"session": g.session, "draft": l, "doc": f.edition, "notes": [notes], "readable_drafts": [l, notes], "published": [f.edition]})).unwrap_or_else(|r| panic!("{r}"));
     assert_eq!(panel["rows"][0]["links"], json!([held]), "{panel}");
     g.call("publication.count", json!({"session": g.session, "switches": {"on": [notes]}})).unwrap_or_else(|r| panic!("{r}"));
-    let landed = g.call("merge.compose", json!({"session": g.session, "doc": f.edition, "draft": b, "into": l})).unwrap_or_else(|r| panic!("{r}"));
-    assert_eq!(landed["outcome"].as_str(), Some("landed"), "{landed}");
+    side_merged_into(&g, &f, &b, &l);
     let before = g.position();
     let restated = g.call("merge.land", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
     crate::shapes::assert_declared("Restated", &restated);
@@ -4458,8 +4209,6 @@ fn a_re_statement_over_a_re_taken_selection_names_no_ispan_and_no_part() {
     let answers = json!({ format!("{}.{}", part["ispan"], part["part"]): "keep_private" });
     let shot = g.call("merge.land", json!({"session": g.session, "answers": answers})).unwrap_or_else(|r| panic!("{r}"));
     assert_eq!((shot["outcome"].as_str(), shot["member"].as_str(), shot["left_private"].clone()), (Some("landed"), Some(format!("{}.3", f.edition).as_str()), json!([])), "{shot}");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that an answer an earlier panel held is not carried onto another
@@ -4472,10 +4221,7 @@ fn a_re_statement_over_a_re_taken_selection_names_no_ispan_and_no_part() {
 /// keeps `O2` private, asked nothing).
 #[test]
 fn an_answer_an_earlier_panel_held_is_not_carried_onto_another_part() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
+    let (g, f) = family_ground();
     let (o, o2) = (g.draft("quote"), g.draft("other"));
     let b = g.addr(frames::stage(&f.e1, None));
     g.op(json!({"op": "copy", "doc": b, "at": {"subspace": "1", "ordinal": "8"}, "specs": [{"source": o2, "span": {"start": "1.1", "width": "0.5"}}], "as_of": g.position()}));
@@ -4484,16 +4230,13 @@ fn an_answer_an_earlier_panel_held_is_not_carried_onto_another_part() {
     let panel = g.call("publication.open", json!({"session": g.session, "draft": l, "doc": f.edition, "readable_drafts": [l], "published": [f.edition]})).unwrap_or_else(|r| panic!("{r}"));
     assert_eq!((panel["windows"][0]["ispan"].as_u64(), panel["windows"][0]["origin"].as_str()), (Some(1), Some(o.as_str())), "{panel}");
     g.call("publication.count", json!({"session": g.session, "answers": {"1.0": "keep_private"}})).unwrap_or_else(|r| panic!("{r}"));
-    let landed = g.call("merge.compose", json!({"session": g.session, "doc": f.edition, "draft": b, "into": l})).unwrap_or_else(|r| panic!("{r}"));
-    assert_eq!(landed["outcome"].as_str(), Some("landed"), "{landed}");
+    side_merged_into(&g, &f, &b, &l);
     let before = g.position();
     let refused = g.call("merge.land", json!({"session": g.session})).unwrap_err();
     assert_eq!(refused.name(), "window_parts_owed", "{refused}");
     let v = refused.to_value();
     assert_eq!((v["parts"][0]["ispan"].as_u64(), v["parts"][0]["part"].as_u64(), v["parts"][0]["words"].as_str(), v["parts"][0]["origin"].as_str()), (Some(1), Some(0), Some("other"), Some(o2.as_str())), "the merge's part at the same key: {v}");
     assert_eq!(g.position(), before, "nothing sent");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a landing over an earlier panel asks the window the merge
@@ -4506,18 +4249,11 @@ fn an_answer_an_earlier_panel_held_is_not_carried_onto_another_part() {
 /// composes no part to ask, its answer refused as no part the panel holds).
 #[test]
 fn a_landing_over_an_earlier_panel_asks_the_window_the_merge_brought() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
-    let o = g.draft("quote");
-    let b = g.addr(frames::stage(&f.e1, None));
-    g.op(json!({"op": "insert", "doc": b, "at": {"subspace": "1", "ordinal": "8"}, "values": [" quietly"], "as_of": g.position()}));
-    g.op(json!({"op": "copy", "doc": b, "at": {"subspace": "1", "ordinal": "16"}, "specs": [{"source": o, "span": {"start": "1.1", "width": "0.5"}}], "as_of": g.position()}));
+    let (g, f) = family_ground();
+    let (o, b) = windowing_side(&g, &f);
     let l = g.addr(frames::stage(&f.e2, None));
     page_panel(&g, &f, &l);
-    let landed = g.call("merge.compose", json!({"session": g.session, "doc": f.edition, "draft": b, "into": l})).unwrap_or_else(|r| panic!("{r}"));
-    assert_eq!(landed["outcome"].as_str(), Some("landed"), "{landed}");
+    side_merged_into(&g, &f, &b, &l);
     let before = g.position();
     let refused = g.call("merge.land", json!({"session": g.session})).unwrap_err();
     assert_eq!(refused.name(), "window_parts_owed", "{refused}");
@@ -4528,8 +4264,6 @@ fn a_landing_over_an_earlier_panel_asks_the_window_the_merge_brought() {
     let answers = json!({ format!("{}.{}", part["ispan"], part["part"]): "keep_private" });
     let shot = g.call("merge.land", json!({"session": g.session, "answers": answers})).unwrap_or_else(|r| panic!("{r}"));
     assert_eq!((shot["outcome"].as_str(), shot["member"].as_str()), (Some("landed"), Some(format!("{}.3", f.edition).as_str())), "{shot}");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Returns the `publication` events seen once one of them says `state`.
@@ -4563,10 +4297,7 @@ fn said_once(g: &Ground, state: &str) -> Vec<(String, String)> {
 /// and that refuse another document alone, letting the mint form through).
 #[test]
 fn a_landing_over_a_mint_form_panel_of_the_draft_is_refused_and_lands_once_the_panel_is_cancelled() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
+    let (g, f) = family_ground();
     let l = g.addr(frames::stage(&f.e2, None));
     let notes = g.draft("notes here");
     let note = g.addr(json!({"op": "make_link", "home": notes, "from": [{"source": f.e2, "span": {"start": "1.1", "width": "0.3"}}], "to": {"addrs": []}, "ty": {"addrs": ["1.1.0.1.0.1.0.3.13"]}}));
@@ -4591,8 +4322,6 @@ fn a_landing_over_a_mint_form_panel_of_the_draft_is_refused_and_lands_once_the_p
     assert_eq!((landed["member"].as_str(), landed["daughter"].as_bool(), landed["supersede"].clone()), (Some(e3.as_str()), Some(false), json!([f.e11])), "{landed}");
     assert!(landed["record"].is_string() && landed.get("unrecorded").is_none(), "the merge's record: {landed}");
     assert_holds_the_merge(&g, &e3, "landed once the panel was cancelled");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks a landing over a panel of the draft over another document.
@@ -4607,12 +4336,8 @@ fn a_landing_over_a_mint_form_panel_of_the_draft_is_refused_and_lands_once_the_p
 /// `other_chain`, nothing sent.
 #[test]
 fn a_landing_over_a_panel_of_the_draft_over_another_document_is_refused_naming_it() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
-    let l = g.addr(frames::stage(&f.e2, None));
-    merged_into(&g, &f, &f.e11, &l);
+    let (g, f) = family_ground();
+    let (l, _) = merged_into_l(&g, &f);
     g.call("publication.open", json!({"session": g.session, "draft": l, "mint": "1.0.1", "readable_drafts": [l], "published": [f.edition]})).unwrap_or_else(|r| panic!("{r}"));
     let minted = g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
     let other = minted["edition"].as_str().unwrap_or_else(|| panic!("L published at the mint form: {minted}")).to_string();
@@ -4632,8 +4357,6 @@ fn a_landing_over_a_panel_of_the_draft_over_another_document_is_refused_naming_i
         "the draft left the trunk's chain: {unrecorded}"
     );
     assert_eq!(g.position(), before, "nothing sent");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks a landing over a held mint-form panel, every panel as it stood.
@@ -4646,10 +4369,7 @@ fn a_landing_over_a_panel_of_the_draft_over_another_document_is_refused_naming_i
 /// before testing it puts X behind and cancels L's).
 #[test]
 fn a_landing_over_a_held_mint_form_panel_is_refused_and_every_panel_stands_as_it_stood() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
+    let (g, f) = family_ground();
     let l = g.addr(frames::stage(&f.e2, None));
     let x = g.draft("elsewhere");
     let mint = |draft: &str| json!({"session": g.session, "draft": draft, "mint": "1.0.1", "readable_drafts": [draft], "published": [f.edition]});
@@ -4666,8 +4386,6 @@ fn a_landing_over_a_held_mint_form_panel_is_refused_and_every_panel_stands_as_it
     assert_eq!(of_the_two, [(x.as_str(), "cancelled")], "X's panel stood and was cancelled, L's untouched");
     let reopened = g.call("publication.open", mint(&l)).unwrap_or_else(|r| panic!("{r}"));
     assert!(reopened["hold"]["since"].is_u64(), "L's panel held as it stood: {reopened}");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks the draft side against the daemon.
@@ -4687,13 +4405,8 @@ fn a_landing_over_a_held_mint_form_panel_is_refused_and_every_panel_stands_as_it
 #[test]
 fn the_draft_side_composes_and_lands_with_no_claim_and_its_re_open_reads_the_side_as_merged() {
     use skep_client::board::frames::doc_metadata;
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
-    let b = g.addr(skep_client::board::frames::stage(&f.e1, None));
-    g.op(json!({"op": "insert", "doc": b, "at": {"subspace": "1", "ordinal": "8"}, "values": [" quietly"], "as_of": g.position()}));
-    let l = g.addr(skep_client::board::frames::stage(&f.e2, None));
+    let (g, f) = family_ground();
+    let (b, l) = draft_side(&g, &f);
     let compose = || g.call("merge.compose", json!({"session": g.session, "doc": f.edition, "draft": b, "into": l})).unwrap_or_else(|r| panic!("{r}"));
     let landed = compose();
     assert_report_declared(&landed);
@@ -4722,8 +4435,6 @@ fn the_draft_side_composes_and_lands_with_no_claim_and_its_re_open_reads_the_sid
     assert!(landed["record"].is_string(), "{landed}");
     let text = g.text(&e3, 21);
     assert!(text.contains(" jumps") && text.contains(" quietly") && text.len() == 21, "both sides' words, B's as the document's own: {text:?}");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Returns the claimant's draft side B and the level draft L it lands in.
@@ -4735,6 +4446,25 @@ fn draft_side(g: &Ground, f: &Family) -> (String, String) {
     g.op(json!({"op": "insert", "doc": b, "at": {"subspace": "1", "ordinal": "8"}, "values": [" quietly"], "as_of": g.position()}));
     let l = g.addr(frames::stage(&f.e2, None));
     (b, l)
+}
+
+/// Returns `O`, a draft of the person's holding "quote", and a draft side B
+/// that windows it.
+///
+/// B is staged from E.1, with " quietly" written after "the fox" and `O`'s
+/// words after that.
+fn windowing_side(g: &Ground, f: &Family) -> (String, String) {
+    let o = g.draft("quote");
+    let b = g.addr(frames::stage(&f.e1, None));
+    g.op(json!({"op": "insert", "doc": b, "at": {"subspace": "1", "ordinal": "8"}, "values": [" quietly"], "as_of": g.position()}));
+    g.op(json!({"op": "copy", "doc": b, "at": {"subspace": "1", "ordinal": "16"}, "specs": [{"source": o, "span": {"start": "1.1", "width": "0.5"}}], "as_of": g.position()}));
+    (o, b)
+}
+
+/// Lands the merge of the head with the draft side `b` in `draft`.
+fn side_merged_into(g: &Ground, f: &Family, b: &str, draft: &str) {
+    let landed = g.call("merge.compose", json!({"session": g.session, "doc": f.edition, "draft": b, "into": draft})).unwrap_or_else(|r| panic!("{r}"));
+    assert_eq!(landed["outcome"].as_str(), Some("landed"), "{landed}");
 }
 
 /// Returns the merge of E.2 with the draft side `b`, read as it stands.
@@ -4780,10 +4510,7 @@ fn merged_ispans(merged: &Merged) -> Vec<(String, u64, u64)> {
 #[test]
 fn a_draft_side_written_between_its_composition_and_its_landing_re_opens_as_composed() {
     use skep_client::merge::current;
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
+    let (g, f) = family_ground();
     let (b, l) = draft_side(&g, &f);
     let merged = composed_with(&g, &f, &b);
     // The write inside the gap, then the landing and its record.
@@ -4812,8 +4539,6 @@ fn a_draft_side_written_between_its_composition_and_its_landing_re_opens_as_comp
     let record = current(&entry.board, Some(&entry.token), &parse_address(KIND).unwrap(), &merged.key).expect("the lookup").expect("the member's record");
     assert!(matches!(&record.landed, Some(RecordLanding::Member { member, .. }) if member.to_string() == e3), "{record:?}");
     assert_eq!((record.link.map(|l| l.to_string()), record.sides), (landed["record"].as_str().map(str::to_string), merged.record.sides.clone()), "the sides the composition read");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a landing no record names re-opens at the marker's position.
@@ -4831,10 +4556,7 @@ fn a_draft_side_written_between_its_composition_and_its_landing_re_opens_as_comp
 #[test]
 fn a_draft_side_landing_with_no_record_re_opens_at_the_markers_position_and_is_recorded_once() {
     use skep_client::merge::landed_draft;
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
+    let (g, f) = family_ground();
     let (b, l) = draft_side(&g, &f);
     let merged = composed_with(&g, &f, &b);
     let at = mark(&g, &bare(&g, 1), &l, &merged, &b);
@@ -4857,8 +4579,6 @@ fn a_draft_side_landing_with_no_record_re_opens_at_the_markers_position_and_is_r
     let again = compose();
     assert_eq!((again["outcome"].as_str(), again["sides"][1]["position"].as_u64(), report_ispans(&again)), (Some("reopened"), Some(at), merged_ispans(&merged)), "{again}");
     assert_eq!(g.position(), recorded, "nothing written again");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a cut-off landing re-opens as itself over an earlier record.
@@ -4877,10 +4597,7 @@ fn a_draft_side_landing_with_no_record_re_opens_at_the_markers_position_and_is_r
 #[test]
 fn a_landing_cut_off_before_its_record_over_an_earlier_recorded_one_re_opens_as_itself() {
     use skep_client::merge::landed_draft;
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
+    let (g, f) = family_ground();
     let (b, l) = draft_side(&g, &f);
     let first = composed_with(&g, &f, &b);
     let landed_first = mark(&g, &bare(&g, 1), &l, &first, &b);
@@ -4897,8 +4614,6 @@ fn a_landing_cut_off_before_its_record_over_an_earlier_recorded_one_re_opens_as_
     let entry = g.shell.sessions.get(&g.session).unwrap();
     let record = landed_draft(&entry.board, Some(&entry.token), &parse_address(KIND).unwrap(), &second.key, "1.0.1").expect("the lookup").expect("the landing's record");
     assert_eq!((record.landed.clone(), record.key()), (Some(RecordLanding::Draft { draft: parse_address(&l).unwrap(), position: at }), second.key.clone()), "{record:?}");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Returns the draft the person's newest record of `merged`'s merge names.
@@ -4929,10 +4644,7 @@ fn newest_landing(g: &Ground, merged: &Merged) -> Option<String> {
 /// the side as it stands, B's later words in it).
 #[test]
 fn a_draft_sides_landing_re_opens_by_its_own_record_once_the_merge_lands_in_another_draft() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
+    let (g, f) = family_ground();
     let (b, l) = draft_side(&g, &f);
     let merged = composed_with(&g, &f, &b);
     // The write inside the gap, then the landing in L and its record.
@@ -4955,8 +4667,6 @@ fn a_draft_sides_landing_re_opens_by_its_own_record_once_the_merge_lands_in_anot
     );
     assert_eq!(report_ispans(&reopened), merged_ispans(&merged), "the list that landed in L, B's later words nowhere: {reopened}");
     assert_eq!(g.position(), before, "nothing written");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a draft side staged from the bare document waits for its
@@ -4978,9 +4688,7 @@ fn a_draft_sides_landing_re_opens_by_its_own_record_once_the_merge_lands_in_anot
 /// account's draft based on E, or read E's head where no version stands).
 #[test]
 fn a_draft_side_staged_before_the_first_version_composes_over_the_document_once_one_stands() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
+    let g = daemon_ground();
     let e = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
     let d = g.staged(&e, "the fox");
     let d2 = g.staged(&e, "the cat");
@@ -5015,8 +4723,6 @@ fn a_draft_side_staged_before_the_first_version_composes_over_the_document_once_
     for (draft, what) in [(&theirs, "another account's draft staged from E"), (&dz, "a draft staged from another document"), (&n, "a draft never staged")] {
         assert_eq!(refused(draft), json!({"kind": "shell", "name": "base_unknown", "side": draft, "reason": "base_unknown"}), "{what}");
     }
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a version published beside version 1 merges over the
@@ -5035,9 +4741,7 @@ fn a_draft_side_staged_before_the_first_version_composes_over_the_document_once_
 /// composes over E.1 and drops "the fox").
 #[test]
 fn a_version_published_beside_version_1_merges_over_the_document_as_it_stood_before_it() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
+    let g = daemon_ground();
     let e = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
     let d = g.staged(&e, "the fox");
     let d2 = g.staged(&e, "the cat");
@@ -5065,8 +4769,6 @@ fn a_version_published_beside_version_1_merges_over_the_document_as_it_stood_bef
     assert_eq!((merged["outcome"].as_str(), merged["member"].as_str(), merged["base"].as_str()), (Some("merged"), Some(e2.as_str()), Some(e.as_str())), "{merged}");
     assert!(merged["record_link"].is_string(), "its record found: {merged}");
     assert_eq!(g.position(), before, "nothing written");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a landing over a window a record names refuses by name.
@@ -5083,17 +4785,10 @@ fn a_version_published_beside_version_1_merges_over_the_document_as_it_stood_bef
 /// `inert` nowhere: the page reads a landing's answer, not an open panel's.
 #[test]
 fn a_landing_over_a_window_a_record_names_refuses_naming_the_part() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
-    let o = g.draft("quote");
-    let b = g.addr(skep_client::board::frames::stage(&f.e1, None));
-    g.op(json!({"op": "insert", "doc": b, "at": {"subspace": "1", "ordinal": "8"}, "values": [" quietly"], "as_of": g.position()}));
-    g.op(json!({"op": "copy", "doc": b, "at": {"subspace": "1", "ordinal": "16"}, "specs": [{"source": o, "span": {"start": "1.1", "width": "0.5"}}], "as_of": g.position()}));
+    let (g, f) = family_ground();
+    let (o, b) = windowing_side(&g, &f);
     let l = g.addr(skep_client::board::frames::stage(&f.e2, None));
-    let landed = g.call("merge.compose", json!({"session": g.session, "doc": f.edition, "draft": b, "into": l})).unwrap_or_else(|r| panic!("{r}"));
-    assert_eq!(landed["outcome"].as_str(), Some("landed"), "{landed}");
+    side_merged_into(&g, &f, &b, &l);
     assert!(g.text(&l, 26).contains("quote"), "L windows O's words: {:?}", g.text(&l, 26));
     g.call("publication.open", json!({"session": g.session, "draft": o, "mint": "1.0.1", "readable_drafts": [o], "published": [f.edition]})).unwrap_or_else(|r| panic!("{r}"));
     let minted = g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
@@ -5109,8 +4804,6 @@ fn a_landing_over_a_window_a_record_names_refuses_naming_the_part() {
     assert_eq!((parts[0]["words"].as_str(), parts[0]["origin"].as_str(), parts[0]["admits"].clone()), (Some("quote"), Some(o.as_str()), json!(["counterpart", "drop"])), "the part a record names: {v}");
     assert!(parts[0]["record"].is_string() && parts[0]["counterpart"].is_object(), "the pair: {v}");
     assert_eq!(g.position(), before, "nothing sent");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a landing over the page's panel names a part whatever the
@@ -5125,17 +4818,10 @@ fn a_landing_over_a_window_a_record_names_refuses_naming_the_part() {
 /// (i); the link-sets design §5.5).
 #[test]
 fn a_landing_over_a_page_panel_that_lists_no_origin_still_names_the_part() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
-    let o = g.draft("quote");
-    let b = g.addr(skep_client::board::frames::stage(&f.e1, None));
-    g.op(json!({"op": "insert", "doc": b, "at": {"subspace": "1", "ordinal": "8"}, "values": [" quietly"], "as_of": g.position()}));
-    g.op(json!({"op": "copy", "doc": b, "at": {"subspace": "1", "ordinal": "16"}, "specs": [{"source": o, "span": {"start": "1.1", "width": "0.5"}}], "as_of": g.position()}));
+    let (g, f) = family_ground();
+    let (o, b) = windowing_side(&g, &f);
     let l = g.addr(skep_client::board::frames::stage(&f.e2, None));
-    let landed = g.call("merge.compose", json!({"session": g.session, "doc": f.edition, "draft": b, "into": l})).unwrap_or_else(|r| panic!("{r}"));
-    assert_eq!(landed["outcome"].as_str(), Some("landed"), "{landed}");
+    side_merged_into(&g, &f, &b, &l);
     g.call("publication.open", json!({"session": g.session, "draft": o, "mint": "1.0.1", "readable_drafts": [o], "published": [f.edition]})).unwrap_or_else(|r| panic!("{r}"));
     let minted = g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
     assert!(minted["edition"].is_string(), "O published at the mint form: {minted}");
@@ -5152,8 +4838,6 @@ fn a_landing_over_a_page_panel_that_lists_no_origin_still_names_the_part() {
     crate::shapes::assert_declared("WindowPartsOwedRefusal", &v);
     assert_eq!(v["parts"].as_array().map(Vec::len), Some(1), "{v}");
     assert_eq!(g.position(), before, "nothing sent");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a part no record names is asked, never kept private, and that
@@ -5171,16 +4855,11 @@ fn a_landing_over_a_page_panel_that_lists_no_origin_still_names_the_part() {
 /// request, the shared core).
 #[test]
 fn a_part_no_record_names_is_asked_and_its_answer_composes_as_the_panels() {
-    let compose = |dir: &TempDir, sd: &Skepd, panel_route: bool| -> Vec<(String, String)> {
-        let g = ground(dir, sd);
-        let f = family(&g);
-        let o = g.draft("quote");
-        let b = g.addr(skep_client::board::frames::stage(&f.e1, None));
-        g.op(json!({"op": "insert", "doc": b, "at": {"subspace": "1", "ordinal": "8"}, "values": [" quietly"], "as_of": g.position()}));
-        g.op(json!({"op": "copy", "doc": b, "at": {"subspace": "1", "ordinal": "16"}, "specs": [{"source": o, "span": {"start": "1.1", "width": "0.5"}}], "as_of": g.position()}));
+    let compose = |panel_route: bool| -> Vec<(String, String)> {
+        let (g, f) = family_ground();
+        let (o, b) = windowing_side(&g, &f);
         let l = g.addr(skep_client::board::frames::stage(&f.e2, None));
-        let landed = g.call("merge.compose", json!({"session": g.session, "doc": f.edition, "draft": b, "into": l})).unwrap_or_else(|r| panic!("{r}"));
-        assert_eq!(landed["outcome"].as_str(), Some("landed"), "{landed}");
+        side_merged_into(&g, &f, &b, &l);
         let before = g.position();
         let refused = g.call("merge.land", json!({"session": g.session})).unwrap_err();
         assert_eq!(refused.name(), "window_parts_owed", "{refused}");
@@ -5211,17 +4890,10 @@ fn a_part_no_record_names_is_asked_and_its_answer_composes_as_the_panels() {
         let image = g.op(frames::image(&member, 1, 26));
         let ispans = image["ispans"].as_array().unwrap_or_else(|| panic!("the image: {image}"));
         assert!(ispans.iter().any(|r| r["i_start"].as_str().is_some_and(|i| i.starts_with(&o))), "the member windows O: {image}");
-        g.shell.shutdown();
         ispans.iter().map(|r| (r["i_start"].as_str().unwrap().to_string(), r["width"].as_str().unwrap().to_string())).collect()
     };
-    let dir_a = TempDir::new().unwrap();
-    let sd_a = spawn(&dir_a.path().join("board"), true);
-    let landed = compose(&dir_a, &sd_a, false);
-    sd_a.shutdown();
-    let dir_b = TempDir::new().unwrap();
-    let sd_b = spawn(&dir_b.path().join("board"), true);
-    let paneled = compose(&dir_b, &sd_b, true);
-    sd_b.shutdown();
+    let landed = compose(false);
+    let paneled = compose(true);
     assert_eq!(landed, paneled, "the same request through either route");
 }
 
@@ -5238,10 +4910,7 @@ fn a_part_no_record_names_is_asked_and_its_answer_composes_as_the_panels() {
 /// daughter, skip the record, or write it again).
 #[test]
 fn merged_names_the_member_and_writes_a_missing_record_once() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
+    let (g, f) = family_ground();
     let l = g.addr(skep_client::board::frames::stage(&f.e2, None));
     let landed = g.call("merge.compose", json!({"session": g.session, "doc": f.edition, "alternative": f.e11, "into": l})).unwrap_or_else(|r| panic!("{r}"));
     let landing_record = landed["record_link"].as_str().unwrap().to_string();
@@ -5262,8 +4931,6 @@ fn merged_names_the_member_and_writes_a_missing_record_once() {
     let again = g.call("merge.compose", json!({"session": g.session, "doc": f.edition, "alternative": f.e11})).unwrap_or_else(|r| panic!("{r}"));
     assert_eq!((again["outcome"].as_str(), again["record_link"].as_str()), (Some("merged"), Some(record.as_str())), "{again}");
     assert_eq!((again["record"]["landed"]["member"].as_str(), g.position()), (Some(e3.as_str()), after), "the standing record, nothing written again: {again}");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that the merged arm records the merge as the member holds it,
@@ -5283,12 +4950,8 @@ fn merged_names_the_member_and_writes_a_missing_record_once() {
 #[test]
 fn merged_records_the_member_as_it_holds_the_merge_and_only_where_it_verifies() {
     let cell = |label: &str, word: bool| {
-        let dir = TempDir::new().unwrap();
-        let sd = spawn(&dir.path().join("board"), true);
-        let g = ground(&dir, &sd);
-        let f = family(&g);
-        let l = g.addr(frames::stage(&f.e2, None));
-        let landed = merged_into(&g, &f, &f.e11, &l);
+        let (g, f) = family_ground();
+        let (l, landed) = merged_into_l(&g, &f);
         let gap = landed["gaps"][0]["id"].as_u64().expect("the order gap");
         g.op(frames::rearrange(&l, &[8, 14, 20], g.position(), None));
         if word {
@@ -5312,8 +4975,6 @@ fn merged_records_the_member_as_it_holds_the_merge_and_only_where_it_verifies() 
             assert!(merged["record_link"].is_string() && merged.get("unrecorded").is_none(), "{label}: the record written: {merged}");
             assert_recorded(&g, &landed, gap, json!([1, 0]));
         }
-        g.shell.shutdown();
-        sd.shutdown();
     };
     cell("the two swapped", false);
     cell("a word besides", true);
@@ -5336,10 +4997,7 @@ fn merged_records_the_member_as_it_holds_the_merge_and_only_where_it_verifies() 
 #[test]
 fn a_landing_cut_off_before_its_record_is_named_and_its_re_open_records_it() {
     use skep_client::merge::{current, landed_draft};
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
+    let (g, f) = family_ground();
     let merged = composed(&g, &f);
     let l = g.addr(frames::stage(&f.e2, None));
     let at = mark(&g, &bare(&g, 1), &l, &merged, &f.e11);
@@ -5375,8 +5033,6 @@ fn a_landing_cut_off_before_its_record_is_named_and_its_re_open_records_it() {
     assert_eq!(g.text(&l, 13), "the fox jumps", "E.2's words");
     let taken = current(&entry.board, Some(&entry.token), &kind, &merged.key).expect("the lookup").expect("the undo's record");
     assert_eq!((taken.landed, taken.replaces, taken.link.map(|l| l.to_string())), (None, record.link, undone["record"].as_str().map(str::to_string)), "the undo's record replaces the re-open's");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a landing whose record cannot be written is the halt naming
@@ -5393,14 +5049,11 @@ fn a_landing_cut_off_before_its_record_is_named_and_its_re_open_records_it() {
 #[test]
 fn a_landing_whose_record_cannot_be_written_is_the_halt_and_its_re_open_records_it() {
     use skep_client::merge::landed_draft;
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
+    let (g, f) = family_ground();
     let merged = composed(&g, &f);
     let l = g.addr(frames::stage(&f.e2, None));
     let compose = || g.call("merge.compose", json!({"session": g.session, "doc": f.edition, "alternative": f.e11, "into": l}));
-    let permits: Vec<_> = std::iter::from_fn(|| sd.daemon().try_hold_scan_permit()).collect();
+    let permits: Vec<_> = std::iter::from_fn(|| g.sd.daemon().try_hold_scan_permit()).collect();
     assert!(!permits.is_empty(), "the premise: the board's class-scan permits held");
     let before = g.position();
     let stopped = compose().unwrap_err();
@@ -5422,8 +5075,6 @@ fn a_landing_whose_record_cannot_be_written_is_the_halt_and_its_re_open_records_
     assert_eq!((reopened["outcome"].as_str(), reopened["into"].as_str(), reopened["position"].as_u64()), (Some("reopened"), Some(l.as_str()), Some(at)), "{reopened}");
     let record = landed_draft(&entry.board, Some(&entry.token), &kind, &merged.key, "1.0.1").expect("the lookup").expect("the landing's record, written at the re-open");
     assert_eq!(record.landed, Some(RecordLanding::Draft { draft: parse_address(&l).unwrap(), position: at }), "{record:?}");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that another account's record of its own draft is never re-opened.
@@ -5438,10 +5089,7 @@ fn a_landing_whose_record_cannot_be_written_is_the_halt_and_its_re_open_records_
 /// account's draft).
 #[test]
 fn another_accounts_record_naming_its_own_draft_is_never_re_opened() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
+    let (g, f) = family_ground();
     let other = other_account(&g);
     let merged = composed(&g, &f);
     let theirs = written(&g, &other.token, &frames::stage(&f.e2, None))["addr"].as_str().unwrap().to_string();
@@ -5458,8 +5106,6 @@ fn another_accounts_record_naming_its_own_draft_is_never_re_opened() {
     let meta = sole(&g.op(frames::doc_metadata(&[&fresh])));
     assert_eq!((meta["owner"].as_str(), meta["merge"]["sides"].clone()), (Some("1.0.1"), json!([f.e11])), "the person's own draft, marked: {meta}");
     assert_eq!(sole(&g.op(frames::doc_metadata(&[&theirs])))["merge"], marker, "their draft as they left it");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that another account's record never steers the person's landing.
@@ -5472,10 +5118,7 @@ fn another_accounts_record_naming_its_own_draft_is_never_re_opened() {
 /// the draft the `prior` names wherever the person owns it writes M over L).
 #[test]
 fn another_accounts_record_naming_the_persons_draft_never_steers_the_landing_into_it() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
+    let (g, f) = family_ground();
     let other = other_account(&g);
     let merged = composed(&g, &f);
     let l = g.addr(frames::stage(&f.e2, None));
@@ -5488,8 +5131,6 @@ fn another_accounts_record_naming_the_persons_draft_never_steers_the_landing_int
     assert_eq!(g.text(&l, 13), "the fox jumps", "L's words E.2's");
     assert!(sole(&g.op(frames::doc_metadata(&[&l])))["merge"].is_null(), "no marker on L");
     assert!(arrangement_rows(&g, &l, since).is_empty(), "nothing written into L");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that the merged arm writes the person's own record of the member.
@@ -5505,10 +5146,7 @@ fn another_accounts_record_naming_the_persons_draft_never_steers_the_landing_int
 /// person's own answers the other account's record and writes none).
 #[test]
 fn merged_writes_the_persons_own_record_where_only_another_accounts_names_the_member() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
+    let (g, f) = family_ground();
     let other = other_account(&g);
     let merged = composed(&g, &f);
     let l = g.addr(frames::stage(&f.e2, None));
@@ -5536,8 +5174,6 @@ fn merged_writes_the_persons_own_record_where_only_another_accounts_names_the_me
     let after = g.position();
     let again = g.call("merge.compose", json!({"session": g.session, "doc": f.edition, "alternative": f.e11})).unwrap_or_else(|r| panic!("{r}"));
     assert_eq!((again["outcome"].as_str(), again["record_link"].as_str(), g.position()), (Some("merged"), Some(record.as_str()), after), "the person's own record standing, nothing written: {again}");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks the `head_moved` race typed and the composition's death with its
@@ -5558,17 +5194,14 @@ fn merged_writes_the_persons_own_record_where_only_another_accounts_names_the_me
 /// composition).
 #[test]
 fn the_head_moved_race_is_typed_nothing_re_sent_and_a_composition_dies_with_its_session() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
+    let (g, f) = family_ground();
     let l = g.addr(skep_client::board::frames::stage(&f.e2, None));
     let landed = g.call("merge.compose", json!({"session": g.session, "doc": f.edition, "alternative": f.e11, "into": l})).unwrap_or_else(|r| panic!("{r}"));
     assert_eq!(landed["outcome"].as_str(), Some("landed"), "{landed}");
     let panel = g.call("publication.open", json!({"session": g.session, "draft": l, "doc": f.edition, "readable_drafts": [l], "published": [f.edition]})).unwrap_or_else(|r| panic!("{r}"));
     assert_eq!((panel["count"]["supersede"].clone(), panel["standing"].as_str()), (json!([f.e11]), Some("at_head")), "{panel}");
     // The second device moves the head.
-    let second = second_device(&dir, &sd);
+    let second = second_device(&g.dir, &g.sd);
     let t = second.addr(skep_client::board::frames::stage(&f.e2, None));
     second.op(json!({"op": "insert", "doc": t, "at": {"subspace": "1", "ordinal": "14"}, "values": ["!"], "as_of": second.position()}));
     second.call("publication.open", json!({"session": second.session, "draft": t, "doc": f.edition, "readable_drafts": [t], "published": [f.edition]})).unwrap_or_else(|r| panic!("{r}"));
@@ -5593,8 +5226,6 @@ fn the_head_moved_race_is_typed_nothing_re_sent_and_a_composition_dies_with_its_
     for call in ["merge.land", "merge.undo"] {
         assert_eq!(g.call(call, json!({"session": session})).unwrap_err().name(), "no_merge", "{call}: the composition died with its session");
     }
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Returns `other`'s fork of `member`: a `version` of it kept private,
@@ -5636,10 +5267,7 @@ fn positions(ispans: impl IntoIterator<Item = (String, u64, u64)>) -> Vec<(Strin
 #[test]
 fn another_accounts_fork_is_composed_landed_taken_back_and_published_with_its_record() {
     use skep_client::board::frames::{doc_metadata, find_links_ftt};
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
+    let (g, f) = family_ground();
     let other = other_account(&g);
     let fork = forked(&g, &other, &f.e1, " quietly");
     let compose = |into: Option<&str>| {
@@ -5717,8 +5345,6 @@ fn another_accounts_fork_is_composed_landed_taken_back_and_published_with_its_re
         (chain.to_string(), first.parse().unwrap(), r["width"].as_str().unwrap().parse().unwrap())
     }));
     assert_eq!(merged, held, "M is E.3's words: {over}");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Writes `words` into `other`'s fork at `ordinal`, typed at its last ack.
@@ -5753,10 +5379,7 @@ fn edit_fork(g: &Ground, other: &Other, fork: &str, ordinal: u64, words: &str) -
 #[test]
 fn a_fork_edited_since_its_landing_is_composed_again_and_the_landing_publishes_what_it_records() {
     use skep_client::merge::{current, verify, Record, SideState, Verdict};
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
+    let (g, f) = family_ground();
     let other = other_account(&g);
     let fork = forked(&g, &other, &f.e1, " quietly");
     let compose = |into: Option<&str>| {
@@ -5824,8 +5447,6 @@ fn a_fork_edited_since_its_landing_is_composed_again_and_the_landing_publishes_w
         matches!(verify(&entry.board, Some(&entry.token), &record), Ok(Verdict::SideMoved { ref side, recorded: SideState::At(_), now: Some(now) }) if side.to_string() == fork && now == edited),
         "the fork edited since"
     );
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a fork written inside a landing's gap lands over the draft.
@@ -5842,10 +5463,7 @@ fn a_fork_edited_since_its_landing_is_composed_again_and_the_landing_publishes_w
 /// marker's position alone and re-opens).
 #[test]
 fn a_fork_written_between_its_composition_and_its_landing_lands_over_the_draft() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
+    let (g, f) = family_ground();
     let other = other_account(&g);
     let fork = forked(&g, &other, &f.e1, " quietly");
     let l = g.addr(frames::stage(&f.e2, None));
@@ -5861,8 +5479,6 @@ fn a_fork_written_between_its_composition_and_its_landing_lands_over_the_draft()
     assert_eq!((landed["outcome"].as_str(), landed["into"].as_str(), landed["fresh"].as_bool()), (Some("landed"), Some(l.as_str()), Some(false)), "landed over L, never re-opened: {landed}");
     assert_eq!((landed["sides"][1]["arranged"].clone(), landed["replaced"].clone()), (json!(moved), json!([])), "the fork's new state, nothing taken out of L: {landed}");
     assert_eq!(g.text(&l, 25), "the fox jumps quietly now", "the fork's later words");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a fork's landing lands over its draft by its own record once
@@ -5881,10 +5497,7 @@ fn a_fork_written_between_its_composition_and_its_landing_lands_over_the_draft()
 /// and re-opens).
 #[test]
 fn a_forks_landing_lands_over_its_draft_by_its_own_record_once_the_merge_lands_in_another_draft() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
+    let (g, f) = family_ground();
     let other = other_account(&g);
     let fork = forked(&g, &other, &f.e1, " quietly");
     let l = g.addr(frames::stage(&f.e2, None));
@@ -5905,8 +5518,6 @@ fn a_forks_landing_lands_over_its_draft_by_its_own_record_once_the_merge_lands_i
     assert_eq!((landed["outcome"].as_str(), landed["into"].as_str(), landed["fresh"].as_bool()), (Some("landed"), Some(l.as_str()), Some(false)), "landed over L, never re-opened: {landed}");
     assert_eq!((landed["sides"][1]["arranged"].clone(), landed["replaced"].clone()), (json!(moved), json!([])), "the fork's new state, nothing taken out of L: {landed}");
     assert_eq!(g.text(&l, 25), "the fox jumps quietly now", "the fork's later words");
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a fork its owner landed in itself re-opens once edited.
@@ -5920,30 +5531,20 @@ fn a_forks_landing_lands_over_its_draft_by_its_own_record_once_the_merge_lands_i
 /// which lands again, and that test the fork's state at S itself).
 #[test]
 fn a_fork_landed_into_itself_and_edited_by_its_owner_re_opens() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
-    let agent = agent_seat(&dir, &sd, &g);
-    let stage = agent.op(frames::stage(&f.e1, None));
-    let s = stage["addr"].as_str().expect("an ack_addr").to_string();
-    agent.op(json!({"op": "insert", "doc": s, "at": {"subspace": "1", "ordinal": "8"}, "values": [" quietly"], "as_of": stage["at"]}));
-    let into_itself = || agent.call("merge.compose", json!({"session": agent.session, "doc": f.edition, "fork": s, "into": s})).unwrap_or_else(|r| panic!("{r}"));
-    let landed = into_itself();
+    let (g, f) = family_ground();
+    let (agent, s, landed) = the_agents_fork_landed_in_itself(&g, &f);
     assert_eq!((landed["outcome"].as_str(), landed["into"].as_str()), (Some("landed"), Some(s.as_str())), "{landed}");
     let meta = sole(&agent.op(frames::doc_metadata(&[&s])));
     assert_eq!(meta["merge"]["sides"], json!([]), "the premise: S marked, naming no side: {meta}");
     let width: u64 = landed["ispans"].as_array().unwrap().iter().map(|r| r["width"].as_u64().unwrap()).sum();
     agent.op(json!({"op": "insert", "doc": s, "at": {"subspace": "1", "ordinal": (width + 1).to_string()}, "values": [" now"], "as_of": agent.position()}));
     let before = g.position();
-    let reopened = into_itself();
+    let reopened = agent.call("merge.compose", json!({"session": agent.session, "doc": f.edition, "fork": s, "into": s})).unwrap_or_else(|r| panic!("{r}"));
     assert_report_declared(&reopened);
     assert_eq!((reopened["outcome"].as_str(), reopened["into"].as_str()), (Some("reopened"), Some(s.as_str())), "{reopened}");
     assert!(reopened.get("replaced").is_none(), "{reopened}");
     assert_eq!(g.position(), before, "nothing landed");
     agent.shell.shutdown();
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that a fork is composed or refused by where the board records it
@@ -5977,10 +5578,7 @@ fn a_fork_landed_into_itself_and_edited_by_its_owner_re_opens() {
 /// `base_unknown`).
 #[test]
 fn a_fork_is_composed_or_refused_by_where_the_board_records_it_standing() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
+    let (g, f) = family_ground();
     let other = other_account(&g);
     let addr_of = |frame: Value| written(&g, &other.token, &frame)["addr"].as_str().expect("an ack_addr").to_string();
     let staged = addr_of(frames::stage(&f.e1, None));
@@ -6019,11 +5617,7 @@ fn a_fork_is_composed_or_refused_by_where_the_board_records_it_standing() {
     );
     // The agent's own staged fork, landed into itself, then merged by the
     // person over where it now stands.
-    let agent = agent_seat(&dir, &sd, &g);
-    let stage = agent.op(frames::stage(&f.e1, None));
-    let s = stage["addr"].as_str().expect("an ack_addr").to_string();
-    agent.op(json!({"op": "insert", "doc": s, "at": {"subspace": "1", "ordinal": "8"}, "values": [" quietly"], "as_of": stage["at"]}));
-    let landed = agent.call("merge.compose", json!({"session": agent.session, "doc": f.edition, "fork": s, "into": s})).unwrap_or_else(|r| panic!("{r}"));
+    let (agent, s, landed) = the_agents_fork_landed_in_itself(&g, &f);
     assert_eq!(
         (landed["outcome"].as_str(), landed["into"].as_str(), landed["base"].as_str(), landed["head"].as_str()),
         (Some("landed"), Some(s.as_str()), Some(f.e1.as_str()), Some(f.e2.as_str())),
@@ -6066,8 +5660,6 @@ fn a_fork_is_composed_or_refused_by_where_the_board_records_it_standing() {
         "the alternative composes over the base it inherited: {report}"
     );
     agent.shell.shutdown();
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks that the person's own draft named as the fork side is refused,
@@ -6084,10 +5676,7 @@ fn a_fork_is_composed_or_refused_by_where_the_board_records_it_standing() {
 /// private draft).
 #[test]
 fn the_persons_own_draft_named_as_a_fork_is_refused_and_lands_as_the_draft_side() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
+    let (g, f) = family_ground();
     let own = g.staged(&f.e1, "and ");
     let meta = sole(&g.op(frames::doc_metadata(&[&own])));
     assert_eq!(
@@ -6114,8 +5703,6 @@ fn the_persons_own_draft_named_as_a_fork_is_refused_and_lands_as_the_draft_side(
         (Some("landed"), Some("draft"), Some(f.e1.as_str()), Some(f.e2.as_str())),
         "named as the draft side, it lands: {report}"
     );
-    g.shell.shutdown();
-    sd.shutdown();
 }
 
 /// Checks the agent's re-base of its own fork onto the head, against the
@@ -6136,11 +5723,8 @@ fn the_persons_own_draft_named_as_a_fork_is_refused_and_lands_as_the_draft_side(
 /// window for the agent).
 #[test]
 fn an_agent_re_bases_its_fork_onto_the_head_and_never_lands_on_the_persons_trunk() {
-    let dir = TempDir::new().unwrap();
-    let sd = spawn(&dir.path().join("board"), true);
-    let g = ground(&dir, &sd);
-    let f = family(&g);
-    let agent = agent_seat(&dir, &sd, &g);
+    let (g, f) = family_ground();
+    let agent = agent_seat(&g.dir, &g.sd, &g);
     let space = skep_client::address::first_child("1.0.1");
     let minted = agent.op(json!({"op": "version", "d_src": f.e1, "published": false}));
     let fork = minted["addr"].as_str().expect("an ack_addr").to_string();
@@ -6192,6 +5776,4 @@ fn an_agent_re_bases_its_fork_onto_the_head_and_never_lands_on_the_persons_trunk
         "the head the agent re-based onto: {report}"
     );
     agent.shell.shutdown();
-    g.shell.shutdown();
-    sd.shutdown();
 }
